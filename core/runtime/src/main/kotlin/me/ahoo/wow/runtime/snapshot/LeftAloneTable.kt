@@ -21,8 +21,8 @@ import kotlin.time.Duration
 /**
  * The snapshot table of [type] in [store] whose rebuild this node leaves to a node of a newer release: it holds
  * [incomplete] snapshots whose events have the [fields] this node's classes do not know, each named
- * `Event:Class.field`, or [MANY] once there were more than [MAX_FIELDS]. This node tries again after [wait], and has
- * kept leaving the table alone for [stuckFor] without it settling.
+ * `Event:Class.field`, or [MANY] once there were more than [MAX_FIELDS]. This node tries again after [wait], zero
+ * while its first scan of the table goes on, and has kept leaving the table alone for [stuckFor] without it settling.
  */
 @InternalWowApi
 data class LeftAloneTable(
@@ -31,7 +31,7 @@ data class LeftAloneTable(
     val incomplete: Int,
     val fields: Set<String>,
     val wait: Duration,
-    val stuckFor: Duration = wait,
+    val stuckFor: Duration,
 ) {
     @InternalWowApi
     companion object {

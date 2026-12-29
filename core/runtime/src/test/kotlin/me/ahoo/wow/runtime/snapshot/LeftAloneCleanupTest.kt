@@ -15,25 +15,33 @@ package me.ahoo.wow.runtime.snapshot
 
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
+import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.kernel.Kernel
 import me.ahoo.wow.kernel.memory.InMemoryCheckpointStore
 import me.ahoo.wow.runtime.LoggedEvents
 import me.ahoo.wow.runtime.access.ModelMembership
+import me.ahoo.wow.runtime.health.HealthStatus
+import me.ahoo.wow.runtime.health.MaintenanceHealth
 import me.ahoo.wow.spi.StorageUnavailableException
+import me.ahoo.wow.spi.snapshot.PendingSnapshot
 import me.ahoo.wow.spi.snapshot.SnapshotRebuildStore
 import me.ahoo.wow.spi.snapshot.SnapshotStore
 import me.ahoo.wow.spi.snapshot.SnapshotTable
+import me.ahoo.wow.spi.subscription.Lease
 import me.ahoo.wow.spi.subscription.LeaseGroup
 import me.ahoo.wow.spi.subscription.LeaseStore
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
+import kotlin.time.Duration
+import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
 
 /**
- * Edge cases of [LeftOutFieldCollector] and [SnapshotMaintenance.leftAlone] cleanup: exact 128/129 cap boundary,
- * bounded log formatting, and clearing on epoch advance, table removal, deleted table record, foreign claim, and stop
- * (including when lease release fails).
+ * Edge cases of [LeftOutFieldCollector] and [SnapshotMaintenance.leftAlone]: exact 128/129 cap boundary, bounded log
+ * formatting, a scan of several runs told from its first one on, between nodes that contend for the rebuild lease too,
+ * and clearing on a seal, epoch advance, table removal, deleted table record, foreign claim, and stop (including when
+ * lease release fails).
  */
 class LeftAloneCleanupTest : IncompleteSnapshotFixtures() {
     @Test
@@ -81,6 +89,167 @@ class LeftAloneCleanupTest : IncompleteSnapshotFixtures() {
             n.round()
             n.replaysOf(ref).size.assert().isEqualTo(replaysBefore + 1)
         }
+
+    /** Holds the table's rebuild lease for [peer], as while its own run goes on, during one round of this node. */
+    private suspend fun Node.roundWhileHeldBy(peer: String) {
+        leases.acquire(REBUILD_LEASE, 0, peer, 30.seconds).assert().isNotNull()
+        round()
+        leases.release(REBUILD_LEASE, 0, peer).assert().isTrue()
+    }
+
+    private fun Node.maintenanceStatus(): HealthStatus = MaintenanceHealth.of(maintenance.leftAlone()).status
+
+    @Test
+    fun `two older nodes that take the rebuild lease in turns should each scan every page and tell what they leave`():
+        Unit = runBlocking {
+        val options = SnapshotOptions(rebuildPageSize = 1, rebuildMaxPages = 1)
+        val nodes = listOf("n", "m").associateWith { Node(it, older, options) }
+        nodes.values.forEach { it.maintenance.prepare() }
+        val refs = listOf("a", "b", "c").map { placed(it) }
+        refs.forEach { leftIncomplete(it) }
+        val turns = nodes.map { (name, node) -> node to nodes.keys.single { it != name } }
+
+        // A page a run: one for each snapshot, and one that finds no more. Every other run of a node meets its peer's.
+        (1..refs.size + 1).forEach { run ->
+            time += ROUND
+            turns.forEach { (node, peer) ->
+                node.roundWhileHeldBy(peer)
+                node.round()
+                val left = node.maintenance.leftAlone().single()
+                left.incomplete.assert().isEqualTo(minOf(run, refs.size))
+                left.fields.assert().containsExactly("OrderPlaced:${Placed::class.java.name}.discount")
+                left.wait.assert().isEqualTo(if (run <= refs.size) Duration.ZERO else RebuildWaits.FIRST)
+            }
+        }
+
+        nodes.values.forEach { node ->
+            node.replays.map { it.first }.assert().containsExactlyElementsOf(refs.map { it.id })
+            node.maintenance.leftAlone().single().stuckFor.assert().isEqualTo(ROUND * refs.size)
+        }
+        time += 15.minutes - ROUND * refs.size - 1.seconds
+        nodes.values.forEach { it.maintenanceStatus().assert().isEqualTo(HealthStatus.UP) }
+        time += 1.seconds
+        nodes.values.forEach { it.maintenanceStatus().assert().isEqualTo(HealthStatus.DEGRADED) }
+
+        // The next scan, a page into it, takes back nothing of what the last whole one told.
+        nodes.values.forEach { node ->
+            node.round()
+            node.replays.assert().hasSize(refs.size + 1)
+            node.maintenance.leftAlone().single().incomplete.assert().isEqualTo(refs.size)
+            node.maintenanceStatus().assert().isEqualTo(HealthStatus.DEGRADED)
+        }
+    }
+
+    @Test
+    fun `a scan that loses its lease behind an incomplete snapshot should tell it, and go on where it was`(): Unit =
+        runBlocking {
+            var lost = true
+            val losing = object : LeaseStore by leases {
+                override suspend fun renew(
+                    group: LeaseGroup,
+                    partitions: Collection<Int>,
+                    owner: String,
+                    ttl: Duration,
+                ): List<Lease> = if (lost) emptyList() else leases.renew(group, partitions, owner, ttl)
+            }
+            val n = Node("n", older, SnapshotOptions(rebuildPageSize = 1), leases = losing)
+            n.maintenance.prepare()
+            val refs = listOf("a", "b").map { placed(it) }
+            refs.forEach { leftIncomplete(it) }
+
+            n.round()
+            n.maintenance.leftAlone().single().incomplete.assert().isEqualTo(1)
+            // However long the scan takes: none ended yet.
+            time += 15.minutes
+            n.maintenanceStatus().assert().isEqualTo(HealthStatus.DEGRADED)
+
+            lost = false
+            n.round()
+            n.maintenance.leftAlone().single().incomplete.assert().isEqualTo(refs.size)
+            n.replays.map { it.first }.assert().containsExactlyElementsOf(refs.map { it.id })
+        }
+
+    @Test
+    fun `another node's seal clears leftAlone and keeps the wait, which an epoch advance ends`(): Unit = runBlocking {
+        val n = Node("n", older)
+        val n1 = Node("n1", newer)
+        listOf(n, n1).forEach { it.maintenance.prepare() }
+        leftIncomplete(placed("a"))
+        n.round()
+        n.maintenance.leftAlone().single().wait.assert().isEqualTo(RebuildWaits.FIRST)
+        val claimed = checkNotNull(store.memory.table(TYPE))
+
+        n1.round()
+        rebuilding().assert().isFalse()
+        n.round()
+        n.maintenance.leftAlone().assert().isEmpty()
+
+        // Node N's next write sets the table rebuilding again, under the same claim: for node N+1, not for itself.
+        val late = placed("b")
+        leftIncomplete(late)
+        checkNotNull(store.memory.table(TYPE)).let {
+            (it.epoch to it.generation).assert().isEqualTo(claimed.epoch to claimed.generation)
+        }
+        n.round()
+        n.replaysOf(late).assert().isEmpty()
+        time += RebuildWaits.FIRST
+        n.round()
+        n.replaysOf(late).assert().hasSize(1)
+        n.maintenance.leftAlone().single().wait.assert().isEqualTo(RebuildWaits.FIRST * 2)
+
+        val current = checkNotNull(store.memory.table(TYPE))
+        store.memory.replace(TYPE, current, current.renewed(current.generation + 1)).assert().isTrue()
+        n.round()
+        n.replaysOf(late).assert().hasSize(2)
+        n.maintenance.leftAlone().single().wait.assert().isEqualTo(RebuildWaits.FIRST)
+    }
+
+    @Test
+    fun `a table sealed while an older node scans it should not be left alone when the run ends`(): Unit = runBlocking {
+        // Another node seals the table just after this one read its first page.
+        val sealing = object : SnapshotStore by store {
+            override val rebuilds: SnapshotRebuildStore = object : SnapshotRebuildStore by store.rebuilds {
+                override suspend fun pending(
+                    type: AggregateType,
+                    epoch: Int,
+                    after: AggregateRef?,
+                    limit: Int,
+                ): List<PendingSnapshot> = store.rebuilds.pending(type, epoch, after, limit).also { page ->
+                    if (page.isNotEmpty()) {
+                        val current = checkNotNull(store.memory.table(type))
+                        store.memory.replace(type, current, current.finished()).assert().isTrue()
+                    }
+                }
+            }
+        }
+        val n = Node("n", older, store = sealing).also { it.maintenance.prepare() }
+        val ref = placed("a")
+        leftIncomplete(ref)
+
+        n.round()
+
+        n.replaysOf(ref).assert().hasSize(1)
+        n.maintenance.leftAlone().assert().isEmpty()
+    }
+
+    @Test
+    fun `a rebuild request that finds the table renewed clears leftAlone and the wait`(): Unit = runBlocking {
+        val n = Node("n", older).also { it.maintenance.prepare() }
+        val ref = placed("a")
+        leftIncomplete(ref)
+        n.round()
+        n.maintenance.leftAlone().assert().hasSize(1)
+
+        // The request marks the table before the node's next round, which then sees no advance itself.
+        val current = checkNotNull(store.memory.table(TYPE))
+        store.memory.replace(TYPE, current, current.renewed(current.generation + 1)).assert().isTrue()
+        n.requestRebuild(ref)
+        n.maintenance.leftAlone().assert().isEmpty()
+
+        val replaysBefore = n.replaysOf(ref).size
+        n.round()
+        n.replaysOf(ref).size.assert().isEqualTo(replaysBefore + 1)
+    }
 
     @Test
     fun `leftAlone clears on table removal and foreign claim`(): Unit = runBlocking {

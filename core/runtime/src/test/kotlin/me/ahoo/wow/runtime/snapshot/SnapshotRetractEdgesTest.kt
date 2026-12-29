@@ -40,7 +40,6 @@ import me.ahoo.wow.spi.snapshot.SnapshotStore
 import me.ahoo.wow.spi.snapshot.SnapshotTag
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
-import java.util.concurrent.ConcurrentHashMap
 import kotlin.time.Duration.Companion.hours
 
 /**
@@ -211,7 +210,7 @@ class SnapshotRetractEdgesTest {
                 RebuiltSnapshots(Kernel(log, fixture.codec), fixture.codec, log),
                 membership,
                 ClaimEpochs(),
-                ConcurrentHashMap(),
+                { _, _, _ -> },
             ) { _, _ -> true }
 
             val thrown = assertThrows<UnconfirmedDeleteException> { rebuild.rebuildSingle(STORE, model, ghost.ref) }

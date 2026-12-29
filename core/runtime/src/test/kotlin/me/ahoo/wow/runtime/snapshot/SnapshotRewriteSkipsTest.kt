@@ -486,7 +486,7 @@ class SnapshotRewriteSkipsTest {
                     2.hours,
                 ),
                 epochs = me.ahoo.wow.runtime.access.ClaimEpochs(),
-                tables = java.util.concurrent.ConcurrentHashMap(),
+                recorded = { _, _, _ -> },
                 matchesModel = { _, _ -> true },
             )
 
@@ -538,7 +538,7 @@ class SnapshotRewriteSkipsTest {
                 records = RebuiltSnapshots(me.ahoo.wow.kernel.Kernel(throwingLog, codec), codec, throwingLog),
                 membership = me.ahoo.wow.runtime.access.ModelMembership(GROUP, "node", listOf(m), leases, 2.hours),
                 epochs = me.ahoo.wow.runtime.access.ClaimEpochs(),
-                tables = java.util.concurrent.ConcurrentHashMap(),
+                recorded = { _, _, _ -> },
                 matchesModel = { _, _ -> true },
             )
             carrying(OutOfMemoryError("nested")).forEach { failure ->

@@ -20,9 +20,10 @@ import me.ahoo.wow.runtime.snapshot.RebuildWaits
 /**
  * The `maintenance` component of a node's health ([NodeHealth]): the snapshot tables whose rebuild this node keeps
  * leaving to a node of a newer release, their events holding fields its classes do not know ([LeftAloneTable]). A table
- * is listed, `DEGRADED`, once this node has kept leaving it alone for at least [RebuildWaits.LONGEST] without it
- * settling; in a rolling upgrade the newer node seals it before then. `UP` with no entry otherwise; never `DOWN`, and
- * never part of readiness or liveness: the node serves meanwhile, and a restart teaches it no field.
+ * is listed, `DEGRADED`, once this node has kept leaving it alone for at least [RebuildWaits.LONGEST], until a newer
+ * node seals it. Only a rollout shorter than that ends before the table is listed: in a longer one, or a canary, the
+ * older nodes list it until the rollout is complete. `UP` with no entry otherwise; never `DOWN`, and never part of
+ * readiness or liveness: the node serves meanwhile, and a restart teaches it no field.
  */
 internal object MaintenanceHealth {
     fun of(node: ServiceNode): ComponentHealth =

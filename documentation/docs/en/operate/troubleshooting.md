@@ -139,8 +139,8 @@ A log partition its health lists under `waiting` has stood behind the log's head
 A node whose classes do not know a field of a stored event computes the state without it and marks the snapshot incomplete. Only a node that knows the field rewrites it, and until then the table stays rebuilding (`Wow-Freshness: rebuilding`). In a rolling upgrade a newer node does so by itself. After a full rollback, or for an imported field that no release reads, no node can, and three signals stay:
 
 - `wow.snapshot.incomplete > 0` counts the snapshots, by aggregate and store.
-- `maintenance` health turns `DEGRADED` once this node has kept leaving the table alone for 15 minutes without it settling, with the unknown `fields`, each as `<Event>:<class>.<field>`.
-- The node's log repeats `The rebuild of … leaves … snapshots to a node of a newer release` with the same fields, at `WARN` from then on.
+- `maintenance` health turns `DEGRADED` once this node has kept leaving the table alone for 15 minutes without it settling, with the unknown `fields`, each as `<Event>:<class>.<field>`, up to 128. A rollout or canary that takes longer turns it `DEGRADED` on the older nodes too; it clears once a newer node seals the table.
+- The node's log repeats `The rebuild of … leaves … snapshots to a node of a newer release`, at `WARN` from then on. It names up to 5 of the fields; `maintenance` health has the full list.
 
 The event log still holds every value. First check in the type's stored events whether each named field holds non-empty values, then decide:
 

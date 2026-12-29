@@ -140,7 +140,8 @@ class SnapshotMaintenance(
         node, leases, options, skips, kernel, membership, time, targets::isApart, records::recordOf,
     )
 
-    private val targetRebuilder = SnapshotTargetRebuild(targets, records, membership, epochs, tables, ::matchesModel)
+    private val targetRebuilder =
+        SnapshotTargetRebuild(targets, records, membership, epochs, ::recorded, ::matchesModel)
 
     /** The check of the tables of which the start could not tell whether they go with the log. */
     internal val audit = SnapshotAudit(context, targets, kernel, options, skips, observer, ::recorded)
@@ -307,7 +308,7 @@ class SnapshotMaintenance(
                     epochs.learn(store to type, table.epoch, own)
                     if (!own) {
                         SnapshotTableMarks.markTable(storeRebuilds, type, table) { !matchesModel(type, it) }
-                            ?.let { tables[store to type] = it }
+                            ?.let { recorded(store, type, it) }
                     }
                 } catch (cancelled: CancellationException) {
                     throw cancelled
@@ -525,7 +526,7 @@ class SnapshotMaintenance(
             backfills.firstFill(store)
         }
 
-    /** Notes [type]'s [table] in [store], clearing left-alone state when it settles, moves claim, or renews. */
+    /** Notes [type]'s [table] in [store], left alone no more once sealed, nor waited for once its claim moved. */
     private fun recorded(store: String, type: AggregateType, table: SnapshotTable) {
         val key = store to type
         val previous = tables[key]
@@ -533,8 +534,10 @@ class SnapshotMaintenance(
         epochs.learn(key, table.epoch, own)
         tables.see(key, table)
         val advanced = previous != null && (table.epoch > previous.epoch || table.generation > previous.generation)
-        val rebuildingHere = own && table.rebuilding && !table.removed
-        if (!rebuildingHere || advanced) rebuilds.settled(store, type)
+        when {
+            !own || table.removed || advanced -> rebuilds.settled(store, type)
+            !table.rebuilding -> rebuilds.sealed(store, type)
+        }
         if (table.removed) generations.removed(store, type, table)
     }
 

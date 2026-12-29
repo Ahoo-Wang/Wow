@@ -31,7 +31,6 @@ import me.ahoo.wow.spi.snapshot.SnapshotRecord
 import me.ahoo.wow.spi.snapshot.SnapshotSaveOutcome
 import me.ahoo.wow.spi.snapshot.SnapshotStore
 import me.ahoo.wow.spi.snapshot.SnapshotTable
-import java.util.concurrent.ConcurrentHashMap
 
 /**
  * Rebuilds a single aggregate's snapshot across one or all of its [SnapshotTargets], sharing one log replay
@@ -46,7 +45,7 @@ internal class SnapshotTargetRebuild(
     private val records: RebuiltSnapshots,
     private val membership: ModelMembership,
     private val epochs: ClaimEpochs<Pair<String, AggregateType>>,
-    private val tables: ConcurrentHashMap<Pair<String, AggregateType>, SnapshotTable>,
+    private val recorded: (store: String, type: AggregateType, table: SnapshotTable) -> Unit,
     private val matchesModel: (AggregateType, SnapshotTable) -> Boolean,
 ) {
     /**
@@ -169,7 +168,7 @@ internal class SnapshotTargetRebuild(
 
     /** Marks [target]'s table rebuilding, for a snapshot of [type] left to its rebuild. */
     private suspend fun markTable(target: Target, type: AggregateType) {
-        SnapshotTableMarks.markTable(target.rebuilds, type, target.table)?.let { tables[target.name to type] = it }
+        SnapshotTableMarks.markTable(target.rebuilds, type, target.table)?.let { recorded(target.name, type, it) }
     }
 
     private suspend fun markForeignTarget(target: Target, ref: AggregateRef, once: suspend () -> SnapshotRecord?) {
