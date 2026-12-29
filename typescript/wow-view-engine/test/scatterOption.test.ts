@@ -13,6 +13,7 @@
 
 import { describe, expect, it } from 'vitest';
 import type { ScatterData } from '../src/index.js';
+import { TITLE_GAP_UNDER } from '../src/ui/charts/cartesianFit.js';
 import {
   NAMED_POINTS,
   scatterOption,
@@ -64,6 +65,12 @@ describe('scatterOption', () => {
     expect(option.xAxis.name).toBe('Orders');
     expect(option.yAxis.name).toBe('Y');
     expect(option.xAxis.axisLabel.formatter(3)).toBe('short orders=3');
+  });
+
+  it('sets the x-axis title a clear line below its ticks', () => {
+    const option = scatterOption(points, context(), theme) as Loose;
+    expect(TITLE_GAP_UNDER).toBeGreaterThanOrEqual(36);
+    expect(option.xAxis.nameGap).toBe(TITLE_GAP_UNDER);
   });
 
   it('takes whole ticks on a whole axis, and leaves room past both ends', () => {

@@ -27,6 +27,8 @@ import {
   axisTitles,
   chartsDrawn,
   drawnMarks,
+  overlaps,
+  typeBox,
   valueLabels,
 } from './chartDom.js';
 import { findDataTable, readColumn, readHeaders } from './readTable.js';
@@ -157,22 +159,23 @@ export const ScatterReadsItsPoints: Story = {
       [AMOUNT_HEADER, COUNT_HEADER].sort(),
     );
     await expect(outside(titles, surface)).toEqual([]);
-    // And clear of the numbers on its own axis.
+    // And clear of the numbers on its own axis, with a clear line of air
+    // under the bottom ticks (`typeBox`, matching `TitleClearOfTicks`).
     const tickBoxes = axisTexts(canvasElement)
       .filter(text => !titles.includes(text))
-      .map(tick => tick.getBoundingClientRect());
+      .map(typeBox);
     for (const title of titles) {
-      const box = title.getBoundingClientRect();
-      await expect(
-        tickBoxes.filter(
-          tick =>
-            tick.left < box.right &&
-            box.left < tick.right &&
-            tick.top < box.bottom &&
-            box.top < tick.bottom,
-        ),
-      ).toEqual([]);
+      const box = typeBox(title);
+      await expect(tickBoxes.filter(tick => overlaps(tick, box))).toEqual([]);
     }
+    const bottomTickFloor = Math.max(
+      ...axisTicks(canvasElement, 'bottom').map(tick => typeBox(tick).bottom),
+    );
+    const bottomTitle = titles
+      .map(typeBox)
+      .find(box => box.top >= bottomTickFloor - 1);
+    await expect(bottomTitle).toBeDefined();
+    await expect(bottomTitle!.top - bottomTickFloor).toBeGreaterThan(10);
 
     // Four points are four named things, each name inside the drawing.
     // They land once the points have finished moving in.

@@ -19,6 +19,7 @@ import { typedOr } from '../kit/estimated.js';
 import { logScaleFits } from '../../analysis/logScale.js';
 import { allWhole, logBounds, sideTitle, specTick } from './axis.js';
 import { activeBounds, hasBound, outsideBounds } from './cartesianBounds.js';
+import { TITLE_GAP_UNDER } from './cartesianFit.js';
 import type { ColumnTitle, ValueLabel } from './family.js';
 import { colorOf, pinnedColor } from './palette.js';
 import { emphasized, type ChartTheme, chartText } from './theme.js';
@@ -108,7 +109,7 @@ export function scatterOption(
         ? {
             name,
             nameLocation: 'middle',
-            nameGap: 24,
+            nameGap: TITLE_GAP_UNDER,
             nameMoveOverlap: true,
             nameTextStyle: style,
           }
