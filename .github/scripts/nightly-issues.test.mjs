@@ -1945,6 +1945,25 @@ test('closed writer link reopens, human reopen needs new cause, flake checks, pa
         4: [[PASSED]],
       },
     ],
+    [
+      'push fails att 1, passes att 2, fails att 3 on re-run all, then newer push passes',
+      [
+        ci({
+          id: 1,
+          head_sha: 's1',
+          conclusion: 'failure',
+          run_attempt: 3,
+          created_at: '2026-12-28T18:00:00Z',
+        }),
+        ci({
+          id: 2,
+          head_sha: 's2',
+          conclusion: 'success',
+          created_at: '2026-12-28T20:00:00Z',
+        }),
+      ],
+      { 1: [[HOST], [PASSED], [HOST]], 2: [[PASSED]] },
+    ],
   ])
     assert.deepEqual(
       await done({ runs, jobs, logs: { [HOST.name]: A } }),
@@ -2007,31 +2026,61 @@ test('closed writer link reopens, human reopen needs new cause, flake checks, pa
     'bare run link on another test issue must not swallow ATest',
   );
 
-  // Red nightly ci.yml older than WINDOW naming a test falls back to Nightly: CI failed
+  // Red nightly ci.yml older than WINDOW naming a test stays solely on the test track (zero gap and zero double triage)
+  const oldNight = {
+    runs: [
+      ci({
+        event: 'workflow_dispatch',
+        created_at: '2026-12-27T18:00:00Z',
+        updated_at: '2026-12-27T18:40:00Z',
+      }),
+    ],
+    jobs: { 1: [[HOST]] },
+    logs: { [HOST.name]: A },
+    tip: SHA,
+  };
+  assert.deepEqual(
+    await done(oldNight),
+    ['create Failing test: ATest > a'],
+    'nightly ci.yml outside 36h window without an issue creates Failing test, never Nightly: CI failed',
+  );
   assert.deepEqual(
     await done({
-      runs: [
-        ci({
-          event: 'workflow_dispatch',
-          created_at: '2026-12-27T18:00:00Z',
-          updated_at: '2026-12-27T18:40:00Z',
+      ...oldNight,
+      issues: [
+        issue({
+          title: 'Failing test: ATest > a',
+          body: `- [Check (host)](${jobUrl(1)}), attempt 1 of [CI #9](${url(1)}), 2026-12-27T18:35:00Z, ${SHA}`,
         }),
       ],
-      jobs: { 1: [[HOST]] },
-      logs: { [HOST.name]: A },
-      tip: SHA,
     }),
-    ['create Nightly: CI failed'],
-    'nightly ci.yml outside 36h window is still owned by Nightly: CI failed',
+    [],
+    'nightly ci.yml outside 36h window with open test issue does not open Nightly: CI failed',
+  );
+  assert.deepEqual(
+    await done({
+      ...oldNight,
+      issues: [
+        closed('2026-12-28T06:00:00Z', {
+          title: 'Failing test: ATest > a',
+          body: `- [Check (host)](${jobUrl(1)}), attempt 1 of [CI #9](${url(1)}), 2026-12-27T18:35:00Z, ${SHA}`,
+        }),
+      ],
+    }),
+    [],
+    'nightly ci.yml outside 36h window with closed test issue does not open Nightly: CI failed',
   );
 
-  // ReDoS resistance, Playwright newline guard, nested Gradle class ending in (Type)
+  // ReDoS resistance, Playwright newline guard, long parameterized row truncation, nested Gradle vs indexed row ending in ()
   const start = performance.now();
   const hostile = [
     `${'FAIL  '.repeat(2000)}${'x.test.'.repeat(2000)} y`,
     `${' '.repeat(32000)}1) a.spec.ts:1:1 › foo`,
     `  1) [unclosed\nstill] › e2e/shop.spec.ts:12:3 › suite › test`,
     'OrderTest > ship(Order) > rejects() FAILED',
+    `LongRowTest > parses(String) > [1] ${'x'.repeat(2500)} FAILED`,
+    'RowParenTest > parses(String) > [1] foo() FAILED',
+    'RowParenTest > parses(String) > [2] bar FAILED',
     ' FAIL  src/a.test.ts > prints FAIL  in output [ src/a.test.ts ]',
   ].join('\n');
   const parsed = failedTests(hostile);
@@ -2041,6 +2090,9 @@ test('closed writer link reopens, human reopen needs new cause, flake checks, pa
   );
   assert.deepEqual(parsed, [
     'OrderTest > ship(Order) > rejects',
+    'LongRowTest > parses',
+    'RowParenTest > parses',
     'src/a.test.ts > prints FAIL  in output',
+    'a.spec.ts > foo',
   ]);
 });

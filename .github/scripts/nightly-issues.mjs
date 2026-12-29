@@ -100,9 +100,12 @@ function gradleFailed(line) {
   const body = line.slice(0, -' FAILED'.length);
   const split = body.indexOf(' > ');
   if (split < 0) return undefined;
-  // A trailing `()` marks a zero-arg method (including under a nested class whose
-  // display name ends in `(Type)`): strip only that suffix.
-  if (body.endsWith('()')) return body.slice(0, -2);
+  // A trailing `()` marks a zero-arg method (including under a nested class
+  // whose display name ends in `(Type)`), unless the last segment is an indexed
+  // parameterised row (`[1] ...`). Custom unindexed row names ending in `()`
+  // remain ambiguous with nested classes.
+  const last = body.slice(body.lastIndexOf(' > ') + 3);
+  if (body.endsWith('()') && !/^\[\d+\]/.test(last)) return body.slice(0, -2);
   const rest = body.slice(split + 3).replace(GRADLE_PARAMS, '');
   return `${body.slice(0, split)} > ${rest}`;
 }
@@ -131,8 +134,12 @@ function vitestFailed(line) {
 }
 
 function playwrightFailed(line) {
-  const trimmed = line.trimStart().replace(/[ ─]+$/, '');
-  const match = PLAYWRIGHT_TEST.exec(trimmed);
+  const trimmed = line.trimStart();
+  if (!/^\d+\) /.test(trimmed)) return undefined;
+  let end = trimmed.length;
+  while (end > 0 && (trimmed[end - 1] === ' ' || trimmed[end - 1] === '─'))
+    end--;
+  const match = PLAYWRIGHT_TEST.exec(trimmed.slice(0, end));
   return match
     ? `${match[1]} > ${match[2].replaceAll(' › ', ' > ')}`
     : undefined;
@@ -153,7 +160,11 @@ export function failedTests(log) {
       const stamp = /^\uFEFF?\S+Z /.exec(after);
       if (stamp) text = after.slice(stamp[0].length);
     }
-    return text.length > MAX_LOG_LINE ? '' : text;
+    if (text.length > MAX_LOG_LINE) {
+      const half = MAX_LOG_LINE / 2;
+      return `${text.slice(0, half)} ${text.slice(-half)}`;
+    }
+    return text;
   });
   const byRunner = [[], [], [], []];
   for (let i = 0; i < lines.length; i++) {
@@ -279,13 +290,7 @@ async function failuresOf(run, github) {
   if (run.run_attempt === 1 && (pull || run.conclusion === 'success'))
     return [];
   const name = `[${plain(run.name)} #${run.run_number}](${run.html_url})`;
-  const failure = (
-    what,
-    job,
-    attempt,
-    stopped = false,
-    rerunPassed = false,
-  ) => {
+  const failure = (what, job, attempt, stopped = false, passedAttempt = 0) => {
     const failed = Date.parse(
       job?.completed_at ?? run.updated_at ?? run.created_at,
     );
@@ -294,7 +299,7 @@ async function failuresOf(run, github) {
       job,
       attempt,
       stopped,
-      rerunPassed,
+      passedAttempt,
       url: run.html_url,
       sha: run.head_sha,
       began: Date.parse(run.created_at),
@@ -310,20 +315,23 @@ async function failuresOf(run, github) {
   for (const [at, jobs] of attempts.entries())
     for (const job of jobs) {
       if (job.name === GATE || job.name === ADVISORY) continue;
-      const passed = attempts
+      const passedIndex = attempts
         .slice(at + 1)
-        .flat()
-        .some(
-          ({ name, conclusion }) =>
-            name === job.name && conclusion === 'success',
+        .findIndex(next =>
+          next.some(
+            ({ name, conclusion }) =>
+              name === job.name && conclusion === 'success',
+          ),
         );
+      const passedAttempt = passedIndex >= 0 ? at + 2 + passedIndex : 0;
+      const passed = passedAttempt > 0;
       // What a pull request breaks and mends itself is its own business.
       if (pull && !passed) continue;
       const stopped = await hung(job, github);
       if (!FAILED.has(job.conclusion) && !stopped) continue;
       const how = `${stopped ? ', stopped at its time limit' : ''}${passed ? ', passed on a re-run' : ''}`;
       const what = `[${plain(job.name)}](${job.html_url}), attempt ${at + 1} of ${name}${how}`;
-      failures.push(failure(what, job, at + 1, stopped, passed));
+      failures.push(failure(what, job, at + 1, stopped, passedAttempt));
     }
   // A job that hung turns the gate red as well, though GitHub calls it cancelled.
   const blamed =
@@ -455,11 +463,16 @@ async function sweepWorkflow(workflow, github) {
     if (!finished && all.length === 0) continue;
     // Whoever started a run sees it fail; it makes up for a night only when green.
     if (nightlyRuns([run]).length === 0 && all.length > 0) continue;
-    // What names a test inside WINDOW is the business of that test's issue.
-    const inWindow = Date.parse(run.created_at) >= now - WINDOW;
+    // What names a test is the business of that test's issue; hand older ci.yml
+    // nights on to sweepTests too so one owner decides whether it is already filed.
+    if (
+      workflow === CI &&
+      all.length > 0 &&
+      Date.parse(run.created_at) < now - WINDOW
+    )
+      github.extraCiRuns.push(run);
     const found = all.filter(
-      failure =>
-        workflow !== CI || !inWindow || github.titlesOf(failure).length === 0,
+      failure => workflow !== CI || github.titlesOf(failure).length === 0,
     );
     if (!latest) [latest, passed] = [run, found.length === 0];
     failures.push(...found);
@@ -529,10 +542,23 @@ async function passedIn(failures, from, to, { jobsOf, mains }) {
  */
 async function flakedBetween(failures, { jobsOf, mains }) {
   if (failures.length < 2) return false;
+  // Red, green and red again across attempts of one run proves a flake too.
+  for (const earlier of failures) {
+    if (!earlier.passedAttempt) continue;
+    if (
+      failures.some(
+        later =>
+          later.url === earlier.url &&
+          later.job.name === earlier.job.name &&
+          later.attempt > earlier.passedAttempt,
+      )
+    )
+      return true;
+  }
   const began = failures.map(it => it.began);
   const [first, last] = [Math.min(...began), Math.max(...began)];
   if (first === last) return false;
-  if (failures.some(it => it.began < last && it.rerunPassed)) return true;
+  if (failures.some(it => it.began < last && it.passedAttempt > 0)) return true;
   const names = new Set(failures.map(({ job }) => job.name));
   const between = mains.filter(({ created_at }) => {
     const at = Date.parse(created_at);
@@ -598,15 +624,21 @@ async function sweepTests(github) {
   const failures = new Map();
   const finished = new Map();
   const seenRuns = new Set();
+  const batches = [];
   for (const event of [
     'push&branch=main',
     'workflow_dispatch&branch=main',
     'pull_request',
   ]) {
-    const runs = await all(
-      `actions/workflows/${CI}/runs?event=${event}&created=${encodeURIComponent(`>=${since}`)}&per_page=100`,
-      'workflow_runs',
+    batches.push(
+      await all(
+        `actions/workflows/${CI}/runs?event=${event}&created=${encodeURIComponent(`>=${since}`)}&per_page=100`,
+        'workflow_runs',
+      ),
     );
+  }
+  batches.push(github.extraCiRuns);
+  for (const runs of batches) {
     for (const run of runs) {
       if (seenRuns.has(run.id)) continue;
       seenRuns.add(run.id);
@@ -759,6 +791,7 @@ export async function sweep({
     log,
     now,
     issues: [...issues.values()],
+    extraCiRuns: [],
     jobsOf,
     failuresOf: once(
       run => failuresOf(run, { first, jobsOf }),
