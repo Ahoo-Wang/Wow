@@ -2580,12 +2580,27 @@ test("a runner VM's startup script holds no registration, and asks the dispatche
   assert.match(
     script,
     new RegExp(
-      `-H "Authorization: Bearer \\$IDENTITY_TOKEN" '${REGISTRATION_URL.replaceAll('.', '\\.')}'`,
+      `-X POST -d '' \\\\\\n\\s+-H "Authorization: Bearer \\$IDENTITY_TOKEN" '${REGISTRATION_URL.replaceAll('.', '\\.')}'`,
     ),
   );
   // Fetched before the runner starts, and the runner is given what was fetched.
   assert.ok(script.indexOf('JIT_CONFIG=$(curl') < script.indexOf('./run.sh'));
   assert.match(script, /\.\/run\.sh --jitconfig '\$JIT_CONFIG'"$/m);
+  // Verify the $JIT_CONFIG shell guard rejects empty and quote-breaking payloads while accepting valid base64.
+  const guardMatch = /case "\$JIT_CONFIG" in[\s\S]*?esac/.exec(script);
+  assert.ok(guardMatch, 'expected $JIT_CONFIG validation case block');
+  for (const [value, expectedStatus] of [
+    ['', 1],
+    ["abc'$(id)", 1],
+    ['abc def', 1],
+    ['SlVTVC1PTkNF==', 0],
+  ]) {
+    const check = spawnSync('bash', ['-c', guardMatch[0]], {
+      env: { ...process.env, JIT_CONFIG: value },
+      encoding: 'utf8',
+    });
+    assert.equal(check.status, expectedStatus, `JIT_CONFIG=${JSON.stringify(value)}`);
+  }
   for (const registrationUrl of [
     undefined,
     '',
@@ -2656,6 +2671,8 @@ test("an identity token names a runner VM only when Google signed it for this au
     ],
     expired: [sign(identityClaims(name, { exp: NOW - 120 })), [jwk]],
     'issued later': [sign(identityClaims(name, { iat: NOW + 600 })), [jwk]],
+    'not yet valid (nbf)': [sign(identityClaims(name, { nbf: NOW + 600 })), [jwk]],
+    'non-numeric nbf': [sign(identityClaims(name, { nbf: null })), [jwk]],
     'another account': [
       sign(
         identityClaims(name, {
@@ -2688,6 +2705,8 @@ test("an identity token names a runner VM only when Google signed it for this au
     ],
     'no token': ['', [jwk]],
     'not a JWT': ['a.b', [jwk]],
+    'null header': ['bnVsbA.e30.AA', [jwk]],
+    'null claims': ['e30.bnVsbA.AA', [jwk]],
   };
   for (const [why, [token, keys]] of Object.entries(refused))
     assert.equal(verify(token, keys), null, why);
@@ -2770,6 +2789,27 @@ test('a registration is stored for one hour, read once and deleted, and not hand
   assert.ok(
     calls.every(call => call.includes(`/secrets`) && !call.includes('JIT')),
   );
+  // Overlapping takeRegistration calls both read before either deletes: only the winner of DELETE receives the payload.
+  await storeRegistration(config, 'tok', name, 'JIT-RACE', fetchImpl);
+  let readsDone = 0;
+  let releaseDeletes;
+  const bothRead = new Promise(resolve => {
+    releaseDeletes = resolve;
+  });
+  const racingFetch = async (url, init = {}) => {
+    const res = await fetchImpl(url, init);
+    if (String(url).includes(':access')) {
+      readsDone += 1;
+      if (readsDone === 2) releaseDeletes();
+      await bothRead;
+    }
+    return res;
+  };
+  const raceResults = await Promise.all([
+    takeRegistration(config, 'tok', name, racingFetch),
+    takeRegistration(config, 'tok', name, racingFetch),
+  ]);
+  assert.deepEqual(raceResults.sort(), ['JIT-RACE', null].sort());
   // A secret that stays after the read is not handed: the instance asks again.
   await storeRegistration(config, 'tok', name, 'JIT-THREE', fetchImpl);
   const undeletable = async (url, init = {}) =>
@@ -2929,6 +2969,40 @@ test("the dispatcher hands a launched runner VM its registration once, to that i
     });
     assert.equal(manager.secrets.size, 0);
     assert.equal((await register(fresh())).status, 404);
+    // Failed VM insert cleans up the registration secret so it does not linger.
+    const failBody = JSON.stringify({
+      action: 'queued',
+      repository: { full_name: 'Ahoo-Wang/Wow' },
+      workflow_job: {
+        id: 61009,
+        run_id: 61001,
+        workflow_name: 'CI',
+        head_branch: 'feature',
+        labels: ['gcp-c3d-16'],
+      },
+    });
+    const prevFetch = globalThis.fetch;
+    globalThis.fetch = async (url, init = {}) => {
+      if (String(url).includes('/instances') && (init.method ?? 'GET') === 'POST') {
+        return new Response('quota exceeded', { status: 503 });
+      }
+      return prevFetch(url, init);
+    };
+    try {
+      const failRes = await realFetch(`http://127.0.0.1:${port}/webhook`, {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          'x-github-event': 'workflow_job',
+          'x-hub-signature-256': `sha256=${crypto.createHmac('sha256', webhookSecret).update(failBody).digest('hex')}`,
+        },
+        body: failBody,
+      });
+      assert.equal(failRes.status, 500);
+      assert.equal(manager.secrets.size, 0);
+    } finally {
+      globalThis.fetch = prevFetch;
+    }
   } finally {
     globalThis.fetch = realFetch;
     await new Promise(resolve => server.close(resolve));

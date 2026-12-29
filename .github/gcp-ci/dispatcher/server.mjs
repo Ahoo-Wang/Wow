@@ -486,7 +486,7 @@ chown runner:runner "$RUNNER_DIR/.env"
 # The single-use registration, asked of the dispatcher with this instance's identity token: it is
 # in no metadata, and the dispatcher hands it once, to this instance alone.
 IDENTITY_TOKEN=$(curl -fsS -H 'Metadata-Flavor: Google' '${identityUrl}')
-JIT_CONFIG=$(curl -fsS --retry 5 --retry-delay 3 --retry-all-errors -X POST \\
+JIT_CONFIG=$(curl -fsS --retry 5 --retry-delay 3 --retry-all-errors -X POST -d '' \\
   -H "Authorization: Bearer $IDENTITY_TOKEN" '${registrationUrl}')
 unset IDENTITY_TOKEN
 case "$JIT_CONFIG" in
@@ -591,7 +591,6 @@ async function disableGcpRunnerVariables(config, token) {
   }
 }
 
-/** Fetch a GCP access token from the Cloud Run metadata server. */
 /** The prefix of every runner registration secret; the dispatcher's role reaches these alone. */
 export const REGISTRATION_SECRET_PREFIX = 'wow-ci-jit-';
 /** How long a registration no instance asked for lives before Secret Manager deletes it. */
@@ -652,7 +651,9 @@ export async function deleteRegistration(config, gcpToken, instanceName, fetchIm
 
 /**
  * The registration of [instanceName], read and then deleted, so it is handed once: `null` when there is none (never
- * stored, already handed, or expired). A secret that cannot be deleted is not handed: the instance asks again.
+ * stored, already handed, or expired). The DELETE is the atomic claim: if an overlapping request deleted the secret
+ * first (404), this request returns `null` rather than handing a duplicate; any other delete failure throws so the
+ * instance asks again.
  */
 export async function takeRegistration(config, gcpToken, instanceName, fetchImpl = fetch) {
   const id = registrationSecretId(instanceName);
@@ -662,8 +663,13 @@ export async function takeRegistration(config, gcpToken, instanceName, fetchImpl
   if (read.status === 404) return null;
   if (!read.ok) throw new Error(`reading the registration of ${instanceName} failed: ${read.status}`);
   const { payload } = await read.json();
-  if (!(await deleteRegistration(config, gcpToken, instanceName, fetchImpl))) {
-    throw new Error(`deleting the registration of ${instanceName} failed`);
+  const del = await fetchImpl(secretsUrl(config, `/${id}`), {
+    method: 'DELETE',
+    headers: { Authorization: `Bearer ${gcpToken}` },
+  });
+  if (del.status === 404) return null;
+  if (!del.ok) {
+    throw new Error(`deleting the registration of ${instanceName} failed: ${del.status}`);
   }
   return Buffer.from(payload?.data ?? '', 'base64').toString('utf8') || null;
 }
@@ -696,6 +702,16 @@ export function verifyInstanceIdentity(token, { config, audience, keys, nowSec =
   } catch {
     return null;
   }
+  if (
+    !header ||
+    typeof header !== 'object' ||
+    Array.isArray(header) ||
+    !claims ||
+    typeof claims !== 'object' ||
+    Array.isArray(claims)
+  ) {
+    return null;
+  }
   if (header.alg !== 'RS256') return null;
   const jwk = (keys ?? []).find(key => key.kid === header.kid && key.kty === 'RSA');
   if (!jwk) return null;
@@ -718,6 +734,8 @@ export function verifyInstanceIdentity(token, { config, audience, keys, nowSec =
     claims.aud !== audience ||
     !(Number(claims.exp) > nowSec - CLOCK_SKEW_SEC) ||
     !(Number(claims.iat) <= nowSec + CLOCK_SKEW_SEC) ||
+    (claims.nbf !== undefined &&
+      (typeof claims.nbf !== 'number' || !(claims.nbf <= nowSec + CLOCK_SKEW_SEC))) ||
     !config.runnerSaEmail ||
     claims.email !== config.runnerSaEmail ||
     claims.email_verified !== true ||
@@ -749,6 +767,7 @@ function googleKeys(fetchImpl = fetch) {
   };
 }
 
+/** Fetch a GCP access token from the Cloud Run metadata server. */
 async function getGcpAccessToken() {
   const res = await fetch(
     'http://metadata.google.internal/computeMetadata/v1/instance/service-accounts/default/token',
@@ -1325,7 +1344,8 @@ async function createRunnerVm(
   try {
     return await insertRunnerVm(config, gcpToken, { name, label, profile, tags, startupScript });
   } catch (err) {
-    // No instance of this name will ask for it: Secret Manager's TTL is the backstop when this fails too.
+    // Best-effort cleanup so unused secrets do not linger (if an ambiguous zone wait still booted a VM, it powers off
+    // cleanly on 404 and the reconciler relaunches the job; Secret Manager's 1h TTL is the backstop).
     await deleteRegistration(config, gcpToken, name).catch(() => false);
     throw err;
   }
