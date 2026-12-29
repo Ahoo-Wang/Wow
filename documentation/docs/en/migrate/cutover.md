@@ -125,7 +125,7 @@ Never begin writes with an unknown writer, unknown owner, or untested backup.
 
 Run an end-to-end rehearsal on isolated targets using production-sized data copies and record six pieces of evidence:
 
-1. `check` and `check --decode` passing on the production map (every 9.x event decodes under V10 models; `check --decode` fails until every unread field is read by a property or named in `@JsonIgnoreProperties` on its class);
+1. `check` and `check --decode` passing on the production map (every 9.x event decodes under V10 models; `check --decode` fails until every unread field is read by a property, removed in `@Upgrade`, named in `@JsonIgnoreProperties` on its class, or mapped through a V10 domain event composed with `lifecycle`);
 2. Interrupted `import` resumed without duplicates, plus a no-op second run;
 3. `compare` output with every difference kind explained and signed off;
 4. V10 services booted cleanly (isolated env with no inherited shared-infra vars, matching 9.x `TZ` if domain code uses local zone, all partitions acquired and held): verified command append at next version, state reads, queries, rebuilt projections, and imported parked entries;

@@ -192,12 +192,24 @@ internal object SnapshotTableClaims {
     }
 
     /**
-     * Whether [store] holds a snapshot of [type] that a rebuild is to write again: one marked stale, as an incomplete
-     * one is, whichever run wrote it, or one of another claim epoch than the table's.
+     * Whether [store] holds a snapshot of [model]'s type that a rebuild is to write again: one marked stale, as an
+     * incomplete one is, whichever run wrote it, or one of another claim epoch than the table's.
+     *
+     * Short-circuits in O(1) without scanning `rebuilds.pending` (and without touching absent collections/tables under
+     * `ddl: validate`) when no table record exists, when the table is already sealed (`!rebuilding`), or when a fresh
+     * epoch-1 claim for [model] has never been marked (`marks == 0`).
      */
-    suspend fun hasPending(store: SnapshotStore, type: AggregateType): Boolean {
+    suspend fun hasPending(store: SnapshotStore, model: AggregateModel<*>): Boolean {
+        val type = model.type
         val rebuilds = store.rebuilds
-        return rebuilds.pending(type, epoch = rebuilds.table(type)?.epoch ?: 0, limit = 1).isNotEmpty()
+        val table = rebuilds.table(type) ?: return false
+        if (!table.rebuilding) return false
+        val cleanFirstClaim = table.epoch == 1 &&
+            table.marks == 0L &&
+            table.revision == model.stateRevision &&
+            table.accessSchema == AccessSchema.of(model)
+        if (cleanFirstClaim) return false
+        return rebuilds.pending(type, epoch = table.epoch, limit = 1).isNotEmpty()
     }
 
     private fun requireNotRemoved(type: AggregateType, table: SnapshotTable) {

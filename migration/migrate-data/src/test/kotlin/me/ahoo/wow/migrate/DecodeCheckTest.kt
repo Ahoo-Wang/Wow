@@ -263,7 +263,59 @@ class DecodeCheckTest {
                     )
                     .doesNotContain("name it in @JsonIgnoreProperties on its class")
             }
+
+            // No separate @JsonIgnoreProperties advice since lifecycle events are framework classes.
         }
+
+    @Test
+    fun `OwnerTransferred and SpaceTransferred extra fields include required lifecycle fields in advice`() = runTest {
+        val last = NineXExample.stream("order-stream-v4.json")
+        listOf(
+            Triple("order_owner_moved", Lifecycle.OWNER_TRANSFERRED, "ownerId" to """{"ownerId":"u2","note":"x"}""") to
+                """"lifecycle": { "to": "${Lifecycle.OWNER_TRANSFERRED}", "fields": { "<9.x field>": "ownerId" } }""",
+            Triple("order_space_moved", Lifecycle.SPACE_TRANSFERRED, "spaceId" to """{"spaceId":"s2","note":"x"}""") to
+                """"lifecycle": { "to": "${Lifecycle.SPACE_TRANSFERRED}", "fields": { "<9.x field>": "spaceId" } }""",
+        ).forEach { (eventSpec, expectedSnippet) ->
+            val (fromName, toLifecycle, fieldAndBody) = eventSpec
+            val (requiredField, bodyJson) = fieldAndBody
+            val transferred = last.copy(
+                id = "$fromName-stream",
+                version = last.version + 1,
+                commandId = "cmd-$fromName",
+                requestId = "req-$fromName",
+                events = listOf(
+                    NineXEvent(
+                        "ev-$fromName",
+                        fromName,
+                        NineXStream.DEFAULT_REVISION,
+                        WowJson.mapper.readTree(bodyJson),
+                    ),
+                ),
+            )
+            val transferMap = NineXExample.map.copy(
+                aggregates = NineXExample.map.aggregates.map { aggregate ->
+                    if (aggregate.source() != order) {
+                        aggregate
+                    } else {
+                        aggregate.copy(
+                            events = aggregate.events + EventMapping(
+                                fromName,
+                                to = toLifecycle,
+                                fields = mapOf(requiredField to requiredField),
+                            ),
+                        )
+                    }
+                },
+            )
+            decoding(
+                InMemoryNineXEventSource(NineXExample.streams() + transferred),
+                MigrationPlan(transferMap, NineXExample.manifest),
+            ).check(order).also {
+                it.passed.assert().isFalse()
+                it.unreadProblems.single().assert().contains(expectedSnippet)
+            }
+        }
+    }
 
     /** A class that has the keys of a map as its fields leaves out as many names as the map has keys. */
     @Test

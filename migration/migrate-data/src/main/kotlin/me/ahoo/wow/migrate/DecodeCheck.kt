@@ -19,11 +19,7 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
-import me.ahoo.wow.api.lifecycle.AggregateDeleted
-import me.ahoo.wow.api.lifecycle.AggregateRestored
 import me.ahoo.wow.api.lifecycle.Lifecycle
-import me.ahoo.wow.api.lifecycle.OwnerTransferred
-import me.ahoo.wow.api.lifecycle.SpaceTransferred
 import me.ahoo.wow.kernel.AggregateModel
 import me.ahoo.wow.kernel.EventCodec
 import me.ahoo.wow.kernel.FailureReasons
@@ -76,7 +72,7 @@ internal class UnreadFields(private val hasAccess: Boolean = false) {
         fields.forEach { field ->
             val name = "${field.owner.name}.${field.name}"
             when {
-                field.owner in LIFECYCLE_EVENTS -> {
+                field.owner in Lifecycle.EVENTS.values -> {
                     lifecycle.add(name)
                     if (lifecycleEvent == null) lifecycleEvent = recordName
                 }
@@ -112,7 +108,7 @@ internal class UnreadFields(private val hasAccess: Boolean = false) {
                     "${lifecycle.render()}. The import stores them whole, but unread fields leave snapshot tables " +
                     "rebuilding (Wow-Freshness: rebuilding)$accessClause until resolved. Because $target is Wow's " +
                     "own lifecycle class, map the 9.x event to a V10 domain event class (reading the fields or naming " +
-                    "them in @JsonIgnoreProperties) composed with \"lifecycle\": { \"to\": \"$target\" }.",
+                    "them in @JsonIgnoreProperties) composed with ${lifecycleSnippet(target)}.",
             )
         }
     }.joinToString("\n")
@@ -136,12 +132,16 @@ internal class UnreadFields(private val hasAccess: Boolean = false) {
 
     private companion object {
         const val MAX_NAMES = 128
-        val LIFECYCLE_EVENTS: Set<Class<*>> = setOf(
-            AggregateDeleted::class.java,
-            AggregateRestored::class.java,
-            OwnerTransferred::class.java,
-            SpaceTransferred::class.java,
-        )
+
+        fun lifecycleSnippet(target: String): String {
+            val required = LifecycleMapping.REQUIRED[target].orEmpty()
+            return if (required.isEmpty()) {
+                """"lifecycle": { "to": "$target" }"""
+            } else {
+                val fields = required.sorted().joinToString { """"<9.x field>": "$it"""" }
+                """"lifecycle": { "to": "$target", "fields": { $fields } }"""
+            }
+        }
     }
 }
 

@@ -16,14 +16,20 @@ package me.ahoo.wow.migrate
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
+import me.ahoo.wow.api.aggregate.AggregateRef
+import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.manifest.AccessAttributeManifest
 import me.ahoo.wow.manifest.copyWith
 import me.ahoo.wow.migrate.example.CartItem
 import me.ahoo.wow.migrate.example.NineXExample
 import me.ahoo.wow.runtime.access.AccessSchema
 import me.ahoo.wow.spi.json.WowJson
+import me.ahoo.wow.spi.snapshot.PendingSnapshot
+import me.ahoo.wow.spi.snapshot.SnapshotRebuildStore
+import me.ahoo.wow.spi.snapshot.SnapshotStore
 import org.junit.jupiter.api.Test
 import tools.jackson.databind.node.ObjectNode
+import java.util.concurrent.atomic.AtomicInteger
 
 /** What a snapshot run says of the snapshots it computed without a field of their events. */
 internal class IncompleteSnapshotsTest : MigrateDataFixtures() {
@@ -187,5 +193,99 @@ internal class IncompleteSnapshotsTest : MigrateDataFixtures() {
             warnings.assert().hasSize(2)
             warnings.first().assert().contains("example-service.cart", "@Access", "coupon")
             warnings.last().assert().contains(cartType.toString(), "already recorded as completed", "wow.access")
+        }
+
+    @Test
+    fun `clean runs and absent tables skip rebuilds pending scan in O(1)`(): Unit = runBlocking {
+        val pendingCalls = AtomicInteger(0)
+        val countingStore = object : SnapshotStore by store {
+            override val rebuilds: SnapshotRebuildStore = object : SnapshotRebuildStore by store {
+                override suspend fun pending(
+                    type: AggregateType,
+                    epoch: Int,
+                    after: AggregateRef?,
+                    limit: Int,
+                ): List<PendingSnapshot> {
+                    pendingCalls.incrementAndGet()
+                    return store.pending(type, epoch, after, limit)
+                }
+            }
+        }
+        val order = NineXAggregate("example-service", "order")
+        val initial = InMemoryNineXEventSource(NineXExample.streams())
+        val checkpoints = InMemoryCheckpointRepository()
+        EventStreamImporter(initial, NineXExample.plan, { log }, checkpoints).also {
+            it.importAll(order)
+            it.importAll(cart)
+        }
+        val models = MigrationModels(listOf(NineXExample.orderModel, NineXExample.cartModel))
+        val writer = SnapshotWriter(initial, NineXExample.plan, models, { log }, { countingStore }, checkpoints)
+
+        // Clean Run 1 and clean catch-up Run 2 never scan rebuilds.pending.
+        writer.recordWalks(listOf(writer.writeAll(order), writer.writeAll(cart)))
+        writer.recordWalks(listOf(writer.writeAll(order), writer.writeAll(cart)))
+        pendingCalls.get().assert().isEqualTo(0)
+
+        // Absent table (e.g. empty/excluded aggregate under ddl: validate) never touches rebuilds.pending.
+        val emptyStore = me.ahoo.wow.kernel.memory.InMemorySnapshotStore()
+        val emptyCounting = object : SnapshotStore by emptyStore {
+            override val rebuilds: SnapshotRebuildStore = object : SnapshotRebuildStore by emptyStore {
+                override suspend fun pending(
+                    type: AggregateType,
+                    epoch: Int,
+                    after: AggregateRef?,
+                    limit: Int,
+                ): List<PendingSnapshot> {
+                    pendingCalls.incrementAndGet()
+                    return emptyStore.pending(type, epoch, after, limit)
+                }
+            }
+        }
+        SnapshotTableClaims.hasPending(emptyCounting, NineXExample.cartModel).assert().isFalse()
+        pendingCalls.get().assert().isEqualTo(0)
+    }
+
+    @Test
+    fun `open in-progress walk is not falsely warned as already completed, and pending warning covers epoch bumps`(): Unit =
+        runBlocking {
+            val order = NineXAggregate("example-service", "order")
+            val regionPlan = regionPlan()
+            val checkpoints = InMemoryCheckpointRepository()
+            val initial = InMemoryNineXEventSource(NineXExample.streams())
+            EventStreamImporter(initial, regionPlan, { log }, checkpoints).also {
+                it.importAll(order)
+                it.importAll(cart)
+            }
+            val regionModel = NineXExample.cartModelWithRegion { "east" }
+            val regionModels = MigrationModels(listOf(NineXExample.orderModel, regionModel))
+            val reported = mutableListOf<String>()
+            fun regionWriter(fp: String) = SnapshotWriter(
+                initial,
+                regionPlan,
+                regionModels,
+                { log },
+                { store },
+                checkpoints,
+                report = reported::add,
+                fingerprint = fp,
+            )
+
+            // Run 1 writes cleanly; simulate a V10 node holding an open (incomplete) walk for the same schema.
+            regionWriter("fp-1").also { w ->
+                w.writeAll(order)
+                w.writeAll(cart)
+            }
+            val importing = checkNotNull(log.accessWalks.walk(cartType))
+            val openWalk = importing.claimed(AccessSchema.of(regionModel), emptyMap(), completed = false)
+            log.accessWalks.replace(cartType, importing, openWalk).assert().isTrue()
+
+            // Run 2 with new fingerprint bumps epoch to 2 (pending rows without unread fields).
+            reported.clear()
+            regionWriter("fp-2").also { w -> w.recordWalks(listOf(w.writeAll(order), w.writeAll(cart))) }
+
+            reported.any { it.startsWith("WARNING $cartType:") && "check --decode" in it }.assert().isTrue()
+            reported.none { "already recorded as completed" in it }.assert().isTrue()
+            IncompleteSnapshots.completedWalkWarning(cartType, "region:string", incomplete = 0L).assert()
+                .contains("claim epoch change", "wow.access").doesNotContain("without fields")
         }
 }

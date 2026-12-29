@@ -135,7 +135,7 @@ Job 重试策略可依据退出码：校验失败、参数错误与比对差异�
 - **V10 不读取的字段（`check --decode`）。** 对读得出的事件，`check --decode` 还会列出 V10 模型中没有任何类读取的字段，`@Upgrade` 留下的也包括在内：每个 9.x 事件类型按类别打印一行 `PROBLEM decode:`，每个字段连同它的类只列一次，并且检查失败（退出码 `1`）。导入会完整保存载荷，具体后果视记录而定：
   - *当前修订号事件：* 缺少字段算出的状态是不完整的，快照表一直处于重建中（查询答复 `Wow-Freshness: rebuilding`）；若类型声明了 `@Access` 属性，还会暂不推导 `@Access` 属性（[写入快照](#_6-write-the-snapshots)）。
   - *旧修订号 `@Upgrade` 留下的字段：* 重放升级旧记录时不会把快照标为不完整，快照按完整计，但每次读取都会静默丢弃这些多余字段的值。请在 `@Upgrade` 中移除该字段、增加读取它的属性，或在对应类上用 `@JsonIgnoreProperties("field")` 点名。
-  - *直接映射到 `wow.lifecycle.*` 事件且带多余字段：* Wow 自带的生命周期事件类无法自行加注解——请改为将该 9.x 事件映射到 V10 领域事件类（读取这些字段或在类上用 `@JsonIgnoreProperties` 点名），再用 `lifecycle: { "to": "wow.lifecycle.<Event>" }` 组合生命周期事件。
+  - *直接映射到 `wow.lifecycle.*` 事件且带多余字段：* Wow 自带的生命周期事件类无法自行加注解——请改为将该 9.x 事件映射到 V10 领域事件类（读取这些字段或在类上用 `@JsonIgnoreProperties` 点名），再用 `lifecycle: { "to": "wow.lifecycle.<Event>" }` 组合生命周期事件（映射到 `OwnerTransferred` 时附加 `"fields": { "<9.x 字段>": "ownerId" }`，映射到 `SpaceTransferred` 时附加 `"fields": { "<9.x 字段>": "spaceId" }`）。
 
   导入之前逐个决定：在类上增加一个读取它的属性、在 `@Upgrade` 中移除它，或者在那个类上用 `@JsonIgnoreProperties("field")` 点名它；点名后它不再列出，这个名称以后也不会被挪作他用（[放弃或重命名字段](../guide/event-evolution#a-field-given-up-or-renamed)）。`@JsonIgnoreProperties(ignoreUnknown = true)` 没有点名任何字段，所以仍会列出。有两种字段 Jackson 不会说明，需要自己查找：V10 的类改为计算得出的属性在 9.x 存储的值；以及通过构造函数读取的类中，与 `@JsonUnwrapped` 成员并列的字段。
 - **9.x 代码已删除的历史。** 按事件当年实际产生的作用映射（`draft-map` 无法自动分辨）：

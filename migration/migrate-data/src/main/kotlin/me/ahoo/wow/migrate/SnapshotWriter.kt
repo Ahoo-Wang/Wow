@@ -450,7 +450,7 @@ internal class SnapshotWriter(
     private suspend fun recordWalk(type: AggregateType, done: List<SnapshotProgress>) {
         val model = models.of(type)
         val incomplete = done.sumOf { it.incomplete }
-        val hasPending = incomplete > 0L || SnapshotTableClaims.hasPending(storeOf(type.context), type)
+        val hasPending = incomplete > 0L || SnapshotTableClaims.hasPending(storeOf(type.context), model)
         IncompleteSnapshots.pendingWarning(type, model.accessAttributes.isNotEmpty(), incomplete, hasPending)
             ?.let(report)
         val walks = logOf(type.context).accessWalks ?: return
@@ -461,7 +461,7 @@ internal class SnapshotWriter(
         val walked = done.sumOf { it.written + it.skipped }
         // In place of the walk the import claimed ([IMPORTING]), or of none.
         val current = walks.walk(type)
-        if (withholdWalkCompletion(type, current, schema, openBecause(model, incomplete, hasPending))) {
+        if (withholdWalkCompletion(type, current, schema, incomplete, openBecause(model, incomplete, hasPending))) {
             return
         }
         val next = when {
@@ -488,6 +488,7 @@ internal class SnapshotWriter(
         type: AggregateType,
         current: AccessWalk?,
         schema: String,
+        incomplete: Long,
         openReason: String?,
     ): Boolean {
         if (openReason == null) return false
@@ -495,12 +496,8 @@ internal class SnapshotWriter(
             report("$type: its access walk is left open for the V10 nodes, as $openReason.")
             return true
         }
-        if (current.schema == schema) {
-            report(
-                "WARNING $type: its access walk was already recorded as completed for the schema [$schema], so it " +
-                    "stays completed, even though $openReason: unstamped streams are left to the wow.access " +
-                    "subscription once V10 nodes read every field.",
-            )
+        if (current.schema == schema && current.completed) {
+            report(IncompleteSnapshots.completedWalkWarning(type, schema, incomplete))
             return true
         }
         return false

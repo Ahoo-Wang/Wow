@@ -71,7 +71,7 @@ internal class IncompleteSnapshots {
         /** What the kernel names in place of the fields of a state that lacks too many to name. */
         private const val MANY = "*"
 
-        /** Warning when this run wrote no incomplete snapshot itself, yet pending rows from an earlier run remain. */
+        /** Warning when this run wrote no incomplete snapshot itself, yet pending rows remain in the table. */
         fun pendingWarning(
             type: AggregateType,
             hasAccess: Boolean,
@@ -80,9 +80,22 @@ internal class IncompleteSnapshots {
         ): String? {
             if (incomplete != 0L || !hasPending) return null
             val access = if (hasAccess) ", and @Access attributes may remain withheld," else ""
-            return "WARNING $type: its snapshot table still holds pending snapshots from an earlier run. " +
-                "The snapshot table stays rebuilding: true (Wow-Freshness: rebuilding)$access until V10 nodes " +
-                "rewrite them."
+            return "WARNING $type: its snapshot table holds pending snapshots (from an earlier run or a claim epoch " +
+                "change). The snapshot table stays rebuilding: true (Wow-Freshness: rebuilding)$access until any " +
+                "unread fields are resolved (check with migrate-data check --decode) and V10 nodes rewrite them."
+        }
+
+        /** Warning when an already-completed access walk cannot be reopened while incomplete or pending rows exist. */
+        fun completedWalkWarning(type: AggregateType, schema: String, incomplete: Long): String {
+            val detail = if (incomplete > 0L) {
+                "$incomplete of its snapshots were computed without fields that no class of its model reads: " +
+                    "unstamped streams are left to the wow.access subscription once V10 nodes read every field"
+            } else {
+                "its snapshot table holds pending snapshots (from an earlier run or a claim epoch change): " +
+                    "any unstamped streams are left to the wow.access subscription once V10 nodes rewrite them"
+            }
+            return "WARNING $type: its access walk was already recorded as completed for the schema [$schema], so it " +
+                "stays completed, even though $detail."
         }
     }
 }
