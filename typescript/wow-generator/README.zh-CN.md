@@ -138,7 +138,7 @@ pnpm exec wow-generator generate \
 
 次版本可能改变什么，见[兼容性与版本](https://wow.ahoo.me/zh/typescript/compatibility#versions)。在应用中用 `save-prefix=~` 或 `--save-exact` 让 Wow 包停在同一个次版本上，见[版本范围](https://wow.ahoo.me/zh/typescript/compatibility#version-ranges)。`wow-client` 须与生成器的次版本一致。
 
-若将生成的客户端打包为供多个前端应用复用的共享 npm 库，应在 `peerDependencies` 中将 `@ahoo-wang/wow-client` 声明为次版本兼容范围——预发布期间用 `>=10.0.0-rc.36 <10.1.0`，10.0.0 GA 后用 `~10.0.0`——而不要写死精确版本，也不要使用插入符范围（`^10.0.0` 会接受与生成客户端时不同的次版本）。仅在 `devDependencies` 中固定 `@ahoo-wang/wow-generator` 与 `@ahoo-wang/wow-client` 的精确版本，以保证重新生成与编译可复现，同时避免前端应用升级到更新的预发布或补丁版本时触发 unmet peer 警告。
+若将生成的客户端打包为供多个前端应用复用的共享 npm 库，应在 `peerDependencies` 中将 `@ahoo-wang/wow-client` 声明为次版本兼容范围——预发布期间用 `>=10.0.0-rc.37 <10.1.0`，10.0.0 GA 后用 `~10.0.0`——而不要写死精确版本，也不要使用插入符范围（`^10.0.0` 会接受与生成客户端时不同的次版本）。仅在 `devDependencies` 中固定 `@ahoo-wang/wow-generator` 与 `@ahoo-wang/wow-client` 的精确版本，以保证重新生成与编译可复现，同时避免前端应用升级到更新的预发布或补丁版本时触发 unmet peer 警告。
 
 需要 Node 22.12 或更高版本，以及 TypeScript 6 或更高版本：CI 测试 6.0 到最新的 7.x。本包只发布 ES 模块；Node.js 22.12+ 上的 CommonJS 代码仍可通过 `require()` 加载。
 
