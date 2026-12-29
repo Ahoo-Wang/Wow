@@ -475,6 +475,7 @@ class PartialStateWalkTest : AccessWalkingFixtures() {
                     Level.WARN to "15m",
                 )
                 logged.messages.last().assert().contains("The rest is stamped")
+                logged.messages.last().assert().contains("Moved:${Moved::class.java.name}.effective")
             }
             rollout.staysBeforeThePartial()
             rollout.older.pending(type).assert().isTrue()

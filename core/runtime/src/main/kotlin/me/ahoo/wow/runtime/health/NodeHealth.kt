@@ -80,6 +80,8 @@ import kotlin.time.Duration.Companion.seconds
  *   stop the node from serving.
  * - `schedules`: unknown non-sharded `@OnSchedule` jobs whose ticks this node keeps retrying (`unknownJobs`,
  *   `<context>.<job>`, [SchedulesHealth]); `DEGRADED` while any is present, never `DOWN` and never part of readiness.
+ * - `maintenance`: the snapshot tables whose incomplete snapshots this node keeps leaving to a node of a newer release
+ *   ([MaintenanceHealth]); `DEGRADED` while there is one, never `DOWN` and never part of readiness.
  * - `loops`: the background loops whose rounds have failed for [HealthOptions.storeDownAfter] with none that worked
  *   between them, though the stores may answer their probes ([LoopsHealth]); `DEGRADED` while there is one, never
  *   `DOWN` and never part of readiness.
@@ -252,6 +254,7 @@ class NodeHealth(
             topics(),
             subscriptions(),
             schedules(),
+            MaintenanceHealth.of(node),
             LoopsHealth.of(node.fatals, options),
             executor(),
             liveness()
@@ -551,6 +554,7 @@ class NodeHealth(
         const val TOPICS: String = "topics"
         const val SUBSCRIPTIONS: String = "subscriptions"
         const val SCHEDULES: String = "schedules"
+        const val MAINTENANCE: String = "maintenance"
         const val LOOPS: String = "loops"
         const val EXECUTOR: String = "executor"
         const val LEASE_STORE: String = "leaseStore"

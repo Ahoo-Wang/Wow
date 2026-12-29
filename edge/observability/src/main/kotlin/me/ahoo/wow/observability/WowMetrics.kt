@@ -283,6 +283,14 @@ object WowMetrics {
         values = mapOf(REASON to SnapshotRejected.Reason.entries.map { it.value }),
     )
 
+    val SNAPSHOT_INCOMPLETE: MetricSpec = MetricSpec.gauge(
+        "wow.snapshot.incomplete",
+        "The incomplete snapshots of an aggregate type in a store that this node's rebuild left to a node of a " +
+            "newer release, because their events hold fields this node's classes do not know. Removed once the table " +
+            "seals.",
+        tags = listOf(CONTEXT, AGGREGATE, STORE),
+    )
+
     val FENCE_NOTICES: MetricSpec = MetricSpec.counter(
         "wow.cluster.fence.notices",
         "The lease groups this node fenced, its reconcile having finished no step for the reconcile timeout, so it left " +
@@ -553,7 +561,7 @@ object WowMetrics {
         ROUTE_READS, COMMAND_TOPIC_MISMATCHES, WAIT_TIMEOUTS, SIGNAL_DROPS,
         EXECUTOR_IN_FLIGHT, EXECUTOR_LANES, APPEND_QUEUE_DEPTH, TAIL_READS, STATE_CACHE_LOOKUPS, STATE_CACHE_EVICTIONS,
         STATE_CACHE_INVALIDATIONS, SHARED_STATE_REBUILDS, SHARED_STATE_REBUILD_WAIT, STORE_FALLBACKS,
-        SNAPSHOT_LOAD_DURATION, SNAPSHOT_REJECTIONS, FENCE_NOTICES,
+        SNAPSHOT_LOAD_DURATION, SNAPSHOT_REJECTIONS, SNAPSHOT_INCOMPLETE, FENCE_NOTICES,
         PEER_BYPASS_NOTICES, RESERVATION_LOSSES, ACCESS_STAMPED, ACCESS_STAMP_DURATION,
         ACCESS_WALKED, MAINTENANCE_SKIPPED, ACCESS_WALK_PENDING, ACCESS_WALK_WALKED,
         SUBSCRIPTION_LAG, POSITION, BACKLOG, PROGRESS, STALLED, PARKED_AGGREGATES,

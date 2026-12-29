@@ -19,6 +19,7 @@ outline: deep
 | `wow.subscription.paused.partitions > 0` | 订阅日志；`/actuator/health` 订阅详情 | 定位宕机的存储或下游服务，恢复后分区自动续跑 → [订阅对每个聚合都停下了](#a-subscription-stops-for-every-aggregate) |
 | `wow.subscription.stalled > 0` | `GET /wow/ops/subscriptions`（`stalled`）；节点 `WARN` 日志 | 按日志中的聚合 ID 追踪卡住的外部调用，检查超时与中断处理 → [订阅在某个分区停滞](#a-subscription-is-stalled-in-a-partition) |
 | `wow.subscription.backlog` 持续攀升 | `GET /wow/ops/subscriptions`（`failing`、`throttled`）；`wow.subscription.throttled.partitions` | 检查是否存在 `remedy` 人工项、慢下游或缺失索引，必要时扩容节点 → [订阅落后](#a-subscription-falls-behind) |
+| 发布结束后 `wow.snapshot.incomplete > 0`，或 `maintenance` 健康 `DEGRADED` | `/actuator/health/wow`（`maintenance` 的 `fields`）；节点日志 `leaves … snapshots to a node of a newer release` | 核对所列事件字段是否存有值；前滚到会读它们的版本，或用 `@JsonIgnoreProperties` 点名放弃 → [不完整快照导致快照表持续重建](#incomplete-snapshots-keep-a-table-rebuilding) |
 | `ownership` 健康 `DOWN` 或分区无属主 | `/actuator/health`（`ownership.leaseStore`）；节点 `WARN` 日志 | 检查节点间内部端口连通性（`wow.node.address`）或租约存储健康 → [分区没有属主](#a-partition-has-no-owner) / [租约存储失败](#the-lease-store-fails) |
 | 跨上下文 Kafka 主题断档或解码失败 | `wow.subscription.offset.gaps`；`wow.subscription.undecodable.messages` | 调高保留期、同步对端 API 版本或用前缀隔离主题 → [另一个上下文的主题](#a-topic-of-another-context) |
 | 节点运行期间命令主题增加了分区或被删除 | `wow.command.topic.mismatches`；`topics` 健康为 `DEGRADED`，且 `partitions` ≠ `expectedPartitions` | 不要重启节点，否则它们会拒绝启动。先停止发送方，再移动没有节点读取的命令 → [恢复被扩容的命令主题](./kafka#recover-a-grown-command-topic) |
@@ -132,6 +133,21 @@ outline: deep
 健康详情列在 `failing` 下的分区完全未在消费：查看订阅日志，读取恢复后会自动续跑。若包含 `remedy` 字段，则需要人工介入（例如日志恢复后清理残留的 Redis 状态视图缓存键，见[恢复之后](../guide/extensions/cocache#after-a-restore)）。
 
 健康项列在 `waiting` 下的日志分区已落后于日志头部且无在途条目满一分钟：尾读停在缺失的序号，或未记入 `wow_log_aggregate` 的日志表或集合上。查看节点写明分区与序号的警告（[尾随停在没有块持有的序号上](./mongodb#a-tail-that-waits-at-a-sequence-no-block-holds)、[管理 schema](./postgresql#manage-the-schema)）。
+
+## 不完整快照导致快照表持续重建 {#incomplete-snapshots-keep-a-table-rebuilding}
+
+节点的类不认识已存事件的某个字段时，会略过它计算状态，并把快照标为不完整。只有认识该字段的节点才会重写它，在此之前快照表一直处于重建中（`Wow-Freshness: rebuilding`）。滚动升级期间，新版本节点会自动完成重写。全量回滚之后，或导入的字段没有任何版本读取时，没有节点能重写，三个信号会一直存在：
+
+- `wow.snapshot.incomplete > 0`：按聚合与存储统计这样的快照。
+- `maintenance` 健康在本节点两次尝试之间的等待达到 15 分钟后变为 `DEGRADED`，并在 `fields` 中列出不认识的字段，各写作 `<Event>:<class>.<field>`。
+- 节点日志重复打印 `The rebuild of … leaves … snapshots to a node of a newer release`，写明同样的字段，此后为 `WARN` 级别。
+
+事件日志仍保有每个值。先在该类型的已存事件中核对所列的每个字段是否存有非空值，再决定：
+
+- **这些值有用：** 前滚到事件类会读取该字段的版本。它的节点会自动重写快照并让表收尾。
+- **不再有版本要读该字段：** 在字段名所示的类上用 `@JsonIgnoreProperties("field")` 点名放弃它，然后重新部署。随后的维护轮次会让表收尾。
+
+`fields: many` 表示不同的字段超过 128 个，通常是某个类把映射的键当作字段来读：请改用 `Map` 属性读取它们。
 
 ## 分区没有属主 {#a-partition-has-no-owner}
 

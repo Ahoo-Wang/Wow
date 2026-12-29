@@ -67,6 +67,9 @@ import kotlin.time.DurationUnit
  *   node last read its log ([me.ahoo.wow.runtime.access.AccessWalking.ownWalk]); while the log records another
  *   schema's walk, which it keeps while a node of that schema is left, 1 and 0. Every node reads the one record, so
  *   each node of one schema reports the same.
+ * - [WowMetrics.SNAPSHOT_INCOMPLETE], per context, aggregate type and store: the incomplete snapshots this node's
+ *   rebuild left to a node of a newer release when it last tried
+ *   ([me.ahoo.wow.runtime.snapshot.SnapshotMaintenance.leftAlone]), and no series for a table it left none in.
  *
  * A gauge a sample no longer takes (a partition handed off to another node, the parked count of a node that no
  * longer reports it) is removed from [meters], so it does not report its last value forever. One whose subject is
@@ -123,6 +126,10 @@ class NodeMetrics(
             taken += gauge(WowMetrics.TIMER_OVERDUE, tags, overdue.toDouble(DurationUnit.SECONDS))
         }
         node.contexts.values.mapNotNull(ContextNode::accessWalking).forEach { walks(it, taken) }
+        node.contexts.values.mapNotNull(ContextNode::snapshotMaintenance).flatMap { it.leftAlone() }.forEach { table ->
+            val tags = WowMetrics.SNAPSHOT_INCOMPLETE.tagsOf(table.type.context, table.type.name, table.store)
+            taken += gauge(WowMetrics.SNAPSHOT_INCOMPLETE, tags, table.incomplete.toDouble())
+        }
         val paused = node.pauses.paused().groupingBy { subscriptionTags(it.group, it.subscription) }.eachCount()
         val throttled = node.throttled.groupingBy { subscriptionTags(it.group, it.subscription) }.eachCount()
         val failing = node.failing.entries.associate { (key, partitions) ->

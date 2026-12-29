@@ -186,6 +186,9 @@ class SnapshotMaintenance(
     /** The table records last seen, by store and aggregate type. */
     fun tables(): Map<Pair<String, AggregateType>, SnapshotTable> = tables.toMap()
 
+    /** The tables whose incomplete snapshots this node leaves to a node of a newer release. */
+    fun leftAlone(): List<LeftAloneTable> = rebuilds.leftAlone()
+
     /** The snapshot store names managed by this maintenance. */
     internal fun stores(): Set<String> = stored.keys
 
@@ -471,14 +474,10 @@ class SnapshotMaintenance(
         val revision = revisionOf(type)
         val schema = accessSchemas.getValue(type)
         val storeRebuilds = rebuildsOf(store)
-        val recorded = claimLoop(store, type, revision, schema, storeRebuilds)
-        val claimed = generations.claimed(store, type, storeRebuilds, recorded)
-        epochs.learn(store to type, claimed.epoch, matchesModel(type, claimed))
-        tables.see(store to type, claimed)
+        val table = claimLoop(store, type, revision, schema, storeRebuilds)
+        val claimed = generations.claimed(store, type, storeRebuilds, table)
+        recorded(store, type, claimed)
         generations.seen(store, type, claimed, round)
-        if (claimed.removed) {
-            generations.removed(store, type, claimed)
-        }
         return claimed
     }
 
@@ -493,6 +492,7 @@ class SnapshotMaintenance(
             val table = storeRebuilds.table(type)
             if (table == null) {
                 tables.remove(store to type)
+                rebuilds.settled(store, type)
                 storeRebuilds.prepare(type)
                 val fill = firstFill(store, type)
                 val first = SnapshotTable(
@@ -529,9 +529,12 @@ class SnapshotMaintenance(
             backfills.firstFill(store)
         }
 
+    /** Notes [type]'s [table] in [store], which is left alone no more once it is not this node's to rebuild. */
     private fun recorded(store: String, type: AggregateType, table: SnapshotTable) {
-        epochs.learn(store to type, table.epoch, matchesModel(type, table))
+        val own = matchesModel(type, table)
+        epochs.learn(store to type, table.epoch, own)
         tables.see(store to type, table)
+        if (!own || !table.rebuilding || table.removed) rebuilds.settled(store, type)
         if (table.removed) {
             generations.removed(store, type, table)
         }
@@ -539,7 +542,7 @@ class SnapshotMaintenance(
 
     /** Marks [type]'s table in [store] backfilled at [generation]; null when removed or renewed. */
     private suspend fun markedBackfilled(store: String, type: AggregateType, generation: Int): SnapshotTable? =
-        SnapshotTableMarks.markBackfilled(rebuildsOf(store), type, generation)?.also { tables.see(store to type, it) }
+        SnapshotTableMarks.markBackfilled(rebuildsOf(store), type, generation)?.also { recorded(store, type, it) }
 
     /**
      * Called on [prepare] when the log is empty and the table is filled by its subscription: marks backfilled, but not
@@ -563,7 +566,7 @@ class SnapshotMaintenance(
         }
         val sealed = filled.finished()
         if (storeRebuilds.replace(type, filled, sealed)) {
-            tables.see(store to type, sealed)
+            recorded(store, type, sealed)
             return sealed
         }
         return filled

@@ -19,6 +19,7 @@ Start with the triage matrix below to pinpoint the right metric, endpoint, and r
 | `wow.subscription.paused.partitions > 0` | Subscription logs; `/actuator/health` subscriptions detail | Identify the down dependency (store or downstream); partitions auto-resume once it recovers → [A subscription stops for every aggregate](#a-subscription-stops-for-every-aggregate) |
 | `wow.subscription.stalled > 0` | `GET /wow/ops/subscriptions` (`stalled`); node `WARN` log | Inspect the stuck aggregate/call named in the log; check handler timeouts/interrupt handling → [A subscription is stalled in a partition](#a-subscription-is-stalled-in-a-partition) |
 | `wow.subscription.backlog` climbing | `GET /wow/ops/subscriptions` (`failing`, `throttled`); `wow.subscription.throttled.partitions` | Check for `remedy` actions, slow downstream/missing index, or scale out nodes → [A subscription falls behind](#a-subscription-falls-behind) |
+| `wow.snapshot.incomplete > 0` after a rollout, or `maintenance` health `DEGRADED` | `/actuator/health/wow` (`maintenance`: `fields`); node log `leaves … snapshots to a node of a newer release` | Check whether the named event fields hold values; roll forward to a release that reads them, or give them up in `@JsonIgnoreProperties` → [Incomplete snapshots keep a table rebuilding](#incomplete-snapshots-keep-a-table-rebuilding) |
 | Ownership health `DOWN` or unowned partitions | `/actuator/health` (`ownership.leaseStore`); node `WARN` logs | Check internal port connectivity (`wow.node.address`) or lease store health → [A partition has no owner](#a-partition-has-no-owner) / [The lease store fails](#the-lease-store-fails) |
 | Cross-context Kafka topic gaps or decode errors | `wow.subscription.offset.gaps`; `wow.subscription.undecodable.messages` | Raise retention, align peer API versions, or isolate topics via prefix → [A topic of another context](#a-topic-of-another-context) |
 | Command topic gained partitions, or was deleted, while nodes run | `wow.command.topic.mismatches`; `topics` health `DEGRADED` with `partitions` ≠ `expectedPartitions` | Do not restart the nodes: they would refuse to start. Stop the senders, then move the commands no node reads → [Recover a grown command topic](./kafka#recover-a-grown-command-topic) |
@@ -132,6 +133,21 @@ When `wow.subscription.backlog` climbs and the `subscriptions` health component 
 Partitions listed under `failing` in health are not being read at all: check the subscription logs (they auto-recover once reads succeed). If a `remedy` field is present, operator action is required — for example, deleting stale Redis state-view cache keys after a log restore ([After a restore](../guide/extensions/cocache#after-a-restore)).
 
 A log partition its health lists under `waiting` has stood behind the log's head with nothing in flight for a minute: the tail waits at a missing sequence or an unregistered log table or collection (`wow_log_aggregate`). Check the node's warning naming the partition and sequence ([A tail that waits at a sequence no block holds](./mongodb#a-tail-that-waits-at-a-sequence-no-block-holds), [Manage the schema](./postgresql#manage-the-schema)).
+
+## Incomplete snapshots keep a table rebuilding {#incomplete-snapshots-keep-a-table-rebuilding}
+
+A node whose classes do not know a field of a stored event computes the state without it and marks the snapshot incomplete. Only a node that knows the field rewrites it, and until then the table stays rebuilding (`Wow-Freshness: rebuilding`). In a rolling upgrade a newer node does so by itself. After a full rollback, or for an imported field that no release reads, no node can, and three signals stay:
+
+- `wow.snapshot.incomplete > 0` counts the snapshots, by aggregate and store.
+- `maintenance` health turns `DEGRADED` once this node waits 15 minutes between two tries, with the unknown `fields`, each as `<Event>:<class>.<field>`.
+- The node's log repeats `The rebuild of … leaves … snapshots to a node of a newer release` with the same fields, at `WARN` from then on.
+
+The event log still holds every value. First check in the type's stored events whether each named field holds non-empty values, then decide:
+
+- **The values matter:** roll forward to a release whose event class reads the field. Its nodes rewrite the snapshots and seal the table by themselves.
+- **No release is to read the field:** name it in `@JsonIgnoreProperties("field")` on the class in its name, and redeploy. The next maintenance rounds seal the table.
+
+`fields: many` means more than 128 distinct fields, usually the keys of a map that a class reads as fields: read them into a `Map` property.
 
 ## A partition has no owner {#a-partition-has-no-owner}
 

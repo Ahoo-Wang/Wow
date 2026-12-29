@@ -517,15 +517,14 @@ class AccessWalking(
         run: PacedWalk,
         page: Stores.Page,
     ): WalkStampOutcome {
-        var outcome = WalkStampOutcome.STAMPED
+        var outcome: WalkStampOutcome = WalkStampOutcome.STAMPED
         val done = run.stamping {
             attempt(ref, resolves = { outcome == WalkStampOutcome.STAMPED }) {
-                outcome = when (
-                    stampCurrentInClaim(claimed, stamps, model, ref, Cause.WALK, epoch, skipped = true, page)
-                ) {
+                val result = stampCurrentInClaim(claimed, stamps, model, ref, Cause.WALK, epoch, skipped = true, page)
+                outcome = when (result) {
                     StampResult.ClaimLost -> WalkStampOutcome.ABORTED
                     // Neither stamped nor failed: the walk's record stays before it, and an entry that parks it stays.
-                    is StampResult.Partial -> WalkStampOutcome.PARTIAL
+                    is StampResult.Partial -> WalkStampOutcome.Partial(result.leftOut)
                     is StampResult.Done, StampResult.Empty -> WalkStampOutcome.STAMPED
                 }
             }

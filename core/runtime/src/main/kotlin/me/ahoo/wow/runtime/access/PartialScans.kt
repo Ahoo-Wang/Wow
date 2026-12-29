@@ -16,6 +16,7 @@ package me.ahoo.wow.runtime.access
 import io.github.oshai.kotlinlogging.KotlinLogging
 import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.aggregate.AggregateType
+import me.ahoo.wow.runtime.snapshot.LeftOutFieldCollector
 import me.ahoo.wow.runtime.snapshot.RebuildWaits
 import me.ahoo.wow.spi.access.AccessWalk
 import java.util.concurrent.ConcurrentHashMap
@@ -30,6 +31,7 @@ import kotlin.time.TimeSource
 internal class PartialScan(walk: AccessWalk, val first: AggregateRef) {
     val epoch: Int = walk.epoch
     private val cursor = walk.cursor
+    private val leftOut = LeftOutFieldCollector()
 
     /** The cursor of the page this node reads next: past every page it stamped. */
     var after: String? = walk.cursor
@@ -39,6 +41,12 @@ internal class PartialScan(walk: AccessWalk, val first: AggregateRef) {
 
     /** Whether every page was read: nothing is left for this node to stamp. */
     var done: Boolean = false
+
+    /** Notes [fields], which an aggregate's state is computed without here. */
+    fun addFields(fields: Set<String>) = leftOut.add(fields)
+
+    /** The event fields the partial aggregates met so far lack. */
+    fun fields(): Set<String> = leftOut.snapshot()
 
     fun isOf(walk: AccessWalk): Boolean = walk.epoch == epoch && walk.cursor == cursor
 }
@@ -67,9 +75,17 @@ internal class PartialScans(time: TimeSource) {
     /** Whether this node has nothing left to stamp in [walk], [type]'s, though it is not completed. */
     fun done(type: AggregateType, walk: AccessWalk): Boolean = of(type, walk)?.done == true
 
-    /** The scan of [walk], [type]'s, started at [first] unless one is under way. */
-    fun start(type: AggregateType, walk: AccessWalk, first: AggregateRef): PartialScan =
-        of(type, walk) ?: PartialScan(walk, first).also { scans[type] = it }
+    /** The scan of [walk], [type]'s, started at [first] unless one is under way; [first] lacks the fields [leftOut]. */
+    fun start(
+        type: AggregateType,
+        walk: AccessWalk,
+        first: AggregateRef,
+        leftOut: Set<String> = emptySet(),
+    ): PartialScan {
+        val scan = of(type, walk) ?: PartialScan(walk, first).also { scans[type] = it }
+        scan.addFields(leftOut)
+        return scan
+    }
 
     /** Whether this run leaves [walk], [type]'s, alone; forgets the scan of a walk that moved on. */
     fun leaves(type: AggregateType, walk: AccessWalk): Boolean {
@@ -94,9 +110,10 @@ internal class PartialScans(time: TimeSource) {
             } else {
                 "This node stamps the rest in $wait."
             }
-            "The access walk of $type leaves ${scan.first} (whose events hold fields this node's classes do not know) " +
-                "to a node of a newer release, and stays open for it. $next Finish the upgrade; or, when no release " +
-                "is to read a field, name it in @JsonIgnoreProperties."
+            "The access walk of $type leaves ${scan.first} (whose events hold fields this node's classes do not " +
+                "know: ${LeftOutFieldCollector.formatForLog(scan.fields())}) to a node of a newer release, and stays " +
+                "open for it. $next Finish the upgrade; or, when no release is to read a field, name it in " +
+                "@JsonIgnoreProperties."
         }
         if (wait == RebuildWaits.LONGEST) logger.warn(message = told) else logger.info(message = told)
     }

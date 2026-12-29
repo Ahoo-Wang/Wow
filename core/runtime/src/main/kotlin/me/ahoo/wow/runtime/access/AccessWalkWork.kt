@@ -24,15 +24,18 @@ import me.ahoo.wow.spi.observation.ObservedEvent
 import me.ahoo.wow.spi.observation.Observer
 
 /** Outcome of pacing and stamping one aggregate during an access walk page. */
-internal enum class WalkStampOutcome {
-    STAMPED,
+internal sealed interface WalkStampOutcome {
+    data object STAMPED : WalkStampOutcome
 
     /** Parked for an operator, or the lease was lost meanwhile: the walk goes past it. */
-    SKIPPED,
+    data object SKIPPED : WalkStampOutcome
 
-    /** Not stamped, this node computing only a part of its state: the walk goes on over the rest, without completing. */
-    PARTIAL,
-    ABORTED,
+    /**
+     * Not stamped, this node computing its state without the fields [leftOut] of its events: the walk goes on over the
+     * rest, without completing.
+     */
+    class Partial(val leftOut: Set<String>) : WalkStampOutcome
+    data object ABORTED : WalkStampOutcome
 }
 
 /**
@@ -104,10 +107,10 @@ internal class AccessWalkWork(
     }
 
     override suspend fun visit(claim: AccessWalk, row: AggregateRef): Boolean {
-        when (stampOne(checkNotNull(claimed), row, claim.epoch, pageStamps)) {
+        when (val outcome = stampOne(checkNotNull(claimed), row, claim.epoch, pageStamps)) {
             WalkStampOutcome.STAMPED -> pageStamped++
             WalkStampOutcome.SKIPPED -> Unit
-            WalkStampOutcome.PARTIAL -> partials.start(type, claim, row)
+            is WalkStampOutcome.Partial -> partials.start(type, claim, row, outcome.leftOut)
             WalkStampOutcome.ABORTED -> {
                 claimMoved = true
                 return false
@@ -165,10 +168,10 @@ internal class AccessWalkWork(
         if (moved.isEmpty()) return true
         val restamps = ArrayList<AccessStamp>(moved.size)
         for (ref in moved) {
-            when (stampOne(current, ref, claim.epoch, restamps)) {
+            when (val outcome = stampOne(current, ref, claim.epoch, restamps)) {
                 WalkStampOutcome.STAMPED, WalkStampOutcome.SKIPPED -> Unit
                 // What it committed meanwhile holds a field of a later release.
-                WalkStampOutcome.PARTIAL -> partials.start(type, claim, ref)
+                is WalkStampOutcome.Partial -> partials.start(type, claim, ref, outcome.leftOut)
                 WalkStampOutcome.ABORTED -> {
                     claimMoved = true
                     return false

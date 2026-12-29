@@ -301,6 +301,23 @@ class LeftOutFieldSnapshotTest {
         started.look().assert().isEqualTo(15 to 1)
     }
 
+    @Test
+    fun `leftOutFields should return empty for complete snapshots, field names when partial, and star when many`() =
+        runTest {
+            newer().execute(Place(10, 3))
+            older().look()
+            val partial = snapshots.load(ref)!!
+            partial.leftOutFields().assert().containsExactly("OrderPlaced:${Placed::class.java.name}.discount")
+
+            val base = LeftOutFields.fingerprintOf(partial.schemaFingerprint)
+            val many = partial.copyWith(schemaFingerprint = "$base without *")
+            many.leftOutFields().assert().containsExactly("*")
+
+            newer().execute(Place(10, 3))
+            newer().look()
+            snapshots.load(ref)!!.leftOutFields().assert().isEmpty()
+        }
+
     private companion object {
         val ORDER = AggregateType("shop", "order")
         const val PLACED = "shop.order.OrderPlaced"
