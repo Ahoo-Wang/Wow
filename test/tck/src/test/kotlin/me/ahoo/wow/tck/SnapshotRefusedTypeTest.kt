@@ -56,9 +56,16 @@ class SnapshotRefusedTypeTest {
             ): List<PendingSnapshot> = emptyList()
 
             override suspend fun rewrite(snapshot: SnapshotRecord, before: SnapshotTag) = false
+            override suspend fun retract(ref: AggregateRef, before: SnapshotTag, snapshot: SnapshotRecord?) = false
             override suspend fun markStale(ref: AggregateRef) = false
             override suspend fun newest(type: AggregateType): SnapshotNewest = SnapshotNewest.Unsupported
             override suspend fun outdated(type: AggregateType, fingerprint: String): Boolean = false
+            override suspend fun committedAfter(
+                type: AggregateType,
+                commitTime: Long,
+                after: AggregateRef?,
+                limit: Int,
+            ): List<AggregateRef> = emptyList()
         }
 
         private fun refusal(aggregateName: String) = IllegalStateException("Table for [$aggregateName] is missing.")

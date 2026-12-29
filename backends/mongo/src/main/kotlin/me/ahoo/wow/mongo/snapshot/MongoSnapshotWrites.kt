@@ -177,12 +177,15 @@ internal object MongoSnapshotWrites {
         staleFilter(head.staleVersion),
     )
 
+    /** The filter of [MongoSnapshotStore.rewrite]: the document of [snapshot]'s aggregate that [before] names. */
+    fun rewriteGuardOf(snapshot: SnapshotRecord, before: SnapshotTag): Bson = tagGuardOf(snapshot.ref, before)
+
     /**
-     * The four-field tag-CAS filter of [MongoSnapshotStore.rewrite]: matches the exact `(version, claim_epoch,
-     * schema_fingerprint, stale_version)` of [before] (missing `claim_epoch` treated as 0).
+     * The four-field tag-CAS filter of a rewrite and a retract: matches the document of [ref] with the exact `(version,
+     * claim_epoch, schema_fingerprint, stale_version)` of [before] (missing `claim_epoch` treated as 0).
      */
-    fun rewriteGuardOf(snapshot: SnapshotRecord, before: SnapshotTag): Bson = Filters.and(
-        MongoSnapshotReads.keyFilter(snapshot.ref),
+    fun tagGuardOf(ref: AggregateRef, before: SnapshotTag): Bson = Filters.and(
+        MongoSnapshotReads.keyFilter(ref),
         Filters.eq(VERSION, before.version),
         epochFilter(before.epoch),
         Filters.eq(SCHEMA_FINGERPRINT, before.schemaFingerprint),

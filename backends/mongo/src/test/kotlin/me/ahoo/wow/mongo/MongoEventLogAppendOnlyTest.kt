@@ -483,6 +483,8 @@ class MongoEventLogAppendOnlyTest {
             "$FAILURE_LEDGER: ledger.updateOne",
             "reservation/MongoReservationStore.kt: reservations.deleteOne",
             "reservation/MongoReservationStore.kt: reservations.updateOne",
+            "snapshot/MongoSnapshotRebuilds.kt: snapshots.deleteOne",
+            "snapshot/MongoSnapshotRebuilds.kt: snapshots.updateOne",
             "snapshot/MongoSnapshotStore.kt: UpdateOneModel",
             "snapshot/MongoSnapshotStore.kt: snapshots.bulkWrite",
             "snapshot/MongoSnapshotStore.kt: snapshots.updateOne",

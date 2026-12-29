@@ -20,11 +20,8 @@ import com.mongodb.client.MongoClient
 import com.mongodb.client.MongoCollection
 import com.mongodb.client.MongoDatabase
 import com.mongodb.client.model.BulkWriteOptions
-import com.mongodb.client.model.Filters
 import com.mongodb.client.model.IndexOptions
 import com.mongodb.client.model.Indexes
-import com.mongodb.client.model.Projections
-import com.mongodb.client.model.Sorts
 import com.mongodb.client.model.UpdateOneModel
 import com.mongodb.client.model.UpdateOptions
 import kotlinx.coroutines.CancellationException
@@ -44,7 +41,6 @@ import me.ahoo.wow.mongo.MongoShards
 import me.ahoo.wow.mongo.MongoStoreProvider
 import me.ahoo.wow.mongo.MongoTimeouts
 import me.ahoo.wow.mongo.forEachClosing
-import me.ahoo.wow.mongo.mapClosing
 import me.ahoo.wow.mongo.mongo
 import me.ahoo.wow.mongo.mongoRead
 import me.ahoo.wow.spi.Ddl
@@ -53,7 +49,6 @@ import me.ahoo.wow.spi.StorageUnavailableException
 import me.ahoo.wow.spi.VirtualThreads
 import me.ahoo.wow.spi.schema.EnsuredOnce
 import me.ahoo.wow.spi.snapshot.PendingSnapshot
-import me.ahoo.wow.spi.snapshot.PendingSnapshots
 import me.ahoo.wow.spi.snapshot.SnapshotNewest
 import me.ahoo.wow.spi.snapshot.SnapshotRebuildStore
 import me.ahoo.wow.spi.snapshot.SnapshotRecord
@@ -70,7 +65,6 @@ import org.bson.BsonString
 import org.bson.Document
 import org.bson.conversions.Bson
 import java.util.concurrent.ConcurrentHashMap
-import java.util.concurrent.TimeUnit
 import kotlin.time.Duration
 
 /**
@@ -149,6 +143,9 @@ class MongoSnapshotStore(
 
     /** The registry of the snapshot collections, [TABLES]. */
     private val tables = MongoSnapshotTables(database, ddl, store)
+
+    /** The scans of the rebuild control plane and what moves a snapshot back ([retract]). */
+    private val control = MongoSnapshotRebuilds(database, context, dispatcher, tables, removed, ::collectionOf)
 
     /**
      * Nothing to create up front: each aggregate type's collection is created on its first use ([createCollection]),
@@ -364,37 +361,22 @@ class MongoSnapshotStore(
         ).matchedCount > 0
     }
 
-    /** Each step a dispatcher call and one `find` along `_id`, in one batch: a node that stops waits for one step only. */
+    override suspend fun retract(ref: AggregateRef, before: SnapshotTag, snapshot: SnapshotRecord?): Boolean =
+        control.retract(ref, before, snapshot)
+
     override suspend fun pending(
         type: AggregateType,
         epoch: Int,
         after: AggregateRef?,
         limit: Int,
-    ): List<PendingSnapshot> = PendingSnapshots.scan(after, limit) { last, keys ->
-        dispatcher.mongo {
-            require(type.context == context) { "$type is not in context $context." }
-            val snapshots = collectionOf(type.name) ?: return@mongo null
-            snapshots.find(last?.let { Filters.gt(ID, keyOf(it)) } ?: Filters.empty())
-                .projection(MongoSnapshotReads.PENDING_PROJECTION)
-                .sort(Sorts.ascending(ID))
-                .limit(keys).batchSize(keys).mapClosing { doc ->
-                    val ref = type.ref(doc.getString(TENANT_ID), doc.getString(AGGREGATE_ID))
-                    val storedEpoch = (doc[CLAIM_EPOCH] as Number?)?.toInt() ?: 0
-                    val staleVersion = (doc[STALE_VERSION] as Number?)?.toInt()
-                    val tag = if (storedEpoch != epoch || staleVersion != null) {
-                        SnapshotTag(
-                            version = doc.getInteger(VERSION),
-                            epoch = storedEpoch,
-                            schemaFingerprint = doc.getString(SCHEMA_FINGERPRINT),
-                            staleVersion = staleVersion,
-                        )
-                    } else {
-                        null
-                    }
-                    PendingSnapshots.Key(ref, tag)
-                }
-        }
-    }
+    ): List<PendingSnapshot> = control.pending(type, epoch, after, limit)
+
+    override suspend fun committedAfter(
+        type: AggregateType,
+        commitTime: Long,
+        after: AggregateRef?,
+        limit: Int,
+    ): List<AggregateRef> = control.committedAfter(type, commitTime, after, limit)
 
     override suspend fun prepare(type: AggregateType) = dispatcher.mongo {
         require(type.context == context) { "$type is not in context $context." }
@@ -426,36 +408,8 @@ class MongoSnapshotStore(
         return SnapshotNewest.Unsupported
     }
 
-    override suspend fun outdated(type: AggregateType, fingerprint: String): Boolean = dispatcher.mongoRead {
-        require(type.context == context) { "$type is not in context $context." }
-        require(fingerprint.isNotBlank() && SnapshotRecord.WITHOUT !in fingerprint) {
-            "A schema fingerprint is non-blank and carries no '${SnapshotRecord.WITHOUT}' suffix."
-        }
-        if (type.name in removed) {
-            return@mongoRead false
-        }
-        val name = collectionName(context, type.name)
-        if (tables.isRemovedPersisted(name)) {
-            removed += type.name
-            return@mongoRead false
-        }
-        val rawFingerprint = Document("\$ifNull", listOf("\$$SCHEMA_FINGERPRINT", ""))
-        val base = Document(
-            "\$arrayElemAt",
-            listOf(
-                Document("\$split", listOf(rawFingerprint, SnapshotRecord.WITHOUT)),
-                0,
-            ),
-        )
-        val filter = Document("\$expr", Document("\$ne", listOf(base, fingerprint)))
-        database.getCollection(name)
-            .withTimeout(OUTDATED_CLIENT_TIMEOUT_MS, TimeUnit.MILLISECONDS)
-            .find(filter)
-            .maxTime(OUTDATED_SERVER_TIMEOUT_MS, TimeUnit.MILLISECONDS)
-            .projection(Projections.include(ID))
-            .limit(1)
-            .first() != null
-    }
+    override suspend fun outdated(type: AggregateType, fingerprint: String): Boolean =
+        control.outdated(type, fingerprint)
 
     // Interruptible: the kernel gives up on a load past its timeout, and the read ends with it.
     override suspend fun load(ref: AggregateRef): SnapshotRecord? = dispatcher.mongoRead {
@@ -589,7 +543,5 @@ class MongoSnapshotStore(
         const val ID = "_id"
         internal const val KEY_TENANT = "t"
         internal const val KEY_AGGREGATE = "a"
-        private const val OUTDATED_CLIENT_TIMEOUT_MS = 120_000L
-        private const val OUTDATED_SERVER_TIMEOUT_MS = 115_000L
     }
 }

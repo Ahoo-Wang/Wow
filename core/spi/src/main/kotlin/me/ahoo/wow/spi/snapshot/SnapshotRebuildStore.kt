@@ -28,7 +28,9 @@ import kotlin.coroutines.CoroutineContext
  * Rebuilds work per aggregate type, its table: the store keeps one control record ([SnapshotTable]) per type, updated
  * atomically by whole-record compare-and-set ([replace]), and lists rows whose claim epoch differs from the table's
  * or that carry a stale mark ([pending]), each with its [SnapshotTag], until a rebuild [rewrite]s them in place under
- * tag compare-and-set. The TCK's `SnapshotStoreSpec` checks it for every snapshot store.
+ * tag compare-and-set. A row ahead of a log restored to an earlier point is found by its commit time
+ * ([committedAfter]) and, once marked stale, moved back to what the log holds ([retract]), the one write that lowers a
+ * row's version or deletes it. The TCK's `SnapshotStoreSpec` checks it for every snapshot store.
  *
  * **A table removed under its record**: the store creates a table's structure (its index, table or collection) when
  * [prepare] is called (before a first claim and before a renewal), and never again implicitly after that. So a
@@ -36,8 +38,9 @@ import kotlin.coroutines.CoroutineContext
  * it [SnapshotTable.removed] when it finds it so, at its first use of the table or later on a path it already takes,
  * writing it on the record it checked alone while that record is at the same [SnapshotTable.generation] and not
  * removed. It serves a removed table no more: a save, a batch's snapshots and a [rewrite] of it write nothing and
- * answer not written, [markStale] answers false, [pending] lists none, [newest] answers [SnapshotNewest.None] (or
- * [SnapshotNewest.Unsupported]) and a load answers null, so a load reads the log.
+ * answer not written, a [retract] writes and deletes nothing and answers false, [markStale] answers false, [pending] and
+ * [committedAfter] list none, [newest] answers [SnapshotNewest.None] (or [SnapshotNewest.Unsupported]) and a load
+ * answers null, so a load reads the log.
  * A renewal calls [prepare] to recreate the structure and then [replace]s the record with [SnapshotTable.renewed].
  */
 @WowSpi
@@ -83,6 +86,30 @@ interface SnapshotRebuildStore {
     suspend fun rewrite(snapshot: SnapshotRecord, before: SnapshotTag): Boolean
 
     /**
+     * Moves the stored snapshot of [ref] back to [snapshot], of a lower version, or deletes its row when [snapshot] is
+     * null: for a row folded from commits the log no longer holds. Returns whether the row was updated or deleted; it
+     * never inserts one.
+     *
+     * It changes only a row marked stale that [before] names: `before.staleVersion` is not null, and all four fields of
+     * [SnapshotTag] match the stored row as it is written. So a row nobody marked is left as it is, and so is one whose
+     * tag moved since [before] was read: by a save that wrote the row or raised its mark, or by a rewrite that changed
+     * any of the four. What leaves the tag as it was refuses nothing: a save refused over a row already stale whose
+     * mark does not rise ([SnapshotSaveOutcome.RefusedPending]), or a repeated [markStale]. It also changes nothing,
+     * answering false, for a [snapshot] of `before.version` or above, or of a lower claim epoch than `before.epoch`.
+     *
+     * The row stays marked stale, at [snapshot]'s own version whatever its mark was: a rebuild visits it again
+     * ([pending]), confirms it against the log, and clears the mark with its [rewrite].
+     *
+     * No row is left to visit when [snapshot] is null, so the caller confirms the delete itself: once it answered true,
+     * it reads the log of [ref] again and saves a snapshot if the log now holds a commit. A new first commit's save may
+     * have been refused over the row just before it was deleted, and nothing else writes that snapshot again before the
+     * aggregate's next commit.
+     *
+     * @throws IllegalArgumentException when [snapshot] is of another aggregate than [ref].
+     */
+    suspend fun retract(ref: AggregateRef, before: SnapshotTag, snapshot: SnapshotRecord?): Boolean
+
+    /**
      * Marks the snapshot of [ref] stale, so a rebuild rewrites it ([pending]) whatever its claim epoch; false when
      * there is none.
      */
@@ -108,6 +135,40 @@ interface SnapshotRebuildStore {
      * index; returns `false` when the table is empty, missing, or recorded removed.
      */
     suspend fun outdated(type: AggregateType, fingerprint: String): Boolean
+
+    /**
+     * The aggregates of [type] whose stored snapshot's [SnapshotRecord.lastEventTime] is above [commitTime], not at it;
+     * at most [limit] of them, in key order (tenant, then aggregate id, by code point), after [after] when given.
+     *
+     * It pages as [pending] does: a scan from the first (no [after]) sees every write that returned before the call, no
+     * statement grows with the table, and a page of fewer than [limit] refs is the last. Must never implicitly create a
+     * missing table, collection or index; lists none when the table is empty, missing, or recorded removed.
+     *
+     * @throws IllegalArgumentException when [limit] is below 1.
+     */
+    suspend fun committedAfter(
+        type: AggregateType,
+        commitTime: Long,
+        after: AggregateRef? = null,
+        limit: Int,
+    ): List<AggregateRef>
+}
+
+/** What a [SnapshotRebuildStore.retract] refuses before it reads the stored row: the same in every store of Wow. */
+@InternalWowApi
+object SnapshotRetraction {
+    /**
+     * Whether a retract of [ref] from [before] to [snapshot] may change the row [before] names: that row is marked
+     * stale, and [snapshot], unless it is null, is of a lower version and of no lower claim epoch. Fails when [snapshot]
+     * is of another aggregate.
+     */
+    fun admits(ref: AggregateRef, before: SnapshotTag, snapshot: SnapshotRecord?): Boolean {
+        require(snapshot == null || snapshot.ref == ref) {
+            "A retract of $ref takes a snapshot of its own, not of ${snapshot?.ref}."
+        }
+        if (before.staleVersion == null) return false
+        return snapshot == null || (snapshot.version < before.version && before.epoch <= snapshot.epoch)
+    }
 }
 
 /**

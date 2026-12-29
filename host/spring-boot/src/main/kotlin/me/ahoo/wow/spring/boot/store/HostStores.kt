@@ -155,10 +155,21 @@ internal class QueriedSnapshotStore(private val store: SnapshotStore, private va
             outcomes.forEachIndexed { index, outcome -> if (outcome.written) queries.save(snapshots[index]) }
         }
 
-    /** The store's rebuild control plane, whose rewrites reach [queries] too. */
+    /** The store's rebuild control plane, whose rewrites and retracts reach [queries] too. */
     override val rebuilds: SnapshotRebuildStore = object : SnapshotRebuildStore by store.rebuilds {
         override suspend fun rewrite(snapshot: SnapshotRecord, before: SnapshotTag): Boolean =
             store.rebuilds.rewrite(snapshot, before).also { written -> if (written) queries.rewrite(snapshot) }
+
+        override suspend fun retract(ref: AggregateRef, before: SnapshotTag, snapshot: SnapshotRecord?): Boolean {
+            val retracted = store.rebuilds.retract(ref, before, snapshot)
+            if (retracted) {
+                queries.retract(ref, snapshot)
+                // A save may have landed in the store, and reached the queries, between the two: the retract above then
+                // took it out of the queries again. What the store holds now goes back in, unless a newer one is there.
+                store.load(ref)?.let(queries::save)
+            }
+            return retracted
+        }
     }
 }
 

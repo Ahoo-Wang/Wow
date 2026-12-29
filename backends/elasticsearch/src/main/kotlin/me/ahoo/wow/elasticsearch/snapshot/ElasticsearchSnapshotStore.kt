@@ -15,14 +15,10 @@ package me.ahoo.wow.elasticsearch.snapshot
 
 import co.elastic.clients.elasticsearch.ElasticsearchAsyncClient
 import co.elastic.clients.elasticsearch._types.ElasticsearchException
-import co.elastic.clients.elasticsearch._types.FieldValue
 import co.elastic.clients.elasticsearch._types.Refresh
-import co.elastic.clients.elasticsearch._types.SortOptions
-import co.elastic.clients.elasticsearch._types.SortOrder
 import co.elastic.clients.elasticsearch.core.SearchRequest
 import io.github.oshai.kotlinlogging.KotlinLogging
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.currentCoroutineContext
 import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.annotation.InternalWowApi
@@ -34,13 +30,8 @@ import me.ahoo.wow.elasticsearch.ElasticsearchStoreProvider
 import me.ahoo.wow.elasticsearch.ElasticsearchTimeouts
 import me.ahoo.wow.elasticsearch.awaitElasticsearch
 import me.ahoo.wow.elasticsearch.query.requireComplete
-import me.ahoo.wow.elasticsearch.snapshot.ElasticsearchSnapshotDocuments.AGGREGATE_ID
-import me.ahoo.wow.elasticsearch.snapshot.ElasticsearchSnapshotDocuments.LAST_EVENT_TIME
-import me.ahoo.wow.elasticsearch.snapshot.ElasticsearchSnapshotDocuments.TENANT_ID
-import me.ahoo.wow.elasticsearch.snapshot.ElasticsearchSnapshotDocuments.VERSION
 import me.ahoo.wow.elasticsearch.whenShardReady
 import me.ahoo.wow.spi.Ddl
-import me.ahoo.wow.spi.StorageRefusedException
 import me.ahoo.wow.spi.StorageUnavailableException
 import me.ahoo.wow.spi.snapshot.PendingSnapshot
 import me.ahoo.wow.spi.snapshot.SnapshotNewest
@@ -71,14 +62,15 @@ import kotlin.time.Duration.Companion.minutes
  * `if_primary_term`), or created only when there is none (`op_type=create`): the store reads the document in real
  * time, decides as the contract says (version, state revision, stale mark), and writes; a write another one beat is
  * refused by Elasticsearch and decided again. Concurrent saves therefore leave the highest version, and no write is a
- * partial update, which would have Elasticsearch rewrite the `_source` and lose the state's exact numbers.
+ * partial update, which would have Elasticsearch rewrite the `_source` and lose the state's exact numbers. Only a
+ * [retract] deletes a document, guarded the same way.
  *
  * The claimed state revision of each index is a document of the snapshot table index ([ElasticsearchNames.snapshotTables]),
  * keyed by the snapshot index, guarded the same way and written over the record as read, so that a field a later
  * version added is kept ([ElasticsearchSnapshotTables.document]). Snapshot writes become visible to searches as
  * [refresh] says: within the index's refresh interval by default, or, with `wait_for`, once the write returns.
- * Internal `wow_snapshot_table` and `markStale` writes never refresh, and background rebuild [rewrite]s running under
- * [SnapshotRebuildContext] skip `wait_for` (live subscription rewrites keep [refresh]).
+ * Internal `wow_snapshot_table` and `markStale` writes never refresh, and background rebuild [rewrite]s and [retract]s
+ * running under [SnapshotRebuildContext] skip `wait_for` (live subscription rewrites keep [refresh]).
  */
 @InternalWowApi
 class ElasticsearchSnapshotStore internal constructor(
@@ -92,9 +84,9 @@ class ElasticsearchSnapshotStore internal constructor(
     /** The target UTF-8 byte ceiling of one `_bulk` request; a single larger snapshot runs alone (#10754). */
     private val maxBulkBytes: Int = ElasticsearchBulk.DEFAULT_MAX_BYTES,
     /** Store operation timeout; [outdated] uses at least [OUTDATED_CLIENT_TIMEOUT] via [outdatedClient]. */
-    private val operationTimeout: Duration = ElasticsearchTimeouts.OPERATION,
+    operationTimeout: Duration = ElasticsearchTimeouts.OPERATION,
     /** Client used for [outdated] background scans, bounded at [OUTDATED_CLIENT_TIMEOUT] or [operationTimeout]. */
-    private val outdatedClient: ElasticsearchAsyncClient = client,
+    outdatedClient: ElasticsearchAsyncClient = client,
 ) : SnapshotStore, SnapshotRebuildStore {
     init {
         require(maxBulkBytes >= 1) { "maxBulkBytes must be at least 1, was $maxBulkBytes." }
@@ -116,6 +108,20 @@ class ElasticsearchSnapshotStore internal constructor(
         ElasticsearchSnapshotIndexes(ElasticsearchIndices(client), names, context, ddl, store, ::removedUnder)
     private val documents = ElasticsearchGuardedDocuments(client, refresh, indexes::forget)
     private val writer = ElasticsearchSnapshotWriter(client, documents, refresh, maxBulkBytes, indexes::forget)
+
+    /** The searches of the rebuild control plane and what moves a snapshot back ([retract]). */
+    private val control = ElasticsearchSnapshotRebuilds(
+        client,
+        names,
+        context,
+        store,
+        refresh,
+        operationTimeout,
+        outdatedClient,
+        indexes,
+        documents,
+        unlessRemoved = { aggregate, write -> unlessRemoved(aggregate, false) { write() } },
+    )
 
     /**
      * Nothing to create up front: each aggregate type's index is created on its first use, since the store does not
@@ -287,19 +293,18 @@ class ElasticsearchSnapshotStore internal constructor(
             if (ElasticsearchSnapshotDocuments.tagOf(stored.source) != before) {
                 return@unlessRemoved false
             }
-            // Background rebuild scans explicitly refresh before scanning pending snapshots; skip wait-for stalls only
-            // when called under SnapshotRebuildContext so live subscription mismatch rewrites still honor wait-for.
-            val inBackgroundRebuild = currentCoroutineContext()[SnapshotRebuildContext.Key] != null
-            val rewriteRefresh = if (refresh == Refresh.WaitFor && inBackgroundRebuild) Refresh.False else refresh
             documents.write(
                 index,
                 id,
                 ElasticsearchSnapshotDocuments.written(snapshot, stored.source),
                 stored,
-                refresh = rewriteRefresh,
+                refresh = control.rebuildRefresh(),
             )
         }
     }
+
+    override suspend fun retract(ref: AggregateRef, before: SnapshotTag, snapshot: SnapshotRecord?): Boolean =
+        control.retract(ref, before, snapshot)
 
     override suspend fun markStale(ref: AggregateRef): Boolean {
         checkContext(ref)
@@ -369,14 +374,14 @@ class ElasticsearchSnapshotStore internal constructor(
                 .allowPartialSearchResults(false)
                 .trackTotalHits { it.enabled(false) }
                 .source { it.filter { filter -> filter.includes(ElasticsearchSnapshotDecisions.PENDING_FIELDS) } }
-                .sort(sort(TENANT_ID, SortOrder.Asc), sort(AGGREGATE_ID, SortOrder.Asc))
-            after?.let { search.searchAfter(FieldValue.of(it.tenantId), FieldValue.of(it.id)) }
+                .sort(ElasticsearchSnapshotRebuilds.KEY_SORT)
+            after?.let { search.searchAfter(ElasticsearchSnapshotRebuilds.keyOf(it)) }
             search
         }
         val hits = unlessRemoved(type.name, emptyList()) {
             try {
                 if (after == null) {
-                    refreshed(index)
+                    control.refreshed(index)
                 }
                 whenShardReady { client.search(request, ObjectNode::class.java).awaitElasticsearch() }
                     .requireComplete(timeout = null).hits().hits()
@@ -387,21 +392,6 @@ class ElasticsearchSnapshotStore internal constructor(
             }
         }
         return hits.mapNotNull { it.source() }.map { ElasticsearchSnapshotDecisions.pendingOf(type, it) }
-    }
-
-    /** Refreshes [index], so a search sees every write that returned; a refusal for want of the privilege says so. */
-    private suspend fun refreshed(index: String) {
-        try {
-            whenShardReady { client.indices().refresh { it.index(index) }.awaitElasticsearch() }.requireComplete(index)
-        } catch (refused: ElasticsearchException) {
-            if (!ElasticsearchFailures.hasStatus(refused, ElasticsearchFailures.FORBIDDEN)) throw refused
-            throw StorageRefusedException(
-                "Elasticsearch refused to refresh the snapshot index $index (${refused.error().type()}): an in-place " +
-                    "rebuild refreshes it before each scan of its pending snapshots from the first at refresh: none, " +
-                    "which needs the index privilege maintenance (or manage) on it. Grant it to the store's account.",
-                refused,
-            )
-        }
     }
 
     override suspend fun table(type: AggregateType): SnapshotTable? {
@@ -455,102 +445,17 @@ class ElasticsearchSnapshotStore internal constructor(
         return written
     }
 
-    override suspend fun newest(type: AggregateType): SnapshotNewest {
-        require(type.context == context) { "$type is not in context $context." }
-        val index = names.snapshots(context, type.name)
-        if (isRemovedPersisted(type.name, index)) {
-            return SnapshotNewest.None
-        }
-        val request = SearchRequest.of { search ->
-            search.index(index)
-                .size(1)
-                .allowPartialSearchResults(false)
-                .trackTotalHits { it.enabled(false) }
-                .sort(sort(LAST_EVENT_TIME, SortOrder.Desc), sort(VERSION, SortOrder.Desc))
-        }
-        val response = try {
-            refreshForNewest(index)
-            whenShardReady { client.search(request, ObjectNode::class.java).awaitElasticsearch() }
-        } catch (failure: ElasticsearchException) {
-            if (ElasticsearchFailures.isIndexNotFound(failure)) {
-                return SnapshotNewest.None
-            }
-            throw failure
-        }
-        val failedShards = response.shards().failed().toInt()
-        if (response.timedOut() || failedShards > 0) {
-            throw StorageUnavailableException(
-                "Newest snapshot search of [$index] was incomplete " +
-                    "(timedOut=${response.timedOut()}, failedShards=$failedShards).",
-            )
-        }
-        val source = response.hits().hits().firstOrNull()?.source() ?: return SnapshotNewest.None
-        return SnapshotNewest.Found(ElasticsearchSnapshotDocuments.newestSnapshot(type, source))
-    }
+    override suspend fun newest(type: AggregateType): SnapshotNewest = control.newest(type)
 
-    override suspend fun outdated(type: AggregateType, fingerprint: String): Boolean {
-        require(type.context == context) { "$type is not in context $context." }
-        require(fingerprint.isNotBlank() && SnapshotRecord.WITHOUT !in fingerprint) {
-            "A schema fingerprint is non-blank and carries no '${SnapshotRecord.WITHOUT}' suffix."
-        }
-        val index = names.snapshots(context, type.name)
-        if (isRemovedPersisted(type.name, index)) {
-            return false
-        }
-        val serverTimeoutMs = maxOf(
-            OUTDATED_SERVER_TIMEOUT_MS,
-            operationTimeout.inWholeMilliseconds - OUTDATED_TIMEOUT_MARGIN_MS,
-        )
-        val request = ElasticsearchSnapshotDecisions.outdatedSearch(index, fingerprint, serverTimeoutMs)
-        val response = try {
-            refreshForNewest(index)
-            whenShardReady { outdatedClient.search(request, ObjectNode::class.java).awaitElasticsearch() }
-        } catch (failure: ElasticsearchException) {
-            if (ElasticsearchFailures.isIndexNotFound(failure)) {
-                return false
-            }
-            throw failure
-        }
-        val failedShards = response.shards().failed().toInt()
-        if (response.timedOut() || failedShards > 0) {
-            throw StorageUnavailableException(
-                "Outdated snapshot shape search of [$index] was incomplete " +
-                    "(timedOut=${response.timedOut()}, failedShards=$failedShards).",
-            )
-        }
-        return response.hits().hits().isNotEmpty()
-    }
+    override suspend fun outdated(type: AggregateType, fingerprint: String): Boolean =
+        control.outdated(type, fingerprint)
 
-    /**
-     * Whether [aggregate]'s table is recorded removed — in memory or in the persisted `wow_snapshot_table` registry —
-     * read-only, without creating the registry index when missing.
-     */
-    private suspend fun isRemovedPersisted(aggregate: String, index: String): Boolean {
-        if (indexes.isRemoved(aggregate)) {
-            return true
-        }
-        val stored = documents.read(names.snapshotTables, index) ?: return false
-        val table = ElasticsearchSnapshotTables.tableOf(stored.source, index, names.snapshotTables, store)
-        if (table.removed) {
-            indexes.removed(aggregate)
-            return true
-        }
-        return false
-    }
-
-    /** Refreshes [index] before reading [newest]; ignores `403 FORBIDDEN` so read-only accounts still search. */
-    private suspend fun refreshForNewest(index: String) {
-        try {
-            whenShardReady { client.indices().refresh { it.index(index) }.awaitElasticsearch() }.requireComplete(index)
-        } catch (refused: ElasticsearchException) {
-            if (ElasticsearchFailures.hasStatus(refused, ElasticsearchFailures.FORBIDDEN)) return
-            throw refused
-        }
-    }
-
-    private fun sort(field: String, order: SortOrder): SortOptions = SortOptions.of {
-        it.field { sort -> sort.field(field).order(order) }
-    }
+    override suspend fun committedAfter(
+        type: AggregateType,
+        commitTime: Long,
+        after: AggregateRef?,
+        limit: Int,
+    ): List<AggregateRef> = control.committedAfter(type, commitTime, after, limit)
 
     private fun checkContext(ref: AggregateRef) =
         require(ref.type.context == context) { "$ref is not in context $context." }
@@ -564,9 +469,6 @@ class ElasticsearchSnapshotStore internal constructor(
 
         /** Client timeout bound for background [outdated] shape scans (matching PG and MongoDB's 2 minutes). */
         val OUTDATED_CLIENT_TIMEOUT: Duration = 2.minutes
-
-        private const val OUTDATED_SERVER_TIMEOUT_MS = 115_000L
-        private const val OUTDATED_TIMEOUT_MARGIN_MS = 2_000L
     }
 }
 

@@ -17,6 +17,8 @@ import co.elastic.clients.elasticsearch.ElasticsearchAsyncClient
 import co.elastic.clients.elasticsearch._types.ElasticsearchException
 import co.elastic.clients.elasticsearch._types.OpType
 import co.elastic.clients.elasticsearch._types.Refresh
+import co.elastic.clients.elasticsearch._types.Result
+import co.elastic.clients.elasticsearch.core.DeleteRequest
 import co.elastic.clients.elasticsearch.core.GetRequest
 import co.elastic.clients.elasticsearch.core.IndexRequest
 import co.elastic.clients.elasticsearch.core.MgetRequest
@@ -29,8 +31,9 @@ import tools.jackson.databind.node.ObjectNode
 
 /**
  * The documents of an [ElasticsearchSnapshotStore] as its writes guard them: read in real time with the sequence
- * number and primary term a write names ([read], [readAll]), written guarded by that read ([write]), and decided again
- * when another write beat it ([decide]). A write that misses its alias [forget]s the index and is refused as missing.
+ * number and primary term a write names ([read], [readAll]), written or deleted guarded by that read ([write],
+ * [delete]), and decided again when another write beat it ([decide]). A write that misses its alias [forget]s the index
+ * and is refused as missing.
  */
 internal class ElasticsearchGuardedDocuments(
     private val client: ElasticsearchAsyncClient,
@@ -125,6 +128,37 @@ internal class ElasticsearchGuardedDocuments(
                 ElasticsearchFailures.hasStatus(failure, ElasticsearchFailures.BAD_REQUEST) ->
                     StorageRefusedException("Elasticsearch refused the document [$id] of [$index].", failure)
                 else -> failure
+            }
+        }
+    }
+
+    /**
+     * Deletes the document [id] of [index], guarded by [stored], the read it was decided on; false when another write
+     * beat it, a delete among them. A missing index is refused as [write] refuses it.
+     */
+    suspend fun delete(
+        index: String,
+        id: String,
+        stored: Stored,
+        refresh: Refresh = this.refresh,
+    ): Boolean = whenShardReady { deleteNow(index, id, stored, refresh) }
+
+    private suspend fun deleteNow(index: String, id: String, stored: Stored, refresh: Refresh): Boolean {
+        val request = DeleteRequest.of {
+            it.index(index).id(id).ifSeqNo(stored.seqNo).ifPrimaryTerm(stored.primaryTerm).refresh(refresh)
+        }
+        return try {
+            client.delete(request).awaitElasticsearch().result() == Result.Deleted
+        } catch (failure: ElasticsearchException) {
+            when {
+                ElasticsearchFailures.hasStatus(failure, ElasticsearchFailures.CONFLICT) -> false
+                // Before the status alone: a missing index and a missing document both answer 404.
+                ElasticsearchFailures.isIndexNotFound(failure) -> {
+                    forget(index)
+                    throw MissingAliasException(index)
+                }
+                ElasticsearchFailures.hasStatus(failure, ElasticsearchFailures.NOT_FOUND) -> false
+                else -> throw failure
             }
         }
     }
