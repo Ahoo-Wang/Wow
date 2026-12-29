@@ -25,6 +25,7 @@ import me.ahoo.wow.analytics.catalog.api.dataset.DatasetRollupKey
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetRollupMetric
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetSource
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetUnnest
+import me.ahoo.wow.analytics.catalog.api.dataset.JoinAccessMode
 import me.ahoo.wow.analytics.catalog.api.source.SourceColumn
 import me.ahoo.wow.analytics.catalog.api.source.SourcePathType
 import me.ahoo.wow.analytics.catalog.domain.dataset.DatasetTypedJsonTest.Companion.CREDIT_ID
@@ -48,8 +49,11 @@ class DatasetNestedUnnestTest {
         version: Int = 1,
     ): DatasetCompilation = DatasetCompiler.compile(definition, from, "billing", "nested", version)
 
-    private fun sqlOf(definition: DatasetDefinition): String =
-        (compile(definition) as DatasetCompilation.Compiled).artifact.select
+    private fun sqlOf(definition: DatasetDefinition, from: Map<String, SourceState> = sources): String =
+        when (val result = compile(definition, from)) {
+            is DatasetCompilation.Compiled -> result.artifact.select
+            is DatasetCompilation.Invalid -> error("Compilation failed: ${result.problems.joinToString("; ")}")
+        }
 
     private fun invoices(vararg unnests: DatasetUnnest, columns: List<DatasetColumn>) = DatasetDefinition(
         sources = listOf(DatasetSource("inv", INVOICE_ID)),
@@ -453,5 +457,154 @@ class DatasetNestedUnnestTest {
         val taken = creditSource(governed = true, extraCols = listOf(SourceColumn("__unnest_batch", "String")))
         val only = credits.copy(unnests = batches.take(1))
         compile(only, sources + (CREDIT_ID to taken)).assert().isInstanceOf(DatasetCompilation.Compiled::class.java)
+    }
+
+    @Test
+    fun `outer unary, in, between, is-null, function call, and nested length expressions are extracted on LEFT JOIN`() {
+        val definition = joined(
+            DatasetJoinKind.LEFT,
+            DatasetJoinKey("item.id", "cr.aggregate_id"),
+            DatasetUnnest("item", "inv.state.items"),
+            DatasetUnnest("batch", "cr.state.batches"),
+            DatasetUnnest("cl", "cr.state.lines"),
+            columns = listOf(
+                DatasetColumn("neg_qty", expression = "-cl.qty"),
+                DatasetColumn("batch_lines", expression = "length(batch.lines)"),
+                DatasetColumn("lower_kind", expression = "lower(cl.kind)"),
+                DatasetColumn("total_credits", from = "cr_tot.amount"),
+            ),
+        ).copy(
+            rollups = listOf(
+                DatasetRollup(
+                    alias = "cr_tot",
+                    sourceId = CREDIT_ID,
+                    unnests = listOf(DatasetUnnest("rl", "cr_tot.state.lines")),
+                    groupBy = listOf(DatasetRollupKey("tenant_id", "cr_tot.tenant_id")),
+                    metrics = listOf(DatasetRollupMetric("amount", DatasetRollupFunction.SUM, from = "rl.amount")),
+                ),
+            ),
+            joins = listOf(
+                DatasetJoin(
+                    "cr",
+                    listOf(
+                        DatasetJoinKey("inv.tenant_id", "cr.tenant_id"),
+                        DatasetJoinKey("item.id", "cr.aggregate_id"),
+                    ),
+                    DatasetJoinKind.LEFT,
+                    accessMode = JoinAccessMode.RESTRICT,
+                ),
+                DatasetJoin(
+                    "cr_tot",
+                    listOf(DatasetJoinKey("inv.tenant_id", "cr_tot.tenant_id")),
+                    DatasetJoinKind.LEFT,
+                ),
+            ),
+            filters = listOf(
+                "cl.id = batch.id",
+                "cl.kind in ('A', 'B')",
+                "cl.qty between 1 and 10",
+                "cl.kind is null or cl.kind != ''",
+            ),
+        )
+        val sql = sqlOf(definition)
+        sql.assert()
+            .contains("JSONLength(`batch`, 'lines') AS `__unnest_v_")
+            .contains("ifNull(`cr`.`__unnest_v_")
+            .contains("toUInt64(0)) AS `batch_lines`")
+            .contains("-(`cr`.`__unnest_v_")
+            .contains("lower(ifNull(`cr`.`__unnest_v_")
+            .contains(" IN ('A', 'B')")
+            .contains(" BETWEEN 1 AND 10")
+            .contains(" IS NULL")
+        maxArrayJoinsPerSelect(sql).assert().describedAs(sql).isEqualTo(1)
+    }
+
+    @Test
+    fun `expanded join keys use VALUE extraction for integer pairs and TEXT extraction for mixed types`() {
+        fun restrictedLeft(on: DatasetJoinKey, columns: List<DatasetColumn>): DatasetDefinition =
+            joined(
+                DatasetJoinKind.LEFT,
+                on,
+                DatasetUnnest("item", "inv.state.items"),
+                DatasetUnnest("batch", "cr.state.batches"),
+                DatasetUnnest("cl", "cr.state.lines"),
+                columns = columns,
+            ).let { def ->
+                def.copy(
+                    joins = def.joins.map { it.copy(accessMode = JoinAccessMode.RESTRICT) },
+                    filters = listOf("cl.id = batch.id"),
+                )
+            }
+
+        val intJoinSql = sqlOf(
+            restrictedLeft(
+                DatasetJoinKey("item.qty", "cl.qty"),
+                columns = listOf(
+                    DatasetColumn("sku", from = "item.sku"),
+                    DatasetColumn("batch_id", from = "batch.id"),
+                ),
+            ),
+        )
+        intJoinSql.assert()
+            .contains("JSONExtract(`cl`, 'qty', 'Nullable(Int64)') AS `__unnest_v_")
+            .doesNotContain("nullIf(`cr`.`__unnest_v_")
+        maxArrayJoinsPerSelect(intJoinSql).assert().describedAs(intJoinSql).isEqualTo(1)
+
+        val mixedJoinSql = sqlOf(
+            restrictedLeft(
+                DatasetJoinKey("item.sku", "cl.qty"),
+                columns = listOf(
+                    DatasetColumn("sku", from = "item.sku"),
+                    DatasetColumn("qty_num", from = "cl.qty"),
+                ),
+            ),
+        )
+        mixedJoinSql.assert()
+            .contains("JSONExtract(`cl`, 'qty', 'Nullable(Int64)') AS `__unnest_v_")
+            .contains("JSONExtractString(`cl`, 'qty') AS `__unnest_v_")
+            .contains("nullIf(`cr`.`__unnest_v_")
+        maxArrayJoinsPerSelect(mixedJoinSql).assert().describedAs(mixedJoinSql).isEqualTo(1)
+    }
+
+    @Test
+    fun `planExtractions returns an empty plan for empty steps and keeps native JSON columns raw`() {
+        val boundSource = BoundSource("inv", INVOICE_ID, invoiceSource())
+        val scope = RelationScope.of(
+            invoices(columns = emptyList()),
+            mapOf("inv" to boundSource),
+            emptyMap(),
+            emptyMap(),
+        )
+        val plans = DatasetUnnestPlan.planExtractions(
+            sources = mapOf("inv" to boundSource),
+            expansions = mapOf("inv" to emptyList()),
+            scope = scope,
+            expressions = emptyList(),
+            joinKeys = emptyList(),
+            ownUnnests = emptyList(),
+        )
+        plans.getValue("inv").assert().isEqualTo(SourceExpansionPlan())
+
+        val jsonInvoice = typedSource(
+            table = "billing__invoice__state",
+            aggregate = "invoice",
+            declaredPaths = DatasetTypedJsonTest.INVOICE_DECLARED_PATHS + "meta.tag",
+            pathTypes = DatasetTypedJsonTest.INVOICE_PATH_TYPES,
+            extraCols = listOf(SourceColumn("meta", "JSON")),
+        )
+        val jsonDef = invoices(
+            DatasetUnnest("item", "inv.state.items"),
+            DatasetUnnest("adj", "inv.state.adjustments"),
+            columns = listOf(
+                DatasetColumn("sku", from = "item.sku"),
+                DatasetColumn("delta", from = "adj.delta"),
+                DatasetColumn("meta_tag", from = "inv.meta.tag"),
+            ),
+        ).copy(filters = listOf("item.id = adj.itemId"))
+        val compiled = compile(jsonDef, sources + (INVOICE_ID to jsonInvoice)) as DatasetCompilation.Compiled
+        compiled.artifact.select.assert()
+            .contains("`inv`.`meta` AS `meta`")
+            .contains("`inv`.`meta`.`tag` AS `meta_tag`")
+        maxArrayJoinsPerSelect(compiled.artifact.select).assert().isEqualTo(1)
     }
 }

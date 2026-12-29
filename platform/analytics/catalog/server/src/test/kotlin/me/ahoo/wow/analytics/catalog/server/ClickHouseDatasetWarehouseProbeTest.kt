@@ -26,6 +26,7 @@ import me.ahoo.test.asserts.assert
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetArtifact
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetScope
 import me.ahoo.wow.analytics.catalog.domain.dataset.DatasetWarehouseException
+import me.ahoo.wow.analytics.catalog.domain.dataset.Described
 import me.ahoo.wow.api.annotation.WowSpi
 import me.ahoo.wow.spi.StorageUnavailableException
 import org.junit.jupiter.api.Test
@@ -146,6 +147,64 @@ class ClickHouseDatasetWarehouseProbeTest {
 
         queried.assert().containsExactly(EXISTS, PROBE, EXISTS, PROBE)
         executed.assert().doesNotContain(DROP)
+    }
+
+    @Test
+    fun `describe returns Described Refused when the server rejects the query`() {
+        every { client.query(any<String>(), any<Map<String, Any>>(), any<QuerySettings>()) } answers {
+            CompletableFuture<QueryResponse>().apply { completeExceptionally(VERDICT) }
+        }
+        val described = runBlocking { warehouse.describe("SELECT 1") }
+        described.assert().isEqualTo(Described.Refused(VERDICT.message!!))
+    }
+
+    @Test
+    fun `create propagates cancellation if dropping a refused new view is cancelled`() {
+        every { client.execute(any<String>()) } answers {
+            val sql = firstArg<String>()
+            executed += sql
+            if (sql == DROP) {
+                CompletableFuture<CommandResponse>().apply { cancel(true) }
+            } else {
+                CompletableFuture.completedFuture(mockk<CommandResponse>(relaxed = true))
+            }
+        }
+        every { client.query(any<String>(), any<Map<String, Any>>(), any<QuerySettings>()) } answers {
+            val sql = firstArg<String>()
+            queried += sql
+            if (sql == EXISTS) {
+                val response = mockk<QueryResponse>(relaxed = true)
+                every { response.inputStream } returns ByteArrayInputStream("""{"result":0}""".toByteArray())
+                CompletableFuture.completedFuture(response)
+            } else {
+                CompletableFuture<QueryResponse>().apply { completeExceptionally(VERDICT) }
+            }
+        }
+        assertThrows<CancellationException> { runBlocking { warehouse.create(artifact) } }
+        executed.assert().containsExactly("CREATE DATABASE IF NOT EXISTS `wow_datasets`", artifact.ddl, DROP)
+    }
+
+    @Test
+    fun `create keeps an already-existing view when an unserved column type fails validation`() {
+        every { client.execute(any<String>()) } answers {
+            executed += firstArg<String>()
+            CompletableFuture.completedFuture(mockk<CommandResponse>(relaxed = true))
+        }
+        every { client.query(any<String>(), any<Map<String, Any>>(), any<QuerySettings>()) } answers {
+            val sql = firstArg<String>()
+            queried += sql
+            val body = when {
+                sql == EXISTS -> """{"result":1}"""
+                sql == PROBE -> "[\"id\"]\n[\"Tuple(String, Int64)\"]\n"
+                else -> """{"name":"id","type":"Tuple(String, Int64)"}"""
+            }
+            val response = mockk<QueryResponse>(relaxed = true)
+            every { response.inputStream } returns ByteArrayInputStream(body.toByteArray())
+            CompletableFuture.completedFuture(response)
+        }
+        assertThrows<DatasetWarehouseException> { runBlocking { warehouse.create(artifact) } }
+            .message.assert().contains("serves no column of the types")
+        executed.assert().containsExactly("CREATE DATABASE IF NOT EXISTS `wow_datasets`", artifact.ddl)
     }
 
     private companion object {
