@@ -1,7 +1,7 @@
 {
   "name": "@ahoo-wang/wow-console-kit",
   "private": true,
-  "version": "10.0.0-rc.36",
+  "version": "10.0.0-rc.37",
   "description": "Shared UI primitives, caller/CoSec helpers, runtime config loader, and test utilities for Wow platform consoles; unpublished",
   "type": "module",
   "exports": {
