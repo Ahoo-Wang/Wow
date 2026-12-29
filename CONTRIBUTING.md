@@ -96,7 +96,7 @@ Checks already hold module boundaries, compatibility code and internal types on 
 ## When CI fails
 
 - Your change broke it: fix that before anything else.
-- A test that fails once is a defect until its cause is known, however unrelated it looks. File it the same day as `Failing test: <class or file> > <test>`, in the log's words and labelled `nightly-failure`, unless the nightly run already has, and find the interleaving by reading the code. Then re-run the failed job once, so that the pull request can merge. Do not raise a timeout: behind one was an entry the runtime had lost (#5743). A Gradle test that passes only on a retry fails the build anyway.
+- A test that fails once is a defect until its cause is known, however unrelated it looks. File it the same day as `Failing test: <class or file> > <test>`, in the log's words and labelled `failing-test`, unless it has an issue: then link the failed job there. The sweep of `nightly-issues.yml` files what was red on `main` or passed only on a re-run, but by day not what `main` has passed since, so do not wait for it. Find the interleaving by reading the code. Then re-run the failed job once, so that the pull request can merge. Do not raise a timeout: behind one was an entry the runtime had lost (#5743). A Gradle test that passes only on a retry fails the build anyway.
 - The regression test holds the interleaving with a gate, not a sleep, and is red on `main`.
 - The runner or the network failed: re-run the failed job of the *current* head and push nothing. Re-running an older head's run cancels the current one.
 - Nobody merges past a required check without the owner's word.
