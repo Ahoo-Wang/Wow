@@ -81,10 +81,10 @@ description: 按任务说明怎样编写 Wow 服务：从领域模型到读侧�
 | 页面 | 说明怎样 |
 | --- | --- |
 | [在 Spring Boot 上运行](./spring-boot) | 在 `wow-spring-boot` 上装配存储、双端口、后端与 SPI Bean |
-| [Reactor、ID 与内置模型](./extensions) | 可选扩展模块：`wow-reactor`、`wow-cosid` 与 `wow-models` |
-| [通过 CoCache 共享状态](./extensions/cocache) | 借助 CoCache 提供高吞吐、自动脱敏的缓存状态视图 |
-| [脱离 Spring 使用](./without-spring) | 10.0 中无需 Spring 即可运行的部分（领域模块、领域测试、`WowClient`） |
-| [性能实测](./performance) | GCP C3 独立虚拟机实测数据：单节点、3–8 节点扩展、高可用、故障恢复及与 Axon Framework 4 对比 |
+| [Reactor、ID 与模型](./extensions) | 可选扩展模块：`wow-reactor`、`wow-cosid` 与 `wow-models` |
+| [经 CoCache 共享状态](./extensions/cocache) | 借助 CoCache 提供高吞吐、自动脱敏的缓存状态视图 |
+| [不用 Spring 运行](./without-spring) | 10.0 中无需 Spring 即可运行的部分（领域模块、领域测试、`WowClient`） |
+| [性能](./performance) | GCP C3 独立虚拟机实测数据：单节点、3–8 节点扩展、高可用、故障恢复及与 Axon Framework 4 对比 |
 
 ## 参考中的契约规范 {#contract-specifications-in-reference}
 

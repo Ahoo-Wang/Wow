@@ -193,7 +193,7 @@ describeViewStoreConformance({
 | `owners` | Stores opened for two owners are two users: each sees the other's shared views and not their personal ones, and keeps preferences of their own. `false` for a single-user store, and the cases about two users are skipped |
 | `personalViews` | A personal view can be created at all (a host nobody signs in to has none) |
 | `changeAudience` | The store implements the optional `changeAudience` |
-| `idempotentCreate` | A `create` replayed under its `requestId` answers the first outcome rather than making a second view. The Wow server does not deduplicate `create` (it generates the id), and `WowViewStore` keeps it within one store by asking the replay route first; a store that keeps it not even so declares `false`, and that case is skipped — every other write's replay stays mandatory |
+| `idempotentCreate` | A `create` replayed under its `requestId` answers the first outcome rather than making a second view. The Wow V10 view store service deduplicates `create` by `requestId` across stores and tabs, as it does every write; a custom backend that cannot deduplicate `create` declares `false`, and that case is skipped — every other write's replay stays mandatory |
 | `systemViews` | A definition the backend serves at least one read-only system view for; left out when it serves none, and the case that every write to one is refused is skipped |
 | `storedSystemViews` | The store keeps system views of its own: `create` with `scope: 'system'` makes one, answered and listed with `stored: true` |
 | `pageSize` | The store answers its list a page of at most this many at a time, with the cursor of the next: the case makes two pages and one view over and reads them all. Left out, the case is skipped |

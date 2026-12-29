@@ -9,7 +9,7 @@ description: 'ViewEngine, its options and resources, ViewSource and RuntimeEnvir
 
 Construct it; do not extend it: it is `@sealed`.
 
-Guides: Getting Started with the View Engine (step 6 builds the engine and its resources); [Fitting the View Engine into a Host](../../../typescript/view-engine/host.md) (why one engine serves the whole application); [View Engine Core Concepts](../../../typescript/view-engine/index.md) (the views and runtimes the engine manages).
+Guides: [Storybook integration walk-through](/storybook/?path=/docs/view-engine-接入导览--docs) (step 2 builds the engine and its resources); [Fitting the View Engine into a Host](../../../typescript/view-engine/host.md) (why one engine serves the whole application); [View Engine Core Concepts](../../../typescript/view-engine/index.md) (the views and runtimes the engine manages).
 
 ## Building an engine
 

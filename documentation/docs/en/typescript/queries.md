@@ -221,4 +221,11 @@ Pass `onFreshness` in `QueryOptions` (or `StreamOptions`) on any `QueryModelClie
 
 A rejected query rejects with a `WowProblemError`. 400 `wow.query.invalid` lists a violation per rule it broke: its `code` one of `QueryErrorCodes` (from `/dsl`), its `path`, and a `message`. That list only grows, so fall back to the problem's `detail` for a code you do not handle. 429 `wow.query.busy` means the store runs as many queries as it allows: `error.retryAfterMs` says when to try again. Every method takes the request options last, with the `signal` that cancels the query.
 
-React components run these queries through the hooks of `@ahoo-wang/wow-react`, which keep a query, its result and its loading state.
+## Choose the right layer
+
+| Goal | Use |
+| --- | --- |
+| Imperative reads (`minVersion`), SSR, Node.js scripts, route loaders or command handlers | `@ahoo-wang/wow-client` (this page) |
+| Custom React 19 components where you own the markup and need query state, cursor feeds, SSE streams or dataset discovery | `@ahoo-wang/wow-react` ([React Hooks](./react)) |
+| Ready-made configurable tables, charts, kanban boards, workbenches or dashboards | `@ahoo-wang/wow-view-engine` ([View Engine](./view-engine/)) |
+| Language-agnostic HTTP/JSON query recipes, analytical aggregations or CLI/IDE AI agent workflows | [Querying Data](../data/querying) & [Ask with an Agent](../data/agents) |

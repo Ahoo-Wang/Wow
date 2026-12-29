@@ -7,7 +7,7 @@ description: 用 Wow Insights 为业务租户提供自助式数据消费门户�
 
 分析平台服务于两类截然不同的角色：**平台数据治理者**负责登记数仓表、审核敏感级别并发布 ClickHouse 视图；而各业务租户的**业务与分析人员**只需发现数据集、自由探索、搭建仪表盘，以及获取嵌入代码放进自己的业务应用。
 
-Wow 将这两类职责拆成两个独立服务，避免业务租户接触持有数仓建视图账号的治理服务：
+Wow 将这两类职责拆成两个独立服务（10.0 中均处于孵化阶段），避免业务租户接触持有数仓建视图账号的治理服务：
 
 | 服务 | 模块 | 面向人群 | 职责与状态 |
 | --- | --- | --- | --- |
@@ -91,7 +91,7 @@ wow:
 
 `platform/analytics/insights/server` 是无状态的 Spring Boot WebFlux 服务，发行包的 `ui/` 目录内嵌了 Insights 前端静态资源：
 
-1. 先构建前端（`pnpm --filter wow-analytics-insights-console... build`），再构建服务端发行包（`:analytics-insights-server:installDist` 或其容器镜像）。
+1. 先构建前端（`pnpm --filter 'wow-analytics-insights-console...' build`），再构建服务端发行包（`:analytics-insights-server:installDist` 或其容器镜像）。
 2. 在 `wow.bff.datasets.upstreams.*` 中配置各领域服务与分析目录的内部地址，按需配置 `wow.console.view-store.*` 开启共享视图存储。
 3. 启用 `cosec` Spring Profile（`wow.cosec.mode: gateway`）并部署在 CoSec 网关之后，由网关验签并传入调用方身份。
 4. 通过 CoSec 网关路由打开门户，并使用 CoSec 签发的访问令牌登录（同浏览器中已由 CoSec 单点登录写入的令牌也会自动生效）。每个读取数据集的页面都需要已登录的调用方（仅靠 Cookie 鉴权的网关配置会停在登录表单且无法跳过）；令牌过期或被拒绝（`401`）时，门户会退出登录并回到登录表单说明原因。保存在浏览器中的视图与看板按租户和用户隔离（此前候选版本保存在未分用户的 `wow-insights` 键下的本地看板不再沿用）。

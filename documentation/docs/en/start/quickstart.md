@@ -320,7 +320,7 @@ curl -X POST localhost:8080/bank/account/snapshot/query \
   -d '{"kind":"list","filter":{"op":"gte","field":"state.balance","value":100}}'
 ```
 
-The first returns `{"balance":100,"owner":"Alice"}` with its version; the second returns matching snapshots. See [Query Snapshots](../guide/queries) for filtering, sorting, paging, and aggregations. On PostgreSQL or MongoDB, the database executes these queries natively (and on the memory backend, in-memory query execution is enabled by default; set `wow.query.memory.enabled: false` to disable it).
+The first returns the aggregate's state envelope (`state`: `{"balance":100,"owner":"Alice"}`, `version`: `2`, and metadata); the second returns matching snapshot records under `list`. See [Query Snapshots](../guide/queries) for filtering, sorting, paging, and aggregations. On PostgreSQL or MongoDB, the database executes these queries natively (and on the memory backend, in-memory query execution is enabled by default; set `wow.query.memory.enabled: false` to disable it).
 
 ## See what else you got for free
 
@@ -389,4 +389,4 @@ List called services before their callers so each service receives its peers' in
 - **Multi-module or existing Spring Boot app:** See [Multi-Module & Existing Service Adoption](./existing-project).
 - **Mental model:** Read [Architecture Overview](../concepts/) and [Views, Datasets & AI](../concepts/views-datasets-ai).
 - **Deploy it:** Go through [Running Wow](../operate/) and [Kubernetes](../operate/kubernetes).
-- **Sample source:** This guide is backed by [`examples/quickstart`](https://github.com/Ahoo-Wang/Wow/tree/main/examples/quickstart). For a standalone project outside the Wow repo, use the `settings.gradle.kts` and `build.gradle.kts` above and specify explicit versions for optional third-party libraries outside `wow-bom` and Spring Boot's BOM (such as `org.springdoc:springdoc-openapi-starter-webflux-ui:3.2.1`).
+- **Sample source:** This guide is backed by [`examples/quickstart`](https://github.com/Ahoo-Wang/Wow/tree/main/examples/quickstart). For a standalone project outside the Wow repo, use the `settings.gradle.kts` and `build.gradle.kts` above and specify explicit versions for optional third-party libraries outside `wow-bom` and Spring Boot's BOM (such as `org.springdoc:springdoc-openapi-starter-webflux-ui:3.3.0`).

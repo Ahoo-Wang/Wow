@@ -11,7 +11,7 @@ The baseline is one run of the load script (work package E.6) on one developer m
 1. add one product to the basket;
 2. check the basket out with the `Wow-Wait` that follows the order through 15 hops, until the payment's `PayOrder` is committed in the ordering context (`EshopStack.CHECKOUT_TO_PAID`).
 
-A checkout's latency is that one request's: from the checkout to the paid order, through the basket's checkout saga, the ordering's order process, the inventory's reservation, the ordering's stock confirmation on the inventory's stream, and the payment's request, gateway and outcome. The throughput is the measured checkouts over the measured phase's wall time, the basket additions included. A warm-up of 40 checkouts runs first and is not counted. Every measured checkout ended with the paid order.
+A checkout's latency is that one request's: from the checkout to the paid order, through the basket's checkout saga, the ordering's order process, the inventory's reservation, the ordering's stock confirmation on the reservation's receipt, and the payment's request, gateway and outcome. The throughput is the measured checkouts over the measured phase's wall time, the basket additions included. A warm-up of 40 checkouts runs first and is not counted. Every measured checkout ended with the paid order.
 
 ## Result
 

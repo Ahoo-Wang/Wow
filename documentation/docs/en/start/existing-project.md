@@ -143,6 +143,7 @@ Key `wow { }` properties on domain modules:
 | `service` | None | Service name written into the contract and inherited by the merged service Manifest |
 | `context` | Module's `@BoundedContext` | Explicit context override when needed |
 | `alignJackson` | `true` | Aligns Jackson 3 (`tools.jackson.*`) on JVM class paths to Spring Boot's BOM unless declared directly ([Jackson](../operate/upgrades#jackson)) |
+| `detektPurity` | `true` | Applies aggregate `decide`-purity rules (forbidding non-deterministic clock/random calls) when Detekt is applied |
 | `queryLeaves` / `schemaOverrides` | Empty | Customize query traversal leaves or JSON Schemas for custom serializers ([Query fields](../guide/generated-code#query-fields), [Manifest](../guide/manifest#a-type-written-by-a-custom-serializer)) |
 
 ### 4. Configure the server module (`catalog-server/build.gradle.kts`)
@@ -188,6 +189,7 @@ Additional `wow { }` options on the server module:
 | Property | Default | Purpose |
 | --- | --- | --- |
 | `manifestBaseline` | `manifest/baseline.json` | Committed Manifest baseline for compatibility checks |
+| `autoInitializeBaseline` | `true` | Writes an initial `manifest/baseline.json` locally when missing (and fails once so you review and commit it) |
 | `kubernetes { values; namespace }` | None | Deployment values and namespace for rendering `build/wow/k8s/` ([With Kustomize](../operate/kubernetes#with-kustomize)) |
 | `docker { baseImage; applicationName; javaOpts; appJarPatterns; outputFile }` | JDK 25, dist name, `-XX:+ExitOnOutOfMemoryError` | Overrides for `generateWowDockerfile` ([Container image](../operate/kubernetes#container-image)) |
 

@@ -98,7 +98,7 @@
 
 读到不认识的格式号就拒绝，绝不当成自己的去读；哪种 `ddl` 都一样，别的节点后来才登记的表，也先核对再读。守 `StoreTck`。领域事件的演进是用户的事，用修订号与升级函数（[01](01-events-and-schedules.md)）；这里说的是 Wow 自己的结构：
 
-- **同一格式只加可省成员**：旧读者忽略、新读者定缺省义；有默认值不写 `null`。删改分两小版本：先会读、后才写。命令体（含 `DeleteAggregate`、`SetSchedule` 等系统命令）旧节点拒绝未知成员（[§6](08-json.md#6-json)），新成员须可空默认 `null`、标 `@JsonInclude(NON_NULL)`，全量升级后才写值。
+- **同一格式只加可省成员**：旧读者忽略、新读者定缺省义；有默认值不写 `null`。删改分两小版本：先会读、后才写。命令体（含 `DeleteAggregate`、`SetSchedule` 等系统命令）旧节点拒绝未知成员（[§6](08-json.md#6-json)），新成员须可空默认 `null`、标 `@JsonInclude(NON_NULL)`（端口上连未知 `null` 也拒），全量升级后才写值。
 - **枚举加新值，看是哪一类**。结果的状态、阶段与函数种类，不认识的读作 `UNKNOWN`，绝不当成功或业务拒绝：状态不认识，Saga、定时器、作业与命令主题的接收端按“结果不明”带原请求 ID 重试，答给调用方的（HTTP、进程内与两种客户端）也是 `wow.command.unknown`；阶段不认识，就丢掉这一跳，等的人超时。没有 `UNKNOWN` 可退的（定时规则的种类、`Misfire`、`TimerStatus`），先读后写。`Recoverable` 与 `SnapshotFill` 在 10.x 里不加值。
 - **契约是 JSON，不是 Kotlin 的构造函数**：公开的线上与存储类型是普通类，构造函数标 `@InternalWowApi`，经工厂创建，加字段才不改公开的签名。`data class` 的 `copy` 与 `componentN` 会变，只留给字段就是身份的几个，如 `AggregateRef`、`Scope`。守 `SurfaceRulesTest`。只在节点间用、标了 `@InternalWowApi` 的（`ForwardCommand`、`ClusterMembers`、`CallWire` 等）没有公开的签名，可以是 `data class`。
 - **启动与激活核对版本**：先查租约活成员、加入后再核：跨主版本或次版本差过一即拒绝并点名，预发布按自身次版本算，缺或不可读仅告警。版本取 `META-INF/wow/version.properties`，运行中不停。守 `VersionSkewTest`。

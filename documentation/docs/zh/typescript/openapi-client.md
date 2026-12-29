@@ -122,14 +122,12 @@ export async function loadItem(baseURL: string): Promise<Item> {
 }
 ```
 
-调用 `loadItem(yourApiOrigin)` 需要应用服务实现 `GET /items/42`、返回 JSON `{"id":"42"}`，并满足认证/CORS 配置。生成和类型检查不会发起这次远端请求。在应用入口捕获返回的 Promise。
-
-本地运行验证可以模拟 fetch 返回 `Response.json({ id: '42' })`，调用函数后断言最终 URL 和返回 ID，并在 `finally` 中恢复 fetch。
+调用 `loadItem(yourApiOrigin)` 需要目标服务实现 `GET /items/42` 并返回 JSON `{"id":"42"}`（以及相应的鉴权或 CORS 头）。代码生成与类型检查本身不会发起网络请求。请在应用边界处理返回的 Promise 异常；本地单测可将 `globalThis.fetch` 替身设为返回 `Response.json({ id: '42' })`，断言请求 URL 与返回的 `id`，并在 `finally` 中恢复 `fetch`。
 
 ## 5. 重新生成并审阅 {#_5-regenerate-and-review}
 
-修改源文档后重跑同一命令，检查模型、方法签名和所有权清单的变化后再接受差异。不要把应用代码放入 `src/generated`：在相同路径再次生成的文件会被覆盖。未修改的过时受管文件可能被删除，已经修改的过时文件会保留。生成不是目录级原子事务，失败后应检查部分输出。
+OpenAPI 文档变更后，重跑同一条 `generate` 命令并在提交前审阅变更差异。不要在 `src/generated` 内编写业务代码：重新生成会覆盖受管文件、清理不再产出的未改动旧文件，并保留被本地手改过的旧文件以免静默丢代码（在 CI 中使用 `--check` 可拦截任何产物漂移）。
 
-缺少方法时通常应检查标签和 operationId，本次运行的警告会点名被跳过的操作（`--strict` 会让它们失败）；缺少返回类型时检查成功响应（`200`，否则最小的其他 2xx）及其媒体类型。方法名取自 operationId（`getItem`），见[方法名](../reference/typescript/wow-generator/generated-output#api-客户端的方法)。Schema 编译器不是服务端验证器。此调用方在执行前不分配运行时资源，成功时会完整消费 JSON 响应。
+若预期的方法未生成，请检查对应操作的 `tags` 与 `operationId`——运行日志会警告每一个被跳过的操作，加上 `--strict` 会以退出码 4 直接失败；若返回类型为 `void`，请检查 `200`（或最小的 `2xx`）响应的 JSON Schema，详见 [API 客户端的方法](../reference/typescript/wow-generator/generated-output#api-客户端的方法)。
 
-更多说明参见 [CLI 选项](../reference/typescript/wow-generator/cli)、[输出与重新生成](../reference/typescript/wow-generator/generated-output) 和 [OpenAPI 文档](https://fetcher.ahoo.me/zh/reference/openapi/documents-and-operations)，或返回 [TypeScript 概览](./index.md)。
+更多说明参见 [CLI 选项](../reference/typescript/wow-generator/cli)、[生成产物与重新生成](../reference/typescript/wow-generator/generated-output) 和 [OpenAPI 文档](https://fetcher.ahoo.me/zh/reference/openapi/documents-and-operations)，或返回 [TypeScript 概览](./index.md)。

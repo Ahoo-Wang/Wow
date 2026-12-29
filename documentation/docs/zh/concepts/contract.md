@@ -17,35 +17,41 @@ Manifest 是一份由编译器生成的 JSON 文档，以稳定逻辑名（`cont
 - **命令**：逻辑名、请求体 Schema、创建语义、可能产出的事件及 HTTP 路由。
 - **事件**：逻辑名、`@Alias` 历史别名、修订号与事件 Schema。
 - **查询与订阅**：可查询字段以及每个 `@Projection`、`@Saga` 和 `@Reactor`（含 Saga 派生的命令）。
-- **发布的事件流**：Kafka 主题名以及是否附带完整状态。
+- **发布的事件流与服务路由**：Kafka 主题名（及是否附带完整状态），以及上下文用 `@ServiceRoute` 声明的自定义接口。
 - **错误码**：框架内置 `wow.*` 错误码及领域用 `@ErrorCode` 声明的业务错误码、HTTP 状态码与说明。
 
-下面是编译器为单个聚合命令与错误码生成的 Manifest 片段示意：
+下面是取自 `examples/quickstart` 的真实 Manifest 裁剪片段，展示单个命令与业务错误码（默认取值如 `OWNER` 归属会被省略）：
 
 ```json
 {
-  "contexts": {
-    "bank": {
-      "aggregates": {
-        "account": {
-          "ownership": "owner",
-          "commands": {
-            "bank.account.Withdraw": {
-              "route": "/bank/account/{id}/withdraw",
-              "creation": "existing",
-              "events": ["bank.account.Withdrawn"]
+  "format": 1,
+  "service": { "name": "bank-service" },
+  "contexts": [
+    {
+      "name": "bank",
+      "aggregates": [
+        {
+          "name": "account",
+          "commands": [
+            {
+              "name": "Withdraw",
+              "schema": "#/$defs/bank.account.Withdraw",
+              "creation": "none",
+              "produces": ["Withdrawn"],
+              "routes": [{ "method": "POST", "path": "/bank/account/{id}/withdraw" }]
             }
-          }
+          ]
         }
-      },
-      "errorCodes": {
-        "bank.account.insufficient-balance": {
+      ],
+      "errors": [
+        {
+          "code": "bank.account.insufficient-balance",
           "status": 409,
           "description": "The balance does not cover the withdrawal."
         }
-      }
+      ]
     }
-  }
+  ]
 }
 ```
 
@@ -93,9 +99,9 @@ flowchart LR
 | --- | --- | --- |
 | **增量变更（Additive）** | 新增命令、新增可选字段、停用事件但保留其退役名 | 更新基线后放行 |
 | **破坏性变更（Breaking）** | 删除命令、新增必填字段、删除或修改已暴露事件/状态的字段类型 | 当前主版本线**构建失败**；仅在升级下一个主版本时允许 |
-| **不可读变更（Unreadable）** | 未经退役直接删除事件、移除 `@Alias`、降低修订号、不再读取已存储的字段、重命名聚合或上下文存储键 | **始终失败**——任何版本号都无法让已存储的历史重新可读；放弃这段历史的服务用 `-Pwow.manifest.discardHistory` 记录它，但改变存储的事件或定时器持有的命令读取什么的除外（[兼容性检查](../guide/manifest#the-compatibility-check)） |
+| **不可读变更（Unreadable）** | 未经退役直接删除事件、移除 `@Alias`、降低修订号、不再读取已存储的字段、重命名聚合或上下文存储键 | **始终失败**——任何版本号都无法让已存历史重新可读（除非服务显式以 `-Pwow.manifest.discardHistory` 声明放弃该段历史，但仍绝不允许静默丢弃当前事件修订号或定时命令需读取的字段） |
 
-事件修订号保障服务内部的历史日志永远可读，而 Manifest 兼容性门禁则守住所有外部消费者（查询、状态追溯、发布流与客户端），防止破坏性改动悄然上线。
+事件修订号保障服务内部的历史日志永远可读，而 Manifest 兼容性门禁则守住所有外部消费者（查询、状态追溯、发布流与客户端），防止破坏性改动悄然上线。完整逐字段兼容与序列化细则见[兼容性规则](../reference/compatibility-rules)与[Schema 与序列化](../reference/schema-and-serialization)。
 
 ## 延伸阅读 {#go-deeper}
 

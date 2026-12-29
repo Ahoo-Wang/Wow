@@ -63,9 +63,9 @@
 | | `test-matrix` | 矩阵套件共用的框架（仅测试依赖，内部孵化，不发布） |
 | `migration/` | `migrate-data` | 9.x 数据的导入，见 [07](07-migration.md) |
 
-`test/` 里其余的都不发布。`architecture` 守本页的规则。`simulation` 让几个节点的内核共用一份日志，跑在带种子的虚拟时间上，再按历史查对错。`spi-consumer` 是第三方的样子：不 opt in 任何标记，只凭公开端口写一个快照存储，跑通合同测试；日志端口只靠 §7 的闭包规则。`mutations` 把修过的缺陷放回当前代码，看该红的套件红不红，手动跑。端到端在 `:eshop-e2e`。
+`test/` 里其余模块不发布：`architecture` 守本页规则；`simulation` 让多节点内核共用日志跑在带种子的虚拟时间上核对历史；`spi-consumer` 不 opt in 任何标记，只凭公开端口实现快照存储跑合同测试（日志端口靠 §7 闭包规则）；`mutations` 手动把修过的缺陷放回代码验套件红不红；端到端在 `:eshop-e2e`。
 
-`platform/` 与 `examples/` 是 Wow 的应用，用来证明框架：像用户那样套用真的 Gradle 插件，按坐标声明 Wow，由根构建换成项目；不 opt in 内部接口，公开面缺了什么，编译器就指出来（`InternalOptInTest`，放行的逐条写明理由）。平台的 `api` 模块例外：根构建按框架的模块编译它们，默认 opt in，用到了内部接口也没有提醒。
+`platform/` 与 `examples/` 作为真实应用验证框架：套用 Gradle 插件，按坐标引 Wow（根构建替换成项目），不 opt in 内部接口，公开面缺口由编译器报出（`InternalOptInTest`，放行的逐条记理由）。平台 `api` 模块例外：按框架模块编译，默认 opt in。
 
 ### 2.1 `wow-api` 放什么
 

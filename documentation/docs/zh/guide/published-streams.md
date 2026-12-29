@@ -6,7 +6,7 @@ outline: deep
 
 # 发布与消费事件流
 
-跨限界上下文共享领域事实，无需手写消息 DTO、序列化胶水或 Kafka 消费循环。每个聚合默认发布受契约守护的 Kafka 事件流，对端的 Saga、投影或反应器可以像消费本地事件一样直接订阅——使用上游强类型事件类和生成的 `<State>View`，自动具备检查点管理、按聚合停放与 `@Sensitive` 脱敏能力。本页以发布 eShop 订单流并在支付上下文中消费为例进行说明。（与其他跨上下文通信方式的对比见[上下文之间](../concepts/cross-context)。）
+跨限界上下文共享领域事实，无需手写消息 DTO、序列化胶水或 Kafka 消费循环。每个聚合默认发布受契约守护的 Kafka 事件流，对端的 Saga、投影或反应器可以像消费本地事件一样直接订阅——使用上游强类型事件类和生成的 `<State>View`，自动具备检查点管理、按聚合停放与 `@Sensitive` 脱敏能力。需要异步、事件驱动的跨上下文协作时使用发布事件流；直接向另一上下文发送命令见[调用其他服务](./calling-services)（两种方式的选型对比见[上下文之间](../concepts/cross-context)）。本页以发布 eShop 订单流并在支付上下文中消费为例进行说明。
 
 ## 上下文发布什么 {#what-a-context-publishes}
 
@@ -99,7 +99,7 @@ fun onPayRejected(rejected: CommandReceipt.Rejected<PayOrder>): CommandRequest<R
 
 ## 敏感值 {#sensitive-values}
 
-上游传输 Sink 在写入 Kafka 前即对状态和事件体中的 `@Sensitive` 值完成脱敏，确保敏感数据不会泄漏到共享主题（所属服务自身的订阅读取本地事件日志，仍获取提交时的原始值）。所有 `CONFIDENTIAL` 值以及未声明揭示的 `DISPLAY` 值均会被脱敏，且仅输出符合生成 schema 的属性（封闭对象中未声明属性及 schema 不匹配的形态——如包装类的 value class、`@JsonValue` 成员或接口类型字段——会被略去并记录一次 `WARN`；经脱敏改写的记录会从解析后的 JSON 树重新写出，遵循标准十进制格式与重复键后者覆盖语义）。完整的 schema 遍历与脱敏规则见[脱敏与可见性](../reference/masking-and-visibility)与[Schema 与序列化](../reference/schema-and-serialization)。
+上游传输 Sink 在写入 Kafka 前即对状态和事件体中的 `@Sensitive` 值完成脱敏，确保敏感数据不会泄漏到共享主题（所属服务自身的订阅读取本地事件日志，仍获取提交时的原始值）。所有 `CONFIDENTIAL` 值以及未声明揭示的 `DISPLAY` 值均会被脱敏，且仅输出符合生成 schema 的属性（未声明或与 schema 形态不匹配的属性会被略去并记录一次 `WARN`）。完整的 schema 裁剪与脱敏规范见[脱敏与可见性](../reference/masking-and-visibility)与[Schema 与序列化](../reference/schema-and-serialization)。
 
 - **读者获取的内容：** 符合 schema 描述的字段、保持不变的 schema 指纹，以及替换敏感值的脱敏字符串（注意：若契约中的值类型在构造时校验格式，可能会拒绝脱敏后的字符串）。
 - **在流上揭示 `DISPLAY` 值：** 当下游确实需要原始 `DISPLAY` 值（如发短信用的手机号）时，可在聚合上标注 `@AggregateRoot(revealsDisplay = true)`；`CONFIDENTIAL` 值始终保持脱敏。Manifest 的 `published` 与对端契约都会记录此声明，因此后续关闭属于破坏性变更。若已发布状态和事件不含 `DISPLAY` 字段，构建会拒绝该声明；未发布的聚合则在编译期被拒绝。

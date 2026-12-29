@@ -7,7 +7,7 @@ description: Answer analysts' questions with the Wow query language, counting, g
 
 Instead of writing a bespoke REST endpoint or raw SQL report for every analytical question, Wow answers every breakdown, trend and funnel with one typed `aggregate` query—the same JSON body works across snapshots, event streams and ClickHouse datasets, validated against each model's live capability descriptor and scoped automatically to the caller.
 
-The examples on this page run verbatim against the eShop catalog's products in its test suite. See the [Query Language](../reference/query-language) for the complete grammar; this page walks through the analyst's common patterns.
+The examples on this page run verbatim against the eShop catalog's products in its test suite. See the [Query Language](../reference/query-language) for the complete grammar; this page walks through the analyst's common patterns. To build these analyses visually without writing JSON, open [The Workbench](./workbench) or [Wow Insights](./insights); to run them from TypeScript with typed fields and exact numbers, see [Read and Query](../typescript/queries).
 
 ## Count by a value
 

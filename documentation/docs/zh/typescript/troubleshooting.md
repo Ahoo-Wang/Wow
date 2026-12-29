@@ -31,7 +31,7 @@ description: Wow TypeScript 包、编译器和服务给出的消息是什么意�
 | --- | --- | --- |
 | `Failed to parse URL from /eshop-ordering/…` | 客户端没有 `fetcher`，而默认的 Fetcher 没有基础 URL | 用 `{ fetcher }` 创建客户端（[发送命令](./commands#create-the-clients-once)） |
 | 带 `about:blank` problem 的 `404` | 请求所到之处没有这个路由：网关没有路由该上下文的前缀，或者 `basePath` 不是它所期望的 | 发往提供 `/<context>/…` 的服务或网关 |
-| `TypeError: The path … needs id.` | 作用于已有聚合的命令带着空 ID 发送 | 传入聚合的 ID |
+| `WowRequestError`（`TypeError`）：`The path … of … needs id.` | 作用于已有聚合的命令带着空 ID 发送 | 传入聚合的 ID |
 | 浏览器中的 `TypeError: Failed to fetch`，控制台中有 CORS 消息 | 服务不允许页面的来源 | 在服务或网关上配置 CORS，或者从页面的同源提供 API |
 | 每个请求都是 `401` `wow.auth.unauthenticated` | 没有令牌，或者客户端所用的 Fetcher 没有发送令牌 | 对那个 Fetcher 应用 CoSec 并登录（[认证与拦截器](./authentication)） |
 
@@ -62,7 +62,7 @@ description: Wow TypeScript 包、编译器和服务给出的消息是什么意�
 | 命令流在计划的最后一跳之前结束 | 途中的某个 Saga 没有再发出任何东西：最后一个结果带有 `chainEnded`，`pending` 列出不会到来的各跳 | 把它当作链的终点，就像 eShop 的结账在支付被拒时那样 |
 | 命令流在结果之后以 `wow.command.unknown` reject | 它没有收到服务的 `end` 事件就结束了：节点停止、连接断开或被代理关闭，或在等待时间再加 5 秒内没有事件 | 用同一个请求 ID（`requestIdOf(error)`）再次发送命令；已经提交的命令会被当作重复请求来回答 |
 | `wait` 或 `send` 以 `wow.command.unknown` reject | 在等待时间再加 5 秒内（没有声明时一分钟再加 5 秒）没有应答，应答在开始之后丢失、无法读取，或版本较新的服务或节点回答了这个客户端（或它所请求的节点）不认识的状态 | 用同一个请求 ID（`requestIdOf(error)`）再次发送命令，或者读取状态；如果消息指出是不认识的状态，还要升级较旧的一方 |
-| 命令流的最后一个结果不是 `SUCCEEDED` | 命令，或链所导向的某条命令，在准入之后被拒绝或失败 | 读取结果的 `status` 和 `error` |
+| 命令流的最后一个结果不是 `'succeeded'` | 命令，或链所导向的某条命令，在准入之后被拒绝或失败 | 读取结果的 `status` 和 `error` |
 | 查询流以 `WowProblemError` 出错 | 服务在中途以一个客户端无法越过续读的 problem 失败 | 像处理失败的请求一样处理它 |
 | 组件已经消失，连接仍保持打开 | 流从未读到结束，也没有被取消 | 传入一个 `signal` 并在清理时中止它，或者取消读取器 |
 

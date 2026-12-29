@@ -30,23 +30,23 @@ Keep every Wow package on one V10 minor (`~` or exact).
 | The aggregate-management routes: delete, recover, snapshot regeneration | The system commands each aggregate lists in the Manifest, with their routes: `DELETE /{context}/{aggregate}/{id}`, `POST /{context}/{aggregate}/{id}/wow.lifecycle.<kebab>`, `POST /{context}/{aggregate}/wow.snapshot.rebuild-snapshot` (`{"ids": [...]}`), and a context's jobs `POST /{context}/schedule/{id}/wow.schedule.{enable-job\|reschedule-job\|disable-job}`; a client sends each by its Manifest route, never a path it derives |
 | A state by id | `GET /{context}/{aggregate}/{id}/state` (`?version=`, `?at=`, `?minVersion=`, `…/state/trace`) |
 | `/dataset/…` | `GET /wow/dataset`, `/wow/dataset/{context}/{dataset}/query` |
-| `Command-Wait-Stage`, `-Context`, `-Processor`, `-Function`, `Command-Wait-Tail-*`, `Command-Wait-Timeout` | `Wow-Wait` (a plan: `accepted`, `committed`, `snapshot`, `handled([ctx/]Processor.function)`, chained with `>`), `Wow-Wait-Timeout` |
+| `Command-Wait-Stage`, `-Context`, `-Processor`, `-Function`, `Command-Wait-Tail-*`, `Command-Wait-Timeout` | `Wow-Wait` (a plan: `accepted`, `committed`, `snapshot`, `queryable`, `handled([ctx/]Processor.function)`, chained with `>`), `Wow-Wait-Timeout` |
 | `Command-Request-Id` | `Wow-Request-Id` |
 | `Command-Aggregate-Version` | `If-Match` |
 | `Command-Tenant-Id`, `Command-Owner-Id`, `Command-Aggregate-Id` | From the caller and the route; an allowed caller acts elsewhere with `Wow-Scope`, `Wow-Space` |
 | `Command-Local-First`, `Command-Type`, `Command-Header-*` | Gone; request facts the service lists in `wow.http.request-facts` |
 
-Gateways, CoSec policies and API docs keyed on the 9.x paths move too: list every rule that names a 9.x path and its V10 replacement. Where CoSec decides the requests itself, the host gives it the Manifest's route map: a command route is the action `<context>:<command>` (`shop:AddItem`, `shop:wow.lifecycle.DeleteAggregate`) on `<aggregate>/<id>` (`<aggregate>` alone for a route without an id), a service route `<context>:<route>` on `route/<route>`, and query routes stay `http:<METHOD>` on their path; with `wow.cosec.authorizer.enabled`, CoSec authorizes each command of a request by the same action, whatever its entry. A CoSec gateway loads no route map, so policies there name `http:<METHOD>` on the V10 paths.
+Gateways, CoSec policies and API docs keyed on the 9.x paths move too: list every rule that names a 9.x path and its V10 replacement (command routes reject any query parameter as 400 `wow.request.malformed`; state/trace routes reject unknown or duplicate query parameters as 400 `wow.query.invalid`). Where CoSec decides the requests itself, the host gives it the Manifest's route map: a command route is `<context>:<command>` (`shop:AddItem`, `shop:wow.lifecycle.DeleteAggregate`) on `<aggregate>/<id>` (`<aggregate>` alone on a route without `{id}`, `snapshot/<aggregate>` for `wow.snapshot.rebuild-snapshot`, `schedule/<id>` for `wow.schedule.*`; body-`@AggregateId` and `@Unaddressed` commands evaluate on `<aggregate>` at HTTP route admission and `<aggregate>/<id>` in-process under `wow.cosec.authorizer.enabled: true`, so allow both), a service route `<context>:<route>` on `route/<route>`, and query, state/trace, and `/wow/ops/*` routes stay `http:<METHOD>` on their HTTP path; `wow.cosec.authorizer.enabled` authorizes commands and operational actions in-process (and refuses startup when `wow.cosec.mode` is `gateway` or `disabled`). A CoSec gateway loads no route map, so policies there name `http:<METHOD>` on the V10 paths.
 
 ## Client code
 
 | 9.x | V10 |
 | --- | --- |
-| `new CommandClient(…).send<C>({ … headers: commandHeaders({ … }), … })` with `waitStrategy({ stage: CommandStage.SNAPSHOT })` | The generated `<Aggregate>CommandClient.<command>(id, body, { wait: WaitPlan.SNAPSHOT })` (a creation without an id: `<command>(body, …)`), or `CommandClient.wait({ command: '<context>.<aggregate>.<Command>', body, aggregateId, wait })` |
+| `new CommandClient(…).send<C>({ … headers: commandHeaders({ … }), … })` with `waitStrategy({ stage: CommandStage.SNAPSHOT })` | The generated `<Aggregate>CommandClient.<command>(id, body, { wait: WaitPlan.SNAPSHOT })` (a creation: `<command>(body, { aggregateId?, wait })`; an `idSource: 'owner'` aggregate also emits `<command>Own(body, options)`), or `CommandClient.wait({ command: '<context>.<aggregate>.<Command>', body, aggregateId, wait })` |
 | `sendAndWaitStream` | The generated `…Stream` method, or `CommandClient.stream` |
 | `QueryClientFactory`, `cartQueryClientFactory` | The generated `<Aggregate>SnapshotQueryClient`, `<Aggregate>EventQueryClient`, `<Aggregate>StateClient` |
 | `pagedState`, `listState`, `singleState` (state alone) | `paged`, `list`, `single` answer whole records; read `record.state`, or project with a literal `include` |
-| `getStateById(id)` | `<Aggregate>StateClient.get(id)` (`read(id, { minVersion })` after a command) |
+| `getStateById(id)` | `<Aggregate>StateClient.get(id)` (`get(id, { minVersion })` or `find(id, { minVersion })` after a command; `read(id, { ifNoneMatch })` for conditional `ETag` `StateReadResult`; `*Own` methods when `idSource: 'owner'`) |
 | `EventStreamQueryClient`: records of `body[]` with `bodyType` (a class name) | `EventQueryClient`: records are commits with `events[]` of `{name, revision, body}`; `name` is `<context>.<aggregate>.<Event>` |
 | `@ahoo-wang/wow-client/legacy` `Condition` | Gone: `filter.*` from `@ahoo-wang/wow-client/dsl` |
 | `DatasetDirectoryClient`, `DatasetQueryClient` | `DatasetClient` (`list()`, `dataset(context, name)`) |
@@ -67,7 +67,7 @@ Gateways, CoSec policies and API docs keyed on the 9.x paths move too: list ever
 - **Cursors:** never hand V10 a `nextCursor` that 9.x gave: a token is bound to the sort, which V10 completes with other fields, so it is refused as `invalid-cursor`. Start again from the first page.
 - **Snapshot fields:** 9.x `eventId` and `snapshotTime` are gone; `firstEventTime`, `lastEventTime`, `operator`, `firstOperator` remain, and `tags` is `access`, the aggregate's access attributes by name.
 - **React hooks:** a change of `requestOptions` (scope, space, headers) by content runs the query again; a header value rebuilt on every render reruns it on every render.
-- **Waits:** 9.x stages map by meaning: `SENT` → `accepted`, `PROCESSED` → `committed`, `SNAPSHOT` → `snapshot` (the V10 default), `PROJECTED`, `EVENT_HANDLED`, `SAGA_HANDLED` → `handled('Processor.function')` naming the subscription, which the generated `<Context>Contract.Wait` builders list.
+- **Waits:** 9.x stages map by meaning: `SENT` → `accepted`, `PROCESSED` → `committed`, `SNAPSHOT` → `snapshot` (the V10 default, or `queryable` when waiting for a separate snapshot query copy such as Elasticsearch), `PROJECTED`, `EVENT_HANDLED`, `SAGA_HANDLED` → `handled('Processor.function')` naming the subscription, which the generated `<Context>Contract.Wait` builders list.
 
 ## Steps and gates
 

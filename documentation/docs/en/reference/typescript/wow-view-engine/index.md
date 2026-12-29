@@ -9,7 +9,7 @@ description: 'Entries, concepts, persistence port, and extension points of the @
 `@ahoo-wang/wow-view-engine` is on npm since Wow 9.2.0, released from the same tag and with the same version as Wow. From 10.0.0 on, only a major release breaks the frozen public surface: view definitions, the host-facing exports in use with the types they bring (including the `ViewStore` port), the CSS contract, and the `wow-view-engine` command, but for the shape of what `theme-check --json` prints. `/spi` (except `MetricFunction` and `NewFilter`, which the root entry also exports) and every other export, with the message keys, the issue codes and the data a chart draws, carry `@experimental`: a minor may change or remove them, and the release notes list each change ([compatibility](../../../typescript/compatibility.md#experimental-declarations)). The [design documents](https://github.com/Ahoo-Wang/Wow/tree/main/typescript/wow-view-engine/docs/design) are the source of truth for the model. The symbols a host uses most are described by hand in the [topic pages](#topics) below; every name each entry exports is in the generated [symbol index](./symbols).
 :::
 
-For what the engine does, read the [View Engine guide](../../../typescript/view-engine/index.md); for a walkthrough that wires one business object from zero, Getting Started with the View Engine.
+For what the engine does, read the [View Engine guide](../../../typescript/view-engine/index.md); for a runnable five-step walkthrough that wires one business object from zero, see the [Storybook integration walk-through](/storybook/?path=/docs/view-engine-接入导览--docs).
 
 ## Entries
 
@@ -17,10 +17,16 @@ For what the engine does, read the [View Engine guide](../../../typescript/view-
 |---|---|
 | `@ahoo-wang/wow-view-engine` | Model types, pure kernels (`validate*`, `compile*`, `project*`), runtime, the `ViewStore` port, `MemoryViewStore`, `localStorageSnapshot` |
 | `/react` | `useCreateViewEngine`, `useEngine`, `useOpenView`, `useViewRuntime`, `useViewList`, `useViewManager`, `useWorkbench`, `useLeaveGuard`, `useFilterEditor`, `useRecordTable`, `useAnalysisEditor`, `useAnalysisResult`, `useDashboard`, `useSaveCommands`, `useRecordActions`, `RecordActionSlots` |
-| `/ui` | Workbenches (`DataWorkbench`, `DashboardWorkbench`), embeds (`EmbeddedView`, `EmbeddedDashboard`), the host's wiring (`ViewHost`, `bind`, `useViewNavigation`, `useColorMode`), view management (`ViewHeader`, `SaveActions`, `ViewManager`, `LeaveDialog`), editing and results (`FilterPanel`, `RecordTable`, `RecordCards`, `RecordPagination`, `AnalysisTable`, `AnalysisChart`, `DashboardGrid`), content panels, and `MessagesProvider` |
+| `/react/surface-host` | `ViewSurfaceHostContext`, `SurfaceScope`, `useSurfaceHost`, `useRegisterMountedSurface`, `useRegisterMountedActionController` and types; zero-engine React entry shared with `/react` and `/ui` |
+| `/spi` | `@experimental` kernel, filter, action and ledger primitives for companion integrations such as `@ahoo-wang/wow-ai-tools` ([`/spi` symbols](./symbols-spi)) |
+| `/ui` | Full UI barrel: workbenches (`DataWorkbench`, `DashboardWorkbench`, `DatasetWorkbench`), embeds (`EmbeddedView`, `EmbeddedDashboard`, `QuickTable`, `QuickAnalysis`), host wiring (`ViewHost`, `createWowViewApp`, `bind`, `useViewNavigation`, `useColorMode`), view management (`ViewHeader`, `SaveActions`, `ViewManager`, `LeaveDialog`), editing and results (`FilterPanel`, `RecordTable`, `RecordCards`, `RecordKanban`, `RecordPagination`, `AnalysisTable`, `AnalysisChart`, `DashboardGrid`), content panels, and `MessagesProvider` |
+| `/ui/embed` | Lightweight embed slice (`QuickTable`, `QuickAnalysis`, `EmbeddedView`, tables, cards, charts, `FilterPanel`, `MessagesProvider`) without dashboard grid or drag-and-drop dependencies |
+| `/ui/workbench` | Data and dataset workbenches (`createWowViewApp`, `DataWorkbench`, `DatasetWorkbench`, `DatasetPlaza`, `RecordKanban`, `ViewHost`, `bind`, `useViewNavigation`, `useColorMode`) |
+| `/ui/dashboard` | Dashboard surfaces (`DashboardWorkbench`, `EmbeddedDashboard`, `DashboardGrid`, `useDashboardExtensions`, content panels) |
 | `/testing` | For a host's tests: `memorySource` and `matches` (an in-memory `ViewSource` with Wow's query semantics), `resolveNavigation`, `admit`, `actionHarness` |
 | `/react-router` | `useReactRouter`: React Router as the router port a host hands its `ViewHost` |
-| `/styles.css` | The theme. Import it explicitly; no JavaScript entry imports CSS |
+| `/styles.css` | The full theme for workbenches and dashboards. Import it explicitly; no JavaScript entry imports CSS |
+| `/embed.css` | Lightweight stylesheet paired with `/ui/embed` (omits workbench and dashboard chrome rules) |
 | `/themes.css` | Optional presets, selected by `data-fve-preset` |
 | `/themes/<name>.css` | One optional preset alone |
 | `/shadcn-bridge.css` | Optional: a host's shadcn tokens read into the view's variables, except `input`, `ring`, the status and the chart colours |

@@ -6,7 +6,7 @@ outline: deep
 
 # 提供和调用 HTTP API
 
-无需手写控制器、DTO 映射或 OpenAPI 文档：Wow 直接从服务的 Manifest 派生出完整的 HTTP API——涵盖命令路由、状态读取、快照与事件查询、数据集、服务路由以及 OpenAPI 3.1 文档，并开箱自带调用方认证、跨服务因果等待、幂等重试、SSE 进度流与 RFC 9457 错误响应。本页介绍客户端如何调用该 API；完整的路由、请求头与字段定义见 [HTTP API 参考](../reference/http)。
+无需手写控制器、DTO 映射或 OpenAPI 文档：Wow 直接从服务的 Manifest 派生出完整的 HTTP API——涵盖命令路由、状态读取、快照与事件查询、数据集、服务路由以及 OpenAPI 3.1 文档，并开箱自带调用方认证、跨服务因果等待、幂等重试、SSE 进度流与 RFC 9457 错误响应。本页介绍线上 HTTP 调用行为；Kotlin 服务间强类型调用见[调用其他服务](./calling-services)，完整的路由、请求头与字段定义见 [HTTP API 参考](../reference/http)。
 
 ## 路由 {#the-routes}
 
@@ -53,7 +53,7 @@ curl -X POST localhost:8083/eshop-ordering/order/order-1/cancel-order \
   -d '{"reason":"Ordered twice"}'
 ```
 
-请求体为命令的 JSON 数据。执行成功返回 `200` 及命令结果，包含 `status`（`succeeded`）、提交后的聚合 `ref` 与 `version`，以及决策附加的 `results`。携带 `If-Match: "n"` 可启用乐观锁控制：若聚合当前版本不是 `n`，服务端返回 `412`。
+请求体为命令的 JSON 数据。执行成功返回 `200` 及命令结果，包含 `status`（`succeeded`）、提交后的聚合 `ref` 与 `version`，以及决定附加的 `results`。携带 `If-Match: "n"` 可启用乐观锁控制：若聚合当前版本不是 `n`，服务端返回 `412`。
 
 ## 选择等待多久 {#choose-how-long-to-wait}
 
@@ -70,12 +70,12 @@ curl -X POST localhost:8083/eshop-ordering/order/order-1/cancel-order \
 
 ## 安全地重试 {#retry-safely}
 
-为每条命令分配唯一的 `Wow-Request-Id`（请使用两端不含空格的可打印 ASCII `0x20..0x7E`，最多 256 个字符，且不以 `wow:` 开头）。使用同一请求 ID 重试具备幂等性：若命令已提交，服务端直接返回原始结果并标记 `duplicate: true` 及原版本号，绝不会重复执行决策。
+为每条命令分配唯一的 `Wow-Request-Id`（请使用两端不含空格的可打印 ASCII `0x20..0x7E`，最多 256 个字符，且不以 `wow:` 开头）。使用同一请求 ID 重试具备幂等性：若命令已提交，服务端直接返回原始结果并标记 `duplicate: true` 及原版本号，绝不会重复决定。
 
 | 响应 | 含义与处理方式 |
 | --- | --- |
 | `504 wow.wait.timeout` | 命令**可能已经提交**。使用同一 `Wow-Request-Id` 重试。（Wow 的 Kotlin 客户端将此次重试交由调用方决定。） |
-| `504 wow.command.decide-timeout` | 决策超时且**未提交任何数据**。使用同一 `Wow-Request-Id` 重试（Kotlin 客户端交由调用方决定）。 |
+| `504 wow.command.decide-timeout` | 决定超时且**未提交任何数据**。使用同一 `Wow-Request-Id` 重试（Kotlin 客户端交由调用方决定）。 |
 | `503 wow.command.unknown`、`wow.storage.unavailable`、`wow.node.closing` | 瞬态故障。使用同一 `Wow-Request-Id` 重试（Kotlin 客户端会自动重试）。 |
 | `429 wow.command.busy` | 节点背压限流。等待 `Retry-After` 后使用同一 `Wow-Request-Id` 重试（Kotlin 客户端会自动重试）。 |
 | 网关 5xx / CoSec 5xx 或 429（无 `retry` 且无 `urn:wow:error:`） | 结果未知（包括非 Wow 返回的 500/502/504/524 页面，以及默认 [`wow.cosec.problems: cosec`](../operate/security) 下的 CoSec 错误）。可安全使用同一 `Wow-Request-Id` 重试（Kotlin 客户端仅自动重试 503）。 |

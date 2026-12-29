@@ -32,8 +32,8 @@ const result = await basket.addBasketItemOwn(
 | --- | --- | --- |
 | `Hop.accepted()` | The command passed admission (202) | Fire and forget, with a later read |
 | `Hop.committed()` | Its events are in the log | The write is durable; reads may lag |
-| `Hop.snapshot()` (the default) | The snapshot holds the commit | Read your own write right after |
-| `Hop.queryable()` | The store the snapshot queries read holds the commit | Reload a list whose queries read a copy on another store |
+| `Hop.snapshot()` (the default when snapshots are on) | The primary snapshot holds the commit | Read your own write right after (when `snapshot` is disabled on the aggregate, the default wait falls back to `committed`, while an explicit `WaitPlan.SNAPSHOT` is rejected) |
+| `Hop.queryable(context?)` | The store the snapshot queries read holds the commit | Reload a list whose queries read a copy on another store (e.g. Elasticsearch) |
 | `Hop.handled('Processor.function', context?)` | That subscription handled the commit | A saga's next step, a projection the screen reads |
 
 A plan may follow a saga across contexts: `WaitPlan.of(Hop.committed(), Hop.handled('BasketCheckoutSaga.onBasketCheckedOut'), Hop.committed('eshop-ordering'))`; the generated `<Context>Contract.Wait` builders name the subscriptions. `timeout` bounds it, in milliseconds (`Wow-Wait-Timeout`). The `…Stream` methods answer one `CommandResult` per hop as server-sent events; `chainEnded` with `pending` says the chain stopped early (a saga derived nothing).
@@ -45,7 +45,7 @@ Every command carries a request id (`Wow-Request-Id`), given (non-empty printabl
 - `wow.wait.timeout` (504): the command may have committed. Read the state (or retry with the same id); never send it again with a new id.
 - `wow.command.unknown` (503), `wow.command.contended` (409), `wow.storage.unavailable` (503): retry with the same id.
 - `wow.aggregate.version-mismatch` (409, 412 with `expectedVersion`): reload and decide again; a blind retry repeats the conflict.
-- `wow.command.busy` (429): back off by `Retry-After`.
+- `wow.command.busy` (429): back off by `Retry-After` and retry with the same id (`same-request`).
 - `mayHaveCommitted(error)`: the outcome is unknown (including an unreadable or newer-format JSON object `result`, unless `wow.command.request-voided` settles it alone), or something after the command failed. Keep its id until `settlesCommand(error)` is `true` of what the retry failed with. Only a `result` at `committed` (a 403 too) that does not ask for the same request again, or `wow.command.request-voided`, settles it; a refusal at admission (`result` at `accepted`), a 401, a gateway's 400, a busy node or a store out of reach says nothing of the attempt before it, and the outcome is still unknown.
 - `failedAfterCommand(error)`: a handler or a derived command failed after the commit, or `wow.subscription.parked` holds the command back. It was carried out or still may be: send it again with the same id or not at all.
 

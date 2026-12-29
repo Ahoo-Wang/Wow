@@ -7,7 +7,7 @@ Saved views and preferences live behind the `ViewStore` port: personal and share
 | Store | For | Note |
 | --- | --- | --- |
 | `MemoryViewStore` | Tests, demos, a query-only page | Forgets on reload |
-| `new MemoryViewStore({ snapshot: localStorageSnapshot(key) })` | Development, a single-user tool, an operator's own console | One browser's views; another tab's write is merged or a `CONFLICT`. The ops console keeps its operators' views this way: the ops service hosts no view store |
+| `new MemoryViewStore({ snapshot: localStorageSnapshot(key), local: true })` (or `localViewStore(prefix)`) | Development, a single-user tool, an operator's own console | One browser's views (`local: true` hides shared-view controls and unshareable view links); another tab's write is merged or a `CONFLICT`. The ops console uses this by default when no view-store relay is configured, and switches to `WowViewStore` when `wow.console.view-store.*` is enabled |
 | `WowViewStore` (`@ahoo-wang/wow-view-store`) | Everyone else: personal, shared and system views kept for a team | On the V10 view store service (`platform/view-store`, the image `wow-view-store-server`), a Wow V10 service of its own beside the business services |
 
 Do not write a `ViewStore` of your own for a Wow backend: `WowViewStore` already handles replays, views that moved audience, system-view versions and error codes. Implement the port only for another backend, against its two rules (a stale `revision` throws `CONFLICT` carrying the current instance; a repeated `requestId` answers the first outcome) and the conformance suite (copied from `typescript/wow-view-engine/test/conformance/`, not published).
@@ -20,6 +20,7 @@ import {
 
 export const devStore = new MemoryViewStore({
   snapshot: localStorageSnapshot('my-app:views'),
+  local: true,
 });
 ```
 
@@ -91,7 +92,7 @@ function permissions(): ViewPermissions {
 export const store = new WowViewStore({ fetcher, permissions });
 ```
 
-- **The service decides; `permissions` only enables buttons.** It authorizes every write by the caller's roles: the owner `(shared)`'s writes (a shared view's save, rename, delete and claim, sharing a personal view, the shared preferences) need `view-store.shared-writer`; the owner `(system)`'s need `view-store.system-writer`; a user writes only its own views and preferences; an owner never changes over HTTP except by sharing or claiming. The role names are the service's as shipped: a team's own role (an "ops lead") is granted these roles in the identity provider, not renamed in the host. Answer each `permissions` member by the same role the service checks, or a button is enabled whose write the service refuses (or the other way round).
+- **The service decides; `permissions` only enables buttons.** It authorizes every write by the caller's roles: the owner `(shared)`'s writes (a shared view's save, rename, delete and claim, sharing a personal view, the shared preferences) need `view-store.shared-writer`; the owner `(system)`'s need **`view-store.system-writer` in the `(platform)` tenant** (`view-store.system-writer` is a platform role refused with `403 wow.auth.forbidden` for callers in any other tenant, whereas reading system views works from any tenant); a user writes only its own views and preferences; an owner never changes over HTTP except by sharing or claiming. The role names are the service's as shipped: a team's own role (an "ops lead") is granted these roles in the identity provider, not renamed in the host. Prefer `store.permissionsFrom(await store.capabilities())`, or answer each `permissions` member by the exact tenant and role rule the service checks, so no button is enabled whose write the service refuses.
 - **Silence:** `createPersonal`, `createShared`, `reorder`, `setDefault` and `instance(id)`'s `save`, `rename`, `delete` are required. Only `changeAudience` (absent: allowed), **`editSystem` (absent: `false`)** and `permissions` itself (absent: everything but `editSystem`) may be left out. A system view reaches every tenant and every reader, so only a host that says so lets anyone change one.
 - Every request needs an application, the app of the scope CoSec decided it in (the one the token is issued for, its `aud`, or the one the gateway's route names; CoSec 8 reads no `CoSec-App-Id`): without one the service answers `view-store.app-required`. Views, preferences and wordings of one application are not another's.
 - The engine already handles what the store reports: `CONFLICT` (reload, overwrite or save as), `UNAVAILABLE` (retry with the same request id), a refused claim while a shared board shows the view, `FORBIDDEN` on a read-only view. Do not wrap them.
@@ -103,7 +104,7 @@ export const store = new WowViewStore({ fetcher, permissions });
 | --- | --- | --- |
 | Code | The definition's `views`, ids `system:…` (`wow-view-definition`) | Nobody: shipped with the front end, never sent to the server |
 | Configured | The service's `wow.view-store.system-views` (each with its `tenantId` and `appId`, blank for all, its `id`, `definitionId`, `title` and the engine's `config` as JSON) | Nobody at run time: a change needs a restart |
-| Stored | View aggregates of the owner `(system)` in the tenant `(platform)` | Callers with `view-store.system-writer`, whom the host grants `editSystem`, without a restart |
+| Stored | View aggregates of the owner `(system)` in the tenant `(platform)` | Callers in tenant `(platform)` with `view-store.system-writer`, whom the host grants `editSystem`, without a restart |
 
 - `WowViewStore` marks a stored system view `stored: true` on its summary and instance; the engine sends no such flag. A configured or code system view has no `stored` and stays read-only whatever `editSystem` says: any write to it is `FORBIDDEN` before anything is sent.
 - **Publishing is a copy.** "Publish as system view" on a personal or shared view creates a stored system view from its title and saved config (`create({ scope: 'system', … })`); the source view stays. Save, rename and delete edit and unpublish it; changing its audience is always refused.
@@ -153,4 +154,4 @@ A tenant may reword the datasets it is served (title, record noun, field labels,
 
 - In a deployment the service runs behind the CoSec gateway in gateway mode (its `cosec` profile, `wow.cosec.mode: gateway`): the gateway verifies each request's CoSec token and decides it, and the service reads the tenant, the user, the roles and the application from the identity the gateway forwards (`CoSec-Identity`). It believes any such header, so only the gateway may reach it.
 - Without an identity provider the service starts in a development profile alone (`dev`, of `wow.dev-profiles`), for a local run: it then reads the caller from `Wow-User`, `Wow-Owner`, `Wow-Tenant`, `Wow-Roles` and the application from `Wow-App` instead; elsewhere it refuses to start.
-- A caller with no user is anonymous: it reads only the reserved owners' views and writes nothing. So a host nobody signs in to either keeps its views in the browser (`localStorageSnapshot`, as the ops console does), or is put behind a gateway that sends a service identity holding the roles above; its permissions then leave `createPersonal` off.
+- A caller with no user is anonymous: it reads only the reserved owners' views and writes nothing. So a host nobody signs in to either keeps its views in the browser (`localStorageSnapshot` with `local: true`, as the ops console does when no view-store relay is enabled), or is put behind a gateway that sends a service identity holding the roles above; its permissions then leave `createPersonal` off.

@@ -221,4 +221,11 @@ console.log(rows.list.length, rows.limited);
 
 被拒绝的查询以 `WowProblemError` reject。400 `wow.query.invalid` 为它违反的每条规则列出一个 violation：它的 `code` 是 `QueryErrorCodes`（来自 `/dsl`）之一，以及它的 `path` 和一个 `message`。这份列表只会增加，所以对你不处理的错误码，退回到 problem 的 `detail`。429 `wow.query.busy` 表示存储正在运行它所允许的最多查询：`error.retryAfterMs` 说明何时再试。每个方法的最后一个参数都是请求选项，其中的 `signal` 用于取消查询。
 
-React 组件通过 `@ahoo-wang/wow-react` 的 hooks 运行这些查询，hooks 保存查询、它的结果和加载状态。
+## 选择合适的读取与查询层 {#choose-the-right-layer}
+
+| 场景 | 选用 |
+| --- | --- |
+| 命令式状态读取（`minVersion` 写后即查）、SSR、Node.js 脚本、路由加载器或事件回调 | `@ahoo-wang/wow-client`（本页） |
+| 自行编写界面的 React 19 组件，管理查询生命周期、游标翻页、SSE 流或数据集目录发现 | `@ahoo-wang/wow-react`（[React Hooks](./react)） |
+| 开箱即用的可配置表格、图表、看板、数据工作台或仪表盘 | `@ahoo-wang/wow-view-engine`（[视图引擎](./view-engine/)） |
+| 跨语言通用 HTTP/JSON 查询范式、多维聚合分析或 CLI/IDE AI Agent 问答 | [查询数据](../data/querying)与[让 Agent 回答](../data/agents) |

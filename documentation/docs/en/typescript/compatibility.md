@@ -19,7 +19,7 @@ Within 10, use the packages of the version of the services a front end calls. A 
 
 The packages share one version with the Kotlin modules and are released from the same tag. From 10.0.0 on, a stable declaration changes or goes only in a major release; a minor (`x.Y.0`) may add, may change what is [experimental](#experimental-declarations), and may raise the lowest version it takes of a [peer](#runtimes-and-peers) such as React; a patch (`x.y.Z`) breaks nothing. Each break is listed under "Breaking" in the [release notes](https://github.com/Ahoo-Wang/Wow/releases).
 
-- **Use one version for every Wow package of an application.** `wow-react` and the view engine take `@ahoo-wang/wow-client` as a peer with `~x.y.z`, and `wow-generator` takes it as an optional peer (an OpenAPI-only project need not install it), so the package manager warns when they differ in minor version.
+- **Use one version for every Wow package of an application.** `wow-react`, `wow-view-engine`, `wow-view-store` and `wow-ai-tools` take `@ahoo-wang/wow-client` as a peer with `~x.y.z`, and `wow-generator` takes it as an optional peer (an OpenAPI-only project need not install it), so the package manager warns when they differ in minor version.
 - **Generate with the generator of the same version** as the `wow-client` the generated code compiles against.
 
 ### Version ranges
@@ -817,7 +817,7 @@ The view engine's command, `wow-view-engine theme-check`, is part of the 10.0 su
 | Node.js | `>=22.12.0` | Declared in `engines` of every package; the generator's CLI needs it too |
 | Module format | ES modules only (`"type": "module"`) | Every published package ships ES modules only, so one application always loads one copy of each. CommonJS code on Node.js `>=22.12.0` can still `require()` any package through Node's `require(esm)` without a flag |
 | Browsers | Current evergreen browsers | The packages use `fetch`, `ReadableStream`, `TextDecoderStream` and `AbortSignal.any` (Chrome 116, Firefox 124, Safari 17.4) |
-| React and React DOM (`wow-react`, the view engine's UI) | `^19.0.0` | React 18 is not supported: the build imports `react/compiler-runtime` |
+| React and React DOM (`wow-react`, `wow-view-engine` UI, `wow-ai-tools/registry`) | `^19.0.0` | React 18 is not supported: the build imports `react/compiler-runtime` |
 | `@base-ui/react` (`wow-view-engine/ui` only) | `^1.1.0` | An optional peer: only `/ui` imports it; `1.1.0` is the first release with `@base-ui/react/csp-provider`. Hosts using `/ui` install it directly to share one copy |
 | `lucide-react` (`wow-view-engine/ui` only) | `>=0.518.0 <1.0.0 \|\| ^1.0.0` | An optional peer: only `/ui` imports it; `0.518.0` is the first release exporting every `*Icon` symbol `/ui` uses |
 | `react-error-boundary` (`wow-view-engine/ui` only) | `^6.0.0` | An optional peer: only `/ui` imports it |

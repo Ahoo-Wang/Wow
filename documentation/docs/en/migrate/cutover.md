@@ -146,7 +146,8 @@ After individual service rehearsals pass, rehearse the entire estate together on
 Rolling back via `export` after V10 writes requires every V10-written stream to have a valid 9.x form. Audit your map and Manifests ahead of time and hand the list of window-closing writes to cut-over decision-makers:
 
 - **Events written past `toRevision`:** e.g. a 9.x `OrderCreated` imported at revision `1` that V10 now writes at revision `2`—the very first new order closes the rollback window.
-- **V10-only event or aggregate types** with no 9.x mapping.
+- **V10-only event or aggregate types** with no 9.x mapping, or a **V10 aggregate merged from multiple 9.x aggregates** (many-to-one aggregate mapping has no unique 9.x target).
+- **Decimals exceeding BSON `Decimal128` precision** (>34 significant digits or exponent outside `[-6176, 6111]`), which V10 JSON / PostgreSQL stores losslessly while 9.x MongoDB `Decimal128` cannot.
 - **`wow.schedule.ScheduleSet` / `ScheduleCancelled` in an aggregate's stream** (check Manifest `schedules`; `<context>.schedule` for `@OnSchedule` jobs stays in V10 and does not block `export`).
 - **Unmapped deletions or restores** omitted by `draft-map` because 9.x never stored them (map `default_aggregate_deleted` and `default_aggregate_recovered` before import; `check` only warns).
 

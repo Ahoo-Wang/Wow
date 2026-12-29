@@ -7,7 +7,7 @@ description: 用 Wow 查询语言回答分析人员的问题：计数、按时�
 
 无需为每个统计需求单独写一个后端报表接口或拼装原始 SQL——在 Wow 中，所有分组统计、趋势分析和漏斗计算都通过同一种强类型的 `aggregate` 查询完成。同一份 JSON 请求体通用于快照、事件流和 ClickHouse 数据集，在执行前对照模型的能力描述符校验，并自动套用调用方的租户与数据权限。
 
-本页示例均直接运行于 eShop 目录服务的自动化测试中。完整语法见[查询语言](../reference/query-language)，本页按分析师最常用的模式逐步展开。
+本页示例均直接运行于 eShop 目录服务的自动化测试中。完整语法见[查询语言](../reference/query-language)，本页按分析师最常用的模式逐步展开。如需零代码可视化构建这些分析，请直接使用[工作台](./workbench)或 [Wow Insights](./insights)；如需在 TypeScript 中获得字段类型检查与精确数字处理，请参见[读取与查询](../typescript/queries)。
 
 ## 按值计数 {#count-by-a-value}
 

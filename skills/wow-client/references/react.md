@@ -38,10 +38,10 @@ export function PaidOrders({ client, page }: { client: OrderSnapshotQueryClient;
 
 `useStreamQuery` takes `execute: (query, options) => client.streamRows(query, options)` and returns `items`, `done` and `position`, the last record's position. To resume after a remount, save `position` and pass `requestOptions: { resume: { lastEventId: saved } }`.
 
-## Datasets
+## Datasets and descriptors
 
-A dataset has no generated client: `const sales = new DatasetClient(options).dataset('eshop-ordering', 'sales')`, created once, then `execute: (query, options) => sales.paged(query, options)`.
+A dataset has no generated client: `const sales = new DatasetClient(options).dataset('eshop-ordering', 'sales')`, created once, then `execute: (query, options) => sales.paged(query, options)`. `useDatasets(datasetClient, options?)` lists available datasets and prepares a `readyClient`, and `useQueryDescriptor(queryClient, options?)` reads a model's capability descriptor.
 
 ## Gaps
 
-- Commands have no hook: call the command client from the event handler, await it, and show the `WowProblemError`.
+- Commands have no hook: call the command client from the event handler, await it, and handle `CommandRejectedError` (domain or admission rejections) and `WowProblemError` (technical or pre-admission failures).

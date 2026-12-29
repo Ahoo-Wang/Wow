@@ -6,7 +6,7 @@ outline: deep
 
 # Serve and Call the HTTP API
 
-You write zero controllers, DTO mappers, or OpenAPI specs: Wow derives a complete HTTP API directly from your service's Manifest—command endpoints, state reads, snapshot and event queries, datasets, service routes, and an OpenAPI 3.1 document—complete with caller authentication, multi-hop causal waits, idempotent retries, SSE streaming, and RFC 9457 error responses. This page covers how clients call it; for every route, header, and wire field, see the [HTTP API Reference](../reference/http).
+You write zero controllers, DTO mappers, or OpenAPI specs: Wow derives a complete HTTP API directly from your service's Manifest—command endpoints, state reads, snapshot and event queries, datasets, service routes, and an OpenAPI 3.1 document—complete with caller authentication, multi-hop causal waits, idempotent retries, SSE streaming, and RFC 9457 error responses. This page covers wire-level HTTP behavior; for typed Kotlin service-to-service calls, see [Call Other Services](./calling-services), and for every route, header, and wire field, see the [HTTP API Reference](../reference/http).
 
 ## The routes
 

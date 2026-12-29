@@ -41,6 +41,8 @@ flowchart LR
 - **确定性 Saga 命令**：Saga 派生的每条命令都由执行 ID、目标与命令的稳定线上名称（声明了 `@Alias` 时取第一个别名，否则取当前名或系统名）算出固定 `Request-Id`——即便命令类换包或带着 `@Alias` 改名，重跑 Saga 也绝不会重复提交下游命令。
 - **版本守卫投影**：投影写入时校验已应用版本号，自动过滤旧重放。
 
+关于多命令 Saga、定时任务与已退役事件下的完整幂等键推导公式，见[重试与幂等](../reference/retry-and-idempotency)。
+
 ## 失败只停放一个聚合 {#failures-park-one-aggregate}
 
 处理函数抛出异常时，Wow **绝不悄悄跳过事件**，也**绝不连累其他正常聚合**：
@@ -84,9 +86,10 @@ flowchart TD
 
 | Sink | 同步目标 |
 | --- | --- |
-| **Kafka** | 向其他限界上下文和外部系统发布状态事件流（发布前自动升级至最新修订号） |
-| **ClickHouse** | 驱动跨服务宽表数据集的分析数仓（包含最新状态表与逐事件明细表） |
-| **Elasticsearch** | 用于全文检索的快照与事件流副本 |
+| **Kafka**（`wow.transport-sink.<agg>`） | 向其他限界上下文和外部系统发布状态事件流（发布前自动升级至最新修订号并脱敏 `@Sensitive` 字段） |
+| **ClickHouse**（`wow.clickhouse-sink@2.<agg>`） | 驱动跨服务宽表数据集的分析数仓（包含 `_state_events`、`_state` / `_state_flat`、`_events` 表及 `wow_catalog`） |
+| **Elasticsearch**（`wow.elasticsearch-sink.<agg>`） | 面向 `events` 查询模型的全文检索事件流索引（Elasticsearch 中的快照副本则由 `wow.snapshot` / `wow.query-snapshot` 写入） |
+| **CoCache**（`wow.cocache-sink.<agg>`） | 供跨上下文按 ID 读取的二级共享 `<State>View` 缓存（`wow-cocache`），写入前自动脱敏 |
 
 ## 延伸阅读 {#go-deeper}
 

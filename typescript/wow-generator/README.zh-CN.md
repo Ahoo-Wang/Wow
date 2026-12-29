@@ -23,8 +23,7 @@ pnpm exec wow-generator generate \
 每个限界上下文写出 `types.ts`（Manifest 中 schema 对应的命令、事件与状态类型）、
 `contract.ts`（`<Context>Contract`：上下文名、错误码与各聚合，以及等待节点）、
 `manifest.ts`（`<Context>Manifest`：客户端发送所按的路由，所以它们不拉取 Manifest）、
-`client.ts`（`<Context>Client`：它的 `CommandClient` 与每个聚合的客户端），对有自己路由的
-上下文还有 `routes.ts`（`<Context>Routes`）；每个聚合写出：
+`client.ts`（`<Context>Client`：它的 `CommandClient` 与每个聚合的客户端）、`routes.ts`（`<Context>Routes`，上下文有服务路由时）以及 `schemas.ts`（`<Context>Schemas` 与带类型的 `$defs` 枚举辅助声明，开启 `--emit-schemas` 时）；每个聚合写出：
 
 - `aggregate.ts`：聚合的描述、状态字段与事件联合类型；
 - `commandClient.ts`：`<Aggregate>CommandClient`，每条命令一个方法，另有按等待的每个节点逐个返回结果的 `…Stream` 方法；公开端口不提供的内部命令（`"internal": true`）没有方法；
@@ -151,33 +150,33 @@ Generated 12 files into src/generated with wow-generator.config.json, 1 warning
 
 ## 选项与退出码
 
-| 选项                    | 含义                                                                                         |
-| ----------------------- | -------------------------------------------------------------------------------------------- |
-| `-i, --input <file>`    | Wow Manifest 或 OpenAPI 3.x 文档：文件路径或 http(s) URL（必填）                             |
-| `-o, --output <path>`   | 输出目录，默认 `src/generated`                                                               |
-| `-c, --config <file>`   | 配置文件，默认 `./wow-generator.config.json`                                                 |
-| `-H, --header <header>` | 读取 http(s) 输入或配置时发送的 `Name: value` 请求头，可重复                                 |
-| `--timeout <ms>`        | http(s) 请求超过这个毫秒数即放弃，默认 30000                                                 |
-| `--schema-docs <mode>`  | `summary`（默认）或 `full`，后者还嵌入每个模型的 JSON schema                                 |
-| `--emit-schemas`        | 为每个上下文另写 `schemas.ts`：JSON Schema 与带类型的枚举键；仅用于 Manifest                 |
-| `--namespace-exports`   | 根 `index.ts` 把每个上下文放在其命名空间下再导出（`export * as <Context>`）；仅用于 Manifest |
-| `--strict`              | 本次运行有警告时以退出码 4 结束                                                              |
-| `--check`               | 什么也不写；输出不同时列出这些文件并以退出码 6 结束                                          |
-| `--verbose`             | 输出每一步（带时间戳），失败时输出堆栈                                                       |
-| `--quiet`               | 只输出警告和错误                                                                             |
+| 选项                    | 含义                                                                                                |
+| ----------------------- | --------------------------------------------------------------------------------------------------- |
+| `-i, --input <file>`    | Wow Manifest 或 OpenAPI 3.x 文档：文件路径或 http(s) URL（必填）                                    |
+| `-o, --output <path>`   | 输出目录，默认 `src/generated`                                                                      |
+| `-c, --config <file>`   | 配置文件，默认 `./wow-generator.config.json`                                                        |
+| `-H, --header <header>` | 读取 http(s) 输入或配置时发送的 `Name: value` 请求头，可重复                                        |
+| `--timeout <ms>`        | http(s) 请求超过这个毫秒数即放弃，默认 30000                                                        |
+| `--schema-docs <mode>`  | `summary`（默认）或 `full`（还嵌入每个模型的 JSON schema）；仅适用于 OpenAPI 文档，对 Manifest 忽略 |
+| `--emit-schemas`        | 为每个上下文另写 `schemas.ts`：JSON Schema 与带类型的枚举键；仅用于 Manifest                        |
+| `--namespace-exports`   | 根 `index.ts` 把每个上下文放在其命名空间下再导出（`export * as <Context>`）；仅用于 Manifest        |
+| `--strict`              | 本次运行有警告时以退出码 4 结束                                                                     |
+| `--check`               | 什么也不写；输出不同时列出这些文件并以退出码 6 结束                                                 |
+| `--verbose`             | 输出每一步（带时间戳），失败时输出堆栈                                                              |
+| `--quiet`               | 只输出警告和错误                                                                                    |
 
 http(s) 输入的响应不是 2xx 或超时都会失败。Swagger 2.0 文档会被拒绝，请先转换为 OpenAPI 3。
 
-| 退出码 | 含义                                                                                     |
-| ------ | ---------------------------------------------------------------------------------------- |
-| 0      | 生成成功；或已输出 `--help`、`help`、`--version`                                         |
-| 1      | 内部错误；加 `--verbose` 重跑可看到堆栈                                                  |
-| 2      | 输入或用法：读不到、取不到、不是 OpenAPI 3.x；或选项值无效、缺少必填选项、未知选项或命令 |
-| 3      | 配置：读不到、解析不了或校验不通过                                                       |
-| 4      | 规范：文档无法生成代码，或开启 `--strict` 且本次运行有警告                               |
-| 5      | 输出：清单解析不了或由更新版本的生成器写出、路径越出输出目录，或写入、删除文件失败       |
-| 6      | 检查：开启 `--check` 时输出目录与本次运行要写的不同，并列出这些文件                      |
-| 130    | 被中断（Ctrl-C）                                                                         |
+| 退出码 | 含义                                                                                                                                     |
+| ------ | ---------------------------------------------------------------------------------------------------------------------------------------- |
+| 0      | 生成成功；或已输出 `--help`、`help`、`--version`                                                                                         |
+| 1      | 内部错误；加 `--verbose` 重跑可看到堆栈                                                                                                  |
+| 2      | 输入或用法：读不到、取不到、不支持的 Manifest `format` 或未知的 `requires`、不是 OpenAPI 3.x；或选项值无效、缺少必填选项、未知选项或命令 |
+| 3      | 配置：读不到、解析不了或校验不通过                                                                                                       |
+| 4      | 规范：文档无法生成代码，或开启 `--strict` 且本次运行有警告                                                                               |
+| 5      | 输出：清单解析不了或由更新版本的生成器写出、路径越出输出目录，或写入、删除文件失败                                                       |
+| 6      | 检查：开启 `--check` 时输出目录与本次运行要写的不同，并列出这些文件                                                                      |
+| 130    | 被中断（Ctrl-C）                                                                                                                         |
 
 失败时只输出一行，说明哪里失败；`--verbose` 会附上原因。
 
@@ -228,7 +227,7 @@ http(s) 输入的响应不是 2xx 或超时都会失败。Swagger 2.0 文档会�
   在每次请求时调用，`@ahoo-wang/fetcher-decorator` 5.x 把执行器存放在
   `requestExecutors` 中，其余会被语言在未点名的情况下调用（`await client`、
   `String(client)`）；用 `methodNames` 为该操作另起名字。
-- `--schema-docs full` 会在每个模型的文档注释中嵌入其 JSON schema；默认只含摘要。
+- `--schema-docs full` 会在每个模型的文档注释中嵌入其 JSON schema（针对 OpenAPI 文档）；默认只含摘要。对 Manifest 忽略。
 
 ## 属性可选性
 

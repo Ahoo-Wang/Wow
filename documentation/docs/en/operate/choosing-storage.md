@@ -18,7 +18,7 @@ flowchart LR
     PG --> AddOns
     AddOns -- "No (CRUD, filters, state & event queries)" --> Done["Done: Single primary store"]
     AddOns -- "Full-text search (@QueryText) or multi-dim aggregations" --> ES["+ Elasticsearch (derived snapshot copy or event sink)"]
-    AddOns -- "Cross-service BI & governed analytics datasets" --> CH["+ ClickHouse (published-stream warehouse sink)"]
+    AddOns -- "Cross-service BI & governed analytics datasets" --> CH["+ ClickHouse (log-driven warehouse sink)"]
 ```
 
 | Need | Recommended setup | Why |
@@ -26,7 +26,7 @@ flowchart LR
 | General service (default) | **MongoDB** alone | Stores the log, snapshots, operational metadata, and serves queries with native horizontal sharding when needed |
 | SQL-first organization | **PostgreSQL** alone | First-class parity with MongoDB: identical durability and guarantees, SQL-inspectable tables, single round-trip snapshot + log-tail loads |
 | Full-text search or heavy aggregations | Primary store + **Elasticsearch** copy | Keeps Elasticsearch off the command write path while serving `@QueryText` search and multi-dimensional aggregations |
-| Cross-service analytics & BI | Primary store + **ClickHouse** sink | Streams published events and current state into governed, tenant-isolated warehouse datasets |
+| Cross-service analytics & BI | Primary store + **ClickHouse** sink | Streams published aggregates' commits directly from the log into governed, tenant-isolated warehouse datasets |
 
 ## Roles {#roles}
 
@@ -35,7 +35,7 @@ flowchart LR
 | MongoDB | Everything: the log, snapshots, timers, checkpoints, leases, failure ledger, and reservations; serves snapshot and `events` queries | The default. Run a replica set, and shard when one replica set is no longer enough ([MongoDB](./mongodb#recommended-topology)) |
 | PostgreSQL | Everything MongoDB holds, with the same guarantees | An equal choice where your team already runs PostgreSQL ([When to pick PostgreSQL](#when-postgresql)) |
 | Elasticsearch | An aggregate type's snapshots (as a query copy or its only snapshot store) and its events through a sink | Searching states and events: full-text search over `@QueryText` fields and multi-dimensional aggregations ([Elasticsearch](./elasticsearch#full-text-search)) |
-| ClickHouse | Not an operational store: a sink of published streams and the warehouse backing analytics datasets | Cross-service analytics and BI ([ClickHouse](./clickhouse)) |
+| ClickHouse | Not an operational store: a log-driven warehouse sink for published aggregates, backing analytics datasets | Cross-service analytics and BI ([ClickHouse](./clickhouse)) |
 
 ## Place an aggregate type's data {#per-aggregate-type}
 

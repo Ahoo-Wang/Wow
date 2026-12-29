@@ -34,10 +34,11 @@ Before running any query, it fetches the model's capability descriptor (`GET` on
 
 - **The direct answer**, with units, covered period and the time zone of any date grouping (days default to UTC unless named, so the agent clarifies or states the business time zone it used).
 - **The caveats that affect meaning**:
-  - a count or total marked inexact is a lower bound;
+  - a count or total marked inexact is a lower bound, and a `Wow-Freshness` header other than `current` (`rebuilding`, `behind`, or `unknown`) on a snapshot or dataset response means the read model is still rebuilding, behind, or of unknown freshness;
   - approximate metrics are estimates;
   - a `limit` or top-N may have truncated rows;
   - deleted aggregates are excluded unless explicitly selected;
+  - on event streams, `count` counts **commits** (`EventStream` records) rather than individual events (counting one event type uses `aggregate` with `elements` over `events`), and while returned event bodies are upgraded to their current revision, only `events.body.*` paths declared exclusively by revision-1 events can be filtered, searched, sorted or aggregated (paths declared by any event past revision 1 have no query capabilities and are rejected with `400 wow.query.invalid` / `unsupported-capability`);
   - snapshots lag commits by moments, and datasets lag their warehouse sources.
 - **Reproducible evidence**: the target environment, descriptor version and exact request body so you can run or audit the query yourself.
 

@@ -39,7 +39,10 @@ pnpm add @ahoo-wang/fetcher @ahoo-wang/fetcher-eventstream \
 
 ```ts
 import { Fetcher } from '@ahoo-wang/fetcher';
-import type { ToolJsonObject } from '@ahoo-wang/wow-ai-tools';
+import type {
+  ToolConfirmationPrompt,
+  ToolJsonObject,
+} from '@ahoo-wang/wow-ai-tools';
 import {
   createWowClientTools,
   runWowToolWithApproval,
@@ -68,7 +71,7 @@ export async function runTool(
   args: ToolJsonObject,
   conversationId: string,
   signal: AbortSignal,
-  confirm: (prompt: unknown) => Promise<boolean>,
+  confirm: (prompt: ToolConfirmationPrompt | null) => Promise<boolean>,
 ) {
   const tool = tools.find(t => t.name === toolName);
   if (!tool) throw new Error(`Unknown tool: ${toolName}`);

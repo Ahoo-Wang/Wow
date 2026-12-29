@@ -5,7 +5,7 @@ title: Domain Model as a Service
 hero:
   name: "Wow"
   text: "Domain Model as a Service"
-  tagline: "Write your Kotlin domain model once. Get event-sourced APIs, read models, typed TypeScript clients, interactive data workbenches, and safe AI tools — with zero drift."
+  tagline: "Write only your domain in Kotlin. Get an event-sourced system — APIs, read models, typed TypeScript clients, interactive workbenches, and safe AI tools — that goes live and evolves safely for years."
   image:
     src: /images/logo.svg
     alt: Wow
@@ -101,6 +101,7 @@ import { WaitPlan } from '@ahoo-wang/wow-client';
 import { EshopBasketContract } from './generated/basket/index.js';
 import { EshopOrderingContract } from './generated/ordering/index.js';
 
+// `baskets` is the generated BasketCommandClient from `wow-generator`
 const placed = await baskets.checkoutBasketOwn(
   {},
   {

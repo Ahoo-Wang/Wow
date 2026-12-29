@@ -17,35 +17,41 @@ The Manifest is a single JSON document describing every bounded context in a ser
 - **Commands**: logical name, payload schema, creation semantics, possible events, and HTTP route.
 - **Events**: logical name, `@Alias` legacy names, revision, and schema.
 - **Queries & Subscriptions**: queryable fields and every `@Projection`, `@Saga`, and `@Reactor` (including commands a saga derives).
-- **Published streams**: Kafka topic names and whether full state is included.
+- **Published streams & service routes**: Kafka topic names (and whether full state is included) plus any custom `@ServiceRoute` endpoints declared by the context.
 - **Error codes**: framework `wow.*` codes plus every domain `@ErrorCode` with its exact HTTP status and description.
 
-Here is a trimmed excerpt of what the compiler emits for a single aggregate command and error code:
+Here is a trimmed excerpt from `examples/quickstart` showing how the compiler records a command and a domain error code (default values like `OWNER` ownership are omitted):
 
 ```json
 {
-  "contexts": {
-    "bank": {
-      "aggregates": {
-        "account": {
-          "ownership": "owner",
-          "commands": {
-            "bank.account.Withdraw": {
-              "route": "/bank/account/{id}/withdraw",
-              "creation": "existing",
-              "events": ["bank.account.Withdrawn"]
+  "format": 1,
+  "service": { "name": "bank-service" },
+  "contexts": [
+    {
+      "name": "bank",
+      "aggregates": [
+        {
+          "name": "account",
+          "commands": [
+            {
+              "name": "Withdraw",
+              "schema": "#/$defs/bank.account.Withdraw",
+              "creation": "none",
+              "produces": ["Withdrawn"],
+              "routes": [{ "method": "POST", "path": "/bank/account/{id}/withdraw" }]
             }
-          }
+          ]
         }
-      },
-      "errorCodes": {
-        "bank.account.insufficient-balance": {
+      ],
+      "errors": [
+        {
+          "code": "bank.account.insufficient-balance",
           "status": 409,
           "description": "The balance does not cover the withdrawal."
         }
-      }
+      ]
     }
-  }
+  ]
 }
 ```
 
@@ -93,9 +99,9 @@ Because clients, peer services, and stored history all depend on the contract, *
 | --- | --- | --- |
 | **Additive** | New command, new optional field, or retiring an event while preserving its name | Allowed once recorded in the baseline |
 | **Breaking** | Removing a command, adding a required field, or removing/retyping an exposed event or state field | **Fails** on the current major line; allowed only when cutting the next major version |
-| **Unreadable** | Deleting an event without retiring it, dropping `@Alias`, lowering a revision, no longer reading a stored field, or renaming an aggregate/context storage key | **Always fails**—no version bump can make stored history readable again; a service that gives that history up records it with `-Pwow.manifest.discardHistory`, all but a change to what a stored event, or a command that timers hold, reads ([The compatibility check](../guide/manifest#the-compatibility-check)) |
+| **Unreadable** | Deleting an event without retiring it, dropping `@Alias`, lowering a revision, no longer reading a stored field, or renaming an aggregate/context storage key | **Always fails**—no version bump can make stored history readable again (unless a service explicitly discards that history with `-Pwow.manifest.discardHistory`, which still never allows silently dropping fields read by an existing event revision or scheduled command) |
 
-Event revisions protect your service's internal log replay, while the Manifest compatibility gate protects every external reader (queries, state traces, published streams, and clients) from silent breaking changes.
+Event revisions protect your service's internal log replay, while the Manifest compatibility gate protects every external reader (queries, state traces, published streams, and clients) from silent breaking changes. See [Compatibility Rules](../reference/compatibility-rules) and [Schema and Serialization](../reference/schema-and-serialization) for the exhaustive field-by-field rules.
 
 ## Go Deeper
 

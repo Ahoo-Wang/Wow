@@ -19,7 +19,7 @@ context.aggregate / tenant / id
 ```
 
 - **租户天然属于身份**：两个租户即使使用完全相同的聚合 ID（`ord-42`），它们的引用不同、哈希到的日志分区不同，版本约束、请求 ID 去重与唯一键预留也彻底隔离——除非该唯一键显式声明为跨租户预留（`ReservationTenancy.SYSTEM`）。
-- **命令体绝不携带身份**：请求体只承载纯业务数据；目标身份统一来自路由、请求头与已认证主体。
+- **命令体绝不携带租户或调用方身份**：请求体只承载纯业务数据（仅当目标聚合 ID 本就是业务字段时可通过 `@AggregateId` 标明）；租户、所有者、空间与操作人始终取自已认证主体与准入层。
 
 ## 聚合归谁所有 {#who-an-aggregate-belongs-to}
 
@@ -83,10 +83,11 @@ flowchart LR
 - **公开端口**：位于网关或 CoSec 认证之后，对外提供 HTTP API。
 - **内部端口**：承载同服务命令转发、跨服务等待信号、同步服务调用（`Wow-Call`）及服务间查询。
 
-由于等待信号直接决定调用方看到的命令结果、内部调用可携带继承作用域，**内部端口绝不可暴露到集群之外**。只允许平台内部 Pod 访问的网络策略是它的信任边界。所有内部请求都在 `Wow-Service` 头中声明来源服务名（用于配置自检而非鉴权凭据）。运维方可通过配置收紧其他服务可调用的命令范围及 `DISPLAY` 级敏感字段的可见性，`CONFIDENTIAL` 字段则始终保持脱敏。
+由于等待信号直接决定调用方看到的命令结果、内部调用可携带继承作用域，**内部端口绝不可暴露到集群之外**。只允许平台内部 Pod 访问的网络策略是它的信任边界。所有内部请求都在 `Wow-Service` 头中声明来源服务名（用于配置自检而非鉴权凭据）。运维方可通过 `wow.callers.<service>` 收紧对端服务可调用的命令与可读取的模型，并通过 `wow.query.sensitivity.display-shared` 控制是否向服务外部共享 `DISPLAY` 级敏感字段；`CONFIDENTIAL` 字段则始终保持脱敏。
 
 ## 延伸阅读 {#go-deeper}
 
 - 编写归属规则、`@Access` 属性与自定义访问策略：[归属与访问](../guide/ownership)
 - 加固公开/内部端口、CoSec 集成与 Kafka ACL：[保护部署](../operate/security)
 - 了解访问策略与脱敏如何贯通数据集与 AI 工具：[从模型到视图、分析与 AI](./views-datasets-ai)
+- 查阅 `Wow-Scope` 请求头语法与完整脱敏规范：[HTTP API（`Wow-Scope`）](../reference/http#wow-scope)、[脱敏与可见性](../reference/masking-and-visibility)

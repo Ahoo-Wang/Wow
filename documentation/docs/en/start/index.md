@@ -17,7 +17,7 @@ Pick the path that matches your role. Each lists the shortest reading order to g
 
 ## Building a service in Kotlin
 
-1. [Quickstart](./quickstart), or [Multi-Module & Existing Service Adoption](./existing-project).
+1. [Quickstart](./quickstart), [Tutorial](./tutorial), or [Multi-Module & Existing Service Adoption](./existing-project).
 2. [Developer Guide](../guide/): aggregates, rejections, sagas, projections, queries, ownership & access policies, testing, and the Spring Boot host.
 3. [Agent Skills](./skills): use `wow-develop` so your coding agent follows Wow 10 conventions and verifies every change.
 

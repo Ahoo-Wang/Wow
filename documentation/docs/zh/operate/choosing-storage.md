@@ -18,7 +18,7 @@ flowchart LR
     PG --> AddOns
     AddOns -- "否（常规读写、过滤、状态与事件查询）" --> Done["完成：单一主存储即可"]
     AddOns -- "全文检索（@QueryText）或多维聚合" --> ES["+ Elasticsearch（日志派生快照副本或事件 Sink）"]
-    AddOns -- "跨服务 BI 与受治理分析数据集" --> CH["+ ClickHouse（发布事件流数仓 Sink）"]
+    AddOns -- "跨服务 BI 与受治理分析数据集" --> CH["+ ClickHouse（日志驱动数仓 Sink）"]
 ```
 
 | 业务需求 | 推荐组合 | 核心原因 |
@@ -26,7 +26,7 @@ flowchart LR
 | 常规服务（默认） | 仅 **MongoDB** | 统一保存日志、快照与运维元数据，兼顾查询能力，数据增长时支持原生水平分片 |
 | SQL 优先团队 | 仅 **PostgreSQL** | 与 MongoDB 拥有同等保证；表结构透明可查，快照与日志尾部可单次往返加载 |
 | 全文检索或复杂多维聚合 | 主存储 + **Elasticsearch** 副本 | 支撑 `@QueryText` 全文检索与多维聚合，同时让 Elasticsearch 远离命令写入路径 |
-| 跨服务分析与 BI 报表 | 主存储 + **ClickHouse** Sink | 将发布事件流与当前状态同步至数仓，提供租户隔离与脱敏治理的分析数据集 |
+| 跨服务分析与 BI 报表 | 主存储 + **ClickHouse** Sink | 将已发布聚合的提交直接从日志同步至数仓，提供租户隔离与脱敏治理的分析数据集 |
 
 ## 角色 {#roles}
 
@@ -35,7 +35,7 @@ flowchart LR
 | MongoDB | 全部数据：日志、快照、定时器、检查点、租约、失败台账与预留；提供快照查询与 `events` 查询 | 默认推荐。生产部署副本集，单副本集不足时启用分片（[MongoDB](./mongodb#recommended-topology)） |
 | PostgreSQL | 与 MongoDB 完全相同，提供同等保证 | 团队已有 PostgreSQL 运维体系时的同等首选（[什么时候选 PostgreSQL](#when-postgresql)） |
 | Elasticsearch | 某个聚合类型的快照（作为查询副本，或作为唯一快照存储），以及通过 Sink 写入的事件 | 检索状态与事件：对标注 `@QueryText` 的字段做全文检索及多维聚合（[Elasticsearch](./elasticsearch#full-text-search)） |
-| ClickHouse | 非运维主存储：发布事件流的 Sink，以及分析数据集底层数仓 | 跨服务分析与 BI（[ClickHouse](./clickhouse)） |
+| ClickHouse | 非运维主存储：把已发布聚合的提交直接从日志写入数仓的 Sink，支撑分析数据集 | 跨服务分析与 BI（[ClickHouse](./clickhouse)） |
 
 ## 安排聚合类型的数据 {#per-aggregate-type}
 

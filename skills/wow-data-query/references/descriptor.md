@@ -6,11 +6,11 @@
 | --- | --- |
 | A model's descriptor | `GET {base}/{context}/{aggregate}/{snapshot\|events}/query` (`ETag` = version; `If-None-Match` answers 304 while unchanged) |
 | A query | `POST` on the same route, a JSON body with `kind` |
-| The datasets the caller sees | `GET {base}/wow/dataset` (`{datasets: [{name, context, dataset, title, path}]}`; merged from several services, also `missing: [service]` when some gave no listing: name them, their datasets may exist) |
-| A dataset's descriptor and queries | `GET` / `POST {base}/wow/dataset/{context}/{dataset}/query` |
+| The datasets the caller sees | `GET {base}/wow/dataset` (optional `?tag=<tag>`; `{datasets: [{name, context, dataset, title, description, path, version, tags}]}`; merged behind a BFF, also `missing: [service]` when some gave no listing: name them, their datasets may exist) |
+| A dataset's descriptor and queries | `GET` / `POST {base}{entry.path}` (`{base}/wow/dataset/{context}/{dataset}/query` on a single service; behind a federated BFF `entry.path` carries the upstream prefix) |
 | One aggregate's state, at a version or time, and its trace | `GET {base}/{context}/{aggregate}/{id}/state`, `?version=`, `?at=`, `…/state/trace` |
 
-Ask for JSON (`Accept: application/json`); `list` can stream as server-sent events, which an answer rarely needs. Out of bounds: command routes, `POST …/wow.snapshot.rebuild-snapshot`, `/wow/ops/…`, anything that writes.
+Ask for JSON (`Accept: application/json`) and check response headers (`ETag`, `Wow-Freshness`, `Retry-After`) — a `Wow-Freshness` value other than `current` (`rebuilding`, `behind`, or `unknown`) warns that the snapshot or dataset read model is rebuilding, lagging behind, or of unknown freshness. `list` can stream as server-sent events, which an answer rarely needs. Out of bounds: command routes, `POST {base}/{context}/{aggregate}/wow.snapshot.rebuild-snapshot`, `/wow/ops/…`, anything that writes.
 
 ## Reading the descriptor
 
@@ -21,6 +21,8 @@ Ask for JSON (`Accept: application/json`); `list` can stream as server-sent even
 - `record`: `identity`, `paging` (`list`, `paged`, `cursor`), `defaultScope`, `rootOperators` (operators that name no field: `id`, `aggregate-id`, `tenant-id`, `owner-id`, `space-id`, `deletion`, …), `search` (`modes`: those of a `search` that names no field; `fields`: the record's fields a `search` may name; absent where the model offers none), `stream` (`resumable`: whether a streamed `list` resumes).
 - `limits`: list, page, page window, filter nodes and values, sort fields, aggregation limits. They win over anything remembered.
 - `analysis`: metric kinds, `approximate`, `expressions`, `having`, `sort`, `dense`, `dateUnits`, `dateParts`, `dateDiffUnits`, `windows`, `rounding` (optional list of `{arithmetic, functions, fields}` naming aggregations and computed analyses computed in `double` or `decimal128`: backend-rounded plain-field metrics, per-field `stddev`/`variance`/`percentile`, and model-level `expression`/`derived` with `fields: []`).
+- `metrics[]` (datasets): predefined semantic KPIs (`{name, metric, title?, description?}`) authored with the dataset.
+- `access`: `{scoped, maskedColumns?}` — whether row-level access policies or masked dataset columns narrow what this caller sees.
 - `constraints[]`: `cursor-unique-sort`, `count-requires-filter` (a count or paged total must not match everything), `aggregate-required` (an `events` query must name the aggregate), `starts-with-requires-prefix`, `nor-refused` (a root, element, or metric filter must not use `nor`), `sort-starts-indexed` (the first written sort key of `single`, `list`, `paged`, `cursor`, or streamed `list` must not have `sort.indexed: false`; an unindexed field may still follow another leading key, so `sort.paged` and `sort.cursor` stay `true`), `parallel-array-sort`, `null-or-empty-as-missing`, `array-equality`, `overlong-keyword-skipped` (fields whose index skips strings past its keyword length limit), `computed-overflow-omitted` (computed expression values past a double's range are omitted as no value).
 
 ## Fields by model

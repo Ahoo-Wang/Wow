@@ -16,7 +16,7 @@
 - **不写进去的**：查询模型有哪些能力，取决于部署时选的存储，由查询路由的 `GET` 答；访问策略与固定租户是部署的事，见[安全](10-security.md)；数据集在运行时发布，有自己的目录。
 - **谁读得到**：它列出全部路由、schema 与内部命令，所以公开端口默认不给（`wow.http.manifest.enabled`），内部端口总是给，守 `PublicManifestTest`。
 - **给对端的契约**：别的服务要发这个上下文的命令，或读它发布的状态与事件，只依赖它的 api 模块。`META-INF/wow/contract.json` 是从片段里挑出来的那一部分，和由它生成的代码装在 api 模块自己的契约 jar 里，不在类型 jar 里。对端的节点从类路径上找到它，拿来校验要发的命令、跨上下文的等待计划，并解码收到的事件；不需要配置，也不必去问对方的服务。
-- **给命令加字段**：只能可空、默认 null。滚动升级时，新节点转发来的命令带着它，旧节点不认识，值又不是 null，就拒收（#7534）；兼容检查拦下它。
+- **给命令加字段**：只能可空、默认 `null`，兼容检查照旧节点对未知非空字段的拒收规则拦下（[08](08-json.md#6-json)、#7534）。
 
 **`$defs` 与服务路由内联 schema 的方言**是一套封闭关键字，由 `:manifest` 的 `SchemaDialect` 统一定义、校验并发布到 `manifest.schema.json`（公开文档剥离 `WOW_CLASS`），各读者同源读取（#10490，守 `SchemaKeywordRulesTest`）。`schemaOverrides`、补全片段、构建合并与节点启动均拒绝方言外关键字、非法取值与未知 `x-wow-*`；对端契约与拉取 Manifest 对未知 `x-wow-*` 告警放行。非标量类型一律写入 `$defs` 仅此一份（不论引用次数）；类对象总带 `properties`；`const` 仅作类型 ID；多态联合一律用 `anyOf` 引 `$ref` 并带 `x-wow-type-id`（仅把自己列为子类型的开放类，其自身对象写在联合内），子类型直接扁平写入自身定义、`@JsonUnwrapped` 成员直接展平进宿主且拒绝重名冲突，无 `allOf`（#10484，守 `CanonicalManifestDefsTest`）。对象标明类或属性且缺 `additionalProperties` 即封闭；映射键写在 `propertyNames`。各端读法一致，守 `SchemaDialectEnforcementTest` `SchemaDialectTest` `ShapeMatrixTest`。
 
@@ -61,7 +61,7 @@
 
 ### 契约对比仓库里的基线，按值往哪边走判兼容
 
-命令与路由的请求是别人发来的，只能收得更宽；路由的应答是别人读的，只能给得更少，多一个枚举值、必填变可选都算破坏。状态与事件两头都守：服务自己还要读回存下的，所以少一个枚举值、数字收窄也算破坏。升修订号只管自己的记录，不豁免读者；类型化的消费者读得到的最早修订号也不得升高。自己的历史读不回来，升主版本也不放行，除非写明放弃；漏的一处见 [01](01-events-and-schedules.md)。基线由服务提交，加法也记，评审时看得见。
+命令与路由请求由外部发来，只能收得更宽；路由应答给外部读，只能给得更严，多枚举值、必填变可选都算破坏。状态与事件两头都守：服务还要读回已存历史，少枚举值、数字收窄也算破坏。升修订号只管自身记录，不豁免读者；类型化消费者可读的最早修订号也不得抬高。自身历史读不回的改动，升主版本也不放行，除非点名放弃或接管（[01](01-events-and-schedules.md)）。基线由服务提交，加法也记，便于评审。
 
 - 没取：不分方向的一套规则，事件加枚举值算加法，旧的订阅方却读不了；对比上一个已发布的制品，服务不发布制品
 - 守住：`SchemaCompatibilityTest` `ManifestCompatibilityTest` `ManifestCompatibilityFunctionalTest` `EventUpgradeFloorsTest`

@@ -59,10 +59,10 @@ suspend fun onCommand(command: RenameBrand, scope: DecideScope): BrandRenamed? {
 }
 ```
 
-The two may be one key: here a new spelling of the same name. The brand compares them, but nothing is lost where a decision does not. When one decision both reserves and releases a key:
+The two may be one key: here a new spelling of the same name. The brand compares them, though nothing is lost even when a decision does not. When one decision both reserves and releases a key:
 
 - a key the aggregate held before the decision stays held, whichever of the two is called first;
-- a key the decision itself reserved first, and released after, is given up, as if it had never been reserved. A decision that takes several keys and finds the last one taken can so release the others and still commit an event.
+- a key the decision itself reserved first and released after is given up, as if it had never been reserved. A decision that takes several keys and finds the last one taken can release the earlier ones and still commit an event.
 
 ## A deleted aggregate and its keys {#a-deleted-aggregate-and-its-keys}
 
@@ -308,7 +308,7 @@ Never make a personal value, such as that email address, the id itself: hash it,
 
 ## Where reservations are kept
 
-An aggregate type's reservations are kept with its log, in the store `wow.aggregates.[<context>.<aggregate>].log.store` names (or the default log store), in a table or collection of their own per type: `wow_reservation__<context>__<aggregate>`. A reservation is so as durable as the commit it belongs to. They replace 9.x's `PrepareKey`; migrate-data imports what 9.x confirmed ([Migrate the Data](../migrate/data)).
+An aggregate type's reservations are kept with its log, in the store `wow.aggregates.[<context>.<aggregate>].log.store` names (or the default log store), in a table or collection of their own per type: `wow_reservation__<context>__<aggregate>`. A reservation is therefore as durable as the commit it belongs to. They replace 9.x's `PrepareKey`; migrate-data imports what 9.x confirmed ([Migrate the Data](../migrate/data)).
 
 ### What is stored of a key {#what-is-stored-of-a-key}
 

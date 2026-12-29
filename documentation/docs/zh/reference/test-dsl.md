@@ -14,11 +14,11 @@ outline: deep
 
 | 制品 | 入口函数 | 用途 |
 | --- | --- | --- |
-| `me.ahoo.wow:wow-test` | `aggregateSpec` / `aggregateSpecTests`、`sagaSpec` / `sagaSpecTests`、`projectionSpec` / `projectionSpecTests`、`reactorSpec` / `reactorSpecTests`、`scheduleSpec` / `scheduleSpecTests`、`accessPolicySpec`、`routeCall`、`answeringCommandClient`、契约辅助函数 | 纯 Kotlin 内存领域测试，直接运行在真实内核与编译器生成的绑定之上 |
-| `me.ahoo.wow:wow-test-query` | `memoryQueries`、`givenSnapshots`、`serviceManifest`、`peerContracts`、`peerContractOf`、`snapshotFieldsOf`、`snapshotFieldOf` | 内存查询引擎（与 PostgreSQL/MongoDB 能力规则对齐）与 Manifest/查询字段契约断言 |
-| `me.ahoo.wow:wow-test-spring-boot` | `wowServer<App>`、`serviceOpenApi`、`serviceOpenApiTree`、`openApiTreeOf` | 进程内 Spring Boot 测试服务器与免启动 OpenAPI 3.1 文档检查 |
+| `me.ahoo.wow:wow-test` | `aggregateSpec` / `aggregateSpecTests`、`sagaSpec` / `sagaSpecTests`、`projectionSpec` / `projectionSpecTests`、`reactorSpec` / `reactorSpecTests`、`scheduleSpec` / `scheduleSpecTests`、`accessPolicySpec`、`routeCall`、`answeringCommandClient`、过滤条件与 Manifest 辅助函数 | 纯 Kotlin 内存领域测试，直接运行在真实内核与编译器生成的绑定之上 |
+| `me.ahoo.wow:wow-test-query` | `memoryQueries`、`givenSnapshots`、`givenDataset`、`dynamicDatasets`、`serviceManifest`、`aggregateOf`、`peerContracts`、`peerContractOf`、`snapshotFieldsOf`、`snapshotFieldOf` | 内存查询引擎（与 PostgreSQL/MongoDB 能力规则对齐）与 Manifest/查询字段契约断言 |
+| `me.ahoo.wow:wow-test-spring-boot` | `wowServer<App>`、`wowInMemoryServer<App>`、`@WowTestInMemory`、`wowLocal` / `runWowLocal`、`fakePeer`、`publishStateEvent`、`eventually`、`assertRejected`、`serviceOpenApi`、`serviceOpenApiTree`、`openApiTreeOf` | 进程内 Spring Boot 测试服务器、多服务本地编排、对端桩与免启动 OpenAPI 3.1 文档检查 |
 
-- `Spec` 函数返回 `Unit`（用于 `@Test`）；同名 `*Tests` 函数返回 JUnit 5 `DynamicNode` 测试树（用于 `@TestFactory`）。
+- `Spec` 函数返回 `Unit`（用于 `@Test`）；同名 `*Tests` 函数返回 `Stream<DynamicNode>`（用于 JUnit 5 `@TestFactory`）。
 - **生成工厂命名**：`<root>Model(context, services…, configure)` 按服务类型命名参数（带 `@DependencyName("express")` 时追加为 `paymentPolicyExpress`）；`<processor>Handlers(services…)` 按处理器构造函数参数命名。
 - **时钟与 ID**：测试时钟默认冻结在 `start`（`2026-01-01T00:00:00Z`），调用 `advanceTime` 后推进；`scope.ids` 依次生成 `id-1`、`id-2` 等顺序 ID。
 
@@ -34,7 +34,8 @@ outline: deep
 | `givenState(state, version, scope)` / `givenState(version, scope) { … }` | 直接从指定状态快照起步（须为首步；状态须可 JSON 序列化）。 |
 | `givenRecords(vararg records, scope, operator, commitTime)` | 写入原始 `PublishedEvent` 记录（用于测试退役事件与 `@Upgrade` 升级链）。 |
 | `expectUpgradesReadPublishedRecords(record)` | 分别在存储原值与脱敏发布值上运行事件升级链，结果不一致则失败。 |
-| `givenReservation(namespace, key, owner)` | 预先将唯一键分配给同类型的另一聚合。 |
+| `givenReservation(namespace, key, owner, tenancy)` | 预先将唯一键（默认 `TENANT`，或 `SYSTEM`）分配给同类型的另一聚合。 |
+| `reserve(targets)` | 注册 `ReservedTargets`，使指向保留作用域的命令像在网关准入处一样被拒绝。 |
 | `givenCommands(vararg commands, target, headers, operator, caller)` | 执行前置命令；若被拒绝或抛异常则测试失败。 |
 | `whenCommand(command, target, requestId, expectedVersion, headers, operator, caller) { … }` | 通过内核执行命令并在断言块中验证结果。强制执行网关的调用方/租户/`crossScope`/长度校验，并拒绝 `headers` 中传入 `app_id`。 |
 | `whenConflicted(command, competing = emptyList(), conflicts = 1, …) { … }` | 强制触发 `conflicts` 次追加版本冲突（可选先提交 `competing`），验证 `onAppendFailure` 补偿与新的 `attemptKey()`。 |
@@ -42,7 +43,7 @@ outline: deep
 | `advanceTime(duration) { … }` | 推进时钟并触发到期的自定时命令；断言块检验最后一条触发的命令。 |
 | `expectNothingDue(within)` | 推进时钟，若有自定时命令到期则失败。 |
 | `ref(name)` / `fork(name, from, model) { … }` | 标记检查点；从当前或标记点分叉出独立副本（日志、定时器、预留键、ID 与时钟隔离），可通过 `model` 替换领域服务。 |
-| `holds(namespace, key)` / `now` / `timer(key)` | 查询当前聚合是否持有唯一键、当前测试时间或 `ScheduledTimer` 只读视图。 |
+| `holds(namespace, key, tenancy)` / `ref` / `now` / `timer(key)` | 查询当前聚合是否持有唯一键、目标 `AggregateRef`、当前测试时间或 `ScheduledTimer` 只读视图。 |
 
 ### 聚合断言 {#aggregate-expectations}
 
@@ -79,14 +80,16 @@ outline: deep
 
 | 步骤 | 行为 |
 | --- | --- |
-| `givenAggregate(model, id, vararg history, tenantId, scope)` | 通过模型重放 `history` 准备源聚合（每事件一次提交，时间 `2026-01-01T00:00:00Z`）。 |
+| `givenAggregate(model, id, vararg history, tenantId, scope)` | 通过模型重放 `history` 准备源聚合（每事件一次提交，时间 `2026-01-01T00:00:00Z`）；另提供 `AggregateRef` 重载。 |
+| `fixedTenant(type, tenantId)` | 注册固定租户的目标聚合（也可通过 `sagaSpec(handlers, fixedTenants)` 传入）。 |
 | `whenEvent(vararg events, on, by, headers, operator, handler) { … }` | 在 `on` 上提交事件（命令类型取自 `by`）并分发给匹配的处理器（`handler` 可指定单个处理器）。无任何处理器订阅该聚合时测试失败；所有处理器均跳过该事件类型时可用 `expectHandledBy()` 断言。 |
 | `whenEvent(stateEvent, handler) { … }` | 分发手工构造的 `stateEvent(ref, state, vararg events, version, …)`（如对端 `<State>View` 或 `publishedEvent(name, body, revision)`）。 |
+| `whenCommitsInterleaved(vararg commits) { … }` | 遍历跨聚合独立提交的全部合法投递交错顺序，检验顺序不变量（`expectSameOrderAt`、`expectSameOrderAtEachTarget`、`sequencesAt`）。 |
 | `whenRedelivered(on, handler) { … }` | 重新投递最近一次提交，验证幂等性。 |
 | `whenDeliveredLate(version, on, handler) { … }` | 在较新提交之后重新投递旧版本提交，验证版本守卫。 |
-| `whenRejected(command, code, message) { … }` / `whenCommitted(command, version, aggregateId, duplicate) { … }` | 投递拒绝或成功回执（`code` 须来自目标契约或 `FrameworkCodes`；外部回执可用 `rejectedReceipt` / `committedReceipt` 构造）。 |
+| `whenRejected(command, code, message, handler) { … }` / `whenCommitted(command, version, aggregateId, duplicate, handler) { … }` | 投递拒绝或成功回执（也可在处理器断言块内嵌套调用；`code` 须来自目标契约或 `FrameworkCodes`；外部回执可用 `rejectedReceipt` / `committedReceipt` 重载构造）。 |
 | `answerCalls { … }` | 模拟 `context.call` 应答：`committedResult(cmd)`、`rejectedResult(cmd, code)`、`failedResult(cmd, code)` 或抛出异常。 |
-| `givenQueries(queries)` / `givenSnapshots(model, id, *events)` | 提供读侧实现（来自 `wow-test-query` 的 `memoryQueries { snapshot(model, id, *events); snapshots(type, id to state) }`；带 `@Access` 的聚合须传入 `access = listOf(policy)`），遵循 PostgreSQL/MongoDB 查询能力限制。 |
+| `givenQueries(queries)` / `givenSnapshots(…)` / `givenDataset(…)` | 提供读侧实现（来自 `wow-test-query` 的 `memoryQueries { snapshot(…); snapshots(…); dataset(…); datasetRows(…); datasetAccess(…); datasetProvisional(…); datasetUnavailable(…) }`；带 `@Access` 的聚合须传入 `access = listOf(policy)`），遵循 PostgreSQL/MongoDB 查询能力限制。 |
 | `fork(name) { … }` | 分叉独立测试副本。 |
 
 ### 处理器断言 {#processor-expectations}
@@ -119,7 +122,7 @@ outline: deep
 
 ## `routeCall` 与 `accessPolicySpec` {#routecall-and-accesspolicyspec}
 
-- **`routeCall(caller, target, queries, commands, requestId)`**：直接调用 `@ServiceRoute` 处理函数。默认匿名调用方与 `requestId = "request-1"`，按节点顺序执行前置守卫（保留主体/平台角色 → `403`、非法 `target` → `403`、非法 `requestId` → `400`；不模拟授权器、内容协商或 HTTP 头）。配合 `answeringCommandClient { call -> call.committed(…) / call.rejected(…) / call.failed(…) }`（调用记录在 `calls`）与 `memoryQueries { … }` 使用。
+- **`routeCall(caller, target, reserved, queries, commands, requestId, platformRoles)`**：直接调用 `@ServiceRoute` 处理函数。默认匿名调用方与 `requestId = "request-1"`，按节点顺序执行前置守卫（保留主体/平台角色 → `403`、非法 `target` → `403`、非法 `requestId` → `400`；不模拟授权器、内容协商或 HTTP 头）。配合 `answeringCommandClient { call -> call.committed(…) / call.rejected(…) / call.failed(…) }`（调用记录在 `calls`）与 `memoryQueries { … }` 使用。
 - **`accessPolicySpec(model, policy)`**：按内核与查询引擎完全一致的逻辑检验 `AccessPolicy<S>`。使用 `given(…)` 或 `givenState(state, scope)` 准备聚合，再用 `whenCaller(subject, claims, roles)`（或 `whenCaller(Caller.ofService(…))`）配合 `expectRead()`、`expectNoRead()`、`expectWrite()`、`expectNoWrite()` 断言。引用未声明属性或在 `TENANT` 聚合上引用 `OWNER` 时失败。
 
 ## 契约与 Manifest 检查辅助函数 {#contract-and-manifest-inspection-helpers}
@@ -128,6 +131,6 @@ outline: deep
 
 | 模块 | 辅助函数 | 检查对象 |
 | --- | --- | --- |
-| `wow-test` | `queryIndexesOf`、`expectQueryIndexKeys`、`stateSchemaOf`、`statePropertiesOf` | 类路径上补全后的 Manifest 片段 |
-| `wow-test-query` | `serviceManifest`、`peerContracts`、`peerContractOf`、`snapshotFieldsOf`、`snapshotFieldOf` | 合并后的服务 Manifest、对端契约以及编译后的快照查询字段描述符（`@QueryTemporal`、标题、敏感度） |
-| `wow-test-spring-boot` | `serviceOpenApi`、`serviceOpenApiTree`、`openApiTreeOf` | 进程内渲染 OpenAPI 3.1 文档，无需启动 Spring |
+| `wow-test` | `queryIndexesOf`、`queryIndexKeysOf`、`expectQueryIndexKeys`、`stateSchemaOf`、`statePropertiesOf`、`expectFilter`、`findFilter`、`findFilters`、`flatten` | 类路径上补全后的 Manifest 片段与 `FilterExpression` 条件树 |
+| `wow-test-query` | `serviceManifest`、`aggregateOf`、`stateSchemaOf`、`statePropertiesOf`、`peerContracts`、`peerContractOf`、`snapshotFieldsOf`、`snapshotFieldOf` | 合并后的服务 Manifest、对端契约以及编译后的快照查询字段描述符（`@QueryTemporal`、标题、敏感度） |
+| `wow-test-spring-boot` | `wowServer<App>`、`wowInMemoryServer<App>`、`@WowTestInMemory`、`wowLocal` / `runWowLocal`、`fakePeer`（`PeerAnswer`）、`publishStateEvent`、`eventually`、`assertRejected`、`serviceOpenApi`、`serviceOpenApiTree`、`openApiTreeOf` | 进程内 Spring Boot 测试服务器（`WowServer` HTTP/命令/查询客户端）、对端桩、内存主题注入以及免启动 OpenAPI 3.1 文档渲染 |

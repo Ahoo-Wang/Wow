@@ -82,7 +82,7 @@ Rather than generating one tool per command or dataset (which overwhelms model t
 | `view_query` | Read | Reads rows, summaries or aggregation results from a mounted view |
 | `field_lookup_values` | Read | Resolves valid enum options or remote reference labels for a field |
 | `view_explore` | Draft / UI | Explores filters, sorting, columns, drill-downs or ad-hoc analyses on the open workbench without mutating saved views |
-| `view_export` | Confirming | Exports the current view's rows via the host's `onExportCsv` callback after explicit user approval |
+| `view_export` | Confirming | Exports the current view's rows via the host's `onExportCsv` callback after explicit user approval (registered when `onExportCsv` is set) |
 | `dashboard_control` | Read / Draft | Reads dashboard filters and panels; edits dashboard drafts when `allowDashboardDraftEdit` is enabled (saving requires `view_manage`) |
 | `view_manage` | Write (fail-closed) | Saves, renames, shares, deletes or resolves save conflicts on views (`viewManagePolicy.enabled: true`; shared/system views require separate flags) |
 | `form_inspect` | Read | Reads the active host form's fields, constraints, dirty flags and validation state |
@@ -97,9 +97,9 @@ Pass `profile` to scope which tools are registered at startup (`'operator'` by d
 | Profile | Included tools |
 | --- | --- |
 | `'readonly'` | Read-only discovery, inspection and queries (`catalog_discover`, `field_lookup_values`, `view_inspect`, `view_query`, read-only `dashboard_control`; `/client` read tools only) |
-| `'analyst'` | `'readonly'` + `view_explore` + draft `dashboard_control` + `view_export` (if `onExportCsv` is set) + `view_manage` (if policy enabled) |
-| `'operator'` | `'readonly'` + `view_explore` + `view_export` + `form_inspect` + `form_prefill` + write tools whose policies explicitly set `enabled: true` |
-| `'full'` | All tools with dashboard draft editing enabled; every write tool still requires its own policy `enabled: true` |
+| `'analyst'` | `'readonly'` + `view_explore` + draft `dashboard_control` + `view_export` (when `onExportCsv` is set) + `view_manage` (when `viewManagePolicy.enabled: true`); `/client` read tools only |
+| `'operator'` | `'readonly'` + `view_explore` + `view_export` (when `onExportCsv` is set) + `form_inspect` + `form_prefill` + write tools whose policies explicitly set `enabled: true` (including `/client` `wow_command_execute` and `wow_service_route`) |
+| `'full'` | `'operator'` + draft `dashboard_control`; every write tool still requires its own policy `enabled: true` |
 
 ## What the host must do
 
@@ -117,7 +117,10 @@ Use `@ahoo-wang/wow-ai-tools/client` when exposing Wow services to an MCP server
 
 ```ts
 import { Fetcher } from '@ahoo-wang/fetcher';
-import type { ToolJsonObject } from '@ahoo-wang/wow-ai-tools';
+import type {
+  ToolConfirmationPrompt,
+  ToolJsonObject,
+} from '@ahoo-wang/wow-ai-tools';
 import {
   createWowClientTools,
   runWowToolWithApproval,
@@ -175,7 +178,9 @@ export async function invokeTool(
   );
 }
 
-declare function askUser(prompt: unknown): Promise<boolean>;
+declare function askUser(
+  prompt: ToolConfirmationPrompt | null,
+): Promise<boolean>;
 ```
 
 ## Mode 2: In-app React copilot over View Engine
@@ -185,7 +190,7 @@ In a browser application, keep the initial bundle light: mount `ToolRegistryProv
 `ToolRegistryProvider` connects to View Engine's neutral `ViewSurfaceHostContext` automatically—mounted workbenches, embeds, dashboards and action dialogs register themselves with zero boilerplate.
 
 ```tsx
-import type { ReactNode } from 'react';
+import { useState, type ReactNode } from 'react';
 import {
   createViewToolRegistry,
   ToolRegistryProvider,
@@ -193,10 +198,9 @@ import {
 import type { WowViewApp } from '@ahoo-wang/wow-view-engine/ui';
 import { ViewHost } from '@ahoo-wang/wow-view-engine/ui/workbench';
 
-// Create one registry per app instance (never a module-level singleton in SSR).
-const registry = createViewToolRegistry();
-
 export function AppShell({ app, children }: { app: WowViewApp; children: ReactNode }) {
+  // Create one registry per app instance (never a module-level singleton in SSR).
+  const [registry] = useState(() => createViewToolRegistry());
   return (
     <ToolRegistryProvider registry={registry}>
       <ViewHost app={app}>{children}</ViewHost>

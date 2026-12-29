@@ -71,7 +71,7 @@ Reads obey the exact same identity, scope, and access rules as writes—defined 
 
 - **Tenant, owner, and space**: Automatically injected by query admission—callers never pass tenant filters manually and cannot override them.
 - **Access policies**: Aggregates with a custom access policy evaluate that policy across snapshots, event queries, and governed datasets alike.
-- **Soft deletes & sensitive fields**: Deleted aggregates are excluded unless requested; `@Sensitive` fields are masked automatically and blocked from unsafe comparisons.
+- **Soft deletes & sensitive fields**: Deleted aggregates are excluded from state reads and snapshot queries unless requested; `@Sensitive` fields are masked automatically and blocked from unsafe comparisons ([Masking and Visibility](../reference/masking-and-visibility)).
 
 **Zero information leakage**: A record a caller is not authorized to see does not exist—reading it by ID returns `404`, never `403`.
 
@@ -83,7 +83,7 @@ Heavy analytical or list queries often share a database pool with mission-critic
 - **Short burst absorption, fast refusal**: Excess queries wait briefly (~200 ms) for a slot; sustained overload fails fast with `429 wow.query.busy` and `Retry-After`.
 - **Resumable streams & strict time budgets**: Streamed lists release bulkhead slots between chunks and emit cursor positions so disconnected clients resume cleanly. Over-budget queries fail with `504 wow.query.timeout`, and counts are bounded unless exact counting is allowed.
 
-ClickHouse datasets run behind the same bulkhead model so heavy dashboards never stall warehouse ingestion.
+ClickHouse datasets run behind a dedicated concurrency bulkhead (`wow.query.dataset.max-concurrent`, 8 by default, with the same short wait queue and `429 wow.query.busy`) so heavy dashboards never stall warehouse ingestion.
 
 ## Go Deeper
 

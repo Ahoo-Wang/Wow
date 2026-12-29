@@ -22,7 +22,7 @@ flowchart LR
 
 | 阶段 | 已完成什么 | 适用场景 |
 | --- | --- | --- |
-| `accepted` | 通过准入校验（仅在走 Kafka 命令主题时持久化；无命令主题时，运行中的节点会在界限内重试非不可恢复的失败，并把仍未恢复的以 `skipOnly` 停放在 `wow.commands.accepted` 下，但在这之前停止的节点仍会丢掉它） | 高吞吐、发后即忘的异步接入 |
+| `accepted` | 通过准入校验（走 Kafka 命令主题时持久化；走内存接入时，运行中的节点会在界限内重试可恢复故障并将未恢复项记入台账） | 高吞吐、发后即忘的异步接入 |
 | `committed` | 事件已追加到日志（或因拒绝、无变化、重复而完结） | 服务间内部调用或高并发写入接口 |
 | `snapshot` | 内置 `wow.snapshot` 订阅已更新快照（公开路由默认） | 表单保存后立即展示、测试发命令后立刻校验状态 |
 | `queryable` | 承担快照查询的副本存储（如 Elasticsearch）已包含本次提交 | 由独立检索库支撑的列表刷新 |
@@ -65,7 +65,7 @@ val TO_VALIDATION: WaitPlan = WaitPlan.of(
 2. **等待全部派生命令完成**：Saga 派生的每一条命令都到达下一跳后，该跳才算完成。
 3. **提前终止如实报告**：如果 Saga 处理完事件后因业务分支没有派生新命令（例如支付被拒），等待会立刻停在当前跳，标记 `chainEnded: true`，未到达的跳列为 `pending`，绝不伪报成功。
 4. **任意环节失败立即熔断**：任何一跳发生业务拒绝或聚合停放，等待立即返回具体错误，不必苦等超时。
-5. **准入期即校验**：对照已知 Manifest 即可判定无效的等待链，在命令执行前就会被拒绝。
+5. **准入与到达分级校验**：已知上下文在命令执行前即对照 Manifest 校验；未知上下文的跳点在链路到达目标节点时校验（也可配 `wow.wait.unknown-contexts: refuse` 在入口直接拒绝）。
 
 若调用方请求 `Accept: text/event-stream`，网关会按每跳到达的节奏实时推送 SSE 进度；普通请求则返回最后一跳结果或首个失败。
 
@@ -102,3 +102,4 @@ sequenceDiagram
 - 在 TypeScript 客户端中使用等待计划：[发送命令](../typescript/commands)
 - 了解 HTTP `Wow-Wait` 请求头与 SSE 流式响应：[提供和调用 HTTP API](../guide/http)
 - 了解跨服务调用的等待边界：[调用其他服务](../guide/calling-services)
+- 查阅 `Wow-Wait` 语法、跳数上限与 SSE 帧协议规范：[HTTP API（`Wow-Wait`）](../reference/http#wow-wait)、[重试与幂等](../reference/retry-and-idempotency)

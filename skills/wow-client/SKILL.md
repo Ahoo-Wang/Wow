@@ -5,7 +5,7 @@ description: "Write TypeScript code that calls Wow V10 services: clients generat
 
 # wow-client
 
-The job: an application written in TypeScript has to send a Wow V10 service commands and read its data, and the code has to keep working as the service's contract changes. The deliverable is application code on the clients `wow-generator` writes from the service's Manifest (or on `@ahoo-wang/wow-client` directly for a route no generated client covers), with the regeneration in CI, and its tests.
+The job: an application written in TypeScript has to send a Wow V10 service commands and read its data, and the code has to keep working as the service's contract changes. The deliverable is application code on the clients `wow-generator` writes from the service's Manifest (including `<Context>Client.routes` for `@ServiceRoute` endpoints, or `@ahoo-wang/wow-client` directly for dynamic/ungenerated calls), with the regeneration in CI, and its tests.
 
 ## Scope
 
@@ -28,7 +28,7 @@ The job: an application written in TypeScript has to send a Wow V10 service comm
 - **Time zones.** A relative-time filter (`today`, `recentDays`, `beforeToday`, …) without `timeZone` reads its calendar days in UTC on the server; pass `timeZone` (`'Asia/Shanghai'`) for a local day.
 - **Projected types.** A query written with a literal `projection: { include: [...] }` answers records narrowed to those paths; one built by a factory, or with an exclusion only, answers whole records.
 - **Errors reject.** A rejected command, by its aggregate or at admission, rejects with `CommandRejectedError` (`code`, `error`, `violations`, `result`, `problem`); every other failure with `WowProblemError` (`code`, `status`, `violations`, `retry`); switch on `FrameworkErrorCodes` and the domain's codes in the generated `contract.ts` (`<Context>Contract.<Aggregate>.Errors`, and `<Context>Contract.Errors` for a context's own codes). Retry only as `error.retry` says, with the same request id when it says so; a `wow.wait.timeout` may have committed. The command itself **has** committed when `error.result` lies past it (`hop.stage` is `handled`, or `commandId` is not `correlationId`), a `CommandRejectedError` included: never send it again as a new request.
-- **No tenant or owner in paths or bodies.** A command whose body names its aggregate (the Manifest's `idProperty`) is sent without an id: its generated method takes no id, and a computed one is left out of the body type (`Omit<Body, '<idProperty>'>`). The service takes the tenant and owner from the caller; `RequestOptions.scope` (`Wow-Scope`; a command's `targetScope`) and `space` (`Wow-Space`) only for a caller allowed to act elsewhere.
+- **No tenant or owner in paths or bodies.** A command whose body names its aggregate (the Manifest's `idProperty`) is sent without an id: its generated method takes no id, and when `idProperty` (or any field) is computed (`readOnly`), the generator emits `<Body>Input` with `readOnly` properties made optional (defaulting the body to `{}` when nothing else is required). The service takes the tenant and owner from the caller; `RequestOptions.scope` (`Wow-Scope`; a command's `targetScope`) and `space` (`Wow-Space`) only for a caller allowed to act elsewhere.
 - **Snapshot fields are `state.<path>`** in filters and sorts; system fields (`aggregateId`, `version`, `access.<name>`, …) are at the root.
 
 ## References

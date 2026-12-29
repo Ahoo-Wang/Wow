@@ -6,7 +6,7 @@ outline: deep
 
 # Call Wow from Other Services
 
-An application does not need to adopt the Wow runtime to integrate cleanly with a Wow service. Whether you are building a BFF, migrating a legacy backend, running a polyglot job, or integrating a partner system, you can choose from four clear entry paths—each bound to a single port and a single trust model. (For one Wow service calling another, use the host's `CommandClient`: [Call Other Services](./calling-services).)
+External and non-Wow applications—BFFs, legacy backends, polyglot jobs, and partner systems—integrate cleanly with a Wow service without adopting the Wow runtime. Choose from four entry paths, each bound to a single port and trust model. (For Wow-to-Wow calls, use the host's `CommandClient`: [Call Other Services](./calling-services); for full HTTP route, wait, and SSE behavior, see [Serve and Call the HTTP API](./http).)
 
 ## Choose the way in
 
@@ -87,7 +87,7 @@ A succeeded command returns `200` with its result (`202` when waiting only for `
 | `same-request` | Retry with the same `Wow-Request-Id` after `Retry-After` |
 | `new-request` | Retry as a new request after `Retry-After` |
 
-After a lost response, keep reusing the original `Wow-Request-Id` until an answer settles from command handling (`result` at `committed` with `retry != same-request`, or `wow.command.request-voided`)—never switch to a new id while the first attempt may have committed (check aggregate state first, and watch for `wow.subscription.parked` or `commandId != correlationId`). See [Retry and Idempotency](../reference/retry-and-idempotency) for the full settlement rules.
+After a lost response, keep reusing the original `Wow-Request-Id` until an answer settles at command handling (`result` at `committed` with `retry != same-request`, or `wow.command.request-voided`)—never switch to a new id while the first attempt may have committed. See [Retry and Idempotency](../reference/retry-and-idempotency) for the full settlement matrix.
 
 Most common status and error codes:
 

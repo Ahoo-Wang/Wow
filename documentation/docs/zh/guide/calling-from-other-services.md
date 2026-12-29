@@ -6,7 +6,7 @@ outline: deep
 
 # 从其他服务调用 Wow
 
-无需迁移到 Wow 运行时，外部或存量应用也能顺畅集成 Wow 服务。无论是 BFF、存量后端、多语言任务还是合作方系统，都可在四种清晰的接入路径中按需选择——每种路径对应单一端口与明确的信任边界。（Wow 服务之间互调请直接使用宿主的 `CommandClient`，见[调用其他服务](./calling-services)。）
+外部或非 Wow 应用（BFF、存量后端、多语言任务与合作方系统）无需引入 Wow 运行时，也能顺畅集成 Wow 服务。你可在四种清晰的接入路径中按需选择，每种路径对应单一端口与明确的信任边界。（Wow 服务之间互调请使用宿主的 `CommandClient`：[调用其他服务](./calling-services)；完整的 HTTP 路由、等待链与 SSE 行为见[提供和调用 HTTP API](./http)。）
 
 ## 选择入口 {#choose-the-way-in}
 
@@ -57,7 +57,7 @@ val asService = WowClient.service(
 
 | 请求头 | 何时携带 | 作用 |
 | --- | --- | --- |
-| `Wow-Request-Id` | 每条命令必填（每个逻辑命令生成新 UUID，重试时复用同一 UUID） | 保障幂等性：重试返回原结果并标记 `duplicate`，绝不重复决策 |
+| `Wow-Request-Id` | 每条命令必填（每个逻辑命令生成新 UUID，重试时复用同一 UUID） | 保障幂等性：重试返回原结果并标记 `duplicate`，绝不重复决定 |
 | `Wow-Wait` | 默认 `snapshot` 不满足需求时 | 指定等待目标：`accepted`、`committed`、`snapshot`、`queryable` 或 `handled(<processor>.<function>)` |
 | `Wow-Wait-Timeout` | 默认 `10s` 不满足需求时 | 限定最长等待时间（上限为 `wow.wait.max-timeout`） |
 | `If-Match` | 需要乐观锁版本校验时 | 聚合版本不匹配时返回 `412` |
@@ -87,7 +87,7 @@ curl -X POST https://gateway.example.com/bank/account/alice/deposit \
 | `same-request` | 等待 `Retry-After` 后沿用同一 `Wow-Request-Id` 重试 |
 | `new-request` | 等待 `Retry-After` 后作为新请求重试 |
 
-在丢失过一次响应之后，请持续沿用原 `Wow-Request-Id`，直到收到来自命令处理阶段的明确答复（`result` 停在 `committed` 且 `retry != same-request`，或返回 `wow.command.request-voided`）——在首次尝试可能已提交之前切勿换新 ID 重发（可先查询聚合状态，并留意 `wow.subscription.parked` 与 `commandId != correlationId`）。完整定论规则见[重试与幂等性](../reference/retry-and-idempotency)。
+在丢失过一次响应之后，请持续沿用原 `Wow-Request-Id`，直到收到来自命令处理阶段的定论（`result` 处于 `committed` 且 `retry != same-request`，或返回 `wow.command.request-voided`）——在首次尝试可能已提交之前切勿换新 ID 重发。完整定论矩阵见[重试与幂等性](../reference/retry-and-idempotency)。
 
 最常见的状态码与错误码：
 

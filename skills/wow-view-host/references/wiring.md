@@ -1,6 +1,6 @@
 # Wiring
 
-In depth: [Host the engine](https://wow.ahoo.me/typescript/view-engine/host) (engine, `ViewHost`, `bind`, the router port, navigation, embeds, messages, the testing entry); member signatures in the [wow-view-engine reference](https://wow.ahoo.me/reference/typescript/wow-view-engine/). Two complete hosts to read: the ops console over the V10 ops service (`platform/ops/console/src/views/engine.ts`, `bindings.ts`, `parkedActions.ts`, `parkedCommands.ts`, and `src/app/OpsHost.tsx`) and the Storybook walkthrough (`typescript/storybook/stories/view-engine/integration/`). Confirm signatures in the installed typings: a release candidate may change any of them; from 10.0.0 on a release may add some, and only a major one breaks the public surface (its notes list each break), the experimental entry `@ahoo-wang/wow-view-engine/spi` apart.
+In depth: [Host the engine](https://wow.ahoo.me/typescript/view-engine/host) (engine, `ViewHost`, `bind`, the router port, navigation, embeds, messages, the testing entry); member signatures in the [wow-view-engine reference](https://wow.ahoo.me/reference/typescript/wow-view-engine/). Two complete hosts to read: the ops console over the V10 ops service (`platform/ops/console/src/views/engine.ts`, `bindings.ts`, `parkedActions.ts`, `parkedCommands.ts`, and `src/app/OpsHost.tsx`) and the Storybook walkthrough (`typescript/storybook/stories/view-engine/integration/`). Confirm signatures in the installed typings: a release candidate may change any of them; from 10.0.0 on a release may add some, and only a major one breaks the frozen public surface (its notes list each break), while `@experimental` declarations (such as `@ahoo-wang/wow-view-engine/testing` and `@ahoo-wang/wow-view-engine/spi`) may change in a minor release. (For one-off embedded tables or charts without a full host shell, see `QuickTable` / `QuickAnalysis` in `@ahoo-wang/wow-view-engine/ui/embed`; for convenience app setup, `createWowViewApp` wraps `ViewEngine` + `<ViewHost app={app} />`.)
 
 ## Sources: where each resource's rows come from
 
@@ -88,7 +88,7 @@ export const engine = new ViewEngine({
 });
 ```
 
-- **One engine for the application**, never one per page or per language: pages share its queries, preferences and descriptors, and a language change only redraws.
+- **One engine for the application**, never one per page or per language: pages share its queries, preferences and descriptors, and a language change only redraws. When the signed-in caller or space changes, call `engine.forgetCaller()` (and `datasets.forgetCaller()` when using `DatasetResources`) so cached view lists, preferences, and reference labels never carry across callers.
 - Two definitions over one model share a source key (`definition.source`) and one source.
 - Leave `limits` alone: the queue makes room for a board's panels by itself, and the descriptor supplies the server's budgets. Pass a limit only to go lower.
 - Without `onIssue`, a development build prints admission findings per resource with how to fix them; they belong in the definition's `admit` test, not in a handler that hides them.

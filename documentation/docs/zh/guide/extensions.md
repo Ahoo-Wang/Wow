@@ -9,7 +9,7 @@ Wow 保持核心精简——默认采用协程、免协调的 UUIDv7 ID 以及�
 
 ## Reactor 处理函数：`wow-reactor` {#reactor-handlers-wow-reactor}
 
-Wow 的原生 API 全面基于协程，但决策函数、处理器或它们调用的领域服务依然可以返回 Reactor 类型。返回 `Mono` 的处理函数会产出单个结果（或空）；返回 `Flux` 或任意 `Publisher` 的处理函数会将发出的全部元素收集为事件或命令列表：
+Wow 的原生 API 全面基于协程，但决定函数、处理器或它们调用的领域服务依然可以返回 Reactor 类型。返回 `Mono` 的处理函数会产出单个结果（或空）；返回 `Flux` 或任意 `Publisher` 的处理函数会将发出的全部元素收集为事件或命令列表：
 
 <!-- sample: fragment -->
 
@@ -56,7 +56,7 @@ cosid:
 
 基于时间的生成器必须分配机器槽位——可从存储租约分配（`cosid.machine.leased`），也可静态指定（`cosid.machine.static.slot`）；未配置时 CosId 无法启动。本地开发可直接使用 `cosid.machine.static.slot: 0`，无需依赖外部存储。同一应用的所有实例必须保持一致的 `cosid.namespace`（默认取 `spring.application.name`）、`bits` 与 `tolerance`，配置不一致的实例会被拒绝。如需迁移 CosId 4.x 生成的旧 ID，请参阅 CosId 5 [迁移指南](https://github.com/Ahoo-Wang/CosId/blob/main/documentation/docs/zh/guide/migration/from-4x.md)。
 
-如果应用自行定义了 `wowAggregateIdGenerator` Bean，`wow-cosid` 会自动退让。在决策函数中生成的 ID 若因版本冲突而重试决策，会重新生成一次，这是完全安全的：冲突尝试不会追加任何事件，而重复请求会直接返回首次提交的结果。
+如果应用自行定义了 `wowAggregateIdGenerator` Bean，`wow-cosid` 会自动退让。在决定函数中生成的 ID 若因版本冲突而重新决定，会重新生成一次，这是完全安全的：冲突尝试不会追加任何事件，而重复请求会直接返回首次提交的结果。
 
 ## 模型：`wow-models` {#models-wow-models}
 

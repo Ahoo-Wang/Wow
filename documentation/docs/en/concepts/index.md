@@ -14,8 +14,8 @@ Wow reverses that equation. You write only the domain model, who may touch what,
 Every mechanism in Wow exists to deliver one of three guarantees:
 
 1. **Write** — Turn a request into committed state changes atomically. Retrying with the same request ID changes state at most once, and optimistic versioning resolves concurrent writers without lost updates.
-2. **Deliver** — Hand every subscription each committed fact at least once from its checkpoint, ordered per aggregate. When a handler fails repeatedly, Wow parks only that one aggregate so nothing is silently skipped and nothing else stalls.
-3. **Use** — Derive HTTP routes, OpenAPI, typed TypeScript clients, snapshot and event queries, interactive View Engine workbenches, governed ClickHouse datasets, and safe AI tools from the same model—with zero manual glue code.
+2. **Deliver** — Hand every subscription each committed fact at least once from its checkpoint, ordered per aggregate, while redelivered sagas keep deterministic command request IDs. When a handler fails repeatedly, Wow parks only that one aggregate so nothing is silently skipped and nothing else stalls.
+3. **Use** — Derive HTTP routes, OpenAPI, typed TypeScript clients, snapshot and event queries, interactive View Engine workbenches, governed ClickHouse datasets, and safe AI tools from the same model—what the model already states is never written twice, and people declare only what they want to see.
 
 ## Five Planes, One Source of Truth
 

@@ -89,7 +89,8 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
 | `manifest.ts` | `<Context>Manifest`：上下文列出的每条命令的路由（按名字与曾用名，包括系统命令与作业的命令，内部命令除外）与它的服务路由，以及命令体指明了聚合的命令里承载 ID 的属性（`idProperty`），与 Manifest 列出的一致，不含 schema。命令客户端按它发送，因此不必获取 Manifest |
 | `client.ts` | `<Context>Client`：上下文的 `CommandClient`（`commands`），它像聚合的命令客户端一样把每条命令的精确数字不加引号写出，以及每个聚合的命令、快照、事件和状态客户端；有服务路由时还有它们（`routes`） |
 | `routes.ts` | `<Context>Routes`：上下文每个服务路由一个方法，基于 `@ahoo-wang/wow-client/routes` 的 `ServiceRoutes`，返回路由的应答类型；Manifest 标为 `responseOptional` 的路由（`null` 以 `204 No Content` 应答）再加上 `undefined`，没有应答的路由返回 `void`；只在 Manifest 列出服务路由时写出 |
-| `types.ts` | Manifest 的 schema 中的命令、事件和状态，各以其类的简单名命名。简单名相同且内容相同的定义是一个类型：两个聚合共用的命令是 `Close`，而不是 `CartClose` 与 `OrderClose`。内容不同的两个定义共用的名字，或生成的模块已经占用的名字（它们用到的 TypeScript 全局类型，如 `Promise`、`Record`；它们从 `@ahoo-wang/wow-client` 导入的名字，如 `CommandClient`；生成器自己声明的名字，如 `<Aggregate>Event`），会以它在[其 schema 的键](../guide/manifest#names-codes-and-schema-keys)中前面的部分限定（包着它的类、它的聚合、它的上下文）：`shop.Record` 生成为 `ShopRecord`；Wow 自己的类以 `Wow` 限定：`wow.result.CommandResult` 是 `WowCommandResult`。参数化类型在使用处原地写出，但引用自身的参数化类型（子节点也是 `Node<String>` 的 `Node<String>`）只声明一次，名字是类名、`Of` 与各类型参数的简单名，多个参数以 `And` 连接，嵌套的参数在其位置展开：`shop.Node(String)` 是 `NodeOfString`，`shop.Tree(String,List(shop.Item))` 是 `TreeOfStringAndListOfItem`；重名时照样限定 |
+| `textNumbers.ts` | 持有精确数字的递归类型的共享 `TextNumbers` 标记；仅当上下文存在此类递归类型时写出 |
+| `types.ts` | Manifest `$defs` 中的命令、事件与状态类型，按类的简单名命名（含 `readOnly` 计算属性的入参另生成 `<Name>Input`，含 `writeOnly` 只写属性的读取结果另生成 `<Name>Read`）。同名同结构的定义合并为同一类型；同名不同结构或与保留名冲突时按 Schema 键前缀限定（`shop.Record` → `ShopRecord`，`wow.result.CommandResult` → `WowCommandResult`），递归泛型特化命名为 `<Class>Of<Args>`（`NodeOfString`）。完整规则见[生成产物与重新生成](../reference/typescript/wow-generator/generated-output#从-manifest) |
 | `<aggregate>/aggregate.ts` | 聚合的描述符、查询能指明的 `state.*` 字段，以及它的事件的联合类型；以 `@Alias` 改名的事件也以每个旧名字列出，即尚未升级的服务端回答它的名字 |
 | `<aggregate>/commandClient.ts` | `<Aggregate>CommandClient`：每条命令一个方法，每个方法有一个 `…Stream` 孪生方法，以及聚合列出的生命周期命令。内部命令（`"internal": true`，[只在内部受理的命令](../guide/aggregates#keep-a-command-internal)）没有方法，`manifest.ts` 里也没有它的条目，只有它用到的类型也不生成：公开端口不提供它 |
 | `<aggregate>/queryClient.ts` | `<Aggregate>SnapshotQueryClient`、`<Aggregate>EventQueryClient` 和 `<Aggregate>StateClient` |
@@ -100,9 +101,10 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
 <details>
 <summary>标识符命名规则、重名冲突与 JavaScript 保留成员</summary>
 
-错误码的常量按 Kotlin 契约的命名：取聚合（`context.aggregate.code`）或上下文之后的部分，以点分隔的每一段写成大写蛇形，用 `__` 连接，以数字开头时前加 `_`。`invalid-item` 是 `INVALID_ITEM`，`invalidURLValue` 是 `INVALID_URL_VALUE`，上下文 `analytics-catalog` 的 `analytics.catalog.incomplete` 是 `ANALYTICS__CATALOG__INCOMPLETE`。常量相同的两个错误码会被拒绝，并点名两者（见下文）。名字与生成器在旁边声明的成员相同时，它得到自己的名字：方法或 `…Stream` 孪生方法已被占用的命令（`Start` 旁的 `StartStream`、`Commands`、`Then`，或生命周期命令的名字）加 `Command`，再占用就加 `Command2`（所以新增一条命令可能让原有的方法改名：单有 `StartStream` 时它是 `startStream`，加上 `Start` 之后 `startStream` 成了 `Start` 的孪生方法，`StartStream` 的方法变成 `startStreamCommand`；`tsc` 会指出每一处移动了的调用）；名为 `commands` 或 `routes` 的聚合在 `<Context>Client` 中是 `commandsAggregate`，名为 `errors` 或 `wait` 的聚合在契约中是 `ErrorsAggregate` 或 `WaitAggregate`，与 Kotlin 契约的对象同名；服务路由的方法与命令的方法同样命名（`export-orders` 是 `exportOrders`），名为 `routes` 的服务路由是 `routesRoute`。生成的类都不取语言会在调用方未点名时调用的成员：`then` 会让对象成为 thenable，`await` 会把它当作 promise；`toString`、`valueOf`、`toJSON` 或 `toLocaleString` 会在把客户端转换为字符串或 JSON 时被调用（`String(client)`、`JSON.stringify(client)`）。这样命名的命令、聚合或路由同上加 `Command`、`Aggregate` 或 `Route`：`ToString` 是 `toStringCommand`，聚合 `value-of` 在 `<Context>Client` 中是 `valueOfAggregate`，路由 `toJSON` 是 `toJSONRoute`。
-
-生成器按 Wow 编译器的规则核对 Manifest 里的名字，两者对同一个名字不会有不同的看法：聚合、命令或事件的名字是一个字母后接字母、数字、`_` 和 `-`（`[A-Za-z][A-Za-z0-9_-]*`），或者是框架自己的名字（`wow.lifecycle.DeleteAggregate`），命令只有作为系统命令时才能使用这类名字，与 Manifest 合并器的规则一致；订阅的名字是处理器的名字与处理函数的名字以点相连；错误码是以点连接的若干段，每段是一个字母或数字后接字母、数字、`_` 和 `-`。编译器写出的 Manifest 总是合乎这些规则。由别的东西写出、不合规则的 Manifest 会作为文档的问题被拒绝，并点名那一项和规则：什么都不生成，不为取不出标识符的名字猜一个，像 `a/b` 这样的名字也不会被当作路径。同一上下文里名字得出同一个生成名的两个聚合，`order-item` 与 `order_item`（都是 `OrderItem`），或 `errors` 与 `errors-aggregate`（都是契约的 `ErrorsAggregate`），同样被拒绝，并点名两者：Kotlin 契约拒绝同样的聚合对。名字得出某个 `Errors` 中同一个常量的两个错误码，`invalid-item` 与 `invalid_item`（都是 `INVALID_ITEM`），以同样的方式被拒绝；Manifest 里列了两次的同一个错误码只是一个常量。同一聚合的两个事件以名字或旧名字（`@Alias`）认领同一个名字时被拒绝，并写明这个名字和两个事件，与 Wow 编译器的 Manifest 合并器拒绝它们一样：以这个名字到来的记录可能是其中任何一个。聚合的模块放在以它命名的目录里，位于其上下文的目录之下，所以同一上下文里名字只有大小写不同的两个聚合（`orderItem` 与 `orderitem`），或名字只有大小写不同的两个上下文，也被拒绝：不区分大小写的文件系统（macOS 和 Windows 默认如此）会把两者写进同一个目录。
+- **错误码常量：** 与 Kotlin 契约保持一致——截取 `context.aggregate.`（或 `context.`）之后的各段转为大写蛇形（`UPPER_SNAKE`）并以 `__` 连接（数字开头前加 `_`），如 `invalid-item` → `INVALID_ITEM`，`analytics.catalog.incomplete` → `ANALYTICS__CATALOG__INCOMPLETE`。
+- **方法与属性避让后缀：** 与内置生成成员（`…Stream` 孪生方法、`commands`、`then`、生命周期命令）重名的命令自动追加 `Command`（`Command2`……）；名为 `commands` 或 `routes` 的聚合在 `<Context>Client` 上生成为 `commandsAggregate` / `routesAggregate`（契约中的 `errors` / `wait` 生成为 `ErrorsAggregate` / `WaitAggregate`）；名为 `routes` 的路由生成为 `routesRoute`。
+- **JavaScript 隐式协议成员：** 生成类绝不暴露 `then`、`toString`、`valueOf`、`toJSON` 或 `toLocaleString`，遇到同名命令、聚合或路由统一追加 `Command`、`Aggregate` 或 `Route`，避免客户端被 `await` 误判为 thenable 或在 `String(client)` / `JSON.stringify(client)` 时异常触发。
+- **Manifest 校验与冲突拒绝：** 标识符遵循 Wow 编译器规则（`[A-Za-z][A-Za-z0-9_-]*`）。非法名称、生成后重名的聚合/错误码/事件别名（如 `order-item` 与 `order_item`），以及仅大小写不同的聚合或上下文（如 `orderItem` 与 `orderitem`，在 macOS/Windows 默认大小写不敏感文件系统上会冲突）均直接使生成失败（退出码 4）。完整规范见[生成产物与重新生成](../reference/typescript/wow-generator/generated-output#从-manifest)。
 
 </details>
 
@@ -234,7 +236,8 @@ export type OrderEvent = CommittedEvent<'eshop-ordering.order.OrderAwaitingValid
 | 形式 | 标记的是 | 示例 |
 | --- | --- | --- |
 | `true` | 这个值是精确数字 | `{ price: true }` |
-| 成员、`'*'` | 对象按名字的成员；`'*'` 是数组的每一项和映射的每个值 | `{ lines: { '*': { amount: true } } }` |
+| 成员、`'*'` | 对象按名字的成员；`'*'` 是数组的每一项 | `{ lines: { '*': { amount: true } } }` |
+| `textNumbersMap(values, members?)` | 映射（对象动态键）的值，可选同时声明固定 `members`（让按键路径筛选与聚合时知道该路径是映射值） | `textNumbersMap(true)` 或 `textNumbersMap(true, { color: {} })` |
 | `() => marks` | 只在值到达那里时才读取的标记：递归类型的标记 | `const tree: TextNumbers = { amount: true, children: { '*': () => tree } }` |
 | `textNumbersOr(marks)` | 精确数字，或以 `marks` 标记的对象或数组，取决于值是哪一种 | `decimal \| { amount: decimal }` 用 `textNumbersOr({ amount: true })` |
 | `textNumbersBy(member, cases)` | 按对象成员 `member` 的字符串值选择该对象的标记；`'*'` 一项标记其余的 | `textNumbersBy('kind', { decimal: { amount: true } })` |

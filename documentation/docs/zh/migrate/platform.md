@@ -26,7 +26,7 @@ outline: deep
 2. **在 `migrate-data` 配置中传入 9.x 补偿数据库**。迁移每个服务的数据时，工具会将所有未解决执行（`FAILED` 或 `PREPARED`）导入为对应 V10 订阅中的停放聚合，保留失败版本号与重试状态（[迁移数据](./data)）。
 3. **随 9.x 应用一起停掉 9.x 补偿服务**：离线路径在 `import` 前停止，在线路径在 `import --final` 前停止。
 
-切换完成后，重试由各 V10 服务自主执行。原有 9.x 失败告警 Webhook 迁至 ops 服务的 Webhook，在聚合停放或耗尽重试次数时触发通知。
+切换完成后，重试由各 V10 服务自主执行。将原有 9.x 失败告警 Webhook 迁至各服务自身的 Webhook（`wow.ops.webhook.*`），在聚合停放或耗尽重试次数时触发通知（[Webhook](../operate/ops-console#webhooks)）。
 
 ## 视图存储 → V10 视图存储 {#view-store-→-v10-view-store}
 
@@ -51,4 +51,4 @@ outline: deep
 - 在数据源之上将数据集定义为宽表，并将每个发布版本生成为 ClickHouse 视图。
 - 分析目录节点与开启订阅的服务（依赖 `wow-analytics-catalog-client` 并设 `wow.query.dataset.catalog.enabled: true`）均在 `/wow/dataset/<context>/<name>/query` 下提供查询，行级自动套用调用方作用域，列级自动继承源表字段脱敏规则。
 
-分析目录目前处于孵化阶段：每次发布均提供服务端镜像与服务订阅用的客户端（`wow-analytics-catalog-client`），其余模块暂不发布 Maven 制品。由于 V10 ClickHouse 数仓表结构已不同于 9.x，旧数据集定义不迁移，需要在新数仓表上重新定义。如果不使用分析目录，服务也可在 `META-INF/wow/dataset/` 中直接声明基于自身表的数据集（[ClickHouse](../operate/clickhouse#datasets)）。
+分析目录目前处于孵化阶段：每次发布均提供服务端镜像与服务订阅用的客户端（`wow-analytics-catalog-client`），其余模块暂不发布 Maven 制品（配套的 **Wow Insights** 控制台基于已发布数据集与视图存储提供自助探索与仪表盘，同样以容器镜像发布）。由于 V10 ClickHouse 数仓表结构已不同于 9.x，旧数据集定义不迁移，需要在新数仓表上重新定义。如果不使用分析目录，服务也可在 `META-INF/wow/dataset/` 中直接声明基于自身表的数据集（[ClickHouse](../operate/clickhouse#datasets)）。

@@ -20,7 +20,7 @@ outline: deep
 
 每条定时计划归属于聚合下的一个字符串 `key`：对同一 `key` 再次设置会覆盖旧计划，取消则移除它。
 
-## 在聚合决策中预约定时 {#schedule-from-a-decision}
+## 在聚合决定中预约定时 {#schedule-from-a-decision}
 
 在 `@OnCommand` 函数中调用 `scope.schedule(key, rule, command, target)`（省略 `target` 默认发给当前聚合）。下方示例在订单最后一件商品确认库存时，原子预约支付超时取消：
 
@@ -63,7 +63,7 @@ fun onCommand(command: ConfirmOrderStock, paymentPolicy: PaymentPolicy, scope: D
 
 ## 在 Saga 中预约定时 {#schedule-from-a-saga}
 
-任何 Saga 处理函数都可通过 `context.schedule(key, rule, request)` 与 `context.cancelSchedule(key, target)` 在目标聚合上预约或取消定时，并在 `@Sends(schedules = [...])` 中声明目标命令类（[编写 Saga](./sagas#schedule-a-command)）。
+任何 Saga 处理函数都可通过 `context.schedule(key, rule, command, id)`（或 `context.schedule(key, rule, request)`）与 `context.cancelSchedule(key, target)`（`import me.ahoo.wow.api.subscribe.schedule`）在目标聚合上预约或取消定时，并在 `@Sends(schedules = [...])` 中声明目标命令类（[编写 Saga](./sagas#schedule-a-command)）。
 
 - 定时指令会在函数返回的命令之后，以系统命令 `wow.schedule.SetSchedule` 和 `wow.schedule.CancelSchedule` 发送。
 - 对不存在或已删除聚合设置定时会返回业务拒绝（`wow.aggregate.not-found` / `wow.aggregate.deleted`，交由 `@OnRejected` 处理）；对已删除聚合取消定时则是安全空操作，不会导致滞后的 Saga 停放。
@@ -157,7 +157,7 @@ wow:
 
 ## 测试 {#test-it}
 
-在 `aggregateSpec` 中使用 `advanceTime` 测试决策预约（[测试定时命令](./testing#scheduled-commands)），使用 `scheduleSpec` 测试 `@OnSchedule` 周期任务：
+在 `aggregateSpec` 中使用 `advanceTime` 测试决定预约（[测试定时命令](./testing#scheduled-commands)），使用 `scheduleSpec` 测试 `@OnSchedule` 周期任务：
 
 <!-- sample: examples/eshop/inventory/inventory-domain/src/test/kotlin/me/ahoo/wow/example/eshop/inventory/domain/stock/SupplierDeliverySagaTest.kt#test -->
 

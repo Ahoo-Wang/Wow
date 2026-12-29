@@ -40,14 +40,14 @@ Each log entry is one **event stream**: all events produced by a single command,
 | **Causation** | Root command ID and direct cause (for saga-derived commands) |
 | **Keys & Time** | [Reserved unique keys](../guide/unique-keys) taken or released (never exposed to queries) and commit timestamp |
 
-An entry may also carry ephemeral **transport metadata** (active wait context and trace context) to speed up notifications. Correctness never depends on it: domain code and queries never see it, and replay or migration drops it safely.
+An entry may also carry ephemeral **transport data** (active wait context and trace context) to speed up notifications. Correctness never depends on it: domain code and queries never see it, and replay or migration drops it safely.
 
 ## Versions and Idempotency
 
 Every aggregate starts at version `1`, incrementing by `1` on every commit. Two database unique constraints—not fragile in-memory locks—guarantee write correctness:
 
 - **`(aggregate, version)`**: Prevents split-brain and lost updates. If two writers race on the same version, only one commits; the loser receives a conflict, reloads the latest state, and decides again.
-- **`(tenant, request_id)`**: Guarantees at-most-once execution. Any retry with the same request ID returns the original commit result instead of creating duplicate effects.
+- **`(tenant, request_id)`** *(per aggregate type; per partition on MongoDB)*: Guarantees at-most-once execution. Any retry with the same request ID returns the original commit result instead of creating duplicate effects.
 
 ## Partitions {#partitions}
 
@@ -78,7 +78,7 @@ Every log backend implements the exact same contract, verified by the shared Sto
 | **MongoDB** | First-class backend | Single insert using node-reserved sequence blocks (unwritten slots marked empty; requires a replica set) |
 | **Memory** | Tests & local demos | In-process log implementing full contract semantics |
 
-Each aggregate type stores its log in its own table or collection, making access control, change tracking, and targeted rebuilds clean per aggregate. Different aggregates in one context can even target separate stores via `wow.stores`.
+Each aggregate type stores its log in its own table or collection, making access control, change tracking, and targeted rebuilds clean per aggregate. Different aggregates in one context can even target separate named stores (`wow.stores.<name>`) via `wow.aggregates.[<context>.<aggregate>].log.store`.
 
 ## Formats {#formats}
 

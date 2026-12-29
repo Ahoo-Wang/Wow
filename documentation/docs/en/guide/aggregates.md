@@ -10,7 +10,7 @@ outline: deep
 In a typical Spring service, one business action requires a controller, request DTO, Bean Validation wiring, optimistic-locking retry loop, idempotency table, transactional outbox, and OpenAPI annotations. In Wow, **you write only the command data class, the `onCommand` decision function, and the `onSourcing` state handler** — and get atomic single-writer commits, `Wow-Request-Id` deduplication (**Write**), automatic REST routes, OpenAPI 3.1, typed clients, and queryable snapshots (**Use**) out of the box.
 :::
 
-An aggregate is the unit that decides: it takes one command at a time, inspects its current state, and returns events. This page builds the eShop's `Order` aggregate step by step. [Deciding and Evolving](../concepts/programming-model) explains the model behind it.
+An aggregate is the unit that decides: it takes one command at a time, inspects its current state, and returns events. (For cross-aggregate workflows see [Write a Saga](./sagas); for custom read tables see [Projections and Reactors](./projections).) This page builds the eShop's `Order` aggregate step by step. [Deciding and Evolving](../concepts/programming-model) explains the model behind it.
 
 ## Where the code goes
 

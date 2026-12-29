@@ -79,8 +79,8 @@ wow {
 | Member | Holds |
 | --- | --- |
 | `NAME` | The context's name |
-| `<Aggregate>.TYPE`, `<Aggregate>.ref(tenant, id)` | Aggregate type and typed ref builder |
-| `<Aggregate>.Errors.*` | Full error codes (`EshopOrderingContract.Order.Errors.WRONG_STATUS`) |
+| `<Aggregate>.QUALIFIED_NAME`, `<Aggregate>.TYPE`, `<Aggregate>.ref(tenant, id)` | `"<context>.<aggregate>"` string (for `@OnEvent(aggregates = […])`), `AggregateType`, and typed ref builder |
+| `<Aggregate>.Errors.*`, `Errors.*` | Full aggregate and context-level error codes (`EshopOrderingContract.Order.Errors.WRONG_STATUS`) |
 | `<Aggregate>.STATE__*` | State query fields (with `wow-query-api`) |
 | `Wait.*` | `ACCEPTED`, `COMMITTED`, `SNAPSHOT`, `QUERYABLE`, and `<PROCESSOR>__<FUNCTION>` hops (matching the TypeScript contract) |
 

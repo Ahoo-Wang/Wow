@@ -83,7 +83,7 @@ description: Wow 的术语，每条一句定义，附英文原词和解释它的
 | Saga | Saga | 把提交变成命令（发往自己的上下文或其他上下文）的处理器。 |
 | Scope | 作用域 | 聚合的所有者和空间，或调用方所代表的所有者和空间。见[身份](../concepts/identity#who-an-aggregate-belongs-to)。 |
 | Service identity | 服务身份 | 内部端口上同步调用或读的身份：它声明的服务，主体为 `service:<name>`。 |
-| Sink | Sink | 把提交复制到服务之外（Kafka、ClickHouse 或 Elasticsearch）的订阅。见[订阅](../concepts/subscriptions#sinks)。 |
+| Sink | Sink | 把提交复制到服务之外（Kafka、ClickHouse、Elasticsearch 或 CoCache）的订阅。见[订阅](../concepts/subscriptions#sinks)。 |
 | Slot | 槽位 | 聚合哈希到的 4,096 个固定桶之一；槽位映射到分区。见[日志就是总线](../concepts/event-log#partitions)。 |
 | Snapshot | 快照 | 一个聚合最新的已提交状态及其元数据；默认读模型。见[读模型](../concepts/read-models)。 |
 | `SNAPSHOT` | `SNAPSHOT` | `HANDLED(wow.snapshot)` 的简写：内置的快照订阅已写入这次提交；默认的等待计划。见[等待结果](../concepts/waits#the-default-is-the-snapshot)。 |

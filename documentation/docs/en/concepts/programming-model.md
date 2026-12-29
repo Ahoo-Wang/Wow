@@ -87,7 +87,7 @@ Decide can interact with the outside world only through inputs the kernel contro
 - **The decide scope**, which lets a decision reserve a [unique key](../guide/unique-keys), register a rollback compensation if the append fails, [schedule a future command](../guide/scheduling), or return extra results to the caller.
 - **The command** itself—either the plain payload or the admitted command carrying the aggregate reference, caller scope, and request facts.
 
-Identity never comes from the command body; admission establishes tenant, owner, and aggregate ID before Decide runs ([Identity, Tenancy and Access](./identity)).
+Tenant, owner, space, and operator never come from the command body—admission establishes them (along with the target aggregate ID, from the route, an `@AggregateId` property, or generation) before Decide runs ([Identity, Tenancy and Access](./identity)).
 
 ### After Hooks {#after-hooks}
 
@@ -95,7 +95,7 @@ An after hook runs immediately after the command function on the same state and 
 
 ### Lifecycle Commands {#lifecycle-commands}
 
-Every aggregate automatically supports built-in lifecycle commands without extra code: **delete**, **restore**, **transfer owner**, **transfer space**, and **schedule management**. Their decisions and metadata evolutions are supplied by the kernel and reflected in snapshots.
+Every aggregate handles up to four built-in lifecycle commands without extra code (`@AggregateRoot(lifecycle)`): **delete**, **restore**, **transfer owner** (omitted when the owner is fixed, such as `TENANT` ownership or `idSource = OWNER`), and **transfer space**—plus system commands for snapshot rebuilds and saga-driven schedule management. Their decisions and metadata evolutions are supplied by the kernel and reflected in snapshots.
 
 ## Safe Mutable or Immutable State
 
@@ -135,3 +135,4 @@ Because the event log is permanent while code evolves, Wow treats event evolutio
 - Declare structured error codes: [Rejections and Error Codes](../guide/rejections)
 - Evolve schemas safely: [Evolve Events](../guide/event-evolution)
 - Test domain rules without infrastructure: [Test Domain Code](../guide/testing)
+- Look up every domain annotation and payload serialization rule: [Annotations](../reference/annotations), [Schema and Serialization](../reference/schema-and-serialization)

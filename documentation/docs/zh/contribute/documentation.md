@@ -110,7 +110,7 @@ Wow 按读者决定每类文档的位置，每类只放一处。本页给出原�
 2. 把每项标记为保留、迁移、归位或删除；
 3. 删除旧来源前先迁移唯一且有效的知识；
 4. 把可复现实验证据归位到所属模块；
-5. 删除过期链接、导航、重复资产和旧迁移页面；
+5. 删除过期链接、导航条目、重复资产和过期页面；
 6. 在 Pull Request 正文列出迁移与删除路径，不再提交另一份清理报告；
 7. 每批完成构建和 review 后再开始下一批。
 
@@ -131,7 +131,7 @@ Wow 按读者决定每类文档的位置，每类只放一处。本页给出原�
 
 `.github/scripts/docs-consistency.mjs`（`pnpm check:docs-consistency`）也在这个作业里运行。每个英文页面都有对应的中文页面，反之亦然；生成的页面可以只有英文。两者的标题层级序列与代码块的语言序列必须一致。YAML 或 properties 代码块里设置的每个 `wow.*` 键，都必须是 Spring Boot 配置元数据里的键，按 Spring 的宽松绑定规则比较。页面和代码打印的消息都不给出往 Wow 的表或集合里写数据、或从中删数据的语句：没有人绕过 Wow 改它的数据。`docs-hand-writes.mjs` 查出这类语句的常见写法，允许保留的少数几条连同理由列在它的 `ALLOWED` 里；页面只用文字说的，由审核来读。
 
-配置项、平台模块的配置项、错误码、注解、Manifest 格式、已发布模块与 API 级别的参考页（`reference/{configuration,module-configuration,error-codes,annotations,manifest,modules,api-levels}.md`）由 `.github/scripts/docs-reference.mjs` 从源码生成，`typescript/compatibility.md` 里 TypeScript 各包的 `@experimental` 声明列表也是；与查询 API 中某个 `@ExperimentalWowApi` 声明同名的 TypeScript 声明没有标 `@experimental` 时，它同样失败；提交的页面与源码给出的不一致时，同一个作业失败。改动源码时，在同一个改动里用 `pnpm docs:reference` 重新生成。
+配置项、平台模块的配置项、错误码、注解、Manifest 格式、已发布模块与 API 级别的参考页（`reference/{configuration,module-configuration,error-codes,annotations,manifest,modules,api-levels}.md`）由 `.github/scripts/docs-reference.mjs`（`pnpm check:docs-reference`）从源码生成，`operate/{performance,postgresql}.md` 中的基准数据块与行内数字以及 `typescript/compatibility.md` 里 TypeScript 各包的 `@experimental` 声明列表也是（与查询 API 中某个 `@ExperimentalWowApi` 声明同名的 TypeScript 声明没有标 `@experimental` 时同样失败）；提交的页面与源码给出的不一致时，同一个作业失败。改动源码时，在同一个改动里用 `pnpm docs:reference` 重新生成。
 
 同一工作流的 Documentation 作业在文档站或其示例变化时，用锁定的依赖构建 VitePress 站点。该检查只看结构：文档是否仍然有效、是否只有一个归属、是否是改头换面的工作材料，仍由 review 判断。
 

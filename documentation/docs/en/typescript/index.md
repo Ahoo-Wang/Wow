@@ -35,7 +35,7 @@ All six packages live under [`typescript/`](https://github.com/Ahoo-Wang/Wow/tre
 | `@ahoo-wang/wow-generator` | Generates typed clients and error/wait contracts from a service's Manifest (or any OpenAPI 3 document). CLI `wow-generator` | `wow-client` |
 | `@ahoo-wang/wow-react` | React 19 hooks keeping a query, its result, pagination/streaming and loading state | `wow-client`, React 19 |
 | `@ahoo-wang/wow-view-engine` | Configurable data views over Wow routes and datasets: 5-line `<QuickTable />` / `<QuickAnalysis />` embeds, workbenches, kanban boards and dashboards | `wow-client`, React 19 |
-| `@ahoo-wang/wow-view-store` | Persists saved views, preferences and tenant dataset wordings on Wow's view store service (`platform/view-store`) | `wow-view-engine`, `wow-client` |
+| `@ahoo-wang/wow-view-store` | Persists saved views, preferences and tenant dataset wordings on Wow's view store service (`platform/view-store`) | `@ahoo-wang/fetcher`, `wow-view-engine`, `wow-client` |
 | `@ahoo-wang/wow-ai-tools` | Protocol-neutral AI tools (`/client`, `/registry`, `/view`) for headless MCP servers and in-app copilots with two-phase approval and idempotent writes | `wow-client` (optional: `wow-view-engine`, React 19) |
 
 A front end that only sends commands and queries needs `wow-client` and `wow-generator`. Add `wow-react` for React query hooks, `wow-view-engine` (+ `wow-view-store`) for self-service data views, and `wow-ai-tools` to plug in an AI assistant or MCP server.

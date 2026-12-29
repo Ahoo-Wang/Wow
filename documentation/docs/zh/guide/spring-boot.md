@@ -130,27 +130,29 @@ dependencies {
 | Bean | 作用 |
 | --- | --- |
 | 领域服务 | 按类型自动注入命令函数与处理器参数，也可通过 `@DependencyName` 按名称指定 |
-| `CallerResolver` | 将已认证主体解析为调用方身份。未定义时，开发 profile 下回退为读取开发请求头；其他环境下节点拒绝启动（无论绑定什么地址） |
+| `CallerResolver` | 将已认证主体解析为调用方身份。未定义时，开发 profile（`wow.dev-profiles`）下回退为读取开发请求头；其他环境下节点拒绝启动（无论绑定什么地址） |
+| `AccessPolicy` | 基于聚合 `@Access` 访问属性声明读写访问策略（[归属与访问](./ownership#write-an-access-policy)） |
 | `CommandAuthorizer` | 决定是否允许调用方向目标聚合发送命令 |
 | `ReadAuthorizer` | 在执行任何读取之前决定是否允许调用方读取模型——涵盖查询、状态读取、追踪及模型描述（[授权读取](../operate/security#authorize-reads)） |
-| `ServiceRouteAuthorizer` | 决定是否允许调用方调用某个 `@ServiceRoute`（[服务路由](./service-routes)） |
-| `CommandTransformer`、`CommandValidator` | 在命令进入决策前执行改写或校验 |
+| `ServiceRouteAuthorizer` | 决定是否允许调用方调用某个 `@ServiceRoute`（[服务路由](./service-routes#who-may-call-it)） |
+| `CommandTransformer`、`CommandValidator` | 在命令进入决定前执行改写或校验 |
+| `ProblemMapper` | 将 HTTP 路由上抛出的应用自定义异常映射为 RFC 9457 Problem（[HTTP API](../reference/http#mapped-failures)） |
 | `GlobalIdGenerator`、`AggregateIdGenerator` | 生成全局请求 ID 与聚合 ID；按类型可通过 `wow.aggregates.[<context>.<aggregate>].id-generator` 指定 |
-| `FailureClassifier` | 对订阅处理函数的异常进行分类（[失败与重试](./failures)） |
+| `FailureClassifier`、`FailureDescriber` | 对订阅处理函数的异常进行分类与摘要描述（[失败与重试](./failures)） |
 | Bean Validation 实现（`spring-boot-starter-validation`） | 在准入阶段校验命令体的 Jakarta 约束，不通过时返回 `wow.command.invalid`（400）（[编写聚合](./aggregates#check-its-shape)） |
-| `Observer` | 监听节点的运行阶段与关键事件（例如命令被拒绝） |
+| `Observer`、`QueryObserver` | 监听节点的运行阶段、关键事件（例如命令被拒绝）与查询执行 |
 
 开发 profile 之外，且请求不由 CoSec 决定时，只有应用说明了命令、读取和 `@ServiceRoute` 路由各由谁授权，宿主才会启动：每一类给一个授权器 Bean，对所有人开放的给该类型的 `ALLOW_ALL`（[说明由谁授权](../operate/security#say-who-authorizes)）。
 
-上述扩展点中有八个涉及 Wow SPI（标注 `@WowSpi`）：上表中的 `GlobalIdGenerator`、`AggregateIdGenerator`、`FailureClassifier`、`Observer`，以及 `CommandCaller`、`QueryFilter`、`QueryObserver` 和 `DatasetVisibility`。10.x 次版本可能会扩展这些 SPI（例如为观察者新增回调阶段，参见[API 级别](../reference/api-levels)），因此实现类需标注 `@OptIn(WowSpi::class)` 以免编译器告警，并在升级前查阅对应扩展点的发布说明。其余 Bean 均属于稳定公开 API。
+面向应用的扩展钩子（`CallerResolver`、`AccessPolicy`、各类授权器、转换器、校验器、`ProblemMapper`，以及 `MaskStrategyResolver`、`QueryCountCache`、`ParkedNotifier` 与 `WowOpenApiSecurity`）均属于稳定公开 API。宿主同时接管的底层运行时与后端扩展点——`GlobalIdGenerator`、`AggregateIdGenerator`、`FailureClassifier`、`FailureDescriber`、`Observer`、`CommandCaller`、`QueryFilter`、`QueryObserver`、`DatasetVisibility`、`DatasetPolicyResolver`、`PeerDiscovery`（同时带 `@ExperimentalWowApi`）以及存储/传输/Sink 提供者（`StoreProvider`、`TransportProvider`、`SinkProvider`）——标注为 `@WowSpi`：10.x 次版本可能会扩展这些 SPI（例如为观察者新增回调阶段，参见[API 级别](../reference/api-levels)），因此实现类需标注 `@OptIn(WowSpi::class)` 以免编译器告警，并在升级前查阅对应扩展点的发布说明。
 
-大多数扩展点支持注册多个 Bean，宿主会按标准顺序（`@Order`、`Ordered` 或 `@Priority`）依次收集并执行，包括授权器、变换器、校验器、观察者、失败分类器，以及读取授权器、查询过滤器和查询观察者：
+大多数扩展点支持按顺序（`@Order`、`Ordered` 或 `@Priority`）注册多个 Bean，涵盖各类授权器、转换器、校验器、`ProblemMapper`、观察者、失败分类器/描述器、查询过滤器与查询观察者：
 
-- **所有命令授权器都会参与校验。** 仅当全部 `CommandAuthorizer` 都放行时命令才被允许；按顺序首个拒绝的授权器立即决定结果，后续不再询问。“允许”仅表示“无异议”而非覆盖其他授权器，且不存在弃权语义：只关注特定场景的授权器（例如按 `caller.service` 控制服务身份权限）对其职责之外的命令应直接放行。开启 `wow.cosec.authorizer.enabled` 后，CoSec 授权器也会加入该链。未注册任何授权器时，在这样的节点能启动的地方，普通命令默认放行，但 Wow 的运维命令（定时任务控制、快照重建、停放条目操作）除外——公开端口与运维路由会一律拒绝这些操作，除非显式注册了运维授权器（`CommandAuthorizer.operational { … }` 或 CoSec 授权器，[授权命令](../operate/security#authorize-commands)）。
+- **所有授权器都会参与校验（`CommandAuthorizer`、`ReadAuthorizer`、`ServiceRouteAuthorizer`）。** 仅当全部 `CommandAuthorizer` 都放行时命令才被允许；按顺序首个拒绝的授权器立即决定结果，后续不再询问。“允许”仅表示“无异议”而非覆盖其他授权器，且不存在弃权语义：只关注特定场景的授权器（例如按 `caller.service` 控制服务身份权限）对其职责之外的命令应直接放行。开启 `wow.cosec.authorizer.enabled` 后，CoSec 授权器也会加入该链。未注册任何授权器时，在这样的节点能启动的地方，普通命令默认放行，但 Wow 的运维命令（定时任务控制、快照重建、停放条目操作）除外——公开端口与运维路由会一律拒绝这些操作，除非显式注册了运维授权器（`CommandAuthorizer.operational { … }` 或 CoSec 授权器，[授权命令](../operate/security#authorize-commands)）。
 - **所有读取授权器都会参与校验**，规则与命令授权器相同：全部放行才允许读取，首个拒绝即生效。校验覆盖公开端口、对端服务读取以及以调用方身份发起的进程内读取；不携带调用方身份的受信任进程内代码除外。
 - **所有观察者都会按顺序收到通知。** 单个 `Observer` 抛出异常（包括 `Error`）只会跳过该观察者本次回调，绝不会导致命令失败，也不影响其他观察者。节点会记录警告日志说明异常类与观察者类名：首次立即输出，之后每个观察者每分钟至多输出一次并附带被折叠的次数。
 
-少数扩展点为单实例（节点只接受一个 Bean）：`CallerResolver`、`GlobalIdGenerator`、`MaskStrategyResolver`、`DatasetVisibility`（[脱敏与可见性](../reference/masking-and-visibility)）、`CommandCaller` 与 `QueryCountCache`。若同一扩展点存在多个 Bean，启动会失败并指明冲突的扩展点与 Bean 名称；使用 `@Primary` 标记生效的 Bean 是唯一的选择方式。
+六个扩展点为单实例（节点至多接受**一个**生效 Bean）：`CallerResolver`、`GlobalIdGenerator`、`MaskStrategyResolver`、`DatasetVisibility`（[脱敏与可见性](../reference/masking-and-visibility)）、`CommandCaller` 与 `QueryCountCache`。若同一扩展点存在多个 Bean，启动会失败并列出冲突的扩展点与 Bean 名称；请用 `@Primary` 指定唯一生效项。
 
 ## 启动期严格配置校验 {#configuration-is-checked}
 
@@ -166,4 +168,4 @@ Wow 分组下的环境变量（如 `WOW_KAFKA_…`）执行相同校验。完整
 
 通过 `./gradlew bootRun` 或应用 `main` 函数即可启动节点。未配置 `DataSource` 或 `MongoClient` 时，数据会保存在内存中（仅开发 profile 允许）。未配置 Kafka 时，只要当前服务不需要跨上下文主题即可正常启动，启动日志会提示未启用事件流发布；开发环境下则自动改用 JVM 内存主题（[服务什么时候需要 Kafka](../operate/kafka#when-a-service-needs-kafka)）。生产环境部署要求见[部署模型](../operate/topology)。
 
-公开端口的所有路由默认均需认证，包括 `GET /wow/openapi` 以及开启 `wow.http.manifest.enabled` 后的 `GET /wow/manifest`（默认关闭）：未携带调用方身份的请求一律返回 401（`wow.auth.unauthenticated`）。开发环境下可通过开发身份请求头传入调用方（[调用者是谁](./http#who-the-caller-is)）。在 `cosec` profile 下部署于 CoSec 网关之后的节点信任网关转发的 `CoSec-Identity` 请求头：本地调试或直连测试时，可使用 `wow-cosec` 的 `CoSecIdentity("alice", listOf("buyer")).headers()` 按 CoSec 规范构造请求头（[把网关放在前面](../operate/security#put-the-gateway-in-front)）。
+公开端口的所有路由默认均需认证，包括 `GET /wow/openapi` 以及开启 `wow.http.manifest.enabled` 后的 `GET /wow/manifest`（默认关闭）：未携带调用方身份的请求一律返回 401（`wow.auth.unauthenticated`）。开发环境下可通过开发身份请求头传入调用方（[调用方是谁](./http#who-the-caller-is)）。在 `cosec` profile 下部署于 CoSec 网关之后的节点信任网关转发的 `CoSec-Identity` 请求头：本地调试或直连测试时，可使用 `wow-cosec` 的 `CoSecIdentity("alice", listOf("buyer")).headers()` 按 CoSec 规范构造请求头（[把网关放在前面](../operate/security#put-the-gateway-in-front)）。

@@ -1,16 +1,16 @@
 ---
 title: 编写聚合
-description: 编写聚合的命令、命令函数与状态；注入领域服务、预留唯一键、补偿外部副作用以及在决策中定时命令。
+description: 编写聚合的命令、命令函数与状态；注入领域服务、预留唯一键、补偿外部副作用以及在决定中定时命令。
 outline: deep
 ---
 
 # 编写聚合
 
 ::: tip 只写业务领域，省去全套样板代码
-在传统 Spring 服务中，实现一个业务写操作往往需要控制器、请求 DTO、参数校验胶水、乐观锁重试循环、幂等表、事务发件箱（Outbox）以及 OpenAPI 注解。在 Wow 中，**你只需编写命令数据类、`onCommand` 决策函数和 `onSourcing` 状态演进函数**——即可开箱获得原子单写提交、`Wow-Request-Id` 自动去重（**写**）、自动 REST 路由、OpenAPI 3.1、强类型客户端与可查快照（**用**）。
+在传统 Spring 服务中，实现一个业务写操作往往需要控制器、请求 DTO、参数校验胶水、乐观锁重试循环、幂等表、事务发件箱（Outbox）以及 OpenAPI 注解。在 Wow 中，**你只需编写命令数据类、`onCommand` 决定函数和 `onSourcing` 演化函数**——即可开箱获得原子单写提交、`Wow-Request-Id` 自动去重（**写**）、自动 REST 路由、OpenAPI 3.1、强类型客户端与可查快照（**用**）。
 :::
 
-聚合是做出业务决策的最小单位：它一次接收一条命令、审视当前状态，并产出事实事件。本页以 eShop 的 `Order` 聚合为例逐步编写。背后的编程模型见[决定与演化](../concepts/programming-model)。
+聚合是做出业务决定的最小单位：它一次接收一条命令、审视当前状态，并产出事实事件。（跨聚合编排见[编写 Saga](./sagas)，自定义读模型见[投影与反应器](./projections)。）本页以 eShop 的 `Order` 聚合为例逐步编写；背后的编程模型见[决定与演化](../concepts/programming-model)。
 
 ## 代码放在哪里 {#where-the-code-goes}
 
@@ -74,7 +74,7 @@ data class AddBasketItem(
 )
 ```
 
-- **全入口前置校验**：HTTP 路由、进程内 `CommandClient`、Saga、定时器与跨上下文命令在进入决策前均会执行校验（返回 `400 wow.command.invalid` 及逐字段 `violations`）。已提交的命令即便时间型约束过期，按原请求 ID 重试仍返回原提交（对端中继与分片作业除外）；服务自己发出且未经转换器的命令重试会进入目标聚合车道，在已进入该车道的在途尝试之后证实（卡顿旧属主、丢应答的追加或多节点 `Routing.LOCAL` 下的更早尝试仍可能后提交；外部请求在首次尝试仍在途时于 `ACCEPTED` 阶段返回 `400`，按同一 `Wow-Request-Id` 继续重试）。
+- **全入口前置校验**：HTTP 路由、进程内 `CommandClient`、Saga、定时器与跨上下文命令在进入决定前均会执行校验（返回 `400 wow.command.invalid` 及逐字段 `violations`）。已提交的命令即便时间型约束过期，按原请求 ID 重试仍返回原提交（对端中继与分片作业除外）；服务自己发出且未经转换器的命令重试会进入目标聚合车道，在已进入该车道的在途尝试之后证实（卡顿旧属主、丢应答的追加或多节点 `Routing.LOCAL` 下的更早尝试仍可能后提交；外部请求在首次尝试仍在途时于 `ACCEPTED` 阶段返回 `400`，按同一 `Wow-Request-Id` 继续重试）。
 - **自动成为契约**：约束会编译为 Manifest 和 OpenAPI 的 JSON Schema 校验关键字（`exclusiveMinimum`、`minLength` 等），生成的客户端与 Swagger UI 在发请求前即可校验。收紧约束属于破坏性变更（[Manifest 兼容性规则](../reference/compatibility-rules)）。
 - **依赖状态的规则留在 `onCommand`**：凡涉及聚合状态、调用方声明或跨字段业务不变量的规则，均在 `onCommand` 中通过 `reject(code, message)` 拒绝（[拒绝与错误码](./rejections)）。
 
@@ -238,11 +238,11 @@ fun onCommand(command: ConfirmOrderStock, paymentPolicy: PaymentPolicy, scope: D
 ```
 
 - **I/O 执行模式**：阻塞 I/O（如 JDBC）标注 `@Blocking`（运行在虚拟线程上），异步调用使用 `suspend`，或返回 Reactor `Mono`（需引入 `wow-reactor`）。
-- **决策超时**：涉及 I/O 的决策函数连同 `@AfterCommand` 受 `wow.executor.decide-timeout` 限制（默认 2 分钟，可按聚合覆盖；`0` 为不限时），超时返回 `504 wow.command.decide-timeout` 且不提交任何事件。虚拟线程中断与冲突重试细节见[重试与幂等矩阵](../reference/retry-and-idempotency#kernel-write-path-retries-and-compensations)。
+- **决定超时**：涉及 I/O 的决定函数连同 `@AfterCommand` 受 `wow.executor.decide-timeout` 限制（默认 2 分钟，可按聚合覆盖；`0` 为不限时），超时返回 `504 wow.command.decide-timeout` 且不提交任何事件。虚拟线程中断与冲突重试细节见[重试与幂等矩阵](../reference/retry-and-idempotency#kernel-write-path-retries-and-compensations)。
 
 ### 查询读侧 {#query-the-read-side}
 
-决策需要校验其他聚合的快照时，可将 `me.ahoo.wow.api.read` 中的 `QueryApi`（或跨租户受信查询 `NodeQueryApi`）作为服务参数注入。若调用方或 Saga 已知该事实，优先通过命令体传入——决策内查询在冲突重试时会重复执行，且快照相对事件日志存在异步延迟。
+决定需要校验其他聚合的快照时，可将 `me.ahoo.wow.api.read` 中的 `QueryApi`（或跨租户受信查询 `NodeQueryApi`）作为服务参数注入。若调用方或 Saga 已知该事实，优先通过命令体传入——决定内查询在冲突重试时会重复执行，且快照相对事件日志存在异步延迟。
 
 使用 `scope.command.recordedCaller`（包含命令的租户、调用方的实际作用域——无调用方时为命令作用域——以及操作人，不含角色与声明，保证在重试与主题投递时行为一致）。即使在 `Ownership.TENANT` 聚合（命令作用域不带所有者）或 `AggregateIdSource.OWNER` 聚合（命令作用域记为聚合 ID）上，`recordedCaller` 仍保留调用方自身的作用域与租户级声明。该作用域不带所有者时，只有调用方够得着整个租户，或无调用方且命令由提交派生时才读取整个租户；否则只读到不记录所有者的：
 
@@ -292,7 +292,7 @@ suspend fun onCommand(command: LendBook, queries: NodeQueryApi, scope: DecideSco
 | 成员 | 作用 |
 | --- | --- |
 | `command` | 当前受理的 `Command<*>` |
-| `now` | 决策时间戳（毫秒，通常作为提交时间写入——务必用它而非系统时钟，以便测试控制时间；手动 `run-job` / `fire-timer` 指定 `now` 时，`now` 为模拟时刻而事件流仍按节点时钟提交） |
+| `now` | 决定时间戳（毫秒，通常作为提交时间写入——务必用它而非系统时钟，以便测试控制时间；手动 `run-job` / `fire-timer` 指定 `now` 时，`now` 为模拟时刻而事件流仍按节点时钟提交） |
 | `ids` | 节点 ID 生成器 |
 | `putResult(key, value)` | 向本次应答附加临时键值结果（不落盘，重复重试时不再次返回） |
 | `reject(code, message)` | 以错误码和可选 `extensions` 拒绝命令（[拒绝与错误码](./rejections#reject-with-a-code)） |
@@ -315,7 +315,7 @@ fun onCommand(command: QuoteShipping, scope: DecideScope): ShippingQuoted {
 
 ## 撤销外部动作 {#undo-an-outside-act}
 
-若决策在事件追加前执行了外部副作用（例如银行卡预授权），用 `scope.attemptKey()` 作为幂等键，并通过 `scope.onAppendFailure` 注册撤销逻辑：
+若决定在事件追加前执行了外部副作用（例如银行卡预授权），用 `scope.attemptKey()` 作为幂等键，并通过 `scope.onAppendFailure` 注册撤销逻辑：
 
 <!-- sample: fragment -->
 
@@ -338,7 +338,7 @@ suspend fun onCommand(command: PayOrder, scope: DecideScope): Decision {
 
 ## 编写状态 {#write-the-state}
 
-状态类为每个事件提供一个纯内存、无 I/O 的溯源函数，标注 `@OnSourcing` 或命名为 `onSourcing`：
+状态类为每个事件提供一个纯内存、无 I/O 的演化函数，标注 `@OnSourcing` 或命名为 `onSourcing`：
 
 <!-- sample: examples/eshop/ordering/ordering-domain/src/main/kotlin/me/ahoo/wow/example/eshop/ordering/domain/order/OrderState.kt#sourcing -->
 
@@ -355,7 +355,7 @@ fun onSourcing(event: OrderSubmitted) {
 - **可变或不可变**：原地修改返回 `Unit`，不可变状态返回精确状态类型（返回可空、超类型或子类型在构建期被拒绝）。
 - **保证可序列化**：首个事件前为所有属性赋初值；可变集合放在公开 `val` 或带 `private set` 的 `var` 中（不要藏在仅含 getter 的私有字段后）；状态、根类和事件不得带泛型类型参数，也不得持有 `me.ahoo.wow.api.query` 类型。详见[Schema 内省与序列化规则](../reference/schema-and-serialization#states-and-snapshot-round-trip-probing)。
 - **不要在两个成员间共享同一个可变对象**：快照以 JSON 保存状态而不保留对象引用同一性，由两个成员共同持有的同一个可变对象在快照加载后会变成两个独立对象，后续通过其中一个成员修改会与另一个产生分歧。请将对象放在一个成员中，在另一个成员中保存其标识——当后续命令修改由更早命令或 `given(...)` 加入的对象时，`aggregateSpec` 会拦截此类共享（但不检测在 `givenState` 内构造的共享，或在 `given(...)` 历史内已完成的修改）。
-- **禁止在 `onCommand` 中改状态**：`aggregateSpec` 会在每次决策前后对比状态，直接修改状态即测试失败。
+- **禁止在 `onCommand` 中改状态**：`aggregateSpec` 会在每次决定前后对比状态，直接修改状态即测试失败。
 - **访问属性**：在状态成员上标 `@Access` 以供 `AccessPolicy` 鉴权（[归属与访问](./ownership#declare-access-attributes)）。
 
 ### 构造初始状态 {#construct-the-initial-state}
@@ -371,7 +371,7 @@ fun onSourcing(event: OrderSubmitted) {
 
 ### 读取提交信息 {#read-the-commit}
 
-在 `onSourcing` 的第二个参数接收 `EventStream`，即可读取确定的提交元数据（`commitTime`、`operator`、`version`、命令 ID）——实时决策与未来重放完全一致：
+在 `onSourcing` 的第二个参数接收 `EventStream`，即可读取确定的提交元数据（`commitTime`、`operator`、`version`、命令 ID）——实时决定与未来重放完全一致：
 
 <!-- sample: fragment -->
 
@@ -382,11 +382,11 @@ fun onSourcing(event: OrderPaid, commit: EventStream) {
 }
 ```
 
-常规命令与 `@OccurredAt` 命令的 `commit.commitTime` 与决策时的 `scope.now` 一致；手动 `run-job` 或 `fire-timer` 指定 `now` 时，`scope.now` 为模拟时刻而 `commit.commitTime` 仍保持节点时钟（若领域状态需要决策时刻，请写入事件字段）。不可变状态写作 `(event, commit): OrderState`，代码 DSL 模型使用 `evolve<E> { event, commit -> … }`。
+常规命令与 `@OccurredAt` 命令的 `commit.commitTime` 与决定时的 `scope.now` 一致；手动 `run-job` 或 `fire-timer` 指定 `now` 时，`scope.now` 为模拟时刻而 `commit.commitTime` 仍保持节点时钟（若领域状态需要决定时刻，请写入事件字段）。不可变状态写作 `(event, commit): OrderState`，代码 DSL 模型使用 `evolve<E> { event, commit -> … }`。
 
 ### 不要读取时钟 {#read-no-clock}
 
-状态必须是事件的纯函数：**严禁在状态属性或溯源函数中读取系统时钟、随机源，或 JVM 默认时区与区域设置**。时间取自事件或 `commit.commitTime`，ID 取自决策时的 `scope.ids`，时区与区域显式传入（如 `ZoneOffset.UTC`、`Locale.ROOT`），状态只存截止时间而不计算 `isExpired`。
+状态必须是事件的纯函数：**严禁在状态属性或演化函数中读取系统时钟、随机源，或 JVM 默认时区与区域设置**。时间取自事件或 `commit.commitTime`，ID 取自决定时的 `scope.ids`，时区与区域显式传入（如 `ZoneOffset.UTC`、`Locale.ROOT`），状态只存截止时间而不计算 `isExpired`。
 
 `aggregateSpec` 在每次提交后会等待 JVM 时钟前进，并在另一套默认时区与区域设置下重放状态，若序列化 JSON 不同立即失败。应用 Detekt Gradle 插件（`io.gitlab.arturbosch.detekt`）时，`me.ahoo.wow`（以及自身声明了聚合的单模块 `me.ahoo.wow.service`）默认在 `check` 中通过 `wowDetektPurity` 自动执行 Wow 内置的纯度规则（`wow { detektPurity = true }`，设 `detektPurity = false` 可关闭）并叠加到 `detektMain`，在构建期拒绝时钟、随机源、默认时区与默认区域调用。领域模块中的非聚合适配器（如 `@ServiceRoute` 处理器或基础设施辅助类）可通过 `wow { detektPurityExcludes.add("com/example/adapter/") }` 显式排除路径（末尾 `/` 匹配目录下全部文件；相对模式会自动锚定以匹配 Detekt 的绝对路径，匹配到整个主源码根的过宽模式会直接令构建失败而非静默放行聚合；在 `detektMain` 上项目自身的 Detekt 规则——含自定义 `ForbiddenMethodCall`/`ForbiddenImport` 列表——仍会继续检查），或局部标注 `@Suppress("ForbiddenMethodCall")` / `@file:Suppress("ForbiddenImport")`。
 
@@ -404,7 +404,7 @@ fun onSourcing(event: OrderPaid, commit: EventStream) {
 
 ## 测试它 {#test-it}
 
-用 `aggregateSpec` 在毫秒级内存测试中验证命令决策、拒绝、版本冲突、定时器与状态确定性：[测试领域代码](./testing)。
+用 `aggregateSpec` 在毫秒级内存测试中验证命令决定、拒绝、版本冲突、定时器与状态确定性：[测试领域代码](./testing)。
 
 ## 下一步 {#next}
 

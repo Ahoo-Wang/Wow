@@ -6,7 +6,7 @@ outline: deep
 
 # Read State
 
-Read any aggregate's current state, time-travel to an earlier version or timestamp, inspect its full commit trace, cache responses with ETags, and guarantee read-your-own-write consistency—all automatically exposed over HTTP and Kotlin `QueryApi` with zero repository boilerplate. (To search across aggregates by field values, see [Query Snapshots](./queries).)
+Read **one known aggregate by ID**—its current state, an earlier version or timestamp, its commit trace, ETag caching, and read-your-own-write consistency—all automatically exposed over HTTP and Kotlin `QueryApi` with zero repository boilerplate. (To filter, sort, or aggregate across multiple aggregates see [Query Snapshots](./queries); to search or aggregate committed event streams see [Query Event Streams](./event-queries).)
 
 ## Over HTTP
 
@@ -39,11 +39,11 @@ State responses include `ETag: "<version>-<digest>"`, where `<digest>` hashes th
 
 ## Read your own write
 
-Pass the version returned by a command into `GET …/state?minVersion=7` to wait until the latest state reaches at least version `7` (catching up lagging snapshots from the log). Authorization runs in this exact order:
+Pass the version returned by a command into `GET …/state?minVersion=7` to wait until the latest state reaches at least version `7` (catching up lagging snapshots from the log):
 
-1. **Check latest state first:** If the caller may see it and it already reached `minVersion`, return it immediately.
-2. **Hidden behind `minVersion`:** If the latest state hides the aggregate and is a lagging snapshot, catch up once without waiting and re-check (so a transfer granting access becomes visible right away). If still hidden—or already at `minVersion`, snapshotless, or beyond `wow.query.state.max-replay`—return `404 wow.aggregate.not-found` immediately without waiting or disclosing log length.
-3. **Visible behind `minVersion`:** Wait up to `wow.query.state.min-version-wait`, then re-check the resulting state. If still below `minVersion`, return `409 wow.query.min-version-not-reached` with the current `version` and `Retry-After` (or `404` if the caller lost visibility). Missing aggregates with zero commits wait for every caller, which is why timing can distinguish missing from hidden aggregates ([above](#who-sees-a-state)).
+- **Visible & already at `minVersion`:** Returns immediately.
+- **Hidden:** Returns `404 wow.aggregate.not-found` without waiting (after catching up once if a lagging snapshot might not yet reflect an ownership or access transfer).
+- **Visible but behind `minVersion`:** Waits up to `wow.query.state.min-version-wait` (default `2 s`); if still below `minVersion`, answers `409 wow.query.min-version-not-reached` with the current `version` and `Retry-After` ([HTTP API](../reference/http)).
 
 Commands using the default `snapshot` wait already finish after snapshot update ([Waiting for Outcomes](../concepts/waits)). For peer commands returning at `committed` ([How far a wait goes](./calling-services#how-far-a-wait-goes)), use `minVersion` for point reads; list queries reflect the write once the peer writes its snapshot.
 

@@ -44,12 +44,11 @@ flowchart LR
 
 ## 下一步 {#where-to-go-next}
 
-| 任务 | 阅读 |
-| --- | --- |
-| 作为分析师进行过滤、分组、窗口与指标计算 | [分析查询](./querying) |
-| 定义、治理、审批并发布跨服务宽表 | [数据集与分析目录](./datasets) |
-| 为业务租户提供自助式 BI 门户与联邦数据集 BFF | [Wow Insights 与联邦数据集](./insights) |
-| 零代码探索数据、画图表并保存共享仪表盘 | [工作台](./workbench) |
-| 用外部 Agent 问答，或在应用中嵌入 AI 助手 | [AI Agent 与助手](./agents) 与 [AI 工具](../typescript/ai-tools) |
-| 查阅全部操作符、查询类型与错误码 | [查询语言](../reference/query-language) |
-| 从 TypeScript 或 Kotlin 发起查询 | [读取与查询](../typescript/queries)、[查询快照](../guide/queries)、[查询事件流](../guide/event-queries) |
+| 面向角色 | 任务 | 阅读 |
+| --- | --- | --- |
+| 业务与运营人员 | 零代码探索数据、绘制图表并保存共享仪表盘 | [工作台](./workbench)与 [Wow Insights](./insights) |
+| 数据分析师 | 用 JSON 查询语言完成过滤、分组、窗口与指标计算 | [分析查询](./querying) |
+| 平台数据治理者 | 在 ClickHouse 上定义、审核并发布跨服务受治理宽表 | [数据集与分析目录](./datasets) |
+| 平台与应用架构师 | 部署自助式 BI 门户，并通过联邦数据集 BFF 统一多服务目录 | [Wow Insights 与联邦数据集](./insights) |
+| AI 与应用工程师 | 用终端/IDE Agent 问答，或在应用中嵌入 AI 助手与 MCP 服务 | [AI Agent 与助手](./agents)与 [AI 工具](../typescript/ai-tools) |
+| 前后端研发工程师 | 从 TypeScript 或 Kotlin 发起查询，或查阅完整语法与错误码 | [读取与查询](../typescript/queries)、[查询快照](../guide/queries)、[查询事件流](../guide/event-queries)、[查询语言](../reference/query-language) |

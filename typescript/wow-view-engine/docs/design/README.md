@@ -87,15 +87,24 @@ src/
 
 包入口：
 
-| 入口                         | 内容                                                                                                                                               |
-| ---------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `@ahoo-wang/wow-view-engine` | `model`、四个纯内核、`runtime` 的公开面（`ViewEngine` 与运行时合同，见 `runtime/index.ts`）、`ViewStore` 端口、`MemoryViewStore`                   |
-| `/react`                     | 钩子与控制器                                                                                                                                       |
-| `/react/surface-host`        | 仅依赖 `react` 的表面宿主上下文与钩子子入口，供宿主外壳与 `@ahoo-wang/wow-ai-tools/registry` 零引擎开销接入，与 `/react`、`/ui` 共享同一运行时实例 |
-| `/ui`                        | 默认组件、默认视图、工作台                                                                                                                         |
-| `/styles.css`                | 主题；宿主通过 `:root` 上的 `--fve-*`／`--fve-dark-*` 变量定制                                                                                     |
+| 入口                           | 内容                                                                                                                                               |
+| ------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `@ahoo-wang/wow-view-engine`   | `model`、四个纯内核、`runtime` 的公开面（`ViewEngine` 与运行时合同，见 `runtime/index.ts`）、`ViewStore` 端口、`MemoryViewStore`                   |
+| `/react`                       | 钩子与控制器                                                                                                                                       |
+| `/react/surface-host`          | 仅依赖 `react` 的表面宿主上下文与钩子子入口，供宿主外壳与 `@ahoo-wang/wow-ai-tools/registry` 零引擎开销接入，与 `/react`、`/ui` 共享同一运行时实例 |
+| `/spi`                         | 面向配套集成包的实验性内核、筛选、操作与账本原语                                                                                                   |
+| `/ui`                          | 默认组件、默认视图、工作台与嵌入的完整汇总入口                                                                                                     |
+| `/ui/embed`                    | 轻量嵌入子入口（`QuickTable`、`QuickAnalysis`、`EmbeddedView` 等，不含仪表盘网格与拖拽）                                                           |
+| `/ui/workbench`                | 数据与数据集工作台子入口（`createWowViewApp`、`DataWorkbench`、`DatasetWorkbench`、`ViewHost` 等）                                                 |
+| `/ui/dashboard`                | 仪表盘子入口（`DashboardWorkbench`、`EmbeddedDashboard`、`DashboardGrid` 等）                                                                      |
+| `/testing`                     | 宿主测试辅助（`memorySource`、`resolveNavigation`、`admit`、`actionHarness`）                                                                      |
+| `/react-router`                | React Router 路由端口适配器（`useReactRouter`）                                                                                                    |
+| `/styles.css`                  | 完整主题；宿主通过 `:root` 上的 `--fve-*`／`--fve-dark-*` 变量定制                                                                                 |
+| `/embed.css`                   | 与 `/ui/embed` 配套的轻量样式表                                                                                                                    |
+| `/themes.css`、`/themes/*.css` | 可选的内置预设                                                                                                                                     |
+| `/shadcn-bridge.css`           | 可选的宿主 shadcn token 桥接                                                                                                                       |
 
-每个代码入口导出什么逐名记在 `test/surface/`，由 `test/publicSurface.test.ts` 守着（[D29](decisions.md#d29-公开面逐名守着运行时只导出宿主要握的2026-09-24)）：三个入口逐名写出每一个公开名、按声明它的文件分组，不经任何 `export *`（[D64](decisions.md#d64-入口逐名写出每个公开导出2026-09-27)，`test/architecture.test.ts` 守着）。层的 `index.ts` 是包内的汇集处，照旧 `export *` 自己的文件，不再是公开面的通道；`runtime/index.ts` 逐名导出——调度器、运行时共用的 store、计时器、监听者集合、运行时的类都不出包，`react`、`ui` 从各自的文件里取。
+每个代码入口导出什么逐名记在 `test/surface/`，由 `test/publicSurface.test.ts` 守着（[D29](decisions.md#d29-公开面逐名守着运行时只导出宿主要握的2026-09-24)）：每个代码入口逐名写出每一个公开名、按声明它的文件分组，不经任何 `export *`（[D64](decisions.md#d64-入口逐名写出每个公开导出2026-09-27)，`test/architecture.test.ts` 守着）。层的 `index.ts` 是包内的汇集处，照旧 `export *` 自己的文件，不再是公开面的通道；`runtime/index.ts` 逐名导出——调度器、运行时共用的 store、计时器、监听者集合、运行时的类都不出包，`react`、`ui` 从各自的文件里取。
 
 ## 质量守护
 
@@ -116,9 +125,8 @@ src/
 
 - 新 worktree 先在仓库根 `pnpm build:typescript`：本包的测试与构建按 `dist/` 引用 wow 等依赖；
 - 包目录里三条：`pnpm lint:check`、`pnpm test`（vitest 加覆盖率阈值——阈值在本包的 `vitest.config.ts`，不达标即非零退出，哪怕每个用例都绿——然后 `test:type` 的三个 tsc 工程）、`pnpm build`（vite build 后 `test:package` 检查产物）；
-- 仓库根三条：`pnpm lint:stories`、`pnpm typecheck:stories`、`pnpm test:storybook`——最后一条带 `PLAYWRIGHT_BROWSERS_PATH=$HOME/Library/Caches/ms-playwright-user`，Chromium 装在自己拥有的目录里（默认缓存可能是旧版本或归 root 所有，做法见上面那页）；
-- 改动过的每个文件 `prettier --check`；
-- 根目录 `pnpm build` 会经 wiki 的 `prebuild` 重写 `wiki/llms-full.txt`，不是改动的一部分就还原。
+- 仓库根三条：`pnpm --filter wow-storybook lint`、`pnpm --filter wow-storybook typecheck`、`PLAYWRIGHT_BROWSERS_PATH=$HOME/Library/Caches/ms-playwright-user pnpm --filter wow-storybook test`——Chromium 装在自己拥有的目录里（默认缓存可能是旧版本或归 root 所有，做法见上面那页）；
+- 改动过的每个文件 `pnpm exec prettier --check <files>`；
 - 合并前核对改动范围：`gh pr diff <N> --name-only` 里出现范围之外的路径就不合。#3573 曾因以旧的 base 压缩提交，悄悄回退了后端的改动；压缩提交只用 `git reset --soft $(git merge-base HEAD origin/main)`。
 
 ## 交付顺序与搬迁规则

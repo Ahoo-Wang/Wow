@@ -60,7 +60,7 @@ export function onSignedIn(
 
 没有请求头指明应用：服务把 CoSec 决定这个请求时所在的应用记录为提交的 `app_id`：宿主自己的应用，或令牌签发给的应用（它的 `aud`），或在 CoSec 网关之后由网关转发的应用。
 
-服务拒绝的请求以 `WowProblemError` reject：401 `wow.auth.unauthenticated`、403 `wow.auth.forbidden`，或者创建调用方作用域之外的聚合时的 403 `wow.aggregate.forbidden`。对这样的聚合的其他命令得到 404 `wow.aggregate.not-found`，与不存在的聚合相同。
+服务拒绝的请求会以 `401 wow.auth.unauthenticated`、`403 wow.auth.forbidden` 或 `403 wow.aggregate.forbidden`（调用方在访问策略下可读该聚合但无权修改，或命令试图在调用方可达范围之外创建/转移聚合；携带被拒命令结果时映射为 `CommandRejectedError`，其余为 `WowProblemError`）reject。作用于调用方读取范围之外的已有聚合的命令，统一返回 `404 wow.aggregate.not-found`，与不存在的聚合一致。
 
 ## 空间与作用域 {#spaces-and-scopes}
 

@@ -7,6 +7,9 @@ description: 用 wow-react 在 React 组件中通过生成的查询客户端运�
 
 `@ahoo-wang/wow-react` 在组件中保存一个 Wow 查询：查询本身、它的结果、是否正在加载，以及它失败时的错误。hook 在挂载时运行查询，查询改变时再次运行，取消被更新的查询替换掉的请求，并在卸载时取消请求。这些查询就是[读取与查询](./queries)中的那些，通过生成的查询客户端运行。
 
+> [!TIP] 自定义组件还是开箱即用视图
+> 当你需要完全自定义 React 界面元素时使用 `@ahoo-wang/wow-react`；如果需要开箱即用的可配置表格、图表、筛选器、工作台或仪表盘，请直接使用 [`@ahoo-wang/wow-view-engine`](./view-engine/)。
+
 <!-- typecheck-generated: examples/eshop/web/src/generated -->
 
 ## 安装 {#install}
@@ -188,5 +191,17 @@ export function SalesPage({ page }: { page: number }) {
   return <p>{result?.total ?? '…'} rows</p>;
 }
 ```
+
+### 数据集目录与能力描述符 {#dataset-directory-and-capability-descriptors}
+
+另外两个元数据 Hook 用于构建动态数据集选择器与自定义查询界面：
+
+| Hook | 职责 | 返回值 |
+| --- | --- | --- |
+| `useDatasets(client, options?)` | 拉取当前调用方可见的数据集目录（`GET /wow/dataset`，服务端支持时自动通过 `listTagged` 做 ETag 缓存；支持 `options.tag` 过滤与 `options.enabled` 开关） | `{ datasets, missing, version, loading, error, problem, reload }` |
+| `useQueryDescriptor(client, options?)` | 读取查询模型的实时能力描述符（`GET …/query`），并返回预绑定好描述符的 `readyClient`（`client.withDescriptor(descriptor)`），让后续数据集查询免去重复拉取描述符 | `{ descriptor, readyClient, version, loading, error, problem, reload }` |
+
+> [!NOTE] 区分两个同名的 `useDatasets`
+> `@ahoo-wang/wow-react` 的 `useDatasets(client)` 接收 `DatasetClient`，面向自定义 React 界面；若使用视图引擎的 `<DatasetWorkbench />`，请改用 `@ahoo-wang/wow-view-engine/react` 中接收 `DatasetResources` 的 `useDatasets(resources)`（见[接入宿主](./view-engine/host)）。
 
 [Storybook](/storybook/?path=/docs/react-hooks-wow-queries--docs) 对着内存数据运行每个 hook。

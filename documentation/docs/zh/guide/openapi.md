@@ -15,9 +15,9 @@ outline: deep
 | `GET /wow/openapi` | 运行时，从服务合并后的 Manifest 生成（`wow.http.openapi.enabled`，默认打开） |
 | `build/wow/openapi.json` | 构建时，由 Gradle 插件的 `generateWowOpenApi` 生成，供需要在服务运行之前就拿到它的工具使用 |
 
-文档是 OpenAPI 3.1，使用 JSON Schema 2020-12 的 schema。它不声明 `jsonSchemaDialect`：OpenAPI 3.1 的默认方言就是 JSON Schema 2020-12 再加上 OpenAPI 自己的关键字，schema 在它之下含义不变，而 Swagger UI 不接受其他方言。它只描述公开端口：内部端口的调用、集群通道和信号从不出现在其中；公开端口不提供的内部命令（`@InternalCommand`）及只有它们用到的 schema 也不在其中（[只在内部受理的命令](./aggregates#keep-a-command-internal)）。
+文档遵循 OpenAPI 3.1 与 JSON Schema 2020-12（省略 `jsonSchemaDialect` 以兼容 Swagger UI 在 OpenAPI 3.1 默认方言下的解析）。文档**仅描述公开端口**：内部端口调用、集群通道、信号、`@InternalCommand` 内部命令以及仅供内部命令使用的 schema 均不包含在内（[仅限内部受理的命令](./aggregates#keep-a-command-internal)）。
 
-请求按服务读取的内容描述。计算属性，即背后没有字段的 getter（`val searchCode: String get() = ...`），在 schema 中是 `readOnly` 且必填，因为服务写出的每个值都含有它，但服务不读入任何值。所以请求携带的每个类型（命令的命令体、生命周期命令的命令体、服务路由的请求或参数）若在任何深度含有计算属性，旁边就有第二个组件，即它的输入，名为 `<组件名>Input`（`shop.ProductRefInput`）。输入是该类型的 schema：每个计算属性不再列于 `required`，其 schema 和 `readOnly` 保留，指向有输入的类型的每个引用都改为指向那个输入：请求可以省略该属性，也可以把从服务读到的、含有它的值交回。请求引用输入；响应、事件和状态引用类型本身。若 Manifest 已把这个名字给了自己的某个类型，该类型先取得名字，输入取第一个空闲的 `_<n>` 后缀（`shop.ProductRefInput_2`）。TypeScript 客户端为同样的类型声明输入（`ProductRefInput`，冲突时编号为 `ProductRefInput2`）。
+请求 schema 按服务实际读入的结构描述。当请求携带的类型（命令体、生命周期命令体、服务路由参数或请求体）在任意嵌套层级含有无支撑字段的计算属性（`val searchCode: String get() = …`）时，该属性在输出中标记为 `readOnly` 且必填，因此 OpenAPI 会额外生成配套的 `<组件名>Input` schema（如 `shop.ProductRefInput`，若与已有类型重名则递增后缀 `_2`；TypeScript 客户端对应 `ProductRefInput` / `ProductRefInput2`）。`*Input` schema 保留计算属性的 `readOnly` 定义但将其移出 `required`，并将嵌套引用一并指向对应的 `*Input`——调用方既可省略计算属性，也可直接原样回传从服务读到的对象。请求引用 `*Input`，而响应、事件与状态引用原类型。
 
 ## 配合 springdoc {#with-springdoc}
 

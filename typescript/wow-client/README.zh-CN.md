@@ -91,7 +91,7 @@ const result = await commands.wait({
 
 `command` 是完整类型名 `context.aggregate.Command`。命令按服务 Manifest 列出的路由发送：
 交给客户端的 Manifest（`new CommandClient(options, { manifest })`，完整的 Manifest，或生成的客户端的
-`manifest.ts`，只有路由），否则取服务的 Manifest（`GET /wow/manifest`，只取一次）。可以创建聚合的命令不带 `aggregateId`，走不带 id 的路由。
+`manifest.ts`，只有路由），否则取服务的 Manifest（`GET /wow/manifest`，所有等待它的命令只取一次；单条命令的 `signal` 结束它自己的等待，拉取失败则让每条等待的命令各自以携带自身请求 id 的错误 reject）。可以创建聚合的命令不带 `aggregateId`，走不带 id 的路由。
 与 Kotlin 的 `CommandClient` 一样，`send` 在命令被接受后应答，`wait` 以等待计划最后
 一跳的结果应答（没有计划时用服务端的默认计划），`stream` 每到一跳应答一个
 `CommandResult`。`wait` 是与 Kotlin 一致的 `WaitPlan`：`WaitPlan.ACCEPTED`、`COMMITTED`、

@@ -32,7 +32,7 @@ A passing gate never substitutes for a later gate. A smoke test through temporar
 jar tf <resolved-artifact.jar> | rg '<ClassName>|<package/path>'
 ```
 
-For Maven applications, use the corresponding runtime-scoped `dependency:tree` and artifact inspection. Resolve actual module/task names from the target checkout.
+For 9.x/pre-V10 Maven baseline applications, use the corresponding runtime-scoped `dependency:tree` and artifact inspection (V10 targets build with Gradle only). Resolve actual module/task names from the target checkout.
 
 Do not prescribe a Boot module globally. Add or report a module only when the application selects the relevant Wow capability, the pinned target platform owns a required class there, and the final runtime path lacks it. Treat a temporary dependency experiment as diagnostic evidence until the permanent dependency owner is established.
 

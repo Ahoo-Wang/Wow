@@ -14,11 +14,11 @@ For task-oriented recipes and examples, see [Test Domain Code](../guide/testing)
 
 | Artifact | Entry points | Purpose |
 | --- | --- | --- |
-| `me.ahoo.wow:wow-test` | `aggregateSpec` / `aggregateSpecTests`, `sagaSpec` / `sagaSpecTests`, `projectionSpec` / `projectionSpecTests`, `reactorSpec` / `reactorSpecTests`, `scheduleSpec` / `scheduleSpecTests`, `accessPolicySpec`, `routeCall`, `answeringCommandClient`, contract helpers | Pure-Kotlin in-memory domain testing against the real kernel and compiler-generated bindings |
-| `me.ahoo.wow:wow-test-query` | `memoryQueries`, `givenSnapshots`, `serviceManifest`, `peerContracts`, `peerContractOf`, `snapshotFieldsOf`, `snapshotFieldOf` | Real in-memory query engine (matching PostgreSQL/MongoDB capabilities) + Manifest/query-field contract assertions |
-| `me.ahoo.wow:wow-test-spring-boot` | `wowServer<App>`, `serviceOpenApi`, `serviceOpenApiTree`, `openApiTreeOf` | In-process Spring Boot test server + OpenAPI 3.1 contract inspection without starting Spring |
+| `me.ahoo.wow:wow-test` | `aggregateSpec` / `aggregateSpecTests`, `sagaSpec` / `sagaSpecTests`, `projectionSpec` / `projectionSpecTests`, `reactorSpec` / `reactorSpecTests`, `scheduleSpec` / `scheduleSpecTests`, `accessPolicySpec`, `routeCall`, `answeringCommandClient`, filter & Manifest helpers | Pure-Kotlin in-memory domain testing against the real kernel and compiler-generated bindings |
+| `me.ahoo.wow:wow-test-query` | `memoryQueries`, `givenSnapshots`, `givenDataset`, `dynamicDatasets`, `serviceManifest`, `aggregateOf`, `peerContracts`, `peerContractOf`, `snapshotFieldsOf`, `snapshotFieldOf` | Real in-memory query engine (matching PostgreSQL/MongoDB capabilities) + Manifest/query-field contract assertions |
+| `me.ahoo.wow:wow-test-spring-boot` | `wowServer<App>`, `wowInMemoryServer<App>`, `@WowTestInMemory`, `wowLocal` / `runWowLocal`, `fakePeer`, `publishStateEvent`, `eventually`, `assertRejected`, `serviceOpenApi`, `serviceOpenApiTree`, `openApiTreeOf` | In-process Spring Boot test server, multi-service harness, peer stubs, and OpenAPI 3.1 contract inspection without starting Spring |
 
-- Spec functions return `Unit` (for `@Test`); their `*Tests` twins return a JUnit 5 `DynamicNode` tree (for `@TestFactory`).
+- Spec functions return `Unit` (for `@Test`); their `*Tests` twins return `Stream<DynamicNode>` (for JUnit 5 `@TestFactory`).
 - **Generated factory naming:** `<root>Model(context, services…, configure)` names each service parameter after its type (with `@DependencyName("express")` appended as `paymentPolicyExpress`). `<processor>Handlers(services…)` names services after the processor's constructor parameters.
 - **Clock & IDs:** specs freeze time at `start` (`2026-01-01T00:00:00Z` by default) until `advanceTime` moves it. `scope.ids` yields sequential IDs (`id-1`, `id-2`, …).
 
@@ -34,7 +34,8 @@ Default target: `id = "aggregate-1"` in `tenantId = "(0)"` (or `caller`'s tenant
 | `givenState(state, version, scope)` / `givenState(version, scope) { … }` | Starts at a serialized state snapshot without replaying history (must be the first step; state must serialize via JSON). |
 | `givenRecords(vararg records, scope, operator, commitTime)` | Commits raw `PublishedEvent` records (testing retired events and `@Upgrade` chains). |
 | `expectUpgradesReadPublishedRecords(record)` | Runs event upgrades on both stored and schema-masked published records and fails if results differ. |
-| `givenReservation(namespace, key, owner)` | Pre-reserves a unique key for another aggregate of the same type. |
+| `givenReservation(namespace, key, owner, tenancy)` | Pre-reserves a unique key (`TENANT` by default, or `SYSTEM`) for another aggregate of the same type. |
+| `reserve(targets)` | Registers `ReservedTargets` so commands targeting reserved scopes are refused as at gateway admission. |
 | `givenCommands(vararg commands, target, headers, operator, caller)` | Runs setup commands; fails the spec if any rejects or throws. |
 | `whenCommand(command, target, requestId, expectedVersion, headers, operator, caller) { … }` | Sends a command through the kernel and runs expectations. Enforces gateway caller/tenant/`crossScope`/length guards and rejects `app_id` in `headers`. |
 | `whenConflicted(command, competing = emptyList(), conflicts = 1, …) { … }` | Forces `conflicts` append version conflicts (optionally committing `competing` first) to test `onAppendFailure` compensation and fresh `attemptKey()`. |
@@ -42,7 +43,7 @@ Default target: `id = "aggregate-1"` in `tenantId = "(0)"` (or `caller`'s tenant
 | `advanceTime(duration) { … }` | Advances spec clock and fires due self-targeted timers; block checks the last fired command. |
 | `expectNothingDue(within)` | Advances clock and fails if any self-targeted timer falls due. |
 | `ref(name)` / `fork(name, from, model) { … }` | Marks a checkpoint; forks an isolated copy (log, timers, reservations, IDs, clock), optionally swapping domain services via `model`. |
-| `holds(namespace, key)` / `now` / `timer(key)` | Inspects active key reservation, current spec instant, or `ScheduledTimer` view. |
+| `holds(namespace, key, tenancy)` / `ref` / `now` / `timer(key)` | Inspects active key reservation, target `AggregateRef`, current spec instant, or `ScheduledTimer` view. |
 
 ### Aggregate expectations
 
@@ -79,14 +80,16 @@ Pass compiler-generated `<processor>Handlers(services…)` to `sagaSpec`, `proje
 
 | Step | Behavior |
 | --- | --- |
-| `givenAggregate(model, id, vararg history, tenantId, scope)` | Seeds an aggregate by replaying `history` (one commit per event at `2026-01-01T00:00:00Z`). |
+| `givenAggregate(model, id, vararg history, tenantId, scope)` | Seeds an aggregate by replaying `history` (one commit per event at `2026-01-01T00:00:00Z`); an `AggregateRef` overload is also provided. |
+| `fixedTenant(type, tenantId)` | Registers a fixed-tenant target aggregate (also passable via `sagaSpec(handlers, fixedTenants)`). |
 | `whenEvent(vararg events, on, by, headers, operator, handler) { … }` | Commits events on `on` (command type from `by`) and dispatches to matching handlers (`handler` filters to one). Fails if no handler subscribes to the aggregate at all; `expectHandledBy()` asserts all handlers skipped the event type. |
 | `whenEvent(stateEvent, handler) { … }` | Dispatches a hand-built `stateEvent(ref, state, vararg events, version, …)` (e.g. peer `<State>View` or `publishedEvent(name, body, revision)`). |
+| `whenCommitsInterleaved(vararg commits) { … }` | Runs every valid delivery interleaving across independent aggregates and checks order invariants (`expectSameOrderAt`, `expectSameOrderAtEachTarget`, `sequencesAt`). |
 | `whenRedelivered(on, handler) { … }` | Redelivers the latest commit to test idempotency. |
 | `whenDeliveredLate(version, on, handler) { … }` | Redelivers an older commit after newer ones to test version guards. |
-| `whenRejected(command, code, message) { … }` / `whenCommitted(command, version, aggregateId, duplicate) { … }` | Delivers a rejection or commit receipt (`code` must exist in target contract or `FrameworkCodes`; use `rejectedReceipt` / `committedReceipt` for external receipts). |
+| `whenRejected(command, code, message, handler) { … }` / `whenCommitted(command, version, aggregateId, duplicate, handler) { … }` | Delivers a rejection or commit receipt (also callable nested inside processor expectation blocks; `code` must exist in target contract or `FrameworkCodes`; use `rejectedReceipt` / `committedReceipt` Overloads for external receipts). |
 | `answerCalls { … }` | Stubs `context.call` with `committedResult(cmd)`, `rejectedResult(cmd, code)`, `failedResult(cmd, code)`, or a thrown exception. |
-| `givenQueries(queries)` / `givenSnapshots(model, id, *events)` | Supplies read side (`memoryQueries { snapshot(model, id, *events); snapshots(type, id to state) }` from `wow-test-query`, passing `access = listOf(policy)` for `@Access` aggregates). Enforces PostgreSQL/MongoDB query capability rules. |
+| `givenQueries(queries)` / `givenSnapshots(…)` / `givenDataset(…)` | Supplies read side (`memoryQueries { snapshot(…); snapshots(…); dataset(…); datasetRows(…); datasetAccess(…); datasetProvisional(…); datasetUnavailable(…) }` from `wow-test-query`, passing `access = listOf(policy)` for `@Access` aggregates). Enforces PostgreSQL/MongoDB query capability rules. |
 | `fork(name) { … }` | Forks an isolated copy of the spec. |
 
 ### Processor expectations
@@ -119,7 +122,7 @@ Tests `@OnSchedule` saga handlers against the real `<context>.schedule` job aggr
 
 ## `routeCall` and `accessPolicySpec`
 
-- **`routeCall(caller, target, queries, commands, requestId)`:** invokes `@ServiceRoute` handler functions directly. Defaults to anonymous caller and `requestId = "request-1"`. Enforces node pre-handler guardrails in order (reserved subjects / platform roles → `403`, disallowed `target` → `403`, invalid `requestId` → `400`; does not model authorizers, content negotiation, or HTTP headers). Pair with `answeringCommandClient { call -> call.committed(…) / call.rejected(…) / call.failed(…) }` (recorded in `calls`) and `memoryQueries { … }`.
+- **`routeCall(caller, target, reserved, queries, commands, requestId, platformRoles)`:** invokes `@ServiceRoute` handler functions directly. Defaults to anonymous caller and `requestId = "request-1"`. Enforces node pre-handler guardrails in order (reserved subjects / platform roles → `403`, disallowed `target` → `403`, invalid `requestId` → `400`; does not model authorizers, content negotiation, or HTTP headers). Pair with `answeringCommandClient { call -> call.committed(…) / call.rejected(…) / call.failed(…) }` (recorded in `calls`) and `memoryQueries { … }`.
 - **`accessPolicySpec(model, policy)`:** evaluates `AccessPolicy<S>` identically to the kernel and query engine using `given(…)` or `givenState(state, scope)`, then `whenCaller(subject, claims, roles)` (or `whenCaller(Caller.ofService(…))`) with `expectRead()`, `expectNoRead()`, `expectWrite()`, `expectNoWrite()`. Fails if the policy references an undeclared attribute or `OWNER` on a `TENANT` aggregate.
 
 ## Contract and Manifest inspection helpers
@@ -128,6 +131,6 @@ Use these public test helpers instead of opting into `@InternalWowApi`:
 
 | Module | Helpers | Inspects |
 | --- | --- | --- |
-| `wow-test` | `queryIndexesOf`, `expectQueryIndexKeys`, `stateSchemaOf`, `statePropertiesOf` | Completed Manifest fragments on the classpath |
-| `wow-test-query` | `serviceManifest`, `peerContracts`, `peerContractOf`, `snapshotFieldsOf`, `snapshotFieldOf` | Merged service Manifest, peer contracts, and compiled snapshot query field descriptors (`@QueryTemporal`, titles, sensitivity) |
-| `wow-test-spring-boot` | `serviceOpenApi`, `serviceOpenApiTree`, `openApiTreeOf` | In-process OpenAPI 3.1 document without starting Spring |
+| `wow-test` | `queryIndexesOf`, `queryIndexKeysOf`, `expectQueryIndexKeys`, `stateSchemaOf`, `statePropertiesOf`, `expectFilter`, `findFilter`, `findFilters`, `flatten` | Completed Manifest fragments on the classpath and `FilterExpression` trees |
+| `wow-test-query` | `serviceManifest`, `aggregateOf`, `stateSchemaOf`, `statePropertiesOf`, `peerContracts`, `peerContractOf`, `snapshotFieldsOf`, `snapshotFieldOf` | Merged service Manifest, peer contracts, and compiled snapshot query field descriptors (`@QueryTemporal`, titles, sensitivity) |
+| `wow-test-spring-boot` | `wowServer<App>`, `wowInMemoryServer<App>`, `@WowTestInMemory`, `wowLocal` / `runWowLocal`, `fakePeer` (`PeerAnswer`), `publishStateEvent`, `eventually`, `assertRejected`, `serviceOpenApi`, `serviceOpenApiTree`, `openApiTreeOf` | In-process Spring Boot servers (`WowServer` HTTP/command/query clients), peer stubs, in-memory topic injection, and OpenAPI 3.1 document rendering without starting Spring |

@@ -19,7 +19,7 @@ Wow 10 的包与 Wow 10 的服务通信，并从 Wow 10 的 Manifest 生成。�
 
 这些包与 Kotlin 模块共用一个版本号，从同一个 tag 发布。从 10.0.0 起，稳定的声明只在主版本中改变或移除；次版本（`x.Y.0`）可以新增，可能改动[实验性](#experimental-declarations)的声明，也可能抬高 React 这类 [peer 依赖](#runtimes-and-peers)的最低版本；补丁版本（`x.y.Z`）不破坏任何东西。每个破坏都在[发布说明](https://github.com/Ahoo-Wang/Wow/releases)的 “Breaking” 下列出。
 
-- **应用中的每个 Wow 包使用同一个版本。** `wow-react` 和视图引擎以 `~x.y.z` 把 `@ahoo-wang/wow-client` 作为 peer 依赖，`wow-generator` 把它作为可选的 peer 依赖（只用 OpenAPI 的项目不必安装它），所以它们的次版本不同时，包管理器会发出警告。
+- **应用中的每个 Wow 包使用同一个版本。** `wow-react`、`wow-view-engine`、`wow-view-store` 和 `wow-ai-tools` 以 `~x.y.z` 把 `@ahoo-wang/wow-client` 作为 peer 依赖，`wow-generator` 把它作为可选的 peer 依赖（只用 OpenAPI 的项目不必安装它），所以它们的次版本不同时，包管理器会发出警告。
 - **用同一版本的生成器生成**，即与生成代码所编译依赖的 `wow-client` 相同的版本。
 
 ### 版本范围 {#version-ranges}
@@ -817,7 +817,7 @@ pnpm add -D --save-exact @ahoo-wang/wow-generator
 | Node.js | `>=22.12.0` | 在每个包的 `engines` 中声明；生成器的 CLI 也需要它 |
 | 模块格式 | 仅 ES 模块（`"type": "module"`） | 每个发布包都只发布 ES 模块，确保一个应用始终只加载每个包的一份副本。Node.js `>=22.12.0` 上的 CommonJS 代码仍可通过 Node 的 `require(esm)` 无须任何标志直接 `require()` 加载任意包 |
 | 浏览器 | 当前的常青浏览器 | 这些包使用 `fetch`、`ReadableStream`、`TextDecoderStream` 和 `AbortSignal.any`（Chrome 116、Firefox 124、Safari 17.4） |
-| React 和 React DOM（`wow-react`、视图引擎的界面） | `^19.0.0` | 不支持 React 18：构建会导入 `react/compiler-runtime` |
+| React 和 React DOM（`wow-react`、视图引擎界面、`wow-ai-tools/registry`） | `^19.0.0` | 不支持 React 18：构建会导入 `react/compiler-runtime` |
 | `@base-ui/react`（只有 `wow-view-engine/ui`） | `^1.1.0` | 可选的 peer 依赖：只有 `/ui` 入口导入它；`1.1.0` 是首个提供 `@base-ui/react/csp-provider` 的版本。使用 `/ui` 的宿主自行安装以共用一份副本 |
 | `lucide-react`（只有 `wow-view-engine/ui`） | `>=0.518.0 <1.0.0 \|\| ^1.0.0` | 可选的 peer 依赖：只有 `/ui` 入口导入它；`0.518.0` 是首个导出 `/ui` 用到的全部 `*Icon` 符号的版本 |
 | `react-error-boundary`（只有 `wow-view-engine/ui`） | `^6.0.0` | 可选的 peer 依赖：只有 `/ui` 入口导入它 |

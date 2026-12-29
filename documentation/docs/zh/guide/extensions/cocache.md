@@ -59,7 +59,7 @@ class PaymentGatewaySaga(
 
 当缓存未命中且所属服务当前不可读（网络不可达、本节点无路由或超时），或缓存后端发生故障时，读取会抛出 `StateViewUnavailableException` 并标出对应的键。其他错误不会被包装成该异常：读方代码缺陷，或所属服务返回的状态无法解码为读方视图，都会原样抛出。若缓存中已有的条目无法解码为读方视图，则会回源向所属服务读取，缓存本身保留所属服务写入的版本与数据。
 
-是否对此异常降级由读方按业务决定：仅用于展示名称或描述的辅助读取可以降级；而影响核心决策的读取不应降级，应让异常触发订阅重试并在耗尽后停放。eShop 的支付服务读取订单只是为了填写扣款描述，因此支付流程绝不因订单服务暂时不可用而阻塞——它精确捕获 `StateViewUnavailableException`（缓存在每次故障期间仅记录一次日志），并回退为仅凭订单 ID 扣款：
+是否对此异常降级由读方按业务决定：仅用于展示名称或描述的辅助读取可以降级；而影响核心决定的读取不应降级，应让异常触发订阅重试并在耗尽后停放。eShop 的支付服务读取订单只是为了填写扣款描述，因此支付流程绝不因订单服务暂时不可用而阻塞——它精确捕获 `StateViewUnavailableException`（缓存在每次故障期间仅记录一次日志），并回退为仅凭订单 ID 扣款：
 
 <!-- sample: examples/eshop/payment/payment-domain/src/main/kotlin/me/ahoo/wow/example/eshop/payment/domain/payment/PaymentGatewaySaga.kt#read-order -->
 
@@ -182,7 +182,7 @@ curl -X DELETE "http://<node>/actuator/cocache/wow.eshop-ordering.order/<tenantI
 
 需要获取原始敏感值的处理器不能从缓存读取，缓存中只存放脱敏后的值。
 
-缓存也不应用于做出强一致业务决策。命令只应基于当前聚合自身状态进行决策；需要与另一聚合保持强一致的约束应交由目标聚合自己校验，并在不满足条件时拒绝命令（[拒绝](../rejections)）。
+缓存也不应用于作出强一致业务决定。命令只应基于当前聚合自身状态作出决定；需要与另一聚合保持强一致的约束应交由目标聚合自己校验，并在不满足条件时拒绝命令（[拒绝](../rejections)）。
 
 ## 代价
 

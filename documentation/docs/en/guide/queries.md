@@ -10,7 +10,7 @@ outline: deep
 In traditional CQRS, every list page, filter form, and count widget forces you to build and maintain a dedicated projection table, JPA repository, and REST endpoint. In Wow, **every aggregate's snapshot is automatically a queryable read model** — supporting filters, sorting, paging, keyset cursors, counts, aggregations, resumable SSE streaming, tenant/access isolation, and field masking out of the box (**Use**). Write a [Projection](./projections) only when you need cross-aggregate joins or a radically different store shape.
 :::
 
-This page writes snapshot queries in Kotlin and over HTTP, declares `@QueryIndex` indexes, and configures semantic annotations and `@Sensitive` masking. See [Query Language](../reference/query-language) for the full operator grammar, [Read State](./reading-state) for point reads by ID, and [Masking and Visibility](../reference/masking-and-visibility) for exhaustive masking contracts.
+This page searches, filters, sorts, streams, and aggregates **current states across aggregates** in Kotlin and over HTTP, declares `@QueryIndex` indexes, and configures semantic annotations and `@Sensitive` masking. (For point reads of one aggregate by ID see [Read State](./reading-state); for committed event history see [Query Event Streams](./event-queries); for full operator grammar and masking invariants see [Query Language](../reference/query-language) and [Masking and Visibility](../reference/masking-and-visibility).)
 
 ## Write a query in Kotlin
 

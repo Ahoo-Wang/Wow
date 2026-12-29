@@ -40,7 +40,7 @@
 
 ### 重试的答复，来自处理命令之处的才了结前一次
 
-准入的拒绝说不清前一次：多数没查请求 ID；查了，前一次也可能还在途。当成结局，换个 ID 再发，一件事就做两遍。所以两种客户端与界面看结果的阶段：到了 `COMMITTED` 才了结，403 也算；停在 `ACCEPTED` 的、没有结果的，前一次仍是“结果不明”。例外：`wow.command.request-voided` 总是了结；要求同一请求再发的、失败在命令之后的，都不了结。准入的拒绝因此都答在 `ACCEPTED`。代价：更常告诉人“结果不明”；前一次提交了、人却已够不到聚合的，答 `COMMITTED` 的 `wow.aggregate.not-found`，会错当结局：多说就泄露了它存在。
+准入拒绝说不清前一次（多半未查请求 ID，查了前一次也可能仍在途）；当结局换 ID 再发会执行两遍。故两种客户端与界面只把阶段到 `COMMITTED` 的答复算了结（含 403），停在 `ACCEPTED` 或无结果的仍算“结果不明”；准入拒绝都答在 `ACCEPTED`。例外：`wow.command.request-voided` 总了结；要求原请求重发或失败在提交之后的都不了结。代价：更常答“结果不明”；前一次已提交而调用方已无权读该聚合时，答 `COMMITTED` 的 `wow.aggregate.not-found` 会误当终局，多说则泄露存在。
 
 - 没取：按状态认，401、403 算门口：校验、授权与转换也答 400、422
 - 守住：`ProblemsTest` `settledCommands.test.ts` 读同一张表；`TopicRouterTest` `NewerSenderForwardTest`
@@ -80,7 +80,7 @@
 
 ### 转换换了结果，先查这个输入提交过没有
 
-转换器每次尝试都重跑，读到的可能已被首次改过：重试去了别的聚合、成了别的命令、找不到或被拒绝。照走就提交两次，或把成了的说成没成。所以它一答完，先按请求 ID 查目标的整个类型；它抛拒绝时没有目标，依次查本节点各类型。流上记的输入名与输入 ID 都相同，就是同一请求，只凭那条流作答；谁能知道见 [10](10-security.md#准入拒绝时不凭请求-id-泄露提交)。内核也这样认。代价：带请求 ID 的多一次读，写了聚合 ID 的也读；MongoDB 上每个分区查一次索引，默认 64 次。认不出：换了聚合类型；MongoDB 上目标换了分区，且首次在途。
+转换器每次尝试都重跑，读到的数据可能已被首次改过，导致重试换了目标、命令或被拒；照走会提交两次或误报失败。故转换一结束先按请求 ID 查目标整个类型，抛拒绝无目标则遍查本节点各类型：流上记的输入名与输入 ID 都相同即同一请求，凭该流作答（谁能得知见 [10](10-security.md#准入拒绝时不凭请求-id-泄露提交)），内核同理。代价：带请求 ID 的多一次读（MongoDB 每分区查一次索引，默认 64 次）；跨聚合类型，或 MongoDB 上目标换了分区且首次仍在途时认不出。
 
 - 没取：先占住目标，每条多一次写；有目标时也查各类型，读数乘以类型数
 - 守住：`TransformedRetriesTest` `KernelSameInputTest` `TransformedRetryTest`
@@ -104,7 +104,7 @@
 
 ### 不带 ID 的创建：ID 落进请求的分区，瞄不准才占位
 
-重试要得到同一个聚合，Saga 派生的创建也一样。MongoDB 的请求唯一键只管一个分区，两次尝试各抽一个 ID，落进两个分区就都会提交。默认的 UUIDv7 生成器让 ID 落进请求所在的分区（`AggregateIdGenerator.nextIn`），只查那里，两次尝试在唯一键上相遇。没实现它的（如 `wow-cosid`）就跨分区查，再按请求占位（`EventLog.claimCreation`）。两次取的 ID 不同，不算请求 ID 换了用途（`Command.assigned`），答先提交的。别的作用域用了同一请求 ID，在唯一键上被拒，看不到原来的聚合。
+重试与 Saga 派生的无 ID 创建都要落回同一聚合。MongoDB 请求唯一键只管单分区，两次各抽 ID 落入两分区便会双双提交。默认 UUIDv7 生成器让 ID 瞄准请求所在分区（`AggregateIdGenerator.nextIn`），只查该分区并在唯一键相遇；不瞄准的（如 `wow-cosid`）才跨分区查并按请求占位（`EventLog.claimCreation`）。两次取号不同不算请求 ID 复用（`Command.assigned`），答先提交的；异作用域复用同一请求 ID 在唯一键被拒，不露原聚合。
 
 - 没取：一律占位，MongoDB 上灌这类数据约 22% 的时间花在它上面；反复抽到落进分区为止，抽不到再占位的那次，与别的尝试碰不上
 - 守住：`CreationIdsTest` `MongoCreationAimedRetryTest` `MongoCreationRetryTest`

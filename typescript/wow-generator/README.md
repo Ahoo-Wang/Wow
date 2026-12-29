@@ -27,8 +27,9 @@ types of the Manifest's schemas), `contract.ts` (`<Context>Contract`: its name,
 error codes and aggregates, and its wait hops), `manifest.ts`
 (`<Context>Manifest`: the routes its clients send by, so they fetch no Manifest),
 `client.ts` (`<Context>Client`: its `CommandClient` and every aggregate's
-clients), and, for a context with routes of its own, `routes.ts`
-(`<Context>Routes`); and for each aggregate:
+clients), `routes.ts` (`<Context>Routes`, when the context has service routes),
+and `schemas.ts` (`<Context>Schemas` and typed `$defs` enum helpers, with
+`--emit-schemas`); and for each aggregate:
 
 - `aggregate.ts`: the aggregate's descriptor, its state fields and its event
   union;

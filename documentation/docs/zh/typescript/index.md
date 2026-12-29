@@ -35,7 +35,7 @@ flowchart LR
 | `@ahoo-wang/wow-generator` | 从服务 Manifest（或任意 OpenAPI 3 文档）生成类型化客户端与错误/等待契约。提供 `wow-generator` CLI | `wow-client` |
 | `@ahoo-wang/wow-react` | 管理查询状态、分页、游标与流式结果的 React 19 Hooks | `wow-client`、React 19 |
 | `@ahoo-wang/wow-view-engine` | 基于 Wow 路由与数据集的可配置视图引擎：5 行嵌入 `<QuickTable />` / `<QuickAnalysis />`、完整工作台、看板与仪表盘 | `wow-client`、React 19 |
-| `@ahoo-wang/wow-view-store` | 将保存的视图、用户偏好与租户级数据集措辞持久化到 Wow 视图存储服务（`platform/view-store`） | `wow-view-engine`、`wow-client` |
+| `@ahoo-wang/wow-view-store` | 将保存的视图、用户偏好与租户级数据集措辞持久化到 Wow 视图存储服务（`platform/view-store`） | `@ahoo-wang/fetcher`、`wow-view-engine`、`wow-client` |
 | `@ahoo-wang/wow-ai-tools` | 协议中立的 AI 工具包（`/client`、`/registry`、`/view`），支撑无头 MCP 服务与应用内助手，内置两阶段审批与幂等恢复 | `wow-client`（可选：`wow-view-engine`、React 19） |
 
 仅需发命令和查数据的前端只需 `wow-client` 与 `wow-generator`。使用 React 时加入 `wow-react`；需要自助式列表/分析/仪表盘时加入 `wow-view-engine`（与 `wow-view-store`）；接入 AI 助手或 MCP 服务时加入 `wow-ai-tools`。

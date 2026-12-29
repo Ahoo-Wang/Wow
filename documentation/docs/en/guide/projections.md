@@ -40,12 +40,9 @@ fun onEvent(event: StateEvent<OrderState>) {
 }
 ```
 
-- `StateEvent<OrderState>` calls the handler once for each commit of every order, with `state` the order's state after the commit. Take `StateTypedEvent<S, E>` instead to be called only for the events of type `E`, once per such event.
-- A deletion is a commit too: every aggregate takes `DeleteAggregate` unless it narrows its `lifecycle`, and a `StateEvent<S>` handler receives that commit with the state as it was and `event.events` holding `AggregateDeleted`. A read model that must not show deleted aggregates marks the row as deleted there, instead of removing it, so that the version guard keeps working, and takes the mark off at `AggregateRestored`.
-- A `StateEvent<S>` handler takes every commit, decoded and with its state read. One that names its event (`E`, or `StateTypedEvent<S, E>` when it needs the state) is passed over for a commit without one, before that work, its position still moving on. So name the event a projection reads; an operator then sees no `handle <subscription>` span and no `wow.subscription.lag` sample for a commit it does not take.
-- `scope.ownerId` is the aggregate's owner after the commit, here the buyer; `commitTime` is when it committed.
-- `@Blocking` runs the handler on a virtual thread, since it writes to a store outside Wow. A handler may also be `suspend`, or return a Reactor `Mono`.
-- The handler is a subscription of its own, `OrderSummaryProjection.onEvent`.
+- **Whole-stream vs. typed handlers:** `StateEvent<OrderState>` invokes the handler once per commit of every order with post-commit `state`. Prefer `StateTypedEvent<S, E>` (or bare `E`) when only specific events matter — unrelated commits are skipped before decoding state, producing no `handle <subscription>` span or `wow.subscription.lag` sample.
+- **Handling deletions:** Unless `lifecycle` narrows it, `DeleteAggregate` commits `AggregateDeleted` with pre-deletion `state`. Mark rows deleted instead of physically removing them so your version guard keeps working, and clear the flag on `AggregateRestored`.
+- **Metadata & execution:** `scope.ownerId` holds the post-commit owner (here the buyer), and `commitTime` is the commit timestamp. Mark external blocking writes `@Blocking` (virtual thread), `suspend`, or return a Reactor `Mono`. Each handler runs as its own subscription (`OrderSummaryProjection.onEvent`).
 
 ## Keep it idempotent
 

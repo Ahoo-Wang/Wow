@@ -123,11 +123,14 @@ Where saved views are kept is [Saved views](./storage).
 
 | Prop | Port | What it does |
 | --- | --- | --- |
-| `engine` | data | The application's engine |
+| `app` | data | One-stop `WowViewApp` from `createWowViewApp`, supplying `engine`, `bindings` and `entities` automatically |
+| `engine` | data | The application's engine (overrides `app.engine` when both are passed) |
 | `router` | router | Your router: `useReactRouter()` from `/react-router`, or a [`ViewRouter`](../../reference/typescript/wow-view-engine/host.md#api-ViewRouter) of your own ([below](#router-port)) |
 | `navigate` | router | Every way off in your own hands; it wins over `router` |
 | `locale`, `messages` | language | The language values are shown in, and the words merged over the engine's own ([below](#messages)) |
 | `bindings` | commands | One `bind(id, …)` per resource: its route, actions and reading ([below](#bind)) |
+| `entities` | commands | Entity-level bindings (`bindEntity('context.aggregate', …)`) rendered as chips across record views |
+| `rolePreset` | permissions | Upper bound on UI controls (`'viewer' \| 'analyst' \| 'admin'`), e.g. `'viewer'` for read-only embeds |
 | `tokenSource`, `preset`, `brand` | theme | Take the host's own variables (its shadcn theme), or wear one of the engine's presets ([Theming](./theming)) |
 | `colorMode`, `rememberColorMode` | theme | Light, dark or the system's, and where the reader's choice is kept |
 

@@ -22,7 +22,7 @@ flowchart LR
 
 | Stage | What has happened | When to use it |
 | --- | --- | --- |
-| `accepted` | Passed admission (durable only when routed via Kafka command topic; without one, a running node retries non-unrecoverable failures within a bound and parks unrecovered ones as `skipOnly` under `wow.commands.accepted`, while a node that stops beforehand still loses it) | High-throughput fire-and-forget intake |
+| `accepted` | Passed admission (durable when routed via a Kafka command topic; in-memory intake retries recoverable errors and parks unrecovered ones while the node stays up) | High-throughput fire-and-forget intake |
 | `committed` | Events appended to the log (or settled via rejection, no-change, or duplicate) | Service-to-service calls or write-heavy APIs |
 | `snapshot` | Built-in `wow.snapshot` subscription wrote the commit *(default on public routes)* | Forms, UI saves, and tests that immediately read back state |
 | `queryable` | The store serving snapshot queries (such as an Elasticsearch copy) holds the commit | Lists backed by a secondary search/query store |
@@ -65,7 +65,7 @@ Five rules keep multi-hop chains predictable:
 2. **All derived commands must finish.** A saga hop advances once every command it derived reaches the next hop.
 3. **Early termination is explicit.** If a saga handles a commit and intentionally emits no further commands (for example, payment declined), the wait finishes at that hop with `chainEnded: true` and remaining hops marked `pending`—never falsely reporting final success.
 4. **Failures short-circuit immediately.** Any rejection or parked aggregate ends the wait at once with the exact error instead of waiting for timeout.
-5. **Validated at admission.** Invalid chains against known Manifests are rejected before the command runs.
+5. **Validated at admission and arrival.** Known contexts are checked against their Manifests before the command runs; hops for unknown contexts are checked when the chain arrives (unless `wow.wait.unknown-contexts: refuse` rejects them upfront).
 
 Callers requesting `Accept: text/event-stream` receive live Server-Sent Events (SSE) as each hop completes; ordinary callers receive the final hop or first failure.
 
@@ -102,3 +102,4 @@ sequenceDiagram
 - Send commands with wait plans from TypeScript: [Send Commands](../typescript/commands)
 - Use `Wow-Wait` headers and SSE streams over HTTP: [Serve and Call the HTTP API](../guide/http)
 - Understand wait boundaries in service calls: [Call Other Services](../guide/calling-services)
+- See the exact `Wow-Wait` header grammar, hop limits, and SSE wire framing: [HTTP API (`Wow-Wait`)](../reference/http#wow-wait), [Retry and Idempotency](../reference/retry-and-idempotency)

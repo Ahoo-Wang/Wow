@@ -307,7 +307,7 @@ export const overview: DashboardDefinition = {
 ## Where definitions live
 
 - **Downstream app:** one module per dataset with its descriptor JSON and its words beside it, a board module per board, and one test that admits them all (`references/admit.md`). The host registers them (`wow-view-host`).
-- **Wow repository** (the one place in the framework repository this Skill applies): the ops console's `platform/ops/console/src/views/` (the parked entries' definition `parked.ts`, the board `overview.ts`, the words per locale in `words.ts` and `messages.ts`, and their tests) and the Storybook scenarios under `typescript/storybook/stories/view-engine/` (the integration walkthrough in `integration/`, the retail scenario in `retail/`). A story is a `*.stories.tsx` with a `*.test.stories.tsx` twin that asserts in the browser. Changes to `typescript/wow-view-engine` itself are not this Skill's work.
+- **Wow repository** (the one place in the framework repository this Skill applies): the ops console's `platform/ops/console/src/views/` (the parked entries' definition `parked.ts`, the board `overview.ts`, their exported words merged per locale in `messages.ts`, and their tests) and the Storybook scenarios under `typescript/storybook/stories/view-engine/` (the integration walkthrough in `integration/`, the retail scenario in `retail/`). A story is a `*.stories.tsx` with a `*.test.stories.tsx` twin that asserts in the browser. Changes to `typescript/wow-view-engine` itself are not this Skill's work.
 
 ## Revising after the descriptor changed
 

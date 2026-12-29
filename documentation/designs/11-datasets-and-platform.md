@@ -1,6 +1,6 @@
 # 11 数据集与平台
 
-数仓表怎样成为数据集、宽表怎样编译与发布，以及访问与遮罩取舍。各平台服务职责见[平台的服务](11-platform.md)，查询见[读与契约](05-read-and-contract.md)，权限见[数据权限与敏感值](10-data-access.md)，助手工具见[AI 工具](11-ai-tools.md)；用法见[数据集与分析目录](../docs/zh/data/datasets.md)与[从服务发布数据集](../docs/zh/guide/datasets.md)。
+数仓表怎样成为数据集、宽表怎样编译与发布，以及访问与遮罩取舍。各平台服务职责见[平台的服务](11-platform.md)，查询见[查询与客户端](05-queries.md)，权限见[数据权限与敏感值](10-data-access.md)，助手工具见[AI 工具](11-ai-tools.md)；用法见[数据集与分析目录](../docs/zh/data/datasets.md)与[从服务发布数据集](../docs/zh/guide/datasets.md)。
 
 ## 数据集
 

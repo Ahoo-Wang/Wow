@@ -42,15 +42,15 @@ flowchart TB
 
 | 部分 | 做什么 | 主题页 |
 |---|---|---|
-| 契约 | 从领域模型生成绑定与 Manifest | [01](01-programming-model.md) [05](05-read-and-contract.md) |
+| 契约 | 从领域模型生成绑定与 Manifest | [编程模型](01-programming-model.md) [事件演进与定时](01-events-and-schedules.md) [契约](05-read-and-contract.md) |
 | 写 | 准入、路由、执行、追加 | [写平面](02-write-path.md) [路由与租约](02-routing-and-leases.md) |
-| 日志与快照 | 事实与最新状态 | [日志](03-log-and-snapshot.md) [快照](03-snapshots.md) |
-| 订阅 | 一切由事实派生的事 | [04](04-subscriptions.md) |
-| 读 | 查询、HTTP、客户端、视图 | [05](05-read-and-contract.md) |
-| 模块与依赖方向 | 谁能依赖谁 | [06](06-modules.md) |
-| 协议与格式 | 存下的、发出的、节点间的 | [08](08-data-protocols.md) |
+| 日志与快照 | 事实与最新状态 | [日志](03-log-and-snapshot.md) [快照](03-snapshots.md) [两种存储](03-stores.md) |
+| 订阅 | 一切由事实派生的事 | [订阅](04-subscriptions.md) [上下文与等待](04-contexts-and-waits.md) |
+| 读 | 查询、HTTP、客户端、视图 | [契约](05-read-and-contract.md) [查询与客户端](05-queries.md) |
+| 模块与依赖方向 | 谁能依赖谁、怎样构建与配置 | [模块](06-modules.md) [构建与配置](06-build-and-configuration.md) |
+| 协议与格式 | 存下的、发出的、节点间的 | [数据协议](08-data-protocols.md) [JSON](08-json.md) [ClickHouse](08-clickhouse-tables.md) |
 | 安全 | 边界、身份、授权、访问策略 | [安全](10-security.md) [数据权限](10-data-access.md) |
-| 数据集与分析 | 外来数据、分析目录 | [11](11-datasets-and-platform.md) |
+| 数据集与分析 | 外来数据、分析目录、AI 工具 | [数据集与平台](11-datasets-and-platform.md) [AI 工具](11-ai-tools.md) |
 
 ## 部署的样子
 
