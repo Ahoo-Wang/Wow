@@ -37,8 +37,8 @@ import me.ahoo.wow.runtime.cluster.PartitionOwnership
 import me.ahoo.wow.runtime.cluster.ServiceMembership
 import me.ahoo.wow.runtime.cluster.topicGroup
 import me.ahoo.wow.runtime.health.NodeFatals
-import me.ahoo.wow.runtime.health.currentReport
 import me.ahoo.wow.runtime.health.launchLoop
+import me.ahoo.wow.runtime.health.reportRound
 import me.ahoo.wow.runtime.subscription.EntrySource
 import me.ahoo.wow.runtime.subscription.ParkedNotifier
 import me.ahoo.wow.runtime.subscription.PausedPartition
@@ -52,7 +52,6 @@ import me.ahoo.wow.runtime.subscription.ThrottledPartition
 import me.ahoo.wow.runtime.subscription.retryForever
 import me.ahoo.wow.runtime.wait.SignalSender
 import me.ahoo.wow.runtime.withBoundedLock
-import me.ahoo.wow.spi.Fatals
 import me.ahoo.wow.spi.ledger.FailureLedger
 import me.ahoo.wow.spi.log.Partitioner
 import me.ahoo.wow.spi.observation.ObservedEvent.Fatal.Component
@@ -450,25 +449,12 @@ class TopicSubscriptions internal constructor(
      * start says, and the one left is told of ([tellEarlier]). Until the round, its reads are refused
      * ([TopicIncarnations.guarded]).
      */
-    @Suppress("TooGenericExceptionCaught") // Reported to the loop's health; tried again at the next refresh.
     private suspend fun refresh() {
         delay(partitionRefreshInterval)
         val current = checkNotNull(running)
-        val report = currentReport("partition refresh of $topic")
-        val (count, incarnation) = try {
+        val (count, incarnation) = reportRound("read the partitions or the incarnation of $topic") {
             source.partitions(topic).size to source.incarnation(topic)
-        } catch (cancelled: CancellationException) {
-            throw cancelled
-        } catch (failure: Exception) {
-            Fatals.fatalIn(failure)?.let { throw it }
-            report.noted(failure)
-            logger.warn(RuntimeFailures.DEFAULT.forLog(failure)) {
-                "$node failed to read the partitions or the incarnation of $topic " +
-                    "(${RuntimeFailures.DEFAULT.reasonOf(failure)}); it tries again in $partitionRefreshInterval."
-            }
-            return
-        }
-        report.succeeded()
+        } ?: return
         val recreated = incarnation != current.incarnation
         // Created again, and no partition yet: joined at the next round.
         if (recreated && count == 0) return

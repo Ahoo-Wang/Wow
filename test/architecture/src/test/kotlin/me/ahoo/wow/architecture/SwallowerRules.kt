@@ -56,7 +56,7 @@ object SwallowerRules {
         ("$RUNTIME/snapshot/SnapshotRefreshes.kt" to "snapshot refreshes of \$context") to
             "tells its report itself: a log that does not replay is no failure of the loop",
         ("$RUNTIME/source/TopicSubscriptions.kt" to "partition refresh of \$topic") to
-            "reports refresh failures to LoopReport (currentReport.noted/succeeded) inside refresh()",
+            "reports refresh failures via reportRound inside refresh()",
         ("$RUNTIME/subscription/AggregateLanes.kt" to "attempt watch of \$name") to
             "sweeps the attempts in memory; what fails there ends the loop, the node's liveness",
         ("$RUNTIME/subscription/AggregateLanes.kt" to "loop") to

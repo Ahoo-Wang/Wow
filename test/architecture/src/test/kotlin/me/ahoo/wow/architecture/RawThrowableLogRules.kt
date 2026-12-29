@@ -95,7 +95,7 @@ object RawThrowableLogRules {
         "core/runtime/src/main/kotlin/me/ahoo/wow/runtime/snapshot/SnapshotRefreshes.kt" to 1,
         "core/runtime/src/main/kotlin/me/ahoo/wow/runtime/source/TopicEntries.kt" to 2,
         "core/runtime/src/main/kotlin/me/ahoo/wow/runtime/source/TopicIncarnations.kt" to 1,
-        "core/runtime/src/main/kotlin/me/ahoo/wow/runtime/source/TopicSubscriptions.kt" to 2,
+        "core/runtime/src/main/kotlin/me/ahoo/wow/runtime/source/TopicSubscriptions.kt" to 1,
         "core/runtime/src/main/kotlin/me/ahoo/wow/runtime/state/StateReads.kt" to 1,
         "core/runtime/src/main/kotlin/me/ahoo/wow/runtime/subscription/EntrySource.kt" to 1,
         "core/runtime/src/main/kotlin/me/ahoo/wow/runtime/subscription/ParkWrites.kt" to 2,
