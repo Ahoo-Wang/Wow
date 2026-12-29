@@ -403,8 +403,8 @@ class TopicRecreatedTest : TopicSubscriptionsFixtures() {
         }
         write("o-1")
         eventually { handled.size == 1 }
-        val failingAsked = source.partitionsAsked.get()
         source.failing = true
+        val failingAsked = source.partitionsAsked.get()
         eventually { source.partitionsAsked.get() >= failingAsked + 5 }
         val refreshWarnings = loopLogs.events.filter {
             it.level == Level.WARN && "partition refresh of $ORDER_TOPIC" in it.formattedMessage
@@ -416,6 +416,16 @@ class TopicRecreatedTest : TopicSubscriptionsFixtures() {
             it.level == Level.WARN && "failed to read the partitions or the incarnation" in it.formattedMessage
         }.assert().isEmpty()
         source.failing = false
+        eventually {
+            loopLogs.events.any {
+                it.level == Level.INFO && "partition refresh of $ORDER_TOPIC" in it.formattedMessage
+            }
+        }
+        val refreshRecoveries = loopLogs.events.filter {
+            it.level == Level.INFO && "partition refresh of $ORDER_TOPIC" in it.formattedMessage
+        }
+        refreshRecoveries.size.assert().isEqualTo(1)
+        refreshRecoveries.single().formattedMessage.assert().contains("works again")
 
         // Created again, and its partitions not seen yet: the refresh waits for them.
         source.recreate(B, visible = false)
