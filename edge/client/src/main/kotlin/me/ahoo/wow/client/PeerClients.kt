@@ -14,6 +14,7 @@
 package me.ahoo.wow.client
 
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flow
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.api.caller.Caller
@@ -22,17 +23,29 @@ import me.ahoo.wow.api.client.CommandClient
 import me.ahoo.wow.api.client.CommandRequest
 import me.ahoo.wow.api.client.typeOf
 import me.ahoo.wow.api.decide.requireUse
+import me.ahoo.wow.api.problem.RetryAdvice
+import me.ahoo.wow.api.query.AggregationQuery
+import me.ahoo.wow.api.query.CountQuery
+import me.ahoo.wow.api.query.CountResult
+import me.ahoo.wow.api.query.CursorPage
+import me.ahoo.wow.api.query.CursorQuery
+import me.ahoo.wow.api.query.ListQuery
+import me.ahoo.wow.api.query.PagedList
+import me.ahoo.wow.api.query.PagedQuery
+import me.ahoo.wow.api.query.SingleQuery
 import me.ahoo.wow.api.read.DatasetName
 import me.ahoo.wow.api.read.DatasetQueries
 import me.ahoo.wow.api.read.EventQueries
 import me.ahoo.wow.api.read.FreshnessListener
 import me.ahoo.wow.api.read.NodeQueryApi
+import me.ahoo.wow.api.read.Positioned
 import me.ahoo.wow.api.read.Queries
 import me.ahoo.wow.api.read.StateView
 import me.ahoo.wow.api.read.SubscriptionQueries
 import me.ahoo.wow.api.read.TenantSnapshotQueries
 import me.ahoo.wow.api.read.TrustedQueries
 import me.ahoo.wow.api.result.CommandResult
+import me.ahoo.wow.api.result.FrameworkCodes
 import me.ahoo.wow.manifest.Manifest
 import me.ahoo.wow.spi.config.bindingForm
 import me.ahoo.wow.spi.config.configCheck
@@ -86,6 +99,8 @@ class PeerClients(
     val described: Set<String> = emptySet(),
     /** The Manifests of the contracts on the class path, which name the aggregate of a state class ([stateTypeOf]). */
     private val manifests: List<Manifest> = emptyList(),
+    /** The peers that host datasets, of their own context or of another. */
+    private val datasetHosts: DatasetHosts = DatasetHosts.NONE,
 ) {
     init {
         val unknown = modes.keys.filterNot { it in described || it in contracts && it !in local }
@@ -132,6 +147,12 @@ class PeerClients(
 
     /** Whether [context] is read over HTTP. */
     fun reads(context: String): Boolean = context in readContexts
+
+    /**
+     * The peer the dataset [name] is read from over HTTP: the one listed as its host, else its own context; null when
+     * that one is not read over HTTP, as a context of this service listed in a file of peers that services share.
+     */
+    fun datasetHostOf(name: DatasetName): String? = (datasetHosts.of(name) ?: name.context).takeIf(::reads)
 
     /** The client of [context]'s mode; the default one for a context `wow.peers` does not list. */
     fun clientOf(context: String): WowClient = clientOf(modes[context] ?: defaultMode)
@@ -247,20 +268,23 @@ class RoutedCommandClient(
 /**
  * The service's [NodeQueryApi]: the models of a peer context over HTTP ([PeerClients.reads]), any other in process
  * through [local]; a state class of none of the node's models ([localStates]) is a peer's, found by its [StateView] or
- * its contract. Trusted queries are in process alone: a peer reads for a caller.
+ * its contract. A dataset the node serves itself ([servesDataset]) is read in process whatever context it names; any
+ * other is read from the peer that hosts it, else from the peer of its context ([PeerClients.datasetHostOf]). Trusted
+ * queries are in process alone: a peer reads for a caller.
  *
  * The contract alone decides the route, whether `wow.peers` lists the peer or not. Whether the peer has an address is
  * not asked here: a query of one without fails when it runs, naming the key to set, and not as a model this node lacks.
- * A dataset the node holds itself ([holdsDataset]) is read in process under a peer's context too, unless `wow.peers`
- * lists that context.
  */
 @InternalWowApi
 class RoutedQueryApi(
     private val local: NodeQueryApi,
     private val peers: PeerClients,
     private val localStates: Set<Class<*>>,
-    /** Whether the node serves the dataset of a name itself, from its files or a catalog. */
-    private val holdsDataset: (DatasetName) -> Boolean = { false },
+    /**
+     * Whether the node serves a dataset itself, whoever asks: one it hides from the caller, cannot query now, or whose
+     * gateway failed to rebuild is its own to refuse, never read from a peer instead.
+     */
+    private val servesDataset: (DatasetName) -> Boolean = { false },
 ) : TenantQueryApi {
     override fun of(caller: Caller): Queries = Routed(local.of(caller), caller)
 
@@ -347,8 +371,23 @@ class RoutedQueryApi(
         override fun events(type: AggregateType): EventQueries = peerOf(type.context)?.events(type) ?: local.events(type)
 
         override fun <R : Any> datasets(name: DatasetName, rowType: Class<R>): DatasetQueries<R> {
-            if (!peers.reaches(name.context) && holdsDataset(name)) return local.datasets(name, rowType)
-            return peerOf(name.context)?.datasets(name, rowType) ?: local.datasets(name, rowType)
+            val host = peers.datasetHostOf(name)
+            if (servesDataset(name)) {
+                return try {
+                    local.datasets(name, rowType)
+                } catch (refused: IllegalArgumentException) {
+                    if (host == null) throw refused
+                    // Preserve any eager peer check (e.g. revealing against a user-mode host) without calling the peer,
+                    // then refuse lazily with the exact 404 problem the host would answer for an absent dataset.
+                    checkNotNull(peerOf(host))
+                    MissingHostedDataset(name)
+                }
+            }
+            val peer = host ?: return local.datasets(name, rowType)
+            val queries = checkNotNull(peerOf(peer))
+            if (peer == name.context) return queries.datasets(name, rowType)
+            check(queries is PeerQueries) { "The queries of the peer $peer cannot read another context's dataset." }
+            return queries.datasets(peer, name, rowType)
         }
 
         private fun peerOf(context: String): Queries? {
@@ -367,4 +406,37 @@ class RoutedQueryApi(
             return listener?.let(base::observing) ?: base
         }
     }
+}
+
+/**
+ * A locally owned dataset refused to this caller when a reachable peer would otherwise be asked for [name]: answers in
+ * the same form a remote host answers an absent dataset (404 `wow.query.dataset-not-found`, raised when a query runs),
+ * without calling the peer, so a hidden local dataset cannot be told from an absent one.
+ */
+private class MissingHostedDataset<R : Any>(override val name: DatasetName) : DatasetQueries<R> {
+    override suspend fun single(query: SingleQuery): R? = throw notFound()
+
+    override fun list(query: ListQuery): Flow<R> = flow { throw notFound() }
+
+    override fun stream(query: ListQuery, after: String?): Flow<Positioned<R>> = flow { throw notFound() }
+
+    override suspend fun paged(query: PagedQuery): PagedList<R> = throw notFound()
+
+    override suspend fun cursor(query: CursorQuery): CursorPage<R> = throw notFound()
+
+    override suspend fun count(query: CountQuery): CountResult = throw notFound()
+
+    override fun <G : Any> aggregate(query: AggregationQuery, groupType: Class<G>): Flow<G> =
+        flow { throw notFound() }
+
+    override fun <T : Any> dynamic(rowType: Class<T>): DatasetQueries<T> = MissingHostedDataset(name)
+
+    private fun notFound(): RuntimeException = PeerProblem(
+        status = PeerProblem.NOT_FOUND,
+        code = FrameworkCodes.QUERY_DATASET_NOT_FOUND,
+        detail = "No dataset $name is served.",
+        result = null,
+        retry = RetryAdvice.NONE,
+        retryAfter = null,
+    ).exception("The query of ${HttpQueryApi.datasetPath(name)}")
 }

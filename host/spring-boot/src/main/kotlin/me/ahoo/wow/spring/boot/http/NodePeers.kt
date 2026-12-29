@@ -16,6 +16,7 @@ package me.ahoo.wow.spring.boot.http
 import kotlinx.coroutines.Dispatchers
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.api.client.CommandClient
+import me.ahoo.wow.client.DatasetHosts
 import me.ahoo.wow.client.EndpointResolver
 import me.ahoo.wow.client.HttpCommandCaller
 import me.ahoo.wow.client.PeerClients
@@ -168,8 +169,8 @@ internal class NodePeers {
                 peer.retry.initialBackoff.toKotlinDuration(),
             )
         }
-        val described = properties.peers
-            .filterValues { it.contract == PeerTargetProperties.Contract.MANIFEST }.keys
+        val reached = properties.peers.filterKeys { it !in contracts.localContexts }
+        val described = reached.filterValues { it.contract == PeerTargetProperties.Contract.MANIFEST }.keys
 
         val options = WowClientOptions(
             timeout = peer.timeout.toKotlinDuration(),
@@ -179,8 +180,7 @@ internal class NodePeers {
             manifestPeers = described,
         )
         return PeerClients(
-            properties.peers.filterKeys { it !in contracts.localContexts }
-                .mapValues { (_, target) -> target.mode ?: peer.mode },
+            reached.mapValues { (_, target) -> target.mode ?: peer.mode },
             contracts.localContexts,
             contracts.peerContexts,
             lazy {
@@ -195,6 +195,8 @@ internal class NodePeers {
             identity.service,
             described,
             contracts.fragments.map { it.manifest },
+            // Of every entry: a dataset listed under a context the node serves itself stays in the node.
+            DatasetHosts.of(properties.peers.mapValues { (_, target) -> target.datasets }),
         )
     }
 

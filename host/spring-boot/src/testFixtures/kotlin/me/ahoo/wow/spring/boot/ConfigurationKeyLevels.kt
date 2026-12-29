@@ -422,6 +422,8 @@ class ConfigurationKeyLevels(
             "wow.cosec.tenant-level.roles" to "wow-cosec ships as experimental in 10.0 (#10488)",
             "wow.http.route-hint.enabled" to "gateway plugin consuming Wow-Route-Hint is not published in 10.0",
             "wow.query.dataset.config-directory" to "dataset files ship as experimental in 10.0 (#10340)",
+            "wow.peers.<context>.datasets" to
+                "routes to a peer the datasets it hosts, whose files (#10340) are experimental in 10.0",
             "wow.bff.datasets.connect-timeout" to "analytics insights service ships as incubating in 10.0 (#10486)",
             "wow.bff.datasets.prefix" to "analytics insights service ships as incubating in 10.0 (#10486)",
             "wow.bff.datasets.timeout" to "analytics insights service ships as incubating in 10.0 (#10486)",

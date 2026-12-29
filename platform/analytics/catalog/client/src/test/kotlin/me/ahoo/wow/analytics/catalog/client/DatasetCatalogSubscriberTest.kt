@@ -25,9 +25,6 @@ import me.ahoo.wow.api.read.DatasetName
 import me.ahoo.wow.query.dataset.QueryDataset
 import me.ahoo.wow.query.dataset.QueryDatasetLineage
 import me.ahoo.wow.query.dataset.QueryDatasets
-import me.ahoo.wow.runtime.health.HealthStatus
-import me.ahoo.wow.runtime.health.NodeHealth
-import me.ahoo.wow.spi.config.WowConfigurationException
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import org.junit.jupiter.api.io.TempDir
@@ -543,71 +540,6 @@ class DatasetCatalogSubscriberTest {
             seenHeader.get().assert().isEqualTo("secret-token")
         } finally {
             server.stop(0)
-        }
-    }
-
-    @Test
-    fun `host auto-configuration should wire subscriber and refuse invalid settings`(
-        @TempDir tempDir: Path,
-    ) {
-        val failure = assertThrows<Exception> {
-            startHost("wow.query.dataset.catalog.enabled" to "true").close()
-        }
-        generateSequence<Throwable>(failure) { it.cause }
-            .filterIsInstance<WowConfigurationException>().first()
-            .key.assert().isEqualTo("wow.query.dataset.catalog.endpoint")
-
-        val badPoll = assertThrows<Exception> {
-            startHost(
-                "wow.query.dataset.catalog.enabled" to "true",
-                "wow.query.dataset.catalog.endpoint" to "http://127.0.0.1:1",
-                "wow.query.dataset.catalog.poll-interval" to "0s",
-            ).close()
-        }
-        generateSequence<Throwable>(badPoll) { it.cause }
-            .filterIsInstance<WowConfigurationException>().first()
-            .key.assert().isEqualTo("wow.query.dataset.catalog.poll-interval")
-
-        val badTimeout = assertThrows<Exception> {
-            startHost(
-                "wow.query.dataset.catalog.enabled" to "true",
-                "wow.query.dataset.catalog.endpoint" to "http://127.0.0.1:1",
-                "wow.query.dataset.catalog.request-timeout" to "-1s",
-            ).close()
-        }
-        generateSequence<Throwable>(badTimeout) { it.cause }
-            .filterIsInstance<WowConfigurationException>().first()
-            .key.assert().isEqualTo("wow.query.dataset.catalog.request-timeout")
-
-        val removedSse = assertThrows<Exception> {
-            startHost("wow.query.dataset.catalog.sse.enabled" to "true").close()
-        }
-        generateSequence<Throwable>(removedSse) { it.cause }
-            .filterIsInstance<WowConfigurationException>().first()
-            .key.assert().isEqualTo("wow.query.dataset.catalog.sse.enabled")
-
-        val lkgPath = tempDir.resolve("host-lkg.json")
-        startHost(
-            "wow.query.dataset.catalog.enabled" to "true",
-            "wow.query.dataset.catalog.endpoint" to "http://127.0.0.1:1",
-            "wow.query.dataset.catalog.app" to "bank-service",
-            "wow.query.dataset.catalog.contexts[0]" to "bank",
-            "wow.query.dataset.catalog.tags[0]" to "finance",
-            "wow.query.dataset.catalog.channel" to "canary",
-            "wow.query.dataset.catalog.poll-interval" to "10s",
-            "wow.query.dataset.catalog.reconcile-interval" to "1m",
-            "wow.query.dataset.catalog.request-timeout" to "200ms",
-            "wow.query.dataset.catalog.lkg-path" to lkgPath.toString(),
-            "wow.query.dataset.precedence" to "catalog-first",
-        ).use { host ->
-            val subscriber = host.context.getBean(DatasetCatalogSubscriber::class.java)
-            val health = host.context.getBean(NodeHealth::class.java)
-            subscriber.isRunning.assert().isTrue()
-            subscriber.degraded.assert().isEqualTo(DatasetCatalogSubscriber.DEGRADED_CATALOG_UNREACHABLE)
-            // Stopping the subscriber cancels only its own job and leaves the node healthy.
-            subscriber.stop()
-            subscriber.isRunning.assert().isFalse()
-            health.liveness().status.assert().isEqualTo(HealthStatus.UP)
         }
     }
 

@@ -570,6 +570,7 @@ class QueryAutoConfiguration {
             reads: ObjectProvider<StateReads>,
             peers: PeerClients,
             wow: ObjectProvider<WowProperties>,
+            datasets: QueryDatasets,
         ): NodeQueryApi {
             val models = node.contexts.values.flatMap { it.models }
             val local = configured(QueryProperties.PREFIX) {
@@ -581,11 +582,17 @@ class QueryAutoConfiguration {
                     wow.ifAvailable?.http?.errorStatuses().orEmpty(),
                 )
             }
-            // Every peer with a contract on the class path is read over HTTP, whether wow.peers lists it or not.
+            // Every peer with a contract on the class path is read over HTTP (whether wow.peers lists it or not),
+            // and so is a dataset this node does not serve when a listed host or context peer serves it.
+            // On a node with a dataset backend, a declared dataset stays local even when its gateway was evicted
+            // after a failed replacement (#9821), or when it is hidden from the caller or unavailable (409).
+            val hasDatasetBackend = engine.datasets !== DatasetQueryGateways.NONE
             return if (peers.readContexts.isEmpty()) {
                 local
             } else {
-                RoutedQueryApi(local, peers, models.mapTo(HashSet()) { it.stateType }) { engine.datasets[it] != null }
+                RoutedQueryApi(local, peers, models.mapTo(HashSet()) { it.stateType }) { name ->
+                    engine.datasets[name] != null || (hasDatasetBackend && datasets[name] != null)
+                }
             }
         }
 

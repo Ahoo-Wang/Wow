@@ -141,7 +141,7 @@ class HostClientsTest {
             val opened = commands.wait(OpenAccount("dave"))
             opened.ref.type.assert().isEqualTo(account)
             opened.status.assert().isEqualTo(CommandResult.Status.SUCCEEDED)
-            val queries = RoutedQueryApi(mockk(relaxed = true), peers(mode), emptySet()).of(dave)
+            val queries = RoutedQueryApi(mockk(relaxed = true), peers(mode), emptySet()) { false }.of(dave)
             queries.snapshots<Account>().state(opened.ref.id)!!.state.owner.assert().isEqualTo("dave")
             queries.snapshots(account).state(opened.ref.id).assert().isNotNull()
             commands.stream(CommandRequest.to(opened.ref, Deposit(5))).toList().last().status.assert()
@@ -160,7 +160,7 @@ class HostClientsTest {
         val localQueries = mockk<TenantQueryApi>(relaxed = true)
         val pinned = mockk<SubscriptionQueries>(relaxed = true)
         every { localQueries.tenant("t1") } returns pinned
-        val queries = RoutedQueryApi(localQueries, peers(), setOf(Account::class.java))
+        val queries = RoutedQueryApi(localQueries, peers(), setOf(Account::class.java)) { false }
         val ledger = AggregateType("ledger", "entry")
         val entries = DatasetName.of("ledger", "entries")
         // The node's own state class, a context not listed and trusted queries stay in process.
@@ -182,7 +182,7 @@ class HostClientsTest {
         tenant.snapshots(account).javaClass.name.assert().contains("HttpQueryApi")
         // A local API that pins no tenant serves no handler.
         assertThrows<IllegalStateException> {
-            RoutedQueryApi(mockk<NodeQueryApi>(relaxed = true), peers(), emptySet()).tenant("t1")
+            RoutedQueryApi(mockk<NodeQueryApi>(relaxed = true), peers(), emptySet()) { false }.tenant("t1")
         }
         assertThrows<WowConfigurationException> {
             PeerClients(
@@ -234,7 +234,7 @@ class HostClientsTest {
     }
 
     @Test
-    fun `a dataset the node holds should stay with it, unless its context is listed`() {
+    fun `a dataset the node serves should stay with it, whether its context is listed or not`() {
         val localQueries = mockk<TenantQueryApi>(relaxed = true)
         val held = DatasetName.of(BANK, "sales")
         val holds = { name: DatasetName -> name == held }
@@ -243,8 +243,11 @@ class HostClientsTest {
             .isSameAs(localQueries.of(dave).datasets(held, Map::class.java))
         unlisted.datasets(DatasetName.of(BANK, "refunds"), Map::class.java)
             .javaClass.name.assert().contains("HttpQueryApi")
-        // An entry of wow.peers says where the context's datasets are read, the held one included.
-        RoutedQueryApi(localQueries, peers(), emptySet(), holds).of(dave).datasets(held, Map::class.java)
+        // A dataset served by this node stays local even when wow.peers lists its context.
+        val listed = RoutedQueryApi(localQueries, peers(), emptySet(), holds).of(dave)
+        listed.datasets(held, Map::class.java).assert()
+            .isSameAs(localQueries.of(dave).datasets(held, Map::class.java))
+        listed.datasets(DatasetName.of(BANK, "refunds"), Map::class.java)
             .javaClass.name.assert().contains("HttpQueryApi")
     }
 
@@ -293,7 +296,11 @@ class HostClientsTest {
         val inTarget = mockk<Queries>(relaxed = true)
         val localQueries = mockk<TenantQueryApi>(relaxed = true)
         every { localQueries.of(dave, acting, target) } returns inTarget
-        val queries = RoutedQueryApi(localQueries, peers(), setOf(Account::class.java)).of(dave, acting, target)
+        val queries = RoutedQueryApi(
+            localQueries,
+            peers(),
+            setOf(Account::class.java)
+        ) { false }.of(dave, acting, target)
         // The node's own models through the local API's queries in the target, held to the rule of a target.
         queries.snapshots(ledger).assert().isSameAs(inTarget.snapshots(ledger))
         queries.events(ledger).assert().isSameAs(inTarget.events(ledger))
@@ -302,12 +309,12 @@ class HostClientsTest {
         // A local API that is no TenantQueryApi reads as the caller in the target, never as the acting copy, which
         // would carry neither the target nor the caller's own tenant (#8454).
         val plain = mockk<NodeQueryApi>(relaxed = true)
-        RoutedQueryApi(plain, peers(), setOf(Account::class.java)).of(dave, acting, target).snapshots(ledger)
+        RoutedQueryApi(plain, peers(), setOf(Account::class.java)) { false }.of(dave, acting, target).snapshots(ledger)
             .assert().isSameAs(plain.of(dave, target).snapshots(ledger))
         // QueryApi.of(caller, target) routes local models to local.of(caller, target) and peer models to peer.of(caller, target).
         val directLocal = mockk<Queries>(relaxed = true)
         every { localQueries.of(dave, target) } returns directLocal
-        val direct = RoutedQueryApi(localQueries, peers(), setOf(Account::class.java)).of(dave, target)
+        val direct = RoutedQueryApi(localQueries, peers(), setOf(Account::class.java)) { false }.of(dave, target)
         direct.snapshots(ledger).assert().isSameAs(directLocal.snapshots(ledger))
         direct.events(account).javaClass.name.assert().contains("HttpQueryApi")
     }
@@ -320,7 +327,11 @@ class HostClientsTest {
         every { localQueries.tenant("t1") } returns pinned
         every { pinned.revealed() } returns revealing
         val ledger = AggregateType("ledger", "entry")
-        val revealed = RoutedQueryApi(localQueries, peers(), setOf(Account::class.java)).tenant("t1").revealed()
+        val revealed = RoutedQueryApi(
+            localQueries,
+            peers(),
+            setOf(Account::class.java)
+        ) { false }.tenant("t1").revealed()
         revealed.tenantId.assert().isEqualTo("t1")
         revealed.snapshots(ledger).assert().isSameAs(revealing.snapshots(ledger))
         revealed.snapshots<Account>().assert().isSameAs(revealing.snapshots(Account::class.java))
@@ -333,8 +344,8 @@ class HostClientsTest {
         val user = RoutedQueryApi(
             localQueries,
             peers(PeerMode.USER),
-            setOf(Account::class.java)
-        ).tenant("t1").revealed()
+            setOf(Account::class.java),
+        ) { false }.tenant("t1").revealed()
         assertThrows<IllegalStateException> { user.snapshots(account) }.message.assert().contains("user mode")
     }
 
@@ -366,19 +377,19 @@ class HostClientsTest {
             PeerMode.SERVICE,
             peers.serviceName,
         )
-        RoutedQueryApi(mockk<TenantQueryApi>(relaxed = true), routed, emptySet()).tenant("t1").events(account)
+        RoutedQueryApi(mockk<TenantQueryApi>(relaxed = true), routed, emptySet()) { false }.tenant("t1").events(account)
         callers.single().assert().isEqualTo(Caller.ofService(SERVICE, "t1"))
         callers.single().subject.assert().isEqualTo("service:$SERVICE")
         // A peer client whose queries are no HTTP query API cannot ask the peer to reveal.
         assertThrows<IllegalStateException> {
-            RoutedQueryApi(mockk<TenantQueryApi>(relaxed = true), routed, emptySet()).tenant("t1").revealed()
+            RoutedQueryApi(mockk<TenantQueryApi>(relaxed = true), routed, emptySet()) { false }.tenant("t1").revealed()
                 .events(account)
         }.message.assert().contains("cannot ask it to reveal")
         // Reading in a target now uses QueryApi.of(caller, target) directly on any peer client (#7649).
         val targeted = mockk<EventQueries>()
         val target = TargetScope.of("t2")
         every { client.queries.of(Caller.of("t1"), target).events(account) } returns targeted
-        RoutedQueryApi(mockk<TenantQueryApi>(relaxed = true), routed, emptySet())
+        RoutedQueryApi(mockk<TenantQueryApi>(relaxed = true), routed, emptySet()) { false }
             .of(Caller.of("t1"), Caller.of("t1"), target).events(account).assert().isSameAs(targeted)
     }
 

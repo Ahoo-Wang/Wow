@@ -16,6 +16,11 @@
     "sourceType" : "me.ahoo.wow.spring.boot.http.PeerTargetProperties",
     "defaultValue" : "jar"
   }, {
+    "name" : "wow.peers.<context>.datasets",
+    "type" : "java.util.List<java.lang.String>",
+    "description" : "The datasets this peer hosts, whatever context they name: `*`, `<context>.*` or `<context>.<dataset>`. Experimental: may change or be removed in a 10.x minor release.",
+    "sourceType" : "me.ahoo.wow.spring.boot.http.PeerTargetProperties"
+  }, {
     "name" : "wow.peers.<context>.mode",
     "type" : "me.ahoo.wow.client.PeerMode",
     "description" : "The mode the peer is called in: `service` or `user`, over `wow.peer.mode`.",

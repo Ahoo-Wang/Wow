@@ -35,6 +35,7 @@ flowchart LR
 - **来源变了**：重编读它的集。视图列与源列类型不变且不增批则自动发新版；数仓无裁决时已暴露停服、未暴露照旧，均 5 分钟重试；余标 `NEEDS_REVISION`，旧版列在、[源列未换类型](#来源列换了类型旧版停止服务)、可编（缺/待审外照比）、不缺新批且保护不弱续服，否则 409。
 - **分发**：写目标（应用/上下文/标签，合其一即可）及通道/应用固定版，不重编；筛选非权限（须平台角色）。无固定用当前版；有固定时未固定跟 `stable`。固定版视图已删则重建；发版/回滚挪走守不住现行保护或重建被拒的固定。
 - **到节点**：目录节点读快照；他服务加 `wow-analytics-catalog-client` 订 HTTP 发布流（服务路由，增量+全量），增量对下线、脱靶或无通道版者发 `RETIRED` 墓碑（仅带名），同名默认用本地文件。
+- **不设后端，向托管方查**：开了订阅但查询面关闭（`wow.query.enabled: false`）或没有数据集后端的节点均拒绝启动（分别提示开启查询面，或开启后端/改走对端托管）；有查询面但没有后端的服务在 `wow.peers.<context>.datasets` 里写明哪个对端托管哪些数据集（`*`、`<context>.*`、`<context>.<dataset>`，最具体的为准，写错或重复拒启；列在本节点自身上下文下则标为本节点自有，不向对端读），`QueryApi.of` 与处理器的 `context.queries` 经 HTTP 去查，行与遮罩由托管方按调用方裁决。本节点已声明的数据集（含对调用方隐藏、409 或网关重建失败）一律不转问对端，且对调用方隐藏时以与对端缺席相同的 404 延迟拒绝；没列托管方的，问数据集自己上下文的对端；`trusted()` 只读本节点。目录关掉 `wow.query.sensitivity.display-shared`，别的服务的 `DISPLAY` 原值不会经它读出。守 `HostedDatasetRoutingTest` `HostedDatasetQueryTest` `HostedDatasetHandlerTest`。
 - **两份契约**：目录给节点的 `Publication` 无关存储，含字段、作用域、策略与后端表名；节点给浏览器仅清单与能力，无表名与访问列。
 - **多服务清单**：数据洞察的 BFF（`wow.bff.datasets.*`，上游名限 RFC 3986 非保留字符且非 `.`/`..`）合清单改路径，重名取靠前者；未答上的列进 `missing` 且去 `ETag`，全无且无人拒绝答 503，拒调用方者不进 `missing`。
 
@@ -50,9 +51,9 @@ flowchart LR
 
 ### 查询不经过分析目录，目录停了照常查
 
-管定义的服务停了，看板不该跟着停。节点存着已发布的定义，拉不到更新就接着用手里的。配了 `wow.query.dataset.catalog.lkg-path`，每份筛选各写一份 `<lkg-path>.<摘要>`，重启时连不上目录就先用它；没配或换了筛选，要等目录回来。拉不到时 `wowDatasetCatalog` 报 `catalog-unreachable`：已同步或靠本地盘是 `DEGRADED`，其余 `DOWN`，不影响就绪。来源的策略写成代码的，查询时仍要拥有它的服务在。
+管定义的服务停了，看板不该跟着停。本地订阅节点存着已发布定义，拉不到更新继续用（经 `wow.peers.<context>.datasets` 远程查托管方的节点则在查询时依赖托管方）。配了 `lkg-path`，按筛选写 `<lkg-path>.<摘要>` 供冷启动续服。拉不到时 `wowDatasetCatalog` 报 `catalog-unreachable`：有定义或 LKG 为 `DEGRADED`，余 `DOWN`，不影响就绪。代码策略查询时仍依赖属主服务。
 
-- 没取：查询时向目录要定义，目录一停，数据集全查不了；由 Wow 跨数仓引擎做关联：一个数据集只属于一个引擎，要跨引擎，把联邦引擎（如 Trino）当作一个引擎接进来
+- 没取：查询时向目录要定义，目录停全查不了；Wow 自做跨引擎关联（跨引擎由联邦引擎接入）
 - 守住：`DatasetCatalogSubscriberTest` `DatasetCatalogIntegrationTest` `DatasetSubscriberIntegrationTest` `DatasetBinderTest`
 - 来历：D251
 

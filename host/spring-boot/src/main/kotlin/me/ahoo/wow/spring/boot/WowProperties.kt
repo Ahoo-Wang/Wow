@@ -155,13 +155,15 @@ class WowProperties {
     var peer: PeerProperties = PeerProperties()
 
     /**
-     * Per-peer HTTP overrides and command opt-in, by context (`wow.peers.<context>.*`). `QueryApi` reads every peer
-     * whose contract is on the classpath over HTTP without an entry here, using `wow.peer.mode` and
-     * `wow.peer.discovery` (DNS by default); a saga's synchronous calls find their peers the same way (a node whose
-     * saga calls a context it cannot reach does not start). Adding an entry here overrides the peer's `mode`, `url`,
-     * `public-url`, `timeout` or `contract` source (`manifest`), and also switches `CommandClient` commands for that
-     * peer from its Kafka command topic to HTTP. A context this node serves is never called over HTTP: an entry for
-     * it, as in a file several services share, is ignored, a missing `url` included.
+     * Per-peer HTTP overrides, hosted dataset routing and command opt-in, by context (`wow.peers.<context>.*`).
+     * `QueryApi` reads every peer whose contract is on the classpath over HTTP without an entry here, using
+     * `wow.peer.mode` and `wow.peer.discovery` (DNS by default); a saga's synchronous calls find their peers the same
+     * way (a node whose saga calls a context it cannot reach does not start). Adding an entry here overrides the peer's
+     * `mode`, `url`, `public-url`, `timeout`, `contract` source (`manifest`) or hosted `datasets`, and also switches
+     * `CommandClient` commands for that peer from its Kafka command topic to HTTP. A context this node serves is never
+     * called over HTTP: in a file several services share, an own-context entry's address is ignored (a missing `url`
+     * included), while its `datasets` are validated and mark those dataset names as this service's own, not read from
+     * a peer.
      */
     var peers: MutableMap<String, PeerTargetProperties> = LinkedHashMap()
 

@@ -360,7 +360,7 @@ class HttpQueryFreshnessTest {
             defaultMode = PeerMode.SERVICE,
             serviceName = "shop-service",
         )
-        return Triple(RoutedQueryApi(localApi, peers, localStates = emptySet()), localObserved, localObservedTrusted)
+        return Triple(RoutedQueryApi(localApi, peers, emptySet()) { false }, localObserved, localObservedTrusted)
     }
 
     @Test
@@ -404,4 +404,45 @@ class HttpQueryFreshnessTest {
                 ReadFreshness.UNKNOWN,
             )
         }
+
+    @Test
+    fun `a list and a stream of a dataset a peer hosts should notify once, before the first row`(): Unit = runBlocking {
+        val localQueries = mockk<Queries>()
+        every { localQueries.observing(any()) } returns localQueries
+        val localApi = mockk<TenantQueryApi> { every { of(caller) } returns localQueries }
+        val peers = PeerClients(
+            modes = mapOf("mail" to PeerMode.SERVICE),
+            local = setOf("shop"),
+            contracts = setOf("mail"),
+            service = lazy { client },
+            user = lazy { client },
+            defaultMode = PeerMode.SERVICE,
+            serviceName = "shop-service",
+            datasetHosts = DatasetHosts.of(mapOf("mail" to listOf("*"))),
+        )
+        val timeline = mutableListOf<String>()
+        val rows = RoutedQueryApi(localApi, peers, emptySet()) { false }.of(caller)
+            .observing { timeline += "freshness:${it.wire}" }
+            .datasets<ObjectNode>(DatasetName.of("shop", "sales"))
+
+        val listed = mapOf("list" to listOf(mapOf("id" to "s-1"), mapOf("id" to "s-2")), "limited" to false)
+        peer.reply(jsonReply(listed, "behind"))
+        rows.list(ListQuery(MatchAllFilter)).collect { timeline += "row:${it["id"].asString()}" }
+        timeline.assert().containsExactly("freshness:behind", "row:s-1", "row:s-2")
+
+        timeline.clear()
+        peer.reply(
+            streamReply("current", "event: row\nid: p-1\ndata: {\"id\":\"s-1\"}\n\n", resumableEnd),
+            streamReply("behind", "event: row\nid: p-2\ndata: {\"id\":\"s-2\"}\n\n", completeEnd),
+        )
+        rows.stream(ListQuery(MatchAllFilter)).collect { timeline += "row:${it.row["id"].asString()}" }
+        timeline.assert().containsExactly("freshness:current", "row:s-1", "row:s-2")
+        peer.taken.map { it.path }.distinct().assert().containsExactly("/wow/dataset/shop/sales/query")
+    }
+
+    private fun streamReply(freshness: String, vararg chunks: String): Reply = Reply(
+        status = 200,
+        headers = mapOf("Content-Type" to "text/event-stream", WowHeaders.FRESHNESS to freshness),
+        chunks = chunks.toList(),
+    )
 }
