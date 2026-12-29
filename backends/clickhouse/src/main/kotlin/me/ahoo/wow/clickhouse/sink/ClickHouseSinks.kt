@@ -34,6 +34,7 @@ import me.ahoo.wow.manifest.Manifest
 import me.ahoo.wow.query.policy.GovernedAccessPolicy
 import me.ahoo.wow.query.policy.GovernedAggregates
 import me.ahoo.wow.spi.Fatals
+import me.ahoo.wow.spi.observation.Observer
 import me.ahoo.wow.spi.sink.SinkCheckpoints
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
@@ -63,6 +64,10 @@ class ClickHouseSinks internal constructor(
     private val processor: String = processorOf(ClickHouseSinkProvider.DEFAULT_GENERATION),
     /** Host checkpoint lookup, used to refuse recreating tables or views removed under an advanced checkpoint. */
     private val sinkCheckpoints: SinkCheckpoints? = null,
+    /** The name of the sink's configuration, which names it to [observer]. */
+    private val sinkName: String = ClickHouseSinkProvider.TYPE,
+    /** The node's observer, told when the server's version cannot be read. */
+    private val observer: Observer = Observer.NONE,
 ) : AutoCloseable {
     private val tables = SinkTables(manifest, options)
     private val versionChecked = AtomicBoolean(false)
@@ -90,7 +95,9 @@ class ClickHouseSinks internal constructor(
                 catalog = { catalogOf(schema) },
                 clock = clock,
                 maxBatchBytes = options.maxBatchBytes,
-                checkServerVersion = { ClickHouseServerVersion.checkOnce(versionChecked, statements::serverVersion) },
+                checkServerVersion = {
+                    ClickHouseServerVersion.checkOnce(versionChecked, sinkName, observer, statements::serverVersion)
+                },
                 includeClientFacts = options.includeClientFacts,
                 catalogRefreshEvery = catalogRefreshEvery,
                 processor = processor,

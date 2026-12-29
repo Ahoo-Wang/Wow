@@ -254,7 +254,7 @@ internal class ElasticsearchStore(
         get() = minOf(operationTimeout, ElasticsearchServerVersion.PROBE_TIMEOUT)
 
     internal suspend fun checkServerVersionOnce() {
-        ElasticsearchServerVersion.checkOnce(versionChecked, name, versionProbeTimeout) {
+        ElasticsearchServerVersion.checkOnce(versionChecked, name, versionProbeTimeout, observer = config.observer) {
             client.info().awaitElasticsearch().version()?.number()
         }
     }
@@ -262,7 +262,7 @@ internal class ElasticsearchStore(
     /** The cluster's info, a `GET /`: the store answers. */
     override suspend fun probe() {
         val info = client.info().awaitElasticsearch()
-        ElasticsearchServerVersion.checkOnce(versionChecked, name, versionProbeTimeout) {
+        ElasticsearchServerVersion.checkOnce(versionChecked, name, versionProbeTimeout, observer = config.observer) {
             info.version()?.number()
         }
     }

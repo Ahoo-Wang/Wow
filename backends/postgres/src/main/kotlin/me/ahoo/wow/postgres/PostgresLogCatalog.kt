@@ -18,6 +18,8 @@ import me.ahoo.wow.postgres.query.PostgresQueryIndexes
 import me.ahoo.wow.spi.Ddl
 import me.ahoo.wow.spi.access.AccessWalk
 import me.ahoo.wow.spi.log.Partitioner
+import me.ahoo.wow.spi.observation.NodeStepFailed
+import me.ahoo.wow.spi.observation.Observer
 import org.postgresql.util.PSQLException
 import org.slf4j.LoggerFactory
 import java.sql.Connection
@@ -38,6 +40,8 @@ internal class PostgresLogCatalog(
     private val partitions: Int,
     private val ddl: Ddl,
     private val tables: PostgresEventLogTables,
+    /** The node's observer, told of a log table the start's check may not read. */
+    private val observer: Observer = Observer.NONE,
 ) {
     /** The aggregate tables whose creation and registration this log has made sure of. */
     private val ensured = PostgresEnsuredTables<String, AggregateLogTable>()
@@ -185,8 +189,9 @@ internal class PostgresLogCatalog(
     /**
      * Refuses to start with [partitions] partitions while any log table of [context] ([logTables]) still holds entries
      * in [missing] counters or at or above [beyond] (#11138). When [missing] is empty (all `0 until partitions`
-     * counters are present), a `42501` privilege refusal on an individual table is logged as a warning and skipped so
-     * per-type append-time grant refusals (#8088) keep working while readable tables are still checked.
+     * counters are present), a `42501` privilege refusal on an individual table is told to [observer], logged as a
+     * warning and skipped so per-type append-time grant refusals (#8088) keep working while readable tables are still
+     * checked.
      */
     private fun checkNoSurvivingEntries(connection: Connection, missing: List<Int>, beyond: Int?) {
         val skipDenied = missing.isEmpty()
@@ -254,6 +259,7 @@ internal class PostgresLogCatalog(
         }
     } catch (failure: SQLException) {
         if (skipDenied && failure.sqlState == INSUFFICIENT_PRIVILEGE) {
+            observer.observed(NodeStepFailed.of(NodeStepFailed.Step.LOG_CATALOG, table, failure))
             log.warn(
                 "Skipped higher-partition entry check on {} for context {}: the store's account lacks SELECT on {} " +
                     "({}). Grant SELECT on {} so startup can verify no higher-partition entries survive.",

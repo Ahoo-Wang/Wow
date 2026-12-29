@@ -280,7 +280,7 @@ internal class MongoStore(
     private val versionChecked = AtomicBoolean(false)
 
     internal fun checkServerVersionOnce() {
-        MongoServerVersion.checkOnce(versionChecked, client, database, operationTimeout, name)
+        MongoServerVersion.checkOnce(versionChecked, client, database, operationTimeout, name, config.observer)
     }
 
     private fun <P : Any> opened(port: P, createSchema: () -> Unit): Opened<P> = Opened.of(port) {
@@ -303,7 +303,8 @@ internal class MongoStore(
             database,
             clock = config.clock,
             ddl = ddl,
-            operationTimeout = operationTimeout
+            operationTimeout = operationTimeout,
+            observer = config.observer,
         ).let { opened(it, it::createSchema) }
     }
 
@@ -348,7 +349,7 @@ internal class MongoStore(
     override fun openLog(context: String, partitions: Int): Opened<EventLog> {
         replicated.value
         arbitersWarned.value
-        return MongoEventLog(client, database, context, partitions, options = logOptions)
+        return MongoEventLog(client, database, context, partitions, options = logOptions, observer = config.observer)
             .let { opened(it, it::createSchema) }
     }
 

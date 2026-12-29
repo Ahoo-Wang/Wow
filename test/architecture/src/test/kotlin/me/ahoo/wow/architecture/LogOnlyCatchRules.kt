@@ -379,32 +379,6 @@ object LogOnlyCatchRules {
             TrackedDefect(1, "tracked by #11565: returns null on StorageUnavailableException without health/metric"),
         ("$RUNTIME_MAIN/node/RestoredLogs.kt" to "recordedGeneration") to
             TrackedDefect(1, "tracked by #11565: unread, SnapshotsAheadException may name too low a generation to raise"),
-
-        // Backends: server version probes, durability checks, sharding, tail sealing, and lease cleanup.
-        ("$CLICKHOUSE_MAIN/ClickHouseServerVersion.kt" to "check") to
-            TrackedDefect(1, "tracked by #11565: one-time version probe; a failed probe is only in the DEBUG log"),
-        ("$ES_MAIN/ElasticsearchServerVersion.kt" to "check") to
-            TrackedDefect(2, "tracked by #11565: one-time version probe; a failed probe is only in the DEBUG log"),
-        ("$KAFKA_MAIN/KafkaDurability.kt" to "runQuietly") to
-            TrackedDefect(2, "tracked by #11565: returns emptyList() on durability check error; failure only in log"),
-        ("$KAFKA_MAIN/KafkaServerVersion.kt" to "check") to
-            TrackedDefect(2, "tracked by #11565: one-time version probe; a failed probe is only in the DEBUG log"),
-        ("$KAFKA_MAIN/KafkaTopicAdmin.kt" to "brokerVersion") to
-            TrackedDefect(1, "tracked by #11565: falls back to the broker config, whose failure KafkaServerVersion only logs"),
-        ("$MONGO_MAIN/MongoServerVersion.kt" to "check") to
-            TrackedDefect(1, "tracked by #11565: one-time version probe; a failed probe is only in the DEBUG log"),
-        ("$MONGO_MAIN/MongoSharding.kt" to "tryCommand") to
-            TrackedDefect(1, "tracked by #11565: a refused split or moveChunk is only in the DEBUG log"),
-        ("$MONGO_MAIN/log/MongoTailReads.kt" to "finishSeal") to
-            TrackedDefect(1, "tracked by #11565: a seal that fails every grace only warns; no tail waits at the block"),
-        ("$MONGO_MAIN/subscription/MongoLeaseStore.kt" to "deleteExpired") to
-            TrackedDefect(1, "tracked by #11565: expired members that cannot be deleted pile up, only in the DEBUG log"),
-        ("$PG_MAIN/PostgresLogCatalog.kt" to "highestEntry") to
-            TrackedDefect(1, "tracked by #11565: a log table denied to the start's check of surviving entries only warns"),
-        ("$PG_MAIN/PostgresServerVersion.kt" to "check") to
-            TrackedDefect(1, "tracked by #11565: one-time version probe; a failed probe is only in the DEBUG log"),
-        ("$PG_MAIN/subscription/PostgresLeaseStore.kt" to "deleteExpired") to
-            TrackedDefect(1, "tracked by #11565: expired members that cannot be deleted pile up, only in the DEBUG log"),
     )
 
     private val FUNCTION = Regex(

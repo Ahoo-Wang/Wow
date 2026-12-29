@@ -1361,6 +1361,7 @@ public final class me/ahoo/wow/spi/sink/SinkConfig {
 	public static final field Companion Lme/ahoo/wow/spi/sink/SinkConfig$Companion;
 	public final fun getKey ()Ljava/lang/String;
 	public final fun getName ()Ljava/lang/String;
+	public final fun getObserver ()Lme/ahoo/wow/spi/observation/Observer;
 	public final fun getResources ()Lme/ahoo/wow/spi/store/StoreResources;
 	public final fun getSettings ()Lme/ahoo/wow/spi/config/ProviderSettings;
 	public final fun getStore ()Lme/ahoo/wow/spi/store/Store;
@@ -1371,6 +1372,7 @@ public final class me/ahoo/wow/spi/sink/SinkConfig {
 	public static final fun of (Ljava/lang/String;Ljava/lang/String;Ljava/util/Map;Lme/ahoo/wow/spi/store/StoreResources;)Lme/ahoo/wow/spi/sink/SinkConfig;
 	public static final fun of (Ljava/lang/String;Ljava/lang/String;Ljava/util/Map;Lme/ahoo/wow/spi/store/StoreResources;Ljava/util/Set;)Lme/ahoo/wow/spi/sink/SinkConfig;
 	public static final fun of (Ljava/lang/String;Ljava/lang/String;Ljava/util/Map;Lme/ahoo/wow/spi/store/StoreResources;Ljava/util/Set;Lme/ahoo/wow/spi/store/Store;)Lme/ahoo/wow/spi/sink/SinkConfig;
+	public static final fun of (Ljava/lang/String;Ljava/lang/String;Ljava/util/Map;Lme/ahoo/wow/spi/store/StoreResources;Ljava/util/Set;Lme/ahoo/wow/spi/store/Store;Lme/ahoo/wow/spi/observation/Observer;)Lme/ahoo/wow/spi/sink/SinkConfig;
 	public fun toString ()Ljava/lang/String;
 }
 
@@ -1380,7 +1382,8 @@ public final class me/ahoo/wow/spi/sink/SinkConfig$Companion {
 	public final fun of (Ljava/lang/String;Ljava/lang/String;Ljava/util/Map;Lme/ahoo/wow/spi/store/StoreResources;)Lme/ahoo/wow/spi/sink/SinkConfig;
 	public final fun of (Ljava/lang/String;Ljava/lang/String;Ljava/util/Map;Lme/ahoo/wow/spi/store/StoreResources;Ljava/util/Set;)Lme/ahoo/wow/spi/sink/SinkConfig;
 	public final fun of (Ljava/lang/String;Ljava/lang/String;Ljava/util/Map;Lme/ahoo/wow/spi/store/StoreResources;Ljava/util/Set;Lme/ahoo/wow/spi/store/Store;)Lme/ahoo/wow/spi/sink/SinkConfig;
-	public static synthetic fun of$default (Lme/ahoo/wow/spi/sink/SinkConfig$Companion;Ljava/lang/String;Ljava/lang/String;Ljava/util/Map;Lme/ahoo/wow/spi/store/StoreResources;Ljava/util/Set;Lme/ahoo/wow/spi/store/Store;ILjava/lang/Object;)Lme/ahoo/wow/spi/sink/SinkConfig;
+	public final fun of (Ljava/lang/String;Ljava/lang/String;Ljava/util/Map;Lme/ahoo/wow/spi/store/StoreResources;Ljava/util/Set;Lme/ahoo/wow/spi/store/Store;Lme/ahoo/wow/spi/observation/Observer;)Lme/ahoo/wow/spi/sink/SinkConfig;
+	public static synthetic fun of$default (Lme/ahoo/wow/spi/sink/SinkConfig$Companion;Ljava/lang/String;Ljava/lang/String;Ljava/util/Map;Lme/ahoo/wow/spi/store/StoreResources;Ljava/util/Set;Lme/ahoo/wow/spi/store/Store;Lme/ahoo/wow/spi/observation/Observer;ILjava/lang/Object;)Lme/ahoo/wow/spi/sink/SinkConfig;
 }
 
 public abstract interface class me/ahoo/wow/spi/sink/SinkProvider {

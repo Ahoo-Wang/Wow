@@ -15,6 +15,8 @@ package me.ahoo.wow.spring.boot.transport
 
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.manifest.Manifest
+import me.ahoo.wow.runtime.health.StartChecks
+import me.ahoo.wow.spi.observation.Observer
 import me.ahoo.wow.spi.sink.Sink
 import me.ahoo.wow.spi.sink.SinkConfig
 import me.ahoo.wow.spi.sink.SinkProvider
@@ -102,6 +104,8 @@ class ProvidedSinksOpeningTest {
             Manifest(),
             beanFactory.getBeanProvider(WowProperties::class.java),
             beanFactory.getBeanProvider(HostBackends::class.java),
+            beanFactory.getBeanProvider(Observer::class.java),
+            beanFactory.getBeanProvider(StartChecks::class.java),
         )
     }
 

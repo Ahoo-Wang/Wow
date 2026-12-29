@@ -87,7 +87,8 @@ class ClickHouseDatasetBindings @InternalWowApi constructor(
     private val versionChecked = AtomicBoolean(false)
 
     private suspend fun checkServerVersionOnce() {
-        ClickHouseServerVersion.checkOnce(versionChecked, executor::serverVersion)
+        // Dataset QueryDatasetConfig.observer wiring is tracked under #11565 as a follow-up.
+        ClickHouseServerVersion.checkOnce(versionChecked, read = executor::serverVersion)
     }
 
     override fun createBinding(key: QueryDataset): QueryBackendBinding<QueryBackend> {

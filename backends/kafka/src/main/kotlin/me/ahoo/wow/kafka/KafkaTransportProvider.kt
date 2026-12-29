@@ -103,7 +103,7 @@ class KafkaTransportProvider : TransportProvider {
         val source = Closing.onFailure(listOf(admin, producer)) {
             sourceOf(options, config.settings.option(OFFSET_GAP), config.observer, admin)
         }
-        return KafkaTopicTransport(producer, source, admin, durability)
+        return KafkaTopicTransport(producer, source, admin, durability, config.name, config.observer)
     }
 
     /** [client], or, when its bootstrap servers do not resolve or are malformed, the failure that says so. */
@@ -118,6 +118,8 @@ class KafkaTransportProvider : TransportProvider {
         override val source: KafkaPartitionedSource,
         override val admin: KafkaTopicAdmin,
         private val durability: KafkaDurability,
+        private val name: String,
+        private val observer: Observer,
     ) : TopicTransport {
         private val versionChecked = AtomicBoolean(false)
 
@@ -131,7 +133,9 @@ class KafkaTransportProvider : TransportProvider {
             val otherDurability = async { durability.checkAdvisory(otherTopics, read = admin::durabilityPerTopic) }
             val brokerAutoCreate = async { durability.checkAutoCreateQuietly { admin.autoCreateTopicsEnabled() } }
             val brokerVersion = async {
-                KafkaServerVersion.checkOnce(versionChecked, KafkaDurability.CHECK_TIMEOUT) { admin.brokerVersion() }
+                KafkaServerVersion.checkOnce(versionChecked, KafkaDurability.CHECK_TIMEOUT, name, observer) {
+                    admin.brokerVersion()
+                }
             }
             durability.configured() + commandDurability.await() + otherDurability.await() +
                 brokerAutoCreate.await() + listOfNotNull(brokerVersion.await())
@@ -468,7 +472,14 @@ class KafkaTransportProvider : TransportProvider {
                     }
                 }
             }
-            return KafkaDurability(factor, minInsync, config.development, allowSingleReplica, config.key)
+            return KafkaDurability(
+                factor,
+                minInsync,
+                config.development,
+                allowSingleReplica,
+                config.key,
+                observer = config.observer,
+            )
         }
     }
 }

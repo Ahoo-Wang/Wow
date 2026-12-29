@@ -31,6 +31,9 @@ import io.mockk.mockk
 import io.mockk.verify
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.spi.Ddl
+import me.ahoo.wow.spi.observation.NodeStepFailed
+import me.ahoo.wow.spi.observation.ObservedEvent
+import me.ahoo.wow.spi.observation.Observer
 import me.ahoo.wow.spi.store.StoreConfig
 import org.bson.BsonDocument
 import org.bson.Document
@@ -185,5 +188,31 @@ class MongoServerVersionTest {
         storeEvents.filter { it.level == Level.WARN }.size.assert().isEqualTo(1)
         storeEvents.single { it.level == Level.WARN }.formattedMessage.assert().contains("main").contains("6.0.14")
         verify(exactly = 1) { storeDb.runCommand(Document("buildInfo", 1)) }
+    }
+
+    @Test
+    fun `failing MongoStore version probe emits NodeStepFailed with class name only`() {
+        val seen = mutableListOf<NodeStepFailed>()
+        val observer = object : Observer {
+            override fun observed(event: ObservedEvent) {
+                if (event is NodeStepFailed) seen += event
+            }
+        }
+        val (client, bounded) = mockBuildInfoClient(Document("version", "7.0.0"))
+        every { bounded.runCommand(Document("buildInfo", 1)) } throws MongoCommandException(
+            BsonDocument(),
+            ServerAddress("secret-mongo.internal", 27017),
+        )
+        val store = MongoStore(
+            StoreConfig.of("primary", "mongo", ddl = Ddl.NONE, development = true, observer = observer),
+            client,
+            "wow",
+            sharding = MongoSharding.NONE,
+            operationTimeout = 3.seconds,
+        )
+        store.checkServerVersionOnce()
+        seen.assert().containsExactly(
+            NodeStepFailed(NodeStepFailed.Step.SERVER_VERSION, "primary", MongoCommandException::class.java.name),
+        )
     }
 }

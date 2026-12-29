@@ -215,7 +215,7 @@ internal class PostgresStore(
     private val versionChecked = AtomicBoolean(false)
 
     internal fun checkServerVersionOnce() {
-        PostgresServerVersion.checkOnce(versionChecked, timed, name)
+        PostgresServerVersion.checkOnce(versionChecked, timed, name, config.observer)
     }
 
     private fun <P : Any> opened(port: P, createSchema: () -> Unit): Opened<P> = Opened.of(port) {
@@ -233,8 +233,13 @@ internal class PostgresStore(
         facts(checkpointStore, checkpointStore::createSchema)
 
     override fun openLeases(): Opened<LeaseStore> =
-        PostgresLeaseStore(timed, clock = config.clock, ddl = ddl, operationTimeout = operationTimeout)
-            .let { facts(it, it::createSchema) }
+        PostgresLeaseStore(
+            timed,
+            clock = config.clock,
+            ddl = ddl,
+            operationTimeout = operationTimeout,
+            observer = config.observer,
+        ).let { facts(it, it::createSchema) }
 
     override fun openLedger(): Opened<FailureLedger> =
         PostgresFailureLedger(timed, service = config.service, ddl = ddl).let { facts(it, it::createSchema) }
@@ -259,7 +264,7 @@ internal class PostgresStore(
     }
 
     override fun openLog(context: String, partitions: Int): Opened<EventLog> =
-        PostgresEventLog(timed, context, partitions, options = logOptions)
+        PostgresEventLog(timed, context, partitions, options = logOptions, observer = config.observer)
             .also { logs[context] = it }.let { facts(it, it::createSchema) }
 
     /** The table that tells a crash is made with the snapshots a crash may lose: a store that covers none has none. */

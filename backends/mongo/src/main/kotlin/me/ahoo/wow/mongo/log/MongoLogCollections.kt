@@ -53,6 +53,7 @@ import me.ahoo.wow.mongo.mongo
 import me.ahoo.wow.spi.Ddl
 import me.ahoo.wow.spi.access.AccessWalk
 import me.ahoo.wow.spi.log.Partitioner
+import me.ahoo.wow.spi.observation.Observer
 import me.ahoo.wow.spi.schema.EnsuredOnce
 import org.bson.Document
 import org.bson.conversions.Bson
@@ -118,6 +119,8 @@ internal class MongoLogCollections(
     private val sharded: Boolean,
     /** How long an append may take, in milliseconds: the bound each attempt of its stream's write carries. */
     val appendMillis: Long,
+    /** The node's observer, told when the spread of a new collection over the shards is refused. */
+    private val observer: Observer = Observer.NONE,
 ) {
     /** The aggregate collections whose creation and registration this log has made sure of, each once. */
     private val ensured = EnsuredOnce<String, AggregateCollection>()
@@ -244,7 +247,7 @@ internal class MongoLogCollections(
         if (sharded) {
             // Sharded by partition, in about two contiguous ranges a shard, spread while the collection is new; the
             // claims by the request.
-            MongoShards.shardLog(client, database, log, partitions)
+            MongoShards.shardLog(client, database, log, partitions, observer)
             MongoShards.shardClaims(client, database, collection.claims)
         } else if (ddl.checks) {
             MongoShards.checkLog(log)

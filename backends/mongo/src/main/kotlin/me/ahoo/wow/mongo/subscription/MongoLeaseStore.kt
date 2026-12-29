@@ -35,7 +35,10 @@ import me.ahoo.wow.mongo.conditionalUpsert
 import me.ahoo.wow.mongo.mapClosing
 import me.ahoo.wow.mongo.mongo
 import me.ahoo.wow.spi.Ddl
+import me.ahoo.wow.spi.Fatals
 import me.ahoo.wow.spi.VirtualThreads
+import me.ahoo.wow.spi.observation.NodeStepFailed
+import me.ahoo.wow.spi.observation.Observer
 import me.ahoo.wow.spi.subscription.ExpiredMembers
 import me.ahoo.wow.spi.subscription.Lease
 import me.ahoo.wow.spi.subscription.LeaseGroup
@@ -89,6 +92,8 @@ class MongoLeaseStore(
     private val operationTimeout: Duration = MongoTimeouts.OPERATION,
     /** The version of Wow the member records carry: this node's ([WowVersion.CURRENT]); a test's own. */
     private val wowVersion: String? = WowVersion.CURRENT,
+    /** The node's observer, told when the member records long expired cannot be deleted. */
+    private val observer: Observer = Observer.NONE,
 ) : LeaseStore {
     private val database = MongoDatabases.of(client, databaseName, operationTimeout)
     private val leases: MongoCollection<Document> = database.getCollection(LEASES)
@@ -221,13 +226,16 @@ class MongoLeaseStore(
     /**
      * Deletes the member records of [membership] of [service] that expired before [before] ([LeaseStore.heartbeat]),
      * on [timed], within what is left of the heartbeat's bound and at most a quarter of its TTL. A delete that fails or
-     * times out is given up, logged at DEBUG: the heartbeat has written its record, and the next due heartbeat deletes
-     * them.
+     * times out is given up, told to [observer] and logged at DEBUG: the heartbeat has written its record, and the next
+     * due heartbeat deletes them.
      */
     private fun deleteExpired(service: String, membership: String, before: Long, timed: MongoCollection<Document>) {
         try {
             timed.deleteMany(Filters.and(membershipFilter(service, membership), Filters.lt(EXPIRES_AT, before)))
         } catch (failure: MongoException) {
+            Fatals.fatalIn(failure)?.let { throw it }
+            val target = if (membership.isEmpty()) service else "$service/$membership"
+            observer.observed(NodeStepFailed.of(NodeStepFailed.Step.LEASE_CLEANUP, target, failure))
             log.debug(
                 "Deleting the member records of {} [{}] expired before {} failed; a later heartbeat will.",
                 service,
