@@ -1,6 +1,6 @@
 ---
 name: "wow-develop"
-description: "Build, review, debug or explain Wow V10 services in downstream Kotlin code with me.ahoo.wow imports, wow-* dependencies or Wow requests: aggregates, rejections, sagas, projections, reactors, failures, tests, Spring Boot hosting; findings, merge readiness; root cause, fixed when authorized. Includes first adoption. Not the Wow framework repository, generic DDD/CQRS, 9.x services (the v9 plugin), or 9.x-to-V10 migration (wow-migrate)."
+description: "Build, review, debug or explain Wow V10 services in downstream Kotlin code with me.ahoo.wow imports, wow-* dependencies or Wow requests: aggregates, rejections, sagas, projections, reactors, tests, Spring Boot hosting; findings, merge readiness; root cause and authorized fixes. Includes first adoption. Not Wow's repo, generic DDD/CQRS, 9.x, migration (wow-migrate), or cluster operations (wow-operate)."
 ---
 
 # Develop, Review and Diagnose Wow V10 Services
@@ -14,6 +14,7 @@ Use only for a downstream application that builds, or is adopting, Wow V10. Requ
 - **The Wow framework repository and its modules.**
 - **A 9.x service** (`wow-spring-boot-starter`, `wow-core`, `@StatelessSaga`, `@EventProcessor`, `CommandGateway.sendAndWait`, `wow-metadata.json`): say it is 9.x and that the 9.x Skills ship on the `v9` branch's plugin; do not apply V10 APIs to it.
 - **A 9.x service moving to V10**, its data or its cut-over: `wow-migrate`.
+- **Deployed-cluster operations without domain code changes** — Ops Console / parked-ledger handling, rolling upgrades, snapshot rebuilds, access walks, backend triage, scaling and alerting runbooks: `wow-operate`.
 - **TypeScript code** calling a service: `wow-client`. **Data answers** from a running service: `wow-data-query`. **Views**: `wow-view-definition`, `wow-view-host`.
 - Checkout-wide markers, negated or comparative mentions, release or build tooling, dashboards, and generic Kotlin, Java, Spring, Reactor, DDD, CQRS or Event Sourcing vocabulary.
 
@@ -65,6 +66,15 @@ Load the one reference the job needs first, a second only when the task crosses 
 - A change to an event, a command, a rejection code or the state's shape is a contract change: the service module's `check` compares the Manifest with its baseline and fails on a break, and on any change the baseline does not record yet. Do not update the baseline to silence it without the user's decision.
 - Use the assertion style of the module; Kotlin Wow tests use `me.ahoo.test.asserts.assert` and `.assert()`.
 - Guides: https://wow.ahoo.me/guide/ for the target's version; examples in the Wow repository: `examples/quickstart` (one aggregate, its spec and server test) and `examples/eshop` (five services, sagas across contexts, end-to-end tests).
+
+## Related Skills
+
+- `$wow-operate`: deployed-cluster operations, Ops Console and parked-ledger actions, rolling upgrades, snapshot rebuilds, access walks, backend triage, scaling and alerting runbooks.
+- `$wow-migrate`: migrating 9.x services, configs, clients, data and cut-overs to V10.
+- `$wow-client`: TypeScript clients generated from the Manifest, command waits, queries, streams, React hooks and CoSec auth.
+- `$wow-data-query`: answering business questions with live read-only data from a running service.
+- `$wow-view-definition`: view-engine `defineView` definitions, capability snapshots, wordings, system views and dashboards.
+- `$wow-view-host`: wiring the view engine into a host app (data sources, datasets, view store, `ViewHost`, routes, actions).
 
 ## When this Skill is wrong
 

@@ -18,7 +18,7 @@ The problem's `code` in the response (`application/problem+json`) or in the comm
 
 | Symptom | First suspects | Evidence to collect |
 | --- | --- | --- |
-| 504 `wow.wait.timeout` | The command may have committed: the wait ran out at a later stage. The problem carries the last stage reached. A slow or parked subscription on a `handled(...)` plan; a snapshot subscription behind | The last stage in the problem; the aggregate's state read (`GET …/{id}/state`); subscription lag and parked entries (`/wow/ops/parked`, health `/actuator/health/wow`) |
+| 504 `wow.wait.timeout` | The command may have committed: the wait ran out at a later stage. The problem carries the last stage reached. A slow or parked subscription on a `handled(...)` plan; a snapshot subscription behind | The last stage in the problem; the aggregate's state read (`GET …/{id}/state`); subscription lag and parked entries (`/wow/ops/subscriptions`, `/wow/ops/parked`, health `/actuator/health/wow`) |
 | 500 `wow.subscription.parked` | A subscription on the wait chain parked the aggregate. The command has committed, or is held and may still run: never send it again as a new request | The parked entry: subscription, version, reason; the handler's log at that time |
 | 500 `wow.aggregate.history-incomplete` | The aggregate's event log lost a version or holds one twice | The aggregate ref and version in `detail`, the node's `NonContiguousHistoryException` error log, and event-log storage integrity; nothing was committed |
 | 409 `wow.aggregate.version-mismatch` (412 with `If-Match`) | The caller's expected version is stale | The request's `If-Match` and the current version |
@@ -36,7 +36,7 @@ The problem's `code` in the response (`application/problem+json`) or in the comm
 | A handler never runs | Subscription start (`end` for a reactor or saga of the own log), wrong `aggregates`, a typed handler parked on an event at a revision its contract does not declare (the parked entry names both revisions), no Kafka for another context | The subscription's start, checkpoint and the Manifest's `subscriptions` |
 | Startup fails: unknown `wow.*` key | A typo or a key of another version | The configuration metadata of the pinned version |
 | Startup fails: `Node … has no command transport …` | A saga sends to another context without Kafka | `wow-kafka` and its keys, or `wow.transport` locally |
-| A state read shows an old state | Read before the snapshot caught up | `?minVersion=<the command result's version>`, or a `snapshot` wait |
+| A state read shows an old state | Read before the snapshot caught up, older-shape snapshots (`stateRevision` not raised), or post-restore `SnapshotAudit` in flight | The response's `Wow-Freshness` header (`rebuilding`, `behind`, `unknown`), `?minVersion=<the command result's version>`, or a `snapshot` wait; for apart stores after a restore, check audit logs and parked log-absent rows (`retract` repairs ahead rows, never auto-deletes absent ones) |
 
 ## Read-only evidence
 

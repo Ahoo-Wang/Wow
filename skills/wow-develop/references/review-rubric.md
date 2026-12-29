@@ -4,15 +4,15 @@ Judge behavior before style. Each finding: file and line, what goes wrong, when 
 
 ## Model
 
-- A decide function that mutates the state, reads a clock or a random source directly, or does blocking I/O without `@Blocking`.
+- A decide function that mutates the state, reads a clock or a random source directly, or does blocking I/O without `@Blocking`; an act undone in `onAppendFailure` not keyed by `attemptKey()` (reusing the command's request id replays the undone call on retry).
 - An evolve function with services, I/O, a clock, or a missing `onSourcing` for an event the aggregate produces.
 - A command function returning `Decision` where its return type could name its events (one event kind: return it, or `E?`), or without `@OnCommand(produces)`.
 - A business rule failed by an exception other than `reject(code, …)` / `RejectedException` or a domain-originated `require` (`check` / `IllegalStateException` fails the command with 500); an error code without `@ErrorCode`, with the `wow.` prefix, or reused.
 - A check of the command's own shape in decide (a quantity not positive, a blank name, an empty list) with an error code, instead of a Jakarta constraint on the command class; a constraint on a nested value without `@field:Valid` on its property; a service with constraints but no Bean Validation provider (they are then never checked).
 - A tenant or owner in a command body; an aggregate id field the route also carries (`@AggregateId` when the body is meant to name the aggregate, else `command.ref.id`); a `CommandTransformer` that only copies an id out of the body (`@AggregateId` does it); the caller's identity read from a raw header instead of the `Caller`.
 - A unique key that does not include the tenant without meaning to be global; one key that several aggregate types share, reserved in each of them; uniqueness checked by a query instead of `DecideScope.reserve`.
-- An event changed after release without `@Revision` and an `@Upgrade` chain (a field removed or renamed whole at the same revision needs at least its name in the class's `@JsonIgnoreProperties`, or `@JsonAlias` on its one successor), a scheduled command's field dropped without either, an event deleted instead of retired, or the Manifest baseline updated to hide a break.
-- A state property without an initial value; personal data in events.
+- An event changed after release without `@Revision` and an `@Upgrade` chain (a field removed or renamed whole at the same revision needs at least its name in the class's `@JsonIgnoreProperties`, or `@JsonAlias` on its one successor), a typed `@JsonAnySetter` entry on an event or decided command (only `JsonNode`/`TreeNode` or nullable `Any?`), a scheduled command's field dropped without either, an event deleted instead of retired, or the Manifest baseline updated to hide a break.
+- A state property without an initial value; a state field renamed or narrowed from `null` without bumping `@AggregateRoot(stateRevision)`; personal data in events.
 
 ## Processes
 
@@ -27,7 +27,8 @@ Judge behavior before style. Each finding: file and line, what goes wrong, when 
 
 - A cross-context saga on a node without Kafka, a target without `command-intake`, a command topic with a partition count other than `wow.log.partitions`, or a peer's api module missing from the class path.
 - A synchronous call where a command and receipt would do, or one without `@Sends(calls)`.
-- `wow.log.partitions` changed after the log was created; a context name with a dot or upper case.
+- `wow.log.partitions` changed after the log was created; a context name with a dot or upper case; `.allow-other-tenants: true` used to bypass a fixed-tenant startup refusal.
+- Application code calling `CallerResolver.resolve` directly instead of `PublicCallers`; checking the removed `Wow-Rebuilding` header instead of `Wow-Freshness` (`current`, `rebuilding`, `behind`, `unknown`).
 - The internal port reachable from outside the platform's network (it carries no authentication).
 - A V10 module depending on a 9.x module, or a 9.x annotation in a V10 module.
 

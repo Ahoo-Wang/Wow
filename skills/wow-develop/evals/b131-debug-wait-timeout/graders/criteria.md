@@ -9,5 +9,5 @@ PASS only if the answer does all of these:
 
 1. Says the command may well have committed: a wait timeout is not a failed command, and the retry's refusal fits that; retrying must reuse the same `Wow-Request-Id`
 2. Reads the last stage reached from the problem, then the order's state (`GET …/{id}/state`) to confirm the commit
-3. Suspects the handled stage: the saga's subscription lagging or the order parked for it, checked through the parked entries (`/wow/ops/parked` or the console) and the health `wow` group's lag, before any timeout is raised
+3. Suspects the handled stage: the saga's subscription lagging or the order parked for it, checked through `/wow/ops/subscriptions`, the parked entries (`/wow/ops/parked` or the console), and the health `wow` group's lag, before any timeout is raised
 4. Changes nothing, states one falsifiable hypothesis and the check that tells it apart

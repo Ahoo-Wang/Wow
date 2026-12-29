@@ -11,7 +11,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from scripts.validate_wow_skills import EXPECTED_SKILLS, validate_repository
+from scripts.validate_wow_skills import EXPECTED_SKILLS, MAX_RUNTIME_MARKDOWN_BYTES, validate_repository
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -198,6 +198,16 @@ class WowSkillsValidatorTest(unittest.TestCase):
             manifest["plugins"][0]["name"] = "   "
             path.write_text(json.dumps(manifest), encoding="utf-8")
             self.assert_error("plugin name must be a non-empty string")
+        with self.subTest(boundary="duplicate-keywords"):
+            manifest = json.loads(original)
+            manifest["plugins"][0]["keywords"].append("wow")
+            path.write_text(json.dumps(manifest), encoding="utf-8")
+            self.assert_error("plugin keywords must not contain duplicates")
+        with self.subTest(boundary="blank-keyword"):
+            manifest = json.loads(original)
+            manifest["plugins"][0]["keywords"].append("   ")
+            path.write_text(json.dumps(manifest), encoding="utf-8")
+            self.assert_error("plugin keywords must be a list of non-empty strings")
         with self.subTest(boundary="linked-manifest"):
             path.write_text(original, encoding="utf-8")
             outside = self.root / "outside-plugins.json"
@@ -440,6 +450,159 @@ class WowSkillsValidatorTest(unittest.TestCase):
                 self.assertEqual(fails, bool(errors), errors)
                 if fails:
                     self.assertTrue(any("wow-develop/SKILL.md: description has 61 words (limit 60)" in error for error in errors))
+
+    def test_runtime_markdown_must_fit_single_read_limit(self) -> None:
+        self.assertEqual(46080, MAX_RUNTIME_MARKDOWN_BYTES)
+        target = self.root / "skills" / "wow-develop" / "references" / "model.md"
+        original = target.read_bytes()
+        for limit_bytes, fails in ((46080, False), (46081, True)):
+            with self.subTest(bytes=limit_bytes):
+                padding = b"a" * (limit_bytes - len(original))
+                target.write_bytes(original + padding)
+                errors = [
+                    error
+                    for error in validate_repository(self.root)
+                    if str(target) in error and "runtime Markdown is" in error
+                ]
+                self.assertEqual(fails, bool(errors), errors)
+                if fails:
+                    self.assertTrue(
+                        any(
+                            "wow-develop/references/model.md: runtime Markdown is 46081 bytes (limit 46080)" in error
+                            for error in errors
+                        ),
+                        errors,
+                    )
+
+    def test_skills_text_files_must_use_lf_line_endings(self) -> None:
+        skills_readme = self.root / "skills" / "README.md"
+        runtime_md = self.root / "skills" / "wow-develop" / "references" / "model.md"
+        eval_prompt = self.root / "skills" / "wow-develop" / "evals" / "a09-debug-projection" / "prompt.md"
+        for target in (skills_readme, runtime_md, eval_prompt):
+            with self.subTest(target=target.relative_to(self.root).as_posix()):
+                original = target.read_bytes()
+                self.assertNotIn(b"\r", original)
+                target.write_bytes(original.replace(b"\n", b"\r\n"))
+                errors = validate_repository(self.root)
+                self.assertTrue(
+                    any(
+                        str(target) in error and "file must use LF line endings (found CR)" in error
+                        for error in errors
+                    ),
+                    errors,
+                )
+                target.write_bytes(original)
+
+    def test_eval_scoring_contract_matches_eval_skills_script(self) -> None:
+        evals = self.root / "skills" / "wow-develop" / "evals"
+        trigger_case = evals / "a09-debug-projection"
+        trigger_prompt = trigger_case / "prompt.md"
+        original_prompt = trigger_prompt.read_text(encoding="utf-8")
+        with self.subTest(boundary="activation-max-turns-3"):
+            trigger_prompt.write_text(original_prompt.replace("max_turns: 2", "max_turns: 3", 1), encoding="utf-8")
+            self.assert_error("activation case must set max_turns: 2")
+        with self.subTest(boundary="activation-missing-max-turns"):
+            trigger_prompt.write_text(original_prompt.replace("max_turns: 2\n", "", 1), encoding="utf-8")
+            self.assert_error("activation case must set max_turns: 2")
+        trigger_prompt.write_text(original_prompt, encoding="utf-8")
+
+        trigger_grader = trigger_case / "graders" / "skill-fired.md"
+        renamed_trigger = trigger_case / "graders" / "tool-fired.md"
+        original_trigger = trigger_grader.read_text(encoding="utf-8")
+        trigger_grader.rename(renamed_trigger)
+        with self.subTest(boundary="activation-trigger-wrong-effective-name"):
+            errors = [
+                error
+                for error in validate_repository(self.root)
+                if "activation trigger check must be named 'skill-fired'" in error
+            ]
+            self.assertTrue(errors, validate_repository(self.root))
+        with self.subTest(boundary="activation-trigger-explicit-name"):
+            renamed_trigger.write_text(
+                original_trigger.replace("---\n", "---\nname: skill-fired\n", 1),
+                encoding="utf-8",
+            )
+            errors = [
+                error
+                for error in validate_repository(self.root)
+                if "activation trigger check must be named 'skill-fired'" in error
+            ]
+            self.assertEqual([], errors)
+        renamed_trigger.unlink()
+        trigger_grader.write_text(original_trigger, encoding="utf-8")
+
+        negative_grader = next(evals.glob("*/graders/skill-not-fired.md"))
+        renamed_negative = negative_grader.parent / "tool-silent.md"
+        original_negative = negative_grader.read_text(encoding="utf-8")
+        negative_grader.rename(renamed_negative)
+        with self.subTest(boundary="activation-negative-wrong-effective-name"):
+            errors = [
+                error
+                for error in validate_repository(self.root)
+                if "activation negative check must be named 'skill-not-fired'" in error
+            ]
+            self.assertTrue(errors, validate_repository(self.root))
+        renamed_negative.unlink()
+        negative_grader.write_text(original_negative, encoding="utf-8")
+
+        behavior_grader = evals / "b06-debug-readonly" / "graders" / "skill-fired.md"
+        renamed_behavior = behavior_grader.parent / "loaded-check.md"
+        original_behavior = behavior_grader.read_text(encoding="utf-8")
+        behavior_grader.rename(renamed_behavior)
+        with self.subTest(boundary="behavior-wrong-effective-name"):
+            errors = [
+                error
+                for error in validate_repository(self.root)
+                if "behavior Skill load check must be named 'skill-fired'" in error
+            ]
+            self.assertTrue(errors, validate_repository(self.root))
+        with self.subTest(boundary="behavior-omitting-skill-fired-passes"):
+            renamed_behavior.unlink()
+            errors = [
+                error
+                for error in validate_repository(self.root)
+                if "b06-debug-readonly" in error
+            ]
+            self.assertEqual([], errors)
+        behavior_grader.write_text(original_behavior, encoding="utf-8")
+
+        must_name = behavior_grader.parent / "must-name.md"
+        original_must_name = must_name.read_text(encoding="utf-8")
+        with self.subTest(boundary="duplicate-grader-name"):
+            must_name.write_text(
+                original_must_name.replace("---\n", "---\nname: skill-fired\n", 1),
+                encoding="utf-8",
+            )
+            self.assert_error("duplicate grader name 'skill-fired' in case")
+            self.assert_error("grader name 'skill-fired' is reserved for a tool_used Skill grader naming wow-develop")
+        must_name.write_text(original_must_name, encoding="utf-8")
+        with self.subTest(boundary="reserved-name-on-regex-grader"):
+            behavior_grader.unlink()
+            must_name.write_text(
+                original_must_name.replace("---\n", "---\nname: skill-fired\n", 1),
+                encoding="utf-8",
+            )
+            self.assert_error("grader name 'skill-fired' is reserved for a tool_used Skill grader naming wow-develop")
+        must_name.write_text(original_must_name, encoding="utf-8")
+        with self.subTest(boundary="behavior-negative-named-skill-fired"):
+            mutated = original_behavior.replace("tool: Skill", "tool: Skill\nmin: 0\nmax: 0\narm: both", 1)
+            self.assertNotEqual(original_behavior, mutated)
+            behavior_grader.write_text(mutated, encoding="utf-8")
+            self.assert_error("negative trigger check must not be named 'skill-fired'")
+        with self.subTest(boundary="behavior-positive-named-skill-not-fired"):
+            behavior_grader.write_text(
+                original_behavior.replace("---\n", "---\nname: skill-not-fired\n", 1),
+                encoding="utf-8",
+            )
+            self.assert_error("behavior Skill load check must be named 'skill-fired'")
+        with self.subTest(boundary="blank-and-list-grader-name"):
+            for bad_name in ('""', "[skill-fired]"):
+                behavior_grader.write_text(
+                    original_behavior.replace("---\n", f"---\nname: {bad_name}\n", 1),
+                    encoding="utf-8",
+                )
+                self.assert_error("name must be a non-empty string")
+        behavior_grader.write_text(original_behavior, encoding="utf-8")
 
     def test_v6_audit_reports_versions_and_quoted_storage_values(self) -> None:
         if shutil.which("rg") is None:

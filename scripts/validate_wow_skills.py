@@ -57,6 +57,8 @@ FILESYSTEM_SUFFIXES = {
 }
 # A description is read on every turn to pick a skill; past this it fails.
 DESCRIPTION_MAX_WORDS = 60
+# Single-read ceiling for runtime Markdown files (45 KiB).
+MAX_RUNTIME_MARKDOWN_BYTES = 45 * 1024
 # An installed Skill has no other way back to this repository.
 REPORT_LINK = "https://github.com/Ahoo-Wang/Wow/issues/new?template=skill.md"
 # `claude plugin eval` suites: evals/<case>/prompt.md + graders/*.md.
@@ -174,12 +176,31 @@ def _scalar(raw: str, source: Path, line: int, errors: list[str]) -> str | None:
     return parsed
 
 
-def _frontmatter(path: Path, errors: list[str]) -> tuple[dict[str, str], str]:
+def _read_utf8_lf(path: Path, errors: list[str]) -> str | None:
     try:
-        text = path.read_text(encoding="utf-8")
+        raw = path.read_bytes()
+        text = raw.decode("utf-8")
     except (OSError, UnicodeError) as exc:
         errors.append(f"{path}: cannot read UTF-8 text: {exc}")
+        return None
+    if b"\r" in raw:
+        errors.append(f"{path}: file must use LF line endings (found CR)")
+    return text
+
+
+def _validate_runtime_markdown_size(source: Path, text: str, errors: list[str]) -> None:
+    size = len(text.encode("utf-8"))
+    if size > MAX_RUNTIME_MARKDOWN_BYTES:
+        errors.append(
+            f"{source}: runtime Markdown is {size} bytes (limit {MAX_RUNTIME_MARKDOWN_BYTES})"
+        )
+
+
+def _frontmatter(path: Path, errors: list[str]) -> tuple[dict[str, str], str]:
+    text = _read_utf8_lf(path, errors)
+    if text is None:
         return {}, ""
+    _validate_runtime_markdown_size(path, text, errors)
 
     lines = text.splitlines()
     if not lines or lines[0] != "---":
@@ -247,11 +268,10 @@ def _validate_openai_yaml(skill_dir: Path, errors: list[str]) -> None:
     if agents_dir.is_symlink() or path.is_symlink() or not _contained(path, skill_dir):
         errors.append(f"{path}: agents and openai.yaml must stay inside the Skill and must not be links")
         return
-    try:
-        lines = path.read_text(encoding="utf-8").splitlines()
-    except (OSError, UnicodeError) as exc:
-        errors.append(f"{path}: cannot read UTF-8 text: {exc}")
+    text = _read_utf8_lf(path, errors)
+    if text is None:
         return
+    lines = text.splitlines()
 
     content = [(index, line) for index, line in enumerate(lines, start=1) if line.strip()]
     if not content or content[0][1] != "interface:":
@@ -341,25 +361,27 @@ def _validate_resources(skill_dir: Path, body: str, errors: list[str]) -> None:
     for directory in ("references", "assets"):
         document_root = skill_dir / directory
         if document_root.is_dir() and not document_root.is_symlink() and _contained(document_root, skill_dir):
-            for path in sorted(document_root.rglob("*.md")):
-                if path.is_symlink() or not _contained(path, skill_dir):
+            for path in sorted(document_root.rglob("*")):
+                if path.is_symlink() or not path.is_file() or not _contained(path, skill_dir):
                     continue
-                try:
-                    documents.append((path, path.read_text(encoding="utf-8")))
-                except (OSError, UnicodeError) as exc:
-                    errors.append(f"{path}: cannot read UTF-8 text: {exc}")
+                text = _read_utf8_lf(path, errors)
+                if text is None:
+                    continue
+                if path.suffix == ".md":
+                    _validate_runtime_markdown_size(path, text, errors)
+                documents.append((path, text))
     script_root = skill_dir / "scripts"
     if script_root.is_dir() and not script_root.is_symlink() and _contained(script_root, skill_dir):
         for path in sorted(script_root.rglob("*")):
             if path.is_symlink() or not path.is_file() or not _contained(path, skill_dir):
                 continue
-            try:
-                lines = path.read_text(encoding="utf-8").splitlines()
-                if lines and lines[0].startswith("#!"):
-                    lines = lines[1:]
-                _validate_script_text(path, "\n".join(lines), errors)
-            except (OSError, UnicodeError) as exc:
-                errors.append(f"{path}: cannot read UTF-8 text: {exc}")
+            text = _read_utf8_lf(path, errors)
+            if text is None:
+                continue
+            lines = text.splitlines()
+            if lines and lines[0].startswith("#!"):
+                lines = lines[1:]
+            _validate_script_text(path, "\n".join(lines), errors)
     for source, text in documents:
         _validate_runtime_text(source, text, errors)
 
@@ -380,9 +402,9 @@ def _eval_value(raw: str) -> str | list[str]:
     return value
 
 
-def _eval_frontmatter(path: Path) -> tuple[dict[str, str | list[str]], str]:
+def _parse_eval_frontmatter(text: str) -> tuple[dict[str, str | list[str]], str]:
     """The frontmatter and body of an eval prompt.md or grader; raises ValueError when malformed."""
-    lines = path.read_text(encoding="utf-8").splitlines()
+    lines = text.splitlines()
     if not lines or lines[0] != "---":
         raise ValueError("frontmatter must start with ---")
     try:
@@ -401,6 +423,17 @@ def _eval_frontmatter(path: Path) -> tuple[dict[str, str | list[str]], str]:
             raise ValueError(f"line {number}: duplicate key {key!r}")
         values[key] = _eval_value(raw)
     return values, "\n".join(lines[closing + 1 :]).strip()
+
+
+def _read_eval_frontmatter(path: Path, errors: list[str]) -> tuple[dict[str, str | list[str]], str] | None:
+    text = _read_utf8_lf(path, errors)
+    if text is None:
+        return None
+    try:
+        return _parse_eval_frontmatter(text)
+    except ValueError as exc:
+        errors.append(f"{path}: {exc}")
+        return None
 
 
 def _validate_suite(skill_dir: Path, errors: list[str]) -> None:
@@ -438,25 +471,24 @@ def _validate_suite(skill_dir: Path, errors: list[str]) -> None:
                 errors.append(f"{entry}: eval case links are not allowed")
         prompt = case_dir / "prompt.md"
         tags: list[str] = []
+        prompt_data: dict[str, str | list[str]] = {}
         if not prompt.is_file():
             errors.append(f"{prompt}: missing")
         else:
-            try:
-                data, body = _eval_frontmatter(prompt)
-            except (OSError, UnicodeError, ValueError) as exc:
-                errors.append(f"{prompt}: {exc}")
-            else:
-                for key in sorted(set(data) - PROMPT_KEYS):
+            parsed_prompt = _read_eval_frontmatter(prompt, errors)
+            if parsed_prompt is not None:
+                prompt_data, body = parsed_prompt
+                for key in sorted(set(prompt_data) - PROMPT_KEYS):
                     errors.append(f"{prompt}: unknown key {key}")
-                if "name" in data and data["name"] != case_dir.name:
-                    errors.append(f"{prompt}: name {data['name']!r} must match directory {case_dir.name!r}")
+                if "name" in prompt_data and prompt_data["name"] != case_dir.name:
+                    errors.append(f"{prompt}: name {prompt_data['name']!r} must match directory {case_dir.name!r}")
                 for key in POSITIVE_INTEGER_KEYS:
-                    if key in data and not (isinstance(data[key], str) and re.fullmatch(r"[1-9]\d*", data[key])):
+                    if key in prompt_data and not (isinstance(prompt_data[key], str) and re.fullmatch(r"[1-9]\d*", prompt_data[key])):
                         errors.append(f"{prompt}: {key} must be a positive integer")
                 for key in ("tags", "allowed_tools"):
-                    if key in data and not isinstance(data[key], list):
+                    if key in prompt_data and not isinstance(prompt_data[key], list):
                         errors.append(f"{prompt}: {key} must be a list")
-                raw_tags = data.get("tags", [])
+                raw_tags = prompt_data.get("tags", [])
                 tags = raw_tags if isinstance(raw_tags, list) else []
                 if not body:
                     errors.append(f"{prompt}: prompt body is empty")
@@ -465,6 +497,8 @@ def _validate_suite(skill_dir: Path, errors: list[str]) -> None:
             errors.append(f"{prompt}: tags must hold exactly one of {', '.join(sorted(SUITE_TAGS))}")
         else:
             counts[suites[0]] += 1
+            if suites[0] == "activation" and prompt_data.get("max_turns") != "2":
+                errors.append(f"{prompt}: activation case must set max_turns: 2")
 
         graders_dir = case_dir / "graders"
         graders = sorted(graders_dir.glob("*.md")) if graders_dir.is_dir() and not graders_dir.is_symlink() else []
@@ -472,18 +506,28 @@ def _validate_suite(skill_dir: Path, errors: list[str]) -> None:
             errors.append(f"{graders_dir}: needs at least one grader")
         case_fires = case_negatives = 0
         scored = False
+        seen_grader_names: set[str] = set()
         for grader in graders:
-            try:
-                data, body = _eval_frontmatter(grader)
-            except (OSError, UnicodeError, ValueError) as exc:
-                errors.append(f"{grader}: {exc}")
+            parsed_grader = _read_eval_frontmatter(grader, errors)
+            if parsed_grader is None:
                 continue
+            data, body = parsed_grader
             kind = data.get("type")
             if kind not in GRADER_TYPES:
                 errors.append(f"{grader}: unknown grader type {kind!r}")
                 continue
             for key in sorted(set(data) - GRADER_COMMON_KEYS - GRADER_KEYS[kind]):
                 errors.append(f"{grader}: unknown key {key} for a {kind} grader")
+            raw_name = data.get("name")
+            if "name" in data and (not isinstance(raw_name, str) or not raw_name.strip()):
+                errors.append(f"{grader}: name must be a non-empty string")
+            effective_name = raw_name if isinstance(raw_name, str) and raw_name.strip() else grader.stem
+            if effective_name in seen_grader_names:
+                errors.append(
+                    f"{grader}: duplicate grader name {effective_name!r} in case "
+                    "(scripts/eval-skills.mjs looks up graders by name)"
+                )
+            seen_grader_names.add(effective_name)
             arm = data.get("arm")
             if arm is not None and arm not in GRADER_ARMS:
                 errors.append(f"{grader}: unknown arm {arm!r} (use {' or '.join(sorted(GRADER_ARMS))})")
@@ -500,7 +544,12 @@ def _validate_suite(skill_dir: Path, errors: list[str]) -> None:
                     errors.append(f"{grader}: flags must be JavaScript regex flags (dgimsuvy), got {flags!r}")
             if kind in {"llm", "regex"}:
                 scored = True
-            if kind == "tool_used" and data.get("tool") == "Skill" and own_skill.search(str(data.get("input_match", ""))):
+            is_own_skill_check = (
+                kind == "tool_used"
+                and data.get("tool") == "Skill"
+                and own_skill.search(str(data.get("input_match", ""))) is not None
+            )
+            if is_own_skill_check:
                 if data.get("max") == "0":
                     case_negatives += 1
                     # Only the skill under test is loaded, so "it did not load" is the
@@ -511,8 +560,32 @@ def _validate_suite(skill_dir: Path, errors: list[str]) -> None:
                             f"{grader}: a negative trigger check must set `arm: both`, "
                             "or `--ablation with-without` leaves it unscored"
                         )
+                    if "activation" in suites and effective_name != "skill-not-fired":
+                        errors.append(
+                            f"{grader}: activation negative check must be named 'skill-not-fired', "
+                            f"got {effective_name!r} (scripts/eval-skills.mjs looks up that name)"
+                        )
+                    elif effective_name == "skill-fired":
+                        errors.append(
+                            f"{grader}: negative trigger check must not be named 'skill-fired' "
+                            "(scripts/eval-skills.mjs counts 'skill-fired' passes as loaded)"
+                        )
                 else:
                     case_fires += 1
+                    if "activation" in suites and effective_name != "skill-fired":
+                        errors.append(
+                            f"{grader}: activation trigger check must be named 'skill-fired', "
+                            f"got {effective_name!r} (scripts/eval-skills.mjs looks up that name)"
+                        )
+                    elif "behavior" in suites and effective_name != "skill-fired":
+                        errors.append(
+                            f"{grader}: behavior Skill load check must be named 'skill-fired', "
+                            f"got {effective_name!r} (scripts/eval-skills.mjs looks up that name)"
+                        )
+            elif effective_name in {"skill-fired", "skill-not-fired"}:
+                errors.append(
+                    f"{grader}: grader name {effective_name!r} is reserved for a tool_used Skill grader naming {skill}"
+                )
         fires += case_fires
         negatives += case_negatives
         if "behavior" in suites and not scored:
@@ -538,8 +611,9 @@ def validate_repository(root: Path) -> list[str]:
     if manifest_path.is_symlink() or not manifest_path.is_file() or not _contained(manifest_path, skills_root):
         return [f"{manifest_path}: plugin manifest must be a regular file inside skills"]
     try:
+        manifest_raw = manifest_path.read_bytes()
         manifest = json.loads(
-            manifest_path.read_text(encoding="utf-8"),
+            manifest_raw.decode("utf-8"),
             object_pairs_hook=_unique_json_object,
             parse_constant=_reject_json_constant,
         )
@@ -547,6 +621,13 @@ def validate_repository(root: Path) -> list[str]:
         included = plugins[0]["skills"]["include"]
     except (OSError, UnicodeError, ValueError, RecursionError, KeyError, IndexError, TypeError) as exc:
         return [f"{manifest_path}: invalid plugin manifest: {exc}"]
+    if b"\r" in manifest_raw:
+        errors.append(f"{manifest_path}: file must use LF line endings (found CR)")
+    readme_path = skills_root / "README.md"
+    if readme_path.is_symlink() or not readme_path.is_file() or not _contained(readme_path, skills_root):
+        errors.append(f"{readme_path}: README.md must be a regular file inside skills")
+    else:
+        _read_utf8_lf(readme_path, errors)
 
     schema_version = manifest.get("schemaVersion")
     if (
@@ -565,6 +646,15 @@ def validate_repository(root: Path) -> list[str]:
                 errors.append(f"{manifest_path}: plugin {key} must be a non-empty string")
             elif key == "description":
                 _validate_runtime_text(manifest_path, value, errors)
+        if "keywords" in plugin:
+            keywords = plugin.get("keywords")
+            if (
+                not isinstance(keywords, list)
+                or any(not isinstance(item, str) or not item.strip() for item in keywords)
+            ):
+                errors.append(f"{manifest_path}: plugin keywords must be a list of non-empty strings")
+            elif len(set(keywords)) != len(keywords):
+                errors.append(f"{manifest_path}: plugin keywords must not contain duplicates")
         interface = plugin.get("interface")
         if not isinstance(interface, dict):
             errors.append(f"{manifest_path}: plugin interface must be an object")

@@ -51,7 +51,11 @@ Execute only the stages required by the requested mode and explicitly authorized
 | Scope | Load |
 |---|---|
 | Platform, source, generated metadata, runtime or custom store audit | `references/migration-risk-map.md` |
-| Wow 9.x to V10 domain source: Gradle build, modules, host configuration and Spring Boot keys, annotations, command identity, handlers, rejections, request facts, events, upgrades and retired events, state and tags (access attributes and access policies), sagas, reserved keys, routes and queries, tenancy, compensation, peer contexts, JSON, a domain written in Java (rewritten in Kotlin), REST clients, tests, `migration-map.json` | `references/v9-to-v10.md` |
+| Wow 9.x to V10 domain core: Gradle build, modules, plugin options, `migration-map.json` format 1, annotations, Java domains, known gaps, completion checklist | `references/v9-to-v10.md` |
+| Wow 9.x to V10 commands, events, and state: `@AggregateId`, `Command<X>`, `DecideScope`, rejections, request facts, `@Revision`/`@Upgrade`, retired events, Wow query types in events/state, state classes | `references/v9-to-v10-commands-and-events.md` |
+| Wow 9.x to V10 processes and access: `@Saga`/`@Projection`/`@Reactor`, ordered subscriptions, `@OnSchedule` jobs, `PrepareKey` reservations and tenancy, routes, tenancy/scope, ownership/owner moves, tags/`@Access`/ABAC policies, compensation/failure ledger | `references/v9-to-v10-processes-and-access.md` |
+| Wow 9.x to V10 host and tests: starter routes (`@ServiceRoute`/`CommandTransformer`), host/Spring Boot/CoSec 8 config, CosId 5, request headers, `wow-cocache`, Jackson 3/JSON, datasets, custom message functions, `aggregateSpec` / sibling `whenCommand` forks | `references/v9-to-v10-host-and-tests.md` |
+| Wow 9.x to V10 Kotlin clients and queries: `CommandClient`, peer contexts (`*-api` contract), `wow-apiclient` → `wow-client`, `NodeQueryApi` / `QueryApi`, snapshot fields, query limits | `references/v9-to-v10-clients-and-queries.md` |
 | HTTP routes and headers, and the TypeScript clients that call the service: `@ahoo-wang/fetcher-wow`, `fetcher-generator`, the 9.x `wow-client`, `wow-generator` and `wow-react` to V10 | `references/http-and-clients.md` |
 | Runtime dependency, isolated startup, HTTP/REST or actual transport, and shutdown validation | `references/runtime-rest-validation.md` |
 | 9.x → V10 data with `wow-migrate-data`: the map check, import, tail, compare, snapshots, tags as access attributes and what stamps them, reservations and parked executions | `references/data.md` |
@@ -74,6 +78,13 @@ The audit script reports leads, not incompatibility proof or completeness. Verif
 ## Completion
 
 Report the baseline and pinned target, changed files/contracts, original startup result, every temporary isolation argument or dependency, runtime classpath gaps, applicable HTTP or transport evidence, REST binding regressions, external/data/cutover/rollback state, and every `MISSING EVIDENCE` item. State separately whether migration code is complete, local runtime passed, the artifact is deployable, and production readiness is proved; none implies the next.
+
+## Related Skills
+
+- `$wow-develop`: routine V10 development, same-major upgrades, first adoption without 9.x history, and domain reviews.
+- `$wow-operate`: running V10 services, rolling upgrades, snapshot rebuilds (`stateRevision`), access walks, parked-entry triage, and backend operations.
+- `$wow-client`: writing or regenerating new TypeScript callers against a V10 Manifest outside a 9.x migration.
+- `$wow-view-host`: wiring `@ahoo-wang/wow-view-engine` and `@ahoo-wang/wow-view-store` into a V10 host application.
 
 ## When this Skill is wrong
 

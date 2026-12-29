@@ -49,7 +49,7 @@ Wow 框架仓库自身一律不激活，例外只有两处：
 
 ## Validation
 
-运行轻量结构校验与边界回归测试（CI 的 Skills 工作流在 `skills/` 或校验脚本变更时执行同样两条命令）：
+运行轻量结构校验与边界回归测试（CI 的 `skills` 作业在 `skills/`、校验脚本或 `ci.yml` 变更时执行同样两条命令）：
 
 ```bash
 python3 -S scripts/validate_wow_skills.py
@@ -64,6 +64,9 @@ validator 只使用 Python 标准库，检查：
 - `references/`、`assets/`、`scripts/` 引用存在且不能越出 Skill 目录；
 - 运行时 Skill 内容不能引用父目录或本机绝对文件系统路径；
 - 每个 Skill 的 eval 套件形状：至少 3 个用例、kebab-case 目录、`prompt.md` frontmatter 键与 `claude plugin eval` 一致、grader 类型与 `arm` 合法、至少一个加载用例和一个 `arm: both` 的不加载用例；
+- `eval-skills.mjs` 计分契约：`activation` 用例必须设 `max_turns: 2`，且指向本 Skill 的 `tool_used: Skill` grader 生效名称（frontmatter `name` 或文件名）在 `max: 0` 时为 `skill-not-fired`、否则为 `skill-fired`；`behavior` 用例若包含指向本 Skill 的正例 `tool_used: Skill` grader（超范围用例可省略），其生效名称必须为 `skill-fired`；同一用例内 grader 生效名称不能重复，`name` 必须为非空字符串，`skill-fired` 与 `skill-not-fired` 保留给对应的本 Skill `tool_used: Skill` 检查；
+- 运行时 Markdown 单次读取上限：每个 `SKILL.md`、`references/**/*.md`、`assets/**/*.md` 的 UTF-8 字节数不超过 45 KiB（`46080` 字节）；
+- 换行符：`skills/` 下所有被校验的文本文件（`README.md`、`plugins.json`、`SKILL.md`、`agents/openai.yaml`、`references/`、`assets/`、`scripts/` 下的文件，以及 `evals/` 用例的 `prompt.md` 与 `graders/*.md`，跳过 `results/` 与 `h5-inputs/`）必须使用 LF，不能含 `\r`；
 - `SKILL.md` description 不超过 60 个词（超出即失败）。
 
 `wow-view-definition` 与 `wow-view-host` 的 TypeScript 示例另由文档站的测试对照构建后的包编译（`documentation/test/typescript-samples.mjs`，与包 README 的示例同一机制）；`wow-client` 的示例多为片段，不编译，但同一测试检查它从 `@ahoo-wang/*` 入口导入的每个名称都由该入口导出。`ci.yml` 的 docs 作业在这三个 Skill 的 Markdown（`evals/` 除外）变更时运行。
