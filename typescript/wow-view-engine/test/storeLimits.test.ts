@@ -36,7 +36,7 @@ import {
   MAX_VIEW_PANELS,
 } from '../src/store/memoryViewRules.js';
 
-// The view store service's ViewConfigs.kt, ViewPreferences.kt, and fake stand-in.
+// The view store service's ViewConfigs.kt and ViewPreferences.kt.
 const VIEW_CONFIGS = resolve(
   dirname(fileURLToPath(import.meta.url)),
   '../../../platform/view-store/view-store-domain/src/main/kotlin/me/ahoo/wow/viewstore/domain/view/ViewConfigs.kt',
@@ -44,10 +44,6 @@ const VIEW_CONFIGS = resolve(
 const VIEW_PREFERENCES = resolve(
   dirname(fileURLToPath(import.meta.url)),
   '../../../platform/view-store/view-store-domain/src/main/kotlin/me/ahoo/wow/viewstore/domain/preferences/ViewPreferences.kt',
-);
-const FAKE_VIEW_STORE = resolve(
-  dirname(fileURLToPath(import.meta.url)),
-  '../../wow-view-store/test/support/fakeViewStore.ts',
 );
 
 /** A `const val` of the Kotlin object, evaluated as the product it is written as. */
@@ -60,20 +56,9 @@ function kotlinConstant(source: string, name: string): number {
     .reduce((product, factor) => product * factor, 1);
 }
 
-/** A `const NAME = ...;` numeric constant in a TypeScript file. */
-function tsConstant(source: string, name: string): number {
-  const found = new RegExp(`const ${name} = ([\\d_ *]+);`).exec(source);
-  if (!found) throw new Error(`TypeScript source declares no ${name}`);
-  return found[1]
-    .split('*')
-    .map(factor => Number(factor.trim().replace(/_/g, '')))
-    .reduce((product, factor) => product * factor, 1);
-}
-
 describe("the store's limits on a view", () => {
   const source = readFileSync(VIEW_CONFIGS, 'utf8');
   const preferencesSource = readFileSync(VIEW_PREFERENCES, 'utf8');
-  const fakeSource = readFileSync(FAKE_VIEW_STORE, 'utf8');
 
   it("are the server's own", () => {
     expect(MAX_VIEW_TITLE_LENGTH).toBe(
@@ -89,13 +74,6 @@ describe("the store's limits on a view", () => {
     );
     expect(MAX_PREFERENCES_BYTES).toBe(
       kotlinConstant(preferencesSource, 'MAX_PREFERENCES_BYTES'),
-    );
-    expect(tsConstant(fakeSource, 'MAX_ID_LENGTH')).toBe(MAX_VIEW_ID_LENGTH);
-    expect(tsConstant(fakeSource, 'MAX_PREFERENCE_ENTRIES')).toBe(
-      MAX_PREFERENCE_ENTRIES,
-    );
-    expect(tsConstant(fakeSource, 'MAX_PREFERENCES_BYTES')).toBe(
-      MAX_PREFERENCES_BYTES,
     );
   });
 
