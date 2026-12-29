@@ -37,13 +37,21 @@ import me.ahoo.wow.example.eshop.ordering.api.order.OrderStateView
 import me.ahoo.wow.example.eshop.ordering.api.order.SubmitOrder
 import me.ahoo.wow.example.eshop.ordering.server.OrderingServer
 import me.ahoo.wow.http.internal.InternalPort
+import me.ahoo.wow.spi.peer.PeerDiscovery
+import me.ahoo.wow.spi.peer.PeerDiscoveryConfig
+import me.ahoo.wow.spi.peer.PeerTargets
+import me.ahoo.wow.test.server.WowHttp
 import me.ahoo.wow.test.server.assertRejected
 import me.ahoo.wow.test.server.eventually
 import org.junit.jupiter.api.Test
 import org.springframework.boot.builder.SpringApplicationBuilder
+import org.springframework.context.ApplicationContextInitializer
 import org.springframework.context.ConfigurableApplicationContext
+import org.springframework.context.support.GenericApplicationContext
 import tools.jackson.databind.node.ObjectNode
 import java.math.BigDecimal
+import java.net.URI
+import java.util.function.Supplier
 
 /**
  * The typed clients of a peer (decisions D257, D259): the basket service calls and reads the ordering service through
@@ -54,6 +62,8 @@ import java.math.BigDecimal
  *   root context: the order is the buyer's, and the buyer's reads see it;
  * - **User mode**: on the ordering's public routes, forwarding the buyer's own credential (`Wow-User` and `Wow-Owner` here), which the
  *   ordering authenticates as its edge does.
+ *
+ * A read needs no `wow.peers` entry: the contract names the peer, and discovery finds its nodes.
  *
  * The services run in this JVM on the memory backend, as [EshopSyncCallTest]'s do.
  */
@@ -140,6 +150,61 @@ class EshopClientTest {
             }
         }
 
+    @Test
+    fun `the basket should read an order with no wow peers entry through peer discovery`(): Unit = runBlocking {
+        start(OrderingServer::class.java, "ordering").use { ordering ->
+            ordering.bean<CommandClient>().of(alice).wait(SubmitOrder(items), "client-alice-unlisted")
+            val orderingInternal = URI.create("http://127.0.0.1:${ordering.internalPort}")
+            val discovery = object : PeerDiscovery {
+                override val type: String = "test-discovery"
+
+                override fun open(config: PeerDiscoveryConfig): PeerTargets = object : PeerTargets {
+                    override suspend fun targetsOf(service: String, context: String): List<URI> =
+                        if (service == "eshop-ordering-service") listOf(orderingInternal) else emptyList()
+                }
+            }
+            val basket = Service(
+                SpringApplicationBuilder(BasketServer::class.java)
+                    .profiles("test")
+                    .initializers(
+                        ApplicationContextInitializer<GenericApplicationContext> { ctx ->
+                            ctx.registerBean("testPeerDiscovery", PeerDiscovery::class.java, Supplier { discovery })
+                        },
+                    )
+                    .run(
+                        "--spring.main.banner-mode=off",
+                        "--spring.application.name=eshop-basket-service",
+                        "--server.address=127.0.0.1",
+                        "--server.port=0",
+                        "--wow.internal.host=127.0.0.1",
+                        "--wow.internal.port=0",
+                        "--wow.contexts.include=eshop-basket",
+                        "--wow.dev-profiles=test",
+                        "--wow.peer.discovery=test-discovery",
+                        cosIdOf("basket").let { (key, value) -> "--$key=$value" },
+                    ),
+            )
+            basket.use {
+                val state = checkNotNull(
+                    basket.bean<QueryApi>().of(alice).snapshots<OrderStateView>().state("client-alice-unlisted")
+                )
+                state.scope.ownerId.assert().isEqualTo("alice")
+                state.state.items.single().productId.assert().isEqualTo("mug")
+                val bob = Caller.of(scope = Scope("bob"), subject = "bob")
+                basket.bean<QueryApi>().of(bob).snapshots<OrderStateView>().state("client-alice-unlisted")
+                    .assert().isNull()
+                // The same read behind the basket's own route, on its public port.
+                WowHttp(URI.create("http://127.0.0.1:${basket.port}")).use { http ->
+                    val order = "/eshop-basket/orders/client-alice-unlisted"
+                    val read = http.get(order, caller = alice)
+                    read.status.assert().describedAs(read.text).isEqualTo(OK)
+                    checkNotNull(read.body)["items"].single()["productId"].asString().assert().isEqualTo("mug")
+                    http.get(order, caller = bob).status.assert().isEqualTo(NOT_FOUND)
+                }
+            }
+        }
+    }
+
     private class Service(val context: ConfigurableApplicationContext) : AutoCloseable {
         val port: Int = context.environment.getRequiredProperty("local.server.port", Int::class.java)
         val internalPort: Int = context.getBean(InternalPort::class.java).boundPort
@@ -152,6 +217,9 @@ class EshopClientTest {
     }
 
     private companion object {
+        const val OK = 200
+        const val NOT_FOUND = 404
+
         fun start(application: Class<*>, context: String, vararg arguments: String): Service = Service(
             SpringApplicationBuilder(application).profiles("dev").run(
                 *arguments,

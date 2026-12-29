@@ -71,7 +71,7 @@
 
 ### 对方服务的节点默认由 DNS SRV 找，来源可以换
 
-Kubernetes 为无头 Service 的每个 Pod 发布 SRV 记录，带着地址和端口，服务名取自对方的契约，所以默认不用配。客户端在各节点间轮换，连不上，或对方在启动、关闭或待命，就在同一次尝试里换下一个。别的来源实现 `PeerDiscovery`；写了 `wow.peers.<ctx>.url` 的只用那一个地址，不换节点；`static` 一律不找。
+Kubernetes 为无头 Service 的每个 Pod 发布 SRV 记录，带着地址和端口，服务名取自对方的契约，所以默认不用配。客户端在各节点间轮换，连不上，或对方在启动、关闭或待命，就在同一次尝试里换下一个。别的来源实现 `PeerDiscovery`；写了 `wow.peers.<ctx>.url` 的只用那一个地址，不换节点；`static` 一律不找。跨服务的 `QueryApi` 读没有主题可走，所以类路径上有对方契约就这样经 HTTP 找过去，不用写 `wow.peers`；命令仍进对方的命令主题，`wow.peers` 列了对方才改走 HTTP。
 
 - 没取：按模板拼一个 URL：只有一个地址，端口要另外约定，不能换节点；要求有注册中心：多一个要运维的系统，已经有的用 `wow-spring-cloud` 接
 - 守住：`DnsPeerDiscoveryTest` `PeerFailoverTest`

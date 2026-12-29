@@ -241,8 +241,15 @@ class GaE2eTest {
         val config = kube.require("get", "configmap", "eshop-basket-service-config", "-o", "jsonpath={.data}")
         check("peers" !in config) { "the basket's configuration sets a peer: $config" }
         check(probes.probeToOrdering()) { "a checkout did not reach the ordering through the basket's saga" }
-        "the basket's checkout saga reached the ordering through the SRV records of eshop-ordering-service-cluster, " +
-            "no peer address set"
+        // So do its QueryApi reads: alice sees her shipped order through the basket, and bob does not find it.
+        val order = "/eshop-basket/orders/$aliceOrder"
+        val read = shop.get(order, Who.buyer("alice"))
+        read.status.assert().describedAs(read.body).isEqualTo(ShopFlows.OK)
+        read.body.assert().contains(OrderStatus.SHIPPED.name)
+        val hidden = shop.get(order, Who.buyer("bob"))
+        hidden.status.assert().describedAs(hidden.body).isEqualTo(ShopFlows.NOT_FOUND)
+        "the basket's checkout saga and its order reads reached the ordering through the SRV records of " +
+            "eshop-ordering-service-cluster, no peer address set"
     }
 
     @Test

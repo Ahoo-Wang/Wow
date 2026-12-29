@@ -581,11 +581,11 @@ class QueryAutoConfiguration {
                     wow.ifAvailable?.http?.errorStatuses().orEmpty(),
                 )
             }
-            // The peer contexts of wow.peers are read over HTTP.
-            return if (peers.contexts.isEmpty()) {
+            // Every peer with a contract on the class path is read over HTTP, whether wow.peers lists it or not.
+            return if (peers.readContexts.isEmpty()) {
                 local
             } else {
-                RoutedQueryApi(local, peers, models.mapTo(HashSet()) { it.stateType })
+                RoutedQueryApi(local, peers, models.mapTo(HashSet()) { it.stateType }) { engine.datasets[it] != null }
             }
         }
 

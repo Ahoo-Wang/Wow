@@ -163,7 +163,7 @@ V10 产生写入后若想通过 `export` 回退，V10 写下的每条流都必�
 4. **为发布的事件流主题预留足够保留期。** 传输 Sink 会把截至切换点的导入历史标为导入发布出去，供对端投影重建、对端 Saga/反应器自动跳过（[发布与消费事件流](../guide/published-streams#history-imported-from-9x)）。
 5. **全量待机启动 V10 节点**（`wow.node.standby=true`，离线服务亦然），对照导入数据探测读取与查询接口。
 6. **将外部 Kafka 消费者**从 9.x 主题切换至 V10 发布的事件流。
-7. **激活全部服务的所有节点**（`POST /wow/node/activate`）。存在无环同步调用链（`SagaContext.call` 或经 `wow.peers` 的 `CommandClient`/`QueryApi`）时，先激活被调用方再激活调用方，避免待机节点拒绝同步调用（命令主题消息会排队等待上下文激活）。
+7. **激活全部服务的所有节点**（`POST /wow/node/activate`）。存在无环同步调用链（`SagaContext.call`、`QueryApi` 对端读取，或经 `wow.peers` 的 `CommandClient`）时，先激活被调用方再激活调用方，避免待机节点拒绝同步调用（命令主题消息会排队等待上下文激活）。
 8. **等待 V10 追平并验证。** 等待[每个订阅都做完](#let-every-subscription-finish)，复核读取、查询、订阅与停放条目。*（任何探测写入命令都算 V10 写入。）*
 9. **放开流量前决策：继续还是退回 9.x。** 若 V10 尚未写入，直接重启 9.x；若已有写入（定时任务、探测命令或重试了导入的停放条目），则经 `export` 回退（[回退](#roll-back)）。一旦放开流量，首条不可导出写入就会关闭回退窗口（[不再轻易回头的那一刻](#the-point-of-no-easy-return)）。
 10. **发布前端、放开流量并启动 V10 外部命令生产者。** 在扩容或下一次发布之前，从每个服务的配置中移除 `wow.node.standby`（[迁移切换时的待机](../operate/topology#standby-for-a-migrations-cut-over)）。保持所有 9.x 服务停止。

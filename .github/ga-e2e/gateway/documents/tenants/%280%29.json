@@ -26,6 +26,12 @@
           "resource": "http:path:/eshop-ordering/order/*/state"
         },
         {
+          "name": "an order read through the basket",
+          "effect": "allow",
+          "action": "http:GET",
+          "resource": "http:path:/eshop-basket/orders/*"
+        },
+        {
           "name": "an order submitted directly, which the ordering refuses on its public port",
           "effect": "allow",
           "action": "http:POST",

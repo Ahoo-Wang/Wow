@@ -41,7 +41,7 @@ A 9.x service whose peers stay on 9.x cannot move alone: V10 reads only V10 publ
 
 ## Clients of other services
 
-`wow-apiclient` (CoApi interfaces of a service's routes) is replaced by `wow-client` (`me.ahoo.wow.client`): the same `CommandClient` and `QueryApi` as in process, over HTTP to a peer, named from the contract its `*-api` jar carries: depend on the peer's `*-api` and write no path. With the Spring Boot host, list the peer under `wow.peers` and the host's `CommandClient` and `QueryApi` beans reach it over HTTP; without it, open one with `WowClient.service(name, endpoints, options)` or `WowClient.user(credential, endpoints, options)`. TypeScript clients are generated from the V10 Manifest (`wow-generator`, rewritten with the `wow-client` Skill). Report each 9.x `@CoApi` interface and what replaces it.
+`wow-apiclient` (CoApi interfaces of a service's routes) is replaced by `wow-client` (`me.ahoo.wow.client`): the same `CommandClient` and `QueryApi` as in process, over HTTP to a peer, named from the contract its `*-api` jar carries: depend on the peer's `*-api` and write no path. With the Spring Boot host, the host's `QueryApi` bean then reads the peer over HTTP with no `wow.peers` entry, while its `CommandClient` bean sends to the peer's Kafka command topic unless the peer is listed under `wow.peers`: list it to keep a 9.x REST command call on HTTP. Without the host, open one with `WowClient.service(name, endpoints, options)` or `WowClient.user(credential, endpoints, options)`. TypeScript clients are generated from the V10 Manifest (`wow-generator`, rewritten with the `wow-client` Skill). Report each 9.x `@CoApi` interface and what replaces it.
 
 | 9.x `wow-apiclient` | V10 |
 |---|---|

@@ -68,6 +68,8 @@ submitted.ref.assert().isEqualTo(ref)
 
 客户端通过类路径上的 `*-api` 契约自动识别对端——应用只需引入对端的 `*-api` 依赖即可。
 
+命令与读取分开路由。`CommandClient` 默认把发给对端的命令写入其 Kafka 命令主题，除非 `wow.peers` 列出了该对端。`QueryApi` 则经 HTTP 读取类路径上带有 `*-api` 契约的每个对端，无需 `wow.peers` 条目；`wow.peers.<context>` 仅用于覆盖模式、URL 或超时。为读取添加的条目，也会让发给该对端的命令改走 HTTP。
+
 ### 等待能跟到哪里 {#how-far-a-wait-goes}
 
 | 传输方式 | 未指定计划时的默认返回点 | 允许指定的等待计划 |
@@ -81,7 +83,7 @@ submitted.ref.assert().isEqualTo(ref)
 
 ## 配置经 HTTP 访问的对端 {#configure-a-peer-over-http}
 
-在 `wow.peers.<context>` 下配置的对端经 HTTP 访问，支持两种模式（由 `wow.peer.mode` 或对端专属 `mode` 指定）：
+读取对端，以及向 `wow.peers.<context>` 下配置的对端发送命令，均经 HTTP 进行，支持两种模式（由 `wow.peer.mode` 或对端专属 `mode` 指定）。服务发现只查找内部端口，因此 `user` 模式的对端必须配置 `public-url`：
 
 | 模式 | 目标端口与地址 | 调用身份 | 等待范围 |
 | --- | --- | --- | --- |

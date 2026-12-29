@@ -31,6 +31,7 @@ import me.ahoo.wow.api.read.DatasetName
 import me.ahoo.wow.api.read.EventQueries
 import me.ahoo.wow.api.read.NodeQueryApi
 import me.ahoo.wow.api.read.Queries
+import me.ahoo.wow.api.read.StateView
 import me.ahoo.wow.api.read.SubscriptionQueries
 import me.ahoo.wow.api.read.snapshots
 import me.ahoo.wow.api.result.CommandResult
@@ -114,6 +115,17 @@ class HostClientsTest {
         SERVICE,
     )
 
+    /** The bank's contract on the class path, and no entry of `wow.peers`. */
+    private fun unlistedPeers() = PeerClients(
+        emptyMap(),
+        contracts.localContexts,
+        contracts.peerContexts,
+        lazy { WowClient.openService(SERVICE, endpoints, contracts = contracts.fragments) },
+        lazy { WowClient.openUser(UserCredential.FORWARDED, endpoints, contracts = contracts.fragments) },
+        PeerMode.SERVICE,
+        SERVICE,
+    )
+
     private val dave = Caller.of(scope = Scope("dave"), subject = "dave")
 
     /** The aggregate types the contracts on the class path list a command class for. */
@@ -168,25 +180,10 @@ class HostClientsTest {
         tenant.tenantId.assert().isEqualTo("t1")
         tenant.trusted().assert().isSameAs(pinned.trusted())
         tenant.snapshots(account).javaClass.name.assert().contains("HttpQueryApi")
-        // Without a peer listed, a state class is the node's.
         // A local API that pins no tenant serves no handler.
         assertThrows<IllegalStateException> {
             RoutedQueryApi(mockk<NodeQueryApi>(relaxed = true), peers(), emptySet()).tenant("t1")
         }
-        RoutedQueryApi(
-            localQueries,
-            PeerClients(
-                emptyMap(),
-                contracts.localContexts,
-                contracts.peerContexts,
-                lazy { error("") },
-                lazy { error("") },
-                PeerMode.SERVICE,
-                SERVICE,
-            ),
-            emptySet()
-        )
-            .of(dave).snapshots<Account>().assert().isSameAs(localQueries.of(dave).snapshots(Account::class.java))
         assertThrows<WowConfigurationException> {
             PeerClients(
                 mapOf("ledger" to PeerMode.SERVICE),
@@ -200,6 +197,92 @@ class HostClientsTest {
                 SERVICE,
             )
         }.message.assert().contains("[ledger]")
+    }
+
+    @Test
+    fun `an unlisted peer contract should route reads over HTTP while keeping commands local`(): Unit = runBlocking {
+        val local = mockk<CommandClient>(relaxed = true)
+        val localQueries = mockk<TenantQueryApi>(relaxed = true)
+        val unlistedPeers = unlistedPeers()
+        val unlistedCommands = RoutedCommandClient(local, unlistedPeers, types)
+        unlistedCommands.of(dave).send(CommandRequest.to(account.unassigned("t"), OpenAccount("x")))
+        io.mockk.coVerify { local.of(dave) }
+        val unlistedQueries = RoutedQueryApi(localQueries, unlistedPeers, emptySet())
+        unlistedQueries.of(dave).snapshots<Account>().javaClass.name.assert().contains("HttpQueryApi")
+        unlistedQueries.of(dave).snapshots(account).javaClass.name.assert().contains("HttpQueryApi")
+        unlistedQueries.of(dave).events(account).javaClass.name.assert().contains("HttpQueryApi")
+        unlistedQueries.of(dave).datasets(DatasetName.of(BANK, "sales"), Map::class.java)
+            .javaClass.name.assert().contains("HttpQueryApi")
+        unlistedQueries.of(dave, TargetScope.of("other")).events(account)
+            .javaClass.name.assert().contains("HttpQueryApi")
+        unlistedQueries.tenant("t1").snapshots(account).javaClass.name.assert().contains("HttpQueryApi")
+        // With neither peer contracts nor wow.peers entries, reads stay local without opening a client.
+        RoutedQueryApi(
+            localQueries,
+            PeerClients(
+                emptyMap(),
+                contracts.localContexts,
+                emptySet(),
+                lazy { error("no peer client should open") },
+                lazy { error("no peer client should open") },
+                PeerMode.SERVICE,
+                SERVICE,
+            ),
+            emptySet(),
+        )
+            .of(dave).snapshots<Account>().assert().isSameAs(localQueries.of(dave).snapshots(Account::class.java))
+    }
+
+    @Test
+    fun `a dataset the node holds should stay with it, unless its context is listed`() {
+        val localQueries = mockk<TenantQueryApi>(relaxed = true)
+        val held = DatasetName.of(BANK, "sales")
+        val holds = { name: DatasetName -> name == held }
+        val unlisted = RoutedQueryApi(localQueries, unlistedPeers(), emptySet(), holds).of(dave)
+        unlisted.datasets(held, Map::class.java).assert()
+            .isSameAs(localQueries.of(dave).datasets(held, Map::class.java))
+        unlisted.datasets(DatasetName.of(BANK, "refunds"), Map::class.java)
+            .javaClass.name.assert().contains("HttpQueryApi")
+        // An entry of wow.peers says where the context's datasets are read, the held one included.
+        RoutedQueryApi(localQueries, peers(), emptySet(), holds).of(dave).datasets(held, Map::class.java)
+            .javaClass.name.assert().contains("HttpQueryApi")
+    }
+
+    @Test
+    fun `a state class should open no client but that of its peer's mode`() {
+        val localQueries = mockk<TenantQueryApi>(relaxed = true)
+        // The bank is read in user mode: a service client, though the default mode's, is never opened to find it.
+        val userPeers = PeerClients(
+            mapOf(BANK to PeerMode.USER),
+            contracts.localContexts,
+            contracts.peerContexts,
+            lazy { error("no service client should open") },
+            lazy { WowClient.openUser(UserCredential.FORWARDED, endpoints, contracts = contracts.fragments) },
+            PeerMode.SERVICE,
+            SERVICE,
+            manifests = contracts.fragments.map { it.manifest },
+        )
+        val userQueries = RoutedQueryApi(localQueries, userPeers, emptySet()).of(dave)
+        userQueries.snapshots<BankAccountView>().let {
+            it.type.assert().isEqualTo(account)
+            it.javaClass.name.assert().contains("HttpQueryApi")
+        }
+        // One no @StateView marks is found by the contract.
+        userQueries.snapshots<Account>().type.assert().isEqualTo(account)
+        assertThrows<Misuse.Argument> { userQueries.snapshots<String>() }.message.assert()
+            .contains("No contract has an aggregate whose state is java.lang.String")
+        // A view of the node's own aggregate is read in the node, and opens neither.
+        val closedPeers = PeerClients(
+            emptyMap(),
+            contracts.localContexts,
+            contracts.peerContexts,
+            lazy { error("no service client should open") },
+            lazy { error("no user client should open") },
+            PeerMode.SERVICE,
+            SERVICE,
+        )
+        RoutedQueryApi(localQueries, closedPeers, emptySet()).of(dave).snapshots<LedgerEntryView>().assert()
+            .isSameAs(localQueries.of(dave).snapshots(LedgerEntryView::class.java))
     }
 
     @Test
@@ -486,6 +569,14 @@ class HostClientsTest {
             .headers.assert().isEqualTo(mapOf("Authorization" to "Bearer user"))
         contextOf(MockServerHttpRequest.get("/").build())?.get(ForwardedHeaders).assert().isNull()
     }
+
+    /** The bank's account, as its api module's generated view names it. */
+    @StateView("$BANK.account")
+    private class BankAccountView
+
+    /** A view of the node's own aggregate, in a context no peer contract declares. */
+    @StateView("ledger.entry")
+    private class LedgerEntryView
 
     private companion object {
         const val SERVICE = "ledger-service"
