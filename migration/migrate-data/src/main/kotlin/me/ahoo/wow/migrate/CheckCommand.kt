@@ -167,18 +167,24 @@ internal class CheckCommand(
         return unconverted == 0L
     }
 
-    /** Whether the V10 models read every 9.x event of the mapped aggregates, each that does not printed. */
+    /**
+     * Whether the V10 models read every 9.x event of the mapped aggregates, and each of its fields but those a class
+     * gives up by name; prints each event that does not read, and the unread fields by event type.
+     */
     private suspend fun decoding(models: () -> MigrationModels): Boolean {
         val failed = streams(plan.aggregates.keys, blocking { models() }).filterNot { it.passed }
         if (failed.isEmpty()) {
             out.println("Decode check passed: the V10 models read every 9.x event.")
             return true
         }
+        val unreadTypes = failed.flatMap { it.unread.keys }.distinct().size
         out.println(
             "Decode check failed: ${failed.sumOf { it.failed.values.sum() }} 9.x events of " +
                 "${failed.flatMap { it.failed.keys }.distinct().size} types do not read, and " +
-                "${failed.sumOf { it.unconverted }} streams do not convert." +
-                if (failed.all { it.failed.isEmpty() }) "" else " Give each type an @Upgrade that cleans its old shape.",
+                "${failed.sumOf { it.unconverted }} streams do not convert" +
+                (if (unreadTypes == 0) "." else ", and $unreadTypes event types hold unread fields.") +
+                (if (failed.all { it.failed.isEmpty() }) "" else " Give each type an @Upgrade that cleans its old shape.") +
+                if (unreadTypes == 0) "" else " Read each unread field or name it in @JsonIgnoreProperties on its class.",
         )
         return false
     }

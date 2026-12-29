@@ -89,8 +89,9 @@ class DecodeCheckTest {
         )
     }
 
-    /** What the report warns of, a line for each 9.x event type that holds a field no class reads. */
-    private val DecodeReport.warned: List<String> get() = render().lines().filter { it.startsWith("WARNING ") }
+    /** What the report lists as unread fields, a line for each 9.x event type holding a field no class reads. */
+    private val DecodeReport.unreadProblems: List<String>
+        get() = render().lines().filter { it.startsWith("PROBLEM decode: no class") }
 
     @Test
     fun `every 9x event of the example should read with the V10 models`() = runTest {
@@ -108,30 +109,34 @@ class DecodeCheckTest {
         reported.assert().isEmpty()
     }
 
-    /** The import keeps a payload whole, so such a field stops nothing: a person names it, or a class gets it. */
+    /** Unread fields fail check --decode so they are read or named in @JsonIgnoreProperties before the import. */
     @Test
-    fun `the fields no class reads should be listed by event type, once each, with the class that lacks it`() = runTest {
-        val streams = listOf("cart-1", "cart-2", "cart-3").flatMap { NineXExample.cartAs(it) }
-            .holding(
-                "cart_item_added",
-                """{"added":{"productId":"p","quantity":1,"gift":"secret-1"},"source":"secret-2"}""",
-            )
-            .holding("cart_quantity_changed", """{"changed":{"productId":"p","quantity":2,"note":"secret-3"}}""")
-        val report = decoding(InMemoryNineXEventSource(streams)).check(cart)
+    fun `the fields no class reads should fail decode check and be listed by event type, once each, with the class`() =
+        runTest {
+            val streams = listOf("cart-1", "cart-2", "cart-3").flatMap { NineXExample.cartAs(it) }
+                .holding(
+                    "cart_item_added",
+                    """{"added":{"productId":"p","quantity":1,"gift":"secret-1"},"source":"secret-2"}""",
+                )
+                .holding("cart_quantity_changed", """{"changed":{"productId":"p","quantity":2,"note":"secret-3"}}""")
+            val report = decoding(InMemoryNineXEventSource(streams)).check(cart)
 
-        val item = CartItem::class.java.name
-        report.warned.assert().hasSize(2)
-        report.warned.single { "cart_item_added@0.0.1" in it }.assert()
-            .containsOnlyOnce("$item.gift").containsOnlyOnce("${CartItemAdded::class.java.name}.source")
-            .doesNotContain("$item.note")
-        report.warned.single { "cart_quantity_changed@0.0.1" in it }.assert()
-            .containsOnlyOnce("$item.note").doesNotContain("gift", "source")
-        // The names alone, as a failure gives them (#8115).
-        report.render().assert().contains("example-service.cart decoded: 12 streams, 12 events")
-            .doesNotContain("secret", "cart_item_removed")
-        report.passed.assert().isTrue()
-        reported.assert().isEmpty()
-    }
+            val item = CartItem::class.java.name
+            report.unreadProblems.assert().hasSize(2)
+            report.unreadProblems.single { "cart_item_added@0.0.1" in it }.assert()
+                .containsOnlyOnce("$item.gift").containsOnlyOnce("${CartItemAdded::class.java.name}.source")
+                .contains("rebuilding", "@Access", "@JsonIgnoreProperties")
+                .doesNotContain("$item.note", "loses their values without a word")
+            report.unreadProblems.single { "cart_quantity_changed@0.0.1" in it }.assert()
+                .containsOnlyOnce("$item.note").doesNotContain("gift", "source")
+            // The names alone, as a failure gives them (#8115).
+            report.render().assert().startsWith(
+                "example-service.cart decoded: 12 streams, 12 events, 0 events do not read; 2 event types hold unread " +
+                    "fields\nPROBLEM decode: ",
+            ).doesNotContain("secret", "cart_item_removed")
+            report.passed.assert().isFalse()
+            reported.assert().isEmpty()
+        }
 
     @Test
     fun `a field its class gives up by name should not be listed`() = runTest {
@@ -146,29 +151,30 @@ class DecodeCheckTest {
 
     /** Only the name says that a value is given up: a blanket would pass over a field no one has thought of. */
     @Test
-    fun `a field a class ignores with every other should be listed, as it names none`() = runTest {
+    fun `a field a class ignores with every other should fail decode check, as it names none`() = runTest {
         val source = InMemoryNineXEventSource(
             NineXExample.streams().holding("cart_item_removed", """{"productIds":["p"],"note":"n"}"""),
         )
         decoding(source, models = removing<RemovedUnnamed>()).check(cart).also {
-            it.passed.assert().isTrue()
-            it.warned.assert().hasSize(1)
-            it.warned.single().assert().contains("cart_item_removed@0.0.1", "${RemovedUnnamed::class.java.name}.note")
+            it.passed.assert().isFalse()
+            it.unreadProblems.assert().hasSize(1)
+            it.unreadProblems.single().assert()
+                .contains("cart_item_removed@0.0.1", "${RemovedUnnamed::class.java.name}.note")
         }
     }
 
     /** `orderId` the upgrade takes out of the 9.x shape; `channel` it leaves over, and no class has it. */
     @Test
-    fun `a field an event's upgrade leaves over should be listed, one it takes out not`() = runTest {
+    fun `a field an event's upgrade leaves over should fail decode check, one it takes out not`() = runTest {
         val created = NineXExample.stream("order-stream-v1.json").events.single().body as ObjectNode
         created.has("orderId").assert().isTrue()
         val source = InMemoryNineXEventSource(
             NineXExample.streams().holding("order_created", created.deepCopy().put("channel", "app").toString()),
         )
         decoding(source).check(order).also {
-            it.passed.assert().isTrue()
-            it.warned.assert().hasSize(1)
-            it.warned.single().assert()
+            it.passed.assert().isFalse()
+            it.unreadProblems.assert().hasSize(1)
+            it.unreadProblems.single().assert()
                 .contains("order_created@0.0.1", "${OrderCreated::class.java.name}.channel")
                 // `totalPrice` the item computes, as 9.x did.
                 .doesNotContain("orderId", "totalPrice")
@@ -184,8 +190,8 @@ class DecodeCheckTest {
                 .holding("cart_item_removed", """{"productIds":[],${some.joinToString { "\"$it\":1" }}}""")
         }
         decoding(InMemoryNineXEventSource(streams)).check(cart).also {
-            it.passed.assert().isTrue()
-            it.warned.single().assert().contains(".k001, ", ".k128 and more. The import").doesNotContain(".k129")
+            it.passed.assert().isFalse()
+            it.unreadProblems.single().assert().contains(".k001, ", ".k128 and more.").doesNotContain(".k129")
         }
     }
 
@@ -198,8 +204,9 @@ class DecodeCheckTest {
         decoding(source).check(cart).also {
             it.passed.assert().isFalse()
             it.failed.assert().isEqualTo(mapOf(NineXEventType("cart_item_removed", "0.0.1") to 1L))
-            it.warned.assert().hasSize(1)
-            it.warned.single().assert().contains("cart_quantity_changed@0.0.1", "${CartItem::class.java.name}.note")
+            it.unreadProblems.assert().hasSize(1)
+            it.unreadProblems.single().assert()
+                .contains("cart_quantity_changed@0.0.1", "${CartItem::class.java.name}.note")
         }
     }
 
@@ -411,7 +418,7 @@ class DecodeCheckTest {
         ).check(order)
         report.passed.assert().isFalse()
         report.failed.assert().isEqualTo(mapOf(NineXEventType("order_created", "0.0.1") to 1L))
-        report.warned.assert().isEmpty()
+        report.unreadProblems.assert().isEmpty()
         reported.assert().hasSize(1)
     }
 

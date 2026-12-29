@@ -13,6 +13,7 @@
 
 package me.ahoo.wow.runtime.snapshot
 
+import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.kernel.AggregateModel
 import me.ahoo.wow.spi.access.AccessValues
 import me.ahoo.wow.spi.log.EventStreamRecord
@@ -24,7 +25,8 @@ import me.ahoo.wow.spi.log.EventStreamRecord
  * when they are this model's, and has none otherwise: a query policy that asks for one then admits nobody to it, until
  * a node that computes the whole state writes the snapshot again.
  */
-internal inline fun AggregateModel<*>.snapshotAccess(
+@InternalWowApi
+inline fun AggregateModel<*>.snapshotAccess(
     stream: EventStreamRecord,
     leftOut: Set<String>,
     derived: () -> Map<String, Any?>,

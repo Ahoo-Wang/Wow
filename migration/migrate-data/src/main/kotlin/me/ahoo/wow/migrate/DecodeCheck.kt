@@ -68,9 +68,10 @@ internal class UnreadFields {
 
     /** The names a class has to say something of, never a value. */
     fun render(type: NineXEventType): String =
-        "WARNING decode: no class of the V10 model reads these fields of the 9.x event $type: ${names.joinToString()}" +
-            "${if (more) " and more" else ""}. The import stores them whole, but every read loses their values without a " +
-            "word. Before the import, give each a property that reads it, or name it in @JsonIgnoreProperties on its class"
+        "PROBLEM decode: no class of the V10 model reads these fields of the 9.x event $type: ${names.joinToString()}" +
+            "${if (more) " and more" else ""}. The import stores them whole, but unread fields leave snapshot tables " +
+            "rebuilding (Wow-Freshness: rebuilding) and withhold @Access attribute derivation until resolved. Before " +
+            "the import, give each a property that reads it, or name it in @JsonIgnoreProperties on its class."
 
     private companion object {
         const val MAX_NAMES = 128
@@ -79,8 +80,8 @@ internal class UnreadFields {
 
 /**
  * The decoding of the events of one 9.x [aggregate] ([DecodeCheck]): the [streams] and [events] it read, how many
- * events of each 9.x type [failed], and the fields of each that are [unread], which fail nothing, with the [unconverted]
- * streams; not [decoded] when it converted them alone.
+ * events of each 9.x type [failed], and the fields of each that are [unread], with the [unconverted] streams; not
+ * [decoded] when it converted them alone.
  */
 internal data class DecodeReport(
     val aggregate: NineXAggregate,
@@ -91,8 +92,8 @@ internal data class DecodeReport(
     val decoded: Boolean = true,
     val unread: Map<NineXEventType, UnreadFields> = emptyMap(),
 ) {
-    /** Whether every event read. */
-    val passed: Boolean get() = failed.isEmpty() && unconverted == 0L
+    /** Whether every stream converts and every event reads, each of its fields by a class or given up by name. */
+    val passed: Boolean get() = failed.isEmpty() && unconverted == 0L && unread.isEmpty()
 
     fun render(): String = if (decoded) {
         renderDecoded()
@@ -110,6 +111,9 @@ internal data class DecodeReport(
             failed.entries.sortedBy { it.key.toString() }.forEach { (type, count) -> append("; $type: $count") }
             if (unconverted > 0) {
                 append("; $unconverted streams do not convert")
+            }
+            if (unread.isNotEmpty()) {
+                append("; ${unread.size} event types hold unread fields")
             }
         }
         unread.entries.sortedBy { it.key.toString() }.forEach { (type, fields) -> append("\n${fields.render(type)}") }
@@ -133,7 +137,8 @@ internal data class DecodeReport(
  * cleans its old shape.
  *
  * The fields of the events that read which no class of the model does ([UnreadFields]) are listed by 9.x type once all are
- * read, what an upgrade leaves over among them, and fail nothing: the import stores the payload whole. A field its class
+ * read, what an upgrade leaves over among them, and fail the check too: the import stores the payload whole, but a state
+ * computed without a field leaves its snapshot table rebuilding, and derives no access attribute. A field its class
  * names in `@JsonIgnoreProperties` is not listed. Two kinds are missed, as Jackson tells of neither: a value 9.x stored of a
  * property the V10 class computes, and a field beside an `@JsonUnwrapped` member of a class read through its constructor.
  *

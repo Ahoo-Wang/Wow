@@ -29,6 +29,7 @@ import me.ahoo.wow.kernel.Kernel
 import me.ahoo.wow.runtime.access.AccessSchema
 import me.ahoo.wow.runtime.access.AccessStampOptions
 import me.ahoo.wow.runtime.access.stampAllIn
+import me.ahoo.wow.runtime.snapshot.snapshotAccess
 import me.ahoo.wow.spi.access.AccessStamp
 import me.ahoo.wow.spi.access.AccessStamps
 import me.ahoo.wow.spi.access.AccessValues
@@ -39,83 +40,6 @@ import me.ahoo.wow.spi.snapshot.SnapshotSaveOutcome
 import me.ahoo.wow.spi.snapshot.SnapshotStore
 import me.ahoo.wow.spi.subscription.CheckpointStore
 import java.util.concurrent.atomic.AtomicLong
-
-/**
- * Where [SnapshotWriter]'s workers spent their time across a run (#7955): walking 9.x ids or changed log entries
- * ([idsMillis]), reading V10 log streams ([readMillis]), replaying state and building snapshots ([replayMillis]),
- * writing snapshots ([saveMillis]), stamping access attributes ([stampMillis]), and saving checkpoints
- * ([checkpointMillis]).
- */
-internal data class SnapshotPhases(
-    val idsMillis: Long = 0,
-    val readMillis: Long = 0,
-    val replayMillis: Long = 0,
-    val saveMillis: Long = 0,
-    val stampMillis: Long = 0,
-    val checkpointMillis: Long = 0,
-) {
-    fun render(): String =
-        "worker time: read 9.x ids ${seconds(idsMillis)}, read log ${seconds(readMillis)}, " +
-            "replay ${seconds(replayMillis)}, save snapshot ${seconds(saveMillis)}, " +
-            "stamp ${seconds(stampMillis)}, checkpoints ${seconds(checkpointMillis)}"
-}
-
-/**
- * The snapshot writing of one 9.x aggregate since it started: [written] V10 snapshots written, [skipped] already in the
- * store at their version, and the instances whose snapshot [failed], named in [failedInstances] (null when more than
- * [SnapshotWriter.MAX_FAILED] did); when [caughtUp], those of one run of a completed walk alone: the [retried]
- * instances an earlier run could not write, then those the V10 log changed since. Reports rate ([instancesPerSecond]),
- * share done and ETA when [total] is known, and elapsed time plus [phases] once [done] (#7955).
- */
-internal data class SnapshotProgress(
-    val aggregate: NineXAggregate,
-    val written: Long,
-    val skipped: Long,
-    val done: Boolean,
-    val failed: Long = 0,
-    val caughtUp: Boolean = false,
-    val failedInstances: List<NineXAggregateId>? = emptyList(),
-    val retried: Long = 0,
-    val elapsedMillis: Long = 0,
-    val total: Long? = null,
-    val handledInRun: Long = written + skipped + failed,
-    val phases: SnapshotPhases = SnapshotPhases(),
-) {
-    /** Instances handled per second in this run. */
-    val instancesPerSecond: Double get() = ratePerSecond(handledInRun, elapsedMillis)
-
-    fun render(): String {
-        val count = written + skipped + failed
-        val rate = instancesPerSecond
-        val instances = when {
-            caughtUp && retried > 0 ->
-                " caught up: $count instances, $retried that an earlier run could not write and those the V10 log " +
-                    "changed since"
-            caughtUp -> " caught up: $count instances the V10 log changed since"
-            done -> " done: $count instances"
-            else -> ": $count instances"
-        }
-        return buildString {
-            append("$aggregate snapshots$instances, $written V10 snapshots written, $skipped already there")
-            append(failures())
-            append(", ${formatRate(rate, "instances")}")
-            if (done) {
-                append(" in ${seconds(elapsedMillis)}; ${phases.render()}")
-            } else {
-                appendProgressEta(count, total, rate)
-            }
-        }
-    }
-
-    /** The instances that failed, by name; past the record, what the next run does instead. */
-    private fun failures(): String = when {
-        failed == 0L -> ""
-        failedInstances == null ->
-            ", $failed failed, more than ${SnapshotWriter.MAX_FAILED}, too many to record: the next run walks every " +
-                "instance again, then catches up from where this walk started"
-        else -> ", $failed failed: ${failedInstances.joinToString(", ")}"
-    }
-}
 
 /**
  * Writes the V10 snapshot of every imported instance (step 5), so the V10 service loads the aggregates
@@ -132,6 +56,9 @@ internal data class SnapshotProgress(
  *   appended since is stamped by the next catch-up. A type every 9.x aggregate mapped to it stamped without a failure
  *   has its walk recorded as completed ([recordWalks]): the nodes do not walk it again when they start or are
  *   activated.
+ * - **Incomplete where a field is not read.** A state computed without a field of its events, as no class of the model
+ *   reads it, is written all the same, pending a rebuild, and the run warns of it ([IncompleteSnapshots]). For a type
+ *   that declares access attributes, none are derived of it or stamped ([snapshotAccess]), and the walk stays open.
  * - **Idempotent.** [SnapshotStore.save] writes no snapshot of a version the store already holds, so a run again
  *   skips them; a snapshot written since at a higher version stays.
  * - **Checkpointed.** Instances are walked as the import walks them ([NineXEventSource.aggregateIds]), a page of
@@ -205,13 +132,18 @@ internal class SnapshotWriter(
             ),
         )
         val target = Target(aggregate, aggregatePlan, model, log, store, stampEpochOf(log, model), snapshotEpoch)
-        if (walked != null) {
-            // A catch-up records where it stands once, at its end: it stops there.
-            return catchUp(target, walked, walked.heads, startedAt, stats).also(progress).also { caught ->
-                stopIfAsked(running) { "$aggregate's snapshots caught up and recorded: ${caughtUpNext(caught)}" }
+        try {
+            if (walked != null) {
+                // A catch-up records where it stands once, at its end: it stops there.
+                return catchUp(target, walked, walked.heads, startedAt, stats).also(progress).also { caught ->
+                    stopIfAsked(running) { "$aggregate's snapshots caught up and recorded: ${caughtUpNext(caught)}" }
+                }
             }
+            return walkAll(target, saved, startedAt, stats)
+        } finally {
+            // A run that stops half-way warns too: the next one goes on after the pages this one wrote.
+            target.incomplete.warning(aggregate, model.type)?.let(report)
         }
-        return walkAll(target, saved, startedAt, stats)
     }
 
     private suspend fun walkAll(
@@ -236,7 +168,7 @@ internal class SnapshotWriter(
                 timedPhase(stats.checkpoint) { checkpoints.update { it.with(aggregate, checkpoint) } }
             } else {
                 val ids = page.filterNot { plan.excludes(aggregate, it.id) }
-                val written = writePage(target, ids, permits, stats)
+                val written = writePage(target, ids, permits, stats).also(target.incomplete::add)
                 val failed = ids.filterIndexed { index, _ -> written[index] == null }
                 handledInRun += ids.size
                 checkpoint = checkpoint.copy(
@@ -248,7 +180,7 @@ internal class SnapshotWriter(
                     fingerprint = fingerprint ?: checkpoint.fingerprint,
                 )
                 timedPhase(stats.checkpoint) { checkpoints.update { it.with(aggregate, checkpoint) } }
-                progress(progressOf(aggregate, checkpoint, clock() - startedAt, total, handledInRun, stats.phases()))
+                progress(progressOf(target, checkpoint, clock() - startedAt, total, handledInRun, stats.phases()))
                 stopIfAsked(running) {
                     "$aggregate's snapshots written up to ${checkpoint.after?.id}, " +
                         resumes("snapshot run", options.restart)
@@ -256,7 +188,7 @@ internal class SnapshotWriter(
             }
         }
         return progressOf(
-            aggregate,
+            target,
             checkpoint,
             clock() - startedAt,
             total,
@@ -309,7 +241,7 @@ internal class SnapshotWriter(
                 .filterNot { plan.excludes(target.aggregate, it.id) || it in retried }
         }
         val ids = retried + changed
-        val written = rewritten + writeEach(target, changed, permits, stamps, stats)
+        val written = (rewritten + writeEach(target, changed, permits, stamps, stats)).also(target.incomplete::add)
         stamps.flush()
         timedPhase(stats.save) {
             SnapshotTableClaims.markPending(target.store, target.model.type, target.snapshotEpoch, written)
@@ -346,6 +278,7 @@ internal class SnapshotWriter(
             total = ids.size.toLong(),
             handledInRun = ids.size.toLong(),
             phases = stats.phases(),
+            incomplete = target.incomplete.count,
         )
     }
 
@@ -409,16 +342,23 @@ internal class SnapshotWriter(
 
     /**
      * An instance's snapshot [saved] (false: the store held it already), whether the store left it [pending] for a
-     * rebuild, and the [stamp] of its history; none when every stream holds its attributes already.
+     * rebuild, the [stamp] of its history, none when every stream holds its attributes already or its state derives
+     * none, and the names of the fields of its events its state was computed without ([leftOut]).
      */
-    internal class Written(val saved: Boolean, val pending: Boolean, val stamp: AccessStamp?)
+    internal class Written(
+        val saved: Boolean,
+        val pending: Boolean,
+        val stamp: AccessStamp?,
+        val leftOut: Set<String> = emptySet(),
+    )
 
     /**
      * Writes the snapshot of the instance [id] of [target], and gives the stamp of its history with the attributes of
      * its state as of its last version; null when its state does not rebuild, which is [report]ed. The stamp starts at
      * the first stream that does not hold those attributes: a catch-up stamps what the tail appended since, not again
      * what an earlier run stamped with the same attributes. A stream it passes over keeps an earlier version's stamp of
-     * the same attributes, which a stamp as of a version between could only write again.
+     * the same attributes, which a stamp as of a version between could only write again. Where the type declares access
+     * attributes, a state computed without a field of its events derives none ([snapshotAccess]) and stamps no stream.
      */
     private suspend fun write(target: Target, id: NineXAggregateId, stats: PhaseStats): Written? {
         // Named by its 9.x id until its V10 ref is built.
@@ -436,7 +376,7 @@ internal class SnapshotWriter(
     /** [write] of the instance [ref], named [subject] in what it reports. */
     private suspend fun written(target: Target, ref: AggregateRef, subject: String, stats: PhaseStats): Written? {
         val streams = timedPhase(stats.read) { record { target.log.read(ref).toList() } }
-        val (snapshot, stamp) = timedPhase(stats.replay) {
+        val (snapshot, stamp, leftOut) = timedPhase(stats.replay) {
             val state = instance { target.kernel.replayed(target.model, ref, streams) }
             if (state == null) {
                 // The full import completed, so 9.x wrote the instance after it.
@@ -449,13 +389,19 @@ internal class SnapshotWriter(
             val first = streams.first()
             val last = streams.last()
             instance {
-                val access = codec.accessOf(target.model, state.state)
-                val current = AccessValues.ofStream(access, state.scope)
-                val stamp = streams.firstOrNull { it.access != current || it.accessEpoch < target.stampEpoch }
-                    ?.let {
+                val derivable = state.leftOut.isEmpty() || target.model.accessAttributes.isEmpty()
+                val access = target.model.snapshotAccess(last, state.leftOut) {
+                    codec.accessOf(target.model, state.state)
+                }
+                val stamp = if (derivable) {
+                    val current = AccessValues.ofStream(access, state.scope)
+                    streams.firstOrNull { it.access != current || it.accessEpoch < target.stampEpoch }?.let {
                         AccessStamp(ref, current, last.version, epoch = target.stampEpoch, it.version, last.version + 1)
                     }
-                codec.snapshotOf(
+                } else {
+                    null
+                }
+                val snapshot = codec.snapshotOf(
                     target.model,
                     ref,
                     codec.stateText(state.state),
@@ -470,12 +416,13 @@ internal class SnapshotWriter(
                     access,
                     state.leftOut,
                     epoch = target.snapshotEpoch,
-                ) to stamp
+                )
+                Triple(snapshot, stamp, state.leftOut)
             }
         }
         val outcome = timedPhase(stats.save) { record { target.store.save(snapshot) } }
         val pending = outcome === SnapshotSaveOutcome.WrittenPending || outcome === SnapshotSaveOutcome.RefusedPending
-        return Written(outcome.written, pending, stamp)
+        return Written(outcome.written, pending, stamp, leftOut)
     }
 
     /**
@@ -484,25 +431,35 @@ internal class SnapshotWriter(
      * stamped each instance's history. It records no heads, so a stream without attributes, one those stamps did not
      * reach (an append in flight can land on MongoDB below the head a walk read) or one appended since, is the built-in
      * subscription `wow.access`'s, which stamps its aggregate when it reads it. A walk already recorded but the import's
-     * own ([IMPORTING]) is left as it is, and a node whose model has another access schema walks the type again.
+     * own ([IMPORTING]) is left as it is, and a node whose model has another access schema walks the type again. No
+     * walk completes for a type of which a snapshot does not have the access attributes of its whole state yet
+     * ([openBecause]): the V10 nodes walk it.
      */
     suspend fun recordWalks(progress: List<SnapshotProgress>) {
         val clean = progress.filter { it.done && it.failed == 0L }.associateBy { it.aggregate }
         plan.aggregates.keys.groupBy { plan.of(it).target }.forEach { (type, aggregates) ->
             if (aggregates.all { it in clean }) {
-                recordWalk(type, aggregates.sumOf { clean.getValue(it).written + clean.getValue(it).skipped })
+                recordWalk(type, aggregates.map { clean.getValue(it) })
             }
         }
     }
 
-    private suspend fun recordWalk(type: AggregateType, walked: Long) {
-        val walks = logOf(type.context)?.accessWalks ?: return
+    private suspend fun recordWalk(type: AggregateType, done: List<SnapshotProgress>) {
+        val walks = logOf(type.context).accessWalks ?: return
         if (!walks.holds(type)) {
             return
         }
-        val schema = AccessSchema.of(models.of(type))
+        val model = models.of(type)
+        val schema = AccessSchema.of(model)
+        val walked = done.sumOf { it.written + it.skipped }
         // In place of the walk the import claimed ([IMPORTING]), or of none.
         val current = walks.walk(type)
+        if (current == null || current.schema == IMPORTING) {
+            openBecause(model, done.sumOf { it.incomplete })?.let { why ->
+                report("$type: its access walk is left open for the V10 nodes, as $why.")
+                return
+            }
+        }
         val next = when {
             current == null -> AccessWalk.first(schema, emptyMap(), completed = true).copy(walked = walked)
             current.schema == IMPORTING -> current.claimed(schema, emptyMap(), completed = true).copy(walked = walked)
@@ -521,6 +478,19 @@ internal class SnapshotWriter(
                     "[$schema]: it is left as it is, and the V10 nodes of this model walk the type again.",
             )
         }
+    }
+
+    /**
+     * Why the access walk of [model]'s type is not to complete: this run computed [incomplete] of its snapshots without
+     * a field of their events, or a run left one to a rebuild, so not every one has the access attributes of its whole
+     * state. Null when every one has, or the model declares none: the owner and the space need no field.
+     */
+    private suspend fun openBecause(model: AggregateModel<Any>, incomplete: Long): String? = when {
+        model.accessAttributes.isEmpty() -> null
+        incomplete > 0 -> "$incomplete of its snapshots were computed without fields that no class of its model reads"
+        SnapshotTableClaims.hasPending(storeOf(model.type.context), model.type) ->
+            "its snapshot table holds snapshots that a rebuild is still to write again"
+        else -> null
     }
 
     /**
@@ -552,17 +522,20 @@ internal class SnapshotWriter(
 
         /** Where the log's history is stamped; none for a log that keeps no access attributes. */
         val stamps: AccessStamps? = log.accessWalks
+
+        /** The snapshots this run computed without a field of their events. */
+        val incomplete = IncompleteSnapshots()
     }
 
     private fun progressOf(
-        aggregate: NineXAggregate,
+        target: Target,
         checkpoint: SnapshotCheckpoint,
         elapsedMillis: Long,
         total: Long?,
         handledInRun: Long,
         phases: SnapshotPhases,
     ) = SnapshotProgress(
-        aggregate = aggregate,
+        aggregate = target.aggregate,
         written = checkpoint.written,
         skipped = checkpoint.skipped,
         done = checkpoint.completed,
@@ -572,6 +545,7 @@ internal class SnapshotWriter(
         total = total,
         handledInRun = handledInRun,
         phases = phases,
+        incomplete = target.incomplete.count,
     )
 
     private class PhaseStats {

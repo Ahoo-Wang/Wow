@@ -13,13 +13,17 @@
 
 package me.ahoo.wow.migrate
 
+import com.fasterxml.jackson.annotation.JsonIgnoreProperties
+import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.test.runTest
 import me.ahoo.test.asserts.assert
+import me.ahoo.wow.api.access.AccessAttribute
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.aggregate.Scope
 import me.ahoo.wow.kernel.AggregateModel
 import me.ahoo.wow.kernel.EventCodec
 import me.ahoo.wow.kernel.Kernel
+import me.ahoo.wow.kernel.aggregate
 import me.ahoo.wow.kernel.memory.InMemoryCheckpointStore
 import me.ahoo.wow.kernel.memory.InMemoryEventLog
 import me.ahoo.wow.kernel.memory.InMemoryFailureLedger
@@ -27,6 +31,10 @@ import me.ahoo.wow.kernel.memory.InMemoryLeaseStore
 import me.ahoo.wow.kernel.memory.InMemorySnapshotStore
 import me.ahoo.wow.manifest.AccessAttributeManifest
 import me.ahoo.wow.manifest.copyWith
+import me.ahoo.wow.migrate.example.CartItem
+import me.ahoo.wow.migrate.example.CartItemRemoved
+import me.ahoo.wow.migrate.example.CartQuantityChanged
+import me.ahoo.wow.migrate.example.CartState
 import me.ahoo.wow.migrate.example.NineXExample
 import me.ahoo.wow.runtime.access.AccessSchema
 import me.ahoo.wow.runtime.snapshot.LogProgress
@@ -34,6 +42,9 @@ import me.ahoo.wow.runtime.snapshot.SnapshotMaintenance
 import me.ahoo.wow.runtime.snapshot.SnapshotOptions
 import me.ahoo.wow.runtime.snapshot.SnapshotTargets
 import me.ahoo.wow.spi.StorageBusyException
+import me.ahoo.wow.spi.access.AccessStamp
+import me.ahoo.wow.spi.access.AccessValues
+import me.ahoo.wow.spi.access.AccessWalk.Companion.IMPORTING
 import me.ahoo.wow.spi.log.EventRecord
 import me.ahoo.wow.spi.log.EventStreamRecord
 import me.ahoo.wow.spi.snapshot.SnapshotFill
@@ -582,5 +593,173 @@ class SnapshotWriterClaimTest {
         assertThrows<StorageBusyException> { writer(target = moving).writeAll(cart) }.message!!.assert()
             .contains("attempts to mark it rebuilding: run snapshot again")
         checkpoints.load().snapshotsOf(cart).assert().isNull()
+    }
+
+    @JsonIgnoreProperties("coupon")
+    private data class CartItemAddedIgnoringCoupon(val added: CartItem)
+
+    private fun cartModelWithRegionIgnoringCoupon(region: (CartState) -> String): AggregateModel<CartState> =
+        aggregate<CartState>(NineXExample.CONTEXT, "cart") {
+            access(AccessAttribute.single("region", String::class.java), region)
+            initial { CartState(it.id) }
+            evolve<CartItemAddedIgnoringCoupon>("example.cart.CartItemAdded") { items = items + it.added }
+            evolve<CartQuantityChanged> { changed ->
+                items = items.map { if (it.productId == changed.changed.productId) changed.changed else it }
+            }
+            evolve<CartItemRemoved> { removed -> items = items.filterNot { it.productId in removed.productIds } }
+        }
+
+    private fun regionPlan(): MigrationPlan {
+        val manifestWithRegion = NineXExample.manifest.copyWith(
+            contexts = NineXExample.manifest.contexts.map { ctx ->
+                ctx.copyWith(
+                    aggregates = ctx.aggregates.map { agg ->
+                        if (agg.name == "cart") {
+                            agg.copyWith(
+                                access = listOf(
+                                    AccessAttributeManifest("region", AccessAttributeManifest.Type.STRING),
+                                ),
+                            )
+                        } else {
+                            agg
+                        }
+                    },
+                )
+            },
+        )
+        return MigrationPlan(NineXExample.map, manifestWithRegion)
+    }
+
+    private fun cartWithUnknownCoupon(): InMemoryNineXEventSource = InMemoryNineXEventSource(
+        streams.map { stream ->
+            if (stream.aggregate != cart || stream.version > 1) return@map stream
+            val added = stream.events.single()
+            stream.copy(
+                events = listOf(added.copy(body = (added.body as ObjectNode).deepCopy().put("coupon", "C-1"))),
+            )
+        },
+    )
+
+    @Test
+    fun `partial state with access attributes withholds snapshot access, stream stamps, and walk completion`() =
+        runTest {
+            val source = cartWithUnknownCoupon()
+            val regionPlan = regionPlan()
+            imported(source, regionPlan)
+            val regionModel = NineXExample.cartModelWithRegion { "east" }
+            val regionModels = MigrationModels(listOf(NineXExample.orderModel, regionModel))
+            val partialWriter = writer(source, plan = regionPlan, models = regionModels)
+
+            val done = listOf(partialWriter.writeAll(order), partialWriter.writeAll(cart))
+            partialWriter.recordWalks(done)
+
+            store.load(cartRef)!!.also {
+                it.incomplete.assert().isTrue()
+                it.access.assert().isEmpty()
+            }
+            log.read(cartRef).toList().forEach { it.access.assert().isNull() }
+            log.accessWalks.walk(cartType)!!.schema.assert().isEqualTo(IMPORTING)
+
+            // Once the field is explicitly named in @JsonIgnoreProperties and pending snapshots are resolved,
+            // snapshots hold the derived region, streams are stamped, and the access walk completes.
+            val resolvedModel = cartModelWithRegionIgnoringCoupon { "east" }
+            val node = maintenance(modelList = listOf(NineXExample.orderModel, resolvedModel))
+            node.prepare(standby = false).assert().isEmpty()
+            node.maintain()
+            node.stop()
+
+            store.load(cartRef)!!.also {
+                it.incomplete.assert().isFalse()
+                it.access["region"].assert().isEqualTo("east")
+            }
+            val resolvedModels = MigrationModels(listOf(NineXExample.orderModel, resolvedModel))
+            val resolvedWriter = writer(
+                source,
+                options = ImportOptions(restart = true),
+                plan = regionPlan,
+                models = resolvedModels,
+            )
+            val resolvedDone = listOf(resolvedWriter.writeAll(order), resolvedWriter.writeAll(cart))
+            resolvedWriter.recordWalks(resolvedDone)
+
+            val expectedStreamAccess = AccessValues.ofStream(mapOf("region" to "east"), store.load(cartRef)!!.scope)
+            log.read(cartRef).toList().forEach { it.access.assert().isEqualTo(expectedStreamAccess) }
+            log.accessWalks.walk(cartType)!!.also {
+                it.completed.assert().isTrue()
+                it.schema.assert().isEqualTo(AccessSchema.of(resolvedModel))
+            }
+        }
+
+    @Test
+    fun `a partial snapshot keeps the access attributes its last stream holds, and stamps no stream`() = runTest {
+        val source = cartWithUnknownCoupon()
+        val regionPlan = regionPlan()
+        imported(source, regionPlan)
+        // A node that reads the field stamped the history.
+        val last = log.read(cartRef).toList().last()
+        val held = AccessValues.ofStream(mapOf("region" to "west"), last.scope)
+        val stamp = AccessStamp(cartRef, held, asOf = last.version, epoch = 0, from = 1, until = last.version + 1)
+        log.accessWalks.stamp(stamp).assert().isEqualTo(last.version)
+        val regionModels =
+            MigrationModels(listOf(NineXExample.orderModel, NineXExample.cartModelWithRegion { "derived" }))
+
+        writer(source, plan = regionPlan, models = regionModels).writeAll(cart).incomplete.assert().isEqualTo(1)
+
+        store.load(cartRef)!!.also {
+            it.incomplete.assert().isTrue()
+            it.access["region"].assert().isEqualTo("west")
+        }
+        log.read(cartRef).toList().forEach {
+            it.access.assert().isEqualTo(held)
+            it.accessEpoch.assert().isEqualTo(0)
+        }
+    }
+
+    @Test
+    fun `the walk of a type with access attributes stays open while an earlier run left some pending`() = runTest {
+        val source = cartWithUnknownCoupon()
+        val regionPlan = regionPlan()
+        imported(source, regionPlan)
+        val regionModels = MigrationModels(listOf(NineXExample.orderModel, NineXExample.cartModelWithRegion { "east" }))
+        val reported = mutableListOf<String>()
+        fun regionWriter() = writer(source, plan = regionPlan, models = regionModels, report = reported::add)
+
+        regionWriter().also { it.recordWalks(listOf(it.writeAll(order), it.writeAll(cart))) }
+        reported.last { cartType.toString() in it }.assert().isEqualTo(
+            "$cartType: its access walk is left open for the V10 nodes, as 1 of its snapshots were computed without " +
+                "fields that no class of its model reads.",
+        )
+
+        // The next run catches up on nothing, so it computes no snapshot: the store still holds the pending one.
+        reported.clear()
+        regionWriter().also { next ->
+            val done = listOf(next.writeAll(order), next.writeAll(cart))
+            done.sumOf { it.incomplete }.assert().isEqualTo(0)
+            next.recordWalks(done)
+        }
+        log.accessWalks.walk(cartType)!!.schema.assert().isEqualTo(IMPORTING)
+        reported.assert().containsExactly(
+            "$cartType: its access walk is left open for the V10 nodes, as its snapshot table holds snapshots that a " +
+                "rebuild is still to write again.",
+        )
+    }
+
+    @Test
+    fun `partial state without access attributes still stamps owner and space and completes the walk`() = runTest {
+        val source = cartWithUnknownCoupon()
+        imported(source)
+        val partialWriter = writer(source)
+
+        val done = listOf(partialWriter.writeAll(order), partialWriter.writeAll(cart))
+        partialWriter.recordWalks(done)
+
+        val snapshot = store.load(cartRef)!!
+        snapshot.incomplete.assert().isTrue()
+        val expected = AccessValues.ofStream(emptyMap(), snapshot.scope)
+        log.read(cartRef).toList().forEach { it.access.assert().isEqualTo(expected) }
+        log.accessWalks.walk(cartType)!!.also {
+            it.completed.assert().isTrue()
+            it.schema.assert().isEqualTo(AccessSchema.of(NineXExample.cartModel))
+        }
     }
 }

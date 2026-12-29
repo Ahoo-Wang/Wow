@@ -13,17 +13,23 @@
 
 package me.ahoo.wow.migrate
 
+import com.fasterxml.jackson.annotation.JsonIgnoreProperties
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
+import me.ahoo.wow.kernel.aggregate
 import me.ahoo.wow.migrate.UnstorableTextsTest.Companion.order
 import me.ahoo.wow.migrate.example.CartItem
+import me.ahoo.wow.migrate.example.CartItemAdded
+import me.ahoo.wow.migrate.example.CartItemRemoved
+import me.ahoo.wow.migrate.example.CartState
 import me.ahoo.wow.migrate.example.NineXCompensationExample
 import me.ahoo.wow.migrate.example.NineXExample
 import me.ahoo.wow.spi.json.WowJson
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.ValueSource
+import java.io.PrintStream
 import java.nio.file.Files
 import java.time.Instant
 import kotlin.io.path.listDirectoryEntries
@@ -277,9 +283,8 @@ internal class MigrateDataCheckTest : MigrateDataFixtures() {
         printed.assert().contains("FAILED 9.x execution bad does not read.")
     }
 
-    /** `WARNING` is what does not stop the import: it keeps the payload whole, and the field can be named before it. */
     @Test
-    fun `check --decode warns of the fields no class reads by event type, and passes`() {
+    fun `check --decode fails on fields no class reads with consequence wording, and passes once named`() {
         val config = config().toString()
         NineXExample.cartAs("cart-noted").map { stream ->
             val body = """{"changed":{"productId":"p","quantity":2,"note":"n"}}"""
@@ -289,17 +294,46 @@ internal class MigrateDataCheckTest : MigrateDataFixtures() {
                 },
             )
         }.forEach(source::add)
-        fun warned() = printed.lines().filter { it.startsWith("WARNING ") && "cart_quantity_changed@0.0.1" in it }
+        fun unreadProblems() = printed.lines().filter {
+            it.startsWith("PROBLEM decode: no class") && "cart_quantity_changed@0.0.1" in it
+        }
 
-        run("check", "--config", config, "--decode").assert().describedAs(printed).isEqualTo(MigrateData.OK)
+        run("check", "--config", config, "--decode").assert().describedAs(printed).isEqualTo(MigrateData.FAILED)
+        printed.assert().contains(
+            "Decode check failed: 0 9.x events of 0 types do not read, and 0 streams do not convert, and 1 event " +
+                "types hold unread fields. Read each unread field or name it in @JsonIgnoreProperties on its class.",
+        ).doesNotContain("Decode check passed").doesNotContain("loses their values without a word")
+        unreadProblems().assert().hasSize(1)
+        unreadProblems().single().assert()
+            .contains("${CartItem::class.java.name}.note", "rebuilding", "@Access", "@JsonIgnoreProperties")
+
+        // Naming the field in @JsonIgnoreProperties resolves the failure and lets check --decode pass.
+        @JsonIgnoreProperties("note")
+        data class CartItemIgnoringNote(val productId: String, val quantity: Int)
+        data class CartQuantityChangedIgnoringNote(val changed: CartItemIgnoringNote)
+        val ignoringCart = aggregate<CartState>(NineXExample.CONTEXT, "cart") {
+            initial { CartState(it.id) }
+            evolve<CartItemAdded> { items = items + it.added }
+            evolve<CartQuantityChangedIgnoringNote>("example.cart.CartQuantityChanged") { }
+            evolve<CartItemRemoved> { }
+        }
+        output.reset()
+        MigrateData(
+            PrintStream(output, true),
+            { _, _ -> connections },
+            models = { MigrationModels(listOf(NineXExample.orderModel, ignoringCart)) },
+        ).run(listOf("check", "--config", config, "--decode"))
+            .assert().describedAs(printed).isEqualTo(MigrateData.OK)
         printed.assert().contains("Decode check passed")
-        warned().assert().hasSize(1)
-        warned().single().assert().contains("${CartItem::class.java.name}.note")
 
-        // An event that does not read fails the check, and the fields are listed all the same.
+        // An event that does not read fails the check too, and unread fields are listed beside it.
         output.reset()
         NineXExample.cartRemoving("cart-null", "[null]").forEach(source::add)
         run("check", "--config", config, "--decode").assert().isEqualTo(MigrateData.FAILED)
-        warned().assert().hasSize(1)
+        unreadProblems().assert().hasSize(1)
+        printed.assert().contains(
+            ", and 1 event types hold unread fields. Give each type an @Upgrade that cleans its old shape. Read each " +
+                "unread field or name it in @JsonIgnoreProperties on its class.",
+        )
     }
 }

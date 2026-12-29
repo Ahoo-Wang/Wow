@@ -44,8 +44,8 @@ import kotlin.system.exitProcess
  *   without `--force`; `--dry-run` prints the draft and writes nothing. `check` then reads the draft as any map.
  * - `check` scans the 9.x store and checks `migration-map.json` against it and the V10 Manifest ([CheckCommand]);
  *   `--decode` then, once that passed, reads every 9.x event of the mapped aggregates with the V10 models
- *   ([DecodeCheck]), printing each that does not read, and fails when one does not; it warns of the fields of the others
- *   that no class reads, by event type, and passes. Without `--decode` it converts every stream as the import does, and
+ *   ([DecodeCheck]), printing each that does not read, and the fields of the others that no class reads, by event type,
+ *   and fails on either. Without `--decode` it converts every stream as the import does, and
  *   names each that does not convert. It then warns of each key and execution the import leaves out.
  * - `import` checks first, the streams of an aggregate too before its first one is imported, and does
  *   not start on a failed check; then imports every mapped 9.x aggregate, resuming from
@@ -85,6 +85,7 @@ import kotlin.system.exitProcess
  *   an earlier run could not write, then those the V10 log changed since, so a walk during the dual-run leaves the
  *   cut-over only those. `--restart` walks every instance again (the snapshots already written are skipped). Each
  *   instance whose snapshot it cannot write is printed, and it fails once it has walked every aggregate, naming them.
+ *   It writes a snapshot that lacks a field no class reads all the same, and warns of those ([IncompleteSnapshots]).
  *
  * - `export` writes back to the 9.x store what V10 wrote after the cut-over, for a rollback after V10 has written
  *   ([EventStreamExporter]): it scans each V10 context's log first and refuses, writing nothing, when a
@@ -583,8 +584,8 @@ internal class MigrateData(
                         file without --force; --dry-run prints the draft and writes nothing
               check     [--decode]  checks migration-map.json against the 9.x store and the V10 Manifest, and that
                         every 9.x stream converts as import converts it; with --decode reads every 9.x event with
-                        the V10 models; lists each that fails, warns of the fields no class reads, and writes
-                        nothing
+                        the V10 models, and fails too on fields no class reads; lists each that fails, and
+                        writes nothing
               import    [--dry-run] [--restart | --final] [--snapshots] [--overwrite-compensation]  imports the 9.x
                         event streams into the V10 log, then writes the V10 snapshots with --snapshots; --final is
                         the final pass after 9.x stops: the tail from its checkpoint, then the reservations and

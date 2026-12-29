@@ -191,6 +191,15 @@ internal object SnapshotTableClaims {
         )
     }
 
+    /**
+     * Whether [store] holds a snapshot of [type] that a rebuild is to write again: one marked stale, as an incomplete
+     * one is, whichever run wrote it, or one of another claim epoch than the table's.
+     */
+    suspend fun hasPending(store: SnapshotStore, type: AggregateType): Boolean {
+        val rebuilds = store.rebuilds
+        return rebuilds.pending(type, epoch = rebuilds.table(type)?.epoch ?: 0, limit = 1).isNotEmpty()
+    }
+
     private fun requireNotRemoved(type: AggregateType, table: SnapshotTable) {
         if (table.removed) {
             throw MigrationException(
