@@ -13,8 +13,8 @@
 
 # What fails at night, or in a test now and then, opens an issue by itself:
 # .github/scripts/nightly-issues.mjs, whose head has the rules, opens, updates
-# and closes them (label `nightly-failure`). Then patrol.mjs opens the patrol's
-# issue when one is due.
+# and closes them (labels `nightly-failure`, for a workflow, and `failing-test`,
+# for a test). Then patrol.mjs opens the patrol's issue when one is due.
 name: Nightly issues
 on:
   schedule:
