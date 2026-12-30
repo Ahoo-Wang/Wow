@@ -131,6 +131,7 @@ class AliasedSupertypeOriginsTest {
             abstract class StateParent {
                 @Access val department: DeptAlias = DeptId(Region.NORTH)
                 @Access val regions: RegionList = listOf(Region.NORTH)
+                @Access val day: java.time.DayOfWeek = java.time.DayOfWeek.MONDAY
             }
             """,
         ),
@@ -244,7 +245,7 @@ class AliasedSupertypeOriginsTest {
     @Test
     fun `state access declares aliased supertypes, type aliases, value classes, and enums as origins`() {
         val recorded = compileOrigins(accessSources)
-        recorded.getValue("OrderStateAccess").assert().contains(
+        recorded.getValue("OrderStateAccess").assert().containsExactlyInAnyOrder(
             "Order.kt",
             "OrderState.kt",
             "RootParent.kt",

@@ -88,6 +88,21 @@ describe("a request whose outcome is unknown", () => {
     expect(requests.begin(SLOT, MUG).requestId).toBe(first.requestId);
   });
 
+  it("keeps its id across overlapping sends when the first settles while the second loses its answer", () => {
+    const requests = new SameRequests();
+    const first = requests.begin(SLOT, MUG);
+    const second = requests.begin(SLOT, MUG);
+    expect(second.requestId).toBe(first.requestId);
+    first.settle();
+    expect(requests.isOpen(SLOT)).toBe(true);
+    second.failed(problemError(502));
+    expect(requests.isOpen(SLOT)).toBe(true);
+    const third = requests.begin(SLOT, MUG);
+    expect(third.requestId).toBe(first.requestId);
+    third.settle();
+    expect(requests.isOpen(SLOT)).toBe(false);
+  });
+
   it("is the same request again without a body, whatever it says", () => {
     const requests = new SameRequests();
     const first = requests.begin(CHECKOUT_SLOT, { items: [MUG] });

@@ -36,10 +36,11 @@ export function shipSlot(orderId: string): string {
   return `ship:${orderId}`;
 }
 
-/** A request whose outcome is not known yet: what it says, and the id it was sent under. */
+/** A request whose outcome is not known yet: what it says, the id it was sent under, and in-flight attempts. */
 interface OpenRequest {
   readonly says: string;
   requestId: string;
+  pending: number;
 }
 
 /** One sending of a request, and what its answer makes of the request's id. */
@@ -83,14 +84,23 @@ export class SameRequests {
     const earlier = this.open.get(slot);
     const says = body === undefined ? (earlier?.says ?? "") : JSON.stringify(body);
     const again = earlier?.says === says;
-    const request = again ? earlier : { says, requestId: newRequestId() };
+    const request = again ? earlier : { says, requestId: newRequestId(), pending: 0 };
+    request.pending += 1;
     this.open.set(slot, request);
     // Another request may take the slot meanwhile; this one's answer says nothing of that.
     const holds = () => this.open.get(slot) === request;
+    let finished = false;
+    const finish = () => {
+      if (finished) return;
+      finished = true;
+      request.pending = Math.max(0, request.pending - 1);
+    };
     const settle = () => {
-      if (holds()) this.open.delete(slot);
+      finish();
+      if (holds() && request.pending === 0) this.open.delete(slot);
     };
     const keep = (requestId?: string) => {
+      finish();
       if (holds() && !again && requestId) request.requestId = requestId;
     };
     return {
