@@ -64,8 +64,10 @@ class KeyNamingTest {
         } +
             transports.flatMap { keysOf("wow.${it.type}", TopicTransportOptions.of(it)) } +
             sinks.flatMap { sink ->
+                // The host gives a Sink its per-instance options (ClickHouse's `aggregates`): no key sets one.
+                val ofType = sink.options.filter { it.scope == ProviderOption.Scope.TYPE }
                 val ofAggregate = "wow.aggregates.[<context>.<aggregate>].sinks.${sink.type}"
-                keysOf("wow.${sink.type}", sink.options) + keysOf(ofAggregate, sink.aggregateOptions, own = true)
+                keysOf("wow.${sink.type}", ofType) + keysOf(ofAggregate, sink.aggregateOptions, own = true)
             } +
             datasets.flatMap { keysOf("wow.${it.type}", it.options) } +
             discoveries.flatMap { keysOf("wow.peer.${it.type}", it.options) }
@@ -89,6 +91,7 @@ class KeyNamingTest {
             "wow.aggregates.[<context>.<aggregate>].sinks.clickhouse.history.enabled",
             "wow.peer.dns.name-template",
         )
+        properties.keys.assert().doesNotContain("wow.clickhouse.aggregates")
     }
 
     @Test

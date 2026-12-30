@@ -54,8 +54,8 @@
 
 宿主由 `WowPropertiesBinder` 把 `wow.*` 绑到属性类上，再装配节点。新的属性类加进它的 `ROOTS`，不标 `@ConfigurationProperties`：标了，bean 会用上应用自己的转换器，条件与未知键的检查却用不上，同一个键读出两个值（守 `ConfigurationMetadataTest`）。规矩有四条：
 
-- 一个键只有一个读者、一份默认值，都在属性类里；宿主与平台服务要用，读同一个 bean。例外有两种：提供者的选项，默认值在它的 `ProviderOption`；不引 Spring Boot 的扩展（`cosid`、`cocache`）没有它的绑定器可用，自己的键自己从 `Environment` 读，默认值在自己的属性类里。守 `ConfigurationReadersTest`（例外列在里面）`ConditionalKeysTest`。
-- 没人读的 `wow.*` 键拒绝启动：Spring 对它一声不响，拼错一个授权的键，放行一切的授权器就留在那里。10.0.0 前改名也不留别名，旧键照样拒绝，报错指向迁移指南。认得哪些，取自类路径上各模块的元数据与提供者声明的选项，所以不引 Spring Boot 的模块也自带元数据。守 `ConfigurationKeysTest`；仓库自带的配置文件守 `PositiveRulesTest`。
+- 一个键只有一个读者、一份默认值，都在属性类里；宿主与平台服务要用，读同一个 bean。例外有两种：提供者的选项，默认值在它的 `ProviderOption`；自己接上的扩展（`cosid`、`cocache`）不注册属性 bean，用 `compileOnly` 的 Spring Boot 绑定器绑自己的键，默认值在自己的属性类里。守 `ConfigurationReadersTest`（例外列在里面）`ConditionalKeysTest`。
+- 没人读的 `wow.*` 键拒绝启动：Spring 对它一声不响，拼错一个授权的键，放行一切的授权器就留在那里。10.0.0 前改名也不留别名，旧键照样拒绝，报错指向迁移指南。认得哪些，取自类路径上各模块的元数据与提供者声明的选项，所以这两个扩展也自带自己的配置元数据。守 `ConfigurationKeysTest`；仓库自带的配置文件守 `PositiveRulesTest`。
 - 每个键都有说明，元数据与属性类一致，配置参考由它生成。守 `ConfigurationMetadataTest`。
 - 每个键都有兼容级别，由 `ConfigurationKeyLevels` 分类并由元数据生成器写入：列进清单并写明理由（定位/身份/凭据/持久化值、运维开关或策略、调用方/处理函数/停机界限三者之一）的键为承诺键，元数据不加标记，10.x 内不变；属于实验特性或实验模块的标为实验键；其余一律自动标为调优键，10.x 次版本可改名、移除或改默认值（发布说明列出；移除调优或实验键的次版本登记到 `RetiredConfigurationKeys`，启动告警而不拒启，拼写错误的未知键仍拒启）。未归类的键默认落为调优键，不会意外冻结；`deploy/`、`examples/`、`platform/` 随仓库发布的配置不得设置调优键。守 `KeyLevelTest` `RetiredConfigurationKeysTest`。
 
@@ -76,7 +76,7 @@
 
 ### 起名
 
-开关、策略、重试与取值的叫法守 `KeyNamingTest`。上面那条与下面三条没有测试，加键的人与审查的人看：
+`KeyNamingTest` 守开关、策略、重试与取值的叫法，还有每个词用 kebab-case、映射的键用复数、各级末尾同名；只在一级有的键，列进它的 `LEVEL_ONLY` 并写明理由。要靠判断的没有测试，加键的人与审查的人看：上面那条“能推导的不设键”，映射之外用单数还是复数，只有一种后端认得的有没有放进 `ProviderOption`。规矩是：
 
 - **能逐级覆盖的，每级末尾同名，越具体越优先**：全局、`wow.stores.<名字>`、`wow.aggregates.[<上下文>.<聚合>]`，如 `query.events.unpinned` 三级都有。
 - **默认用单数，按名字逐个设的用复数**：`wow.subscription.*` 与 `wow.subscriptions.[…]`，`wow.peer.*` 与 `wow.peers.<上下文>.*`。我调谁写在 `wow.peers`，谁调我写在 `wow.callers`。
@@ -88,7 +88,7 @@
 
 服务加 `wow-analytics-catalog-client` 才订阅分析目录：发布流的消息与换成数据集的转换（目录节点也用它）、订阅、存盘、配置键与健康状态都在里面。框架模块不提分析目录的路由、配置键、制品、包与类型；不加它时这些键按未知键拒启。
 
-- 没取：留在宿主里，每个服务都带着一个平台服务的线上契约；像 `cosid` 只用 Spring 类型，订阅要排在节点、查询与健康之后装配，这类条件与顺序注解属于 Spring Boot；再分纯库与 starter，没有不用 Spring Boot 的使用者
+- 没取：留在宿主里，每个服务都带着一个平台服务的线上契约；像 `cosid` 那样只以 `compileOnly` 用 Spring Boot 的绑定器与条件，可订阅要接在节点、查询与健康之后装配，依赖的是 `wow-spring-boot` 本身；再分纯库与 starter，没有不用 Spring Boot 的使用者
 - 守住：`CatalogDecouplingRulesTest` `DatasetCatalogAutoConfigurationTest` `DatasetCatalogMetadataTest`
 - 来历：#10485
 

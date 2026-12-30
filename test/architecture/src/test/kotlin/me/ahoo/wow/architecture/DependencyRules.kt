@@ -256,8 +256,9 @@ object DependencyRules {
     )
 
     /**
-     * An extension's auto-configuration reads its keys and says when it applies through Spring Boot, and leaves the
-     * rest of Spring Boot (its web server, its actuator, ...) to the host.
+     * An extension's auto-configuration reads its keys and says when it applies through Spring Boot. Its order is in
+     * `spring-autoconfigure-metadata.properties`, not in annotations, and the rest of Spring Boot (its web server, its
+     * actuator, ...) is the host's (06 §3).
      */
     val AUTO_CONFIGURATIONS_BIND_AND_CONDITION = DependencyRule(
         name = "an extension's auto-configuration imports only Spring Boot's binder and conditions",
@@ -265,7 +266,7 @@ object DependencyRules {
         forbidden = listOf("org.springframework.boot"),
         allowed = listOf(
             "org.springframework.boot.context.properties.bind",
-            "org.springframework.boot.autoconfigure",
+            "org.springframework.boot.autoconfigure.condition",
         ),
     )
 

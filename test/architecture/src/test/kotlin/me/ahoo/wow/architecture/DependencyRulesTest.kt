@@ -368,6 +368,8 @@ class DependencyRulesTest {
             package me.ahoo.wow.cosid
 
             import org.springframework.boot.actuate.health.HealthIndicator
+            import org.springframework.boot.autoconfigure.AutoConfiguration
+            import org.springframework.boot.autoconfigure.AutoConfigureAfter
             import org.springframework.boot.autoconfigure.condition.ConditionalOnBean
             import org.springframework.boot.context.properties.bind.Binder
 
@@ -377,7 +379,9 @@ class DependencyRulesTest {
         val bad = "${ArchitectureRules.COSID.dir}/src/main/kotlin/me/ahoo/wow/cosid/Bad.kt"
         DependencyRules.AUTO_CONFIGURATIONS_BIND_AND_CONDITION.violations(root).assert().containsExactly(
             "$bad:3: org.springframework.boot.actuate.health.HealthIndicator",
-            "$bad:7: org.springframework.boot.web.server.WebServerFactory",
+            "$bad:4: org.springframework.boot.autoconfigure.AutoConfiguration",
+            "$bad:5: org.springframework.boot.autoconfigure.AutoConfigureAfter",
+            "$bad:9: org.springframework.boot.web.server.WebServerFactory",
         )
     }
 
