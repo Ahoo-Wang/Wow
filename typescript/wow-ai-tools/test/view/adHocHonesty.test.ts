@@ -349,26 +349,56 @@ describe('records read beside the page', () => {
 });
 
 describe('an analysis changed on the page', () => {
+  /** What `view_query` answers of `analysis` over the view on screen. */
+  async function changed(
+    source: Partial<ViewSource>,
+    analysis: ToolJsonObject,
+  ): Promise<ToolJsonObject> {
+    const { engine, registry, call } = toolsOver(source);
+    const runtime = (await engine.open(
+      'system:orders:by-warehouse',
+    )) as AnalysisViewRuntime;
+    registry.registerSurface({
+      kind: 'analysis',
+      targetId: 'an',
+      surfaceRole: 'workbench',
+      engine,
+      runtime,
+    });
+    return call('view_query', { analysis });
+  }
+
   it.each([true, false])(
     'is answered with whether its source leaves groups out: %s',
     async hides => {
-      const { engine, registry, call } = toolsOver({
-        ...describing(hides),
-        ...answers(byWarehouse(1)),
-      });
-      const runtime = (await engine.open(
-        'system:orders:by-warehouse',
-      )) as AnalysisViewRuntime;
-      registry.registerSurface({
-        kind: 'analysis',
-        targetId: 'an',
-        surfaceRole: 'workbench',
-        engine,
-        runtime,
-      });
-      const out = await call('view_query', { analysis: { limit: 2 } });
+      const out = await changed(
+        { ...describing(hides), ...answers(byWarehouse(1)) },
+        { limit: 2 },
+      );
       expect(out).toMatchObject({ ok: true, rowCount: 1 });
       expect(out.hidesGroups).toBe(hides ? true : undefined);
+      expect(out.warnings).toEqual(hides ? [GROUPS_HIDDEN] : undefined);
     },
   );
+
+  it('says that there may be more groups than its limit, and that a metric is estimated', async () => {
+    const out = await changed(
+      answers(byWarehouse(LIMIT).map(row => ({ ...row, amount_p95: 20 }))),
+      {
+        limit: LIMIT,
+        metrics: [COUNT, p95('amount')] as unknown as ToolJsonObject[],
+      },
+    );
+    expect(out).toMatchObject({
+      ok: true,
+      atLimit: LIMIT,
+      approximate: ['amount_p95'],
+    });
+    expect(out.warnings).toEqual([
+      expect.stringMatching(
+        /group limit \(3 groups\); there may be more.*via view_query/,
+      ),
+      expect.stringMatching(/approximate/),
+    ]);
+  });
 });

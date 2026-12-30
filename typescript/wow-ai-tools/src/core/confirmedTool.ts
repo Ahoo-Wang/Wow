@@ -270,14 +270,16 @@ export function defineConfirmedTool<
       const finish = (
         outcome: ConfirmedPlanOutcome<Plan>,
       ): ToolConfirmationPrompt => {
+        const key = snapshotKey(args, ctx);
         if (!outcome.ok) {
+          // What was shown for the same call before is no longer to approve.
+          snapshots.delete(key);
           return spec.unavailablePrompt(
             outcome.unavailableReason ?? outcome.message,
             args,
             outcome.details,
           );
         }
-        const key = snapshotKey(args, ctx);
         if (callerChanged(caller, args)) {
           // The plan may hold the former caller's data: neither shown nor kept.
           snapshots.delete(key);

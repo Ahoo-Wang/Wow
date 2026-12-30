@@ -75,6 +75,7 @@ const EXACT_DESCRIPTOR: QueryModelDescriptor = {
     field('state.price', [DECIMAL], { exactNumber: true }),
     // Its types alone tell, where a service says nothing of `exactNumber`.
     field('state.fee', [DECIMAL]),
+    field('state.count', [INTEGER]),
     field('state.score', [DECIMAL], { exactNumber: false }),
     field('state.code', [STRING]),
     field('state.mixed', [STRING, INTEGER]),
@@ -247,7 +248,17 @@ const REFUSED: readonly (readonly [string, ToolJsonObject, string])[] = [
     { op: 'eq', field: 'state.code', value: WIDE },
     'state.code',
   ],
+  [
+    'a comparison with operands of none beside it',
+    { op: 'eq', field: 'state.price', value: 19.95, operands: [] },
+    'state.price',
+  ],
 ];
+
+/** Each number that JSON has no way to write, under a name for the test. */
+const NOT_FINITE = [NaN, Infinity, -Infinity].map(
+  value => [String(value), value] as const,
+);
 
 describe('the numbers a query compares with', () => {
   it.each(REFUSED)(
@@ -277,6 +288,52 @@ describe('the numbers a query compares with', () => {
     expect(told(out)).not.toMatch(/as a string/);
     expect(sent()).toEqual([]);
   });
+
+  it.each(NOT_FINITE)(
+    'refuses %s wherever a query compares, and advises no text for it',
+    async (_name, value) => {
+      const { query, aggregate, sent } = setupTools();
+      const having = (condition: ToolJsonObject) =>
+        aggregate({ ...TOTAL, having: { metric: 'total', ...condition } });
+      const refused = [
+        // exactNumber: false, true, not said, and a field nothing is known of.
+        await query({ op: 'gt', field: 'state.score', value }),
+        await query({ op: 'gt', field: 'state.price', value }),
+        await query({ op: 'gt', field: 'state.fee', value }),
+        await query({ op: 'in', field: 'state.orderNo', values: [1, value] }),
+        await query({ op: 'eq', field: 'state.elsewhere', value }),
+        await query(scoreCondition(1, value)),
+        await query(scoreCondition(value, 1)),
+        await aggregate({ metrics: [scoreSum(value)] }),
+        await having({ type: 'condition', operator: 'gt', value }),
+        await having({ type: 'between', lower: 1, upper: value }),
+        await having({ type: 'in', values: [value] }),
+      ];
+      for (const out of refused) {
+        expect(out).toMatchObject({ ok: false, code: 'validation_failed' });
+        expect(out.message).toContain('not a finite number');
+        expect(told(out)).not.toMatch(/as a string|NaN|Infinity/);
+      }
+      expect(sent()).toEqual([]);
+    },
+  );
+
+  it.each<[string, ToolJsonObject]>([
+    ['exactNumber: true', { op: 'gt', field: 'state.orderNo', value: 1.5 }],
+    ['its types alone', { op: 'gt', field: 'state.count', value: 1.5 }],
+  ])(
+    'says that a field of whole numbers, by %s, takes no fraction, and not to give its digits',
+    async (_how, filter) => {
+      const { query, sent } = setupTools();
+      const out = await query(filter);
+      expect(out).toMatchObject({ ok: false, code: 'validation_failed' });
+      expect(out.message).toContain(
+        `Field "${String(filter.field)}" takes a whole number`,
+      );
+      expect(told(out)).not.toMatch(/as a string/);
+      expect(sent()).toEqual([]);
+    },
+  );
 
   it('says a protected field is protected, whatever it is compared with', async () => {
     const { query, sent } = setupTools();
@@ -326,6 +383,20 @@ describe('the numbers a query compares with', () => {
           metric: 'total',
           operator: 'gt',
           value: 19.95,
+        },
+      },
+      'having.value',
+    ],
+    [
+      'a condition of having with operands of none beside it',
+      {
+        ...TOTAL,
+        having: {
+          type: 'condition',
+          metric: 'total',
+          operator: 'gt',
+          value: 19.95,
+          operands: [],
         },
       },
       'having.value',

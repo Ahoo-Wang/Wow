@@ -31,8 +31,10 @@ import {
   type RunActionDeps,
 } from './actionPlan.js';
 import {
-  defineConfirmedTool,
+  type CallerMark,
   type ConfirmedPlanOutcome,
+  defineConfirmedTool,
+  sameCaller,
 } from '../core/confirmedTool.js';
 import { stableFingerprint } from '../core/snapshots.js';
 import {
@@ -44,7 +46,7 @@ import {
   toToolJsonObject,
 } from './text.js';
 import { collectLoadedRows } from './actionInput.js';
-import { surfaceCallerOf } from './caller.js';
+import { callerMarkOf, surfaceCallerOf } from './caller.js';
 import type { WorkbenchActionRunResult } from './types.js';
 import {
   buildActionUnavailableConfirmationPrompt,
@@ -119,6 +121,25 @@ function buildActionConfirmationPrompt(
         ? 'danger'
         : 'default',
   });
+}
+
+const CALLER_CHANGED_MESSAGE =
+  'Who is signed in changed, or could no longer be read, while the action ran: the records in "notStarted" were not sent.';
+
+const CALLER_CHANGED_HINT =
+  'Tell the user which records were done and which were not started. Run the action for "notStarted" only if the user signed in now asks for it, and never again for "succeededKeys".';
+
+/**
+ * Whose records `plan` runs over now: by the engine its surface has at
+ * present, or by the one it was planned on where the surface was closed.
+ */
+function callerOfRun(
+  deps: RunActionDeps,
+  plan: ResolvedActionPlan,
+): CallerMark | null | undefined {
+  const found = deps.registry.resolveSurface(plan.targetId);
+  const { engine } = found.status === 'ok' ? found.entry.binding : plan.binding;
+  return callerMarkOf(engine);
 }
 
 /**
@@ -266,8 +287,14 @@ async function runResolvedActionPlan(
   const failed: { key: RecordKey; reason: string }[] = [];
   const unknown: { key: RecordKey; reason: string }[] = [];
   const keys = plan.resolvedRowKeys;
+  // Whoever confirmed: `defineConfirmedTool` has compared them right before.
+  const caller = callerOfRun(deps, plan);
+  let callerChanged = false;
   let started = 0;
   while (started < keys.length && !ctx.signal.aborted) {
+    // The next record would be sent as whoever is signed in by now.
+    callerChanged = !sameCaller(caller, callerOfRun(deps, plan));
+    if (callerChanged) break;
     const key = keys[started];
     started += 1;
     const settled = await settleAction(
@@ -307,7 +334,15 @@ async function runResolvedActionPlan(
   ) {
     return toolError('outcome_unknown', unknown[0].reason, {
       ...records,
-      hint: CHECK_UNKNOWN_HINT,
+      hint: callerChanged
+        ? `${CALLER_CHANGED_MESSAGE} ${CHECK_UNKNOWN_HINT}`
+        : CHECK_UNKNOWN_HINT,
+    });
+  }
+  if (callerChanged) {
+    return toolError('aborted', CALLER_CHANGED_MESSAGE, {
+      ...records,
+      hint: CALLER_CHANGED_HINT,
     });
   }
   if (notStarted.length > 0) {

@@ -287,6 +287,64 @@ describe('G1-H05 bulk action submit with mixed returned + outcome', () => {
     expect(failed.data).not.toHaveProperty('returnedKeys');
     expect((await submitted({})).code).toBe('outcome_unknown');
   });
+
+  it('tells a sent record the outcome leaves out as unknown, where no form came back too', async () => {
+    const result = await submitted({
+      outcome: {
+        succeeded: ['o1'],
+        refused: [{ key: 'o2', reason: 'Already shipped' }],
+      },
+    });
+    expect(result.code).toBe('outcome_unknown');
+    expect(result.data).toEqual({
+      doneCount: 1,
+      doneKeys: ['o1'],
+      refused: [{ key: 'o2', reason: 'Already shipped' }],
+      unknown: [{ key: 'o3', reason: expect.stringContaining('unknown') }],
+    });
+  });
+
+  it('names no returned record where the form came back over none', async () => {
+    const returned = returnedOver([], 'Carrier refused');
+    const inPart = await submitted({
+      returned,
+      outcome: { succeeded: ['o1'] },
+    });
+    expect(inPart).toMatchObject({
+      code: 'outcome_unknown',
+      formErrors: ['Carrier refused'],
+    });
+    const unknown = (key: string) => ({
+      key,
+      reason: expect.stringContaining('unknown') as string,
+    });
+    expect(inPart.data).toEqual({
+      doneCount: 1,
+      doneKeys: ['o1'],
+      unknown: [unknown('o2'), unknown('o3')],
+    });
+    // Nor is all of it taken for refused input where nothing was reported.
+    expect((await submitted({ returned })).data).toEqual({
+      doneCount: 0,
+      doneKeys: [],
+      unknown: ['o1', 'o2', 'o3'].map(unknown),
+    });
+  });
+
+  it('answers that the input was refused where the form was sent for no record', async () => {
+    expect(
+      await submitted(
+        { returned: returnedOver([], 'Carrier refused') },
+        makeBulkPending({ keys: [], able: [] }),
+      ),
+    ).toEqual({
+      ok: false,
+      code: 'validation_failed',
+      message: 'Carrier refused',
+      fieldErrors: { carrier: 'Invalid carrier' },
+      formErrors: ['Carrier refused'],
+    });
+  });
 });
 
 describe('form_submit over a run that came back in part', () => {

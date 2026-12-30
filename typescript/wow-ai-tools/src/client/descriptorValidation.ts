@@ -44,7 +44,8 @@ export {
 } from './fieldLookup.js';
 export type { FieldLookup } from '@ahoo-wang/wow-client/spi';
 
-const LOGICAL_OPS: ReadonlySet<string> = new Set([
+/** The operators over other filters, their `operands`. */
+export const LOGICAL_OPS: ReadonlySet<unknown> = new Set([
   FilterOperator.AND,
   FilterOperator.OR,
   FilterOperator.NOR,

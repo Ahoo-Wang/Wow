@@ -77,12 +77,42 @@ export function abandonSubmitWaiter(
 }
 
 /**
+ * `outcome` with nothing sent left unsaid: a record the run did not report
+ * came back with the form (`back`), or what became of it is not known.
+ */
+function wholeOutcome(
+  sentKeys: readonly RecordKey[],
+  outcome: RunOutcome,
+  back: readonly { readonly key: RecordKey; readonly reason: string }[] = [],
+): RunOutcome {
+  const told = new Set<RecordKey>([
+    ...outcome.succeeded,
+    ...outcome.skipped,
+    ...[...outcome.failed, ...outcome.refused, ...outcome.unknown].map(
+      ({ key }) => key,
+    ),
+  ]);
+  const returned = back.filter(({ key }) => !told.has(key));
+  for (const { key } of returned) told.add(key);
+  return {
+    ...outcome,
+    failed: [...outcome.failed, ...returned],
+    unknown: [
+      ...outcome.unknown,
+      ...sentKeys
+        .filter(key => !told.has(key))
+        .map(key => ({ key, reason: UNREPORTED })),
+    ],
+  };
+}
+
+/**
  * What a run came to, told whole: no record is left out of what it lists.
- * `returnedKeys` are the records its form is open again for, where it is.
+ * `returnedKeys` are the records its form is open again for, if any.
  */
 function resultOf(
   outcome: RunOutcome,
-  returnedKeys?: readonly RecordKey[],
+  returnedKeys: readonly RecordKey[] = [],
 ): FormSubmitResult {
   const { succeeded, failed, refused, unknown, skipped } = outcome;
   const reasonsOf = (records: typeof failed) =>
@@ -94,7 +124,7 @@ function resultOf(
     ...(refused.length > 0 ? { refused: reasonsOf(refused) } : {}),
     ...(unknown.length > 0 ? { unknown: reasonsOf(unknown) } : {}),
     ...(skipped.length > 0 ? { notStarted: [...skipped] } : {}),
-    ...(returnedKeys ? { returnedKeys: [...returnedKeys] } : {}),
+    ...(returnedKeys.length > 0 ? { returnedKeys: [...returnedKeys] } : {}),
   };
   if (unknown.length > 0)
     return {
@@ -157,30 +187,11 @@ function returnedResult(
   if (onlyInputRefused)
     return { ok: false, code: 'validation_failed', message: why, ...input };
 
-  // Nothing sent is left unsaid: a record the run did not report came back
-  // with the form, or what became of it is not known.
-  const told = new Set<RecordKey>([
-    ...outcome.succeeded,
-    ...outcome.skipped,
-    ...[...outcome.failed, ...outcome.refused, ...outcome.unknown].map(
-      ({ key }) => key,
-    ),
-  ]);
-  const whole: RunOutcome = {
-    ...outcome,
-    failed: [
-      ...outcome.failed,
-      ...pending.keys
-        .filter(key => !told.has(key))
-        .map(key => ({ key, reason: why })),
-    ],
-    unknown: [
-      ...outcome.unknown,
-      ...sentKeys
-        .filter(key => !told.has(key) && !back.has(key))
-        .map(key => ({ key, reason: UNREPORTED })),
-    ],
-  };
+  const whole = wholeOutcome(
+    sentKeys,
+    outcome,
+    pending.keys.map(key => ({ key, reason: why })),
+  );
   return { ...resultOf(whole, pending.keys), ...input };
 }
 
@@ -220,7 +231,8 @@ export function settlePendingSubmitWaiter(
   }
 
   if (outcome) {
-    settle(waiterRef, waiter, resultOf(outcome));
+    const whole = wholeOutcome(waiter.sentKeys, outcome);
+    settle(waiterRef, waiter, resultOf(whole));
     return;
   }
 

@@ -11,11 +11,16 @@
  * limitations under the License.
  */
 
-import { FilterOperator, QueryValueTypes } from '@ahoo-wang/wow-client/dsl';
+import {
+  FilterOperator,
+  HavingExpressionType,
+  QueryValueTypes,
+} from '@ahoo-wang/wow-client/dsl';
 import type { FieldLookup, ModelField } from '@ahoo-wang/wow-client/spi';
 import { toToolJsonValue } from '../core/budget.js';
 import type { ToolJsonObject } from '../core/contract.js';
 import { elementScopesOf, innerElementScope } from '../core/elementScope.js';
+import { LOGICAL_OPS } from './descriptorValidation.js';
 import { isWide, roundedIssue } from './exactNumbers.js';
 import {
   isPlainObject,
@@ -52,6 +57,32 @@ const EXPRESSION_HINT = `Keep the numbers of an expression within ${WIDEST}, or 
 const UNKNOWN_HINT =
   'Call catalog_discover(action: "model_descriptor") for the types of the field, and compare it with a value of one of them.';
 
+const WHOLE_HINT =
+  'Compare a field of whole numbers with a whole number: for a bound between two of them give the nearest, such as gte 2 for gt 1.5.';
+
+const FINITE_HINT =
+  'Give a finite number, or leave the condition out: no text stands for one that is not.';
+
+/** The types of `having` over others, their `operands`. */
+const LOGICAL_HAVING: ReadonlySet<unknown> = new Set([
+  HavingExpressionType.AND,
+  HavingExpressionType.OR,
+]);
+
+/**
+ * Why `value` is not sent where it is NaN or an infinity, from a host's own
+ * code or from digits too many for a double (`1e999`): JSON would carry it as
+ * `null`, which is another condition.
+ */
+function finiteIssue(value: unknown, what: string): OperandIssue | undefined {
+  return typeof value === 'number' && !Number.isFinite(value)
+    ? {
+        text: `${what} is not a finite number, and JSON has no way to send it.`,
+        hint: FINITE_HINT,
+      }
+    : undefined;
+}
+
 /** Whether `field` holds numbers whose digits a double may not hold, and no text. */
 function isExactField(field: ModelField): boolean {
   if (field.exactNumber !== undefined) return field.exactNumber;
@@ -70,12 +101,18 @@ function fieldIssue(
 ): OperandIssue | undefined {
   if (typeof value !== 'number' || Number.isSafeInteger(value))
     return undefined;
+  if (!Number.isFinite(value))
+    return finiteIssue(value, `The number compared with field "${path}"`);
   if (field !== undefined && isExactField(field)) {
-    const whole = !field.types.includes(QueryValueTypes.DECIMAL);
-    return {
-      text: roundedIssue(path, whole || Number.isInteger(value)),
-      hint: DIGITS_HINT,
-    };
+    const whole = Number.isInteger(value);
+    // A fraction on whole numbers has lost nothing: it is of the wrong type,
+    // and its digits as a string would be refused as well.
+    return whole || field.types.includes(QueryValueTypes.DECIMAL)
+      ? { text: roundedIssue(path, whole), hint: DIGITS_HINT }
+      : {
+          text: `Field "${path}" takes a whole number, and is compared with a fraction.`,
+          hint: WHOLE_HINT,
+        };
   }
   if (field?.exactNumber === false || !isWide(value)) return undefined;
   return field?.types.length === 1 && field.types[0] === QueryValueTypes.STRING
@@ -93,7 +130,7 @@ function doubleIssue(value: unknown, what: string): OperandIssue | undefined {
         text: `${what} is beyond ${WIDEST}: a service computes an expression in double precision, where it may be another number.`,
         hint: EXPRESSION_HINT,
       }
-    : undefined;
+    : finiteIssue(value, what);
 }
 
 /** Adds what is wrong with the constants of `expression`, at `path`, to `issues`. */
@@ -117,7 +154,9 @@ function visitFilter(
 ): void {
   if (!isPlainObject(node)) return;
   const { op, field } = node;
-  if (Array.isArray(node.operands)) {
+  // By `op`, as it is read: `operands` beside a comparison are none of its.
+  if (LOGICAL_OPS.has(op)) {
+    if (!Array.isArray(node.operands)) return;
     for (const operand of node.operands)
       visitFilter(operand, lookup, scope, issues);
   } else if (op === 'not') {
@@ -149,7 +188,8 @@ function visitHaving(
   issues: (OperandIssue | undefined)[],
 ): void {
   if (!isPlainObject(node)) return;
-  if (Array.isArray(node.operands)) {
+  if (LOGICAL_HAVING.has(node.type)) {
+    if (!Array.isArray(node.operands)) return;
     node.operands.forEach((operand, index) =>
       visitHaving(operand, `${path}.operands[${index}]`, issues),
     );
@@ -165,10 +205,12 @@ function visitHaving(
   ];
   for (const [name, value] of operands) {
     if (typeof value === 'number' && !Number.isSafeInteger(value))
-      issues.push({
-        text: roundedIssue(`${path}.${name}`, Number.isInteger(value)),
-        hint: DIGITS_HINT,
-      });
+      issues.push(
+        finiteIssue(value, `The number at "${path}.${name}"`) ?? {
+          text: roundedIssue(`${path}.${name}`, Number.isInteger(value)),
+          hint: DIGITS_HINT,
+        },
+      );
   }
 }
 

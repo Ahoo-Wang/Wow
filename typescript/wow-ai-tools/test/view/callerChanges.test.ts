@@ -12,8 +12,10 @@
  */
 
 import {
+  actions,
   MemoryViewStore,
   ViewEngine,
+  type RecordKey,
   type RecordViewRuntime,
   type ViewSource,
 } from '@ahoo-wang/wow-view-engine';
@@ -29,6 +31,7 @@ import { createViewExportTool } from '../../src/view/exportView.js';
 import { createViewExploreTool } from '../../src/view/exploreView.js';
 import { createViewToolRegistry } from '../../src/view/index.js';
 import { createViewManageTool } from '../../src/view/manageView.js';
+import { createViewRunActionTool } from '../../src/view/runAction.js';
 import { createFormSubmitTool } from '../../src/view/submitForm.js';
 import { waitForRuntimeQueryOutcome } from '../../src/view/wait.js';
 import { deferred, ordersDefinition, recordConfig } from '../fixtures.js';
@@ -335,6 +338,115 @@ describe('G1-H04 cross-caller TOCTOU protection', () => {
       resources: [{ definition: ordersDefinition(), source: memorySource([]) }],
       store: new MemoryViewStore(),
     });
+
+  describe('a view_run_action over several records', () => {
+    const KEYS = ['o1', 'o2', 'o3'];
+
+    /** What the run answers where `during` happens as the first record is run. */
+    async function bulkRun(
+      during: (surface: {
+        readonly engine: ViewEngine;
+        readonly swapEngine: () => void;
+        readonly close: () => void;
+      }) => Promise<void> | void,
+    ) {
+      const source = memorySource(
+        KEYS.map(id => ({ id, warehouse: 'CN', status: 'NEW', amount: 1 })),
+      );
+      const engine = new ViewEngine({
+        resources: [{ definition: ordersDefinition(), source }],
+        store: new MemoryViewStore(),
+      });
+      const runtime = (await engine.open(
+        'system:orders:all',
+      )) as RecordViewRuntime;
+      await waitForRuntimeQueryOutcome(runtime, () => runtime.apply(), ctx());
+      const registry = createViewToolRegistry();
+      const ran: RecordKey[] = [];
+      const surface = {
+        kind: 'record' as const,
+        targetId: 'orders',
+        surfaceRole: 'workbench' as const,
+        runtime,
+        declaredActions: actions([
+          {
+            id: 'ship',
+            label: 'Ship',
+            on: ['row', 'bulk'],
+            run: async row => {
+              ran.push(row.key);
+              if (ran.length === 1)
+                await during({
+                  engine,
+                  swapEngine: () =>
+                    registry.updateSurface({ ...surface, engine: engineOf() }),
+                  close,
+                });
+            },
+          },
+        ]),
+      };
+      const close = registry.registerSurface({ ...surface, engine });
+      const tool = createViewRunActionTool({
+        registry,
+        policy: { enabled: true, allowedActions: ['ship'] },
+      });
+      const args = { actionId: 'ship', place: 'bulk', rowKeys: KEYS };
+      await tool.confirmation!(args, ctx({ callId: 'b' }));
+      const out = (await tool.execute(
+        args,
+        ctx({ callId: 'b', confirmedAt: Date.now() }),
+      )) as ToolJsonObject;
+      return { ran, out };
+    }
+
+    it.each<[string, Parameters<typeof bulkRun>[0]]>([
+      ['the caller is forgotten', ({ engine }) => engine.forgetCaller()],
+      ['the surface gets another engine', ({ swapEngine }) => swapEngine()],
+      [
+        'the caller can no longer be read',
+        ({ engine }) => {
+          Object.defineProperty(engine, 'callerEpoch', { value: undefined });
+        },
+      ],
+    ])(
+      'sends nothing more once %s, and says what it did',
+      async (_, during) => {
+        const { ran, out } = await bulkRun(during);
+        expect(ran).toEqual(['o1']);
+        expect(out).toMatchObject({
+          ok: false,
+          code: 'aborted',
+          message: expect.stringContaining('signed in changed'),
+          succeededKeys: ['o1'],
+          notStarted: ['o2', 'o3'],
+          hint: expect.stringContaining('never again'),
+        });
+      },
+    );
+
+    it('keeps a record of unknown outcome told as unknown', async () => {
+      const { ran, out } = await bulkRun(({ engine }) => {
+        engine.forgetCaller();
+        return Promise.reject(new TypeError('Failed to fetch'));
+      });
+      expect(ran).toEqual(['o1']);
+      expect(out).toMatchObject({
+        ok: false,
+        code: 'outcome_unknown',
+        succeededKeys: [],
+        unknown: [{ key: 'o1' }],
+        notStarted: ['o2', 'o3'],
+        hint: expect.stringMatching(/signed in changed.*new run/),
+      });
+    });
+
+    it('goes on for the same caller where the view is only closed', async () => {
+      const { ran, out } = await bulkRun(({ close }) => close());
+      expect(ran).toEqual(KEYS);
+      expect(out).toMatchObject({ ok: true, succeededKeys: KEYS });
+    });
+  });
 
   it('still submits a form where the host gave no engine to tell callers by', async () => {
     const { submit, confirm, run } = submitting();

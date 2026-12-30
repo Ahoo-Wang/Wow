@@ -319,6 +319,7 @@ describe('defineConfirmedTool', () => {
       function writer(
         callerOf: (() => CallerMark | null | undefined) | undefined,
         planning: () => void = () => {},
+        refusal: () => string | undefined = () => undefined,
       ) {
         const executed = vi.fn(() => ({ ok: true }));
         const tool = defineConfirmedTool<ToolJsonObject, string>({
@@ -335,7 +336,10 @@ describe('defineConfirmedTool', () => {
           plan: async () => {
             await Promise.resolve();
             planning();
-            return { ok: true, plan: 'data of the caller' };
+            const message = refusal();
+            return message === undefined
+              ? { ok: true, plan: 'data of the caller' }
+              : { ok: false, code: 'disabled', message };
           },
           freeze: plan => plan,
           ...(callerOf === undefined ? {} : { callerOf }),
@@ -389,6 +393,25 @@ describe('defineConfirmedTool', () => {
         await confirm();
         changes = false;
         epoch = 0;
+        expect(await run()).toMatchObject({
+          code: 'stale_confirmation',
+          message: 'not shown',
+        });
+        expect(executed).not.toHaveBeenCalled();
+      });
+
+      it('drops what was shown before for the same call once it is shown as unavailable', async () => {
+        let refusal: string | undefined;
+        const { executed, confirm, run } = writer(
+          undefined,
+          undefined,
+          () => refusal,
+        );
+        expect((await confirm()).title).toBe('Write?');
+        refusal = 'Not now';
+        expect((await confirm()).title).toBe('Not now');
+        // It can be planned again, and nobody has approved it since.
+        refusal = undefined;
         expect(await run()).toMatchObject({
           code: 'stale_confirmation',
           message: 'not shown',
