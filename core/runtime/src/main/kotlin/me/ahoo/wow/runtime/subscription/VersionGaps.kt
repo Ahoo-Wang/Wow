@@ -86,7 +86,9 @@ internal class RetryStopped(
  *   a late record within the window runs before the later versions delivered ahead of it. Past the window, an
  *   automatic retry stops and parks at the missing version ([VersionGapException]), while an operator's retry
  *   ([acceptGaps]) logs and accepts the gap, drains the window and streams on. An undecodable record stops the scan as
- *   a barrier: the buffered entries before it drain first, then it is handled.
+ *   a barrier: the buffered entries before it drain first, then it is handled. One the retry [passes] over, an operator
+ *   having skipped it, stops nothing: the scan goes on, its window as it was. Nothing tells which version it held, so
+ *   one that is missing for good is a gap as any other.
  */
 internal class RetryWalk(
     parked: ParkedAggregate,
@@ -94,6 +96,8 @@ internal class RetryWalk(
     private val contiguous: Boolean,
     private val acceptGaps: Boolean,
     private val subscription: String,
+    /** Whether the retry passes over an entry instead of handling it. */
+    private val passes: (SourcedEntry) -> Boolean,
     private val windowSize: Int = RETRY_WINDOW,
 ) {
     /** Whether a missing initial expected version before any entry is handled is a real gap (a gap park). */
@@ -159,13 +163,13 @@ internal class RetryWalk(
         var stopped: RetryStopped? = null
         var barrier: SourcedEntry? = null
         entries.takeWhile { entry ->
-            if (UndecodableMessage.isUndecodable(entry)) {
-                barrier = entry
-                false
-            } else {
-                stopped = stepContiguous(entry, handle)
-                stopped == null
+            when {
+                !UndecodableMessage.isUndecodable(entry) -> stopped = stepContiguous(entry, handle)
+                // Its version is a placeholder and its ordinal comes after every version's: neither moves the walk on.
+                passes(entry) -> handle(entry)
+                else -> barrier = entry
             }
+            stopped == null && barrier == null
         }.collect()
         if (stopped != null) {
             return stopped

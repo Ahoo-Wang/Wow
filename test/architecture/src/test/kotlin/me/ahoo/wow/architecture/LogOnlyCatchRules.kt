@@ -361,11 +361,7 @@ object LogOnlyCatchRules {
      * Genuine silent log-only catches tracked by open 10.0.0 issues (`violates-principles`) so they cannot regress and
      * must be removed here as each issue is fixed.
      */
-    val TRACKED_DEFECTS: Map<Pair<String, String>, TrackedDefect> = mapOf(
-        // #10347: topic subscription round failures.
-        ("$RUNTIME_MAIN/source/TopicSubscriptions.kt" to "tellEarlier") to
-            TrackedDefect(1, "tracked by #10347: topic subscription loops do not yet report round failures to health"),
-    )
+    val TRACKED_DEFECTS: Map<Pair<String, String>, TrackedDefect> = emptyMap()
 
     private val FUNCTION = Regex(
         """^\s*(?:(?:private|internal|public|protected|override|suspend|inline|operator|tailrec)\s+)*fun\s+""" +

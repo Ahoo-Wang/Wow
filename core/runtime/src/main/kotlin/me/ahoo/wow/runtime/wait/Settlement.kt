@@ -49,9 +49,10 @@ data class Settlement(
     val reached: List<CommandResult> = emptyList(),
     val outcome: CommandOutcome? = null,
     /**
-     * What failed the handling of a [ResultCodes.FAILED] or [ResultCodes.HISTORY_INCOMPLETE] command here, or the
-     * store that refused it ([ResultCodes.STORAGE_UNAVAILABLE]): for this node's logs, ledger and failure
-     * classification only.
+     * What failed the handling of a [ResultCodes.FAILED] or [ResultCodes.HISTORY_INCOMPLETE] command here, the call it
+     * made that did not end with a final answer ([ResultCodes.UNKNOWN] with no [outcome]: the command itself committed
+     * nothing), or the store that refused it ([ResultCodes.STORAGE_UNAVAILABLE]): for this node's logs, ledger and
+     * failure classification only.
      */
     val cause: Throwable? = null,
 ) {

@@ -13,6 +13,7 @@
 
 package me.ahoo.wow.runtime.wait
 
+import ch.qos.logback.classic.Level
 import io.mockk.coEvery
 import io.mockk.every
 import io.mockk.mockk
@@ -25,14 +26,19 @@ import me.ahoo.wow.api.decide.Decision
 import me.ahoo.wow.api.problem.RetryAdvice
 import me.ahoo.wow.api.problem.WowProblemException
 import me.ahoo.wow.api.result.CommandResult
+import me.ahoo.wow.api.result.ErrorInfo
 import me.ahoo.wow.api.result.FrameworkCodes
+import me.ahoo.wow.api.result.FunctionInfo
 import me.ahoo.wow.api.result.FunctionKind
 import me.ahoo.wow.api.result.Hop
+import me.ahoo.wow.api.result.Stage
 import me.ahoo.wow.kernel.CommandOutcome
+import me.ahoo.wow.kernel.DecideTimeoutException
 import me.ahoo.wow.kernel.NonContiguousHistoryException
 import me.ahoo.wow.kernel.UnreadableEventException
 import me.ahoo.wow.kernel.aggregate
 import me.ahoo.wow.runtime.Executor
+import me.ahoo.wow.runtime.LoggedEvents
 import me.ahoo.wow.spi.log.EventRecord
 import me.ahoo.wow.spi.log.EventStreamRecord
 import me.ahoo.wow.spi.observation.Observer
@@ -40,6 +46,7 @@ import me.ahoo.wow.spi.wait.Origin
 import me.ahoo.wow.spi.wait.WaitContext
 import org.junit.jupiter.api.Test
 import java.time.Clock
+import kotlin.time.Duration.Companion.seconds
 
 /**
  * A duplicate request a node runs itself reaches its HANDLED hop at once only when that hop ends the chain, is of the
@@ -182,5 +189,171 @@ class LocalExecutionTest {
         val settlement = local.execute(model, command, null)
         settlement.cause.assert().isSameAs(boom)
         settlement.committed.error!!.message.assert().contains("unexpected error in", "committed nothing")
+    }
+
+    @Test
+    fun `an open peer call problem with SAME_REQUEST or SUBSCRIPTION_PARKED settles as COMMAND_UNKNOWN without leaking peer detail`():
+        Unit = runBlocking {
+        val secret = "SECRET-PEER-DETAIL-9182"
+        val cases = listOf(
+            WowProblemException(
+                FrameworkCodes.WAIT_TIMEOUT,
+                504,
+                RetryAdvice.SAME_REQUEST,
+                1.seconds,
+                "Peer wait timed out: $secret",
+            ),
+            WowProblemException(
+                FrameworkCodes.COMMAND_UNKNOWN,
+                503,
+                RetryAdvice.SAME_REQUEST,
+                1.seconds,
+                "Peer outcome unknown: $secret",
+            ),
+            WowProblemException(
+                FrameworkCodes.SUBSCRIPTION_PARKED,
+                500,
+                RetryAdvice.NONE,
+                null,
+                "Peer subscription parked: $secret",
+            ),
+            RuntimeException(
+                "wrapped",
+                WowProblemException(
+                    FrameworkCodes.WAIT_TIMEOUT,
+                    504,
+                    RetryAdvice.SAME_REQUEST,
+                    1.seconds,
+                    "Nested secret: $secret",
+                ),
+            ),
+        )
+        for (thrown in cases) {
+            val failingExecutor = mockk<Executor> {
+                coEvery { execute(any(), any(), any()) } throws thrown
+            }
+            val local = LocalExecution(failingExecutor, mockk(), Observer.NONE, Clock.systemUTC()) { origin }
+            val settlement = local.execute(model, command, null)
+            settlement.cause.assert().isSameAs(thrown)
+            settlement.committed.status.assert().isEqualTo(CommandResult.Status.FAILED)
+            val error = settlement.committed.error!!
+            error.code.assert().isEqualTo(ResultCodes.UNKNOWN)
+            error.message.assert()
+                .contains("same request id")
+                .doesNotContain("unexpected error in")
+                .doesNotContain(secret)
+        }
+    }
+
+    /** What the command settles as when its handling throws [thrown]. */
+    private suspend fun settlementOf(thrown: Throwable): Settlement {
+        val failingExecutor = mockk<Executor> {
+            coEvery { execute(any(), any(), any()) } throws thrown
+        }
+        return LocalExecution(failingExecutor, mockk(), Observer.NONE, Clock.systemUTC()) { origin }
+            .execute(model, command, null)
+    }
+
+    /** The problem a call to another service ends with, [result] being what its target answered, if it did. */
+    private fun problem(
+        code: String,
+        retry: RetryAdvice = RetryAdvice.NONE,
+        result: CommandResult? = null,
+        cause: Throwable? = null,
+    ) = WowProblemException(code, 500, retry, null, "The peer said: $PEER_DETAIL", result, cause)
+
+    /** What the target of a call answered at [hop]. */
+    private fun answerAt(hop: Hop, status: CommandResult.Status = CommandResult.Status.FAILED) = CommandResult(
+        commandId = "peer-c-1",
+        requestId = "peer-r-1",
+        correlationId = "peer-c-1",
+        ref = model.type.ref("t", "peer-1"),
+        hop = hop,
+        function = FunctionInfo(FunctionKind.COMMAND, "shop", "order", "Place"),
+        status = status,
+        error = if (status == CommandResult.Status.UNKNOWN) null else ErrorInfo("peer.failed", PEER_DETAIL),
+        signalTime = 1L,
+    )
+
+    @Test
+    fun `a call whose answer does not say whether it took effect leaves the command UNKNOWN, told by its code alone`():
+        Unit = runBlocking {
+        val open = listOf(
+            // Not taken, or answered by no one: the same request may be sent again.
+            problem(FrameworkCodes.COMMAND_BUSY, RetryAdvice.SAME_REQUEST),
+            problem(FrameworkCodes.NODE_CLOSING, RetryAdvice.SAME_REQUEST),
+            // A newer target's answer: a status, or a stage, this node does not know.
+            problem("peer.newer", result = answerAt(Hop.committed("shop"), CommandResult.Status.UNKNOWN)),
+            problem("peer.newer", result = answerAt(Hop(Stage.UNKNOWN, "shop"))),
+            // Failed past its commit.
+            problem("peer.failed", result = answerAt(Hop.handled("order.saga", "shop"))),
+            // The outermost problem is what the call ended with, whatever it came from.
+            problem(
+                FrameworkCodes.WAIT_TIMEOUT,
+                RetryAdvice.SAME_REQUEST,
+                cause = problem(FrameworkCodes.COMMAND_FAILED),
+            ),
+        )
+        for (thrown in open) {
+            val logged = LoggedEvents.of<WaitCoordinator>().use { events ->
+                val settlement = settlementOf(thrown)
+                settlement.cause.assert().isSameAs(thrown)
+                settlement.outcome.assert().isNull()
+                settlement.failed.assert().isTrue()
+                val function = settlement.committed.function
+                settlement.committed.error!!.code.assert().describedAs(thrown.code).isEqualTo(ResultCodes.UNKNOWN)
+                settlement.committed.error!!.message.assert().isEqualTo(
+                    "A call made by ${function.processor}.${function.name} did not end with a final answer and may " +
+                        "have taken effect. This command committed nothing; send it again with the same request id.",
+                )
+                events.events
+            }
+            logged.single().level.assert().isEqualTo(Level.WARN)
+            logged.single().formattedMessage.assert().contains(command.id, thrown.code).doesNotContain(PEER_DETAIL)
+        }
+    }
+
+    @Test
+    fun `a call with a final answer, or one that was never sent, leaves the command FAILED`(): Unit = runBlocking {
+        val answered = listOf(
+            // Nothing was done that a retry could repeat.
+            problem(FrameworkCodes.PEER_UNAVAILABLE, RetryAdvice.NEW_REQUEST),
+            problem(FrameworkCodes.QUERY_BUSY, RetryAdvice.NEW_REQUEST),
+            // The target's own code, with no result and with one that committed nothing.
+            problem("peer.out-of-stock"),
+            problem(FrameworkCodes.COMMAND_FAILED, result = answerAt(Hop.committed("shop"))),
+            problem(
+                FrameworkCodes.COMMAND_MALFORMED,
+                result = answerAt(Hop.accepted("shop"), CommandResult.Status.REJECTED),
+            ),
+            // The outermost problem decides here too: the service on the way answered for good.
+            problem(
+                FrameworkCodes.COMMAND_FAILED,
+                cause = problem(FrameworkCodes.WAIT_TIMEOUT, RetryAdvice.SAME_REQUEST),
+            ),
+        )
+        for (thrown in answered) {
+            val settlement = settlementOf(thrown)
+            settlement.cause.assert().isSameAs(thrown)
+            settlement.committed.error!!.code.assert().describedAs(thrown.code).isEqualTo(ResultCodes.FAILED)
+            settlement.committed.error!!.message.assert()
+                .contains("unexpected error in", "committed nothing").doesNotContain(PEER_DETAIL)
+        }
+    }
+
+    @Test
+    fun `a query that ran out of its time still ends the decision as DECIDE_TIMEOUT, not as an open call`(): Unit =
+        runBlocking {
+            val limited = DecideTimeoutException.query(
+                Place::class.java,
+                "decide function",
+                problem(FrameworkCodes.QUERY_TIMEOUT, RetryAdvice.SAME_REQUEST),
+            )
+            settlementOf(limited).committed.error!!.code.assert().isEqualTo(ResultCodes.DECIDE_TIMEOUT)
+        }
+
+    private companion object {
+        /** What a target says of its own command: never told to the caller of the command that called it. */
+        const val PEER_DETAIL = "SECRET-PEER-DETAIL-4410"
     }
 }

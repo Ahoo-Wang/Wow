@@ -13,13 +13,25 @@
 
 package me.ahoo.wow.runtime.cluster
 
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.result.CommandResult
 import me.ahoo.wow.api.result.FrameworkCodes
 import me.ahoo.wow.api.result.Hop
 import me.ahoo.wow.api.result.Violation
+import me.ahoo.wow.api.result.WaitPlan
+import me.ahoo.wow.runtime.ledger.SkipLedger
+import me.ahoo.wow.runtime.wait.AcceptedCommands
+import me.ahoo.wow.runtime.wait.SignalSender
+import me.ahoo.wow.runtime.wait.SubscriptionDirectory
+import me.ahoo.wow.runtime.wait.WaitCoordinator
+import me.ahoo.wow.runtime.wait.WaitRegistry
+import me.ahoo.wow.spi.subscription.SubscriptionId
+import me.ahoo.wow.spi.wait.Origin
 import org.junit.jupiter.api.Test
+import java.util.concurrent.atomic.AtomicInteger
+import kotlin.time.Duration.Companion.milliseconds
 
 /**
  * #7303 in a forward: a newer node of the service forwards a command whose body gives a property the owner's command
@@ -115,5 +127,81 @@ class MalformedForwardTest : ClusterTestCase() {
             settlement.rejection.assert().isNull()
             one.decided.assert().isEmpty()
             two.decided.assert().isEmpty()
+        }
+
+    /**
+     * What [sender] answers `accepted` and runs apart from its caller, each forward going through [forward]: retried for
+     * a short while, then recorded in the cluster's ledger.
+     */
+    private fun accepting(sender: TestNode, forward: suspend (ForwardCommand) -> ForwardReply) = WaitCoordinator(
+        sender.coordinator.executor,
+        WaitRegistry(),
+        SubscriptionDirectory.NONE,
+        SignalSender.NONE,
+        Origin(SERVICE, sender.name),
+        router = PartitionedRouter(listOf(sender.ownership), { _, request -> forward(request) }, cluster.options),
+        accepted = AcceptedCommands(
+            CONTEXT,
+            { SkipLedger(cluster.ledger, cluster.partitions) },
+            options = AcceptedCommands.Options(
+                retryWindow = 200.milliseconds,
+                initialBackoff = 5.milliseconds,
+                maxBackoff = 20.milliseconds,
+            ),
+        ),
+    )
+
+    @Test
+    fun `a command answered at accepted is retried, then parked, when its owner cannot read its body`(): Unit =
+        runBlocking {
+            cluster = TestCluster(leaseClock = FROZEN_LEASES)
+            val (one, two) = cluster.start("node-1", "node-2")
+            cluster.awaitStable()
+            val id = (0 until 64).map { "acc-$it" }.first { ownerOf(it) == "node-2" }
+            val owner = ForwardEndpoint(two.coordinator, listOf(two.model), listOf(two.ownership))
+            val forwards = AtomicInteger()
+            val sender = accepting(one) {
+                forwards.incrementAndGet()
+                owner.forward(it.copy(command = newer(it.command)))
+            }
+            val command = one.command(id, wait = WaitPlan.ACCEPTED)
+
+            // It ends once the command, which runs apart from its caller, is through.
+            val answer = coroutineScope { sender.accept(one.model, command, this) }
+
+            answer.hop.assert().isEqualTo(Hop.accepted(CONTEXT))
+            answer.status.assert().isEqualTo(CommandResult.Status.SUCCEEDED)
+            forwards.get().assert().isGreaterThan(1)
+            val parked = cluster.ledger.parked(SubscriptionId(CONTEXT, AcceptedCommands.SUBSCRIPTION), command.ref)!!
+            parked.skipOnly.assert().isTrue()
+            parked.reason.assert()
+                .contains(command.id, command.requestId)
+                .contains(FrameworkCodes.COMMAND_UNKNOWN, FrameworkCodes.COMMAND_MALFORMED)
+                .doesNotContain("giftNote", "for you", "The body is not")
+            one.decided.assert().isEmpty()
+            two.decided.assert().isEmpty()
+        }
+
+    @Test
+    fun `a command answered at accepted commits once when its owner reads its body by the time it is retried`(): Unit =
+        runBlocking {
+            cluster = TestCluster(leaseClock = FROZEN_LEASES)
+            val (one, two) = cluster.start("node-1", "node-2")
+            cluster.awaitStable()
+            val id = (0 until 64).map { "acc-$it" }.first { ownerOf(it) == "node-2" }
+            val owner = ForwardEndpoint(two.coordinator, listOf(two.model), listOf(two.ownership))
+            val forwards = AtomicInteger()
+            // The owner is upgraded after it refused the first forward.
+            val sender = accepting(one) {
+                owner.forward(if (forwards.incrementAndGet() == 1) it.copy(command = newer(it.command)) else it)
+            }
+            val command = one.command(id, wait = WaitPlan.ACCEPTED)
+
+            coroutineScope { sender.accept(one.model, command, this) }
+
+            forwards.get().assert().isEqualTo(2)
+            two.decided.assert().containsExactly(command.id)
+            cluster.events.filter { it == "append $id" }.assert().hasSize(1)
+            cluster.ledger.parked(SubscriptionId(CONTEXT, AcceptedCommands.SUBSCRIPTION), command.ref).assert().isNull()
         }
 }

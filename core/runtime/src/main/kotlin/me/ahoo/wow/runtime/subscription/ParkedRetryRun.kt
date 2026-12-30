@@ -77,7 +77,7 @@ internal class ParkedRetryRun(
         try {
             currentEntry(pass) ?: return null
             // At every version, the entries stream on from where they are expected, unless an operator accepts a gap.
-            val walk = RetryWalk(pass.parked, source, gaps != null, item.acceptGaps, subscription.name)
+            val walk = RetryWalk(pass.parked, source, gaps != null, item.acceptGaps, subscription.name, pass::passes)
             val stopped = try {
                 var stoppedAt = walk.run(source.retryEntries(pass.parked), pass::step)
                 // Reads on past the entries of the aggregate held while it ran until it holds none past them (#9782).
@@ -173,8 +173,11 @@ internal class ParkedRetryRun(
         /** Another parking of the aggregate, which stands though this one is retried ([ParkWrites.resolve]). */
         var standing: ParkedAggregate? = null
 
-        /** The last entry it read. */
+        /** The last entry it read, handled or passed over. */
         private var last: SourcedEntry? = null
+
+        /** The last entry it handled, never one it [passes] over. */
+        private var lastHandled: SourcedEntry? = null
 
         /** Whether it handled an entry since [ended] did what comes after them. */
         private var owing = false
@@ -277,20 +280,24 @@ internal class ParkedRetryRun(
             return range.covers(ordinal, entry.position.sequence)
         }
 
+        /** Whether [entry] is passed over: an operator skipped it, or the subscription does not take it. */
+        fun passes(entry: SourcedEntry): Boolean =
+            passesSkipped(entry) || !subscription.takes(entry.stream) || passesOver(entry)
+
         /**
-         * Handles [entry], or passes over one the subscription does not take, or an operator skipped. After an
-         * unrecorded entry, waits for the stored checkpoint to pass it and moves the parked position past it before
-         * running the next entry, so a crash before or after resolve cannot replay it behind a later commit (#7816,
-         * #8967); its handler ran, so the retry is counted by then. Stops the walk with a [LeaseLostException] when the
-         * handler may not run ([starts]).
+         * Handles [entry], or passes over it ([passes]). After an unrecorded entry, waits for the stored checkpoint to
+         * pass it and moves the parked position past it before running the next entry, so a crash before or after
+         * resolve cannot replay it behind a later commit (#7816, #8967); its handler ran, so the retry is counted by
+         * then. Stops the walk with a [LeaseLostException] when the handler may not run ([starts]).
          */
         suspend fun step(entry: SourcedEntry): Throwable? {
             last = entry
-            if (passesSkipped(entry)) return null
-            if (!subscription.takes(entry.stream) || passesOver(entry)) {
-                hops.signal(entry, Result.success(HandledEntry.NOTHING))
+            if (passes(entry)) {
+                // One an operator skipped reached no hop: nothing answers its wait.
+                if (!passesSkipped(entry)) hops.signal(entry, Result.success(HandledEntry.NOTHING))
                 return null
             }
+            lastHandled = entry
             unrecorded?.let { pending ->
                 awaitUnrecorded(ref, lane, startOrdinal, pending)
                 parked = writes.advance(named(), entry)
@@ -316,18 +323,28 @@ internal class ParkedRetryRun(
         /**
          * Does what the subscription does once the entries read are handled ([Subscription.afterRetry]), the parking
          * still on the ledger, so a retry cut short before does it when it runs again; nothing when a read on found no
-         * other. Its failure stops the retry at the last entry.
+         * other. Its failure stops the retry at the last entry handled, so the next one handles it and does this again:
+         * one passed over after it is handled by no retry, and an undecodable one's version is a placeholder.
          */
         suspend fun ended(): RetryStopped? {
-            val entry = last?.takeIf { owing } ?: return null
+            val entry = lastHandled?.takeIf { owing } ?: return null
             owing = false
             val failure = handling.afterRetry(entry, lane).exceptionOrNull() ?: return null
             return RetryStopped(entry, failure, source.sourcePosition(entry))
         }
 
-        /** Where it reads on from (#9782): the last entry it read, which the walk passes over as a copy. */
+        /**
+         * Where it reads on from (#9782): the last entry it read, which the walk passes over as a copy, or once more
+         * when it is an undecodable one skipped. That one's version is a placeholder, so the version is the last
+         * handled entry's then.
+         */
         fun readOnFrom(): ParkedAggregate = last?.let {
-            parked.copyWith(fromVersion = it.stream.version, fromPosition = source.sourcePosition(it))
+            val version = if (UndecodableMessage.isUndecodable(it)) {
+                lastHandled?.stream?.version ?: parked.fromVersion
+            } else {
+                it.stream.version
+            }
+            parked.copyWith(fromVersion = version, fromPosition = source.sourcePosition(it))
         } ?: parked
     }
 

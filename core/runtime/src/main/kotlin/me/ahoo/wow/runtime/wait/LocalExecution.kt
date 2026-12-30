@@ -17,10 +17,13 @@ import io.github.oshai.kotlinlogging.KotlinLogging
 import kotlinx.coroutines.CancellationException
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.decide.Command
+import me.ahoo.wow.api.problem.RetryAdvice
+import me.ahoo.wow.api.problem.WowProblemException
 import me.ahoo.wow.api.result.CommandResult
 import me.ahoo.wow.api.result.FrameworkCodes
 import me.ahoo.wow.api.result.FunctionInfo
 import me.ahoo.wow.api.result.Hop
+import me.ahoo.wow.api.result.Stage
 import me.ahoo.wow.api.subscribe.SystemSubscriptions
 import me.ahoo.wow.kernel.AggregateModel
 import me.ahoo.wow.kernel.CommandOutcome
@@ -36,9 +39,11 @@ import me.ahoo.wow.runtime.Executor
 import me.ahoo.wow.runtime.ExecutorBusyException
 import me.ahoo.wow.runtime.ExecutorClosedException
 import me.ahoo.wow.spi.StorageUnavailableException
+import me.ahoo.wow.spi.causesOf
 import me.ahoo.wow.spi.log.EventStreamRecord
 import me.ahoo.wow.spi.observation.ObservedEvent
 import me.ahoo.wow.spi.observation.Observer
+import me.ahoo.wow.spi.redacted
 import me.ahoo.wow.spi.wait.Origin
 import me.ahoo.wow.spi.wait.WaitContext
 import java.time.Clock
@@ -81,7 +86,10 @@ internal class LocalExecution(
      * twice ([NonContiguousHistoryException]) is [ResultCodes.HISTORY_INCOMPLETE], naming the aggregate and the
      * version (#10352). A tick of a non-sharded job this node does not declare ([UnknownScheduleJobException]) is
      * FAILED with [FrameworkCodes.SCHEDULE_JOB_INVALID] (carrying the exception as [Settlement.cause]), logged at
-     * DEBUG, so the firing runner keeps the slot pending without parking it (#10420). Any other
+     * DEBUG, so the firing runner keeps the slot pending without parking it (#10420). A call its handling made that
+     * did not end with a final answer ([openCall]: its wait ran out, say, while its target may have committed) is
+     * [ResultCodes.UNKNOWN]: the command committed nothing, and the same request id makes the same call again, which
+     * its target answers as a repeat. Any other
      * failure of its handling (a decide function or an after hook that throws, a missing
      * dependency), which the kernel compensated, is [ResultCodes.FAILED], logged with its cause and answered without
      * it: the owner of a forwarded command answers it so, not with an error the sender could not tell from a lost
@@ -179,8 +187,10 @@ internal class LocalExecution(
      * warning (#8484); an unreadable historical event ([UnreadableEventException]) is [ResultCodes.FAILED], naming the
      * event, its revision, its stream version and the missing upgrade rather than blaming the decide function; a
      * non-contiguous history of the target aggregate ([NonContiguousHistoryException]) is
-     * [ResultCodes.HISTORY_INCOMPLETE], naming the aggregate and the missing or duplicate version (#10352); any
-     * other is [ResultCodes.FAILED], logged with its cause and answered without it.
+     * [ResultCodes.HISTORY_INCOMPLETE], naming the aggregate and the missing or duplicate version (#10352); a call it
+     * made that did not end with a final answer ([openCall]) is [ResultCodes.UNKNOWN], logged as a warning and answered
+     * without what the call's target said; any other is [ResultCodes.FAILED], logged with its cause and answered
+     * without it.
      */
     private fun failed(command: Command<*>, function: FunctionInfo, hop: Hop, failure: Exception): Settlement {
         val result = reachedResult(command, function, hop, clock.millis())
@@ -213,6 +223,21 @@ internal class LocalExecution(
                 cause = failure,
             )
         }
+        openCall(failure)?.let { open ->
+            // The code alone: the problem's message and result are the target's, about its own command.
+            logger.warn(reasons.forLog(failure).redacted()) {
+                "Command ${command.id} on ${command.ref} failed: a call its handling made ended with ${open.code}, " +
+                    "which does not say whether it took effect."
+            }
+            return Settlement(
+                result.failed(
+                    ResultCodes.UNKNOWN,
+                    "A call made by ${function.processor}.${function.name} did not end with a final answer and may " +
+                        "have taken effect. This command committed nothing; send it again with the same request id.",
+                ),
+                cause = failure,
+            )
+        }
         logger.error(reasons.forLog(failure)) {
             "Command ${command.id} on ${command.ref} failed: its handling threw ${reasons.reasonOf(failure)}."
         }
@@ -224,6 +249,31 @@ internal class LocalExecution(
             ),
             cause = failure,
         )
+    }
+
+    /**
+     * The problem [failure] says a call ended with, when it leaves open whether that call took effect; null for a
+     * failure of no call, and for a final answer. The outermost problem in its causes decides, as what the call ended
+     * with: one below it is what that answer came from. It is open when
+     *
+     * - the same request is to be sent again ([RetryAdvice.SAME_REQUEST]: a wait that ran out, an unknown outcome, a
+     *   busy or closing target), which the same decision does, its calls deriving the same request ids;
+     * - a subscription the call waited for parked its entry ([FrameworkCodes.SUBSCRIPTION_PARKED]), which is written;
+     * - its result is of a status this node does not know, a newer target's; or
+     * - its result is past [Stage.COMMITTED] ([Stage.HANDLED], or [Stage.UNKNOWN] from a newer target): the target's
+     *   command committed before what followed failed.
+     */
+    private fun openCall(failure: Throwable): WowProblemException? {
+        val problem = causesOf(failure).filterIsInstance<WowProblemException>().firstOrNull() ?: return null
+        val result = problem.result
+        val open = when {
+            problem.retry == RetryAdvice.SAME_REQUEST -> true
+            problem.code == FrameworkCodes.SUBSCRIPTION_PARKED -> true
+            result == null -> false
+            result.status == CommandResult.Status.UNKNOWN -> true
+            else -> result.hop.stage == Stage.HANDLED || result.hop.stage == Stage.UNKNOWN
+        }
+        return problem.takeIf { open }
     }
 
     /** [command] settled FAILED as a bug of its model: it produced an event its function does not declare. */

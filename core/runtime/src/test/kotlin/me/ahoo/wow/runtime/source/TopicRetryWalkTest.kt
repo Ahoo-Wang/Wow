@@ -13,17 +13,30 @@
 
 package me.ahoo.wow.runtime.source
 
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.async
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.result.FunctionKind
 import me.ahoo.wow.runtime.cluster.fastOptions
+import me.ahoo.wow.runtime.cluster.topicGroup
 import me.ahoo.wow.runtime.subscription.ParkedRetryOptions
 import me.ahoo.wow.runtime.subscription.RetryOutcome
 import me.ahoo.wow.runtime.subscription.Subscription
 import me.ahoo.wow.runtime.subscription.SubscriptionFilter
+import me.ahoo.wow.runtime.subscription.VersionGapException
 import me.ahoo.wow.runtime.subscription.eventually
 import me.ahoo.wow.runtime.subscription.testOptions
+import me.ahoo.wow.spi.ledger.ParkedAggregate
+import me.ahoo.wow.spi.ledger.ParkedAggregates
+import me.ahoo.wow.spi.ledger.ParkedRetrySpec
+import me.ahoo.wow.spi.ledger.SkippedRange
+import me.ahoo.wow.spi.log.VersionPages
+import me.ahoo.wow.spi.subscription.CheckpointGroup
+import me.ahoo.wow.spi.transport.EnvelopeCodec
+import me.ahoo.wow.spi.transport.TopicMessage
 import org.junit.jupiter.api.Test
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.time.Duration.Companion.milliseconds
 
 /** What a retry of an aggregate parked on a topic walks over ([me.ahoo.wow.runtime.subscription.ParkedRetryRun]). */
@@ -107,4 +120,248 @@ class TopicRetryWalkTest : TopicSubscriptionsFixtures() {
             eventually { handled.versionsOf("o-1").isNotEmpty() }
             handled.versionsOf("o-1").assert().containsExactly(3)
         }
+
+    @Test
+    fun `a retry past an operator-skipped undecodable barrier on a state topic still handles later held versions`():
+        Unit = runBlocking {
+        val partition = partitionOf("o-1")
+        // Publish v4, an undecodable record (previously skipped by operator), then v5 and v6.
+        topics.send(
+            ORDER_TOPIC,
+            listOf(
+                EnvelopeCodec.placed(orderRecord("o-1", 4), PARTITIONS),
+                TopicMessage.of(order("o-1").toString(), BAD.toByteArray(), partition = partition),
+                EnvelopeCodec.placed(orderRecord("o-1", 5), PARTITIONS),
+                EnvelopeCodec.placed(orderRecord("o-1", 6), PARTITIONS),
+            ),
+        )
+        val startOffset = topics.messages(ORDER_TOPIC).first().offset
+        val badOffset = topics.messages(ORDER_TOPIC).single { String(it.value) == BAD }.offset
+        ParkedAggregates(ledger).park(
+            ParkedAggregate.of(
+                BOARD_ID,
+                order("o-1"),
+                partition,
+                fromVersion = 4,
+                reason = "java.lang.IllegalStateException",
+                failedAt = 1L,
+                fromPosition = startOffset,
+                skipped = SkippedRange(Long.MAX_VALUE, badOffset + 1),
+            ),
+        )
+        val endOffset = topics.offsets(ORDER_TOPIC, partition).end
+        val subscriptions = start("node-1")
+        eventually {
+            checkpoints.loadCheckpoint(CheckpointGroup.of(topicGroup(SERVICE, ORDER_TOPIC)), BOARD, partition)?.position == endOffset
+        }
+
+        subscriptions.retry(BOARD, order("o-1")).assert().isEqualTo(RetryOutcome.RESOLVED)
+        ledger.parked(BOARD_ID, order("o-1")).assert().isNull()
+        handled.versionsOf("o-1").assert().containsExactly(4, 5, 6)
+    }
+
+    @Test
+    fun `a retry passes over every skipped undecodable record, one after another or among the versions`(): Unit =
+        runBlocking {
+            val offsets = send(4, null, null, 5, null, 6)
+            park(from = offsets[0], skippedThrough = offsets[4])
+
+            startRetryingOnce()
+
+            eventually { parking() == null }
+            handled.versionsOf("o-1").assert().containsExactly(4, 5, 6)
+        }
+
+    @Test
+    fun `a skipped undecodable record among versions out of order leaves the reorder window as it was`(): Unit =
+        runBlocking {
+            val offsets = send(4, 6, null, 5, 7)
+            park(from = offsets[0], skippedThrough = offsets[2])
+
+            // The one retry there is resolves it: a false gap at version 5 would have spent it.
+            startRetryingOnce()
+
+            eventually { parking() == null }
+            handled.versionsOf("o-1").assert().containsExactly(4, 5, 6, 7)
+        }
+
+    @Test
+    fun `a version missing where a skipped undecodable record lies is a gap, which an operator's retry accepts`(): Unit =
+        runBlocking {
+            // Nothing tells that the skipped record held version 7.
+            val offsets = send(4, 5, 6, null, 8)
+            park(from = offsets[0], skippedThrough = offsets[3])
+
+            val subscriptions = startRetryingOnce()
+
+            eventually { parking()?.let { it.retries == 1 && it.nextAttemptAt == ParkedAggregate.NEVER } == true }
+            val gap = parking()!!
+            gap.fromVersion.assert().isEqualTo(7)
+            gap.fromPosition.assert().isEqualTo(offsets[4])
+            gap.reason.assert().contains(VersionGapException.CODE)
+            handled.versionsOf("o-1").assert().containsExactly(4, 5, 6)
+
+            subscriptions.retry(BOARD, order("o-1")).assert().isEqualTo(RetryOutcome.RESOLVED)
+            parking().assert().isNull()
+            handled.versionsOf("o-1").assert().containsExactly(4, 5, 6, 8)
+        }
+
+    @Test
+    fun `a handler that fails past a skipped undecodable record parks from the lowest offset not handled`(): Unit =
+        runBlocking {
+            val offsets = send(4, 6, null, 5, 7)
+            park(from = offsets[0], skippedThrough = offsets[2])
+            failing = "o-1" to 5
+            val subscriptions = start("node-1")
+            awaitRead()
+
+            subscriptions.retry(BOARD, order("o-1")).assert().isEqualTo(RetryOutcome.PARKED)
+            val parked = parking()!!
+            parked.fromVersion.assert().isEqualTo(5)
+            // Version 6 was read ahead of version 5, and waits in the window.
+            parked.fromPosition.assert().isEqualTo(offsets[1])
+            handled.versionsOf("o-1").assert().containsExactly(4)
+
+            failing = null
+            // What was skipped stays skipped: the next retry reads the record again.
+            subscriptions.retry(BOARD, order("o-1")).assert().isEqualTo(RetryOutcome.RESOLVED)
+            handled.versionsOf("o-1").assert().containsExactly(4, 5, 6, 7)
+        }
+
+    @Test
+    fun `an undecodable record nobody skipped still stops a retry that passed over a skipped one`(): Unit = runBlocking {
+        val offsets = send(4, null, 5, null, 6)
+        park(from = offsets[0], skippedThrough = offsets[1])
+        val subscriptions = start("node-1")
+        awaitRead()
+
+        subscriptions.retry(BOARD, order("o-1")).assert().isEqualTo(RetryOutcome.PARKED)
+
+        val parked = parking()!!
+        parked.fromPosition.assert().isEqualTo(offsets[3])
+        parked.reason.assert().contains("UndecodableEntryException")
+        handled.versionsOf("o-1").assert().containsExactly(4, 5)
+    }
+
+    @Test
+    fun `a retry streams more versions than its window holds past a skipped undecodable record`(): Unit = runBlocking {
+        topics.retention = 10_000
+        val last = 4 + 2 * VersionPages.SIZE
+        val offsets = send(4, null, *(5..last).toList().toTypedArray())
+        park(from = offsets[0], skippedThrough = offsets[1])
+
+        startRetryingOnce()
+
+        eventually { parking() == null }
+        handled.versionsOf("o-1").assert().containsExactly(*(4..last).toList().toTypedArray())
+    }
+
+    @Test
+    fun `what fails after a retry that ended at a skipped undecodable record parks from the last version handled`():
+        Unit = runBlocking {
+        val offsets = send(4, 5, null)
+        park(from = offsets[0], skippedThrough = offsets[2])
+        val broken = AtomicBoolean(true)
+        val subscription = Subscription.builtIn(
+            BOARD,
+            SubscriptionFilter(ORDER.context, setOf(ORDER.name)),
+            FunctionKind.SYSTEM,
+            { handled.record(it) },
+            afterRetry = { check(!broken.get()) { "What comes after the retry is broken." } },
+        )
+        val subscriptions = start("node-1", subscription)
+        awaitRead()
+
+        subscriptions.retry(BOARD, order("o-1")).assert().isEqualTo(RetryOutcome.PARKED)
+        // Not from the undecodable record, whose version is a placeholder and which no retry handles.
+        val parked = parking()!!
+        parked.fromVersion.assert().isEqualTo(5)
+        parked.fromPosition.assert().isEqualTo(offsets[1])
+
+        broken.set(false)
+        subscriptions.retry(BOARD, order("o-1")).assert().isEqualTo(RetryOutcome.RESOLVED)
+        parking().assert().isNull()
+        handled.versionsOf("o-1").assert().containsExactly(4, 5, 5)
+    }
+
+    @Test
+    fun `a retry that ended at a skipped undecodable record reads on to a version held back meanwhile`(): Unit =
+        runBlocking {
+            val offsets = send(4, null)
+            park(from = offsets[0], skippedThrough = offsets[1])
+            val entered = CompletableDeferred<Unit>()
+            val release = CompletableDeferred<Unit>()
+            val filter = SubscriptionFilter(ORDER.context, setOf(ORDER.name))
+            val slow = Subscription(BOARD, filter) { entry ->
+                if (entry.version == 4) {
+                    entered.complete(Unit)
+                    release.await()
+                }
+                handled.record(entry)
+            }
+            val subscriptions = start("node-1", slow)
+            awaitRead()
+
+            val retry = async { subscriptions.retry(BOARD, order("o-1")) }
+            entered.await()
+            // The retry has read how far the topic goes by now: version 5 is held back behind it.
+            send(5)
+            awaitRead()
+            release.complete(Unit)
+
+            retry.await().assert().isEqualTo(RetryOutcome.RESOLVED)
+            parking().assert().isNull()
+            handled.versionsOf("o-1").assert().containsExactly(4, 5)
+        }
+
+    /** Publishes `o-1`'s records at [versions] in one send, null being an undecodable one, and returns their offsets. */
+    private suspend fun send(vararg versions: Int?): List<Long> {
+        val partition = partitionOf("o-1")
+        val first = topics.offsets(ORDER_TOPIC, partition).end
+        val messages = versions.map { version ->
+            if (version == null) {
+                TopicMessage.of(order("o-1").toString(), BAD.toByteArray(), partition = partition)
+            } else {
+                EnvelopeCodec.placed(orderRecord("o-1", version), PARTITIONS)
+            }
+        }
+        topics.send(ORDER_TOPIC, messages)
+        return messages.indices.map { first + it }
+    }
+
+    /** Parks `o-1` at version 4, which lies at [from], its undecodable records through [skippedThrough] skipped before. */
+    private suspend fun park(from: Long, skippedThrough: Long) {
+        ParkedAggregates(ledger).park(
+            ParkedAggregate.of(
+                BOARD_ID,
+                order("o-1"),
+                partitionOf("o-1"),
+                fromVersion = 4,
+                reason = "java.lang.IllegalStateException",
+                failedAt = 1L,
+                fromPosition = from,
+                skipped = SkippedRange(Long.MAX_VALUE, skippedThrough + 1),
+            ),
+        )
+    }
+
+    private suspend fun parking(): ParkedAggregate? = ledger.parked(BOARD_ID, order("o-1"))
+
+    /** Waits until `o-1`'s partition is read to its end. */
+    private suspend fun awaitRead() {
+        val partition = partitionOf("o-1")
+        val group = CheckpointGroup.of(topicGroup(SERVICE, ORDER_TOPIC))
+        val end = topics.offsets(ORDER_TOPIC, partition).end
+        eventually { checkpoints.loadCheckpoint(group, BOARD, partition)?.position == end }
+    }
+
+    /** Starts a node that retries `o-1` automatically, once, after another one read its partition to the end. */
+    private suspend fun startRetryingOnce(): TopicSubscriptions {
+        val reader = start("node-1")
+        awaitRead()
+        reader.stop()
+        started.remove(reader)
+        val spec = ParkedRetrySpec(maxRetries = 1, initialBackoff = 10.milliseconds, claimTtl = 10.milliseconds)
+        return start("node-1", parked = ParkedRetryOptions(spec = spec, scanInterval = 10.milliseconds))
+    }
 }

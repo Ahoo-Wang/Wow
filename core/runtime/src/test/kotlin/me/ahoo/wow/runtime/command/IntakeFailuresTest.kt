@@ -20,6 +20,8 @@ import ch.qos.logback.core.read.ListAppender
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.decide.Command
+import me.ahoo.wow.api.problem.RetryAdvice
+import me.ahoo.wow.api.problem.WowProblemException
 import me.ahoo.wow.api.result.ErrorInfo
 import me.ahoo.wow.api.result.FrameworkCodes
 import me.ahoo.wow.api.result.FunctionInfo
@@ -92,6 +94,19 @@ class IntakeFailuresTest {
         classOf(deterministic).assert().isEqualTo(FailureClass.RECOVERABLE)
         val unavailable = failed(ResultCodes.UNKNOWN, StorageUnavailableException("the log is down"))
         classOf(unavailable).assert().isEqualTo(FailureClass.SYSTEMIC)
+    }
+
+    @Test
+    fun `an unknown outcome left by a call that timed out is backpressure, so the intake delivers it again`() {
+        // The call the command's decision made may have taken effect: delivering the command again makes the same call.
+        val open = WowProblemException(
+            FrameworkCodes.WAIT_TIMEOUT,
+            504,
+            RetryAdvice.SAME_REQUEST,
+            1.seconds,
+            "The payment did not answer in time.",
+        )
+        classOf(failed(ResultCodes.UNKNOWN, open)).assert().isEqualTo(FailureClass.BACKPRESSURE)
     }
 
     @Test
