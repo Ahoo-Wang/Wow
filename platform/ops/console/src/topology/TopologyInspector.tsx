@@ -20,6 +20,7 @@ import {
   type CrossContextLink,
   type TopologyRecord,
 } from "./topologyGraph.ts";
+import { TopologyHandlerFacts } from "./TopologyHandlerFacts.tsx";
 import { TopologyContextMeta } from "./TopologyReadStatus.tsx";
 import { EMPTY_FRESHNESS, type TopologyFreshness } from "./topologyService.ts";
 import { placeholderWords, type TopologyWords } from "./topologyWords.ts";
@@ -599,43 +600,7 @@ export const TopologyInspector = memo(function TopologyInspector({
               className="space-y-1.5 rounded-lg border border-border bg-background p-2.5 font-mono"
             >
               <div className="font-semibold">{h.fn}()</div>
-              {h.job ? (
-                <div className="text-[var(--chart-5)]">
-                  ⏱ @OnSchedule({h.job.name} · {h.job.cron} {h.job.timeZone})
-                </div>
-              ) : null}
-              {h.source.context && !h.job ? (
-                <div>
-                  <span className="text-muted-foreground">OnEvent: </span>
-                  {h.source.context}.{h.source.aggregates.join(",") || "*"} [
-                  {h.source.events.join(", ") || "*"}]
-                </div>
-              ) : null}
-              {h.committed ? (
-                <div className="text-[var(--chart-2)]">
-                  ✓ @OnCommitted: {h.committed.join(", ") || "*"}
-                </div>
-              ) : null}
-              {h.rejected ? (
-                <div className="text-destructive">
-                  ✕ @OnRejected: {h.rejected.join(", ") || "*"}
-                </div>
-              ) : null}
-              {h.derives.length > 0 ? (
-                <div className="text-[var(--chart-1)]">
-                  ➤ derives: {h.derives.join(", ")}
-                </div>
-              ) : null}
-              {h.calls.length > 0 ? (
-                <div className="text-[var(--chart-5)]">
-                  ⚡ calls: {h.calls.join(", ")}
-                </div>
-              ) : null}
-              {h.schedules.length > 0 ? (
-                <div className="text-[var(--chart-5)]">
-                  ⏱ schedules: {h.schedules.join(", ")}
-                </div>
-              ) : null}
+              <TopologyHandlerFacts handler={h} />
             </div>
           ))}
         </div>
@@ -657,43 +622,7 @@ export const TopologyInspector = memo(function TopologyInspector({
     content = (
       <>
         <div className="space-y-2 rounded-lg border border-border bg-background p-3 font-mono">
-          {h.job ? (
-            <div className="text-[var(--chart-5)]">
-              ⏱ @OnSchedule({h.job.name} · {h.job.cron} {h.job.timeZone})
-            </div>
-          ) : null}
-          {h.source.context && !h.job ? (
-            <div>
-              <span className="text-muted-foreground">OnEvent: </span>
-              {h.source.context}.{h.source.aggregates.join(",") || "*"} [
-              {h.source.events.join(", ") || "*"}]
-            </div>
-          ) : null}
-          {h.committed ? (
-            <div className="text-[var(--chart-2)]">
-              ✓ @OnCommitted: {h.committed.join(", ") || "*"}
-            </div>
-          ) : null}
-          {h.rejected ? (
-            <div className="text-destructive">
-              ✕ @OnRejected: {h.rejected.join(", ") || "*"}
-            </div>
-          ) : null}
-          {h.derives.length > 0 ? (
-            <div className="text-[var(--chart-1)]">
-              ➤ derives: {h.derives.join(", ")}
-            </div>
-          ) : null}
-          {h.calls.length > 0 ? (
-            <div className="text-[var(--chart-5)]">
-              ⚡ calls: {h.calls.join(", ")}
-            </div>
-          ) : null}
-          {h.schedules.length > 0 ? (
-            <div className="text-[var(--chart-5)]">
-              ⏱ schedules: {h.schedules.join(", ")}
-            </div>
-          ) : null}
+          <TopologyHandlerFacts handler={h} />
           {h.derives.length === 0 &&
           h.calls.length === 0 &&
           h.schedules.length === 0 ? (

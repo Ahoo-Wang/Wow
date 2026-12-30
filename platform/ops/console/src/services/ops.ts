@@ -20,6 +20,7 @@ import {
   type TopologyService,
 } from "@/topology/topologyService.ts";
 import {
+  browserViewStore,
   createOpsEngine,
   createOpsViewStore,
   parkedSource,
@@ -65,11 +66,8 @@ export function createOpsServices(
   fetcher.interceptors.request.use(callerHeaders(callers.get));
   const store = config.viewStore.enabled
     ? createOpsViewStore(fetcher, callers.get, config.viewStore.basePath)
-    : undefined;
-  const engine = createOpsEngine({
-    source: parkedSource(fetcher),
-    ...(store ? { store } : {}),
-  });
+    : browserViewStore(callers.get);
+  const engine = createOpsEngine({ source: parkedSource(fetcher), store });
   forgetOnChange(callers, engine);
   return {
     callers,

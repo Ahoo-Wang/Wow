@@ -351,7 +351,7 @@ class DatasetUnnestAndRollupTest {
                     from = "o.amount",
                     description = "Order gross amount",
                     group = "finance",
-                    semantic = DatasetColumnSemantic.money(currency = "CNY", scale = 2),
+                    semantic = DatasetColumnSemantic(DatasetColumnSemantic.MONEY, currency = "CNY", scale = 2),
                     exactNumber = true,
                 ),
             ),
@@ -362,7 +362,7 @@ class DatasetUnnestAndRollupTest {
                     field = "amount",
                     title = "GMV",
                     description = "Gross merchandise value",
-                    semantic = DatasetColumnSemantic.money(currency = "CNY", scale = 2),
+                    semantic = DatasetColumnSemantic(DatasetColumnSemantic.MONEY, currency = "CNY", scale = 2),
                     group = "revenue",
                 ),
                 DatasetMetric(
@@ -388,15 +388,31 @@ class DatasetUnnestAndRollupTest {
 
     private fun fullSemanticColumns(): List<DatasetColumn> = listOf(
         DatasetColumn("order_id", from = "o.aggregate_id"),
-        DatasetColumn("tag_code", from = "tag.code", semantic = DatasetColumnSemantic.temporalFormatted("yyyy-MM-dd")),
-        DatasetColumn("min_paid", from = "pay.min_paid", semantic = DatasetColumnSemantic.decimal(2)),
+        DatasetColumn(
+            "tag_code",
+            from = "tag.code",
+            semantic = DatasetColumnSemantic(DatasetColumnSemantic.TEMPORAL_FORMATTED, pattern = "yyyy-MM-dd"),
+        ),
+        DatasetColumn(
+            "min_paid",
+            from = "pay.min_paid",
+            semantic = DatasetColumnSemantic(DatasetColumnSemantic.DECIMAL, scale = 2),
+        ),
         DatasetColumn(
             "max_paid",
             from = "pay.max_paid",
-            semantic = DatasetColumnSemantic.money(currencyField = "order_id", scale = 2),
+            semantic = DatasetColumnSemantic(DatasetColumnSemantic.MONEY, currencyField = "order_id", scale = 2),
         ),
-        DatasetColumn("dur", from = "o.amount", semantic = DatasetColumnSemantic.duration("MILLISECONDS")),
-        DatasetColumn("ep", from = "o.amount", semantic = DatasetColumnSemantic.temporalEpoch("SECONDS")),
+        DatasetColumn(
+            "dur",
+            from = "o.amount",
+            semantic = DatasetColumnSemantic(DatasetColumnSemantic.DURATION, timeUnit = "MILLISECONDS"),
+        ),
+        DatasetColumn(
+            "ep",
+            from = "o.amount",
+            semantic = DatasetColumnSemantic(DatasetColumnSemantic.TEMPORAL_EPOCH, timeUnit = "SECONDS"),
+        ),
         DatasetColumn("dt", from = "o.status", semantic = DatasetColumnSemantic.temporalDate()),
     )
 

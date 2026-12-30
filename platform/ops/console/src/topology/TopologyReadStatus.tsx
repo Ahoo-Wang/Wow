@@ -21,7 +21,9 @@ import type { TopologyFreshness } from "./topologyService.ts";
 import { placeholderWords, type TopologyWords } from "./topologyWords.ts";
 
 function failureLabel(code: string, words: TopologyWords): string {
-  return words.failureLabels[code] ?? code;
+  // A code of a newer ops service has no words here: it is said as it is.
+  const labels: Readonly<Record<string, string>> = words.failureLabels;
+  return labels[code] ?? code;
 }
 
 export function TopologyStatusBanners({

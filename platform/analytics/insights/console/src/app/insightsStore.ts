@@ -14,7 +14,6 @@
 import type { Fetcher } from "@ahoo-wang/fetcher";
 import type { ConsoleCaller, SignedOut } from "@ahoo-wang/wow-console-kit";
 import type { DatasetsState } from "@ahoo-wang/wow-view-engine/react";
-import type { QuickDatasetTarget } from "@ahoo-wang/wow-view-engine/ui/embed";
 import type {
   ColorMode,
   WowViewApp,
@@ -30,8 +29,6 @@ import type {
 export interface DatasetCardMeta {
   readonly id: string;
   readonly title: string;
-  /** What an embed of it opens: its directory entry with the path it is served on, or its id. */
-  readonly target: QuickDatasetTarget;
 }
 
 export interface PortalContextValue {

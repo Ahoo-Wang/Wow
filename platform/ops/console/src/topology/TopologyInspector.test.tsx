@@ -39,7 +39,6 @@ const RECORDS: TopologyRecord[] = [
       {
         aggregate: "order",
         topic: "wow.eshop-ordering.order.state",
-        includeState: true,
       },
     ],
     aggregates: [
@@ -93,7 +92,6 @@ const RECORDS: TopologyRecord[] = [
         ],
         queries: ["snapshot", "events"],
         schedules: ["eshop-ordering.order.ExpireOrder"],
-        ownership: "owner",
       },
       {
         name: "draft",
@@ -102,7 +100,6 @@ const RECORDS: TopologyRecord[] = [
         events: [],
         queries: [],
         schedules: [],
-        ownership: "owner",
       },
     ],
     subscriptions: [
@@ -138,7 +135,6 @@ const RECORDS: TopologyRecord[] = [
           name: "order-sweep",
           cron: "0 */5 * * * *",
           timeZone: "UTC",
-          scope: "system",
         },
       },
     ],

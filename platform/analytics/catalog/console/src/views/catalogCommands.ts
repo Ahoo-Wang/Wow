@@ -33,60 +33,100 @@ import {
  * version of the record the caller decided over: the catalog refuses the
  * command once the record moved on, so nobody approves, refuses, publishes
  * or retires what they were not shown.
+ *
+ * `requestId` is what the command is sent under (`Wow-Request-Id`), the
+ * client's own without one. A command whose outcome is unknown is sent again
+ * under the same one, which the catalog carries out at most once.
  */
 export interface CatalogCommands {
-  draftSource(database: string, table: string, id: string): Promise<unknown>;
+  draftSource(
+    database: string,
+    table: string,
+    id: string,
+    requestId?: string,
+  ): Promise<unknown>;
   /** `expectedVersion`: the version the form was opened from, refused once the source moved on. */
   reviseSource(
     id: string,
     revision: ReviseSource,
     expectedVersion?: number,
+    requestId?: string,
   ): Promise<unknown>;
   reviewSensitivity(
     id: string,
     fields: FieldSensitivity[],
     expectedVersion?: number,
+    requestId?: string,
   ): Promise<unknown>;
-  markReviewed(id: string, seen: number): Promise<unknown>;
-  approveSource(id: string, seen: number): Promise<unknown>;
+  markReviewed(id: string, seen: number, requestId?: string): Promise<unknown>;
+  approveSource(id: string, seen: number, requestId?: string): Promise<unknown>;
   /** `keys`: the pending values shown, the only ones approved; never none. */
   approveSensitivityChange(
     id: string,
     keys: readonly string[],
     seen: number,
+    requestId?: string,
   ): Promise<unknown>;
   draftDataset(
     context: string,
     name: string,
     definition: DatasetDefinition,
     title?: string,
+    requestId?: string,
   ): Promise<unknown>;
   reviseDataset(
     id: string,
     definition: DatasetDefinition,
     title?: string,
     expectedVersion?: number,
+    requestId?: string,
   ): Promise<unknown>;
-  publish(id: string, seen: number): Promise<unknown>;
-  approvePublication(id: string, seen: number): Promise<unknown>;
-  refusePublication(id: string, reason: string, seen: number): Promise<unknown>;
-  rollback(id: string, version: number, seen: number): Promise<unknown>;
-  retire(id: string, seen: number): Promise<unknown>;
+  publish(id: string, seen: number, requestId?: string): Promise<unknown>;
+  approvePublication(
+    id: string,
+    seen: number,
+    requestId?: string,
+  ): Promise<unknown>;
+  refusePublication(
+    id: string,
+    reason: string,
+    seen: number,
+    requestId?: string,
+  ): Promise<unknown>;
+  rollback(
+    id: string,
+    version: number,
+    seen: number,
+    requestId?: string,
+  ): Promise<unknown>;
+  retire(id: string, seen: number, requestId?: string): Promise<unknown>;
 }
 
-/** Each command waits for the snapshot of its record (`Wow-Wait`). */
-const OPTIONS: CommandOptions = {
-  wait: WaitPlan.of(AnalyticsCatalogContract.Wait.snapshot()),
-};
+/** Each command waits for the snapshot of its record (`Wow-Wait`), under `requestId` if there is one. */
+function sentUnder(requestId: string | undefined): CommandOptions {
+  return {
+    wait: WaitPlan.of(AnalyticsCatalogContract.Wait.snapshot()),
+    ...(requestId ? { requestId } : {}),
+  };
+}
 
 /** The options of an edit made from a form opened at `expectedVersion` (`If-Match`). */
-function editedFrom(expectedVersion: number | undefined): CommandOptions {
-  return expectedVersion === undefined ? OPTIONS : { ...OPTIONS, expectedVersion };
+function editedFrom(
+  expectedVersion: number | undefined,
+  requestId: string | undefined,
+): CommandOptions {
+  return {
+    ...sentUnder(requestId),
+    ...(expectedVersion === undefined ? {} : { expectedVersion }),
+  };
 }
 
 /** The options of a decision made over the record at `seen` (`If-Match`). */
-function decidedOver(seen: number): CommandOptions {
-  return { ...OPTIONS, expectedVersion: seen };
+function decidedOver(
+  seen: number,
+  requestId: string | undefined,
+): CommandOptions {
+  return { ...sentUnder(requestId), expectedVersion: seen };
 }
 
 /** A blank title is no title. */
@@ -101,48 +141,61 @@ export function catalogCommands(fetcher: Fetcher): CatalogCommands {
   const sources = catalog.source.commands;
   const datasets = catalog.dataset.commands;
   return {
-    draftSource: (database, table, id) =>
-      sources.draftSource({ database, table }, { ...OPTIONS, aggregateId: id }),
-    reviseSource: (id, revision, expectedVersion) =>
-      sources.reviseSource(id, revision, editedFrom(expectedVersion)),
-    reviewSensitivity: (id, fields, expectedVersion) =>
+    draftSource: (database, table, id, requestId) =>
+      sources.draftSource(
+        { database, table },
+        { ...sentUnder(requestId), aggregateId: id },
+      ),
+    reviseSource: (id, revision, expectedVersion, requestId) =>
+      sources.reviseSource(
+        id,
+        revision,
+        editedFrom(expectedVersion, requestId),
+      ),
+    reviewSensitivity: (id, fields, expectedVersion, requestId) =>
       sources.reviewSourceSensitivity(
         id,
         { fields },
-        editedFrom(expectedVersion),
+        editedFrom(expectedVersion, requestId),
       ),
-    markReviewed: (id, seen) =>
-      sources.markSourceReviewed(id, {}, decidedOver(seen)),
-    approveSource: (id, seen) =>
-      sources.approveSource(id, {}, decidedOver(seen)),
-    approveSensitivityChange: async (id, keys, seen) => {
+    markReviewed: (id, seen, requestId) =>
+      sources.markSourceReviewed(id, {}, decidedOver(seen, requestId)),
+    approveSource: (id, seen, requestId) =>
+      sources.approveSource(id, {}, decidedOver(seen, requestId)),
+    approveSensitivityChange: async (id, keys, seen, requestId) => {
       // The service requires at least one key; refuse an empty list before sending.
       if (keys.length === 0) throw new Error("Nothing pending was named.");
       return sources.approveSensitivityChange(
         id,
         { keys: [...keys] },
-        decidedOver(seen),
+        decidedOver(seen, requestId),
       );
     },
-    draftDataset: (context, name, definition, title) =>
+    draftDataset: (context, name, definition, title, requestId) =>
       datasets.draftDataset(
         { context, name, definition, ...titleOf(title) },
-        { ...OPTIONS, aggregateId: `${context}.${name}` },
+        { ...sentUnder(requestId), aggregateId: `${context}.${name}` },
       ),
-    reviseDataset: (id, definition, title, expectedVersion) =>
+    reviseDataset: (id, definition, title, expectedVersion, requestId) =>
       datasets.reviseDataset(
         id,
         { definition, ...titleOf(title) },
-        editedFrom(expectedVersion),
+        editedFrom(expectedVersion, requestId),
       ),
-    publish: (id, seen) => datasets.publishDataset(id, {}, decidedOver(seen)),
-    approvePublication: (id, seen) =>
-      datasets.approveDatasetPublication(id, {}, decidedOver(seen)),
-    refusePublication: (id, reason, seen) =>
-      datasets.refuseDatasetPublication(id, { reason }, decidedOver(seen)),
-    rollback: (id, version, seen) =>
-      datasets.rollbackDataset(id, { version }, decidedOver(seen)),
-    retire: (id, seen) => datasets.retireDataset(id, {}, decidedOver(seen)),
+    publish: (id, seen, requestId) =>
+      datasets.publishDataset(id, {}, decidedOver(seen, requestId)),
+    approvePublication: (id, seen, requestId) =>
+      datasets.approveDatasetPublication(id, {}, decidedOver(seen, requestId)),
+    refusePublication: (id, reason, seen, requestId) =>
+      datasets.refuseDatasetPublication(
+        id,
+        { reason },
+        decidedOver(seen, requestId),
+      ),
+    rollback: (id, version, seen, requestId) =>
+      datasets.rollbackDataset(id, { version }, decidedOver(seen, requestId)),
+    retire: (id, seen, requestId) =>
+      datasets.retireDataset(id, {}, decidedOver(seen, requestId)),
   };
 }
 

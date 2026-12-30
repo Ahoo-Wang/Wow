@@ -46,13 +46,6 @@ export const PARKED_STATUSES = [
 ] as const;
 export type ParkedStatus = (typeof PARKED_STATUSES)[number];
 
-/** Whether a retry may help the entry (`MarkRecoverable`). */
-export const RECOVERABLES = [
-  "recoverable",
-  "unrecoverable",
-  "unknown",
-] as const;
-
 /** How often the open view reads the entries again, in seconds. */
 export const REFRESH_SECONDS = 15;
 
@@ -286,11 +279,7 @@ export function overTime(): AnalysisViewConfig {
 
 /** The parked entries by context: every unresolved one, as the title says. */
 function byContext(): AnalysisViewConfig {
-  return {
-    kind: "analysis",
-    filter: { op: "and", children: [ACTIVE] },
-    filterMode: "simple",
-    refresh: { interval: null },
+  return analysisView({
     groups: [
       {
         type: AggregationGroupType.TERMS,
@@ -298,16 +287,11 @@ function byContext(): AnalysisViewConfig {
         alias: "context",
       },
     ],
-    metrics: [{ alias: "count", type: "count" }],
-    sort: [{ alias: "count", direction: "desc" }],
-    limit: 20,
-    layout: "table",
-    table: { columns: [] },
     chart: {
       type: "bar",
       cartesian: { x: "context", series: [{ metric: "count" }] },
     },
-  };
+  });
 }
 
 /** The system views: the queues an operator works through. */

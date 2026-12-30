@@ -21,9 +21,10 @@ interface Verdicts<T> {
 }
 
 /**
- * What the ops service takes and refuses as an `ApplyRetrySpec`, one table
- * for both sides: the service's own `ApplyRetrySpecInputTest` reads it too,
- * so the form refuses what the service refuses and nothing else.
+ * The retry counts the ops service takes and refuses in an `ApplyRetrySpec`,
+ * one table for both sides: the service's own `ApplyRetrySpecInputTest` reads
+ * it too, so the form refuses the counts the service refuses and nothing
+ * else. The table's durations are the service's alone to judge.
  */
 export const RETRY_SPEC_INPUTS = JSON.parse(
   readFileSync(
@@ -33,4 +34,4 @@ export const RETRY_SPEC_INPUTS = JSON.parse(
     ),
     "utf8",
   ),
-) as { durations: Verdicts<string>; maxRetries: Verdicts<number> };
+) as { maxRetries: Verdicts<number> };

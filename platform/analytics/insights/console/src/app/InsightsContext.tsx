@@ -12,7 +12,10 @@
  */
 
 import type { Fetcher } from "@ahoo-wang/fetcher";
-import type { Issue } from "@ahoo-wang/wow-view-engine";
+import {
+  invalidateDatasetDirectoryCache,
+  type Issue,
+} from "@ahoo-wang/wow-view-engine";
 import type { DatasetsState } from "@ahoo-wang/wow-view-engine/react";
 import type {
   ColorMode,
@@ -130,8 +133,13 @@ function SessionProvider({
   }, [app, refreshTick]);
 
   const refresh = useCallback(() => {
+    // The embed previews resolve a dataset by its id through the directory
+    // kept for the fetcher they are given, which is this session's: the
+    // portal's own (`services.fetcher`) is another key of that cache.
+    invalidateDatasetDirectoryCache(portal.services.fetcher);
+    invalidateDatasetDirectoryCache(fetcher);
     setRefreshTick((n) => n + 1);
-  }, []);
+  }, [portal.services.fetcher, fetcher]);
 
   const datasetsState = useMemo<DatasetsState>(
     () => ({ ...state, refresh }),
@@ -143,7 +151,6 @@ function SessionProvider({
       state.datasets.map(({ id, entry }) => ({
         id,
         title: entry.title ?? app.engine.definitions.get(id)?.title ?? id,
-        target: entry.path === undefined ? id : { ...entry, path: entry.path },
       })),
     [state.datasets, app.engine],
   );

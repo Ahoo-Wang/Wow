@@ -14,6 +14,7 @@
 import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it } from "vitest";
+import { WowProblemError } from "@ahoo-wang/wow-client";
 import {
   defaultRecordConfig,
   emptyDashboardConfig,
@@ -27,6 +28,14 @@ import {
   SETTINGS,
 } from "@/app/testing.tsx";
 import { BOARDS } from "@/views/boards.ts";
+
+const TIMEOUT = new WowProblemError({
+  type: "urn:wow:error:wow.wait.timeout",
+  title: "Wait timed out",
+  status: 504,
+  detail: "Timed out waiting for snapshot.",
+  code: "wow.wait.timeout",
+});
 
 const SERVED = [
   {
@@ -73,6 +82,7 @@ describe("the draft page", () => {
         "shop",
         "orders",
         "default:shop:orders",
+        expect.any(String),
       ),
     );
     // Said once, with the way to the source drafted: open on its page.
@@ -84,6 +94,60 @@ describe("the draft page", () => {
       "href",
       "/sources?id=default%3Ashop%3Aorders",
     );
+  });
+
+  it("claims no draft when the earlier request had been taken", async () => {
+    const { commands } = renderConsole(EDITOR, { path: "/draft" });
+    commands.draftSource
+      .mockRejectedValueOnce(TIMEOUT)
+      .mockResolvedValueOnce({ version: 1, duplicate: true });
+    const form = await screen.findByRole("form", { name: "Draft a source" });
+    for (const name of ["Database", "Table"])
+      await userEvent.type(within(form).getByRole("textbox", { name }), "x");
+    const draft = within(form).getByRole("button", { name: "Draft" });
+    await userEvent.click(draft);
+    await within(form).findByText(/Whether this was carried out is unknown/);
+    await userEvent.click(draft);
+    expect(
+      await within(form).findByText(/The earlier request had already been taken/),
+    ).toBeVisible();
+    expect(within(form).queryByText(/Drafted/)).toBeNull();
+    await userEvent.click(draft);
+    expect(await within(form).findByText(/Drafted default:x:x/)).toBeVisible();
+    const [first, second, third] = commands.draftSource.mock.calls;
+    expect(second[3]).toBe(first[3]);
+    expect(third[3]).not.toBe(first[3]);
+  });
+
+  it("starts anew for another caller, with nothing of the one before", async () => {
+    const { callers, commands } = renderConsole(EDITOR, { path: "/draft" });
+    commands.draftSource.mockRejectedValueOnce(TIMEOUT);
+    const draft = async () => {
+      const form = await screen.findByRole("form", { name: "Draft a source" });
+      for (const [name, value] of [
+        ["Database", "shop"],
+        ["Table", "orders"],
+      ]) {
+        const field = within(form).getByRole("textbox", { name });
+        expect(field).toHaveValue("");
+        await userEvent.type(field, value);
+      }
+      await userEvent.click(
+        within(form).getByRole("button", { name: "Draft" }),
+      );
+    };
+    await draft();
+    await screen.findByText(/Whether this was carried out is unknown/);
+    // Straight from one caller to the other, never signed out between them.
+    act(() => callers.set({ ...EDITOR, user: "bob" }));
+    expect(
+      screen.queryByText(/Whether this was carried out is unknown/),
+    ).toBeNull();
+    await draft();
+    expect(await screen.findByText(/Drafted default:shop:orders/)).toBeVisible();
+    const [alices, bobs] = commands.draftSource.mock.calls;
+    expect(bobs.slice(0, 3)).toEqual(alices.slice(0, 3));
+    expect(bobs[3]).not.toBe(alices[3]);
   });
 
   it("starts from the catalog's own connection, named by its label alone", async () => {
@@ -113,6 +177,7 @@ describe("the draft page", () => {
         "analytics",
         "shipments",
         "warehouse:analytics:shipments",
+        expect.any(String),
       ),
     );
   });
@@ -149,6 +214,7 @@ describe("the draft page", () => {
         "order_wide",
         expect.objectContaining({ subject: "o" }),
         "Orders",
+        expect.any(String),
       ),
     );
     expect(

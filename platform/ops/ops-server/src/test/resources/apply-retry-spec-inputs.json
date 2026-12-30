@@ -1,5 +1,5 @@
 {
-  "$comment": "What ApplyRetrySpec takes and refuses, as the ops service checks it at admission: each duration by RetryDuration (Kotlin's Duration.parse of the trimmed text, finite, not negative), maxRetries by PositiveOrZero and as an Int. Read by ApplyRetrySpecInputTest here and by the console's kotlinDuration.test.ts and parkedActions.test.ts, so the two sides refuse the same.",
+  "$comment": "What ApplyRetrySpec takes and refuses, as the ops service checks it at admission: each duration by RetryDuration (Kotlin's Duration.parse of the trimmed text, finite, not negative), maxRetries by PositiveOrZero and as an Int. ApplyRetrySpecInputTest here holds the service to both durations and maxRetries. The ops console's parkedActions.test.ts reads maxRetries alone, which its form checks as the service does; a duration is the service's to judge, and one it refuses (RetryDuration) is said in the console's localized message.",
   "durations": {
     "taken": [
       "PT3M",

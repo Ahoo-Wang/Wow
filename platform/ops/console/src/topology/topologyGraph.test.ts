@@ -35,6 +35,15 @@ import {
   type TopologyRecord,
 } from "./topologyGraph.ts";
 
+/** An edge's ends and controls, as its SVG path `M x1 y1 C cx1 cy1, cx2 cy2, x2 y2` draws them. */
+function pointsOf(d: string) {
+  const [x1, y1, cx1, cy1, cx2, cy2, x2, y2] = d
+    .split(/[MC,\s]+/)
+    .filter(Boolean)
+    .map(Number);
+  return { x1, y1, cx1, cy1, cx2, cy2, x2, y2 };
+}
+
 const SAMPLE_RECORDS: TopologyRecord[] = [
   {
     service: "eshop-basket-service",
@@ -42,7 +51,7 @@ const SAMPLE_RECORDS: TopologyRecord[] = [
     syncedAt: "100",
     name: "eshop-basket",
     description: "Basket",
-    published: [{ aggregate: "basket", topic: "wow.eshop-basket.basket.state", includeState: true }],
+    published: [{ aggregate: "basket", topic: "wow.eshop-basket.basket.state" }],
     aggregates: [
       {
         name: "basket",
@@ -63,7 +72,6 @@ const SAMPLE_RECORDS: TopologyRecord[] = [
         events: [{ name: "BasketCheckedOut", revision: 1, description: null }],
         queries: ["snapshot", "events"],
         schedules: [],
-        ownership: "owner",
       },
     ],
     subscriptions: [
@@ -88,7 +96,7 @@ const SAMPLE_RECORDS: TopologyRecord[] = [
     syncedAt: "100",
     name: "eshop-ordering",
     description: "Ordering",
-    published: [{ aggregate: "order", topic: "wow.eshop-ordering.order.state", includeState: true }],
+    published: [{ aggregate: "order", topic: "wow.eshop-ordering.order.state" }],
     aggregates: [
       {
         name: "order",
@@ -134,7 +142,6 @@ const SAMPLE_RECORDS: TopologyRecord[] = [
         ],
         queries: ["snapshot", "events"],
         schedules: [],
-        ownership: "owner",
       },
     ],
     subscriptions: [
@@ -319,8 +326,8 @@ describe("topologyGraph", () => {
         name: "eshop-ordering",
         description: null,
         published: [
-          { aggregate: "order", topic: "order.state", includeState: true },
-          { aggregate: "shipment", topic: "shipment.state", includeState: true },
+          { aggregate: "order", topic: "order.state" },
+          { aggregate: "shipment", topic: "shipment.state" },
         ],
         aggregates: [
           {
@@ -333,7 +340,6 @@ describe("topologyGraph", () => {
             ],
             queries: [],
             schedules: [],
-            ownership: "owner",
           },
           {
             name: "shipment",
@@ -342,7 +348,6 @@ describe("topologyGraph", () => {
             events: [{ name: "ShipmentCreated", revision: 1, description: null }],
             queries: [],
             schedules: [],
-            ownership: "owner",
           },
         ],
         subscriptions: [],
@@ -434,7 +439,6 @@ describe("topologyGraph", () => {
           events: [{ name: "AlphaChanged", revision: 1, description: null }],
           queries: [],
           schedules: [],
-          ownership: "owner",
         },
         {
           name: "beta",
@@ -455,7 +459,6 @@ describe("topologyGraph", () => {
           events: [{ name: "BetaChanged", revision: 1, description: null }],
           queries: [],
           schedules: [],
-          ownership: "owner",
         },
       ],
       subscriptions: [
@@ -515,7 +518,6 @@ describe("topologyGraph", () => {
         events: [{ name: `Evt_${i}`, revision: 1, description: null }],
         queries: [],
         schedules: [],
-        ownership: "owner",
       })),
       subscriptions: Array.from({ length: procCount }, (_, i) => ({
         name: `Proc${i}.onEvent`,
@@ -552,26 +554,27 @@ describe("topologyGraph", () => {
 
     const edge0 = computeL1EdgePath(posA, posB, 0, 2);
     const edge1 = computeL1EdgePath(posB, posA, 1, 2);
-    expect(edge0.sameColumn).toBe(true);
-    expect(edge1.sameColumn).toBe(true);
+    const curve0 = pointsOf(edge0.d);
+    const curve1 = pointsOf(edge1.d);
     // Both endpoints attach to the right edge of the cards and curve rightward (never cutting across cards).
-    expect(edge0.x1).toBe(posA.x + posA.w);
-    expect(edge0.x2).toBe(posB.x + posB.w);
-    expect(edge0.cx1).toBeGreaterThan(posA.x + posA.w);
-    expect(edge0.cx2).toBeGreaterThan(posB.x + posB.w);
-    expect(edge1.cx1).toBeGreaterThan(edge0.cx1);
+    expect(curve0.x1).toBe(posA.x + posA.w);
+    expect(curve0.x2).toBe(posB.x + posB.w);
+    expect(curve0.cx1).toBeGreaterThan(posA.x + posA.w);
+    expect(curve0.cx2).toBeGreaterThan(posB.x + posB.w);
+    // The two edges between the pair stay apart: their arrows start apart, their lanes and their pills too.
+    expect(curve1.x1).toBe(posB.x + posB.w);
+    expect(curve1.y1).not.toBe(curve0.y2);
+    expect(curve1.cx1).toBeGreaterThan(curve0.cx1);
     expect(edge1.my).not.toBe(edge0.my);
 
     // Cross-column right-going and left-going edges attach to opposite horizontal edges.
     const srcPos = layout.positions.source;
     const sinkPos = layout.positions.sink;
-    const rightEdge = computeL1EdgePath(srcPos, sinkPos, 0, 1);
-    expect(rightEdge.sameColumn).toBe(false);
+    const rightEdge = pointsOf(computeL1EdgePath(srcPos, sinkPos, 0, 1).d);
     expect(rightEdge.x1).toBe(srcPos.x + srcPos.w);
     expect(rightEdge.x2).toBe(sinkPos.x);
 
-    const leftEdge = computeL1EdgePath(sinkPos, srcPos, 0, 1);
-    expect(leftEdge.sameColumn).toBe(false);
+    const leftEdge = pointsOf(computeL1EdgePath(sinkPos, srcPos, 0, 1).d);
     expect(leftEdge.x1).toBe(sinkPos.x);
     expect(leftEdge.x2).toBe(srcPos.x + srcPos.w);
 
@@ -610,7 +613,7 @@ describe("topologyGraph", () => {
       syncedAt: "100",
       name: "trading",
       description: null,
-      published: [{ aggregate: "order", topic: "wow.trading.order.state", includeState: true }],
+      published: [{ aggregate: "order", topic: "wow.trading.order.state" }],
       aggregates: [
         {
           name: "order",
@@ -645,7 +648,6 @@ describe("topologyGraph", () => {
           ],
           queries: [],
           schedules: [],
-          ownership: "owner",
         },
       ],
       subscriptions: [
@@ -714,7 +716,7 @@ describe("topologyGraph", () => {
     expect(wildcardIntra[0].wildcard).toBe(true);
 
     // Outbound wildcard peer subscriber connects ONCE from agg:order.
-    const outSub = model.outbound.find((o) => o.kind === "peerSubscriber")!;
+    const outSub = model.outbound.find((o) => o.protocol === "event")!;
     expect(outSub.sourceNodeIds).toEqual(["agg:order"]);
     expect(outSub.wildcard).toBe(true);
 
@@ -843,7 +845,6 @@ describe("topologyGraph", () => {
       ],
     });
     expect(parsed).toHaveLength(2);
-    expect(parsed[0].published[0].includeState).toBe(false);
     expect(parsed[0].aggregates[0].queries).toEqual(["snapshot", "view"]);
     expect(parsed[0].subscriptions[0].job?.timeZone).toBe("UTC");
 
@@ -932,7 +933,6 @@ describe("topologyGraph", () => {
               events: [],
               queries: [],
               schedules: [],
-              ownership: "owner",
               commands: commands.map((c) => ({
                 name: c,
                 creation: "none",
@@ -1139,7 +1139,6 @@ describe("topologyGraph", () => {
               null as unknown as string,
               123 as unknown as string,
             ],
-            ownership: "owner",
           },
         ],
         subscriptions: [
@@ -1185,7 +1184,6 @@ describe("topologyGraph", () => {
             events: [],
             queries: [],
             schedules: [],
-            ownership: "owner",
           },
         ],
         subscriptions: [],
@@ -1326,7 +1324,6 @@ describe("topologyGraph", () => {
             events: [],
             queries: [],
             schedules: ["wow.lifecycle.DeleteAggregate"],
-            ownership: "owner",
           },
         ],
         subscriptions: [],

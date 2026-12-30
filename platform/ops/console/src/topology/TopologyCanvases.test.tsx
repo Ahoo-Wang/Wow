@@ -37,7 +37,6 @@ const RICH_RECORDS: TopologyRecord[] = [
       {
         aggregate: "order",
         topic: "wow.eshop-ordering.order.state",
-        includeState: true,
       },
     ],
     aggregates: [
@@ -95,7 +94,6 @@ const RICH_RECORDS: TopologyRecord[] = [
         ],
         queries: ["snapshot"],
         schedules: ["eshop-ordering.order.ExpireOrder"],
-        ownership: "owner",
       },
     ],
     subscriptions: [
@@ -157,7 +155,6 @@ const RICH_RECORDS: TopologyRecord[] = [
           name: "nightly",
           cron: "0 0 * * * *",
           timeZone: "UTC",
-          scope: "system",
         },
       },
     ],
@@ -172,7 +169,6 @@ const RICH_RECORDS: TopologyRecord[] = [
       {
         aggregate: "payment",
         topic: "wow.eshop-payment.payment.state",
-        includeState: true,
       },
     ],
     aggregates: [
@@ -206,7 +202,6 @@ const RICH_RECORDS: TopologyRecord[] = [
         events: [{ name: "PaymentCaptured", revision: 1, description: null }],
         queries: [],
         schedules: [],
-        ownership: "owner",
       },
     ],
     subscriptions: [
@@ -244,7 +239,6 @@ const RICH_RECORDS: TopologyRecord[] = [
         events: [],
         queries: [],
         schedules: [],
-        ownership: "owner",
       },
     ],
     subscriptions: [],
@@ -575,7 +569,6 @@ describe("TopologyL1Canvas and TopologyL2Canvas", () => {
             events: [],
             queries: [],
             schedules: [],
-            ownership: "owner",
             commands: [
               {
                 name: "Own",
@@ -713,7 +706,6 @@ describe("TopologyL1Canvas and TopologyL2Canvas", () => {
             events: [],
             queries: [],
             schedules: ["ord.order.Expire"],
-            ownership: "owner",
             commands: ["Reserve", "Release"].map((name) => ({
               name,
               creation: "none",

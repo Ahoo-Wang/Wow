@@ -224,14 +224,20 @@ function refusalOf(
 /**
  * Whether the service refused what the form sent, and why of each member a
  * violation names by its path — the command's member, which is the form's
- * field; `null` for any other failure, which is the entry's or the
+ * field — in the words `why` gives a violation, the service's own unless it
+ * is given; `null` for any other failure, which is the entry's or the
  * request's.
  */
-export function refusedInput(error: unknown): Record<string, string> | null {
+export function refusedInput(
+  error: unknown,
+  why: (violation: Violation) => string = ({ message }) => message,
+): Record<string, string> | null {
   const refusal = refusalOf(error);
   if (!refusal?.code || !INPUT_REFUSALS.has(refusal.code)) return null;
   const fields: Record<string, string> = {};
-  for (const { path, message } of refusal.violations)
-    if (path && !(path in fields)) fields[path] = message;
+  for (const violation of refusal.violations) {
+    const { path } = violation;
+    if (path && !(path in fields)) fields[path] = why(violation);
+  }
   return fields;
 }

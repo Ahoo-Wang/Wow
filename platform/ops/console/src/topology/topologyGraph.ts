@@ -16,6 +16,7 @@ import {
   parseFullRef,
   subscriptionCommands,
   UNNAMED_CONTEXT,
+  type ParsedRef,
   type ReceiptKind,
 } from "./topologyCommands.ts";
 
@@ -51,7 +52,6 @@ export interface TopoAggregate {
   events: TopoEvent[];
   queries: string[];
   schedules: string[];
-  ownership: string;
 }
 
 export interface TopoSource {
@@ -64,7 +64,6 @@ export interface TopoJob {
   name: string;
   cron: string;
   timeZone: string;
-  scope: string;
 }
 
 export type ProcessorKind = "saga" | "projection" | "reactor";
@@ -86,7 +85,6 @@ export interface TopoSubscription {
 export interface TopoPublished {
   aggregate: string;
   topic: string;
-  includeState: boolean;
 }
 
 export interface TopologyRecord {
@@ -204,7 +202,6 @@ function normalizeContext(ctx: TopologyContext): Omit<
       })),
       queries: [...(a.queries ?? [])],
       schedules: [...(a.schedules ?? [])],
-      ownership: (a.ownership ?? "owner").toLowerCase(),
     })),
     subscriptions: (ctx.subscriptions ?? []).map((s) => ({
       name: s.name || `${s.processor}.${s.function}`,
@@ -226,14 +223,12 @@ function normalizeContext(ctx: TopologyContext): Omit<
             name: s.job.name,
             cron: s.job.cron,
             timeZone: s.job.timeZone ?? "UTC",
-            scope: (s.job.scope ?? "system").toLowerCase(),
           }
         : null,
     })),
     published: (ctx.published ?? []).map((p) => ({
       aggregate: p.aggregate,
       topic: p.topic,
-      includeState: p.includeState ?? true,
     })),
   };
 }
@@ -302,7 +297,6 @@ export function parseManifestJson(raw: unknown): TopologyRecord[] {
             : [],
           queries: queries.filter(Boolean),
           schedules: Array.isArray(a.schedules) ? (a.schedules as string[]) : null,
-          ownership: typeof a.ownership === "string" ? a.ownership : "owner",
         };
       }),
       subscriptions: rawSubs.map((sItem) => {
@@ -328,7 +322,7 @@ export function parseManifestJson(raw: unknown): TopologyRecord[] {
           schedules: Array.isArray(s.schedules) ? (s.schedules as string[]) : null,
           rejected: Array.isArray(s.rejected) ? (s.rejected as string[]) : null,
           committed: Array.isArray(s.committed) ? (s.committed as string[]) : null,
-          job: (s.job as { name: string; cron: string; timeZone?: string; scope?: string } | null) ?? null,
+          job: (s.job as { name: string; cron: string; timeZone?: string } | null) ?? null,
         };
       }),
       published: rawPubs.map((pItem) => {
@@ -336,7 +330,6 @@ export function parseManifestJson(raw: unknown): TopologyRecord[] {
         return {
           aggregate: String(p.aggregate ?? ""),
           topic: String(p.topic ?? ""),
-          includeState: p.includeState !== false,
         };
       }),
     };
@@ -404,6 +397,16 @@ const LINK_ID_PREFIX = {
   rejected: "rcpt-rej",
 } as const;
 
+/** The command at one end of a link of `ctx`; null where `ctx` decides it itself, or nothing says which context does. */
+function commandElsewhere(ctx: TopologyRecord, full: string, ref: ParsedRef) {
+  if (!ref.context || ref.context === ctx.name) return null;
+  return {
+    context: ref.context,
+    detail: ref.aggregate ? `${ref.aggregate}.${ref.name}` : full,
+    link: { items: [ref.name], targetAggregate: ref.aggregate ?? undefined },
+  };
+}
+
 /** Derives all cross-context collaborations across every loaded context. */
 export function buildCrossContextLinks(
   records: readonly TopologyRecord[],
@@ -411,65 +414,63 @@ export function buildCrossContextLinks(
   const links: CrossContextLink[] = [];
   for (const ctx of records) {
     for (const sub of ctx.subscriptions) {
-      if (sub.source.context && sub.source.context !== ctx.name) {
+      const handler = `${sub.processor}.${sub.fn}`;
+      const handledBy = {
+        processorKind: sub.kind,
+        subscriptionName: sub.name,
+        processor: sub.processor,
+        fn: sub.fn,
+      };
+      const { context, aggregates, events } = sub.source;
+      if (context && context !== ctx.name) {
         links.push({
-          id: `evt:${sub.source.context}->${ctx.name}:${sub.name}`,
+          ...handledBy,
+          id: `evt:${context}->${ctx.name}:${sub.name}`,
           protocol: "event",
-          fromContext: sub.source.context,
-          fromDetail: `${sub.source.aggregates.join(",") || "*"} (${sub.source.events.join(", ") || "*"})`,
+          fromContext: context,
+          fromDetail: `${aggregates.join(",") || "*"} (${events.join(", ") || "*"})`,
           toContext: ctx.name,
-          toDetail: `${sub.processor}.${sub.fn}`,
-          processorKind: sub.kind,
-          items: sub.source.events.length ? sub.source.events : ["*"],
-          sourceAggregates: sub.source.aggregates,
-          subscriptionName: sub.name,
-          processor: sub.processor,
-          fn: sub.fn,
+          toDetail: handler,
+          items: events.length ? events : ["*"],
+          sourceAggregates: aggregates,
         });
       }
       for (const { protocol, receiptKind, full, ref } of subscriptionCommands(
         ctx,
         sub,
       )) {
-        if (!ref.context || ref.context === ctx.name) continue;
-        const command = ref.aggregate ? `${ref.aggregate}.${ref.name}` : full;
-        const handler = `${sub.processor}.${sub.fn}`;
+        const command = commandElsewhere(ctx, full, ref);
+        if (!command) continue;
         // A receipt runs from the command's context back to this one; what the handler sends runs the other way.
         const [fromContext, toContext] = receiptKind
-          ? [ref.context, ctx.name]
-          : [ctx.name, ref.context];
+          ? [command.context, ctx.name]
+          : [ctx.name, command.context];
         links.push({
+          ...handledBy,
+          ...command.link,
           id: `${LINK_ID_PREFIX[receiptKind ?? (protocol as "derive" | "call" | "schedule")]}:${fromContext}->${toContext}:${sub.name}:${full}`,
           protocol,
           receiptKind,
           fromContext,
-          fromDetail: receiptKind ? `${command} (${receiptKind})` : handler,
+          fromDetail: receiptKind ? `${command.detail} (${receiptKind})` : handler,
           toContext,
-          toDetail: receiptKind ? handler : command,
-          processorKind: sub.kind,
-          items: [ref.name],
-          targetAggregate: ref.aggregate ?? undefined,
-          subscriptionName: sub.name,
-          processor: sub.processor,
-          fn: sub.fn,
+          toDetail: receiptKind ? handler : command.detail,
         });
       }
     }
     for (const agg of ctx.aggregates) {
       for (const full of agg.schedules) {
-        const ref = parseFullRef(full);
-        if (!ref.context || ref.context === ctx.name) continue;
-        const command = ref.aggregate ? `${ref.aggregate}.${ref.name}` : full;
+        const command = commandElsewhere(ctx, full, parseFullRef(full));
+        if (!command) continue;
         links.push({
-          id: `asch:${ctx.name}->${ref.context}:${agg.name}:${full}`,
+          ...command.link,
+          id: `asch:${ctx.name}->${command.context}:${agg.name}:${full}`,
           protocol: "schedule",
           fromContext: ctx.name,
           fromDetail: agg.name,
-          toContext: ref.context,
-          toDetail: command,
+          toContext: command.context,
+          toDetail: command.detail,
           sourceAggregate: agg.name,
-          items: [ref.name],
-          targetAggregate: ref.aggregate ?? undefined,
           subscriptionName: "",
           processor: agg.name,
           fn: "",
@@ -537,26 +538,10 @@ export interface L1Position {
   h: number;
 }
 
-export interface L1BoxRect {
-  x: number;
-  y: number;
-  w: number;
-  h: number;
-}
-
 export interface L1EdgeGeometry {
   d: string;
   mx: number;
   my: number;
-  sameColumn: boolean;
-  x1: number;
-  y1: number;
-  x2: number;
-  y2: number;
-  cx1: number;
-  cy1: number;
-  cx2: number;
-  cy2: number;
 }
 
 export const L1_MAX_AGG_PREVIEW = 5;
@@ -718,35 +703,48 @@ export function layoutL1(
   return { positions, width, height: totalHeight };
 }
 
+type Point = readonly [x: number, y: number];
+
+/** The cubic curve through its two ends and two controls, and the point halfway along it, where the edge's pill sits. */
+function cubicEdge(
+  [x1, y1]: Point,
+  [cx1, cy1]: Point,
+  [cx2, cy2]: Point,
+  [x2, y2]: Point,
+): L1EdgeGeometry {
+  return {
+    d: `M ${x1} ${y1} C ${cx1} ${cy1}, ${cx2} ${cy2}, ${x2} ${y2}`,
+    mx: 0.125 * x1 + 0.375 * cx1 + 0.375 * cx2 + 0.125 * x2,
+    my: 0.125 * y1 + 0.375 * cy1 + 0.375 * cy2 + 0.125 * y2,
+  };
+}
+
 /** Routes an L1 cross-context edge; same-column edges loop on the right side with staggered lanes instead of cutting across cards. */
 export function computeL1EdgePath(
-  from: L1BoxRect,
-  to: L1BoxRect,
+  from: L1Position,
+  to: L1Position,
   idx: number,
   bucketLength: number,
   sameColLane: number = idx,
 ): L1EdgeGeometry {
-  const sameColumn = Math.abs(from.x - to.x) < 1;
   const centerOffset = idx - (bucketLength - 1) / 2;
 
-  if (sameColumn) {
+  if (Math.abs(from.x - to.x) < 1) {
     const x1 = from.x + from.w;
     const x2 = to.x + to.w;
-    const clampY = (box: L1BoxRect, y: number) =>
+    const clampY = (box: L1Position, y: number) =>
       Math.min(box.y + box.h - 14, Math.max(box.y + 14, y));
     const laneSlot = sameColLane % 7;
     const y1 = clampY(from, from.y + from.h * 0.5 + centerOffset * 14);
     const y2 = clampY(to, to.y + to.h * 0.5 + centerOffset * 14);
     const bulge = 46 + laneSlot * 18;
     const yShift = centerOffset * 28;
-    const cx1 = x1 + bulge;
-    const cy1 = y1 + yShift;
-    const cx2 = x2 + bulge;
-    const cy2 = y2 + yShift;
-    const d = `M ${x1} ${y1} C ${cx1} ${cy1}, ${cx2} ${cy2}, ${x2} ${y2}`;
-    const mx = 0.125 * x1 + 0.375 * cx1 + 0.375 * cx2 + 0.125 * x2;
-    const my = 0.125 * y1 + 0.375 * cy1 + 0.375 * cy2 + 0.125 * y2;
-    return { d, mx, my, sameColumn: true, x1, y1, x2, y2, cx1, cy1, cx2, cy2 };
+    return cubicEdge(
+      [x1, y1],
+      [x1 + bulge, y1 + yShift],
+      [x2 + bulge, y2 + yShift],
+      [x2, y2],
+    );
   }
 
   const goingRight = to.x + to.w / 2 >= from.x + from.w / 2;
@@ -759,15 +757,12 @@ export function computeL1EdgePath(
 
   const dx = Math.abs(x2 - x1);
   const ctrl = Math.max(56, Math.min(220, dx * 0.42));
-  const cx1 = goingRight ? x1 + ctrl : x1 - ctrl;
-  const cy1 = y1 + spread * 0.85;
-  const cx2 = goingRight ? x2 - ctrl : x2 + ctrl;
-  const cy2 = y2 + spread * 0.85;
-
-  const d = `M ${x1} ${y1} C ${cx1} ${cy1}, ${cx2} ${cy2}, ${x2} ${y2}`;
-  const mx = 0.125 * x1 + 0.375 * cx1 + 0.375 * cx2 + 0.125 * x2;
-  const my = 0.125 * y1 + 0.375 * cy1 + 0.375 * cy2 + 0.125 * y2;
-  return { d, mx, my, sameColumn: false, x1, y1, x2, y2, cx1, cy1, cx2, cy2 };
+  return cubicEdge(
+    [x1, y1],
+    [goingRight ? x1 + ctrl : x1 - ctrl, y1 + spread * 0.85],
+    [goingRight ? x2 - ctrl : x2 + ctrl, y2 + spread * 0.85],
+    [x2, y2],
+  );
 }
 
 export interface L2CommandNode {
@@ -792,14 +787,6 @@ export interface L2EventNode {
 
 export interface L2BoundaryItem {
   id: string;
-  direction: "inbound" | "outbound";
-  kind:
-    | "peerCommand"
-    | "peerEvent"
-    | "peerReceipt"
-    | "peerCommandOut"
-    | "peerReceiptOut"
-    | "peerSubscriber";
   protocol: CrossProtocol;
   receiptKind?: ReceiptKind;
   peerContext: string;
@@ -825,7 +812,6 @@ export interface L2Edge {
   kind: "produces" | "transform" | "event" | "derive" | "call" | "receipt" | "schedule";
   receiptKind?: ReceiptKind;
   loop?: "top" | "bottom";
-  handler?: string;
   wildcard?: boolean;
 }
 
@@ -913,16 +899,51 @@ export function buildL2Model(
     }
   }
 
+  /** The aggregate's own node, if this context has it. */
+  const aggregateNode = (aggregate: string | null | undefined): string[] =>
+    aggregates.some((a) => a.agg.name === aggregate) ? [`agg:${aggregate}`] : [];
+
   // A receipt leaves the command decided here; one with no node of its own (a hidden system command) its aggregate.
   const commandNodes = (
     aggregate: string | null | undefined,
     name: string,
   ): string[] => {
     const id = `cmd:${aggregate}.${name}`;
-    if (commands.some((c) => c.id === id)) return [id];
-    return aggregates.some((a) => a.agg.name === aggregate)
-      ? [`agg:${aggregate}`]
-      : [];
+    return commands.some((c) => c.id === id) ? [id] : aggregateNode(aggregate);
+  };
+
+  /** A command reference as `aggregate.Command` where this context decides it, else null. */
+  const decidedHere = (full: string): string | null => {
+    const ref = parseFullRef(full);
+    return ref.context === contextName && ref.aggregate
+      ? `${ref.aggregate}.${ref.name}`
+      : null;
+  };
+
+  /**
+   * The nodes a subscription to this context's events leaves, by aggregate: each event it names, or for a wildcard the
+   * aggregate's trunk once instead of a fan from every event. An aggregate without any of the events named has none.
+   */
+  const eventSources = (
+    aggregateNames: readonly string[] | undefined,
+    eventNames: readonly string[],
+  ) => {
+    const wildcard =
+      eventNames.length === 0 ||
+      (eventNames.length === 1 && eventNames[0] === "*");
+    const sources = (
+      aggregateNames?.length ? aggregateNames : ctx.aggregates.map((a) => a.name)
+    ).map((aggregate) => ({
+      aggregate,
+      nodes: wildcard
+        ? aggregateNode(aggregate)
+        : events
+            .filter(
+              (e) => e.aggName === aggregate && eventNames.includes(e.evt.name),
+            )
+            .map((e) => e.id),
+    }));
+    return { wildcard, sources };
   };
 
   const inbound: L2BoundaryItem[] = [];
@@ -938,115 +959,78 @@ export function buildL2Model(
       continue;
     }
 
+    const at = { protocol: l.protocol, receiptKind: l.receiptKind, link: l };
+    const handler = `${l.processor}.${l.fn}()`;
+
     if (l.toContext === contextName) {
-      if (l.protocol === "derive" || l.protocol === "call" || l.protocol === "schedule") {
+      const item = { ...at, peerContext: l.fromContext };
+      if (l.protocol === "event") {
         inbound.push({
-          id: `in-cmd:${l.id}`,
-          direction: "inbound",
-          kind: "peerCommand",
-          protocol: l.protocol,
-          peerContext: l.fromContext,
-          primaryText: l.items[0] ?? "",
-          secondaryText: l.fn ? `${l.processor}.${l.fn}` : l.processor,
-          targetNodeId: `cmd:${l.targetAggregate}.${l.items[0]}`,
-          link: l,
-        });
-      } else if (l.protocol === "event") {
-        inbound.push({
+          ...item,
           id: `in-evt:${l.id}`,
-          direction: "inbound",
-          kind: "peerEvent",
-          protocol: "event",
-          peerContext: l.fromContext,
           primaryText: l.items.join(", "),
-          secondaryText: `${l.sourceAggregates?.join(",") || "*"} → ${l.processor}.${l.fn}()`,
+          secondaryText: `${l.sourceAggregates?.join(",") || "*"} → ${handler}`,
           targetNodeId: `hdl:${l.subscriptionName}`,
-          link: l,
         });
       } else if (l.protocol === "receipt") {
         inbound.push({
+          ...item,
           id: `in-rcpt:${l.id}`,
-          direction: "inbound",
-          kind: "peerReceipt",
-          protocol: "receipt",
-          receiptKind: l.receiptKind,
-          peerContext: l.fromContext,
           primaryText: l.items[0] ?? "",
-          secondaryText: `${l.processor}.${l.fn}()`,
+          secondaryText: handler,
           targetNodeId: `hdl:${l.subscriptionName}`,
-          link: l,
+        });
+      } else {
+        inbound.push({
+          ...item,
+          id: `in-cmd:${l.id}`,
+          primaryText: l.items[0] ?? "",
+          secondaryText: l.fn ? `${l.processor}.${l.fn}` : l.processor,
+          targetNodeId: `cmd:${l.targetAggregate}.${l.items[0]}`,
         });
       }
     }
 
     if (l.fromContext === contextName) {
-      if (l.protocol === "derive" || l.protocol === "call" || l.protocol === "schedule") {
-        const origin = l.sourceAggregate ?? `${l.processor}.${l.fn}()`;
+      const item = { ...at, peerContext: l.toContext };
+      if (l.protocol === "event") {
+        const { wildcard, sources } = eventSources(l.sourceAggregates, l.items);
+        // Unlike a handler of this context, a peer's subscriber keeps an edge when none of its events is found here:
+        // from the aggregate it names, or from the first it names when this context has none of them.
+        const sourceNodeIds = new Set(
+          sources.flatMap(({ aggregate, nodes }) =>
+            nodes.length > 0 ? nodes : aggregateNode(aggregate),
+          ),
+        );
+        if (sourceNodeIds.size === 0 && sources[0]?.aggregate)
+          sourceNodeIds.add(`agg:${sources[0].aggregate}`);
         outbound.push({
+          ...item,
+          id: `out-evt:${l.id}`,
+          primaryText: l.processor,
+          secondaryText: `${l.fn}() ← ${l.items.join(", ")}`,
+          sourceNodeIds: Array.from(sourceNodeIds),
+          wildcard,
+        });
+      } else if (l.protocol === "receipt") {
+        outbound.push({
+          ...item,
+          id: `out-rcpt:${l.id}`,
+          primaryText: l.items[0],
+          secondaryText: `→ ${handler}`,
+          sourceNodeIds: commandNodes(l.targetAggregate, l.items[0]),
+        });
+      } else {
+        outbound.push({
+          ...item,
           id: `out-cmd:${l.id}`,
-          direction: "outbound",
-          kind: "peerCommandOut",
-          protocol: l.protocol,
-          peerContext: l.toContext,
           primaryText: l.items[0] ?? "",
-          secondaryText: `${origin}${l.targetAggregate ? ` → ${l.targetAggregate}` : ""}`,
+          secondaryText: `${l.sourceAggregate ?? handler}${l.targetAggregate ? ` → ${l.targetAggregate}` : ""}`,
           sourceNodeIds: [
             l.sourceAggregate
               ? `agg:${l.sourceAggregate}`
               : `hdl:${l.subscriptionName}`,
           ],
-          link: l,
-        });
-      } else if (l.protocol === "event") {
-        const targetAggs = l.sourceAggregates?.length
-          ? l.sourceAggregates
-          : ctx.aggregates.map((a) => a.name);
-        const isWildcard =
-          l.items.length === 0 || (l.items.length === 1 && l.items[0] === "*");
-        const sourceSet = new Set<string>();
-        for (const aName of targetAggs) {
-          if (isWildcard) {
-            // Wildcard subscriptions connect once from the aggregate trunk instead of fanning from every event.
-            if (aggregates.some((a) => a.agg.name === aName)) {
-              sourceSet.add(`agg:${aName}`);
-            }
-          } else {
-            const aggEvts = events.filter((e) => e.aggName === aName);
-            const matched = aggEvts.filter((e) => l.items.includes(e.evt.name));
-            if (matched.length > 0) {
-              for (const ev of matched) sourceSet.add(ev.id);
-            } else if (aggregates.some((a) => a.agg.name === aName)) {
-              sourceSet.add(`agg:${aName}`);
-            }
-          }
-        }
-        if (sourceSet.size === 0 && targetAggs[0]) {
-          sourceSet.add(`agg:${targetAggs[0]}`);
-        }
-        outbound.push({
-          id: `out-evt:${l.id}`,
-          direction: "outbound",
-          kind: "peerSubscriber",
-          protocol: "event",
-          peerContext: l.toContext,
-          primaryText: l.processor,
-          secondaryText: `${l.fn}() ← ${l.items.join(", ")}`,
-          sourceNodeIds: Array.from(sourceSet),
-          wildcard: isWildcard,
-          link: l,
-        });
-      } else {
-        outbound.push({
-          id: `out-rcpt:${l.id}`,
-          direction: "outbound",
-          kind: "peerReceiptOut",
-          protocol: "receipt",
-          receiptKind: l.receiptKind,
-          peerContext: l.toContext,
-          primaryText: l.items[0],
-          secondaryText: `→ ${l.processor}.${l.fn}()`,
-          sourceNodeIds: commandNodes(l.targetAggregate, l.items[0]),
-          link: l,
         });
       }
     }
@@ -1056,16 +1040,15 @@ export function buildL2Model(
 
   for (const c of commands) {
     if (c.cmd.mounted && c.cmd.transformsTo) {
-      for (const targetFull of c.cmd.transformsTo) {
-        const ref = parseFullRef(targetFull);
-        if (ref.context === contextName && ref.aggregate) {
-          edges.push({
-            id: `m:${c.id}->${ref.aggregate}.${ref.name}`,
-            from: c.id,
-            to: `cmd:${ref.aggregate}.${ref.name}`,
-            kind: "transform",
-          });
-        }
+      for (const full of c.cmd.transformsTo) {
+        const target = decidedHere(full);
+        if (!target) continue;
+        edges.push({
+          id: `m:${c.id}->${target}`,
+          from: c.id,
+          to: `cmd:${target}`,
+          kind: "transform",
+        });
       }
     }
     if (c.cmd.produces) {
@@ -1084,17 +1067,16 @@ export function buildL2Model(
 
   if (filters.schedule) {
     for (const a of aggregates) {
-      for (const sc of a.agg.schedules) {
-        const ref = parseFullRef(sc);
-        if (ref.context === contextName && ref.aggregate) {
-          edges.push({
-            id: `asch:${a.id}->${ref.aggregate}.${ref.name}`,
-            from: a.id,
-            to: `cmd:${ref.aggregate}.${ref.name}`,
-            kind: "schedule",
-            loop: "bottom",
-          });
-        }
+      for (const full of a.agg.schedules) {
+        const target = decidedHere(full);
+        if (!target) continue;
+        edges.push({
+          id: `asch:${a.id}->${target}`,
+          from: a.id,
+          to: `cmd:${target}`,
+          kind: "schedule",
+          loop: "bottom",
+        });
       }
     }
   }
@@ -1107,39 +1089,18 @@ export function buildL2Model(
         h.source.context === contextName &&
         !h.source.aggregates.includes("schedule")
       ) {
-        const targetAggs = h.source.aggregates.length
-          ? h.source.aggregates
-          : ctx.aggregates.map((a) => a.name);
-        const isWildcard =
-          h.source.events.length === 0 ||
-          (h.source.events.length === 1 && h.source.events[0] === "*");
-        for (const aName of targetAggs) {
-          if (isWildcard) {
-            if (aggregates.some((a) => a.agg.name === aName)) {
-              edges.push({
-                id: `ep:agg:${aName}.*->${hdlId}`,
-                from: `agg:${aName}`,
-                to: hdlId,
-                kind: "event",
-                handler: h.fn,
-                wildcard: true,
-              });
-            }
-          } else {
-            const aggEvts = events.filter((e) => e.aggName === aName);
-            const matched = aggEvts.filter((e) =>
-              h.source.events.includes(e.evt.name),
-            );
-            for (const ev of matched) {
-              edges.push({
-                id: `ep:${ev.id}->${hdlId}`,
-                from: ev.id,
-                to: hdlId,
-                kind: "event",
-                handler: h.fn,
-              });
-            }
-          }
+        const { wildcard, sources } = eventSources(
+          h.source.aggregates,
+          h.source.events,
+        );
+        for (const from of sources.flatMap(({ nodes }) => nodes)) {
+          edges.push({
+            id: `ep:${from}${wildcard ? ".*" : ""}->${hdlId}`,
+            from,
+            to: hdlId,
+            kind: "event",
+            ...(wildcard ? { wildcard } : {}),
+          });
         }
       }
       for (const { protocol, receiptKind, ref } of subscriptionCommands(ctx, h)) {
@@ -1153,7 +1114,6 @@ export function buildL2Model(
               to: hdlId,
               kind: protocol,
               receiptKind,
-              handler: h.fn,
             });
           }
           continue;
@@ -1165,7 +1125,6 @@ export function buildL2Model(
           to: `cmd:${target}`,
           kind: protocol,
           loop: "top",
-          handler: h.fn,
         });
       }
     }

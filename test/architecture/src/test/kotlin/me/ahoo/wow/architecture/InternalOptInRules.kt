@@ -13,12 +13,10 @@
 
 package me.ahoo.wow.architecture
 
-import me.ahoo.wow.architecture.ArchitectureRules.ANALYTICS_CATALOG_DOMAIN
 import me.ahoo.wow.architecture.ArchitectureRules.EXAMPLES
-import me.ahoo.wow.architecture.ArchitectureRules.OPS_DOMAIN
+import me.ahoo.wow.architecture.ArchitectureRules.PLATFORM_MODULES
 import me.ahoo.wow.architecture.ArchitectureRules.PLATFORM_SERVERS
 import me.ahoo.wow.architecture.ArchitectureRules.TOOLS
-import me.ahoo.wow.architecture.ArchitectureRules.VIEW_STORE_DOMAIN
 import java.io.File
 
 /** Who may opt in to `InternalWowApi`: no application ([USER_PROJECTS]), but the declarations listed with a reason. */
@@ -34,13 +32,12 @@ object InternalOptInRules {
 
     /**
      * The projects that use Wow as an application does (decision D216; `userProjects` of the root build): the
-     * examples, the platform's domains and services, the end-to-end benchmark and the migration rehearsal's host. They
-     * compile against the public API as a user does, so they never opt in to `InternalWowApi` (an `ERROR`-level
+     * examples, the platform's APIs, domains and services, the end-to-end benchmark and the migration rehearsal's host.
+     * They compile against the public API as a user does, so they never opt in to `InternalWowApi` (an `ERROR`-level
      * opt-in).
      */
     val USER_PROJECTS: List<WowProject> =
-        EXAMPLES + listOf(OPS_DOMAIN, VIEW_STORE_DOMAIN, ANALYTICS_CATALOG_DOMAIN) + PLATFORM_SERVERS +
-            TOOLS.filter { it.name in APPLICATION_TOOLS }
+        EXAMPLES + PLATFORM_MODULES + PLATFORM_SERVERS + TOOLS.filter { it.name in APPLICATION_TOOLS }
 
     private val INTERNAL_OPT_IN = Regex("""\bInternalWowApi\b""")
 
@@ -85,21 +82,32 @@ object InternalOptInRules {
 
     /**
      * The indexes of [lines] of the file at [path] that [allowed] excuses: each `@OptIn(InternalWowApi::class)` right
-     * above (annotations between) the declaration an entry names, and the marker's import when every opt-in is excused.
+     * above (annotations between) the declaration an entry names, a class marking its own constructor with
+     * `@InternalWowApi` (declaring an internal API, not opting in to one), and the marker's import when every other
+     * reference to `InternalWowApi` in the file is excused.
      */
     private fun allowedOptInLines(path: String, lines: List<String>, allowed: Map<String, String>): Set<Int> {
         val names = allowed.keys.filter { it.substringBefore('#') == path }.map { it.substringAfter('#') }.toSet()
-        if (names.isEmpty()) return emptySet()
-        val excused = lines.indices.filter { index ->
-            DECLARATION_OPT_IN.matches(lines[index].trim()) &&
-                lines.drop(index + 1).firstOrNull { !it.trim().startsWith("@") }
-                    ?.let { DECLARED.find(it)?.groupValues?.get(1) } in names
-        }.toSet()
-        val optIns = lines.indices.filter { DECLARATION_OPT_IN.matches(lines[it].trim()) }.toSet()
+        val excused = if (names.isEmpty()) {
+            emptySet()
+        } else {
+            lines.indices.filter { index ->
+                DECLARATION_OPT_IN.matches(lines[index].trim()) &&
+                    lines.drop(index + 1).firstOrNull { !it.trim().startsWith("@") }
+                        ?.let { DECLARED.find(it)?.groupValues?.get(1) } in names
+            }.toSet()
+        }
+        val markings = lines.indices.filter { MARKING_CONSTRUCTOR.containsMatchIn(lines[it]) }.toSet()
         val import = lines.indexOfFirst { it.trim() == "import me.ahoo.wow.api.annotation.InternalWowApi" }
-        return if (optIns.isNotEmpty() && optIns == excused && import >= 0) excused + import else excused
+        val otherRefs = lines.indices.filter { index ->
+            index != import && index !in markings && INTERNAL_OPT_IN.containsMatchIn(lines[index])
+        }.toSet()
+        val allAccounted = otherRefs == excused && (otherRefs.isNotEmpty() || markings.isNotEmpty())
+        val excusedImport = if (import >= 0 && allAccounted) setOf(import) else emptySet()
+        return excused + markings + excusedImport
     }
 
     private val DECLARATION_OPT_IN = Regex("""@OptIn\(InternalWowApi::class\)""")
+    private val MARKING_CONSTRUCTOR = Regex("""\bclass\s+\w+\s+@InternalWowApi\s+constructor\b""")
     private val DECLARED = Regex("""\b(?:fun|val|var|class|object)\s+(\w+)""")
 }

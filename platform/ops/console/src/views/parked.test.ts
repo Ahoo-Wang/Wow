@@ -21,6 +21,7 @@ import {
 import { admit, matches } from "@ahoo-wang/wow-view-engine/testing";
 import { describe, expect, it } from "vitest";
 import type { ParkedStateField } from "@/generated/index.ts";
+import { TOPOLOGY_WORDS } from "@/topology/topologyWords.ts";
 import descriptor from "./fixtures/parked.descriptor.json";
 import { definitionWords } from "./messages.ts";
 import { PARKED, PARKED_SOURCE, PARKED_WORDS, parked } from "./parked.ts";
@@ -73,7 +74,16 @@ describe("the parked entries' definition", () => {
   });
 
   it("says every word in both languages", () => {
-    for (const words of [PARKED_WORDS, PARKED_ACTION_WORDS, OVERVIEW_WORDS])
+    for (const words of [
+      PARKED_WORDS,
+      PARKED_ACTION_WORDS,
+      OVERVIEW_WORDS,
+      TOPOLOGY_WORDS,
+      {
+        en: TOPOLOGY_WORDS.en.failureLabels,
+        "zh-CN": TOPOLOGY_WORDS["zh-CN"].failureLabels,
+      },
+    ])
       expect(Object.keys(words["zh-CN"]).sort()).toEqual(
         Object.keys(words.en).sort(),
       );

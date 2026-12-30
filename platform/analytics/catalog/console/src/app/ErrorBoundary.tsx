@@ -12,12 +12,13 @@
  */
 
 import type { PropsWithChildren } from "react";
+import { resolveLocale } from "@ahoo-wang/wow-console-kit";
 import {
   ConsoleErrorBoundary,
   ConsoleRouteError,
   type ErrorBoundaryLabels,
 } from "@ahoo-wang/wow-console-kit/app";
-import { resolveLocale, translate, useI18n } from "@/i18n.tsx";
+import { translate, useI18n } from "@/i18n.tsx";
 import { SOURCES_PATH } from "@/views/bindings.ts";
 
 function resolveLabels(languages: readonly string[]): ErrorBoundaryLabels {

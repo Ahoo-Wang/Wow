@@ -78,7 +78,7 @@ class PublishedDatasetDescriptorsMetricTest {
                 metric = "sum",
                 field = "amount",
                 filter = inFilter,
-                semantic = sem(DatasetColumnSemantic.decimal(2)),
+                semantic = sem(DatasetColumnSemantic(DatasetColumnSemantic.DECIMAL, scale = 2)),
             ),
             PublicationMetric(
                 name = "avg_amt",
@@ -91,19 +91,19 @@ class PublishedDatasetDescriptorsMetricTest {
                 name = "min_amt",
                 metric = "min",
                 field = "amount",
-                semantic = sem(DatasetColumnSemantic.temporalEpoch("MILLISECONDS")),
+                semantic = sem(DatasetColumnSemantic(DatasetColumnSemantic.TEMPORAL_EPOCH, timeUnit = "MILLISECONDS")),
             ),
             PublicationMetric(
                 name = "max_amt",
                 metric = "max",
                 field = "amount",
-                semantic = sem(DatasetColumnSemantic.temporalFormatted("yyyy-MM-dd")),
+                semantic = sem(DatasetColumnSemantic(DatasetColumnSemantic.TEMPORAL_FORMATTED, pattern = "yyyy-MM-dd")),
             ),
             PublicationMetric(
                 name = "sd_amt",
                 metric = "stddev",
                 field = "amount",
-                semantic = sem(DatasetColumnSemantic.duration("SECONDS")),
+                semantic = sem(DatasetColumnSemantic(DatasetColumnSemantic.DURATION, timeUnit = "SECONDS")),
             ),
             PublicationMetric(
                 name = "var_amt",

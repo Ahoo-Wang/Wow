@@ -14,21 +14,16 @@
 package me.ahoo.wow.analytics.catalog.server
 
 import me.ahoo.test.asserts.assert
-import me.ahoo.wow.api.annotation.ExperimentalWowApi
-import me.ahoo.wow.api.query.QueryValueKind
-import me.ahoo.wow.query.schema.DeclarationValue
-import me.ahoo.wow.query.schema.QueryFieldDeclarationBuilder
-import me.ahoo.wow.query.schema.QueryValueType
-import me.ahoo.wow.query.schema.Temporal
+import me.ahoo.wow.analytics.catalog.api.dataset.DatasetColumnSemantic
+import me.ahoo.wow.analytics.catalog.client.PublicationField
+import me.ahoo.wow.analytics.catalog.client.PublicationSemantic
+import me.ahoo.wow.api.annotation.InternalWowApi
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.CsvSource
 
-@OptIn(ExperimentalWowApi::class)
+@OptIn(InternalWowApi::class)
 class ClickHouseDatasetColumnsTest {
-    private fun declared(type: String) =
-        QueryFieldDeclarationBuilder().apply { ClickHouseDatasetColumns.declare(this, type) }.build()
-
     @ParameterizedTest
     @CsvSource(
         delimiter = '|',
@@ -47,26 +42,29 @@ class ClickHouseDatasetColumnsTest {
     )
     fun `a scalar column should be declared as the backend reads it`(
         type: String,
-        value: QueryValueType,
+        value: String,
         nullable: Boolean
     ) {
         ClickHouseDatasetColumns.servable(type).assert().isTrue()
-        val field = declared(type)
-        field.kind.assert().isEqualTo(DeclarationValue.Set.of(QueryValueKind.SCALAR))
-        field.valueTypes.assert().isEqualTo(DeclarationValue.Set.of(setOf(value)))
-        field.nullable.assert().isEqualTo(DeclarationValue.Set.of(nullable))
+        ClickHouseDatasetColumns.toField(type).assert()
+            .isEqualTo(PublicationField(kind = "scalar", types = listOf(value), nullable = nullable))
     }
 
     @Test
     fun `dates should be text of a date, arrays of text arrays, and other types not served`() {
-        declared("DateTime64(3, 'UTC')").semanticType.assert().isEqualTo(DeclarationValue.Set.of(Temporal.Date))
-        declared("Date32").semanticType.assert().isEqualTo(DeclarationValue.Set.of(Temporal.Date))
-        val array = declared("Array(LowCardinality(String))")
-        array.kind.assert().isEqualTo(DeclarationValue.Set.of(QueryValueKind.ARRAY))
+        val date = PublicationSemantic(type = DatasetColumnSemantic.TEMPORAL_DATE)
+        listOf("DateTime64(3, 'UTC')", "Date32").forEach {
+            val field = ClickHouseDatasetColumns.toField(it)
+            field.types.assert().describedAs(it).containsExactly("string")
+            field.semantic.assert().describedAs(it).isEqualTo(date)
+        }
+        ClickHouseDatasetColumns.toField("Array(LowCardinality(String))").assert().isEqualTo(
+            PublicationField(kind = "array", items = PublicationField(kind = "scalar", types = listOf("string"))),
+        )
         ClickHouseDatasetColumns.servable("Array(FixedString(2))").assert().isTrue()
         listOf("Map(String, String)", "Array(Int64)", "Tuple(a String)", "JSON").forEach {
             ClickHouseDatasetColumns.servable(it).assert().describedAs(it).isFalse()
-            declared(it).kind.assert().isEqualTo(DeclarationValue.Unset)
+            ClickHouseDatasetColumns.toField(it).assert().describedAs(it).isEqualTo(PublicationField())
         }
     }
 }

@@ -34,9 +34,11 @@ import {
   DefinitionProblem,
   EditorFields,
   SaveBar,
+  isDuplicate,
   useSaving,
 } from "@/detail/parts.tsx";
 import { useI18n } from "@/i18n.tsx";
+import { callerKey } from "@/services/caller.ts";
 import { datasetPath, sourcePath } from "@/views/bindings.ts";
 
 /**
@@ -154,10 +156,15 @@ function SourceDraft() {
     event.preventDefault();
     const id = `${connection.trim()}:${database.trim()}:${table.trim()}`;
     setDrafted(null);
-    saving.save(() =>
-      commands
-        .draftSource(database.trim(), table.trim(), id)
-        .then(() => setDrafted(id)),
+    saving.save(
+      (_expectedVersion, requestId) =>
+        commands
+          .draftSource(database.trim(), table.trim(), id, requestId)
+          .then((result) => {
+            if (!isDuplicate(result)) setDrafted(id);
+            return result;
+          }),
+      JSON.stringify([id, database.trim(), table.trim()]),
     );
   };
   return (
@@ -205,17 +212,25 @@ function DatasetDraft() {
   const submit = (event: FormEvent) => {
     event.preventDefault();
     if (!("definition" in parsed)) return;
+    const { definition } = parsed;
     const id = `${context.trim()}.${name.trim()}`;
+    const titled = title.trim() === "" ? undefined : title.trim();
     setDrafted(null);
-    saving.save(() =>
-      commands
-        .draftDataset(
-          context.trim(),
-          name.trim(),
-          parsed.definition,
-          title.trim() === "" ? undefined : title.trim(),
-        )
-        .then(() => setDrafted(id)),
+    saving.save(
+      (_expectedVersion, requestId) =>
+        commands
+          .draftDataset(
+            context.trim(),
+            name.trim(),
+            definition,
+            titled,
+            requestId,
+          )
+          .then((result) => {
+            if (!isDuplicate(result)) setDrafted(id);
+            return result;
+          }),
+      JSON.stringify([context.trim(), name.trim(), definition, titled]),
     );
   };
   return (
@@ -269,8 +284,11 @@ export default function DraftPage() {
   const { t } = useI18n();
   return (
     <CallerGate>
-      {() => (
-        <div className="flex flex-col items-center gap-4 overflow-auto p-6">
+      {(caller) => (
+        <div
+          key={callerKey(caller)}
+          className="flex flex-col items-center gap-4 overflow-auto p-6"
+        >
           <p className="max-w-2xl text-sm text-muted-foreground">
             {t("draftsHint")}
           </p>

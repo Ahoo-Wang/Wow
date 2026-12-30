@@ -27,10 +27,11 @@ import {
   type CrossContextLink,
   type CrossProtocol,
   type GroupedCrossLink,
-  type L1BoxRect,
+  type L1Position,
   type TopologyFilters,
   type TopologyRecord,
 } from "./topologyGraph.ts";
+import { TopologyArrowMarkers } from "./TopologyArrowMarkers.tsx";
 import { TopologyL1CardHeader } from "./TopologyReadStatus.tsx";
 import { EMPTY_FRESHNESS, type TopologyFreshness } from "./topologyService.ts";
 import type { TopologyWords } from "./topologyWords.ts";
@@ -101,6 +102,14 @@ const EDGE_STYLE: Record<
     marker: "url(#l1-arr-receipt)",
     icon: "↩",
   },
+};
+
+/** The arrow heads `EDGE_STYLE` names. */
+const ARROW_COLORS = {
+  "l1-arr-call": "var(--chart-5)",
+  "l1-arr-derive": "var(--chart-1)",
+  "l1-arr-event": "var(--chart-4)",
+  "l1-arr-receipt": "var(--destructive)",
 };
 
 export const TopologyL1Canvas = memo(function TopologyL1Canvas({
@@ -198,7 +207,7 @@ export const TopologyL1Canvas = memo(function TopologyL1Canvas({
     if (!container) return;
 
     const compute = () => {
-      const boxes: Record<string, L1BoxRect> = {};
+      const boxes: Record<string, L1Position> = {};
       const nextHeights: Record<string, number> = {};
       for (const r of records) {
         const el = container.querySelector<HTMLElement>(
@@ -346,52 +355,7 @@ export const TopologyL1Canvas = memo(function TopologyL1Canvas({
         height={layout.height}
         className="pointer-events-none absolute inset-0 z-0 overflow-visible"
       >
-        <defs>
-          <marker
-            id="l1-arr-call"
-            viewBox="0 0 10 10"
-            refX="8"
-            refY="5"
-            markerWidth="6"
-            markerHeight="6"
-            orient="auto-start-reverse"
-          >
-            <path d="M 0 1.5 L 10 5 L 0 8.5 z" fill="var(--chart-5)" />
-          </marker>
-          <marker
-            id="l1-arr-derive"
-            viewBox="0 0 10 10"
-            refX="8"
-            refY="5"
-            markerWidth="6"
-            markerHeight="6"
-            orient="auto-start-reverse"
-          >
-            <path d="M 0 1.5 L 10 5 L 0 8.5 z" fill="var(--chart-1)" />
-          </marker>
-          <marker
-            id="l1-arr-event"
-            viewBox="0 0 10 10"
-            refX="8"
-            refY="5"
-            markerWidth="6"
-            markerHeight="6"
-            orient="auto-start-reverse"
-          >
-            <path d="M 0 1.5 L 10 5 L 0 8.5 z" fill="var(--chart-4)" />
-          </marker>
-          <marker
-            id="l1-arr-receipt"
-            viewBox="0 0 10 10"
-            refX="8"
-            refY="5"
-            markerWidth="6"
-            markerHeight="6"
-            orient="auto-start-reverse"
-          >
-            <path d="M 0 1.5 L 10 5 L 0 8.5 z" fill="var(--destructive)" />
-          </marker>
-        </defs>
+        <TopologyArrowMarkers colors={ARROW_COLORS} />
         <g className="pointer-events-auto">
           {renderedEdges.map((edge) => {
             const { isActive, isDimmed } = edgeStateOf(edge);

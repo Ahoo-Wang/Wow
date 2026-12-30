@@ -38,7 +38,7 @@ const RECORDS: TopologyRecord[] = [
     syncedAt: "100",
     name: "eshop-basket",
     description: "Basket context",
-    published: [{ aggregate: "basket", topic: "wow.eshop-basket.basket.state", includeState: true }],
+    published: [{ aggregate: "basket", topic: "wow.eshop-basket.basket.state" }],
     aggregates: [
       {
         name: "basket",
@@ -59,7 +59,6 @@ const RECORDS: TopologyRecord[] = [
         events: [{ name: "BasketCheckedOut", revision: 1, description: null }],
         queries: ["snapshot"],
         schedules: [],
-        ownership: "owner",
       },
     ],
     subscriptions: [
@@ -84,7 +83,7 @@ const RECORDS: TopologyRecord[] = [
     syncedAt: "100",
     name: "eshop-ordering",
     description: "Ordering context",
-    published: [{ aggregate: "order", topic: "wow.eshop-ordering.order.state", includeState: true }],
+    published: [{ aggregate: "order", topic: "wow.eshop-ordering.order.state" }],
     aggregates: [
       {
         name: "order",
@@ -105,7 +104,6 @@ const RECORDS: TopologyRecord[] = [
         events: [{ name: "OrderSubmitted", revision: 1, description: null }],
         queries: ["snapshot"],
         schedules: [],
-        ownership: "owner",
       },
     ],
     subscriptions: [
@@ -337,7 +335,6 @@ describe("TopologyPage", () => {
             events: [{ name: "TaskDue", revision: 1, description: null }],
             queries: [],
             schedules: [],
-            ownership: "owner",
           },
         ],
         subscriptions: [
@@ -556,7 +553,6 @@ describe("TopologyPage", () => {
         events: [{ name: `Evt_${aIdx}`, revision: 1, description: null }],
         queries: [],
         schedules: [],
-        ownership: "owner",
       })),
       subscriptions: Array.from({ length: idx === 0 ? 9 : 2 }, (_, pIdx) => ({
         name: `Proc${pIdx}.onEvt`,
@@ -818,7 +814,6 @@ describe("TopologyPage", () => {
               commands: [],
               queries: [],
               schedules: [],
-              ownership: "owner",
               events: Array.from({ length: 13 }, (_, i) => ({
                 name: `Evt${i}`,
                 revision: 1,
@@ -859,7 +854,6 @@ describe("TopologyPage", () => {
             commands: [],
             queries: [],
             schedules: [],
-            ownership: "owner",
             events: Array.from({ length: 12 }, (_, i) => ({
               name: `Evt${i}`,
               revision: 1,

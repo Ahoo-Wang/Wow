@@ -11,17 +11,7 @@
  * limitations under the License.
  */
 
-/* eslint-disable react-refresh/only-export-components -- The provider and its hooks live together. */
-
-import {
-  createContext,
-  useContext,
-  useEffect,
-  useMemo,
-  useState,
-  type PropsWithChildren,
-} from "react";
-import { LOCALES, type Locale } from "@ahoo-wang/wow-console-kit";
+import { createI18n, type Words } from "@ahoo-wang/wow-console-kit";
 
 export type { Locale } from "@ahoo-wang/wow-console-kit";
 
@@ -58,7 +48,6 @@ const SHELL = {
     roles: "Roles",
     rolesHint: "Comma-separated, e.g. ops.operator",
     save: "Use this caller",
-    cancel: "Cancel",
     signOut: "Clear",
     needCaller:
       "Sign in to read the parked entries, or name a caller for a local run: the ops service answers an anonymous request with 401.",
@@ -140,7 +129,6 @@ const SHELL = {
     roles: "角色",
     rolesHint: "逗号分隔，例如 ops.operator",
     save: "使用此调用者",
-    cancel: "取消",
     signOut: "清除",
     needCaller:
       "请先登录，或为本地运行指定调用者：运维服务对匿名请求返回 401。",
@@ -188,98 +176,11 @@ const SHELL = {
     errorRetry: "重试",
     errorHome: "返回概览",
   },
-} satisfies Record<Locale, Record<string, string>>;
+} satisfies Words;
 
 export type Message = keyof (typeof SHELL)["en"];
 
-export type Translate = (
-  key: Message,
-  values?: Record<string, string | number>,
-) => string;
-
-/** `key` in `locale`, with `{name}` replaced by `values`. */
-export function translate(
-  locale: Locale,
-  key: Message,
-  values: Record<string, string | number> = {},
-): string {
-  return SHELL[locale][key].replace(/\{(\w+)\}/g, (whole, name: string) =>
-    name in values ? String(values[name]) : whole,
-  );
-}
-
-const STORAGE_KEY = "wow-ops-console.locale";
-
-/**
- * The language kept on this machine, else the first of the browser's this
- * console speaks, in the browser's order: `en-US, zh-CN` is English, as its
- * reader put it first.
- */
-export function resolveLocale(
-  stored: string | null,
-  languages: readonly string[],
-): Locale {
-  if (stored && (LOCALES as readonly string[]).includes(stored))
-    return stored as Locale;
-  for (const language of languages) {
-    const tag = language.toLowerCase();
-    if (tag.startsWith("zh")) return "zh-CN";
-    if (tag.startsWith("en")) return "en";
-  }
-  return "en";
-}
-
-function storedLocale(): string | null {
-  try {
-    return localStorage.getItem(STORAGE_KEY);
-  } catch {
-    return null;
-  }
-}
-
-interface I18n {
-  locale: Locale;
-  setLocale(locale: Locale): void;
-  t: Translate;
-}
-
-const I18nContext = createContext<I18n>({
-  locale: "en",
-  setLocale: () => {},
-  t: (key, values) => translate("en", key, values),
-});
-
-export function I18nProvider({
-  children,
-  initial,
-}: PropsWithChildren<{ initial?: Locale }>) {
-  const [locale, setState] = useState<Locale>(
-    () => initial ?? resolveLocale(storedLocale(), navigator.languages ?? []),
-  );
-  // The page says which language it is in, for a screen reader's voice and
-  // a browser's translation offer, and names itself in it.
-  useEffect(() => {
-    document.documentElement.lang = locale;
-    document.title = translate(locale, "documentTitle");
-  }, [locale]);
-  const value = useMemo<I18n>(
-    () => ({
-      locale,
-      setLocale: (next) => {
-        setState(next);
-        try {
-          localStorage.setItem(STORAGE_KEY, next);
-        } catch {
-          // Kept for this visit only.
-        }
-      },
-      t: (key, values) => translate(locale, key, values),
-    }),
-    [locale],
-  );
-  return <I18nContext.Provider value={value}>{children}</I18nContext.Provider>;
-}
-
-export function useI18n(): I18n {
-  return useContext(I18nContext);
-}
+export const { I18nProvider, translate, useI18n } = createI18n(
+  SHELL,
+  "wow-ops-console.locale",
+);

@@ -190,7 +190,7 @@ class PublishedDatasetDescriptorsTest {
         val sample = sampleArtifact()
         PublishedDatasetDescriptors.unreadable(sample).assert().isEmpty()
 
-        val label = DatasetField("label", semantic = DatasetColumnSemantic.money("USD", scale = 2))
+        val label = DatasetField("label", semantic = money("USD"))
         val quantile = DatasetMetric("p", DatasetMetricKind.PERCENTILE, field = "amount", quantile = 1.5)
         val withheld = mapOf(
             "an amount that is text" to
@@ -299,7 +299,7 @@ class PublishedDatasetDescriptorsTest {
         val sample = sampleArtifact()
         // An amount that is text: a query node withholds the version.
         val unreadable = sample.copy(
-            fields = sample.fields + DatasetField("label", semantic = DatasetColumnSemantic.money("USD", scale = 2)),
+            fields = sample.fields + DatasetField("label", semantic = money("USD")),
             columns = sample.columns + SourceColumn("label", "String"),
         )
         val stopped = DatasetNeedsRevision(listOf("No query node could read shop.sales."), serving = false)
@@ -482,6 +482,9 @@ class PublishedDatasetDescriptorsTest {
         row.accessPolicyRule.assert().isEqualTo("{\"kind\":\"allow\"}")
     }
 
+    private fun money(currency: String) =
+        DatasetColumnSemantic(DatasetColumnSemantic.MONEY, currency = currency, scale = 2)
+
     private fun semanticField(
         type: String,
         semantic: DatasetColumnSemantic,
@@ -495,12 +498,20 @@ class PublishedDatasetDescriptorsTest {
     private fun richFields() = mapOf(
         "tenant_id" to PublicationField(types = listOf("string"), nullable = false),
         "d_date" to semanticField("string", DatasetColumnSemantic.temporalDate()),
-        "d_epoch" to semanticField("integer", DatasetColumnSemantic.temporalEpoch("SECONDS")),
-        "d_fmt" to semanticField("string", DatasetColumnSemantic.temporalFormatted("yyyy-MM-dd")),
-        "d_dec" to semanticField("decimal", DatasetColumnSemantic.decimal(4)),
-        "d_money" to semanticField("decimal", DatasetColumnSemantic.money(currency = "CNY", scale = 2))
-            .copy(group = "finance", exactNumber = true),
-        "d_dur" to semanticField("integer", DatasetColumnSemantic.duration("MILLISECONDS")),
+        "d_epoch" to semanticField(
+            "integer",
+            DatasetColumnSemantic(DatasetColumnSemantic.TEMPORAL_EPOCH, timeUnit = "SECONDS"),
+        ),
+        "d_fmt" to semanticField(
+            "string",
+            DatasetColumnSemantic(DatasetColumnSemantic.TEMPORAL_FORMATTED, pattern = "yyyy-MM-dd"),
+        ),
+        "d_dec" to semanticField("decimal", DatasetColumnSemantic(DatasetColumnSemantic.DECIMAL, scale = 4)),
+        "d_money" to semanticField("decimal", money("CNY")).copy(group = "finance", exactNumber = true),
+        "d_dur" to semanticField(
+            "integer",
+            DatasetColumnSemantic(DatasetColumnSemantic.DURATION, timeUnit = "MILLISECONDS"),
+        ),
         "d_ref" to semanticField(
             "string",
             DatasetColumnSemantic.reference("shop", "order", "tenant_id"),
@@ -531,9 +542,7 @@ class PublishedDatasetDescriptorsTest {
                     title = "GMV",
                     metric = "sum",
                     field = "d_money",
-                    semantic = PublishedDatasetDescriptors.toPublication(
-                        DatasetColumnSemantic.money(currency = "CNY", scale = 2),
-                    ),
+                    semantic = PublishedDatasetDescriptors.toPublication(money("CNY")),
                     group = "revenue",
                 ),
                 PublicationMetric(

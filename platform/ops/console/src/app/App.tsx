@@ -11,17 +11,10 @@
  * limitations under the License.
  */
 
-import { Languages, UserRound } from "lucide-react";
+import { UserRound } from "lucide-react";
 import { Link, NavLink, Outlet } from "react-router";
-import {
-  Badge,
-  Button,
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuRadioGroup,
-  DropdownMenuRadioItem,
-  DropdownMenuTrigger,
-} from "@ahoo-wang/wow-console-kit/ui";
+import { ConsoleLanguageMenu } from "@ahoo-wang/wow-console-kit/app";
+import { Badge, Button } from "@ahoo-wang/wow-console-kit/ui";
 import { useI18n } from "@/i18n.tsx";
 import { isOperator, OPERATOR_ROLE } from "@/services/caller.ts";
 import { TOPOLOGY_WORDS } from "@/topology/topologyWords.ts";
@@ -36,42 +29,6 @@ import { PARKED_WORDS } from "@/views/parked.ts";
 import { OpsHost } from "./OpsHost.tsx";
 import { ThemeMenu } from "./ThemeMenu.tsx";
 import { useCaller } from "./services.tsx";
-
-function LanguageMenu() {
-  const { locale, setLocale, t } = useI18n();
-  return (
-    <DropdownMenu>
-      <DropdownMenuTrigger
-        render={
-          <Button
-            type="button"
-            variant="ghost"
-            size="icon"
-            aria-label={t("language")}
-            title={t("language")}
-          />
-        }
-      >
-        <Languages />
-      </DropdownMenuTrigger>
-      <DropdownMenuContent align="end">
-        <DropdownMenuRadioGroup
-          value={locale}
-          onValueChange={(value) => {
-            if (value === "en" || value === "zh-CN") setLocale(value);
-          }}
-        >
-          <DropdownMenuRadioItem value="en" closeOnClick>
-            English
-          </DropdownMenuRadioItem>
-          <DropdownMenuRadioItem value="zh-CN" closeOnClick>
-            中文
-          </DropdownMenuRadioItem>
-        </DropdownMenuRadioGroup>
-      </DropdownMenuContent>
-    </DropdownMenu>
-  );
-}
 
 /** Who the console calls as, and the way to change it. */
 function CallerLink() {
@@ -111,7 +68,7 @@ const PLACES = [
  * itself.
  */
 export default function App() {
-  const { locale, t } = useI18n();
+  const { locale, setLocale, t } = useI18n();
   return (
     <OpsHost>
       <div className="fve-tokens bg-background text-foreground">
@@ -144,7 +101,11 @@ export default function App() {
             <div className="ml-auto flex h-13 min-w-0 items-center gap-1.5">
               <CallerLink />
               <ThemeMenu />
-              <LanguageMenu />
+              <ConsoleLanguageMenu
+                label={t("language")}
+                locale={locale}
+                setLocale={setLocale}
+              />
             </div>
           </header>
           <main

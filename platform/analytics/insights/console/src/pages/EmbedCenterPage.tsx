@@ -279,7 +279,7 @@ export function EmbedCenterPage() {
                 <QuickTable
                   key={`${selectedCard.id}:table:${interactive ? "i" : "s"}`}
                   fetcher={fetcher}
-                  dataset={selectedCard.target}
+                  dataset={selectedCard.id}
                   size="fill"
                   interaction={interactive ? "interactive" : "static"}
                   locale={locale}
@@ -290,7 +290,7 @@ export function EmbedCenterPage() {
                 <QuickAnalysis
                   key={`${selectedCard.id}:analysis:${interactive ? "i" : "s"}`}
                   fetcher={fetcher}
-                  dataset={selectedCard.target}
+                  dataset={selectedCard.id}
                   size="fill"
                   interaction={interactive ? "interactive" : "static"}
                   locale={locale}

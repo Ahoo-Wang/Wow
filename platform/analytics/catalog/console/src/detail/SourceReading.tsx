@@ -26,6 +26,7 @@ import {
   Lines,
   SaveBar,
   Section,
+  isDuplicate,
   useEdition,
   type Edition,
   useSaving,
@@ -73,18 +74,17 @@ function ScopeForm({
   const submit = (event: FormEvent) => {
     event.preventDefault();
     if (!("references" in parsed)) return;
-    saving.save((expectedVersion) =>
-      commands.reviseSource(
-        id,
-        {
-          tenantColumn: tenantless ? null : column(tenant),
-          ownerColumn: tenantless ? null : column(owner),
-          spaceColumn: tenantless ? null : column(space),
-          tenantless,
-          references: parsed.references,
-        },
-        expectedVersion,
-      ),
+    const revision = {
+      tenantColumn: tenantless ? null : column(tenant),
+      ownerColumn: tenantless ? null : column(owner),
+      spaceColumn: tenantless ? null : column(space),
+      tenantless,
+      references: parsed.references,
+    };
+    saving.save(
+      (expectedVersion, requestId) =>
+        commands.reviseSource(id, revision, expectedVersion, requestId),
+      JSON.stringify([id, revision]),
     );
   };
 
@@ -187,13 +187,15 @@ function SensitivityForm({
     event.preventDefault();
     if (changed.length === 0) return;
     // Once saved, the record read again holds what was edited.
-    saving.save((expectedVersion) =>
-      commands
-        .reviewSensitivity(id, changed, expectedVersion)
-        .then((result) => {
-          setEdited({});
-          return result;
-        }),
+    saving.save(
+      (expectedVersion, requestId) =>
+        commands
+          .reviewSensitivity(id, changed, expectedVersion, requestId)
+          .then((result) => {
+            if (!isDuplicate(result)) setEdited({});
+            return result;
+          }),
+      JSON.stringify([id, changed]),
     );
   };
 

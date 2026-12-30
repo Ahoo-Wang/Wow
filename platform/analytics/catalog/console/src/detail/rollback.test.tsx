@@ -34,6 +34,14 @@ const MISMATCH = new WowProblemError({
   code: "wow.aggregate.version-mismatch",
 });
 
+const TIMEOUT = new WowProblemError({
+  type: "urn:wow:error:wow.wait.timeout",
+  title: "Wait timed out",
+  status: 504,
+  detail: "Timed out waiting for snapshot.",
+  code: "wow.wait.timeout",
+});
+
 /**
  * A rollback makes the version current again only when its definition compiles
  * as it was published; otherwise the catalog publishes the definition as the
@@ -72,7 +80,12 @@ describe("a rollback's outcome", () => {
       within(asked).getByRole("button", { name: "Roll back" }),
     );
     await waitFor(() =>
-      expect(commands.rollback).toHaveBeenCalledWith(ID, 1, VERSION),
+      expect(commands.rollback).toHaveBeenCalledWith(
+        ID,
+        1,
+        VERSION,
+        expect.any(String),
+      ),
     );
     return versions;
   }
@@ -139,7 +152,12 @@ describe("a rollback's outcome", () => {
       ).getByRole("button", { name: "Roll back" }),
     );
     await waitFor(() =>
-      expect(commands.rollback).toHaveBeenCalledWith(ID, 1, VERSION),
+      expect(commands.rollback).toHaveBeenCalledWith(
+        ID,
+        1,
+        VERSION,
+        expect.any(String),
+      ),
     );
   });
 
@@ -175,8 +193,101 @@ describe("a rollback's outcome", () => {
     await screen.findAllByText("Renamed since");
     await press();
     await waitFor(() =>
-      expect(commands.rollback).toHaveBeenLastCalledWith(ID, 1, VERSION + 1),
+      expect(commands.rollback).toHaveBeenLastCalledWith(
+        ID,
+        1,
+        VERSION + 1,
+        expect.any(String),
+      ),
     );
+    // Refused, so known: pressed again, it is another request.
+    const [[, , , first], [, , , second]] = commands.rollback.mock.calls;
+    expect(second).not.toBe(first);
+  });
+
+  it("says it is not known whether it was carried out, and goes as the same request when pressed again", async () => {
+    const rows = structuredClone(DATASET_ROWS);
+    const { commands } = renderConsole(EDITOR, {
+      path: `/datasets?id=${encodeURIComponent(ID)}`,
+      engine: catalogEngine([], rows),
+    });
+    commands.rollback.mockRejectedValueOnce(TIMEOUT);
+    commands.rollback.mockImplementationOnce(async () => {
+      rows[2].state.current = 1;
+      return {};
+    });
+    const press = async () => {
+      await userEvent.click(
+        await screen.findByRole(
+          "button",
+          { name: "Roll back to v1" },
+          FIRST_RENDER,
+        ),
+      );
+      await userEvent.click(
+        within(
+          screen.getByRole("form", { name: "Roll back to v1" }),
+        ).getByRole("button", { name: "Roll back" }),
+      );
+    };
+    await press();
+    expect(
+      await screen.findByText(
+        /Whether this was carried out is unknown.*wow\.wait\.timeout/,
+      ),
+    ).toBeVisible();
+    expect(screen.queryByText("Switched back to v1.")).toBeNull();
+    await press();
+    expect(await screen.findByText("Switched back to v1.")).toBeVisible();
+    const [first, second] = commands.rollback.mock.calls;
+    expect(first).toEqual([ID, 1, VERSION, expect.any(String)]);
+    expect(second).toEqual(first);
+  });
+
+  it("claims nothing from where the dataset went since when the earlier request had been taken", async () => {
+    const rows = structuredClone(DATASET_ROWS);
+    const { commands } = renderConsole(EDITOR, {
+      path: `/datasets?id=${encodeURIComponent(ID)}`,
+      engine: catalogEngine([], rows),
+    });
+    commands.rollback.mockRejectedValueOnce(TIMEOUT);
+    // The lost one was carried out, and others published up to v4 since.
+    commands.rollback.mockImplementationOnce(async () => {
+      rows[2].version = VERSION + 3;
+      rows[2].state.current = 4;
+      rows[2].state.title = "Moved on";
+      return { version: VERSION + 1, duplicate: true };
+    });
+    const press = async () => {
+      await userEvent.click(
+        await screen.findByRole(
+          "button",
+          { name: "Roll back to v1" },
+          FIRST_RENDER,
+        ),
+      );
+      await userEvent.click(
+        within(
+          screen.getByRole("form", { name: "Roll back to v1" }),
+        ).getByRole("button", { name: "Roll back" }),
+      );
+    };
+    await press();
+    await screen.findByText(/Whether this was carried out is unknown/);
+    await press();
+    // Read again at v4, which this press did not publish.
+    await screen.findAllByText("Moved on");
+    expect(
+      screen.getByText(/The earlier request had already been taken/),
+    ).toHaveAttribute("role", "alert");
+    expect(screen.queryByText(/it is published as v4/)).toBeNull();
+    expect(screen.queryByText("Switched back to v1.")).toBeNull();
+    await press();
+    await waitFor(() => expect(commands.rollback).toHaveBeenCalledTimes(3));
+    const [first, second, third] = commands.rollback.mock.calls;
+    expect(second[3]).toBe(first[3]);
+    expect(third).toEqual([ID, 1, VERSION + 3, expect.any(String)]);
+    expect(third[3]).not.toBe(first[3]);
   });
 });
 

@@ -28,6 +28,10 @@ export {
   type ErrorBoundaryLabels,
 } from "./ErrorBoundary.js";
 export {
+  ConsoleLanguageMenu,
+  type ConsoleLanguageMenuProps,
+} from "./LanguageMenu.js";
+export {
   ConsoleThemeMenu,
   type ConsoleThemeMenuProps,
   type ThemeMenuLabels,

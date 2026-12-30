@@ -59,6 +59,7 @@ class SystemView @InternalWowApi constructor(
         const val CODE_SYSTEM_VIEW_PREFIX: String = "system:"
 
         /** A [SystemView] of the given fields; parameters added later come last, with a default. */
+        @OptIn(InternalWowApi::class)
         @JvmStatic
         @JvmOverloads
         fun of(
@@ -104,6 +105,7 @@ class SystemViewList @InternalWowApi constructor(
 
     companion object {
         /** A [SystemViewList] of [views]. */
+        @OptIn(InternalWowApi::class)
         @JvmStatic
         fun of(views: List<SystemView>): SystemViewList = SystemViewList(views.toList())
     }

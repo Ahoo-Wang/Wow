@@ -18,6 +18,7 @@ import {
   useState,
   type ReactNode,
 } from "react";
+import { resolveLocale } from "@ahoo-wang/wow-console-kit";
 import type { ViewMessages } from "@ahoo-wang/wow-view-engine/ui/embed";
 import {
   en as engineEn,
@@ -78,8 +79,6 @@ const ZH_MESSAGES: PortalMessages = {
     admin: "管理员",
   },
   theme: {
-    light: "浅色",
-    dark: "深色",
     toggleLabel: "切换明暗外观",
   },
   error: {
@@ -91,32 +90,7 @@ const ZH_MESSAGES: PortalMessages = {
   plaza: {
     heading: "数据广场",
     subtitle: "按业务主题快速找到可分析的数据视图，查看指标口径并一键进入探索。",
-    searchPlaceholder: "搜索数据名称、业务说明或主题标签…",
-    allTopics: "全部主题",
-    favoritesOnly: "只看收藏",
-    refresh: "刷新目录",
-    loading: "正在加载可用数据视图…",
-    emptyTitle: "当前暂无可用数据视图",
-    emptyBody: "请先在服务端配置业务数据源连接，刷新后即可在此发现并分析数据。",
-    noMatchTitle: "没有匹配的数据视图",
-    noMatchBody: "试试更换关键词、清空主题筛选或取消“只看收藏”。",
-    errorTitle: "暂时无法获取数据目录",
-    retry: "重新加载",
-    exploreAction: "开始探索",
     embedAction: "嵌入代码",
-    guideAction: "口径说明",
-    favoriteAdd: "收藏数据视图",
-    favoriteRemove: "取消收藏",
-    metricsLabel: "推荐指标",
-    scopedBadge: "按权限范围展示",
-    maskedBadge: "含脱敏字段",
-    guideTitle: "口径说明",
-    guideClose: "关闭",
-    guideEmptyFields: "打开分析探索后即可查看完整字段列表。",
-    guideSensitiveNote: "该字段已做隐私保护",
-    guideSummaryLabel: "业务说明",
-    guideColumnsLabel: "主要字段",
-    countSummary: (shown, total) => `共展示 ${shown} / ${total} 个数据视图`,
   },
   missingDatasets: "这里可能少了数据集：{services} 没有给出清单。",
   missingDatasetDetails: "部分数据集未能读取：{datasets}。",
@@ -219,8 +193,6 @@ const EN_MESSAGES: PortalMessages = {
     admin: "Admin",
   },
   theme: {
-    light: "Light",
-    dark: "Dark",
     toggleLabel: "Toggle color mode",
   },
   error: {
@@ -233,35 +205,7 @@ const EN_MESSAGES: PortalMessages = {
     heading: "Data Plaza",
     subtitle:
       "Browse ready-to-analyze business datasets by topic, review definitions, and jump straight into exploration.",
-    searchPlaceholder: "Search datasets by title, summary, or topic…",
-    allTopics: "All Topics",
-    favoritesOnly: "Favorites",
-    refresh: "Refresh",
-    loading: "Loading available datasets…",
-    emptyTitle: "No datasets available yet",
-    emptyBody:
-      "Connect one or more business data upstreams on the portal server, then refresh to discover datasets here.",
-    noMatchTitle: "No matching datasets",
-    noMatchBody:
-      "Try a different search term, clear the topic filter, or show non-favorites.",
-    errorTitle: "Unable to load dataset catalog",
-    retry: "Retry",
-    exploreAction: "Explore",
     embedAction: "Embed",
-    guideAction: "Field Guide",
-    favoriteAdd: "Add to favorites",
-    favoriteRemove: "Remove from favorites",
-    metricsLabel: "Recommended Metrics",
-    scopedBadge: "Scoped to your access",
-    maskedBadge: "Privacy protected",
-    guideTitle: "Field Guide",
-    guideClose: "Close",
-    guideEmptyFields:
-      "Open the dataset in Analysis Explorer to inspect all fields.",
-    guideSensitiveNote: "Privacy protected field",
-    guideSummaryLabel: "Overview",
-    guideColumnsLabel: "Fields",
-    countSummary: (shown, total) => `Showing ${shown} of ${total} datasets`,
   },
   missingDatasets: "Datasets may be missing here: {services} gave no listing.",
   missingDatasetDetails: "Some datasets could not be read: {datasets}.",
@@ -324,16 +268,17 @@ const EN_MESSAGES: PortalMessages = {
   },
 };
 
+/** The language kept on this machine, else the browser's own one. */
 function detectDefaultLocale(): Locale {
+  let stored: string | null = null;
   try {
-    const stored = window.localStorage.getItem(LOCALE_STORAGE_KEY);
-    if (stored === "zh-CN" || stored === "en") return stored;
+    stored = window.localStorage.getItem(LOCALE_STORAGE_KEY);
   } catch {
     // Ignore storage read failures.
   }
-  const lang =
-    typeof navigator !== "undefined" ? navigator.language.toLowerCase() : "zh";
-  return lang.startsWith("zh") ? "zh-CN" : "en";
+  return resolveLocale(stored, [
+    typeof navigator !== "undefined" ? navigator.language : "zh",
+  ]);
 }
 
 export function I18nProvider({

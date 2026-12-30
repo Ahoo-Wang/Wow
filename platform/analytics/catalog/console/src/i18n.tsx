@@ -11,17 +11,7 @@
  * limitations under the License.
  */
 
-/* eslint-disable react-refresh/only-export-components -- The provider and its hooks live together. */
-
-import {
-  createContext,
-  useContext,
-  useEffect,
-  useMemo,
-  useState,
-  type PropsWithChildren,
-} from "react";
-import { LOCALES, type Locale } from "@ahoo-wang/wow-console-kit";
+import { createI18n, type Words } from "@ahoo-wang/wow-console-kit";
 
 export type { Locale } from "@ahoo-wang/wow-console-kit";
 
@@ -75,6 +65,10 @@ const SHELL = {
     saved: "Saved.",
     changedMeanwhile:
       "This record changed after the form was opened: nothing was saved. Reload it to edit what it holds now.",
+    outcomeUnknown:
+      "Whether this was carried out is unknown. Send it again unchanged to find out: the same request is never carried out twice. What came back: {answer}",
+    earlierRequestTaken:
+      "The earlier request had already been taken, so this press sent nothing new. Press again to send a new request.",
     reload: "Reload",
     columns: "Columns",
     column: "Column",
@@ -261,6 +255,10 @@ const SHELL = {
     sending: "正在保存…",
     saved: "已保存。",
     changedMeanwhile: "打开表单后，此记录已被修改：未保存任何内容。请重新加载后再编辑。",
+    outcomeUnknown:
+      "尚不清楚此操作是否已执行。请原样再次提交以确认：同一请求不会执行两次。返回信息：{answer}",
+    earlierRequestTaken:
+      "之前的请求已被接受，这次没有发送新请求。再按一次即可发送新请求。",
     reload: "重新加载",
     columns: "列",
     column: "列",
@@ -398,94 +396,11 @@ const SHELL = {
     errorRetry: "重试",
     errorHome: "返回数据源",
   },
-} satisfies Record<Locale, Record<string, string>>;
+} satisfies Words;
 
 export type Message = keyof (typeof SHELL)["en"];
 
-export type Translate = (
-  key: Message,
-  values?: Record<string, string | number>,
-) => string;
-
-/** `key` in `locale`, with `{name}` replaced by `values`. */
-export function translate(
-  locale: Locale,
-  key: Message,
-  values: Record<string, string | number> = {},
-): string {
-  return SHELL[locale][key].replace(/\{(\w+)\}/g, (whole, name: string) =>
-    name in values ? String(values[name]) : whole,
-  );
-}
-
-const STORAGE_KEY = "wow-analytics-catalog-console.locale";
-
-/** The language kept on this machine, else the browser's. */
-export function resolveLocale(
-  stored: string | null,
-  languages: readonly string[],
-): Locale {
-  if (stored && (LOCALES as readonly string[]).includes(stored))
-    return stored as Locale;
-  // The first of the browser's languages the console speaks, in its order.
-  for (const language of languages) {
-    const tag = language.toLowerCase();
-    if (tag.startsWith("zh")) return "zh-CN";
-    if (tag.startsWith("en")) return "en";
-  }
-  return "en";
-}
-
-function storedLocale(): string | null {
-  try {
-    return localStorage.getItem(STORAGE_KEY);
-  } catch {
-    return null;
-  }
-}
-
-interface I18n {
-  locale: Locale;
-  setLocale(locale: Locale): void;
-  t: Translate;
-}
-
-const I18nContext = createContext<I18n>({
-  locale: "en",
-  setLocale: () => {},
-  t: (key, values) => translate("en", key, values),
-});
-
-export function I18nProvider({
-  children,
-  initial,
-}: PropsWithChildren<{ initial?: Locale }>) {
-  const [locale, setState] = useState<Locale>(
-    () => initial ?? resolveLocale(storedLocale(), navigator.languages ?? []),
-  );
-  // The page says its language and its name in it.
-  useEffect(() => {
-    document.documentElement.lang = locale;
-    document.title = translate(locale, "documentTitle");
-  }, [locale]);
-  const value = useMemo<I18n>(
-    () => ({
-      locale,
-      setLocale: (next) => {
-        setState(next);
-        try {
-          localStorage.setItem(STORAGE_KEY, next);
-        } catch {
-          // Kept for this visit only.
-        }
-      },
-      t: (key, values) => translate(locale, key, values),
-    }),
-    [locale],
-  );
-  return <I18nContext.Provider value={value}>{children}</I18nContext.Provider>;
-}
-
-export function useI18n(): I18n {
-  return useContext(I18nContext);
-}
+export const { I18nProvider, translate, useI18n } = createI18n(
+  SHELL,
+  "wow-analytics-catalog-console.locale",
+);

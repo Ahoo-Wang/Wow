@@ -51,6 +51,12 @@ export {
   type SignedOut,
 } from "./services/caller.js";
 export {
+  createI18n,
+  resolveLocale,
+  type ConsoleI18n,
+  type WordValues,
+} from "./views/i18n.js";
+export {
   LOCALES,
   scoped,
   textKeys,
