@@ -234,6 +234,7 @@ internal class PreviousRanges(
      * moved filter, holds a count of. A step does not keep the order of time everywhere. By the hour, a range to 06:00
      * on March 30th moves a month back to one to 06:00 on February 28th, whose later hours those of March 28th and 29th
      * compare with; and all but March 28th moves to all but February 28th, which the 29th, 30th and 31st compare with.
+     * Along months, a range from March 29th moves to one from the end of February, of which March then reads nothing.
      *
      * A bucket strays only about the [turns][PreviousStep.turnsBeside] beside a count at which a condition begins or
      * ends to hold, so those there tell of all the others. Each is judged by a count it holds, not by its start: where

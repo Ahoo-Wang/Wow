@@ -48,14 +48,16 @@ import java.util.concurrent.TimeUnit
  * What a PREVIOUS step promises of a range it moves, over the units a field counts in, zones, ends of months and
  * transitions: the range is refused, or each bucket it holds a count of reaches one the moved range reads a count of,
  * so no earlier period is silently empty; and what an `or` leaves out stays left out. So it is of a filter that leaves
- * counts out, by a `ne`, a `not-in`, a `nor` or an `or`, alone or beside a bound.
+ * counts out, by a `ne`, a `not-in`, a `nor` or an `or`, alone or beside a bound. Along months, quarters and years
+ * without a period, the moved range also reads of each earlier bucket just what the range asks of the one that compares
+ * with it: no bound that a shorter bucket has no counterpart of cuts into the days of the next.
  */
 class PreviousRangePropertyTest {
     private val dayByMonth = step(AggregationDateUnit.DAY, AggregationDateUnit.MONTH)
 
     @Test
     fun `each bucket a range holds reads its earlier one, or the range is refused`() {
-        val (moved, refused) = sweep { it.cases() }
+        val (moved, refused) = sweep(STEPS) { it.cases() }
         // Neither answer is given for want of the other: each comparison, on each field, was moved and was refused.
         moved.assert().hasSize(COMPARISONS * FIELDS.size)
         refused.assert().isEqualTo(moved)
@@ -63,7 +65,7 @@ class PreviousRangePropertyTest {
 
     @Test
     fun `each bucket a filter that leaves some out holds reads its earlier one, or the filter is refused`() {
-        val (moved, refused) = sweep { it.casesLeftOut() }
+        val (moved, refused) = sweep(STEPS - LONG_STEPS.toSet()) { it.casesLeftOut() }
         moved.assert().hasSize(COMPARISONS_LEFT_OUT * FIELDS.size)
         // One count or two are all that a bucket holds only in a unit as long as a bucket: in a shorter one the bucket
         // that compares with them has others to read.
@@ -71,14 +73,18 @@ class PreviousRangePropertyTest {
             FIELDS.filter { it.unit.timeUnit < TimeUnit.HOURS }.map { "$name on $it" }
         }
         refused.assert().isEqualTo(moved - neverAll.toSet())
+        // By the month, one count is refused in every unit where the earlier month has no counterpart of it.
+        val (movedByMonths, refusedByMonths) = sweep(LONG_STEPS) { it.casesLeftOut() }
+        movedByMonths.assert().isEqualTo(moved)
+        refusedByMonths.assert().isEqualTo(moved)
     }
 
-    /** Moves each of [cases] in every cell, none of which may fail, and names those moved and those refused. */
-    private fun sweep(cases: (Cell) -> List<Case>): Pair<Set<String>, Set<String>> {
+    /** Moves each of [cases] in every cell of [steps], none of which may fail; names those moved and those refused. */
+    private fun sweep(steps: List<Stepping>, cases: (Cell) -> List<Case>): Pair<Set<String>, Set<String>> {
         val failures = mutableListOf<String>()
         val moved = hashSetOf<String>()
         val refused = hashSetOf<String>()
-        for (cell in cells(STEPS)) for (case in cases(cell)) {
+        for (cell in cells(steps)) for (case in cases(cell)) {
             val field = cell.field
             val shifted = cell.step.shift(case.filter, field.temporal)
             val failure = when {
@@ -130,13 +136,53 @@ class PreviousRangePropertyTest {
     }
 
     @Test
+    fun `along months a bound stops at the end of a shorter month, in every unit`() {
+        for (field in FIELDS) {
+            fun day(date: String): Long = field.first("2026-$date")
+            fun range(from: String, until: String) = and(field.gte(day(from)), field.lt(day(until)))
+            fun kept(filter: FilterExpression?) = filter?.let { field.kept(it).toString() } ?: "refused"
+            val allButTheLast = or(field.lt(day("02-28")), field.gte(day("03-01")))
+            // How many months back, the filter, and one that keeps what it moves to, or none where it is refused.
+            val expected = listOf<Triple<Int, FilterExpression, FilterExpression?>>(
+                // The last 30 days on April 28th and on the 29th: of March, only days that February lacks.
+                Triple(1, range("03-30", "04-29"), null),
+                Triple(1, range("03-31", "04-30"), null),
+                Triple(1, field.gte(day("03-29")), null),
+                Triple(1, field.gt(day("03-29") - 1), null),
+                Triple(1, nor(field.lt(day("03-29"))), null),
+                Triple(1, field.gte(day("03-28")), field.gte(day("02-28"))),
+                Triple(1, range("03-01", "03-31"), range("02-01", "03-01")),
+                Triple(1, field.between(day("03-01"), day("04-01") - 1), range("02-01", "03-01")),
+                Triple(1, and(field.gte(day("03-01")), field.lte(day("03-31"))), range("02-01", "03-01")),
+                Triple(1, nor(field.lt(day("03-01")), field.gt(day("03-31"))), range("02-01", "03-01")),
+                Triple(1, nor(field.lt(day("03-01")), field.gte(day("03-31"))), range("02-01", "03-01")),
+                Triple(1, field.between(day("03-29"), day("03-31")), null),
+                Triple(1, range("03-15", "04-30"), range("02-15", "03-30")),
+                Triple(1, field.ne(day("03-31")), null),
+                Triple(1, field.notIn(day("03-05"), day("03-31")), null),
+                Triple(1, field.lt(day("03-31")), field.lt(day("03-01"))),
+                // All but March 28th to 30th, of which February has the 28th alone.
+                Triple(1, nor(field.between(day("03-28"), day("03-31") - 1)), allButTheLast),
+                Triple(2, field.gte(day("04-30")), null),
+                Triple(2, field.gte(day("04-28")), field.gte(day("02-28"))),
+                Triple(2, field.lt(day("04-30")), field.lt(day("03-01"))),
+            )
+            for ((shift, filter, earlier) in expected) {
+                val moved = step(AggregationDateUnit.MONTH, null, shift = shift).shift(filter, field.temporal)
+                kept(moved).assert().describedAs("${kept(filter)} on $field, $shift back").isEqualTo(kept(earlier))
+            }
+        }
+    }
+
+    @Test
     fun `a metric's own filter moves as the query's does`() {
+        val window = MONTH_ENDS.take(1)
         val steps = listOf(
-            AggregationDateUnit.DAY to AggregationDateUnit.MONTH,
-            AggregationDateUnit.HOUR to AggregationDateUnit.MONTH,
-            AggregationDateUnit.MONTH to AggregationDateUnit.YEAR,
+            Stepping(AggregationDateUnit.DAY, AggregationDateUnit.MONTH, windows = window),
+            Stepping(AggregationDateUnit.HOUR, AggregationDateUnit.MONTH, windows = window),
+            Stepping(AggregationDateUnit.MONTH, AggregationDateUnit.YEAR, windows = window),
         )
-        for (cell in cells(steps, MONTH_ENDS.take(1))) for ((from, until) in cell.ranges()) {
+        for (cell in cells(steps)) for ((from, until) in cell.ranges()) {
             val field = cell.field
             val fromNext = cell.step.shift(and(field.gte(from), field.lt(until)), field.temporal)
             val query = counted(cell.step, and(field.gt(from - 1), field.lt(until)))
@@ -278,10 +324,23 @@ class PreviousRangePropertyTest {
     /** A bucket a step reaches: the [counts] it holds, and those beside the range whose buckets compare with it. */
     private class Reached(val counts: LongRange, val from: List<Long>)
 
-    /** The ranges on [field] about [days] of the zone of [step], which moves them. */
-    private class Cell(val step: PreviousStep, val field: DateField, private val days: List<LocalDate>) {
+    /** Steps of [shift] buckets [along] back, or of [shift] [period]s, over [windows], or over those of each zone. */
+    private class Stepping(
+        val along: AggregationDateUnit,
+        val period: AggregationDateUnit?,
+        val shift: Int = 1,
+        val windows: List<Pair<String, String>>? = null,
+    )
+
+    /** The ranges on [field] about the days from [first] to [last] in the zone of [step], which moves them. */
+    private class Cell(val step: PreviousStep, val field: DateField, first: LocalDate, last: LocalDate) {
         private val zone = ZoneId.of(step.along.effectiveTimeZone())
-        private val begins = days.first().atStartOfDay(zone).toInstant()
+        private val begins = first.atStartOfDay(zone).toInstant()
+
+        /** The days ranges begin and end at: each of a few, and of those of whole months the ones about their ends. */
+        private val days: List<LocalDate> = first.datesUntil(last.plusDays(1)).toList().let { all ->
+            if (all.size <= FEW_DAYS) all else all.filter { it.dayOfMonth !in 2..28 || it == first || it == last }
+        }
 
         /** The first counts of the ranges: at each midnight, at noon of two days, and at each transition between. */
         private val cuts: List<Long> = run {
@@ -296,7 +355,10 @@ class PreviousRangePropertyTest {
         /** The buckets reached from the counts at each hour of the days, and of the one before, and beside each cut. */
         private val reached: List<Reached> = run {
             val buckets = DateBuckets(step.along.unit, zone)
-            val hours = (-HOURS_A_DAY..days.size * HOURS_A_DAY).map { field.countAt(begins.plus(Duration.ofHours(it))) }
+            val hours = (listOf(days.first().minusDays(1)) + days).flatMap { day ->
+                val start = day.atStartOfDay(zone).toInstant()
+                (0..HOURS_A_DAY).map { field.countAt(start.plus(Duration.ofHours(it))) }
+            }
             val reachedBy = (hours + cuts + cuts.map { it - 1 }).distinct().groupBy { count ->
                 val instant = checkNotNull(field.unit.instantOf(count))
                 step.previousKey(buckets.start(instant).toEpochMilli())
@@ -307,6 +369,40 @@ class PreviousRangePropertyTest {
                 Reached(field.countAt(start) until field.countAt(buckets.next(start)), from)
             }.filterNot { it.counts.isEmpty() }
         }
+
+        /** The counts at noon of each day and beside each cut, each with its counterpart, where it has one. */
+        private val counterparts: List<Pair<Long, Long>> = run {
+            val noons = days.map { field.countAt(it.atTime(12, 0).atZone(zone).toInstant()) }
+            (noons + cuts + cuts.map { it - 1 }).distinct()
+                .mapNotNull { count -> counterpartOf(count)?.let { count to it } }
+        }
+
+        /**
+         * Along months, quarters or years without a period, the count as far from the start of the earlier bucket as
+         * [count] is from that of its own; none where that bucket ends before, or no count of the unit falls there. Nor
+         * where either day has a transition, on which a local time may come twice or not at all.
+         */
+        private fun counterpartOf(count: Long): Long? {
+            if (step.period != null) return null
+            val months = when (step.along.unit) {
+                AggregationDateUnit.MONTH -> 1L
+                AggregationDateUnit.QUARTER -> 3L
+                AggregationDateUnit.YEAR -> 12L
+                else -> return null
+            }
+            val own = checkNotNull(field.unit.instantOf(count)).atZone(zone).toLocalDateTime()
+            val month = own.toLocalDate().withDayOfMonth(1)
+            val start = month.minusMonths((month.monthValue - 1) % months)
+            val reached = start.minusMonths(step.shift * months)
+            val earlier = reached.atStartOfDay().plus(Duration.between(start.atStartOfDay(), own))
+            if (earlier >= reached.plusMonths(months).atStartOfDay()) return null
+            if (!lastsADay(own.toLocalDate()) || !lastsADay(earlier.toLocalDate())) return null
+            val at = earlier.atZone(zone).toInstant()
+            return field.unit.epochOf(at)?.takeIf { field.unit.instantOf(it) == at }
+        }
+
+        private fun lastsADay(day: LocalDate): Boolean =
+            Duration.between(day.atStartOfDay(zone), day.plusDays(1).atStartOfDay(zone)) == Duration.ofDays(1)
 
         /** From each cut until the next one, the second and the fourth after it. */
         fun ranges(): List<Pair<Long, Long>> = cuts.indices.flatMap { index ->
@@ -373,21 +469,30 @@ class PreviousRangePropertyTest {
             val empty = reached.firstOrNull { bucket ->
                 bucket.from.any { count -> asked.any { count in it } } && meet(read, listOf(bucket.counts)).isEmpty()
             }
+            val strayed = counterparts.firstOrNull { (count, earlier) ->
+                asked.any { count in it } != read.any { earlier in it }
+            }
             return when {
                 empty != null -> "reads nothing of the bucket of ${empty.counts}, which ${empty.from} compare with"
                 filter is OrFilter && outside(read).isEmpty() -> "leaves nothing out"
+                strayed != null -> "holds one of ${strayed.first} and its counterpart ${strayed.second}, not both"
                 else -> null
             }
         }
 
-        override fun toString(): String =
-            "in $field by ${step.along.unit}, ${step.period ?: "a bucket"} back, from ${days.first()} in $zone"
+        override fun toString(): String {
+            val back = "${step.shift} ${step.period ?: "buckets"} back"
+            return "in $field by ${step.along.unit}, $back, from ${days.first()} in $zone"
+        }
     }
 
     private companion object {
         val at = QueryField("at")
 
         const val HOURS_A_DAY = 24L
+
+        /** How many days a window may have for a range to begin and end at each. */
+        const val FEW_DAYS = 10
 
         /** How many failures a sweep lists. */
         const val REPORTED = 20
@@ -406,20 +511,33 @@ class PreviousRangePropertyTest {
             TimeUnit.MILLISECONDS,
         ).map { DateField(Temporal.Epoch(it)) } + DateField(Temporal.Date)
 
+        /** About the ends of months and of a year, those of a leap year among them. */
+        val YEAR_END: Pair<String, String> = "2024-12-30" to "2025-01-02"
+        val LEAP_MONTHS: Pair<String, String> = "2024-02-28" to "2024-04-02"
+
         /**
-         * The buckets, and the period a step goes back: without one, one of them. Not so along months, where a range
-         * from the 29th asks for none of a February, as it keeps its distance from the start of its month.
+         * One and two buckets back along those that differ in length by days, over the ends of longer ones and of the
+         * shorter ones they compare with: a February, and the first quarter and the year of 365 days.
          */
-        val STEPS: List<Pair<AggregationDateUnit, AggregationDateUnit?>> = listOf(
-            AggregationDateUnit.DAY to null,
-            AggregationDateUnit.DAY to AggregationDateUnit.WEEK,
-            AggregationDateUnit.DAY to AggregationDateUnit.MONTH,
-            AggregationDateUnit.DAY to AggregationDateUnit.YEAR,
-            AggregationDateUnit.HOUR to null,
-            AggregationDateUnit.HOUR to AggregationDateUnit.DAY,
-            AggregationDateUnit.HOUR to AggregationDateUnit.MONTH,
-            AggregationDateUnit.MONTH to AggregationDateUnit.YEAR,
-        )
+        val LONG_STEPS: List<Stepping> = listOf(
+            AggregationDateUnit.MONTH to listOf("2026-03-28" to "2026-05-02", LEAP_MONTHS, YEAR_END),
+            AggregationDateUnit.QUARTER to listOf("2026-03-30" to "2026-07-02", "2026-09-29" to "2026-10-01", YEAR_END),
+            AggregationDateUnit.YEAR to listOf(LEAP_MONTHS, YEAR_END),
+        ).flatMap { (along, windows) ->
+            listOf(1, 2).map { Stepping(along, period = null, shift = it, windows = windows) }
+        }
+
+        /** The buckets, and the period a step goes back: without one, one of them. */
+        val STEPS: List<Stepping> = listOf(
+            Stepping(AggregationDateUnit.DAY, null),
+            Stepping(AggregationDateUnit.DAY, AggregationDateUnit.WEEK),
+            Stepping(AggregationDateUnit.DAY, AggregationDateUnit.MONTH),
+            Stepping(AggregationDateUnit.DAY, AggregationDateUnit.YEAR),
+            Stepping(AggregationDateUnit.HOUR, null),
+            Stepping(AggregationDateUnit.HOUR, AggregationDateUnit.DAY),
+            Stepping(AggregationDateUnit.HOUR, AggregationDateUnit.MONTH),
+            Stepping(AggregationDateUnit.MONTH, AggregationDateUnit.YEAR),
+        ) + LONG_STEPS
 
         /** Days a month before which there are fewer, in a leap year too. */
         val MONTH_ENDS: List<Pair<String, String>> = listOf(
@@ -450,18 +568,19 @@ class PreviousRangePropertyTest {
 
         fun nor(vararg operands: FilterExpression): FilterExpression = NorFilter(operands.toList())
 
-        fun step(along: AggregationDateUnit, period: AggregationDateUnit?, zone: String = "UTC"): PreviousStep =
-            PreviousStep(AggregationGroup.DateHistogram(at, "bucket", along, zone), 1, period)
+        fun step(
+            along: AggregationDateUnit,
+            period: AggregationDateUnit?,
+            zone: String = "UTC",
+            shift: Int = 1,
+        ): PreviousStep = PreviousStep(AggregationGroup.DateHistogram(at, "bucket", along, zone), shift, period)
 
-        /** Each of [steps] on every field in every zone, over [windows] or the ends of months and the transitions. */
-        fun cells(
-            steps: List<Pair<AggregationDateUnit, AggregationDateUnit?>>,
-            windows: List<Pair<String, String>>? = null,
-        ): Sequence<Cell> = sequence {
-            for ((zone, transitions) in ZONES) for ((along, period) in steps) for (field in FIELDS) {
-                for ((first, last) in windows ?: (MONTH_ENDS + transitions)) {
-                    val days = LocalDate.parse(first).datesUntil(LocalDate.parse(last).plusDays(1)).toList()
-                    yield(Cell(step(along, period, zone), field, days))
+        /** Each of [steps] on every field in every zone, over its windows, or the ends of months and the transitions. */
+        fun cells(steps: List<Stepping>): Sequence<Cell> = sequence {
+            for ((zone, transitions) in ZONES) for (stepping in steps) for (field in FIELDS) {
+                val step = step(stepping.along, stepping.period, zone, stepping.shift)
+                for ((first, last) in stepping.windows ?: (MONTH_ENDS + transitions)) {
+                    yield(Cell(step, field, LocalDate.parse(first), LocalDate.parse(last)))
                 }
             }
         }

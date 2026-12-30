@@ -92,15 +92,6 @@ internal data class PreviousStep(
     private val buckets = DateBuckets(along.unit, zone)
     private val unit: TemporalUnit = (period ?: along.unit).temporalUnit()
 
-    /**
-     * Whether a bound may pass the bucket its own compares with. Along months, quarters and years it keeps its distance
-     * from the start of its bucket, and one past the end of a shorter month asks for none of that month.
-     */
-    private val passesShorterBuckets: Boolean = period == null && when (along.unit) {
-        AggregationDateUnit.MONTH, AggregationDateUnit.QUARTER, AggregationDateUnit.YEAR -> true
-        else -> false
-    }
-
     val field: QueryField<*>
         get() = checkNotNull(along.field)
 
@@ -138,13 +129,11 @@ internal data class PreviousStep(
     /**
      * [at], and the moments about which this step may move a later moment before an earlier one, or both to one: those
      * beside it and beside its local time on each other day that reaches the same day, as noon of March 28th to 31st
-     * reaches noon of February 28th. None where a bound may pass the bucket its own compares with
-     * ([passesShorterBuckets]).
+     * reaches noon of February 28th. What a bucket longer than a day turns about, its own ends, [bucketsBeside] gives
+     * for each: by the month, March 29th reaches the end of February, and March's bucket tells that it reads none of it.
      */
-    fun turnsBeside(at: Instant): Set<Instant> {
-        if (passesShorterBuckets) return emptySet()
-        return heldOrNull { daysAlike(at).flatMapTo(hashSetOf<Instant>()) { turnsOfDay(it) } }.orEmpty()
-    }
+    fun turnsBeside(at: Instant): Set<Instant> =
+        heldOrNull { daysAlike(at).flatMapTo(hashSetOf<Instant>()) { turnsOfDay(it) } }.orEmpty()
 
     /** [at], and its local time on each other day that this step moves to the day it moves [at]'s to. */
     private fun daysAlike(at: Instant): List<Instant> {
@@ -179,18 +168,29 @@ internal data class PreviousStep(
 
     /**
      * [instant] moved back by this step. Along the buckets: to the same wall-clock distance from the start of the bucket
-     * [shift] buckets before its own, so a range bound moves as the bucket keys do; by a [period]: to the same local
-     * time [shift] periods before (a time a transition skips resolves forward, a repeated one to its earlier offset).
+     * [shift] buckets before its own, so a range bound moves as the bucket keys do, and no further than that bucket's
+     * end: by the month, March 29th to 31st, which February lacks, reach its end, and no day of March, which April's
+     * compare with ([stopsAtEnd]). By a [period]: to the same local time [shift] periods before (a time a transition
+     * skips resolves forward, a repeated one to its earlier offset).
      */
     private fun back(instant: Instant): Instant {
         if (period != null) {
             return instant.atZone(zone).toLocalDateTime().minus(shift.toLong(), unit).atZone(zone).toInstant()
         }
         val own = buckets.start(instant)
-        val reached = walkBack(own).atZone(zone)
+        val reached = walkBack(own)
+        val start = reached.atZone(zone)
         val distance = Duration.between(own.atZone(zone).toLocalDateTime(), instant.atZone(zone).toLocalDateTime())
-        return ZonedDateTime.ofLocal(reached.toLocalDateTime().plus(distance), zone, reached.offset).toInstant()
+        val moved = ZonedDateTime.ofLocal(start.toLocalDateTime().plus(distance), zone, start.offset).toInstant()
+        return minOf(moved, buckets.next(reached))
     }
+
+    /**
+     * Whether [at], which [back] moves to [moved], has no counterpart: the bucket it reaches ends before, so [moved] is
+     * that end, the first moment of the bucket after. By a [period] every moment has one.
+     */
+    private fun stopsAtEnd(at: Instant, moved: Instant): Boolean =
+        period == null && bucketReached(at)?.second == moved
 
     /**
      * [at], an end of a relative-time filter's window, moved back by this step. By a [period], the start of a day moves
@@ -206,13 +206,6 @@ internal data class PreviousStep(
         }
         return moved.atZone(at.zone)
     }
-
-    /**
-     * [end], the first moment a range on a field of [counts] leaves out, moved back by this step; `null` as [movedBack]
-     * is. Where it begins a day the earlier month lacks, it moves to the end of that month instead ([pastMonth]).
-     */
-    private fun movedEnd(end: Instant, counts: Temporal.Epoch): Instant? =
-        movedBack(end)?.let { pastMonth(end, counts) ?: it }
 
     /**
      * The end of the month [end] moves to, when [end] begins a day that month lacks; `null` when it does not.
@@ -258,8 +251,9 @@ internal data class PreviousStep(
      * [filter], the query's own or a metric's, with every condition on the date group's field moved back by this step, or `null` when
      * it cannot be: the field is conditioned outside the top-level AND (inside an `ELEMENT_MATCH` too), or by a value
      * that is not an instant [temporal] encodes or that moved back is none it can encode, as one is that lands between
-     * two counts of its unit, or by a range whose two bounds meet once moved back, or so that it holds a bucket whose
-     * earlier one it then reads nothing of, past a bound or left out by a `ne`, a `not-in`, an `or` or a `nor`
+     * two counts of its unit, or by one it equals or leaves out that the earlier bucket has no counterpart of
+     * ([stopsAtEnd]), or by a range whose two bounds meet once moved back, or so that it holds a bucket whose earlier
+     * one it then reads nothing of, past a bound or left out by a `ne`, a `not-in`, an `or` or a `nor`
      * ([PreviousRanges]). Admission refuses such a query ([QueryViolation.PreviousUnshiftable]).
      * [field] is the group's field as [filter] names it, from the root: of a group inside an expanded element its
      * absolute path, not the relative one the group names it by. [windowOf] answers the window of the relative-time
@@ -358,7 +352,11 @@ internal data class PreviousStep(
         window: TimeWindow,
         holds: Boolean,
     ): FilterExpression? = try {
-        val start = window.start?.let { back(it) }
+        val start = window.start?.let { at ->
+            val moved = back(at)
+            // A window without an end leaves its start out, but none of the bucket past the one it stops at the end of.
+            if (window.end == null && stopsAtEnd(at.toInstant(), moved.toInstant())) moved.minusNanos(1) else moved
+        }
         val end = window.end?.let { at ->
             // A `nor` holds what lies past the window: its end is where that range begins.
             val past = if (holds) pastMonth(at.toInstant(), temporal.counts()) else null
@@ -391,29 +389,30 @@ internal data class PreviousStep(
         holds: Boolean,
     ): FilterExpression? {
         if (window != null && temporal != null) return movedBound(predicate, temporal, window, holds)
-        fun Any?.earlier(ends: Boolean = false): Any? = shiftValue(this, temporal, ends)
-        fun Any?.nextEarlier(): Any? = shiftValue(this, temporal, past = true)
+        fun Any?.earlier(bound: Bound = Bound.VALUE): Any? = shiftValue(this, temporal, bound)
         fun List<Any?>.eachEarlier(): List<Any?>? = map { it.earlier() ?: return null }
         return when (predicate) {
             is EqualFilter -> predicate.value.earlier()?.let { predicate.copy(value = it) }
             is NotEqualFilter -> predicate.value.earlier()?.let { predicate.copy(value = it) }
             is GreaterThanFilter -> if (holds) {
-                predicate.value.nextEarlier()?.let { GreaterThanOrEqualFilter(predicate.field, it) }
+                predicate.value.earlier(Bound.AFTER)?.let { GreaterThanOrEqualFilter(predicate.field, it) }
             } else {
-                predicate.value.earlier()?.let { predicate.copy(value = it) }
+                predicate.value.earlier(Bound.LAST)?.let { predicate.copy(value = it) }
             }
-            is GreaterThanOrEqualFilter -> predicate.value.earlier(ends = !holds)?.let { predicate.copy(value = it) }
-            is LessThanFilter -> predicate.value.earlier(ends = holds)?.let { predicate.copy(value = it) }
+            is GreaterThanOrEqualFilter ->
+                predicate.value.earlier(if (holds) Bound.FIRST else Bound.END)?.let { predicate.copy(value = it) }
+            is LessThanFilter ->
+                predicate.value.earlier(if (holds) Bound.END else Bound.FIRST)?.let { predicate.copy(value = it) }
             is LessThanOrEqualFilter -> if (holds) {
-                predicate.value.earlier()?.let { predicate.copy(value = it) }
+                predicate.value.earlier(Bound.LAST)?.let { predicate.copy(value = it) }
             } else {
-                predicate.value.nextEarlier()?.let { LessThanFilter(predicate.field, it) }
+                predicate.value.earlier(Bound.AFTER)?.let { LessThanFilter(predicate.field, it) }
             }
             is InFilter -> predicate.values.eachEarlier()?.let { predicate.copy(values = it) }
             is NotInFilter -> predicate.values.eachEarlier()?.let { predicate.copy(values = it) }
             is BetweenFilter -> {
-                val lower = predicate.lowerBound.earlier() ?: return null
-                val upper = predicate.upperBound.earlier() ?: return null
+                val lower = predicate.lowerBound.earlier(Bound.FIRST) ?: return null
+                val upper = predicate.upperBound.earlier(Bound.LAST) ?: return null
                 val counts = temporal.counts()
                 // Its ends may cross on the way, as noon of March 29th and the morning of the 30th do a month back.
                 predicate.copy(lowerBound = lower, upperBound = upper)
@@ -429,19 +428,26 @@ internal data class PreviousStep(
      * [value] moved back by this step, in its own encoding; `null` when it is not an instant, or moved back is no
      * instant (before [Instant.MIN]) or no epoch of its unit: below a Long, or between two counts. A step across a change
      * of the zone's offset lands there in a unit longer than the change, such as a day, and which moment the caller meant
-     * by the count is not known, so neither count beside it is taken. [ends] says that [value] is the end of a range,
-     * which the range leaves out ([movedEnd]), and [past] that the one after [value] is to move, a count or a date's
-     * millisecond, the last of which has none.
+     * by the count is not known, so neither count beside it is taken. [bound] says what [value] is to its condition: the
+     * count, or a date's millisecond, [AFTER][Bound.AFTER] it is to move, the last of which has none; the
+     * [END][Bound.END] of a range that begins a day the earlier month lacks moves to the end of that month
+     * ([pastMonth]); and one the earlier bucket has no counterpart of moves to that bucket's end, or not at all
+     * ([Bound.atEnd]).
      */
-    private fun shiftValue(value: Any?, temporal: Temporal?, ends: Boolean = false, past: Boolean = false): Any? {
-        val own = value.integralLong() ?: return value?.let(DateOperands::textOf)?.let { shiftText(it, ends, past) }
-        if (past && own == Long.MAX_VALUE) return null
-        val counts = temporal.counts()
-        val at = counts.instantOf(if (past) own + 1 else own) ?: return null
+    private fun shiftValue(value: Any?, temporal: Temporal?, bound: Bound): Any? {
+        val own = value.integralLong() ?: return value?.let(DateOperands::textOf)?.let { shiftText(it, bound) }
+        return shiftCount(own, temporal.counts(), bound)
+    }
+
+    private fun shiftCount(own: Long, counts: Temporal.Epoch, bound: Bound): Long? {
+        if (bound == Bound.AFTER && own == Long.MAX_VALUE) return null
+        val at = counts.instantOf(if (bound == Bound.AFTER) own + 1 else own) ?: return null
         val moved = movedBack(at) ?: return null
+        // A bucket or a month may end between two counts, as it does where no local day begins at one: the next is past
+        // its end, and the one before that its last.
+        if (stopsAtEnd(at, moved)) return counts.epochAtOrAfter(moved)?.let { bound.atEnd(it, last = it - 1) }
         val earlier = counts.epochOf(moved)?.takeIf { counts.instantOf(it) == moved } ?: return null
-        // The month may end between two counts, as it does where no local day begins at one: the next is past its end.
-        val monthEnd = if (ends) pastMonth(at, counts) else null
+        val monthEnd = if (bound == Bound.END) pastMonth(at, counts) else null
         return monthEnd?.let { counts.epochAtOrAfter(it) } ?: earlier
     }
 
@@ -450,14 +456,15 @@ internal data class PreviousStep(
      * as ([parseInstant]: one without an offset at UTC), so its spellings of one instant move alike (#6390). It keeps
      * the form it came in: an offset date-time its offset, one without an offset its UTC wall clock, and a date stays
      * a date while the instant it reaches is a midnight at UTC, else becomes that instant's date-time. In a form that only
-     * admission reads ([DateOperands]), it becomes the instant's text at UTC. [ends] and [past] are as [shiftValue] has
-     * them: a date compares at its millisecond.
+     * admission reads ([DateOperands]), it becomes the instant's text at UTC. [bound] is as [shiftValue] has it: a date
+     * compares at its millisecond, and the last moment before a bucket's end is written as admission writes a
+     * millisecond's last, a nanosecond before the next.
      */
-    private fun shiftText(text: String, ends: Boolean, past: Boolean): String? {
+    private fun shiftText(text: String, bound: Bound): String? {
         // Admission gives a metric's operand in a form read here; a filter that was not admitted may hold another.
         val instant = parseInstant(text)
-            ?: return DateOperands.instantOf(text)?.let { earlierText(it, ends, past) }?.toString()
-        val moved = earlierText(instant, ends, past) ?: return null
+            ?: return DateOperands.instantOf(text)?.let { earlierText(it, bound) }?.toString()
+        val moved = earlierText(instant, bound) ?: return null
         val time = text.indexOf('T')
         return try {
             when {
@@ -478,9 +485,14 @@ internal data class PreviousStep(
         }
     }
 
-    private fun earlierText(at: Instant, ends: Boolean, past: Boolean): Instant? =
-        heldOrNull { if (past) at.truncatedTo(ChronoUnit.MILLIS).plusMillis(1) else at }
-            ?.let { if (ends) movedEnd(it, EPOCH_MILLIS) else movedBack(it) }
+    private fun earlierText(at: Instant, bound: Bound): Instant? {
+        val own = heldOrNull { if (bound == Bound.AFTER) at.truncatedTo(ChronoUnit.MILLIS).plusMillis(1) else at }
+            ?: return null
+        val moved = movedBack(own) ?: return null
+        if (stopsAtEnd(own, moved)) return bound.atEnd(moved, last = moved.minusNanos(1))
+        val monthEnd = if (bound == Bound.END) pastMonth(own, EPOCH_MILLIS) else null
+        return monthEnd ?: moved
+    }
 
     companion object {
         /** The step of [window], a PREVIOUS window of [query]. */
@@ -493,6 +505,34 @@ internal data class PreviousStep(
         /** The distinct steps of the PREVIOUS windows of [query]. */
         fun of(query: AggregationQuery): List<PreviousStep> =
             query.windows.filterIsInstance<DerivedExpression.Previous>().map { of(query, it) }.distinct()
+    }
+}
+
+/** What a value is to the condition it is written in, which says which moment moves for it, and where to. */
+private enum class Bound {
+    /** One the condition compares for equality, to hold it or to leave it out. */
+    VALUE,
+
+    /** The first a range holds. */
+    FIRST,
+
+    /** The one a range begins after: the next one moves, the first the range holds. */
+    AFTER,
+
+    /** The last a range holds. */
+    LAST,
+
+    /** The first past a range. */
+    END;
+
+    /**
+     * Where a value without a counterpart moves, its earlier bucket ending before: a bound to that [end], where the next
+     * bucket begins, or, where the range holds its bound, to the [last] before it. A [VALUE] has nowhere: `null`.
+     */
+    fun <T : Any> atEnd(end: T, last: T): T? = when (this) {
+        VALUE -> null
+        LAST -> last
+        FIRST, AFTER, END -> end
     }
 }
 
