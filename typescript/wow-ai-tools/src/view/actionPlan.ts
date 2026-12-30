@@ -11,6 +11,7 @@
  * limitations under the License.
  */
 
+import type { ToolTitleOptions } from '../core/approval.js';
 import type { ToolJsonObject, WowToolErrorCode } from '../core/contract.js';
 import type { RecordKey, TextResolver } from '@ahoo-wang/wow-view-engine';
 import { actionsOver, type TextWords } from '@ahoo-wang/wow-view-engine/spi';
@@ -47,18 +48,15 @@ import {
   resolveText,
 } from './text.js';
 import { closedKanbanRefusal } from './inspectRecord.js';
-import type { ToolLocale } from './titles.js';
 import { resolveSurfaceOrError } from './wait.js';
 
 const DEFAULT_MAX_BULK_COUNT = 20;
 
-export interface RunActionDeps {
+export interface RunActionDeps extends ToolTitleOptions {
   readonly registry: ViewToolRegistry;
   readonly policy: ViewActionPolicy;
   readonly textWords?: TextWords;
   readonly now?: () => number;
-  /** The language the tools speak, whose plural forms a question takes. */
-  readonly locale?: ToolLocale;
 }
 
 export interface ResolvedActionPlan {

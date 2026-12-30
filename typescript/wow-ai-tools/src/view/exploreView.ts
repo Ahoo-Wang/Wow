@@ -11,6 +11,7 @@
  * limitations under the License.
  */
 
+import { toolTitleOf, type ToolTitleOptions } from '../core/approval.js';
 import type {
   ToolJsonObject,
   ToolSchemaObject,
@@ -29,6 +30,7 @@ import type {
 import { applyOutputBudget, DEFAULT_MAX_OUTPUT_BYTES } from '../core/budget.js';
 import { inAppPathProblem } from './contentUrls.js';
 import { boardHolds } from './boardScope.js';
+import { surfaceCallerOf } from './caller.js';
 import { handleOpenAdHoc } from './exploreAdHoc.js';
 import { handleAnalysisDrillAction } from './exploreDrill.js';
 import { EXPORT_CSV_SHRINK_STEPS, handleExportCsv } from './exploreExport.js';
@@ -42,7 +44,7 @@ import {
   toolError,
   toToolJsonObject,
 } from './text.js';
-import type { ToolLocale } from './titles.js';
+import { VIEW_TOOL_TITLES } from './titles.js';
 import { isClosedKanbanEntry } from './inspectRecord.js';
 import { misplacedFilterRefusal } from './misplacedFilter.js';
 import { openedPanelRefusal } from './withheldBoard.js';
@@ -166,13 +168,11 @@ const VIEW_EXPLORE_SCHEMA: ToolSchemaObject = {
   },
 };
 
-export interface ExploreViewDeps {
+export interface ExploreViewDeps extends ToolTitleOptions {
   readonly registry: ViewToolRegistry;
   readonly textWords?: TextWords;
   readonly maxOutputBytes?: number;
   readonly onExportCsv?: ExportCsvHandler;
-  /** The language a previewed file reads in; English when left out. */
-  readonly locale?: ToolLocale;
 }
 
 function resolveAnalysisRuntime(
@@ -333,7 +333,7 @@ export function createViewExploreTool(deps: ExploreViewDeps): WowTool {
 
   return {
     name: 'view_explore',
-    title: 'Explore & Drill Views',
+    title: toolTitleOf(VIEW_TOOL_TITLES, 'view_explore', deps),
     description:
       'Drill from analysis buckets into underlying records (including cross-dataset drill), focus or split analysis groups, open ad-hoc interactive charts in the workbench, navigate/go back/return to dashboard, or preview a CSV export with formula neutralization (export_csv never hands a file to the user; view_export does, after the user approves it).',
     domain: 'view',
@@ -499,6 +499,7 @@ export function createViewExploreTool(deps: ExploreViewDeps): WowTool {
           ctx.signal,
           deps.onExportCsv !== undefined,
           deps.locale ?? 'en',
+          () => surfaceCallerOf(deps.registry, entry.targetId),
         );
         return applyOutputBudget(
           resolveJsonText(res, resolver) as ToolJsonObject,

@@ -29,10 +29,12 @@ import type {
 } from '@ahoo-wang/wow-view-engine';
 import type { ExportCsvColumn, SurfaceRegistrationEntry } from './types.js';
 import type { BudgetShrinkStep } from '../core/budget.js';
-import { GROUPS_HIDDEN } from '../core/groupsHidden.js';
+import { sameCaller, type CallerMark } from '../core/confirmedTool.js';
 import { redactObjectFields } from './redact.js';
 import {
   exportFilename,
+  exportMarksOf,
+  exportWarnings,
   filterLines,
   titleOf,
   type BuiltExport,
@@ -166,8 +168,7 @@ export function exportPreviewResult(
     ...(built.maxExportRows !== undefined
       ? { maxExportRows: built.maxExportRows }
       : {}),
-    truncated: built.truncated,
-    ...(built.changed ? { changed: true } : {}),
+    ...exportMarksOf(built),
     filename: built.filename,
     preview: extractCsvPreview(built.csv, previewLines),
     note,
@@ -385,28 +386,12 @@ export async function buildCsvExport(
     const columns: readonly ExportCsvColumn[] = view.columns.map(
       ({ field }, at) => ({ field, label: titles[at] }),
     );
-    const baseWarnings: string[] = [
-      ...(staleWarning ? [staleWarning] : []),
-      ...(truncated
-        ? [
-            `CSV export was capped at ${recordRuntime.limits.maxExportRows} rows; narrow filters to export all matching records.`,
-          ]
-        : []),
-      ...(changed
-        ? [
-            'The records changed while the file was written, so some may be missing; export again for a whole one.',
-          ]
-        : []),
-      ...(scope === 'selected' && rows.length === 0
-        ? [
-            'No rows are currently selected; pass export: { scope: "all" } or select rows via view_query first.',
-          ]
-        : []),
-    ];
+    const { maxExportRows } = recordRuntime.limits;
+    const marks = { truncated, ...(changed ? { changed: true } : {}) };
     return {
       kind: 'record',
       scope,
-      maxExportRows: recordRuntime.limits.maxExportRows,
+      maxExportRows,
       title: titleOf(entry, recordRuntime, panelId, resolver),
       ...filterLines(
         recordRuntime,
@@ -431,9 +416,16 @@ export async function buildCsvExport(
       header,
       rows: redactedRows,
       csv,
-      truncated,
-      ...(changed ? { changed: true } : {}),
-      warnings: baseWarnings,
+      ...marks,
+      warnings: [
+        ...(staleWarning ? [staleWarning] : []),
+        ...exportWarnings(marks, maxExportRows),
+        ...(scope === 'selected' && rows.length === 0
+          ? [
+              `No rows are currently selected; pass ${reader === 'user' ? 'scope: "all"' : 'export: { scope: "all" }'} or select rows via view_query first.`,
+            ]
+          : []),
+      ],
     };
   }
 
@@ -503,16 +495,11 @@ export async function buildCsvExport(
   const columns: readonly ExportCsvColumn[] = view.columns.map(
     ({ alias }, at) => ({ field: alias, label: titles[at] }),
   );
-  const baseWarnings = [
-    ...(staleWarning ? [staleWarning] : []),
-    ...(view.truncated
-      ? [
-          'Analysis result is truncated at the group limit; narrow filters or adjust limit to export all groups.',
-        ]
-      : []),
-    ...(view.hidesGroups ? [GROUPS_HIDDEN] : []),
-    ...(arePeriodsWithheld ? [PERIODS_WITHHELD] : []),
-  ];
+  const marks = {
+    truncated: view.truncated,
+    ...(view.atLimit !== undefined ? { atLimit: view.atLimit } : {}),
+    ...(view.hidesGroups ? { hidesGroups: true } : {}),
+  };
   return {
     kind: 'analysis',
     title: titleOf(entry, analysisRuntime, panelId, resolver),
@@ -537,8 +524,12 @@ export async function buildCsvExport(
     header,
     rows: redactedRows,
     csv,
-    truncated: view.truncated,
-    warnings: baseWarnings,
+    ...marks,
+    warnings: [
+      ...(staleWarning ? [staleWarning] : []),
+      ...exportWarnings(marks),
+      ...(arePeriodsWithheld ? [PERIODS_WITHHELD] : []),
+    ],
   };
 }
 
@@ -551,6 +542,7 @@ export async function handleExportCsv(
   signal: AbortSignal,
   exportTool: boolean,
   locale: ToolLocale,
+  callerNow: () => CallerMark | null | undefined,
 ): Promise<ToolJsonObject> {
   const previewLines = Math.min(
     20,
@@ -561,6 +553,7 @@ export async function handleExportCsv(
         : 5,
     ),
   );
+  const caller = callerNow();
   const built = await buildCsvExport(
     entry,
     panelId,
@@ -570,9 +563,17 @@ export async function handleExportCsv(
     locale,
     'assistant',
   );
-  return isBuiltExport(built)
-    ? exportPreviewResult(built, previewLines, exportTool)
-    : built;
+  if (!isBuiltExport(built)) return built;
+  if (!sameCaller(caller, callerNow())) {
+    return toolError(
+      'conflict',
+      'The view was closed, or who is signed in changed, while its rows were read: none of them are shown.',
+      {
+        hint: 'Call view_inspect to see what is on screen now, then ask for the preview again.',
+      },
+    );
+  }
+  return exportPreviewResult(built, previewLines, exportTool);
 }
 
 /** Whether `value` is a built export rather than an error. */

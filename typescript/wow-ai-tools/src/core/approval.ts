@@ -23,47 +23,38 @@ import type {
   ToolRisk,
   WowTool,
 } from './contract.js';
+import { hasOwnKey, ownValue } from './ownKeys.js';
 import { inspectWowToolResult } from './resultFormat.js';
 
 /** Supported built-in localization locales for Wow tools. */
 export type ToolLocale = 'zh-CN' | 'en';
 
-/** Resolves a tool's display title with custom override > built-in locale > default precedence. */
-export function resolveToolTitle(
-  toolName: string,
-  defaultTitle: string,
-  locale: ToolLocale,
-  zhCnTitles: Readonly<Record<string, string>>,
-  toolTitles?: Readonly<Partial<Record<string, string>>>,
-): string {
-  const custom =
-    toolTitles && Object.prototype.hasOwnProperty.call(toolTitles, toolName)
-      ? toolTitles[toolName]?.trim()
-      : '';
-  if (custom) return custom;
-  return locale === 'zh-CN'
-    ? (zhCnTitles[toolName] ?? defaultTitle)
-    : defaultTitle;
+/** The title of each tool of an entry, in every language it has. */
+export type ToolTitles<NAME extends string> = Readonly<
+  Record<NAME, Readonly<Record<ToolLocale, string>>>
+>;
+
+/** What a tool's title is chosen by. */
+export interface ToolTitleOptions {
+  /** The language of the built-in title; English when absent. */
+  readonly locale?: ToolLocale;
+  /** The host's own titles, by tool `name`; a blank one counts as absent. */
+  readonly toolTitles?: Readonly<Partial<Record<string, string>>>;
 }
 
-/** Applies locale and per-tool custom title overrides to a tool list. */
-export function localizeTools(
-  tools: readonly WowTool[],
-  locale: ToolLocale,
-  zhCnTitles: Readonly<Record<string, string>>,
-  toolTitles?: Readonly<Partial<Record<string, string>>>,
-): readonly WowTool[] {
-  if (locale === 'en' && !toolTitles) return tools;
-  return tools.map(tool => {
-    const title = resolveToolTitle(
-      tool.name,
-      tool.title,
-      locale,
-      zhCnTitles,
-      toolTitles,
-    );
-    return title === tool.title ? tool : { ...tool, title };
-  });
+/**
+ * The title of the tool `name`: the host's own, else the one of `titles` in
+ * the language asked for, else the English one: a host of plain JavaScript may
+ * ask for a language there is none in.
+ */
+export function toolTitleOf<NAME extends string>(
+  titles: ToolTitles<NAME>,
+  name: NoInfer<NAME>,
+  { locale = 'en', toolTitles }: ToolTitleOptions = {},
+): string {
+  const own =
+    toolTitles && hasOwnKey(toolTitles, name) ? toolTitles[name]?.trim() : '';
+  return own || (ownValue(titles[name], locale) ?? titles[name].en);
 }
 
 /**

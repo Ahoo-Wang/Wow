@@ -509,7 +509,8 @@ describe('wow_aggregate buildVisualSuggestion AnalysisViewConfig conformance', (
               lowerBound: 'bad-a',
               upperBound: 'bad-b',
             },
-            { op: 'gte', field: 'state.createdAt', value: 1e20 },
+            // Past the last time a `Date` holds
+            { op: 'gte', field: 'state.createdAt', value: 8.64e15 + 1 },
             { op: 'gte', field: 'state.createdAt', value: '99999999999999999' },
           ],
         },

@@ -11,13 +11,15 @@
  * limitations under the License.
  */
 
+import { toolTitleOf, type ToolTitleOptions } from '../core/approval.js';
 import type {
   ToolJsonValue,
   ToolSchemaObject,
   WowTool,
 } from '../core/contract.js';
+import { readOptionValue } from './formOptions.js';
+import { VIEW_TOOL_TITLES } from './titles.js';
 import type {
-  FormFieldDescriptor,
   FormPrefillResult,
   FormSnapshot,
   ViewToolRegistry,
@@ -48,7 +50,8 @@ const FORM_PREFILL_SCHEMA: ToolSchemaObject = {
     values: {
       type: 'object',
       minProperties: 1,
-      description: 'Map of field path to target draft value.',
+      description:
+        'Map of field path to target draft value. For an enum field pass the value of an option, or an array of them for multi_enum; the spelling of a value or a label is read as the one option it names.',
     },
     labels: {
       type: 'object',
@@ -68,45 +71,8 @@ const FORM_PREFILL_SCHEMA: ToolSchemaObject = {
   },
 };
 
-export interface PrefillFormDeps {
+export interface PrefillFormDeps extends ToolTitleOptions {
   readonly registry: ViewToolRegistry;
-}
-
-function validateOptionValue(
-  field: FormFieldDescriptor,
-  value: ToolJsonValue,
-): boolean {
-  if (value === null) return !field.required;
-  if (!field.options || field.options.length === 0) return true;
-  if (field.type === 'multi_enum') {
-    if (!Array.isArray(value)) return false;
-    return value.every(entry =>
-      field.options!.some(
-        option => !option.disabled && Object.is(option.value, entry),
-      ),
-    );
-  }
-  return field.options.some(
-    option => !option.disabled && Object.is(option.value, value),
-  );
-}
-
-function formatInvalidOptionMessage(
-  path: string,
-  field: FormFieldDescriptor,
-  value: ToolJsonValue,
-): string {
-  const selectable = (field.options ?? [])
-    .filter(option => !option.disabled)
-    .map(option => JSON.stringify(option.value));
-  const allowedSuffix =
-    selectable.length > 0
-      ? ` Allowed values: ${selectable.slice(0, 15).join(', ')}${selectable.length > 15 ? ', ...' : ''}${!field.required ? ' (or null to clear)' : ''}.`
-      : '';
-  if (value === null && field.required) {
-    return `Required field "${path}" cannot be cleared with null.${allowedSuffix}`;
-  }
-  return `Value for "${path}" is not among the field's selectable options.${allowedSuffix}`;
 }
 
 function filterAcceptedLabels(
@@ -131,8 +97,9 @@ function buildPrefillFeedback(
   allSkipped: FormPrefillResult['skipped'],
   allRejected: FormPrefillResult['rejected'],
   editablePaths: readonly string[],
+  optionsRead: readonly string[],
 ): { readonly warnings?: readonly string[]; readonly hint?: string } {
-  const warnings: string[] = [];
+  const warnings: string[] = [...optionsRead];
   if (allRejected.length > 0) {
     warnings.push(
       `Rejected ${allRejected.length} field(s): ${allRejected.map(entry => `${entry.path} (${entry.reason})`).join(', ')}.`,
@@ -182,6 +149,8 @@ function partitionPrefillValues(
   readonly preSkipped: FormPrefillResult['skipped'][number][];
   readonly preRejected: FormPrefillResult['rejected'][number][];
   readonly editablePaths: readonly string[];
+  /** Which option each value was read as, where it was not that option's own. */
+  readonly optionsRead: readonly string[];
 } {
   const fieldsByPath = new Map(snap.fields.map(field => [field.path, field]));
   const editablePaths = snap.fields
@@ -197,6 +166,7 @@ function partitionPrefillValues(
   const acceptedValues: Record<string, ToolJsonValue> = {};
   const preSkipped: FormPrefillResult['skipped'][number][] = [];
   const preRejected: FormPrefillResult['rejected'][number][] = [];
+  const optionsRead: string[] = [];
 
   for (const [path, val] of Object.entries(rawValues)) {
     const field = fieldsByPath.get(path);
@@ -280,28 +250,41 @@ function partitionPrefillValues(
       preSkipped.push({ path, reason: 'user_dirty' });
       continue;
     }
-    if (
-      (field.type === 'enum' || field.type === 'multi_enum') &&
-      !validateOptionValue(field, val as ToolJsonValue)
-    ) {
-      preRejected.push({
-        path,
-        reason: 'invalid_option',
-        message: formatInvalidOptionMessage(path, field, val as ToolJsonValue),
-      });
+    if (field.type === 'enum' || field.type === 'multi_enum') {
+      const reading = readOptionValue(field, val as ToolJsonValue);
+      if (!reading.ok) {
+        preRejected.push({
+          path,
+          reason: 'invalid_option',
+          message: reading.message,
+        });
+        continue;
+      }
+      if (reading.read.length > 0) {
+        optionsRead.push(
+          `Read the value given for "${path}" as option ${reading.read.join(', ')}.`,
+        );
+      }
+      acceptedValues[path] = reading.value;
       continue;
     }
     acceptedValues[path] = val as ToolJsonValue;
   }
 
-  return { acceptedValues, preSkipped, preRejected, editablePaths };
+  return {
+    acceptedValues,
+    preSkipped,
+    preRejected,
+    editablePaths,
+    optionsRead,
+  };
 }
 
 /** Creates the `form_prefill` draft tool that fills form fields safely without ever submitting. */
 export function createFormPrefillTool(deps: PrefillFormDeps): WowTool {
   return {
     name: 'form_prefill',
-    title: 'Prefill Active Form Draft',
+    title: toolTitleOf(VIEW_TOOL_TITLES, 'form_prefill', deps),
     description:
       'Fill draft values into the topmost open form without submitting. Never changes a field the user edited (dirtyFields); rejects readOnly, disabled, hidden, secret/sensitive, unknown, or invalid-option fields.',
     domain: 'form',
@@ -364,8 +347,13 @@ export function createFormPrefillTool(deps: PrefillFormDeps): WowTool {
       }
 
       const shouldValidate = args.validate !== false;
-      const { acceptedValues, preSkipped, preRejected, editablePaths } =
-        partitionPrefillValues(snap, rawValues);
+      const {
+        acceptedValues,
+        preSkipped,
+        preRejected,
+        editablePaths,
+        optionsRead,
+      } = partitionPrefillValues(snap, rawValues);
       const filteredLabels = filterAcceptedLabels(args.labels, acceptedValues);
 
       let result: FormPrefillResult;
@@ -399,6 +387,7 @@ export function createFormPrefillTool(deps: PrefillFormDeps): WowTool {
         allSkipped,
         allRejected,
         editablePaths,
+        optionsRead,
       );
 
       return toToolJsonObject({

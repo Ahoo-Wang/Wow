@@ -40,10 +40,49 @@ export type ConfirmedPlanOutcome<Plan> =
       readonly unavailableReason?: string;
     };
 
+/** Whose data a call works on: what reads it, and its count of callers so far. */
+export interface CallerMark {
+  /** What reads for the caller, a view engine: another one is another caller. */
+  readonly source: object;
+  /** How often `source` has changed callers (`ViewEngine.callerEpoch`). */
+  readonly epoch: number;
+  /**
+   * The host's own engine, read beside `source`: a host may take another one
+   * for the next user while a view of the former is still open. `null`, or
+   * left out: the host gave none.
+   */
+  readonly host?: { readonly source: object; readonly epoch: number } | null;
+}
+
+/**
+ * Whether the caller read as `after` is still the one read as `before`.
+ * `null`, a host that keeps nothing to tell callers by, equals itself;
+ * `undefined`, a caller that could not be read, equals nothing. The host's
+ * engine must be the same where `before` has one; where it has none there is
+ * nothing to compare, and `source` alone decides.
+ */
+export function sameCaller(
+  before: CallerMark | null | undefined,
+  after: CallerMark | null | undefined,
+): boolean {
+  if (before === undefined || after === undefined) return false;
+  if (before === null || after === null) return before === after;
+  if (before.source !== after.source || before.epoch !== after.epoch)
+    return false;
+  const host = before.host ?? null;
+  return (
+    host === null ||
+    (host.source === after.host?.source && host.epoch === after.host.epoch)
+  );
+}
+
+const CALLER_CHANGED_REASON =
+  'Who is signed in changed while this was being prepared, or could not be read: nothing was kept to approve. Ask for it again.';
+
 interface StoredConfirmation<Frozen> {
   readonly frozen: Frozen;
   readonly shownAt: number;
-  readonly callerEpoch?: number;
+  readonly caller?: CallerMark | null;
 }
 
 interface ConfirmedToolBaseSpec<Args extends ToolJsonObject, Plan, Frozen> {
@@ -101,8 +140,14 @@ interface ConfirmedToolBaseSpec<Args extends ToolJsonObject, Plan, Frozen> {
   /** Captures the anti-TOCTOU snapshot stored when the confirmation prompt is shown. */
   readonly freeze: (plan: Plan) => Frozen;
 
-  /** Optional monotonic caller epoch (e.g. `ViewEngine.callerEpoch`) to detect user/space switches. */
-  readonly callerEpochOf?: (plan: Plan) => number | undefined;
+  /**
+   * Whose data the call works on now. Read before and after the plan is made
+   * for a prompt, and right before `execute`; where two readings differ,
+   * nothing runs. `null`: the host keeps no engine to tell callers by.
+   * `undefined`: it cannot be read, so the call is refused. A tool that sets
+   * no hook is not held to a caller.
+   */
+  readonly callerOf?: (args: Args) => CallerMark | null | undefined;
 
   /** Builds the user-facing confirmation prompt for a valid plan. */
   readonly prompt: (plan: Plan, args: Args) => ToolConfirmationPrompt;
@@ -114,12 +159,16 @@ interface ConfirmedToolBaseSpec<Args extends ToolJsonObject, Plan, Frozen> {
     details?: Readonly<Record<string, unknown>>,
   ) => ToolConfirmationPrompt;
 
-  /** Executes the confirmed side effect. */
+  /**
+   * Executes the confirmed side effect. `confirmedBy` is what `callerOf` read
+   * as the prompt was shown, for a tool that asks again while it runs.
+   */
   readonly execute: (
     args: Args,
     ctx: ToolCallContext,
     plan: Plan,
     frozen: Frozen,
+    confirmedBy: CallerMark | null | undefined,
   ) => ToolJsonObject | Promise<ToolJsonObject>;
 }
 
@@ -137,13 +186,10 @@ export type ConfirmedToolSpec<
   (
     | {
         readonly replanOnExecute: false;
-        /** Optional live caller epoch lookup when `replanOnExecute` is `false`. */
-        readonly liveCallerEpoch?: (args: Args) => number | undefined;
         readonly matches?: never;
       }
     | {
         readonly replanOnExecute?: true;
-        readonly liveCallerEpoch?: never;
         /** Verifies that the snapshot frozen at confirmation time still matches the live plan. */
         readonly matches: (frozen: Frozen, plan: Plan) => boolean;
       }
@@ -192,7 +238,7 @@ function formatPlanFailure<Plan>(
  * Builds a fail-closed confirmed write {@link WowTool} backed by a single
  * bounded anti-TOCTOU {@link ConfirmationSnapshotStore}, uniform `AbortSignal`
  * cleanup, `confirmedAt < shownAt` checks, uniform turn/tool/args keying when
- * `ctx.callId` is omitted, and optional monotonic `callerEpoch` invalidation.
+ * `ctx.callId` is omitted, and optional invalidation when the caller changes.
  */
 export function defineConfirmedTool<
   Args extends ToolJsonObject,
@@ -207,6 +253,12 @@ export function defineConfirmedTool<
 
   const snapshotKey = (args: Args, ctx: ToolCallContext): string =>
     snapshotKeyOf(ctx, `${spec.name}#${stableFingerprint(args)}`);
+
+  const callerChanged = (
+    then: CallerMark | null | undefined,
+    args: Args,
+  ): boolean =>
+    spec.callerOf !== undefined && !sameCaller(then, spec.callerOf(args));
 
   return {
     name: spec.name,
@@ -232,27 +284,40 @@ export function defineConfirmedTool<
         : toDecision(planned);
     },
     confirmation: (args, ctx) => {
+      const key = snapshotKey(args, ctx);
+      // Before anything that may throw: asked for again, what was shown for
+      // the same call before is not to approve, whatever comes of this one.
+      snapshots.delete(key);
+      const caller = spec.callerOf?.(args);
       const finish = (
         outcome: ConfirmedPlanOutcome<Plan>,
       ): ToolConfirmationPrompt => {
         if (!outcome.ok) {
+          // Nor what another request for the same call has shown meanwhile.
+          snapshots.delete(key);
           return spec.unavailablePrompt(
             outcome.unavailableReason ?? outcome.message,
             args,
             outcome.details,
           );
         }
-        const epoch = spec.callerEpochOf?.(outcome.plan);
+        if (callerChanged(caller, args)) {
+          // The plan may hold the former caller's data: neither shown nor kept.
+          snapshots.delete(key);
+          return spec.unavailablePrompt(CALLER_CHANGED_REASON, args);
+        }
+        // Before it is kept: a prompt that throws has shown nothing to approve.
+        const prompt = spec.prompt(outcome.plan, args);
         snapshots.put(
-          snapshotKey(args, ctx),
+          key,
           {
             frozen: spec.freeze(outcome.plan),
             shownAt: now(),
-            ...(epoch !== undefined ? { callerEpoch: epoch } : {}),
+            ...(caller !== undefined ? { caller } : {}),
           },
           ctx.signal,
         );
-        return spec.prompt(outcome.plan, args);
+        return prompt;
       };
       const planned = spec.plan(args, ctx, 'confirmation');
       return isPromiseLike(planned) ? planned.then(finish) : finish(planned);
@@ -301,14 +366,14 @@ export function defineConfirmedTool<
         const stale =
           !stored ||
           (ctx.confirmedAt !== undefined && ctx.confirmedAt < stored.shownAt) ||
-          (stored.callerEpoch !== undefined &&
-            spec.liveCallerEpoch?.(args) !== stored.callerEpoch);
+          callerChanged(stored.caller, args);
         if (stale) return staleError(stored);
         return spec.execute(
           args,
           ctx,
           undefined as unknown as Plan,
           stored.frozen,
+          stored.caller,
         );
       }
 
@@ -325,17 +390,20 @@ export function defineConfirmedTool<
       const afterTakeError = await spec.afterTake?.(outcome.plan, ctx);
       if (afterTakeError) return afterTakeError;
 
-      const epochChanged =
-        stored !== undefined &&
-        stored.callerEpoch !== undefined &&
-        spec.callerEpochOf?.(outcome.plan) !== stored.callerEpoch;
+      // Read after the last await, so nothing changes between here and the run.
       const stale =
         !stored ||
         (ctx.confirmedAt !== undefined && ctx.confirmedAt < stored.shownAt) ||
-        epochChanged ||
+        callerChanged(stored.caller, args) ||
         !spec.matches(stored.frozen, outcome.plan);
       if (stale) return staleError(stored);
-      return spec.execute(args, ctx, outcome.plan, stored.frozen);
+      return spec.execute(
+        args,
+        ctx,
+        outcome.plan,
+        stored.frozen,
+        stored.caller,
+      );
     },
   };
 }

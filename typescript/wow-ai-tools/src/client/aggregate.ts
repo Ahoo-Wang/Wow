@@ -24,6 +24,7 @@ import {
   type QueryModelDescriptor,
 } from '@ahoo-wang/wow-client/dsl';
 import { fieldLookupOf } from '@ahoo-wang/wow-client/spi';
+import { toolTitleOf, type ToolTitleOptions } from '../core/approval.js';
 import {
   DEFAULT_MAX_OUTPUT_BYTES,
   toToolJsonValue,
@@ -64,6 +65,7 @@ import {
   isSensitiveFieldPath,
   isSensitivityAggregatable,
 } from './fieldLookup.js';
+import { aggregateNumberRefusal } from './operandNumbers.js';
 import { unreadAggregateArguments } from './readArguments.js';
 import { readOptions } from './readOptions.js';
 import {
@@ -83,6 +85,7 @@ import {
   toolError,
   withUncheckedWarning,
 } from './serviceRegistry.js';
+import { CLIENT_TOOL_TITLES } from './titles.js';
 import type { WowCatalogAccessSubject, WowModelTarget } from './types.js';
 
 const AGGREGATE_CLAMPED = new Set(['limit']);
@@ -130,7 +133,7 @@ const AGGREGATE_ARG_RULES: Readonly<Record<string, ToolArgRule>> = {
  */
 export function createWowAggregateTool(
   registry: ServiceRegistry,
-  options?: {
+  options?: ToolTitleOptions & {
     readonly maxOutputBytes?: number;
     readonly resolveDefinitionId?: (target: WowModelTarget) => string | null;
     readonly canAccess?: (subject: WowCatalogAccessSubject) => boolean;
@@ -140,7 +143,7 @@ export function createWowAggregateTool(
 
   return {
     name: 'wow_aggregate',
-    title: 'Run Wow Aggregation',
+    title: toolTitleOf(CLIENT_TOOL_TITLES, 'wow_aggregate', options),
     description:
       'Execute ad-hoc V10 aggregations over snapshots, event streams, or datasets with descriptor validation, exact-number handling, and suggested chart configuration.',
     domain: 'wow',
@@ -305,7 +308,6 @@ export function createWowAggregateTool(
           args.elements,
           args.groupBy,
           args.metrics as readonly unknown[],
-          args.having,
           args.sort,
         );
         if (!inputValidation.ok) {
@@ -386,6 +388,18 @@ export function createWowAggregateTool(
             }
           }
         }
+
+        const refusal = aggregateNumberRefusal(
+          {
+            filter: args.filter,
+            elements: sanitizedElements,
+            groupBy: args.groupBy,
+            metrics: normalizedMetrics,
+            having: args.having,
+          },
+          lookup,
+        );
+        if (refusal !== undefined) return withUncheckedWarning(refusal, model);
 
         const { groupBy: sanitizedGroupBy, warnings: missingKeyWarnings } =
           normalizeGroupByMissingKeys(

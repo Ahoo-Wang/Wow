@@ -110,7 +110,6 @@ export function validateAggregationInputs(
   rawElements: unknown,
   rawGroupBy: unknown,
   rawMetrics: readonly unknown[],
-  rawHaving?: unknown,
   rawSort?: unknown,
 ): AggregateInputValidationResult {
   const issues: string[] = [];
@@ -118,7 +117,6 @@ export function validateAggregationInputs(
   const elements = Array.isArray(rawElements)
     ? (rawElements as AggregationElement[])
     : undefined;
-  void rawHaving;
 
   for (let i = 0; i < (elements?.length ?? 0); i += 1) {
     if (!isNonBlankString(elements![i]?.path)) {

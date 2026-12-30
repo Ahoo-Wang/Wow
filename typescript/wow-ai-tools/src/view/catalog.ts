@@ -11,6 +11,7 @@
  * limitations under the License.
  */
 
+import { toolTitleOf, type ToolTitleOptions } from '../core/approval.js';
 import type {
   ToolJsonObject,
   ToolJsonValue,
@@ -28,6 +29,7 @@ import {
   type TextWords,
 } from '@ahoo-wang/wow-view-engine/spi';
 import type { ViewEngine, ViewListing } from '@ahoo-wang/wow-view-engine';
+import { VIEW_TOOL_TITLES } from './titles.js';
 import type { ViewToolRegistry } from './types.js';
 import { missingServices } from './hostDatasets.js';
 import { viewListingFields, viewListingWarnings } from './viewListing.js';
@@ -60,7 +62,7 @@ const DEFAULT_LIMIT = 30;
 /** How many definitions are asked for their views when none is named. */
 const MAX_LISTED_DEFINITIONS = 5;
 
-export interface CatalogToolDeps {
+export interface CatalogToolDeps extends ToolTitleOptions {
   readonly registry: ViewToolRegistry;
   readonly catalogProvider?: WowCatalogProvider;
   readonly textWords?: TextWords;
@@ -340,7 +342,7 @@ export function createCatalogDiscoverTool(deps: CatalogToolDeps): WowTool {
 
   return {
     name: 'catalog_discover',
-    title: 'Discover Catalog & Schemas',
+    title: toolTitleOf(VIEW_TOOL_TITLES, 'catalog_discover', deps),
     description:
       'Progressively discover view definitions, datasets, dashboards, saved views, Wow aggregates, commands, and service routes. Call action="list" first, then expand one item via view_schema, model_descriptor, or command_schema.',
     domain: 'catalog',

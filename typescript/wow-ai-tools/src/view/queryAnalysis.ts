@@ -37,6 +37,8 @@ import { foldsSplit } from '@ahoo-wang/wow-view-engine/spi';
 import { hiddenMetrics } from '@ahoo-wang/wow-view-engine/spi';
 import { countLeaves, isSimpleTree } from '@ahoo-wang/wow-view-engine/spi';
 import { validateDataConfig } from '@ahoo-wang/wow-view-engine/spi';
+import { analysisMarks, answerWarnings } from './inspectAnalysis.js';
+import { withheldInAnswer } from './projectedView.js';
 import type { AnalysisSurfaceBinding } from './types.js';
 import { buildNextFilterWithWarnings } from './normalizeConfig.js';
 import { topValidationHint } from './normalizeDateValue.js';
@@ -480,13 +482,22 @@ export async function handleAnalysisQuery(
       : {}),
     rowCount,
     ...(analysisView
-      ? {
-          truncated: analysisView.truncated,
-          atLimit: analysisView.atLimit ?? null,
-        }
+      ? analysisMarks(
+          analysisView,
+          withheldInAnswer(runtime).withholdsAlias,
+          // None: only a surface of its own is queried here, no board's panel.
+          undefined,
+        )
       : {}),
     ...withheldChanges(snap.draft, finalState.draft, withholds, {
-      said: filterWarnings,
+      said: [
+        ...new Set([
+          ...filterWarnings,
+          ...(analysisView
+            ? answerWarnings(analysisView, { changedBy: 'via view_query' })
+            : []),
+        ]),
+      ],
       given: [args.filter, args.analysis],
     }),
   });

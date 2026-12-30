@@ -12,6 +12,7 @@
  */
 
 import type { ToolJsonObject } from '../core/contract.js';
+import { GROUPS_HIDDEN } from '../core/groupsHidden.js';
 import { say } from '@ahoo-wang/wow-view-engine/spi';
 import type { DataViewConfig, TextResolver } from '@ahoo-wang/wow-view-engine';
 import type { ViewRuntime } from '@ahoo-wang/wow-view-engine';
@@ -109,8 +110,54 @@ export function onlyFields(
   return out;
 }
 
+/** In what a file's rows are not all there is. */
+export interface ExportMarks {
+  /** Rows, or groups, known to be beyond the limit were left out. */
+  readonly truncated: boolean;
+  /** Records changed while they were read. */
+  readonly changed?: boolean;
+  /** The group limit the rows reached: whether there are more is not known. */
+  readonly atLimit?: number;
+  /** The source leaves out groups with too few records. */
+  readonly hidesGroups?: boolean;
+}
+
+/** The marks of `from` alone, those that do not hold left out. */
+export function exportMarksOf(from: ExportMarks): ExportMarks {
+  return {
+    truncated: from.truncated,
+    ...(from.changed ? { changed: true } : {}),
+    ...(from.atLimit !== undefined ? { atLimit: from.atLimit } : {}),
+    ...(from.hidesGroups ? { hidesGroups: true } : {}),
+  };
+}
+
+/** What an answer about a file warns of; `maxRows` is a record export's cap. */
+export function exportWarnings(marks: ExportMarks, maxRows?: number): string[] {
+  return [
+    ...(marks.truncated
+      ? [
+          maxRows !== undefined
+            ? `CSV export was capped at ${maxRows} rows; narrow filters to export all matching records.`
+            : 'Analysis result is truncated at the group limit; narrow filters or adjust limit to export all groups.',
+        ]
+      : []),
+    ...(marks.changed
+      ? [
+          'The records changed while the file was written, so some may be missing; export again for a whole one.',
+        ]
+      : []),
+    ...(marks.atLimit !== undefined
+      ? [
+          `The file holds as many groups as the limit allows (${marks.atLimit}); there may be more, so do not call it complete. Narrow filters to be sure.`,
+        ]
+      : []),
+    ...(marks.hidesGroups ? [GROUPS_HIDDEN] : []),
+  ];
+}
+
 /** A CSV export built from a surface's data, before it is shown or handed over. */
-export interface BuiltExport {
+export interface BuiltExport extends ExportMarks {
   readonly kind: 'record' | 'analysis';
   readonly scope?: 'all' | 'selected';
   readonly maxExportRows?: number;
@@ -126,8 +173,6 @@ export interface BuiltExport {
   readonly header: readonly string[];
   readonly rows: readonly Record<string, unknown>[];
   readonly csv: string;
-  readonly truncated: boolean;
-  readonly changed?: boolean;
   readonly warnings: readonly string[];
 }
 
@@ -141,14 +186,17 @@ export function exportPayloadOf(built: BuiltExport): ExportCsvPayload {
     rows: built.rows.map(row => onlyFields(row, fields)),
     csv: built.csv,
     rowCount: built.rows.length,
-    truncated: built.truncated,
-    ...(built.changed ? { changed: true } : {}),
+    ...exportMarksOf(built),
   };
 }
 
-/** Hands `payload` to the host's `onExportCsv` and says what became of it. */
+/**
+ * Hands `payload` to the host's `onExportCsv` and says what became of it, with
+ * the `warnings` of the file the user was shown.
+ */
 export async function deliverExport(
   payload: ExportCsvPayload,
+  warnings: readonly string[],
   onExportCsv: ExportCsvHandler,
 ): Promise<ToolJsonObject> {
   try {
@@ -181,8 +229,8 @@ export async function deliverExport(
     downloaded: true,
     filename: payload.filename,
     rowCount: payload.rowCount,
-    truncated: payload.truncated,
-    ...(payload.changed ? { changed: true } : {}),
+    ...exportMarksOf(payload),
+    ...(warnings.length > 0 ? { warnings } : {}),
   });
 }
 

@@ -27,6 +27,7 @@ import {
   initialInput,
 } from '@ahoo-wang/wow-view-engine/spi';
 import type { ActionInput, RecordAction } from '@ahoo-wang/wow-view-engine';
+import { optionsSpelled } from './formOptions.js';
 import type { ToolLocale } from './titles.js';
 import type { RecordSurfaceBinding, WorkbenchActionPlace } from './types.js';
 import { formatBoundedList, formatUnknownArg, resolveText } from './text.js';
@@ -106,9 +107,7 @@ export function pickOption(
   if (typeof raw !== 'string' && typeof raw !== 'number') return undefined;
   const exact = options.find(option => option.value === raw);
   if (exact) return exact;
-  const spelled = options.filter(
-    option => String(option.value) === String(raw),
-  );
+  const spelled = optionsSpelled(options, raw);
   return spelled.length === 1 ? spelled[0] : undefined;
 }
 

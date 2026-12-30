@@ -11,6 +11,7 @@
  * limitations under the License.
  */
 
+import { toolTitleOf } from '../core/approval.js';
 import type {
   ToolCallContext,
   ToolConfirmationPrompt,
@@ -30,8 +31,10 @@ import {
   type RunActionDeps,
 } from './actionPlan.js';
 import {
-  defineConfirmedTool,
+  type CallerMark,
   type ConfirmedPlanOutcome,
+  defineConfirmedTool,
+  sameCaller,
 } from '../core/confirmedTool.js';
 import { stableFingerprint } from '../core/snapshots.js';
 import {
@@ -43,11 +46,13 @@ import {
   toToolJsonObject,
 } from './text.js';
 import { collectLoadedRows } from './actionInput.js';
+import { engineCallerOf, surfaceCallerOf } from './caller.js';
 import type { WorkbenchActionRunResult } from './types.js';
 import {
   buildActionUnavailableConfirmationPrompt,
   buildViewActionConfirmationPrompt,
   type ToolLocale,
+  VIEW_TOOL_TITLES,
 } from './titles.js';
 
 const VIEW_RUN_ACTION_SCHEMA: ToolSchemaObject = {
@@ -118,15 +123,54 @@ function buildActionConfirmationPrompt(
   });
 }
 
+const CALLER_CHANGED_MESSAGE =
+  'Who is signed in changed, or could no longer be read, while the action ran: the records in "notStarted" were not sent.';
+
+const CALLER_CHANGED_HINT =
+  'Tell the user which records were done and which were not started. Run the action for "notStarted" only if the user signed in now asks for it, and never again for "succeededKeys".';
+
 /**
- * Runs `plan` over the records as they were confirmed (`confirmedRows`); what
- * the view has read of them since is asked as well, and never sent in their
- * place. A host's own runner is handed the keys.
+ * Whose records `plan` runs over now: by the engine its surface has at
+ * present, or by the one it was planned on where the surface was closed, with
+ * the host's beside it.
+ */
+function callerOfRun(
+  deps: RunActionDeps,
+  plan: ResolvedActionPlan,
+): CallerMark | null | undefined {
+  const found = deps.registry.resolveSurface(plan.targetId);
+  const { engine } = found.status === 'ok' ? found.entry.binding : plan.binding;
+  return engineCallerOf(deps.registry, engine);
+}
+
+/**
+ * Asks, before each record of `plan`, whether who is signed in is still who
+ * confirmed it. Who it was as the run began is held to as well: a host that
+ * gave no engine at the confirmation may have given one since.
+ */
+function callerKept(
+  deps: RunActionDeps,
+  plan: ResolvedActionPlan,
+  confirmedBy: CallerMark | null | undefined,
+) {
+  const began = callerOfRun(deps, plan);
+  return (): boolean => {
+    const caller = callerOfRun(deps, plan);
+    return sameCaller(confirmedBy, caller) && sameCaller(began, caller);
+  };
+}
+
+/**
+ * Runs `plan` over the records as they were confirmed (`confirmedRows`), for
+ * who confirmed them (`confirmedBy`); what the view has read of them since is
+ * asked as well, and never sent in their place. A host's own runner is handed
+ * the keys.
  */
 async function runResolvedActionPlan(
   deps: RunActionDeps,
   plan: ResolvedActionPlan,
   confirmedRows: ReadonlyMap<RecordKey, RecordRow>,
+  confirmedBy: CallerMark | null | undefined,
   nowDate: Date,
   ctx: ToolCallContext,
 ): Promise<ToolJsonObject> {
@@ -263,8 +307,15 @@ async function runResolvedActionPlan(
   const failed: { key: RecordKey; reason: string }[] = [];
   const unknown: { key: RecordKey; reason: string }[] = [];
   const keys = plan.resolvedRowKeys;
+  // The records are still those of whoever confirmed: `defineConfirmedTool`
+  // has compared their caller right before.
+  const sameCallerStill = callerKept(deps, plan, confirmedBy);
+  let callerChanged = false;
   let started = 0;
   while (started < keys.length && !ctx.signal.aborted) {
+    // The next record would be sent as whoever is signed in by now.
+    callerChanged = !sameCallerStill();
+    if (callerChanged) break;
     const key = keys[started];
     started += 1;
     const settled = await settleAction(
@@ -304,7 +355,15 @@ async function runResolvedActionPlan(
   ) {
     return toolError('outcome_unknown', unknown[0].reason, {
       ...records,
-      hint: CHECK_UNKNOWN_HINT,
+      hint: callerChanged
+        ? `${CALLER_CHANGED_MESSAGE} ${CHECK_UNKNOWN_HINT}`
+        : CHECK_UNKNOWN_HINT,
+    });
+  }
+  if (callerChanged) {
+    return toolError('aborted', CALLER_CHANGED_MESSAGE, {
+      ...records,
+      hint: CALLER_CHANGED_HINT,
     });
   }
   if (notStarted.length > 0) {
@@ -362,7 +421,7 @@ export function createViewRunActionTool(deps: RunActionDeps): WowTool {
     FrozenActionSnapshot
   >({
     name: 'view_run_action',
-    title: 'Run Record Action',
+    title: toolTitleOf(VIEW_TOOL_TITLES, 'view_run_action', deps),
     description:
       'Invoke a whitelisted record action (global, row, detail, bulk, or kanban lane move) after explicit user confirmation. Enforces actionPolicy whitelists, blocks danger actions by default, caps bulk count, and verifies target rows against stale confirmations.',
     domain: 'view',
@@ -404,10 +463,7 @@ export function createViewRunActionTool(deps: RunActionDeps): WowTool {
       ...(plan.moveToLane !== undefined ? { moveToLane: plan.moveToLane } : {}),
       ...(plan.choice !== undefined ? { choice: plan.choice.value } : {}),
     }),
-    callerEpochOf: plan =>
-      typeof plan.binding.engine.callerEpoch === 'number'
-        ? plan.binding.engine.callerEpoch
-        : undefined,
+    callerOf: args => surfaceCallerOf(deps.registry, args.targetId, ['record']),
     prompt: plan => buildActionConfirmationPrompt(plan, locale),
     unavailablePrompt: reason =>
       buildActionUnavailableConfirmationPrompt(locale, reason),
@@ -420,7 +476,14 @@ export function createViewRunActionTool(deps: RunActionDeps): WowTool {
       frozen.choice === plan.choice?.value &&
       stableFingerprint(frozen.resolvedRowKeys) ===
         stableFingerprint(plan.resolvedRowKeys),
-    execute: (_args, ctx, plan, frozen) =>
-      runResolvedActionPlan(deps, plan, frozen.rowByKey, new Date(now()), ctx),
+    execute: (_args, ctx, plan, frozen, confirmedBy) =>
+      runResolvedActionPlan(
+        deps,
+        plan,
+        frozen.rowByKey,
+        confirmedBy,
+        new Date(now()),
+        ctx,
+      ),
   });
 }

@@ -165,10 +165,13 @@ describe.each([
     const out = await asked(false);
     expect(out).toMatchObject({ ok: true, rowCount: 1 });
     expect(out.hidesGroups).toBe(hides ? true : undefined);
-    expect(out.warnings).toEqual(hides ? [GROUPS_HIDDEN] : undefined);
+    // The source says nothing of how fresh its groups are.
+    const issues = 'Analysis result reported 1 issue(s) (see resultIssues).';
+    expect(out.warnings).toEqual([...(hides ? [GROUPS_HIDDEN] : []), issues]);
     // Beside what else there is to say of the answer.
     expect((await asked(true)).warnings).toEqual([
       ...(hides ? [GROUPS_HIDDEN] : []),
+      issues,
       expect.stringContaining('names are down'),
     ]);
   });

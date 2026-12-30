@@ -11,6 +11,7 @@
  * limitations under the License.
  */
 
+import { toolTitleOf, type ToolTitleOptions } from '../core/approval.js';
 import type {
   ToolJsonObject,
   ToolJsonValue,
@@ -20,6 +21,7 @@ import type {
 import type { DataViewConfig } from '@ahoo-wang/wow-view-engine';
 import type { TextWords } from '@ahoo-wang/wow-view-engine/spi';
 import type { ViewEngine, ViewRuntime } from '@ahoo-wang/wow-view-engine';
+import { VIEW_TOOL_TITLES } from './titles.js';
 import type { SurfaceRegistrationEntry, ViewToolRegistry } from './types.js';
 import { applyOutputBudget, DEFAULT_MAX_OUTPUT_BYTES } from '../core/budget.js';
 import {
@@ -104,7 +106,7 @@ const LOOKUP_VALUES_SCHEMA: ToolSchemaObject = {
   },
 };
 
-export interface LookupValuesDeps {
+export interface LookupValuesDeps extends ToolTitleOptions {
   readonly registry: ViewToolRegistry;
   readonly textWords?: TextWords;
   readonly maxOutputBytes?: number;
@@ -271,7 +273,7 @@ export function createFieldLookupValuesTool(deps: LookupValuesDeps): WowTool {
 
   return {
     name: 'field_lookup_values',
-    title: 'Lookup Field Options & Values',
+    title: toolTitleOf(VIEW_TOOL_TITLES, 'field_lookup_values', deps),
     description:
       'Search remote entity options (OptionSource / form searchOptions), discover top frequent field values within the active scope (valueCandidates), or resolve entity IDs to human-readable labels. Check lookupModes in view_inspect or catalog_discover(view_schema) first; skip this tool on plain fields without lookupModes. Pass definitionId to look up or resolve IDs on any registered DataViewDefinition without navigating away from the current page.',
     domain: 'catalog',

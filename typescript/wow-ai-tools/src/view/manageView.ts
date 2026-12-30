@@ -11,6 +11,7 @@
  * limitations under the License.
  */
 
+import { toolTitleOf, type ToolTitleOptions } from '../core/approval.js';
 import type {
   ToolJsonObject,
   ToolSchemaObject,
@@ -30,6 +31,7 @@ import {
   isViewWriteError,
   type ViewEngine,
 } from '@ahoo-wang/wow-view-engine';
+import { engineCallerOf } from './caller.js';
 import type { ViewManagePolicy, ViewToolRegistry } from './types.js';
 import {
   allowedAudiencesOf,
@@ -45,7 +47,7 @@ import { ABORTED_HINT, buildTextResolver, toolError } from './text.js';
 import {
   buildManageViewConfirmationPrompt,
   buildManageViewUnavailablePrompt,
-  type ToolLocale,
+  VIEW_TOOL_TITLES,
 } from './titles.js';
 
 const VIEW_MANAGE_SCHEMA: ToolSchemaObject = {
@@ -106,12 +108,11 @@ const VIEW_MANAGE_SCHEMA: ToolSchemaObject = {
   },
 };
 
-export interface ManageViewDeps {
+export interface ManageViewDeps extends ToolTitleOptions {
   readonly registry: ViewToolRegistry;
   readonly policy: ViewManagePolicy;
   readonly textWords?: TextWords;
   readonly now?: () => number;
-  readonly locale?: ToolLocale;
 }
 
 function findEngineAndSurface(
@@ -447,7 +448,7 @@ export function createViewManageTool(deps: ManageViewDeps): WowTool {
 
   return defineConfirmedTool<ToolJsonObject, ResolvedManagePlan, string>({
     name: 'view_manage',
-    title: 'Manage Saved Views & Dashboards',
+    title: toolTitleOf(VIEW_TOOL_TITLES, 'view_manage', deps),
     description:
       'Persist view and dashboard changes (save, save_as, rename, duplicate, change_audience, publish_as_system, set_default, add_to_dashboard, save_owned_view, delete, resolve_conflict). Always requires user confirmation; the confirmation names the saved view acted on as it is stored, and the call runs only as confirmed.',
     domain: 'view',
@@ -508,10 +509,14 @@ export function createViewManageTool(deps: ManageViewDeps): WowTool {
       return resolved;
     },
     freeze: plan => plan.fingerprint,
-    callerEpochOf: plan =>
-      typeof plan.engine.callerEpoch === 'number'
-        ? plan.engine.callerEpoch
-        : undefined,
+    callerOf: args =>
+      engineCallerOf(
+        deps.registry,
+        findEngineAndSurface(
+          deps.registry,
+          typeof args.targetId === 'string' ? args.targetId : undefined,
+        ).engine,
+      ),
     prompt: plan => {
       const resolver = buildTextResolver(
         plan.entry?.binding.textWords ?? deps.textWords,

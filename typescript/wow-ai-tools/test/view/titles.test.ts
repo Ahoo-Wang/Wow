@@ -26,10 +26,7 @@ import {
 import {
   buildManageViewConfirmationPrompt,
   hasChineseTextWords,
-  localizeViewEngineTools,
   resolveViewEngineToolLocale,
-  resolveViewEngineToolTitle,
-  ZH_CN_VIEW_ENGINE_TOOL_TITLES,
 } from '../../src/view/titles.js';
 import type { FormSnapshot, FormToolHandle } from '../../src/view/types.js';
 import { en } from '@ahoo-wang/wow-view-engine/ui';
@@ -91,6 +88,20 @@ describe('createViewEngineTools localization, textWords derivation & toolTitles 
     form_submit: 'Submit Active Form',
     view_run_action: 'Run Record Action',
   };
+  const EXPECTED_ZH_TITLES = {
+    catalog_discover: '发现目录与结构',
+    field_lookup_values: '查询字段候选项',
+    view_inspect: '查看当前视图',
+    view_query: '查询并配置视图',
+    view_explore: '探索视图',
+    view_export: '导出视图数据',
+    dashboard_control: '控制仪表盘',
+    form_inspect: '查看当前表单',
+    form_prefill: '预填表单草稿',
+    view_manage: '管理视图与仪表盘',
+    form_submit: '提交当前表单',
+    view_run_action: '执行记录操作',
+  };
 
   it('preserves default English titles when locale and textWords are omitted or locale is en', () => {
     expect(titleMap(createAllViewEngineTools())).toEqual(EXPECTED_EN_TITLES);
@@ -104,27 +115,13 @@ describe('createViewEngineTools localization, textWords derivation & toolTitles 
 
   it('returns consistent zh-CN titles for all 12 view-engine tools when locale is zh-CN', () => {
     const tools = createAllViewEngineTools({ locale: 'zh-CN' });
-    expect(titleMap(tools)).toEqual(ZH_CN_VIEW_ENGINE_TOOL_TITLES);
-    expect(titleMap(tools)).toEqual({
-      catalog_discover: '发现目录与结构',
-      field_lookup_values: '查询字段候选项',
-      view_inspect: '查看当前视图',
-      view_query: '查询并配置视图',
-      view_explore: '探索视图',
-      view_export: '导出视图数据',
-      dashboard_control: '控制仪表盘',
-      form_inspect: '查看当前表单',
-      form_prefill: '预填表单草稿',
-      view_manage: '管理视图与仪表盘',
-      form_submit: '提交当前表单',
-      view_run_action: '执行记录操作',
-    });
+    expect(titleMap(tools)).toEqual(EXPECTED_ZH_TITLES);
   });
 
   it('derives zh-CN automatically from zhCN or custom Chinese textWords and respects explicit overrides', () => {
     // Direct zhCN wording map
     expect(titleMap(createAllViewEngineTools({ textWords: zhCN }))).toEqual(
-      ZH_CN_VIEW_ENGINE_TOOL_TITLES,
+      EXPECTED_ZH_TITLES,
     );
 
     // Custom partial Chinese textWords
@@ -134,14 +131,14 @@ describe('createViewEngineTools localization, textWords derivation & toolTitles 
           textWords: { 'orders.title': '订单管理', missing: undefined },
         }),
       ),
-    ).toEqual(ZH_CN_VIEW_ENGINE_TOOL_TITLES);
+    ).toEqual(EXPECTED_ZH_TITLES);
 
     // Host context textWords fallback when options.textWords is omitted
     const hostRegistry = createViewToolRegistry();
     hostRegistry.setHostContext({ textWords: zhCN });
     expect(
       titleMap(createAllViewEngineTools({ registry: hostRegistry })),
-    ).toEqual(ZH_CN_VIEW_ENGINE_TOOL_TITLES);
+    ).toEqual(EXPECTED_ZH_TITLES);
 
     // Explicit English options.textWords overrides Chinese host context
     expect(
@@ -197,29 +194,9 @@ describe('createViewEngineTools localization, textWords derivation & toolTitles 
       },
     });
     expect(titleMap(zhCustom)).toEqual({
-      ...ZH_CN_VIEW_ENGINE_TOOL_TITLES,
+      ...EXPECTED_ZH_TITLES,
       view_inspect: '查看订单列表',
     });
-
-    expect(
-      resolveViewEngineToolTitle('toString', 'Default Title', 'en', {}),
-    ).toBe('Default Title');
-    expect(
-      resolveViewEngineToolTitle('custom_tool', 'Custom Tool', 'zh-CN'),
-    ).toBe('Custom Tool');
-
-    const syntheticTool: WowTool = {
-      name: 'custom_tool',
-      title: 'Custom Tool',
-      description: 'desc',
-      domain: 'view',
-      safety: 'read',
-      parameters: { type: 'object' },
-      execute: () => ({ ok: true }),
-    };
-    expect(localizeViewEngineTools([syntheticTool], 'zh-CN')[0]).toBe(
-      syntheticTool,
-    );
   });
 
   it('localizes view_manage confirmation prompts in zh-CN', async () => {

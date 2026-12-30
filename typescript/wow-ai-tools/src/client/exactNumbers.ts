@@ -307,7 +307,7 @@ export function sentNumbers(
 }
 
 /** Why the JSON number at `path`, which takes `what`, a whole number or not, is not sent. */
-function roundedIssue(
+export function roundedIssue(
   path: string,
   whole: boolean,
   what = 'an exact number',
@@ -324,7 +324,7 @@ function asTextIssue(path: string, what: string): string {
 }
 
 /** Whether `value` is a whole number a double may not have held: it may have been another. */
-function isWide(value: number): boolean {
+export function isWide(value: number): boolean {
   return Number.isInteger(value) && !Number.isSafeInteger(value);
 }
 

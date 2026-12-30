@@ -15,13 +15,8 @@ import {
   visibleText,
   type ToolConfirmationLine,
   type ToolConfirmationPrompt,
-  type WowTool,
 } from '../core/contract.js';
-import {
-  localizeTools,
-  resolveToolTitle,
-  type ToolLocale,
-} from '../core/approval.js';
+import type { ToolLocale, ToolTitles } from '../core/approval.js';
 import type { ViewScope } from '@ahoo-wang/wow-view-engine';
 import type { FormMode, WorkbenchActionPlace } from './types.js';
 
@@ -29,21 +24,33 @@ export type { ToolLocale };
 
 const CJK_CHAR_RE = /[\u4e00-\u9fff]/;
 
-/** Built-in Simplified Chinese titles for all 12 `@ahoo-wang/wow-ai-tools/view` tools. */
-export const ZH_CN_VIEW_ENGINE_TOOL_TITLES: Readonly<Record<string, string>> = {
-  catalog_discover: '发现目录与结构',
-  field_lookup_values: '查询字段候选项',
-  view_inspect: '查看当前视图',
-  view_query: '查询并配置视图',
-  view_explore: '探索视图',
-  view_export: '导出视图数据',
-  dashboard_control: '控制仪表盘',
-  form_inspect: '查看当前表单',
-  form_prefill: '预填表单草稿',
-  view_manage: '管理视图与仪表盘',
-  form_submit: '提交当前表单',
-  view_run_action: '执行记录操作',
-};
+/** The titles of the tools of `@ahoo-wang/wow-ai-tools/view`. */
+export const VIEW_TOOL_TITLES = {
+  catalog_discover: {
+    en: 'Discover Catalog & Schemas',
+    'zh-CN': '发现目录与结构',
+  },
+  field_lookup_values: {
+    en: 'Lookup Field Options & Values',
+    'zh-CN': '查询字段候选项',
+  },
+  view_inspect: { en: 'Inspect Active View', 'zh-CN': '查看当前视图' },
+  view_query: {
+    en: 'Query & Configure Active View',
+    'zh-CN': '查询并配置视图',
+  },
+  view_explore: { en: 'Explore & Drill Views', 'zh-CN': '探索视图' },
+  view_export: { en: 'Export View Data', 'zh-CN': '导出视图数据' },
+  dashboard_control: { en: 'Control Dashboard', 'zh-CN': '控制仪表盘' },
+  form_inspect: { en: 'Inspect Active Form', 'zh-CN': '查看当前表单' },
+  form_prefill: { en: 'Prefill Active Form Draft', 'zh-CN': '预填表单草稿' },
+  view_manage: {
+    en: 'Manage Saved Views & Dashboards',
+    'zh-CN': '管理视图与仪表盘',
+  },
+  form_submit: { en: 'Submit Active Form', 'zh-CN': '提交当前表单' },
+  view_run_action: { en: 'Run Record Action', 'zh-CN': '执行记录操作' },
+} as const satisfies ToolTitles<string>;
 
 const ZH_CN_MANAGE_ACTIONS: Readonly<Record<string, string>> = {
   save: '保存',
@@ -100,36 +107,6 @@ export function resolveViewEngineToolLocale(
   if (locale !== undefined) return locale;
   const words = textWords ?? hostTextWords;
   return hasChineseTextWords(words) ? 'zh-CN' : 'en';
-}
-
-/** Resolves a tool's display title with custom override > built-in locale > default precedence. */
-export function resolveViewEngineToolTitle(
-  toolName: string,
-  defaultTitle: string,
-  locale: ToolLocale,
-  toolTitles?: Readonly<Partial<Record<string, string>>>,
-): string {
-  return resolveToolTitle(
-    toolName,
-    defaultTitle,
-    locale,
-    ZH_CN_VIEW_ENGINE_TOOL_TITLES,
-    toolTitles,
-  );
-}
-
-/** Applies locale and per-tool custom title overrides to a view-engine tool list. */
-export function localizeViewEngineTools(
-  tools: readonly WowTool[],
-  locale: ToolLocale,
-  toolTitles?: Readonly<Partial<Record<string, string>>>,
-): readonly WowTool[] {
-  return localizeTools(
-    tools,
-    locale,
-    ZH_CN_VIEW_ENGINE_TOOL_TITLES,
-    toolTitles,
-  );
 }
 
 /**

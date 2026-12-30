@@ -575,6 +575,10 @@ export interface ExportCsvPayload {
   readonly truncated: boolean;
   /** Whether records changed while pages were fetched, so some rows may be missing. */
   readonly changed?: boolean;
+  /** The group limit the rows reached: there may be more groups, which could not be told. */
+  readonly atLimit?: number;
+  /** Whether the source leaves out groups with too few records, so some may be missing. */
+  readonly hidesGroups?: boolean;
 }
 
 /**

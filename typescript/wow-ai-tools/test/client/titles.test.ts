@@ -14,8 +14,7 @@
 import { describe, expect, it } from 'vitest';
 import type { CommandFormOpener, WowTool } from '../../src/core/contract.js';
 import { createWowClientTools } from '../../src/client.js';
-import { localizeTools, resolveToolTitle } from '../../src/core/approval.js';
-import { ZH_CN_CLIENT_TOOL_TITLES } from '../../src/client/titles.js';
+import { toolTitleOf, type ToolLocale } from '../../src/core/approval.js';
 import { testFetcher } from '../fixtures/fetchStub.js';
 import { TEST_MANIFEST } from './fixtures.js';
 
@@ -58,6 +57,13 @@ describe('createWowClientTools localization & toolTitles overrides', () => {
     wow_command_execute: 'Execute Wow Command',
     wow_service_route: 'Call Wow Service Route',
   };
+  const EXPECTED_ZH_TITLES = {
+    catalog_discover: '发现服务目录',
+    wow_query: '查询业务数据',
+    wow_aggregate: '执行聚合分析',
+    wow_command_execute: '执行业务命令',
+    wow_service_route: '调用服务路由',
+  };
 
   it('keeps default English titles unchanged when locale and toolTitles are omitted or locale is en', () => {
     expect(titleMap(createAllClientTools())).toEqual(EXPECTED_EN_TITLES);
@@ -68,14 +74,7 @@ describe('createWowClientTools localization & toolTitles overrides', () => {
 
   it('returns consistent zh-CN titles for all wow-client tools when locale is zh-CN', () => {
     const tools = createAllClientTools({ locale: 'zh-CN' });
-    expect(titleMap(tools)).toEqual(ZH_CN_CLIENT_TOOL_TITLES);
-    expect(titleMap(tools)).toEqual({
-      catalog_discover: '发现服务目录',
-      wow_query: '查询业务数据',
-      wow_aggregate: '执行聚合分析',
-      wow_command_execute: '执行业务命令',
-      wow_service_route: '调用服务路由',
-    });
+    expect(titleMap(tools)).toEqual(EXPECTED_ZH_TITLES);
   });
 
   it('applies toolTitles overrides over both en and zh-CN and ignores blank/whitespace/undefined/inherited values', () => {
@@ -103,46 +102,37 @@ describe('createWowClientTools localization & toolTitles overrides', () => {
       },
     });
     expect(titleMap(zhOverridden)).toEqual({
-      ...ZH_CN_CLIENT_TOOL_TITLES,
+      ...EXPECTED_ZH_TITLES,
       wow_query: '查询客户订单',
     });
 
-    // Prototype properties must never act as custom title overrides
+    // What every object inherits is no title of the host's.
     expect(
-      resolveToolTitle(
+      toolTitleOf(
+        { toString: { en: 'Default Title', 'zh-CN': '默认标题' } },
         'toString',
-        'Default Title',
-        'en',
-        ZH_CN_CLIENT_TOOL_TITLES,
-        {},
+        { locale: 'zh-CN', toolTitles: {} },
       ),
-    ).toBe('Default Title');
-    // Unknown tool names fall back to defaultTitle even in zh-CN
-    expect(
-      resolveToolTitle(
-        'custom_tool',
-        'Custom Tool',
-        'zh-CN',
-        ZH_CN_CLIENT_TOOL_TITLES,
-      ),
-    ).toBe('Custom Tool');
-
-    const syntheticTool: WowTool = {
-      name: 'custom_tool',
-      title: 'Custom Tool',
-      description: 'desc',
-      domain: 'wow',
-      safety: 'read',
-      parameters: { type: 'object' },
-      execute: () => ({ ok: true }),
-    };
-    const untouched = localizeTools(
-      [syntheticTool],
-      'zh-CN',
-      ZH_CN_CLIENT_TOOL_TITLES,
-    );
-    expect(untouched[0]).toBe(syntheticTool);
+    ).toBe('默认标题');
   });
+
+  it.each(['en-US', 'zh', '', 'toString', '__proto__', null])(
+    'falls back to the English titles for the locale %j, which a host of plain JavaScript may pass',
+    untyped => {
+      const locale = untyped as unknown as ToolLocale;
+      expect(titleMap(createAllClientTools({ locale }))).toEqual(
+        EXPECTED_EN_TITLES,
+      );
+      const titles = { wow_query: { en: 'Query', 'zh-CN': '查询' } };
+      expect(toolTitleOf(titles, 'wow_query', { locale })).toBe('Query');
+      expect(
+        toolTitleOf(titles, 'wow_query', {
+          locale,
+          toolTitles: { wow_query: 'Ours' },
+        }),
+      ).toBe('Ours');
+    },
+  );
 
   it('localizes wow_command_execute confirmation prompts in zh-CN (unavailable, open-form, and direct execute)', async () => {
     const opener: CommandFormOpener = {

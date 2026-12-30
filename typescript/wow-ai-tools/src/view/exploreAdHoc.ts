@@ -12,8 +12,8 @@
  */
 
 import type { ToolJsonObject } from '../core/contract.js';
-import { GROUPS_HIDDEN } from '../core/groupsHidden.js';
 import type {
+  AnalysisViewConfig,
   AnalysisViewRuntime,
   DataViewConfig,
   DataViewDefinition,
@@ -23,6 +23,7 @@ import type {
 } from '@ahoo-wang/wow-view-engine';
 import {
   definitionOnceDescribed,
+  drawnResultIssues,
   validateDataConfig,
 } from '@ahoo-wang/wow-view-engine/spi';
 import type { ViewEngine, ViewRuntime } from '@ahoo-wang/wow-view-engine';
@@ -38,7 +39,12 @@ import {
   resolveAnalysisLabelFields,
   WORKBENCH_RESOLVE_LABELS_WARNING,
 } from './resolveLabels.js';
-import { ABORTED_HINT, toolError, toToolJsonObject } from './text.js';
+import {
+  ABORTED_HINT,
+  summarizeIssues,
+  toolError,
+  toToolJsonObject,
+} from './text.js';
 import { mapFilterAcross } from '@ahoo-wang/wow-view-engine/spi';
 import { boardScopeOnto } from './boardScope.js';
 import {
@@ -52,8 +58,15 @@ import {
 } from './carriedScope.js';
 import { underCurrentNames } from './definitionFields.js';
 import {
+  analysisIssuesShown,
+  analysisMarks,
+  answerWarnings,
+  resultIssueWarnings,
+} from './inspectAnalysis.js';
+import {
   isClosedKanban,
   isSensitiveKanban,
+  pagingWarnings,
   recordPagingOf,
 } from './inspectRecord.js';
 import { withheldInAnswer } from './projectedView.js';
@@ -226,6 +239,12 @@ export async function handleOpenAdHoc(
     if (failure) return failure;
     const settled = outcome.state;
     const data = settled.result?.data;
+    // Said here in full: this answer is open in no view that could be
+    // inspected for what it lacks.
+    const told =
+      config.kind === 'record'
+        ? recordAnswer(dataRuntime as RecordViewRuntime)
+        : analysisAnswer(dataRuntime as AnalysisViewRuntime, config);
     const labelFields: Record<string, unknown> =
       resolveLabels && config.kind === 'analysis' && data?.kind === 'analysis'
         ? await resolveAnalysisLabelFields(
@@ -240,48 +259,83 @@ export async function handleOpenAdHoc(
             },
           )
         : {};
-    const closedKanban =
-      config.kind === 'record' &&
-      isClosedKanban(dataRuntime as RecordViewRuntime);
+    const warnings = [
+      ...told.warnings,
+      ...((labelFields.warnings as readonly string[] | undefined) ?? []),
+    ];
     return toToolJsonObject({
       ...basePayload,
       displayedInWorkbench: false,
       queryStatus: settled.query.status,
       ...(settled.query.error ? { queryError: settled.query.error.code } : {}),
-      rowCount: data && !closedKanban ? data.view.rows.length : 0,
-      ...(config.kind === 'record'
-        ? { paging: recordPagingOf(dataRuntime as RecordViewRuntime) }
-        : {}),
-      ...(data?.kind === 'analysis' && config.kind === 'analysis'
-        ? {
-            truncated: data.view.truncated,
-            atLimit: data.view.atLimit ?? null,
-            insights: chartInsightsShown(
-              data.view.chart,
-              config,
-              withheldInAnswer(dataRuntime as AnalysisViewRuntime)
-                .withholdsAlias,
-              // None: a scope the board withholds is not carried here.
-              undefined,
-            ),
-          }
-        : {}),
+      ...told.answer,
       ...labelFields,
-      // Said here: this answer is open in no view that could be inspected.
-      ...(data?.kind === 'analysis' && data.view.hidesGroups
-        ? {
-            hidesGroups: true,
-            warnings: [
-              GROUPS_HIDDEN,
-              ...((labelFields.warnings as readonly string[] | undefined) ??
-                []),
-            ],
-          }
-        : {}),
+      ...(warnings.length > 0 ? { warnings } : {}),
     });
   } finally {
     engine.close(runtime);
   }
+}
+
+/** What a headless answer holds, and what it is told with. */
+interface HeadlessAnswer {
+  readonly answer: Readonly<Record<string, unknown>>;
+  readonly warnings: readonly string[];
+}
+
+/** A record question's answer: of a closed kanban, neither rows nor paging. */
+function recordAnswer(runtime: RecordViewRuntime): HeadlessAnswer {
+  const snap = runtime.getSnapshot();
+  const paging = recordPagingOf(runtime);
+  const issues = drawnResultIssues(snap);
+  return {
+    answer: {
+      rowCount:
+        snap.result && !isClosedKanban(runtime)
+          ? snap.result.data.view.rows.length
+          : 0,
+      paging,
+      resultIssues: summarizeIssues(issues),
+    },
+    warnings: [
+      ...pagingWarnings(paging),
+      ...resultIssueWarnings('Record', issues.length, 'resultIssues'),
+    ],
+  };
+}
+
+/** An analysis's answer: its marks, its insights and its own issues. */
+function analysisAnswer(
+  runtime: AnalysisViewRuntime,
+  config: AnalysisViewConfig,
+): HeadlessAnswer {
+  const snap = runtime.getSnapshot();
+  const view =
+    snap.result?.data.kind === 'analysis' ? snap.result.data.view : null;
+  const issues = drawnResultIssues(snap);
+  const { withholdsAlias } = withheldInAnswer(runtime);
+  return {
+    answer: {
+      rowCount: view?.rows.length ?? 0,
+      // As no board's answer: a scope the board withholds is not carried here.
+      ...(view
+        ? {
+            ...analysisMarks(view, withholdsAlias, undefined),
+            insights: chartInsightsShown(
+              view.chart,
+              config,
+              withholdsAlias,
+              undefined,
+            ),
+          }
+        : {}),
+      resultIssues: analysisIssuesShown(issues),
+    },
+    warnings: [
+      ...(view ? answerWarnings(view, { changedBy: 'in adHoc.config' }) : []),
+      ...resultIssueWarnings('Analysis', issues.length, 'resultIssues'),
+    ],
+  };
 }
 
 /**

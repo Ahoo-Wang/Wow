@@ -30,9 +30,8 @@ import {
 import { createWowCommandTool } from './command.js';
 import { createWowQueryTool } from './query.js';
 import { createWowServiceRouteTool } from './route.js';
-import { localizeTools, type ToolLocale } from '../core/approval.js';
+import type { ToolTitleOptions } from '../core/approval.js';
 import { ServiceRegistry } from './serviceRegistry.js';
-import { ZH_CN_CLIENT_TOOL_TITLES } from './titles.js';
 import type {
   CreateWowClientToolsOptions,
   WowCatalogProviderOptions,
@@ -54,7 +53,10 @@ export function createWowClientTools(
   options: CreateWowClientToolsOptions,
 ): readonly WowTool[] {
   const profile: ToolProfile = options.profile ?? 'full';
-  const locale: ToolLocale = options.locale ?? 'en';
+  const titles: ToolTitleOptions = {
+    locale: options.locale,
+    toolTitles: options.toolTitles,
+  };
   const registry = new ServiceRegistry(
     options.services,
     options.defaultService,
@@ -63,7 +65,7 @@ export function createWowClientTools(
 
   if (options.includeCatalogTool === true) {
     const provider = buildWowCatalogProvider(registry, options);
-    tools.push(createCatalogDiscoverTool(provider));
+    tools.push(createCatalogDiscoverTool(provider, titles));
   }
 
   tools.push(
@@ -71,6 +73,7 @@ export function createWowClientTools(
       maxOutputBytes: options.maxOutputBytes,
       queryLimits: options.queryLimits,
       canAccess: options.canAccess,
+      ...titles,
     }),
   );
 
@@ -79,6 +82,7 @@ export function createWowClientTools(
       maxOutputBytes: options.maxOutputBytes,
       resolveDefinitionId: options.resolveDefinitionId,
       canAccess: options.canAccess,
+      ...titles,
     }),
   );
 
@@ -88,7 +92,7 @@ export function createWowClientTools(
         confirmationTtlMs: options.confirmationTtlMs,
         now: options.now,
         canAccess: options.canAccess,
-        locale,
+        ...titles,
       }),
     );
   }
@@ -100,17 +104,12 @@ export function createWowClientTools(
         confirmationTtlMs: options.confirmationTtlMs,
         now: options.now,
         canAccess: options.canAccess,
-        locale,
+        ...titles,
       }),
     );
   }
 
-  return localizeTools(
-    tools,
-    locale,
-    ZH_CN_CLIENT_TOOL_TITLES,
-    options.toolTitles,
-  );
+  return tools;
 }
 
 export {

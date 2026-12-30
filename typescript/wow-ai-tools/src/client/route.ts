@@ -16,6 +16,7 @@ import {
   type ServiceRouteNumbers,
   ServiceRoutes,
 } from '@ahoo-wang/wow-client/routes';
+import { toolTitleOf, type ToolTitleOptions } from '../core/approval.js';
 import {
   DEFAULT_MAX_OUTPUT_BYTES,
   jsonByteLength,
@@ -71,6 +72,7 @@ import { SentWrites } from './sentWrites.js';
 import {
   buildRouteConfirmationPrompt,
   buildRouteUnavailablePrompt,
+  CLIENT_TOOL_TITLES,
   type ToolLocale,
 } from './titles.js';
 import type { WowCatalogAccessSubject, WowRoutePolicy } from './types.js';
@@ -105,12 +107,11 @@ type FrozenRoute = Omit<RouteConfirmationSnapshot, 'shownAt'>;
 export function createWowServiceRouteTool(
   registry: ServiceRegistry,
   policy: WowRoutePolicy,
-  options?: {
+  options?: ToolTitleOptions & {
     readonly maxOutputBytes?: number;
     readonly confirmationTtlMs?: number;
     readonly now?: () => number;
     readonly canAccess?: (subject: WowCatalogAccessSubject) => boolean;
-    readonly locale?: ToolLocale;
   },
 ): WowTool {
   const maxBytes = options?.maxOutputBytes ?? DEFAULT_MAX_OUTPUT_BYTES;
@@ -375,7 +376,7 @@ export function createWowServiceRouteTool(
 
   return defineConfirmedTool<ToolJsonObject, ValidatedRoute, FrozenRoute>({
     name: 'wow_service_route',
-    title: 'Call Wow Service Route',
+    title: toolTitleOf(CLIENT_TOOL_TITLES, 'wow_service_route', options),
     description:
       'Call an allowlisted custom Wow service route declared in the Manifest via ServiceRoutes.call with explicit user confirmation.',
     domain: 'wow',

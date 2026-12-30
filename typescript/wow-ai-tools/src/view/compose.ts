@@ -44,6 +44,7 @@ import { definitionOnceDescribed } from '@ahoo-wang/wow-view-engine/spi';
 import type { CreateViewEngineToolsOptions } from './types.js';
 import { applyOutputBudget, DEFAULT_MAX_OUTPUT_BYTES } from '../core/budget.js';
 import { innerElementScope } from '../core/elementScope.js';
+import { ownValue } from '../core/ownKeys.js';
 import { collectDefinitionFields, currentPath } from './definitionFields.js';
 import { findLookupEngine } from './lookupOptions.js';
 import {
@@ -51,6 +52,7 @@ import {
   resolveGroupLabelsForDefinition,
 } from './resolveLabels.js';
 import { buildTextResolver, isRecordObject, toToolJsonObject } from './text.js';
+import { resolveViewEngineToolLocale } from './titles.js';
 
 /**
  * Structured telemetry event emitted per tool invocation (re-exported from
@@ -93,7 +95,9 @@ export interface ComposeWowToolsOptions {
   /**
    * Optional shared locale propagated to both `viewEngine` (unless
    * `viewEngine.locale` is explicitly provided) and `wowClient` (unless
-   * `wowClient.locale` is explicitly provided).
+   * `wowClient.locale` is explicitly provided). When omitted, `wowClient`
+   * speaks the language of the `viewEngine` tools, as `viewEngine.locale` or
+   * their words tell it.
    */
   readonly locale?: 'zh-CN' | 'en';
   /**
@@ -310,7 +314,11 @@ function wrapAggregateWithResolveLabels(
       ...(tool.parameters.properties as ToolJsonObject),
       resolveLabels: {
         type: 'boolean',
-        description: RESOLVE_LABELS_DESCRIPTION[locale],
+        // As `toolTitleOf`: a host of plain JavaScript may ask for a language
+        // there is none in.
+        description:
+          ownValue(RESOLVE_LABELS_DESCRIPTION, locale) ??
+          RESOLVE_LABELS_DESCRIPTION.en,
       },
     },
   };
@@ -452,16 +460,25 @@ export function composeWowToolsWith(
 
   let wowClientTools: readonly WowTool[] = [];
   if (hasWowClient && options.wowClient) {
+    // Both toolsets speak one language, also where only the words of the view
+    // engine's tools tell which.
+    const locale =
+      options.wowClient.locale ??
+      options.locale ??
+      (options.viewEngine === undefined
+        ? 'en'
+        : resolveViewEngineToolLocale(
+            options.viewEngine.locale,
+            options.viewEngine.textWords,
+            options.viewEngine.registry.getHostContext().textWords,
+          ));
     const wowClientOpts: CreateWowClientToolsOptions = {
       ...options.wowClient,
       ...(hasViewEngine ? { includeCatalogTool: false } : {}),
-      ...(options.wowClient.locale === undefined && options.locale !== undefined
-        ? { locale: options.locale }
-        : {}),
+      locale,
     };
     const rawClientTools = createWowClientTools(wowClientOpts);
     if (hasViewEngine && options.viewEngine) {
-      const aggregateLocale = wowClientOpts.locale ?? 'en';
       const viewEngineOpts = options.viewEngine;
       wowClientTools = rawClientTools.map(tool =>
         tool.name === 'wow_aggregate'
@@ -469,7 +486,7 @@ export function composeWowToolsWith(
               tool,
               viewEngineOpts,
               wowClientOpts,
-              aggregateLocale,
+              locale,
             )
           : tool,
       );

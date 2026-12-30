@@ -64,6 +64,15 @@ import {
 
 const MAX_SELECTION_KEYS = 50;
 
+/** What a record answer's paging is told with: a total that is not exact. */
+export function pagingWarnings(paging: RecordInspectPaging | null): string[] {
+  return paging?.mode === 'paged' &&
+    paging.total !== null &&
+    paging.exact === false
+    ? ['Total row count is approximate (exact: false).']
+    : [];
+}
+
 function collectRecordWarnings(params: {
   readonly queryStatus: 'idle' | 'loading' | 'success' | 'error';
   readonly queryErrorCode?: string;
@@ -87,13 +96,7 @@ function collectRecordWarnings(params: {
       `Record query failed (${params.queryErrorCode ?? 'error'}). Inspect queryError and adjust filters or sort with view_query.`,
     );
   }
-  if (
-    params.paging?.mode === 'paged' &&
-    params.paging.total !== null &&
-    params.paging.exact === false
-  ) {
-    warnings.push('Total row count is approximate (exact: false).');
-  }
+  warnings.push(...pagingWarnings(params.paging));
   if (params.rows?.truncated) {
     warnings.push(
       `Returned rows were capped at rowLimit (${params.rows.returnedCount} of ${params.rows.pageRowCount} on this page). Pass a higher rowLimit (up to 50) or narrow filters via view_query.`,

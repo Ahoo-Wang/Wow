@@ -17,6 +17,7 @@ import {
   type QueryModelDescriptor,
 } from '@ahoo-wang/wow-client/dsl';
 import { fieldLookupOf } from '@ahoo-wang/wow-client/spi';
+import { toolTitleOf, type ToolTitleOptions } from '../core/approval.js';
 import { DEFAULT_MAX_OUTPUT_BYTES, toToolJsonValue } from '../core/budget.js';
 import type {
   ToolJsonObject,
@@ -35,6 +36,7 @@ import {
 } from './descriptorValidation.js';
 import { enrichClientError } from './errorHints.js';
 import { isNonBlankString } from './fieldLookup.js';
+import { filterNumberRefusal } from './operandNumbers.js';
 import { executeModelQueryMode } from './queryCollectionModes.js';
 import {
   checkStateOptionsBounds,
@@ -60,6 +62,7 @@ import {
   type ServiceRegistry,
   toolError,
 } from './serviceRegistry.js';
+import { CLIENT_TOOL_TITLES } from './titles.js';
 import type {
   WowCatalogAccessSubject,
   WowModelTarget,
@@ -151,7 +154,7 @@ function queryNullOptions(mode: unknown): {
 
 export function createWowQueryTool(
   registry: ServiceRegistry,
-  options?: {
+  options?: ToolTitleOptions & {
     readonly maxOutputBytes?: number;
     readonly queryLimits?: WowQueryLimits;
     readonly canAccess?: (subject: WowCatalogAccessSubject) => boolean;
@@ -166,7 +169,7 @@ export function createWowQueryTool(
 
   return {
     name: 'wow_query',
-    title: 'Query Wow Data',
+    title: toolTitleOf(CLIENT_TOOL_TITLES, 'wow_query', options),
     description:
       'Read-only Wow queries across snapshots, event streams, datasets, aggregate state, and state traces using V10 FilterExpression and descriptor validation.',
     domain: 'wow',
@@ -352,6 +355,9 @@ export function createWowQueryTool(
               model,
             );
           }
+          const refusal = filterNumberRefusal(args.filter, lookup);
+          if (refusal !== undefined)
+            return withUncheckedWarning(refusal, model);
         }
 
         const effectiveFilter = foldDeletionFilter(

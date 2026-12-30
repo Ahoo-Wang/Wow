@@ -11,11 +11,13 @@
  * limitations under the License.
  */
 
+import { toolTitleOf, type ToolTitleOptions } from '../core/approval.js';
 import type {
   ToolJsonObject,
   ToolSchemaObject,
   WowTool,
 } from '../core/contract.js';
+import { VIEW_TOOL_TITLES } from './titles.js';
 import type { ViewToolRegistry } from './types.js';
 import { applyOutputBudget, DEFAULT_MAX_OUTPUT_BYTES } from '../core/budget.js';
 import {
@@ -50,7 +52,7 @@ const FORM_INSPECT_SCHEMA: ToolSchemaObject = {
   },
 };
 
-export interface InspectFormDeps {
+export interface InspectFormDeps extends ToolTitleOptions {
   readonly registry: ViewToolRegistry;
   readonly maxOutputBytes?: number;
 }
@@ -61,7 +63,7 @@ export function createFormInspectTool(deps: InspectFormDeps): WowTool {
 
   return {
     name: 'form_inspect',
-    title: 'Inspect Active Form',
+    title: toolTitleOf(VIEW_TOOL_TITLES, 'form_inspect', deps),
     description:
       'Inspect the topmost open command form or action dialog: fields, constraints, options, current values, dirtyFields, and validation errors. Omitting formId safely probes current page state (returns ok: true with hasOpenForm: false when no form is open). Sensitive/secret fields are always redacted.',
     domain: 'form',

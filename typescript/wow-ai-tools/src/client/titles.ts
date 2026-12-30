@@ -16,18 +16,21 @@ import type {
   ToolConfirmationLine,
   ToolConfirmationPrompt,
 } from '../core/contract.js';
-import type { ToolLocale } from '../core/approval.js';
+import type { ToolLocale, ToolTitles } from '../core/approval.js';
 
 export type { ToolLocale };
 
-/** Built-in Simplified Chinese titles for `@ahoo-wang/wow-ai-tools/client`. */
-export const ZH_CN_CLIENT_TOOL_TITLES: Readonly<Record<string, string>> = {
-  catalog_discover: '发现服务目录',
-  wow_query: '查询业务数据',
-  wow_aggregate: '执行聚合分析',
-  wow_command_execute: '执行业务命令',
-  wow_service_route: '调用服务路由',
-};
+/** The titles of the tools of `@ahoo-wang/wow-ai-tools/client`. */
+export const CLIENT_TOOL_TITLES = {
+  catalog_discover: { en: 'Discover Wow Catalog', 'zh-CN': '发现服务目录' },
+  wow_query: { en: 'Query Wow Data', 'zh-CN': '查询业务数据' },
+  wow_aggregate: { en: 'Run Wow Aggregation', 'zh-CN': '执行聚合分析' },
+  wow_command_execute: { en: 'Execute Wow Command', 'zh-CN': '执行业务命令' },
+  wow_service_route: {
+    en: 'Call Wow Service Route',
+    'zh-CN': '调用服务路由',
+  },
+} as const satisfies ToolTitles<string>;
 
 /** Builds the localized error confirmation prompt when a command cannot be executed. */
 export function buildCommandUnavailablePrompt(
