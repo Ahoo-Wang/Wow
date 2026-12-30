@@ -101,6 +101,8 @@ object SwallowerRules {
         ("$RUNTIME/health/NodeHealth.kt" to "probe") to "recorded as a failed probe, the `stores` health",
         ("$RUNTIME/health/NodeLoops.kt" to "launchWorker") to "recorded as the loop's end, the node's liveness",
         ("$RUNTIME/health/RoundFailures.kt" to "attempt") to "kept, and thrown once the round's other parts are done",
+        ("$RUNTIME/ledger/LedgerPublisher.kt" to "sendResolutionIsolated") to
+            "kept in unsent for the next scan, whose round reports undelivered entries; fatals and caller cancellation rethrow",
         ("$RUNTIME/ledger/MaintenanceSkips.kt" to "parkedHere") to
             "the write is asked once more, and what that fails with is thrown",
         ("$RUNTIME/node/ContextStops.kt" to "failureOf") to "returned, and thrown once every part has stopped",
