@@ -247,17 +247,12 @@ class DatasetBffHardeningTest {
                 seen.assert().describedAs(mode).hasSize(2)
                 seen.forEach { headers ->
                     headers.getFirst("CoSec-Identity").assert().describedAs(mode).isEqualTo(expectedIdentity)
-                    headers.getFirst("X-Trace").assert().isEqualTo("t-1")
-                    headers.getFirst("X-Req-Hop").assert().isNull()
-                    headers.getFirst("Proxy-Connection").assert().isNull()
-                    headers.getFirst(HttpHeaders.CONNECTION).assert().isNull()
-                    headers.getFirst("Forwarded").assert().isNull()
-                    headers.getFirst("X-Forwarded-For").assert().isNull()
-                    headers.getFirst("X-Forwarded-Host").assert().isNull()
-                    headers.getFirst("X-Forwarded-Proto").assert().isNull()
-                    headers.getFirst("X-Forwarded-Port").assert().isNull()
-                    headers.getFirst("X-Forwarded-Prefix").assert().isNull()
-                    headers.getFirst("X-Forwarded-Custom").assert().isNull()
+                    headers.getFirst("traceparent").assert().isEqualTo(TRACEPARENT)
+                    // The relay's own HTTP client names itself; the caller's name stays here.
+                    headers.getFirst(HttpHeaders.USER_AGENT).assert().isNotEqualTo("spoofed-ua/1.0")
+                    STRIPPED_HEADERS.forEach { name ->
+                        headers.getFirst(name).assert().describedAs(name).isNull()
+                    }
                 }
             }
         }
@@ -267,7 +262,14 @@ class DatasetBffHardeningTest {
         listOf("/wow/dataset", "/api/datasets/ordering/wow/dataset/shop/orders/query").forEach { path ->
             val res = client.get().uri(path)
                 .header("CoSec-Identity", "id-1")
+                .header("traceparent", TRACEPARENT)
                 .header("X-Trace", "t-1")
+                .header(HttpHeaders.COOKIE, "session=secret-cookie")
+                .header("X-Real-IP", "198.51.100.9")
+                .header("X-Original-URL", "/admin")
+                .header("X-Rewrite-URL", "/internal")
+                .header("X-Remote-User", "root")
+                .header(HttpHeaders.USER_AGENT, "spoofed-ua/1.0")
                 .header(HttpHeaders.CONNECTION, "x-req-hop, , keep-alive")
                 .header("X-Req-Hop", "drop-req")
                 .header("Proxy-Connection", "keep-alive")
@@ -386,7 +388,82 @@ class DatasetBffHardeningTest {
         }
     }
 
+    @Test
+    fun `proxy and directory listing forward explicit allowlist headers and drop unlisted spoofable headers`() {
+        val seen = CopyOnWriteArrayList<HttpHeaders>()
+        val upstreamRoutes = RouterFunctions.route(
+            RequestPredicates.GET("/wow/dataset").or(RequestPredicates.POST("/wow/dataset/**")),
+        ) { request ->
+            seen += request.headers().asHttpHeaders()
+            ServerResponse.ok()
+                .contentType(MediaType.APPLICATION_JSON)
+                .bodyValue("""{"datasets":[]}""")
+        }
+        TestUpstreamServer(upstreamRoutes).use { upstream ->
+            val options = DatasetBffOptions(mapOf("ordering" to upstream.baseUri))
+            val client = WebTestClient.bindToRouterFunction(datasetBffRoutes(options)).build()
+
+            client.post().uri("/api/datasets/ordering/wow/dataset/shop/orders/query")
+                .header(HttpHeaders.AUTHORIZATION, "Bearer tok-1")
+                .header("CoSec-Device-Id", "dev-1")
+                .header("CoSec-Space-Id", "space-1")
+                .header("CoSec-Request-Id", "creq-1")
+                .header("Wow-Request-Id", "wreq-1")
+                .header(HttpHeaders.CONTENT_TYPE, MediaType.APPLICATION_JSON_VALUE)
+                .header(HttpHeaders.ACCEPT, MediaType.APPLICATION_JSON_VALUE)
+                .header(HttpHeaders.IF_NONE_MATCH, "\"v1\"")
+                .header("Last-Event-ID", "ev-7")
+                .header("traceparent", TRACEPARENT)
+                .header("tracestate", "vendor=1")
+                .header(HttpHeaders.COOKIE, "sid=secret")
+                .header("X-Real-IP", "10.0.0.9")
+                .header("X-Original-URL", "/secret")
+                .header("X-Rewrite-URL", "/secret")
+                .header("X-Remote-User", "admin")
+                .header("X-Custom-Header", "nope")
+                .bodyValue("""{"kind":"list"}""")
+                .exchange()
+                .expectStatus().isOk
+
+            val proxyHeaders = seen.single()
+            proxyHeaders.getFirst(HttpHeaders.AUTHORIZATION).assert().isEqualTo("Bearer tok-1")
+            proxyHeaders.getFirst("CoSec-Device-Id").assert().isEqualTo("dev-1")
+            proxyHeaders.getFirst("CoSec-Space-Id").assert().isEqualTo("space-1")
+            proxyHeaders.getFirst("CoSec-Request-Id").assert().isEqualTo("creq-1")
+            proxyHeaders.getFirst("Wow-Request-Id").assert().isEqualTo("wreq-1")
+            proxyHeaders.getFirst(HttpHeaders.CONTENT_TYPE).assert().isEqualTo(MediaType.APPLICATION_JSON_VALUE)
+            proxyHeaders.getFirst(HttpHeaders.ACCEPT).assert().isEqualTo(MediaType.APPLICATION_JSON_VALUE)
+            proxyHeaders.getFirst(HttpHeaders.IF_NONE_MATCH).assert().isEqualTo("\"v1\"")
+            proxyHeaders.getFirst("Last-Event-ID").assert().isEqualTo("ev-7")
+            proxyHeaders.getFirst("traceparent").assert().isEqualTo(TRACEPARENT)
+            proxyHeaders.getFirst("tracestate").assert().isEqualTo("vendor=1")
+            listOf("Cookie", "X-Real-IP", "X-Original-URL", "X-Rewrite-URL", "X-Remote-User", "X-Custom-Header")
+                .forEach { forbidden ->
+                    proxyHeaders.getFirst(forbidden).assert().describedAs(forbidden).isNull()
+                }
+        }
+    }
+
     private companion object {
         const val MARKER = "SECRETTOKEN4711"
+        const val TRACEPARENT = "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01"
+        val STRIPPED_HEADERS = listOf(
+            "X-Trace",
+            "Cookie",
+            "X-Real-IP",
+            "X-Original-URL",
+            "X-Rewrite-URL",
+            "X-Remote-User",
+            "X-Req-Hop",
+            "Proxy-Connection",
+            HttpHeaders.CONNECTION,
+            "Forwarded",
+            "X-Forwarded-For",
+            "X-Forwarded-Host",
+            "X-Forwarded-Proto",
+            "X-Forwarded-Port",
+            "X-Forwarded-Prefix",
+            "X-Forwarded-Custom",
+        )
     }
 }

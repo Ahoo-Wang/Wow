@@ -103,7 +103,10 @@ class OpsConfiguration {
     @Bean
     fun opsReaderRole(): ReadAuthorizer = ReaderRole()
 
-    /** Who reads the ops context's own service routes (such as `GET /ops/topology-reads`): [OpsRoles.READERS]. */
+    /**
+     * Who calls the service routes this service serves, the ops context's own (such as `GET /ops/topology-reads`) and
+     * the framework's (`GET /wow/ops/subscriptions`): [OpsRoles.READERS].
+     */
     @Bean
     fun opsRouteAuthorizer(): ServiceRouteAuthorizer = OpsRouteAuthorizer()
 

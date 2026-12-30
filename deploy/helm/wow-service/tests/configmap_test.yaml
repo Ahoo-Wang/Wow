@@ -28,13 +28,188 @@ tests:
             WOW_SUBSCRIPTION_STOPTIMEOUT: 10s
 
   # The statement is the operator's to make (#8456): the chart writes it only once onlyGateway says so.
-  - it: states that only the gateway can reach the public port when the operator sets onlyGateway
+  - it: states that only the gateway can reach the public port and enables web-server forwarded strategy when onlyGateway is set
     set:
       networkPolicy.public.onlyGateway: true
     asserts:
       - equal:
           path: data.COSEC_PIPELINE_IDENTITY_ONLYGATEWAYCANREACH
           value: "true"
+      - equal:
+          path: data.SERVER_REQUEST_HEADER_FORWARDED_STRATEGY
+          value: web-server
+
+  - it: omits SERVER_REQUEST_HEADER_FORWARDED_STRATEGY when config already sets it or the deprecated key under any spelling
+    set:
+      networkPolicy.public.onlyGateway: true
+      config.server_request_header_forwarded_strategy: none
+    asserts:
+      - equal:
+          path: data.COSEC_PIPELINE_IDENTITY_ONLYGATEWAYCANREACH
+          value: "true"
+      - equal:
+          path: data.server_request_header_forwarded_strategy
+          value: none
+      - notExists:
+          path: data.SERVER_REQUEST_HEADER_FORWARDED_STRATEGY
+
+  - it: omits SERVER_REQUEST_HEADER_FORWARDED_STRATEGY when deprecated server.forward-headers-strategy is set in config, settings, or env
+    set:
+      networkPolicy.public.onlyGateway: true
+      settings.server.forward-headers-strategy: native
+    asserts:
+      - equal:
+          path: data.COSEC_PIPELINE_IDENTITY_ONLYGATEWAYCANREACH
+          value: "true"
+      - notExists:
+          path: data.SERVER_REQUEST_HEADER_FORWARDED_STRATEGY
+
+  - it: omits SERVER_REQUEST_HEADER_FORWARDED_STRATEGY when set in env
+    set:
+      networkPolicy.public.onlyGateway: true
+      env:
+        - name: SERVER_REQUEST_HEADER_FORWARDED_STRATEGY
+          value: none
+    asserts:
+      - equal:
+          path: data.COSEC_PIPELINE_IDENTITY_ONLYGATEWAYCANREACH
+          value: "true"
+      - notExists:
+          path: data.SERVER_REQUEST_HEADER_FORWARDED_STRATEGY
+
+  - it: omits SERVER_REQUEST_HEADER_FORWARDED_STRATEGY when settings set the strategy itself
+    set:
+      networkPolicy.public.onlyGateway: true
+      settings.server.request.header.forwarded.strategy: framework
+    asserts:
+      - equal:
+          path: data.COSEC_PIPELINE_IDENTITY_ONLYGATEWAYCANREACH
+          value: "true"
+      - notExists:
+          path: data.SERVER_REQUEST_HEADER_FORWARDED_STRATEGY
+
+  - it: omits SERVER_REQUEST_HEADER_FORWARDED_STRATEGY when config sets the deprecated key as an environment variable
+    set:
+      networkPolicy.public.onlyGateway: true
+      config.SERVER_FORWARDHEADERSSTRATEGY: native
+    asserts:
+      - equal:
+          path: data.SERVER_FORWARDHEADERSSTRATEGY
+          value: native
+      - notExists:
+          path: data.SERVER_REQUEST_HEADER_FORWARDED_STRATEGY
+
+  - it: omits SERVER_REQUEST_HEADER_FORWARDED_STRATEGY when env sets the deprecated key under a relaxed spelling
+    set:
+      networkPolicy.public.onlyGateway: true
+      env:
+        - name: SERVER_FORWARD_HEADERS_STRATEGY
+          value: native
+    asserts:
+      - equal:
+          path: data.COSEC_PIPELINE_IDENTITY_ONLYGATEWAYCANREACH
+          value: "true"
+      - notExists:
+          path: data.SERVER_REQUEST_HEADER_FORWARDED_STRATEGY
+
+  - it: keeps the forwarded strategy beside other server keys
+    set:
+      networkPolicy.public.onlyGateway: true
+      config.SERVER_MAXHTTPREQUESTHEADERSIZE: 16KB
+      settings.server.compression.enabled: true
+    asserts:
+      - equal:
+          path: data.SERVER_REQUEST_HEADER_FORWARDED_STRATEGY
+          value: web-server
+
+  - it: sets no forwarded strategy when config states the boundary itself
+    set:
+      networkPolicy.public.onlyGateway: true
+      config.COSEC_PIPELINE_IDENTITY_ONLYGATEWAYCANREACH: "true"
+    asserts:
+      - equal:
+          path: data.COSEC_PIPELINE_IDENTITY_ONLYGATEWAYCANREACH
+          value: "true"
+      - notExists:
+          path: data.SERVER_REQUEST_HEADER_FORWARDED_STRATEGY
+
+  - it: sets no forwarded strategy while onlyGateway is off
+    asserts:
+      - notExists:
+          path: data.SERVER_REQUEST_HEADER_FORWARDED_STRATEGY
+
+  - it: sets no forwarded strategy without the public NetworkPolicy
+    set:
+      networkPolicy.enabled: false
+      networkPolicy.public.onlyGateway: true
+    asserts:
+      - notExists:
+          path: data.SERVER_REQUEST_HEADER_FORWARDED_STRATEGY
+
+  - it: appends -XX:SoftMaxHeapSize when softMaxHeapSize is configured with ZGC
+    set:
+      javaOpts: -XX:+UseZGC -XX:MaxRAMPercentage=75.0 -XX:+ExitOnOutOfMemoryError
+      softMaxHeapSize: 640m
+    asserts:
+      - equal:
+          path: data.JAVA_OPTS
+          value: -XX:+UseZGC -XX:MaxRAMPercentage=75.0 -XX:+ExitOnOutOfMemoryError -XX:SoftMaxHeapSize=640m
+
+  - it: refuses softMaxHeapSize when javaOpts does not enable ZGC
+    set:
+      javaOpts: -XX:MaxRAMPercentage=75.0 -XX:+ExitOnOutOfMemoryError
+      softMaxHeapSize: 640m
+    asserts:
+      - failedTemplate:
+          errorPattern: "softMaxHeapSize is ZGC's: add -XX:\\+UseZGC to javaOpts"
+
+  - it: refuses softMaxHeapSize when javaOpts is empty
+    set:
+      javaOpts: ""
+      softMaxHeapSize: 640m
+    asserts:
+      - failedTemplate:
+          errorPattern: "softMaxHeapSize is ZGC's: add -XX:\\+UseZGC to javaOpts"
+
+  - it: refuses softMaxHeapSize when javaOpts turns ZGC off
+    set:
+      javaOpts: -XX:-UseZGC -XX:+ExitOnOutOfMemoryError
+      softMaxHeapSize: 640m
+    asserts:
+      - failedTemplate:
+          errorPattern: "softMaxHeapSize is ZGC's: add -XX:\\+UseZGC to javaOpts"
+
+  - it: refuses softMaxHeapSize when javaOpts already sets -XX:SoftMaxHeapSize
+    set:
+      javaOpts: -XX:+UseZGC -XX:SoftMaxHeapSize=512m -XX:+ExitOnOutOfMemoryError
+      softMaxHeapSize: 640m
+    asserts:
+      - failedTemplate:
+          errorPattern: "softMaxHeapSize and javaOpts both set -XX:SoftMaxHeapSize"
+
+  - it: refuses invalid softMaxHeapSize syntax via schema
+    set:
+      javaOpts: -XX:+UseZGC -XX:MaxRAMPercentage=75.0 -XX:+ExitOnOutOfMemoryError
+      softMaxHeapSize: 640Mi
+    asserts:
+      - failedTemplate:
+          errorPattern: "softMaxHeapSize"
+
+  - it: refuses a percentage as softMaxHeapSize via schema
+    set:
+      javaOpts: -XX:+UseZGC -XX:MaxRAMPercentage=75.0 -XX:+ExitOnOutOfMemoryError
+      softMaxHeapSize: 60%
+    asserts:
+      - failedTemplate:
+          errorPattern: "softMaxHeapSize.*does not match pattern"
+
+  - it: refuses a softMaxHeapSize without a unit via schema
+    set:
+      javaOpts: -XX:+UseZGC -XX:MaxRAMPercentage=75.0 -XX:+ExitOnOutOfMemoryError
+      softMaxHeapSize: "640"
+    asserts:
+      - failedTemplate:
+          errorPattern: "softMaxHeapSize.*does not match pattern"
 
   - it: states that only the gateway can reach the public port only while the public NetworkPolicy makes it true
     set:

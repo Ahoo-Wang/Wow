@@ -186,4 +186,62 @@ class DatasetBffRefusalTest {
         emptyTag.assert().isNotNull()
         listed(directory(401), ifNoneMatch = emptyTag).first.assert().isEqualTo(401)
     }
+
+    @Test
+    fun `degraded plus 403 answers 503 unavailable while degraded plus 401 plus 403 preserves 401`() {
+        val slow = RouterFunctions.route(RequestPredicates.GET("/wow/dataset")) {
+            Mono.delay(Duration.ofSeconds(5)).flatMap {
+                ServerResponse.ok().contentType(MediaType.APPLICATION_JSON).bodyValue("""{"datasets":[]}""")
+            }
+        }
+        val redirect = mapOf(HttpHeaders.LOCATION to listOf("/login"))
+
+        fun assertDegradedUnavailable(case: String, answer: Triple<Int, HttpHeaders, JsonNode>) {
+            val (status, headers, body) = answer
+            status.assert().describedAs(case).isEqualTo(503)
+            headers.contentType.toString().assert()
+                .describedAs(case)
+                .startsWith(MediaType.APPLICATION_PROBLEM_JSON_VALUE)
+            headers.getFirst(HttpHeaders.RETRY_AFTER).assert().describedAs(case).isNotNull()
+            headers.getFirst(HttpHeaders.WWW_AUTHENTICATE).assert().describedAs(case).isNull()
+            headers.eTag.assert().describedAs(case).isNull()
+            body["code"].stringValue().assert().describedAs(case).isEqualTo(FrameworkCodes.PEER_UNAVAILABLE)
+        }
+
+        assertDegradedUnavailable("403 + 500", listed(directory(403), directory(500)))
+        assertDegradedUnavailable("500 + 403 (no problem)", listed(directory(500), directory(403, problem = false)))
+        assertDegradedUnavailable("403 + 302", listed(directory(403), answer(302, MediaType.TEXT_HTML, "", redirect)))
+        assertDegradedUnavailable("403 + timeout", listed(directory(403), slow, timeout = Duration.ofMillis(200)))
+        withRefusingPort { port ->
+            assertDegradedUnavailable(
+                "403 + unreachable",
+                listed(directory(403), extra = mapOf("lost" to URI.create("http://127.0.0.1:$port"))),
+            )
+        }
+
+        // 401 + 403 + Degraded preserves 401 with WWW-Authenticate in either refusal order.
+        listOf(
+            "401 + 403 + 500" to listed(
+                directory(401, authenticate = "Bearer realm=\"wow\""),
+                directory(403),
+                directory(500),
+            ),
+            "403 + 401 + 500" to listed(
+                directory(403),
+                directory(401, authenticate = "Bearer realm=\"wow\""),
+                directory(500),
+            ),
+        ).forEach { (case, result) ->
+            val (status, headers, body) = result
+            status.assert().describedAs(case).isEqualTo(401)
+            headers.getFirst(HttpHeaders.WWW_AUTHENTICATE).assert().describedAs(case).isEqualTo("Bearer realm=\"wow\"")
+            body["code"].stringValue().assert().describedAs(case).isEqualTo("up.401")
+        }
+
+        // Green controls: 403 + 403 stays 403 (no degraded upstream).
+        listed(directory(403), directory(403)).let { (status, _, body) ->
+            status.assert().isEqualTo(403)
+            body["code"].stringValue().assert().isEqualTo("up.403")
+        }
+    }
 }

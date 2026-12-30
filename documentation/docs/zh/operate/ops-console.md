@@ -90,9 +90,10 @@ wow:
       roles: ops.operator, ops.viewer
 ```
 
-- **`ops.operator`：** 读取停放条目与拓扑、执行台账动作（重试/跳过/标记/调整规格）以及移除已下线上下文。
-- **`ops.viewer`：** 只读查看停放条目与拓扑。
-- **无角色或无效令牌：** 两者均无的主体所有查询返回 `403 wow.auth.forbidden`；令牌无效或过期返回 `401` 并退出登录。
+- **`ops.operator`：** 可读取 `ops.viewer` 能读取的一切，并可执行台账动作（重试/跳过/标记/调整规格）、移除已下线上下文；ops 服务自身[涉及所有租户的动作](./security#whole-service-actions)也只有它能执行。
+- **`ops.viewer`：** 只读查看停放条目、拓扑及其读取新鲜度（`GET /ops/topology-reads`），以及 ops 服务自身的订阅（`GET /wow/ops/subscriptions`）。
+- **跨作用域调用方：** 订阅视图与上述动作涉及所有租户，因此 `cosec` profile 也把这两个角色列入 `wow.cosec.cross-scope.roles`。这让 `ops.viewer` 能读取订阅，但不能执行那些动作：它们仍需 `ops.operator`。你在这里另加的跨作用域角色，单凭自身什么都读不到。
+- **无角色或无效令牌：** 两者均无的主体，所有读取、查询与服务路由都返回 `403 wow.auth.forbidden`；令牌无效或过期返回 `401` 并退出登录。
 
 **平台租户与内部命令安全边界：**
 

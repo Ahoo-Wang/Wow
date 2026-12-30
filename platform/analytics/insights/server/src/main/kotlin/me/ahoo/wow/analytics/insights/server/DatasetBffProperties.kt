@@ -30,9 +30,9 @@ class DatasetBffProperties {
      * `wow.bff.datasets.upstreams.ordering=http://ordering:8080`). When two upstreams serve the same dataset name, the
      * upstream listed first wins, of those that answered. `GET /wow/dataset` names each upstream that gave no listing in
      * the member `missing` of its answer, which then has no `ETag`; one that refused the caller (401, 403) is not named.
-     * When none lists, it answers the refusal, or `503 wow.peer.unavailable` when none refused the caller. An upstream
-     * is a service itself: the paths of another such BFF are not proxied. When empty, `GET /wow/dataset` serves an empty
-     * dataset list.
+     * When none lists, it answers 403 when every upstream refused the caller, one of them with 403, else 401 when one
+     * answered 401, and otherwise `503 wow.peer.unavailable`. An upstream is a service itself: the paths of another
+     * such BFF are not proxied. When empty, `GET /wow/dataset` serves an empty dataset list.
      */
     var upstreams: MutableMap<String, URI> = LinkedHashMap()
 

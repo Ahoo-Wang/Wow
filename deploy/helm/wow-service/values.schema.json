@@ -188,6 +188,11 @@
     "javaOpts": {
       "type": "string"
     },
+    "softMaxHeapSize": {
+      "type": "string",
+      "pattern": "^$|^[1-9][0-9]*[mMgG]$",
+      "description": "ZGC's soft heap limit as a JVM size (640m, 2g), at most the maximum heap; needs -XX:+UseZGC in javaOpts. Empty: not set."
+    },
     "envFrom": {
       "type": "array",
       "items": {
@@ -349,7 +354,7 @@
           "properties": {
             "onlyGateway": {
               "type": "boolean",
-              "description": "Whether the chart states to CoSec that only the gateway reaches the public port (COSEC_PIPELINE_IDENTITY_ONLYGATEWAYCANREACH), which a service in wow.cosec.mode: gateway needs to start. Off by default: set it true once networkPolicy.public.from admits the gateway's pods alone, the cluster's network plugin enforces NetworkPolicy and nothing reaches the pods around the pod network; the chart then refuses it where its own objects contradict it."
+              "description": "Whether the chart states to CoSec that only the gateway reaches the public port (COSEC_PIPELINE_IDENTITY_ONLYGATEWAYCANREACH), which a service in wow.cosec.mode: gateway needs to start. Off by default: set it true once networkPolicy.public.from admits the gateway's pods alone, the cluster's network plugin enforces NetworkPolicy and nothing reaches the pods around the pod network; the chart then refuses it where its own objects contradict it. With it the chart also sets SERVER_REQUEST_HEADER_FORWARDED_STRATEGY=web-server, unless config, settings or env set that key or the deprecated server.forward-headers-strategy: the gateway must overwrite the forwarded headers a client sends."
             },
             "gatewayNamespace": {
               "type": "string",
@@ -365,7 +370,8 @@
               "type": "array",
               "items": {
                 "type": "object"
-              }
+              },
+              "description": "Who reaches the public port: the gateway's pods by default. An empty list ([]) admits every source to it, with onlyGateway false alone; the internal port stays restricted. null is refused."
             }
           }
         },

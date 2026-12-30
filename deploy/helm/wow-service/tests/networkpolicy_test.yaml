@@ -102,20 +102,60 @@ tests:
       - hasDocuments:
           count: 0
 
-  - it: refuses a public port open to every pod
+  - it: admits every source to the public port when public.from is explicitly empty and onlyGateway is off, keeping internal isolation
     set:
+      networkPolicy.public.onlyGateway: false
+      networkPolicy.public.from: []
+    asserts:
+      - hasDocuments:
+          count: 2
+      - documentSelector:
+          path: metadata.name
+          value: eshop-basket-service-public
+        equal:
+          path: spec.ingress[0].from
+          value: []
+      - documentSelector:
+          path: metadata.name
+          value: eshop-basket-service-internal
+        equal:
+          path: spec.ingress[0].ports
+          value:
+            - port: internal
+              protocol: TCP
+
+  - it: refuses an empty public.from when onlyGateway is true without advising disabling networkPolicy
+    set:
+      networkPolicy.public.onlyGateway: true
       networkPolicy.public.from: []
     asserts:
       - failedTemplate:
-          errorPattern: "networkPolicy.public.from is empty"
+          errorPattern: "networkPolicy.public.from is empty.*onlyGateway.*would not hold"
 
-  - it: refuses a dedicated metrics port open to every pod when monitors are enabled
+  - it: refuses an empty public.from under onlyGateway though config states the boundary itself
+    set:
+      networkPolicy.public.onlyGateway: true
+      networkPolicy.public.from: []
+      config.COSEC_PIPELINE_IDENTITY_ONLYGATEWAYCANREACH: "true"
+    asserts:
+      - failedTemplate:
+          errorPattern: "networkPolicy.public.from is empty.*onlyGateway.*would not hold"
+
+  - it: refuses a null public.from
+    set:
+      networkPolicy.public.onlyGateway: false
+      networkPolicy.public.from: null
+    asserts:
+      - failedTemplate:
+          errorPattern: "networkPolicy.public.from is null"
+
+  - it: refuses a dedicated metrics port open to every pod when monitors are enabled without advising disabling networkPolicy
     set:
       metrics.serviceMonitor.enabled: true
       networkPolicy.metrics.from: []
     asserts:
       - failedTemplate:
-          errorPattern: "networkPolicy.metrics.from is empty"
+          errorPattern: "networkPolicy.metrics.from is empty.*or disable the monitors$"
 
   - it: allows an empty metrics.from when no monitor scrapes a dedicated metrics port
     set:

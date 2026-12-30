@@ -474,12 +474,12 @@ class AccessResolveClient(
         return Nodes(name, listed, unreachable)
     }
 
-    /** Closes the default [HttpClient] when this client created it; leaves an injected [HttpClient] open. */
+    /**
+     * Closes the default [HttpClient] when this client created it, ending the questions in flight; leaves an injected
+     * [HttpClient] open.
+     */
     override fun close() {
-        if (ownsClient) {
-            runCatching { httpClient.shutdownNow() }
-            runCatching { httpClient.close() }
-        }
+        if (ownsClient) httpClient.closeNow()
     }
 
     private fun evictExpiredOrOldest(now: ComparableTimeMark) {

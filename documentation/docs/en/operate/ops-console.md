@@ -90,9 +90,10 @@ wow:
       roles: ops.operator, ops.viewer
 ```
 
-- **`ops.operator`:** Reads parked entries and topologies, executes ledger actions (retry/skip/mark/spec), and removes decommissioned contexts from the topology.
-- **`ops.viewer`:** Read-only access to parked entries and topologies.
-- **No role / invalid token:** Principals with neither role receive `403 wow.auth.forbidden` on all reads and queries; invalid or expired tokens return `401` and sign the console out.
+- **`ops.operator`:** Reads what a viewer reads, executes ledger actions (retry/skip/mark/spec), removes decommissioned contexts from the topology, and alone takes the ops service's own [whole-service actions](./security#whole-service-actions).
+- **`ops.viewer`:** Read-only access to parked entries, topologies and their read freshness (`GET /ops/topology-reads`), and the ops service's own subscriptions (`GET /wow/ops/subscriptions`).
+- **Cross-scope callers:** The `cosec` profile also lists both roles in `wow.cosec.cross-scope.roles`, since the subscriptions and the whole-service actions concern every tenant. That lets a viewer read the subscriptions, not take the actions: those still need `ops.operator`. A cross-scope role you add there reads nothing by itself.
+- **No role / invalid token:** Principals with neither role receive `403 wow.auth.forbidden` on all reads, queries and service routes; invalid or expired tokens return `401` and sign the console out.
 
 **Platform-tenant & internal-command isolation:**
 
