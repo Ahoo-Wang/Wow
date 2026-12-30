@@ -95,7 +95,6 @@ internal class PostgresEventLogTables(val context: String) {
     private val singleTableGroupArrays = ConcurrentHashMap<String, String>()
     private val groupArraysCache = ConcurrentHashMap<List<String>, String>()
     private val singleTableAcross = ConcurrentHashMap<String, AtomicReferenceArray<String>>()
-    private val singleTableAcrossLarge = ConcurrentHashMap<SingleAcrossKey, String>()
     private val acrossCache = ConcurrentHashMap<AcrossKey, String>()
     private val singleTableAcrossArrays = ConcurrentHashMap<String, String>()
     private val acrossArraysCache = ConcurrentHashMap<List<String>, String>()
@@ -182,22 +181,15 @@ internal class PostgresEventLogTables(val context: String) {
      * Parameters per stream: [AggregateLogTable.STREAM_PARAMETERS] of it. Returns per stream, in the group's order:
      * `ord`, the aggregate's current `version`, and the `sequence` it was committed at, null when it did not fit.
      */
-    fun appendGroup(partition: Int, tables: List<AggregateLogTable>, branches: List<Int>): String =
-        if (tables.size == 1 && allZero(branches)) {
-            appendGroup(partition, tables[0], branches.size)
-        } else {
-            appendGroup(partition, tables, IntArray(branches.size) { branches[it] })
+    fun appendGroup(partition: Int, tables: List<AggregateLogTable>, branches: IntArray): String =
+        bounded(groupCache, GroupKey(partition, tableBases(tables), IntArrayKey(branches))) {
+            buildAppendGroup(partition, tables, branches.size, branches)
         }
 
     /** Single-table fast path of [appendGroup], avoiding branch-list and table-list key allocations. */
     fun appendGroup(partition: Int, table: AggregateLogTable, batchSize: Int): String =
         bounded(singleTableGroupCache, SingleGroupKey(partition, table.base, batchSize)) {
             buildAppendGroup(partition, listOf(table), batchSize, branches = null)
-        }
-
-    fun appendGroup(partition: Int, tables: List<AggregateLogTable>, branches: IntArray): String =
-        bounded(groupCache, GroupKey(partition, tableBases(tables), IntArrayKey(branches))) {
-            buildAppendGroup(partition, tables, branches.size, branches)
         }
 
     private fun buildAppendGroup(
@@ -282,32 +274,26 @@ internal class PostgresEventLogTables(val context: String) {
      * ([ACROSS_STREAM_PARAMETERS] in all). Returns per stream, in the group's order: `ord`, the aggregate's current
      * `version`, and the `sequence` it was committed at in its partition, null when it did not fit.
      */
-    fun appendGroupAcross(tables: List<AggregateLogTable>, branches: List<Int>): String =
-        if (tables.size == 1 && allZero(branches)) {
-            appendGroupAcross(tables[0], branches.size)
-        } else {
-            appendGroupAcross(tables, IntArray(branches.size) { branches[it] })
-        }
-
-    /** Single-table fast path of [appendGroupAcross], using the direct array cache up to [DIRECT_BATCH_CACHE_LIMIT]. */
-    fun appendGroupAcross(table: AggregateLogTable, batchSize: Int): String {
-        if (batchSize in 1..DIRECT_BATCH_CACHE_LIMIT) {
-            val slots = singleTableAcross.computeIfAbsent(table.base) {
-                AtomicReferenceArray(DIRECT_BATCH_CACHE_LIMIT + 1)
-            }
-            slots[batchSize]?.let { return it }
-            val built = buildAppendGroupAcross(listOf(table), batchSize, branches = null)
-            return if (slots.compareAndSet(batchSize, null, built)) built else slots[batchSize]
-        }
-        return bounded(singleTableAcrossLarge, SingleAcrossKey(table.base, batchSize)) {
-            buildAppendGroupAcross(listOf(table), batchSize, branches = null)
-        }
-    }
-
     fun appendGroupAcross(tables: List<AggregateLogTable>, branches: IntArray): String =
         bounded(acrossCache, AcrossKey(tableBases(tables), IntArrayKey(branches))) {
             buildAppendGroupAcross(tables, branches.size, branches)
         }
+
+    /**
+     * Single-table fast path of [appendGroupAcross], using the direct array cache up to [DIRECT_BATCH_CACHE_LIMIT]; a
+     * larger group is built anew, since one binds as arrays ([appendGroupAcrossArrays]) long before that size.
+     */
+    fun appendGroupAcross(table: AggregateLogTable, batchSize: Int): String {
+        if (batchSize > DIRECT_BATCH_CACHE_LIMIT) {
+            return buildAppendGroupAcross(listOf(table), batchSize, branches = null)
+        }
+        val slots = singleTableAcross.computeIfAbsent(table.base) {
+            AtomicReferenceArray(DIRECT_BATCH_CACHE_LIMIT + 1)
+        }
+        slots[batchSize]?.let { return it }
+        val built = buildAppendGroupAcross(listOf(table), batchSize, branches = null)
+        return if (slots.compareAndSet(batchSize, null, built)) built else slots[batchSize]
+    }
 
     private fun buildAppendGroupAcross(
         tables: List<AggregateLogTable>,
@@ -372,13 +358,6 @@ internal class PostgresEventLogTables(val context: String) {
 
     private fun tableBases(tables: List<AggregateLogTable>): List<String> = List(tables.size) { tables[it].base }
 
-    private fun allZero(branches: List<Int>): Boolean {
-        for (index in branches.indices) {
-            if (branches[index] != 0) return false
-        }
-        return true
-    }
-
     private fun <K : Any> bounded(cache: ConcurrentHashMap<K, String>, key: K, build: () -> String): String {
         cache[key]?.let { return it }
         val built = build()
@@ -386,8 +365,6 @@ internal class PostgresEventLogTables(val context: String) {
     }
 
     private data class SingleGroupKey(val partition: Int, val table: String, val size: Int)
-
-    private data class SingleAcrossKey(val table: String, val size: Int)
 
     private data class GroupKey(val partition: Int, val tables: List<String>, val branches: IntArrayKey)
 

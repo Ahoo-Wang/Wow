@@ -144,9 +144,6 @@ class PostgresEventLog(
     private val groups =
         PostgresLogGroupAppender(appender, dataSource, tables, logRows, catalog, typeRefusals, options.arraysAbove)
 
-    /** The array appends whose parameters did not bind: a defect, each logged and its group failed. */
-    internal val bindFailures: Long get() = groups.bindFailures
-
     /** The reads of one aggregate's streams. */
     private val aggregateReads = PostgresAggregateReads(dataSource, dispatcher, context, catalog, logRows, lookups)
 
@@ -230,31 +227,19 @@ class PostgresEventLog(
         }
     }
 
-    /** Wakes each partition's tail pacer at most once for every committed outcome, without boxing partition ints. */
+    /**
+     * Wakes each partition's tail pacer at most once for every committed outcome, without boxing partition ints; up to
+     * 64 partitions, without allocating.
+     */
     private fun notifyCommitted(parts: IntArray, outcomes: List<AppendOutcome>) {
-        if (partitions <= Long.SIZE_BITS) {
-            var notified = 0L
-            for (i in parts.indices) {
-                if (outcomes[i] is AppendOutcome.Committed) {
-                    val partition = parts[i]
-                    val bit = 1L shl partition
-                    if (notified and bit == 0L) {
-                        notified = notified or bit
-                        pacer.committed(partition)
-                    }
-                }
-            }
-        } else {
-            var notified: BooleanArray? = null
-            for (i in parts.indices) {
-                if (outcomes[i] is AppendOutcome.Committed) {
-                    val partition = parts[i]
-                    val seen = notified ?: BooleanArray(partitions).also { notified = it }
-                    if (!seen[partition]) {
-                        seen[partition] = true
-                        pacer.committed(partition)
-                    }
-                }
+        var few = 0L
+        val many = if (partitions > Long.SIZE_BITS) BooleanArray(partitions) else null
+        for (i in parts.indices) {
+            val partition = parts[i]
+            val seen = if (many != null) many[partition] else few and (1L shl partition) != 0L
+            if (!seen && outcomes[i] is AppendOutcome.Committed) {
+                if (many != null) many[partition] = true else few = few or (1L shl partition)
+                pacer.committed(partition)
             }
         }
     }

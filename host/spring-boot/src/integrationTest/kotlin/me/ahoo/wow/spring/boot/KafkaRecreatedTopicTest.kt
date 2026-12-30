@@ -161,8 +161,8 @@ class KafkaRecreatedTopicTest {
         val topic = "wow.it.recreated.${topics.incrementAndGet()}.state"
         admin.createVisible(options, NewTopic(topic, PARTITIONS, 1.toShort()))
         // A round long after the recreation is met: the test reads what happens before it.
-        start(topic, partitionRefreshInterval = 20.seconds, offsetGap = offsetGap)
-        val source = started.last().second
+        val gaps = OffsetGapObserver()
+        start(topic, partitionRefreshInterval = 20.seconds, offsetGap = offsetGap, observer = gaps)
         publish(topic, idsOf("o", 2))
         eventually { handled.size == OLD }
         val old = groupOf(topic)
@@ -173,7 +173,7 @@ class KafkaRecreatedTopicTest {
         // Each partition's running read meets the new, empty partition as an offset gap: it is over, before any
         // round. The new records come only then, past the old positions: a partition that held a position when
         // its read fetched it would be read on instead (#7399).
-        eventually { source.offsetGaps >= PARTITIONS }
+        eventually { gaps.met.toSet() == (0 until PARTITIONS).toSet() }
         publish(topic, recreated)
         handled.size.assert().isEqualTo(OLD)
         checkpoints.list(old).sumOf { it.position }.assert().isEqualTo(OLD.toLong())
@@ -208,6 +208,7 @@ class KafkaRecreatedTopicTest {
         topic: String,
         partitionRefreshInterval: Duration = Duration.INFINITE,
         offsetGap: OffsetGapPolicy = OffsetGapPolicy.FAIL,
+        observer: Observer = Observer.NONE,
     ): TopicSubscriptions {
         val board = Subscription(BOARD, SubscriptionFilter(ORDER.context)) { entry ->
             handled += entry.ref to entry.version
@@ -215,7 +216,7 @@ class KafkaRecreatedTopicTest {
         val source = KafkaPartitionedSource.create(
             KafkaOptions(options.bootstrapServers, options.properties, options.pollTimeout, 200.milliseconds),
             offsetGap,
-            Observer.NONE,
+            observer,
             topicAdmin,
         )
         return TopicSubscriptions(

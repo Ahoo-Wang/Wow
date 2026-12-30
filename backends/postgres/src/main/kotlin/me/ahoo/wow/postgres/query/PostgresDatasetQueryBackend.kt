@@ -32,7 +32,6 @@ import me.ahoo.wow.postgres.PostgresTimeouts
 import me.ahoo.wow.postgres.autoCommitted
 import me.ahoo.wow.postgres.inReadTransaction
 import me.ahoo.wow.postgres.jdbcRead
-import me.ahoo.wow.postgres.query.PostgresFilterCompiler.Companion.FALSE
 import me.ahoo.wow.postgres.query.PostgresFilterCompiler.Companion.holdsNul
 import me.ahoo.wow.query.admission.AdmittedQuery
 import me.ahoo.wow.query.backend.BackendPage
@@ -199,7 +198,7 @@ internal class PostgresDatasetQueryBackend(
         val select = Select(query, table)
         val statement = select.records(query.query.limit, 0)
         val rows = readTransaction(query.timeout) { connection ->
-            executeList(connection, statement, options.fetchSize) { select.record(it) }
+            statement.list(connection, options.fetchSize) { select.record(it) }
         }
         rows.forEach { emit(it) }
     }
@@ -226,16 +225,13 @@ internal class PostgresDatasetQueryBackend(
             null
         }
         if (window.limit == 0) {
-            val total = countStatement?.let { stmt ->
-                readTransaction(query.timeout) { connection -> executeCount(connection, stmt) }
-            }
+            val total = countStatement?.let { stmt -> readTransaction(query.timeout, stmt::count) }
             return BackendPage(emptyList(), total)
         }
         val rowsStatement = select.records(window.limit, window.offset)
         return readTransaction(query.timeout) { connection ->
-            val rows = executeList(connection, rowsStatement, options.fetchSize) { select.record(it) }
-            val total = countStatement?.let { executeCount(connection, it) }
-            BackendPage(rows, total)
+            val rows = rowsStatement.list(connection, options.fetchSize) { select.record(it) }
+            BackendPage(rows, countStatement?.count(connection))
         }
     }
 
@@ -247,7 +243,7 @@ internal class PostgresDatasetQueryBackend(
         val statement = select.keyset(window)
         return readTransaction(query.timeout) { connection ->
             val positions = ArrayList<CursorPosition>()
-            val rows = executeList(connection, statement, options.fetchSize) { row ->
+            val rows = statement.list(connection, options.fetchSize) { row ->
                 positions += select.position(row)
                 select.record(row)
             }
@@ -258,7 +254,7 @@ internal class PostgresDatasetQueryBackend(
     override suspend fun count(query: AdmittedQuery<CountQuery>): Long {
         val table = table()
         val statement = countStatement(query, query.query.filter, query.query.limit?.let { it + 1L }, table)
-        return readTransaction(query.timeout) { connection -> executeCount(connection, statement) }
+        return readTransaction(query.timeout, statement::count)
     }
 
     override fun aggregate(query: AdmittedQuery<AggregationQuery>, window: GroupWindow): Flow<ObjectNode> = flow {
@@ -267,7 +263,7 @@ internal class PostgresDatasetQueryBackend(
         val groups = query.query.groupBy.map { it.alias }
         val metrics = query.query.metrics.map { it.alias }
         val rows = readTransaction(query.timeout) { connection ->
-            executeList(connection, statement, options.fetchSize) { row ->
+            statement.list(connection, options.fetchSize) { row ->
                 nodes.objectNode().apply {
                     groups.forEachIndexed { index, alias ->
                         set(alias, row.getObject(PostgresAggregationCompiler.group(index)).toJsonNode())
@@ -322,28 +318,6 @@ internal class PostgresDatasetQueryBackend(
             }
         }
     }
-
-    private fun <T> executeList(
-        connection: Connection,
-        statement: SqlStatement,
-        fetchSize: Int,
-        map: (ResultSet) -> T,
-    ): List<T> = statement.prepare(connection).use { prepared ->
-        prepared.fetchSize = fetchSize
-        prepared.executeQuery().use { rows ->
-            val result = ArrayList<T>()
-            while (rows.next()) result += map(rows)
-            result
-        }
-    }
-
-    private fun executeCount(connection: Connection, statement: SqlStatement): Long =
-        statement.prepare(connection).use { prepared ->
-            prepared.executeQuery().use { rows ->
-                rows.next()
-                rows.getLong(1)
-            }
-        }
 
     override fun toString(): String = "PostgresDatasetQueryBackend(${dataset.name} on ${storage.schema}.${storage.table})"
 
@@ -407,7 +381,7 @@ internal class PostgresDatasetQueryBackend(
             positions: Boolean,
             order: List<Pair<PostgresDatasetColumn, Sort.Direction>>,
         ): SqlStatement {
-            val selected = columns.map { it.quoted } + if (positions) {
+            val selected = columns.map(::readAs) + if (positions) {
                 sort.mapIndexed { index, (column, _) ->
                     "${filters.compared(column)} AS ${quotePostgresIdentifier(positionAliases[index])}"
                 }
@@ -431,40 +405,24 @@ internal class PostgresDatasetQueryBackend(
             return parameters.statement(sql)
         }
 
+        /** [column] as it is read, under its own name: its strings as text ([PostgresDatasetColumn.textExpression]). */
+        private fun readAs(column: PostgresDatasetColumn): String {
+            val text = column.textExpression(column.quoted)
+            return if (text == column.quoted) text else "$text AS ${column.quoted}"
+        }
+
         /**
          * The rows after [values] in [sort], planned via [KeysetPlan] so each field honors its direction and the
          * protocol's null order (a NULL sorts first ascending and last descending).
          */
         private fun after(values: List<Any?>): String {
             val keys = sort.map { (column, direction) -> KeysetPlan.Key(direction, column.mayHoldNull) }
-            val plan = KeysetPlan.of(keys, values)
-            if (plan.branches.isEmpty()) return FALSE
-            return plan.branches.joinToString(" OR ") { branch ->
-                buildList {
-                    branch.ties.forEach { tie ->
-                        val col = sort[tie.key].first
-                        add(
-                            if (tie.isNull) {
-                                "${filters.compared(col)} IS NULL"
-                            } else {
-                                "${filters.compared(col)} = ${bindPosition(col, checkNotNull(values[tie.key]))}"
-                            },
-                        )
-                    }
-                    add(printStep(branch.step, values))
-                }.joinToString(" AND ", "(", ")")
-            }
-        }
-
-        private fun printStep(step: KeysetPlan.Step, values: List<Any?>): String = when (step) {
-            is KeysetPlan.Step.NotNull -> "${filters.compared(sort[step.key].first)} IS NOT NULL"
-            is KeysetPlan.Step.After -> {
-                val (column, direction) = sort[step.key]
-                val compared = filters.compared(column)
-                val operator = if (direction == Sort.Direction.ASC) ">" else "<"
-                val comparison = "$compared $operator ${bindPosition(column, checkNotNull(values[step.key]))}"
-                if (step.orNull) "($comparison OR $compared IS NULL)" else comparison
-            }
+            return keysetSql(
+                KeysetPlan.of(keys, values),
+                direction = { sort[it].second },
+                column = { filters.compared(sort[it].first) },
+                bind = { bindPosition(sort[it].first, checkNotNull(values[it])) },
+            )
         }
 
         private fun bindPosition(column: PostgresDatasetColumn, value: Any): String {

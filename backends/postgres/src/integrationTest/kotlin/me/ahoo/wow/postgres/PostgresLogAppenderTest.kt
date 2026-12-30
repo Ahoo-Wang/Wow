@@ -48,7 +48,7 @@ import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.atomic.AtomicInteger
 import javax.sql.DataSource
 
-/** How the log's appends answer the failures of their statements, and how a large group is cut into statements. */
+/** How the log's appends answer the failures of their statements, and that a group of any size is one statement. */
 class PostgresLogAppenderTest : PostgresLogFixtures() {
     @Test
     fun `an append whose statement fails once it may have left is unknown, a lost connection too`(): Unit =
@@ -80,46 +80,24 @@ class PostgresLogAppenderTest : PostgresLogFixtures() {
         }
 
     @Test
-    fun `a group whose later chunk gets no connection keeps the first chunk's commits, the rest unwritable`(): Unit =
+    fun `a large group that gets no connection is unwritable for every stream, having asked for one once`(): Unit =
         runBlocking {
-            // The call commits a chunk a time: a later one that fails unsent answers for its own streams, and for those
-            // of the chunks after it, which would wait for the same pool.
+            // One statement whatever its size, so a group waits for a store out of reach once.
             val context = PostgresFixture.newContext()
             val lost = SQLTransientConnectionException("The pool timed out.")
             PostgresFixture.log(1, context, listOf("order"))
             val lent = AtomicInteger()
-            val log = PostgresEventLog(connections(PostgresFixture.dataSource, lent, failing = 2, lost), context, 1)
+            val log = PostgresEventLog(connections(PostgresFixture.dataSource, lent, failing = 1, lost), context, 1)
             val order = AggregateType(context, "order")
-            // Three chunks: the first commits, the second gets no connection, the third is not tried.
-            val streams = (0..2 * STATEMENT_STREAMS).map { Append.of(stream(order.ref("tenant", "a$it"), 1)) }
-            val outcomes = log.appendAll(streams)
-            outcomes.take(STATEMENT_STREAMS).assert().isEqualTo((1L..STATEMENT_STREAMS).map { committed(it) })
-            outcomes.drop(STATEMENT_STREAMS).forEach {
-                it.unwritten<StorageUnavailableException>().cause.assert().isSameAs(lost)
-            }
-            lent.get().assert().isEqualTo(2)
-            PostgresFixture.log(1, context).head(0).assert().isEqualTo(STATEMENT_STREAMS.toLong())
+            val outcomes = log.appendAll((1..LARGE_GROUP).map { Append.of(stream(order.ref("tenant", "a$it"), 1)) })
+            outcomes.size.assert().isEqualTo(LARGE_GROUP)
+            outcomes.forEach { it.unwritten<StorageUnavailableException>().cause.assert().isSameAs(lost) }
+            lent.get().assert().isEqualTo(1)
+            PostgresFixture.log(1, context).head(0).assert().isNull()
         }
 
     @Test
-    fun `a group whose later chunk fails unsent, whatever it throws, keeps the first chunk's commits`(): Unit =
-        runBlocking {
-            // Not an SQLException: a chunk that was not sent is so whatever kept it.
-            val context = PostgresFixture.newContext()
-            val defect = RuntimeException("The pool's hook failed.")
-            PostgresFixture.log(1, context, listOf("order"))
-            val lent = AtomicInteger()
-            val log = PostgresEventLog(connections(PostgresFixture.dataSource, lent, failing = 2, defect), context, 1)
-            val order = AggregateType(context, "order")
-            val streams = (0..STATEMENT_STREAMS).map { Append.of(stream(order.ref("tenant", "a$it"), 1)) }
-            val outcomes = log.appendAll(streams)
-            outcomes.take(STATEMENT_STREAMS).assert().isEqualTo((1L..STATEMENT_STREAMS).map { committed(it) })
-            outcomes.last().unwritten<RuntimeException>().assert().isSameAs(defect)
-            PostgresFixture.log(1, context).head(0).assert().isEqualTo(STATEMENT_STREAMS.toLong())
-        }
-
-    @Test
-    fun `a group whose first chunk fails before it is sent, whatever it throws, is unwritable`(): Unit = runBlocking {
+    fun `a group that fails before it is sent, whatever it throws, is unwritable`(): Unit = runBlocking {
         // Nothing of the call was sent.
         val context = PostgresFixture.newContext()
         val defect = RuntimeException("The pool's hook failed.")
@@ -151,7 +129,7 @@ class PostgresLogAppenderTest : PostgresLogFixtures() {
     @Test
     fun `a group whose statement fails once sent, whatever it throws, is unknown for every stream`(): Unit =
         runBlocking {
-            // Not an SQLException, in the call's first chunk: once its statement was sent it may have committed.
+            // Not an SQLException: once its statement was sent it may have committed.
             val context = PostgresFixture.newContext()
             val defect = RuntimeException("The driver's hook failed.")
             val log = log(context) { sql -> defect.takeIf { GROUP_STATEMENT in sql } }
@@ -204,7 +182,7 @@ class PostgresLogAppenderTest : PostgresLogFixtures() {
         }
 
     @Test
-    fun `a group of more streams than a statement takes is committed a statement at a time, an aggregate's streams in one`(): Unit =
+    fun `a large group is committed by one statement, an aggregate's streams checked together in it`(): Unit =
         runBlocking {
             val context = PostgresFixture.newContext()
             PostgresFixture.log(1, context, listOf("order"))
@@ -216,14 +194,7 @@ class PostgresLogAppenderTest : PostgresLogFixtures() {
                 proxy(Connection::class.java, connection) { method, arguments ->
                     when {
                         method == "prepareStatement" -> {
-                            val sql = (arguments.firstOrNull() as? String).orEmpty()
-                            if (GROUP_STATEMENT in sql) {
-                                if ("unnest(" in sql) {
-                                    awaitingArray = true
-                                } else {
-                                    groupSizes += sql.split("?::boolean").size - 1
-                                }
-                            }
+                            awaitingArray = GROUP_STATEMENT in (arguments.firstOrNull() as? String).orEmpty()
                             null
                         }
                         method == "createArrayOf" && awaitingArray -> {
@@ -237,15 +208,12 @@ class PostgresLogAppenderTest : PostgresLogFixtures() {
             }
             val log = PostgresEventLog(recording, context, 1)
             val order = AggregateType(context, "order")
-            // The last aggregate of the first statement has its second stream after it: it stays in that statement.
-            val firsts = (0 until STATEMENT_STREAMS).map { stream(order.ref("tenant", "a$it"), 1) }
+            val firsts = (1..LARGE_GROUP).map { stream(order.ref("tenant", "a$it"), 1) }
             val second = stream(firsts.last().ref, 2)
             val next = stream(order.ref("tenant", "b"), 1)
-            groupSizes.clear()
             val outcomes = log.appendAll((firsts + second + next).map { Append.of(it) })
-            outcomes.assert().isEqualTo((1L..STATEMENT_STREAMS + 2L).map { committed(it) })
-            // The statements hold 1,001 streams (array-bound), then 1 (values-bound).
-            groupSizes.toList().assert().isEqualTo(listOf(STATEMENT_STREAMS + 1, 1))
+            outcomes.assert().isEqualTo((1L..LARGE_GROUP + 2L).map { committed(it) })
+            groupSizes.toList().assert().isEqualTo(listOf(LARGE_GROUP + 2))
             log.read(second.ref).toList().map { it.version }.assert().isEqualTo(listOf(1, 2))
         }
 
@@ -650,8 +618,8 @@ class PostgresLogAppenderTest : PostgresLogFixtures() {
         const val SINGLE_STATEMENT = "WITH current"
         const val GROUP_STATEMENT = "WITH input"
 
-        /** The most streams one group statement takes. */
-        const val STATEMENT_STREAMS = 1000
+        /** The streams of a group that binds as arrays, far above [PostgresBatches.ARRAYS_ABOVE]. */
+        const val LARGE_GROUP = 1000
         const val LONG_ID_UUIDS = 300
         const val POLL_MS = 10L
         const val AGGREGATES = 16

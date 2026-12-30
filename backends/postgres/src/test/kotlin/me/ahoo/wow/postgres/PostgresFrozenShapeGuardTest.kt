@@ -237,7 +237,7 @@ class PostgresFrozenShapeGuardTest {
                 }
             }
         }
-        PostgresFormat.claim(connection, "wow_log__shop__order", 1)
+        PostgresFormat.claimStructure(connection, "wow_log__shop__order", 1)
         return executed.single()
     }
 

@@ -517,19 +517,6 @@ internal class TopicDurability(
     val survivesOneBroker: Boolean get() = replicationFactor >= DURABLE && minInsyncReplicas >= DURABLE
 
     companion object {
-        /** A TopicDurability of the given fields; parameters added later come last, with a default. */
-        @JvmStatic
-        @JvmOverloads
-        fun of(
-            replicationFactor: Int,
-            minInsyncReplicas: Int,
-            compacting: Boolean = false,
-        ): TopicDurability = TopicDurability(
-            replicationFactor,
-            minInsyncReplicas,
-            compacting,
-        )
-
         /** The replication factor and `min.insync.replicas` that "accepted is durable" rests on, at least. */
         const val DURABLE: Int = 2
     }

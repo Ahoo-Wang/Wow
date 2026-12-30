@@ -56,6 +56,8 @@ import javax.sql.DataSource
 /** A transient failure of PostgreSQL is the SPI's retryable [StorageUnavailableException]; a defect stays the driver's. */
 class PostgresFailuresTest {
     private val cart = AggregateType("shop", "cart")
+    private val statementTimeout = SQLException("ERROR: canceling statement due to statement timeout", "57014")
+    private val lockTimeout = SQLException("ERROR: canceling statement due to lock timeout", "55P03")
 
     @Test
     fun `a failure whose causes loop should be classified, the walk of its causes ending`() {
@@ -68,11 +70,13 @@ class PostgresFailuresTest {
     }
 
     @Test
-    fun `a connection the server ended or that failed should be transient`() {
+    fun `a connection that failed or that the server ended, or a statement it cancelled, should be transient`() {
         listOf(
             // C.1 F2: a restarting server ends every connection with 57P01.
             SQLException("FATAL: terminating connection due to administrator command", "57P01"),
             SQLException("the database system is shutting down", "57P03"),
+            statementTimeout,
+            lockTimeout,
             PSQLException("An I/O error occurred while sending to the backend.", PSQLState.CONNECTION_FAILURE),
             PSQLException("Connection refused.", PSQLState.CONNECTION_UNABLE_TO_CONNECT),
             // Hikari: no connection handed out within its connection timeout.
@@ -84,6 +88,21 @@ class PostgresFailuresTest {
             translated.assert().isInstanceOf(StorageUnavailableException::class.java)
             translated.cause.assert().isSameAs(failure)
             translated.message.assert().isEqualTo("PostgreSQL is unavailable; retry later.")
+        }
+    }
+
+    @Test
+    fun `only a connection's own failure should break it, not a statement the server cancelled on it`() {
+        listOf(statementTimeout, lockTimeout, SQLException("syntax error", "42601")).forEach { failure ->
+            PostgresFailures.breaksConnection(failure).assert().describedAs("$failure").isFalse()
+        }
+        listOf(
+            SQLException("terminating connection", "57P01"),
+            PSQLException("An I/O error occurred while sending to the backend.", PSQLState.CONNECTION_FAILURE),
+            // Cancelled first, then lost.
+            SQLException("canceled", "57014", SQLException("terminating connection", "57P01")),
+        ).forEach { failure ->
+            PostgresFailures.breaksConnection(failure).assert().describedAs("$failure").isTrue()
         }
     }
 

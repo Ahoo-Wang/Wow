@@ -52,7 +52,7 @@ class PostgresSqlPredicatesTest {
         expressionFilterSql("a", ComparisonOperator.GTE, 2.5, params)
             .assert().isEqualTo("(a >= ?::float8)")
         epochMillisSql("ts", TimeUnit.MILLISECONDS).assert().isEqualTo("ts")
-        epochMillisSql("ts", TimeUnit.SECONDS).assert().isEqualTo("(ts * 1000)")
+        epochMillisSql("ts", TimeUnit.SECONDS).assert().isEqualTo("(ts * 1000::bigint)")
         epochMillisSql("ts", TimeUnit.MICROSECONDS).assert().isEqualTo("floor(ts / 1000.0)")
     }
 

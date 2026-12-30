@@ -34,8 +34,8 @@ import java.sql.Array as SqlArray
 
 /**
  * Whether an append that sent more than one statement, or failed after its insert answered, may still be answered as
- * surely not written (#10880): never once an insert committed, always when what it sent ran nothing, and a group's later
- * chunks go on unless the store itself is out of reach. [PostgresUnsentAppendTest] holds the appends of one statement.
+ * surely not written (#10880): never once an insert committed, always when what it sent ran nothing.
+ * [PostgresUnsentAppendTest] holds the appends of one statement.
  */
 class PostgresSentAppendTest {
     private val context = "shop"
@@ -198,21 +198,20 @@ class PostgresSentAppendTest {
     }
 
     @Test
-    fun `a chunk its type fails before it is sent leaves the chunks after it to go on, and a store out of reach none`() {
-        val streams = (1..PostgresLogGroupAppender.MAX_GROUP).map { stream(refund, "r-$it") } + stream(order, "o-1")
+    fun `a group that fails before it is sent leaves each of its streams unwritable, asked of the store once`() {
+        val streams = (1..PostgresBatches.ARRAYS_ABOVE).map { stream(refund, "r-$it") } + stream(order, "o-1")
         // A trigger of the registry that refuses one type, say: no refusal the store can name as the type's.
         val refused = SQLException("The registry is refused.", "P0001")
         val failing = Database(ensuring = { if (it == refund) throw refused })
-        val outcomes = failing.appendAll(streams)
-        outcomes.dropLast(1).forEach { (it as AppendOutcome.Unwritable).cause.assert().isSameAs(refused) }
-        outcomes.last().assert().isInstanceOf(AppendOutcome.Committed::class.java)
-        failing.lent.assert().isEqualTo(2)
+        failing.appendAll(streams).forEach { (it as AppendOutcome.Unwritable).cause.assert().isSameAs(refused) }
+        failing.lent.assert().isEqualTo(1)
 
         val outOfReach = Database(ensuring = { throw lost })
         outOfReach.appendAll(streams).forEach {
             (it as AppendOutcome.Unwritable).cause.assert().isInstanceOf(StorageUnavailableException::class.java)
         }
-        outOfReach.lent.assert().describedAs("the later chunk would wait for the store again").isEqualTo(1)
+        outOfReach.lent.assert().isEqualTo(1)
+        ran.assert().isEmpty()
     }
 
     private companion object {

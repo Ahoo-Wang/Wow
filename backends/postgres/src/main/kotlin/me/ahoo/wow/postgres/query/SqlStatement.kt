@@ -18,6 +18,7 @@ import me.ahoo.wow.spi.Closing
 import java.math.BigDecimal
 import java.sql.Connection
 import java.sql.PreparedStatement
+import java.sql.ResultSet
 import java.sql.Types
 import java.time.Instant
 import java.time.OffsetDateTime
@@ -103,6 +104,25 @@ internal class SqlStatement(val sql: String, val parameters: List<SqlParameter>)
     fun prepare(connection: Connection): PreparedStatement = connection.prepareStatement(sql).also { statement ->
         Closing.onFailure(listOf(statement)) {
             parameters.forEachIndexed { index, parameter -> parameter.bind(statement, index + 1) }
+        }
+    }
+
+    /** Every row as [map] reads it, the driver fetching [fetchSize] of them at a time when given. */
+    fun <T> list(connection: Connection, fetchSize: Int? = null, map: (ResultSet) -> T): List<T> =
+        prepare(connection).use { prepared ->
+            fetchSize?.let { prepared.fetchSize = it }
+            prepared.executeQuery().use { rows ->
+                val result = ArrayList<T>()
+                while (rows.next()) result += map(rows)
+                result
+            }
+        }
+
+    /** The number its one row holds. */
+    fun count(connection: Connection): Long = prepare(connection).use { prepared ->
+        prepared.executeQuery().use { rows ->
+            rows.next()
+            rows.getLong(1)
         }
     }
 

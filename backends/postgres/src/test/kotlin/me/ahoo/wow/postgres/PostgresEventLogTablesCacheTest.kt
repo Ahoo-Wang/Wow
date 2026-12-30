@@ -48,14 +48,14 @@ class PostgresEventLogTablesCacheTest {
     }
 
     @Test
-    fun `appendGroupAcross memoizes single-table fast path and multi-table or large batch shapes`() {
+    fun `appendGroupAcross memoizes single-table and multi-table shapes, and builds a large batch anew`() {
         val tables = PostgresEventLogTables("shop")
         val order = tables.aggregate("order")
         val cart = tables.aggregate("cart")
 
-        // Single-table fast path (batchSize 1..64, all branches 0) returns the exact cached String instance.
-        val single3 = tables.appendGroupAcross(listOf(order), listOf(0, 0, 0))
-        tables.appendGroupAcross(listOf(tables.aggregate("order")), listOf(0, 0, 0)).assert().isSameAs(single3)
+        // Single-table fast path (batchSize 1..64) returns the exact cached String instance.
+        val single3 = tables.appendGroupAcross(order, 3)
+        tables.appendGroupAcross(tables.aggregate("order"), 3).assert().isSameAs(single3)
         single3.count { it == '?' }.assert().isEqualTo(3 * PostgresEventLogTables.ACROSS_STREAM_PARAMETERS)
         single3.assert()
             .startsWith("WITH input (ord, branch, part, ${AggregateLogTable.COLUMNS}) AS (VALUES (0, 0,")
@@ -64,19 +64,18 @@ class PostgresEventLogTablesCacheTest {
             .endsWith("ORDER BY current.ord")
 
         // Multi-table shape caches distinctly by table list and branch pattern.
-        val multiA = tables.appendGroupAcross(listOf(cart, order), listOf(0, 1, 0))
-        val multiB = tables.appendGroupAcross(listOf(cart, order), listOf(1, 0, 0))
-        tables.appendGroupAcross(listOf(cart, order), listOf(0, 1, 0)).assert().isSameAs(multiA)
+        val multiA = tables.appendGroupAcross(listOf(cart, order), intArrayOf(0, 1, 0))
+        val multiB = tables.appendGroupAcross(listOf(cart, order), intArrayOf(1, 0, 0))
+        tables.appendGroupAcross(listOf(cart, order), intArrayOf(0, 1, 0)).assert().isSameAs(multiA)
         multiA.assert().isNotEqualTo(multiB)
         multiA.count { it == '?' }.assert().isEqualTo(3 * PostgresEventLogTables.ACROSS_STREAM_PARAMETERS)
         multiA.assert().contains("appended_0 AS (INSERT INTO ${cart.log}")
             .contains("appended_1 AS (INSERT INTO ${order.log}")
             .contains("UNION ALL")
 
-        // Batch sizes above the direct single-table array bound still memoize via the bounded map.
-        val largeBranches = List(65) { 0 }
-        val largeSql = tables.appendGroupAcross(listOf(order), largeBranches)
-        tables.appendGroupAcross(listOf(order), largeBranches).assert().isSameAs(largeSql)
+        // Above the direct single-table array's bound a batch, which binds as arrays by default, is built anew.
+        val largeSql = tables.appendGroupAcross(order, 65)
+        tables.appendGroupAcross(order, 65).assert().isEqualTo(largeSql).isNotSameAs(largeSql)
         largeSql.count { it == '?' }.assert().isEqualTo(65 * PostgresEventLogTables.ACROSS_STREAM_PARAMETERS)
     }
 
@@ -115,9 +114,9 @@ class PostgresEventLogTablesCacheTest {
         multiGroupArrays.count { it == '?' }.assert().isEqualTo(PostgresEventLogTables.GROUP_ARRAYS)
         multiGroupArrays.assert().contains("appended_0").contains("appended_1").contains("UNION ALL")
 
-        val p0 = tables.appendGroup(0, listOf(order), listOf(0, 0))
-        val p1 = tables.appendGroup(1, listOf(order), listOf(0, 0))
-        tables.appendGroup(0, listOf(order), listOf(0, 0)).assert().isSameAs(p0)
+        val p0 = tables.appendGroup(0, order, 2)
+        val p1 = tables.appendGroup(1, order, 2)
+        tables.appendGroup(0, order, 2).assert().isSameAs(p0)
         p0.assert().isNotEqualTo(p1)
         p0.count { it == '?' }.assert().isEqualTo(2 * AggregateLogTable.STREAM_PARAMETERS)
         p0.assert()
@@ -128,7 +127,7 @@ class PostgresEventLogTablesCacheTest {
 
         // Exceeding MAX_CACHED_SHAPES (512) continues returning valid SQL without failing.
         val overflow = (0..520).map { partition ->
-            tables.appendGroup(partition, listOf(order), listOf(0))
+            tables.appendGroup(partition, order, 1)
         }
         overflow.last().assert().contains("WHERE partition = 520 AND EXISTS (SELECT 1 FROM fits)")
     }

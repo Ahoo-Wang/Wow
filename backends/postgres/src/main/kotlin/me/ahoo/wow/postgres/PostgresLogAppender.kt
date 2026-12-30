@@ -211,7 +211,7 @@ internal class PostgresLogAppender(
      * whether that is definite); or it was not [sent], and not for a value of the stream.
      */
     private fun ranNothing(failure: PSQLException, sent: Boolean): Boolean =
-        isRefusedUnrun(failure) || PostgresAppendDeadline.isCancelled(failure) ||
+        isRefusedUnrun(failure) || PostgresFailures.isCancelled(failure) ||
             !sent && !PostgresFailures.isRefused(failure)
 
     /** Whether PostgreSQL refused a statement for a table it does not have or a privilege: it ran nothing of it. */

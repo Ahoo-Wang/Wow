@@ -26,8 +26,6 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.spi.config.WowConfigurationException
-import me.ahoo.wow.spi.observation.ObservedEvent
-import me.ahoo.wow.spi.observation.Observer
 import me.ahoo.wow.spi.transport.AdvancedTo
 import me.ahoo.wow.spi.transport.OffsetGapException
 import me.ahoo.wow.spi.transport.OffsetGapPolicy
@@ -107,17 +105,12 @@ class KafkaPositionAndTruncationTest {
     fun `LogTruncationException in shared consumer fails only the named partition under either policy`(
         policy: OffsetGapPolicy,
     ): Unit = runBlocking {
-        val observed = CopyOnWriteArrayList<ObservedEvent>()
-        val observer = object : Observer {
-            override fun observed(event: ObservedEvent) {
-                observed += event
-            }
-        }
+        val gaps = OffsetGapObserver()
         val mock = MockConsumer<String, ByteArray>("none").apply {
             updateBeginningOffsets(mapOf(zero to 0L, one to 0L))
             updateEndOffsets(mapOf(zero to 20L, one to 5L))
         }
-        val source = KafkaPartitionedSource({ mock }, 1.milliseconds, Dispatchers.IO, policy, observer)
+        val source = KafkaPartitionedSource({ mock }, 1.milliseconds, Dispatchers.IO, policy, gaps)
         val truncatedRead = async(Dispatchers.Default) {
             runCatching { source.read(topic, 0, ReadPosition.Resume.of(15L, leaderEpoch = 0)).toList() }
                 .exceptionOrNull()
@@ -150,9 +143,7 @@ class KafkaPositionAndTruncationTest {
 
         mock.addRecord(record(1, 0L, epoch = 1))
         withTimeout(10.seconds) { healthyRead.await() }.single().offset.assert().isEqualTo(0L)
-        source.offsetGaps.assert().isEqualTo(1L)
-        observed.map { it as ObservedEvent.OffsetGap }.map { it.topic to it.partition }
-            .assert().containsExactly(topic to 0)
+        gaps.met.assert().containsExactly(topic to 0)
         source.close()
     }
 
@@ -174,7 +165,8 @@ class KafkaPositionAndTruncationTest {
                 )
             }
         }
-        val source = KafkaPartitionedSource({ mock }, 1.milliseconds, Dispatchers.IO, policy)
+        val gaps = OffsetGapObserver()
+        val source = KafkaPartitionedSource({ mock }, 1.milliseconds, Dispatchers.IO, policy, gaps)
         val failure = assertThrows<TruncatedPartitionException> {
             withTimeout(10.seconds) {
                 source.read(topic, 0, ReadPosition.Resume.of(15L, leaderEpoch = 2), until = 20L).toList()
@@ -183,7 +175,7 @@ class KafkaPositionAndTruncationTest {
         failure.offset.assert().isEqualTo(15L)
         failure.leaderEpoch.assert().isEqualTo(2)
         failure.divergedAt.assert().isEqualTo(10L)
-        source.offsetGaps.assert().isEqualTo(1L)
+        gaps.met.assert().containsExactly(topic to 0)
         source.close()
     }
 
@@ -277,13 +269,14 @@ class KafkaPositionAndTruncationTest {
         }
 
     @Test
-    fun `First read behind start emits SourceGap without counting a gap, then enforces FAIL on later gap`(): Unit =
+    fun `First read behind start emits SourceGap and tells of no offset gap, then enforces FAIL on later gap`(): Unit =
         runBlocking {
             val mock = MockConsumer<String, ByteArray>("none").apply {
                 updateBeginningOffsets(mapOf(zero to 5L))
                 updateEndOffsets(mapOf(zero to 10L))
             }
-            val source = KafkaPartitionedSource({ mock }, 1.milliseconds, Dispatchers.IO, OffsetGapPolicy.FAIL)
+            val gaps = OffsetGapObserver()
+            val source = KafkaPartitionedSource({ mock }, 1.milliseconds, Dispatchers.IO, OffsetGapPolicy.FAIL, gaps)
             val received = CopyOnWriteArrayList<Any>()
             val reading = async(Dispatchers.Default) {
                 runCatching {
@@ -292,7 +285,7 @@ class KafkaPositionAndTruncationTest {
             }
             eventually { received.isNotEmpty() }
             received.assert().containsExactly(SourceGap.of(0L, 5L))
-            source.offsetGaps.assert().isZero()
+            gaps.met.assert().isEmpty()
 
             // Now reader has transitioned to Resume; a later retention jump past 5 fails under FAIL.
             mock.schedulePollTask {
@@ -300,7 +293,7 @@ class KafkaPositionAndTruncationTest {
                 mock.setPollException(OffsetOutOfRangeException("trimmed", mapOf(zero to 5L)))
             }
             withTimeout(10.seconds) { reading.await() }.assert().isInstanceOf(OffsetGapException::class.java)
-            source.offsetGaps.assert().isEqualTo(1L)
+            gaps.met.assert().containsExactly(topic to 0)
             source.close()
         }
 
@@ -385,9 +378,9 @@ class KafkaPositionAndTruncationTest {
         }
         val topicAdmin = KafkaTopicAdmin(admin)
         val cmdDurability = topicAdmin.durability(setOf(cmdTopic))
-        cmdDurability.getValue(cmdTopic).assert().isEqualTo(TopicDurability.of(3, 2, compacting = true))
+        cmdDurability.getValue(cmdTopic).assert().isEqualTo(TopicDurability(3, 2, compacting = true))
         val advisory = topicAdmin.durabilityPerTopic(setOf(stateTopic))
-        advisory.durability.getValue(stateTopic).assert().isEqualTo(TopicDurability.of(3, 2, compacting = true))
+        advisory.durability.getValue(stateTopic).assert().isEqualTo(TopicDurability(3, 2, compacting = true))
 
         // Compacting command topic refuses startup even when allowSingleReplica = true.
         val durability = KafkaDurability(3, 2, dev = false, allowSingleReplica = true)
@@ -426,13 +419,15 @@ class KafkaPositionAndTruncationTest {
                     addRecord(record(0, 4L, epoch = 2))
                 }
             }
-            val source = KafkaPartitionedSource({ mock }, 1.milliseconds, Dispatchers.IO, OffsetGapPolicy.EARLIEST)
+            val gaps = OffsetGapObserver()
+            val source =
+                KafkaPartitionedSource({ mock }, 1.milliseconds, Dispatchers.IO, OffsetGapPolicy.EARLIEST, gaps)
             val signals = withTimeout(10.seconds) {
                 source.read(topic, 0, ReadPosition.Resume.of(0L, leaderEpoch = 1), until = 5L).toList()
             }
             signals[0].assert().isEqualTo(SourceGap.of(0L, 3L))
             signals.filterIsInstance<SourceMessage>().map { it.offset }.assert().containsExactly(3L, 4L)
-            source.offsetGaps.assert().isEqualTo(1L)
+            gaps.met.assert().containsExactly(topic to 0)
             source.close()
         }
 

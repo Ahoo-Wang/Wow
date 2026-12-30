@@ -321,7 +321,8 @@ internal fun restoreConnection(
  * by the connection's network timeout first, or by [statementMillis] for its statements, is [readOnly] when asked
  * (and then reads one snapshot, `REPEATABLE READ`), and commits [asynchronous]ly, without waiting for its WAL flush,
  * when asked ([PostgresTimeouts.transactionBound]), and only it: `SET LOCAL` ends with it. The bound costs no round
- * trip of its own: [block] gets the connection as a [BoundConnection], whose first statement carries it.
+ * trip of its own when [block] starts with a prepared statement: it gets the connection as a [BoundConnection], whose
+ * first prepared statement carries it.
  */
 internal inline fun <T> inTransaction(
     connection: Connection,

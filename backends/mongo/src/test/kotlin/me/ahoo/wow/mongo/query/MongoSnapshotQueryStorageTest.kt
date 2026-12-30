@@ -211,8 +211,7 @@ class MongoSnapshotQueryStorageTest {
         val backend = MongoSnapshotQueryBackend(
             QueryModelRef.Snapshot(type),
             collection,
-            MongoQueryOptions(),
-            VirtualThreads.dispatcher,
+            dispatcher = VirtualThreads.dispatcher,
         )
         val query = QueryAdmission.Trusted.list(ListQuery(), MongoQueryTestSchemas.SCHEMA)
         runBlocking { backend.stream(query).toList() }.assert().isEmpty()

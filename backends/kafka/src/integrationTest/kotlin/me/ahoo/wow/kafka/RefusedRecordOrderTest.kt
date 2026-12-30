@@ -19,6 +19,7 @@ import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import me.ahoo.test.asserts.assert
+import me.ahoo.wow.spi.transport.OffsetGapPolicy
 import me.ahoo.wow.spi.transport.ReadPosition
 import me.ahoo.wow.spi.transport.SourceMessage
 import me.ahoo.wow.spi.transport.TopicMessage
@@ -80,7 +81,7 @@ class RefusedRecordOrderTest {
 
     companion object {
         private val producer by lazy { KafkaTopicProducer.create(KafkaFixture.options) }
-        private val source by lazy { KafkaPartitionedSource.create(KafkaFixture.options) }
+        private val source by lazy { KafkaPartitionedSource.create(KafkaFixture.options, OffsetGapPolicy.FAIL) }
 
         @JvmStatic
         @AfterAll

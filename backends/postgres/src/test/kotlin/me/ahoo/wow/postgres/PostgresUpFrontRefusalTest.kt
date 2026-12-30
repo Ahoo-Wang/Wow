@@ -63,8 +63,10 @@ class PostgresUpFrontRefusalTest {
     @Test
     fun `tableExists reads pg_class in current_schema rather than information_schema tables`() {
         val sql = slot<String>()
+        var kind = "r"
         val resultSet = mockk<ResultSet>(relaxed = true) {
             every { next() } returns true
+            every { getString(1) } answers { kind }
         }
         val statement = mockk<PreparedStatement>(relaxed = true) {
             every { executeQuery() } returns resultSet
@@ -80,5 +82,11 @@ class PostgresUpFrontRefusalTest {
             .contains("pg_namespace")
             .contains("current_schema()")
             .doesNotContain("information_schema.tables")
+
+        // A partitioned table is one, a view of the name is not.
+        kind = "p"
+        PostgresFormat.tableExists(connection, "wow_log__shop__order").assert().isTrue()
+        kind = "v"
+        PostgresFormat.tableExists(connection, "wow_log__shop__order").assert().isFalse()
     }
 }

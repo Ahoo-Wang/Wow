@@ -52,9 +52,11 @@ class PostgresEventLogOptions(
      */
     val stallWarning: Duration = DEFAULT_STALL_WARNING,
     /**
-     * How long an append may take, all of it ([PostgresAppendDeadline]): its wait for a connection, its statement and
-     * the locks it waits for. The server is told what is left with the statement, so a statement still running at the
-     * bound is cancelled and commits nothing. Below the default wait timeout.
+     * How long an append may take, from the call's start ([PostgresAppendDeadline]): its statement and the locks it
+     * waits for. The server is told what is left with the statement, so a statement still running at the bound is
+     * cancelled and commits nothing. The wait for a connection counts against it, but only the pool ends that wait
+     * (HikariCP's `connectionTimeout`, which should not exceed it); an append that gets its connection after the bound
+     * is not sent. Below the default wait timeout.
      */
     val appendTimeout: Duration = DEFAULT_APPEND_TIMEOUT,
 ) {
@@ -75,7 +77,7 @@ class PostgresEventLogOptions(
         const val DEFAULT_TAIL_BATCH: Int = 500
         val DEFAULT_STALL_WARNING: Duration = 30.seconds
 
-        /** How long an append may take by default, all of it: below the default wait timeout of 10 seconds. */
+        /** How long an append may take by default: below the default wait timeout of 10 seconds. */
         val DEFAULT_APPEND_TIMEOUT: Duration = 5.seconds
     }
 }

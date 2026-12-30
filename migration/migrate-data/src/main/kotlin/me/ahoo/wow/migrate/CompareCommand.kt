@@ -163,11 +163,11 @@ internal class CompareCommand(
             reservations = connections.reservations,
             plan = plan,
             store = connections::reservationStore,
+            batchOps = connections::reservationBatchOps,
             pageSize = config.pageSize,
             report = out::println,
             imported = keys,
             running = running,
-            batchOps = { connections.reservationBatchOps(config.concurrency) },
         )
         return plan.reservations.keys.map { reservations.compare(it) }.filterNot { it.passed }
     }

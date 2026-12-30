@@ -71,7 +71,7 @@ class PostgresPostCommitRefusalTest {
     private fun fail(state: PSQLState, message: String): Nothing = throw PSQLException(message, state)
 
     @Test
-    fun `a type dropped under validate after an earlier partition committed it leaves the chunk Unknown`() {
+    fun `a type dropped under validate after an earlier partition committed it leaves the group Unknown`() {
         var calls = 0
         var refundEnsures = 0
         val connection = mockk<Connection>(relaxed = true) {
@@ -197,9 +197,10 @@ class PostgresPostCommitRefusalTest {
 
         calls.assert().isEqualTo(4)
         orderEnsures.assert().isEqualTo(4)
-        groupAppender.bindFailures.assert().isEqualTo(1L)
-        outcomes[0].assert().isInstanceOf(AppendOutcome.Unknown::class.java)
-        outcomes[1].assert().isInstanceOf(AppendOutcome.Unknown::class.java)
+        outcomes.take(2).forEach { outcome ->
+            (outcome as AppendOutcome.Unknown).cause.assert().isInstanceOf(IllegalStateException::class.java)
+                .hasMessage("An append of 2 streams as arrays did not bind.")
+        }
         // order never ran in partition 0, so its missing table under validate stays Unwritable.
         outcomes[2].assert().isInstanceOf(AppendOutcome.Unwritable::class.java)
     }

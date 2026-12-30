@@ -17,6 +17,7 @@ import kotlinx.coroutines.flow.filterIsInstance
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
+import me.ahoo.wow.spi.transport.OffsetGapPolicy
 import me.ahoo.wow.spi.transport.ReadPosition
 import me.ahoo.wow.spi.transport.SourceMessage
 import me.ahoo.wow.spi.transport.TopicMessage
@@ -35,7 +36,7 @@ class KafkaCompressionTest {
         val body = "compressed ".repeat(200).toByteArray()
         val compressing = KafkaOptions(KafkaFixture.options.bootstrapServers, mapOf("compression.type" to codec))
         KafkaTopicProducer.create(compressing).use { producer -> producer.send(topic, TopicMessage.of("k", body, 0)) }
-        KafkaPartitionedSource.create(KafkaFixture.options).use { source ->
+        KafkaPartitionedSource.create(KafkaFixture.options, OffsetGapPolicy.FAIL).use { source ->
             val read = source.read(
                 topic,
                 0,

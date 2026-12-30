@@ -27,6 +27,7 @@ import me.ahoo.wow.spi.state.StateEventPayload
 import me.ahoo.wow.spi.state.StateEventRecord
 import me.ahoo.wow.spi.transport.EnvelopeCodec
 import me.ahoo.wow.spi.transport.EnvelopeHeaders
+import me.ahoo.wow.spi.transport.OffsetGapPolicy
 import me.ahoo.wow.spi.transport.ReadPosition
 import me.ahoo.wow.spi.transport.SourceMessage
 import me.ahoo.wow.tck.ExactJson
@@ -105,7 +106,7 @@ class KafkaStateEventTest {
 
     companion object {
         private val producer by lazy { KafkaTopicProducer.create(KafkaFixture.options) }
-        private val source by lazy { KafkaPartitionedSource.create(KafkaFixture.options) }
+        private val source by lazy { KafkaPartitionedSource.create(KafkaFixture.options, OffsetGapPolicy.FAIL) }
 
         @JvmStatic
         @AfterAll

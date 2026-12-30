@@ -24,6 +24,8 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.spi.config.WowConfigurationException
+import me.ahoo.wow.spi.observation.ObservedEvent
+import me.ahoo.wow.spi.observation.Observer
 import me.ahoo.wow.spi.transport.AdvancedTo
 import me.ahoo.wow.spi.transport.OffsetGapPolicy
 import me.ahoo.wow.spi.transport.ReadPosition
@@ -45,6 +47,7 @@ import org.apache.kafka.common.serialization.StringSerializer
 import org.junit.jupiter.api.AfterAll
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
+import java.util.concurrent.CopyOnWriteArrayList
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 
@@ -240,7 +243,18 @@ class KafkaTruncationAndAdvanceTest {
             KafkaFixture.admin.deleteRecords(mapOf(TopicPartition(topic, 0) to RecordsToDelete.beforeOffset(3L)))
                 .all().get()
 
-            KafkaPartitionedSource.create(KafkaFixture.options, OffsetGapPolicy.EARLIEST, admin = admin).use { source ->
+            val gaps = CopyOnWriteArrayList<Int>()
+            val observer = object : Observer {
+                override fun observed(event: ObservedEvent) {
+                    if (event is ObservedEvent.OffsetGap) gaps += event.partition
+                }
+            }
+            KafkaPartitionedSource.create(
+                KafkaFixture.options,
+                OffsetGapPolicy.EARLIEST,
+                observer,
+                admin,
+            ).use { source ->
                 val signals = withTimeout(30.seconds) {
                     source.read(topic, 0, ReadPosition.Resume.of(0L, leaderEpoch = 0)).take(3).toList()
                 }
@@ -248,7 +262,7 @@ class KafkaTruncationAndAdvanceTest {
                 val msgs = signals.filterIsInstance<SourceMessage>()
                 msgs.map { it.offset }.assert().containsExactly(3L, 4L)
                 val epoch = checkNotNull(msgs.last().leaderEpoch)
-                source.offsetGaps.assert().isEqualTo(1L)
+                gaps.assert().containsExactly(0)
 
                 // Restarting from the saved offset + epoch reads new records cleanly without false truncation.
                 producer.send(topic, TopicMessage.of("k", "v-5".toByteArray(), partition = 0))

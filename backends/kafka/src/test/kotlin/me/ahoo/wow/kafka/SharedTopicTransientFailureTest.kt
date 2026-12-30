@@ -140,12 +140,14 @@ class SharedTopicTransientFailureTest {
     ): Unit = runBlocking {
         val tail = Tail(listOf(zero, one))
         val made = AtomicInteger()
+        val gaps = OffsetGapObserver()
         val source = KafkaPartitionedSource(
             {
                 made.incrementAndGet()
                 tail
             },
             pollTimeout = 1.milliseconds,
+            observer = gaps,
         )
         val healthy = async(Dispatchers.Default) {
             source.read(topic, 0, ReadPosition.Resume.of(0)).filterIsInstance<SourceMessage>().take(2).toList()
@@ -182,7 +184,7 @@ class SharedTopicTransientFailureTest {
         }
         tail.sought.toMap().assert().isEqualTo(mapOf(0 to 1, 1 to 1))
         made.get().assert().isEqualTo(1)
-        source.offsetGaps.assert().isZero()
+        gaps.met.assert().isEmpty()
         source.close()
     }
 
@@ -286,7 +288,8 @@ class SharedTopicTransientFailureTest {
     fun `a partition out of range whose offsets the broker does not tell fails alone, its gap still met next`(): Unit =
         runBlocking {
             val tail = Tail(listOf(zero, one))
-            val source = KafkaPartitionedSource({ tail }, 1.milliseconds)
+            val gaps = OffsetGapObserver()
+            val source = KafkaPartitionedSource({ tail }, 1.milliseconds, observer = gaps)
             val failing = async(Dispatchers.Default) {
                 runCatching { source.read(topic, 0, ReadPosition.Resume.of(0)).toList() }.exceptionOrNull()
             }
@@ -301,13 +304,13 @@ class SharedTopicTransientFailureTest {
                 tail.setPollException(OffsetOutOfRangeException("deleted", mapOf(zero to 0L)))
             }
             withTimeout(10.seconds) { failing.await() }.assert().isInstanceOf(TransportUnavailableException::class.java)
-            source.offsetGaps.assert().isZero()
+            gaps.met.assert().isEmpty()
             tail.starts = null
             withTimeout(10.seconds) {
                 runCatching { source.read(topic, 0, ReadPosition.Resume.of(0)).toList() }.exceptionOrNull()
             }
                 .assert().isInstanceOf(OffsetGapException::class.java)
-            source.offsetGaps.assert().isEqualTo(1L)
+            gaps.met.assert().containsExactly(topic to 0)
             tail.addRecord(record(1, 0))
             withTimeout(10.seconds) { healthy.await() }.map { it.offset }.assert().containsExactly(0L)
             tail.sought[1].assert().isEqualTo(1)

@@ -18,7 +18,6 @@ import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.postgres.PostgresLogAccess.Companion.INSUFFICIENT_PRIVILEGE
 import me.ahoo.wow.postgres.PostgresLogCatalog.Companion.UNDEFINED_TABLE
 import me.ahoo.wow.postgres.PostgresLogCatalog.Companion.UNIQUE_VIOLATION
-import me.ahoo.wow.spi.StorageUnavailableException
 import me.ahoo.wow.spi.log.Append
 import me.ahoo.wow.spi.log.AppendOutcome
 import me.ahoo.wow.spi.log.EventLog
@@ -30,7 +29,6 @@ import org.postgresql.util.PSQLException
 import org.slf4j.LoggerFactory
 import java.sql.Connection
 import java.sql.SQLException
-import java.util.concurrent.atomic.AtomicLong
 import javax.sql.DataSource
 
 /**
@@ -46,14 +44,6 @@ internal class PostgresLogGroupAppender(
     /** The rows above which a group binds as arrays ([PostgresBatches.ARRAYS_ABOVE]). */
     private val arraysAbove: Int = PostgresBatches.ARRAYS_ABOVE,
 ) {
-    private val failedBinds = AtomicLong()
-
-    /**
-     * The array statements whose parameters did not bind ([PostgresBatches.INVALID_PARAMETER_VALUE]): a defect, each
-     * logged and its group failed, never taken for refused streams and appended again a partition at a time.
-     */
-    val bindFailures: Long get() = failedBinds.get()
-
     /**
      * Group commit: the streams of one partition in one autocommitted statement
      * ([PostgresEventLogTables.appendGroup]), so a group costs one round trip, as one [PostgresLogAppender.append]
@@ -85,24 +75,21 @@ internal class PostgresLogGroupAppender(
      * costs one round trip and one commit. A definite abort of it is retried a partition at a time, each as a group of
      * one partition: a stream's conflict or duplicate decides its own partition's group only.
      *
-     * A group of more than [MAX_GROUP] streams is committed about [MAX_GROUP] at a time, keeping an aggregate's
-     * streams together up to [MAX_STATEMENT_STREAMS] so every statement's parameters stay within the wire protocol's
-     * 65,535 limit (#7916). A chunk whose statement was not sent answers each of its streams
-     * [AppendOutcome.Unwritable] with what failed before it ([PostgresLogAppender.unsentOrOutcome]). When that is the
-     * store out of reach, a connection the pool did not lend or a [StorageUnavailableException], it ends the call: the
-     * chunks after it are not tried and answer the same, so a group waits for such a store once. Any other failure is
-     * the chunk's own, a type's perhaps, and behind it, as behind a chunk that was sent, the later ones go on. What the
-     * chunks before it answered stands.
+     * A group above [arraysAbove] streams binds each column as one array ([PostgresEventLogTables.appendGroupArrays],
+     * [PostgresEventLogTables.appendGroupAcrossArrays]), so its parameters stay within the wire protocol's 65,535
+     * whatever its size (#7916), and it is one statement: an aggregate's streams, however many, are checked together. A
+     * group whose statement was not sent answers each of its streams [AppendOutcome.Unwritable] with what failed before
+     * it ([PostgresLogAppender.unsentOrOutcome]).
      *
      * **Unwritable**. A stream whose aggregate's table the store, as it now stands, cannot make sure of (the
      * [IllegalStateException] of [PostgresLogCatalog.tableOf] or [PostgresLogCatalog.requireKeys]: missing under
      * `ddl: validate`, missing its unique keys under `ddl: none`, or a format or registry record it cannot take) is
-     * [AppendOutcome.Unwritable] with it, and its chunk goes on with the other types; a chunk of such streams alone
+     * [AppendOutcome.Unwritable] with it, and its group goes on with the other types; a group of such streams alone
      * sends nothing. A table gone under the statement (`42P01`) that the store
-     * then cannot make sure of again, or that still does not exist (`ddl: none`), is answered so too, the chunk's other
+     * then cannot make sure of again, or that still does not exist (`ddl: none`), is answered so too, the group's other
      * types appended again without it; so is a table the store's account may not insert into or read, read after
      * PostgreSQL refused the statement for a privilege (`42501`), which ran nothing ([appendRefusing]); not for a grant
-     * or a missing table once a statement of the chunk may have committed ([appendByPartition]), though the re-check
+     * or a missing table once a statement of the group may have committed ([appendByPartition]), though the re-check
      * after a `42P01` ([PostgresTypeRefusals.refuseIn]) runs as before, a privilege it lacks thrown as before. A
      * statement that fails keeps each refused stream's answer.
      *
@@ -115,90 +102,17 @@ internal class PostgresLogGroupAppender(
         marks: StoreCallMarks?,
         deadline: PostgresAppendDeadline,
     ): List<AppendOutcome> {
-        if (streams.size <= MAX_GROUP) {
-            return appendChunk(parts, streams, marks, deadline).outcomes
-        }
-        return appendChunked(parts, streams, marks, deadline)
-    }
-
-    private fun appendChunked(
-        parts: IntArray,
-        streams: List<Append>,
-        marks: StoreCallMarks?,
-        deadline: PostgresAppendDeadline,
-    ): List<AppendOutcome> {
-        val outcomes = arrayOfNulls<AppendOutcome>(streams.size)
-        val failed = HashMap<AggregateRef, AppendOutcome>()
-        // The store out of reach: the later chunks are not tried.
-        var outage: AppendOutcome.Unwritable? = null
-        chunksOf(streams, MAX_GROUP, MAX_STATEMENT_STREAMS).forEach { chunk ->
-            val active = ArrayList<IndexedValue<Append>>(chunk.size)
-            chunk.forEach { entry ->
-                val prior = failed[entry.value.stream.ref]
-                if (prior != null) outcomes[entry.index] = prior else active += entry
-            }
-            if (active.isEmpty()) return@forEach
-            val group = ArrayList<Append>(active.size).apply {
-                for (i in active.indices) add(active[i].value)
-            }
-            val chunkOutcomes = outage?.let { untried -> group.map { untried } } ?: run {
-                val chunkParts = IntArray(active.size) { parts[active[it].index] }
-                appendChunk(chunkParts, group, marks, deadline).also { outage = it.outage }.outcomes
-            }
-            recordChunkOutcomes(active, chunkOutcomes, outcomes, failed)
-        }
-        return List(outcomes.size) { checkNotNull(outcomes[it]) }
-    }
-
-    private fun recordChunkOutcomes(
-        active: List<IndexedValue<Append>>,
-        chunkOutcomes: List<AppendOutcome>,
-        outcomes: Array<AppendOutcome?>,
-        failed: MutableMap<AggregateRef, AppendOutcome>,
-    ) {
-        chunkOutcomes.forEachIndexed { at, outcome ->
-            val entry = active[at]
-            outcomes[entry.index] = outcome
-            if (outcome !is AppendOutcome.Committed) {
-                val stream = entry.value.stream
-                failed.putIfAbsent(stream.ref, behind(stream, outcome))
-            }
-        }
-    }
-
-    /** What a later stream of [stream]'s aggregate is once [stream] did not commit, by its [outcome]. */
-    private fun behind(stream: EventStreamRecord, outcome: AppendOutcome): AppendOutcome =
-        outcome as? AppendOutcome.Unwritable ?: notAppendedAfter(stream, outcome)
-
-    /** What [appendChunk] answers: its streams' [outcomes], and the [outage] that kept its statement from being sent. */
-    private class Chunk(val outcomes: List<AppendOutcome>, val outage: AppendOutcome.Unwritable? = null)
-
-    /**
-     * One statement's [group], each stream of the partition in [parts] beside it: their outcomes, every one the same
-     * when the statement's outcome is a failure, but for the streams of a type whose table is refused, each
-     * [AppendOutcome.Unwritable] with its refusal, which the statement does not hold.
-     */
-    private fun appendChunk(
-        parts: IntArray,
-        group: List<Append>,
-        marks: StoreCallMarks?,
-        deadline: PostgresAppendDeadline,
-    ): Chunk {
-        var lent = false
         var sent = false
         // Outside the connection's block, so that a statement that fails keeps each refused stream's own answer.
         val refusals = HashMap<AggregateType, IllegalStateException>()
         val outcome = try {
-            return Chunk(
-                dataSource.autoCommitted { connection ->
-                    lent = true
-                    marks?.acquired()
-                    deadline.within(connection) {
-                        typeRefusals.refuseIn(connection, group, refusals)
-                        appendRefusing(connection, parts, group, refusals, marks, deadline) { sent = it }
-                    }
-                },
-            )
+            return dataSource.autoCommitted { connection ->
+                marks?.acquired()
+                deadline.within(connection) {
+                    typeRefusals.refuseIn(connection, streams, refusals)
+                    appendRefusing(connection, parts, streams, refusals, marks, deadline) { sent = it }
+                }
+            }
         } catch (failure: SQLException) {
             // Cancelled at the bound, it rolled back: as surely not appended as one that was not sent.
             val cancelled = deadline.cancelledFirst(failure)
@@ -209,13 +123,16 @@ internal class PostgresLogGroupAppender(
         ) {
             if (sent) AppendOutcome.Unknown(failure) else AppendOutcome.Unwritable(failure)
         }
-        val outage = (outcome as? AppendOutcome.Unwritable)?.takeIf { !lent || it.cause is StorageUnavailableException }
-        return Chunk(group.map { unwritableOf(it, refusals) ?: outcome }, outage)
+        return streams.map { unwritableOf(it, refusals) ?: outcome }
     }
+
+    /** What a later stream of [stream]'s aggregate is once [stream] did not commit, by its [outcome]. */
+    private fun behind(stream: EventStreamRecord, outcome: AppendOutcome): AppendOutcome =
+        outcome as? AppendOutcome.Unwritable ?: notAppendedAfter(stream, outcome)
 
     /**
      * [appendTaken], sent again after a statement that ran nothing for a type the store cannot take as it stands.
-     * - A table gone (`42P01`, [withTable]): the chunk's tables are made sure of again, once, each type whose table
+     * - A table gone (`42P01`, [withTable]): the group's tables are made sure of again, once, each type whose table
      *   still does not exist is refused ([PostgresTypeRefusals.missingRefusal]: `ddl: none` makes none), and the
      *   others are sent again.
      *   After a partition at a time committed some, those are appended again and answered AlreadyCommitted, unless
@@ -224,14 +141,14 @@ internal class PostgresLogGroupAppender(
      *   ([PostgresTypeRefusals.ungrantedRefusal]), and the others are sent again.
      *
      * Every round after the first `42P01`'s sends again only when it refused one more type, so the call ends within
-     * the chunk's types. A round that refuses none throws the failure, which the chunk answers as before. Once a
+     * the group's types. A round that refuses none throws the failure, which the group answers as before. Once a
      * partition's statement ran after a definite abort ([AfterCommits]), it may have committed streams of any type:
      * no type is refused by [PostgresTypeRefusals.missingRefusal] or [PostgresTypeRefusals.ungrantedRefusal] after it,
      * and a `42P01` makes the tables sure of again, once, with the re-check ([PostgresTypeRefusals.refuseIn]), as
      * before: a privilege the re-check lacks is thrown, not read as a refusal.
      *
      * [sending] is told whether a statement that may have committed was sent: not while a round before any partition
-     * ran makes sure of the tables again, so a store that fails there answers the chunk as one never sent.
+     * ran makes sure of the tables again, so a store that fails there answers the group as one never sent.
      */
     private fun appendRefusing(
         connection: Connection,
@@ -542,13 +459,12 @@ internal class PostgresLogGroupAppender(
 
     /**
      * Throws an [IllegalStateException] wrapping [failure] of an array append of [streams] when its statement did not
-     * bind ([PostgresBatches.INVALID_PARAMETER_VALUE]), logged and counted: never a refusal to append again a partition
+     * bind ([PostgresBatches.INVALID_PARAMETER_VALUE]), a defect, logged: never a refusal to append again a partition
      * at a time, and never answered [AppendOutcome.Rejected] (which would misreport already-committed streams after a
      * retry round, #8202). Returns otherwise.
      */
     private fun unbound(failure: PSQLException, streams: Int) {
         if (failure.sqlState != PostgresBatches.INVALID_PARAMETER_VALUE) return
-        failedBinds.incrementAndGet()
         logger.error("An append of {} streams as arrays did not bind; it is failed whole.", streams, failure)
         throw IllegalStateException("An append of $streams streams as arrays did not bind.", failure)
     }
@@ -620,7 +536,7 @@ internal class PostgresLogGroupAppender(
 
     /**
      * [refused], a partition's statement refused for a privilege or a table gone after an earlier partition's statement
-     * of its chunk ran ([appendByPartition]), with [ranTypes] that ran in earlier partitions. It carries no SQLSTATE of
+     * of its group ran ([appendByPartition]), with [ranTypes] that ran in earlier partitions. It carries no SQLSTATE of
      * its own, so that only [appendRefusing], which knows it, reads [refused]'s; anything else answers it unknown.
      */
     private class AfterCommits(
@@ -633,7 +549,7 @@ internal class PostgresLogGroupAppender(
      * appended once one did not commit ([EventLog.appendAll]). With [grants], a stream refused for a privilege refuses
      * its type ([PostgresTypeRefusals.ungrantedRefusal]), and one whose statement was never sent is
      * [AppendOutcome.Unwritable] with what failed before it ([PostgresLogAppender.unsentOrOutcome]); without, when a
-     * statement of the chunk may have committed it already ([appendRefusing]), either is unknown.
+     * statement of the group may have committed it already ([appendRefusing]), either is unknown.
      */
     private fun appendAlone(
         connection: Connection,
@@ -674,50 +590,9 @@ internal class PostgresLogGroupAppender(
     }
 
     internal companion object {
-        /**
-         * The target streams of one group commit statement: [AggregateLogTable.STREAM_PARAMETERS] parameters each in one
-         * partition or [PostgresEventLogTables.ACROSS_STREAM_PARAMETERS] across partitions, well within the wire
-         * protocol's 65,535.
-         */
-        const val MAX_GROUP = 1000
-
-        /** The wire protocol's parameter limit: PostgreSQL's Bind message counts parameters in 16 bits. */
-        private const val PROTOCOL_MAX_PARAMETERS = 65_535
-
-        /**
-         * The most streams one group commit statement ever holds: keeps parameters within [PROTOCOL_MAX_PARAMETERS]
-         * at [PostgresEventLogTables.ACROSS_STREAM_PARAMETERS] a stream, and so at the fewer it has in one partition
-         * (#7916).
-         */
-        const val MAX_STATEMENT_STREAMS = PROTOCOL_MAX_PARAMETERS / PostgresEventLogTables.ACROSS_STREAM_PARAMETERS
-
         /** SQLSTATE `40P01`: the statement was rolled back to end a deadlock. */
         const val DEADLOCK_DETECTED = "40P01"
     }
-}
-
-/**
- * [streams] cut into groups of about [size] each, with their places in [streams]: an aggregate's streams go into the
- * group of its first one, whose statement checks each against its predecessor ([PostgresEventLogTables.appendGroup]),
- * up to [cap] streams so every statement's parameters stay within PostgreSQL's wire protocol limit (#7916); past [cap]
- * the chain continues in the next group, which checks against what the previous group committed.
- */
-internal fun chunksOf(
-    streams: List<Append>,
-    size: Int,
-    cap: Int = PostgresLogGroupAppender.MAX_STATEMENT_STREAMS,
-): List<List<IndexedValue<Append>>> {
-    val chunks = ArrayList<ArrayList<IndexedValue<Append>>>()
-    val chunkOf = HashMap<AggregateRef, ArrayList<IndexedValue<Append>>>()
-    streams.withIndex().forEach { entry ->
-        val ref = entry.value.stream.ref
-        val chunk = chunkOf[ref]?.takeIf { it.size < cap }
-            ?: chunks.lastOrNull()?.takeIf { it.size < size }
-            ?: ArrayList<IndexedValue<Append>>().also { chunks += it }
-        chunk += entry
-        chunkOf[ref] = chunk
-    }
-    return chunks
 }
 
 // The single appender's category, which the moved array-bind log line keeps.

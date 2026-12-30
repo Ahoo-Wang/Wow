@@ -44,8 +44,8 @@ import kotlin.time.Duration.Companion.seconds
  *   it reads only committed records (`isolation.level=read_committed`), so aborted transactions of foreign
  *   transactional producers are ignored;
  * - keys are strings, values bytes; custom partitioners (`partitioner.class`), ignoring keys
- *   (`partitioner.ignore.keys=true`) and `transactional.id` are refused because they break the transport's placement
- *   and producer guarantees.
+ *   (`partitioner.ignore.keys=true`) and `transactional.id` break the transport's placement and producer guarantees:
+ *   [KafkaTransportProvider] refuses them, naming the setting.
  *
  * [pollTimeout] bounds one poll of a source's read (a cancelled dedicated read also interrupts its blocking calls
  * immediately). [metadataMaxAge] is the
@@ -69,18 +69,6 @@ class KafkaOptions(
         require(bootstrapServers.isNotBlank()) { "Kafka needs its bootstrap servers." }
         require(pollTimeout.isPositive()) { "The poll timeout is positive." }
         require(metadataMaxAge.isPositive()) { "The metadata's maximum age is positive." }
-        require(ProducerConfig.PARTITIONER_CLASS_CONFIG !in properties) {
-            "A custom ${ProducerConfig.PARTITIONER_CLASS_CONFIG} is not allowed: " +
-                "Wow names every record's partition explicitly by its log's partitioner."
-        }
-        require(!ignoresKeys(properties)) {
-            "${ProducerConfig.PARTITIONER_IGNORE_KEYS_CONFIG} cannot be enabled: " +
-                "Wow names every record's partition explicitly by its log's partitioner."
-        }
-        require(ProducerConfig.TRANSACTIONAL_ID_CONFIG !in properties) {
-            "${ProducerConfig.TRANSACTIONAL_ID_CONFIG} is not allowed: " +
-                "Wow's producer does not run Kafka transactions."
-        }
     }
 
     /** The configuration of a producer. */

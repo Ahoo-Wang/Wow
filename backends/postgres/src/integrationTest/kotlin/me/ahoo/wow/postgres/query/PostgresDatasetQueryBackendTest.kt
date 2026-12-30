@@ -19,8 +19,15 @@ import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
+import me.ahoo.wow.api.query.AggregationDateUnit
+import me.ahoo.wow.api.query.AggregationExpression
+import me.ahoo.wow.api.query.AggregationFunction
+import me.ahoo.wow.api.query.AggregationGroup
+import me.ahoo.wow.api.query.AggregationMetric
+import me.ahoo.wow.api.query.AggregationQuery
 import me.ahoo.wow.api.query.CountQuery
 import me.ahoo.wow.api.query.CursorQuery
+import me.ahoo.wow.api.query.DateDiffUnit
 import me.ahoo.wow.api.query.EqualFilter
 import me.ahoo.wow.api.query.ExistsFilter
 import me.ahoo.wow.api.query.IsEmptyFilter
@@ -40,6 +47,7 @@ import me.ahoo.wow.postgres.PostgresFixture
 import me.ahoo.wow.query.admission.QueryAdmission
 import me.ahoo.wow.query.backend.QueryBackendStorages
 import me.ahoo.wow.query.backend.QueryBindings
+import me.ahoo.wow.query.backend.aggregate
 import me.ahoo.wow.query.backend.countBounded
 import me.ahoo.wow.query.backend.cursor
 import me.ahoo.wow.query.backend.list
@@ -53,6 +61,7 @@ import me.ahoo.wow.query.schema.QuerySchemaCatalog
 import me.ahoo.wow.query.schema.QuerySchemaUnavailableException
 import me.ahoo.wow.query.schema.QuerySchemaValidationException
 import me.ahoo.wow.query.schema.QueryValueType
+import me.ahoo.wow.query.schema.Temporal
 import me.ahoo.wow.query.tck.DatasetColumn
 import me.ahoo.wow.query.tck.DatasetQueryBackendSpec
 import me.ahoo.wow.query.tck.DatasetTable
@@ -70,6 +79,7 @@ import java.time.Instant
 import java.time.OffsetDateTime
 import java.time.ZoneOffset
 import java.util.UUID
+import java.util.concurrent.TimeUnit
 
 /** The dataset TCK on PostgreSQL, plus read-only views, schema validation, timeout and cancellation checks. */
 class PostgresDatasetQueryBackendTest : DatasetQueryBackendSpec() {
@@ -484,6 +494,84 @@ class PostgresDatasetQueryBackendTest : DatasetQueryBackendSpec() {
                     ),
                 )
             }.violation.assert().isEqualTo(me.ahoo.wow.query.schema.QueryViolation.InvalidCursor)
+        }
+
+    @Test
+    @Suppress("LongMethod")
+    fun `epoch seconds stored in an integer column support date grouping and date diff without int4 overflow`(): Unit =
+        runBlocking {
+            ensureSchema()
+            val tableName = "epoch_int_seconds"
+            PostgresFixture.dataSource.connection.use { connection ->
+                connection.createStatement().use { st ->
+                    st.execute(
+                        """
+                        CREATE TABLE "$schema"."$tableName" (
+                            id text NOT NULL,
+                            tenant_id text NOT NULL,
+                            created_sec integer NOT NULL,
+                            updated_sec integer NOT NULL
+                        )
+                        """.trimIndent(),
+                    )
+                    st.execute(
+                        """
+                        INSERT INTO "$schema"."$tableName" VALUES
+                        ('e1', 't1', 1700000000, 1700086400),
+                        ('e2', 't1', 1700003600, 1700172800)
+                        """.trimIndent(),
+                    )
+                }
+            }
+            val dataset = QueryDataset.of(DatasetName.of(CONTEXT, tableName)) {
+                tenant("tenant_id")
+                identity("id")
+                storage(WowJson.mapper.createObjectNode().put("table", "$schema.$tableName"))
+                field("id") { types(QueryValueType.STRING) }
+                field("tenant_id") { types(QueryValueType.STRING) }
+                field("created_sec") {
+                    types(QueryValueType.INTEGER)
+                    semantic(Temporal.Epoch(TimeUnit.SECONDS))
+                }
+                field("updated_sec") {
+                    types(QueryValueType.INTEGER)
+                    semantic(Temporal.Epoch(TimeUnit.SECONDS))
+                }
+            }
+            val datasets = QueryDatasets(listOf(dataset))
+            val pgBindings = localBindings()
+            val dsSchema = localCatalog(datasets, pgBindings).schema(QueryModelRef.Dataset(dataset.name))
+            val backend = checkNotNull(pgBindings.binding(dataset)).backend
+            val grouped = backend.aggregate(
+                QueryAdmission.Trusted.aggregate(
+                    AggregationQuery(
+                        filter = MatchAllFilter,
+                        groupBy = listOf(
+                            AggregationGroup.DateHistogram.of(
+                                QueryField("created_sec"),
+                                "day",
+                                AggregationDateUnit.DAY,
+                            ),
+                        ),
+                        metrics = listOf(
+                            AggregationMetric.Count.of("cnt"),
+                            AggregationMetric.Numeric.of(
+                                AggregationFunction.SUM,
+                                AggregationExpression.DateDiff(
+                                    QueryField("created_sec"),
+                                    QueryField("updated_sec"),
+                                    DateDiffUnit.HOUR,
+                                ),
+                                "total_hours",
+                            ),
+                        ),
+                    ),
+                    dsSchema,
+                ),
+            ).toList()
+            grouped.assert().hasSize(1)
+            grouped.single()["cnt"].asInt().assert().isEqualTo(2)
+            grouped.single()["total_hours"].asDouble().assert().isEqualTo(71.0)
         }
 
     private fun DatasetColumn.nativeType(unconstrainedDecimal: Boolean = false): String {

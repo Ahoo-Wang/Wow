@@ -34,6 +34,7 @@ import me.ahoo.wow.api.query.DateDiffUnit
 import me.ahoo.wow.api.query.EndsWithFilter
 import me.ahoo.wow.api.query.EqualFilter
 import me.ahoo.wow.api.query.ExpressionFilter
+import me.ahoo.wow.api.query.FilterExpression
 import me.ahoo.wow.api.query.GreaterThanFilter
 import me.ahoo.wow.api.query.GreaterThanOrEqualFilter
 import me.ahoo.wow.api.query.HavingExpression
@@ -95,6 +96,9 @@ class PostgresDatasetFilterAndAccessIntegrationTest {
             scope = Scope(ownerId = "owner-1", spaceId = "space-1"),
         ),
     )
+
+    private val textCaller =
+        QueryCaller.of(Caller.of(subject = "u1", tenantId = "t1", scope = Scope(ownerId = "owner-1")))
 
     @BeforeAll
     fun createTables() {
@@ -205,7 +209,7 @@ class PostgresDatasetFilterAndAccessIntegrationTest {
     private suspend fun listIds(
         engine: QueryEngine,
         dataset: QueryDataset,
-        filter: me.ahoo.wow.api.query.FilterExpression,
+        filter: FilterExpression,
         caller: QueryCaller = t1Caller,
     ): List<String> = checkNotNull(engine.datasets[dataset.name])
         .list(ListQuery(filter = filter, sort = idAsc, limit = 20), caller)
@@ -470,4 +474,131 @@ class PostgresDatasetFilterAndAccessIntegrationTest {
             )
             nextCursor.list.map { it["id"].asString() }.assert().containsExactly("r2")
         }
+
+    @Test
+    fun `char(n), citext, varchar array and char(n) array columns read and filter as text and text array`(): Unit =
+        runBlocking {
+            createTextVariants()
+            // Of a view the outer query reads the same columns, whose types PostgreSQL carries over.
+            listOf(TEXT_VARIANTS, TEXT_VARIANTS_VIEW).forEach { relation ->
+                val dataset = textVariants(relation)
+                val engine = QueryEngine.Builder(Manifest())
+                    .datasets(QueryDatasets(listOf(dataset)), bindings())
+                    .build()
+                val rows = checkNotNull(engine.datasets[dataset.name])
+                    .list(ListQuery(MatchAllFilter, sort = idAsc), textCaller).toList()
+                rows.map { it["owner_id"].asString() }.assert().containsExactly("owner-1", "owner-1")
+                rows.map { it["code"].asString() }.assert().containsExactly("A1", "B2")
+                rows.map { it["ci_label"].asString() }.assert().containsExactly("Beta", "alpha")
+                rows.first()["vtags"].toList().map { it.asString() }.assert().containsExactly("vip", "east")
+                rows.first()["ctags"].toList().map { it.asString() }.assert().containsExactly("aa", "bb")
+
+                suspend fun ids(filter: FilterExpression) = listIds(engine, dataset, filter, textCaller)
+                val code = QueryField("code")
+                ids(EqualFilter(code, "A1")).assert().containsExactly("v1")
+                ids(StartsWithFilter(code, "A")).assert().containsExactly("v1")
+                ids(ContainsFilter(code, "2")).assert().containsExactly("v2")
+                ids(EndsWithFilter(code, "2")).assert().containsExactly("v2")
+                // By code point, as every string is compared: not as citext compares, whatever the case.
+                val label = QueryField("ci_label")
+                ids(EqualFilter(label, "Beta")).assert().containsExactly("v1")
+                ids(EqualFilter(label, "beta")).assert().isEmpty()
+                ids(StartsWithFilter(label, "al")).assert().containsExactly("v2")
+                ids(ContainsFilter(label, "ET")).assert().isEmpty()
+                ids(ContainsFilter(label, "ET", StringComparison.CASE_INSENSITIVE)).assert().containsExactly("v1")
+
+                listOf(QueryField("vtags") to listOf("vip", "east"), QueryField("ctags") to listOf("aa", "bb"))
+                    .forEach { (field, held) ->
+                        ids(EqualFilter(field, held)).assert().containsExactly("v1")
+                        ids(EqualFilter(field, held.first())).assert().containsExactly("v1")
+                        ids(InFilter(field, held.take(1))).assert().containsExactly("v1")
+                        ids(NotInFilter(field, held.take(1))).assert().containsExactly("v2")
+                        ids(ContainsAllFilter(field, held)).assert().containsExactly("v1")
+                    }
+            }
+        }
+
+    @Test
+    fun `a cursor follows the order of a char(n) and a citext column by code point`(): Unit = runBlocking {
+        createTextVariants()
+        listOf(TEXT_VARIANTS, TEXT_VARIANTS_VIEW).forEach { relation ->
+            val dataset = textVariants(relation)
+            val gateway = checkNotNull(
+                QueryEngine.Builder(Manifest()).datasets(QueryDatasets(listOf(dataset)), bindings()).build()
+                    .datasets[dataset.name],
+            )
+            listOf("code", "ci_label").forEach { field ->
+                Sort.Direction.entries.forEach { direction ->
+                    val sort = listOf(Sort(QueryField(field), direction)) + idAsc
+                    val first = gateway.cursor(CursorQuery(MatchAllFilter, sort = sort, size = 1), textCaller)
+                    val second = gateway.cursor(
+                        CursorQuery(MatchAllFilter, sort = sort, size = 1, cursor = first.nextCursor),
+                        textCaller,
+                    )
+                    // "Beta" is before "alpha" by code point, after it as citext orders them.
+                    val ascending = listOf("v1", "v2")
+                    (first.list + second.list).map { it["id"].asString() }.assert()
+                        .describedAs("$relation by $field $direction")
+                        .isEqualTo(if (direction == Sort.Direction.ASC) ascending else ascending.reversed())
+                }
+            }
+        }
+    }
+
+    /** A table with a column of each type whose strings are read as `text`, and a view over it. */
+    private fun createTextVariants() {
+        val table = "\"$schema\".\"$TEXT_VARIANTS\""
+        PostgresFixture.dataSource.connection.use { conn ->
+            conn.createStatement().use { st ->
+                st.execute("CREATE EXTENSION IF NOT EXISTS citext WITH SCHEMA public")
+                st.execute("DROP TABLE IF EXISTS $table CASCADE")
+                st.execute(
+                    """
+                    CREATE TABLE $table (
+                        tenant_id text NOT NULL,
+                        owner_id char(10) NOT NULL,
+                        id text NOT NULL,
+                        code char(8) NOT NULL,
+                        ci_label public.citext NOT NULL,
+                        vtags varchar(16)[],
+                        ctags char(4)[]
+                    )
+                    """.trimIndent(),
+                )
+                st.execute(
+                    """
+                    INSERT INTO $table VALUES
+                    ('t1', 'owner-1', 'v1', 'A1', 'Beta',  ARRAY['vip', 'east'], ARRAY['aa', 'bb']),
+                    ('t1', 'owner-1', 'v2', 'B2', 'alpha', ARRAY['west'],        ARRAY['cc']),
+                    ('t1', 'owner-2', 'v3', 'A1', 'Beta',  ARRAY['vip', 'east'], ARRAY['aa', 'bb'])
+                    """.trimIndent(),
+                )
+                st.execute("CREATE VIEW \"$schema\".\"$TEXT_VARIANTS_VIEW\" AS SELECT * FROM $table")
+            }
+        }
+    }
+
+    private fun textVariants(relation: String): QueryDataset =
+        QueryDataset.of(DatasetName.of("analytics", relation)) {
+            tenant("tenant_id")
+            owner("owner_id")
+            identity("id")
+            lineage(QueryDatasetLineage.NONE)
+            storage(WowJson.mapper.createObjectNode().put("table", "$schema.$relation"))
+            listOf("tenant_id", "owner_id", "id", "code", "ci_label").forEach { name ->
+                field(name) { types(QueryValueType.STRING) }
+            }
+            listOf("vtags", "ctags").forEach { name ->
+                field(name) {
+                    kind(QueryValueKind.ARRAY)
+                    items { types(QueryValueType.STRING) }
+                    nullable(true)
+                }
+            }
+        }
+
+    private companion object {
+        const val TEXT_VARIANTS = "text_variants"
+        const val TEXT_VARIANTS_VIEW = "text_variants_view"
+    }
 }

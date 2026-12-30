@@ -58,22 +58,23 @@ class PostgresTypeRefusalTest : PostgresLogFixtures() {
         }
 
     @Test
-    fun `a type whose table is held by another aggregate in a later chunk fails alone and later chunks commit`(): Unit =
+    fun `a type whose table is held by another aggregate fails alone in a group bound as arrays`(): Unit =
         runBlocking {
             val context = PostgresFixture.newContext("refused")
             val log = PostgresFixture.log(PARTITIONS, context, listOf(TAKEN_BY))
             val served = AggregateType(context, ORDER)
             val clashing = AggregateType(context, CLASHING)
-            val first = (1..STATEMENT_STREAMS).map { stream(served.ref("t", "a$it"), 1) }
-            val second = listOf(stream(clashing.ref("t", "x"), 1), stream(served.ref("t", "b"), 1))
+            val refused = PostgresBatches.ARRAYS_ABOVE
+            val before = (1..refused).map { stream(served.ref("t", "a$it"), 1) }
+            val after = listOf(stream(clashing.ref("t", "x"), 1), stream(served.ref("t", "b"), 1))
 
-            val outcomes = log.appendAll((first + second).map { Append.of(it) })
+            val outcomes = log.appendAll((before + after).map { Append.of(it) })
 
-            outcomes.filterIndexed { at, _ -> at != STATEMENT_STREAMS }
+            outcomes.filterIndexed { at, _ -> at != refused }
                 .forEach { it.assert().isInstanceOf(AppendOutcome.Committed::class.java) }
-            (outcomes[STATEMENT_STREAMS] as AppendOutcome.Unwritable).cause.message.assert()
+            (outcomes[refused] as AppendOutcome.Unwritable).cause.message.assert()
                 .contains("which the aggregate $TAKEN_BY of $context has.")
-            log.head(0).assert().isEqualTo(STATEMENT_STREAMS + 1L)
+            log.head(0).assert().isEqualTo(refused + 1L)
         }
 
     @Test
@@ -302,8 +303,5 @@ class PostgresTypeRefusalTest : PostgresLogFixtures() {
         /** Two aggregates whose table names fold to one (`wow_log__<ctx>__order_item`), so the second is refused. */
         const val TAKEN_BY = "order-item"
         const val CLASHING = "order_item"
-
-        /** The streams of one statement, as the log cuts a group ([PostgresLogGroupAppender.appendAll]). */
-        const val STATEMENT_STREAMS = 1000
     }
 }

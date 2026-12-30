@@ -87,7 +87,7 @@ class KafkaTransportTest : TopicTransportSpec() {
             // The broker holds a fetch that finds nothing for 2 s: after the record, a read's consumer has sent its
             // next fetch, so a read whose close waited for it would take 2 s at least, and ten of them 20 s.
             val waiting = KafkaOptions(KafkaFixture.options.bootstrapServers, mapOf("fetch.max.wait.ms" to "2000"))
-            KafkaPartitionedSource.create(waiting).use { reads ->
+            KafkaPartitionedSource.create(waiting, OffsetGapPolicy.FAIL).use { reads ->
                 val took = measureTime {
                     repeat(10) {
                         reads.read(topic, 0, ReadPosition.First.of(), 1).filterIsInstance<SourceMessage>().toList()

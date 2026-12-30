@@ -440,9 +440,8 @@ internal interface MigrationConnections : Closeable {
     /** The V10 reservation store, one for every context, on the target backend; its schema created. */
     suspend fun reservationStore(): ReservationStore
 
-    /** Batch reservation reads and imports on the target backend (#7954); defaults to [FallbackReservationBatchOps]. */
-    suspend fun reservationBatchOps(concurrency: Int): ReservationBatchOps =
-        FallbackReservationBatchOps(reservationStore(), concurrency)
+    /** The batch reads and imports of the [reservationStore] on the target backend (#7954). */
+    suspend fun reservationBatchOps(): ReservationBatchOps
 
     /** The V10 checkpoint store on the target backend, where the import's cut-over is kept; its schema created. */
     suspend fun checkpointStore(): CheckpointStore
@@ -500,6 +499,7 @@ internal class ConfiguredConnections(
     /** The V10 types the run's map imports into: a MongoDB target opens their collections with its stores. */
     private val types: Collection<AggregateType> = emptyList(),
     private val mongoClient: (String) -> MongoClient = MongoClients::create,
+    private val postgresDataSource: (() -> DataSource)? = null,
     private val openPostgresLeaseStore: (DataSource) -> LeaseStore = {
         PostgresLeaseStore(it).also { store -> store.createSchema() }
     },
@@ -527,8 +527,8 @@ internal class ConfiguredConnections(
     override val nineXTarget: NineXEventTarget = Closing.onFailure(openedClients) {
         MongoNineXEventTarget(sourceDatabase)
     }
-    private val dataSource = lazy {
-        HikariDataSource().apply {
+    private val dataSource: Lazy<DataSource> = lazy {
+        postgresDataSource?.invoke() ?: HikariDataSource().apply {
             jdbcUrl = config.target.jdbcUrl
             config.target.username?.let { username = it }
             config.target.password?.let { password = it }
@@ -629,7 +629,7 @@ internal class ConfiguredConnections(
         }
     }
 
-    override suspend fun reservationBatchOps(concurrency: Int): ReservationBatchOps {
+    override suspend fun reservationBatchOps(): ReservationBatchOps {
         reservationStore()
         return reservationBatchOps.value
     }
@@ -696,7 +696,7 @@ internal class ConfiguredConnections(
             add(sourceClient)
             targetClient?.let(::add)
             compensationClient?.let(::add)
-            if (dataSource.isInitialized()) add(dataSource.value)
+            if (dataSource.isInitialized()) (dataSource.value as? AutoCloseable)?.let(::add)
             if (leaseStore.isInitialized()) {
                 (leaseStore.value as? AutoCloseable)?.let(::add)
             }

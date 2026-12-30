@@ -18,7 +18,6 @@ import me.ahoo.test.asserts.assertThrownBy
 import me.ahoo.wow.query.index.QueryIndexDeclaration
 import me.ahoo.wow.query.index.QueryIndexPlan
 import me.ahoo.wow.query.store.QueryIndexNames
-import me.ahoo.wow.spi.Ddl
 import org.bson.Document
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.Timeout
@@ -212,12 +211,5 @@ class MongoQueryIndexesTest {
         assertThrownBy<IllegalArgumentException> {
             MongoQueryIndex("shop", "order", "ix", listOf("tenant_id", "state.name"), descending = setOf("state.other"))
         }
-    }
-
-    @Test
-    fun `the options default to managing the indexes`() {
-        MongoQueryOptions().indexDdl.assert().isEqualTo(Ddl.AUTO)
-        MongoQueryOptions().fetchSize.assert().isEqualTo(MongoQueryOptions.DEFAULT_FETCH_SIZE)
-        assertThrownBy<IllegalArgumentException> { MongoQueryOptions(fetchSize = 0) }
     }
 }

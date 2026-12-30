@@ -55,13 +55,13 @@ internal class ImportPasses(
             reservations = connections.reservations,
             plan = plan,
             store = connections::reservationStore,
+            batchOps = connections::reservationBatchOps,
             checkpoints = checkpoints,
             options = importOptions,
             progress = { out.println(it.render()) },
             report = out::println,
             imported = keys,
             running = running,
-            batchOps = { connections.reservationBatchOps(config.concurrency) },
         )
         plan.reservations.keys.forEach { reservations.importAll(it) }
         connections.compensation?.let { compensation ->
@@ -121,13 +121,13 @@ internal class ImportPasses(
             reservations = connections.reservations,
             plan = plan,
             store = connections::reservationStore,
+            batchOps = connections::reservationBatchOps,
             checkpoints = checkpoints,
             options = restartOptions,
             progress = { out.println(it.render()) },
             report = out::println,
             imported = keys,
             running = running,
-            batchOps = { connections.reservationBatchOps(config.concurrency) },
         ).let { reservations -> plan.reservations.keys.forEach { reservations.importAll(it) } }
         connections.compensation?.let { compensation ->
             CompensationImporter(

@@ -94,7 +94,7 @@ wow:
 | --- | --- | --- |
 | **不可恢复（Unrecoverable）** | 列入 `@Retry(unrecoverable)`、`UnrecoverableHandlingException`、存储/Broker 永久拒绝（如消息过大）、未声明的 `@Sends` 命令 | 立即停放，跳过自动长周期重试（仅人工处理） |
 | **可恢复（Recoverable）** | 大多数业务/瞬态异常、单次 `timeout`、版本缺口、记录无法反序列化 | 在 `@Retry` 预算内重试，耗尽后停放该聚合 |
-| **系统性（Systemic）** | 列入 `@Retry(systemic)`、存储/Broker 宕机或鉴权失败，或分区内 `10 秒`内连续 `3` 个聚合失败且无成功（`wow.subscription.systemic.*`） | **暂停整个分区**并低频探测（`1 s → 30 s`）直到恢复——没有任何聚合成功的真正公共故障期间不消耗任何聚合预算、不产生批量停放；若其他聚合不断恢复分区而某条目持续报系统性失败，其自身尝试与封顶停顿份额达到 `max-in-place-duration` 后停放 |
+| **系统性（Systemic）** | 列入 `@Retry(systemic)`、存储/Broker 宕机或鉴权失败、被 PostgreSQL 按语句超时或锁超时取消的存储调用（查询超出自身预算，或函数自己的 JDBC 语句被取消，仍属可恢复），或分区内 `10 秒`内连续 `3` 个聚合失败且无成功（`wow.subscription.systemic.*`） | **暂停整个分区**并低频探测（`1 s → 30 s`）直到恢复——没有任何聚合成功的真正公共故障期间不消耗任何聚合预算、不产生批量停放；若其他聚合不断恢复分区而某条目持续报系统性失败，其自身尝试与封顶停顿份额达到 `max-in-place-duration` 后停放 |
 | **背压（Backpressure）** | `429 wow.command.busy`、等待超时、查询舱壁满载 | 按 `100 ms → 10 s`（含抖动与 `Retry-After`）重试，不扣减函数尝试次数；每次拒绝将实时处理或停放重试各自的并发减半；连续 20 次仍被拒（`wow.subscription.backpressure.max-attempts`）或累计耗时/等待达到 `max-in-place-duration` 后停放 |
 
 **分类优先级：** 框架自身不变量优先（因此把 `IllegalStateException` 或 `IllegalArgumentException` 写入 `@Retry` 不会误判缺失 `@Sends`、版本缺口、不连续历史，或滚动升级期间的未知事件与更高修订版本解码失败；聚合自身的框架失败，包括返回 `wow.aggregate.history-incomplete` 的读取与命令，均保持可恢复且不暂停分区） → 函数 `@Retry` 列表（更具体的子类优先，平局按 `recoverable` 优先于 `systemic`） → 应用自定义 `FailureClassifier` Bean → 后端/客户端模块分类器 → 内置 SPI 规则 → 默认 `Recoverable`。此外，若 Saga 派生的命令遭遇存储永久拒绝（例如事件流超过 MongoDB 的 16 MiB 文档上限），在 Saga 所在本机执行时会直接暴露该拒绝原因并立即停放聚合；若跨节点转发，底层原因不会跨节点传递，而是返回可恢复的 `wow.command.failed`，在预算内重试后停放。

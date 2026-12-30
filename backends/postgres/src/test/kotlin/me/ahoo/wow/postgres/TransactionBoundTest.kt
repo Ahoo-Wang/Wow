@@ -68,26 +68,19 @@ class TransactionBoundTest {
     }
 
     @Test
-    fun `boundTransaction executes the cached bound statement for write and read-only transactions`() {
+    fun `a transaction's plain statement sends its bound on its own first, once`() {
         val statement = mockk<Statement>(relaxed = true)
         val connection = mockk<Connection> {
             every { networkTimeout } returns NETWORK
             every { createStatement() } returns statement
         }
-        PostgresTimeouts.boundTransaction(connection)
-        PostgresTimeouts.boundTransaction(connection)
-        verify(exactly = 2) {
-            statement.execute(
-                "SET TRANSACTION ISOLATION LEVEL READ COMMITTED; SET LOCAL statement_timeout = 2000; " +
-                    "SET LOCAL lock_timeout = 2000; SET LOCAL idle_in_transaction_session_timeout = 6000",
-            )
-        }
-        PostgresTimeouts.boundTransaction(connection, statementMillis = 500, readOnly = true)
-        verify(exactly = 1) {
-            statement.execute(
-                "SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY; SET LOCAL statement_timeout = 500; " +
-                    "SET LOCAL lock_timeout = 2000; SET LOCAL idle_in_transaction_session_timeout = 6000",
-            )
+        listOf(
+            PostgresTimeouts.transactionBound(connection, null, readOnly = false),
+            PostgresTimeouts.transactionBound(connection, 500, readOnly = true),
+        ).forEach { bound ->
+            val transaction = BoundConnection(connection, bound)
+            repeat(2) { transaction.createStatement().assert().isSameAs(statement) }
+            verify(exactly = 1) { statement.execute(bound.alone) }
         }
     }
 

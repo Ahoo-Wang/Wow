@@ -18,8 +18,12 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import me.ahoo.wow.kafka.KafkaOptions
 import me.ahoo.wow.kafka.KafkaPartitionedSource
+import me.ahoo.wow.spi.observation.ObservedEvent
+import me.ahoo.wow.spi.observation.Observer
+import me.ahoo.wow.spi.transport.OffsetGapPolicy
 import org.apache.kafka.clients.admin.Admin
 import org.apache.kafka.clients.admin.NewTopic
+import java.util.concurrent.CopyOnWriteArrayList
 import kotlin.time.Duration.Companion.seconds
 
 /**
@@ -30,12 +34,23 @@ import kotlin.time.Duration.Companion.seconds
 internal fun Admin.createVisible(options: KafkaOptions, vararg topics: NewTopic) {
     createTopics(topics.toList()).all().get()
     runBlocking {
-        KafkaPartitionedSource.create(options).use { source ->
+        KafkaPartitionedSource.create(options, OffsetGapPolicy.FAIL).use { source ->
             withTimeout(30.seconds) {
                 while (!topics.all { source.partitions(it.name()).size == it.numPartitions() }) {
                     delay(50)
                 }
             }
+        }
+    }
+}
+
+/** Records the partition of each offset gap a source's reads meet, as the node's observer hears of them. */
+internal class OffsetGapObserver : Observer {
+    val met = CopyOnWriteArrayList<Int>()
+
+    override fun observed(event: ObservedEvent) {
+        if (event is ObservedEvent.OffsetGap) {
+            met += event.partition
         }
     }
 }

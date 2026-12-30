@@ -59,6 +59,9 @@ class ImageSmokeFixtureTest {
 
             override suspend fun reservationStore(): ReservationStore = InMemoryReservationStore()
 
+            override suspend fun reservationBatchOps(): ReservationBatchOps =
+                OneByOneReservationBatchOps(reservationStore())
+
             override suspend fun checkpointStore(): CheckpointStore = InMemoryCheckpointStore()
 
             override fun close() = Unit

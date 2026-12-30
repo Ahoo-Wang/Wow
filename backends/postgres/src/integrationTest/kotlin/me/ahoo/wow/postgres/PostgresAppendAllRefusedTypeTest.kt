@@ -25,8 +25,8 @@ import kotlin.time.Duration.Companion.milliseconds
 
 /**
  * #7622: a group whose one aggregate type's table the store refuses (missing under `ddl: validate`) answers each stream
- * of that type [AppendOutcome.Unwritable], as its append alone is answered, and commits the other types', in any
- * chunk of the call; a group of refused streams alone is answered so too.
+ * of that type [AppendOutcome.Unwritable], as its append alone is answered, and commits the other types', bound as a
+ * values list or as arrays; a group of refused streams alone is answered so too.
  */
 class PostgresAppendAllRefusedTypeTest : PostgresLogFixtures() {
     @Test
@@ -69,20 +69,20 @@ class PostgresAppendAllRefusedTypeTest : PostgresLogFixtures() {
     }
 
     @Test
-    fun `a refused type in a later chunk fails alone, after the first chunk committed`(): Unit = runBlocking {
-        // The call commits a chunk a time: a refusal in the second is not thrown once the first committed.
+    fun `a refused type in a group bound as arrays fails alone, and the others commit`(): Unit = runBlocking {
         val context = PostgresFixture.newContext("refused")
         val (log, alone) = refusing(context)
         val served = AggregateType(context, "order")
         val forgotten = AggregateType(context, REFUND)
-        val first = (1..STATEMENT_STREAMS).map { stream(served.ref("t", "a$it"), 1) }
-        val second = listOf(stream(forgotten.ref("t", "x"), 1), stream(served.ref("t", "b"), 1))
-        val outcomes = log.appendAll((first + second).map { Append.of(it) })
+        val refused = PostgresBatches.ARRAYS_ABOVE
+        val before = (1..refused).map { stream(served.ref("t", "a$it"), 1) }
+        val after = listOf(stream(forgotten.ref("t", "x"), 1), stream(served.ref("t", "b"), 1))
+        val outcomes = log.appendAll((before + after).map { Append.of(it) })
 
-        outcomes.take(STATEMENT_STREAMS + 2).filterIndexed { at, _ -> at != STATEMENT_STREAMS }
+        outcomes.filterIndexed { at, _ -> at != refused }
             .forEach { it.assert().isInstanceOf(AppendOutcome.Committed::class.java) }
-        outcomes[STATEMENT_STREAMS].assertRefusedAs(alone)
-        log.head(0).assert().isEqualTo(STATEMENT_STREAMS + 1L)
+        outcomes[refused].assertRefusedAs(alone)
+        log.head(0).assert().isEqualTo(refused + 1L)
     }
 
     @Test
@@ -189,8 +189,5 @@ class PostgresAppendAllRefusedTypeTest : PostgresLogFixtures() {
 
     private companion object {
         const val REFUND = "refund"
-
-        /** The streams of one statement, as the log cuts a group ([PostgresLogGroupAppender.appendAll]). */
-        const val STATEMENT_STREAMS = 1000
     }
 }

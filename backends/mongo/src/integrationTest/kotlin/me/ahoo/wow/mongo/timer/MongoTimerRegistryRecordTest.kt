@@ -28,21 +28,25 @@ import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.schedule.ScheduleRule
 import me.ahoo.wow.mongo.log.MongoLogFixture
+import me.ahoo.wow.spi.Ddl
 import me.ahoo.wow.spi.log.Partitioner
 import me.ahoo.wow.spi.timer.Timer
 import me.ahoo.wow.tck.containers.WowContainers
 import org.bson.Document
 import org.junit.jupiter.api.Test
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicReference
 
 /**
  * How a MongoDB timer store records a timer collection in `wow_timer_aggregate` (#6792): it reads the record first and
  * inserts it only when it is missing (#7069). `MongoTimerRegistryGrantTest` holds an account that may only read the
- * registry; these hold the two other answers of that read and insert.
+ * registry; these hold the two other answers of that read and insert, and when a record is written: before the
+ * collection it names is created, after one a store only checks was found sound.
  */
 class MongoTimerRegistryRecordTest {
     private val context = MongoLogFixture.newContext("timer-record")
-    private val registry = MongoLogFixture.client.getDatabase(MongoLogFixture.DATABASE).getCollection(REGISTRY)
+    private val database = MongoLogFixture.client.getDatabase(MongoLogFixture.DATABASE)
+    private val registry = database.getCollection(REGISTRY)
 
     @Test
     fun `a collection whose record names another aggregate is refused`() {
@@ -53,6 +57,22 @@ class MongoTimerRegistryRecordTest {
         assertThrownBy<IllegalStateException> { runBlocking { store.put(timer(ref)) } }
             .hasMessageContaining("takes the timer collection $name")
             .hasMessageContaining("the aggregate other of $context")
+        database.listCollectionNames().toList().assert().doesNotContain(name)
+    }
+
+    @Test
+    fun `a collection refused under validate for an index it misses leaves no record`(): Unit = runBlocking {
+        val name = store(MongoLogFixture.client).collectionName(ORDER)
+        val owner = AggregateType(context, ORDER).ref("t", "o-1")
+        store(MongoLogFixture.client).put(timer(owner)).assert().isTrue()
+        database.getCollection(name).dropIndex(MongoTimerStore.DUE_INDEX)
+        registry.deleteOne(Filters.eq("_id", name)).deletedCount.assert().isEqualTo(1L)
+
+        val checking =
+            MongoTimerStore(MongoLogFixture.client, MongoLogFixture.DATABASE, context, PARTITIONS, ddl = Ddl.VALIDATE)
+        assertThrownBy<IllegalStateException> { runBlocking { checking.find(owner, "k") } }
+            .hasMessageContaining(MongoTimerStore.DUE_INDEX)
+        registry.countDocuments(Filters.eq("_id", name)).assert().isZero()
     }
 
     @Test
@@ -64,6 +84,41 @@ class MongoTimerRegistryRecordTest {
         assertThrownBy<IllegalStateException> { runBlocking { store.put(timer(ref)) } }
             .hasMessageContaining("the aggregate $ORDER of elsewhere")
     }
+
+    @Test
+    fun `a node that starts between a timer collection's creation and its record is not refused`(): Unit =
+        runBlocking {
+            val name = store(MongoLogFixture.client).collectionName(ORDER)
+            val startError = AtomicReference<Throwable?>()
+            val racedStarts = AtomicInteger()
+            // Another node starts as soon as the collection's first index, and so the collection, was made.
+            val listener = object : CommandListener {
+                @Volatile
+                private var created: Int? = null
+
+                override fun commandStarted(event: CommandStartedEvent) {
+                    if (created == null && event.command.getString("createIndexes", null)?.value == name) {
+                        created = event.requestId
+                    }
+                }
+
+                override fun commandSucceeded(event: CommandSucceededEvent) {
+                    if (event.requestId == created && racedStarts.compareAndSet(0, 1)) {
+                        runCatching { store(MongoLogFixture.client) }.onFailure { startError.set(it) }
+                    }
+                }
+            }
+            MongoClients.create(
+                MongoClientSettings.builder()
+                    .applyConnectionString(ConnectionString(WowContainers.mongoUrl))
+                    .addCommandListener(listener)
+                    .build(),
+            ).use { client ->
+                store(client).put(timer(AggregateType(context, ORDER).ref("t", "o-1"))).assert().isTrue()
+            }
+            racedStarts.get().assert().isEqualTo(1)
+            startError.get().assert().isNull()
+        }
 
     @Test
     fun `a record another node inserts between this store's read and its insert is the store's record`(): Unit =

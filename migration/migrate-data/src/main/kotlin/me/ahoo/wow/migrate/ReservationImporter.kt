@@ -198,8 +198,8 @@ internal data class ReservationProgress(
  *   or the final `--restart`) first releases every recorded key V10 still holds for the recorded owner that 9.x no
  *   longer confirms to that owner, then confirms the keys 9.x holds now, so a key that moved is confirmed for its new
  *   owner. A key V10 took itself, without such a record or by a commit since, is never released.
- * - **Checkpointed.** Keys are walked in key order, a page of [ImportOptions.pageSize] at a time,
- *   [ImportOptions.concurrency] at a time, and the checkpoint ([ReservationCheckpoint]) moves after each page;
+ * - **Checkpointed.** Keys are walked in key order, a page of [ImportOptions.pageSize] at a time, each read and
+ *   written as one batch ([ReservationBatchOps]), and the checkpoint ([ReservationCheckpoint]) moves after each page;
  *   [ImportOptions.restart] walks every key again. A dry run reads and resolves every key and writes nothing.
  */
 internal class ReservationImporter(
@@ -207,6 +207,7 @@ internal class ReservationImporter(
     private val reservations: NineXReservationSource,
     private val plan: MigrationPlan,
     private val store: suspend () -> ReservationStore,
+    private val batchOps: suspend () -> ReservationBatchOps,
     private val checkpoints: CheckpointRepository,
     private val options: ImportOptions = ImportOptions(),
     private val progress: (ReservationProgress) -> Unit = {},
@@ -214,7 +215,6 @@ internal class ReservationImporter(
     private val clock: () -> Long = System::currentTimeMillis,
     private val imported: ImportedKeys = InMemoryImportedKeys(),
     private val running: () -> Boolean = { true },
-    private val batchOps: (suspend () -> ReservationBatchOps)? = null,
 ) {
     /** Imports the keys of the 9.x `PrepareKey` [name] not yet imported, and marks its import complete. */
     suspend fun importAll(name: String): ReservationProgress {
@@ -238,7 +238,7 @@ internal class ReservationImporter(
         if (!options.dryRun && !checkpoint.completed) {
             checkpoint = started(name, reservationPlan, checkpoint, recorded, pages, phaseStats)
         }
-        val batch = if (options.dryRun) null else (batchOps?.invoke() ?: FallbackReservationBatchOps(store(), options.concurrency))
+        val batch = if (options.dryRun) null else batchOps()
         while (!checkpoint.completed) {
             val page = timedPhase(phaseStats.read) {
                 blocking { reservations.keys(name, checkpoint.after, options.pageSize) }

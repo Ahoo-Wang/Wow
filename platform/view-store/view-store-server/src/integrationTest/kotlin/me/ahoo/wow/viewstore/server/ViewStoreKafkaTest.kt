@@ -38,6 +38,7 @@ import me.ahoo.wow.runtime.node.SourceTopics
 import me.ahoo.wow.spi.transport.Envelope
 import me.ahoo.wow.spi.transport.EnvelopeCodec
 import me.ahoo.wow.spi.transport.EnvelopeKind
+import me.ahoo.wow.spi.transport.OffsetGapPolicy
 import me.ahoo.wow.spi.transport.ReadPosition
 import me.ahoo.wow.spi.transport.SourceMessage
 import me.ahoo.wow.tck.containers.WowContainers
@@ -84,7 +85,7 @@ class ViewStoreKafkaTest {
 
     private val options = KafkaOptions(kafka.bootstrapServers)
     private val producer = KafkaTopicProducer.create(options)
-    private val source = KafkaPartitionedSource.create(options)
+    private val source = KafkaPartitionedSource.create(options, OffsetGapPolicy.FAIL)
 
     /**
      * The command sender of the other context's node, which names the view store's commands from its contract: the

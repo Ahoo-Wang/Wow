@@ -90,8 +90,8 @@ import java.util.UUID
 class MongoSnapshotQueryStorageTest {
     private val database = MongoLogFixture.client.getDatabase(MongoLogFixture.DATABASE)
 
-    private fun storage(type: AggregateType, options: MongoQueryOptions = MongoQueryOptions()) =
-        MongoSnapshotQueryStorage(MongoLogFixture.client, MongoLogFixture.DATABASE, type.context, options)
+    private fun storage(type: AggregateType, indexDdl: Ddl = Ddl.AUTO) =
+        MongoSnapshotQueryStorage(MongoLogFixture.client, MongoLogFixture.DATABASE, type.context, indexDdl)
 
     private fun store(type: AggregateType) =
         MongoSnapshotStore(MongoLogFixture.client, MongoLogFixture.DATABASE, type.context)
@@ -358,18 +358,15 @@ class MongoSnapshotQueryStorageTest {
             unplanned: List<String> = emptyList()
         ) =
             QueryIndexReport(created, missing, emptyList(), emptyList(), unplanned)
-        storage(
-            type,
-            MongoQueryOptions(Ddl.NONE)
-        ).manageIndexes(type.name, indexes).assert().isEqualTo(QueryIndexReport.NONE)
+        storage(type, Ddl.NONE).manageIndexes(type.name, indexes).assert().isEqualTo(QueryIndexReport.NONE)
         // Before the aggregate's first snapshot the collection does not exist: every index is missing.
-        storage(type, MongoQueryOptions(Ddl.VALIDATE)).manageIndexes(type.name, indexes)
+        storage(type, Ddl.VALIDATE).manageIndexes(type.name, indexes)
             .assert().isEqualTo(report(missing = names))
         storage(type).manageIndexes(type.name, indexes).assert().isEqualTo(report(created = names, missing = names))
         // auto made sure of the collection as the store does, so the store opens it.
         store(type).save(QueryFixtures.snapshot(type, "a", """{"status":"NEW"}""")).written.assert().isTrue()
         storage(type).manageIndexes(type.name, indexes).assert().isEqualTo(QueryIndexReport.NONE)
-        storage(type, MongoQueryOptions(Ddl.VALIDATE)).manageIndexes(type.name, indexes)
+        storage(type, Ddl.VALIDATE).manageIndexes(type.name, indexes)
             .assert().isEqualTo(QueryIndexReport.NONE)
 
         // A changed definition is another index, built beside the one it replaces, which stays until it is dropped.
@@ -383,7 +380,7 @@ class MongoSnapshotQueryStorageTest {
         storage(type).manageIndexes(type.name, changed)
             .assert().isEqualTo(report(created = changedNames, missing = changedNames, unplanned = names))
         storage(type).inspectIndexes(type.name, changed).assert().isEqualTo(report(unplanned = names))
-        storage(type, MongoQueryOptions(Ddl.VALIDATE)).dropUnplannedIndexes(type.name, changed).assert().isEmpty()
+        storage(type, Ddl.VALIDATE).dropUnplannedIndexes(type.name, changed).assert().isEmpty()
         storage(type).dropUnplannedIndexes(type.name, changed).assert().isEqualTo(names)
         storage(type).inspectIndexes(type.name, changed).assert().isEqualTo(QueryIndexReport.NONE)
         val collection = database.getCollection(storage(type).collection(type.name))
@@ -409,7 +406,7 @@ class MongoSnapshotQueryStorageTest {
         val fresh = newType()
         store(fresh).createCollection(fresh.name)
         val planned = MongoQueryIndexes.plan(fresh.context, fresh.name, QueryIndexPlan.of(schema, emptyList()))
-        storage(fresh, MongoQueryOptions(Ddl.VALIDATE)).manageIndexes(fresh.name, planned)
+        storage(fresh, Ddl.VALIDATE).manageIndexes(fresh.name, planned)
             .assert().isEqualTo(QueryIndexReport.NONE)
     }
 
@@ -425,7 +422,7 @@ class MongoSnapshotQueryStorageTest {
             val planned = MongoQueryIndexes.plan(type.context, type.name, QueryIndexPlan.of(schema, declared))
             // Collection does not exist yet: ensure creates owner_ix/space_ix and manage maps the plan to them at once.
             storage(type).manageIndexes(type.name, planned).assert().isEqualTo(QueryIndexReport.NONE)
-            storage(type, MongoQueryOptions(Ddl.VALIDATE)).manageIndexes(type.name, planned)
+            storage(type, Ddl.VALIDATE).manageIndexes(type.name, planned)
                 .assert().isEqualTo(QueryIndexReport.NONE)
             storage(type).inspectIndexes(type.name, planned).assert().isEqualTo(QueryIndexReport.NONE)
             storage(type).dropUnplannedIndexes(type.name, planned).assert().isEmpty()

@@ -34,6 +34,7 @@ import me.ahoo.wow.spi.timer.Timer
 import me.ahoo.wow.spi.timer.TimerStore
 import me.ahoo.wow.tck.containers.WowContainers
 import me.ahoo.wow.tck.timer.TimerStoreSpec
+import org.bson.BsonDocument
 import org.bson.Document
 import org.junit.jupiter.api.Assumptions.assumeFalse
 import org.junit.jupiter.api.Test
@@ -106,17 +107,17 @@ class MongoTimerStoreTest : TimerStoreSpec() {
     @Test
     fun `the due read takes each type's collection over its partial index with no blocking sort`(): Unit = runBlocking {
         // Each collection is read directly over its partial index timer_due in index order, with zero $unionWith and
-        // zero blocking SORT (scanAndOrder), for both multi-partition and single-partition queries.
+        // zero blocking SORT (scanAndOrder), for both multi-partition and single-partition queries: each find as the
+        // store sends it, explained, on every shard of a sharded cluster too.
         val types = listOf("order", "invoice", "shipment")
-        val store = store(context)
-        types.forEach { store.put(timer(AggregateType(context, it).ref("t", "$it-1"))) }
-        val multi = store.explainDue((0 until CHUNKED_PARTITIONS).toSet(), Long.MAX_VALUE, 100)
-        multi.keys.assert().containsExactlyInAnyOrderElementsOf(types.map(store::collectionName))
-        multi.values.forEach(::assertIndexedWithoutSort)
-
-        val single = store.explainDue(setOf(0), Long.MAX_VALUE, 100)
-        single.keys.assert().containsExactlyInAnyOrderElementsOf(types.map(store::collectionName))
-        single.values.forEach(::assertIndexedWithoutSort)
+        val store = store(context, CHUNKED_PARTITIONS)
+        types.forEach { store.put(timer(AggregateType(context, it).ref("t", "$it-1"), CHUNKED_PARTITIONS)) }
+        listOf((0 until CHUNKED_PARTITIONS).toSet(), setOf(0)).forEach { partitions ->
+            val finds = dueFinds(partitions)
+            finds.map { it.getString("find").value }.assert()
+                .containsExactlyInAnyOrderElementsOf(types.map(store::collectionName))
+            finds.forEach { assertIndexedWithoutSort(explained(it)) }
+        }
     }
 
     @Test
@@ -145,11 +146,14 @@ class MongoTimerStoreTest : TimerStoreSpec() {
 
                 database.runCommand(Document("profile", 2))
                 store.due(all, until = 0L, perPartition = 1_000).assert().isEmpty()
+                // A node of one partition reads it by its own filter: the one the future timer is in.
+                val one = setOf(Partitioner.partitionOf(futureRef, CHUNKED_PARTITIONS))
+                store.due(one, until = 0L, perPartition = 1_000).assert().isEmpty()
                 val profiled = database.getCollection("system.profile")
                     .find(Filters.eq("op", "query"))
                     .toList()
                     .filter { it.getString("ns").substringAfter('.') in collectionNames }
-                profiled.size.assert().isEqualTo(types.size)
+                profiled.size.assert().isEqualTo(2 * types.size)
                 profiled.forEach { entry ->
                     entry.getString("planSummary").assert()
                         .contains("IXSCAN { partition: 1, due_at: 1, timer_id: 1 }")
@@ -337,10 +341,10 @@ class MongoTimerStoreTest : TimerStoreSpec() {
     fun `the due read should stay the plain read of each partition's first due timers`(): Unit = runBlocking {
         val store = store(context)
         store.put(timer(AggregateType(context, "order").ref("t", "o-1"))).assert().isTrue()
-        val filter = store.dueFilter(setOf(0, 1), Long.MAX_VALUE).toBsonDocument().toJson()
-        filter.assert().contains("partition").contains("due_at").contains("status").doesNotContain("rule")
-        val singleFilter = store.dueFilter(setOf(0), Long.MAX_VALUE).toBsonDocument().toJson()
-        singleFilter.assert().contains("partition").contains("due_at").contains("status").doesNotContain("rule")
+        listOf(setOf(0, 1), setOf(0)).forEach { partitions ->
+            dueFinds(partitions).single().getDocument("filter").toJson().assert()
+                .contains("partition").contains("due_at").contains("status").doesNotContain("rule")
+        }
     }
 
     @Test
@@ -364,6 +368,38 @@ class MongoTimerStoreTest : TimerStoreSpec() {
     /** The timer collection of [aggregate] that [store] writes. */
     private fun timers(store: MongoTimerStore, aggregate: String) =
         MongoLogFixture.client.getDatabase(MongoLogFixture.DATABASE).getCollection(store.collectionName(aggregate))
+
+    /** The `find` commands a due read of [partitions] sends to the timer collections of this [context]. */
+    private suspend fun dueFinds(partitions: Set<Int>): List<BsonDocument> {
+        val finds = ConcurrentLinkedQueue<BsonDocument>()
+        val listener = object : CommandListener {
+            override fun commandStarted(event: CommandStartedEvent) {
+                if (event.commandName != "find") return
+                val find = event.command.clone()
+                if (find.getString("find").value.startsWith("wow_timer__")) finds += find
+            }
+        }
+        MongoClients.create(
+            MongoClientSettings.builder()
+                .applyConnectionString(ConnectionString(WowContainers.mongoUrl))
+                .addCommandListener(listener)
+                .build(),
+        ).use { client ->
+            val store = MongoTimerStore(client, MongoLogFixture.DATABASE, context, CHUNKED_PARTITIONS)
+                .also { it.createSchema() }
+            finds.clear()
+            store.due(partitions, until = Long.MAX_VALUE, perPartition = 100)
+        }
+        return finds.toList()
+    }
+
+    /** The plan of [find], a command as it was sent, less what a session adds to it. */
+    private fun explained(find: BsonDocument): Document {
+        val read = BsonDocument()
+        listOf("find", "filter", "sort", "limit").forEach { read[it] = find.getValue(it) }
+        return MongoLogFixture.client.getDatabase(MongoLogFixture.DATABASE)
+            .runCommand(Document("explain", read).append("verbosity", "queryPlanner"))
+    }
 
     /** Asserts that every shard's winning plan scans `timer_due` with no `COLLSCAN` and no blocking `SORT`. */
     private fun assertIndexedWithoutSort(explained: Document) {

@@ -138,9 +138,8 @@ class HostKafkaSinkTest {
                 sinks.factory.assert().isNotNull()
                 val topics = context.getBean(SourceTopics::class.java)
                 val source = topics.source as KafkaPartitionedSource
-                // An offset gap reads on from the earliest offset, as configured, and is counted (finding A2-11).
+                // An offset gap reads on from the earliest offset, as configured (finding A2-11).
                 source.offsetGap.assert().isEqualTo(OffsetGapPolicy.EARLIEST)
-                source.offsetGaps.assert().isZero()
                 topics.topicOf("wow.order.order.state").assert().isEqualTo("test.wow.order.order.state")
                 // Commands across contexts go through the same producer; the intake is off unless asked for.
                 topics.producer.assert().isSameAs(context.getBean(TopicProducer::class.java))

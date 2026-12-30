@@ -154,13 +154,32 @@ abstract class EventQueryBackendSpec : EventMatrixCases() {
 
     @Test
     fun `a record shows an owner, a space and a built-in attribute without a value as null`() = blocking {
-        val records = given(stampedStreams()).list(ListQuery(MatchAllFilter, limit = MAX_LIST)).associateBy { it.key() }
+        val fixture = given(stampedStreams())
+        val records = fixture.list(ListQuery(MatchAllFilter, limit = MAX_LIST)).associateBy { it.key() }
         val bare = records.getValue("o6@1")
         bare.path("ownerId").isNull.assert().isTrue()
         bare.path("spaceId").isNull.assert().isTrue()
         bare.path("access").path("owner").isNull.assert().isTrue()
         bare.path("access").path("space").isNull.assert().isTrue()
         records.getValue("o1@1").path("access").path("space").isNull.assert().isTrue()
+
+        // Whether the projection keeps the tenant or not, what it keeps and the stream has no value of is null.
+        fun ObjectNode.showsNull(field: String) = (has(field) && path(field).isNull).assert()
+            .describedAs("$field of $this").isTrue()
+        val nullable = listOf("ownerId", "spaceId", "operator", "access")
+        listOf(
+            Projection(include = (listOf("aggregateId", "version") + nullable).map { QueryField(it) }),
+            Projection(exclude = listOf(QueryField("tenantId"))),
+        ).forEach { projection ->
+            val projected = fixture.list(ListQuery(MatchAllFilter, projection = projection, limit = MAX_LIST))
+                .associateBy { it.key() }
+            projected.values.forEach { it.has("tenantId").assert().isFalse() }
+            listOf("ownerId", "spaceId", "operator").forEach { projected.getValue("o6@1").showsNull(it) }
+            projected.getValue("o2@1").showsNull("access")
+        }
+        // And one it does not keep is no field of the record.
+        fixture.list(ListQuery(MatchAllFilter, projection = Projection(include = listOf(VERSION)), limit = MAX_LIST))
+            .forEach { it.propertyNames().toList().assert().containsExactly("version") }
         Unit
     }
 
