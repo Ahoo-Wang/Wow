@@ -631,10 +631,10 @@ internal class StateComparison(
 
     /**
      * The differences of [snapshot]'s 9.x tags from [rebuilt]'s access attributes (`$access.<attribute>`), for the keys
-     * [AggregateMapping.tags] maps: each side the same way, the 9.x values converted as the import converts them
-     * ([TagValues]), then both in the stored form ([AccessValues]), so the order of a multiple attribute's values, or a
-     * key 9.x left absent where V10 holds none, is no difference. An attribute the Manifest does not declare is the
-     * check's problem, not compared.
+     * [AggregateMapping.tags] maps: each side the same way, the 9.x values converted as the import converts them, a text
+     * of any length ([TagValues.comparedOf]), then both in the stored form ([AccessValues]), so the order of a multiple
+     * attribute's values, or a key 9.x left absent where V10 holds none, is no difference. An attribute the Manifest
+     * does not declare is the check's problem, not compared.
      */
     private fun accessDifferences(
         target: Target,
@@ -651,7 +651,7 @@ internal class StateComparison(
             val attribute = target.plan.accessOf(name) ?: return@mapNotNull null
             val values = snapshot.tags[tag.key]
             val nineX = try {
-                AccessValues.normalized(mapOf(name to TagValues.valueOf(attribute, values)))[name]
+                AccessValues.normalized(mapOf(name to TagValues.comparedOf(attribute, values)))[name]
             } catch (_: TagValueException) {
                 values
             }

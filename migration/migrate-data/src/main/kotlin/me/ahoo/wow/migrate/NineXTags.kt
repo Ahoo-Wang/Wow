@@ -160,7 +160,8 @@ internal data class NineXTags(
 
 /**
  * A 9.x tag's values as the V10 access attribute they become holds them, by its Manifest entry ([AccessAttributeManifest]):
- * one the import writes into the mapped tags event, the check counts, and `compare` compares, each the same way.
+ * one the import writes into the mapped tags event, the check counts, and `compare` compares, each the same way, except
+ * that `compare` takes a text of any length ([comparedOf]).
  *
  * - A multiple attribute holds the values, without duplicates; a single one, the one value, or none for none.
  * - An `INTEGER` attribute's values are the strings 9.x stored, read as integers; a `BOOLEAN` one's, `true` or `false`
@@ -175,8 +176,20 @@ internal object TagValues {
     private val INTEGER = Regex("[+-]?[0-9]+")
 
     /** [values] as [attribute] holds them; [TagValueException] when it cannot. An absent key is no values. */
-    fun valueOf(attribute: AccessAttributeManifest, values: List<String>?): Any? {
-        val read = values.orEmpty().distinct().map { valueOf(attribute, it) }
+    fun valueOf(attribute: AccessAttributeManifest, values: List<String>?): Any? =
+        valueOf(attribute, values, bounded = true)
+
+    /**
+     * [valueOf] for `compare`, which writes nothing: a text of any length is the value it is. V10's state derives one
+     * that long as well, so two that are the same are no difference; that V10 refuses to store it is the check's to say
+     * ([TagValueProblem.TOO_LONG]).
+     */
+    fun comparedOf(attribute: AccessAttributeManifest, values: List<String>?): Any? =
+        valueOf(attribute, values, bounded = false)
+
+    /** [values] as [attribute] holds them, a text too long refused when [bounded]. */
+    private fun valueOf(attribute: AccessAttributeManifest, values: List<String>?, bounded: Boolean): Any? {
+        val read = values.orEmpty().distinct().map { scalarOf(attribute, it, bounded) }
         if (attribute.multiple) {
             return read
         }
@@ -242,7 +255,12 @@ internal object TagValues {
         else -> null
     }
 
-    private fun valueOf(attribute: AccessAttributeManifest, value: String): Any = when (attribute.type) {
+    /** One value as [attribute]'s type reads it, a text too long refused when [bounded]. */
+    private fun scalarOf(
+        attribute: AccessAttributeManifest,
+        value: String,
+        bounded: Boolean,
+    ): Any = when (attribute.type) {
         AccessAttributeManifest.Type.INTEGER ->
             integerOf(value) ?: throw TagValueException(
                 "holds a value that is not an integer, which the integer attribute ${attribute.name} cannot",
@@ -254,7 +272,7 @@ internal object TagValues {
             )
 
         else -> value.also {
-            if (isTooLong(it)) {
+            if (bounded && isTooLong(it)) {
                 throw TagValueException(
                     "holds a value of ${utf8Length(it)} UTF-8 bytes, which the string attribute ${attribute.name} " +
                         "cannot: it takes ${AccessValues.MAX_VALUE_BYTES} at most",

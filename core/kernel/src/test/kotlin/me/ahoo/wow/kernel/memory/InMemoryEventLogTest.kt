@@ -18,6 +18,7 @@ import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.spi.log.EventLog
 import me.ahoo.wow.spi.log.EventStreamRecord
+import me.ahoo.wow.spi.log.LogEntry
 import me.ahoo.wow.spi.snapshot.SnapshotStore
 import me.ahoo.wow.tck.log.EventLogSpec
 import org.junit.jupiter.api.Test
@@ -47,6 +48,12 @@ class InMemoryEventLogTest : EventLogSpec() {
 
     /** It answers as it returns: there is no answer to lose. */
     override fun losingAnswer(context: String, partitions: Int, lost: () -> Unit): EventLog? = null
+
+    /** It writes to memory over no connection: there is none to cut mid-write. */
+    override fun disconnectingWrite(context: String, partitions: Int, disconnected: () -> Unit): EventLog? = null
+
+    /** The log is its own store and takes no committed entry back: there is nothing below it to remove one from. */
+    override suspend fun removeEntry(log: EventLog, entry: LogEntry): Boolean = false
 
     @Test
     fun `a log of one context refuses to void a request of another's, which none of its appends could meet`() {

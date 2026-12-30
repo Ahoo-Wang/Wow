@@ -35,7 +35,7 @@ import java.util.TreeSet
 
 /**
  * Whether the entries the log still holds prove that it lost a committed one in an open block (#11581): what a tail
- * asks before it seals the block ([MongoMissingSequences], [MongoTailReads]).
+ * asks before it seals the block ([MongoMissingSequences], [MongoHalfSealedBlocks]).
  *
  * A sequence of an open block that nothing holds is nearly always a write its node abandoned, which the seal lets every
  * tail step over. A committed entry the log lost there, as an incomplete restore or a deletion by hand loses one, looks
@@ -45,18 +45,27 @@ import java.util.TreeSet
  * committed, and takes a sequence after it. So a stream whose previous version the log does not hold proves that a
  * committed entry is gone from a sequence between the latest version before it that the log does hold and the stream
  * itself. When the block has a sequence nothing holds in that interval, the entry may have been there, and a seal is
- * refused.
+ * refused. The next version may lie in any later block, so the look goes on to the partition's end.
  *
  * **What it cannot prove.** An aggregate's last version, or its only one, lost from an open block leaves nothing behind
- * it, nor does one whose next version lies more than [probeAhead] sequences past the block's end. Such a block is
- * sealed as an abandoned write's is.
+ * it. Such a block is sealed as an abandoned write's is.
+ *
+ * **What it costs.** A block with nothing unheld costs one `find` for each collection it names. Any other costs one for
+ * each [pageSize] documents a collection holds after the block, by position and without their events, and one for each
+ * [LOOKUP_BATCH] aggregates first met there past their first version. A tail that keeps up asks a second after the
+ * block stalled, with little behind it; one that comes to an abandoned block late reads the positions behind it once,
+ * and the seal then takes the block off the list. At most a page, and [maxTracked] aggregates, are kept in memory.
  */
 internal class MongoLostEntries(
     private val collections: MongoLogCollections,
-    private val probeAhead: Long = PROBE_AHEAD,
+    private val pageSize: Int = PAGE_SIZE,
+    private val maxTracked: Int = MAX_TRACKED,
 ) {
-    /** One version of an aggregate of a collection's type. */
-    private data class Version(val tenantId: String, val aggregateId: String, val number: Int) {
+    /** One aggregate of a collection's type. */
+    private data class Aggregate(val tenantId: String, val aggregateId: String)
+
+    /** One version of an aggregate. */
+    private data class Version(val aggregate: Aggregate, val number: Int) {
         val previous: Version get() = copy(number = number - 1)
     }
 
@@ -64,117 +73,150 @@ internal class MongoLostEntries(
     private class Held(val version: Version, val sequence: Long)
 
     /**
+     * What a collection holds after a sequence, in sequence order: its [streams], and the sequences its placeholders
+     * hold ([gaps]). [last] is where it ends, and it is [full] when the collection may hold more.
+     */
+    private class Page(val streams: List<Held>, val gaps: List<LongRange>, val last: Long, val full: Boolean)
+
+    /**
      * Whether the log lost a committed entry that may have been at a sequence of [block] in [partition] which nothing
      * holds now. A seal's placeholder holds no sequence: one that stopped half done wrote it wherever it found
      * nothing, the lost entry's place included. Every other placeholder does, as its node wrote it for sequences none
      * of its appends took.
      *
-     * It reads each collection [block] names by position first, from its first sequence to [probeAhead] past its
-     * last, then the previous versions that read did not hold: in this order, as a writer that commits a version and
-     * then the next would otherwise be met between the two, and its version taken for a lost one. Each read is a
-     * majority's. A failure is thrown, never taken for "not proven": the tail asks again at its next grace.
+     * It reads each collection [block] names by position from the block's first sequence, which says what of the block
+     * nothing holds, and then, page by page to the partition's end, the previous versions the pages did not hold. Each
+     * page comes before the lookup of its streams' previous versions, as a writer that commits a version and then the
+     * next would otherwise be met between the two, and its version taken for a lost one. Each read is a majority's. A
+     * failure is thrown, never taken for "not proven": the tail asks again at its next grace.
      *
      * The caller knows every collection of [block] ([MongoLogCollections.lists]).
      */
     fun provenIn(partition: Int, block: MongoSequencer.OpenBlock): Boolean {
-        val window = MongoWindow(partition, block.from - 1, minOf(MAX_SEQUENCE, block.to + probeAhead))
-        val held = HashSet<Long>()
-        val found = block.collections.map(collections::named).map { it to streamsOf(it, window, block, held) }
-        val unheld = (block.from..block.to).filterNotTo(TreeSet<Long>()) { it in held }
+        // A collection holds a sequence once, so that many documents go past the block's last sequence, by a page.
+        val size = (block.to - block.from + 1).toInt() + pageSize
+        val found = block.collections.map(collections::named).map { it to pageOf(partition, it, block.from - 1, size) }
+        val unheld = (block.from..block.to).toCollection(TreeSet<Long>())
+        found.forEach { (_, page) ->
+            page.streams.forEach { unheld -= it.sequence }
+            page.gaps.forEach { unheld.subSet(it.first, true, it.last, true).clear() }
+        }
         return unheld.isNotEmpty() &&
-            found.any { (collection, streams) -> lostFrom(partition, collection, streams, unheld) }
+            found.any { (collection, page) -> Look(partition, collection, unheld).findsLoss(page) }
     }
 
-    /** The streams [collection] holds in [window]; every sequence of [block] it holds is added to [held]. */
-    private fun streamsOf(
-        collection: AggregateCollection,
-        window: MongoWindow,
-        block: MongoSequencer.OpenBlock,
-        held: MutableSet<Long>,
-    ): List<Held> {
+    /** At most [size] of what [collection] holds in [partition] after the sequence [after]. */
+    private fun pageOf(partition: Int, collection: AggregateCollection, after: Long, size: Int): Page {
         val streams = ArrayList<Held>()
-        window.of(collection).projection(POSITION_AND_VERSION).forEachClosing { document ->
-            val sequence = document.getLong(SEQUENCE)
-            when (document.getString(GAP)) {
-                null -> {
-                    held += sequence
-                    streams += Held(versionOf(document), sequence)
+        val gaps = ArrayList<LongRange>()
+        var last = after
+        var count = 0
+        MongoWindow(partition, after, MAX_SEQUENCE, size).of(collection)
+            .limit(size)
+            .projection(POSITION_AND_VERSION)
+            .forEachClosing { document ->
+                count++
+                last = document.getLong(SEQUENCE)
+                when (document.getString(GAP)) {
+                    null -> streams += Held(versionOf(document), last)
+                    GAP_SEALED -> Unit
+                    else -> gaps += last..(document.getLong(GAP_TO) ?: last)
                 }
-
-                GAP_SEALED -> Unit
-                else -> held += sequence..minOf(block.to, document.getLong(GAP_TO) ?: sequence)
             }
-        }
-        return streams
+        return Page(streams, gaps, last, full = count == size)
     }
 
     /**
-     * Whether one of [streams], held by [collection] in [partition], follows a version the log lost that may have been
-     * at one of [unheld]. A stream before the first of them proves nothing of any, so it is not looked into.
+     * The look, through what [collection] holds in [partition], for a stream that follows a version the log lost which
+     * may have been at one of [unheld].
      */
-    private fun lostFrom(
-        partition: Int,
-        collection: AggregateCollection,
-        streams: List<Held>,
-        unheld: NavigableSet<Long>,
-    ): Boolean {
-        val scanned = streams.mapTo(HashSet()) { it.version }
-        return streams
-            .filter { it.version.number > 1 && it.sequence > unheld.first() && it.version.previous !in scanned }
-            .chunked(LOOKUP_BATCH)
+    private inner class Look(
+        private val partition: Int,
+        private val collection: AggregateCollection,
+        private val unheld: NavigableSet<Long>,
+    ) {
+        /**
+         * The latest version met of each aggregate, [maxTracked] of them at most: an aggregate's versions come in
+         * order, so a stream one past it needs no lookup. One of an aggregate not kept is looked up.
+         */
+        private val met = HashMap<Aggregate, Int>()
+
+        /** Whether [first], or a page after it, has such a stream. */
+        fun findsLoss(first: Page): Boolean {
+            var page = first
+            while (!lossIn(page.streams)) {
+                if (!page.full) return false
+                page = pageOf(partition, collection, page.last, pageSize)
+            }
+            return true
+        }
+
+        private fun lossIn(streams: List<Held>): Boolean = streams.filter(::followsUnmet).chunked(LOOKUP_BATCH)
             .any { batch ->
-                val present = presentOf(partition, collection, batch.map { it.version.previous })
+                val present = present(batch.map { it.version.previous })
                 batch.filter { it.version.previous !in present }.any { next ->
-                    val before = sequenceBefore(partition, collection, next.version.previous)
+                    val before = sequenceBefore(next.version.previous)
                     unheld.higher(before)?.let { it < next.sequence } == true
                 }
             }
-    }
 
-    /** Those of [versions] that [collection] holds in [partition], one lookup of the version key each. */
-    private fun presentOf(partition: Int, collection: AggregateCollection, versions: List<Version>): Set<Version> =
-        collection.committed
-            .find(Filters.or(versions.map { Filters.and(aggregateOf(partition, it), Filters.eq(VERSION, it.number)) }))
+        /**
+         * Whether [stream]'s previous version was not met, so that it is to be looked up. A stream before the first of
+         * [unheld] proves nothing of any of them, so its is not.
+         */
+        private fun followsUnmet(stream: Held): Boolean {
+            val (aggregate, number) = stream.version
+            val latest = met[aggregate]
+            if (latest != null || met.size < maxTracked) met[aggregate] = number
+            return number > 1 && latest != number - 1 && stream.sequence > unheld.first()
+        }
+
+        /** Those of [versions] that the collection holds, one lookup of the version key each. */
+        private fun present(versions: List<Version>): Set<Version> = collection.committed
+            .find(Filters.or(versions.map { Filters.and(of(it.aggregate), Filters.eq(VERSION, it.number)) }))
             .projection(POSITION_AND_VERSION)
             .mapClosing(::versionOf)
             .toSet()
 
-    /** The sequence of the latest version before [lost] that [collection] still holds in [partition], 0 for none. */
-    private fun sequenceBefore(partition: Int, collection: AggregateCollection, lost: Version): Long =
-        if (lost.number == 1) {
-            0L
-        } else {
-            collection.committed
-                .find(
-                    Filters.and(
-                        aggregateOf(partition, lost),
-                        Filters.gte(VERSION, 1),
-                        Filters.lt(VERSION, lost.number),
-                    ),
-                )
-                .sort(Sorts.descending(VERSION))
-                .projection(POSITION_AND_VERSION)
-                .limit(1)
-                .first()
-                ?.getLong(SEQUENCE) ?: 0L
-        }
+        /** The sequence of the latest version before [lost] that the collection still holds, 0 for none. */
+        private fun sequenceBefore(lost: Version): Long =
+            if (lost.number == 1) {
+                0L
+            } else {
+                collection.committed
+                    .find(
+                        Filters.and(
+                            of(lost.aggregate),
+                            Filters.gte(VERSION, 1),
+                            Filters.lt(VERSION, lost.number),
+                        ),
+                    )
+                    .sort(Sorts.descending(VERSION))
+                    .projection(POSITION_AND_VERSION)
+                    .limit(1)
+                    .first()
+                    ?.getLong(SEQUENCE) ?: 0L
+            }
 
-    /** The streams of [version]'s aggregate: by the partition first, the shard key, so a mongos asks one shard. */
-    private fun aggregateOf(partition: Int, version: Version): Bson = Filters.and(
-        Filters.eq(PARTITION, partition),
-        Filters.eq(AGGREGATE_ID, version.aggregateId),
-        Filters.eq(TENANT_ID, version.tenantId),
+        /** The streams of [aggregate]: by the partition first, the shard key, so a mongos asks one shard. */
+        private fun of(aggregate: Aggregate): Bson = Filters.and(
+            Filters.eq(PARTITION, partition),
+            Filters.eq(AGGREGATE_ID, aggregate.aggregateId),
+            Filters.eq(TENANT_ID, aggregate.tenantId),
+        )
+    }
+
+    private fun versionOf(document: Document): Version = Version(
+        Aggregate(document.getString(TENANT_ID), document.getString(AGGREGATE_ID)),
+        document.getInteger(VERSION),
     )
 
-    private fun versionOf(document: Document): Version =
-        Version(document.getString(TENANT_ID), document.getString(AGGREGATE_ID), document.getInteger(VERSION))
-
     internal companion object {
-        /**
-         * How far past an open block's last sequence a lost entry's next version is looked for: a few of the blocks an
-         * aggregate in use goes on into, and a bound on what one probe reads.
-         */
-        const val PROBE_AHEAD = 1_024L
+        /** The most documents of a collection one read past an open block takes. */
+        const val PAGE_SIZE = 1_024
+
+        /** The most aggregates of a collection a look keeps the latest version of: some megabytes. */
+        const val MAX_TRACKED = 10_000
 
         /** The most previous versions one lookup asks for. */
         const val LOOKUP_BATCH = 100

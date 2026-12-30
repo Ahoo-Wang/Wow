@@ -219,7 +219,7 @@ private inner class AcmeIndexes(private val ddl: Ddl) : StoreQueryIndexes {
    }
    ```
 
-3. **继承各端口的 spec。** 每个 spec 都是一个抽象的 JUnit 5 类：实现它的抽象成员，把一个全新的存储交给 spec，别的什么都不用做。它的测试是 final 的，所以后端不能修改或关闭其中某个测试。spec 与端口一样是 `@WowSpi`：次版本可能给某个 spec 加一个钩子。端口是 `@WowSpi`，编译器会对这种选择加入给出警告，所以测试类用 `@OptIn(WowSpi::class)`（或由测试源码集）选择加入，让构建没有警告。PostgreSQL 日志的测试就是一个日志所需的全部。`EventLogSpec` 中凡是可能跳过用例的钩子都是抽象的，所以后端要逐一回答，没有时回答 `null` 或 `false`，被跳过的用例会在原因里点出这个钩子：同一上下文的第二次 `createLog` 是否像另一个节点那样打开同一个存储（`false` 时跳过需要两个节点的用例，把写入者分到各节点的用例只用一个节点运行）、另一个节点的日志，它的写入会调用一个钩子并在那里被卡住（`holdingLog`，用于一个写入者在途被卡住、其他写入者照常提交的用例）、它拒绝的流、它无法写入的类型、写入后读取失败一次的日志、下一次写入落地却丢了答复的日志（`losingAnswer`，丢掉答复时调用交给它的 `lost`）、一个请求 ID 是在整个聚合类型里还是只在其中一个分区里找得到，以及读取它尾部时所用的快照存储。一次往返读取快照和尾部的方式仍是可选的：
+3. **继承各端口的 spec。** 每个 spec 都是一个抽象的 JUnit 5 类：实现它的抽象成员，把一个全新的存储交给 spec，别的什么都不用做。它的测试是 final 的，所以后端不能修改或关闭其中某个测试。spec 与端口一样是 `@WowSpi`：次版本可能给某个 spec 加一个钩子。端口是 `@WowSpi`，编译器会对这种选择加入给出警告，所以测试类用 `@OptIn(WowSpi::class)`（或由测试源码集）选择加入，让构建没有警告。PostgreSQL 日志的测试就是一个日志所需的全部。`EventLogSpec` 中凡是可能跳过用例的钩子都是抽象的，所以后端要逐一回答，没有时回答 `null` 或 `false`，被跳过的用例会在原因里点出这个钩子：同一上下文的第二次 `createLog` 是否像另一个节点那样打开同一个存储（`false` 时跳过需要两个节点的用例，把写入者分到各节点的用例只用一个节点运行）、另一个节点的日志，它的写入会调用一个钩子并在那里被卡住（`holdingLog`，用于一个写入者在途被卡住、其他写入者照常提交的用例）、它拒绝的流、它无法写入的类型、写入后读取失败一次的日志、下一次写入落地却丢了答复的日志（`losingAnswer`，丢掉答复时调用交给它的 `lost`）、下一次写入进行到一半就断开连接的日志（`disconnectingWrite`，切断连接时调用交给它的 `disconnected`）、绕过日志从存储中删掉一条已提交的记录（`removeEntry`，套件无法直接删除的存储回答 `false`）、一个请求 ID 是在整个聚合类型里还是只在其中一个分区里找得到，以及读取它尾部时所用的快照存储。一次往返读取快照和尾部的方式仍是可选的，两个等待时长也是：`tailTimeout` 是用例等待尾随读给出已追加内容的时长（30 秒），`holeStallWait` 是缺失记录的用例观察尾随读停在空洞前的时长（4 秒）。尾随读处理缺失序号更慢的后端，要把 `holeStallWait` 调到比那更长，否则用例会在尾随读来得及越过这条记录之前就结束：
 
    <!-- sample: fragment -->
 
@@ -247,6 +247,15 @@ private inner class AcmeIndexes(private val ddl: Ddl) : StoreQueryIndexes {
            PostgresEventLog(losingFirstAnswer(PostgresFixture.dataSource, lost), context, partitions)
                .also { it.createSchema() }
 
+       /** Another node's log, whose connection is cut while its first insert runs. */
+       override fun disconnectingWrite(context: String, partitions: Int, disconnected: () -> Unit): EventLog =
+           PostgresEventLog(disconnectingFirstWrite(PostgresFixture.dataSource, disconnected), context, partitions)
+               .also { it.createSchema() }
+
+       /** Deletes the entry's row, as an incomplete restore would have left it out. */
+       override suspend fun removeEntry(log: EventLog, entry: LogEntry): Boolean =
+           deletePostgresEntry(PostgresFixture.dataSource, entry)
+
        override fun createSnapshots(context: String): SnapshotStore =
            PostgresSnapshotStore(PostgresFixture.dataSource, context)
 
@@ -266,7 +275,7 @@ private inner class AcmeIndexes(private val ddl: Ddl) : StoreQueryIndexes {
 | Spec | 制品 | 需实现 | 可选 |
 | --- | --- | --- | --- |
 | `StoreTck` | `wow-tck` | `config()`：后端类型的一个存储；`refused(stream)` 与 `laterFormat(port, type)`：后端没有时回答 `null` | `provider(type)`、`facets`、`requestKeySpansType` |
-| `EventLogSpec` | `wow-tck` | `createLog(context, partitions)`、`opensOneStorePerContext`、`holdingLog(context, partitions, hold)`、`refused(stream)`、`unwritableType(context, partitions, unwritable)`、`failingReadAfterWrite(context, partitions)`、`losingAnswer(context, partitions, lost)`、`requestKeySpansType`、`createSnapshots(context)`：后端没有时回答 `null` 或 `false` | `snapshotTailsOf(log, snapshots)`、`tailTimeout` |
+| `EventLogSpec` | `wow-tck` | `createLog(context, partitions)`、`opensOneStorePerContext`、`holdingLog(context, partitions, hold)`、`refused(stream)`、`unwritableType(context, partitions, unwritable)`、`failingReadAfterWrite(context, partitions)`、`losingAnswer(context, partitions, lost)`、`disconnectingWrite(context, partitions, disconnected)`、`removeEntry(log, entry)`、`requestKeySpansType`、`createSnapshots(context)`：后端没有时回答 `null` 或 `false` | `snapshotTailsOf(log, snapshots)`、`tailTimeout`、`holeStallWait` |
 | `SnapshotStoreSpec` | `wow-tck` | `createStore(context)` | `removeTable(aggregate)`、`createGatedStore(context, beforeRecordWrite)`、`refusedTypeStore(context, made)`、`writeRecordField(aggregate, field, value)` 与 `recordField(aggregate, field)` |
 | `CheckpointStoreSpec` | `wow-tck` | `createStore()` | |
 | `LeaseStoreSpec` | `wow-tck` | `createStore(clock)`：spec 会拨动时钟 | |

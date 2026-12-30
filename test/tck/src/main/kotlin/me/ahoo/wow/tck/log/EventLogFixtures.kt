@@ -49,11 +49,10 @@ import kotlin.time.Duration.Companion.seconds
  * [removeEntry], [opensOneStorePerContext], [holdingLog], [createSnapshots], [snapshotTailsOf]), the streams a test
  * appends ([stream]) and the suite's constants.
  *
- * Every hook that can skip a case is abstract: a backend answers each, `null` or `false` where it has none, so that no
- * case is skipped because a backend did not say (#8430). [disconnectingWrite] and [removeEntry] are `open` with
- * skipping defaults (`null` and `false`) to keep published [EventLogSpec] subclasses source- and binary-compatible;
- * the PostgreSQL and MongoDB specs and `StoreTck` answer both hooks explicitly, while the remaining in-repo specs take
- * the defaults until #11581. Each skipped case names the hook in its reason.
+ * Every hook that can skip a case is abstract, [disconnectingWrite] and [removeEntry] among them: a backend answers
+ * each, `null` or `false` where it has none, so that no case is skipped because a backend did not say (#8430, #11581).
+ * Each skipped case names the hook in its reason. What stays `open` skips nothing: how long a case waits
+ * ([tailTimeout], [holeStallWait]), and how a snapshot is read with the log's tail ([snapshotTailsOf]).
  *
  * The contract's cases come in families, one class each: [EventLogRecordCases], [EventLogAccessCases],
  * [EventLogEntryCases], [EventLogReadCases], [EventLogBatchCases], [EventLogWriterCases] and [EventLogVoidCases], then
@@ -131,19 +130,15 @@ abstract class EventLogFixtures internal constructor() {
      * A log of [context] with [partitions] partitions, on the store [createLog] opens, whose next write of streams
      * disconnects mid-flight: the connection is dropped or aborted while writing, so each stream either commits whole
      * or rolls back cleanly. It calls [disconnected] as it severs the write, so that a log whose write met no
-     * disconnect fails the case rather than passing it for an ordinary write. Null (the default) for a backend that
-     * cannot sever a write in flight, which skips the case.
+     * disconnect fails the case rather than passing it for an ordinary write. Null for a backend that has no connection
+     * to sever, being in memory, or that cannot reach its writes, which skips the case.
      */
-    protected open fun disconnectingWrite(
-        context: String,
-        partitions: Int,
-        disconnected: () -> Unit,
-    ): EventLog? = null
+    protected abstract fun disconnectingWrite(context: String, partitions: Int, disconnected: () -> Unit): EventLog?
 
     /**
      * Removes the committed [entry] directly from [log]'s underlying store, leaving a hole in its partition's sequences
-     * and in its aggregate's versions, and returns `true`; or returns `false` (the default) for a backend whose store
-     * the kit cannot delete from directly, which skips the missing-entry cases.
+     * and in its aggregate's versions, and returns `true`; or returns `false` for a backend whose store the kit cannot
+     * delete from directly, which skips the missing-entry cases.
      *
      * One case settles any open sequence block ([EventLog.handedOff] followed by a trailing append) before calling
      * [removeEntry], so the hole lies in settled history. The other leaves the block open and removes an entry whose
@@ -151,7 +146,7 @@ abstract class EventLogFixtures internal constructor() {
      * lost. Neither removes an aggregate's last version, or its only one, from an open block: another node cannot tell
      * that hole from an abandoned write, and seals it.
      */
-    protected open suspend fun removeEntry(log: EventLog, entry: LogEntry): Boolean = false
+    protected abstract suspend fun removeEntry(log: EventLog, entry: LogEntry): Boolean
 
     /**
      * Whether [createLog] called again with one context opens the same log, as another node of the service does: each

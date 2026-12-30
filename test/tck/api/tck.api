@@ -278,7 +278,7 @@ public abstract class me/ahoo/wow/tck/log/EventLogFixtures {
 	protected static final field Companion Lme/ahoo/wow/tck/log/EventLogFixtures$Companion;
 	protected abstract fun createLog (Ljava/lang/String;I)Lme/ahoo/wow/spi/log/EventLog;
 	protected abstract fun createSnapshots (Ljava/lang/String;)Lme/ahoo/wow/spi/snapshot/SnapshotStore;
-	protected fun disconnectingWrite (Ljava/lang/String;ILkotlin/jvm/functions/Function0;)Lme/ahoo/wow/spi/log/EventLog;
+	protected abstract fun disconnectingWrite (Ljava/lang/String;ILkotlin/jvm/functions/Function0;)Lme/ahoo/wow/spi/log/EventLog;
 	protected abstract fun failingReadAfterWrite (Ljava/lang/String;I)Lme/ahoo/wow/spi/log/EventLog;
 	protected fun getHoleStallWait-UwyO8pc ()J
 	protected abstract fun getOpensOneStorePerContext ()Z
@@ -287,7 +287,7 @@ public abstract class me/ahoo/wow/tck/log/EventLogFixtures {
 	protected abstract fun holdingLog (Ljava/lang/String;ILkotlin/jvm/functions/Function0;)Lme/ahoo/wow/spi/log/EventLog;
 	protected abstract fun losingAnswer (Ljava/lang/String;ILkotlin/jvm/functions/Function0;)Lme/ahoo/wow/spi/log/EventLog;
 	protected abstract fun refused (Lme/ahoo/wow/spi/log/EventStreamRecord;)Lme/ahoo/wow/spi/log/EventStreamRecord;
-	protected fun removeEntry (Lme/ahoo/wow/spi/log/EventLog;Lme/ahoo/wow/spi/log/LogEntry;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	protected abstract fun removeEntry (Lme/ahoo/wow/spi/log/EventLog;Lme/ahoo/wow/spi/log/LogEntry;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	protected fun snapshotTailsOf (Lme/ahoo/wow/spi/log/EventLog;Lme/ahoo/wow/spi/snapshot/SnapshotStore;)Lme/ahoo/wow/spi/log/SnapshotTailReader;
 	protected final fun stream (Ljava/lang/String;ILjava/lang/String;Ljava/lang/String;Ljava/lang/String;Lme/ahoo/wow/api/aggregate/Scope;Lme/ahoo/wow/api/decide/Causation;Ljava/util/Map;Lme/ahoo/wow/api/aggregate/AggregateType;Lme/ahoo/wow/api/caller/Operator;Ljava/util/Map;)Lme/ahoo/wow/spi/log/EventStreamRecord;
 	public static synthetic fun stream$default (Lme/ahoo/wow/tck/log/EventLogFixtures;Ljava/lang/String;ILjava/lang/String;Ljava/lang/String;Ljava/lang/String;Lme/ahoo/wow/api/aggregate/Scope;Lme/ahoo/wow/api/decide/Causation;Ljava/util/Map;Lme/ahoo/wow/api/aggregate/AggregateType;Lme/ahoo/wow/api/caller/Operator;Ljava/util/Map;ILjava/lang/Object;)Lme/ahoo/wow/spi/log/EventStreamRecord;

@@ -18,6 +18,7 @@ import me.ahoo.wow.spi.log.Append
 import me.ahoo.wow.spi.log.AppendOutcome
 import me.ahoo.wow.spi.log.EventLog
 import me.ahoo.wow.spi.log.EventStreamRecord
+import me.ahoo.wow.spi.log.LogEntry
 import me.ahoo.wow.spi.snapshot.SnapshotStore
 import me.ahoo.wow.tck.log.EventLogSpec
 
@@ -42,6 +43,12 @@ class DefaultAppendAllTest : EventLogSpec() {
 
     /** The log below is in memory: there is no answer to lose. */
     override fun losingAnswer(context: String, partitions: Int, lost: () -> Unit): EventLog? = null
+
+    /** The log below is in memory: there is no connection to cut mid-write. */
+    override fun disconnectingWrite(context: String, partitions: Int, disconnected: () -> Unit): EventLog? = null
+
+    /** The log below is its own store and takes no committed entry back. */
+    override suspend fun removeEntry(log: EventLog, entry: LogEntry): Boolean = false
 
     /** [log], but for its own [EventLog.appendAll], which cannot take [unwritable]. */
     private class Refusing(private val log: InMemoryEventLog, private val unwritable: AggregateType) : EventLog by log {

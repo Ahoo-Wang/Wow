@@ -44,7 +44,10 @@ import org.junit.jupiter.api.assertThrows
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.TestTimeSource
 
-/** Verifies [MongoTailReads] emits [NodeStepFailed.Step.TAIL_SEAL] when finishing a half-sealed block fails. */
+/**
+ * Verifies [MongoTailReads] emits [NodeStepFailed.Step.TAIL_SEAL] when finishing a half-sealed block fails
+ * ([MongoHalfSealedBlocks]).
+ */
 class MongoTailSealStepFailureTest {
     private val seen = mutableListOf<NodeStepFailed>()
     private val observer = object : Observer {
@@ -54,7 +57,7 @@ class MongoTailSealStepFailureTest {
     }
 
     @Test
-    fun `failing finishSeal emits TAIL_SEAL with exception class name only`() {
+    fun `a half-sealed block whose seal fails emits TAIL_SEAL with exception class name only`() {
         val context = "shop"
         val time = TestTimeSource()
         val reads = failingSealReads(context, time, MongoException("secret-replica-address"))

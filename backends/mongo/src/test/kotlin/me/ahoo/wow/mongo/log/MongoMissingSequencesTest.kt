@@ -13,10 +13,6 @@
 
 package me.ahoo.wow.mongo.log
 
-import ch.qos.logback.classic.Level
-import ch.qos.logback.classic.Logger
-import ch.qos.logback.classic.spi.ILoggingEvent
-import ch.qos.logback.core.read.ListAppender
 import com.mongodb.MongoException
 import com.mongodb.client.MongoCollection
 import io.mockk.every
@@ -43,7 +39,6 @@ import org.bson.Document
 import org.bson.conversions.Bson
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
-import org.slf4j.LoggerFactory
 import kotlin.time.TestTimeSource
 
 /**
@@ -296,19 +291,6 @@ class MongoMissingSequencesTest {
                 }
                 foundOf(listOf(Document(MongoSequencer.BLOCKS, listed)))
             }
-        }
-
-        /** The errors the log says while [block] runs. */
-        inline fun errors(block: () -> Unit): List<ILoggingEvent> {
-            val logger = LoggerFactory.getLogger(MongoEventLog::class.java) as Logger
-            val lines = ListAppender<ILoggingEvent>().apply { start() }
-            logger.addAppender(lines)
-            try {
-                block()
-            } finally {
-                logger.detachAppender(lines)
-            }
-            return lines.list.filter { it.level == Level.ERROR }
         }
     }
 }

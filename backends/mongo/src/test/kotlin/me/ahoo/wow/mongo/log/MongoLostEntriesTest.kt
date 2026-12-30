@@ -65,15 +65,72 @@ class MongoLostEntriesTest {
     }
 
     @Test
-    fun `a version whose next lies in a later block is lost, as far ahead as the look goes`() {
-        val end = BLOCK.to + MongoLostEntries.PROBE_AHEAD
-        stored[ORDER] = listOf(stream("a", 1, 1), stream("a", 3, end))
+    fun `a version whose next lies pages past the block is lost`() {
+        // a's v2 was at 2, and its v3 lies 2,496 sequences past the block, behind other aggregates' streams.
+        val others = (3L..2_499L).map { stream("other-$it", 1, it) }
+        stored[ORDER] = listOf(stream("a", 1, 1)) + others + stream("a", 3, 2_500)
         proven().assert().isTrue()
-        proven(probeAhead = 1).assert().isFalse()
+        // The block and a page, a page, and the rest; then v2, and the latest held before it.
+        pages().assert().isEqualTo(3)
+        finds.assert().hasSize(5)
 
-        // One further the look does not see: the boundary its documentation names.
-        stored[ORDER] = listOf(stream("a", 1, 1), stream("a", 3, end + 1))
+        // None is lost when v2 is held, wherever it lies: every stream follows one the look met.
+        stored[ORDER] = listOf(stream("a", 1, 1)) + others.dropLast(1) + stream("a", 2, 2_499) + stream("a", 3, 2_500)
         proven().assert().isFalse()
+        pages().assert().isEqualTo(3)
+        finds.assert().hasSize(3)
+    }
+
+    @Test
+    fun `sequences a collection holds nothing at cost no read, however many lie before the next version`() {
+        stored[ORDER] = listOf(stream("a", 1, 1), stream("a", 3, 5_000_000))
+
+        proven().assert().isTrue()
+        pages().assert().isOne()
+    }
+
+    @Test
+    fun `the look goes on after a full page, one of placeholders alone too, and ends at one that is not full`() {
+        // The first page holds as many documents as the block has sequences, 4, and a page of 2.
+        val sealed = (5L..10L).map { gap(it, GAP_SEALED) }
+        stored[ORDER] = listOf(stream("a", 1, 1)) + sealed + stream("a", 3, 11)
+        proven(pageSize = 2).assert().isTrue()
+        pages().assert().isEqualTo(2)
+
+        // Nothing after a full page: one more read says so. None after one that is not full.
+        stored[ORDER] = listOf(stream("a", 1, 1)) + sealed.take(5)
+        proven(pageSize = 2).assert().isFalse()
+        pages().assert().isEqualTo(2)
+        stored[ORDER] = listOf(stream("a", 1, 1)) + sealed.take(4)
+        proven(pageSize = 2).assert().isFalse()
+        pages().assert().isOne()
+    }
+
+    @Test
+    fun `each collection of the block is looked through to its own end`() {
+        val block = BLOCK.copy(collections = listOf(ORDER, REFUND))
+        stored[ORDER] = listOf(stream("a", 1, 1)) + (5L..20L).map { stream("other-$it", 1, it) }
+        stored[REFUND] = listOf(stream("a", 1, 2)) + (21L..40L).map { stream("other-$it", 1, it) } + stream("a", 3, 41)
+
+        proven(block, pageSize = 2).assert().isTrue()
+        finds.count { it.first == ORDER }.assert().isGreaterThan(2)
+        finds.last().first.assert().isEqualTo(REFUND)
+    }
+
+    @Test
+    fun `an aggregate past those a look keeps is looked up, and decided the same`() {
+        // a is kept, b is not: b's v1 is met, yet looked up.
+        stored[ORDER] = listOf(stream("a", 1, 1), stream("b", 1, 2), stream("a", 2, 4), stream("b", 2, 5))
+        proven(maxTracked = 1).assert().isFalse()
+        finds.filter { "\$or" in it.second }.single().second.assert().contains("\"b\"").doesNotContain("\"a\"")
+        proven().assert().isFalse()
+        finds.none { "\$or" in it.second }.assert().isTrue()
+
+        stored[ORDER] = listOf(stream("a", 1, 1), stream("b", 1, 2), stream("a", 2, 4), stream("b", 3, 5))
+        proven(maxTracked = 1).assert().isTrue()
+        // One kept goes on being followed once no other is taken in.
+        stored[ORDER] = listOf(stream("a", 1, 1), stream("b", 1, 2), stream("a", 3, 5))
+        proven(maxTracked = 1).assert().isTrue()
     }
 
     @Test
@@ -258,11 +315,16 @@ class MongoLostEntriesTest {
 
     private fun proven(
         block: MongoSequencer.OpenBlock = BLOCK,
-        probeAhead: Long = MongoLostEntries.PROBE_AHEAD,
+        pageSize: Int = MongoLostEntries.PAGE_SIZE,
+        maxTracked: Int = MongoLostEntries.MAX_TRACKED,
     ): Boolean {
         finds.clear()
-        return MongoLostEntries(collections { filter, docs -> foundIn(docs, filter) }, probeAhead).provenIn(0, block)
+        return MongoLostEntries(collections { filter, docs -> foundIn(docs, filter) }, pageSize, maxTracked)
+            .provenIn(0, block)
     }
+
+    /** How many of the reads sent were by position: those that name no aggregate. */
+    private fun pages(): Int = finds.count { AGGREGATE_ID !in it.second }
 
     /** The log's collections, each answering a majority `find` of what it holds as [answer] does. */
     private fun collections(answer: (Bson, List<Document>) -> FindIterable<Document>): MongoLogCollections = mockk {

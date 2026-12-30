@@ -156,7 +156,8 @@ internal class TagsCheckTest : TagsMigrationFixtures() {
                 "$order: the 9.x tag key team, mapped to the multiple string attribute teams, holds a value longer " +
                     "than 2048 UTF-8 bytes in 1 tags events (streams tags-1-order-3)",
             )
-            // Compare would never see it: the snapshot V10 derives such a value for is not written.
+            // Compare tells nothing of it: it derives the value from the log, and one V10 derives alike is no difference
+            // (TagsCompareTest). So the warning says what V10 does with it.
             report.warnings.filter { "longer than" in it }.assert().containsExactly(
                 "$order: the 9.x tag key channel, mapped to the single string attribute channel, holds a value longer " +
                     "than 2048 UTF-8 bytes in 1 snapshots (instances 0VY3GwaK4OmV00E): V10 derives channel from the " +
