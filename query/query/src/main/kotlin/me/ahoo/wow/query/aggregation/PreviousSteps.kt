@@ -57,7 +57,6 @@ import me.ahoo.wow.query.schema.epochAtOrAfter
 import me.ahoo.wow.query.schema.epochOf
 import me.ahoo.wow.query.schema.instantOf
 import java.time.DateTimeException
-import java.time.DayOfWeek
 import java.time.Duration
 import java.time.Instant
 import java.time.LocalDate
@@ -70,7 +69,6 @@ import java.time.ZonedDateTime
 import java.time.format.DateTimeFormatter
 import java.time.temporal.ChronoUnit
 import java.time.temporal.IsoFields
-import java.time.temporal.TemporalAdjusters
 import java.time.temporal.TemporalUnit
 import java.time.zone.ZoneOffsetTransition
 import java.util.concurrent.TimeUnit
@@ -210,9 +208,10 @@ internal data class PreviousStep(
     /**
      * The end of the month [end] moves to, when [end] begins a day that month lacks; `null` when it does not.
      * March 29th, 30th and 31st all move to February 28th, which the range's own last day, the one before [end], then
-     * reaches too ([previousKey]): the range leaves out the day of [end], not the 28th. Along weeks, an [end] that begins
-     * one moves on to the end of the week its last one reaches, which that month may end within. An [end] within a day is
-     * no such edge. It moves to the same local time, also of a 28th that whole days of the range reach.
+     * reaches too ([previousKey]): the range leaves out the day of [end], not the 28th. This cuts no whole bucket: a
+     * month, a quarter or a year ends at the first of a month, which every month has, and weeks step by weeks alone. An
+     * [end] within a day is no such edge. It moves to the same local time, also of a 28th that whole days of the range
+     * reach.
      */
     private fun pastMonth(end: Instant, counts: Temporal.Epoch): Instant? {
         if (period == null || !startsDay(end, counts)) return null
@@ -221,13 +220,7 @@ internal data class PreviousStep(
         if (day.dayOfMonth == 1) return null
         val reached = dayBefore(day)
         if (reached != dayBefore(day.minusDays(1))) return null
-        val monthEnd = reached.plusDays(1)
-        val past = if (along.unit == AggregationDateUnit.WEEK && day.dayOfWeek == DayOfWeek.MONDAY) {
-            maxOf(monthEnd, dayBefore(day.minusWeeks(1)).with(TemporalAdjusters.next(DayOfWeek.MONDAY)))
-        } else {
-            monthEnd
-        }
-        return past.atStartOfDay(zone).toInstant()
+        return reached.plusDays(1).atStartOfDay(zone).toInstant()
     }
 
     /** The day [shift] [period]s before [day], as [back] reaches it: the last of a month that has no such day. */

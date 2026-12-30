@@ -77,6 +77,7 @@ import tools.jackson.databind.node.ObjectNode
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
+import java.time.ZoneOffset
 import java.time.temporal.ChronoUnit
 import java.util.concurrent.TimeUnit
 
@@ -444,12 +445,31 @@ class PreviousAcrossTransitionsTest {
     }
 
     @Test
-    fun `whole weeks up to a day the earlier month lacks shift to whole weeks`() {
-        // The four weeks from March 2nd until Monday the 30th: those from February 2nd, the last of which ends on March 1st.
-        val week = AggregationGroup.DateHistogram(at, "week", AggregationDateUnit.WEEK)
-        val weeks = AndFilter(listOf(from(20514L), until(20542L)))
-        PreviousStep(week, 1, AggregationDateUnit.MONTH).shift(weeks, epochDays).assert()
-            .isEqualTo(AndFilter(listOf(from(20486L), until(20514L))))
+    fun `by every period a query may step by, whole buckets shift to whole buckets`() {
+        val units = AggregationDateUnit.entries
+        val admitted = units.associateWith { unit -> units.filter { admits(unit, it) } }
+        // A month may end within a week, and a range up to a day it lacks moves to its end: weeks step by weeks alone.
+        admitted.getValue(AggregationDateUnit.WEEK).assert().containsExactly(AggregationDateUnit.WEEK)
+        // Two years, of which 2028 has a February 29th.
+        val days = generateSequence(LocalDate.parse("2027-01-01")) { it.plusDays(1) }
+            .takeWhile { it.year < 2029 }.map { it.atStartOfDay(ZoneOffset.UTC).toInstant() }.toList()
+        for ((unit, periods) in admitted) for (period in periods) {
+            val buckets = DateBuckets(unit, ZoneOffset.UTC)
+            val step = PreviousStep(AggregationGroup.DateHistogram(at, "bucket", unit), 1, period)
+            for (end in days.filter { buckets.start(it) == it }) {
+                val moved = step.shift(until(end.toEpochMilli()), null) as LessThanFilter
+                val earlier = Instant.ofEpochMilli(moved.value as Long)
+                buckets.start(earlier).assert().describedAs("$unit until $end by $period").isEqualTo(earlier)
+            }
+        }
+    }
+
+    /** Whether a query may group by [unit] and step back by [period]. */
+    private fun admits(unit: AggregationDateUnit, period: AggregationDateUnit): Boolean = try {
+        previousAlong(AggregationGroup.DateHistogram(at, "bucket", unit), period = period)
+        true
+    } catch (_: IllegalArgumentException) {
+        false
     }
 
     @Test
