@@ -54,34 +54,12 @@ internal class ExprTypes(private val scope: RelationScope) {
 
     /**
      * The arguments one of which the choice [call] may give: `coalesce` and `ifNull` give none after the first that is
-     * never null, and ClickHouse does not ask those for their types.
+     * never null ([DatasetNullTypes]), and ClickHouse does not ask those for their types.
      */
     fun given(call: DatasetExpression.Call): List<DatasetExpression> {
         if (call.function != "coalesce" && call.function != "ifNull") return call.choices
-        val last = call.arguments.indexOfFirst(::neverNull)
+        val last = call.arguments.indexOfFirst(DatasetNullTypes(scope)::neverNull)
         return if (last < 0) call.arguments else call.arguments.take(last + 1)
-    }
-
-    /**
-     * Whether ClickHouse gives [expression] a type that holds no null, as it does what is computed from such values
-     * alone. [DatasetValueTypes.isNullable] takes whatever is computed for one that may be null, so that a predicate
-     * keeps its rows; asked here, it would have an exact integer converted to a double no row is given.
-     */
-    private fun neverNull(expression: DatasetExpression): Boolean = when (expression) {
-        is DatasetExpression.Ref -> !scope[expression].nullable
-        is DatasetExpression.Literal -> !expression.isNull
-        is DatasetExpression.IsNull -> true
-        is DatasetExpression.Unary -> expression.operator == "NOT" || neverNull(expression.operand)
-        is DatasetExpression.Binary -> neverNull(expression.left) && neverNull(expression.right)
-        is DatasetExpression.Call -> givesNoNull(expression)
-        is DatasetExpression.In, is DatasetExpression.Between -> false
-    }
-
-    private fun givesNoNull(call: DatasetExpression.Call): Boolean = when (call.function) {
-        "nullIf" -> false
-        "ifNull", "coalesce" -> call.arguments.any(::neverNull)
-        "isNull", "isNotNull", "empty", "notEmpty" -> true
-        else -> call.arguments.all(::neverNull)
     }
 
     private fun readAsDouble(operand: DatasetExpression, type: ExprType, other: ExprType): Boolean =
@@ -343,7 +321,7 @@ internal object DatasetValueTypes {
     /** What may stand before the name of a number's type, or of a time's. */
     private const val WRAPPED = "$STATE(?:LowCardinality\\()?(?:Nullable\\()?"
     private val FLOAT = Regex("${WRAPPED}Float(?:32|64)\\)*$")
-    private val INT256 = Regex("${WRAPPED}Int256\\)*$")
+    private val WIDEST_INTEGER = Regex("${WRAPPED}U?Int256\\)*$")
     private val BOOL = Regex("${WRAPPED}Bool\\)*$")
 
     /** A `Decimal`, by its digits or by its bits, and its fraction digits. */
@@ -525,8 +503,8 @@ internal object DatasetValueTypes {
         else -> ExprType.WIDEST_BITS
     }
 
-    /** Whether [type] is `Int256`, the widest integer type with a sign. */
-    fun isInt256(type: String): Boolean = INT256.matches(type)
+    /** Whether [type] is an integer type of 256 bits, the widest: `Int256` or `UInt256`. */
+    fun isWidestInteger(type: String): Boolean = WIDEST_INTEGER.matches(type)
 
     /** Whether [type] is a numeric type (integer, float, or decimal). */
     fun isNumericType(type: String): Boolean = NUMERIC.matches(type)

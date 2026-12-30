@@ -116,9 +116,11 @@ object ReferenceActionErrors {
  * own word, and the owning service authorizes the command on it.
  *
  * It is asked of the caller where the call acts, in the tenant and scope its `Wow-Scope` names, as a query under that
- * header is; the peers are asked and sent to as the call's own caller, whose commands carry that target themselves. And
- * it is answered of one published version ([DatasetRead.Readable.table]), whose fields alone are offered: a node may
- * serve an earlier version for a moment after another is published, or a dataset file of the same name.
+ * header is, and told whose call it is: a target the service reserves opens another tenant's dataset only as far as the
+ * owner it names holds the caller to that owner's rows. The peers are asked and sent to as the call's own caller, whose
+ * commands carry that target themselves. And it is answered of one published version ([DatasetRead.Readable.table]),
+ * whose fields alone are offered: a node may serve an earlier version for a moment after another is published, or a
+ * dataset file of the same name.
  *
  * Both are service routes of the context: [referenceActions] and [sendReferenceAction].
  */
@@ -170,7 +172,8 @@ class DatasetReferenceActions(
     /**
      * The caller of [call] in the tenant and scope the call acts in, as its queries of a dataset read there. Null when
      * they read none: under a target the service reserves, which a caller that may not act across scopes names too,
-     * only the owner it names opens another tenant to that caller, and this one names none.
+     * only the owner it names opens another tenant to that caller, and this one names none. Which datasets that owner
+     * opens is each one's to say ([DatasetReads]).
      */
     private fun actingOf(call: RouteCall): Caller? {
         val caller = call.caller
@@ -195,7 +198,7 @@ class DatasetReferenceActions(
 
     /** [actionsOf] of what [acting] may read, [caller] where its call acts, the peers asked as [caller]. */
     private suspend fun actionsOf(dataset: String, caller: Caller, acting: Caller): ReferenceActions? {
-        val fields = referencesOf(dataset, acting) ?: return null
+        val fields = referencesOf(dataset, acting, origin = caller) ?: return null
         val read = fields.values.map { it.context }.distinct().associateWith { manifestOf(it, caller) }
         return ReferenceActions(
             dataset,
@@ -279,16 +282,21 @@ class DatasetReferenceActions(
         caller: Caller,
         acting: Caller,
     ): Pair<DatasetReference, Manifest> {
-        val reference = referenceOf(dataset, field, acting)
+        val reference = referenceOf(dataset, field, acting, origin = caller)
         if (reference.context !in described()) throw unhandled(reference, command)
         val manifest = manifests(reference.context, caller)
         refusalOf(manifest, reference, command)?.let { throw it }
         return reference to manifest
     }
 
-    /** The aggregate [field] of [dataset] refers to; else 404, for a dataset or field unknown to [acting]. */
-    private suspend fun referenceOf(dataset: String, field: String, acting: Caller): DatasetReference {
-        val fields = referencesOf(dataset, acting) ?: throw notServed(dataset)
+    /** The aggregate [field] of [dataset] refers to; else 404, for a dataset or field unknown to [origin] as [acting]. */
+    private suspend fun referenceOf(
+        dataset: String,
+        field: String,
+        acting: Caller,
+        origin: Caller,
+    ): DatasetReference {
+        val fields = referencesOf(dataset, acting, origin) ?: throw notServed(dataset)
         return fields[field] ?: throw RouteRefusal(
             ReferenceActionErrors.NOT_A_REFERENCE,
             "$field is no reference field of $dataset.",
@@ -299,11 +307,15 @@ class DatasetReferenceActions(
         RouteRefusal(ReferenceActionErrors.DATASET_NOT_SERVED, "No dataset $dataset is served.")
 
     /**
-     * The REFERENCE fields of the version [dataset] serves whose values [acting] may see, by name; null when it serves
-     * none to [acting]. What the caller may know is asked first: until then the dataset is not read.
+     * The REFERENCE fields of the version [dataset] serves whose values the caller [origin], acting as [acting], may see,
+     * by name; null when it serves it none. What the caller may know is asked first: until then the dataset is not read.
      */
-    private suspend fun referencesOf(dataset: String, acting: Caller): Map<String, DatasetReference>? {
-        val readable = when (val read = reads.of(dataset, acting)) {
+    private suspend fun referencesOf(
+        dataset: String,
+        acting: Caller,
+        origin: Caller,
+    ): Map<String, DatasetReference>? {
+        val readable = when (val read = reads.of(dataset, acting, origin)) {
             DatasetRead.Refused -> return null
             is DatasetRead.Unavailable -> throw WowProblemException(
                 FrameworkCodes.QUERY_DATASET_UNAVAILABLE,

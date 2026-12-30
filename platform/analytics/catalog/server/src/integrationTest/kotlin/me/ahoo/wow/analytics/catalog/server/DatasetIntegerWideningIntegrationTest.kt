@@ -60,6 +60,7 @@ import me.ahoo.wow.tck.containers.WowContainers
 import org.junit.jupiter.api.AfterAll
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.TestInstance
+import java.math.BigInteger
 import java.util.concurrent.TimeUnit
 
 /**
@@ -84,7 +85,7 @@ class DatasetIntegerWideningIntegrationTest {
             execute("DROP DATABASE IF EXISTS $it")
             execute("CREATE DATABASE $it")
         }
-        listOf(FACTS, EXTREMES, EVENTS, PEOPLE, KINDS).forEach { source ->
+        listOf(FACTS, EXTREMES, EVENTS, PEOPLE, KINDS, WIDES).forEach { source ->
             val columns = source.columns.joinToString(", ") { "`${it.name}` ${it.type}" }
             execute("CREATE TABLE $DATABASE.${source.table} ($columns) ENGINE = MergeTree ORDER BY (tenant, id)")
         }
@@ -110,6 +111,10 @@ class DatasetIntegerWideningIntegrationTest {
                 "'2026-01-30 10:00:00.000', '2026-01-30 10:00:01.500', 4, 1.5, 'paid', $INT64_MAX)",
         )
         execute(
+            "INSERT INTO $DATABASE.wides VALUES " +
+                "('t1', 'w1', 'paid', 'paid', 5, $INT64_MAX, $UINT64_MAX, '$PAST_INT256')",
+        )
+        execute(
             "INSERT INTO $DATABASE.shop__counter__state VALUES " +
                 "('t1', 'c1', 1, '{\"count\":$INT64_MAX}'), ('t1', 'c2', 1, '{\"count\":$INT64_MAX}')",
         )
@@ -133,10 +138,15 @@ class DatasetIntegerWideningIntegrationTest {
     }
 
     /**
-     * The one row `f` of tenant `t1` in the source [facts] with the totals `r` of its events, and one column for each of
-     * [expressions].
+     * The one row `f` of tenant `t1` in the source [facts] with the totals `r` of its events, joined by [kind], and one
+     * column for each of [expressions].
      */
-    private fun computed(name: String, expressions: Map<String, String>, facts: String): DatasetArtifact = publish(
+    private fun computed(
+        name: String,
+        expressions: Map<String, String>,
+        facts: String,
+        kind: DatasetJoinKind,
+    ): DatasetArtifact = publish(
         name,
         DatasetDefinition(
             sources = listOf(DatasetSource("f", facts)),
@@ -151,16 +161,11 @@ class DatasetIntegerWideningIntegrationTest {
                         DatasetRollupMetric("u64_total", DatasetRollupFunction.SUM, "r.u64"),
                         DatasetRollupMetric("total", DatasetRollupFunction.SUM, "r.amount"),
                         DatasetRollupMetric("total_days", DatasetRollupFunction.SUM, "r.days"),
+                        DatasetRollupMetric("net", DatasetRollupFunction.SUM, expression = "r.i64 * r.days"),
                     ),
                 ),
             ),
-            joins = listOf(
-                DatasetJoin(
-                    alias = "r",
-                    on = listOf(DatasetJoinKey("f.tenant", "r.tenant")),
-                    kind = DatasetJoinKind.LEFT,
-                ),
-            ),
+            joins = listOf(DatasetJoin("r", listOf(DatasetJoinKey("f.tenant", "r.tenant")), kind)),
             columns = expressions.map { (column, expression) -> DatasetColumn(column, expression = expression) },
         ),
     )
@@ -180,8 +185,9 @@ class DatasetIntegerWideningIntegrationTest {
         name: String,
         table: Map<String, Pair<String, String>>,
         facts: String = FACTS_ID,
+        kind: DatasetJoinKind = DatasetJoinKind.LEFT,
     ): Map<String, String> {
-        val artifact = computed(name, table.mapValues { (_, case) -> case.first }, facts)
+        val artifact = computed(name, table.mapValues { (_, case) -> case.first }, facts, kind)
         textsOf(artifact, table.keys).assert().isEqualTo(table.mapValues { (_, case) -> case.second })
         return artifact.columns.filter { it.name in table }.associate { it.name to it.type }
     }
@@ -361,6 +367,77 @@ class DatasetIntegerWideningIntegrationTest {
         types.forEach { (column, type) -> type.assert().describedAs(column).contains("Int256") }
     }
 
+    /** A double holds none of these numbers, all odd and past 2^53. */
+    @Test
+    fun `a total, a flag and a choice that are never null should keep every digit before a double`() {
+        val types = answers(
+            "never_null_shapes",
+            mapOf(
+                "inner_total" to ("coalesce(r.net, 0.0)" to "46116860184273879035"),
+                "listed_choice" to ("ifNull(if(f.tag in ('paid'), f.most * 1, 0), 0.0)" to INT64_MAX),
+                "listed" to ("ifNull((f.tag in ('paid')) * f.most, 0.0)" to INT64_MAX),
+                "between" to ("ifNull((f.whole between 1 and 10) * f.most, 0.0)" to INT64_MAX),
+                "nullable_condition" to ("ifNull(if(f.n_tag = 'paid', f.most * 1, 0), 0.0)" to INT64_MAX),
+                "not_null" to ("ifNull((f.n_tag != null) * f.most, 0.0)" to INT64_MAX),
+                "computed_other" to ("ifNull((lower(f.n_tag) != 'open') * f.most, 0.0)" to INT64_MAX),
+                "computed_unlisted" to ("ifNull((lower(f.n_tag) not in ('open')) * f.most, 0.0)" to INT64_MAX),
+            ),
+            facts = WIDES_ID,
+            kind = DatasetJoinKind.INNER,
+        )
+        types.forEach { (column, type) -> type.assert().describedAs(column).contains("Int256") }
+    }
+
+    /** Of a nullable type ClickHouse takes an integer past 64 bits before a double as a double alone, a null or not. */
+    @Test
+    fun `an integer computed with a flag of a nullable type should be taken before a double`() {
+        val types = answers(
+            "nullable_flags",
+            mapOf(
+                "blank" to ("ifNull(empty(f.n_tag) * f.most, 0.0)" to "0"),
+                "other" to ("ifNull((f.n_tag != 'paid') * f.most, 0.0)" to "0"),
+                "unlisted" to ("ifNull((f.n_tag not in ('paid')) * f.most, 0.0)" to "0"),
+            ),
+            facts = WIDES_ID,
+        )
+        types.forEach { (column, type) -> type.assert().describedAs(column).contains("Float64") }
+        // Why: an `OR` is of a nullable type where an operand is, though never null here, and an `ifNull` is not.
+        val typed = mapOf(
+            "empty(n_tag)" to "Nullable(UInt8)",
+            "(n_tag != 'paid' OR isNull(n_tag))" to "Nullable(UInt8)",
+            "(n_tag NOT IN ('paid') OR isNull(n_tag))" to "Nullable(UInt8)",
+            "ifNull((lower(n_tag) != 'paid'), 1)" to "UInt8",
+            "if(n_tag = 'paid', most, 0)" to "Int64",
+        )
+        typed.keys.associateWith { text ->
+            client.queryAll("SELECT toTypeName($text) AS type FROM $DATABASE.wides").single().getString("type")
+        }.assert().isEqualTo(typed)
+    }
+
+    /** `toInt256(toUInt256(…))` of 2^255 is -2^255 to ClickHouse, without an error. */
+    @Test
+    fun `an unsigned integer past the greatest Int256 should keep its value and have no sign`() {
+        val u256 = BigInteger(PAST_INT256)
+        val u64 = BigInteger(UINT64_MAX)
+        PAST_INT256.assert().isEqualTo("${BigInteger.TWO.pow(255)}")
+        val types = answers(
+            "unsigned_integers",
+            mapOf(
+                "next" to ("f.u256 + 1" to "${u256 + BigInteger.ONE}"),
+                "same" to ("f.u256 * 1" to PAST_INT256),
+                "added" to ("f.u256 + f.u64 * 2" to "${u256 + u64 * BigInteger.TWO}"),
+                "before" to ("f.u256 - 1" to "${u256 - BigInteger.ONE}"),
+                // The rest is 2^63, and ClickHouse gives it the 64 bits of its divisor.
+                "rest_product" to ("f.u256 % f.u64 * f.u64" to "${u256.mod(u64) * u64}"),
+                "quotient" to ("intDiv(f.u256, f.u64 * f.u64)" to "${u256 / (u64 * u64)}"),
+            ),
+            facts = WIDES_ID,
+        )
+        // Only what may be less than 0 has a sign.
+        (types - "before").forEach { (column, type) -> type.assert().describedAs(column).contains("UInt256") }
+        types.getValue("before").assert().isEqualTo("Int256")
+    }
+
     /**
      * BI-11: beside an integer past 64 bits ClickHouse computes a decimal in its own 64, and cuts the integer to them
      * with no error; and what a flag, two times or `intDiv` make of decimals has a type of its own.
@@ -530,6 +607,9 @@ class DatasetIntegerWideningIntegrationTest {
         const val INT64_MAX = "9223372036854775807"
         const val UINT64_MAX = "18446744073709551615"
 
+        /** 2^255, one more than the greatest `Int256`. */
+        const val PAST_INT256 = "57896044618658097711785492504343953926634992332820282019728792003956564819968"
+
         /** A time as .NET holds it, in steps of 100 nanoseconds since the year 1: 2025-11-29 08:00:00. */
         const val NET_TICKS = "639000000000000000"
 
@@ -606,6 +686,7 @@ class DatasetIntegerWideningIntegrationTest {
         val EVENTS_ID = idOf("events")
         val PEOPLE_ID = idOf("people")
         val KINDS_ID = idOf("kinds")
+        val WIDES_ID = idOf("wides")
         val COUNTERS_ID = idOf("shop__counter__state")
 
         val FACTS = analyst(
@@ -661,6 +742,17 @@ class DatasetIntegerWideningIntegrationTest {
             "most" to "Int64",
         )
 
+        /** One row whose numbers are the greatest of 64 bits and [PAST_INT256], beside a text that may be null and is not. */
+        val WIDES = analyst(
+            "wides",
+            "tag" to "String",
+            "n_tag" to "Nullable(String)",
+            "whole" to "Int64",
+            "most" to "Int64",
+            "u64" to "UInt64",
+            "u256" to "UInt256",
+        )
+
         val COUNTERS = SourceState().apply {
             val columns = listOf(
                 SourceColumn("tenant_id", "String"),
@@ -707,6 +799,7 @@ class DatasetIntegerWideningIntegrationTest {
             EVENTS_ID to EVENTS,
             PEOPLE_ID to PEOPLE,
             KINDS_ID to KINDS,
+            WIDES_ID to WIDES,
             COUNTERS_ID to COUNTERS,
         )
 

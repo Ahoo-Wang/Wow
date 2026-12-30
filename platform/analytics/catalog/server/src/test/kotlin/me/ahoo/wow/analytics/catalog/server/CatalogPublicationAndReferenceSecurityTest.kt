@@ -38,6 +38,8 @@ import me.ahoo.wow.analytics.catalog.api.source.SourceColumn
 import me.ahoo.wow.analytics.catalog.api.source.TableReadMode
 import me.ahoo.wow.analytics.catalog.api.source.WowEnrichment
 import me.ahoo.wow.analytics.catalog.api.source.WowEnrichmentAdopted
+import me.ahoo.wow.analytics.catalog.client.PublicationCodec
+import me.ahoo.wow.analytics.catalog.client.PublicationStorage
 import me.ahoo.wow.analytics.catalog.domain.dataset.DatasetCompilation
 import me.ahoo.wow.analytics.catalog.domain.dataset.DatasetCompiler
 import me.ahoo.wow.analytics.catalog.domain.dataset.DatasetRejections
@@ -48,21 +50,28 @@ import me.ahoo.wow.analytics.catalog.domain.warehouse.CatalogTrust
 import me.ahoo.wow.analytics.catalog.domain.warehouse.WarehouseTable
 import me.ahoo.wow.analytics.catalog.testing.MemoryWarehouse
 import me.ahoo.wow.analytics.catalog.testing.MemoryWarehouseConfiguration
+import me.ahoo.wow.api.access.AccessRule
+import me.ahoo.wow.api.aggregate.AggregateType
+import me.ahoo.wow.api.aggregate.Ownership
 import me.ahoo.wow.api.aggregate.Scope
 import me.ahoo.wow.api.annotation.ExperimentalWowApi
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.api.annotation.WowSpi
 import me.ahoo.wow.api.caller.Caller
 import me.ahoo.wow.api.caller.TargetScope
+import me.ahoo.wow.api.problem.WowProblemException
 import me.ahoo.wow.api.read.DatasetName
 import me.ahoo.wow.api.result.CommandResult
+import me.ahoo.wow.api.result.FrameworkCodes
 import me.ahoo.wow.api.route.RouteCall
 import me.ahoo.wow.api.route.RouteRefusal
 import me.ahoo.wow.manifest.Manifest
 import me.ahoo.wow.query.dataset.DatasetVisibility
 import me.ahoo.wow.query.dataset.QueryDataset
+import me.ahoo.wow.query.dataset.QueryDatasetAccessSource
 import me.ahoo.wow.query.dataset.QueryDatasetLineage
 import me.ahoo.wow.query.dataset.QueryDatasets
+import me.ahoo.wow.query.policy.AccessPolicies
 import me.ahoo.wow.query.policy.DatasetPolicyDecision
 import me.ahoo.wow.query.policy.DatasetPolicyResolver
 import me.ahoo.wow.query.policy.ReadAuthorizer
@@ -72,16 +81,19 @@ import me.ahoo.wow.spi.json.WowJson
 import me.ahoo.wow.test.answeringCommandClient
 import me.ahoo.wow.test.routeCall
 import org.junit.jupiter.api.Test
+import org.springframework.beans.factory.ObjectProvider
 import org.springframework.context.annotation.Bean
 import org.springframework.context.annotation.Configuration
 import tools.jackson.databind.json.JsonMapper
+import java.util.stream.Stream
 
 /**
  * Red-Before-Fix verification for server-side catalog defects:
  * - S3b1-01: `redact: true` preserved through row parser -> source -> compiler -> publication sensitivity.
  * - S3b1-02: invalid column semantics rejected at publish time rather than withheld with 409 on subscribers.
  * - G6-H1: reference action routes enforce dataset visibility, ReadAuthorizer, and DatasetPolicyResolver; they are asked
- *   of the publication the node serves and no other dataset of its name, and of the caller where its call acts.
+ *   of the publication the node serves and no other dataset of its name, and of the caller where its call acts, which in
+ *   another tenant opens only what that tenant's owner restricts, as the dataset's queries do.
  */
 class CatalogPublicationAndReferenceSecurityTest {
     private val mapper = JsonMapper.builder().build()
@@ -440,20 +452,112 @@ class CatalogPublicationAndReferenceSecurityTest {
     fun `a caller that may not act across scopes reads nothing in another tenant, unless as the owner it names`() {
         val artifact = invoices(1, "customerId")
         val relay = relayOf(followed(artifact), published(artifact))
-
-        // As a route admits a target the service reserves, which any caller may name.
-        fun callInT2(by: Caller, where: Scope): RouteCall = mockk {
-            every { caller } returns by
-            every { tenantId } returns "t2"
-            every { scope } returns where
-        }
         relay.refusalsOf(callInT2(staff, Scope.NONE)).assert().isEqualTo(NOT_SERVED)
         askedAs.assert().isEmpty()
 
         // Controls: the owner it names, or the right to act across scopes, is what it lacked.
-        relay.fieldsFor(callInT2(staff, Scope(ownerId = "(shared)"))).assert().containsExactly("customerId")
+        relay.fieldsFor(callInT2(staff, SHARED)).assert().containsExactly("customerId")
         val root = Caller.of(tenantId = "t1", subject = "root", crossScope = true)
         relay.fieldsFor(callInT2(root, Scope.NONE)).assert().containsExactly("customerId")
+    }
+
+    /** A call as a route admits it under a target of t2 the service reserves, which any caller may name. */
+    private fun callInT2(by: Caller, where: Scope): RouteCall = mockk {
+        every { caller } returns by
+        every { tenantId } returns "t2"
+        every { scope } returns where
+    }
+
+    /** The first version of the invoices as a node serves it, its rows governed by [rule], null for one not exported. */
+    private fun governed(rule: AccessRule?, ownership: Ownership = Ownership.OWNER): QueryDataset =
+        QueryDataset.of(DatasetName.of("shop", "invoices")) {
+            tenant("tenant")
+            field("tenant") {}
+            field("customerId") {}
+            storage(WowJson.mapper.createObjectNode().put("table", "wow_datasets.ds_shop_invoices_v1"))
+            lineage(QueryDatasetLineage.DECLARED)
+            accessSource(
+                QueryDatasetAccessSource.of(
+                    alias = "i",
+                    aggregate = AggregateType("shop", "invoice"),
+                    accessColumnPrefix = "__access_i_",
+                    rawAccessColumn = "__access_i__raw",
+                    accessRule = rule,
+                    ownership = ownership,
+                ),
+            )
+        }
+
+    /**
+     * The catalog decides it on Wow's public API, and `/wow/dataset` by the framework's own rule (`OwnerRestrictions`),
+     * which is asked here too: the two must say the same.
+     */
+    @Test
+    fun `a reserved target opens another tenant's rows' actions only where its queries open those rows`() {
+        val mary = Caller.of(tenantId = "t1", subject = "mary", roles = listOf("auditor"))
+        val owned = AccessRule.OwnerAndSpace
+        val audited = AccessRule.HasRole("auditor")
+        listOf(
+            // Decided by the service that has the policy: this node knows of no rule.
+            governed(rule = null) to false,
+            governed(owned, Ownership.TENANT) to false,
+            governed(audited) to false,
+            governed(AccessRule.AnyOf(listOf(owned, audited))) to false,
+            governed(owned) to true,
+            governed(AccessRule.AllOf(listOf(audited, owned))) to true,
+        ).forEach { (served, opens) ->
+            val shown = served.scope.accessSources.single().toString()
+            AccessPolicies.NONE.ownerRestrictions { served }.restricts(
+                QueryModelRef.Dataset(served.name),
+                Ownership.OWNER,
+                mary.copyWith(tenantId = "t2", scope = SHARED),
+                "(shared)",
+            ).assert().describedAs(shown).isEqualTo(opens)
+            val relay = relayOf(served, published(invoices(1, "customerId")))
+            if (opens) {
+                relay.fieldsFor(callInT2(mary, SHARED)).assert().describedAs(shown).containsExactly("customerId")
+            } else {
+                relay.refusalsOf(callInT2(mary, SHARED)).assert().describedAs(shown).isEqualTo(NOT_SERVED)
+            }
+        }
+        commands.calls.assert().isEmpty()
+    }
+
+    private fun <T : Any> none(): ObjectProvider<T> = mockk<ObjectProvider<T>>().also {
+        every { it.ifAvailable } returns null
+        every { it.orderedStream() } answers { Stream.empty() }
+    }
+
+    /** One that told them only where the call acts would open the dataset, and go on to read its state. */
+    @Test
+    fun `the node's own reference actions tell its guards whose call it is`() {
+        val actions = AnalyticsCatalogConfiguration().datasetReferenceActions(
+            queries = none(),
+            client = none(),
+            observers = none(),
+            served = QueryDatasets(listOf(governed(rule = null))),
+            visibility = none(),
+            readers = none(),
+            policies = none(),
+        )
+        actions.refusalsOf(callInT2(staff, SHARED)).assert().isEqualTo(NOT_SERVED)
+    }
+
+    /** As a node that starts holds a dataset whose first publication it cannot read, of which it knows no view. */
+    @Test
+    fun `a dataset no publication of which was read yet is unavailable on both routes, as its queries are`() {
+        val name = DatasetName.of("shop", "invoices")
+        val placeholder = PublicationCodec.unavailable(name, PublicationStorage(), "needs revision")
+        val relay = relayOf(placeholder, published(invoices(1, "customerId")))
+        listOf<suspend () -> Unit>(
+            { relay.referenceActions(callOf(staff), INVOICES) },
+            { relay.suspendMember(callOf(staff), "customerId") },
+        ).forEach { asked ->
+            val problem = assertThrownBy<WowProblemException> { runBlocking { asked() } }.actual()
+            problem.code.assert().isEqualTo(FrameworkCodes.QUERY_DATASET_UNAVAILABLE)
+            problem.status.assert().isEqualTo(409)
+        }
+        commands.calls.assert().isEmpty()
     }
 
     private fun publishInvoicesDataset(node: CatalogNode): String {
@@ -542,6 +646,9 @@ class CatalogPublicationAndReferenceSecurityTest {
 
     private companion object {
         const val INVOICES = "shop.invoices"
+
+        /** The place of another tenant a service reserves, by the owner it names. */
+        val SHARED = Scope(ownerId = "(shared)")
 
         /** Both routes refuse, in the words for a dataset no one serves. */
         val NOT_SERVED = List(2) { ReferenceActionErrors.DATASET_NOT_SERVED }

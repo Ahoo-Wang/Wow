@@ -302,12 +302,12 @@ class DatasetSumsTest {
             "c.i32 * c.i32 + 1" to "((toInt256(`c`.`i32`) * toInt256(`c`.`i32`)) + toInt256(1))",
             "c.i64 * c.i64 * 9223372036854775807" to "(($i64 * $i64) * toInt256(9223372036854775807))",
             "c.i64 * c.i64 * c.i64" to "(($i64 * $i64) * $i64)",
-            // What has 256 bits already is not converted again; without a sign, it is.
+            // What has 256 bits already is not converted again, with a sign or without.
             "c.i256 + 1" to "(`c`.`i256` + toInt256(1))",
             "c.n256 - c.i64" to "(`c`.`n256` - $i64)",
             "-c.i256" to "-(`c`.`i256`)",
             "c.i256 * c.i128" to "(`c`.`i256` * toInt256(`c`.`i128`))",
-            "c.u256 + 1" to "(toInt256(`c`.`u256`) + toInt256(1))",
+            "c.u256 + 1" to "(`c`.`u256` + toUInt256(1))",
             // ClickHouse reads a literal past 64 bits as a double, and its text as it is.
             "c.i64 + 18446744073709551616" to "($i64 + toInt256('18446744073709551616'))",
             "18446744073709551617 % c.i64" to "(toInt256('18446744073709551617') % `c`.`i64`)",

@@ -21,13 +21,21 @@ import me.ahoo.test.asserts.assertThrownBy
 import me.ahoo.wow.api.access.AccessAttribute
 import me.ahoo.wow.api.access.AccessOperator
 import me.ahoo.wow.api.access.AccessPredicate
+import me.ahoo.wow.api.access.AccessRule
+import me.ahoo.wow.api.access.AccessValue
+import me.ahoo.wow.api.access.AccessValueType
+import me.ahoo.wow.api.aggregate.AggregateType
+import me.ahoo.wow.api.aggregate.Ownership
+import me.ahoo.wow.api.aggregate.Scope
 import me.ahoo.wow.api.annotation.ExperimentalWowApi
 import me.ahoo.wow.api.annotation.WowSpi
 import me.ahoo.wow.api.caller.Caller
 import me.ahoo.wow.api.read.DatasetName
 import me.ahoo.wow.query.QueryEntry
+import me.ahoo.wow.query.dataset.DatasetAccessSourceRole
 import me.ahoo.wow.query.dataset.DatasetVisibility
 import me.ahoo.wow.query.dataset.QueryDataset
+import me.ahoo.wow.query.dataset.QueryDatasetAccessSource
 import me.ahoo.wow.query.dataset.QueryDatasetBuilder
 import me.ahoo.wow.query.dataset.QueryDatasetLineage
 import me.ahoo.wow.query.dataset.QueryDatasets
@@ -118,21 +126,175 @@ class CatalogDatasetReadsTest {
         }
 
         fun node(): ObjectNode = WowJson.mapper.createObjectNode()
-        listOf(
+        val files = listOf(
             other(QueryDatasetLineage.SOURCE, node().put("table", "crm.invoices")),
             // Even one that reads the publication's own view.
             other(QueryDatasetLineage.SOURCE, node().put("table", VIEW)),
             other(QueryDatasetLineage.NONE, node().put("table", VIEW)),
-            // Nor is one a publication whose rows are of no view it names.
-            other(QueryDatasetLineage.DECLARED, node()),
-            other(QueryDatasetLineage.DECLARED, node().put("table", " ")),
-            other(QueryDatasetLineage.DECLARED, node().put("table", 1)),
-        ).flatMap { listOf(it, it.withUnavailable("needs revision")) }.forEach { served ->
+        ).flatMap { listOf(it, it.withUnavailable("needs revision")) }
+        // Nor is one a publication whose rows are of no view it names, while it is served.
+        val viewless = listOf(node(), node().put("table", " "), node().put("table", 1))
+            .map { other(QueryDatasetLineage.DECLARED, it) }
+        (files + viewless).forEach { served ->
             listOf(caller, service).forEach { by ->
                 reads(served).read(by = by).assert().describedAs("$served by $by").isEqualTo(DatasetRead.Refused)
             }
         }
         asked.assert().isEmpty()
+    }
+
+    /** As a node that starts holds a dataset whose first publication it cannot read: it knows of no view. */
+    private val placeholder = QueryDataset.of(name) {
+        tenant("tenant_id")
+        owner("owner_id")
+        space("space_id")
+        listOf("tenant_id", "owner_id", "space_id").forEach { field(it) {} }
+        lineage(QueryDatasetLineage.DECLARED)
+    }.withUnavailable("needs revision")
+
+    @Test
+    fun `what stands for a publication never read here is unavailable to whoever may read it, not unknown`() {
+        val unavailable = DatasetRead.Unavailable("needs revision")
+        placeholder.storage.size().assert().isEqualTo(0)
+        listOf(caller, service, Caller.of(tenantId = "t1", subject = "mary")).forEach { by ->
+            reads(placeholder).read(by = by).assert().describedAs(by.toString()).isEqualTo(unavailable)
+        }
+        // Every guard is asked before that is said.
+        reads(placeholder, visibility = { _, _ -> false }).read().assert().isEqualTo(DatasetRead.Refused)
+        reads(placeholder, authorization = { Authorization.Denied.of("No.") })
+            .read().assert().isEqualTo(DatasetRead.Refused)
+        reads(placeholder, decision = { DatasetPolicyDecision.deny() }).read().assert().isEqualTo(DatasetRead.Refused)
+    }
+
+    /** A caller of t1, with a claim and a role, and the same one in the place `(shared)` of t2 the service reserves. */
+    private val origin = callerIn("t1", Scope.NONE)
+    private val shared = callerIn("t2", Scope(ownerId = "(shared)"))
+
+    private fun callerIn(tenantId: String, scope: Scope, crossScope: Boolean = false) = Caller.of(
+        tenantId = tenantId,
+        scope = scope,
+        subject = "mary",
+        crossScope = crossScope,
+        attributes = mapOf("region" to listOf("north")),
+        roles = listOf("auditor"),
+    )
+
+    private fun source(
+        rule: AccessRule?,
+        ownership: Ownership = Ownership.OWNER,
+        role: DatasetAccessSourceRole = DatasetAccessSourceRole.PRIMARY,
+        alias: String = "i",
+    ) = QueryDatasetAccessSource.of(
+        alias = alias,
+        aggregate = AggregateType("shop", "invoice"),
+        role = role,
+        accessColumnPrefix = "__access_${alias}_",
+        rawAccessColumn = "__access_${alias}__raw",
+        accessRule = rule,
+        ownership = ownership,
+    )
+
+    /** A publication whose rows [sources] govern, and no column of whose own names their owner. */
+    private fun governed(vararg sources: QueryDatasetAccessSource): QueryDataset = published {
+        tenant("tenant_id")
+        field("tenant_id") {}
+        field("member") {}
+        sources.forEach { accessSource(it) }
+    }
+
+    private fun QueryDataset.readInT2(acting: Caller = shared, by: Caller = origin): DatasetRead =
+        runBlocking { reads(this@readInT2).of("shop.invoices", acting, by) }
+
+    /** The owner's own attribute compared with the caller's, as `ownerAndSpace()` compares it. */
+    private val ownerRule = AccessRule.Comparison(
+        AccessAttribute.OWNER.name,
+        AccessValueType.STRING,
+        AccessOperator.EQUAL,
+        AccessValue.CallerOwner,
+    )
+    private val auditorRule = AccessRule.HasRole("auditor")
+    private val regionRule = AccessRule.Comparison(
+        "region",
+        AccessValueType.STRING,
+        AccessOperator.EQUAL,
+        AccessValue.CallerClaim("region"),
+    )
+
+    @Test
+    fun `a reserved target of another tenant opens no dataset whose policy another service decides`() {
+        governed(source(rule = null)).readInT2().assert().isEqualTo(DatasetRead.Refused)
+        // Nor one of which one primary source alone holds the caller to the owner.
+        governed(source(AccessRule.OwnerAndSpace), source(rule = null, alias = "j")).readInT2()
+            .assert().isEqualTo(DatasetRead.Refused)
+        asked.assert().isEmpty()
+    }
+
+    @Test
+    fun `a reserved target of another tenant opens no dataset whose rows belong to their tenant`() {
+        listOf(AccessRule.OwnerAndSpace, ownerRule, AccessRule.Allow).forEach { rule ->
+            governed(source(rule, Ownership.TENANT)).readInT2()
+                .assert().describedAs(rule.toString()).isEqualTo(DatasetRead.Refused)
+        }
+        asked.assert().isEmpty()
+    }
+
+    @Test
+    fun `a reserved target of another tenant opens no dataset whose rule does not hold the caller to its owner`() {
+        listOf(
+            AccessRule.Allow,
+            auditorRule,
+            regionRule,
+            AccessRule.AnyOf(listOf(AccessRule.OwnerAndSpace, auditorRule)),
+            AccessRule.AnyOf(emptyList()),
+            AccessRule.AllOf(listOf(auditorRule, regionRule)),
+            AccessRule.Not(ownerRule),
+            // Another owner than the target's.
+            AccessRule.Comparison(
+                AccessAttribute.OWNER.name,
+                AccessValueType.STRING,
+                AccessOperator.EQUAL,
+                AccessValue.Literal("(team)"),
+            ),
+        ).forEach { rule ->
+            governed(source(rule)).readInT2()
+                .assert().describedAs(rule.toString()).isEqualTo(DatasetRead.Refused)
+        }
+        asked.assert().isEmpty()
+    }
+
+    @Test
+    fun `a reserved target of another tenant opens a dataset whose rule holds the caller to the owner it names`() {
+        listOf(
+            AccessRule.OwnerAndSpace,
+            ownerRule,
+            AccessRule.AllOf(listOf(auditorRule, AccessRule.AllOf(listOf(ownerRule)))),
+            AccessRule.AnyOf(listOf(ownerRule, AccessRule.AllOf(listOf(regionRule, AccessRule.OwnerAndSpace)))),
+        ).forEach { rule ->
+            governed(source(rule)).readInT2().assert().describedAs(rule.toString()).isEqualTo(whole)
+        }
+        // A joined source says nothing of whose the rows are.
+        val joined = source(rule = null, role = DatasetAccessSourceRole.INNER, alias = "j")
+        governed(source(AccessRule.OwnerAndSpace), joined).readInT2().assert().isEqualTo(whole)
+        // Without a governed primary source its own owner column does, and one that has none is not seen.
+        published {
+            tenant("tenant_id")
+            owner("owner")
+            field("tenant_id") {}
+            field("owner") {}
+        }.readInT2().assert().isEqualTo(whole)
+        dataset.readInT2().assert().isEqualTo(DatasetRead.Refused)
+        // A target that names no owner holds it to none.
+        governed(source(AccessRule.OwnerAndSpace)).readInT2(callerIn("t2", Scope.NONE))
+            .assert().isEqualTo(DatasetRead.Refused)
+    }
+
+    @Test
+    fun `in its own tenant, and to a caller that may act across scopes, a dataset is open whatever holds its rows`() {
+        val delegated = governed(source(rule = null))
+        delegated.readInT2(acting = callerIn("t1", Scope(ownerId = "(shared)"))).assert().isEqualTo(whole)
+        delegated.readInT2(by = callerIn("t1", Scope.NONE, crossScope = true)).assert().isEqualTo(whole)
+        // One that acts nowhere else is asked of alone.
+        reads(delegated).read(by = origin).assert().isEqualTo(whole)
     }
 
     @Test

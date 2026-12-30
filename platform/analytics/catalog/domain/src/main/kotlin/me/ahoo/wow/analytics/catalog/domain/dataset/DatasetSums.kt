@@ -20,7 +20,8 @@ import me.ahoo.wow.analytics.catalog.api.dataset.DatasetRollupFunction
  * and multiplies two in 64 bits, and wraps around without an error where the result needs more: a total of large amounts
  * turns negative. So what may need more than 64 bits is computed in 256 ([widened]), and a rollup's `SUM` adds up in 128
  * or 256 ([summed]). Integers stay exact: 256 bits are ClickHouse's widest, a value past them wraps around, and none is
- * computed as a double, which would round every one past 2^53.
+ * computed as a double, which would round every one past 2^53. One without a sign that may need all 256 is computed
+ * without one too: an `Int256` would make a negative number of what is past its half, without an error.
  *
  * Whatever ClickHouse takes as a definition writes it, it takes as widened, with the same value where that did not wrap
  * around. So an integer of more than 64 bits is converted where ClickHouse takes none: beside a double and in a choice
@@ -204,15 +205,26 @@ private class Widening(private val scope: RelationScope) {
         }
     }
 
-    /** [expression], an integer, computed in 256 bits: every operand its `+`, `-` and `*` compute with is converted. */
-    private fun exact(expression: DatasetExpression): DatasetExpression = when {
+    /**
+     * [expression], an integer, computed in 256 bits: every operand its `+`, `-` and `*` compute with is converted by
+     * [conversion], the whole's own; but one that needs all 256 without a sign is given none, whatever computes with it.
+     */
+    private fun exact(
+        expression: DatasetExpression,
+        conversion: String = conversionTo(types.of(expression)),
+    ): DatasetExpression = when {
         expression is DatasetExpression.Binary && grows(expression) ->
-            expression.copy(left = exact(expression.left), right = exact(expression.right))
+            expression.copy(left = exact(expression.left, conversion), right = exact(expression.right, conversion))
         expression is DatasetExpression.Unary && grows(expression) ->
-            expression.copy(operand = exact(expression.operand))
-        expression is DatasetExpression.Ref && isInt256(expression) -> expression
-        else -> callOf(EXACT, digits(widened(expression)))
+            expression.copy(operand = exact(expression.operand, conversion))
+        expression is DatasetExpression.Ref && isWidest(expression) -> expression
+        conversionTo(types.of(expression)) == UNSIGNED -> callOf(UNSIGNED, digits(widened(expression)))
+        else -> callOf(conversion, digits(widened(expression)))
     }
+
+    /** The conversion to 256 bits that keeps every value of [type]: an `Int256` holds half of those without a sign. */
+    private fun conversionTo(type: ExprType): String =
+        if (type is ExprType.Whole && !type.signed && type.bits >= ExprType.WIDEST_BITS) UNSIGNED else EXACT
 
     /** Whether [expression] is a `+`, `-` or `*` of integers alone: the days between two dates are none of them. */
     private fun grows(expression: DatasetExpression): Boolean = when (expression) {
@@ -222,11 +234,11 @@ private class Widening(private val scope: RelationScope) {
         else -> false
     }
 
-    /** Whether [ref] is an `Int256` to ClickHouse: of an expression's total the scope only tells how wide it may be. */
-    private fun isInt256(ref: DatasetExpression.Ref): Boolean {
+    /** Whether [ref] has 256 bits to ClickHouse: of an expression's total the scope only tells how wide it may be. */
+    private fun isWidest(ref: DatasetExpression.Ref): Boolean {
         val resolved = scope[ref]
         val total = (resolved.relation as? Relation.Totals)?.rollup?.metricByName(ref.column)
-        return DatasetValueTypes.isInt256(resolved.type) && total?.expression == null
+        return DatasetValueTypes.isWidestInteger(resolved.type) && total?.expression == null
     }
 
     /**
@@ -254,7 +266,7 @@ private class Widening(private val scope: RelationScope) {
             is ExprType.Temporal -> native(operand)
             ExprType.Float -> if (operator in FLOATING) widened(operand) else double(operand)
             ExprType.Dynamic, ExprType.Other -> if (operator in GROWING) asWritten(operand) else widened(operand)
-            else -> if (operator == "/") widened(operand) else integer(operand)
+            else -> if (operator == "/") widened(operand) else integer(operand, other)
         }
 
     /**
@@ -290,8 +302,8 @@ private class Widening(private val scope: RelationScope) {
     private fun alike(call: DatasetExpression.Call): DatasetExpression {
         val given = types.given(call)
         val common = ExprTypes.common(given.map(types::taken))
-        // ClickHouse has no common type of an unsigned integer and a signed one as wide either. What is computed in 256
-        // bits has a sign that it has not as the definition writes it, so beside another unsigned value it loses it.
+        // ClickHouse has no common type of an unsigned integer and a signed one as wide either. What is computed in an
+        // `Int256` has a sign that it may not have as the definition writes it: beside another unsigned value it loses it.
         val others = given.count { it !is DatasetExpression.Literal } > 1
         val unsigned = others && (common as? ExprType.Whole)?.signed == false
         return call.copy(
@@ -310,7 +322,7 @@ private class Widening(private val scope: RelationScope) {
     /** [branch], an integer of more than 64 bits, as one of a choice among values of the type [common]. */
     private fun chosen(branch: DatasetExpression, common: ExprType): DatasetExpression = when (common) {
         is ExprType.Decimal -> decimal(branch, common.scale)
-        is ExprType.Whole -> integer(branch)
+        is ExprType.Whole -> integer(branch, common)
         ExprType.Float -> double(branch)
         else -> widened(branch)
     }
@@ -330,13 +342,18 @@ private class Widening(private val scope: RelationScope) {
     private fun decimal(expression: DatasetExpression, scale: Int): DatasetExpression =
         widened(expression).let { if (scale in 0..MOST_DIGITS) callOf(DECIMAL, digits(it), number(scale)) else it }
 
-    /** [expression] where its value is taken as an integer, which a literal past 64 bits is only as converted. */
-    private fun integer(expression: DatasetExpression): DatasetExpression =
-        if (expression is DatasetExpression.Literal && types.isWide(expression)) {
-            exact(expression)
-        } else {
-            widened(expression)
-        }
+    /**
+     * [expression] where its value is taken as an integer, which a literal past 64 bits is only as converted. Beside an
+     * [other] that needs all 256 bits without a sign, one that has none as written is computed without one too:
+     * ClickHouse takes both as an `Int256` where either is.
+     */
+    private fun integer(expression: DatasetExpression, other: ExprType = ExprType.Null): DatasetExpression {
+        val own = types.of(expression)
+        val conversion = conversionTo(ExprTypes.common(listOf(own, other)))
+        val unsigned = conversion == UNSIGNED && conversionTo(own) == EXACT
+        val literal = expression is DatasetExpression.Literal && types.isWide(expression)
+        return if (unsigned || literal) exact(expression, conversion) else widened(expression)
+    }
 
     /** What a conversion takes for [expression]: of a literal past 64 bits, which would be a double, its text. */
     private fun digits(expression: DatasetExpression): DatasetExpression =

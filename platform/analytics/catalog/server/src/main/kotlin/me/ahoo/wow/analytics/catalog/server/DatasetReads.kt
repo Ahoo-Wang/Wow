@@ -15,13 +15,19 @@
 
 package me.ahoo.wow.analytics.catalog.server
 
+import me.ahoo.wow.api.access.AccessAttribute
+import me.ahoo.wow.api.access.AccessOperator
 import me.ahoo.wow.api.access.AccessPredicate
+import me.ahoo.wow.api.access.AccessRule
+import me.ahoo.wow.api.access.accessPolicy
+import me.ahoo.wow.api.aggregate.Ownership
 import me.ahoo.wow.api.annotation.ExperimentalWowApi
 import me.ahoo.wow.api.annotation.WowSpi
 import me.ahoo.wow.api.caller.Caller
 import me.ahoo.wow.api.read.DatasetName
 import me.ahoo.wow.query.QueryCaller
 import me.ahoo.wow.query.QueryEntry
+import me.ahoo.wow.query.dataset.DatasetAccessSourceRole
 import me.ahoo.wow.query.dataset.DatasetVisibility
 import me.ahoo.wow.query.dataset.QueryDataset
 import me.ahoo.wow.query.dataset.QueryDatasetLineage
@@ -57,17 +63,26 @@ sealed interface DatasetRead {
 fun interface DatasetReads {
     /** What [caller] may know of [dataset]. Whoever cannot decide it throws: nothing is read of the dataset then. */
     suspend fun of(dataset: String, caller: Caller): DatasetRead
+
+    /**
+     * What [acting] may know of [dataset]: the caller [origin] in the tenant and scope its call acts in. The tenant may
+     * be another than its own, by a target the service reserves, which opens less to it than to that tenant's callers.
+     * By default [origin] is not asked, and [acting] decides alone.
+     */
+    suspend fun of(dataset: String, acting: Caller, origin: Caller): DatasetRead = of(dataset, acting)
 }
 
 /**
  * [DatasetReads] by what guards this node's dataset queries, asked in the order a query asks them: that the node serves
- * the dataset ([datasets]), that the caller sees it ([visibility]), that the read authorizer allows its descriptor
- * ([readAuthorizer], [QueryType.DESCRIBE]), and what the enterprise's policy leaves of it ([policyResolver]), which is
- * not asked of a [service][Caller.service], as its queries do not ask it.
+ * the dataset ([datasets]), that the target the call names opens it ([opens]), that the caller sees it ([visibility]),
+ * that the read authorizer allows its descriptor ([readAuthorizer], [QueryType.DESCRIBE]), and what the enterprise's
+ * policy leaves of it ([policyResolver]), which is not asked of a [service][Caller.service], as its queries do not ask
+ * it.
  *
- * It answers for the catalog's publications alone, each by the view it reads ([DatasetRead.Readable.table]). Any other
- * dataset the node serves, such as a file's, which takes the place of the publication of its name, is refused before a
- * guard is asked: what the guards say of it is said of other rows than the publication's.
+ * It answers for the catalog's publications alone, each by the view it reads ([DatasetRead.Readable.table]), and for
+ * what stands for one the node cannot serve now, which may name no view. Any other dataset the node serves, such as a
+ * file's, which takes the place of the publication of its name, is refused before a guard is asked: what the guards say
+ * of it is said of other rows than the publication's.
  *
  * It answers for a row's actions, which show that a row holds the id of something, and act on it. So it refuses where
  * the policy lets no row be read: one whose row filter holds for none, however it is put together ([deniesAll]), one
@@ -81,28 +96,74 @@ internal class CatalogDatasetReads(
     private val readAuthorizer: ReadAuthorizer,
     private val policyResolver: DatasetPolicyResolver,
 ) : DatasetReads {
-    override suspend fun of(dataset: String, caller: Caller): DatasetRead {
+    override suspend fun of(dataset: String, caller: Caller): DatasetRead = of(dataset, caller, origin = caller)
+
+    override suspend fun of(dataset: String, acting: Caller, origin: Caller): DatasetRead {
         val served = nameOf(dataset)?.let { datasets[it] } ?: return DatasetRead.Refused
-        val table = publishedTableOf(served) ?: return DatasetRead.Refused
-        if (!visibility.visible(served, QueryCaller.of(caller, QueryEntry.HTTP))) return DatasetRead.Refused
+        // Of the catalog's publications alone, whose protection their declaration already holds: no file can state it.
+        if (served.lineage != QueryDatasetLineage.DECLARED) return DatasetRead.Refused
+        val table = tableOf(served)
+        if (table == null && served.unavailable == null) return DatasetRead.Refused
+        if (!opens(served, acting, origin)) return DatasetRead.Refused
+        if (!visibility.visible(served, QueryCaller.of(acting, QueryEntry.HTTP))) return DatasetRead.Refused
         val read = ReadAction.of(QueryModelRef.Dataset(served.name), QueryType.DESCRIBE, QueryEntry.HTTP)
-        if (readAuthorizer.authorize(caller, read) != Authorization.Allowed) return DatasetRead.Refused
-        val denied = if (caller.service) {
+        if (readAuthorizer.authorize(acting, read) != Authorization.Allowed) return DatasetRead.Refused
+        val denied = if (acting.service) {
             emptySet()
         } else {
-            deniedOf(policyResolver.resolve(caller, served, read), served) ?: return DatasetRead.Refused
+            deniedOf(policyResolver.resolve(acting, served, read), served) ?: return DatasetRead.Refused
         }
         // Said last: a caller that may not read the dataset is not told that there is one.
         return served.unavailable?.let(DatasetRead::Unavailable) ?: DatasetRead.Readable(denied, table)
     }
 
+    /** The view [served] reads; null when it names none, as what stands for a publication never read here does. */
+    private fun tableOf(served: QueryDataset): String? =
+        served.storage.get(TABLE)?.takeIf { it.isString }?.stringValue()?.takeIf(String::isNotBlank)
+
     /**
-     * The view [served] reads as a publication of the catalog, whose protection its declaration already holds
-     * ([QueryDatasetLineage.DECLARED], which no dataset file can state); null for any other dataset.
+     * Whether [served] is open where the caller [origin] acts as [acting], as it is to a query there: in its own tenant,
+     * and anywhere to a caller that may act across scopes. In another tenant, which a target the service reserves names,
+     * only when the owner it names holds the caller to that owner's rows ([restrictsToOwner]): that owner is all that
+     * keeps it from the tenant's other rows.
      */
-    private fun publishedTableOf(served: QueryDataset): String? {
-        if (served.lineage != QueryDatasetLineage.DECLARED) return null
-        return served.storage.get(TABLE)?.takeIf { it.isString }?.stringValue()?.takeIf(String::isNotBlank)
+    private fun opens(served: QueryDataset, acting: Caller, origin: Caller): Boolean =
+        origin.crossScope || acting.tenantId == origin.tenantId || restrictsToOwner(served, acting)
+
+    /**
+     * Whether the owner [acting] acts for holds its reads of [served] to that owner's rows, by the rule of the node's
+     * queries (`OwnerRestrictions`), which is internal to Wow: of each governed primary source, whose policy decides the
+     * owner of the rows, by the rule it carries. One of its tenant records no owner, and one whose policy another
+     * service decides carries no rule, so neither does. Without such a source the default rule compares the owner, of a
+     * dataset the [visibility] shows only where it has that column.
+     */
+    private fun restrictsToOwner(served: QueryDataset, acting: Caller): Boolean {
+        val owner = acting.scope.ownerId ?: return false
+        return served.scope.accessSources.filter { it.role == DatasetAccessSourceRole.PRIMARY }.all { source ->
+            val rule = source.accessRule
+            source.ownership == Ownership.OWNER && rule != null && requiresOwner(readOf(rule, acting), owner)
+        }
+    }
+
+    /** What [rule], of a source whose rows belong to their owner, lets [acting] read: as an access policy of it does. */
+    private fun readOf(rule: AccessRule, acting: Caller): AccessPredicate =
+        accessPolicy(Any::class.java) {
+            read(rule)
+            write(denyAll())
+        }.read(acting, Ownership.OWNER)
+
+    /**
+     * Whether [predicate] holds for no row of another owner than [owner], by its form: it compares the owner itself, in
+     * one conjunct at least, or in every branch of a choice.
+     */
+    private fun requiresOwner(predicate: AccessPredicate, owner: String): Boolean = when (predicate) {
+        is AccessPredicate.Comparison ->
+            predicate.attribute == AccessAttribute.OWNER &&
+                predicate.operator == AccessOperator.EQUAL && predicate.values == listOf(owner)
+        is AccessPredicate.AllOf -> predicate.predicates.any { requiresOwner(it, owner) }
+        is AccessPredicate.AnyOf ->
+            predicate.predicates.isNotEmpty() && predicate.predicates.all { requiresOwner(it, owner) }
+        else -> false
     }
 
     /** The columns of [served] whose values [decision] hides; null when it lets the caller read no row. */

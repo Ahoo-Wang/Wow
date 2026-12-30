@@ -38,7 +38,7 @@ import me.ahoo.wow.analytics.catalog.domain.source.SourceState
 import me.ahoo.wow.api.query.annotation.SensitivityLevel
 import org.junit.jupiter.api.Test
 
-/** Verifies rollup integer SUM widening and nullable JSON string extraction. */
+/** Verifies rollup integer SUM widening, exact integers beside doubles and past 2^255, and nullable JSON string extraction. */
 class DatasetRollupAndJsonRegressionTest {
     private val ledgerSource = DatasetFixtures.analyst(
         "ledger",
@@ -253,6 +253,177 @@ class DatasetRollupAndJsonRegressionTest {
             .contains("ifNull(toFloat64((toInt256(`c`.`n64`) * $i64)), `c`.`f`) AS `nullable_mul`")
             .contains("ifNull(toFloat64(nullIf($next, 0)), `c`.`f`) AS `null_if_wide`")
             .contains("sum(toInt256(ifNull((toInt256(`r`.`i64`) * toInt256(`r`.`i64`)), 0.0))) AS `exact_total`")
+    }
+
+    /** Numbers of 64 and 256 bits, and what may be null beside what may not. */
+    private val measuresId = DatasetFixtures.id("measures")
+    private val measures = DatasetFixtures.analyst(
+        "measures",
+        listOf(
+            SourceColumn("tenant", "String"),
+            SourceColumn("tag", "String"),
+            SourceColumn("nullable_tag", "Nullable(String)"),
+            SourceColumn("other_tag", "Nullable(String)"),
+            SourceColumn("any", "Dynamic"),
+            SourceColumn("i8", "Int8"),
+            SourceColumn("i64", "Int64"),
+            SourceColumn("n64", "Nullable(Int64)"),
+            SourceColumn("u64", "UInt64"),
+            SourceColumn("u256", "UInt256"),
+        ),
+        tenant = "tenant",
+    )
+
+    /** The totals of the measures by tenant, under [alias]. */
+    private fun totals(alias: String) = DatasetRollup(
+        alias = alias,
+        sourceId = measuresId,
+        groupBy = listOf(DatasetRollupKey("tenant", "$alias.tenant")),
+        metrics = listOf(
+            DatasetRollupMetric("total", DatasetRollupFunction.SUM, expression = "$alias.i64 * $alias.i64"),
+            DatasetRollupMetric("open_total", DatasetRollupFunction.SUM, expression = "$alias.n64 * $alias.i64"),
+            DatasetRollupMetric("u256_total", DatasetRollupFunction.SUM, from = "$alias.u256"),
+            DatasetRollupMetric("u256_next", DatasetRollupFunction.MAX, expression = "$alias.u256 + 1"),
+        ),
+    )
+
+    /**
+     * The select of a column for each of [expressions], `v0` first, over the measures `c` and their totals: `r` of an
+     * `INNER JOIN`, `l` of a `LEFT JOIN`.
+     */
+    private fun selectOf(expressions: List<String>): String {
+        val compiled = DatasetCompiler.compile(
+            context = "shop",
+            name = "measures",
+            version = 1,
+            database = "bi",
+            definition = DatasetDefinition(
+                sources = listOf(DatasetSource("c", measuresId)),
+                subject = "c",
+                rollups = listOf(totals("r"), totals("l")),
+                joins = listOf(
+                    DatasetJoin("r", listOf(DatasetJoinKey("c.tenant", "r.tenant")), DatasetJoinKind.INNER),
+                    DatasetJoin("l", listOf(DatasetJoinKey("c.tenant", "l.tenant")), DatasetJoinKind.LEFT),
+                ),
+                columns = expressions.mapIndexed { index, value -> DatasetColumn("v$index", expression = value) },
+            ),
+            sources = mapOf(measuresId to measures),
+        )
+        compiled.assert().describedAs(compiled.toString()).isInstanceOf(DatasetCompilation.Compiled::class.java)
+        return (compiled as DatasetCompilation.Compiled).artifact.select
+    }
+
+    /** Expects each expression of [table] to compile to the text beside it, and to nothing around that. */
+    private fun columnsAs(table: List<Pair<String, String>>) {
+        val select = selectOf(table.map { it.first })
+        table.forEachIndexed { index, (value, sql) ->
+            select.assert().describedAs(value).contains("    $sql AS `v$index`")
+        }
+    }
+
+    @Test
+    fun `a rollup's total of what is never null should stay exact before a double, but where a join may find none`() {
+        columnsAs(
+            listOf(
+                "coalesce(r.total, 0.0)" to "coalesce(`r`.`total`, 0.0)",
+                "ifNull(r.total + 1, 0.0)" to "ifNull((toInt256(`r`.`total`) + toInt256(1)), 0.0)",
+                "coalesce(l.total, 0.0)" to "coalesce(toFloat64(`l`.`total`), 0.0)",
+                "coalesce(r.open_total, 0.0)" to "coalesce(toFloat64(`r`.`open_total`), 0.0)",
+            ),
+        )
+    }
+
+    /** The flags and choices ClickHouse gives a type that holds no null, whatever they take. */
+    @Test
+    fun `an integer computed with what is never null should stay exact before a double`() {
+        val i64 = "toInt256(`c`.`i64`)"
+        val square = "($i64 * $i64)"
+        val flags = listOf(
+            "(c.tag in ('paid'))" to "`c`.`tag` IN ('paid')",
+            "(c.tag not in ('paid'))" to "`c`.`tag` NOT IN ('paid')",
+            "(c.i64 between 1 and 10)" to "(`c`.`i64` BETWEEN 1 AND 10)",
+            "empty(c.tag)" to "empty(`c`.`tag`)",
+            "(c.nullable_tag = null)" to "`c`.`nullable_tag` IS NULL",
+            "(c.nullable_tag != null)" to "`c`.`nullable_tag` IS NOT NULL",
+            // What keeps the rows of a null gives a flag for it, where it asks an `ifNull`.
+            "(lower(c.nullable_tag) != 'paid')" to "ifNull((lower(`c`.`nullable_tag`) != 'paid'), 1)",
+            "(lower(c.nullable_tag) not in ('paid'))" to "ifNull(lower(`c`.`nullable_tag`) NOT IN ('paid'), 1)",
+            "(c.nullable_tag != c.other_tag)" to
+                "ifNull((`c`.`nullable_tag` != `c`.`other_tag`), " +
+                "(isNull(`c`.`nullable_tag`) != isNull(`c`.`other_tag`)))",
+            "(c.any in (1))" to "arrayExists(__wow_in -> ifNull((__wow_in = 1), 0), [`c`.`any`])",
+        )
+        columnsAs(
+            flags.map { (flag, sql) ->
+                "ifNull($flag * c.i64 * c.i64, 0.0)" to "ifNull(((toInt256($sql) * $i64) * $i64), 0.0)"
+            },
+        )
+        columnsAs(
+            listOf(
+                "ifNull(if(c.tag in ('paid'), c.i64 * c.i64, 0), 0.0)" to
+                    "ifNull(if(`c`.`tag` IN ('paid'), $square, 0), 0.0)",
+                // A condition that is null does not hold, and is no value of the choice.
+                "ifNull(if(c.nullable_tag = 'paid', c.i64 * c.i64, 0), 0.0)" to
+                    "ifNull(if((`c`.`nullable_tag` = 'paid'), $square, 0), 0.0)",
+                "ifNull(multiIf(c.nullable_tag = 'paid', c.i64 * c.i64, 0), 0.0)" to
+                    "ifNull(multiIf((`c`.`nullable_tag` = 'paid'), $square, 0), 0.0)",
+                "ifNull(if(c.tag = 'paid', c.n64 * c.i64, 0), 0.0)" to
+                    "ifNull(toFloat64(if((`c`.`tag` = 'paid'), (toInt256(`c`.`n64`) * $i64), 0)), 0.0)",
+            ),
+        )
+    }
+
+    /** ClickHouse 25.3 types these `Nullable(UInt8)`, a null or not, and has no common type of that product and a double. */
+    @Test
+    fun `an integer computed with a flag of a nullable type should be a double before one`() {
+        val i64 = "toInt256(`c`.`i64`)"
+        val tag = "`c`.`nullable_tag`"
+        columnsAs(
+            listOf(
+                "empty(c.nullable_tag)" to "empty($tag)",
+                "notEmpty(c.nullable_tag)" to "notEmpty($tag)",
+                "(c.nullable_tag in ('paid'))" to "$tag IN ('paid')",
+                "(c.n64 between 1 and 10)" to "(`c`.`n64` BETWEEN 1 AND 10)",
+                // Of a reference alone these ask an `OR`, which has the type of its operands.
+                "(c.nullable_tag != 'paid')" to "(($tag != 'paid') OR isNull($tag))",
+                "(c.nullable_tag not in ('paid'))" to "($tag NOT IN ('paid') OR isNull($tag))",
+            ).map { (flag, sql) ->
+                "ifNull($flag * c.i64 * c.i64, 0.0)" to "ifNull(toFloat64(((toInt256($sql) * $i64) * $i64)), 0.0)"
+            },
+        )
+    }
+
+    /** ClickHouse 25.3 gives `toInt256(toUInt256(…))` of 2^255 and more a sign, without an error. */
+    @Test
+    fun `an unsigned integer of 256 bits should never be converted to one with a sign`() {
+        val u256 = "`c`.`u256`"
+        val u64 = "`c`.`u64`"
+        val next = "($u256 + toUInt256(1))"
+        val past = "18446744073709551616"
+        val table = listOf(
+            "c.u256 + 1" to next,
+            "c.u256 * 1" to "($u256 * toUInt256(1))",
+            "c.u256 + c.u64 * 2" to "($u256 + (toUInt256($u64) * toUInt256(2)))",
+            // A difference and a negation have a sign to ClickHouse, as written too: an `Int256` holds what is left.
+            "c.u256 - 1" to "($u256 - toInt256(1))",
+            "-c.u256" to "-($u256)",
+            "c.u256 + 1 - c.i64" to "(($u256 + toInt256(1)) - toInt256(`c`.`i64`))",
+            // ClickHouse gives a rest the type of its divisor, so it is converted before it computes: without a sign.
+            "c.u256 % c.u64 * c.u64" to "(toUInt256(($u256 % $u64)) * toUInt256($u64))",
+            "c.u256 % c.u64 - 1" to "(toUInt256(($u256 % $u64)) - toInt256(1))",
+            // Beside an `Int256` ClickHouse would take the other for one too.
+            "intDiv(c.u256, c.u64 * c.u64)" to "intDiv($u256, (toUInt256($u64) * toUInt256($u64)))",
+            "c.u256 % $past" to "($u256 % toUInt256('$past'))",
+            "if(c.i8 = 1, c.u256, c.u256 + 1)" to "if((`c`.`i8` = 1), $u256, toUInt256($next))",
+            "if(c.i8 = 1, c.u256 + 1, $past)" to "if((`c`.`i8` = 1), $next, toUInt256('$past'))",
+            // So is a total, of the column or of an expression.
+            "r.u256_total + 1" to "(`r`.`u256_total` + toUInt256(1))",
+            "r.u256_next + 1" to "(toUInt256(`r`.`u256_next`) + toUInt256(1))",
+        )
+        columnsAs(table)
+        selectOf(table.map { it.first }).assert()
+            .contains("max((`r`.`u256` + toUInt256(1))) AS `u256_next`")
+            .doesNotContain("toInt256(`c`.`u256`)", "toInt256(`r`.`u256`)", "toInt256(($u256 % $u64))")
     }
 
     @Test
