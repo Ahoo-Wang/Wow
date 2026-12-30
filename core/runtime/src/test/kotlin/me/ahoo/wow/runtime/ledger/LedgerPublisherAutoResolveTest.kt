@@ -21,6 +21,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import me.ahoo.test.asserts.assert
+import me.ahoo.test.asserts.assertThrownBy
 import me.ahoo.wow.api.ledger.LedgerResolution
 import me.ahoo.wow.kernel.memory.InMemoryCheckpointStore
 import me.ahoo.wow.kernel.memory.InMemoryEventLog
@@ -175,6 +176,175 @@ class LedgerPublisherAutoResolveTest {
         own.parked(ParkedView(entry, spec, testGroup("group")), answering = "l-1")
         own.resolvedAutomatic(entry)
         sent.map { it.type }.assert().containsExactly("shop.parked.RecordParked", "shop.parked.RecordResolved")
+    }
+
+    @Test
+    fun `a stalled ops send does not hold up the resolved aggregate's lane or partition and the next scan publishes it (#10656)`():
+        Unit = runBlocking {
+        val broken = AtomicBoolean(true)
+        val handled = CopyOnWriteArrayList<Pair<String, Int>>()
+        val entered = CompletableDeferred<Unit>()
+        val release = CompletableDeferred<Unit>()
+        lateinit var stalling: LedgerPublisher
+        val maxInFlight = 4
+        val bounded = SubscriptionRuntime(
+            testGroup("group"),
+            log,
+            InMemoryCheckpointStore(),
+            ledger,
+            listOf(
+                Subscription(NAME, SubscriptionFilter("shop")) { entry ->
+                    if (entry.ref.id == "x1" && broken.get()) error("broken")
+                    handled += entry.ref.id to entry.version
+                },
+            ),
+            testOptions(maxAttempts = 1)
+                .copyWith(maxInFlight = maxInFlight, parked = ParkedRetryOptions(spec, scanInterval = 1.hours)),
+            onResolved = { stalling.resolvedAutomatic(it) },
+        )
+        val boundedOps = ParkedOps { listOf(ParkedOps.Scope.of(bounded)) }
+        stalling = LedgerPublisher(
+            SERVICE,
+            LedgerPublishing(),
+            boundedOps,
+            { wire ->
+                entered.complete(Unit)
+                release.await()
+                sent += wire
+            },
+            clock,
+            immediateTimeout = 50.milliseconds,
+        )
+        appender.append("x1")
+        bounded.start(setOf(0, 1))
+        try {
+            eventually { ledger.parked(ID, cart("x1")) != null }
+            broken.set(false)
+            // Retry resolves x1 while the ops send is stalled; the lane must answer past immediateTimeout.
+            bounded.retry(NAME, cart("x1")).assert().isEqualTo(RetryOutcome.RESOLVED)
+            entered.isCompleted.assert().isTrue()
+
+            // A further entry of x1 and more than maxInFlight entries of other aggregates proceed while send stalls.
+            appender.append("x1")
+            repeat(maxInFlight + 4) { appender.append("other-$it") }
+            eventually {
+                handled.contains("x1" to 2) && (0 until maxInFlight + 4).all { handled.contains("other-$it" to 1) }
+            }
+            resolutions().assert().isEmpty()
+
+            // Once the ops receiver answers, the next scan publishes the resolution once.
+            release.complete(Unit)
+            stalling.scan()
+            resolutions().map { it.record["aggregate"]["id"].asString() }.assert().containsExactly("x1")
+            sent.clear()
+            stalling.scan()
+            resolutions().assert().isEmpty()
+        } finally {
+            release.complete(Unit)
+            bounded.stop()
+        }
+    }
+
+    @Test
+    fun `an old deferred resolution does not remove a newer parking from published and a non-fatal Error is isolated (#10656)`():
+        Unit = runBlocking {
+        val broken = AtomicBoolean(true)
+        val failWithLinkage = AtomicBoolean(true)
+        lateinit var isolated: LedgerPublisher
+        val told = SubscriptionRuntime(
+            testGroup("group"),
+            log,
+            InMemoryCheckpointStore(),
+            ledger,
+            listOf(Subscription(NAME, SubscriptionFilter("shop")) { if (broken.get()) error("broken") }),
+            testOptions(maxAttempts = 1).copyWith(parked = ParkedRetryOptions(spec, scanInterval = 1.hours)),
+            onResolved = { isolated.resolvedAutomatic(it) },
+        )
+        isolated = LedgerPublisher(
+            SERVICE,
+            LedgerPublishing(),
+            ParkedOps { listOf(ParkedOps.Scope.of(told)) },
+            { wire ->
+                if (failWithLinkage.get()) throw LinkageError("broken producer classpath")
+                sent += wire
+            },
+            clock,
+        )
+        appender.append("x1")
+        told.start(setOf(0, 1))
+        try {
+            eventually { ledger.parked(ID, cart("x1")) != null }
+            broken.set(false)
+            // Non-fatal Error from ops send must be isolated and never escape into the aggregate's lane.
+            told.retry(NAME, cart("x1")).assert().isEqualTo(RetryOutcome.RESOLVED)
+            resolutions().assert().isEmpty()
+            failWithLinkage.set(false)
+            isolated.scan()
+            resolutions().map { it.record["aggregate"]["id"].asString() }.assert().containsExactly("x1")
+
+            // Stale parkingId resolution must neither send a stale resolution nor evict a newer parking from published.
+            val newer = ParkedAggregate.of(ID, cart("x2"), 0, 1, "new", 2_000L, parkingId = "park-2")
+            isolated.parked(ParkedView(newer, spec, testGroup("group")))
+            sent.clear()
+            isolated.resolvedAutomatic(newer.copyWith(parkingId = "park-1"))
+            resolutions().assert().isEmpty()
+            // Re-scanning an absent entry reconciles newer (park-2) because park-1 did not evict park-2 from published.
+            isolated.scan()
+            resolutions().map { it.record["parkingId"].asString() }.assert().containsExactly("park-2")
+        } finally {
+            told.stop()
+        }
+    }
+
+    @Test
+    fun `a resolution that finds a scan running is published by that scan unless an action or a newer parking stands (#10656)`():
+        Unit = runBlocking {
+        appender.append("x1")
+        runtime.start(setOf(0, 1))
+        eventually { ledger.parked(ID, cart("x1")) != null }
+        val stall = AtomicBoolean(false)
+        val entered = CompletableDeferred<Unit>()
+        val release = CompletableDeferred<Unit>()
+        val stalling = LedgerPublisher(SERVICE, LedgerPublishing(), ops, { wire ->
+            if (stall.get()) {
+                entered.complete(Unit)
+                release.await()
+            }
+            sent += wire
+        }, clock)
+        val gone = ParkedAggregate.of(ID, cart("gone"), 0, 1, "broken", 1_000L, parkingId = "park-gone")
+        val acted = ParkedAggregate.of(ID, cart("acted"), 0, 1, "broken", 1_000L, parkingId = "park-acted")
+        val newer = ParkedAggregate.of(ID, cart("again"), 0, 1, "broken", 2_000L, parkingId = "park-2")
+        stalling.parked(ParkedView(newer, spec, testGroup("group")))
+        try {
+            stall.set(true)
+            val scan = launch { stalling.scan() }
+            entered.await()
+            // The scan holds the publisher: none of these waits for it.
+            withTimeout(5.seconds) {
+                listOf(gone, acted, newer.copyWith(parkingId = "park-1")).forEach { stalling.resolvedAutomatic(it) }
+            }
+            resolutions().assert().isEmpty()
+            stalling.acting(ID, cart("acted")) {
+                release.complete(Unit)
+                scan.join()
+            }
+            resolutions().map { it.record["parkingId"].asString() }.assert()
+                .containsExactlyInAnyOrder("park-gone", "park-2")
+            sent.clear()
+            stalling.scan()
+            sent.assert().isEmpty()
+        } finally {
+            release.complete(Unit)
+            runtime.stop()
+        }
+    }
+
+    @Test
+    fun `the bound of an immediate resolution must be positive`() {
+        assertThrownBy<IllegalArgumentException> {
+            LedgerPublisher(SERVICE, LedgerPublishing(), ops, {}, clock, immediateTimeout = Duration.ZERO)
+        }
     }
 
     private companion object {
