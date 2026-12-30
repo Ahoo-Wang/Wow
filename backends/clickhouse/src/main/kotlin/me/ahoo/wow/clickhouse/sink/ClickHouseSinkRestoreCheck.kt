@@ -59,8 +59,9 @@ internal data class SampledStateRow(
  * could not decide (ClickHouse or log unreachable, table missing, startup execution timeout, or `SELECT` denied), it
  * stays unverified so [requireAligned] checks inside [ClickHouseSink.prepare] before writes land. Under `ddl=none`,
  * missing tables throttle re-probing to [ClickHouseSink.DEFAULT_RECHECK], and undecidable tables (`497 ACCESS_DENIED`,
- * profile resource limits, or incompatible operator-managed columns) are logged once, surfaced via [healthIssues], and
- * settled so healthy writes proceed.
+ * a profile's limit on what a statement reads, or incompatible operator-managed columns) are logged once, surfaced via
+ * [healthIssues], and settled so healthy writes proceed. A limit on time or memory settles nothing: [requireAligned]
+ * fails the write, and the next one probes again.
  */
 internal class ClickHouseSinkRestoreCheck(
     private val schema: ClickHouseSinkSchema,
@@ -255,9 +256,9 @@ internal class ClickHouseSinkRestoreCheck(
             recordUncheckable(table, REASON_SELECT_DENIED, settleUncheckable, failure)
             return TableOutcome.Uncheckable
         }
-        if (failure !is StorageUnavailableException && code in RESOURCE_LIMIT_CODES) {
+        if (code != null && failure !is StorageUnavailableException && code in RESOURCE_LIMIT_CODES) {
             if (settleUncheckable) {
-                recordUncheckable(table, REASON_RESOURCE_LIMIT, settle = true, failure)
+                settleResourceLimit(table, code, failure)
             } else {
                 val startupKey = if (code == TIMEOUT_EXCEEDED_CODE) {
                     WARNING_STARTUP_TIMEOUT
@@ -273,6 +274,28 @@ internal class ClickHouseSinkRestoreCheck(
             return TableOutcome.Uncheckable
         }
         throw failure
+    }
+
+    /**
+     * Settles [table] as uncheckable when the probe passed a limit on what a statement may read ([SIZE_LIMIT_CODES]),
+     * which it passes again however often it runs. A limit on its time or memory ([TRANSIENT_LIMIT_CODES]) says how busy
+     * ClickHouse was, not what the table holds: settled, one slow moment would let every later write into a table that
+     * is ahead of a restored log, so the write fails instead and the next one probes again.
+     */
+    private fun settleResourceLimit(table: String, code: Int, failure: Exception) {
+        if (code in SIZE_LIMIT_CODES) {
+            recordUncheckable(table, REASON_RESOURCE_LIMIT, settle = true, failure)
+            return
+        }
+        // Not a missing table's throttle: the next write checks at once.
+        missingCheckedAt = null
+        throw StorageUnavailableException(
+            "The ClickHouse restored-log check on [${schema.database}.$table] of ${schema.type} hit a time or memory " +
+                "limit (code $code) before it could tell whether the table is ahead of the event log; nothing is " +
+                "written until it can, and the next write checks again. If it keeps failing, raise " +
+                "max_execution_time, max_memory_usage and max_memory_usage_for_user of the Sink's account.",
+            failure,
+        )
     }
 
     private fun markVerified(table: String) {
@@ -343,15 +366,22 @@ internal class ClickHouseSinkRestoreCheck(
             "commit_time" to "DateTime64(3, 'UTC')",
         )
 
-        /** Per-query / per-user ClickHouse resource-limit codes tolerated on restore probes. */
-        val RESOURCE_LIMIT_CODES: Set<Int> = setOf(
+        /** Limits on what a statement may read, which the probe of the same table passes every time. */
+        val SIZE_LIMIT_CODES: Set<Int> = setOf(
             158, // TOO_MANY_ROWS
-            TIMEOUT_EXCEEDED_CODE, // TIMEOUT_EXCEEDED
-            160, // TOO_SLOW
-            241, // MEMORY_LIMIT_EXCEEDED (server total-memory 241 is already translated to StorageUnavailableException)
             307, // TOO_MANY_BYTES
             396, // TOO_MANY_ROWS_OR_BYTES
         )
+
+        /** Limits on a statement's time and memory, which it passes or keeps by what else ClickHouse runs. */
+        val TRANSIENT_LIMIT_CODES: Set<Int> = setOf(
+            TIMEOUT_EXCEEDED_CODE, // TIMEOUT_EXCEEDED
+            160, // TOO_SLOW
+            241, // MEMORY_LIMIT_EXCEEDED (server total-memory 241 is already translated to StorageUnavailableException)
+        )
+
+        /** Per-query / per-user ClickHouse resource-limit codes tolerated on the restore probes of a startup. */
+        val RESOURCE_LIMIT_CODES: Set<Int> = SIZE_LIMIT_CODES + TRANSIENT_LIMIT_CODES
 
         /** ClickHouse error codes indicating an operator-managed `ddl=none` table lacks expected probe columns/types. */
         val SCHEMA_MISMATCH_CODES: Set<Int> = setOf(

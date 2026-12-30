@@ -69,8 +69,10 @@ import me.ahoo.wow.query.tck.QueryBackendSpec
 import me.ahoo.wow.spi.snapshot.SnapshotRecord
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
+import tools.jackson.databind.JsonNode
 import tools.jackson.databind.node.ObjectNode
 import java.time.Instant
+import kotlin.math.sqrt
 
 /**
  * The query features of the Elasticsearch backend beyond the TCK's: the aggregation metrics, groups and expressions
@@ -188,8 +190,8 @@ class ElasticsearchQueryFeaturesTest {
         ).single()
         row.path("count").longValue().assert().isEqualTo(5L)
         row.path("sum").doubleValue().assert().isEqualTo(150.75)
-        row.path("stddev").doubleValue().assert().isBetween(1.41, 1.42)
-        row.path("variance").doubleValue().assert().isEqualTo(2.0)
+        row.path("stddev").isNear(sqrt(2.0))
+        row.path("variance").isNear(2.0)
         row.path("median").doubleValue().assert().isEqualTo(3.0)
         row.path("anyStatus").stringValue().assert().isEqualTo("SHIPPED")
         row.path("first").longValue().assert().isEqualTo(1L)
@@ -197,6 +199,80 @@ class ElasticsearchQueryFeaturesTest {
         row.path("statuses").longValue().assert().isEqualTo(3L)
         row.path("paidStatuses").longValue().assert().isEqualTo(1L)
         row.path("average").doubleValue().assert().isEqualTo(30.15)
+    }
+
+    @Test
+    fun `a deviation and a variance keep the spread of values far from zero`() {
+        // 1000000001 to 1000000005: their squares are past 2^53, so a sum of squares keeps nothing of their spread.
+        val row = aggregate(
+            AggregationQuery(
+                metrics = listOf(
+                    AggregationMetric.Numeric(AggregationFunction.STDDEV, FAR, "stddev"),
+                    AggregationMetric.Numeric(AggregationFunction.VARIANCE, FAR, "variance"),
+                    AggregationMetric.Numeric(AggregationFunction.VARIANCE, FAR, "paid", PAID),
+                    AggregationMetric.Numeric(AggregationFunction.STDDEV, FAR, "none", NONE),
+                    quotient("ratio", "variance", "stddev"),
+                    quotient("noRatio", "variance", "none"),
+                ),
+            ),
+        ).single()
+        row.path("stddev").isNear(sqrt(2.0))
+        row.path("variance").isNear(2.0)
+        row.path("paid").isNear(0.25)
+        row.path("none").isNull.assert().isTrue()
+        row.path("ratio").isNear(sqrt(2.0))
+        row.path("noRatio").isNull.assert().isTrue()
+    }
+
+    @Test
+    fun `a variance is that of its group, and null in a group without a value of it`() {
+        val byStatus = aggregate(
+            AggregationQuery(
+                groupBy = listOf(AggregationGroup.Terms(QueryField("state.status"), "status", missingKey = "NONE")),
+                metrics = listOf(
+                    AggregationMetric.Numeric(AggregationFunction.VARIANCE, FAR, "all"),
+                    AggregationMetric.Numeric(AggregationFunction.VARIANCE, FAR, "paid", PAID),
+                    quotient("ratio", "paid", "paid"),
+                ),
+            ),
+        ).associateBy { it.path("status").stringValue() }
+        byStatus.keys.assert().containsExactlyInAnyOrder("PAID", "SHIPPED", "CANCELLED", "NONE")
+        byStatus.getValue("PAID").path("all").isNear(0.25)
+        byStatus.getValue("PAID").path("paid").isNear(0.25)
+        byStatus.getValue("PAID").path("ratio").isNear(1.0)
+        byStatus.getValue("SHIPPED").path("all").doubleValue().assert().isEqualTo(0.0)
+        byStatus.getValue("SHIPPED").path("paid").isNull.assert().isTrue()
+        byStatus.getValue("SHIPPED").path("ratio").isNull.assert().isTrue()
+
+        val ofElements = aggregate(
+            AggregationQuery(
+                elements = listOf(AggregationElement(QueryField("state.lines"))),
+                metrics = listOf(
+                    AggregationMetric.Numeric(
+                        AggregationFunction.VARIANCE,
+                        AggregationExpression.Field(QueryField("quantity")),
+                        "variance"
+                    ),
+                ),
+            ),
+        ).single()
+        ofElements.path("variance").isNear(2.16)
+    }
+
+    @Test
+    fun `a variance past the double range is refused, not answered as a number`() {
+        val huge = AggregationExpression.Binary(
+            AggregationExpressionOperator.MULTIPLY,
+            QUANTITY,
+            AggregationExpression.Constant(1.0E200)
+        )
+        assertThrows<Exception> {
+            aggregate(
+                AggregationQuery(
+                    metrics = listOf(AggregationMetric.Numeric(AggregationFunction.VARIANCE, huge, "variance"))
+                )
+            )
+        }
     }
 
     @Test
@@ -560,11 +636,33 @@ class ElasticsearchQueryFeaturesTest {
         return binding.backend to typedSchema
     }
 
+    private fun quotient(alias: String, dividend: String, divisor: String) = AggregationMetric.Derived(
+        alias,
+        DerivedExpression.Binary(
+            AggregationExpressionOperator.DIVIDE,
+            DerivedExpression.MetricRef(dividend),
+            DerivedExpression.MetricRef(divisor),
+        ),
+    )
+
+    /** A running mean rounds by the order the segments are read in, so a spread holds to its last digits only. */
+    private fun JsonNode.isNear(expected: Double) {
+        doubleValue().assert().isBetween(expected - ROUNDING, expected + ROUNDING)
+    }
+
     private companion object {
         const val T0 = 1_700_000_000_000L
         const val DAY = 86_400_000L
+        const val ROUNDING = 1.0E-9
         val AMOUNT_FIELD = QueryField("state.amount")
         val AMOUNT = AggregationExpression.Field(AMOUNT_FIELD)
         val QUANTITY = AggregationExpression.Field(QueryField("state.quantity"))
+        val FAR = AggregationExpression.Binary(
+            AggregationExpressionOperator.ADD,
+            QUANTITY,
+            AggregationExpression.Constant(1.0E9)
+        )
+        val PAID = EqualFilter(QueryField("state.status"), "PAID")
+        val NONE = EqualFilter(QueryField("state.status"), "NONE")
     }
 }

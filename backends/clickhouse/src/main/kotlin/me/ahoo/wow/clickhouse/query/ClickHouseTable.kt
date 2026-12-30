@@ -115,13 +115,21 @@ internal class TypedColumn(val column: ClickHouseColumn) {
         get() = decimal?.let { (precision, _) -> precision > DECIMAL_PRECISION.getValue(DECIMAL128) } == true
 
     /**
-     * [value], of this column's type, as the double nearest it, which every computed value reads. ClickHouse turns a
-     * [wideDecimal] into another: it divides one rounded double by another, and 0.1 of a `Decimal(76, 38)` is
-     * 0.09999999999999999. Such a one is read from its text, as the state's JSON is; with an exponent, since
-     * ClickHouse's JSON functions read a whole number past 64 bits as 0.
+     * The fraction digits of a `Decimal` of 19 to 38 digits, whose sum is taken in a `Decimal256`; null for another
+     * column. ClickHouse sums every `Decimal` of up to 38 digits in 128 bits and wraps past them without an error: two
+     * values of a `Decimal(38, 2)` may reach there. One of up to 18 digits needs more than 10^20 rows to, and a
+     * [wideDecimal] sums in 256 bits already.
      */
-    fun double(value: String): String =
-        if (wideDecimal) "JSONExtractFloat(concat(toString($value), 'e0'))" else "toFloat64($value)"
+    val widenedScale: Int?
+        get() = decimal?.takeIf { (precision, _) ->
+            precision > DECIMAL_PRECISION.getValue(DECIMAL64) && precision <= DECIMAL_PRECISION.getValue(DECIMAL128)
+        }?.second
+
+    /**
+     * [value], of this column's type, as the double nearest it, which every computed value reads: a [wideDecimal]'s by
+     * [decimal256Double], another's as ClickHouse converts it.
+     */
+    fun double(value: String): String = if (wideDecimal) decimal256Double(value) else "toFloat64($value)"
 
     /**
      * [value], of this column's type, with `-0.0` normalized to `+0.0` for float columns without widening `Float32`;
@@ -147,6 +155,13 @@ internal class TypedColumn(val column: ClickHouseColumn) {
         /** Normalizes IEEE-754 `-0.0` to `+0.0` on a `Float64` / `Nullable(Float64)` expression (#11281). */
         fun canonicalFloat64(expression: String): String = "($expression + toFloat64(0))"
 
+        /**
+         * A `Decimal256` [value] as the double nearest it. ClickHouse turns it into another: it divides one rounded double
+         * by another, and 0.1 of a `Decimal(76, 38)` is 0.09999999999999999. So it is read from its text, as the state's
+         * JSON is; with an exponent, since ClickHouse's JSON functions read a whole number past 64 bits as 0.
+         */
+        fun decimal256Double(value: String): String = "JSONExtractFloat(concat(toString($value), 'e0'))"
+
         private const val LOW_CARDINALITY = "LowCardinality("
         private const val NULLABLE = "Nullable("
         private const val ARRAY = "Array("
@@ -160,8 +175,9 @@ internal class TypedColumn(val column: ClickHouseColumn) {
         private val ENUM_LABEL = Regex("""'((?:[^'\\]|\\.)*)'\s*=\s*-?\d+""")
         private val DECIMAL_PS = Regex("""Decimal\((\d+),\s*(\d+)\)""")
         private val DECIMAL_N = Regex("""Decimal(32|64|128|256)\((\d+)\)""")
+        private const val DECIMAL64 = 64
         private const val DECIMAL128 = 128
-        private val DECIMAL_PRECISION = mapOf(32 to 9, 64 to 18, DECIMAL128 to 38, 256 to 76)
+        private val DECIMAL_PRECISION = mapOf(32 to 9, DECIMAL64 to 18, DECIMAL128 to 38, 256 to 76)
 
         private fun familyOf(baseType: String): ClickHouseTypeFamily = when {
             baseType in STRING_TYPES || baseType.startsWith("FixedString(") -> ClickHouseTypeFamily.STRING

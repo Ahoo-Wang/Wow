@@ -146,6 +146,9 @@ class ClickHouseSinkSchema(
     /** The table the Sink inserts into: the base table, or `_state` without the history. */
     val target: String get() = if (aggregate.history) stateEvents else state
 
+    /** The materialized views that fill the other tables from the base table; none without the history. */
+    internal val views: List<String> get() = if (aggregate.history) listOf(stateView, eventsView) else emptyList()
+
     /** [name] in [database], quoted. */
     fun qualified(name: String): String = "${identifier(database)}.${identifier(name)}"
 

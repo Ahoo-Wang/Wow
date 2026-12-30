@@ -15,10 +15,12 @@ package me.ahoo.wow.elasticsearch.events
 
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
+import me.ahoo.test.asserts.assertThrownBy
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.aggregate.Scope
 import me.ahoo.wow.elasticsearch.ElasticsearchNames
 import me.ahoo.wow.spi.Ddl
+import me.ahoo.wow.spi.StorageUnavailableException
 import me.ahoo.wow.spi.access.AccessStamp
 import me.ahoo.wow.spi.access.AccessValues
 import me.ahoo.wow.spi.json.WowJson
@@ -27,8 +29,9 @@ import me.ahoo.wow.spi.state.StateEventRecord
 import org.junit.jupiter.api.Test
 
 /**
- * [ElasticsearchEventSink]'s memory of an aggregate's last written attributes is invalidated when `stampAll` re-stamps
- * that stream on this node, and when a commit advances the claim epoch (#7800).
+ * [ElasticsearchEventSink]'s memory of an aggregate's last written attributes is invalidated when `stampAll` stamps
+ * that stream or one before it on this node, whatever a write remembers meanwhile, and when a commit advances the claim
+ * epoch (#7800).
  */
 class ElasticsearchEventSinkWalkInvalidationTest {
     private val type = AggregateType("shop", "order")
@@ -117,5 +120,75 @@ class ElasticsearchEventSinkWalkInvalidationTest {
         val doc1 = index.documents.getValue("6:tenant:o1@1").source
         doc1.path("access").path("department").stringValue().assert().isEqualTo("eng")
         doc1.path("access_as_of_epoch").intValue().assert().isEqualTo(2)
+    }
+
+    @Test
+    fun `a stamp below the remembered head is not masked by it`(): Unit = runBlocking {
+        sink.write(listOf(record(1, "sales", epoch = 1), record(2, "sales", epoch = 1)))
+        // External walk stamps [1, 2) below the remembered head (2) with eng at epoch 1.
+        sink.stamp(AccessStamp(ref, access("eng"), asOf = 1, epoch = 1, from = 1, until = 2)).assert().isEqualTo(1)
+        stamped()
+
+        // Next commit at version 3 (sales) must not trust remembered head (2, sales) and leave doc 1 as eng.
+        sink.write(listOf(record(3, "sales", epoch = 1)))
+        val doc1 = index.documents.getValue("6:tenant:o1@1").source
+        doc1.path("access").path("department").stringValue().assert().isEqualTo("sales")
+        doc1.path("access_version").intValue().assert().isEqualTo(3)
+    }
+
+    /** The department each document of [versions] holds. */
+    private fun departments(versions: IntRange): List<String> = versions.map { version ->
+        index.documents.getValue("6:tenant:o1@$version").source.path("access").path("department").stringValue()
+    }
+
+    @Test
+    fun `a record written while a stamp runs does not mask what that stamp wrote`(): Unit = runBlocking {
+        sink.write(listOf(record(1, "sales"), record(2, "sales")))
+        // Between the walk's read and its write, 3 is written, and stamps the documents before it.
+        index.afterRead = {
+            index.afterRead = {}
+            runBlocking { sink.write(listOf(record(3, "sales"))) }
+        }
+        sink.stamp(AccessStamp(ref, access("eng"), asOf = 3, epoch = 1, from = 1, until = 3)).assert().isEqualTo(2)
+        departments(1..3).assert().containsExactly("eng", "eng", "sales")
+
+        // 4 changes nothing against 3, and must not trust it: the walk wrote 1 and 2 after it.
+        sink.write(listOf(record(4, "sales")))
+        departments(1..4).assert().containsExactly("sales", "sales", "sales", "sales")
+    }
+
+    @Test
+    fun `a stamp that is cut short is not masked by the remembered head either`(): Unit = runBlocking {
+        sink.write(listOf(record(1, "sales"), record(2, "sales"), record(3, "sales")))
+        index.refusal = { id -> (503 to "unavailable_shards_exception").takeIf { id == "6:tenant:o1@2" } }
+        assertThrownBy<StorageUnavailableException> {
+            runBlocking {
+                sink.stamp(AccessStamp(ref, access("eng"), asOf = 3, epoch = 1, from = 1, until = 4))
+            }
+        }
+        index.refusal = { null }
+        departments(1..3).assert().containsExactly("eng", "sales", "sales")
+        sink.write(listOf(record(4, "sales")))
+        departments(1..4).assert().containsExactly("sales", "sales", "sales", "sales")
+    }
+
+    @Test
+    fun `an older claim's stamp of the whole history is not masked by the later document it passed over`(): Unit =
+        runBlocking {
+            sink.write(listOf(record(1, "sales", epoch = 2), record(2, "sales", epoch = 2)))
+            // It writes 1, whose version is older than its own, and not 2, which a later claim wrote.
+            sink.stamp(AccessStamp(ref, access("eng"), asOf = 2, epoch = 1, from = 1, until = 3)).assert().isEqualTo(1)
+            departments(1..2).assert().containsExactly("eng", "sales")
+            sink.write(listOf(record(3, "sales", epoch = 2)))
+            departments(1..3).assert().containsExactly("sales", "sales", "sales")
+        }
+
+    @Test
+    fun `a stamp above the remembered head leaves it remembered`(): Unit = runBlocking {
+        sink.write(listOf(record(1, "sales"), record(2, "sales")))
+        sink.stamp(AccessStamp(ref, access("eng"), asOf = 4, epoch = 1, from = 3, until = 5)).assert().isEqualTo(0)
+        index.reads.clear()
+        sink.write(listOf(record(3, "sales")))
+        index.reads.assert().isEmpty()
     }
 }

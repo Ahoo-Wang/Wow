@@ -50,6 +50,7 @@ import me.ahoo.wow.query.resolve.integralLong
 import me.ahoo.wow.query.schema.EPOCH_MILLIS
 import me.ahoo.wow.query.schema.QueryViolation
 import me.ahoo.wow.query.schema.Temporal
+import me.ahoo.wow.query.schema.epochAtOrAfter
 import me.ahoo.wow.query.schema.epochOf
 import me.ahoo.wow.query.schema.instantOf
 import java.time.DateTimeException
@@ -124,9 +125,10 @@ internal data class PreviousStep(
     /**
      * [filter], the query's own or a metric's, with every condition on the date group's field moved back by this step, or `null` when
      * it cannot be: the field is conditioned outside the top-level AND (inside an `ELEMENT_MATCH` too), or by a value
-     * that is not an instant [temporal] encodes or that moved back leaves the instants it can encode. Admission refuses
-     * such a query ([QueryViolation.PreviousUnshiftable]). [field] is the group's field as [filter] names it, from the
-     * root: of a group inside an expanded element its absolute path, not the relative one the group names it by.
+     * that is not an instant [temporal] encodes or that moved back leaves the instants it can encode, as an equality does
+     * that lands between two counts of its unit. Admission refuses such a query ([QueryViolation.PreviousUnshiftable]).
+     * [field] is the group's field as [filter] names it, from the root: of a group inside an expanded element its
+     * absolute path, not the relative one the group names it by.
      */
     fun shift(filter: FilterExpression, temporal: Temporal?, field: QueryField<*> = this.field): FilterExpression? {
         val operands = if (filter is AndFilter) filter.operands else listOf(filter)
@@ -176,21 +178,24 @@ internal data class PreviousStep(
 
     @Suppress("CyclomaticComplexMethod") // One exhaustive table: each operator either moves its values or keeps none.
     private fun shift(predicate: FieldPredicate, temporal: Temporal?): FilterExpression? {
-        fun Any?.back(): Any? = shiftValue(this, temporal)
-        fun List<Any?>.back(): List<Any?>? = map { it.back() ?: return null }
+        fun Any?.equal(): Any? = shiftValue(this, temporal, Rounding.EXACT)
+        fun Any?.atOrAfter(): Any? = shiftValue(this, temporal, Rounding.UP)
+        fun Any?.atOrBefore(): Any? = shiftValue(this, temporal, Rounding.DOWN)
+        fun List<Any?>.equal(): List<Any?>? = map { it.equal() ?: return null }
         return when (predicate) {
-            is EqualFilter -> predicate.value.back()?.let { predicate.copy(value = it) }
-            is NotEqualFilter -> predicate.value.back()?.let { predicate.copy(value = it) }
-            is GreaterThanFilter -> predicate.value.back()?.let { predicate.copy(value = it) }
-            is GreaterThanOrEqualFilter -> predicate.value.back()?.let { predicate.copy(value = it) }
-            is LessThanFilter -> predicate.value.back()?.let { predicate.copy(value = it) }
-            is LessThanOrEqualFilter -> predicate.value.back()?.let { predicate.copy(value = it) }
-            is InFilter -> predicate.values.back()?.let { predicate.copy(values = it) }
-            is NotInFilter -> predicate.values.back()?.let { predicate.copy(values = it) }
+            is EqualFilter -> predicate.value.equal()?.let { predicate.copy(value = it) }
+            is NotEqualFilter -> predicate.value.equal()?.let { predicate.copy(value = it) }
+            is GreaterThanFilter -> predicate.value.atOrBefore()?.let { predicate.copy(value = it) }
+            is GreaterThanOrEqualFilter -> predicate.value.atOrAfter()?.let { predicate.copy(value = it) }
+            is LessThanFilter -> predicate.value.atOrAfter()?.let { predicate.copy(value = it) }
+            is LessThanOrEqualFilter -> predicate.value.atOrBefore()?.let { predicate.copy(value = it) }
+            is InFilter -> predicate.values.equal()?.let { predicate.copy(values = it) }
+            is NotInFilter -> predicate.values.equal()?.let { predicate.copy(values = it) }
             is BetweenFilter -> {
-                val lower = predicate.lowerBound.back() ?: return null
-                val upper = predicate.upperBound.back() ?: return null
+                val lower = predicate.lowerBound.atOrAfter() ?: return null
+                val upper = predicate.upperBound.atOrBefore() ?: return null
                 predicate.copy(lowerBound = lower, upperBound = upper)
+                    .takeUnless { it.holdsNoCount() && !predicate.holdsNoCount() }
             }
             // Presence holds in every period alike.
             is IsNullFilter, is IsNotNullFilter, is ExistsFilter, is NotExistsFilter -> predicate
@@ -199,15 +204,32 @@ internal data class PreviousStep(
     }
 
     /**
-     * [value] moved back by this step, in its own encoding; `null` when it is not an instant, or moved back is no
-     * instant (before [Instant.MIN]) or no epoch of its unit (below a Long).
+     * Whether this is a range of counts from one past its upper. One that was not, and is once moved back, had both its
+     * ends land between the same two counts: as an equality there, it cannot be moved.
      */
-    private fun shiftValue(value: Any?, temporal: Temporal?): Any? {
+    private fun BetweenFilter.holdsNoCount(): Boolean {
+        val lower = lowerBound.integralLong() ?: return false
+        val upper = upperBound.integralLong() ?: return false
+        return lower > upper
+    }
+
+    /**
+     * [value] moved back by this step, in its own encoding; `null` when it is not an instant, or moved back is no
+     * instant (before [Instant.MIN]) or no epoch of its unit (below a Long). A step across a change of the zone's offset
+     * lands within a unit longer than the change, such as a day: [rounding] says which count of the unit, if any, is
+     * then the bound.
+     */
+    private fun shiftValue(value: Any?, temporal: Temporal?, rounding: Rounding): Any? {
         val epoch = value.integralLong()
         return when {
             epoch != null -> {
                 val unit = temporal as? Temporal.Epoch ?: EPOCH_MILLIS
-                unit.instantOf(epoch)?.let(::movedBack)?.let(unit::epochOf)
+                val moved = unit.instantOf(epoch)?.let(::movedBack) ?: return null
+                when (rounding) {
+                    Rounding.UP -> unit.epochAtOrAfter(moved)
+                    Rounding.DOWN -> unit.epochOf(moved)
+                    Rounding.EXACT -> unit.epochOf(moved)?.takeIf { unit.instantOf(it) == moved }
+                }
             }
             else -> value?.let(DateOperands::textOf)?.let(::shiftText)
         }
@@ -256,6 +278,18 @@ internal data class PreviousStep(
         fun of(query: AggregationQuery): List<PreviousStep> =
             query.windows.filterIsInstance<DerivedExpression.Previous>().map { of(query, it) }.distinct()
     }
+}
+
+/** Which count of an epoch's unit bounds a comparison with an instant that lies between two. */
+private enum class Rounding {
+    /** The one after it: the least count `>=` it, which is also the bound of `<`. */
+    UP,
+
+    /** The one before it: the greatest count `<=` it, which is also the bound of `>`. */
+    DOWN,
+
+    /** Neither: no count equals it. */
+    EXACT,
 }
 
 /**

@@ -14,6 +14,7 @@
 package me.ahoo.wow.elasticsearch.query.aggregation
 
 import co.elastic.clients.elasticsearch._types.SortOrder
+import co.elastic.clients.elasticsearch._types.mapping.Property
 import co.elastic.clients.elasticsearch._types.mapping.RuntimeField
 import co.elastic.clients.elasticsearch._types.query_dsl.Query
 import co.elastic.clients.elasticsearch._types.query_dsl.QueryBuilders.bool
@@ -152,6 +153,7 @@ internal object ElasticsearchAggregationCompiler {
                 function,
                 numericInput(expression, index, admitted, runtimeMappings),
                 filter,
+                unsigned = scalarField(expression, admitted)?.let { admitted.isUnsignedLong(it) } == true,
             )
 
             is AggregationMetric.DistinctCount -> ElasticsearchAggregationMetric.DistinctCount(
@@ -245,12 +247,19 @@ internal object ElasticsearchAggregationCompiler {
         index: Int,
         admitted: AdmittedQuery<AggregationQuery>,
         runtimeMappings: MutableMap<String, RuntimeField>,
-    ): String {
-        val scalarField: QueryField<*>? = (expression as? AggregationExpression.Field)?.field?.takeIf { field ->
-            admitted.field(field).cardinality == QueryCardinality.SINGLE
-        }
-        return scalarField?.let(admitted::physicalPath) ?: runtimeExpression(expression, index, admitted, runtimeMappings)
+    ): String = scalarField(expression, admitted)?.let(admitted::physicalPath)
+        ?: runtimeExpression(expression, index, admitted, runtimeMappings)
+
+    /** The field [expression] is, when a record holds one value of it; `null` for any other expression. */
+    private fun scalarField(
+        expression: AggregationExpression,
+        admitted: AdmittedQuery<AggregationQuery>,
+    ): QueryField<*>? = (expression as? AggregationExpression.Field)?.field?.takeIf { field ->
+        admitted.field(field).cardinality == QueryCardinality.SINGLE
     }
+
+    private fun AdmittedQuery<AggregationQuery>.isUnsignedLong(scalar: QueryField<*>): Boolean =
+        field(scalar).storageTypes?.any { it.value == Property.Kind.UnsignedLong.jsonValue() } == true
 
     private fun runtimeExpression(
         expression: AggregationExpression,

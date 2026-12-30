@@ -363,4 +363,20 @@ internal class ElasticsearchAggregationCompilerTest : ElasticsearchAggregationCo
             )
         }
     }
+
+    @Test
+    fun `derived metrics referencing stddev and variance use scripted_metric value path`() {
+        val plan = compiler.compile(
+            aggregationQuery {
+                terms("name", "name")
+                stddev("amount", "sd")
+                variance("amount", "v")
+                derived("ratio") { ref("sd") / ref("v") }
+            },
+            schema,
+        )
+        val derived = plan.metrics.last() as ElasticsearchAggregationMetric.Derived
+        derived.bucketsPath["v0"].assert().isEqualTo("sd.value")
+        derived.bucketsPath["v1"].assert().isEqualTo("v.value")
+    }
 }

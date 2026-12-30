@@ -1,0 +1,234 @@
+/*
+ * Copyright [2021-present] [ahoo wang <ahoowang@qq.com> (https://github.com/Ahoo-Wang)].
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *      http://www.apache.org/licenses/LICENSE-2.0
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+package me.ahoo.wow.elasticsearch.events
+
+import co.elastic.clients.elasticsearch.ElasticsearchAsyncClient
+import co.elastic.clients.elasticsearch._types.ElasticsearchException
+import co.elastic.clients.elasticsearch._types.ErrorResponse
+import co.elastic.clients.elasticsearch.core.BulkRequest
+import co.elastic.clients.elasticsearch.core.BulkResponse
+import co.elastic.clients.elasticsearch.indices.ElasticsearchIndicesAsyncClient
+import co.elastic.clients.elasticsearch.indices.GetIndexRequest
+import co.elastic.clients.elasticsearch.indices.GetIndexResponse
+import co.elastic.clients.elasticsearch.indices.GetMappingRequest
+import co.elastic.clients.elasticsearch.indices.GetMappingResponse
+import co.elastic.clients.util.ObjectBuilder
+import io.mockk.every
+import io.mockk.mockk
+import kotlinx.coroutines.runBlocking
+import me.ahoo.test.asserts.assert
+import me.ahoo.wow.api.aggregate.AggregateType
+import me.ahoo.wow.api.aggregate.Scope
+import me.ahoo.wow.elasticsearch.ElasticsearchIndexRefusedException
+import me.ahoo.wow.elasticsearch.ElasticsearchIndices
+import me.ahoo.wow.elasticsearch.ElasticsearchNames
+import me.ahoo.wow.spi.Ddl
+import me.ahoo.wow.spi.StorageUnavailableException
+import me.ahoo.wow.spi.json.WowJson
+import me.ahoo.wow.spi.sink.SinkRefusedException
+import me.ahoo.wow.spi.state.StateEventPayload
+import me.ahoo.wow.spi.state.StateEventRecord
+import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.assertThrows
+import java.util.concurrent.CompletableFuture
+import java.util.concurrent.atomic.AtomicInteger
+import java.util.function.Function
+import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.Duration.Companion.seconds
+import kotlin.time.TestTimeSource
+
+/**
+ * An [ElasticsearchEventSink] whose index is refused fails its writes as a refused destination, and asks the cluster
+ * again only once its [ElasticsearchRefusalBackoff] is over.
+ */
+class ElasticsearchEventSinkRefusalTest {
+    private val type = AggregateType("shop", "order")
+
+    private fun record(version: Int) = StateEventRecord.of(
+        type.ref("tenant", "o1"),
+        version,
+        commandId = "c-$version",
+        requestId = "r-$version",
+        commandType = "shop.order.Place",
+        commitTime = 1_000L + version,
+        events = listOf(StateEventPayload.of("shop.order.Placed", 1, WowJson.mapper.createObjectNode())),
+        scope = Scope("owner", null),
+    )
+
+    @Test
+    fun `a refused index fails the write as SinkRefusedException and backs off metadata calls`(): Unit = runBlocking {
+        val getCalls = AtomicInteger(0)
+        val notFound = ElasticsearchException(
+            "indices.get",
+            ErrorResponse.of {
+                it.status(404).error { e -> e.type("index_not_found_exception").reason("missing") }
+            },
+        )
+        val indices = mockk<ElasticsearchIndicesAsyncClient> {
+            every { get(any<Function<GetIndexRequest.Builder, ObjectBuilder<GetIndexRequest>>>()) } answers {
+                getCalls.incrementAndGet()
+                CompletableFuture.failedFuture<GetIndexResponse>(notFound)
+            }
+        }
+        val client = mockk<ElasticsearchAsyncClient> { every { indices() } returns indices }
+        val sink = ElasticsearchEventSink(client, ElasticsearchNames("p"), type, Ddl.VALIDATE, null)
+
+        val first = assertThrows<SinkRefusedException> { sink.write(listOf(record(1))) }
+        first.cause.assert().isInstanceOf(ElasticsearchIndexRefusedException::class.java)
+        val callsAfterFirst = getCalls.get()
+
+        repeat(4) { i ->
+            assertThrows<SinkRefusedException> { sink.write(listOf(record(i + 2))) }
+        }
+        getCalls.get().assert().isEqualTo(callsAfterFirst)
+    }
+
+    private val clock = TestTimeSource()
+
+    /** The requests for the index, and the writes of its documents, that reached the cluster. */
+    private var asked = 0
+    private var written = 0
+
+    /** What a request for the index fails with; null where it is there. */
+    private var refusal: ElasticsearchException? = null
+
+    /** Whether a write finds no alias. */
+    private var missing = false
+
+    private fun answer(status: Int, type: String) = ElasticsearchException(
+        "es",
+        ErrorResponse.of { it.status(status).error { e -> e.type(type).reason("the reason of $type") } },
+    )
+
+    private fun <T> answered(value: T): CompletableFuture<T> {
+        asked++
+        val failure = refusal ?: return CompletableFuture.completedFuture(value)
+        return CompletableFuture.failedFuture(failure)
+    }
+
+    /** A Sink whose index has no layout to check under `none`; no test has one that is there under `validate`. */
+    private fun sink(ddl: Ddl): ElasticsearchEventSink {
+        val state = mockk<GetIndexResponse>()
+        val mapping = mockk<GetMappingResponse> { every { mappings() } returns emptyMap() }
+        val indices = mockk<ElasticsearchIndicesAsyncClient> {
+            every { get(any<Function<GetIndexRequest.Builder, ObjectBuilder<GetIndexRequest>>>()) } answers {
+                answered(state)
+            }
+            every { getMapping(any<GetMappingRequest>()) } answers { answered(mapping) }
+        }
+        val client = mockk<ElasticsearchAsyncClient> {
+            every { indices() } returns indices
+            every { bulk(any<BulkRequest>()) } answers {
+                written++
+                if (missing) {
+                    CompletableFuture.failedFuture(answer(404, "index_not_found_exception"))
+                } else {
+                    CompletableFuture.completedFuture(BulkResponse.of { it.errors(false).took(1).items(emptyList()) })
+                }
+            }
+        }
+        return ElasticsearchEventSink(client, ElasticsearchNames("p"), type, ddl, null, timeSource = clock)
+    }
+
+    private fun refused(sink: ElasticsearchEventSink, version: Int = 1): SinkRefusedException =
+        assertThrows<SinkRefusedException> { runBlocking { sink.write(listOf(record(version))) } }
+
+    @Test
+    fun `a refused index is asked for again once each pause is over, twice as long as the last, 30 s at most`() {
+        refusal = answer(403, "security_exception")
+        val sink = sink(Ddl.VALIDATE)
+        val pauses = listOf(1, 2, 4, 8, 16, 30, 30)
+        pauses.forEachIndexed { index, pause ->
+            val first = refused(sink)
+            // In the words of the failure, which it keeps.
+            first.cause.assert().isInstanceOf(ElasticsearchException::class.java)
+            first.message.assert().isEqualTo(first.cause?.message)
+            asked.assert().isEqualTo(index + 1)
+            clock += pause.seconds - 1.milliseconds
+            refused(sink).message.assert().isEqualTo(first.message)
+            assertThrows<SinkRefusedException> { runBlocking { sink.prepare() } }
+            asked.assert().isEqualTo(index + 1)
+            clock += 1.milliseconds
+        }
+        written.assert().isEqualTo(0)
+    }
+
+    @Test
+    fun `an unavailable cluster is thrown as it is, asked again at once, and ends the backoff`() {
+        val sink = sink(Ddl.VALIDATE)
+        refusal = answer(403, "security_exception")
+        repeat(2) {
+            refused(sink)
+            clock += 2.seconds
+        }
+        refusal = answer(503, "unavailable")
+        repeat(2) {
+            assertThrows<StorageUnavailableException> { runBlocking { sink.write(listOf(record(1))) } }
+        }
+        asked.assert().isEqualTo(4)
+        // From the first pause again.
+        refusal = answer(403, "security_exception")
+        refused(sink)
+        clock += 1.seconds
+        refused(sink)
+        asked.assert().isEqualTo(6)
+    }
+
+    @Test
+    fun `a prepared index ends the backoff`() {
+        val sink = sink(Ddl.NONE)
+        refusal = answer(403, "security_exception")
+        repeat(2) {
+            refused(sink)
+            clock += 2.seconds
+        }
+        refusal = null
+        runBlocking { sink.write(listOf(record(1))) }
+        written.assert().isEqualTo(1)
+        // Deleted under the Sink: refused by the write itself, and from the first pause again.
+        missing = true
+        refused(sink, version = 2)
+        refused(sink, version = 2)
+        written.assert().isEqualTo(2)
+        missing = false
+        clock += 1.seconds
+        runBlocking { sink.write(listOf(record(2))) }
+        written.assert().isEqualTo(3)
+    }
+
+    @Test
+    fun `an index never made under none is written to again only once its pause is over, each longer`() {
+        refusal = answer(404, "index_not_found_exception")
+        missing = true
+        val sink = sink(Ddl.NONE)
+        refused(sink).message.assert().isEqualTo(ElasticsearchIndices.missingAlias(sink.index))
+        repeat(3) { refused(sink).message.assert().isEqualTo(ElasticsearchIndices.missingAlias(sink.index)) }
+        (asked to written).assert().isEqualTo(1 to 1)
+        clock += 1.seconds
+        refused(sink)
+        (asked to written).assert().isEqualTo(2 to 2)
+        clock += 1.seconds
+        refused(sink)
+        (asked to written).assert().isEqualTo(2 to 2)
+        clock += 1.seconds
+        refused(sink)
+        (asked to written).assert().isEqualTo(3 to 3)
+        // The operator makes it.
+        refusal = null
+        missing = false
+        clock += 4.seconds
+        runBlocking { sink.write(listOf(record(1))) }
+        (asked to written).assert().isEqualTo(4 to 4)
+    }
+}

@@ -43,8 +43,11 @@ import me.ahoo.wow.api.query.ThisYearFilter
 import me.ahoo.wow.api.query.TodayFilter
 import me.ahoo.wow.api.query.TomorrowFilter
 import me.ahoo.wow.api.query.YesterdayFilter
+import me.ahoo.wow.query.schema.EPOCH_MILLIS
 import me.ahoo.wow.query.schema.QueryViolation
 import me.ahoo.wow.query.schema.Temporal
+import me.ahoo.wow.query.schema.epochAtOrAfter
+import me.ahoo.wow.query.schema.epochOf
 import me.ahoo.wow.query.spec.Lowering
 import me.ahoo.wow.query.spec.spec
 import java.time.DateTimeException
@@ -56,7 +59,6 @@ import java.time.LocalTime
 import java.time.ZoneId
 import java.time.ZonedDateTime
 import java.time.temporal.TemporalAdjusters
-import java.util.concurrent.TimeUnit
 
 /**
  * Lowers relative time and derived operators. A relative-time filter reads its days in its
@@ -132,8 +134,8 @@ class FilterNormalizer {
             is LastYearFilter -> years(-1)
             is ThisYearFilter -> years(0)
             is NextYearFilter -> years(1)
-            is BeforeNowFilter -> LessThanFilter(field, moment(now + filter.offsetDuration))
-            is AfterNowFilter -> GreaterThanFilter(field, moment(now + filter.offsetDuration))
+            is BeforeNowFilter -> LessThanFilter(field, from((now + filter.offsetDuration).atZone(zone)))
+            is AfterNowFilter -> GreaterThanFilter(field, until((now + filter.offsetDuration).atZone(zone)))
             is BeforeTodayFilter -> LessThanFilter(field, at(today.atTime(LocalTime.parse(filter.time))))
             is RecentDaysFilter -> days(1L - filter.days, filter.days.toLong())
             is EarlierDaysFilter -> LessThanFilter(field, at(today.minusDays(filter.days.toLong() - 1).atStartOfDay()))
@@ -176,7 +178,8 @@ class FilterNormalizer {
          * text before its own. A date string holds a time to the nanosecond, so its last is written as one ([DateOperands]).
          */
         private fun last(end: LocalDate): Any = when (temporal) {
-            is Temporal.Epoch -> Math.subtractExact(epoch(end.atStartOfDay(zone).toInstant(), temporal.timeUnit), 1L)
+            is Temporal.Epoch ->
+                Math.subtractExact(count(temporal.epochAtOrAfter(end.atStartOfDay(zone).toInstant())), 1L)
             is Temporal.Formatted -> textBefore(end, temporal)
             Temporal.Date -> end.atStartOfDay(zone).toInstant().minusNanos(1).toString()
         }
@@ -192,16 +195,31 @@ class FilterNormalizer {
                 .first { it < own }
         }
 
-        private fun at(dateTime: LocalDateTime): Any = encoded(dateTime.atZone(zone))
+        private fun at(dateTime: LocalDateTime): Any = from(dateTime.atZone(zone))
 
-        private fun moment(moment: Instant): Any = encoded(moment.atZone(zone))
-
-        /** [moment] as the field stores time: an epoch in its unit (a date, in milliseconds), or text in its pattern. */
-        private fun encoded(moment: ZonedDateTime): Any = when (temporal) {
-            is Temporal.Epoch -> epoch(moment.toInstant(), temporal.timeUnit)
-            is Temporal.Formatted -> text(moment, temporal)
-            Temporal.Date -> epoch(moment.toInstant(), TimeUnit.MILLISECONDS)
+        /**
+         * The least value the field may hold at or after [moment], the bound of `>=` and of `<`. A count stands for the
+         * instant its unit begins at, so of the unit [moment] lies within it is the next one: the local day that begins
+         * at 16:00 UTC does not hold the epoch day it begins in.
+         */
+        private fun from(moment: ZonedDateTime): Any = when (temporal) {
+            is Temporal.Epoch -> count(temporal.epochAtOrAfter(moment.toInstant()))
+            else -> until(moment)
         }
+
+        /**
+         * The greatest value the field may hold at or before [moment], the bound of `>`: a count of the epoch's unit, a
+         * date's millisecond, at which every comparison on a date holds ([DateOperands]), or text in the field's pattern.
+         */
+        private fun until(moment: ZonedDateTime): Any = when (temporal) {
+            is Temporal.Epoch -> count(temporal.epochOf(moment.toInstant()))
+            is Temporal.Formatted -> text(moment, temporal)
+            Temporal.Date -> count(EPOCH_MILLIS.epochOf(moment.toInstant()))
+        }
+
+        /** [value], a count of an epoch's unit; one a `Long` cannot hold is `null` and throws [ArithmeticException]. */
+        private fun count(value: Long?): Long =
+            value ?: throw ArithmeticException("[${filter.operator}] ends past the counts [${field.path}] can hold.")
 
         /**
          * [moment] in [temporal]'s pattern. Text sorts as time only while its year is written with four digits: past
@@ -214,23 +232,6 @@ class FilterNormalizer {
                 throw DateTimeException("Year [${moment.year}] is not written with four digits.")
             }
             return temporal.format(moment)
-        }
-
-        /**
-         * [instant] as a count of [unit] since the epoch. A unit finer than a second floors, as the instant counts
-         * its nanoseconds up from a floored second (1.5 ms before the epoch is millisecond `-2`); a coarser one
-         * truncates toward zero, as [TimeUnit.convert] divides (30 s before the epoch is minute `0`). A count a `Long`
-         * cannot hold throws [ArithmeticException], where [TimeUnit.convert] would saturate to the end of the range.
-         */
-        private fun epoch(instant: Instant, unit: TimeUnit): Long {
-            val perSecond = unit.convert(1, TimeUnit.SECONDS)
-            // A unit coarser than a second divides, and cannot overflow.
-            val seconds = if (perSecond == 0L) {
-                unit.convert(instant.epochSecond, TimeUnit.SECONDS)
-            } else {
-                Math.multiplyExact(instant.epochSecond, perSecond)
-            }
-            return Math.addExact(seconds, unit.convert(instant.nano.toLong(), TimeUnit.NANOSECONDS))
         }
     }
 

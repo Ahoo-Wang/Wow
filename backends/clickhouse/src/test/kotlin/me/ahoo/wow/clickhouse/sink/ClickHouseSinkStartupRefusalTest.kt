@@ -28,6 +28,7 @@ import me.ahoo.wow.manifest.Manifest
 import me.ahoo.wow.spi.Ddl
 import me.ahoo.wow.spi.StorageUnavailableException
 import me.ahoo.wow.spi.sink.SinkCheckpoints
+import me.ahoo.wow.spi.sink.SinkDestinationRemovedException
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import java.util.concurrent.atomic.AtomicInteger
@@ -800,5 +801,46 @@ class ClickHouseSinkStartupRefusalTest {
                 history = false,
                 sinkCheckpoints = checkpoints(advanced = false),
             ).startupRefusal()!!.assert().contains("local table cannot be inspected")
+        }
+
+    @Test
+    fun `none refuses a missing view beside its source table`(): Unit = runTest {
+        val statements = RecordingStatements()
+        val sink = sinkOf(statements, Ddl.NONE, sinkCheckpoints = checkpoints(advanced = false))
+        statements.create(sink.schema)
+        statements.tables.remove("default.${sink.schema.stateView}")
+        statements.views.remove(sink.schema.stateView)
+
+        sink.startupRefusal()!!.assert().contains(sink.schema.stateView)
+    }
+
+    @Test
+    fun `none starts without a view under an advanced checkpoint, hidden by a grant, or beside no source table`(): Unit =
+        runTest {
+            fun missingView(prepare: RecordingStatements.(ClickHouseSinkSchema) -> Unit): RecordingStatements =
+                RecordingStatements().apply {
+                    val schema = sinkOf(this, Ddl.NONE).schema
+                    create(schema)
+                    tables.remove("default.${schema.eventsView}")
+                    prepare(schema)
+                }
+
+            // A view removed under the Sink pauses it once it prepares: the node starts.
+            val removed = sinkOf(missingView {}, Ddl.NONE, sinkCheckpoints = checkpoints(advanced = true))
+            removed.startupRefusal().assert().isNull()
+            assertThrows<SinkDestinationRemovedException> { removed.prepare() }
+                .message.assert().contains(removed.schema.eventsView)
+
+            val ungranted = missingView { hidden += "default.${it.eventsView}" }
+            sinkOf(ungranted, Ddl.NONE, sinkCheckpoints = checkpoints(advanced = false))
+                .startupRefusal().assert().isNull()
+
+            // No insert reaches a view without the base table: that one fails by itself.
+            val sourceless = missingView { tables.remove("default.${it.stateEvents}") }
+            sinkOf(sourceless, Ddl.NONE, sinkCheckpoints = checkpoints(advanced = false))
+                .startupRefusal().assert().isNull()
+
+            // Without checkpoints nothing says that the Sink ever wrote.
+            sinkOf(missingView {}, Ddl.NONE).startupRefusal()!!.assert().contains("shop__order__events_mv")
         }
 }

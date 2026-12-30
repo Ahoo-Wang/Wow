@@ -460,9 +460,9 @@ class ClickHouseSinkRestoreCheckTest {
         }
 
     @Test
-    fun `resource-limit codes (158, 159, 241) skip startup, settle prepare with health issue, while total-OOM unavailable throws`(): Unit =
+    fun `size-limit codes (158, 307, 396) skip startup, settle prepare with health issue, while total-OOM unavailable throws`(): Unit =
         runTest {
-            listOf(158, 159, 160, 241, 307, 396).forEach { code ->
+            listOf(158, 307, 396).forEach { code ->
                 val base = RecordingStatements()
                 val queries = AtomicInteger()
                 val statements = object : ClickHouseStatements by base {
@@ -488,7 +488,7 @@ class ClickHouseSinkRestoreCheckTest {
                 queries.get().assert().isEqualTo(1)
                 sink.healthIssues().assert().isEmpty()
 
-                // Prepare hits profile resource limit -> settles with restoreCheck resource-limit health issue and allows writes.
+                // Prepare hits the profile's size limit -> settles with restoreCheck resource-limit health issue and allows writes.
                 sink.write(listOf(recordOf(version = 1)))
                 queries.get().assert().isEqualTo(2)
                 @Suppress("UNCHECKED_CAST")
@@ -839,6 +839,85 @@ class ClickHouseSinkRestoreCheckTest {
             assertThrows<IllegalStateException> {
                 ClickHouseSinkRestoreCheck.parseNewestStateRow(malformed, "db.state")
             }
+        }
+    }
+
+    @Test
+    fun `transient resource-limit codes (159, 160, 241) fail closed during prepare and re-probe next write`(): Unit =
+        runTest {
+            listOf(159, 160, 241).forEach { code ->
+                val base = RecordingStatements()
+                val failOnce = AtomicBoolean(true)
+                val queries = AtomicInteger()
+                val statements = object : ClickHouseStatements by base {
+                    override suspend fun newestStateRow(
+                        database: String,
+                        name: String,
+                        maxExecutionTimeSeconds: Int?,
+                    ): SampledStateRow? {
+                        queries.incrementAndGet()
+                        if (failOnce.compareAndSet(true, false)) {
+                            throw ServerException(code, "TRANSIENT_LIMIT_$code", 500, "q-$code")
+                        }
+                        return SampledStateRow("tenant-1", "order-1", 7, "cmd-7", 9999L)
+                    }
+                }
+                val sink = sinkOf(
+                    statements,
+                    ddl = Ddl.NONE,
+                    history = false,
+                    sinkCheckpoints = checkpoints { _, _, _, _ -> false },
+                )
+                base.create(sink.schema)
+
+                val failure = assertThrows<StorageUnavailableException>("code=$code") {
+                    sink.write(listOf(recordOf(version = 1)))
+                }
+                failure.assert().isNotInstanceOf(ClickHouseStateAheadException::class.java)
+                failure.message.assert().contains("default.${sink.schema.state}", "code $code", "max_execution_time")
+                base.inserts.assert().isEmpty()
+                sink.healthIssues().assert().isEmpty()
+
+                // Next write must re-probe and catch the diverged warehouse!
+                assertThrows<ClickHouseStateAheadException>("code=$code retry") {
+                    sink.write(listOf(recordOf(version = 1)))
+                }
+                queries.get().assert().isEqualTo(2)
+            }
+        }
+
+    @Test
+    fun `transient resource-limit codes only warn at startup, and an aligned table then verifies once`(): Unit = runTest {
+        listOf(159, 160, 241).forEach { code ->
+            val base = RecordingStatements()
+            val failOnce = AtomicBoolean(true)
+            val queries = AtomicInteger()
+            val statements = object : ClickHouseStatements by base {
+                override suspend fun newestStateRow(
+                    database: String,
+                    name: String,
+                    maxExecutionTimeSeconds: Int?,
+                ): SampledStateRow? {
+                    queries.incrementAndGet()
+                    if (failOnce.compareAndSet(true, false)) {
+                        throw ServerException(code, "TRANSIENT_LIMIT_$code", 500, "q-$code")
+                    }
+                    return SampledStateRow("tenant-1", "order-1", 1, "command-1", 9999L)
+                }
+            }
+            val sink = sinkOf(
+                statements,
+                ddl = Ddl.NONE,
+                history = false,
+                sinkCheckpoints = checkpoints { _, _, _, _ -> true },
+            )
+            base.create(sink.schema)
+
+            sink.startupRefusal().assert().describedAs("code=$code").isNull()
+            sink.healthIssues().assert().isEmpty()
+            repeat(2) { sink.write(listOf(recordOf(version = it + 1))) }
+            queries.get().assert().describedAs("code=$code").isEqualTo(2)
+            base.inserts.assert().hasSize(2)
         }
     }
 }

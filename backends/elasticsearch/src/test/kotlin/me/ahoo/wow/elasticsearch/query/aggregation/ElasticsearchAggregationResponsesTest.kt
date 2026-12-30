@@ -23,10 +23,16 @@ import co.elastic.clients.elasticsearch._types.aggregations.UnmappedTermsAggrega
 import co.elastic.clients.elasticsearch.core.search.Hit
 import co.elastic.clients.elasticsearch.core.search.HitsMetadata
 import co.elastic.clients.json.JsonData
+import co.elastic.clients.json.jackson.JacksonJsonpMapper
 import me.ahoo.test.asserts.assert
+import me.ahoo.wow.api.query.AggregationFunction
 import org.junit.jupiter.api.Test
+import java.io.StringReader
 
-/** Unit coverage for Elasticsearch ANY metric decoding across date, integer, boolean and double fields (#8015). */
+/**
+ * Unit coverage for Elasticsearch metric decoding: ANY across date, integer, boolean and double fields (#8015), and the
+ * scripted metric of a deviation or a variance.
+ */
 internal class ElasticsearchAggregationResponsesTest {
     @Test
     fun `root ANY decodes a date doc value as epoch milliseconds`() {
@@ -82,6 +88,33 @@ internal class ElasticsearchAggregationResponsesTest {
         ElasticsearchAggregationMetric.Any("anyMissing", "lines.missing")
             .value(1L, mapOf("anyMissing" to unmappedAgg)).assert().isNull()
     }
+
+    @Test
+    fun `a deviation and a variance decode the value of their scripted metric`() {
+        listOf(AggregationFunction.STDDEV, AggregationFunction.VARIANCE).forEach { function ->
+            val metric = ElasticsearchAggregationMetric.Numeric("spread", function, "amount")
+            fun decoded(json: String, count: Double) = metric.value(
+                5L,
+                mapOf("spread" to scripted(json), metric.valueCountAlias to valueCount(count)),
+            )
+            decoded("1.4142135623730951", count = 5.0).assert().isEqualTo(1.4142135623730951)
+            // A whole number may come without its fraction, and is a double all the same.
+            decoded("2", count = 5.0).assert().isEqualTo(2.0)
+            // Elasticsearch writes a number that is not finite as text; what reads the rows refuses it.
+            decoded("\"Infinity\"", count = 2.0).assert().isEqualTo(Double.POSITIVE_INFINITY)
+            // No value at all: the script answers 0, which is no spread.
+            decoded("0.0", count = 0.0).assert().isNull()
+        }
+    }
+
+    /** The answer of a scripted metric whose reduce script gave [json], read as the client reads a response. */
+    private fun scripted(json: String): Aggregate {
+        val mapper = JacksonJsonpMapper()
+        val value = mapper.jsonProvider().createParser(StringReader(json)).use { JsonData.from(it, mapper) }
+        return Aggregate.of { agg -> agg.scriptedMetric { it.value(value) } }
+    }
+
+    private fun valueCount(count: Double): Aggregate = Aggregate.of { agg -> agg.valueCount { it.value(count) } }
 
     @Test
     fun `nativeValue canonicalizes negative zero doubles to positive zero`() {

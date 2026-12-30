@@ -29,10 +29,13 @@ import me.ahoo.wow.query.schema.QueryValueType
 import me.ahoo.wow.query.schema.QueryViolation
 import me.ahoo.wow.query.schema.Temporal
 import me.ahoo.wow.query.schema.boundSchemaFixture
+import me.ahoo.wow.query.schema.instantOf
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import java.time.Duration
 import java.time.Instant
+import java.time.LocalDate
+import java.time.ZoneId
 import java.util.concurrent.TimeUnit
 
 class FilterNormalizerTest {
@@ -140,7 +143,7 @@ class FilterNormalizerTest {
     @Test
     fun `a window on an array holds each value the two comparisons of a single one hold`() {
         val times = QueryField("times")
-        // São Paulo's 2018-11-04 began at 01:00, its midnight skipped; an epoch before 1970 truncates toward zero.
+        // São Paulo's 2018-11-04 began at 01:00, its midnight skipped; an epoch before 1970 counts below zero.
         val moments = listOf("2018-11-04", "1969-12-31", "2026-08-31", "2027-01-01")
             .map { Instant.parse("${it}T12:00:00Z") }
         val patterns = listOf("yyyy", "yyyy-MM", "yyyy-MM-dd", "yyyyMMddHH", "yyyy-MM-dd HH:mm:ss.SSS")
@@ -257,20 +260,93 @@ class FilterNormalizerTest {
     }
 
     @Test
-    fun `an epoch bound floors in a unit finer than a second and truncates toward zero in a coarser one`() {
+    fun `an epoch bound between two counts is the one after it, and for after-now the one before it`() {
         val field = QueryField("startedAt")
         val minutes = Temporal.Epoch(TimeUnit.MINUTES)
         // Noon is minute 29,790,000 of the epoch; ninety seconds later is within minute 29,790,001.
         normalizer.normalize(AfterNowFilter(field, "PT90S"), minutes).assert()
             .isEqualTo(GreaterThanFilter(field, 29_790_001L))
-        // Before 1970 a coarser unit truncates toward zero: 30 seconds before the epoch is minute 0, 90 is minute -1.
+        normalizer.normalize(BeforeNowFilter(field, "PT90S"), minutes).assert()
+            .isEqualTo(LessThanFilter(field, 29_790_002L))
+        // Before 1970 alike: 30 seconds before the epoch, minute -1 has begun and minute 0 has not.
         normalizer.normalize(BeforeNowFilter(field), minutes, Instant.parse("1969-12-31T23:59:30Z")).assert()
             .isEqualTo(LessThanFilter(field, 0L))
         normalizer.normalize(BeforeNowFilter(field), minutes, Instant.parse("1969-12-31T23:58:30Z")).assert()
             .isEqualTo(LessThanFilter(field, -1L))
-        // A finer unit floors: 1.5 milliseconds before the epoch is millisecond -2.
-        normalizer.normalize(BeforeNowFilter(field), millis, Instant.parse("1969-12-31T23:59:59.9985Z")).assert()
-            .isEqualTo(LessThanFilter(field, -2L))
+        // A moment a count begins at is that count for both.
+        normalizer.normalize(BeforeNowFilter(field), minutes).assert().isEqualTo(LessThanFilter(field, 29_790_000L))
+        normalizer.normalize(AfterNowFilter(field), minutes).assert().isEqualTo(GreaterThanFilter(field, 29_790_000L))
+    }
+
+    @Test
+    fun `a date's bound is the millisecond of its moment, at which every comparison on a date holds`() {
+        val field = QueryField("startedAt")
+        val within = noon.plusNanos(500_000)
+        normalizer.normalize(BeforeNowFilter(field), Temporal.Date, within).assert()
+            .isEqualTo(LessThanFilter(field, noon.toEpochMilli()))
+        normalizer.normalize(AfterNowFilter(field), Temporal.Date, within).assert()
+            .isEqualTo(GreaterThanFilter(field, noon.toEpochMilli()))
+    }
+
+    @Test
+    fun `a count is in a window exactly when its instant is, in every unit and zone, before 1970 too`() {
+        val field = QueryField("at")
+        val moments = listOf(
+            "1969-12-31T23:59:30Z",
+            "1970-01-01T00:00:00Z",
+            "1901-12-13T20:45:52.5Z",
+            "2026-03-08T06:59:59.9985Z",
+            "2026-08-22T12:00:00Z",
+            "2026-11-01T05:30:00.000000001Z",
+        ).map(Instant::parse)
+        // Monrovia kept -00:44:30 until 1972; Kolkata's day begins at 18:30 UTC.
+        val zones = listOf("UTC", "Asia/Shanghai", "Asia/Kolkata", "America/New_York", "Africa/Monrovia")
+        for (unit in TimeUnit.entries) for (zone in zones) for (at in moments) {
+            val temporal = Temporal.Epoch(unit)
+            val today = at.atZone(ZoneId.of(zone)).toLocalDate()
+            fun start(day: LocalDate): Instant = day.atStartOfDay(ZoneId.of(zone)).toInstant()
+            val hours = Duration.ofMinutes(-90)
+            val windows = mapOf<RelativeTimeFilter, (Instant) -> Boolean>(
+                TodayFilter(field, zone) to { it >= start(today) && it < start(today.plusDays(1)) },
+                RecentDaysFilter(field, 3, zone) to
+                    { it >= start(today.minusDays(2)) && it < start(today.plusDays(1)) },
+                ThisYearFilter(field, zone) to
+                    { it >= start(today.withDayOfYear(1)) && it < start(today.withDayOfYear(1).plusYears(1)) },
+                EarlierDaysFilter(field, 3, zone) to { it < start(today.minusDays(2)) },
+                BeforeTodayFilter(field, "09:30:15", zone) to
+                    { it < today.atTime(9, 30, 15).atZone(ZoneId.of(zone)).toInstant() },
+                BeforeNowFilter(field, timeZone = zone) to { it < at },
+                AfterNowFilter(field, timeZone = zone) to { it > at },
+                BeforeNowFilter(field, "$hours", zone) to { it < at + hours },
+                AfterNowFilter(field, "$hours", zone) to { it > at + hours },
+            )
+            for ((filter, inside) in windows) for (arrayValued in listOf(false, true)) {
+                val lowered = normalizer.lower(filter, at, temporal, field, arrayValued = arrayValued)
+                val counts = bounds(lowered).flatMap { bound -> (-2L..2L).map { bound + it } }.distinct()
+                counts.filter { holds(lowered, it) }.assert()
+                    .describedAs("$filter at $at in $unit, on an array: $arrayValued, as $lowered")
+                    .isEqualTo(counts.filter { inside(checkNotNull(temporal.instantOf(it))) })
+            }
+        }
+    }
+
+    /** The counts [lowered], a window on an epoch, compares with. */
+    private fun bounds(lowered: FilterExpression): List<Long> = when (lowered) {
+        is AndFilter -> lowered.operands.flatMap(::bounds)
+        is GreaterThanOrEqualFilter -> listOf(lowered.value as Long)
+        is GreaterThanFilter -> listOf(lowered.value as Long)
+        is LessThanFilter -> listOf(lowered.value as Long)
+        is BetweenFilter -> listOf(lowered.lowerBound as Long, lowered.upperBound as Long)
+        else -> error("No window on an epoch lowers to $lowered.")
+    }
+
+    private fun holds(lowered: FilterExpression, count: Long): Boolean = when (lowered) {
+        is AndFilter -> lowered.operands.all { holds(it, count) }
+        is GreaterThanOrEqualFilter -> count >= lowered.value as Long
+        is GreaterThanFilter -> count > lowered.value as Long
+        is LessThanFilter -> count < lowered.value as Long
+        is BetweenFilter -> count in lowered.lowerBound as Long..lowered.upperBound as Long
+        else -> error("No window on an epoch lowers to $lowered.")
     }
 
     @Test
@@ -490,5 +566,45 @@ class FilterNormalizerTest {
         ).forEach { expression ->
             normalizer.normalize(expression).assert().isEqualTo(expression)
         }
+    }
+
+    @Test
+    fun `today in epoch days is the days whose midnight at UTC falls in the local day`() {
+        val field = QueryField("day")
+        val days = Temporal.Epoch(TimeUnit.DAYS)
+        // 2026-08-22 in Asia/Shanghai is [2026-08-21T16:00Z, 2026-08-22T16:00Z): only UTC midnight 2026-08-22 (20687) lies in it.
+        val shanghai = normalizer.normalize(TodayFilter(field, "Asia/Shanghai"), days) as AndFilter
+        (shanghai.operands[0] as GreaterThanOrEqualFilter).value.assert().isEqualTo(20687L)
+        (shanghai.operands[1] as LessThanFilter).value.assert().isEqualTo(20688L)
+        window(TodayFilter(field, "Asia/Shanghai"), days).assert().isEqualTo(BetweenFilter(field, 20687L, 20687L))
+
+        // 1970-01-01 in Asia/Shanghai is [1969-12-31T16:00Z, 1970-01-01T16:00Z): contains epoch day 0, never empty [0, 0).
+        val epochDay = normalizer.normalize(
+            TodayFilter(field, "Asia/Shanghai"),
+            days,
+            Instant.parse("1970-01-01T00:00:00Z"),
+        ) as AndFilter
+        (epochDay.operands[0] as GreaterThanOrEqualFilter).value.assert().isEqualTo(0L)
+        (epochDay.operands[1] as LessThanFilter).value.assert().isEqualTo(1L)
+
+        // 2026-08-22 in America/New_York is [2026-08-22T04:00Z, 2026-08-23T04:00Z): only UTC midnight 2026-08-23 (20688).
+        val ny = normalizer.normalize(TodayFilter(field, "America/New_York"), days) as AndFilter
+        (ny.operands[0] as GreaterThanOrEqualFilter).value.assert().isEqualTo(20688L)
+        (ny.operands[1] as LessThanFilter).value.assert().isEqualTo(20689L)
+    }
+
+    @Test
+    fun `coarse and fine epoch bounds use exact ceil or floor semantics by operator`() {
+        val field = QueryField("startedAt")
+        val minutes = Temporal.Epoch(TimeUnit.MINUTES)
+        // BeforeNow at 12:00:30 admits minute 29,790,000 (12:00:00Z < 12:00:30Z), so bound is < 29,790,001.
+        normalizer.normalize(BeforeNowFilter(field, "PT30S"), minutes).assert()
+            .isEqualTo(LessThanFilter(field, 29_790_001L))
+        // AfterNow at 1969-12-31T23:59:30Z admits minute 0 (1970-01-01T00:00Z > -30s), so bound is > -1.
+        normalizer.normalize(AfterNowFilter(field), minutes, Instant.parse("1969-12-31T23:59:30Z")).assert()
+            .isEqualTo(GreaterThanFilter(field, -1L))
+        // BeforeNow at -1.5ms admits millisecond -2 (-2ms < -1.5ms), so bound is < -1.
+        normalizer.normalize(BeforeNowFilter(field), millis, Instant.parse("1969-12-31T23:59:59.9985Z")).assert()
+            .isEqualTo(LessThanFilter(field, -1L))
     }
 }

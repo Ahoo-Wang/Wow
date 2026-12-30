@@ -56,11 +56,13 @@ internal sealed interface ElasticsearchAggregationMetric {
         override val filter: Query? = null,
     ) : ElasticsearchAggregationMetric
 
+    /** A function of the numbers of [field]; [unsigned] when it is an `unsigned_long`, which a script reads as signed. */
     data class Numeric(
         override val alias: String,
         val function: AggregationFunction,
         val field: String,
         override val filter: Query? = null,
+        val unsigned: Boolean = false,
     ) : ElasticsearchAggregationMetric
 
     /**

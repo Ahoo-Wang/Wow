@@ -57,4 +57,22 @@ class TemporalValuesTest {
         epoch(TimeUnit.NANOSECONDS).epochOf(Instant.parse("2500-01-01T00:00:00Z")).assert().isNull()
         epoch(TimeUnit.MILLISECONDS).epochOf(Instant.MIN).assert().isNull()
     }
+
+    @Test
+    fun `the first epoch at or after an instant is its own, or the next one, and none past a long`() {
+        for (unit in TimeUnit.entries) for (count in listOf(-20_687L, -1L, 0L, 1L, 20_687L)) {
+            val begins = checkNotNull(epoch(unit).instantOf(count))
+            epoch(unit).epochAtOrAfter(begins).assert().describedAs("$unit $count").isEqualTo(count)
+            if (unit != TimeUnit.NANOSECONDS) {
+                epoch(unit).epochAtOrAfter(begins.plusNanos(1)).assert().describedAs("$unit $count")
+                    .isEqualTo(count + 1)
+                epoch(unit).epochOf(begins.plusNanos(1)).assert().describedAs("$unit $count").isEqualTo(count)
+            }
+        }
+        val lastMilli = Instant.ofEpochMilli(Long.MAX_VALUE)
+        epoch(TimeUnit.MILLISECONDS).epochAtOrAfter(lastMilli).assert().isEqualTo(Long.MAX_VALUE)
+        epoch(TimeUnit.MILLISECONDS).epochAtOrAfter(lastMilli.plusNanos(1)).assert().isNull()
+        epoch(TimeUnit.NANOSECONDS).epochAtOrAfter(Instant.parse("2500-01-01T00:00:00Z")).assert().isNull()
+        epoch(TimeUnit.DAYS).epochAtOrAfter(Instant.MAX).assert().isEqualTo(Instant.MAX.epochSecond / 86_400 + 1)
+    }
 }

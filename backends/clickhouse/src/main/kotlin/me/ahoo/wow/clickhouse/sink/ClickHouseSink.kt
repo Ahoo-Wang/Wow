@@ -74,6 +74,8 @@ import kotlin.time.Duration.Companion.minutes
  *   version's within the format, are no reason. `auto` creates what is missing with it, adds to an existing table only
  *   the columns Wow added within the format ([ClickHouseColumn.added]) and the computed ones, and leaves it otherwise
  *   as it is, so one of another format, or of another column's type or a column of the format missing, is refused.
+ * - **The views that fill the tables**: an insert into the base table succeeds without them, so a write looks for them
+ *   once its records are in, and fails when one is gone. `none` refuses to write at all without them.
  * - **The flat view across versions**: during a rolling upgrade, writers of two state schemas run at
  *   once. The view's comment keeps the fingerprints of the definitions it was created with ([FlatLineage]): a writer
  *   replaces it only when its own definition is newer than every one before it, so an older instance that restarts
@@ -130,7 +132,7 @@ class ClickHouseSink internal constructor(
     @Volatile
     private var checkedAt: Long? = null
 
-    /** With `ddl=none`, whether the tables' comments were checked without finding another format. */
+    /** With `ddl=none`, whether the tables were checked without finding another format or a view missing. */
     @Volatile
     private var formatChecked = false
 
@@ -144,6 +146,15 @@ class ClickHouseSink internal constructor(
      */
     @Volatile
     private var recheckOnWrite = false
+
+    /**
+     * The materialized views the last preparation saw on this node, with their uuids, looked for after each write: an
+     * insert into `_state_events` succeeds without them, and then its records never reach `_state` or `_events`. Empty
+     * before the first preparation, without the history, on a coordinator of a cluster, and for views the account may
+     * not see.
+     */
+    @Volatile
+    private var watchedViews: Map<String, String?> = emptyMap()
 
     /** Why the last periodic refresh could not prepare the tables; null once a preparation succeeds. */
     @Volatile
@@ -209,10 +220,30 @@ class ClickHouseSink internal constructor(
             ) { chunk, write ->
                 onTables { withInsertPermit { statements.insert(table, tokenOf(chunk), write) } }
             }
+            requireViewsHeld()
             if (recheckOnWrite) {
                 recheckOnWrite = false
             }
         }
+    }
+
+    /**
+     * Fails the write when one of the [watchedViews] is gone once its inserts are in: it may have been gone before
+     * them. The next write prepares again, where `auto` creates the view, and the records inserted again reach it: their
+     * deduplication token drops them from the tables that have them, and not from the one the view fills. Under an
+     * advanced checkpoint a view still gone stops the Sink instead ([ClickHouseSinkValidator.checkNotRemoved]).
+     */
+    private suspend fun requireViewsHeld() {
+        val watched = watchedViews
+        val absent = validator.absentOf(watched.keys)
+        if (absent.isEmpty()) return
+        val snapshot = statements.snapshot(schema.database, schema.expected.map { it.name })
+        val lost = validator.lostOf(absent, watched, snapshot)
+        if (lost.isEmpty()) return
+        checkedAt = null
+        recheckOnWrite = true
+        validator.checkNotRemoved(processor, sinkCheckpoints, snapshot = snapshot)
+        throw validator.lostViewsRefusal(lost)
     }
 
     override suspend fun stamp(stamp: AccessStamp): Int = stampAll(listOf(stamp))
@@ -317,7 +348,7 @@ class ClickHouseSink internal constructor(
 
     /**
      * Tables that are missing under `validate`, incompatible under `auto` or `validate`, of another format under any
-     * mode, or ahead of a restored event log (#10436, #10329).
+     * mode, or ahead of a restored event log (#10436, #10329), and under `none` a view missing beside its base table.
      */
     override suspend fun startupRefusal(): String? = when (
         val inspected = startupCheck.inspect(ddl, processor, sinkCheckpoints)
@@ -352,6 +383,7 @@ class ClickHouseSink internal constructor(
                 if (due()) {
                     if (awaitBackoff) refusalBackoff.activeAt(clock())?.let { throw it }
                     val finalSnapshot = prepareTables()
+                    watchedViews = validator.visibleViews(finalSnapshot)
                     refusalBackoff.clear()
                     catalogWriter.describe(snapshot = finalSnapshot)
                     checkedAt = clock()
@@ -373,11 +405,7 @@ class ClickHouseSink internal constructor(
         if (uncheckedPrepareDue() || catalogWriter.refreshDue()) {
             preparation.withLock {
                 val force = recheckOnWrite
-                val formatSnapshot = if (!formatChecked || force) {
-                    validator.checkFormats().also { formatChecked = true }
-                } else {
-                    null
-                }
+                val formatSnapshot = if (!formatChecked || force) checkUnchecked() else null
                 if (restoreCheck.isDue(recheckEvery, force = force)) {
                     requireRestoreAligned(snapshot = formatSnapshot)
                 }
@@ -389,6 +417,19 @@ class ClickHouseSink internal constructor(
                 }
             }
         }
+    }
+
+    /** What `ddl=none` still checks of the tables an operator made: their formats, and that the views are there. */
+    private suspend fun checkUnchecked(): TableMetadataSnapshot {
+        val snapshot = validator.checkFormats()
+        val missing = validator.missingViews(snapshot)
+        if (missing.isNotEmpty()) {
+            validator.checkNotRemoved(processor, sinkCheckpoints, snapshot = snapshot)
+            throw SinkRefusedException(validator.missingViewsMessage(missing))
+        }
+        watchedViews = validator.visibleViews(snapshot)
+        formatChecked = true
+        return snapshot
     }
 
     override suspend fun retryPreparation() {
@@ -512,7 +553,7 @@ class ClickHouseSink internal constructor(
             )
             return initial
         }
-        val lineage = create(initial)
+        val lineage = createSinkObjects(schema, validator, statements, catalogWriter, initial)
         val after = statements.snapshot(schema.database, names)
         validator.validate(lineage, after)
         return after
@@ -524,34 +565,6 @@ class ClickHouseSink internal constructor(
         }
         val last = checkedAt ?: return true
         return clock() - last >= recheckEvery.inWholeMilliseconds
-    }
-
-    /**
-     * Creates what is missing, and the flat view unless its lineage has this writer's definition already or a newer
-     * one ([FlatLineage.supersedes]). Returns the flat view's lineage.
-     */
-    private suspend fun create(initial: TableMetadataSnapshot): FlatLineage {
-        // A table or view of the Sink's names that is not the Sink's is refused before anything is created: a view's
-        // statement over it would fail ClickHouse's own analysis first, which names neither it nor the remedy.
-        val foreign = validator.foreignProblemsOf(initial)
-        if (foreign.isNotEmpty()) {
-            throw validator.refusal(foreign)
-        }
-        statements.execute(ClickHouseCatalog.ddl(schema.database))
-        catalogWriter.addMissingColumns(snapshot = initial)
-        // Before the views are created: a view selects the columns a table made before them lacks.
-        addStoredColumns(schema, statements, initial)
-        schema.ddl.forEach { statements.execute(it) }
-        addComputedColumns(schema, statements, initial)
-        applyHistoryTtl(schema, validator, statements, initial)
-        // Re-read the flat view's comment right before replacing it so a concurrent newer writer's view is not overwritten.
-        val flatComment = statements.snapshot(schema.database, listOf(schema.stateFlat)).comment(schema.stateFlat)
-        val lineage = FlatLineage.of(flatComment)
-        val fingerprint = schema.flatFingerprint
-        if (lineage.current == fingerprint || lineage.supersedes(fingerprint)) {
-            return lineage
-        }
-        return lineage.then(fingerprint).also { statements.execute(schema.flatView(it)) }
     }
 
     override fun toString(): String =

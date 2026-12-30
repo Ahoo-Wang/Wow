@@ -14,6 +14,7 @@
 package me.ahoo.wow.elasticsearch.events
 
 import co.elastic.clients.elasticsearch.ElasticsearchAsyncClient
+import co.elastic.clients.elasticsearch._types.ElasticsearchException
 import co.elastic.clients.elasticsearch._types.SortOrder
 import co.elastic.clients.elasticsearch.core.SearchRequest
 import io.github.oshai.kotlinlogging.KotlinLogging
@@ -22,6 +23,8 @@ import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.elasticsearch.ElasticsearchFailures
 import me.ahoo.wow.elasticsearch.ElasticsearchIndices
 import me.ahoo.wow.elasticsearch.awaitElasticsearch
+import me.ahoo.wow.elasticsearch.query.refreshForRead
+import me.ahoo.wow.elasticsearch.whenShardReady
 import me.ahoo.wow.spi.StorageUnavailableException
 import me.ahoo.wow.spi.sink.SinkCheckpoints
 import tools.jackson.databind.node.ObjectNode
@@ -38,12 +41,16 @@ internal class ElasticsearchEventsIndexAheadException(message: String) : Storage
 
 /**
  * Startup and preparation check proving an existing Elasticsearch events index is not ahead of a restored event log
- * (#10329): reads the newest stream document by `commit_time desc, version desc` (read-only) and verifies the log holds
- * that exact stream (`ref`, `version`, `commandId`, `commitTime`) via [SinkCheckpoints.holds].
+ * (#10329): refreshes the index, whose newest documents a search may not see yet ([refreshForRead]), reads its newest
+ * stream document by `commit_time desc, version desc` and verifies the log holds that exact stream (`ref`, `version`,
+ * `commandId`, `commitTime`) via [SinkCheckpoints.holds]. It writes nothing. An answer that some shard is missing from,
+ * or that timed out, decides nothing and fails as unavailable. An account that may not refresh samples what was last
+ * refreshed.
  *
  * Once the check succeeds against an existing index, it remembers that result so [requireAligned] avoids re-running it
- * during preparation; if startup could not decide (for example Elasticsearch or the log was unreachable),
- * [requireAligned] runs the check inside [ElasticsearchEventSink.prepare] before any new write can bury stale rows.
+ * during preparation, until [forget]; if startup could not decide (for example Elasticsearch or the log was
+ * unreachable), [requireAligned] runs the check inside [ElasticsearchEventSink.prepare] before any new write can bury
+ * stale rows.
  */
 internal class ElasticsearchEventSinkRestoreCheck(
     private val client: ElasticsearchAsyncClient,
@@ -75,6 +82,12 @@ internal class ElasticsearchEventSinkRestoreCheck(
             log.error { reason }
         }
         throw ElasticsearchEventsIndexAheadException(reason)
+    }
+
+    /** Forgets what it found: the index went missing, and the one that comes back may be another, restored by hand. */
+    fun forget() {
+        verified = false
+        loggedRefusal = false
     }
 
     companion object {
@@ -117,6 +130,8 @@ internal class ElasticsearchEventSinkRestoreCheck(
             val request = SearchRequest.of { search ->
                 search.index(index)
                     .size(1)
+                    .allowPartialSearchResults(false)
+                    .trackTotalHits { it.enabled(false) }
                     .source { source -> source.filter { filter -> filter.includes(SOURCE_FIELDS) } }
                     .sort { sort ->
                         sort.field { it.field(ElasticsearchEventDocuments.COMMIT_TIME).order(SortOrder.Desc) }
@@ -124,18 +139,21 @@ internal class ElasticsearchEventSinkRestoreCheck(
                     .sort { sort -> sort.field { it.field(ElasticsearchEventDocuments.VERSION).order(SortOrder.Desc) } }
             }
             val response = try {
-                client.search(request, ObjectNode::class.java).awaitElasticsearch()
-            } catch (
-                @Suppress("TooGenericExceptionCaught") // Only a vanished index/alias is treated as absent; others warn.
-                failure: Exception,
-            ) {
+                whenShardReady {
+                    refreshForRead(client, index)
+                    client.search(request, ObjectNode::class.java).awaitElasticsearch()
+                }
+            } catch (failure: ElasticsearchException) {
+                // Only a vanished index or alias is absent.
                 if (ElasticsearchFailures.isIndexNotFound(failure)) return null
                 throw failure
             }
             val failedShards = response.shards().failed().toInt()
-            check(!response.timedOut() && failedShards == 0) {
-                "Startup restore check search of [$index] was incomplete " +
-                    "(timedOut=${response.timedOut()}, failedShards=$failedShards)."
+            if (response.timedOut() || failedShards > 0) {
+                throw StorageUnavailableException(
+                    "The restore check's search of the Elasticsearch events index [$index] was incomplete " +
+                        "(timedOut=${response.timedOut()}, failedShards=$failedShards).",
+                )
             }
             val source = response.hits().hits().firstOrNull()?.source() ?: return null
             return parseSampledStream(source, index, type)

@@ -15,6 +15,7 @@ package me.ahoo.wow.elasticsearch.query.aggregation
 
 import co.elastic.clients.elasticsearch._types.Script
 import co.elastic.clients.elasticsearch._types.ScriptLanguage
+import co.elastic.clients.elasticsearch._types.aggregations.ScriptedMetricAggregation
 import co.elastic.clients.elasticsearch._types.mapping.RuntimeField
 import co.elastic.clients.elasticsearch._types.mapping.RuntimeFieldType
 import co.elastic.clients.json.JsonData
@@ -104,18 +105,8 @@ private fun ElasticsearchAggregationMetric.referencePaths(): Pair<String, String
             // unfiltered: the bucket's own doc_count; filtered: the doc_count of the filter aggregation named alias
             (if (filter == null) "_count" else "$alias._count") to null
 
-        is ElasticsearchAggregationMetric.Numeric -> {
-            val value = when (function) {
-                AggregationFunction.SUM, AggregationFunction.AVG,
-                AggregationFunction.MIN, AggregationFunction.MAX,
-                -> "$alias.value"
-
-                AggregationFunction.STDDEV -> "$alias.std_deviation_population"
-                AggregationFunction.VARIANCE -> "$alias.variance_population"
-            }
-            "$scope$value" to "$scope$valueCountAlias.value"
-        }
-
+        // every function answers one `value`, STDDEV and VARIANCE that of their scripted metric
+        is ElasticsearchAggregationMetric.Numeric -> "$scope$alias.value" to "$scope$valueCountAlias.value"
         is ElasticsearchAggregationMetric.Percentile -> "$scope$alias[$percentile]" to "$scope$valueCountAlias.value"
         is ElasticsearchAggregationMetric.DistinctCount -> "$scope$alias.value" to null // cardinality is never null (may be 0)
         is ElasticsearchAggregationMetric.Derived -> "$alias.value" to null // prior bucket_script output; null -> gap -> skip
@@ -125,6 +116,78 @@ private fun ElasticsearchAggregationMetric.referencePaths(): Pair<String, String
         )
     }
 }
+
+/**
+ * The population variance of this metric's field, or its standard deviation, from a running mean: each shard adds its
+ * values up by Welford's method, and the shards' answers combine by Chan's. `extended_stats` subtracts one sum of
+ * squares from another, and for values far from zero only the rounding of both is left: 1000000001 to 1000000005 have a
+ * variance of 2, where the squares they add up to are 1024 apart from one double to the next.
+ *
+ * It answers a number whatever it was given, 0 for no value at all: a `null` fails the bucket script that reads it, and
+ * the value count beside it says that there was none. A spread past the double range is not finite, and refused as every
+ * metric's is.
+ */
+internal fun ElasticsearchAggregationMetric.Numeric.spread(): ScriptedMetricAggregation {
+    val value = if (unsigned) UNSIGNED_VALUE else SIGNED_VALUE
+    val variance = "count == 0L ? 0.0 : squares / count"
+    val answer = if (function == AggregationFunction.STDDEV) "Math.sqrt($variance)" else variance
+    return ScriptedMetricAggregation.of { metric ->
+        metric.params("field", JsonData.of(field))
+            .initScript(painless(SPREAD_INIT))
+            .mapScript(painless(SPREAD_MAP.replace(VALUE_OF_ENTRY, value)))
+            .combineScript(painless("return state;"))
+            .reduceScript(painless("$SPREAD_REDUCE\nreturn $answer;"))
+    }
+}
+
+private fun painless(source: String): Script = Script.of { script ->
+    script.lang(ScriptLanguage.Painless).source { it.scriptString(source) }
+}
+
+private const val SPREAD_INIT = "state.count = 0L; state.mean = 0.0; state.squares = 0.0;"
+
+/** Where [SPREAD_MAP] reads the double of an entry, a number's doc value. */
+private const val VALUE_OF_ENTRY = "VALUE_OF_ENTRY"
+
+private const val SIGNED_VALUE = "entry.doubleValue()"
+
+/** An `unsigned_long`'s doc value is the signed long of its bits: one past 2^63 - 1 is 2^64 more than that. */
+private const val UNSIGNED_VALUE = "entry.longValue() < 0L ? entry.doubleValue() + 18446744073709551616.0 : entry.doubleValue()"
+
+/** Each value the document has, as `extended_stats` reads them: none of an unmapped field, or of one it lacks. */
+private const val SPREAD_MAP = """if (doc.containsKey(params.field)) {
+    def entries = doc[params.field];
+    for (int i = 0; i < entries.size(); i++) {
+        Number entry = (Number) entries.get(i);
+        double number = $VALUE_OF_ENTRY;
+        long count = (long) state.count + 1L;
+        double before = number - (double) state.mean;
+        double mean = (double) state.mean + before / count;
+        state.count = count;
+        state.mean = mean;
+        state.squares = (double) state.squares + before * (number - mean);
+    }
+}"""
+
+/** A shard that collected no bucket of the metric answers `null`, and one without a value a count of 0. */
+private const val SPREAD_REDUCE = """long count = 0L;
+double mean = 0.0;
+double squares = 0.0;
+for (def shard : states) {
+    if (shard != null && (long) shard.count > 0L) {
+        long added = (long) shard.count;
+        if (count == 0L) {
+            mean = (double) shard.mean;
+            squares = (double) shard.squares;
+        } else {
+            double between = (double) shard.mean - mean;
+            double share = (double) added / (double) (count + added);
+            mean += between * share;
+            squares += (double) shard.squares + between * between * (double) count * share;
+        }
+        count += added;
+    }
+}"""
 
 internal class RuntimeExpressionCompiler(private val admitted: AdmittedQuery<*>) {
     private val source = StringBuilder()

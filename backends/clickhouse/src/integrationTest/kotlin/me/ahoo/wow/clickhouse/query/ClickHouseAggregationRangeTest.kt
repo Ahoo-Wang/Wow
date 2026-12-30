@@ -82,6 +82,40 @@ class ClickHouseAggregationRangeTest {
     }
 
     @Test
+    fun `the sum and the mean of Decimal values past 128 bits should be exact`(): Unit = runBlocking {
+        // The greatest of the type, which two of leave the 128 bits ClickHouse sums a Decimal of 38 digits in.
+        val most = "${"9".repeat(36)}.99"
+        val metrics = listOf(
+            AggregationMetric.Numeric(AggregationFunction.SUM, AggregationExpression.Field(AMOUNT), "total"),
+            AggregationMetric.Numeric(AggregationFunction.AVG, AggregationExpression.Field(AMOUNT), "mean"),
+            AggregationMetric.Numeric(AggregationFunction.MAX, AggregationExpression.Field(AMOUNT), "most"),
+            AggregationMetric.Derived("copy", DerivedExpression.MetricRef("total")),
+        )
+        mapOf(
+            "range_decimal38" to Pair("Decimal(38, 2)", listOf(most, most)),
+            "range_decimal38_nullable" to Pair("Nullable(Decimal(38, 2))", listOf(most, "NULL", most)),
+        ).forEach { (table, column) ->
+            val (native, values) = column
+            val row = aggregate(table, native, values, metrics).getOrThrow()
+            row.path("total").decimalValue().assert().describedAs(native)
+                .isEqualByComparingTo(BigDecimal(most) * BigDecimal(2))
+            row.path("mean").doubleValue().assert().describedAs(native).isEqualTo(1.0E36)
+            row.path("most").decimalValue().assert().describedAs(native).isEqualByComparingTo(BigDecimal(most))
+            row.path("copy").doubleValue().assert().describedAs(native).isEqualTo(2.0E36)
+        }
+        val absent = mapOf(
+            "range_decimal38_empty" to emptyList<String>(),
+            "range_decimal38_absent" to listOf("NULL", "NULL"),
+        )
+        absent.forEach { (table, values) ->
+            val row = aggregate(table, "Nullable(Decimal(38, 2))", values, metrics).getOrThrow()
+            listOf("total", "mean", "most", "copy").forEach { alias ->
+                row.path(alias).isNull.assert().describedAs("$table $alias").isTrue()
+            }
+        }
+    }
+
+    @Test
     fun `a Float64 sum past the double range should fail the query`(): Unit = runBlocking {
         aggregate("range_float64", "Float64", listOf("1e308", "1e308")).exceptionOrNull().assert()
             .isInstanceOf(QueryExecutionException::class.java)
@@ -307,7 +341,8 @@ class ClickHouseAggregationRangeTest {
             val rows = values.mapIndexed { index, value -> "('$index', 't1', $value)" }.joinToString(", ")
             ClickHouseContainers.execute("INSERT INTO $database.$table VALUES $rows")
         }
-        val type = if (native.startsWith("Float")) QueryValueType.DECIMAL else QueryValueType.INTEGER
+        val decimal = native.startsWith("Float") || native.contains("Decimal")
+        val type = if (decimal) QueryValueType.DECIMAL else QueryValueType.INTEGER
         val dataset = QueryDataset.of(DatasetName.of("range", table)) {
             tenant("tenant_id")
             identity("id")
@@ -320,7 +355,7 @@ class ClickHouseAggregationRangeTest {
             }
             field("amount") {
                 types(type)
-                nullable(false)
+                nullable(native.startsWith("Nullable("))
             }
         }
         return DatasetTarget(dataset, ClickHouseDatasetBindings(ClickHouseContainers.client))

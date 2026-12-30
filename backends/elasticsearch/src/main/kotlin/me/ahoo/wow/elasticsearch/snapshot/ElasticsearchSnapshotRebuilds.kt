@@ -27,6 +27,7 @@ import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.elasticsearch.ElasticsearchFailures
 import me.ahoo.wow.elasticsearch.ElasticsearchNames
 import me.ahoo.wow.elasticsearch.awaitElasticsearch
+import me.ahoo.wow.elasticsearch.query.refreshForRead
 import me.ahoo.wow.elasticsearch.query.requireComplete
 import me.ahoo.wow.elasticsearch.snapshot.ElasticsearchSnapshotDocuments.AGGREGATE_ID
 import me.ahoo.wow.elasticsearch.snapshot.ElasticsearchSnapshotDocuments.LAST_EVENT_TIME
@@ -150,7 +151,7 @@ internal class ElasticsearchSnapshotRebuilds(
                 .sort(sort(LAST_EVENT_TIME, SortOrder.Desc), sort(VERSION, SortOrder.Desc))
         }
         val response = try {
-            refreshForRead(index)
+            whenShardReady { refreshForRead(client, index) }
             whenShardReady { client.search(request, ObjectNode::class.java).awaitElasticsearch() }
         } catch (failure: ElasticsearchException) {
             if (ElasticsearchFailures.isIndexNotFound(failure)) {
@@ -185,7 +186,7 @@ internal class ElasticsearchSnapshotRebuilds(
         )
         val request = ElasticsearchSnapshotDecisions.outdatedSearch(index, fingerprint, serverTimeoutMs)
         val response = try {
-            refreshForRead(index)
+            whenShardReady { refreshForRead(client, index) }
             whenShardReady { outdatedClient.search(request, ObjectNode::class.java).awaitElasticsearch() }
         } catch (failure: ElasticsearchException) {
             if (ElasticsearchFailures.isIndexNotFound(failure)) {
@@ -236,19 +237,6 @@ internal class ElasticsearchSnapshotRebuilds(
                     "Grant it to the store's account.",
                 refused,
             )
-        }
-    }
-
-    /**
-     * Refreshes [index] before [newest] or [outdated] searches it; ignores `403 FORBIDDEN` so read-only accounts still
-     * search: these sample the index, and no scan goes on from what they answer.
-     */
-    private suspend fun refreshForRead(index: String) {
-        try {
-            whenShardReady { client.indices().refresh { it.index(index) }.awaitElasticsearch() }.requireComplete(index)
-        } catch (refused: ElasticsearchException) {
-            if (ElasticsearchFailures.hasStatus(refused, ElasticsearchFailures.FORBIDDEN)) return
-            throw refused
         }
     }
 
