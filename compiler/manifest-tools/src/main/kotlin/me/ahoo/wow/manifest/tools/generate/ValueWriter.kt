@@ -17,6 +17,7 @@ import com.fasterxml.jackson.annotation.JsonProperty
 import com.fasterxml.jackson.annotation.JsonValue
 import me.ahoo.wow.api.wire.WireNames
 import me.ahoo.wow.manifest.tools.model.DescribedMember
+import me.ahoo.wow.manifest.tools.model.JacksonReads
 import me.ahoo.wow.manifest.tools.model.OverriddenMembers
 import me.ahoo.wow.manifest.tools.model.ValueMember
 import me.ahoo.wow.manifest.tools.schema.JsonValueSchemas
@@ -110,7 +111,7 @@ internal class ValueWriter(private val writer: SchemaWriter) {
 
     private fun isNamedByStrategy(type: Class<*>): Boolean {
         val config = StateJson.mapper.serializationConfig()
-        val annotated = config.classIntrospectorInstance().introspectClassAnnotations(config.constructType(type))
+        val annotated = JacksonReads.annotationsOf(config, type)
         return config.annotationIntrospector.findEnumNamingStrategy(config, annotated) != null
     }
 
@@ -124,7 +125,7 @@ internal class ValueWriter(private val writer: SchemaWriter) {
     }
 
     private fun methodsOf(type: Class<*>): List<Method> =
-        (listOf(type) + OverriddenMembers.supertypes(type)).flatMap { it.declaredMethods.asList() }
+        OverriddenMembers.hierarchy(type).flatMap { it.declaredMethods.asList() }
             .filter { it.parameterCount == 0 && !it.isSynthetic && !Modifier.isStatic(it.modifiers) }
             .distinctBy { it.name }
 

@@ -116,7 +116,7 @@ internal object QueryBeans {
 
     /**
      * Whether a path continues into [type], named [qualified]: a plain bean. The files its answer is read from, the
-     * class's, its supertypes' and its bundles', are added to [origins].
+     * class's, its supertypes' and their annotations' ([hierarchyOf]), are added to [origins].
      */
     fun isBean(
         type: KSClassDeclaration,
@@ -125,8 +125,7 @@ internal object QueryBeans {
         origins: MutableSet<KSFile>,
     ): Boolean {
         if (UNWALKED_PACKAGES.any { qualified.startsWith(it) } || qualified in WOW_WRITTEN) return false
-        val hierarchy = type.selfAndSupertypes().toList()
-        hierarchy.mapNotNull { it.containingFile }.forEach(origins::add)
+        val hierarchy = hierarchyOf(type, origins)
         return plainKind(type) && !leaves.named(type) && !type.jsonListsAlternatives() &&
             hierarchy.none { it.qualifiedName?.asString() in LEAF_SUPERTYPES } && annotationsRead(hierarchy, origins)
     }
@@ -144,9 +143,19 @@ internal object QueryBeans {
         origins: MutableSet<KSFile>,
     ): Boolean {
         if (PLATFORM_PACKAGES.any { qualified.startsWith(it) }) return true
-        val hierarchy = type.selfAndSupertypes().toList()
-        hierarchy.mapNotNull { it.containingFile }.forEach(origins::add)
-        return !leaves.named(type) && annotationsRead(hierarchy, origins)
+        return !leaves.named(type) && annotationsRead(hierarchyOf(type, origins), origins)
+    }
+
+    /**
+     * [type] and its supertypes ([selfAndSupertypes]), the files they are read from added to [origins]: each class's,
+     * its annotations', whether Jackson reads them or not, and those of the type aliases any of these is written
+     * through. All of them, as the answer read from them may stop at the first annotation that settles it.
+     */
+    private fun hierarchyOf(type: KSClassDeclaration, origins: MutableSet<KSFile>): List<KSClassDeclaration> {
+        origins += type.hierarchyFiles()
+        return type.selfAndSupertypes().toList().onEach { declaration ->
+            declaration.annotations.forEach { origins += it.declarationFiles() }
+        }
     }
 
     /**
@@ -180,11 +189,13 @@ internal object QueryBeans {
 
     /**
      * Whether Jackson writes no property of the declared type [type]: its class, or a supertype, is marked
-     * `@JsonIgnoreType` (not `false`), as Jackson leaves out a property of an ignored type, not an element of one.
+     * `@JsonIgnoreType` (not `false`), as Jackson leaves out a property of an ignored type, not an element of one. The
+     * files its answer is read from, those of the aliases [type] is written through included, are added to [origins].
      */
-    fun ignoredType(type: KSType): Boolean {
+    fun ignoredType(type: KSType, origins: MutableSet<KSFile>): Boolean {
+        origins += type.aliasFilesInFull()
         val declaration = type.declaration.classOf() ?: return false
-        return declaration.selfAndSupertypes().any { candidate ->
+        return hierarchyOf(declaration, origins).any { candidate ->
             val mark = candidate.annotations.firstOrNull { it.isOf(JsonIgnoreType::class.java.name) }
             mark != null && mark.argument(VALUE) != false
         }
@@ -227,7 +238,8 @@ internal object QueryBeans {
     /**
      * The kinds of [annotation] at [place]: its row's ([JacksonAnnotationKinds]), as the compiler reads it there, or
      * the kinds of what it bundles (`@JacksonAnnotationsInside`, at any depth, [seen] the bundles on the way), [bundled]
-     * when it is in one; none for an annotation Jackson does not read.
+     * when it is in one; none for an annotation Jackson does not read. Its files are added to [origins] even then:
+     * Jackson reads it once its class becomes a bundle, or the alias it is written through names another.
      */
     private fun kinds(
         annotation: KSAnnotation,
@@ -236,6 +248,7 @@ internal object QueryBeans {
         seen: Set<KSDeclaration>,
         origins: MutableSet<KSFile>,
     ): List<AnnotationKind> {
+        origins += annotation.declarationFiles()
         val type = annotation.annotationClass()
         val name = type.qualifiedName?.asString() ?: return emptyList()
         val row = JacksonAnnotationKinds.kindsOf(name)
@@ -243,7 +256,6 @@ internal object QueryBeans {
             if (type in seen || type.annotations.none { it.isOf(JacksonAnnotationsInside::class.java.name) }) {
                 return emptyList()
             }
-            type.containingFile?.let { origins.add(it) }
             return type.annotations.flatMap { kinds(it, place, true, seen + type, origins) }.toList()
         }
         val kind = if (place == AnnotationPlace.CLASS) {

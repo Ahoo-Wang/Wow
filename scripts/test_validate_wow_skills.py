@@ -274,14 +274,24 @@ class WowSkillsValidatorTest(unittest.TestCase):
             resource_root.write_text("not a directory", encoding="utf-8")
             self.assert_error("resource root must be a regular directory")
 
+    def test_script_text_must_not_reference_paths_outside_the_skill(self) -> None:
+        skill = self.root / "skills" / "wow-migrate"
+        script = skill / "scripts" / "probe.sh"
+        script.parent.mkdir()
+        valid = "#!/usr/bin/env bash\nrg --glob '!**/build/**' --glob '/src/**' me.ahoo.wow . 2>/dev/null\n"
+        script.write_text(valid, encoding="utf-8")
+        skill_file = skill / "SKILL.md"
+        skill_file.write_text(
+            skill_file.read_text(encoding="utf-8") + "\nRun `scripts/probe.sh`.\n", encoding="utf-8"
+        )
+        self.assertEqual([], validate_repository(self.root))
+
         with self.subTest(reference="runtime-path-in-script"):
-            script = self.root / "skills" / "wow-migrate" / "scripts" / "audit-v6-usage.sh"
-            original_script = script.read_text(encoding="utf-8")
-            script.write_text(original_script + "\nread ../../.env\n", encoding="utf-8")
+            script.write_text(valid + "read ../../.env\n", encoding="utf-8")
             self.assert_error("runtime content references a parent path")
 
         with self.subTest(reference="runtime-path-outside-glob-argument"):
-            script.write_text(original_script + "\nrg --glob '*.kt' token /Users/alice/project\n", encoding="utf-8")
+            script.write_text(valid + "rg --glob '*.kt' token /Users/alice/project\n", encoding="utf-8")
             self.assert_error("runtime content references an absolute filesystem path")
 
     def test_eval_suite_rejects_the_legacy_jsonl_format(self) -> None:
@@ -603,99 +613,6 @@ class WowSkillsValidatorTest(unittest.TestCase):
                 )
                 self.assert_error("name must be a non-empty string")
         behavior_grader.write_text(original_behavior, encoding="utf-8")
-
-    def test_v6_audit_reports_versions_and_quoted_storage_values(self) -> None:
-        if shutil.which("rg") is None:
-            self.skipTest("rg is required by audit-v6-usage.sh")
-        repository = self.root / "maven-service"
-        repository.mkdir()
-        (repository / "pom.xml").write_text(
-            """<project>
-  <parent>
-    <groupId>org.springframework.boot</groupId>
-    <artifactId>spring-boot-starter-parent</artifactId>
-    <version>3.4.0</version>
-  </parent>
-  <properties>
-    <wow.version>6.21.5</wow.version>
-    <spring-boot.version>3.4.0</spring-boot.version>
-  </properties>
-  <dependencies>
-    <dependency>
-      <groupId>me.ahoo.wow</groupId>
-      <artifactId>wow-spring-boot-starter</artifactId>
-      <version>${wow.version}</version>
-    </dependency>
-  </dependencies>
-</project>
-""",
-            encoding="utf-8",
-        )
-        (repository / "application.yml").write_text(
-            """wow:
-  event-store:
-    storage: "mongo"
-  snapshot-store:
-    'storage': 'redis'
-""",
-            encoding="utf-8",
-        )
-        result = subprocess.run(
-            [str(ROOT / "skills" / "wow-migrate" / "scripts" / "audit-v6-usage.sh"), str(repository)],
-            check=False,
-            capture_output=True,
-            text=True,
-        )
-        self.assertEqual(0, result.returncode, result.stderr)
-        self.assertIn("<wow.version>6.21.5</wow.version>", result.stdout)
-        self.assertIn("<spring-boot.version>3.4.0</spring-boot.version>", result.stdout)
-        self.assertIn("<version>3.4.0</version>", result.stdout)
-        self.assertIn('storage: "mongo"', result.stdout)
-        self.assertIn("'storage': 'redis'", result.stdout)
-
-    def test_v6_audit_requires_target_and_ignores_skill_eval_cases(self) -> None:
-        if shutil.which("rg") is None:
-            self.skipTest("rg is required by audit-v6-usage.sh")
-        script = ROOT / "skills" / "wow-migrate" / "scripts" / "audit-v6-usage.sh"
-        missing_target = subprocess.run(
-            [str(script)],
-            cwd=self.root,
-            check=False,
-            capture_output=True,
-            text=True,
-        )
-        self.assertEqual(2, missing_target.returncode)
-        self.assertIn("expected exactly one target application root", missing_target.stderr)
-
-        repository = self.root / "multi-service"
-        fixture = repository / "skills" / "example" / "evals" / "a47-migrate-source-marker-only"
-        fixture.mkdir(parents=True)
-        (repository / "build.gradle.kts").write_text(
-            'dependencies { implementation("me.ahoo.wow:wow-spring-boot-starter:8.16.3") }\n',
-            encoding="utf-8",
-        )
-        (fixture / "build.gradle.kts").write_text(
-            'dependencies { implementation("me.ahoo.wow:wow-spring-boot-starter:6.21.5") }\n',
-            encoding="utf-8",
-        )
-        result = subprocess.run(
-            [str(script), str(repository)],
-            check=False,
-            capture_output=True,
-            text=True,
-        )
-        self.assertEqual(0, result.returncode, result.stderr)
-        self.assertIn("8.16.3", result.stdout)
-        self.assertNotIn("6.21.5", result.stdout)
-
-        fixture_result = subprocess.run(
-            [str(script), str(fixture)],
-            check=False,
-            capture_output=True,
-            text=True,
-        )
-        self.assertEqual(0, fixture_result.returncode, fixture_result.stderr)
-        self.assertIn("6.21.5", fixture_result.stdout)
 
 
 if __name__ == "__main__":

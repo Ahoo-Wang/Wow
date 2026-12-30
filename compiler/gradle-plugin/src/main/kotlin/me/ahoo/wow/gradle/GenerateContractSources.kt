@@ -81,12 +81,14 @@ internal abstract class GenerateContractSources @Inject constructor(
 
     /** One work item: the sources of [contract] into [outputDirectory], its views' list into [resourcesDirectory]. */
     internal fun submit(queue: WorkQueue) {
-        queue.submit(ManifestToolsWork.GenerateContractSources::class.java) { parameters ->
-            parameters.contracts.from(contract)
-            parameters.contractPackages.from(contractPackages)
-            parameters.classpath.from(classpath)
-            parameters.output.set(outputDirectory)
-            parameters.resources.set(resourcesDirectory)
-        }
+        ManifestToolsWork.submit(
+            queue,
+            "generateContractSources",
+            contract,
+            contractPackages,
+            classpath,
+            outputDirectory,
+            resourcesDirectory,
+        )
     }
 }

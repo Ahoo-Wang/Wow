@@ -16,6 +16,7 @@ package me.ahoo.wow.manifest.tools.generate
 import com.fasterxml.jackson.annotation.JsonRawValue
 import me.ahoo.wow.manifest.tools.model.DescribedClass
 import me.ahoo.wow.manifest.tools.model.DescribedMember
+import me.ahoo.wow.manifest.tools.model.JacksonReads
 import me.ahoo.wow.manifest.tools.model.ValueMember
 import me.ahoo.wow.manifest.tools.model.WrittenShapes
 import me.ahoo.wow.manifest.tools.schema.PolymorphicTypes
@@ -247,14 +248,7 @@ internal object SchemaGuards {
     private fun isJackson2Tree(rawClass: Class<*>): Boolean =
         generateSequence(rawClass) { it.superclass }.any { it.name == WrittenShapes.JACKSON_2_TREE }
 
-    fun hasOwnSerializer(rawClass: Class<*>): Boolean {
-        val config = Json.mapper.serializationConfig()
-        val annotations = config.classIntrospectorInstance()
-            .introspectClassAnnotations(Json.mapper.typeFactory.constructType(rawClass))
-        val introspector = config.annotationIntrospector
-        return introspector.findSerializer(config, annotations) != null ||
-            introspector.findSerializationConverter(config, annotations) != null
-    }
+    fun hasOwnSerializer(rawClass: Class<*>): Boolean = JacksonReads.hasOwnSerializer(Json.mapper, rawClass)
 
     private fun hasOwnSerializer(accessor: AnnotatedMember): Boolean {
         val serialize = accessor.getAnnotation(JsonSerialize::class.java)
@@ -269,8 +263,7 @@ internal object SchemaGuards {
 
     fun hasObjectIdentity(rawClass: Class<*>): Boolean {
         val config = Json.mapper.serializationConfig()
-        val annotations = config.classIntrospectorInstance()
-            .introspectClassAnnotations(Json.mapper.typeFactory.constructType(rawClass))
+        val annotations = JacksonReads.annotationsOf(config, rawClass)
         return config.annotationIntrospector.findObjectIdInfo(config, annotations) != null
     }
 

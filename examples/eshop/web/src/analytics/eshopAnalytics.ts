@@ -21,6 +21,7 @@ import {
 } from "@ahoo-wang/wow-view-engine/ui";
 import { WowViewStore } from "@ahoo-wang/wow-view-store";
 import type { ShopClients } from "@/shop/clients";
+import { SameRequests, shipSlot } from "@/shop/sameRequest";
 import type { User } from "@/shop/session";
 
 /** Maps eShop session roles to view-engine interaction presets. */
@@ -43,6 +44,7 @@ function datasetRoute(datasetId: string, instanceId: string | null): string {
 export function createEshopAnalyticsApp(
   user: User,
   clients: ShopClients,
+  requests: SameRequests = new SameRequests(),
 ): WowViewApp {
   return createWowViewApp({
     fetcher: clients.fetcher,
@@ -68,8 +70,12 @@ export function createEshopAnalyticsApp(
             available: (row) =>
               row.data.status === "PAID" || "Only paid orders can be shipped.",
             confirm: { title: "Ship {count} order(s)?", action: "Ship" },
-            run: (row) =>
-              clients.ordering.order.commands.shipOrder(String(row.key)),
+            run: (row) => {
+              const id = String(row.key);
+              return requests.send(shipSlot(id), {}, (requestId) =>
+                clients.ordering.order.commands.shipOrder(id, {}, { requestId }),
+              );
+            },
           },
         ]),
       }),

@@ -17,12 +17,12 @@ import me.ahoo.wow.manifest.EventManifest
 import me.ahoo.wow.manifest.Manifest
 import me.ahoo.wow.manifest.Schemas
 import me.ahoo.wow.manifest.tools.Changes
+import me.ahoo.wow.manifest.tools.EntryResources
 import me.ahoo.wow.manifest.tools.schema.SchemaShapes
 import tools.jackson.core.JacksonException
 import tools.jackson.module.kotlin.jacksonObjectMapper
 import java.io.File
 import java.io.InputStream
-import java.util.zip.ZipFile
 
 /**
  * The earliest revision a typed consumer on the JVM with the service's api reads of each of its events, keyed
@@ -86,28 +86,10 @@ internal object EventUpgrades {
     fun onClasspath(classpath: List<File>): Map<String, Int> {
         val floors = linkedMapOf<String, Int>()
         classpath.forEach { entry ->
-            resources(entry) { source, input -> parse(source, input).forEach(floors::putIfAbsent) }
+            EntryResources.json(entry, Manifest.EVENT_UPGRADES_DIRECTORY, ::parse)
+                .forEach { listed -> listed.forEach(floors::putIfAbsent) }
         }
         return floors
-    }
-
-    private fun resources(entry: File, each: (String, InputStream) -> Unit) {
-        val directory = Manifest.EVENT_UPGRADES_DIRECTORY
-        when {
-            entry.isDirectory -> File(entry, directory).walkTopDown()
-                .filter { it.isFile && it.name.endsWith(JSON) }
-                .sortedBy { it.invariantSeparatorsPath }
-                .forEach { file -> file.inputStream().use { each(file.path, it) } }
-
-            entry.isFile && entry.name.endsWith(".jar") -> ZipFile(entry).use { jar ->
-                jar.entries().asSequence()
-                    .filter { !it.isDirectory && it.name.startsWith("$directory/") && it.name.endsWith(JSON) }
-                    .sortedBy { it.name }
-                    .forEach { resource ->
-                        jar.getInputStream(resource).use { each("${entry.path}!/${resource.name}", it) }
-                    }
-            }
-        }
     }
 
     private fun parse(source: String, input: InputStream): Map<String, Int> {
@@ -133,8 +115,6 @@ internal object EventUpgrades {
         is Long -> value.takeIf { it <= Int.MAX_VALUE }?.toInt()
         else -> null
     }?.takeIf { it >= 1 }
-
-    private const val JSON = ".json"
 }
 
 /**

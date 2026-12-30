@@ -37,6 +37,7 @@ import {
 } from "@/components/ui/table";
 import { nameOf, useProductNames } from "@/shop/catalog";
 import { ProblemAlert, problemOf } from "@/shop/problems";
+import { shipSlot } from "@/shop/sameRequest";
 import { useSession } from "@/shop/session";
 import { money, useLoad, useTitle } from "@/shop/useLoad";
 import { OrderStatus } from "./OrdersPage";
@@ -56,7 +57,7 @@ function stockOf(state: OrderState, productId: string): string {
 export function OrderPage() {
   const { id = "" } = useParams();
   useTitle(`Order ${id}`);
-  const { user, clients } = useSession();
+  const { user, clients, requests } = useSession();
   const [order, reload] = useLoad(
     (signal) => clients.ordering.order.state.get(id, { signal }),
     `order:${user.id}:${id}`,
@@ -79,7 +80,9 @@ export function OrderPage() {
     setProblem(undefined);
     setShipping(true);
     try {
-      await clients.ordering.order.commands.shipOrder(id);
+      await requests.send(shipSlot(id), {}, (requestId) =>
+        clients.ordering.order.commands.shipOrder(id, {}, { requestId }),
+      );
     } catch (error) {
       setProblem(error);
     } finally {

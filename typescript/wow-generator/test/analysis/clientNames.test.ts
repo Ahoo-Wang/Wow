@@ -11,8 +11,14 @@
  * limitations under the License.
  */
 
+import type { Operation } from '@ahoo-wang/fetcher-openapi';
 import { describe, expect, it } from 'vitest';
 import { resolveMethodName } from '../../src/analysis/clientNames';
+
+/** An operation of the document, given what its name is read from. */
+function operation(members: Record<string, string>): Operation {
+  return { responses: {}, ...members };
+}
 
 describe('client names', () => {
   describe('resolveMethodName', () => {
@@ -28,39 +34,39 @@ describe('client names', () => {
       ['1st-step', '_1stStep'],
       ['thing.toJSON', 'toJson'],
     ])('names %s %s', (operationId, methodName) => {
-      expect(resolveMethodName({ operationId } as any)).toBe(methodName);
+      expect(resolveMethodName(operation({ operationId }))).toBe(methodName);
     });
 
     it('prefers the configured name, then x-fetcher-method', () => {
-      const operation = {
+      const named = operation({
         'x-fetcher-method': 'customMethod',
         operationId: 'user.getProfile',
-      };
-      expect(resolveMethodName(operation as any)).toBe('customMethod');
-      expect(resolveMethodName(operation as any, 'configured')).toBe(
-        'configured',
-      );
+      });
+      expect(resolveMethodName(named)).toBe('customMethod');
+      expect(resolveMethodName(named, 'configured')).toBe('configured');
     });
 
     it('accepts a reserved word, which may name a method', () => {
-      expect(resolveMethodName({ 'x-fetcher-method': 'delete' } as any)).toBe(
-        'delete',
-      );
+      expect(
+        resolveMethodName(operation({ 'x-fetcher-method': 'delete' })),
+      ).toBe('delete');
     });
 
     it('rejects an explicit name that is not a method name', () => {
       expect(() =>
-        resolveMethodName({
-          operationId: 'users.list',
-          'x-fetcher-method': 'list users',
-        } as any),
+        resolveMethodName(
+          operation({
+            operationId: 'users.list',
+            'x-fetcher-method': 'list users',
+          }),
+        ),
       ).toThrow(
         'x-fetcher-method of users.list is "list users", which is not a valid method name.',
       );
     });
 
     it('returns undefined without an operationId', () => {
-      expect(resolveMethodName({} as any)).toBeUndefined();
+      expect(resolveMethodName(operation({}))).toBeUndefined();
     });
   });
 });

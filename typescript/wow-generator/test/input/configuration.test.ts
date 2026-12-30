@@ -19,11 +19,12 @@ import {
   resolveConfiguration,
 } from '../../src/input/configuration';
 import { loadResource } from '../../src/input/resources';
+import type * as resources from '../../src/input/resources';
 import { GeneratorError } from '../../src/api/errors';
 import type { Logger } from '../../src/api/logger';
 
 vi.mock('../../src/input/resources', async importOriginal => ({
-  ...(await importOriginal<typeof import('../../src/input/resources')>()),
+  ...(await importOriginal<typeof resources>()),
   loadResource: vi.fn(),
 }));
 

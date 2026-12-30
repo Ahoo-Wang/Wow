@@ -58,10 +58,6 @@ internal abstract class GenerateHelmValues @Inject constructor(private val worke
     }
 
     internal fun submit(queue: WorkQueue) {
-        queue.submit(ManifestToolsWork.GenerateHelmValues::class.java) { parameters ->
-            parameters.manifest.set(manifestFile)
-            parameters.classpath.from(classpath)
-            parameters.output.set(outputFile)
-        }
+        ManifestToolsWork.submit(queue, "generateHelmValues", manifestFile, classpath, outputFile, warn = true)
     }
 }

@@ -13,22 +13,22 @@
 
 package me.ahoo.wow.gradle
 
-import org.gradle.api.file.ConfigurableFileCollection
-import org.gradle.api.file.DirectoryProperty
-import org.gradle.api.file.RegularFileProperty
+import org.gradle.api.file.FileCollection
+import org.gradle.api.file.FileSystemLocation
 import org.gradle.api.logging.Logging
-import org.gradle.api.provider.MapProperty
 import org.gradle.api.provider.Property
+import org.gradle.api.provider.Provider
 import org.gradle.workers.WorkAction
 import org.gradle.workers.WorkParameters
-import java.io.File
+import org.gradle.workers.WorkQueue
+import java.io.Serializable
 import java.lang.reflect.InvocationTargetException
 import java.util.function.Consumer
 
 /**
  * The work the plugin hands to its isolated workers. The tools (`wow-manifest-tools`: `me.ahoo.wow.manifest.tools.ManifestTools`,
- * with Jackson and the kernel) are on the worker's class path only, never on the plugin's, so these actions
- * reach them by name, from their own class loader, and pass JDK types only.
+ * with Jackson and the kernel) are on the worker's class path only, never on the plugin's, so a work item names the
+ * tool it calls ([Call]), reaches it from its own class loader, and passes JDK types only.
  */
 internal object ManifestToolsWork {
     const val TOOLS = "me.ahoo.wow.manifest.tools.ManifestTools"
@@ -44,269 +44,61 @@ internal object ManifestToolsWork {
     }
 
     /**
-     * What the tools tell of a peer contract they read leniently (a value of a newer Wow left out), or of a state's
-     * class they could not probe, as a JDK type the worker's class loader shares: each a warning of the build's log,
-     * under [action]'s name.
+     * Submits one call of the tool [method] to [queue], with [arguments] in the tool's order: a task's own properties
+     * (`null` for one that has no value) or plain values. With [warn], the tool takes a last argument, which hears
+     * what it warns of. The items of a queue run side by side, so one that needs what another writes is submitted
+     * after [WorkQueue.await].
      */
-    private fun warnings(action: Class<*>): Consumer<String> {
-        val logger = Logging.getLogger(action)
-        return Consumer { logger.warn(it) }
-    }
-
-    /** Validates and writes an api module's `META-INF/wow/schema-overrides.json` (`ManifestTools.writeSchemaOverrides`). */
-    abstract class WriteSchemaOverrides : WorkAction<WriteSchemaOverrides.Parameters> {
-        interface Parameters : WorkParameters {
-            val schemaOverrides: MapProperty<String, String>
-            val output: DirectoryProperty
-        }
-
-        override fun execute() {
-            call(
-                javaClass.classLoader,
-                "writeSchemaOverrides",
-                parameters.schemaOverrides.get(),
-                parameters.output.get().asFile,
-            )
+    fun submit(queue: WorkQueue, method: String, vararg arguments: Any?, warn: Boolean = false) {
+        val values = arguments.mapTo(ArrayList<Any?>()) { jdkValue(it) }
+        queue.submit(Call::class.java) { parameters ->
+            parameters.method.set(method)
+            parameters.arguments.set(Arguments(values))
+            parameters.warn.set(warn)
         }
     }
 
-    /** Completes one fragment of the compiler with the schemas of the module's classes. */
-    abstract class CompleteFragment : WorkAction<CompleteFragment.Parameters> {
-        interface Parameters : WorkParameters {
-            val fragment: RegularFileProperty
-            val output: RegularFileProperty
-            val schemaOverrides: MapProperty<String, String>
-        }
+    /** [argument] as the tools take it: they know no Gradle type, and a worker no collection of Gradle's libraries. */
+    private fun jdkValue(argument: Any?): Any? = when (argument) {
+        is Provider<*> -> jdkValue(argument.orNull)
+        is FileSystemLocation -> argument.asFile
+        is FileCollection -> ArrayList<Any?>(argument.files)
+        is Collection<*> -> ArrayList<Any?>(argument)
+        is Map<*, *> -> LinkedHashMap<Any?, Any?>(argument)
+        else -> argument
+    }
 
-        override fun execute() {
-            call(
-                javaClass.classLoader,
-                "completeFragment",
-                parameters.fragment.get().asFile,
-                parameters.output.get().asFile,
-                parameters.schemaOverrides.get(),
-                warnings(javaClass),
-            )
+    /** The arguments of a [Call] as one value, since a `ListProperty` takes no `null`. */
+    class Arguments(val values: ArrayList<Any?>) : Serializable {
+        private companion object {
+            private const val serialVersionUID: Long = 1L
         }
     }
 
-    /** Merges the fragments of a class path into the service's Manifest. */
-    abstract class Merge : WorkAction<Merge.Parameters> {
+    /** One call of a tool, in a worker. */
+    abstract class Call : WorkAction<Call.Parameters> {
         interface Parameters : WorkParameters {
-            val classpath: ConfigurableFileCollection
-            val owners: MapProperty<String, String>
-            val serviceName: Property<String>
-            val defaultServiceName: Property<String>
-            val serviceVersion: Property<String>
-            val output: RegularFileProperty
-
-            /** Where the service the merged Manifest names goes (`META-INF/wow/service.json`), when set. */
-            val serviceBuild: RegularFileProperty
+            val method: Property<String>
+            val arguments: Property<Arguments>
+            val warn: Property<Boolean>
         }
 
         override fun execute() {
-            call(
-                javaClass.classLoader,
-                "merge",
-                parameters.classpath.files.toList<File>(),
-                parameters.owners.get(),
-                parameters.serviceName.orNull,
-                parameters.defaultServiceName.get(),
-                parameters.serviceVersion.orNull,
-                parameters.output.get().asFile,
-                warnings(Merge::class.java),
-            )
-            parameters.serviceBuild.orNull?.let { serviceBuild ->
-                call(javaClass.classLoader, "writeServiceBuild", parameters.output.get().asFile, serviceBuild.asFile)
+            val arguments = ArrayList<Any?>(parameters.arguments.get().values)
+            if (parameters.warn.get()) {
+                arguments.add(warnings())
             }
-        }
-    }
-
-    /** Writes a domain module's peer contract (`ManifestTools.generateContract`). */
-    abstract class GenerateContract : WorkAction<GenerateContract.Parameters> {
-        interface Parameters : WorkParameters {
-            val fragments: ConfigurableFileCollection
-            val service: Property<String>
-            val contractPackage: Property<String>
-            val module: Property<String>
-            val unpaired: MapProperty<String, String>
-            val peerClasspath: ConfigurableFileCollection
-            val output: RegularFileProperty
-            val packages: RegularFileProperty
+            call(javaClass.classLoader, parameters.method.get(), *arguments.toTypedArray())
         }
 
-        override fun execute() {
-            call(
-                javaClass.classLoader,
-                "generateContract",
-                parameters.fragments.files.toList<File>(),
-                parameters.service.orNull,
-                parameters.contractPackage.orNull,
-                parameters.module.get(),
-                parameters.unpaired.get(),
-                parameters.output.get().asFile,
-                parameters.packages.get().asFile,
-                parameters.peerClasspath.files.toList<File>(),
-                warnings(GenerateContract::class.java),
-            )
-        }
-    }
-
-    /** Assembles the contract an api module's jar carries (`ManifestTools.assembleContract`). */
-    abstract class AssembleContract : WorkAction<AssembleContract.Parameters> {
-        interface Parameters : WorkParameters {
-            val contracts: ConfigurableFileCollection
-            val owners: MapProperty<String, String>
-            val classes: ConfigurableFileCollection
-            val owner: Property<String>
-            val output: DirectoryProperty
-        }
-
-        override fun execute() {
-            call(
-                javaClass.classLoader,
-                "assembleContract",
-                parameters.contracts.files.toList<File>(),
-                parameters.owners.get(),
-                parameters.classes.files.toList<File>(),
-                parameters.owner.get(),
-                parameters.output.get().asFile,
-            )
-        }
-    }
-
-    /** Writes the OpenAPI document of the service's merged Manifest (`ManifestTools.generateOpenApi`). */
-    abstract class GenerateOpenApi : WorkAction<GenerateOpenApi.Parameters> {
-        interface Parameters : WorkParameters {
-            val manifest: RegularFileProperty
-            val output: RegularFileProperty
-        }
-
-        override fun execute() {
-            call(
-                javaClass.classLoader,
-                "generateOpenApi",
-                parameters.manifest.get().asFile,
-                parameters.output.get().asFile
-            )
-        }
-    }
-
-    /** Writes the `wow-service` chart's values the service's build knows (`ManifestTools.generateHelmValues`). */
-    abstract class GenerateHelmValues : WorkAction<GenerateHelmValues.Parameters> {
-        interface Parameters : WorkParameters {
-            val manifest: RegularFileProperty
-            val classpath: ConfigurableFileCollection
-            val output: RegularFileProperty
-        }
-
-        override fun execute() {
-            call(
-                javaClass.classLoader,
-                "generateHelmValues",
-                parameters.manifest.get().asFile,
-                parameters.classpath.files.toList<File>(),
-                parameters.output.get().asFile,
-                warnings(GenerateHelmValues::class.java),
-            )
-        }
-    }
-
-    /** Generates the Kotlin sources of an api module's contract (`ManifestTools.generateContractSources`). */
-    abstract class GenerateContractSources : WorkAction<GenerateContractSources.Parameters> {
-        interface Parameters : WorkParameters {
-            val contracts: ConfigurableFileCollection
-            val contractPackages: ConfigurableFileCollection
-            val classpath: ConfigurableFileCollection
-            val output: DirectoryProperty
-            val resources: DirectoryProperty
-        }
-
-        override fun execute() {
-            call(
-                javaClass.classLoader,
-                "generateContractSources",
-                parameters.contracts.files.toList<File>(),
-                parameters.contractPackages.files.toList<File>(),
-                parameters.classpath.files.toList<File>(),
-                parameters.output.get().asFile,
-                parameters.resources.get().asFile,
-            )
-        }
-    }
-
-    /** Compares the service's Manifest with its baseline: fails on none (writing the initial baseline first when auto-initializing locally), on a breaking change and on a stale one. */
-    abstract class CheckCompatibility : WorkAction<CheckCompatibility.Parameters> {
-        interface Parameters : WorkParameters {
-            val baseline: RegularFileProperty
-            val manifest: RegularFileProperty
-            val report: RegularFileProperty
-            val owner: Property<String>
-            val classpath: ConfigurableFileCollection
-            val autoInitializeBaseline: Property<Boolean>
-        }
-
-        override fun execute() {
-            val baselineFile = parameters.baseline.get().asFile
-            val manifestFile = parameters.manifest.get().asFile
-            val reportFile = parameters.report.get().asFile
-            val owner = parameters.owner.get()
-            val classpath = parameters.classpath.files.toList<File>()
-            if (parameters.autoInitializeBaseline.getOrElse(false) && !baselineFile.exists()) {
-                call(
-                    javaClass.classLoader,
-                    "recordBaseline",
-                    manifestFile,
-                    baselineFile,
-                    false,
-                    reportFile,
-                    owner,
-                    classpath,
-                    false,
-                    warnings(CheckCompatibility::class.java),
-                )
-                error(
-                    "$owner had no Manifest baseline: wrote the initial baseline to ${baselineFile.absolutePath}. " +
-                        "Review it, commit it, and run the build again.",
-                )
-            }
-            call(
-                javaClass.classLoader,
-                "checkCompatibility",
-                baselineFile,
-                manifestFile,
-                reportFile,
-                owner,
-                classpath,
-            )
-        }
-    }
-
-    /** Records the service's Manifest as its baseline, on its compatibility line, without its version. */
-    abstract class RecordBaseline : WorkAction<RecordBaseline.Parameters> {
-        interface Parameters : WorkParameters {
-            val manifest: RegularFileProperty
-            val baseline: RegularFileProperty
-            val allowBreaking: Property<Boolean>
-            val discardHistory: Property<Boolean>
-            val report: RegularFileProperty
-            val owner: Property<String>
-            val classpath: ConfigurableFileCollection
-        }
-
-        override fun execute() {
-            call(
-                javaClass.classLoader,
-                "recordBaseline",
-                parameters.manifest.get().asFile,
-                parameters.baseline.get().asFile,
-                parameters.allowBreaking.get(),
-                parameters.report.get().asFile,
-                parameters.owner.get(),
-                parameters.classpath.files.toList<File>(),
-                parameters.discardHistory.get(),
-                warnings(RecordBaseline::class.java),
-            )
+        /**
+         * What the tools tell of a peer contract they read leniently (a value of a newer Wow left out), or of a
+         * state's class they could not probe, as a JDK type the worker's class loader shares: each a warning of the
+         * build's log.
+         */
+        private fun warnings(): Consumer<String> {
+            val logger = Logging.getLogger(Call::class.java)
+            return Consumer { logger.warn(it) }
         }
     }
 }

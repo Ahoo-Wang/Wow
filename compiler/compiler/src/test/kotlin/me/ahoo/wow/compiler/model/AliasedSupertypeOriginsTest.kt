@@ -204,6 +204,44 @@ class AliasedSupertypeOriginsTest {
     }
 
     @Test
+    fun `every alias a supertype is written through is an origin, one of its type arguments too, and nothing else`() {
+        fun file(name: String, declaration: String) = source("$name.kt", "package sample\n\n$declaration\n")
+        val chained = listOf(
+            sources.first(),
+            source(
+                "Cart.kt",
+                """
+                package sample
+
+                import me.ahoo.wow.api.annotation.AggregateId
+                import me.ahoo.wow.api.annotation.AggregateRoot
+                import me.ahoo.wow.api.annotation.CreateAggregate
+
+                @CreateAggregate data class OpenCart(@AggregateId val id: String)
+                data class CartOpened(val id: String)
+
+                @AggregateRoot
+                class Cart(private val state: CartState) {
+                    fun onCommand(command: OpenCart): CartOpened = CartOpened(command.id)
+                }
+                """,
+            ),
+            file("CartState", "class CartState : OuterBase() {\n    fun onSourcing(event: CartOpened) = Unit\n}"),
+            file("OuterBase", "typealias OuterBase = InnerBase"),
+            file("InnerBase", "typealias InnerBase = Keyed<KeyAlias>"),
+            file("Keyed", "abstract class Keyed<K>"),
+            file("KeyAlias", "typealias KeyAlias = Key"),
+            // The query fields read no property of a key.
+            file("Key", "class Key(val code: String)"),
+            file("Unrelated", "class Unrelated(val note: String)"),
+        )
+        val recorded = compileOrigins(chained)
+        val hierarchy = arrayOf("Cart.kt", "CartState.kt", "OuterBase.kt", "InnerBase.kt", "Keyed.kt", "KeyAlias.kt")
+        recorded.getValue("CartStateProperties").assert().containsExactlyInAnyOrder(*hierarchy)
+        recorded.getValue("CartModel").assert().contains(*hierarchy)
+    }
+
+    @Test
     fun `state access declares aliased supertypes, type aliases, value classes, and enums as origins`() {
         val recorded = compileOrigins(accessSources)
         recorded.getValue("OrderStateAccess").assert().contains(

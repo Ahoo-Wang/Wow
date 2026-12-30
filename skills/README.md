@@ -32,7 +32,7 @@ Wow 框架仓库自身一律不激活，例外只有两处：
 插件 `ahoo-wow-skills`（`plugins.json`）包含这七个 Skill。两种安装方式：
 
 1. **从 Ahoo Skills Hub 安装插件** `ahoo-wow-skills`，用所用 Agent 的插件命令。Hub 负责同步、生成和验证插件产物；Wow 仓库拥有并维护 Skill 内容。
-2. **直接拷贝**：把本目录下七个 Skill 目录（每个含 `SKILL.md`、`agents/`、`references/`，以及有的 `assets/`、`scripts/`）从精确的 Wow tag 拷到 Agent 的 Skills 目录，例如项目里的 `.claude/skills/<skill>/`。`evals/` 是维护用例，不需要拷贝。
+2. **直接拷贝**：把本目录下七个 Skill 目录（每个含 `SKILL.md`、`agents/`、`references/`，以及有的 `assets/`）从精确的 Wow tag 拷到 Agent 的 Skills 目录，例如项目里的 `.claude/skills/<skill>/`。`evals/` 是维护用例，不需要拷贝。
 
 安装后的 Skill 只依赖各自目录里的内容，不依赖仓库根目录的脚本。插件版本与框架版本独立；升级后刷新或重新安装插件，再确认七个 Skill 都能被发现。9.x 应用安装 `v9` 分支上的插件。
 

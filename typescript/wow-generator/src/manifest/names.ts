@@ -41,7 +41,6 @@ const CLIENT_NAMES = [
   'EventQueryClient',
   'Hop',
   'LifecycleCommands',
-  'MANIFEST_FORMAT',
   'NoAccess',
   'OwnStateClient',
   'RoutingManifest',

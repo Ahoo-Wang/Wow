@@ -121,7 +121,7 @@ internal object DeclaredTypeSamples {
     private fun populateAssignable(
         base: Sample,
         current: Any?,
-        assignable: Assignable,
+        assignable: HeldMember,
         internalName: String,
         propType: JavaType,
         propMember: AnnotatedMember?,
@@ -559,7 +559,7 @@ internal object DeclaredTypeSamples {
             ?: DeclaredTypeVariants.rebuildJavaWith(ownerType, internalName, value)
     }
 
-    private fun assignProperty(assignable: Assignable, owner: Any, value: Any): Any? =
+    private fun assignProperty(assignable: HeldMember, owner: Any, value: Any): Any? =
         assignable.snapshotSlot?.let { slot -> attempt { slot.write(owner, value) }?.let { owner } }
 
     fun rebuildKotlinWith(ownerType: JavaType, internalName: String, value: Any): Any? =

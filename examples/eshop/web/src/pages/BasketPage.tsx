@@ -13,13 +13,8 @@
 
 import { useEffect, useRef, useState } from "react";
 import { Link } from "react-router";
-import {
-  mayHaveCommitted,
-  requestIdOf,
-  settlesCommand,
-} from "@ahoo-wang/wow-client";
 import { MinusIcon, PlusIcon, Trash2Icon } from "lucide-react";
-import type { BasketItem } from "@/generated/basket/eshop-basket";
+import type { BasketItem, BasketState } from "@/generated/basket/eshop-basket";
 import { Button } from "@/components/ui/button";
 import {
   Card,
@@ -47,8 +42,9 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { nameOf, useProductNames } from "@/shop/catalog";
-import { checkout, type CheckoutProgress } from "@/shop/checkout";
+import { checkoutOnce, type CheckoutProgress } from "@/shop/checkout";
 import { ProblemAlert } from "@/shop/problems";
+import { basketItemSlot, CHECKOUT_SLOT } from "@/shop/sameRequest";
 import { useSession } from "@/shop/session";
 import { money, moneySum, useLoad, useTitle } from "@/shop/useLoad";
 import { CheckoutSteps } from "./CheckoutSteps";
@@ -61,23 +57,26 @@ const ENDED_ORDER_MAX_ERRORS = 3;
 /** The buyer's basket: its items, their quantities, and the checkout with its progress. */
 export function BasketPage() {
   useTitle("Basket");
-  const { user, clients, basketChanged } = useSession();
+  const { user, clients, requests, basketChanged } = useSession();
   const [basket, reload] = useLoad(
     // A basket nobody has added to yet does not exist: it reads as empty.
-    async (signal): Promise<BasketItem[]> =>
-      (await clients.basket.basket.state.findOwn({ signal }))?.state.items ?? [],
+    async (signal): Promise<BasketState> => {
+      const state = (await clients.basket.basket.state.findOwn({ signal }))?.state;
+      return { checkouts: state?.checkouts ?? 0, items: state?.items ?? [] };
+    },
     `basket:${user.id}`,
   );
-  const items = basket.status === "loaded" ? basket.value : [];
+  const items = basket.status === "loaded" ? basket.value.items : [];
   const { names, read: namesRead, retry: retryNames } = useProductNames(
     items.map((item) => item.productId),
   );
   const [problem, setProblem] = useState<unknown>();
   const [progress, setProgress] = useState<CheckoutProgress>();
-  // The request id of a checkout whose outcome is unknown: its answer or its
-  // stream was lost, so the checkout may have committed.
-  const [unknownCheckout, setUnknownCheckout] = useState<string>();
   const [sending, setSending] = useState(false);
+  const checkingOut = sending && progress !== undefined && !progress.done;
+  // A checkout whose outcome is unknown, this page's or one the buyer left the
+  // page during: its answer or its stream was lost, so it may have committed.
+  const unknownCheckout = !checkingOut && requests.isOpen(CHECKOUT_SLOT);
   // A change is held from its press until the basket read after it shows it:
   // each control sends a quantity computed from the row it is in.
   const busy = sending || (basket.status === "loaded" && basket.refreshing === true);
@@ -189,66 +188,47 @@ export function BasketPage() {
   function changeQuantity(item: BasketItem, quantity: number) {
     if (busy) return;
     if (quantity === 0) basketTitle.current?.focus();
+    const { productId } = item;
+    const commands = clients.basket.basket.commands;
     return act(() =>
-      quantity === 0
-        ? clients.basket.basket.commands.removeBasketItemOwn({
-            productId: item.productId,
-          })
-        : clients.basket.basket.commands.changeBasketItemQuantityOwn({
-            productId: item.productId,
-            quantity,
-          }),
+      requests.send(basketItemSlot(productId), { productId, quantity }, (requestId) =>
+        quantity === 0
+          ? commands.removeBasketItemOwn({ productId }, { requestId })
+          : commands.changeBasketItemQuantityOwn({ productId, quantity }, { requestId }),
+      ),
     );
   }
 
   /**
-   * Checks the basket out; `requestId`, a checkout's whose outcome is
-   * unknown, sends it again as the same request, answered as the duplicate
-   * of the first if that one committed.
+   * Checks the basket out. While the outcome of a checkout is unknown, the
+   * same basket again is the same request, answered as the duplicate of the
+   * first if that one committed; `again` sends that request whatever the
+   * basket holds by now.
    */
-  function checkOut(requestId?: string) {
+  function checkOut(again = false) {
     if (busy) return;
     checkoutController.current?.abort();
     const controller = new AbortController();
     checkoutController.current = controller;
     const { signal } = controller;
     setProgress({ results: [], done: false });
-    setUnknownCheckout(undefined);
     let reached: CheckoutProgress | undefined;
     return act(async () => {
       try {
-        const { failure, results } = await checkout(
+        await checkoutOnce(
           clients,
+          requests,
+          again || basket.status !== "loaded" ? undefined : basket.value,
           (next) => {
             reached = next;
             if (!signal.aborted) setProgress(next);
           },
           signal,
-          requestId,
         );
-        // A stream's last result may leave the outcome unknown too: its own,
-        // or, sent again, that of the checkout before, unless one of the
-        // results settled it, the checkout's commit among them.
-        if (
-          failure &&
-          (requestId !== undefined || mayHaveCommitted(failure)) &&
-          !results.some(settlesCommand)
-        )
-          setUnknownCheckout(requestId ?? failure.requestId);
       } catch (error) {
         if (signal.aborted) return;
-        const sent = requestIdOf(error);
-        // Hops were reached and then the stream was lost: what was reached
-        // stays, and the same request can be sent again. So can one lost
-        // before its first hop, and one sent again until an answer settles
-        // it: a gateway's, or a refusal at admission, says nothing of the
-        // checkout before.
-        const unknown =
-          reached !== undefined ||
-          mayHaveCommitted(error) ||
-          (requestId !== undefined && !settlesCommand(error));
+        // Hops were reached and then the stream was lost: what was reached stays.
         setProgress(reached && { ...reached, done: true });
-        if (unknown) setUnknownCheckout(requestId ?? sent);
         throw error;
       } finally {
         if (checkoutController.current === controller) {
@@ -405,15 +385,15 @@ export function BasketPage() {
               disabled={items.length === 0}
               aria-disabled={busy}
             >
-              {busy && progress && !progress.done && (
+              {checkingOut && (
                 <Spinner data-icon="inline-start" />
               )}
               Check out
             </Button>
-            {unknownCheckout !== undefined && (
+            {unknownCheckout && (
               <Button
                 variant="outline"
-                onClick={() => checkOut(unknownCheckout)}
+                onClick={() => checkOut(true)}
                 aria-disabled={busy}
               >
                 Check out again as the same request

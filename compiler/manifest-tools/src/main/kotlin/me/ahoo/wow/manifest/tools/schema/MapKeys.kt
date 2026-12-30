@@ -15,6 +15,7 @@ package me.ahoo.wow.manifest.tools.schema
 import me.ahoo.wow.api.query.annotation.Sensitive
 import me.ahoo.wow.manifest.tools.model.DescribedMember
 import me.ahoo.wow.manifest.tools.model.KotlinMembers
+import me.ahoo.wow.manifest.tools.model.OverriddenMembers
 import me.ahoo.wow.manifest.tools.model.ValueMember
 import me.ahoo.wow.manifest.tools.model.WrittenShapes
 import me.ahoo.wow.spi.json.StateJson
@@ -133,7 +134,7 @@ internal object MapKeys {
         .any { it.keyUsing.java != ValueSerializer.None::class.java }
 
     /** Whether [type] says how it is written as a key: a `@JsonKey` member, or its class's key serializer. */
-    fun isKeyedByAuthor(type: Class<*>): Boolean = keyMemberOf(type) != null || ValueMember.supertypesOf(type).any {
+    fun isKeyedByAuthor(type: Class<*>): Boolean = keyMemberOf(type) != null || OverriddenMembers.hierarchy(type).any {
         it.getAnnotation(JsonSerialize::class.java)?.keyUsing?.java.let { serializer ->
             serializer != null && serializer != ValueSerializer.None::class.java
         }

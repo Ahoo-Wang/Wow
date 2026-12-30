@@ -89,14 +89,22 @@ internal abstract class MergeManifest @Inject constructor(private val workers: W
     }
 
     internal fun submit(queue: WorkQueue) {
-        queue.submit(ManifestToolsWork.Merge::class.java) { parameters ->
-            parameters.classpath.from(classpath)
-            parameters.owners.set(owners)
-            parameters.serviceName.set(serviceName)
-            parameters.defaultServiceName.set(defaultServiceName)
-            parameters.serviceVersion.set(serviceVersion)
-            parameters.output.set(outputFile)
-            parameters.serviceBuild.set(serviceResources.file(ServiceRole.SERVICE_RESOURCE))
+        ManifestToolsWork.submit(
+            queue,
+            "merge",
+            classpath,
+            owners,
+            serviceName,
+            defaultServiceName,
+            serviceVersion,
+            outputFile,
+            warn = true,
+        )
+        if (serviceResources.isPresent) {
+            // It reads the service from the Manifest merged above.
+            queue.await()
+            val service = serviceResources.file(ServiceRole.SERVICE_RESOURCE)
+            ManifestToolsWork.submit(queue, "writeServiceBuild", outputFile, service)
         }
     }
 }

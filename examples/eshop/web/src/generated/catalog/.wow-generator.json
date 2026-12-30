@@ -12,7 +12,7 @@
     "eshop-catalog/client.ts": "28cfa7b6a2f12a1290cb25ff9a738b79152724a58ba8b2682c27785f3d76f232",
     "eshop-catalog/contract.ts": "f1498719ab8e342ec7762115c246c79cc5e38fc02b096bc36d53b60e51e91aaf",
     "eshop-catalog/index.ts": "372a9e6e97dc70386f0657d43ee79940d3ecface826dc1ea7a21ea6ab2e700cb",
-    "eshop-catalog/manifest.ts": "763df815f73fe57b527e54212503d684a7a00a5b1c742d7c8614a1b0d16c393c",
+    "eshop-catalog/manifest.ts": "2d3afcf6dddac7e1730086df046c69075ccaef4c1cab3293581447efbaa644ac",
     "eshop-catalog/product/aggregate.ts": "8c105af1143f46b65faa5233a9eb27699d4b9b50b2fed76ceacec50bf0b1f655",
     "eshop-catalog/product/commandClient.ts": "77fe4ba7d504ba826838c522ff5d8d7e0d6cbbc673ffa624494edba63502eedb",
     "eshop-catalog/product/index.ts": "93009e30d8920000d82a5628a33424d1dd4c38c65d6a354bdad8e4e8634633b7",

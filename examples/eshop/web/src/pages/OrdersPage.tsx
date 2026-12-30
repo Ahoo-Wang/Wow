@@ -36,6 +36,7 @@ import {
 import { Spinner } from "@/components/ui/spinner";
 import { readWholeList } from "@/shop/lists";
 import { ProblemAlert } from "@/shop/problems";
+import { shipSlot } from "@/shop/sameRequest";
 import { useSession } from "@/shop/session";
 import { money, useLoad, useTitle } from "@/shop/useLoad";
 
@@ -61,7 +62,7 @@ export function OrderStatus({ status }: { status: OrderState["status"] }) {
  */
 export function OrdersPage() {
   useTitle("Orders");
-  const { user, clients } = useSession();
+  const { user, clients, requests } = useSession();
   const [orders, reload] = useLoad(
     // Every order, newest first, page by page through the service's cursor;
     // past the read's bound the page says that it lists only the newest.
@@ -86,7 +87,9 @@ export function OrdersPage() {
     });
     setShipping((current) => new Set(current).add(id));
     try {
-      await clients.ordering.order.commands.shipOrder(id);
+      await requests.send(shipSlot(id), {}, (requestId) =>
+        clients.ordering.order.commands.shipOrder(id, {}, { requestId }),
+      );
     } catch (error) {
       setProblems((current) => ({ ...current, [id]: error }));
     } finally {

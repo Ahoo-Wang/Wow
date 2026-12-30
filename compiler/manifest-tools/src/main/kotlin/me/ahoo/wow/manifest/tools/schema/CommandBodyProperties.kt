@@ -14,6 +14,7 @@
 package me.ahoo.wow.manifest.tools.schema
 
 import me.ahoo.wow.manifest.Manifest
+import me.ahoo.wow.manifest.tools.model.DescribedClass
 import me.ahoo.wow.spi.json.CommandBodyJson
 import me.ahoo.wow.spi.json.WowJson
 
@@ -78,13 +79,8 @@ internal object CommandBodyProperties {
      * Whether Wow's JSON writes [property] of [type] from a field behind it, a stored value, as Jackson's description
      * of the class has it; a computed property has none.
      */
-    private fun stored(type: Class<*>, property: String): Boolean {
-        val config = WowJson.mapper.serializationConfig()
-        val introspector = config.classIntrospectorInstance()
-        val javaType = config.constructType(type)
-        return introspector.introspectForSerialization(javaType, introspector.introspectClassAnnotations(javaType))
-            .findProperties().any { it.name == property && it.hasField() }
-    }
+    private fun stored(type: Class<*>, property: String): Boolean =
+        DescribedClass(type, WowJson.mapper).writtenProperties.any { it.name == property && it.hasField() }
 
     private const val OCCURRED_AT = "@OccurredAt"
 

@@ -32,7 +32,11 @@ internal object TypeIds {
     fun idOwnerOf(type: Class<*>): Class<*>? =
         supertypesOf(type).firstOrNull { it.isAnnotationPresent(JsonTypeInfo::class.java) }
 
-    private fun supertypesOf(type: Class<*>): Sequence<Class<*>> = sequence {
+    /**
+     * [type] and its supertypes in the order Jackson looks for a class annotation: its interfaces, each before its own
+     * superinterfaces, then its superclass. [OverriddenMembers.hierarchy] has another order, the nearest first.
+     */
+    fun supertypesOf(type: Class<*>): Sequence<Class<*>> = sequence {
         yield(type)
         type.interfaces.forEach { yieldAll(supertypesOf(it)) }
         type.superclass?.let { yieldAll(supertypesOf(it)) }
@@ -93,8 +97,7 @@ internal object TypeIds {
             config.subtypeResolver.collectAndResolveSubtypesByTypeId(config, member, base)
         } else if (!subtype && !content) {
             target = type
-            val annotated = config.classIntrospectorInstance()
-                .introspectClassAnnotations(StateJson.mapper.constructType(type))
+            val annotated = JacksonReads.annotationsOf(config, type)
             if (introspector.findPolymorphicTypeInfo(config, annotated)?.idType != JsonTypeInfo.Id.NAME) {
                 return emptyList()
             }

@@ -16,12 +16,12 @@ package me.ahoo.wow.manifest.tools.generate
 import com.fasterxml.jackson.annotation.JsonUnwrapped
 import me.ahoo.wow.manifest.tools.model.DescribedClass
 import me.ahoo.wow.manifest.tools.model.DescribedMember
+import me.ahoo.wow.manifest.tools.model.JacksonReads
 import me.ahoo.wow.manifest.tools.model.KotlinMembers
 import me.ahoo.wow.manifest.tools.model.OverriddenMembers
 import me.ahoo.wow.manifest.tools.model.WrittenModels
 import me.ahoo.wow.manifest.tools.model.WrittenNode
 import me.ahoo.wow.spi.json.StateJson
-import tools.jackson.databind.introspect.AnnotatedClass
 import tools.jackson.databind.introspect.AnnotatedField
 import tools.jackson.databind.introspect.AnnotatedMethod
 import java.lang.annotation.Inherited
@@ -103,7 +103,7 @@ internal class ObjectMembers(private val models: WrittenModels) {
             unwrappedMemberOf(type, field.name, field, writtenProps, unwrappingOf(field))
         }
         val fieldNames = fields.mapTo(HashSet()) { it.property }
-        val methods = (listOf(type.raw) + OverriddenMembers.supertypes(type.raw))
+        val methods = OverriddenMembers.hierarchy(type.raw)
             .flatMap { it.declaredMethods.asList() }
             .filter { it.parameterCount == 0 && !it.isSynthetic && !Modifier.isStatic(it.modifiers) }
         // A getter's own mark, an @Inherited bundle on an overridden getter, or an interface mark merged by Jackson.
@@ -146,7 +146,8 @@ internal class ObjectMembers(private val models: WrittenModels) {
     /** The properties of [written] but the ones it writes in no place of theirs, or passes over. */
     private fun keptOf(written: WrittenNode.Object): List<WrittenNode.Property> {
         val config = StateJson.mapper.serializationConfig()
-        val ignored = config.annotationIntrospector.findPropertyIgnoralByName(config, annotated(written.type.rawClass))
+        val annotated = JacksonReads.annotationsOf(config, written.type.rawClass)
+        val ignored = config.annotationIntrospector.findPropertyIgnoralByName(config, annotated)
         val anyGetter = written.open?.anyGetter
         return written.properties.filter { property ->
             (property.written || property.read != null) && !property.backReference && property.unwrapped == null &&
@@ -195,12 +196,8 @@ internal class ObjectMembers(private val models: WrittenModels) {
     /** Whether Jackson leaves each property of [type] out (`@JsonIgnoreType`). */
     private fun isLeftOut(type: SchemaType): Boolean {
         val config = StateJson.mapper.serializationConfig()
-        return config.annotationIntrospector.isIgnorableType(config, annotated(type.value.raw)) == true
-    }
-
-    private fun annotated(raw: Class<*>): AnnotatedClass {
-        val config = StateJson.mapper.serializationConfig()
-        return config.classIntrospectorInstance().introspectClassAnnotations(config.constructType(raw))
+        val annotated = JacksonReads.annotationsOf(config, type.value.raw)
+        return config.annotationIntrospector.isIgnorableType(config, annotated) == true
     }
 
     /** The enabled `@JsonUnwrapped` on [own], or in an `@Inherited` bundle on [overridden]; null for none. */

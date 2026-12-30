@@ -19,6 +19,7 @@ import {
   ERIN,
   fakeServices,
   listAnswer,
+  loseAnswers,
   problemAnswer,
   renderShop,
   result,
@@ -532,5 +533,120 @@ describe("distinct alerts and focus on retry (#9167)", () => {
     releaseStockRetry?.();
     await waitFor(() => expect(retryStock).toHaveAttribute("aria-disabled", "false"));
     expect(document.activeElement).toBe(retryStock);
+  });
+
+  it("reuses the same requestId when retrying add-to-basket after a 502 mayHaveCommitted error", async () => {
+    let attempts = 0;
+    const { transport, received } = fakeServices([
+      [
+        "POST",
+        /^\/eshop-catalog\/category\/snapshot\/query$/,
+        () => ({ json: { list: [snapshot("mugs", { name: "Mugs" })], limited: false } }),
+      ],
+      [
+        "POST",
+        /^\/eshop-catalog\/product\/snapshot\/query$/,
+        () => ({ json: { total: 1, exact: true, list: [MUG] } }),
+      ],
+      [
+        "POST",
+        /^\/eshop-inventory\/stock\/snapshot\/query$/,
+        () => ({
+          json: {
+            list: [snapshot("mug", { available: 5, onHand: 5 })],
+            limited: false,
+          },
+        }),
+      ],
+      [
+        "POST",
+        /add-basket-item$/,
+        () => {
+          attempts += 1;
+          if (attempts === 1) {
+            return { status: 502, json: { title: "Bad Gateway", status: 502 } };
+          }
+          return { json: result() };
+        },
+      ],
+    ]);
+    renderShop("/", ALICE, transport);
+    const addButton = await screen.findByRole("button", {
+      name: "Add Wow mug to the basket",
+    });
+    await waitFor(() => expect(addButton).toBeEnabled());
+
+    await userEvent.click(addButton);
+    expect(await screen.findByRole("alert")).toBeInTheDocument();
+
+    await userEvent.click(addButton);
+    expect(await screen.findByRole("status")).toHaveTextContent("Added Wow mug to your basket.");
+
+    const addRequests = received.filter((r) => r.path.endsWith("add-basket-item"));
+    expect(addRequests).toHaveLength(2);
+    expect(addRequests[0].headers["wow-request-id"]).toBeTruthy();
+    expect(addRequests[1].headers["wow-request-id"]).toBe(
+      addRequests[0].headers["wow-request-id"],
+    );
+  });
+});
+
+describe("adding to the basket again after an answer was lost", () => {
+  const stocked = () => catalog([MUG], [snapshot("mug", { available: 5, onHand: 5 })]).transport;
+  const ADD = /add-basket-item$/;
+
+  async function pressAdd() {
+    const add = await screen.findByRole("button", { name: "Add Wow mug to the basket" });
+    await waitFor(() => expect(add).toBeEnabled());
+    await userEvent.click(add);
+  }
+
+  it("sends the same request until one is answered, then another", async () => {
+    const { transport, sent } = loseAnswers(stocked(), ADD, ["network", "gateway"]);
+    renderShop("/", ALICE, transport);
+    await pressAdd();
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      /unknown.*trying again sends the same request/i,
+    );
+    await pressAdd();
+    await waitFor(() => expect(sent).toHaveLength(2));
+    await pressAdd();
+    expect(await screen.findByRole("status")).toHaveTextContent("Added Wow mug to your basket.");
+    await pressAdd();
+    await waitFor(() => expect(sent).toHaveLength(4));
+    const ids = sent.map((request) => request.id);
+    expect(ids[0]).toBeTruthy();
+    expect(new Set(ids.slice(0, 3)).size).toBe(1);
+    expect(ids[3]).not.toBe(ids[0]);
+  });
+
+  it("sends another request after a refusal, which added nothing", async () => {
+    const { transport, sent } = loseAnswers(stocked(), ADD, [
+      problemAnswer(422, "Unprocessable Content", "eshop-basket.basket.full"),
+    ]);
+    renderShop("/", ALICE, transport);
+    await pressAdd();
+    expect(await screen.findByText("eshop-basket.basket.full")).toBeInTheDocument();
+    await pressAdd();
+    await waitFor(() => expect(sent).toHaveLength(2));
+    expect(sent[1].id).not.toBe(sent[0].id);
+  });
+
+  it("keeps the request while the buyer goes to another page and back, and apart from another buyer's", async () => {
+    const { transport, sent } = loseAnswers(stocked(), ADD, ["gateway", "gateway"]);
+    renderShop("/", ALICE, transport);
+    await pressAdd();
+    await screen.findByRole("alert");
+    await userEvent.selectOptions(screen.getByRole("combobox", { name: "User" }), "bob");
+    await pressAdd();
+    await screen.findByRole("alert");
+    await userEvent.selectOptions(screen.getByRole("combobox", { name: "User" }), "alice");
+    await userEvent.click(screen.getByRole("link", { name: "Orders" }));
+    await userEvent.click(screen.getByRole("link", { name: "Shop" }));
+    await pressAdd();
+    await waitFor(() => expect(sent).toHaveLength(3));
+    expect(sent.map((request) => request.user)).toEqual(["alice", "bob", "alice"]);
+    expect(sent[1].id).not.toBe(sent[0].id);
+    expect(sent[2].id).toBe(sent[0].id);
   });
 });

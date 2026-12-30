@@ -23,6 +23,14 @@ import com.google.devtools.ksp.symbol.KSTypeAlias
 import com.google.devtools.ksp.symbol.KSTypeArgument
 import com.google.devtools.ksp.symbol.KSTypeParameter
 import com.google.devtools.ksp.symbol.KSTypeReference
+import com.google.devtools.ksp.symbol.Origin
+
+/**
+ * The source file declaring this symbol, or null for compiled library declarations (`.class` files in JARs) that
+ * KSP2 may still attach a synthetic `containingFile` to.
+ */
+internal fun KSDeclaration.sourceFile(): KSFile? =
+    containingFile?.takeIf { origin == Origin.KOTLIN || origin == Origin.JAVA }
 
 /**
  * The type [alias] stands for, its type parameters replaced by this type's arguments at any depth: `LinkedHashSet<Line>`
@@ -45,15 +53,25 @@ internal fun KSType.expandAliases(): KSType {
     return aliased(alias).expandAliases()
 }
 
-/** Source files of every type alias encountered while expanding this type. */
-internal fun KSType.aliasFiles(): List<KSFile> = buildList {
-    var current = this@aliasFiles
+/** Every type alias this type is written through, nearest first ([expandAliases]); none for a class named itself. */
+private fun KSType.aliases(): List<KSTypeAlias> = buildList {
+    var current = this@aliases
     while (true) {
         val alias = current.declaration as? KSTypeAlias ?: break
-        alias.containingFile?.let(::add)
+        add(alias)
         current = current.aliased(alias)
     }
 }
+
+/** The [aliases] of this type and, at any depth, of its type arguments, as [expandedInFull] expands them. */
+private fun KSType.aliasesInFull(): List<KSTypeAlias> =
+    aliases() + expandAliases().arguments.flatMap { it.type?.resolve()?.aliasesInFull().orEmpty() }
+
+/** Source files of every type alias encountered while expanding this type. */
+internal fun KSType.aliasFiles(): List<KSFile> = aliases().mapNotNull { it.sourceFile() }
+
+/** Source files of every type alias encountered while expanding this type and, at any depth, its type arguments. */
+internal fun KSType.aliasFilesInFull(): List<KSFile> = aliasesInFull().mapNotNull { it.sourceFile() }
 
 /**
  * The type this reference declares, as Kotlin and the generated code read it: every type alias expanded, its own and
@@ -81,11 +99,24 @@ internal fun KSClassDeclaration.allSuperTypesExpanded(): Sequence<KSType> =
     getAllSuperTypes().map { it.expandedInFull() }.distinct()
 
 /**
- * The declarations of every supertype of this class, transitively: each class, and each type alias a supertype is
- * written through beside the class it names, so the files of both are among what a generated file is written from.
+ * The declarations of every supertype of this class, transitively: each class, and each type alias a supertype or one
+ * of its type arguments is written through, an alias of an alias too.
  */
-internal fun KSClassDeclaration.allSuperTypeDeclarations(): Sequence<KSDeclaration> =
-    (getAllSuperTypes().map { it.declaration } + allSuperTypesExpanded().map { it.declaration }).distinct()
+private fun KSClassDeclaration.allSuperTypeDeclarations(): Sequence<KSDeclaration> =
+    (sequenceOf(this) + allSuperTypesExpanded().mapNotNull { it.declaration as? KSClassDeclaration })
+        .flatMap { it.superTypes }
+        .map { it.resolve() }
+        .flatMap { supertype -> listOfNotNull(supertype.declaration.classOf()) + supertype.aliasesInFull() }
+
+/**
+ * The files this class and its supertypes are written in, each once, those of the type aliases a supertype is written
+ * through included ([allSuperTypeDeclarations]): what a file generated from this class declares to KSP, which writes it
+ * again when one of them changes. None for a library's class, which extends none of the module's.
+ */
+internal fun KSClassDeclaration.hierarchyFiles(): List<KSFile> {
+    val own = sourceFile() ?: return emptyList()
+    return (sequenceOf(own) + allSuperTypeDeclarations().mapNotNull { it.sourceFile() }).distinct().toList()
+}
 
 /** This type with every type alias expanded at any depth: itself, then each type argument's. */
 internal fun KSType.expandedInFull(): KSType {

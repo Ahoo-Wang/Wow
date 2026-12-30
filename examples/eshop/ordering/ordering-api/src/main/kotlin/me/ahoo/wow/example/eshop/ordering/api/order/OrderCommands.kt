@@ -34,7 +34,7 @@ import java.math.BigDecimal
 @CreateAggregate
 @Summary("Submit an order")
 data class SubmitOrder(
-    @field:NotEmpty @field:Valid val items: List<OrderItem>,
+    @field:NotEmpty val items: List<@Valid OrderItem>,
 )
 // endregion
 

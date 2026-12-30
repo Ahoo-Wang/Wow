@@ -39,7 +39,7 @@ KSP 编译器在构建期生成模型工厂、处理器绑定、查询字段常�
 @CreateAggregate
 @Summary("Submit an order")
 data class SubmitOrder(
-    @field:NotEmpty @field:Valid val items: List<OrderItem>,
+    @field:NotEmpty val items: List<@Valid OrderItem>,
 )
 ```
 
@@ -55,7 +55,7 @@ data class SubmitOrder(
 
 ### 检查它的形状 {#check-its-shape}
 
-只依赖命令自身结构的规则（数量为正、非空字符串、非空列表）应写成命令属性上的 Jakarta Bean Validation 约束，使用 Kotlin `@field:` 目标（嵌套对象加 `@field:Valid`）：
+只依赖命令自身结构的规则（数量为正、非空字符串、非空列表）应写成命令属性上的 Jakarta Bean Validation 约束，使用 Kotlin `@field:` 目标。要检查属性持有的内容：单个嵌套对象用 `@field:Valid`；集合元素用 `List<@Valid OrderItem>`，并在该 Kotlin 模块开启 `-Xemit-jvm-type-annotations`——不开启时 Kotlin 不会把这个注解写进 class 文件，元素一个都不会被检查。
 
 <!-- sample: examples/eshop/basket/basket-api/src/main/kotlin/me/ahoo/wow/example/eshop/basket/api/basket/BasketCommands.kt#add-item -->
 

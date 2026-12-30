@@ -116,23 +116,9 @@ internal class ValueMember private constructor(
         fun of(type: Class<*>): ValueMember? = jsonValueMember(type) ?: valueClassMember(type)
 
         /** The `@JsonKey` member of [type], of it or a supertype, a field or a method; null when it has none. */
-        fun jsonKeyOf(type: Class<*>): Member? = supertypesOf(type)
+        fun jsonKeyOf(type: Class<*>): Member? = OverriddenMembers.hierarchy(type).asSequence()
             .flatMap { it.declaredFields.asSequence<AccessibleObject>() + it.declaredMethods.asSequence() }
             .firstOrNull { it.getAnnotation(JsonKey::class.java)?.value == true } as Member?
-
-        /** [type] and all of its superclasses and interfaces in breadth-first order, each once. */
-        fun supertypesOf(type: Class<*>): Sequence<Class<*>> = sequence {
-            val seen = HashSet<Class<*>>()
-            val queue = ArrayDeque<Class<*>>()
-            queue.add(type)
-            while (queue.isNotEmpty()) {
-                val current = queue.removeFirst()
-                if (!seen.add(current)) continue
-                yield(current)
-                current.superclass?.let(queue::addLast)
-                current.interfaces.forEach(queue::addLast)
-            }
-        }
 
         private fun valueClassMember(type: Class<*>): ValueMember? {
             if (!type.isValueClass()) return null

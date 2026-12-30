@@ -41,7 +41,7 @@ outline: deep
 
 ## 由自定义序列化器写出的类型 {#a-type-written-by-a-custom-serializer}
 
-Gradle 插件通过询问 Jackson 序列化方式来推导 schema。当某个类或属性使用了自定义序列化器（`@JsonSerialize(using = …)`、`converter`、`@JsonRawValue`、`@JsonValue` 或 `Charset`/`Path` 等不透明平台类型）时，插件绝不猜测，而是中止构建并给出需声明的精确键名：
+Gradle 插件通过询问 Jackson 序列化方式来推导 schema。`@JsonValue` 给出标量的类或枚举（`class OrderNo(@get:JsonValue val value: String)`）直接按该标量描述，无需声明。当某个类或属性使用了自定义序列化器（`@JsonSerialize(using = …)`、`converter`、`@JsonRawValue` 或 `Charset`/`Path` 等不透明平台类型），或 `@JsonValue` 给出的不是标量时，插件绝不猜测，而是中止构建并给出需声明的精确键名：
 
 ```text
 Jackson does not write com.example.ledger.Ledger as an object (a custom serializer or @JsonValue), so its schema cannot be introspected: declare it in wow { schemaOverrides.put("com.example.ledger.Ledger", "<JSON Schema>") } and give it a reader.

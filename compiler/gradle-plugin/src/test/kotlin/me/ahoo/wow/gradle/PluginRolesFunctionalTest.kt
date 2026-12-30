@@ -504,13 +504,15 @@ class PluginRolesFunctionalTest {
         val first = File(directory, "first")
         threeModules(first)
         File(first, "settings.gradle.kts").appendText("\nbuildCache { local { directory = file(\"$cache\") } }\n")
+        // What a local build stores, CI takes: the gate's `CI` switch is in no cache key.
+        val local = System.getenv() - "CI"
         // Every run stores what it builds in the cache, the second directory's build takes it from there.
         runner(
             first,
             ":bank-server:${WowPlugin.UPDATE_BASELINE_TASK}",
             "--configuration-cache",
             "--build-cache"
-        ).build()
+        ).withEnvironment(local).build()
         val tasks = arrayOf(
             ":bank-domain:${WowPlugin.GENERATE_FRAGMENT_TASK}",
             ":bank-domain:${WowPlugin.GENERATE_CONTRACT_TASK}",
@@ -520,9 +522,9 @@ class PluginRolesFunctionalTest {
             ":bank-server:${WowPlugin.OPENAPI_TASK}",
             ":bank-server:${WowPlugin.CHECK_TASK}",
         )
-        runner(first, *tasks, "--configuration-cache", "--build-cache").build().output.assert()
+        runner(first, *tasks, "--configuration-cache", "--build-cache").withEnvironment(local).build().output.assert()
             .contains("Configuration cache entry stored")
-        val again = runner(first, *tasks, "--configuration-cache", "--build-cache").build()
+        val again = runner(first, *tasks, "--configuration-cache", "--build-cache").withEnvironment(local).build()
         again.output.assert().contains("Configuration cache entry reused")
         tasks.forEach { again.task(it)?.outcome.assert().describedAs(it).isEqualTo(TaskOutcome.UP_TO_DATE) }
 
@@ -531,7 +533,7 @@ class PluginRolesFunctionalTest {
         first.copyRecursively(second)
         File(second, ".gradle").deleteRecursively()
         second.walkTopDown().filter { it.isDirectory && it.name == "build" }.toList().forEach { it.deleteRecursively() }
-        val relocated = runner(second, *tasks, "--build-cache").build()
+        val relocated = runner(second, *tasks, "--build-cache").withEnvironment(local + ("CI" to "true")).build()
         tasks.forEach { relocated.task(it)?.outcome.assert().describedAs(it).isEqualTo(TaskOutcome.FROM_CACHE) }
     }
 }

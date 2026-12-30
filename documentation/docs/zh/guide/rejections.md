@@ -25,7 +25,7 @@ outline: deep
 
 | 规则依赖 | 放置位置 | 调用方收到 |
 | --- | --- | --- |
-| 仅依赖命令自身 | 命令类上的 Jakarta 约束（`@field:Positive`、`@field:NotBlank`、`@field:NotEmpty`、`@field:Valid`） | `wow.command.invalid`（`400`）与字段级 `violations` |
+| 仅依赖命令自身 | 命令类上的 Jakarta 约束（`@field:Positive`、`@field:NotBlank`、`@field:NotEmpty`；单个嵌套对象用 `@field:Valid`，集合元素用 `List<@Valid OrderItem>` 并开启 `-Xemit-jvm-type-annotations`：[检查它的形状](./aggregates#check-its-shape)） | `wow.command.invalid`（`400`）与字段级 `violations` |
 | 依赖聚合状态或调用方 | 带 `@ErrorCode` 的 `Decision.reject` / `reject` | 声明的错误码及状态码（默认 `422`） |
 
 ## 声明错误码 {#declare-the-codes}

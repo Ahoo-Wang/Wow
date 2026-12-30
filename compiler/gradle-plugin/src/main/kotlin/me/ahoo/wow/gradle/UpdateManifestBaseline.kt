@@ -92,14 +92,17 @@ internal abstract class UpdateManifestBaseline @Inject constructor(
     }
 
     internal fun submit(queue: WorkQueue) {
-        queue.submit(ManifestToolsWork.RecordBaseline::class.java) { parameters ->
-            parameters.manifest.set(manifest)
-            parameters.baseline.set(baseline)
-            parameters.allowBreaking.set(allowBreaking)
-            parameters.discardHistory.set(discardHistory)
-            parameters.report.set(report)
-            parameters.owner.set(owner)
-            parameters.classpath.from(classpath)
-        }
+        ManifestToolsWork.submit(
+            queue,
+            "recordBaseline",
+            manifest,
+            baseline,
+            allowBreaking,
+            report,
+            owner,
+            classpath,
+            discardHistory,
+            warn = true,
+        )
     }
 }

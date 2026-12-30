@@ -16,6 +16,7 @@ package me.ahoo.wow.manifest.tools.schema
 import com.fasterxml.jackson.annotation.JsonProperty
 import me.ahoo.wow.manifest.tools.model.DescribedClass
 import me.ahoo.wow.manifest.tools.model.DescribedMember
+import me.ahoo.wow.manifest.tools.model.OverriddenMembers
 import me.ahoo.wow.manifest.tools.model.WrittenShapes
 import me.ahoo.wow.spi.json.WowJson
 import tools.jackson.databind.cfg.MapperConfig
@@ -110,7 +111,7 @@ internal class WriteOnlyMarks {
     /** Where a write-only mark of property [name] of [type] stands, Wow's JSON writing the property; null for none. */
     private fun untakenMark(type: Class<*>, name: String): String? =
         markIn(type, name)?.let { "marked WRITE_ONLY on $it" }
-            ?: supertypes(type).firstNotNullOfOrNull { supertype ->
+            ?: OverriddenMembers.supertypes(type).filter(WrittenShapes::isOwn).firstNotNullOfOrNull { supertype ->
                 markIn(supertype, name)?.let { mark ->
                     if (read(supertype, name) && !written(supertype, name)) {
                         "marked WRITE_ONLY on $mark, where ${supertype.name} reads it and writes none of it"
@@ -206,22 +207,7 @@ internal class WriteOnlyMarks {
         else -> "the field ${member.declaringClass.name}.${member.name}"
     }
 
-    /** The superclasses and interfaces of [type], nearest first, but the platform's. */
-    private fun supertypes(type: Class<*>): List<Class<*>> {
-        val found = LinkedHashSet<Class<*>>()
-        val next = ArrayDeque(listOf(type))
-        while (next.isNotEmpty()) {
-            val current = next.removeFirst()
-            (listOfNotNull(current.superclass) + current.interfaces)
-                .filter { supertype -> PLATFORM.none { supertype.name.startsWith(it) } && found.add(supertype) }
-                .forEach(next::addLast)
-        }
-        return found.toList()
-    }
-
     companion object {
-        private val PLATFORM = WrittenShapes.PLATFORM_PACKAGES
-
         /** The failure of [problems]: each property and where its mark stands, then the two ways out. */
         fun problem(problems: List<String>): String =
             "Write-only marks Wow's JSON does not take: ${problems.joinToString("; ")}. Wow's JSON writes each such " +

@@ -20,6 +20,7 @@ import {
 } from "react";
 
 import { shopClients, type ShopClients } from "./clients";
+import { SameRequests } from "./sameRequest";
 
 /**
  * The two caller levels of the eShop (decision D189): a buyer owns its basket
@@ -57,6 +58,8 @@ function storedUser(): User {
 interface Session {
   readonly user: User;
   readonly clients: ShopClients;
+  /** The user's requests whose outcome is unknown: held while the user goes from page to page, and apart from another user's. */
+  readonly requests: SameRequests;
   switchTo(user: User): void;
   /** Counts the changes to the user's basket this page made: what reads the basket reads it again on each. */
   readonly basketRevision: number;
@@ -65,6 +68,17 @@ interface Session {
 }
 
 const SessionContext = createContext<Session | undefined>(undefined);
+
+/** The open requests of each user, by its id: a user switched back to finds its own again. */
+class RequestsOfUsers {
+  private readonly users = new Map<string, SameRequests>();
+
+  of(user: User): SameRequests {
+    const requests = this.users.get(user.id) ?? new SameRequests();
+    this.users.set(user.id, requests);
+    return requests;
+  }
+}
 
 /** Holds the user the UI acts as, and the clients that act as that user. */
 export function SessionProvider({
@@ -80,10 +94,13 @@ export function SessionProvider({
   const [user, setUser] = useState<User>(() => initialUser ?? storedUser());
   const [basketRevision, setBasketRevision] = useState(0);
   const clients = useMemo(() => shopClients(user, transport), [user, transport]);
+  const [requestsOfUsers] = useState(() => new RequestsOfUsers());
+  const requests = requestsOfUsers.of(user);
   const session = useMemo<Session>(
     () => ({
       user,
       clients,
+      requests,
       basketRevision,
       basketChanged: () => setBasketRevision((revision) => revision + 1),
       switchTo(next) {
@@ -95,7 +112,7 @@ export function SessionProvider({
         setUser(next);
       },
     }),
-    [user, clients, basketRevision],
+    [user, clients, requests, basketRevision],
   );
   return (
     <SessionContext.Provider value={session}>

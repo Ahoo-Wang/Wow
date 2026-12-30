@@ -83,10 +83,21 @@ interface Feedback {
   readonly error?: unknown;
 }
 
-/** Runs an action and says what it came to at its place; the lists are read again after it. */
+/**
+ * A command of the page: the slot of what it acts on (`price:mug`), what it
+ * says, and how it is sent under the request id it is given. While its outcome
+ * is unknown, the same one again is the same request (`SameRequests`).
+ */
+interface Command {
+  readonly slot: string;
+  readonly body: unknown;
+  readonly send: (requestId: string) => Promise<unknown>;
+}
+
+/** Sends a command and says what it came to at its place; the lists are read again after it. */
 type Act = (
   place: string,
-  action: () => Promise<unknown>,
+  command: Command,
   done: string,
   form?: HTMLFormElement,
 ) => Promise<void>;
@@ -99,7 +110,7 @@ type Act = (
  */
 export function AdminPage() {
   useTitle("Catalog admin");
-  const { user, clients } = useSession();
+  const { user, clients, requests } = useSession();
   const [feedback, setFeedback] = useState<Feedback>();
   const [stockRevision, setStockRevision] = useState(0);
   const busyRef = useRef(new Set<string>());
@@ -128,12 +139,14 @@ export function AdminPage() {
     stockRevision,
   );
 
-  const act: Act = async (place, action, done, form) => {
+  const act: Act = async (place, command, done, form) => {
     if (busyRef.current.has(place)) return;
     busyRef.current.add(place);
     setFeedback(undefined);
     try {
-      await action();
+      await requests.send(command.slot, command.body, command.send);
+      // Only once it was carried out: one that failed, or whose outcome is
+      // unknown, is sent again from the form as it stands.
       form?.reset();
       setFeedback({ place, done });
     } catch (error) {
@@ -179,10 +192,15 @@ export function AdminPage() {
           title="Brands"
           records={lists.status === "loaded" ? lists.value.brands : undefined}
           cut={lists.status === "loaded" && lists.value.cut.brands}
-          create={(name, id) =>
-            clients.catalog.brand.commands.createBrand({ name }, { aggregateId: id || undefined })
+          create={(name, id, requestId) =>
+            clients.catalog.brand.commands.createBrand(
+              { name },
+              { aggregateId: id || undefined, requestId },
+            )
           }
-          rename={(id, name) => clients.catalog.brand.commands.renameBrand(id, { name })}
+          rename={(id, name, requestId) =>
+            clients.catalog.brand.commands.renameBrand(id, { name }, { requestId })
+          }
           act={act}
           feedbackAt={feedbackAt}
         />
@@ -191,11 +209,14 @@ export function AdminPage() {
           title="Categories"
           records={lists.status === "loaded" ? lists.value.categories : undefined}
           cut={lists.status === "loaded" && lists.value.cut.categories}
-          create={(name, id) =>
-            clients.catalog.category.commands.createCategory({ name }, { aggregateId: id || undefined })
+          create={(name, id, requestId) =>
+            clients.catalog.category.commands.createCategory(
+              { name },
+              { aggregateId: id || undefined, requestId },
+            )
           }
-          rename={(id, name) =>
-            clients.catalog.category.commands.renameCategory(id, { name })
+          rename={(id, name, requestId) =>
+            clients.catalog.category.commands.renameCategory(id, { name }, { requestId })
           }
           act={act}
           feedbackAt={feedbackAt}
@@ -214,19 +235,25 @@ export function AdminPage() {
                 const form = event.currentTarget;
                 const { id, name, price, brandId, categoryId, description } =
                   fields(event);
+                const product = {
+                  name,
+                  price,
+                  description,
+                  brandId: brandId || null,
+                  categoryId: categoryId || null,
+                };
                 return act(
                   "new-product",
-                  () =>
-                    clients.catalog.product.commands.createProduct(
-                      {
-                        name,
-                        price,
-                        description,
-                        brandId: brandId || null,
-                        categoryId: categoryId || null,
-                      },
-                      { aggregateId: id || undefined, ...LISTED },
-                    ),
+                  {
+                    slot: "new-product",
+                    body: { id, ...product },
+                    send: (requestId) =>
+                      clients.catalog.product.commands.createProduct(product, {
+                        aggregateId: id || undefined,
+                        ...LISTED,
+                        requestId,
+                      }),
+                  },
                   `Created the draft ${name}.`,
                   form,
                 );
@@ -418,8 +445,8 @@ function NamedList({
   title: string;
   records: readonly Snapshot<BrandState | CategoryState>[] | undefined;
   cut: boolean;
-  create: (name: string, id: string) => Promise<unknown>;
-  rename: (id: string, name: string) => Promise<unknown>;
+  create: (name: string, id: string, requestId: string) => Promise<unknown>;
+  rename: (id: string, name: string, requestId: string) => Promise<unknown>;
   act: Act;
   feedbackAt: (place: string) => ReactNode;
 }) {
@@ -442,9 +469,14 @@ function NamedList({
                   onSubmit={(event) => {
                     const form = event.currentTarget;
                     const { name } = fields(event);
+                    const slot = `${kind}:${record.aggregateId}`;
                     return act(
-                      `${kind}:${record.aggregateId}`,
-                      () => rename(record.aggregateId, name),
+                      slot,
+                      {
+                        slot,
+                        body: { name },
+                        send: (requestId) => rename(record.aggregateId, name, requestId),
+                      },
                       `Renamed ${record.state.name} to ${name}.`,
                       form,
                     );
@@ -483,7 +515,13 @@ function NamedList({
           onSubmit={(event) => {
             const form = event.currentTarget;
             const { id, name } = fields(event);
-            return act(`new-${kind}`, () => create(name, id), `Created ${name}.`, form);
+            const slot = `new-${kind}`;
+            return act(
+              slot,
+              { slot, body: { id, name }, send: (requestId) => create(name, id, requestId) },
+              `Created ${name}.`,
+              form,
+            );
           }}
         >
           <FieldGroup>
@@ -576,7 +614,16 @@ function ProductRow({
               const { price } = fields(event);
               return act(
                 place,
-                () => clients.catalog.product.commands.changeProductPrice(id, { price }, LISTED),
+                {
+                  slot: `price:${id}`,
+                  body: { price },
+                  send: (requestId) =>
+                    clients.catalog.product.commands.changeProductPrice(
+                      id,
+                      { price },
+                      { ...LISTED, requestId },
+                    ),
+                },
                 `Changed the price of ${state.name} to ${price ? money(price) : "nothing"}.`,
                 form,
               );
@@ -612,11 +659,15 @@ function ProductRow({
               const { quantity } = fields(event);
               return act(
                 place,
-                () =>
-                  clients.inventory.stock.commands.receiveStock(
-                    { quantity: Number(quantity) },
-                    { aggregateId: id },
-                  ),
+                {
+                  slot: `stock:${id}`,
+                  body: { quantity },
+                  send: (requestId) =>
+                    clients.inventory.stock.commands.receiveStock(
+                      { quantity: Number(quantity) },
+                      { aggregateId: id, requestId },
+                    ),
+                },
                 `Received ${quantity} of ${state.name}.`,
                 form,
               );
@@ -656,7 +707,16 @@ function ProductRow({
                 onClick={() =>
                   act(
                     place,
-                    () => clients.catalog.product.commands.delistProduct(id, {}, LISTED),
+                    {
+                      slot: `publication:${id}`,
+                      body: "delist",
+                      send: (requestId) =>
+                        clients.catalog.product.commands.delistProduct(
+                          id,
+                          {},
+                          { ...LISTED, requestId },
+                        ),
+                    },
                     `Delisted ${state.name}.`,
                   )
                 }
@@ -671,7 +731,16 @@ function ProductRow({
                 onClick={() =>
                   act(
                     place,
-                    () => clients.catalog.product.commands.publishProduct(id, {}, LISTED),
+                    {
+                      slot: `publication:${id}`,
+                      body: "publish",
+                      send: (requestId) =>
+                        clients.catalog.product.commands.publishProduct(
+                          id,
+                          {},
+                          { ...LISTED, requestId },
+                        ),
+                    },
                     `Published ${state.name}.`,
                   )
                 }
@@ -703,15 +772,23 @@ function ProductRow({
                   aria-label={`Edit ${id}`}
                   onSubmit={(event) => {
                     const { name, description, brandId, categoryId } = fields(event);
+                    const details = {
+                      name,
+                      description,
+                      brandId: brandId || null,
+                      categoryId: categoryId || null,
+                    };
                     return act(
                       place,
-                      () =>
-                        clients.catalog.product.commands.updateProduct(id, {
-                          name,
-                          description,
-                          brandId: brandId || null,
-                          categoryId: categoryId || null,
-                        }, LISTED),
+                      {
+                        slot: `details:${id}`,
+                        body: details,
+                        send: (requestId) =>
+                          clients.catalog.product.commands.updateProduct(id, details, {
+                            ...LISTED,
+                            requestId,
+                          }),
+                      },
                       `Saved ${name}.`,
                     );
                   }}
@@ -751,10 +828,16 @@ function ProductRow({
                     const { reason } = fields(event);
                     return act(
                       place,
-                      () =>
-                        clients.catalog.product.commands.discontinueProduct(id, {
-                          reason,
-                        }, LISTED),
+                      {
+                        slot: `discontinue:${id}`,
+                        body: { reason },
+                        send: (requestId) =>
+                          clients.catalog.product.commands.discontinueProduct(
+                            id,
+                            { reason },
+                            { ...LISTED, requestId },
+                          ),
+                      },
                       `Discontinued ${state.name}: it left the catalog.`,
                     );
                   }}

@@ -15,19 +15,19 @@ import { describe, expect, it } from 'vitest';
 import {
   inPathOrder,
   operationEndpointComparator,
-  OperationEndpoint,
+  type OperationEndpoint,
 } from '../../src/openapi/operations';
 
 describe('operations', () => {
   describe('operationEndpointComparator', () => {
     it('should return 0 when both operations have no operationId, path, or method', () => {
       const left: OperationEndpoint = {
-        method: '' as any,
+        method: '' as OperationEndpoint['method'],
         operation: { responses: {} },
         path: '',
       };
       const right: OperationEndpoint = {
-        method: '' as any,
+        method: '' as OperationEndpoint['method'],
         operation: { responses: {} },
         path: '',
       };

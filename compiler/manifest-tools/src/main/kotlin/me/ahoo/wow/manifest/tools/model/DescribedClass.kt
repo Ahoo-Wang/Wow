@@ -33,20 +33,10 @@ import tools.jackson.databind.util.IgnorePropertiesUtil
  */
 internal class DescribedClass(val type: Class<*>, private val mapper: JsonMapper = WowJson.mapper) {
     /** Jackson's description of the class as it is read: its creator and the properties it sets. */
-    val reading: BeanDescription by lazy {
-        val config = mapper.deserializationConfig()
-        val introspector = config.classIntrospectorInstance()
-        val javaType = config.constructType(type)
-        introspector.introspectForDeserialization(javaType, introspector.introspectClassAnnotations(javaType))
-    }
+    val reading: BeanDescription by lazy { JacksonReads.reading(mapper, mapper.constructType(type)) }
 
     /** Jackson's description of the class as it is written: the properties it gets. */
-    val writing: BeanDescription by lazy {
-        val config = mapper.serializationConfig()
-        val introspector = config.classIntrospectorInstance()
-        val javaType = config.constructType(type)
-        introspector.introspectForSerialization(javaType, introspector.introspectClassAnnotations(javaType))
-    }
+    val writing: BeanDescription by lazy { JacksonReads.writing(mapper, mapper.constructType(type)) }
 
     /** The properties of [reading]. */
     val readProperties: List<BeanPropertyDefinition> get() = reading.findProperties()

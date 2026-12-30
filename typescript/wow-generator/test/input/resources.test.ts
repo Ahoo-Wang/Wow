@@ -31,6 +31,16 @@ global.fetch = mockFetch;
 
 const mockReadFile = vi.mocked(readFile);
 
+/** Makes `readFile` call back with `error` or `content`. */
+function readFileAnswers(error: Error | null, content: string): void {
+  const answer = (
+    _path: string,
+    _encoding: string,
+    callback: (error: Error | null, content: string) => void,
+  ) => callback(error, content);
+  mockReadFile.mockImplementation(answer as typeof readFile);
+}
+
 describe('resources', () => {
   describe('loadResource', () => {
     it('should call loadHttpResource for HTTP URLs', async () => {
@@ -52,10 +62,7 @@ describe('resources', () => {
     it('should call loadFile for file paths', async () => {
       const path = '/path/to/file.json';
       const content = '{ "test": "data" }';
-      mockReadFile.mockImplementation((...args: any[]) => {
-        const callback = args[2];
-        callback(null, content);
-      });
+      readFileAnswers(null, content);
 
       const result = await loadResource(path);
       expect(result).toBe(content);
@@ -230,10 +237,7 @@ describe('resources', () => {
     it('should read file and return content', async () => {
       const path = '/path/to/file.json';
       const content = '{ "test": "data" }';
-      mockReadFile.mockImplementation((...args: any[]) => {
-        const callback = args[2];
-        callback(null, content);
-      });
+      readFileAnswers(null, content);
 
       const result = await loadFile(path);
       expect(result).toBe(content);
@@ -247,10 +251,7 @@ describe('resources', () => {
     it('should throw error if file read fails', async () => {
       const path = '/path/to/file.json';
       const error = new Error('File not found');
-      mockReadFile.mockImplementation((...args: any[]) => {
-        const callback = args[2];
-        callback(error, '');
-      });
+      readFileAnswers(error, '');
 
       await expect(loadFile(path)).rejects.toThrow('File not found');
     });

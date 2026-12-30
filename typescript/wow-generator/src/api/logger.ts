@@ -43,7 +43,10 @@ export interface Logger {
  */
 export type LogLevel = 'quiet' | 'normal' | 'verbose';
 
-/** @experimental */
+/**
+ * What a {@link ConsoleLogger} prints, and how.
+ * @experimental
+ */
 export interface ConsoleLoggerOptions {
   /** Defaults to `normal`. */
   readonly level?: LogLevel;

@@ -20,7 +20,6 @@ import me.ahoo.wow.manifest.PeerContracts
 import tools.jackson.module.kotlin.jacksonObjectMapper
 import java.io.File
 import java.io.InputStream
-import java.util.zip.ZipFile
 
 /** Reads and writes Manifests as JSON text, and finds the fragments on a classpath. */
 object ManifestJson {
@@ -54,33 +53,10 @@ object ManifestJson {
      * The fragments under `META-INF/wow/manifest/` of [entry], a directory or a jar of a classpath, at any depth (a
      * nested project's is in a directory of its path), sorted by path; each is named by where it was found.
      */
-    fun fragments(entry: File): List<ManifestFragment> = when {
-        entry.isDirectory -> File(entry, Manifest.FRAGMENT_DIRECTORY).walkTopDown()
-            .filter { it.isFile && it.name.endsWith(JSON) }
-            .sortedBy { it.invariantSeparatorsPath }
-            .map { file ->
-                val manifest = file.inputStream().use { read(it, "fragment ${file.path}", ManifestTree.REFUSE) }
-                ManifestFragment(file.path, manifest)
-            }
-            .toList()
-
-        entry.isFile && entry.name.endsWith(".jar") -> ZipFile(entry).use { jar ->
-            jar.entries().asSequence()
-                .filter { !it.isDirectory && it.name.startsWith("${Manifest.FRAGMENT_DIRECTORY}/") }
-                .filter { it.name.endsWith(JSON) }
-                .sortedBy { it.name }
-                .map { resource ->
-                    val source = "${entry.path}!/${resource.name}"
-                    ManifestFragment(
-                        source,
-                        jar.getInputStream(resource).use { read(it, "fragment $source", ManifestTree.REFUSE) },
-                    )
-                }
-                .toList()
+    fun fragments(entry: File): List<ManifestFragment> =
+        EntryResources.json(entry, Manifest.FRAGMENT_DIRECTORY) { source, input ->
+            ManifestFragment(source, read(input, "fragment $source", ManifestTree.REFUSE))
         }
-
-        else -> emptyList()
-    }
 
     /**
      * The peer contract (`META-INF/wow/contract.json`) of [entry], a directory or a jar; null if none. A peer's api jar
@@ -88,40 +64,17 @@ object ManifestJson {
      * the contract is read as a node reads it ([me.ahoo.wow.manifest.ClassPathContracts]): a value of an enumeration
      * this reader does not know leaves out what it belongs to, and is told to [warn], naming the contract.
      */
-    fun contract(entry: File, warn: (String) -> Unit): ManifestFragment? = when {
-        entry.isDirectory -> File(entry, PeerContracts.RESOURCE).takeIf { it.isFile }?.let { file ->
-            ManifestFragment(
-                file.path,
-                file.inputStream().use { read(it, "contract ${file.path}") { warn("contract ${file.path}: $it") } },
-            )
+    fun contract(entry: File, warn: (String) -> Unit): ManifestFragment? =
+        EntryResources.one(entry, PeerContracts.RESOURCE) { source, input ->
+            ManifestFragment(source, read(input, "contract $source") { warn("contract $source: $it") })
         }
-
-        entry.isFile && entry.name.endsWith(".jar") -> ZipFile(entry).use { jar ->
-            jar.getEntry(PeerContracts.RESOURCE)?.let { resource ->
-                val source = "${entry.path}!/${resource.name}"
-                ManifestFragment(
-                    source,
-                    jar.getInputStream(resource).use { read(it, "contract $source") { warn("contract $source: $it") } },
-                )
-            }
-        }
-
-        else -> null
-    }
 
     /**
      * The model providers [entry], a directory or a jar, registers for `ServiceLoader`: the class names its
      * [Manifest.MODEL_PROVIDERS] lists, which the compiler writes beside a fragment.
      */
     fun modelProviders(entry: File): List<String> {
-        val text = when {
-            entry.isDirectory -> File(entry, Manifest.MODEL_PROVIDERS).takeIf { it.isFile }?.readText()
-            entry.isFile && entry.name.endsWith(".jar") -> ZipFile(entry).use { jar ->
-                // Closing the jar closes the stream.
-                jar.getEntry(Manifest.MODEL_PROVIDERS)?.let { jar.getInputStream(it).reader().readText() }
-            }
-            else -> null
-        }
+        val text = EntryResources.one(entry, Manifest.MODEL_PROVIDERS) { _, input -> input.reader().readText() }
         return text.orEmpty().lines().map { it.substringBefore('#').trim() }.filter(String::isNotEmpty)
     }
 
@@ -129,6 +82,4 @@ object ManifestJson {
     internal fun resourceOf(source: String): String =
         Manifest.FRAGMENT_DIRECTORY + "/" +
             source.replace('\\', '/').substringAfterLast("${Manifest.FRAGMENT_DIRECTORY}/")
-
-    private const val JSON = ".json"
 }

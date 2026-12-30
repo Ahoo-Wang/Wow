@@ -72,8 +72,6 @@ import kotlin.reflect.jvm.javaMethod
  * checked.
  */
 internal object WriteOnlyAttributes {
-    private val PLATFORM = WrittenShapes.PLATFORM_PACKAGES
-
     /**
      * Fails when a state of [aggregates], loaded by [load], has an `@Access` member that is a write-only value, naming
      * each with its state and the properties Wow's JSON reads it as, or when a state that lists access attributes
@@ -120,9 +118,7 @@ internal object WriteOnlyAttributes {
      * carries `@Access` or overrides a non-private declaration of any of its supertypes that does.
      */
     private fun membersOf(type: Class<*>): List<Member> {
-        val supertypes = OverriddenMembers.supertypes(type)
-            .filter { supertype -> PLATFORM.none { supertype.name.startsWith(it) } }
-            .map { it.kotlin }
+        val supertypes = OverriddenMembers.supertypes(type).filter(WrittenShapes::isOwn).map { it.kotlin }
         val properties = type.kotlin.memberProperties.filter { property ->
             accessed(property, supertypes) { it.declaredMemberProperties.firstOrNull { it.name == property.name } }
         }.map { Member(it, it.javaGetter, it.javaField) }

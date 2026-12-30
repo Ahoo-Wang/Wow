@@ -151,7 +151,7 @@ internal object AnySetterValues {
             val readsProps = !creators.canCreateUsingDelegate() &&
                 (creators.canCreateFromObjectWith() || creators.canCreateUsingDefault())
             if (!readsProps) return
-            if (deserializer.hasAnySetter() && !UnheldEventMembers.isPlatform(type.rawClass)) {
+            if (deserializer.hasAnySetter() && !UnheldStateMembers.isPlatform(type.rawClass)) {
                 targets += Target(type, deserializer.handledType(), deserializer)
             }
             val settables = (deserializer.properties().asSequence() + deserializer.creatorProperties().asSequence())
@@ -209,7 +209,7 @@ internal object AnySetterValues {
                 return
             }
             val anySetter = owner.anySetter
-            if (anySetter != null && !UnheldEventMembers.isPlatform(owner.type.rawClass)) {
+            if (anySetter != null && !UnheldStateMembers.isPlatform(owner.type.rawClass)) {
                 targets += Target(owner.type, anySetter)
             }
             owner.properties.forEach { property ->

@@ -21,6 +21,7 @@ import com.google.devtools.ksp.symbol.ClassKind
 import com.google.devtools.ksp.symbol.KSAnnotation
 import com.google.devtools.ksp.symbol.KSClassDeclaration
 import com.google.devtools.ksp.symbol.KSDeclaration
+import com.google.devtools.ksp.symbol.KSFile
 import com.google.devtools.ksp.symbol.KSFunctionDeclaration
 import com.google.devtools.ksp.symbol.KSPropertyDeclaration
 import com.google.devtools.ksp.symbol.KSType
@@ -38,8 +39,7 @@ import com.google.devtools.ksp.symbol.Origin
  * property- and getter-targeted annotations but none of its field-targeted ones (`@field:`) or its constructor
  * parameter's, which the supertype's declaration it overrides has, in the module's sources or a library alike.
  */
-internal fun KSPropertyDeclaration.declarations(): Sequence<KSPropertyDeclaration> =
-    declarations(owner = null)
+internal fun KSPropertyDeclaration.declarations(): Sequence<KSPropertyDeclaration> = withOverridden(owner = null)
 
 /**
  * This property and every declaration it overrides when read as a member of [owner], nearest first and each once.
@@ -47,65 +47,103 @@ internal fun KSPropertyDeclaration.declarations(): Sequence<KSPropertyDeclaratio
  * that declares the same property, [owner]'s supertypes are walked too so annotations on that interface are found.
  */
 internal fun KSPropertyDeclaration.declarationsIn(owner: KSClassDeclaration): Sequence<KSPropertyDeclaration> =
-    declarations(owner = owner)
+    withOverridden(owner)
 
-private fun KSPropertyDeclaration.declarations(owner: KSClassDeclaration?): Sequence<KSPropertyDeclaration> = sequence {
-    val visited = LinkedHashSet<KSPropertyDeclaration>()
-    val queue = ArrayDeque<KSPropertyDeclaration>()
-    fun enqueue(property: KSPropertyDeclaration) {
-        if (visited.add(property)) queue.addLast(property)
-    }
-    enqueue(this@declarations)
-    while (queue.isNotEmpty()) {
-        val current = queue.removeFirst()
-        yield(current)
-        val overridee = current.findOverridee()
-        if (overridee != null) {
-            enqueue(overridee)
-        }
-        if (overridee != null || Modifier.OVERRIDE in current.modifiers) {
-            current.directOverriddenProperties().forEach(::enqueue)
-        }
-        if (shouldWalkOwnerSupertypes(current, this@declarations, owner)) {
-            current.overriddenPropertiesIn(owner!!).forEach(::enqueue)
+private fun KSPropertyDeclaration.withOverridden(owner: KSClassDeclaration?): Sequence<KSPropertyDeclaration> =
+    walkOverridden(this, owner, { it.findOverridee() }) { child, supertype ->
+        val name = child.simpleName.asString()
+        supertype.getDeclaredProperties().firstOrNull { candidate ->
+            candidate.simpleName.asString() == name && candidate.isOverridableBy(child, supertype)
         }
     }
-}
 
 /**
  * This function and every function it overrides across its supertypes (classes and interfaces, diamond hierarchies
  * included), nearest first and each once.
  */
-internal fun KSFunctionDeclaration.declarations(): Sequence<KSFunctionDeclaration> =
-    declarations(owner = null)
+internal fun KSFunctionDeclaration.declarations(): Sequence<KSFunctionDeclaration> = withOverridden(owner = null)
 
 /**
  * This function and every function it overrides when read as a member of [owner], nearest first and each once.
  */
 internal fun KSFunctionDeclaration.declarationsIn(owner: KSClassDeclaration): Sequence<KSFunctionDeclaration> =
-    declarations(owner = owner)
+    withOverridden(owner)
 
-private fun KSFunctionDeclaration.declarations(owner: KSClassDeclaration?): Sequence<KSFunctionDeclaration> = sequence {
-    val visited = LinkedHashSet<KSFunctionDeclaration>()
-    val queue = ArrayDeque<KSFunctionDeclaration>()
-    fun enqueue(function: KSFunctionDeclaration) {
-        if (visited.add(function)) queue.addLast(function)
+private fun KSFunctionDeclaration.withOverridden(owner: KSClassDeclaration?): Sequence<KSFunctionDeclaration> =
+    walkOverridden(this, owner, { it.findOverridee() as? KSFunctionDeclaration }) { child, supertype ->
+        val name = child.simpleName.asString()
+        supertype.getDeclaredFunctions().firstOrNull { candidate ->
+            !candidate.isConstructor() &&
+                candidate.simpleName.asString() == name &&
+                candidate.isOverridableBy(child, supertype)
+        }
     }
-    enqueue(this@declarations)
+
+/**
+ * [root] and every declaration it overrides, nearest first and each once: for each, the one KSP finds ([overridee]),
+ * then those the supertypes of its class declare; and those the supertypes of [owner] declare for a [root] that
+ * [owner] inherits. [match] finds in a supertype the declaration a child overrides.
+ */
+private fun <T : KSDeclaration> walkOverridden(
+    root: T,
+    owner: KSClassDeclaration?,
+    overridee: (T) -> T?,
+    match: (child: T, supertype: KSClassDeclaration) -> T?,
+): Sequence<T> = sequence {
+    val visited = LinkedHashSet<T>()
+    val queue = ArrayDeque<T>()
+    fun enqueue(declaration: T) {
+        if (visited.add(declaration)) queue.addLast(declaration)
+    }
+    enqueue(root)
     while (queue.isNotEmpty()) {
         val current = queue.removeFirst()
         yield(current)
-        val overridee = current.findOverridee() as? KSFunctionDeclaration
-        if (overridee != null) {
-            enqueue(overridee)
+        val found = overridee(current)
+        if (found != null) {
+            enqueue(found)
         }
-        if (overridee != null || Modifier.OVERRIDE in current.modifiers) {
-            current.directOverriddenFunctions().forEach(::enqueue)
+        val declaring = current.parentDeclaration as? KSClassDeclaration
+        if (declaring != null && (found != null || Modifier.OVERRIDE in current.modifiers)) {
+            overriddenIn(declaring) { match(current, it) }.forEach(::enqueue)
         }
-        if (shouldWalkOwnerSupertypes(current, this@declarations, owner)) {
-            current.overriddenFunctionsIn(owner!!).forEach(::enqueue)
+        if (shouldWalkOwnerSupertypes(current, root, owner)) {
+            overriddenIn(owner!!) { match(current, it) }.forEach(::enqueue)
         }
     }
+}
+
+private fun shouldWalkOwnerSupertypes(
+    current: KSDeclaration,
+    root: KSDeclaration,
+    owner: KSClassDeclaration?,
+): Boolean = owner != null && current === root && !current.isPrivate() && current.parentDeclaration != owner
+
+/**
+ * What [match] finds in the supertypes of [owner], breadth first: past a supertype that holds a match, its own
+ * supertypes are not searched.
+ */
+private fun <T : KSDeclaration> overriddenIn(
+    owner: KSClassDeclaration,
+    match: (KSClassDeclaration) -> T?,
+): List<T> {
+    val result = mutableListOf<T>()
+    val seenTypes = hashSetOf(owner.binaryName())
+    val queue = ArrayDeque<KSClassDeclaration>()
+    fun enqueueSupertypes(type: KSClassDeclaration) {
+        type.directSuperClassesAndInterfaces().filterTo(queue) { seenTypes.add(it.binaryName()) }
+    }
+    enqueueSupertypes(owner)
+    while (queue.isNotEmpty()) {
+        val supertype = queue.removeFirst()
+        val declared = match(supertype)
+        if (declared != null) {
+            result += declared
+        } else {
+            enqueueSupertypes(supertype)
+        }
+    }
+    return result
 }
 
 /**
@@ -152,15 +190,13 @@ internal fun KSAnnotation.annotationClass(): KSDeclaration {
     return declaration
 }
 
+/** The source files this annotation is read from: its class's, and those of the type aliases it is written through. */
+internal fun KSAnnotation.declarationFiles(): List<KSFile> =
+    annotationType.resolve().aliasFiles() + listOfNotNull(annotationClass().sourceFile())
+
 /** Whether this annotation is of the annotation class [qualifiedName], written by its name or through a type alias. */
 internal fun KSAnnotation.isOf(qualifiedName: String): Boolean =
     annotationClass().qualifiedName?.asString() == qualifiedName
-
-private fun shouldWalkOwnerSupertypes(
-    current: KSDeclaration,
-    root: KSDeclaration,
-    owner: KSClassDeclaration?,
-): Boolean = current === root && owner != null && !current.isPrivate() && current.parentDeclaration != owner
 
 private val SOURCE_ORIGINS: Set<Origin> = setOf(Origin.KOTLIN, Origin.JAVA)
 private val JAVA_ORIGINS: Set<Origin> = setOf(Origin.JAVA, Origin.JAVA_LIB)
@@ -194,36 +230,6 @@ internal fun KSClassDeclaration.allSupertypesBfs(): List<KSClassDeclaration> {
     return seen.values.toList()
 }
 
-private fun KSPropertyDeclaration.directOverriddenProperties(): List<KSPropertyDeclaration> {
-    val owner = parentDeclaration as? KSClassDeclaration ?: return emptyList()
-    return overriddenPropertiesIn(owner)
-}
-
-private fun KSPropertyDeclaration.overriddenPropertiesIn(owner: KSClassDeclaration): List<KSPropertyDeclaration> {
-    val name = simpleName.asString()
-    val result = mutableListOf<KSPropertyDeclaration>()
-    val seenTypes = HashSet<String>()
-    val queue = ArrayDeque<KSClassDeclaration>()
-    seenTypes.add(owner.binaryName())
-    owner.directSuperClassesAndInterfaces().forEach { supertype ->
-        if (seenTypes.add(supertype.binaryName())) queue.addLast(supertype)
-    }
-    while (queue.isNotEmpty()) {
-        val supertype = queue.removeFirst()
-        val match = supertype.getDeclaredProperties().firstOrNull { candidate ->
-            candidate.simpleName.asString() == name && candidate.isOverridableBy(this, supertype)
-        }
-        if (match != null) {
-            result += match
-        } else {
-            supertype.directSuperClassesAndInterfaces().forEach { next ->
-                if (seenTypes.add(next.binaryName())) queue.addLast(next)
-            }
-        }
-    }
-    return result
-}
-
 private fun KSPropertyDeclaration.isOverridableBy(
     child: KSPropertyDeclaration,
     supertype: KSClassDeclaration,
@@ -237,38 +243,6 @@ private fun KSPropertyDeclaration.isOverridableBy(
             Modifier.ABSTRACT in modifiers ||
             Modifier.OVERRIDE in modifiers
         )
-}
-
-private fun KSFunctionDeclaration.directOverriddenFunctions(): List<KSFunctionDeclaration> {
-    val owner = parentDeclaration as? KSClassDeclaration ?: return emptyList()
-    return overriddenFunctionsIn(owner)
-}
-
-private fun KSFunctionDeclaration.overriddenFunctionsIn(owner: KSClassDeclaration): List<KSFunctionDeclaration> {
-    val name = simpleName.asString()
-    val result = mutableListOf<KSFunctionDeclaration>()
-    val seenTypes = HashSet<String>()
-    val queue = ArrayDeque<KSClassDeclaration>()
-    seenTypes.add(owner.binaryName())
-    owner.directSuperClassesAndInterfaces().forEach { supertype ->
-        if (seenTypes.add(supertype.binaryName())) queue.addLast(supertype)
-    }
-    while (queue.isNotEmpty()) {
-        val supertype = queue.removeFirst()
-        val match = supertype.getDeclaredFunctions().firstOrNull { candidate ->
-            !candidate.isConstructor() &&
-                candidate.simpleName.asString() == name &&
-                candidate.isOverridableBy(this, supertype)
-        }
-        if (match != null) {
-            result += match
-        } else {
-            supertype.directSuperClassesAndInterfaces().forEach { next ->
-                if (seenTypes.add(next.binaryName())) queue.addLast(next)
-            }
-        }
-    }
-    return result
 }
 
 private fun KSFunctionDeclaration.isOverridableBy(

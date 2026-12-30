@@ -51,6 +51,7 @@ typescript/wow-view-store/test/api/
 typescript/wow-view-engine/test/api/
 typescript/wow-react/test/api/
 typescript/wow-ai-tools/test/api/
+typescript/wow-generator/test/api/
 typescript/wow-client/test/golden/
 
 # Vendored from the shadcn registry and updated with `shadcn add --diff`;

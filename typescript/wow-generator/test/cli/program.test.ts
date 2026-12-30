@@ -151,7 +151,7 @@ describe('CLI setup', () => {
 });
 
 describe('runCLI', () => {
-  let originalRequireMain: any;
+  let originalRequireMain: typeof require.main;
 
   beforeEach(() => {
     vi.clearAllMocks();

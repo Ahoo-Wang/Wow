@@ -106,6 +106,9 @@ internal object OverriddenMembers {
             !Modifier.isStatic(it.modifiers) && !Modifier.isPrivate(it.modifiers)
     }
 
+    /** [type], then its [supertypes]. */
+    fun hierarchy(type: Class<*>): List<Class<*>> = listOf(type) + supertypes(type)
+
     /** The superclasses and interfaces of [type], the nearest first, each once; [Any] is none. */
     fun supertypes(type: Class<*>): List<Class<*>> {
         val found = linkedSetOf<Class<*>>()

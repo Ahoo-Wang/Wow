@@ -5,7 +5,7 @@
     "ops/client.ts": "8b7f01f3c4b40205852f3068dccdf7d2e14f0e4e46dcf7b238511be0a9f8bdcb",
     "ops/contract.ts": "8ebe7fcb2907df965de45473756946a79515b2114db5e96ae353c5af3e3d1505",
     "ops/index.ts": "a0285f61f6bc9efabc1a08c53e458ebf38ba88954214a1d57fc0f47d29fea687",
-    "ops/manifest.ts": "a6bb62d9257654e6f8f7aa374870bc54adf952b94c8d56b9139fcbfae8f7d5cc",
+    "ops/manifest.ts": "dac8ce08d3138e077eb037ace16399720f4f6bfbb6e7c561da3e41646c55b001",
     "ops/parked/aggregate.ts": "1992b65d2699cc4d7a922631aac35adb0609a500b45871d9b488a0519f7b2226",
     "ops/parked/commandClient.ts": "ae3fd09729e997aa7e830e1f5a69b29dd855eece70b27e7ca18cf10722953f5b",
     "ops/parked/index.ts": "93009e30d8920000d82a5628a33424d1dd4c38c65d6a354bdad8e4e8634633b7",

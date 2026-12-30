@@ -75,12 +75,14 @@ internal abstract class AssembleContract @Inject constructor(private val workers
     }
 
     internal fun submit(queue: WorkQueue) {
-        queue.submit(ManifestToolsWork.AssembleContract::class.java) { parameters ->
-            parameters.contracts.from(contracts)
-            parameters.owners.set(owners)
-            parameters.classes.from(classes)
-            parameters.owner.set(owner.map { "project '$it'" })
-            parameters.output.set(outputDirectory)
-        }
+        ManifestToolsWork.submit(
+            queue,
+            "assembleContract",
+            contracts,
+            owners,
+            classes,
+            "project '${owner.get()}'",
+            outputDirectory,
+        )
     }
 }

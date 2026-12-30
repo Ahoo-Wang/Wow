@@ -58,8 +58,8 @@ import me.ahoo.wow.compiler.model.subscription.SubscriptionResolver
 import me.ahoo.wow.compiler.model.symbol.AnnotationSet
 import me.ahoo.wow.compiler.model.symbol.ModelNames.REACTOR_TYPES
 import me.ahoo.wow.compiler.model.symbol.QueryLeaves
-import me.ahoo.wow.compiler.model.symbol.allSuperTypeDeclarations
 import me.ahoo.wow.compiler.model.symbol.binaryName
+import me.ahoo.wow.compiler.model.symbol.hierarchyFiles
 import me.ahoo.wow.compiler.model.symbol.isValid
 import me.ahoo.wow.compiler.model.symbol.neverValidated
 import me.ahoo.wow.compiler.model.symbol.render
@@ -269,7 +269,7 @@ internal class ModelSymbolProcessor(
     private fun analyzeRoots(roots: List<KSClassDeclaration>) {
         val analyzed = roots.map { root ->
             val state = RootStateResolver.stateOf(root)
-            val files = (declarationFiles(root) + declarationFiles(state)).distinct()
+            val files = (root.hierarchyFiles() + state.hierarchyFiles()).distinct()
             sources += files
             aggregateFiles += files
             packages += root.packageName.asString()
@@ -307,11 +307,6 @@ internal class ModelSymbolProcessor(
             }
         }
     }
-
-    /** The files of [declaration] and of its supertypes compiled in this module. */
-    private fun declarationFiles(declaration: KSClassDeclaration): List<KSFile> =
-        (sequenceOf(declaration) + declaration.allSuperTypeDeclarations())
-            .mapNotNull { it.containingFile }.distinct().toList()
 
     /**
      * Collects the module's `@ServiceRoute` functions; their problems fail the compilation, and so does a name two of
@@ -481,7 +476,7 @@ internal class ModelSymbolProcessor(
         }
         valid.forEach { processor ->
             unbound.bindProcessor(processor)
-            sources += declarationFiles(processor)
+            sources += processor.hierarchyFiles()
             packages += processor.packageName.asString()
             val resolved = SubscriptionResolver.resolve(processor, REACTOR_TYPES, moduleEvents, sagaTargets)
             val publishers = resolved.handlers.filter { it.reactor }.map { it.function } +
@@ -542,7 +537,7 @@ internal class ModelSymbolProcessor(
         codeGenerator.createNewFile(
             Dependencies(
                 aggregating = true,
-                sources = (declarationFiles(processor) + aggregateFiles + contexts.files).distinct().toTypedArray(),
+                sources = (processor.hierarchyFiles() + aggregateFiles + contexts.files).distinct().toTypedArray(),
             ),
             binding.packageName,
             "${binding.simpleNames.joinToString("")}Subscriptions",
@@ -657,7 +652,7 @@ internal class ModelSymbolProcessor(
                 Dependencies(
                     aggregating = true,
                     sources = (
-                        declarationFiles(root) + declarationFiles(state) + upgradeFiles + mountedFiles + contexts.files
+                        root.hierarchyFiles() + state.hierarchyFiles() + upgradeFiles + mountedFiles + contexts.files
                         ).distinct().toTypedArray(),
                 ),
                 binding.packageName,

@@ -42,87 +42,24 @@ import tools.jackson.databind.json.JsonMapper
 import tools.jackson.module.kotlin.KotlinModule
 
 /**
- * Completes a Manifest fragment: fills `$defs` with the JSON Schema 2020-12 of every class the
- * fragment refers to, introspected from the compiled classes [classLoader] loads, and sets each aggregate's state
- * schema fingerprint. Its checks read what Wow's JSON writes and reads from the run's [WrittenModels], each payload
- * walked once a run.
+ * Completes a Manifest fragment: fills `$defs` with the JSON Schema 2020-12 of every class the fragment refers to,
+ * introspected from the compiled classes [classLoader] loads, and sets each aggregate's state schema fingerprint. Its
+ * checks read what Wow's JSON writes and reads from the run's [WrittenModels], each payload walked once a run.
  *
- * - Schemas are generated directly from the walked [WrittenModels] ([ModelSchemaGenerator]), so they follow what
- *   Jackson writes: `@JsonProperty` names (also on a Kotlin constructor parameter, as Jackson reads them),
- *   `@JsonNaming`, `@JsonIgnore`, `@JsonValue` and `@JsonProperty` enums. Whether a property is required and whether
- *   it takes null is Jackson's answer for the class being described, as Wow's JSON reads it ([Requiredness]): a
- *   property its creator takes is required when Wow's JSON refuses a body without it, and a non-null Kotlin property
- *   of a class body (a state's `var name: String = ""`), which Wow's JSON always writes, is required too. A property
- *   is `writeOnly` when Wow's JSON reads it from a body and writes none of it, as Jackson's descriptions of that class
- *   for reading and for writing say, and a write-only mark Wow's JSON does not take, of a property it writes, fails
- *   the generation, naming the property and where the mark stands ([WriteOnlyMarks]). So does an access attribute
- *   (`@Access`) whose value Wow's JSON reads and writes under none of its names, by the same descriptions of its
- *   state's class, naming the state and the member ([WriteOnlyAttributes]); the model processor refuses one marked
- *   write-only at compile time.
- * - A computed property, a getter Jackson writes with no field behind it (`val total: Int get() = ...`), is a property
- *   of the schema too, named as Jackson writes it and `readOnly`: a snapshot holds it, so a query may name it, and
- *   nothing reads it back. It is required unless its Kotlin type is nullable, and carries the query keywords of its
- *   annotations and value type as a field does.
- * - A polymorphic type (`@JsonTypeInfo`) is a definition of the alternatives of the classes Wow's JSON writes its
- *   values as (`anyOf`), each with its discriminator, and the base class's `x-wow-class`: the subtypes its
- *   `@JsonSubTypes` lists, or a Kotlin or Java sealed type's subclasses. One whose classes cannot be known (an open or
- *   abstract class that lists none) fails the generation, naming where it is held and what to declare
- *   ([PolymorphicTypes]).
- * - A type and a property carry their words ([SchemaWords]): `title` is the `@Summary`, `description` the
- *   `@Description`; a command's or an event's description is else the one its fragment entry carries, which the
- *   compiler also reads from the KDoc (.1c).
- * - The body of each system command the fragment lists (`wow.lifecycle.TransferOwner`, `wow.snapshot.RebuildSnapshot`,
- *   `wow.schedule.EnableJob`) is a definition keyed by that full name, introspected from its class (`SYSTEM_BODIES`) like
- *   a command's.
- * - Every type the fragment refers to, and every class, enumeration and polymorphic type those hold, is one
- *   definition, however often it is used, written under its JVM binary name (`a.b.Outer$Inner`; a parameterized one as
- *   `a.b.Page(a.b.Item)`, an argument nullable where it is used followed by `?`, `a.b.Box(java.lang.String?)`), as the
- *   fragment's references name it, and keyed by what it is once all are written ([NeutralSchemaKeys]). A nullable
- *   reference to a definition is `anyOf` of `{"type": "null"}` and the reference, and no key names a nullable variant
- *   of a type. A scalar and a property's list, set, array or map are no named types: each is written where it is used,
- *   an element or a value nullable as its Kotlin type argument is.
- * - A custom serializer is opaque to introspection: [schemaOverrides] gives the schema of such a class, by binary
- *   name, or of such a property, by its declaring class's binary name, `#` and its declared name, and the generation
- *   stops for one until it has it ([DeclaredSchemas]). So it does for a value type (a Kotlin value class, a class or
- *   an enumeration with a `@JsonValue` member) wherever it is met as a type of its own, whatever its member writes, an
- *   enumeration's being no scalar, for a value class held as a property the JVM holds as another value than is written
- *   ([ValueClassProperties]), and for a value type unwrapped: Jackson writes its member's value, which the class's own
- *   properties do not describe.
- * - A member's Jakarta Bean Validation constraints become the validation keywords of its schema: `@NotBlank` is
- *   `minLength: 1`, `@Positive` is `exclusiveMinimum: 0`, `@Size` is `minLength`/`maxLength` (`minItems`/`maxItems` on
- *   a collection), `@Min`/`@Max` and `@DecimalMin`/`@DecimalMax` the bounds, `@Pattern` the `pattern`, `@Email` the
- *   `email` format. They do not decide requiredness or nullability, which follow what Wow's JSON reads: a `@NotNull`
- *   makes neither a nullable Kotlin type nor a Java reference required or never null.
- * - The query field annotations of `wow-query-api` become `x-wow-*` keywords of the property schemas
- *   ([QueryKeywords]), and the `@QueryIndex` declarations of a state the `x-wow-index` of its schema
- *   ([QueryIndexes]); an invalid declaration fails the generation.
- * - The fingerprint is the shape of the state's JSON as Wow writes it ([StateJson.fingerprint]), the one a snapshot
- *   is written under.
- * - A command, an event, a state or a service route that holds a type of Wow's query protocol, anywhere in what Wow
- *   writes of it, fails the generation, naming each path to one ([StoredQueryTypes]): Wow's JSON does not read them
- *   back in domain payloads.
- * - A state, an event or a command that holds a `@Sensitive` value under a property name no query path can name (a
- *   nested class's `WRAPPER_OBJECT` type id, `Shape$Pin`) fails the generation, naming each path to one
- *   ([UnmaskableSensitives]): Wow masks by query path, so every masked read of it would fail. So does one that holds a
- *   recursive type whose values hold a `@Sensitive` value, naming the cycle: no path reaches a value below the
- *   recursion, which a masked read would answer raw.
- * - A class whose any-getter's map can hold a `@Sensitive` value, by its values' declared type at any depth or by its
- *   keys, fails the generation, naming the class, the any-getter and the sensitive type or property, as does one whose
- *   values' class the generator cannot describe ([AnyGetterValues]): Wow's JSON writes the entries under keys the
- *   schema does not declare, which no read masks.
- * - A class a state, an event, a command or a service route reaches with a Kotlin property named with a dash whose
- *   getter no `@get:JsonProperty` names fails the generation, naming each ([DashNamedProperties]): Jackson names the
- *   getter by its name cut at the dash, so Wow's JSON writes the property under another name than the class reads.
- * - A state, an event, a command or a service route's response with an unwrapped member of a prefix or a suffix whose
- *   type unwraps a member of its own fails the generation, naming each path to one ([NestedUnwrapping]): Wow's JSON
- *   writes the inner member's properties without the outer prefix and reads them with it.
- * - A Kotlin `internal` property (or setter-only `internal set` on a route payload not already refused by
- *   [UnwrittenReads]) that Jackson writes or reads under its `$<module>`-mangled JVM accessor name warns via [warn],
- *   naming the property, wire name, and ways out ([InternalSerializedProperties]).
- * - A declared schema the run applied to nothing is told of by its key ([UnappliedOverrides]): a `<class>#<property>`
- *   key in the module's [schemaOverrides] that is no key of a property the class declares fails the generation, with
- *   the right key where there is one, and warns via [warn] where only an api jar holds it, naming the jar; any other
- *   unused key of the module's own warns via [warn].
+ * It holds the order of the run. Each rule is said where it is held:
+ *
+ * - What a schema says: [ModelSchemaGenerator] of a class as Wow's JSON writes it, [Requiredness] of what a body may
+ *   leave out or give as null, [SchemaWords] of titles and descriptions, `ValidationBounds` of Jakarta constraints,
+ *   [QueryKeywords] and [QueryIndexes] of the query annotations, [NeutralSchemaKeys] of the definitions' keys.
+ * - What introspection cannot read, a custom serializer's class or property, takes the schema [schemaOverrides] gives
+ *   ([DeclaredSchemas]), and stops the generation without one. A `@JsonValue` member alone does not: a concrete class
+ *   or an enumeration it writes as a scalar is described as that scalar ([JsonValueSchemas]). It stops where it gives
+ *   anything else, as a value class does that is met as a type of its own.
+ * - What fails the generation, naming each place and the way out: a hidden value that would be answered
+ *   ([WriteOnlyMarks], [WriteOnlyAttributes]), a sensitive one that no read masks ([UnmaskableSensitives],
+ *   [AnyGetterValues]), a type id whose classes cannot be known ([PolymorphicTypes]), a type of the query protocol
+ *   ([StoredQueryTypes]), a name written otherwise than it is read ([DashNamedProperties], [NestedUnwrapping]), and a
+ *   declared schema under a key that is no property's ([UnappliedOverrides]).
  */
 internal class SchemaIntrospector(
     private val classLoader: ClassLoader,

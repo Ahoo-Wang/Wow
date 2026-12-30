@@ -97,6 +97,9 @@ internal object QueryAliasPlaces {
     fun systemFields(contexts: List<ContextManifest>): Map<String, Set<String>> =
         models(contexts).associate { it.label to it.system }
 
+    /** The schemas in [schema] the reader reads at its own path: tuple positions, `allOf`, `anyOf` and `oneOf`. */
+    fun atPath(schema: Schema): List<Schema> = schema.prefixItems + schema.parts + schema.alternatives
+
     /** Where the query models of [contexts] would refuse an alias, each by its payload and places. */
     fun problems(contexts: List<ContextManifest>, defs: Map<String, Any?>): List<String> {
         val schemas = Schemas(defs)
@@ -223,7 +226,7 @@ internal object QueryAliasPlaces {
             }
             walk(schema.items, path)
             (schema.additional as? Additional.Of)?.let { walk(it.schema, "$path.$KEY") }
-            (schema.prefixItems + schema.parts + schema.alternatives).forEach { walk(it, path) }
+            atPath(schema).forEach { walk(it, path) }
         }
     }
 }

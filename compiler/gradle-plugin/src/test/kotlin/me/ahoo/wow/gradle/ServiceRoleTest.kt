@@ -161,6 +161,11 @@ class ServiceRoleTest {
         extension.autoInitializeBaseline.get().assert().isTrue()
         extension.autoInitializeBaseline.set(false)
         check.autoInitializeBaseline.get().assert().isFalse()
+
+        // CI-dependent autoInitializeBaseline must not be a cache-key @Input (would poison local vs CI cache).
+        val getter = CheckManifestCompatibility::class.java.getMethod("getAutoInitializeBaseline")
+        getter.isAnnotationPresent(org.gradle.api.tasks.Input::class.java).assert().isFalse()
+        getter.isAnnotationPresent(org.gradle.api.tasks.Internal::class.java).assert().isTrue()
     }
 
     @Test

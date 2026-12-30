@@ -17,21 +17,15 @@ import com.fasterxml.jackson.annotation.JsonProperty
 import me.ahoo.wow.manifest.Manifest
 import me.ahoo.wow.manifest.tools.model.WrittenModel
 import me.ahoo.wow.manifest.tools.model.WrittenModels
-import me.ahoo.wow.manifest.tools.model.WrittenShapes
 import me.ahoo.wow.manifest.tools.model.attempt
 import me.ahoo.wow.manifest.tools.model.isAnyGetterOf
 import me.ahoo.wow.manifest.tools.model.isReadByBuilder
 import me.ahoo.wow.manifest.tools.model.isReadOnlyMarked
-import me.ahoo.wow.manifest.tools.model.membersOf
 import me.ahoo.wow.manifest.tools.probe.UnheldStateMembers.Found
 import me.ahoo.wow.manifest.tools.probe.UnheldStateMembers.Why
 import me.ahoo.wow.spi.json.StateJson
-import tools.jackson.databind.BeanDescription
-import tools.jackson.databind.DeserializationContext
 import tools.jackson.databind.JavaType
-import tools.jackson.databind.SerializationContext
 import tools.jackson.databind.introspect.BeanPropertyDefinition
-import java.lang.reflect.Member
 import java.lang.reflect.Modifier
 import kotlin.reflect.KMutableProperty
 import kotlin.reflect.KVisibility
@@ -97,12 +91,13 @@ internal object UnheldEventMembers {
         val unprobed = LinkedHashSet<JavaType>()
         val undecidedCustom = LinkedHashMap<JavaType, MutableSet<Pair<String, Class<*>>>>()
         val own = ReachedObjects.readBackIn(model)
-            .filter { (it.readsProperties || it.readerKind == Node.ReaderKind.CUSTOM) && !isPlatform(it.type.rawClass) }
+            .filter {
+                (it.readsProperties || it.readerKind == Node.ReaderKind.CUSTOM) &&
+                    !UnheldStateMembers.isPlatform(it.type.rawClass)
+            }
             .flatMap { owner ->
                 Judged(
-                    writing,
-                    reading,
-                    owner,
+                    JudgedOwner(writing, reading, owner),
                     onUnprobed = { unprobed += owner.type },
                     onFallback = { memberName -> warnOnce(fallbackWarning(owner.type, memberName)) },
                     onUndecided = { memberName, valueType ->
@@ -123,7 +118,7 @@ internal object UnheldEventMembers {
             }
         }
         return own
-            .plus(UnheldStateMembers.unheldOf(label, model, partly = true, warnOnce))
+            .plus(UnheldStateMembers.unheldOf(label, model, warnOnce))
             .distinctBy { it.type to it.name }
     }
 
@@ -146,62 +141,37 @@ internal object UnheldEventMembers {
         "The build could not decide by a snapshot round trip whether ${type.rawClass.name}#$memberName " +
             "(${valueType.name}) is preserved. Verify that the event log preserves $memberName."
 
+    /**
+     * What a round trip through a custom reader shows of a member: [Fallback] where what it reads back may be a constant
+     * the reader maps a probe's value to, which is a loss where another member survives.
+     */
     private sealed interface CustomOutcome {
         data object Survived : CustomOutcome
-        data class Undecided(
-            val member: Carried,
-            val ownDefinitions: List<BeanPropertyDefinition>,
-            val names: Set<String>,
-        ) : CustomOutcome
-
-        data class Lost(val member: Carried, val why: Why) : CustomOutcome
-        data class Fallback(
-            val member: Carried,
-            val ownDefinitions: List<BeanPropertyDefinition>,
-            val names: Set<String>,
-        ) : CustomOutcome
+        class Undecided(val member: HeldMember) : CustomOutcome
+        class Lost(val member: HeldMember, val why: Why) : CustomOutcome
+        class Fallback(val member: HeldMember, val why: Why) : CustomOutcome
     }
 
     /** The members of [owner]'s class, as the model holds it at its position, that its JSON does not hold. */
     private class Judged(
-        writing: SerializationContext,
-        private val reading: DeserializationContext,
-        val owner: Node.Object,
+        private val owner: JudgedOwner,
         private val onUnprobed: () -> Unit,
         private val onFallback: (String) -> Unit,
         private val onUndecided: (String, Class<*>) -> Unit,
     ) {
-        private val type = owner.type
-        private val writes = writing.introspectBeanDescription(type)
-        private val reads = reading.introspectBeanDescription(type)
-        private val definitions = writes.findProperties() + reads.findProperties()
-        private val written = owner.properties.filter { it.written }.mapTo(HashSet()) { it.internalName }
-        private val read = owner.properties.filter { it.read != null }.mapTo(HashSet()) { it.internalName }
-        private val heldProperties = owner.properties.filter { it.written && it.read != null }
-        private val members = carriedOf(type)
-        private val classIgnoredNames = attempt {
-            reading.config.getDefaultPropertyIgnorals(type.rawClass, reads.classInfo).ignored
-        }.orEmpty()
-        private val includedNames = attempt {
-            reading.config.getDefaultPropertyInclusions(type.rawClass, reads.classInfo).included
-        }
-        private val marked = ignoreMarked(reading, reads, writes)
-        private val accessMarks = accessMarksOf(reading, reads, writes)
-        private val unpairedAnyGetterName = owner.open?.anyGetter?.takeIf { owner.anySetter == null }
+        private val members = carriedOf(owner.type)
 
         /** Whether a bridge, an any-setter or a builder may read any member back. */
-        private val readsAny = owner.open?.anyGetter != null && owner.anySetter != null ||
-            isBridging(writes, reads, written, read, members) || isReadByBuilder(reading, reads)
+        private val readsAny =
+            owner.entriesHeld || owner.isBridging(members) || isReadByBuilder(owner.reading, owner.reads)
 
-        fun unheld(): List<Triple<Class<*>, String, Why>> = if (owner.readerKind == Node.ReaderKind.CUSTOM) {
+        fun unheld(): List<Triple<Class<*>, String, Why>> = if (owner.node.readerKind == Node.ReaderKind.CUSTOM) {
             unheldCustom()
         } else {
             members.mapNotNull { member ->
-                val ownDefinitions = definitions.filter { definition ->
-                    membersOf(definition).any { it.member in member.accessors }
-                }
-                val names = internalNamesOf(member, members, ownDefinitions)
-                whyUnheld(member, ownDefinitions, names)?.let { Triple(member.declaring, member.name, it) }
+                val own = owner.definitionsOf(member)
+                whyUnheld(member, own, owner.internalNamesOf(member, members, own))
+                    ?.let { Triple(member.declaring, member.name, it) }
             }
         }
 
@@ -212,11 +182,7 @@ internal object UnheldEventMembers {
                 when (outcome) {
                     is CustomOutcome.Lost -> Triple(outcome.member.declaring, outcome.member.name, outcome.why)
                     is CustomOutcome.Fallback -> if (anySurvived) {
-                        Triple(
-                            outcome.member.declaring,
-                            outcome.member.name,
-                            customLostWhy(outcome.member, outcome.ownDefinitions, outcome.names),
-                        )
+                        Triple(outcome.member.declaring, outcome.member.name, outcome.why)
                     } else {
                         onFallback(outcome.member.name)
                         null
@@ -230,86 +196,68 @@ internal object UnheldEventMembers {
             }
         }
 
-        private fun probeCustomMember(member: Carried): CustomOutcome? {
+        private fun probeCustomMember(member: HeldMember): CustomOutcome? {
             val read = member.read ?: return null
             if (member.snapshotSlot != null) return null
-            val ownDefinitions = definitions.filter { definition ->
-                membersOf(definition).any { it.member in member.accessors }
-            }
-            val names = internalNamesOf(member, members, ownDefinitions)
-            val isWritten = names.any { it in written }
-            holderWhy(ownDefinitions, names, isWritten)?.let { return CustomOutcome.Lost(member, it) }
-            val matchByEffect = member.declaring != type.rawClass
-            val strict = StateSnapshotProbe.roundTripsGiven(type, member.name, read, matchByEffect, false)
-            if (strict == true) return CustomOutcome.Survived
-            if (strict == null) return CustomOutcome.Undecided(member, ownDefinitions, names)
-            val lenient = StateSnapshotProbe.roundTripsGiven(type, member.name, read, matchByEffect, true)
-            return if (lenient == null) {
-                CustomOutcome.Fallback(member, ownDefinitions, names)
-            } else {
-                CustomOutcome.Lost(member, customLostWhy(member, ownDefinitions, names))
+            val own = owner.definitionsOf(member)
+            val names = owner.internalNamesOf(member, members, own)
+            holderWhy(own, names)?.let { return CustomOutcome.Lost(member, it) }
+            val matchByEffect = member.declaring != owner.type.rawClass
+            fun survives(lenient: Boolean): Boolean? =
+                StateSnapshotProbe.roundTripsGiven(owner.type, member.name, read, matchByEffect, lenient)
+            return when (survives(lenient = false)) {
+                true -> CustomOutcome.Survived
+                null -> CustomOutcome.Undecided(member)
+                false -> {
+                    val why = customLostWhy(member, own, names)
+                    if (survives(lenient = true) == null) {
+                        CustomOutcome.Fallback(member, why)
+                    } else {
+                        CustomOutcome.Lost(member, why)
+                    }
+                }
             }
         }
 
-        private fun customLostWhy(
-            member: Carried,
-            ownDefinitions: List<BeanPropertyDefinition>,
-            names: Set<String>,
-        ): Why {
-            val ignoredType = UnheldStateMembers.isIgnoredType(reading, member.valueType)
-            val excluded = includedNames != null &&
-                member.name !in includedNames &&
-                names.none { it in includedNames } &&
-                ownDefinitions.none { it.name in includedNames }
-            val isWritten = names.any { it in written }
-            val explicitlyIgnored = isExplicitlyIgnored(
-                member = member,
-                ownDefinitions = ownDefinitions,
-                names = names,
-                marked = marked,
-                accessMarks = accessMarks,
-                memberIgnoredNames = reads.ignoredPropertyNames,
-                classIgnoredNames = classIgnoredNames,
-            )
-            return UnheldStateMembers.whyRoundTripLost(
-                ignoredType = ignoredType,
-                excluded = excluded,
-                isWritten = isWritten,
-                explicitlyIgnored = explicitlyIgnored,
+        private fun customLostWhy(member: HeldMember, own: List<BeanPropertyDefinition>, names: Set<String>): Why =
+            UnheldStateMembers.whyRoundTripLost(
+                ignoredType = owner.isIgnoredType(member),
+                excluded = isExcluded(member, own, names),
+                isWritten = isWritten(names),
+                explicitlyIgnored = isExplicitlyIgnored(member, own, names),
                 transientField = member.transientField,
             )
-        }
 
-        private fun whyUnheld(member: Carried, ownDefinitions: List<BeanPropertyDefinition>, names: Set<String>): Why? {
-            val isWritten = names.any { it in written }
-            val isRead = names.any { it in read }
-            val excludedOrIgnoredType =
-                if (!isWritten) excludedOrIgnoredTypeWhy(member, ownDefinitions, names) else null
-            val holder = holderWhy(ownDefinitions, names, isWritten)
+        private fun whyUnheld(member: HeldMember, own: List<BeanPropertyDefinition>, names: Set<String>): Why? {
+            val isWritten = isWritten(names)
+            val isRead = names.any { it in owner.read }
+            val excludedOrIgnoredType = if (!isWritten) excludedOrIgnoredTypeWhy(member, own, names) else null
             return when {
                 isWritten && isRead -> partialWhy(
                     member,
-                    heldProperties.filter { it.internalName in names },
+                    owner.heldProperties.filter { it.internalName in names },
                     bridged = false,
                 )
-                unpairedAnyGetterName?.let { isAnyGetterOf(it, member.name, names) } == true -> Why.UNREAD
+                owner.unpairedAnyGetter?.let { isAnyGetterOf(it, member.name, names) } == true -> Why.UNREAD
                 excludedOrIgnoredType != null -> resolveWithBridge(member, excludedOrIgnoredType)
                 isRead -> null
                 else ->
-                    holder
+                    holderWhy(own, names)
                         // Lost only where a round trip shows it, if something may read it back (#10024, #10175).
-                        ?: ownWhy(member, ownDefinitions, names, isWritten)?.let { resolveWithBridge(member, it) }
+                        ?: ownWhy(member, own, names)?.let { resolveWithBridge(member, it) }
             }
         }
 
-        private fun resolveWithBridge(member: Carried, why: Why): Why? {
+        private fun isWritten(names: Set<String>): Boolean = names.any { it in owner.written }
+
+        private fun resolveWithBridge(member: HeldMember, why: Why): Why? {
             if (!readsAny) return why
-            val readBack = isReadBack(type, member)
+            val readBack = isReadBack(owner.type, member)
             if (readBack == null) onUnprobed()
-            return if (readBack == false) why else partialWhy(member, heldProperties, bridged = true)
+            return if (readBack == false) why else partialWhy(member, owner.heldProperties, bridged = true)
         }
 
-        private fun partialWhy(member: Carried, properties: List<Node.Property>, bridged: Boolean): Why? {
+        private fun partialWhy(member: HeldMember, properties: List<Node.Property>, bridged: Boolean): Why? {
             if (properties.none(PartialHolds::isPartiallyHeld)) return null
             val slot = member.roundTripSlot()
             if (slot?.roundTripsAsBuilt() != true) onUnprobed()
@@ -317,54 +265,57 @@ internal object UnheldEventMembers {
         }
 
         private fun excludedOrIgnoredTypeWhy(
-            member: Carried,
-            ownDefinitions: List<BeanPropertyDefinition>,
+            member: HeldMember,
+            own: List<BeanPropertyDefinition>,
             names: Set<String>,
-        ): Why? {
-            if (UnheldStateMembers.isIgnoredType(reading, member.valueType)) return Why.IGNORED_TYPE
-            val excluded = includedNames != null &&
-                member.name !in includedNames &&
-                names.none { it in includedNames } &&
-                ownDefinitions.none { it.name in includedNames }
-            return Why.EXCLUDED.takeIf { excluded }
+        ): Why? = when {
+            owner.isIgnoredType(member) -> Why.IGNORED_TYPE
+            isExcluded(member, own, names) -> Why.EXCLUDED
+            else -> null
         }
 
+        /** Whether the class's inclusions leave [member] out, by the names of its [own] properties in the JSON too. */
+        private fun isExcluded(member: HeldMember, own: List<BeanPropertyDefinition>, names: Set<String>): Boolean =
+            owner.isExcluded(member, names) && own.none { it.name in owner.includedNames.orEmpty() }
+
         /** Why [owner]'s holder leaves out a member (#10025): one Jackson makes no property of is not left out by it. */
-        private fun holderWhy(
-            ownDefinitions: List<BeanPropertyDefinition>,
-            names: Set<String>,
-            isWritten: Boolean
-        ): Why? {
-            if (ownDefinitions.isEmpty()) return null
-            val wireNames = definitions.filter { it.internalName in names || it in ownDefinitions }
-                .mapTo(HashSet()) { it.name }
-            return UnheldStateMembers.holderUnheldWhy(owner, wireNames, isWritten)
+        private fun holderWhy(own: List<BeanPropertyDefinition>, names: Set<String>): Why? {
+            if (own.isEmpty()) return null
+            return UnheldStateMembers.holderUnheldWhy(owner.node, owner.wireNamesOf(names, own), isWritten(names))
         }
 
         /** Why [member]'s own marks or its class's ignorals leave it out (#9839, #10025). */
-        private fun ownWhy(
-            member: Carried,
-            ownDefinitions: List<BeanPropertyDefinition>,
-            names: Set<String>,
-            isWritten: Boolean,
-        ): Why? {
-            val explicitlyIgnored = isExplicitlyIgnored(
-                member = member,
-                ownDefinitions = ownDefinitions,
-                names = names,
-                marked = marked,
-                accessMarks = accessMarks,
-                memberIgnoredNames = reads.ignoredPropertyNames,
-                classIgnoredNames = classIgnoredNames,
-            )
+        private fun ownWhy(member: HeldMember, own: List<BeanPropertyDefinition>, names: Set<String>): Why? {
+            val explicitlyIgnored = isExplicitlyIgnored(member, own, names)
             return when {
-                isWritten -> Why.UNREAD.takeIf {
-                    isReadOnlyMarked(reading, writes, reads, names, member.accessors) || explicitlyIgnored
+                isWritten(names) -> Why.UNREAD.takeIf {
+                    isReadOnlyMarked(owner.reading, owner.writes, owner.reads, names, member.accessors) ||
+                        explicitlyIgnored
                 }
                 explicitlyIgnored -> Why.IGNORED
                 member.transientField -> Why.TRANSIENT
                 else -> null
             }
+        }
+
+        /**
+         * Whether [member] is ignored by a mark of its own or by its class's ignorals. One access mark is no such mark:
+         * [ownWhy] reads a read-only one where the member is written; only both together make Jackson drop the property.
+         */
+        private fun isExplicitlyIgnored(
+            member: HeldMember,
+            own: List<BeanPropertyDefinition>,
+            names: Set<String>,
+        ): Boolean {
+            val accesses = member.accessors.flatMapTo(HashSet()) { owner.accessMarks[it].orEmpty() }
+            val conflictingAccess =
+                JsonProperty.Access.READ_ONLY in accesses && JsonProperty.Access.WRITE_ONLY in accesses
+            val ignoredNames = owner.reads.ignoredPropertyNames
+            return member.accessors.any { it in owner.ignoreMarked } || conflictingAccess ||
+                own.any {
+                    it.name in ignoredNames || it.internalName in ignoredNames || it.name in owner.classIgnoredNames
+                } ||
+                names.any { it in owner.classIgnoredNames }
         }
     }
 
@@ -373,7 +324,7 @@ internal object UnheldEventMembers {
      * read back; `null` where none can tell. A mutable Kotlin `var` is probed by the state check
      * ([UnheldStateMembers.unheldOf]).
      */
-    private fun isReadBack(type: JavaType, member: Carried): Boolean? {
+    private fun isReadBack(type: JavaType, member: HeldMember): Boolean? {
         val read = member.read ?: return null
         return member.snapshotSlot?.let(StateSnapshotProbe::roundTrips) ?: StateSnapshotProbe.roundTripsGiven(
             type,
@@ -383,112 +334,14 @@ internal object UnheldEventMembers {
         )
     }
 
-    @Suppress("LongParameterList")
-    private fun isExplicitlyIgnored(
-        member: Carried,
-        ownDefinitions: List<BeanPropertyDefinition>,
-        names: Set<String>,
-        marked: Set<Member>,
-        accessMarks: Map<Member, Set<JsonProperty.Access>>,
-        memberIgnoredNames: Set<String>,
-        classIgnoredNames: Set<String>,
-    ): Boolean {
-        val accesses = member.accessors.flatMapTo(HashSet()) { accessMarks[it].orEmpty() }
-        val conflictingAccess =
-            JsonProperty.Access.READ_ONLY in accesses && JsonProperty.Access.WRITE_ONLY in accesses
-        return member.accessors.any { it in marked } || conflictingAccess ||
-            ownDefinitions.any {
-                it.name in memberIgnoredNames || it.internalName in memberIgnoredNames || it.name in classIgnoredNames
-            } ||
-            names.any { it in classIgnoredNames }
-    }
-
-    private fun ignoreMarked(reading: DeserializationContext, vararg described: BeanDescription): Set<Member> {
-        val introspector = reading.annotationIntrospector
-        return described.flatMap { description ->
-            description.classInfo.fields() + description.classInfo.memberMethods()
-        }.filter { member -> attempt { introspector.hasIgnoreMarker(reading.config, member) } == true }
-            .mapNotNullTo(HashSet()) { it.member }
-    }
-
-    private fun accessMarksOf(
-        reading: DeserializationContext,
-        vararg described: BeanDescription,
-    ): Map<Member, Set<JsonProperty.Access>> {
-        val introspector = reading.annotationIntrospector
-        val marks = HashMap<Member, MutableSet<JsonProperty.Access>>()
-        described.forEach { description ->
-            (description.classInfo.fields() + description.classInfo.memberMethods()).forEach { annotated ->
-                val access = attempt { introspector.findPropertyAccess(reading.config, annotated) }
-                val member = annotated.member
-                if (access != null && member != null) {
-                    marks.getOrPut(member) { HashSet() } += access
-                }
-            }
-        }
-        return marks
-    }
-
-    private fun internalNamesOf(
-        member: Carried,
-        members: List<Carried>,
-        ownDefinitions: List<BeanPropertyDefinition>,
-    ): Set<String> {
-        val names = ownDefinitions.mapTo(HashSet()) { it.internalName }
-        if (names.isNotEmpty()) return names
-        val hidden = members.any {
-            it.name == member.name && it.declaring != member.declaring && member.declaring.isAssignableFrom(it.declaring)
-        }
-        return if (hidden) emptySet() else setOf(member.name)
-    }
-
-    private fun isBridging(
-        writes: BeanDescription,
-        reads: BeanDescription,
-        written: Set<String>,
-        read: Set<String>,
-        members: List<Carried>,
-    ): Boolean {
-        val accessors = members.flatMapTo(HashSet()) { it.accessors }
-        val names = members.mapTo(HashSet()) { it.name }
-        fun fieldless(definition: BeanPropertyDefinition): Boolean = !definition.hasField() &&
-            definition.internalName !in names && membersOf(definition).none { it.member in accessors }
-        val writtenNames = writes.findProperties().filter { it.internalName in written && fieldless(it) }
-            .mapTo(HashSet()) { it.internalName }
-        return reads.findProperties().any {
-            it.internalName in writtenNames && it.internalName in read && fieldless(it) &&
-                (attempt { it.setter } != null || it.constructorParameters.hasNext())
-        }
-    }
-
-    /**
-     * A member carrying a value given at construction or assigned after it; [read] reads an immutable or Java field.
-     */
-    internal class Carried(
-        val declaring: Class<*>,
-        val name: String,
-        val valueType: Class<*>,
-        val accessors: List<Member>,
-        val transientField: Boolean = false,
-        val read: ((Any) -> Any?)? = null,
-        val snapshotSlot: StateSnapshotProbe.Slot? = null,
-        val roundTripSlot: () -> StateRoundTripProbe.Slot? = { null },
+    /** The members of [ownerType]'s class carrying a value given at construction or assigned after it. */
+    private fun carriedOf(ownerType: JavaType): List<HeldMember> = HeldMember.of(
+        ownerType,
+        ofKotlin = { level, overridden -> kotlinCarried(ownerType, level, overridden) },
+        ofJava = { level -> javaCarried(ownerType, level) },
     )
 
-    internal fun carriedOf(ownerType: JavaType): List<Carried> {
-        val overridden = HashSet<String>()
-        return generateSequence(ownerType.rawClass) { it.superclass }.takeWhile { !isPlatform(it) }.flatMap { level ->
-            if (level.isAnnotationPresent(Metadata::class.java)) {
-                val own = kotlinCarried(ownerType, level, overridden).toList()
-                overridden += level.kotlin.declaredMemberProperties.map { it.name }
-                own.asSequence()
-            } else {
-                javaCarried(ownerType, level)
-            }
-        }.toList()
-    }
-
-    private fun kotlinCarried(ownerType: JavaType, level: Class<*>, overridden: Set<String>): Sequence<Carried> {
+    private fun kotlinCarried(ownerType: JavaType, level: Class<*>, overridden: Set<String>): Sequence<HeldMember> {
         val levelBindings = StateSnapshotProbe.bindingsOf(ownerType, level)
         val ctorParams = attempt {
             level.kotlin.constructors.flatMap { it.parameters }.mapNotNullTo(HashSet()) { it.name }
@@ -519,7 +372,7 @@ internal object UnheldEventMembers {
                         )
                     }
                 } ?: { null }
-                Carried(
+                HeldMember(
                     level,
                     property.name,
                     resolved.rawClass,
@@ -531,7 +384,7 @@ internal object UnheldEventMembers {
             }
     }
 
-    private fun javaCarried(ownerType: JavaType, level: Class<*>): Sequence<Carried> {
+    private fun javaCarried(ownerType: JavaType, level: Class<*>): Sequence<HeldMember> {
         val levelBindings = StateSnapshotProbe.bindingsOf(ownerType, level)
         val hasParameterizedCtor = level.declaredConstructors.any { it.parameterCount > 0 }
         return level.declaredFields.asSequence()
@@ -557,7 +410,7 @@ internal object UnheldEventMembers {
                 } else {
                     { null }
                 }
-                Carried(
+                HeldMember(
                     level,
                     field.name,
                     resolved.rawClass,
@@ -568,6 +421,4 @@ internal object UnheldEventMembers {
                 )
             }
     }
-
-    fun isPlatform(type: Class<*>): Boolean = WrittenShapes.UNWALKED_PACKAGES.any { type.name.startsWith(it) }
 }
