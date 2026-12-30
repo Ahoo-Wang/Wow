@@ -67,6 +67,8 @@ const SHELL = {
       "This record changed after the form was opened: nothing was saved. Reload it to edit what it holds now.",
     outcomeUnknown:
       "Whether this was carried out is unknown. Send it again unchanged to find out: the same request is never carried out twice. What came back: {answer}",
+    earlierRequestTaken:
+      "The earlier request had already been taken, so this press sent nothing new. Press again to send a new request.",
     reload: "Reload",
     columns: "Columns",
     column: "Column",
@@ -255,6 +257,8 @@ const SHELL = {
     changedMeanwhile: "打开表单后，此记录已被修改：未保存任何内容。请重新加载后再编辑。",
     outcomeUnknown:
       "尚不清楚此操作是否已执行。请原样再次提交以确认：同一请求不会执行两次。返回信息：{answer}",
+    earlierRequestTaken:
+      "之前的请求已被接受，这次没有发送新请求。再按一次即可发送新请求。",
     reload: "重新加载",
     columns: "列",
     column: "列",

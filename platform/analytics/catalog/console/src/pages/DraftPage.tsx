@@ -34,9 +34,11 @@ import {
   DefinitionProblem,
   EditorFields,
   SaveBar,
+  isDuplicate,
   useSaving,
 } from "@/detail/parts.tsx";
 import { useI18n } from "@/i18n.tsx";
+import { callerKey } from "@/services/caller.ts";
 import { datasetPath, sourcePath } from "@/views/bindings.ts";
 
 /**
@@ -158,7 +160,10 @@ function SourceDraft() {
       (_expectedVersion, requestId) =>
         commands
           .draftSource(database.trim(), table.trim(), id, requestId)
-          .then(() => setDrafted(id)),
+          .then((result) => {
+            if (!isDuplicate(result)) setDrafted(id);
+            return result;
+          }),
       JSON.stringify([id, database.trim(), table.trim()]),
     );
   };
@@ -221,7 +226,10 @@ function DatasetDraft() {
             titled,
             requestId,
           )
-          .then(() => setDrafted(id)),
+          .then((result) => {
+            if (!isDuplicate(result)) setDrafted(id);
+            return result;
+          }),
       JSON.stringify([context.trim(), name.trim(), definition, titled]),
     );
   };
@@ -276,8 +284,11 @@ export default function DraftPage() {
   const { t } = useI18n();
   return (
     <CallerGate>
-      {() => (
-        <div className="flex flex-col items-center gap-4 overflow-auto p-6">
+      {(caller) => (
+        <div
+          key={callerKey(caller)}
+          className="flex flex-col items-center gap-4 overflow-auto p-6"
+        >
           <p className="max-w-2xl text-sm text-muted-foreground">
             {t("draftsHint")}
           </p>

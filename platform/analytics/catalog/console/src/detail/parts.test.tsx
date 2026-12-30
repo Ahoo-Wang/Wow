@@ -27,8 +27,7 @@ import type { CatalogServices } from "@/services/catalog.ts";
 import { SaveBar, useEdition, useSaving, type Saving } from "./parts.tsx";
 
 /** A saving form's surroundings, of which it asks who calls. */
-const calledBy = (caller: CatalogCaller) => {
-  const callers = new CallerStore(null);
+const calledBy = (caller: CatalogCaller, callers = new CallerStore(null)) => {
   callers.set(caller);
   return ({ children }: { children: ReactNode }) => (
     <ServicesProvider services={{ callers } as CatalogServices}>
@@ -164,12 +163,13 @@ describe("a save whose outcome is unknown", () => {
   /** An editor's saving, and the request id each save went under. */
   function editorSaving() {
     const refresh = vi.fn();
+    const callers = new CallerStore(null);
     const { result } = renderHook(
       () => {
         const edition = useEdition("s-1", 3, refresh);
         return { edition, saving: useSaving(refresh, edition) };
       },
-      { wrapper: calledBy(EDITOR) },
+      { wrapper: calledBy(EDITOR, callers) },
     );
     const sent: string[] = [];
     /** Saves `intentKey`, which is answered with `answer`: an error is thrown. */
@@ -181,7 +181,7 @@ describe("a save whose outcome is unknown", () => {
           return answer;
         }, intentKey),
       );
-    return { result, refresh, sent, save };
+    return { result, refresh, sent, save, callers };
   }
 
   it("preserves requestId on unknown outcome without claiming success, reuses it on retry, and resets after settlement", async () => {
@@ -272,6 +272,107 @@ describe("a save whose outcome is unknown", () => {
     expect(sent[1]).not.toBe(sent[0]);
   });
 
+  it("is settled, but not as a save, by the earlier request's duplicate", async () => {
+    const { result, refresh, sent, save } = editorSaving();
+    await save(TIMEOUT, "a");
+    await save({ version: 9, duplicate: true }, "a");
+    expect(sent[1]).toBe(sent[0]);
+    expect(result.current.saving).toMatchObject({
+      busy: false,
+      error: null,
+      conflict: false,
+      unknown: false,
+      duplicate: true,
+      saved: false,
+    });
+    // The record is read again; the form still edits from what it was opened over.
+    expect(refresh).toHaveBeenCalledTimes(1);
+    expect(result.current.edition).toMatchObject({ base: 3, behind: false });
+    // The next press is a request of its own, and says only what came of it.
+    await save({ version: 3 }, "a");
+    expect(sent[2]).not.toBe(sent[0]);
+    expect(result.current.saving).toMatchObject({
+      duplicate: false,
+      saved: true,
+    });
+  });
+
+  it("is not what a first press answered as a duplicate had", async () => {
+    // Sent twice on its way: the request it repeats is this press's own.
+    const { result, save } = editorSaving();
+    await save({ version: 3, duplicate: true }, "a");
+    expect(result.current.saving).toMatchObject({
+      duplicate: false,
+      saved: true,
+    });
+  });
+
+  it("stays with its caller: another one starts with nothing sent", async () => {
+    const { result, sent, save, callers } = editorSaving();
+    await save(TIMEOUT, "a");
+    act(() => callers.set({ ...EDITOR, user: "bob" }));
+    expect(result.current.saving).toMatchObject({
+      error: null,
+      unknown: false,
+    });
+    await save({ version: 3 }, "a");
+    expect(sent[1]).not.toBe(sent[0]);
+    expect(result.current.saving).toMatchObject({
+      duplicate: false,
+      saved: true,
+    });
+  });
+
+  it.each([
+    ["result", { version: 9 }],
+    ["failure", TIMEOUT],
+  ])("lets go of a %s that arrives after its caller left", async (_, answer) => {
+    const { result, refresh, sent, save, callers } = editorSaving();
+    let settle = () => {};
+    act(() =>
+      result.current.saving.save((_expectedVersion, requestId) => {
+        sent.push(requestId);
+        return new Promise((resolve, reject) => {
+          settle = () =>
+            answer instanceof Error ? reject(answer) : resolve(answer);
+        });
+      }, "a"),
+    );
+    expect(result.current.saving.busy).toBe(true);
+    act(() => callers.set({ ...EDITOR, user: "bob" }));
+    await act(async () => settle());
+    expect(result.current.saving).toMatchObject({
+      busy: false,
+      error: null,
+      unknown: false,
+      saved: false,
+    });
+    expect(refresh).not.toHaveBeenCalled();
+    expect(result.current.edition.base).toBe(3);
+    await save({ version: 3 }, "a");
+    expect(sent[1]).not.toBe(sent[0]);
+  });
+
+  it("says beside the button that the earlier request was taken", () => {
+    const saving: Saving = {
+      save: () => {},
+      busy: false,
+      error: null,
+      conflict: false,
+      unknown: false,
+      duplicate: true,
+      saved: false,
+    };
+    render(<SaveBar saving={saving} done="Drafted." />, {
+      wrapper: calledBy(EDITOR),
+    });
+    expect(screen.getByRole("alert")).toHaveTextContent(
+      "The earlier request had already been taken, so this press sent nothing new. Press again to send a new request.",
+    );
+    expect(screen.queryByRole("status")).toBeNull();
+    expect(screen.getByRole("button", { name: "Save" })).toBeEnabled();
+  });
+
   it("is said beside the button as neither saved nor refused", () => {
     const saving: Saving = {
       save: () => {},
@@ -279,6 +380,7 @@ describe("a save whose outcome is unknown", () => {
       error: "Timed out waiting for snapshot. (wow.wait.timeout)",
       conflict: false,
       unknown: true,
+      duplicate: false,
       saved: false,
     };
     render(<SaveBar saving={saving} reload={() => {}} />, {

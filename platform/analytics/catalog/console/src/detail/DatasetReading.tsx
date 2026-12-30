@@ -182,9 +182,9 @@ function RollBack({
 
 /**
  * What came of the last rollback, from the dataset as it reads now: under way,
- * refused, of an outcome unknown, the version current again, its definition
- * published as the version now current, or awaiting an approver. `from` is the
- * version current when it was first sent.
+ * refused, of an outcome unknown, taken by an earlier request, the version
+ * current again, its definition published as the version now current, or
+ * awaiting an approver. `from` is the version current when it was first sent.
  */
 function RolledBack({
   saving,
@@ -208,6 +208,13 @@ function RolledBack({
     return (
       <p role="alert" className="text-sm text-destructive">
         {saving.conflict ? t("decidedOverOlder") : saving.error}
+      </p>
+    );
+  // The dataset may have moved on since: nothing is concluded from where it is.
+  if (saving.duplicate)
+    return (
+      <p role="alert" className="text-sm text-destructive">
+        {t("earlierRequestTaken")}
       </p>
     );
   const said = saving.busy

@@ -243,6 +243,52 @@ describe("a rollback's outcome", () => {
     expect(first).toEqual([ID, 1, VERSION, expect.any(String)]);
     expect(second).toEqual(first);
   });
+
+  it("claims nothing from where the dataset went since when the earlier request had been taken", async () => {
+    const rows = structuredClone(DATASET_ROWS);
+    const { commands } = renderConsole(EDITOR, {
+      path: `/datasets?id=${encodeURIComponent(ID)}`,
+      engine: catalogEngine([], rows),
+    });
+    commands.rollback.mockRejectedValueOnce(TIMEOUT);
+    // The lost one was carried out, and others published up to v4 since.
+    commands.rollback.mockImplementationOnce(async () => {
+      rows[2].version = VERSION + 3;
+      rows[2].state.current = 4;
+      rows[2].state.title = "Moved on";
+      return { version: VERSION + 1, duplicate: true };
+    });
+    const press = async () => {
+      await userEvent.click(
+        await screen.findByRole(
+          "button",
+          { name: "Roll back to v1" },
+          FIRST_RENDER,
+        ),
+      );
+      await userEvent.click(
+        within(
+          screen.getByRole("form", { name: "Roll back to v1" }),
+        ).getByRole("button", { name: "Roll back" }),
+      );
+    };
+    await press();
+    await screen.findByText(/Whether this was carried out is unknown/);
+    await press();
+    // Read again at v4, which this press did not publish.
+    await screen.findAllByText("Moved on");
+    expect(
+      screen.getByText(/The earlier request had already been taken/),
+    ).toHaveAttribute("role", "alert");
+    expect(screen.queryByText(/it is published as v4/)).toBeNull();
+    expect(screen.queryByText("Switched back to v1.")).toBeNull();
+    await press();
+    await waitFor(() => expect(commands.rollback).toHaveBeenCalledTimes(3));
+    const [first, second, third] = commands.rollback.mock.calls;
+    expect(second[3]).toBe(first[3]);
+    expect(third).toEqual([ID, 1, VERSION + 3, expect.any(String)]);
+    expect(third[3]).not.toBe(first[3]);
+  });
 });
 
 describe("a detail opened from a list that is behind", () => {

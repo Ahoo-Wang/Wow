@@ -26,6 +26,7 @@ import {
   Lines,
   SaveBar,
   Section,
+  isDuplicate,
   useEdition,
   type Edition,
   useSaving,
@@ -191,7 +192,7 @@ function SensitivityForm({
         commands
           .reviewSensitivity(id, changed, expectedVersion, requestId)
           .then((result) => {
-            setEdited({});
+            if (!isDuplicate(result)) setEdited({});
             return result;
           }),
       JSON.stringify([id, changed]),
