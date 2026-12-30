@@ -109,6 +109,7 @@ class ParkedEntry @InternalWowApi constructor(
         const val UNKNOWN: String = "unknown"
 
         /** A [ParkedEntry] of the given fields; parameters added later come last, with a default. */
+        @OptIn(InternalWowApi::class)
         @JvmStatic
         @JvmOverloads
         fun of(

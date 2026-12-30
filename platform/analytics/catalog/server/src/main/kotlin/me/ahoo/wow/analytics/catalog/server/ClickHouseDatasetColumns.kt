@@ -11,8 +11,6 @@
  * limitations under the License.
  */
 
-@file:OptIn(ExperimentalWowApi::class)
-
 package me.ahoo.wow.analytics.catalog.server
 
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetColumnSemantic
@@ -23,13 +21,10 @@ import me.ahoo.wow.analytics.catalog.client.PublicationEnumValue
 import me.ahoo.wow.analytics.catalog.client.PublicationField
 import me.ahoo.wow.analytics.catalog.client.PublicationSemantic
 import me.ahoo.wow.analytics.catalog.client.PublicationSensitivity
-import me.ahoo.wow.api.annotation.ExperimentalWowApi
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.api.query.QueryValueKind
 import me.ahoo.wow.api.wire.WireNames
-import me.ahoo.wow.query.schema.QueryFieldDeclarationBuilder
 import me.ahoo.wow.query.schema.QueryValueType
-import me.ahoo.wow.query.schema.Temporal
 
 /**
  * What a ClickHouse column of a dataset's view is to its queries, as the ClickHouse dataset backend reads
@@ -47,24 +42,6 @@ internal object ClickHouseDatasetColumns {
 
     /** Whether a dataset's queries can serve a column of [type]. */
     fun servable(type: String): Boolean = valueOf(base(type)) != null || TEXT_ARRAY.matches(base(type))
-
-    /** Declares the field of a column of [type] as the backend reads it; one [servable] says it does not serve, as unknown. */
-    fun declare(field: QueryFieldDeclarationBuilder, type: String) {
-        val base = base(type)
-        if (TEXT_ARRAY.matches(base)) {
-            field.kind(QueryValueKind.ARRAY)
-            field.items {
-                kind(QueryValueKind.SCALAR)
-                types(QueryValueType.STRING)
-            }
-            return
-        }
-        val value = valueOf(base) ?: return
-        field.kind(QueryValueKind.SCALAR)
-        field.types(value)
-        field.nullable(unwrap(type, LOW_CARDINALITY).startsWith(NULLABLE))
-        if (base.startsWith("Date")) field.semantic(Temporal.Date)
-    }
 
     /** How a publication declares a column of [type], with what the catalog knows of the field. */
     @Suppress("LongParameterList")

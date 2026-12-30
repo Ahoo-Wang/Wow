@@ -12,22 +12,25 @@
  */
 
 import { TokenStorage } from "@ahoo-wang/cosec-fetcher";
+import {
+  defaultRecordConfig,
+  type DataViewDefinition,
+} from "@ahoo-wang/wow-view-engine";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { OVERVIEW } from "@/views/overview.ts";
-import { PARKED } from "@/views/parked.ts";
-import { opsViewStorePermissions } from "@/views/engine.ts";
+import { PARKED, parked } from "@/views/parked.ts";
 import {
-  CallerStore,
-  OPERATOR_ROLE,
-  VIEW_STORE_SHARED_WRITER_ROLE,
-  VIEW_STORE_SYSTEM_WRITER_ROLE,
-  type OpsCaller,
-} from "./caller.ts";
+  browserViewStore,
+  opsViewStorePermissions,
+} from "@/views/engine.ts";
+import { CallerStore, OPERATOR_ROLE, type OpsCaller } from "./caller.ts";
 import {
   CONSOLE_CONFIG_PATH,
   DEFAULT_CONSOLE_CONFIG,
   loadConsoleConfig,
   REQUEST_TIMEOUT,
+  VIEW_STORE_SHARED_WRITER_ROLE,
+  VIEW_STORE_SYSTEM_WRITER_ROLE,
 } from "@ahoo-wang/wow-console-kit";
 import { createOpsServices } from "./ops.ts";
 
@@ -274,5 +277,141 @@ describe("ops services viewStore wiring", () => {
     expect(services.engine.permissions(PARKED).createShared).toBe(true);
     await services.engine.list(PARKED);
     expect(urls.some((url) => url.startsWith("/gw/view-store/"))).toBe(true);
+  });
+
+  it("isolates browserViewStore saved views per caller and tenant, and clears state on sign-out", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn<typeof fetch>(async () =>
+        jsonResponse(200, JSON.stringify({ list: [], total: 0 })),
+      ),
+    );
+    const tokens = new TokenStorage();
+    const callers = new CallerStore(null, tokens);
+    callers.set({
+      user: "alice",
+      tenant: "(platform)",
+      roles: [OPERATOR_ROLE],
+    });
+    const services = createOpsServices(
+      tokens,
+      callers,
+      undefined,
+      DEFAULT_CONSOLE_CONFIG,
+    );
+
+    const def = services.engine.definitions.get(PARKED) as DataViewDefinition;
+    const aliceDraft = services.engine.create(PARKED, {
+      title: "Alice Private Queue",
+      audience: "personal",
+      config: defaultRecordConfig(def),
+    });
+    await services.engine.save(aliceDraft);
+    expect(
+      (await services.engine.list(PARKED)).items.map((item) => item.title),
+    ).toContain("Alice Private Queue");
+
+    // Different user in same tenant must not see Alice's saved view.
+    callers.set({
+      user: "bob",
+      tenant: "(platform)",
+      roles: [OPERATOR_ROLE],
+    });
+    expect(
+      (await services.engine.list(PARKED)).items.map((item) => item.title),
+    ).not.toContain("Alice Private Queue");
+
+    // Same user name in a different tenant must not see Alice's saved view.
+    callers.set({
+      user: "alice",
+      tenant: "other-tenant",
+      roles: [OPERATOR_ROLE],
+    });
+    expect(
+      (await services.engine.list(PARKED)).items.map((item) => item.title),
+    ).not.toContain("Alice Private Queue");
+
+    // Signing out clears visibility of prior caller views.
+    callers.set(null);
+    expect(
+      (await services.engine.list(PARKED)).items.map((item) => item.title),
+    ).not.toContain("Alice Private Queue");
+
+    // Returning as Alice in (platform) keeps her saved view across role changes.
+    callers.set({
+      user: "alice",
+      tenant: "(platform)",
+      roles: [OPERATOR_ROLE, VIEW_STORE_SHARED_WRITER_ROLE],
+    });
+    expect(
+      (await services.engine.list(PARKED)).items.map((item) => item.title),
+    ).toContain("Alice Private Queue");
+  });
+
+  it.each([
+    ["nobody is signed in", () => null],
+    ["there is no caller to ask", undefined],
+  ])(
+    "keeps browser views ephemeral without writing localStorage while %s",
+    async (_when, caller) => {
+      const store = browserViewStore(caller);
+      expect(store.local).toBe(true);
+      const input = {
+        definitionId: PARKED,
+        title: "Ephemeral Queue",
+        scope: "personal" as const,
+        config: defaultRecordConfig(parked),
+      };
+      const made = await store.create(input, { requestId: "r1" });
+      expect((await store.get(made.id)).title).toBe("Ephemeral Queue");
+      expect(localStorage).toHaveLength(0);
+      store.forgetCaller?.();
+      expect((await store.list(PARKED)).items).toEqual([]);
+    },
+  );
+
+  it("recovers from corrupted storage for one caller without affecting another caller", async () => {
+    let current: OpsCaller | null = {
+      user: "bob",
+      tenant: "(platform)",
+      roles: [OPERATOR_ROLE],
+    };
+    const store = browserViewStore(() => current);
+    const input = {
+      definitionId: PARKED,
+      title: "Bob Saved Queue",
+      scope: "personal" as const,
+      config: defaultRecordConfig(parked),
+    };
+    await store.create(input, { requestId: "bob-1" });
+
+    // Corrupt Alice's partition directly in localStorage.
+    localStorage.setItem(
+      `wow-ops-console:views:${JSON.stringify(["(platform)", "alice"])}`,
+      "{corrupted-json",
+    );
+    current = {
+      user: "alice",
+      tenant: "(platform)",
+      roles: [OPERATOR_ROLE],
+    };
+    expect((await store.list(PARKED)).items).toEqual([]);
+    await store.create(
+      { ...input, title: "Alice Fresh Queue" },
+      { requestId: "alice-1" },
+    );
+    expect((await store.list(PARKED)).items.map((item) => item.title)).toEqual([
+      "Alice Fresh Queue",
+    ]);
+
+    // Bob's partition remains intact.
+    current = {
+      user: "bob",
+      tenant: "(platform)",
+      roles: [OPERATOR_ROLE],
+    };
+    expect((await store.list(PARKED)).items.map((item) => item.title)).toEqual([
+      "Bob Saved Queue",
+    ]);
   });
 });

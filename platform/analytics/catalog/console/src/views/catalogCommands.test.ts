@@ -226,4 +226,42 @@ describe("the data owner's commands", () => {
       "Refused. (c.a.refused)",
     );
   });
+
+  it("wires explicit requestId as Wow-Request-Id across all 13 command wrappers", async () => {
+    const sent = service(OK);
+    const send = commands();
+    const definition = { subject: "o", sources: [], columns: [] };
+    await send.draftSource("shop", "orders", "default:shop:orders", "req-01");
+    await send.reviseSource("s-1", { tenantless: true }, 1, "req-02");
+    await send.reviewSensitivity("s-1", [], 2, "req-03");
+    await send.markReviewed("s-1", 3, "req-04");
+    await send.approveSource("s-1", 4, "req-05");
+    await send.approveSensitivityChange("s-1", ["phone"], 5, "req-06");
+    await send.draftDataset("shop", "wide", definition, "Wide", "req-07");
+    await send.reviseDataset("shop.wide", definition, "Wide", 6, "req-08");
+    await send.publish("shop.wide", 7, "req-09");
+    await send.approvePublication("shop.wide", 8, "req-10");
+    await send.refusePublication("shop.wide", "Not yet.", 9, "req-11");
+    await send.rollback("shop.wide", 1, 10, "req-12");
+    await send.retire("shop.wide", 11, "req-13");
+
+    expect(sent).toHaveLength(13);
+    expect(
+      sent.map(({ headers }) => headers.get(WowHeaders.REQUEST_ID)),
+    ).toEqual([
+      "req-01",
+      "req-02",
+      "req-03",
+      "req-04",
+      "req-05",
+      "req-06",
+      "req-07",
+      "req-08",
+      "req-09",
+      "req-10",
+      "req-11",
+      "req-12",
+      "req-13",
+    ]);
+  });
 });

@@ -11,6 +11,7 @@
  * limitations under the License.
  */
 
+import type { Violation } from "@ahoo-wang/wow-client";
 import {
   ActionInputError,
   actions,
@@ -21,7 +22,6 @@ import {
 } from "@ahoo-wang/wow-view-engine";
 import type { ApplyRetrySpec } from "@/generated/index.ts";
 import { PARKED_WORDS } from "./parked.ts";
-import { isDuration } from "./kotlinDuration.ts";
 import type { ParkedCommands } from "./parkedCommands.ts";
 import { EarlierPressTakenError, refusedInput } from "./parkedCommands.ts";
 import {
@@ -235,14 +235,6 @@ export function retrySpecOf(input: ActionInput): ApplyRetrySpec {
   return spec;
 }
 
-/** A duration field's check: what the service would refuse, said first. */
-function durationCheck(value: unknown): true | string {
-  // The form sends the text trimmed (`textOf`), and the service reads that.
-  return typeof value === "string" && isDuration(value.trim())
-    ? true
-    : t.duration;
-}
-
 /** The most retries the service reads: `ApplyRetrySpec.maxRetries` is an `Int`. */
 const MAX_RETRIES = 2_147_483_647;
 
@@ -255,6 +247,24 @@ function wholeNumberCheck(value: unknown): true | string {
     number <= MAX_RETRIES
     ? true
     : t.wholeNumber;
+}
+
+/**
+ * The code of the service's `RetryDuration` constraint: a violation carries
+ * its constraint's name, which the host writes in lower-kebab on the wire.
+ */
+const DURATION_CODES: ReadonlySet<string> = new Set([
+  "RetryDuration",
+  "retry-duration",
+]);
+
+/**
+ * Why a field was refused, under it: a duration in the console's own words —
+ * a key, which the form says in the reader's language as it says a check's —
+ * and anything else in the service's.
+ */
+function whyRefused({ code, message }: Violation): string {
+  return DURATION_CODES.has(code) ? t.duration : message;
 }
 
 /**
@@ -271,7 +281,7 @@ async function said<T>(command: Promise<T>): Promise<T> {
     if (error instanceof EarlierPressTakenError)
       throw new Error(t.alreadySent, { cause: error });
     if (isUnknownOutcome(error)) throw error;
-    const fields = refusedInput(error);
+    const fields = refusedInput(error, whyRefused);
     if (fields) throw new ActionInputError(problemText(error), fields);
     throw new Error(problemText(error), { cause: error });
   }
@@ -366,12 +376,9 @@ export function parkedActions(
           required: false,
           check: wholeNumberCheck,
         },
-        initialBackoff: {
-          label: t.initialBackoff,
-          required: false,
-          check: durationCheck,
-        },
-        claimTtl: { label: t.claimTtl, required: false, check: durationCheck },
+        // The service judges a duration (`RetryDuration`); see `whyRefused`.
+        initialBackoff: { label: t.initialBackoff, required: false },
+        claimTtl: { label: t.claimTtl, required: false },
       },
       confirm: asking({ title: t.applyConfirm, body: t.applyBody }),
       done: t.sent,

@@ -134,20 +134,6 @@ data class DatasetColumnSemantic(
 
         fun temporalDate(): DatasetColumnSemantic = DatasetColumnSemantic(type = TEMPORAL_DATE)
 
-        fun temporalEpoch(timeUnit: String = "milliseconds"): DatasetColumnSemantic =
-            DatasetColumnSemantic(type = TEMPORAL_EPOCH, timeUnit = timeUnit)
-
-        fun temporalFormatted(pattern: String): DatasetColumnSemantic =
-            DatasetColumnSemantic(type = TEMPORAL_FORMATTED, pattern = pattern)
-
-        fun decimal(scale: Int): DatasetColumnSemantic = DatasetColumnSemantic(type = DECIMAL, scale = scale)
-
-        fun money(currency: String? = null, currencyField: String? = null, scale: Int? = null): DatasetColumnSemantic =
-            DatasetColumnSemantic(type = MONEY, currency = currency, currencyField = currencyField, scale = scale)
-
-        fun duration(timeUnit: String): DatasetColumnSemantic =
-            DatasetColumnSemantic(type = DURATION, timeUnit = timeUnit)
-
         fun reference(
             contextName: String,
             aggregateName: String,

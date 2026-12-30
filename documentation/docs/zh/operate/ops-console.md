@@ -109,13 +109,13 @@ wow:
 - **精准处置动作：** 支持单条与批量勾选操作，确认框会按服务、上下文与订阅汇总影响范围：
   - **重试**（填原因）：从停放版本起按序重放该聚合所有未处理事件（含后续新事件）。仅可跳过的条目不提供重试，ops 以 `409 ops.parked.skip-only` 拒绝。
   - **跳过**（填原因）：越过停放事件——仅在确认无需该副作用或已另行补偿时使用。对于 `wow.transport-sink.<aggregate>` 的条目，其他服务永远收不到被跳过的版本且大多无法察觉这个缺口（[Kafka](./kafka#topics)）；尽量避免跳过它，若必须跳过，先列出被扣下的版本，从各服务 Manifest 基线的 `source.context` 与 `source.aggregates`（`source.aggregates` 为空时匹配 `source.context` 的全部聚合）找出所有 Wow 读取方，连同主题 ACL 中列出的外部消费者一并通知核查。
-  - **标记为可恢复** 与 **应用重试规格**（最大重试次数、首次退避与认领租期，时长支持 `PT3M`、`3m`、`1h 30m`；非法数值在前后端均以 `400 wow.command.invalid` 或 `wow.command.malformed` 拦截）。
+  - **标记为可恢复** 与 **应用重试规格**（最大重试次数、首次退避与认领租期，时长支持 `PT3M`、`3m`、`1h 30m`；表单自行拒绝非法次数；服务端以 `400 wow.command.invalid` 或 `wow.command.malformed` 拒绝非法的次数与时长，表单随之带回并标出被拒绝的字段）。
   - **过期停放防护：** 控制台动作均绑定当前展示的 `failedAt`。若聚合其间已解决并再次停放，ops 返回 `ops.parked.stale`、所属服务返回 `wow.ledger.stale`。直调 ops 跳过接口**必须**传入 `{"failedAt": <纪元毫秒>}`（缺失返回 `400 wow.command.malformed`）；重试、标记与规格接口可省略。
 - **拓扑（`/#/topology`）：** 基于 ops 定期拉取的 `Manifest` 快照（`POST /ops/topology/snapshot/query`）绘制交互式静态限界上下文拓扑，并通过 `GET /ops/topology-reads` 展示各上下文的读取新鲜度：
   - **L1 上下文协作地图：** 呈现全部上下文、读取状态徽标及跨上下文连线（事件流、异步命令 `derives`、同步调用 `calls`、回执、定时调度，以及按类引用的命令与系统命令（`wow.*`）对应的未指明上下文占位），右侧面板查看契约详情与上次读取时间；最近一次读取失败且当前无已加载上下文时，页面提示状态未知而非空引导。
   - **L2 上下文内部拓扑：** 点击「展开内部」查看按对端分组的流入/流出边界（含命令回执，支持一键跳转对端）、聚合卡片（命令 → `produces` → 事件）、`SAGA`/`Projection`/`Reactor` 处理器、搜索（展示前 12 项并标明其余未显示数量）、图层筛选（按钮标明关闭项数，且区分“被图层隐藏”与“确实为空”），选中任意节点即高亮处理器级因果链。
   - `ops.operator` 可移除已下线上下文——请先从 ops 的 `wow.peers` 列表中删去该上下文，否则下一次读取会重新恢复；支持在浏览器导入本地 `manifest.json` 离线预览。
-- **跨浏览器共享视图（`view-store-service`）：** 默认（`wow.console.view-store.enabled: false`）保存的视图仅留在本地浏览器。在 ops 服务端开启 `wow.console.view-store.enabled: true`（前端通过 `GET /console-config.json` 读取），再经网关转发 `/view-store/**`（可选前缀 `wow.console.view-store.base-path`）或设置 `wow.console.view-store.upstream-url` 启用服务端中继（超时 `wow.console.view-store.timeout`，默认 15 秒）。服务端中继会拒绝内部 `Wow-` 请求头、为正常与拒绝应答均附带 `X-Content-Type-Options: nosniff` 与 `Referrer-Policy: no-referrer`，并将致命 JVM 错误直接传播而非转为 `502`。控制台前方的网关须允许匿名访问 `GET /console-config.json`：除 `404` 外的任何读取失败都会阻止控制台启动。
+- **跨浏览器共享视图（`view-store-service`）：** 默认（`wow.console.view-store.enabled: false`）保存的视图仅留在本地浏览器，并按调用者（租户与用户）隔离。在 ops 服务端开启 `wow.console.view-store.enabled: true`（前端通过 `GET /console-config.json` 读取），再经网关转发 `/view-store/**`（可选前缀 `wow.console.view-store.base-path`）或设置 `wow.console.view-store.upstream-url` 启用服务端中继（超时 `wow.console.view-store.timeout`，默认 15 秒）。服务端中继会拒绝内部 `Wow-` 请求头、为正常与拒绝应答均附带 `X-Content-Type-Options: nosniff` 与 `Referrer-Policy: no-referrer`，并将致命 JVM 错误直接传播而非转为 `502`。控制台前方的网关须允许匿名访问 `GET /console-config.json`：除 `404` 外的任何读取失败都会阻止控制台启动。
 
 ## 不用 ops 服务 {#without-the-ops-service}
 

@@ -11,27 +11,31 @@
  * limitations under the License.
  */
 
-"use client";
-
-import { Separator as SeparatorPrimitive } from "@base-ui/react/separator";
-import { cn } from "../lib/utils.js";
-
-function Separator({
-  className,
-  orientation = "horizontal",
-  ...props
-}: SeparatorPrimitive.Props) {
+/**
+ * The arrow heads of a canvas's edges: a colour by the marker id an edge
+ * names (`url(#id)`). The ids are the document's, so each canvas has its own.
+ */
+export function TopologyArrowMarkers({
+  colors,
+}: {
+  colors: Readonly<Record<string, string>>;
+}) {
   return (
-    <SeparatorPrimitive
-      data-slot="separator"
-      orientation={orientation}
-      className={cn(
-        "shrink-0 bg-border data-horizontal:h-px data-horizontal:w-full data-vertical:w-px data-vertical:self-stretch",
-        className,
-      )}
-      {...props}
-    />
+    <defs>
+      {Object.entries(colors).map(([id, color]) => (
+        <marker
+          key={id}
+          id={id}
+          viewBox="0 0 10 10"
+          refX="8"
+          refY="5"
+          markerWidth="6"
+          markerHeight="6"
+          orient="auto-start-reverse"
+        >
+          <path d="M 0 1.5 L 10 5 L 0 8.5 z" fill={color} />
+        </marker>
+      ))}
+    </defs>
   );
 }
-
-export { Separator };

@@ -58,6 +58,7 @@ class ViewEntry @InternalWowApi constructor(
 
     companion object {
         /** A [ViewEntry] of the given fields; parameters added later come last, with a default. */
+        @OptIn(InternalWowApi::class)
         @JvmStatic
         @JvmOverloads
         fun of(

@@ -280,19 +280,24 @@ test("mark recoverable and apply retry spec go back as the ledger's commands", a
   await entry.getByRole("button", { name: /^Actions for/ }).click();
   await page.getByRole("menuitem", { name: "Apply retry spec" }).click();
   const dialog = page.getByRole("dialog");
-  // What the service would refuse is refused in the form, which stays: a
-  // count past its Int, a duration its Kotlin cannot read (PT1.5M was a 422).
+  // A count past the service's Int is refused in the form, which stays.
   await dialog.getByLabel("Max retries").fill("2147483648");
   await dialog.getByLabel("Initial backoff").fill("PT1.5M");
   await dialog.getByRole("button", { name: "Apply retry spec" }).click();
   await expect(
     dialog.getByText("A whole number from 0 to 2147483647."),
   ).toBeVisible();
-  await expect(
-    dialog.getByText("A duration such as PT3M, 3m or 1h 30m, not negative."),
-  ).toBeVisible();
-  // And what it takes is sent, Kotlin's 1h30m among it.
+  // A duration is the service's to judge: one its Kotlin cannot read brings
+  // the form back, refused under its field in the console's own words.
+  const notDuration = dialog.getByText(
+    "A duration such as PT3M, 3m or 1h 30m, not negative.",
+  );
+  await expect(notDuration).toHaveCount(0);
   await dialog.getByLabel("Max retries").fill("5");
+  await dialog.getByRole("button", { name: "Apply retry spec" }).click();
+  await expect(notDuration).toBeVisible();
+  await expect(dialog.getByLabel("Initial backoff")).toHaveValue("PT1.5M");
+  // And what it takes is sent, Kotlin's 1h30m among it.
   await dialog.getByLabel("Initial backoff").fill("1h30m");
   await dialog.getByRole("button", { name: "Apply retry spec" }).click();
   await expect(dialog).toHaveCount(0);

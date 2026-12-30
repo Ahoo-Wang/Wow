@@ -11,9 +11,10 @@
  * limitations under the License.
  */
 
+import { resolveLocale } from "@ahoo-wang/wow-console-kit";
 import { act, render, screen } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
-import { I18nProvider, resolveLocale, translate, useI18n } from "./i18n.tsx";
+import { I18nProvider, translate, useI18n } from "./i18n.tsx";
 import { engineMessages } from "./views/messages.ts";
 
 function Probe() {

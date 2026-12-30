@@ -73,6 +73,7 @@ describe("the draft page", () => {
         "shop",
         "orders",
         "default:shop:orders",
+        expect.any(String),
       ),
     );
     // Said once, with the way to the source drafted: open on its page.
@@ -113,6 +114,7 @@ describe("the draft page", () => {
         "analytics",
         "shipments",
         "warehouse:analytics:shipments",
+        expect.any(String),
       ),
     );
   });
@@ -149,6 +151,7 @@ describe("the draft page", () => {
         "order_wide",
         expect.objectContaining({ subject: "o" }),
         "Orders",
+        expect.any(String),
       ),
     );
     expect(

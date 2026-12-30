@@ -13,7 +13,6 @@
 
 export {
   Alert,
-  AlertAction,
   AlertDescription,
   AlertTitle,
 } from "./alert.js";
@@ -21,7 +20,6 @@ export { Badge, badgeVariants } from "./badge.js";
 export { Button, buttonVariants } from "./button.js";
 export {
   Card,
-  CardAction,
   CardContent,
   CardDescription,
   CardFooter,
@@ -30,33 +28,16 @@ export {
 } from "./card.js";
 export {
   DropdownMenu,
-  DropdownMenuCheckboxItem,
   DropdownMenuContent,
-  DropdownMenuGroup,
-  DropdownMenuItem,
-  DropdownMenuLabel,
-  DropdownMenuPortal,
   DropdownMenuRadioGroup,
   DropdownMenuRadioItem,
-  DropdownMenuSeparator,
-  DropdownMenuShortcut,
-  DropdownMenuSub,
-  DropdownMenuSubContent,
-  DropdownMenuSubTrigger,
   DropdownMenuTrigger,
 } from "./dropdown-menu.js";
 export {
   Field,
-  FieldContent,
   FieldDescription,
-  FieldError,
   FieldGroup,
   FieldLabel,
-  FieldLegend,
-  FieldSeparator,
-  FieldSet,
-  FieldTitle,
 } from "./field.js";
 export { Input } from "./input.js";
 export { Label } from "./label.js";
-export { Separator } from "./separator.js";

@@ -35,6 +35,8 @@ import { useServices } from "@/app/services.tsx";
 import { Button } from "@ahoo-wang/wow-console-kit/ui";
 import { useI18n } from "@/i18n.tsx";
 import { callerKey, isOperator, type OpsCaller } from "@/services/caller.ts";
+import { TopologyFilterBar } from "@/topology/TopologyFilterBar.tsx";
+import { selectionOfFocus } from "@/topology/topologyFocus.ts";
 import { TopologyInspector } from "@/topology/TopologyInspector.tsx";
 import { TopologyL1Canvas } from "@/topology/TopologyL1Canvas.tsx";
 import { TopologyL2Canvas } from "@/topology/TopologyL2Canvas.tsx";
@@ -517,72 +519,10 @@ function TopologyWorkbench({ caller }: { caller: OpsCaller }) {
       initCompactL2State(ctxName, focusId);
       setLevel("L2");
       setActiveContext(ctxName);
-      if (focusId) {
-        const model = buildL2Model(records, crossLinks, ctxName, filters);
-        if (model) {
-          if (focusId.startsWith("cmd:")) {
-            const found = model.commands.find((c) => c.id === focusId);
-            setSelection(
-              found
-                ? {
-                    type: "command",
-                    id: focusId,
-                    l2NodeId: focusId,
-                    context: ctxName,
-                    data: found,
-                  }
-                : null,
-            );
-            return;
-          }
-          if (focusId.startsWith("agg:")) {
-            const found = model.aggregates.find((a) => a.id === focusId);
-            setSelection(
-              found
-                ? {
-                    type: "aggregate",
-                    id: focusId,
-                    l2NodeId: focusId,
-                    context: ctxName,
-                    data: found,
-                  }
-                : null,
-            );
-            return;
-          }
-          if (focusId.startsWith("evt:")) {
-            const found = model.events.find((e) => e.id === focusId);
-            setSelection(
-              found
-                ? {
-                    type: "event",
-                    id: focusId,
-                    l2NodeId: focusId,
-                    context: ctxName,
-                    data: found,
-                  }
-                : null,
-            );
-            return;
-          }
-          if (focusId.startsWith("proc:")) {
-            const found = model.procs.find((p) => `proc:${p.name}` === focusId);
-            setSelection(
-              found
-                ? {
-                    type: "processor",
-                    id: focusId,
-                    l2NodeId: focusId,
-                    context: ctxName,
-                    data: found,
-                  }
-                : null,
-            );
-            return;
-          }
-        }
-      }
-      setSelection(null);
+      const model = focusId
+        ? buildL2Model(records, crossLinks, ctxName, filters)
+        : null;
+      setSelection(focusId && model ? selectionOfFocus(model, focusId) : null);
     },
     [realRecords, records, crossLinks, filters, initCompactL2State],
   );
@@ -1022,104 +962,11 @@ function TopologyWorkbench({ caller }: { caller: OpsCaller }) {
 
       {/* Collapsible Filter Bar */}
       {filtersOpen ? (
-        <div className="relative z-30 flex shrink-0 flex-wrap items-center gap-x-5 gap-y-2 border-b border-border bg-background px-4 py-2 text-xs">
-          <div className="flex flex-wrap items-center gap-2">
-            <span className="font-medium text-muted-foreground">
-              {words.processorsLabel}
-            </span>
-            <label className="inline-flex cursor-pointer items-center gap-1.5">
-              <input
-                type="checkbox"
-                checked={filters.saga}
-                onChange={() => toggleFilter("saga")}
-                className="accent-primary"
-              />
-              <span>SAGA</span>
-            </label>
-            <label className="inline-flex cursor-pointer items-center gap-1.5">
-              <input
-                type="checkbox"
-                checked={filters.projection}
-                onChange={() => toggleFilter("projection")}
-                className="accent-primary"
-              />
-              <span>Projection</span>
-            </label>
-            <label className="inline-flex cursor-pointer items-center gap-1.5">
-              <input
-                type="checkbox"
-                checked={filters.reactor}
-                onChange={() => toggleFilter("reactor")}
-                className="accent-primary"
-              />
-              <span>Reactor</span>
-            </label>
-          </div>
-          <div className="flex flex-wrap items-center gap-2">
-            <span className="font-medium text-muted-foreground">
-              {words.protocolsLabel}
-            </span>
-            <label className="inline-flex cursor-pointer items-center gap-1.5">
-              <input
-                type="checkbox"
-                checked={filters.event}
-                onChange={() => toggleFilter("event")}
-                className="accent-primary"
-              />
-              <span>{words.protoEvent}</span>
-            </label>
-            <label className="inline-flex cursor-pointer items-center gap-1.5">
-              <input
-                type="checkbox"
-                checked={filters.derive}
-                onChange={() => toggleFilter("derive")}
-                className="accent-primary"
-              />
-              <span>{words.protoDerive}</span>
-            </label>
-            <label className="inline-flex cursor-pointer items-center gap-1.5">
-              <input
-                type="checkbox"
-                checked={filters.call}
-                onChange={() => toggleFilter("call")}
-                className="accent-primary"
-              />
-              <span>{words.protoCall}</span>
-            </label>
-            <label className="inline-flex cursor-pointer items-center gap-1.5">
-              <input
-                type="checkbox"
-                checked={filters.receipt}
-                onChange={() => toggleFilter("receipt")}
-                className="accent-primary"
-              />
-              <span>{words.protoReceipt}</span>
-            </label>
-            <label className="inline-flex cursor-pointer items-center gap-1.5">
-              <input
-                type="checkbox"
-                checked={filters.schedule}
-                onChange={() => toggleFilter("schedule")}
-                className="accent-primary"
-              />
-              <span>{words.protoSchedule}</span>
-            </label>
-          </div>
-          <div className="flex flex-wrap items-center gap-2">
-            <span className="font-medium text-muted-foreground">
-              {words.detailLabel}
-            </span>
-            <label className="inline-flex cursor-pointer items-center gap-1.5">
-              <input
-                type="checkbox"
-                checked={filters.systemCmds}
-                onChange={() => toggleFilter("systemCmds")}
-                className="accent-primary"
-              />
-              <span>{words.showSystemCmds}</span>
-            </label>
-          </div>
-        </div>
+        <TopologyFilterBar
+          filters={filters}
+          words={words}
+          onToggle={toggleFilter}
+        />
       ) : null}
 
       <TopologyStatusBanners

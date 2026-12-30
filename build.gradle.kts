@@ -149,13 +149,14 @@ val abiProjects = includedProjects(
 // use below): every POM imports it.
 val publishedLibraries = abiProjects + includedProjects(":migrate-data", ":manifest-tools")
 val releaseProjects = publishedLibraries + bomProject
-// Projects that use Wow the way an application does (D216): the eShop, the platform services' domains and servers,
-// and :architecture. They do not opt in to `@InternalWowApi` or `@ExperimentalWowApi`, so the compiler shows where
-// they reach past the public API.
+// Projects that use Wow the way an application does (D216): the eShop, the platform services' APIs, domains and
+// servers, and :architecture. They do not opt in to `@InternalWowApi` or `@ExperimentalWowApi`, so the compiler shows
+// where they reach past the public API.
 val userProjects = exampleProjects + includedProjects(
-    ":console-relay", ":ops-domain", ":ops-server", ":view-store-domain", ":view-store-server", ":analytics-catalog-domain",
-    ":analytics-catalog-server", ":analytics-insights-server", ":architecture", ":benchmark-server", ":benchmark-search-server",
-    ":benchmark-subscriptions-server", ":migration-rehearsal", ":spi-consumer",
+    ":console-relay", ":ops-api", ":ops-domain", ":ops-server", ":view-store-api", ":view-store-domain", ":view-store-server",
+    ":analytics-catalog-api", ":analytics-catalog-domain", ":analytics-catalog-server", ":analytics-insights-server",
+    ":architecture", ":benchmark-server", ":benchmark-search-server", ":benchmark-subscriptions-server",
+    ":migration-rehearsal", ":spi-consumer",
     withUnpublished = true,
 )
 // Projects whose compile classpath carries no `:annotations` (no Wow module dependencies): passing Wow's opt-in markers

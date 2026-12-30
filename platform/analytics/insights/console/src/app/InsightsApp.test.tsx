@@ -586,6 +586,37 @@ describe("Wow Insights Portal", () => {
     }
   });
 
+  it("lists the datasets anew for the embed previews once the reader asked for another read", async () => {
+    const user = userEvent.setup();
+    let reads = 0;
+    const { services } = renderPortal({
+      initialPath: "/embed",
+      locale: "en",
+      directory: () => {
+        reads += 1;
+        return null;
+      },
+    });
+
+    try {
+      // The portal's own listing, then the one the previews share.
+      await waitFor(() => expect(reads).toBe(2));
+      await user.click(screen.getByRole("button", { name: /Quick Table/ }));
+      await user.click(screen.getByRole("link", { name: "Data Plaza" }));
+      await screen.findByText("订单销售宽表");
+      expect(reads).toBe(2);
+
+      await user.click(
+        screen.getByRole("button", { name: "Read the datasets again" }),
+      );
+      await waitFor(() => expect(reads).toBe(3));
+      await user.click(screen.getByRole("link", { name: "Embed Center" }));
+      await waitFor(() => expect(reads).toBe(4));
+    } finally {
+      services.dispose();
+    }
+  });
+
   it("says nothing of where boards are kept while the view store has not said", async () => {
     let asked = 0;
     const { services } = renderPortal({

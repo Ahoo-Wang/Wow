@@ -341,7 +341,7 @@ class ClickHouseWarehouseCatalog(
             }
             val name = row.text("name")
             val engine = row.text("engine")
-            if (name == CATALOG) {
+            if (name == ClickHouseCatalog.TABLE) {
                 catalogDatabases += database
             } else if (isSourceTable(name, engine)) {
                 val info = tableInfoOrRecordFailure(database, row, scannedMeta, spreads, failuresByDb) ?: continue
@@ -513,7 +513,9 @@ class ClickHouseWarehouseCatalog(
     }
 
     private fun isSourceTable(name: String, engine: String): Boolean =
-        engine != WarehouseDefinition.MATERIALIZED_VIEW_ENGINE && name != CATALOG && !name.startsWith('.')
+        engine != WarehouseDefinition.MATERIALIZED_VIEW_ENGINE &&
+            name != ClickHouseCatalog.TABLE &&
+            !name.startsWith('.')
 
     private suspend fun rows(sql: String, parameters: Map<String, Any>): List<JsonNode> =
         ClickHouseDatasetWarehouse.readJsonRows(client, sql, parameters)
@@ -527,8 +529,6 @@ class ClickHouseWarehouseCatalog(
     internal companion object {
         /** The engine type of a ClickHouse connection. */
         const val ENGINE: String = "clickhouse"
-        const val CATALOG: String = ClickHouseCatalog.TABLE
-        const val FORMAT: Int = ClickHouseCatalog.FORMAT
         private const val DISTRIBUTED_ENGINE: String = "Distributed"
         private const val BACKING_META_SQL: String =
             "SELECT engine, engine_full, sorting_key FROM system.tables " +
@@ -567,12 +567,13 @@ class ClickHouseWarehouseCatalog(
         internal val unknownLevels: MutableSet<String> = ConcurrentHashMap.newKeySet()
 
         /** The sensitivity level for wire name [level]; any unrecognized level is read fail-closed as confidential. */
-        fun levelOf(level: String, source: String = CATALOG): SensitivityLevel =
+        fun levelOf(level: String, source: String = ClickHouseCatalog.TABLE): SensitivityLevel =
             WireNames.entryOf<SensitivityLevel>(level) ?: SensitivityLevel.CONFIDENTIAL.also {
                 if (unknownLevels.size < MAX_UNKNOWN_LEVELS && unknownLevels.add(source)) {
                     logger.warn {
-                        "An unrecognized sensitivity level in $CATALOG ($source) is not one this version of Wow " +
-                            "knows: read as confidential, the strongest it enforces, masked and never compared."
+                        "An unrecognized sensitivity level in ${ClickHouseCatalog.TABLE} ($source) is not one this " +
+                            "version of Wow knows: read as confidential, the strongest it enforces, masked and never " +
+                            "compared."
                     }
                 }
             }

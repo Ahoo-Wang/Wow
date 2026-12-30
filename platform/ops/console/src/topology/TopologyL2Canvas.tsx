@@ -19,6 +19,7 @@ import {
   type L2Model,
   type TopologyRecord,
 } from "./topologyGraph.ts";
+import { TopologyArrowMarkers } from "./TopologyArrowMarkers.tsx";
 import { TopologyBoundaryColumn } from "./TopologyBoundaryColumn.tsx";
 import { parseFullRef } from "./topologyCommands.ts";
 import type { TopologyWords } from "./topologyWords.ts";
@@ -60,6 +61,16 @@ interface EdgeGeometry {
   marker: string;
   produces: boolean;
 }
+
+/** The arrow heads the edges name. */
+const ARROW_COLORS = {
+  "l2-arr-cmd": "var(--chart-1)",
+  "l2-arr-evt": "var(--chart-4)",
+  "l2-arr-call": "var(--chart-5)",
+  "l2-arr-rcpt-ok": "var(--chart-2)",
+  "l2-arr-rcpt-rej": "var(--destructive)",
+  "l2-arr-trans": "var(--chart-4)",
+};
 
 function laneCoord(min: number, max: number, index: number, slots: number): number {
   if (max <= min) return (min + max) / 2;
@@ -355,74 +366,7 @@ export const TopologyL2Canvas = memo(function TopologyL2Canvas({
         height={svgSize.h}
         className="pointer-events-none absolute inset-0 z-10 overflow-visible"
       >
-        <defs>
-          <marker
-            id="l2-arr-cmd"
-            viewBox="0 0 10 10"
-            refX="8"
-            refY="5"
-            markerWidth="6"
-            markerHeight="6"
-            orient="auto-start-reverse"
-          >
-            <path d="M 0 1.5 L 10 5 L 0 8.5 z" fill="var(--chart-1)" />
-          </marker>
-          <marker
-            id="l2-arr-evt"
-            viewBox="0 0 10 10"
-            refX="8"
-            refY="5"
-            markerWidth="6"
-            markerHeight="6"
-            orient="auto-start-reverse"
-          >
-            <path d="M 0 1.5 L 10 5 L 0 8.5 z" fill="var(--chart-4)" />
-          </marker>
-          <marker
-            id="l2-arr-call"
-            viewBox="0 0 10 10"
-            refX="8"
-            refY="5"
-            markerWidth="6"
-            markerHeight="6"
-            orient="auto-start-reverse"
-          >
-            <path d="M 0 1.5 L 10 5 L 0 8.5 z" fill="var(--chart-5)" />
-          </marker>
-          <marker
-            id="l2-arr-rcpt-ok"
-            viewBox="0 0 10 10"
-            refX="8"
-            refY="5"
-            markerWidth="6"
-            markerHeight="6"
-            orient="auto-start-reverse"
-          >
-            <path d="M 0 1.5 L 10 5 L 0 8.5 z" fill="var(--chart-2)" />
-          </marker>
-          <marker
-            id="l2-arr-rcpt-rej"
-            viewBox="0 0 10 10"
-            refX="8"
-            refY="5"
-            markerWidth="6"
-            markerHeight="6"
-            orient="auto-start-reverse"
-          >
-            <path d="M 0 1.5 L 10 5 L 0 8.5 z" fill="var(--destructive)" />
-          </marker>
-          <marker
-            id="l2-arr-trans"
-            viewBox="0 0 10 10"
-            refX="8"
-            refY="5"
-            markerWidth="6"
-            markerHeight="6"
-            orient="auto-start-reverse"
-          >
-            <path d="M 0 1.5 L 10 5 L 0 8.5 z" fill="var(--chart-4)" />
-          </marker>
-        </defs>
+        <TopologyArrowMarkers colors={ARROW_COLORS} />
         <g>
           {edgeGeometries.map((edge) => {
             const active = highlight ? highlight.edgeSet.has(edge.id) : false;

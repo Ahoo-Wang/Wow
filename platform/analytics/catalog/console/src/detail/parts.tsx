@@ -13,13 +13,17 @@
 
 /* eslint-disable react-refresh/only-export-components -- The parts and the hook they save with live together. */
 
-import { useCallback, useId, useState, type ReactNode } from "react";
+import { useCallback, useId, useRef, useState, type ReactNode } from "react";
 import { useCaller } from "@/app/services.tsx";
-import { problemText } from "@ahoo-wang/wow-console-kit";
+import { isUnknownOutcome, problemText } from "@ahoo-wang/wow-console-kit";
 import { Button } from "@ahoo-wang/wow-console-kit/ui";
 import { useI18n } from "@/i18n.tsx";
 import { isEditor } from "@/services/caller.ts";
-import type { CommandResult } from "@ahoo-wang/wow-client";
+import {
+  newRequestId,
+  settlesCommand,
+  type CommandResult,
+} from "@ahoo-wang/wow-client";
 import { isVersionConflict } from "@/views/catalogCommands.ts";
 import type { DefinitionError } from "./datasetRecord.ts";
 
@@ -90,15 +94,31 @@ export interface Saving {
    * Runs `command`, then reads the record again; its refusal is said. A
    * form that sends the version it was opened from passes that version,
    * and goes on from the one its own save left the record at.
+   *
+   * `requestId` is what the command is to be sent under. `intentKey` says
+   * what is asked for, its target and payload: the same one saved again
+   * after an unknown outcome goes under the same request id, another one,
+   * or any save once the outcome is known, under a new one.
    */
-  save(command: (expectedVersion: number | undefined) => Promise<unknown>): void;
+  save(command: SaveCommand, intentKey?: string): void;
   busy: boolean;
-  /** The service's refusal of the last save, in its words. */
+  /** What the service or the call answered the last save, when it did not succeed. */
   error: string | null;
   /** The last save was refused because the record moved on since the form opened. */
   conflict: boolean;
+  /**
+   * Whether the last save was carried out is unknown: it may have been.
+   * Neither saved nor refused, until the same intent sent again settles it.
+   */
+  unknown: boolean;
   saved: boolean;
 }
+
+/** A save's command: made from `expectedVersion`, sent under `requestId`. */
+export type SaveCommand = (
+  expectedVersion: number | undefined,
+  requestId: string,
+) => Promise<unknown>;
 
 /**
  * The version a record's forms edit from, shared by all of them: the
@@ -170,25 +190,40 @@ export function useEdition(
  * edit over another editor's is refused rather than written over it. All of
  * them take an editor: nothing is sent for anybody else, however the form
  * was submitted.
+ *
+ * A save whose outcome is unknown (`isUnknownOutcome`) may have been carried
+ * out: it is neither saved nor refused, and its request id is kept, so that
+ * the same intent sent again is the same request, carried out at most once.
+ * It stays unknown until an answer settles it (`settlesCommand`): a refusal
+ * of the second attempt alone, such as of a token that ran out, says nothing
+ * of the first.
  */
 export function useSaving(refresh: () => void, edition?: Edition): Saving {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [conflict, setConflict] = useState(false);
+  const [unknown, setUnknown] = useState(false);
   const [saved, setSaved] = useState(false);
+  /** The save whose outcome is unknown, if the last one's is. */
+  const open = useRef<{ requestId: string; intentKey?: string } | null>(null);
   const base = edition?.base;
   const advance = edition?.advance;
   const form = edition !== undefined;
   const editor = isEditor(useCaller());
   const save = useCallback(
-    (command: (expectedVersion: number | undefined) => Promise<unknown>) => {
+    (command: SaveCommand, intentKey?: string) => {
       if (!editor) return;
+      const retried =
+        open.current?.intentKey === intentKey ? open.current : null;
+      const requestId = retried?.requestId ?? mintRequestId();
       setBusy(true);
       setError(null);
       setConflict(false);
+      setUnknown(false);
       setSaved(false);
-      command(base).then(
+      command(base, requestId).then(
         (result) => {
+          open.current = null;
           const after = (result as Partial<CommandResult> | null)?.version;
           if (typeof after === "number") advance?.(after);
           setBusy(false);
@@ -196,8 +231,13 @@ export function useSaving(refresh: () => void, edition?: Edition): Saving {
           refresh();
         },
         (cause: unknown) => {
+          const lost =
+            !settlesCommand(cause) &&
+            (retried !== null || isUnknownOutcome(cause));
+          open.current = lost ? { requestId, intentKey } : null;
           setBusy(false);
-          const moved = isVersionConflict(cause);
+          setUnknown(lost);
+          const moved = !lost && isVersionConflict(cause);
           setConflict(moved);
           setError(problemText(cause));
           // A form keeps what was typed and offers to reload; a command
@@ -214,8 +254,14 @@ export function useSaving(refresh: () => void, edition?: Edition): Saving {
     busy,
     error,
     conflict,
+    unknown,
     saved: saved && edition?.behind !== true,
   };
+}
+
+/** A new request id; a page served over plain HTTP has no `crypto.randomUUID`. */
+function mintRequestId(): string {
+  return crypto.randomUUID?.() ?? newRequestId();
 }
 
 /** The version of a record a detail read whole (its snapshot's), if it has one. */
@@ -237,10 +283,10 @@ export function EditorFields({ children }: { children: ReactNode }) {
 
 /**
  * An editor's form's save button, and what came of the last save: the
- * service's refusal, or `done` — what was saved and where to find it — in
- * place of 「已保存」, so a save is said once. Every edit and draft takes an
- * editor (`AnalyticsCatalogAuthorizer`): for anybody else the button is held
- * off and says the role.
+ * service's refusal, that its outcome is unknown, or `done` — what was saved
+ * and where to find it — in place of 「已保存」, so a save is said once. Every
+ * edit and draft takes an editor (`AnalyticsCatalogAuthorizer`): for anybody
+ * else the button is held off and says the role.
  */
 export function SaveBar({
   saving,
@@ -283,6 +329,10 @@ export function SaveBar({
             {t("reload")}
           </Button>
         </>
+      ) : saving.unknown ? (
+        <p role="alert" className="text-sm text-destructive">
+          {t("outcomeUnknown", { answer: saving.error ?? "" })}
+        </p>
       ) : saving.error ? (
         <p role="alert" className="text-sm text-destructive">
           {saving.error}

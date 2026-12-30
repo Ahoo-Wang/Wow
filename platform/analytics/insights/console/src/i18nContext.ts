@@ -44,8 +44,6 @@ export interface PortalMessages {
     readonly admin: string;
   };
   readonly theme: {
-    readonly light: string;
-    readonly dark: string;
     readonly toggleLabel: string;
   };
   readonly error: {
@@ -57,32 +55,7 @@ export interface PortalMessages {
   readonly plaza: {
     readonly heading: string;
     readonly subtitle: string;
-    readonly searchPlaceholder: string;
-    readonly allTopics: string;
-    readonly favoritesOnly: string;
-    readonly refresh: string;
-    readonly loading: string;
-    readonly emptyTitle: string;
-    readonly emptyBody: string;
-    readonly noMatchTitle: string;
-    readonly noMatchBody: string;
-    readonly errorTitle: string;
-    readonly retry: string;
-    readonly exploreAction: string;
     readonly embedAction: string;
-    readonly guideAction: string;
-    readonly favoriteAdd: string;
-    readonly favoriteRemove: string;
-    readonly metricsLabel: string;
-    readonly scopedBadge: string;
-    readonly maskedBadge: string;
-    readonly guideTitle: string;
-    readonly guideClose: string;
-    readonly guideEmptyFields: string;
-    readonly guideSensitiveNote: string;
-    readonly guideSummaryLabel: string;
-    readonly guideColumnsLabel: string;
-    readonly countSummary: (shown: number, total: number) => string;
   };
   /** Whose datasets a page may miss, `{services}`. */
   readonly missingDatasets: string;

@@ -19,13 +19,15 @@ import {
   callerKey,
   forgetOnChange,
   CallerStore,
-  DEFAULT_TENANT,
   isOperator,
-  parseRoles,
-  readCaller,
   tokenCaller,
   type OpsCaller,
 } from "./caller.ts";
+import {
+  DEFAULT_TENANT,
+  parseRoles,
+  readCaller,
+} from "@ahoo-wang/wow-console-kit";
 import { accessToken } from "@ahoo-wang/wow-console-kit/testing";
 import { DevelopmentCallerHeaders } from "@ahoo-wang/wow-client";
 

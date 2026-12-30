@@ -12,7 +12,12 @@
  */
 
 import { Fetcher } from "@ahoo-wang/fetcher";
-import { WowHeaders, WowProblemError } from "@ahoo-wang/wow-client";
+import {
+  CommandRejectedError,
+  CommandResultStatus,
+  WowHeaders,
+  WowProblemError,
+} from "@ahoo-wang/wow-client";
 import { commandResultOf } from "@ahoo-wang/wow-client/testing";
 import {
   ActionInputError,
@@ -338,13 +343,13 @@ describe("the retry spec of the form", () => {
 });
 
 describe("what the console checks before the service would refuse it", () => {
-  it("refuses what the service refuses, in the form, and only that", () => {
+  it("refuses the retry count the service refuses, in the form, and only that", () => {
     const apply = parkedActions(commands(), () => true).find(
       (action) => action.id === "applyRetrySpec",
     )!;
     const { maxRetries, initialBackoff, claimTtl } = apply.form!;
     // The service's own table (ApplyRetrySpecInputTest holds it to it too).
-    const { durations, maxRetries: counts } = RETRY_SPEC_INPUTS;
+    const { maxRetries: counts } = RETRY_SPEC_INPUTS;
     const count = text("parkedActions.wholeNumber");
     for (const taken of counts.taken) {
       expect(maxRetries.check!(taken)).toBe(true);
@@ -353,15 +358,93 @@ describe("what the console checks before the service would refuse it", () => {
     for (const refused of counts.refused)
       expect(maxRetries.check!(refused)).toBe(count);
     expect(maxRetries.check!(1.5)).toBe(count);
-    const duration = text("parkedActions.duration");
-    for (const field of [initialBackoff, claimTtl]) {
-      for (const taken of durations.taken)
-        expect(field.check!(taken)).toBe(true);
-      // A blank field is left out of the spec, never checked.
-      for (const refused of durations.refused.filter((text) => text.trim()))
-        expect(field.check!(refused)).toBe(duration);
-    }
+    // A duration is the service's to judge: the form sends it as typed.
+    expect(initialBackoff.check).toBeUndefined();
+    expect(claimTtl.check).toBeUndefined();
   });
+
+  it.each(["retry-duration", "RetryDuration"])(
+    "says a duration the service refuses (%s) under its field, in the console's own words",
+    async (code) => {
+      const violations = [
+        {
+          path: "claimTtl",
+          code,
+          message: "must be a duration such as PT3M, not negative",
+        },
+        {
+          path: "initialBackoff",
+          code,
+          message: "must be a duration such as PT3M, not negative",
+        },
+        {
+          path: "maxRetries",
+          code: "positive-or-zero",
+          message: "must be greater than or equal to 0",
+        },
+      ];
+      const problem = new WowProblemError({
+        type: "urn:wow:error:wow.command.invalid",
+        title: "Invalid command",
+        status: 400,
+        code: "wow.command.invalid",
+        violations,
+      });
+      const rejected = new CommandRejectedError({
+        ...commandResultOf(
+          {
+            type: { context: "ops", name: "parked" },
+            tenantId: "(platform)",
+            id: "exhausted",
+          },
+          { status: CommandResultStatus.REJECTED },
+        ),
+        error: {
+          code: "wow.command.invalid",
+          message: "Invalid command",
+          violations,
+        },
+      });
+      for (const refusal of [problem, rejected]) {
+        const sent = commands();
+        sent.applyRetrySpec.mockRejectedValue(refusal);
+        const declared = parkedActions(sent, () => true);
+        const { result, unmount } = renderHook(() =>
+          useRecordActions({
+            actions: declared,
+            table: {
+              rows: ROWS,
+              selection: [],
+              selectedRows: [],
+              select: vi.fn(),
+              refresh: vi.fn(),
+            },
+          }),
+        );
+        act(() => result.current.start("applyRetrySpec", "row", ROWS[0]));
+        act(() => result.current.setInput("maxRetries", 1));
+        act(() => result.current.setInput("initialBackoff", "PT1.5M"));
+        act(() => result.current.setInput("claimTtl", "soon"));
+        act(() => result.current.confirm());
+        // The form comes back. What it marks a field with is a key, which the
+        // dialog says in the reader's language (`messages.say`), and the
+        // service's own words where the console has none.
+        await waitFor(() =>
+          expect(result.current.pending?.invalid).toEqual({
+            initialBackoff: text("parkedActions.duration"),
+            claimTtl: text("parkedActions.duration"),
+            maxRetries: "must be greater than or equal to 0",
+          }),
+        );
+        expect(sent.applyRetrySpec).toHaveBeenCalledWith(
+          "exhausted",
+          { maxRetries: 1, initialBackoff: "PT1.5M", claimTtl: "soon" },
+          "1760000000000",
+        );
+        unmount();
+      }
+    },
+  );
 
   it("hands the form back when the service refuses what it sent, the field it names marked", async () => {
     const sent = commands();

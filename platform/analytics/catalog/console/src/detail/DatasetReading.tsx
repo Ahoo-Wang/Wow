@@ -71,13 +71,18 @@ function DefinitionForm({
   const submit = (event: FormEvent) => {
     event.preventDefault();
     if (!("definition" in parsed)) return;
-    saving.save((expectedVersion) =>
-      commands.reviseDataset(
-        id,
-        parsed.definition,
-        title.trim() === "" ? undefined : title.trim(),
-        expectedVersion,
-      ),
+    const { definition } = parsed;
+    const titled = title.trim() === "" ? undefined : title.trim();
+    saving.save(
+      (expectedVersion, requestId) =>
+        commands.reviseDataset(
+          id,
+          definition,
+          titled,
+          expectedVersion,
+          requestId,
+        ),
+      JSON.stringify([id, definition, titled]),
     );
   };
 
@@ -177,9 +182,9 @@ function RollBack({
 
 /**
  * What came of the last rollback, from the dataset as it reads now: under way,
- * refused, the version current again, its definition published as the version
- * now current, or awaiting an approver. `from` is the version current when it
- * was sent.
+ * refused, of an outcome unknown, the version current again, its definition
+ * published as the version now current, or awaiting an approver. `from` is the
+ * version current when it was first sent.
  */
 function RolledBack({
   saving,
@@ -193,6 +198,12 @@ function RolledBack({
   state: DatasetState;
 }) {
   const { t } = useI18n();
+  if (saving.unknown)
+    return (
+      <p role="alert" className="text-sm text-destructive">
+        {t("outcomeUnknown", { answer: saving.error ?? "" })}
+      </p>
+    );
   if (saving.error)
     return (
       <p role="alert" className="text-sm text-destructive">
@@ -309,8 +320,17 @@ export function DatasetReading({
     from: number | undefined;
   } | null>(null);
   const rollBack = (version: number, over: number) => {
-    setRolled({ id, version, from: state.current });
-    rolling.save(() => commands.rollback(id, version, over));
+    // Sent again after an unknown outcome, it is told from where it began.
+    const again =
+      rolling.unknown && rolled?.id === id && rolled.version === version;
+    if (!again) setRolled({ id, version, from: state.current });
+    // Not over which version: it is the same rollback asked for over a record
+    // read again, and must not be carried out twice.
+    rolling.save(
+      (_expectedVersion, requestId) =>
+        commands.rollback(id, version, over, requestId),
+      JSON.stringify([id, version]),
+    );
   };
   // Only an editor rolls back, which is said once above the versions; a
   // dataset never published or retired has nothing to go back to here.

@@ -36,6 +36,12 @@ const SERVERS = [
     config:
       'platform/analytics/insights/server/src/main/resources/application.yaml',
   },
+  {
+    name: 'analytics-catalog-server',
+    dockerfile: 'platform/analytics/catalog/server/Dockerfile',
+    config:
+      'platform/analytics/catalog/server/src/main/resources/application.yaml',
+  },
 ];
 
 function extractHealthcheckCmd(dockerfileText) {
