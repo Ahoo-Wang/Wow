@@ -60,6 +60,10 @@ wow:
     tenant-level:
       roles: ops.operator, ops.viewer
 # endregion
+    # The node's subscriptions (GET /wow/ops/subscriptions) and the whole-service actions concern every tenant, so the
+    # edge asks for a caller that acts across scopes. Which of them each role may do is still the role's.
+    cross-scope:
+      roles: ops.operator, ops.viewer
 ---
 # MongoDB, a replica set: the host creates the client from the URI (decision D318) and keeps the entries in a database
 # of the service's own, where their snapshot queries are served too.

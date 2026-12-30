@@ -18,7 +18,6 @@ package me.ahoo.wow.analytics.insights.server
 import io.github.oshai.kotlinlogging.KotlinLogging
 import me.ahoo.wow.api.annotation.WowSpi
 import me.ahoo.wow.platform.console.relay.HttpRelay
-import me.ahoo.wow.platform.console.relay.IdentityTrust
 import me.ahoo.wow.platform.console.relay.RelayHeaders
 import me.ahoo.wow.platform.console.relay.RelayHttpClients
 import me.ahoo.wow.spi.Fatals
@@ -72,7 +71,8 @@ fun interface DatasetDirectoryFetcher {
 }
 
 /**
- * Reactor-native [WebClient] directory fetcher: forwards caller headers (withholding untrusted `CoSec-Identity`),
+ * Reactor-native [WebClient] directory fetcher: forwards the caller's headers of an explicit allowlist
+ * ([DatasetBffHeaders]; `CoSec-Identity` only when trusted) without their `If-None-Match` and `Accept`, asking for JSON;
  * treats 3xx redirects and incomplete/malformed payloads as [UpstreamListing.Degraded], relays 401/403 refusals with
  * their problem body and `WWW-Authenticate` challenges, propagates fatal JVM errors, and performs no automatic retries.
  */
@@ -120,11 +120,9 @@ class WebClientDatasetDirectoryFetcher(
 
     private fun copyDirectoryHeaders(source: HttpHeaders, target: HttpHeaders) {
         RelayHeaders.copyRequest(source, target) { name ->
-            forwardsIdentity || !name.equals(IdentityTrust.IDENTITY_HEADER, ignoreCase = true)
+            DatasetBffHeaders.forwards(name, forwardsIdentity)
         }
         target.remove(HttpHeaders.IF_NONE_MATCH)
-        target.remove(HttpHeaders.ACCEPT_ENCODING)
-        target.remove(HttpHeaders.EXPECT)
         target.set(HttpHeaders.ACCEPT, MediaType.APPLICATION_JSON_VALUE)
     }
 

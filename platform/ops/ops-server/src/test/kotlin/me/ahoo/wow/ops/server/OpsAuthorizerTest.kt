@@ -18,10 +18,14 @@ import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.aggregate.Creation
 import me.ahoo.wow.api.aggregate.Scope
+import me.ahoo.wow.api.annotation.ExperimentalWowApi
 import me.ahoo.wow.api.caller.Caller
+import me.ahoo.wow.api.index.QueryIndexes
 import me.ahoo.wow.api.ledger.Ledger
 import me.ahoo.wow.api.ledger.RetryParked
 import me.ahoo.wow.api.result.FrameworkCodes
+import me.ahoo.wow.api.schedule.ScheduleJobs
+import me.ahoo.wow.api.schedule.Schedules
 import me.ahoo.wow.kernel.CommandType
 import me.ahoo.wow.ops.api.parked.ApplyRetrySpec
 import me.ahoo.wow.ops.api.parked.MarkRecoverable
@@ -37,6 +41,7 @@ import me.ahoo.wow.query.schema.QueryModelRef
 import me.ahoo.wow.runtime.admission.CommandAction
 import me.ahoo.wow.runtime.admission.CommandAuthorizer
 import me.ahoo.wow.runtime.admission.RouteAction
+import me.ahoo.wow.runtime.admission.ServiceRouteAuthorizer
 import me.ahoo.wow.spi.auth.Authorization
 import org.junit.jupiter.api.Test
 
@@ -96,6 +101,19 @@ class OpsAuthorizerTest {
     }
 
     @Test
+    @OptIn(ExperimentalWowApi::class) // the whole-service actions' names
+    fun `the whole-service actions should be the operator's alone, though a viewer acts across scopes too`() {
+        val role: CommandAuthorizer = OperatorRole()
+        val crossScopeViewer = Caller.of(subject = "victor", crossScope = true, roles = listOf(OpsRoles.VIEWER))
+        listOf(QueryIndexes.DROP_UNPLANNED, ScheduleJobs.RUN_JOB, Schedules.FIRE_TIMER).forEach { name ->
+            val wholeService = action(name, RetryParked::class.java)
+            runBlocking { role.authorize(operator, wholeService) }.assert().isEqualTo(Authorization.Allowed)
+            (runBlocking { role.authorize(crossScopeViewer, wholeService) } as Authorization.Denied).message.assert()
+                .isEqualTo("victor may not $name: it needs ${OpsRoles.OPERATOR}.")
+        }
+    }
+
+    @Test
     fun `the reader roles should decide who reads ops aggregates, anyone else refused as forbidden (UI-1)`(): Unit =
         runBlocking {
             val role = ReaderRole()
@@ -127,48 +145,53 @@ class OpsAuthorizerTest {
         }
 
     @Test
-    fun `OpsRouteAuthorizer guards ops service routes only and steps aside for other contexts`(): Unit = runBlocking {
-        val authorizer = OpsRouteAuthorizer()
-        val opsRoute = RouteAction.of(
-            context = "ops",
-            name = "topologyReads",
-            method = "GET",
-            path = "/ops/topology-reads",
-            tenantId = Caller.PLATFORM_TENANT,
-            scope = Scope.NONE,
-        )
-        val wowRoute = RouteAction.of(
-            context = "wow",
-            name = "ops.subscriptions",
-            method = "GET",
-            path = "/wow/ops/subscriptions",
-            tenantId = Caller.PLATFORM_TENANT,
-            scope = Scope.NONE,
-        )
-        val roleless = Caller.of(subject = "nora", tenantId = Caller.PLATFORM_TENANT)
-        val stranger = Caller.of(
-            subject = "sam",
-            tenantId = Caller.PLATFORM_TENANT,
-            attributes = mapOf(Caller.ROLES to listOf("someone.else")),
-        )
-
-        // Non-ops contexts (such as /wow/ops/subscriptions) are left to their own authorizers.
-        listOf(Caller.ANONYMOUS, roleless, stranger, viewer, operator).forEach { caller ->
-            authorizer.authorize(caller, wowRoute).assert().isEqualTo(Authorization.Allowed)
-        }
-
-        // Ops context routes require ops.viewer or ops.operator.
-        authorizer.authorize(viewer, opsRoute).assert().isEqualTo(Authorization.Allowed)
-        authorizer.authorize(operator, opsRoute).assert().isEqualTo(Authorization.Allowed)
-        listOf(roleless, stranger).forEach { caller ->
-            val denied = authorizer.authorize(caller, opsRoute) as Authorization.Denied
-            denied.code.assert().isEqualTo(FrameworkCodes.AUTH_FORBIDDEN)
-            denied.message.assert().isEqualTo(
-                "${caller.subject} may not call ops.topologyReads: it needs ${OpsRoles.VIEWER} or ${OpsRoles.OPERATOR}.",
+    fun `OpsRouteAuthorizer guards every service route this service serves, including wow ops subscriptions`(): Unit =
+        runBlocking {
+            val authorizer = OpsRouteAuthorizer()
+            val opsRoute = RouteAction.of(
+                context = "ops",
+                name = "topologyReads",
+                method = "GET",
+                path = "/ops/topology-reads",
+                tenantId = Caller.PLATFORM_TENANT,
+                scope = Scope.NONE,
             )
+            val wowRoute = RouteAction.of(
+                context = "wow",
+                name = "ops.subscriptions",
+                method = "GET",
+                path = "/wow/ops/subscriptions",
+                tenantId = Caller.PLATFORM_TENANT,
+                scope = Scope.NONE,
+            )
+            val roleless = Caller.of(subject = "nora", tenantId = Caller.PLATFORM_TENANT)
+            val stranger = Caller.of(
+                subject = "sam",
+                tenantId = Caller.PLATFORM_TENANT,
+                attributes = mapOf(Caller.ROLES to listOf("someone.else")),
+            )
+
+            // Both ops context routes and /wow/ops/subscriptions require ops.viewer or ops.operator.
+            listOf(opsRoute, wowRoute).forEach { route ->
+                authorizer.authorize(viewer, route).assert().isEqualTo(Authorization.Allowed)
+                authorizer.authorize(operator, route).assert().isEqualTo(Authorization.Allowed)
+                listOf(roleless, stranger).forEach { caller ->
+                    val denied = authorizer.authorize(caller, route) as Authorization.Denied
+                    denied.code.assert().isEqualTo(FrameworkCodes.AUTH_FORBIDDEN)
+                    denied.message.assert().isEqualTo(
+                        "${caller.subject} may not call ${route.context}.${route.name}: it needs " +
+                            "${OpsRoles.VIEWER} or ${OpsRoles.OPERATOR}.",
+                    )
+                }
+                (authorizer.authorize(Caller.ANONYMOUS, route) as Authorization.Denied).message.assert().isEqualTo(
+                    "An anonymous caller may not call ${route.context}.${route.name}: it needs " +
+                        "${OpsRoles.VIEWER} or ${OpsRoles.OPERATOR}.",
+                )
+            }
+
+            // Even beside an allowing CoSec authorizer, a non-ops caller is still refused.
+            val combined = ServiceRouteAuthorizer.allOf(listOf(ServiceRouteAuthorizer.ALLOW_ALL, authorizer))
+            combined.authorize(stranger, wowRoute).assert().isInstanceOf(Authorization.Denied::class.java)
+            combined.authorize(viewer, wowRoute).assert().isEqualTo(Authorization.Allowed)
         }
-        (authorizer.authorize(Caller.ANONYMOUS, opsRoute) as Authorization.Denied).message.assert().isEqualTo(
-            "An anonymous caller may not call ops.topologyReads: it needs ${OpsRoles.VIEWER} or ${OpsRoles.OPERATOR}.",
-        )
-    }
 }

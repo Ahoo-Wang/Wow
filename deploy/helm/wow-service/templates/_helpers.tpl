@@ -279,6 +279,34 @@ checks it and the notes say what it rests on, all under this one condition (#845
 {{- end -}}
 
 {{/*
+"true" when config, settings or env set how the service reads forwarded headers, under any spelling Spring's relaxed
+binding reads: server.request.header.forwarded.strategy, or server.forward-headers-strategy, which Spring Boot 4.2
+deprecates and beside which it does not start; empty otherwise.
+*/}}
+{{- define "wow-service.statesForwardedStrategy" -}}
+{{- $keys := list "SERVERREQUESTHEADERFORWARDEDSTRATEGY" "SERVERFORWARDHEADERSSTRATEGY" -}}
+{{- $names := keys .Values.config -}}
+{{- $names = concat $names (include "wow-service.settingPaths" (dict "prefix" "" "map" (.Values.settings | default dict)) | splitList "\n") -}}
+{{- range .Values.env -}}
+{{- $names = append $names (.name | default "") -}}
+{{- end -}}
+{{- $found := false -}}
+{{- range $names -}}
+{{- if has (regexReplaceAll "[^A-Za-z0-9]" . "" | upper) $keys -}}{{- $found = true -}}{{- end -}}
+{{- end -}}
+{{- if $found -}}true{{- end -}}
+{{- end -}}
+
+{{/* The JVM's options (JAVA_OPTS): javaOpts, with ZGC's soft heap limit after them when softMaxHeapSize gives one. */}}
+{{- define "wow-service.javaOpts" -}}
+{{- if .Values.softMaxHeapSize -}}
+{{- printf "%s -XX:SoftMaxHeapSize=%s" (trim (.Values.javaOpts | default "")) .Values.softMaxHeapSize -}}
+{{- else -}}
+{{- .Values.javaOpts | default "" -}}
+{{- end -}}
+{{- end -}}
+
+{{/*
 What the gateway-only statement rests on that the chart cannot see, as the notes and the ConfigMap say it.
 */}}
 {{- define "wow-service.onlyGatewayUnseen" -}}
@@ -294,7 +322,7 @@ the shared settings and never the ConfigMap's metadata labels (helm.sh/chart, ap
 */}}
 {{- define "wow-service.configData" -}}
 {{- $name := include "wow-service.name" . -}}
-{{- with .Values.javaOpts }}
+{{- with include "wow-service.javaOpts" . }}
 JAVA_OPTS: {{ . | quote }}
 {{- end }}
 {{- if not (hasKey .Values.config "OTEL_SERVICE_NAME") }}
@@ -313,6 +341,11 @@ WOW_SUBSCRIPTION_STOPTIMEOUT: {{ printf "%ds" (int .Values.shutdown.subscription
 {{- include "wow-service.onlyGatewayUnseen" . | nindent 0 | replace "\n" "\n# " }}.
 # A service that does not run CoSec in gateway mode reads nothing of it.
 COSEC_PIPELINE_IDENTITY_ONLYGATEWAYCANREACH: "true"
+{{- if not (include "wow-service.statesForwardedStrategy" .) }}
+# The caller's address and scheme, from the forwarded headers of the gateway, the only one that reaches the port. The
+# gateway must overwrite those a client sends: where it does not, set this key to none in config.
+SERVER_REQUEST_HEADER_FORWARDED_STRATEGY: web-server
+{{- end }}
 {{- else if not (include "wow-service.configSetsOnlyGateway" .) }}
 {{- if .Values.networkPolicy.enabled }}
 # No statement to CoSec that only the gateway can reach the public port: networkPolicy.public.onlyGateway is off (by
@@ -357,6 +390,15 @@ SPRING_APPLICATION_JSON: {{ . | quote }}
 {{- end -}}
 {{- if hasKey .Values.config "JAVA_OPTS" -}}
 {{- fail "config.JAVA_OPTS: set javaOpts instead" -}}
+{{- end -}}
+{{- if .Values.softMaxHeapSize -}}
+{{- $opts := .Values.javaOpts | default "" -}}
+{{- if not (regexMatch "(^|\\s)-XX:\\+UseZGC(\\s|$)" $opts) -}}
+{{- fail "softMaxHeapSize is ZGC's: add -XX:+UseZGC to javaOpts, or leave softMaxHeapSize empty" -}}
+{{- end -}}
+{{- if contains "-XX:SoftMaxHeapSize" $opts -}}
+{{- fail "softMaxHeapSize and javaOpts both set -XX:SoftMaxHeapSize: set it in one of them" -}}
+{{- end -}}
 {{- end -}}
 {{- /*
 The same keys through settings, which SPRING_APPLICATION_JSON makes override every variable, or through env, which
@@ -406,6 +448,9 @@ and the policies without theirs; any other would be a second key of the same nam
 {{- end -}}
 {{- end -}}
 {{- if .Values.networkPolicy.enabled -}}
+{{- if not (kindIs "slice" .Values.networkPolicy.public.from) -}}
+{{- fail "networkPolicy.public.from is null: name the gateway's pods, or write [] to admit every source to the public port" -}}
+{{- end -}}
 {{- $gwNs := trim (toString (.Values.networkPolicy.public.gatewayNamespace | default "")) -}}
 {{- $sameNs := .Values.networkPolicy.public.sameNamespace | default false -}}
 {{- if and $gwNs $sameNs -}}
@@ -419,11 +464,15 @@ and the policies without theirs; any other would be a second key of the same nam
 {{- end -}}
 {{- end -}}
 {{- $publicFrom := include "wow-service.publicFrom" . | fromJsonArray -}}
-{{- if not $publicFrom -}}
-{{- fail "networkPolicy.public.from is empty, which would admit every pod to the public port: name the gateway's pods, or disable networkPolicy" -}}
+{{- /*
+An empty from admits every source to the public port, as a service without a gateway wants: the internal policy still
+holds, which turning the NetworkPolicies off would take away. It contradicts onlyGateway, whoever makes the statement.
+*/ -}}
+{{- if and (not $publicFrom) .Values.networkPolicy.public.onlyGateway -}}
+{{- fail "networkPolicy.public.from is empty, which admits every source to the public port, so the statement that only the gateway reaches it (networkPolicy.public.onlyGateway) would not hold: name the gateway's pods with gatewayNamespace, sameNamespace or from, or set onlyGateway: false" -}}
 {{- end -}}
 {{- if and (include "wow-service.metricsEnabled" .) (eq (include "wow-service.metricsPort" .) "metrics") (not .Values.networkPolicy.metrics.from) -}}
-{{- fail "networkPolicy.metrics.from is empty, which would admit every pod to the metrics port: name Prometheus' pods, disable the monitors, or disable networkPolicy" -}}
+{{- fail "networkPolicy.metrics.from is empty, which would admit every pod to the metrics port: name Prometheus' pods, or disable the monitors" -}}
 {{- end -}}
 {{- /*
 The default from names the gateway's namespace as "", for you to name: a policy that selects the namespace "" admits no

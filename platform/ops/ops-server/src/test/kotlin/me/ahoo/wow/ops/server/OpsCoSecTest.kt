@@ -262,6 +262,44 @@ class OpsCoSecTest {
             .assert().isEqualTo(TopologyStatus.REMOVED)
     }
 
+    @Test
+    fun `ops viewer and operator read subscriptions under cosec while non-ops cross-scope callers are refused`() {
+        val viewer = signedIn("victor", OpsRoles.VIEWER)
+        val operator = signedIn("alice", OpsRoles.OPERATOR)
+        ops.get("/wow/ops/subscriptions", viewer).assertOk()
+        ops.get("/wow/ops/subscriptions", operator).assertOk()
+
+        // Unauthenticated, roleless, stranger, and cross-tenant ops roles are refused.
+        ops.get("/wow/ops/subscriptions", Who.NOBODY).assertProblem(UNAUTHORIZED, "wow.auth.unauthenticated")
+        listOf(
+            signedIn("nobody"),
+            signedIn("stranger", "someone.else"),
+            signedIn("olga", OpsRoles.OPERATOR, tenant = Caller.DEFAULT_TENANT),
+        ).forEach { caller ->
+            ops.get("/wow/ops/subscriptions", caller).assertProblem(FORBIDDEN, "wow.auth.forbidden")
+        }
+
+        // Cross-scope on ops.viewer does not grant operator-only whole-service actions: the edge lets the viewer past, and
+        // the role refuses it. The operator gets as far as the job, which there is none of.
+        val runJob = """{"context":"ops","job":"NoSuchJob"}"""
+        val fireTimer = """{"context":"ops","aggregate":"parked","id":"p-1","key":"none"}"""
+        mapOf("run-job" to runJob, "fire-timer" to fireTimer).forEach { (action, body) ->
+            ops.post("/wow/ops/schedules/$action", body, viewer).assertProblem(FORBIDDEN, "wow.auth.forbidden")
+                .json["detail"].asString().assert().describedAs(action).contains("it needs ${OpsRoles.OPERATOR}")
+        }
+        ops.post("/wow/ops/schedules/run-job", runJob, operator).status.assert().isEqualTo(NOT_FOUND)
+
+        // A non-ops cross-scope caller must still be refused on GET /wow/ops/subscriptions.
+        startOps(
+            "wow.cosec.cross-scope.roles" to "ops.operator, ops.viewer, auditor",
+            profiles = listOf("cosec"),
+        ).use { extraCrossScopeOps ->
+            extraCrossScopeOps.get("/wow/ops/subscriptions", signedIn("auditor-1", "auditor"))
+                .assertProblem(FORBIDDEN, "wow.auth.forbidden")
+            extraCrossScopeOps.get("/wow/ops/subscriptions", viewer).assertOk()
+        }
+    }
+
     private companion object {
         const val QUERY = "/ops/parked/snapshot/query"
         const val TOPOLOGY_QUERY = "/ops/topology/snapshot/query"

@@ -183,7 +183,7 @@ chart 默认的 `javaOpts` 是 `-XX:MaxRAMPercentage=75.0 -XX:+ExitOnOutOfMemory
 
 按节点高峰时持有的东西确定堆的大小，而不是按平均值：状态缓存，除非 `wow.state-cache.capacity` 限定了它，否则是堆的十分之一，以及在节点的 Sink 中等待写出的提交连同状态，再占十分之一；大状态首次成批到来时，一个 Sink 可能短暂超出，至多同时持有 16 个最大的状态，单个状态大于份额时也会超出（[Wow 推导的值](./configuration#what-wow-derives)）；在途的命令，最多 `wow.executor.max-in-flight` 个，每个都带着它的聚合加载的状态（历史很长且近期没有快照的聚合要重放它的事件，按每页 512 次提交读取，而不是整段持有）；结果一直未返回的命令，保留五分钟，每个上下文最多最近的 4,096 条；以及每个订阅在它运行的每个分区中持有的条目，最多 `wow.subscription.max-in-flight` 个实时在途条目，加上至多同样数量的并发自动或请求的停放重试（每次流式持有至多 512 个条目的有界窗口，而不是聚合的整段历史）。如果内存上限在负载下装不下这些，过载就会变成重启。
 
-如果在限制了内存的 Pod 中选用 ZGC（`-XX:+UseZGC`），请把 `-XX:SoftMaxHeapSize` 设得低于 `-Xmx`。ZGC 会因此更早回收并归还未使用的堆，但仍可能增长到 `-Xmx`，所以容器的内存上限要容得下 `-Xmx`，再加上元空间、直接内存、代码缓存、线程栈与回收器自身的开销。低于 `-Xms` 的堆从不归还，所以 `-Xms` 要足够低，堆才能归还。Wow 按 `Runtime.maxMemory()`（即 `-Xmx`）而不是软上限确定各项缓存的大小（`StateCacheSizing`、`SinkHeap` 与 `LastSequences`）。请保留 `-XX:+ExitOnOutOfMemoryError`。
+如果在限制了内存的 Pod 中选用 ZGC（`-XX:+UseZGC`），请把 `-XX:SoftMaxHeapSize` 设得低于 `-Xmx`：设置 `softMaxHeapSize`，chart 就把它追加到 `javaOpts` 之后；它是大小（`640m`、`2g`）而不是百分比，`javaOpts` 没有启用 ZGC 或自己已写了这个选项时，chart 拒绝渲染。它不能超过最大堆，否则 JVM 不启动。ZGC 会因此更早回收并归还未使用的堆，但仍可能增长到 `-Xmx`，所以容器的内存上限要容得下 `-Xmx`，再加上元空间、直接内存、代码缓存、线程栈与回收器自身的开销。低于 `-Xms` 的堆从不归还，所以 `-Xms` 要足够低，堆才能归还。Wow 按 `Runtime.maxMemory()`（即 `-Xmx`）而不是软上限确定各项缓存的大小（`StateCacheSizing`、`SinkHeap` 与 `LastSequences`）。请保留 `-XX:+ExitOnOutOfMemoryError`。
 
 **平台服务内存规格（`wow-ops-server` 与 `wow-analytics-catalog-server`）：** chart 默认配置（`deploy/helm/wow-service/values.yaml`、`deploy/ops/values.yaml` 与 `deploy/analytics-catalog/values.yaml`）为 `requests.memory: 768Mi`、`limits.memory: 1Gi`，适用于开发或小规模集群。在事件、停放台账条目或目录元数据/查询量达到 **10 万级及以上**的生产集群中，请为 `wow-ops-server` 与 `wow-analytics-catalog-server` 至少配置 **`limits.memory: 2Gi`**（例如 `requests.memory: 1536Mi`、`limits.memory: 2Gi`，配合 `-XX:MaxRAMPercentage=75.0`），`1Gi`–`1536Mi` 在持续查询、拓扑/目录同步或聚合峰值下可能触发 OOM：
 
@@ -348,7 +348,7 @@ networkPolicy:
             app.kubernetes.io/name: prometheus
 ```
 
-- `<name>-public` 只放行网关所在命名空间中、带 `app.kubernetes.io/component: gateway` 标签的网关 Pod 访问 HTTP 端口。要点名这个命名空间：不点名 chart 就不渲染，因为只按 Pod 标签、不限命名空间的规则让每个命名空间的所有者都能给一个 Pod 打上网关的标签，而在网关模式下这条规则是服务唯一的认证。使用默认的网关标签时，设置 `networkPolicy.public.gatewayNamespace` 指明网关的命名空间，或在网关与 release 同命名空间时设置 `networkPolicy.public.sameNamespace: true`，不必重写 `from`；这两个选项彼此互斥，也与自定义的 `from` 互斥。要匹配其他标签或多个条目时，直接设置 `networkPolicy.public.from`：条目用 `kubernetes.io/metadata.name`（Kubernetes 设为命名空间名字的标签）点名命名空间，写在 `namespaceSelector` 的 `matchLabels` 里或写成 `In` 表达式；不带 `namespaceSelector` 的条目放行 release 自己命名空间的 Pod。`onlyGateway` 为真时每个条目都要点名命名空间；为假时任何规则都能渲染，只有默认值里未点名的那条不行，它不放行任何 Pod。空 `from` 列表会放行所有 Pod，因此被拒绝。
+- `<name>-public` 只放行网关所在命名空间中、带 `app.kubernetes.io/component: gateway` 标签的网关 Pod 访问 HTTP 端口。要点名这个命名空间：不点名 chart 就不渲染，因为只按 Pod 标签、不限命名空间的规则让每个命名空间的所有者都能给一个 Pod 打上网关的标签，而在网关模式下这条规则是服务唯一的认证。使用默认的网关标签时，设置 `networkPolicy.public.gatewayNamespace` 指明网关的命名空间，或在网关与 release 同命名空间时设置 `networkPolicy.public.sameNamespace: true`，不必重写 `from`；这两个选项彼此互斥，也与自定义的 `from` 互斥。要匹配其他标签或多个条目时，直接设置 `networkPolicy.public.from`：条目用 `kubernetes.io/metadata.name`（Kubernetes 设为命名空间名字的标签）点名命名空间，写在 `namespaceSelector` 的 `matchLabels` 里或写成 `In` 表达式；不带 `namespaceSelector` 的条目放行 release 自己命名空间的 Pod。`onlyGateway` 为真时每个条目都要点名命名空间；为假时任何规则都能渲染，只有默认值里未点名的那条不行，它不放行任何 Pod。空列表（`from: []`）向所有来源放行公开端口，用于客户端不经网关直接访问的服务，内部端口仍然受限；它与 `onlyGateway: true` 矛盾，两者同时设置会被拒绝。`from: null` 一律拒绝。
 
   ```yaml
   networkPolicy:
@@ -356,7 +356,7 @@ networkPolicy:
       gatewayNamespace: gateway
   ```
 
-  你设置 `networkPolicy.public.onlyGateway: true` 时，chart 向 CoSec 声明只有网关能访问公开端口，否则不声明：它默认关闭，因为这是 chart 看不到的网络事实。在这个声明写出之前（在这里或在 `config` 里），网关模式的服务不会启动：CoSec 拒绝启动，并指出 `cosec.pipeline.identity.only-gateway-can-reach`。`from` 只放行网关的 Pod、集群的网络插件执行 NetworkPolicy、且没有东西绕过 Pod 网络到达这些 Pod 后，再设置它（[以网关模式运行服务](./security#run-services-in-gateway-mode)）。
+  你设置 `networkPolicy.public.onlyGateway: true` 时，chart 向 CoSec 声明只有网关能访问公开端口，否则不声明：它默认关闭，因为这是 chart 看不到的网络事实。在这个声明写出之前（在这里或在 `config` 里），网关模式的服务不会启动：CoSec 拒绝启动，并指出 `cosec.pipeline.identity.only-gateway-can-reach`。`from` 只放行网关的 Pod、集群的网络插件执行 NetworkPolicy、且没有东西绕过 Pod 网络到达这些 Pod 后，再设置它（[以网关模式运行服务](./security#run-services-in-gateway-mode)）。写出这个声明时，chart 还会设置 `SERVER_REQUEST_HEADER_FORWARDED_STRATEGY=web-server`，让服务记录客户端的地址而不是网关的地址：网关必须覆盖客户端发来的转发头。你在 `config`、`settings` 或 `env` 中用这个键或已弃用的 `server.forward-headers-strategy` 自行设置的策略会保留；设在别处的，例如镜像里、`envFrom` 里或 `javaOpts` 的 `-D` 选项，chart 看不到（[记录客户端地址](./security#record-the-client-address)）。
 - `<name>-internal` 放行以下 Pod 访问内部端口：本服务的节点（`wow.ahoo.me/service`）、它所属平台的 Pod（`wow.ahoo.me/platform`，由 `partOf` 设置）、它调用的对端的 Pod（在各自命名空间下按 `wow.ahoo.me/service` 匹配，用于回送等待信号；因为 NetworkPolicy 工作在 L4，被放行的对端可达整个内部端口，而不只是信号路径），以及 `networkPolicy.internal.from`。
 
 网络插件不执行 NetworkPolicy 时，这些策略不起作用：这时没有东西把内部端口限制在平台之内，也没有东西把公开端口限制给网关，要用别的办法让两个端口都只在该在的网络上可达，并且不要让 chart 声明只有网关能访问公开端口（`onlyGateway`）。网络插件执行这些策略时，它们也总是放行来自 Pod 所在节点的流量，例如 `hostNetwork` 的 Pod 或节点上的进程；而且策略是叠加的：另一条选中这些 Pod 的策略会放行更多。chart 写出这个声明时，公开 Service 要保持 `ClusterIP`，也不能有监控抓取 HTTP 端口，否则 chart 不渲染：NodePort 或 LoadBalancer 会把到达节点端口或负载均衡器的流量转发给 Pod，在不执行策略的插件上绕过策略；在执行策略的插件上，这些流量来自节点的地址，很多插件被认为会把它当作主机流量放行（推测，未经测试）；监控的抓取方则必须被放行到公开端口。

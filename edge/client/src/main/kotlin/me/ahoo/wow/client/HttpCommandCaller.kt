@@ -282,4 +282,13 @@ class HttpCommandCaller internal constructor(
     }
 }
 
+/**
+ * Ends this client now: requests and streams in flight fail, and the call returns once its selector thread has ended.
+ * [HttpClient.close] alone waits for every open exchange, an event stream or a silent peer's among them, without bound.
+ */
+internal fun HttpClient.closeNow() {
+    shutdownNow()
+    close()
+}
+
 private val callerLogger = KotlinLogging.logger {}

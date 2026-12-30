@@ -38,7 +38,8 @@ import kotlin.time.Duration.Companion.seconds
  * the class path: a consumer depends on the peer's `*-api` and writes no path.
  *
  * Open it in its mode with [service] or [user], giving its [EndpointResolver] and optional [WowClientOptions]. Close
- * it when done: it closes the JDK client it built, not one it was given ([WowClientOptions.httpClient]).
+ * it when done: it closes the JDK client it built, with what is in flight on it ([close]), not one it was given
+ * ([WowClientOptions.httpClient]).
  *
  * ```kotlin
  * val endpoints = EndpointResolver.of(emptyMap(), mapOf("eshop-ordering" to URI.create("http://ordering:9090")))
@@ -52,8 +53,8 @@ class WowClient private constructor(
     private val httpQueries: HttpQueryApi,
     private val transport: HttpTransport,
     private val ids: GlobalIdGenerator,
-    /** The JDK client this client built, closed with it; null when it was given one. */
-    private val owned: HttpClient?,
+    /** Ends the JDK client this client built, with it; null when it was given one. */
+    private val owned: AutoCloseable?,
 ) : AutoCloseable {
     /** The query client of the peers' read routes, for a caller ([QueryApi.of]); see [HttpQueryApi]. */
     val queries: QueryApi get() = httpQueries
@@ -83,7 +84,11 @@ class WowClient private constructor(
     fun datasetsOf(peer: String, caller: Caller, target: TargetScope? = null): DatasetDirectory =
         HttpDatasetDirectory(peer, caller, target, transport, httpQueries, ids)
 
-    /** Closes the JDK client this client built; one it was given stays its owner's to close. */
+    /**
+     * Closes the JDK client this client built, now: it waits for no answer and no stream. What is in flight fails, a
+     * command sent and not yet answered as `wow.command.unknown`. A JDK client it was given stays open, its owner's to
+     * close, and what is in flight on it goes on.
+     */
     override fun close() {
         owned?.close()
     }
@@ -201,7 +206,7 @@ class WowClient private constructor(
             val models = PeerModels.of(manifests)
             val client = options.httpClient ?: HttpCommandCaller.client(options.connectTimeout)
             // Closed with the client when this client built it.
-            val owned = client.takeIf { options.httpClient == null }
+            val owned = if (options.httpClient == null) AutoCloseable { client.closeNow() } else null
             return Closing.onFailure(listOfNotNull(owned)) {
                 val transport = HttpTransport(
                     endpoints,

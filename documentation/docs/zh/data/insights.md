@@ -60,8 +60,8 @@ BFF 的合并与转发规则：
 
 - **统一目录（`GET /wow/dataset`）** — 并行拉取所有上游目录并合并，将每条记录的查询路径改写为 `{prefix}/{upstream}/wow/dataset/...`。使用 `DatasetClient.fromEntry(entry)` 或 `<QuickTable />` 的前端会自动沿该路径请求。
 - **确定性优先级** — 若多家上游提供同名的 `<context>.<dataset>`，在成功应答的上游中，按 `wow.bff.datasets.upstreams` 配置顺序排在最前面的胜出。
-- **诚实汇报部分故障** — 若某家上游不可达或超时，BFF 仍返回其余上游的数据集，同时在响应的 `missing` 数组中列出失败的上游名（且不附带 `ETag`，防止客户端缓存不完整的目录）。明确拒绝调用方（`401` / `403`）的上游不会写进 `missing`。若无一上游返回目录且没有任何一家拒绝调用方，BFF 返回 `503 wow.peer.unavailable`，绝不伪装成空列表。
-- **不破坏权限边界** — BFF 不自行鉴权，原样转发调用方凭据给上游裁决。门户 BFF 与视图存储中继共用 `platform/console-relay`，默认剥离本服务不信任的 `CoSec-Identity` 请求头。两个中继都会流式转发 `POST`/`PUT`/`PATCH` 请求体与上游响应；显式声明请求体的 `DELETE` 请求上限为 256 KiB（超出返回 `413`）。
+- **诚实汇报部分故障** — 若某家上游不可达或超时，BFF 仍返回其余上游的数据集，同时在响应的 `missing` 数组中列出失败的上游名（且不附带 `ETag`，防止客户端缓存不完整的目录）。明确拒绝调用方（`401` / `403`）的上游不会写进 `missing`。若没有任何上游返回目录：所有上游都拒绝了调用方且其中有 `403` 时，BFF 返回 `403`；否则只要有上游返回 `401`，就返回 `401`，因为无论其他上游如何应答，调用方都得重新登录；其余情况返回 `503 wow.peer.unavailable`，既不伪装成空列表，也不拿一家的 `403` 替出故障的上游作答。
+- **不破坏权限边界** — BFF 不自行鉴权，把调用方凭据转发给上游裁决。请求头只按固定清单转发：客户端可发送的 `Wow-` 请求头、`Authorization`、`CoSec-Device-Id`、`CoSec-Space-Id`、`CoSec-Request-Id`、`Accept`、`Content-Type`、`If-None-Match`、`Last-Event-ID`、`traceparent` 与 `tracestate`。其他请求头（如 `Cookie`、`X-Real-IP`、`X-Original-URL`）一律不会到达上游，因此上游无法凭 cookie 认证门户的调用方。门户 BFF 与视图存储中继共用 `platform/console-relay`，默认剥离本服务不信任的 `CoSec-Identity` 请求头。两个中继都会流式转发 `POST`/`PUT`/`PATCH` 请求体与上游响应；显式声明请求体的 `DELETE` 请求上限为 256 KiB（超出返回 `413`）。
 
 全部 BFF 配置项见[模块配置项](../reference/module-configuration#wow-bff-datasets)。
 

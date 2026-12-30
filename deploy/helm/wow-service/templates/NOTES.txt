@@ -7,8 +7,12 @@
 Clients reach its public port through the Service {{ $name }} (port {{ .Values.publicService.port }}).
 Its peers find its nodes by the SRV records _internal._tcp.{{ $name }}-cluster.{{ .Release.Namespace }}.svc.
 {{- if .Values.networkPolicy.enabled }}
+{{- if include "wow-service.publicFrom" . | fromJsonArray }}
 Its NetworkPolicies admit only the pods of networkPolicy.public.from to the public port.
-To the internal port they admit its own nodes{{ with .Values.partOf }}, the pods of {{ . }}{{ end }} and its peers.
+{{- else }}
+networkPolicy.public.from is empty: the public port admits every source. The internal port stays restricted.
+{{- end }}
+To the internal port its NetworkPolicies admit its own nodes{{ with .Values.partOf }}, the pods of {{ . }}{{ end }} and its peers.
 They hold where the cluster's network plugin enforces NetworkPolicy; one that does not ignores them, and then keep
 both ports off every other network by other means. NetworkPolicy always admits a pod's own node.
 {{- end }}
@@ -27,6 +31,11 @@ It checked what it renders: each entry of networkPolicy.public.from names pods b
 which onlyGateway says are the gateway's; the Service is ClusterIP; no monitor scrapes the public port; the internal
 port has a number of its own. The statement also rests on what the chart cannot see:
 {{ include "wow-service.onlyGatewayUnseen" . }}.
+{{- if not (include "wow-service.statesForwardedStrategy" .) }}
+With it the chart sets SERVER_REQUEST_HEADER_FORWARDED_STRATEGY=web-server: the service takes the caller's address and
+scheme from the gateway's forwarded headers. The gateway must overwrite those a client sends: where it does not, set the
+key to none in config.
+{{- end }}
 {{- else if not (include "wow-service.configSetsOnlyGateway" .) }}
 {{- if .Values.networkPolicy.enabled }}
 The chart does not state to CoSec that only the gateway reaches the public port: networkPolicy.public.onlyGateway is
@@ -40,7 +49,7 @@ until config states that only the gateway reaches it (COSEC_PIPELINE_IDENTITY_ON
 network makes it true.
 {{- end }}
 {{- end }}
-{{- if and .Values.networkPolicy.enabled (include "wow-service.metricsEnabled" .) (eq (include "wow-service.metricsPort" .) "http") }}
+{{- if and .Values.networkPolicy.enabled (include "wow-service.publicFrom" . | fromJsonArray) (include "wow-service.metricsEnabled" .) (eq (include "wow-service.metricsPort" .) "http") }}
 The monitor scrapes the HTTP port: its scraper is admitted only through networkPolicy.public.from, which admits it to
 the service's API too. Serve the meters on a port of their own (the agent's exporter, metrics.port 9464) to keep it to
 the meters.

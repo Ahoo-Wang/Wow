@@ -142,3 +142,43 @@ tests:
           pattern: "config states CoSec's boundary itself"
       - notMatchRegexRaw:
           pattern: "does not state to CoSec"
+
+  - it: notes that an empty public.from admits every source while keeping the internal port restricted
+    set:
+      networkPolicy.public.onlyGateway: false
+      networkPolicy.public.from: []
+    asserts:
+      - matchRegexRaw:
+          pattern: "networkPolicy.public.from is empty: the public port admits every source\\. The internal port stays restricted\\."
+      - notMatchRegexRaw:
+          pattern: "Its NetworkPolicies admit only the pods of networkPolicy.public.from"
+
+  - it: says that the forwarded headers are the gateway's to overwrite, with the strategy the chart sets
+    set:
+      networkPolicy.public.onlyGateway: true
+    asserts:
+      - matchRegexRaw:
+          pattern: "the chart sets SERVER_REQUEST_HEADER_FORWARDED_STRATEGY=web-server"
+      - matchRegexRaw:
+          pattern: "The gateway must overwrite those a client sends"
+
+  - it: says nothing of a forwarded strategy the operator sets
+    set:
+      networkPolicy.public.onlyGateway: true
+      config.SERVER_REQUEST_HEADER_FORWARDED_STRATEGY: none
+    asserts:
+      - matchRegexRaw:
+          pattern: "The chart states to CoSec that only the gateway reaches the public port"
+      - notMatchRegexRaw:
+          pattern: SERVER_REQUEST_HEADER_FORWARDED_STRATEGY
+
+  - it: does not say that public.from admits the scraper of the HTTP port when from is empty
+    set:
+      networkPolicy.public.from: []
+      metrics.serviceMonitor.enabled: true
+      metrics.port: 8080
+    asserts:
+      - matchRegexRaw:
+          pattern: "networkPolicy.public.from is empty: the public port admits every source"
+      - notMatchRegexRaw:
+          pattern: "its scraper is admitted only through networkPolicy.public.from"

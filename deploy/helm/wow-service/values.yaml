@@ -53,7 +53,9 @@ rollout:
 partOf: ""
 
 # Environment variables of every node, in the ConfigMap <name>-config: Spring and Wow keys in their canonical form
-# (wow.log.partitions is WOW_LOG_PARTITIONS), profiles, the OpenTelemetry agent's settings.
+# (wow.log.partitions is WOW_LOG_PARTITIONS), profiles, the OpenTelemetry agent's settings. With
+# networkPolicy.public.onlyGateway the chart adds SERVER_REQUEST_HEADER_FORWARDED_STRATEGY=web-server, unless a strategy
+# is set here, in settings or in env: the gateway must overwrite the forwarded headers a client sends.
 config: {}
 
 # Spring keys whose map keys an environment variable cannot carry (dashes, dots), as a tree; rendered as
@@ -65,6 +67,10 @@ settings: {}
 # node meets also fails its liveness, but the process lives on until the probe restarts it). A javaOpts of your own
 # replaces these: keep -XX:+ExitOnOutOfMemoryError in it.
 javaOpts: -XX:MaxRAMPercentage=75.0 -XX:+ExitOnOutOfMemoryError
+# ZGC's soft heap limit (-XX:SoftMaxHeapSize), appended to javaOpts: ZGC collects to stay under it and goes over rather
+# than stall. A size (640m), not a percentage, and at most the maximum heap, or the JVM does not start: with the 1Gi
+# limit and MaxRAMPercentage=75 above, the maximum is 768m. Needs -XX:+UseZGC in javaOpts. Empty: not set.
+softMaxHeapSize: ""
 
 # The Secrets and ConfigMaps of the store addresses and credentials, as the container's envFrom.
 envFrom: []

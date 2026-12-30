@@ -1,0 +1,12 @@
+# A service without a gateway: its public port admits every source while the internal port stays restricted, and its heap
+# is ZGC's, with a soft limit under the maximum (768m of the 1Gi limit).
+service:
+  name: eshop-catalog-service
+image:
+  repository: ghcr.io/example/eshop-catalog-server
+javaOpts: -XX:+UseZGC -XX:MaxRAMPercentage=75.0 -XX:+ExitOnOutOfMemoryError
+softMaxHeapSize: 640m
+networkPolicy:
+  public:
+    onlyGateway: false
+    from: []

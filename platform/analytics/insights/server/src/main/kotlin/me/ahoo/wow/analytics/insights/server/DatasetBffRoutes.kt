@@ -19,7 +19,6 @@ import me.ahoo.wow.api.annotation.WowSpi
 import me.ahoo.wow.api.result.FrameworkCodes
 import me.ahoo.wow.api.result.Violation
 import me.ahoo.wow.platform.console.relay.HttpRelay
-import me.ahoo.wow.platform.console.relay.IdentityTrust
 import me.ahoo.wow.platform.console.relay.RelayGuard
 import me.ahoo.wow.platform.console.relay.RelayLifecycle
 import me.ahoo.wow.platform.console.relay.RelayPaths
@@ -46,13 +45,15 @@ import java.util.HexFormat
  * Builds the Wow Insights Federated Dataset BFF WebFlux routes on top of `:console-relay`:
  * - `GET /wow/dataset?tag=<tag>` aggregates all configured upstreams concurrently (or returns an empty list with a
  *   digest ETag when no upstreams are configured), deduplicates first-win by `name`, rewrites each entry's `path`
- *   under `{prefix}/{upstream}`, surfaces partial failures in `missing` (omitting `ETag`), relays caller refusals
- *   (401/403) when no upstream listed, and answers 503 `wow.peer.unavailable` when none listed and none refused.
+ *   under `{prefix}/{upstream}`, and surfaces partial failures in `missing` (omitting `ETag`). When no upstream listed,
+ *   it relays a 403 when every upstream refused the caller, else a 401 when one answered it, and otherwise answers 503
+ *   `wow.peer.unavailable`: a 403 beside an upstream that failed says nothing of what that one would list.
  * - `{prefix}/{upstream}/wow/dataset` and every path below it forward requests through [HttpRelay], streaming
  *   `POST`/`PUT`/`PATCH` request bodies and upstream responses while bounding declared `DELETE` request bodies to
  *   [HttpRelay.MAX_DELETE_BODY_BYTES] (256 KiB; `413` above).
  *
- * Both routes share [RelayGuard] with the console view-store relay.
+ * Both routes forward the request headers [DatasetBffHeaders] lists and no others, and share [RelayGuard] with the
+ * console view-store relay.
  */
 fun datasetBffRoutes(
     options: DatasetBffOptions,
@@ -85,9 +86,7 @@ private class DatasetBffHandler(
     private val relay: HttpRelay = HttpRelay(
         webClient = proxyWebClient,
         timeout = RelayTimeout.PerRead(options.timeout),
-        forwardsHeader = { name ->
-            forwardsIdentity || !name.equals(IdentityTrust.IDENTITY_HEADER, ignoreCase = true)
-        },
+        forwardsHeader = { name -> DatasetBffHeaders.forwards(name, forwardsIdentity) },
         mapFailure = { upstream, failure ->
             val code = if (HttpRelay.isTimeout(failure)) {
                 FrameworkCodes.QUERY_TIMEOUT
@@ -143,14 +142,26 @@ private class DatasetBffHandler(
     ): Mono<ServerResponse> {
         val refusals = perUpstream.mapNotNull { (_, listing) -> listing as? UpstreamListing.Refused }
         val missing = perUpstream.mapNotNull { (name, listing) -> name.takeIf { listing is UpstreamListing.Degraded } }
-        return when {
-            perUpstream.any { it.second is UpstreamListing.Listed } ->
-                listingResponse(request, mergeFirstWin(perUpstream), missing)
-
-            refusals.isNotEmpty() -> refusalResponse(refusals)
-
-            else -> RelayProblems.respondCode(FrameworkCodes.PEER_UNAVAILABLE, "No dataset upstream is available.")
+        if (perUpstream.any { it.second is UpstreamListing.Listed }) {
+            return listingResponse(request, mergeFirstWin(perUpstream), missing)
         }
+        val status = refusalStatus(refusals, degraded = missing.isNotEmpty())
+            ?: return RelayProblems.respondCode(
+                FrameworkCodes.PEER_UNAVAILABLE,
+                "A dataset upstream is unavailable, so the datasets cannot be listed.",
+            )
+        return refusalResponse(refusals, status)
+    }
+
+    /**
+     * The refusal that answers a directory no upstream listed, or null when none does. A 403 does only when no upstream
+     * is [degraded]: one that failed might list for this caller once it is back. A 401 does either way: the caller has
+     * to sign in again whatever the others answer.
+     */
+    private fun refusalStatus(refusals: List<UpstreamListing.Refused>, degraded: Boolean): HttpStatus? = when {
+        !degraded && refusals.any { it.status == HttpStatus.FORBIDDEN.value() } -> HttpStatus.FORBIDDEN
+        refusals.any { it.status == HttpStatus.UNAUTHORIZED.value() } -> HttpStatus.UNAUTHORIZED
+        else -> null
     }
 
     private fun mergeFirstWin(perUpstream: List<Pair<String, UpstreamListing>>): List<Map<String, Any?>> {
@@ -200,14 +211,9 @@ private class DatasetBffHandler(
             .bodyValue(body)
     }
 
-    private fun refusalResponse(refusals: List<UpstreamListing.Refused>): Mono<ServerResponse> {
-        val status = if (refusals.any { it.status == HttpStatus.FORBIDDEN.value() }) {
-            HttpStatus.FORBIDDEN.value()
-        } else {
-            HttpStatus.UNAUTHORIZED.value()
-        }
-        val first = refusals.first { it.status == status }
-        val (answeredStatus, body) = first.problem?.let { status to it } ?: ownRefusal(status).let {
+    private fun refusalResponse(refusals: List<UpstreamListing.Refused>, status: HttpStatus): Mono<ServerResponse> {
+        val first = refusals.first { it.status == status.value() }
+        val (answeredStatus, body) = first.problem?.let { status.value() to it } ?: ownRefusal(status.value()).let {
             it.status to it.body()
         }
         return ServerResponse.status(answeredStatus)
@@ -221,9 +227,9 @@ private class DatasetBffHandler(
     }
 
     private fun ownRefusal(status: Int) = if (status == HttpStatus.FORBIDDEN.value()) {
-        RelayProblems.ofCode(FrameworkCodes.AUTH_FORBIDDEN, "Every dataset upstream forbade the caller.")
+        RelayProblems.ofCode(FrameworkCodes.AUTH_FORBIDDEN, "The dataset upstreams refused the caller.")
     } else {
-        RelayProblems.ofCode(FrameworkCodes.AUTH_UNAUTHENTICATED, "No dataset upstream authenticated the caller.")
+        RelayProblems.ofCode(FrameworkCodes.AUTH_UNAUTHENTICATED, "A dataset upstream did not authenticate the caller.")
     }
 
     private sealed interface TagResult {

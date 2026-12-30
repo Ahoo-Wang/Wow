@@ -255,4 +255,4 @@ wow:
 
 - **目录聚合与路径改写：** `GET /wow/dataset`（支持可选 `?tag=<tag>` 与 `ETag`/`304`）并发请求全部上游，并将每条目录项的 `path` 改写为 `{prefix}/{upstream}/wow/dataset/...`（`prefix` 默认 `/api/datasets`，须以 `/` 开头且不以 `/` 结尾）。发往 `{prefix}/{upstream}/wow/dataset` 及其子路径的请求均透明转发至对应上游；`connect-timeout`（默认 `5s`）约束 TCP 建连，而 `timeout`（默认 `30s`）分别约束每次目录拉取、代理响应头等待以及流式响应体相邻读取之间的空闲间隔。
 - **同名上游优先级：** `upstreams` 为有序映射——当多个上游返回同一数据集 `name` 时，在**有应答的上游中按配置顺序排在最前者胜出**。每个上游都须是 Wow 服务本身（不支持级联代理另一个数据集 BFF）。
-- **部分故障与调用方拒绝：** 部分上游失败而至少一个上游成功时，`GET /wow/dataset` 返回可用数据集并在 `missing` 数组中列出降级上游名称，同时省略 `ETag`。拒绝调用方的上游（`401`/`403`）不计入 `missing`；若没有任何上游返回目录，BFF 透传拒绝（`403` 优先于 `401`），若均未拒绝则返回 `503 wow.peer.unavailable`。未配置 `upstreams` 时，`GET /wow/dataset` 返回空数据集列表。
+- **部分故障与调用方拒绝：** 部分上游失败而至少一个上游成功时，`GET /wow/dataset` 返回可用数据集并在 `missing` 数组中列出降级上游名称，同时省略 `ETag`。拒绝调用方的上游（`401`/`403`）不计入 `missing`；若没有任何上游返回目录，所有上游都拒绝了调用方且其中有 `403` 时，BFF 返回 `403`；否则有上游返回 `401` 时返回 `401`；其余情况返回 `503 wow.peer.unavailable`。未配置 `upstreams` 时，`GET /wow/dataset` 返回空数据集列表。
