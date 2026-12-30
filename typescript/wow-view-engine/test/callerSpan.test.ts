@@ -18,7 +18,7 @@
  * the same again for whoever asks next.
  */
 import type { DescriptorResult } from '@ahoo-wang/wow-client/dsl';
-import { describe, expect, it, vi } from 'vitest';
+import { describe, expect, it, vi, type Mock } from 'vitest';
 import {
   emptyDashboardConfig,
   isExportCancelledError,
@@ -204,7 +204,46 @@ describe.each(ENDS)('a view opening when %s', (_, end) => {
       held.engine.dispose();
     },
   );
+
+  it.each([
+    ['a signal of the opener’s own', new AbortController().signal],
+    ['none', undefined],
+  ])('calls the store off at once, given %s', async (_what, signal) => {
+    const { engine, store, onError } = engineOver();
+    const handed = calledOffWith(vi.spyOn(store, 'get'));
+    const opening = engine
+      .open(mine.id, { signal })
+      .catch((error: unknown) => error);
+    await nextTask();
+    expect(handed()?.aborted).toBe(false);
+    end(engine);
+    expect(handed()?.aborted).toBe(true);
+    expect(await opening).toMatchObject({ name: 'AbortError' });
+    await nextTask();
+    expect(onError).not.toHaveBeenCalled();
+    engine.dispose();
+  });
 });
+
+/**
+ * Has the next call of `read` answer only by ending with the signal it is
+ * handed, as a `fetch` does; answers that signal once it was called.
+ */
+function calledOffWith(
+  read: Pick<Mock<(...args: never[]) => unknown>, 'mockImplementationOnce'>,
+): () => AbortSignal | undefined {
+  let handed: AbortSignal | undefined;
+  read.mockImplementationOnce(((
+    _asked: unknown,
+    options?: { signal?: AbortSignal },
+  ) => {
+    handed = options?.signal;
+    return new Promise((_, reject) =>
+      handed?.addEventListener('abort', () => reject(handed?.reason as Error)),
+    );
+  }) as never);
+  return () => handed;
+}
 
 type Page = { total: number; exact: boolean; list: Record<string, unknown>[] };
 
@@ -250,6 +289,26 @@ describe.each([
     late.resolve(ONE);
     await nextTask();
     expect(onFreshness).not.toHaveBeenCalled();
+    expect(onError).not.toHaveBeenCalled();
+    engine.dispose();
+  });
+
+  it.each([
+    ['a signal of the reader’s own', new AbortController().signal],
+    ['none', undefined],
+  ])('calls the source off at once, given %s', async (_what, signal) => {
+    const { engine, source, onError } = engineOver();
+    const view = (await engine.open(mine.id)) as RecordViewRuntime;
+    await nextTask();
+    const handed = calledOffWith(vi.mocked(source.paged));
+    const reading = view
+      .fetchRecord('o-1', { signal })
+      .catch((error: unknown) => error);
+    expect(handed()?.aborted).toBe(false);
+    end(engine, view);
+    expect(handed()?.aborted).toBe(true);
+    expect(await reading).toMatchObject({ name: 'AbortError' });
+    await nextTask();
     expect(onError).not.toHaveBeenCalled();
     engine.dispose();
   });

@@ -18,6 +18,8 @@ import {
   isExportCancelledError,
   type DataViewConfig,
   type ExportedRows,
+  type Issue,
+  type ReadFreshness,
   type RecordViewRuntime,
   type TextResolver,
   type ViewRuntime,
@@ -117,7 +119,7 @@ export function onlyFields(
   return out;
 }
 
-/** In what a file's rows are not all there is. */
+/** In what a file's rows are not all there is, or not as it is now. */
 export interface ExportMarks {
   /** Rows, or groups, known to be beyond the limit were left out. */
   readonly truncated: boolean;
@@ -127,7 +129,41 @@ export interface ExportMarks {
   readonly atLimit?: number;
   /** The source leaves out groups with too few records. */
   readonly hidesGroups?: boolean;
+  /** How fresh the source said the rows are; `current` is no mark. */
+  readonly freshness?: ReadFreshness;
 }
+
+/** What a result's freshness issue says of its rows, the worst first. */
+const FRESHNESS_BY_ISSUE = [
+  ['runtime.freshness.behind', 'behind'],
+  ['runtime.freshness.rebuilding', 'rebuilding'],
+  ['runtime.freshness.unknown', 'unknown'],
+] as const satisfies readonly (readonly [string, ReadFreshness])[];
+
+/**
+ * How fresh the rows on screen are, read off their result's issues
+ * (`result.data.issues`); `undefined` where the source confirmed them current.
+ * Of several the worst stands, in the engine's order (`FreshnessCollector`).
+ */
+export function freshnessFromIssues(
+  issues: readonly Issue[],
+): ReadFreshness | undefined {
+  return FRESHNESS_BY_ISSUE.find(([code]) =>
+    issues.some(found => found.code === code),
+  )?.[1];
+}
+
+/** What an answer about a file says of rows that may not be current. */
+const FRESHNESS_WARNINGS: Readonly<
+  Record<Exclude<ReadFreshness, 'current'>, string>
+> = {
+  behind:
+    'The exported rows came from data that is behind recent changes (freshness: behind); the latest updates may be missing, so do not call the file current.',
+  rebuilding:
+    'The exported rows came from data that is rebuilding (freshness: rebuilding); they may be incomplete or out of date until it finishes, so do not call the file complete or current.',
+  unknown:
+    'Whether the exported rows are up to date could not be confirmed (freshness: unknown); the latest updates may be missing, so do not call the file current.',
+};
 
 /** The marks of `from` alone, those that do not hold left out. */
 export function exportMarksOf(from: ExportMarks): ExportMarks {
@@ -136,6 +172,9 @@ export function exportMarksOf(from: ExportMarks): ExportMarks {
     ...(from.changed ? { changed: true } : {}),
     ...(from.atLimit !== undefined ? { atLimit: from.atLimit } : {}),
     ...(from.hidesGroups ? { hidesGroups: true } : {}),
+    ...(from.freshness !== undefined && from.freshness !== 'current'
+      ? { freshness: from.freshness }
+      : {}),
   };
 }
 
@@ -160,6 +199,9 @@ export function exportWarnings(marks: ExportMarks, maxRows?: number): string[] {
         ]
       : []),
     ...(marks.hidesGroups ? [GROUPS_HIDDEN] : []),
+    ...(marks.freshness !== undefined && marks.freshness !== 'current'
+      ? [FRESHNESS_WARNINGS[marks.freshness]]
+      : []),
   ];
 }
 

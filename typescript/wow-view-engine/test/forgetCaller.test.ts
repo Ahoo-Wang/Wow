@@ -501,6 +501,74 @@ describe('a command that has sent nothing when the caller changes', () => {
     await told;
     expect(create).not.toHaveBeenCalled();
   });
+
+  it.each<
+    [string, (engine: ViewEngine, view: ViewRuntime) => Promise<unknown>]
+  >([
+    ['save', (engine, view) => engine.save(view)],
+    [
+      'save-as',
+      (engine, view) =>
+        engine.saveAs(view, { title: 'Copy', scope: 'personal' }),
+    ],
+  ])(
+    'refuses a %s whose view was closed at the change, and asks nothing again',
+    async (_name, run) => {
+      const store = new MemoryViewStore({
+        instances: [shared('view')],
+        permissions: ADMIN,
+      });
+      const source = testSource();
+      const engine = new ViewEngine({
+        resources: [{ definition: ordersDefinition(), source }],
+        store,
+      });
+      const view = await engine.open('view');
+      await vi.waitFor(() =>
+        expect(view.getSnapshot().query.status).toBe('success'),
+      );
+      const late = deferred<never>();
+      vi.mocked(source.paged).mockReturnValueOnce(late.promise);
+      view.edit({ pageSize: 40 });
+      const told = expect(run(engine, view)).rejects.toMatchObject({
+        issue: { code: 'view.write.caller-changed' },
+      });
+      // What a host does where another user signs in: its surfaces go too.
+      engine.forgetCaller();
+      const asked = vi.mocked(source.paged).mock.calls.length;
+      engine.close(view);
+      await told;
+      expect(source.paged).toHaveBeenCalledTimes(asked);
+    },
+  );
+
+  it('runs no draft again for a save whose caller changed', async () => {
+    const store = new MemoryViewStore({
+      instances: [shared('view')],
+      permissions: ADMIN,
+    });
+    const source = testSource();
+    const engine = new ViewEngine({
+      resources: [{ definition: ordersDefinition(), source }],
+      store,
+    });
+    const view = await engine.open('view');
+    await vi.waitFor(() =>
+      expect(view.getSnapshot().query.status).toBe('success'),
+    );
+    vi.mocked(source.paged).mockReturnValueOnce(deferred<never>().promise);
+    view.edit({ pageSize: 40 });
+    const told = expect(engine.save(view)).rejects.toMatchObject({
+      issue: { code: 'view.write.caller-changed' },
+    });
+    // Typed while the query was out, so the save would run it as well.
+    view.edit({ pageSize: 50 });
+    const asked = vi.mocked(source.paged).mock.calls.length;
+    engine.forgetCaller();
+    await told;
+    await nextTask();
+    expect(source.paged).toHaveBeenCalledTimes(asked);
+  });
 });
 
 /**

@@ -43,7 +43,9 @@ export interface DispatchOptions {
  * done (#5478).
  *
  * `target` is the runtime the operation acts on besides the one the write
- * went out through — the board a panel's view was saved from.
+ * went out through — the board a panel's view was saved from. `retryId` is
+ * the request a retry sent again: its answer may be what the first attempt
+ * left, long before.
  */
 export function applyWriteEffect(
   host: WriteLedgerHost,
@@ -51,6 +53,7 @@ export function applyWriteEffect(
   result: WriteResult,
   runtime: ManagedViewRuntime | undefined,
   { target, ownerBaseline }: DispatchOptions,
+  retryId?: string,
 ): void {
   switch (payload.action) {
     case 'create': {
@@ -68,7 +71,12 @@ export function applyWriteEffect(
     case 'changeAudience': {
       const instance = result as ViewInstance;
       const from = payload.revision;
-      host.noteInstance(instance, from);
+      // Met since, and what it is now is not known: a retry's answer may be
+      // older and does not settle that, where a first attempt's is news.
+      const late =
+        (retryId !== undefined && host.knownRevision?.(instance.id) === null) ||
+        undefined;
+      host.noteInstance(instance, from, late);
       // Every open view of this instance moves to the new baseline, not
       // only the one the command came through: the same view open twice
       // would otherwise keep a revision nobody can write against. One that

@@ -15,12 +15,16 @@ import {
   MemoryViewStore,
   ViewEngine,
   type AnalysisViewRuntime,
+  type Issue,
+  type ReadFreshness,
   type RecordViewRuntime,
+  type SourceOptions,
 } from '@ahoo-wang/wow-view-engine';
 import { memorySource } from '@ahoo-wang/wow-view-engine/testing';
 import { describe, expect, it, vi } from 'vitest';
 import type { ToolJsonObject } from '../../src/core/contract.js';
 import { GROUPS_HIDDEN } from '../../src/core/groupsHidden.js';
+import { freshnessFromIssues } from '../../src/view/exportFile.js';
 import {
   createViewEngineTools,
   createViewToolRegistry,
@@ -29,6 +33,7 @@ import {
 import {
   analysisConfig,
   ordersDefinition,
+  recordConfig,
   testEnvironment,
   testSource,
 } from '../fixtures.js';
@@ -64,10 +69,10 @@ async function setupAnalysisExport(opts: {
   };
   const source = testSource({
     ...describing(opts.hidesGroups === true),
-    aggregate: () =>
-      Promise.resolve({
-        rows,
-      }),
+    aggregate: (_query, options) => {
+      options?.onFreshness?.('current');
+      return Promise.resolve({ rows });
+    },
   });
   const engine = new ViewEngine({
     environment: testEnvironment().environment,
@@ -249,5 +254,168 @@ describe('the answer of a record export that is not whole', () => {
     )) as ToolJsonObject;
     expect(out).toMatchObject({ ok: true, truncated: read.capped });
     expect(out.warnings).toEqual([expect.stringMatching(warned)]);
+  });
+});
+
+/** What is exported: a record view's rows, all or the picked, or groups. */
+type Exported = 'all' | 'selected' | 'analysis';
+
+/** A view over a source that says `freshness` of each answer, or nothing. */
+async function exporting(
+  what: Exported,
+  freshness: ReadFreshness | undefined,
+  locale: 'en' | 'zh-CN',
+) {
+  const row = { id: 'o1', warehouse: 'CN', status: 'NEW', amount: 1 };
+  const said = <T>(answer: T, options?: SourceOptions): Promise<T> => {
+    if (freshness !== undefined) options?.onFreshness?.(freshness);
+    return Promise.resolve(answer);
+  };
+  const engine = new ViewEngine({
+    environment: testEnvironment().environment,
+    resources: [
+      {
+        definition: ordersDefinition({
+          views: [
+            {
+              id: 'one',
+              title: 'One',
+              config: what === 'analysis' ? analysisConfig() : recordConfig(),
+            },
+          ],
+        }),
+        source: testSource({
+          paged: (_query, options) =>
+            said({ total: 1, exact: true, list: [row] }, options),
+          aggregate: (_query, options) =>
+            said({ rows: [{ warehouse: 'CN', orders: 1 }] }, options),
+        }),
+      },
+    ],
+    store: new MemoryViewStore(),
+  });
+  const runtime = await engine.open('system:orders:one');
+  await expect.poll(() => runtime.getSnapshot().query.status).toBe('success');
+  const registry = createViewToolRegistry();
+  const surface = {
+    targetId: 'one',
+    surfaceRole: 'workbench' as const,
+    engine,
+  };
+  if (runtime.kind === 'record') {
+    runtime.select(['o1']);
+    registry.registerSurface({ ...surface, kind: 'record', runtime });
+  } else if (runtime.kind === 'analysis') {
+    registry.registerSurface({ ...surface, kind: 'analysis', runtime });
+  }
+  const delivered: ExportCsvPayload[] = [];
+  const tools = createViewEngineTools({
+    registry,
+    profile: 'full',
+    locale,
+    onExportCsv: payload => {
+      delivered.push(payload);
+    },
+  });
+  const tool = (name: string) => tools.find(one => one.name === name)!;
+  const args: ToolJsonObject = what === 'analysis' ? {} : { scope: what };
+  const call = { callId: 'fresh', signal: new AbortController().signal };
+  const prompt = await tool('view_export').confirmation!(args, call);
+  const out = (await tool('view_export').execute(args, {
+    ...call,
+    confirmedAt: Date.now(),
+  })) as ToolJsonObject;
+  const preview = (await tool('view_explore').execute(
+    { action: 'export_csv', export: args },
+    { signal: call.signal },
+  )) as ToolJsonObject;
+  engine.dispose();
+  return { prompt, out, preview, delivered };
+}
+
+describe('how fresh the exported rows are (RT-01)', () => {
+  const LABEL = { en: 'Data freshness', 'zh-CN': '数据新鲜度' } as const;
+  const SAID = {
+    behind: { en: /behind recent changes/, 'zh-CN': /落后于最新变更/ },
+    rebuilding: { en: /being rebuilt/, 'zh-CN': /正在重建/ },
+    unknown: { en: /could not be confirmed/, 'zh-CN': /无法确认是否最新/ },
+  } as const;
+  const WHAT = ['all', 'selected', 'analysis'] as const;
+  const LOCALES = ['en', 'zh-CN'] as const;
+
+  it.each(
+    WHAT.flatMap(what =>
+      LOCALES.flatMap(locale =>
+        (
+          [
+            ['behind', 'behind'],
+            ['rebuilding', 'rebuilding'],
+            ['unknown', 'unknown'],
+            // A source that says nothing confirmed nothing.
+            [undefined, 'unknown'],
+          ] as const
+        ).map(([told, mark]) => ({ what, locale, told, mark })),
+      ),
+    ),
+  )(
+    'says $mark of $what where the source says $told, in $locale',
+    async ({ what, locale, told, mark }) => {
+      const { prompt, out, preview, delivered } = await exporting(
+        what,
+        told,
+        locale,
+      );
+      expect(
+        prompt.lines.find(line => line.label === LABEL[locale])?.value,
+      ).toMatch(SAID[mark][locale]);
+      expect(delivered).toEqual([
+        expect.objectContaining({ rowCount: 1, freshness: mark }),
+      ]);
+      const warned = expect.stringContaining(`(freshness: ${mark})`);
+      expect(out).toMatchObject({ ok: true, freshness: mark });
+      expect(out.warnings).toEqual([warned]);
+      expect(preview).toMatchObject({ ok: true, rowCount: 1, freshness: mark });
+      expect(preview.warnings).toEqual([preview.note, warned]);
+    },
+  );
+
+  it.each(WHAT.flatMap(what => LOCALES.map(locale => ({ what, locale }))))(
+    'says nothing of $what the source confirmed current, in $locale',
+    async ({ what, locale }) => {
+      const { prompt, out, preview, delivered } = await exporting(
+        what,
+        'current',
+        locale,
+      );
+      expect(prompt.lines.map(line => line.label)).not.toContain(LABEL[locale]);
+      expect(delivered).toHaveLength(1);
+      expect(delivered[0]).not.toHaveProperty('freshness');
+      expect(out.ok).toBe(true);
+      expect(out).not.toHaveProperty('freshness');
+      expect(out).not.toHaveProperty('warnings');
+      expect(preview).not.toHaveProperty('freshness');
+      expect(preview.warnings).toEqual([preview.note]);
+    },
+  );
+
+  it('reads the worst its result’s issues say, in the engine’s order', () => {
+    const issues = (...codes: string[]): Issue[] =>
+      codes.map(code => ({ code, path: [], severity: 'warning' }));
+    const [behind, rebuilding, unknown] = [
+      'runtime.freshness.behind',
+      'runtime.freshness.rebuilding',
+      'runtime.freshness.unknown',
+    ];
+    expect(freshnessFromIssues([])).toBeUndefined();
+    expect(
+      freshnessFromIssues(issues('runtime.summary.page-only')),
+    ).toBeUndefined();
+    expect(freshnessFromIssues(issues(unknown, rebuilding, behind))).toBe(
+      'behind',
+    );
+    expect(freshnessFromIssues(issues(unknown, rebuilding))).toBe('rebuilding');
+    expect(freshnessFromIssues(issues('chart.as-table', unknown))).toBe(
+      'unknown',
+    );
   });
 });

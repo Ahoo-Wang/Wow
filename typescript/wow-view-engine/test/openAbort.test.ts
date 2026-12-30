@@ -64,9 +64,14 @@ describe('an open called off', () => {
 
     const opening = engine.open('orders-1', { signal: controller.signal });
     await nextTask();
-    expect(get).toHaveBeenCalledWith('orders-1', { signal: controller.signal });
+    expect(get).toHaveBeenCalledWith('orders-1', {
+      signal: expect.any(AbortSignal),
+    });
+    const handed = get.mock.lastCall?.[1]?.signal;
+    expect(handed?.aborted).toBe(false);
     expect(source.describe).toHaveBeenCalled();
     controller.abort();
+    expect(handed?.reason).toBe(controller.signal.reason);
     described.resolve(read(ordersDescriptor()));
 
     await expect(opening).rejects.toMatchObject({ name: 'AbortError' });
@@ -166,7 +171,7 @@ describe('an open called off', () => {
     expect(get.mock.calls.map(([id]) => id)).toEqual(['overview-1']);
   });
 
-  it('forwards a caller abort signal directly in fetchRecord without attaching extra listeners', async () => {
+  it('calls the source off by the reader’s own signal in fetchRecord, and leaves no listener on it', async () => {
     const store = new MemoryViewStore({ instances: [mine] });
     const seenSignals: (AbortSignal | undefined)[] = [];
     const source = testSource({
@@ -191,19 +196,20 @@ describe('an open called off', () => {
     await expect(
       runtime.fetchRecord('o-1', { signal: controller.signal }),
     ).resolves.toMatchObject({ id: 'o-1' });
-    expect(seenSignals[seenSignals.length - 1]).toBe(controller.signal);
+    expect(seenSignals[seenSignals.length - 1]?.aborted).toBe(false);
     expect(add).not.toHaveBeenCalled();
 
-    // Pre-aborted signal is forwarded directly without adding a listener.
+    // One aborted already reaches the source as aborted, for its reason.
     const preAborted = new AbortController();
     preAborted.abort(new Error('stopped'));
     const preAdd = vi.spyOn(preAborted.signal, 'addEventListener');
     await runtime.fetchRecord('o-1', { signal: preAborted.signal });
-    expect(seenSignals[seenSignals.length - 1]).toBe(preAborted.signal);
-    expect(seenSignals[seenSignals.length - 1]?.aborted).toBe(true);
+    expect(seenSignals[seenSignals.length - 1]?.reason).toBe(
+      preAborted.signal.reason,
+    );
     expect(preAdd).not.toHaveBeenCalled();
 
-    // Aborting mid-request is observed on the forwarded signal.
+    // Aborting mid-request reaches the source at once.
     const inFlight = deferred<{
       total: number;
       exact: boolean;
@@ -216,9 +222,9 @@ describe('an open called off', () => {
     });
     const mid = new AbortController();
     const pending = runtime.fetchRecord('o-1', { signal: mid.signal });
+    expect(seenSignal?.aborted).toBe(false);
     mid.abort();
-    expect(seenSignal).toBe(mid.signal);
-    expect(seenSignal?.aborted).toBe(true);
+    expect(seenSignal?.reason).toBe(mid.signal.reason);
     inFlight.resolve({ total: 0, exact: true, list: [] });
     await pending;
 

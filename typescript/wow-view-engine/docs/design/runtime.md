@@ -224,7 +224,7 @@ export class ViewWriteError extends Error {
 - **问法是内核的**：`valueCandidatesConfig` 造的分析配置经 `withScopeFilter` 合上**宿主注入的作用域**（不合视图自己的条件——那样编辑一个已有条件时只看得到它已经选中的那个值），过一遍 `validateAnalysis`（定义收不下这个问题就在这儿拒，而不是交给服务），再 `compileAnalysis`，走 `ViewSource.aggregate`，与导出、读一条记录一样**在请求线之外**：不占调度槽位、不动屏幕上的结果；
 - **答案留到下一次刷新**：按「字段 + 打的字」记下，同一个条件再打开、同一字段上的第二个条件都不再问；**手里能缩的不去问**——不带字的那份回来时已经齐了（`complete`），或者字段根本没有子串／前缀条件（源缩不了），打的字就在手里的那份上缩（`narrowValueCandidates`）；
 - **数据重读或作用域换了就全忘**：`refresh()` 是把数据再读一遍，留着之前的答案就会列出行里已经没有的值、报着已经不对的条数；宿主把视图收窄到另一个租户，问的就是另一批记录。`refresh`、`setScopeFilter` 与 `dispose` 都清空答案，换之前发出去、之后才回来的那一份也不记；此外每问一次都先读此刻的作用域，与上一次答案所问的作用域不同（按值比）就先全忘——所以谁挪了作用域都不必记得去说一声（仪表盘上板子的固定范围、宿主持有的值就是这样挪的）；
-- **取消用 `AbortSignal`**，跟 `fetchRecord` 一样直接把调用方的 `{ signal }` 交给源；被取消的请求以信号的原因拒绝、什么也不记；源抛的错原样往上交，界面用 `sourceReason` 说成源自己的话。（见 test/valueCandidates.test.ts「a view runtime offers value candidates」）
+- **取消用 `AbortSignal`**，直接把调用方的 `{ signal }` 交给源；被取消的请求以信号的原因拒绝、什么也不记；源抛的错原样往上交，界面用 `sourceReason` 说成源自己的话。（见 test/valueCandidates.test.ts「a view runtime offers value candidates」）
 
 ## 引用 id 读作名称
 
@@ -237,7 +237,7 @@ export class ViewWriteError extends Error {
 - **没回来就显示 id**：等待中、答里没有、读失败都显示 id 本身，不挡渲染；答里没有的记作「未解析」不再问，**失败不缓存**，下次再问，并经 `onError` 报（`kind: 'query'`、`operation: 'labels'`、`remote`）；
 - **取消与超时**：一个请求只在**所有**等它的调用方都取消后才取消，取消时**当即**让出槽位——源不理会 signal、永远不答也占不住它，迟到的答复丢掉；每个请求至多 `RuntimeLimits.referenceTimeout`（10 秒），超时按失败处理：不缓存、显示 id、经 `onError` 报（`ReferenceLabelTimeoutError`）。下一份结果问过之后，上一份的请求才放开，视图释放时一并取消；
 - **换了调用者**：`ViewEngine.forgetCaller()` 一次忘掉为前一个调用者读到与写下的：名称、列表、偏好、未了结的写入与没写出去的页签；在途的请求被叫停或落不进任何缓存，它的写入也不记结局；命令从开始时就认定自己的调用者（`WriteLedger.begin`），换人之后还没发出的一律拒绝（`view.write.caller-changed`）——每次等待一结束就先认人（`stillCalling`），再问许可：那时的许可已是后一位的，不拿来回答前一位；写之前的读取因换人被源叫停（`AbortError`）时同样先认人（`readFor`），仍答 `view.write.caller-changed`，没换人时源的错误原样抛出（见 test/forgetCaller.test.ts「a command whose permissions go with its caller」）；数据源的描述在下一次打开时重新问；`DatasetResources.forgetCaller()` 另外忘掉数据集与它们的措辞。打开着的视图由宿主以调用者为 `key` 重画。
-  - **请求线之外的读取同样叫停**：正在打开的视图（`open` 的每一处等待）、导出与读一条记录都挂在引擎这一任调用者的 `Lifetime`（`runtime/lifetime.ts`）上，换人与 `dispose()` 时以 `AbortError` 结束（导出是 `ExportCancelledError`），不要求调用方自己传 `signal`；晚到的答复不会变成新调用者的视图、文件或记录。`Lifetime` 换任不锁死：换人或释放之后再用引擎（React StrictMode），新的一任照常。（见 test/callerSpan.test.ts、test/exportFreshness.test.tsx「RT-02: exportRows cancelled on forgetCaller() / dispose() without external signal」）
+  - **请求线之外的读取同样叫停**：正在打开的视图（`open` 的每一处等待）、导出与读一条记录都挂在引擎这一任调用者的 `Lifetime`（`runtime/lifetime.ts`）上，换人与 `dispose()` 时以 `AbortError` 结束（导出是 `ExportCancelledError`），不要求调用方自己传 `signal`；传了也一样，`store.get` 与读一条记录的源拿到的信号由两者合成（`AbortSignal.any`），任一个中止就当场叫停；晚到的答复不会变成新调用者的视图、文件或记录。`Lifetime` 换任不锁死：换人或释放之后再用引擎（React StrictMode），新的一任照常。（见 test/callerSpan.test.ts、test/exportFreshness.test.tsx「RT-02: exportRows cancelled on forgetCaller() / dispose() without external signal」）
   - **`createWowViewApp` 的存储按调用者重新裁定**（`ui/workbench/viewAppStore.ts` 的 `perCaller`）：服务端答的许可、有没有视图存储、`auto` 选了哪一个、每个视图的受众，都是答给一个人的，换人时一起丢掉，下一位的第一次调用重新问。还在等这个答案的调用以 `AbortError` 拒绝，前一位排着的写入因此从不以后一位的名义发出去；被包着的存储无论问没问完都恰好被告知一次。浏览器里的兜底存储整个应用只造一份（各调用者由 `callerKey` 分开），内存里的兜底随调用者丢掉；`ready()` 与数据集派生的绑定同样重来。（见 test/viewAppStore.test.ts「forgetCaller()」、test/viewAppBindings.test.tsx）
 - **失效**：`ViewEngine.invalidateLabels(remote?, ids?)` 忘掉读过的名称，屏上的视图重画时再问；
 - **按名称排序与搜索不在这里**：服务端只能按存着的 id 排、按存着的文本搜，名称要排、要搜就冗余进读模型（例如 `customerName`）再按它排、按它搜（D354 ⑤）。规则只有一个 `sortable`，不另加字段：

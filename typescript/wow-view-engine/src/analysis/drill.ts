@@ -517,7 +517,7 @@ function splitChart(
   const shape = { groups, metrics, chart: kept };
   const unfit = chartUnfit(shape, moments, overlapping);
   if (unfit === null && !readsValuesOf(config, group)) return kept;
-  const fits = fitCharts({ groups, metrics, moments });
+  const fits = fitCharts({ groups, metrics, moments, overlapping });
   const type =
     CHART_TYPES_BY_FIT.find(candidate => fits[candidate].recommended) ?? 'bar';
   const next = switchChartType(config.chart, type);

@@ -44,6 +44,7 @@ import {
   type BoardAnswer,
 } from './insights.js';
 import { resolveFieldLookupModes } from './lookupModes.js';
+import { overlappingGroupsIn } from './overlappingGroups.js';
 import { projectAnalysisView } from './projectedView.js';
 import { questionsOf, type WithholdsPath } from './withheldConditions.js';
 import {
@@ -431,6 +432,7 @@ export function buildAnalysisInspect({
     groups: draft.groups,
     metrics: draft.metrics,
     moments,
+    overlapping: overlappingGroupsIn(def, draft),
     rows: resultView?.rows,
     chart: draft.chart,
   });

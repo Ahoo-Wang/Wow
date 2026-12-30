@@ -61,6 +61,7 @@ import {
   whyNotCarried,
 } from './carriedScope.js';
 import { underCurrentNames } from './definitionFields.js';
+import { overlappingGroupsIn } from './overlappingGroups.js';
 import type { SurfaceRegistrationEntry, ToolHostContext } from './types.js';
 import { unknownDefinition } from './unknownDefinition.js';
 import { applyOutputBudget } from '../core/budget.js';
@@ -362,9 +363,13 @@ async function handleSplitByAction(params: {
     analysisRuntime.kinds.get(fieldDef.kind),
   );
   const moments = momentMetrics(config.metrics, scope.fields);
+  const overlapping = overlappingGroupsIn(def, {
+    ...config,
+    groups: [nextGroup],
+  });
   const patched: AnalysisViewConfig = {
     ...own,
-    ...splitBy(own, conditions, nextGroup, moments),
+    ...splitBy(own, conditions, nextGroup, moments, overlapping),
   };
   delete patched.top;
   if (!entry.binding.explore?.follow) {

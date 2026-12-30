@@ -33,7 +33,7 @@ import { TabMemory } from './tabMemory.js';
 import { RuntimeFactory } from './runtimeFactory.js';
 import { SourceCapabilities } from './capabilities.js';
 import { readsInForce } from './definitionInForce.js';
-import { Lifetime } from './lifetime.js';
+import { Lifetime, readFor } from './lifetime.js';
 import { Resources } from './resources.js';
 import { reportingStore } from './failure/failures.js';
 import {
@@ -224,8 +224,8 @@ export async function saveEngineRuntime(
   const currentSaved = target.getSnapshot().saved;
   if (currentSaved) requireSupportedConfig(currentSaved.config);
   const dispatch = internals.ledger.begin();
-  const state = await savableState(target);
-  dispatch.stillCalling();
+  const { stillCalling } = dispatch;
+  const state = await readFor(stillCalling, savableState(target, stillCalling));
   if (!state.saved) {
     const input = {
       definitionId: target.definition.id,
@@ -261,8 +261,11 @@ export async function saveEngineRuntimeAs(
 ): Promise<ViewInstance> {
   const target = internals.runtimes.require(runtime);
   const dispatch = internals.ledger.begin();
-  const state = await savableState(target, input.scope);
-  dispatch.stillCalling();
+  const { stillCalling } = dispatch;
+  const state = await readFor(
+    stillCalling,
+    savableState(target, stillCalling, input.scope),
+  );
   const title = requireTitle(input.title);
   internals.guard.requireCreate(target.definition.id, input.scope);
   return (await dispatch(

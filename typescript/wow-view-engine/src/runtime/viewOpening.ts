@@ -74,7 +74,9 @@ export class ViewOpening {
       signal?.throwIfAborted();
       span.throwIfAborted();
     };
-    const read = await waitedBy(this.readInstance(instanceId, signal), span);
+    // The store is told of either end, so it stops reading for nobody.
+    const wanted = signal ? AbortSignal.any([signal, span]) : span;
+    const read = await waitedBy(this.readInstance(instanceId, wanted), span);
     requireWanted();
     this.parts.noteSeen?.(read.definitionId, read.id);
     const instance = this.parts.registry.ofDefinition(

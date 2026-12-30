@@ -187,10 +187,12 @@ function requireSavable(
  * **A view closed while its save waits** — switched away from, its
  * workbench unmounted — ends the save, refused (`view.runtime.not-owned`):
  * no answer is coming for it, and a promise left open would hold its button
- * busy for good.
+ * busy for good. One whose caller changed while it waited ends there too
+ * (`stillCalling`): running the draft again is not the next caller's asking.
  */
 async function appliedDraft<C extends ViewConfig>(
   runtime: ManagedViewRuntime<C>,
+  stillCalling: () => void,
 ): Promise<ViewRuntimeState<C>> {
   for (let round = 0; ; round += 1) {
     if (runtime.disposed)
@@ -209,6 +211,7 @@ async function appliedDraft<C extends ViewConfig>(
     if (waits) runtime.apply();
     else if (status === 'error') runtime.refresh();
     const answered = await settled(runtime);
+    stillCalling();
     if (!runtime.disposed && answered.query.status === 'error')
       throw new ViewCommandError(issue('view.save.not-applied', []));
   }
@@ -242,9 +245,10 @@ function settled<C extends ViewConfig>(
  */
 export async function savableState<C extends ViewConfig>(
   runtime: ManagedViewRuntime<C>,
+  stillCalling: () => void,
   scope?: ViewScope,
 ): Promise<ViewRuntimeState<C>> {
-  const state = await appliedDraft(runtime);
+  const state = await appliedDraft(runtime, stillCalling);
   requireSavable(runtime, runtime.issuesAt(scope ?? state.scope));
   return state;
 }

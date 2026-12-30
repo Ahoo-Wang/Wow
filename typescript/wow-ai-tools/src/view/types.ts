@@ -25,6 +25,7 @@ import type {
   FilterNode,
   Issue,
   QueryStatus,
+  ReadFreshness,
   RecordData,
   RecordKey,
   RecordViewConfig,
@@ -579,6 +580,8 @@ export interface ExportCsvPayload {
   readonly atLimit?: number;
   /** Whether the source leaves out groups with too few records, so some may be missing. */
   readonly hidesGroups?: boolean;
+  /** How far the rows may lag behind the latest changes; left out where the source confirmed them current. */
+  readonly freshness?: ReadFreshness;
 }
 
 /**

@@ -35,6 +35,7 @@ import {
   exportPayloadOf,
   type BuiltExport,
 } from './exportFile.js';
+import type { ReadFreshness } from '@ahoo-wang/wow-view-engine';
 import type { TextWords } from '@ahoo-wang/wow-view-engine/spi';
 import { surfaceCallerOf } from './caller.js';
 import { buildTextResolver } from './text.js';
@@ -116,6 +117,26 @@ async function buildFor(
   );
 }
 
+/** What the prompt says of rows the source did not confirm to be current. */
+const FRESHNESS_SAID: Readonly<
+  Record<
+    ToolLocale,
+    Readonly<Record<Exclude<ReadFreshness, 'current'>, string>>
+  >
+> = {
+  en: {
+    behind: 'behind recent changes; the latest updates may be missing',
+    rebuilding:
+      'being rebuilt; rows may be incomplete or out of date until it finishes',
+    unknown: 'could not be confirmed; the latest updates may be missing',
+  },
+  'zh-CN': {
+    behind: '落后于最新变更，可能缺少最近的更新',
+    rebuilding: '正在重建，完成前可能不完整或不是最新的',
+    unknown: '无法确认是否最新，可能缺少最近的更新',
+  },
+};
+
 function linesOf(
   built: BuiltExport,
   locale: ToolLocale,
@@ -173,6 +194,14 @@ function linesOf(
             value: zh
               ? '数据源隐去的、记录过少的分组'
               : 'groups with too few records, which the source leaves out',
+          },
+        ]
+      : []),
+    ...(built.freshness !== undefined && built.freshness !== 'current'
+      ? [
+          {
+            label: zh ? '数据新鲜度' : 'Data freshness',
+            value: FRESHNESS_SAID[locale][built.freshness],
           },
         ]
       : []),

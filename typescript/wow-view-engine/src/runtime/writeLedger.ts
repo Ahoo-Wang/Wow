@@ -411,7 +411,7 @@ export class WriteLedger {
       if (this.calls !== calls) return result;
       // Once the store has confirmed the write, its landing never answers for
       // the write (#8208): only `send` failures enter the store-error catch.
-      applyWriteEffect(this.host, payload, result, runtime, options);
+      applyWriteEffect(this.host, payload, result, runtime, options, retryId);
       this.settle(requestId, 'landed');
       return result;
     } finally {

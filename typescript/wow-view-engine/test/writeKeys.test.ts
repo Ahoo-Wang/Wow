@@ -575,9 +575,14 @@ describe('an answer older than what was met since', () => {
   /**
    * A view at rev 1 whose save and whose rename both conflicted with rev 2:
    * `retried` was overwritten and landed as rev 3 with its answer lost,
-   * another writer made rev 4, and `reloaded` then took the view there.
+   * another writer made rev 4, which a list said, and the other conflict was
+   * then reloaded, which took the view there, or abandoned, which left what
+   * the view is now in doubt.
    */
-  async function movedPast(retried: 'save' | 'rename') {
+  async function movedPast(
+    retried: 'save' | 'rename',
+    settled: 'reload' | 'abandon' = 'reload',
+  ) {
     const at = setUp();
     const { engine, store, renamedElsewhere } = at;
     const view = await engine.open(mine.id);
@@ -600,10 +605,34 @@ describe('an answer older than what was met since', () => {
     expect(lost.state.kind).toBe('unknown');
     await renamedElsewhere('Theirs again', '3');
     await engine.list('orders');
-    await engine.resolveConflict(other.handle, 'reload');
-    expect(view.getSnapshot().saved?.revision).toBe('4');
+    if (settled === 'abandon') engine.abandonWrite(other.handle);
+    else await engine.resolveConflict(other.handle, 'reload');
+    expect(view.getSnapshot().saved?.revision).toBe(
+      settled === 'abandon' ? '1' : '4',
+    );
     return { ...at, view, lost };
   }
+
+  it.each(['save', 'rename'] as const)(
+    'remembers no older revision for a %s retried while what the view is now is in doubt',
+    async retried => {
+      const { engine, view, lost, remembered } = await movedPast(
+        retried,
+        'abandon',
+      );
+
+      await expect(engine.retryWrite(lost.handle)).resolves.toMatchObject({
+        revision: '3',
+      });
+
+      engine.close(view);
+      expect(await remembered()).toBe('asks the store');
+      // So the next command by id is made on what the store holds.
+      await expect(engine.rename(mine.id, 'Mine')).resolves.toMatchObject({
+        revision: '5',
+      });
+    },
+  );
 
   it.each(['save', 'rename'] as const)(
     'leaves the view a %s was sent through where a reload took it since',

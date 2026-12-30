@@ -218,15 +218,15 @@ export class RecordDataViewRuntime
     if (held) return Promise.reject(new ViewCommandError(held));
     const refused = this.appliedRefusal();
     if (refused) return Promise.reject(new ViewCommandError(refused));
-    // The source is handed the reader's own signal where there is one; the
-    // view closing or the caller changing ends the wait either way.
+    // The view closing or the caller changing calls the source off, as the
+    // reader's own signal does, and ends the wait whatever the source does.
     const ended = this.ended();
     const reading = fetchRecord(
       this.context,
       this.state.applied,
       this.scopeFilter,
       key,
-      signal ?? ended,
+      signal ? AbortSignal.any([signal, ended]) : ended,
     );
     return waitedBy(reading, ended).then(
       ({ record, freshness }) => {
