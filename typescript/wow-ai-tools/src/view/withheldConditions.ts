@@ -27,6 +27,7 @@ import type {
   ViewRuntime,
   ViewRuntimeState,
 } from '@ahoo-wang/wow-view-engine';
+import { isExportCancelledError } from '@ahoo-wang/wow-view-engine';
 import {
   currencyPathOf,
   describeFilter,
@@ -505,6 +506,8 @@ function viewHoldsWithheld(view: ViewRuntime<DataViewConfig>): boolean {
  * Executes an async source read and sanitizes thrown errors whenever the
  * active view or dashboard may have sent a withheld value in the query, so a
  * backend error message cannot echo withheld filter values to the assistant.
+ * A read called off is no failure of the source and is thrown on: `signal`
+ * aborted, or an export the engine cancelled because its caller changed.
  *
  * @experimental
  */
@@ -525,7 +528,7 @@ export async function withheldSafeError<T>(
   try {
     return { ok: true, value: await read() };
   } catch (error) {
-    if (signal?.aborted) throw error;
+    if (signal?.aborted || isExportCancelledError(error)) throw error;
     const holdsWithheld =
       'boardOf' in target
         ? target.board

@@ -64,6 +64,7 @@ export async function publishCopy(
   // A view declared in code is refused before anything is read: no store
   // holds it.
   const source = isSystemInstanceId(id) ? null : await read();
+  dispatch.stillCalling();
   if (!source || isSystemScope(source.scope))
     throw new ViewCommandError(
       issue('view.system.read-only', [], { action: 'publish' }),

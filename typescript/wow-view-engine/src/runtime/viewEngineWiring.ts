@@ -225,6 +225,7 @@ export async function saveEngineRuntime(
   if (currentSaved) requireSupportedConfig(currentSaved.config);
   const dispatch = internals.ledger.begin();
   const state = await savableState(target);
+  dispatch.stillCalling();
   if (!state.saved) {
     const input = {
       definitionId: target.definition.id,
@@ -261,6 +262,7 @@ export async function saveEngineRuntimeAs(
   const target = internals.runtimes.require(runtime);
   const dispatch = internals.ledger.begin();
   const state = await savableState(target, input.scope);
+  dispatch.stillCalling();
   const title = requireTitle(input.title);
   internals.guard.requireCreate(target.definition.id, input.scope);
   return (await dispatch(

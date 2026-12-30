@@ -11,8 +11,10 @@
  * limitations under the License.
  */
 
+import { FilterOperator } from '@ahoo-wang/wow-client/dsl';
 import {
   actions,
+  isExportCancelledError,
   MemoryViewStore,
   ViewEngine,
   type RecordKey,
@@ -213,6 +215,126 @@ describe('G1-H04 cross-caller TOCTOU protection', () => {
       expect(out.code).toBe('conflict');
     },
   );
+
+  describe.each([
+    ['', false],
+    [' that holds a withheld condition', true],
+  ])('an export read off a view%s', (_which, withheld) => {
+    /** Both export tools over the view; `during` runs as the export reads. */
+    async function exporting(
+      during: (engine: ViewEngine, abort: AbortController) => void,
+    ) {
+      const base = memorySource([
+        { id: 'o1', warehouse: 'CN', status: 'NEW', amount: 100 },
+      ]);
+      let isExporting = false;
+      const abort = new AbortController();
+      const filter = {
+        op: FilterOperator.AND,
+        children: [
+          { field: 'status', operator: FilterOperator.EQ, value: 'NEW' },
+        ],
+      };
+      const engine = new ViewEngine({
+        resources: [
+          {
+            definition: ordersDefinition({
+              views: [
+                { id: 'all', title: 'All', config: recordConfig({ filter }) },
+              ],
+              ...(withheld
+                ? { access: { scoped: false, maskedColumns: ['status'] } }
+                : {}),
+            }),
+            source: {
+              ...base,
+              paged: (query, options) => {
+                if (isExporting) during(engine, abort);
+                return base.paged!(query, options);
+              },
+            },
+          },
+        ],
+        store: new MemoryViewStore(),
+      });
+      const runtime = (await engine.open(
+        'system:orders:all',
+      )) as RecordViewRuntime;
+      await waitForRuntimeQueryOutcome(runtime, () => runtime.apply(), ctx());
+      const registry = createViewToolRegistry();
+      registry.registerSurface({
+        kind: 'record',
+        targetId: 'orders',
+        surfaceRole: 'workbench',
+        engine,
+        runtime,
+      });
+      registry.setHostContext({ engine });
+      const onExportCsv = vi.fn(() => true);
+      const call = ctx({ callId: 'x', signal: abort.signal });
+      const explore = createViewExploreTool({ registry, locale: 'en' });
+      const file = createViewExportTool({
+        registry,
+        onExportCsv,
+        locale: 'en',
+      });
+      isExporting = true;
+      return {
+        onExportCsv,
+        preview: async () => explore.execute({ action: 'export_csv' }, call),
+        confirm: async () => file.confirmation!({}, call),
+        run: async () => file.execute({}, { ...call, confirmedAt: Date.now() }),
+      };
+    }
+
+    it.each<[string, (engine: ViewEngine) => void]>([
+      ['the caller is forgotten', engine => engine.forgetCaller()],
+      ['the engine is disposed', engine => engine.dispose()],
+    ])('is a conflict, and no failure, once %s', async (_what, during) => {
+      const preview = await (await exporting(during)).preview();
+      expect(preview).toMatchObject({
+        ok: false,
+        code: 'conflict',
+        hint: expect.stringContaining('view_inspect'),
+      });
+
+      const { confirm, run, onExportCsv } = await exporting(during);
+      const prompt = await confirm();
+      expect(prompt.tone).toBe('danger');
+      expect(JSON.stringify(prompt.lines)).toContain('signed in changed');
+      expect(await run()).toMatchObject({
+        ok: false,
+        code: 'stale_confirmation',
+      });
+      expect(onExportCsv).not.toHaveBeenCalled();
+    });
+
+    it.each<[string, (engine: ViewEngine, abort: AbortController) => void]>([
+      ['the call is aborted', (_engine, abort) => abort.abort()],
+      [
+        'the call is aborted and the caller forgotten',
+        (engine, abort) => {
+          abort.abort();
+          engine.forgetCaller();
+        },
+      ],
+    ])('is cancelled, and no conflict, once %s', async (_what, during) => {
+      const { preview } = await exporting(during);
+      await expect(preview()).rejects.toSatisfy(isExportCancelledError);
+      const { confirm, onExportCsv } = await exporting(during);
+      await expect(confirm()).rejects.toSatisfy(isExportCancelledError);
+      expect(onExportCsv).not.toHaveBeenCalled();
+    });
+
+    it('still tells a failure of the source as one', async () => {
+      const { preview } = await exporting(() => {
+        throw new Error('refused status = NEW');
+      });
+      if (withheld)
+        expect(await preview()).toMatchObject({ ok: false, code: 'failed' });
+      else await expect(preview()).rejects.toThrow('refused status = NEW');
+    });
+  });
 
   it('fails closed in defineConfirmedTool when the caller cannot be read at confirmation and can at execute', async () => {
     let epoch: number | undefined = undefined;

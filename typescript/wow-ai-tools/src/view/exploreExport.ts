@@ -13,20 +13,18 @@
 
 import type { ToolJsonObject } from '../core/contract.js';
 import type {
+  AnalysisViewRuntime,
   DataViewConfig,
   RecordData,
+  RecordViewRuntime,
   TextResolver,
+  ViewRuntime,
 } from '@ahoo-wang/wow-view-engine';
 import {
   plainFile,
   type FileColumn,
   type PlainFile,
 } from '@ahoo-wang/wow-view-engine/spi';
-import type {
-  AnalysisViewRuntime,
-  RecordViewRuntime,
-  ViewRuntime,
-} from '@ahoo-wang/wow-view-engine';
 import type { ExportCsvColumn, SurfaceRegistrationEntry } from './types.js';
 import type { BudgetShrinkStep } from '../core/budget.js';
 import { sameCaller, type CallerMark } from '../core/confirmedTool.js';
@@ -36,13 +34,15 @@ import {
   exportMarksOf,
   exportWarnings,
   filterLines,
+  readExportRows,
+  readForNobody,
   titleOf,
   type BuiltExport,
 } from './exportFile.js';
 import type { ToolLocale } from './titles.js';
 import { PERIODS_WITHHELD, withholdsPeriods } from './insights.js';
 import { answerOnPanel, withheldOnPanel } from './withheldBoard.js';
-import { withheldOrUnnamed, withheldSafeError } from './withheldConditions.js';
+import { withheldOrUnnamed } from './withheldConditions.js';
 import { withheldInAnswer } from './projectedView.js';
 import {
   formatBoundedList,
@@ -335,8 +335,8 @@ export async function buildCsvExport(
         .filter(row => selectedSet.has(row.key))
         .map(row => row.data);
     } else {
-      const read = await withheldSafeError(
-        () => recordRuntime.exportRows({ signal }),
+      const read = await readExportRows(
+        recordRuntime,
         panelId === undefined
           ? { view: recordRuntime }
           : {
@@ -565,12 +565,8 @@ export async function handleExportCsv(
   );
   if (!isBuiltExport(built)) return built;
   if (!sameCaller(caller, callerNow())) {
-    return toolError(
-      'conflict',
-      'The view was closed, or who is signed in changed, while its rows were read: none of them are shown.',
-      {
-        hint: 'Call view_inspect to see what is on screen now, then ask for the preview again.',
-      },
+    return readForNobody(
+      'Call view_inspect to see what is on screen now, then ask for the preview again.',
     );
   }
   return exportPreviewResult(built, previewLines, exportTool);

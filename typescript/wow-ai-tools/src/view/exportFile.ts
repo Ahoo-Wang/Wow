@@ -14,13 +14,20 @@
 import type { ToolJsonObject } from '../core/contract.js';
 import { GROUPS_HIDDEN } from '../core/groupsHidden.js';
 import { say } from '@ahoo-wang/wow-view-engine/spi';
-import type { DataViewConfig, TextResolver } from '@ahoo-wang/wow-view-engine';
-import type { ViewRuntime } from '@ahoo-wang/wow-view-engine';
+import {
+  isExportCancelledError,
+  type DataViewConfig,
+  type ExportedRows,
+  type RecordViewRuntime,
+  type TextResolver,
+  type ViewRuntime,
+} from '@ahoo-wang/wow-view-engine';
 import { toolError, toToolJsonObject } from './text.js';
 import {
   conditionLines,
   scopeLines,
   withheldInView,
+  withheldSafeError,
 } from './withheldConditions.js';
 import type {
   ExportCsvColumn,
@@ -154,6 +161,44 @@ export function exportWarnings(marks: ExportMarks, maxRows?: number): string[] {
       : []),
     ...(marks.hidesGroups ? [GROUPS_HIDDEN] : []),
   ];
+}
+
+/** The refusal of an export whose view or caller was gone before its rows were read. */
+export function readForNobody(hint: string): ToolJsonObject {
+  return toolError(
+    'conflict',
+    'The view was closed, or who is signed in changed, while its rows were read: none of them are shown.',
+    { hint },
+  );
+}
+
+/**
+ * Every row the view matches, or the error to answer with. The engine cancels
+ * the read once its caller changes or the view closes; only where `signal`
+ * is what called it off does the cancel go on to whoever aborted.
+ */
+export async function readExportRows(
+  runtime: RecordViewRuntime,
+  target: Parameters<typeof withheldSafeError>[1],
+  signal: AbortSignal,
+): Promise<
+  | { readonly ok: true; readonly value: ExportedRows }
+  | { readonly error: ToolJsonObject }
+> {
+  try {
+    return await withheldSafeError(
+      () => runtime.exportRows({ signal }),
+      target,
+      signal,
+    );
+  } catch (error) {
+    if (signal.aborted || !isExportCancelledError(error)) throw error;
+    return {
+      error: readForNobody(
+        'Call view_inspect to see what is on screen now, then ask again.',
+      ),
+    };
+  }
 }
 
 /** A CSV export built from a surface's data, before it is shown or handed over. */

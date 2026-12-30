@@ -100,6 +100,12 @@ export interface WriteLedgerHost {
   referenceOf: ReferenceOf;
 }
 
+/** The way out of a command that has begun; see `WriteLedger.begin`. */
+type BegunDispatch = WriteLedger['dispatch'] & {
+  /** Refuses the command once another caller is asking. */
+  readonly stillCalling: () => void;
+};
+
 /**
  * The write ledger: one account of every write that left and has not been
  * settled, keyed by its `requestId`.
@@ -167,13 +173,23 @@ export class WriteLedger {
    * query to wait for — and what it then sends is this caller's, so it asks
    * for this before its first wait: once another is asking (`forget`), it is
    * refused (`view.write.caller-changed`) and nothing is sent in their name.
+   *
+   * A command asks `stillCalling` right after each wait, before it reads on
+   * or asks what it may do: the permissions in force are by then another's,
+   * and neither their refusal nor their leave is an answer to this caller.
    */
-  begin(): WriteLedger['dispatch'] {
+  begin(): BegunDispatch {
     const { calls } = this;
-    return async (payload, runtime, options) => {
-      this.requireCalling(calls);
+    const stillCalling = () => this.requireCalling(calls);
+    const dispatch: WriteLedger['dispatch'] = async (
+      payload,
+      runtime,
+      options,
+    ) => {
+      stillCalling();
       return this.dispatch(payload, runtime, options);
     };
+    return Object.assign(dispatch, { stillCalling });
   }
 
   /**
