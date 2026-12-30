@@ -107,7 +107,7 @@ internal class DatasetMetricCheck(dataset: QueryDataset) {
 
     /** Returns why [metric] cannot run against the dataset's declared schema, or `null` when it resolves. */
     fun refusal(metric: AggregationMetric): String? = try {
-        AggregationResolution(QueryResolver(schema, Instant.EPOCH))
+        AggregationResolution(QueryResolver(schema, Instant.EPOCH), Instant.EPOCH)
             .aggregate(AggregationQuery(metrics = listOf(metric)))
         null
     } catch (refused: QueryRequestException) {

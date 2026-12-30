@@ -295,9 +295,10 @@ class ClickHouseSinkRestoreCheckTest {
             afterStartup.assert().isEqualTo(2)
 
             // First write checks once (tables missing -> sets throttle at t=0); second write at t=1m skips probing.
+            // Its third probe asks whether the base table, whose views it would watch, is absent or hidden.
             sink.write(listOf(recordOf(version = 1)))
             val afterFirstWrite = existsCalls.get()
-            afterFirstWrite.assert().isEqualTo(4)
+            afterFirstWrite.assert().isEqualTo(5)
 
             now.set(1.minutes.inWholeMilliseconds)
             sink.write(listOf(recordOf(version = 2)))

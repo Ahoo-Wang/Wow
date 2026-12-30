@@ -583,7 +583,7 @@ class ClickHouseSinkStartupRefusalTest {
             sink.prepared.assert().isTrue()
             versionChecks.get().assert().isEqualTo(1)
 
-            // Under Ddl.NONE, startupRefusal does not set formatChecked/prepared or execute DDL.
+            // Under Ddl.NONE, startupRefusal does not prepare the Sink or execute DDL.
             val noneStatements = RecordingStatements()
             val noneVersionChecks = AtomicInteger()
             val noneSink = sinkOf(

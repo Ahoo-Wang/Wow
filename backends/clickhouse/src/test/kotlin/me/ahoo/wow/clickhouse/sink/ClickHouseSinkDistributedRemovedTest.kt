@@ -190,7 +190,7 @@ class ClickHouseSinkDistributedRemovedTest {
             @Suppress("UNCHECKED_CAST")
             val names = params["names"] as Collection<String>
             return when (sql) {
-                ClickHouseMetadata.BATCH_SNAPSHOT_TABLES_SQL ->
+                ClickHouseMetadata.BATCH_SNAPSHOT_TABLES_SQL, ClientStatements.VISIBLE_UUIDS_SQL ->
                     if (db == schema.database) {
                         schema.expected.filter { it.name in names && it.name !in droppedFronts }.map(::tableRow)
                     } else {

@@ -26,6 +26,9 @@ import co.elastic.clients.elasticsearch.indices.GetMappingResponse
 import co.elastic.clients.util.ObjectBuilder
 import io.mockk.every
 import io.mockk.mockk
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.aggregate.AggregateType
@@ -106,6 +109,9 @@ class ElasticsearchEventSinkRefusalTest {
     /** Whether a write finds no alias. */
     private var missing = false
 
+    /** The writes on their way, for the test to answer; null where each is answered at once. */
+    private var inFlight: MutableList<CompletableFuture<BulkResponse>>? = null
+
     private fun answer(status: Int, type: String) = ElasticsearchException(
         "es",
         ErrorResponse.of { it.status(status).error { e -> e.type(type).reason("the reason of $type") } },
@@ -131,10 +137,13 @@ class ElasticsearchEventSinkRefusalTest {
             every { indices() } returns indices
             every { bulk(any<BulkRequest>()) } answers {
                 written++
-                if (missing) {
-                    CompletableFuture.failedFuture(answer(404, "index_not_found_exception"))
-                } else {
-                    CompletableFuture.completedFuture(BulkResponse.of { it.errors(false).took(1).items(emptyList()) })
+                val waiting = inFlight
+                when {
+                    waiting != null -> CompletableFuture<BulkResponse>().also { waiting += it }
+                    missing -> CompletableFuture.failedFuture(answer(404, "index_not_found_exception"))
+                    else -> CompletableFuture.completedFuture(
+                        BulkResponse.of { it.errors(false).took(1).items(emptyList()) },
+                    )
                 }
             }
         }
@@ -205,6 +214,50 @@ class ElasticsearchEventSinkRefusalTest {
         clock += 1.seconds
         runBlocking { sink.write(listOf(record(2))) }
         written.assert().isEqualTo(3)
+    }
+
+    @Test
+    fun `writes in flight that meet one missing index back off once`() {
+        val sink = sink(Ddl.NONE)
+        runBlocking { sink.write(listOf(record(1))) }
+        val waiting = mutableListOf<CompletableFuture<BulkResponse>>()
+        inFlight = waiting
+        val failures = runBlocking {
+            val writes = (2..5).map { version ->
+                async(start = CoroutineStart.UNDISPATCHED) {
+                    runCatching { sink.write(listOf(record(version))) }.exceptionOrNull()
+                }
+            }
+            // All of them reached the cluster before the index was found missing.
+            waiting.assert().hasSize(4)
+            waiting.forEach { it.completeExceptionally(answer(404, "index_not_found_exception")) }
+            writes.awaitAll()
+        }
+        failures.forEach { it.assert().isInstanceOf(SinkRefusedException::class.java) }
+        inFlight = null
+        refused(sink, version = 2)
+        written.assert().isEqualTo(5)
+        // The first pause, not the fourth.
+        clock += 1.seconds
+        runBlocking { sink.write(listOf(record(2))) }
+        written.assert().isEqualTo(6)
+    }
+
+    @Test
+    fun `a refusal met while the pause of another lasts is that one, and lengthens nothing`() {
+        val backoff = ElasticsearchRefusalBackoff(clock)
+        val first = SinkRefusedException("first")
+        backoff.record(first).assert().isSameAs(first)
+        repeat(3) { backoff.record(SinkRefusedException("beside it")).assert().isSameAs(first) }
+        clock += 1.seconds
+        backoff.active().assert().isNull()
+        // The one after it is another incident, or the same not mended: twice as long.
+        val second = SinkRefusedException("second")
+        backoff.record(second).assert().isSameAs(second)
+        clock += 2.seconds - 1.milliseconds
+        backoff.active().assert().isSameAs(second)
+        clock += 1.milliseconds
+        backoff.active().assert().isNull()
     }
 
     @Test

@@ -676,25 +676,19 @@ class ClickHouseSinkRemovedTest {
 
     @Test
     fun `a view created again behind a write's back fails that write, once`(): Unit = runTest {
-        val base = RecordingStatements()
-        val answers = AtomicBoolean(true)
-        val statements = object : ClickHouseStatements by base {
-            override suspend fun tableExists(database: String, name: String): ObjectLookup<Unit> =
-                if (answers.get()) base.tableExists(database, name) else ObjectLookup.Absent
-        }
+        val statements = RecordingStatements()
         val sink = sinkOf(statements, Ddl.NONE)
-        base.create(schema)
-        base.uuids["default.${schema.stateView}"] = "uuid-old"
+        statements.create(schema)
+        statements.uuids["default.${schema.stateView}"] = "uuid-old"
         advanced.set(true)
         sink.write(listOf(recordOf(version = 1)))
 
-        // Gone when the write looked, and there again, another view, when it asked what the database has.
-        answers.set(false)
-        base.uuids["default.${schema.stateView}"] = "uuid-new"
+        // Dropped and created since the Sink last saw it: there when the write looks, and another view.
+        statements.uuids["default.${schema.stateView}"] = "uuid-new"
         assertThrows<SinkRefusedException> { sink.write(listOf(recordOf(version = 2))) }
             .message.assert().contains(schema.stateView).doesNotContain(schema.eventsView)
         sink.write(listOf(recordOf(version = 2)))
-        base.inserts.assert().hasSize(3)
+        statements.inserts.assert().hasSize(3)
     }
 
     @Test
@@ -730,6 +724,7 @@ class ClickHouseSinkRemovedTest {
         repeat(2) { sink.write(listOf(recordOf(version = it + 1))) }
         hidden.inserts.assert().hasSize(2)
         // A grant lost after the Sink had seen the view is no removal either.
+        hidden.drop(schema.eventsView)
         hidden.hidden += "default.${schema.eventsView}"
         sink.write(listOf(recordOf(version = 3)))
         hidden.inserts.assert().hasSize(3)

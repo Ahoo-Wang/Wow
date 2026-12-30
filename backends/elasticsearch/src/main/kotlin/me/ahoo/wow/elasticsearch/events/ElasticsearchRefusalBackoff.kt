@@ -38,8 +38,12 @@ internal class ElasticsearchRefusalBackoff(private val timeSource: TimeSource = 
     /** The refusal to answer with now; null once its pause is over, or when there is none. */
     fun active(): SinkRefusedException? = last?.takeIf { until?.hasNotPassedNow() == true }
 
-    /** Backs off after [refused], longer than after the one before it, and returns it. */
+    /**
+     * Backs off after [refused], longer than after the one before it, and returns it. While the pause of the one before
+     * lasts, returns that one and backs off no longer: writes in flight together meet one missing index each on its own.
+     */
     fun record(refused: SinkRefusedException): SinkRefusedException {
+        active()?.let { return it }
         pause = if (pause == Duration.ZERO) FIRST else minOf(pause * 2, LONGEST)
         until = timeSource.markNow() + pause
         last = refused

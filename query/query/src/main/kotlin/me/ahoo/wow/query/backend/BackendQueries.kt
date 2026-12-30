@@ -37,6 +37,7 @@ import me.ahoo.wow.api.query.CursorQuery
 import me.ahoo.wow.api.query.ListQuery
 import me.ahoo.wow.api.query.PagedList
 import me.ahoo.wow.api.query.PagedQuery
+import me.ahoo.wow.api.query.QueryField
 import me.ahoo.wow.api.query.SingleQuery
 import me.ahoo.wow.api.query.Sort
 import me.ahoo.wow.api.query.TotalMode
@@ -334,8 +335,9 @@ private suspend fun QueryBackend.earlierGroups(
     budget: QueryBudget?,
 ): Map<PreviousStep, List<ObjectNode>> = steps.associateWith { step ->
     val along = query.field(step.field)
-    val shifted = checkNotNull(step.shift(query.clientFilter, along.temporal, along.logicalField))
-    val own = checkNotNull(step.shiftMetrics(query.query, along.temporal))
+    val windowOf = { bound: QueryField<*> -> query.field(bound).window }
+    val shifted = checkNotNull(step.shift(query.clientFilter, along.temporal, along.logicalField, windowOf))
+    val own = checkNotNull(step.shiftMetrics(query.query, along.temporal, windowOf))
     val metrics = plan.native.metrics.map { metric -> own[metric.alias]?.let(metric::withFilter) ?: metric }
     val earlier = query.withClientFilter(shifted) { plan.native.copy(filter = it, metrics = metrics) }
     if (earlier.query == plan.native) current else groups(earlier, plan, budget).toList()

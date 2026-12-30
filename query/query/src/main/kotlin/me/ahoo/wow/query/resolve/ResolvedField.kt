@@ -44,7 +44,16 @@ class ResolvedField internal constructor(
     val capability: QueryCapability?,
     /** The absolute physical field bound for [capability], or the projection field of a projected field. */
     val physicalField: QueryField<*>,
+    /**
+     * The window of the relative-time filter this reference bounds, which a PREVIOUS window moves in place of the bound
+     * rounded from it ([TimeWindow]); `null` for a bound the caller wrote, and where no PREVIOUS window moves it.
+     */
+    internal val window: TimeWindow? = null,
 ) {
+    /** This reference, as one that bounds [window]. */
+    internal fun bounding(window: TimeWindow): ResolvedField =
+        ResolvedField(logicalField, definition, physicalParent, capability, physicalField, window)
+
     /** The element scopes the field lies in, outermost first. */
     val elementAncestors: List<QueryField<*>>
         get() = definition.elementAncestors.orEmpty()

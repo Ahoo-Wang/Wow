@@ -110,14 +110,12 @@ class ElasticsearchEventSinkRestoreCheckTest {
         return mockk { every { indices() } returns indices }
     }
 
-    private suspend fun refusal(client: ElasticsearchAsyncClient, held: Boolean? = false): String? =
-        ElasticsearchEventSinkRestoreCheck.refusal(
-            ElasticsearchIndices.Ensured.PRESENT,
-            client,
-            index,
-            type,
-            checkpoints(held),
-        )
+    /** What a check of its own answers over an index found as [ensured], against a log that answers [held]. */
+    private suspend fun refusal(
+        client: ElasticsearchAsyncClient,
+        held: Boolean? = false,
+        ensured: ElasticsearchIndices.Ensured = ElasticsearchIndices.Ensured.PRESENT,
+    ): String? = ElasticsearchEventSinkRestoreCheck(client, index, type, checkpoints(held)).refusal(ensured)
 
     private fun streamSource(
         tenantId: String? = ref.tenantId,
@@ -144,27 +142,10 @@ class ElasticsearchEventSinkRestoreCheckTest {
     @Test
     fun `missing, removed, or standalone sinks skip searching`(): Unit = runBlocking {
         val client = refreshable()
-        ElasticsearchEventSinkRestoreCheck.refusal(
-            ElasticsearchIndices.Ensured.MISSING,
-            client,
-            index,
-            type,
-            checkpoints(false),
-        ).assert().isNull()
-        ElasticsearchEventSinkRestoreCheck.refusal(
-            ElasticsearchIndices.Ensured.REMOVED,
-            client,
-            index,
-            type,
-            checkpoints(false),
-        ).assert().isNull()
-        ElasticsearchEventSinkRestoreCheck.refusal(
-            ElasticsearchIndices.Ensured.PRESENT,
-            client,
-            index,
-            type,
-            null,
-        ).assert().isNull()
+        refusal(client, ensured = ElasticsearchIndices.Ensured.MISSING).assert().isNull()
+        refusal(client, ensured = ElasticsearchIndices.Ensured.REMOVED).assert().isNull()
+        ElasticsearchEventSinkRestoreCheck(client, index, type, sinkCheckpoints = null)
+            .refusal(ElasticsearchIndices.Ensured.PRESENT).assert().isNull()
         verify(exactly = 0) { client.search(any<SearchRequest>(), ObjectNode::class.java) }
     }
 
@@ -172,29 +153,11 @@ class ElasticsearchEventSinkRestoreCheckTest {
     fun `empty index, matching log, or unknown holds answer null`(): Unit = runBlocking {
         val client = refreshable()
         every { client.search(any<SearchRequest>(), ObjectNode::class.java) } returns searchResponse(source = null)
-        ElasticsearchEventSinkRestoreCheck.refusal(
-            ElasticsearchIndices.Ensured.PRESENT,
-            client,
-            index,
-            type,
-            checkpoints(false),
-        ).assert().isNull()
+        refusal(client, held = false).assert().isNull()
 
         every { client.search(any<SearchRequest>(), ObjectNode::class.java) } returns searchResponse(streamSource())
-        ElasticsearchEventSinkRestoreCheck.refusal(
-            ElasticsearchIndices.Ensured.PRESENT,
-            client,
-            index,
-            type,
-            checkpoints(true),
-        ).assert().isNull()
-        ElasticsearchEventSinkRestoreCheck.refusal(
-            ElasticsearchIndices.Ensured.PRESENT,
-            client,
-            index,
-            type,
-            checkpoints(null),
-        ).assert().isNull()
+        refusal(client, held = true).assert().isNull()
+        refusal(client, held = null).assert().isNull()
     }
 
     @Test
@@ -202,78 +165,34 @@ class ElasticsearchEventSinkRestoreCheckTest {
         runBlocking {
             val client = refreshable()
             every { client.search(any<SearchRequest>(), ObjectNode::class.java) } returns searchResponse(streamSource())
-            val refusal = ElasticsearchEventSinkRestoreCheck.refusal(
-                ElasticsearchIndices.Ensured.PRESENT,
-                client,
-                index,
-                type,
-                checkpoints(false),
-            )
-            refusal.assert().isNotNull()
-            refusal!!.assert().contains(index)
-            refusal.assert().contains(type.toString())
-            refusal.assert().contains("$ref@3")
-            refusal.assert().contains("delete the concrete index")
-            refusal.assert().contains("sink.generation")
+            val reason = refusal(client, held = false)
+            reason.assert().isNotNull()
+            reason!!.assert().contains(index)
+            reason.assert().contains(type.toString())
+            reason.assert().contains("$ref@3")
+            reason.assert().contains("delete the concrete index")
+            reason.assert().contains("sink.generation")
         }
 
     @Test
     fun `index_not_found_exception returns null while other search errors and incomplete shards throw`(): Unit =
         runBlocking {
             val client = refreshable()
-            val notFound = ElasticsearchException(
-                "search",
-                ErrorResponse.of { err ->
-                    err.status(404).error(
-                        ErrorCause.of { it.type("index_not_found_exception").reason("no such index") },
-                    )
-                },
-            )
             every { client.search(any<SearchRequest>(), ObjectNode::class.java) } returns
-                CompletableFuture.failedFuture(notFound)
-            ElasticsearchEventSinkRestoreCheck.refusal(
-                ElasticsearchIndices.Ensured.PRESENT,
-                client,
-                index,
-                type,
-                checkpoints(false),
-            ).assert().isNull()
+                refused(404, "index_not_found_exception")
+            refusal(client).assert().isNull()
 
             every { client.search(any<SearchRequest>(), ObjectNode::class.java) } returns
                 CompletableFuture.failedFuture(IllegalStateException("cluster unreachable"))
-            assertThrows<IllegalStateException> {
-                ElasticsearchEventSinkRestoreCheck.refusal(
-                    ElasticsearchIndices.Ensured.PRESENT,
-                    client,
-                    index,
-                    type,
-                    checkpoints(false),
-                )
-            }
+            assertThrows<IllegalStateException> { refusal(client) }
 
             every { client.search(any<SearchRequest>(), ObjectNode::class.java) } returns
                 searchResponse(streamSource(), timedOut = true)
-            assertThrows<StorageUnavailableException> {
-                ElasticsearchEventSinkRestoreCheck.refusal(
-                    ElasticsearchIndices.Ensured.PRESENT,
-                    client,
-                    index,
-                    type,
-                    checkpoints(false),
-                )
-            }
+            assertThrows<StorageUnavailableException> { refusal(client) }
 
             every { client.search(any<SearchRequest>(), ObjectNode::class.java) } returns
                 searchResponse(streamSource(), failedShards = 1)
-            assertThrows<StorageUnavailableException> {
-                ElasticsearchEventSinkRestoreCheck.refusal(
-                    ElasticsearchIndices.Ensured.PRESENT,
-                    client,
-                    index,
-                    type,
-                    checkpoints(false),
-                )
-            }
+            assertThrows<StorageUnavailableException> { refusal(client) }
         }
 
     @Test
@@ -288,15 +207,7 @@ class ElasticsearchEventSinkRestoreCheckTest {
             streamSource().apply { put(ElasticsearchEventDocuments.COMMIT_TIME, "123") },
         ).forEach { broken ->
             every { client.search(any<SearchRequest>(), ObjectNode::class.java) } returns searchResponse(broken)
-            assertThrows<IllegalStateException> {
-                ElasticsearchEventSinkRestoreCheck.refusal(
-                    ElasticsearchIndices.Ensured.PRESENT,
-                    client,
-                    index,
-                    type,
-                    checkpoints(true),
-                )
-            }
+            assertThrows<IllegalStateException> { refusal(client, held = true) }
         }
     }
 
@@ -343,26 +254,10 @@ class ElasticsearchEventSinkRestoreCheckTest {
             val client = refreshable()
             every { client.search(any<SearchRequest>(), ObjectNode::class.java) } returns
                 searchResponse(streamSource(), timedOut = true)
-            assertThrows<StorageUnavailableException> {
-                ElasticsearchEventSinkRestoreCheck.refusal(
-                    ElasticsearchIndices.Ensured.PRESENT,
-                    client,
-                    index,
-                    type,
-                    checkpoints(false),
-                )
-            }
+            assertThrows<StorageUnavailableException> { refusal(client) }
             every { client.search(any<SearchRequest>(), ObjectNode::class.java) } returns
                 searchResponse(streamSource(), failedShards = 1)
-            assertThrows<StorageUnavailableException> {
-                ElasticsearchEventSinkRestoreCheck.refusal(
-                    ElasticsearchIndices.Ensured.PRESENT,
-                    client,
-                    index,
-                    type,
-                    checkpoints(false),
-                )
-            }
+            assertThrows<StorageUnavailableException> { refusal(client) }
             asked.assert().containsExactly("refresh $index", "refresh $index")
         }
 
@@ -420,6 +315,29 @@ class ElasticsearchEventSinkRestoreCheckTest {
             }
             refusal(client).assert().isNotNull()
             asked.assert().containsExactly("refresh $index", "search", "refresh $index", "search")
+        }
+
+    @Test
+    fun `an index that vanished before the search is checked once it is back, and an empty one is not again`(): Unit =
+        runBlocking {
+            val client = refreshable()
+            val check = ElasticsearchEventSinkRestoreCheck(client, index, type, checkpoints(false))
+            // Startup found the index, and the search no longer did: that says nothing of the one that comes back.
+            every { client.search(any<SearchRequest>(), ObjectNode::class.java) } returns
+                refused(404, "index_not_found_exception")
+            check.refusal(ElasticsearchIndices.Ensured.PRESENT).assert().isNull()
+
+            // Restored by hand, from a backup of the index that is ahead of the log.
+            every { client.search(any<SearchRequest>(), ObjectNode::class.java) } returns searchResponse(streamSource())
+            assertThrows<ElasticsearchEventsIndexAheadException> {
+                check.requireAligned(ElasticsearchIndices.Ensured.PRESENT)
+            }
+
+            // An index that holds no stream is aligned with any log.
+            val empty = ElasticsearchEventSinkRestoreCheck(client, index, type, checkpoints(false))
+            every { client.search(any<SearchRequest>(), ObjectNode::class.java) } returns searchResponse(source = null)
+            repeat(2) { empty.requireAligned(ElasticsearchIndices.Ensured.PRESENT) }
+            verify(exactly = 3) { client.search(any<SearchRequest>(), ObjectNode::class.java) }
         }
 
     @Test

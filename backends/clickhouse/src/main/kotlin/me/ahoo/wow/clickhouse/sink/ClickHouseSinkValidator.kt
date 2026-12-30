@@ -127,26 +127,24 @@ internal class ClickHouseSinkValidator(
     fun visibleViews(snapshot: TableMetadataSnapshot): Map<String, String?> =
         schema.views.filter { it in snapshot.queried && snapshot.comment(it) != null }.associateWith(snapshot::uuid)
 
-    /** Which of the [views] `EXISTS TABLE` now says are gone; one it may not tell of (497) is not. */
-    suspend fun absentOf(views: Collection<String>): List<String> =
-        views.filter { statements.tableExists(schema.database, it) == ObjectLookup.Absent }
-
     /**
-     * Which of the [absent] views, [watched] by their uuids, an insert may have missed, by a [snapshot] taken since:
-     * those still gone, and those created again. The others were never gone: another node of the cluster answered, a
-     * coordinator that has no views, or the one that has them.
+     * Which of the views [watched] with their uuids before an insert it may have missed: those gone since, and those
+     * made again, which have another uuid. One read of `system.tables` tells. A view it does not list is looked up once
+     * more: a coordinator of the cluster may have answered, which has no views, or a grant may hide it since (497).
      */
-    suspend fun lostOf(
-        absent: List<String>,
-        watched: Map<String, String?>,
-        snapshot: TableMetadataSnapshot,
-    ): List<String> {
+    suspend fun lostOf(watched: Map<String, String?>): List<String> {
+        if (watched.isEmpty()) return emptyList()
+        val listed = statements.visibleUuids(schema.database, watched.keys)
+        val (found, unlisted) = watched.keys.partition { it in listed }
+        val remade = found.filter { watched[it] != null && listed[it] != watched[it] }
+        if (unlisted.isEmpty()) return remade
+        val snapshot = statements.snapshot(schema.database, schema.expected.map { it.name })
         val localShards = LocalShards(dataNames, snapshot)
-        return absent.filter { view ->
-            if (snapshot.comment(view) == null) {
-                !isShardOnlyView(view, snapshot, localShards::has)
-            } else {
-                snapshot.uuid(view) != watched[view]
+        return remade + unlisted.filter { view ->
+            when {
+                snapshot.comment(view) != null -> snapshot.uuid(view) != watched[view]
+                isShardOnlyView(view, snapshot, localShards::has) -> false
+                else -> statements.tableExists(schema.database, view) != ObjectLookup.Hidden
             }
         }
     }
@@ -159,10 +157,11 @@ internal class ClickHouseSinkValidator(
     suspend fun missingViews(snapshot: TableMetadataSnapshot): List<String> {
         if (snapshot.comment(schema.stateEvents) == null) return emptyList()
         val localShards = LocalShards(dataNames, snapshot)
-        val unlisted = schema.views.filter {
-            snapshot.comment(it) == null && !isShardOnlyView(it, snapshot, localShards::has)
+        return schema.views.filter {
+            snapshot.comment(it) == null &&
+                !isShardOnlyView(it, snapshot, localShards::has) &&
+                statements.tableExists(schema.database, it) == ObjectLookup.Absent
         }
-        return absentOf(unlisted)
     }
 
     /** The refusal of `ddl=none` for the [missing] views, which names the remedy. */
@@ -171,12 +170,12 @@ internal class ClickHouseSinkValidator(
             "${schema.database} beside ${schema.stateEvents}: what is inserted there would never reach the tables they " +
             "fill. Create them with the Sink's published DDL, or switch to ddl=auto."
 
-    /** The refusal thrown when [lost] materialized views vanished while writes were landing into `_state_events`. */
-    fun lostViewsRefusal(lost: List<String>): SinkRefusedException = SinkRefusedException(
-        "The ClickHouse materialized view(s) ${lost.joinToString(", ")} of ${schema.type} were removed from " +
-            "${schema.database} while the Sink was writing, so the tables they fill may lack the records of this " +
-            "write. It is tried again: ddl=auto creates the view(s) first, in any other mode create them with " +
-            "the Sink's published DDL.",
+    /** The refusal of a write that the materialized views [missed] may not have been there for, from start to end. */
+    fun missedViewsRefusal(missed: List<String>): SinkRefusedException = SinkRefusedException(
+        "The ClickHouse materialized view(s) ${missed.joinToString(", ")} of ${schema.type} were removed from or " +
+            "created in ${schema.database} while the Sink was writing, so the tables they fill may lack the records " +
+            "of this write. It is tried again: ddl=auto first creates the view(s) that are missing, in any other " +
+            "mode create them with the Sink's published DDL.",
     )
 
     private suspend fun missingDestination(

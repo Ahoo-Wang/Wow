@@ -19,15 +19,19 @@ import me.ahoo.wow.api.query.AggregationGroup
 import me.ahoo.wow.api.query.AggregationGroupScope
 import me.ahoo.wow.api.query.AggregationMetric
 import me.ahoo.wow.api.query.AggregationQuery
+import me.ahoo.wow.api.query.FieldPredicate
 import me.ahoo.wow.api.query.FilterExpression
 import me.ahoo.wow.api.query.MatchAllFilter
 import me.ahoo.wow.api.query.QueryField
+import me.ahoo.wow.api.query.RelativeTimeFilter
 import me.ahoo.wow.api.query.fields
 import me.ahoo.wow.api.query.inputExpression
 import me.ahoo.wow.query.aggregation.PreviousStep
 import me.ahoo.wow.query.aggregation.conditions
 import me.ahoo.wow.query.aggregation.requireSupported
 import me.ahoo.wow.query.aggregation.withFilter
+import me.ahoo.wow.query.filter.requiredCapability
+import me.ahoo.wow.query.filter.withPredicateField
 import me.ahoo.wow.query.resolve.QueryResolver.At
 import me.ahoo.wow.query.resolve.QueryResolver.Companion.ROOT
 import me.ahoo.wow.query.resolve.QueryResolver.Scope
@@ -38,13 +42,14 @@ import me.ahoo.wow.query.schema.firstLastOrderBy
 import me.ahoo.wow.query.schema.requireValid
 import me.ahoo.wow.query.schema.temporal
 import me.ahoo.wow.query.spec.spec
+import java.time.Instant
 
 /**
  * Admission steps 5 and 6 for an [AggregationQuery]: its elements, groups and metrics, resolved through [resolver],
  * whose field binding, filters and expressions they share with every other query kind. `QueryAdmission` builds one
- * per aggregation query, with that query's resolver.
+ * per aggregation query, with that query's resolver and [now], the moment it resolves relative time against.
  */
-internal class AggregationResolution(private val resolver: QueryResolver) {
+internal class AggregationResolution(private val resolver: QueryResolver, private val now: Instant) {
     fun aggregate(query: AggregationQuery): AggregationQuery {
         // What the storage cannot run at all is rejected first; the field records then assume it can.
         requireSupported(query, resolver.schema.storage)
@@ -93,24 +98,80 @@ internal class AggregationResolution(private val resolver: QueryResolver) {
             groupBy = groupBy,
             metrics = query.metrics.map { metric(it, inner) },
         )
-        requireShiftable(aggregation, containers)
+        val steps = PreviousStep.of(aggregation)
+        steps.map { resolver.fields.getValue(it.field) }.distinctBy { it.logicalField }.forEach { along ->
+            keepWindows(query.filter, resolver.clientFilter, along, ROOT)
+            query.metrics.zip(aggregation.metrics).forEach { (asked, own) ->
+                keepWindows(asked.filter, own.filter, along, inner)
+            }
+        }
+        requireShiftable(aggregation, steps, containers)
         return aggregation
     }
 
     /**
-     * Checks that each PREVIOUS step of [query] reads its earlier period: the steps move the range of the root filter and
-     * of the filters of the metrics they read, and nothing else, so no filter of an element, whose array is of
-     * [containers], conditions the date group's field.
+     * Keeps with each bound on the date group's field [along] in [resolved], what [asked] resolved to in [scope], the
+     * window of the relative-time filter it was lowered from ([ResolvedField.window]): a PREVIOUS step moves the window,
+     * whose moments the bound rounded to the field's unit no longer tells.
+     *
+     * Resolution keeps the order of the conditions, so the equal ones of the two pair up in it. Where it dropped some of
+     * them, beside a constant, the pairs are not known, and the bounds stay as if the caller had written them.
      */
-    private fun requireShiftable(query: AggregationQuery, containers: List<QueryField<*>>) {
-        PreviousStep.of(query).forEach { step ->
+    private fun keepWindows(asked: FilterExpression, resolved: FilterExpression, along: ResolvedField, scope: Scope) {
+        val field = along.logicalField
+        val expected = asked.leaves().filterIsInstance<FieldPredicate>().flatMap { boundsOf(it, along, scope) }
+        if (expected.all { it.window == null }) return
+        val found = resolved.leaves().filterIsInstance<FieldPredicate>()
+            .filter { resolver.fields[it.field]?.logicalField == field }
+            .groupBy { it.withPredicateField(field) }
+        expected.groupBy { it.condition }.forEach { (condition, bounds) ->
+            val own = found[condition].orEmpty()
+            if (own.size == bounds.size) {
+                own.zip(
+                    bounds
+                ).forEach { (node, bound) -> keepWindow(node.field, bound.window) }
+            }
+        }
+    }
+
+    private fun keepWindow(node: QueryField<*>, window: TimeWindow?) {
+        if (window != null) resolver.fields[node] = resolver.fields.getValue(node).bounding(window)
+    }
+
+    /** A [condition] resolution makes of a caller's, on the field's absolute name, and the [window] it bounds, if any. */
+    private class Bound(val condition: FilterExpression, val window: TimeWindow?)
+
+    /** What [predicate], named in [scope], asks of the field [along]; nothing when it is on another field. */
+    private fun boundsOf(predicate: FieldPredicate, along: ResolvedField, scope: Scope): List<Bound> {
+        val field = along.logicalField
+        val reference = resolver.reference(predicate.field, scope, predicate.requiredCapability())
+        val temporal = along.temporal
+        if (reference.logical != field || temporal == null) return emptyList()
+        if (predicate !is RelativeTimeFilter) return listOf(Bound(predicate.withPredicateField(field), null))
+        val window = TimeWindow.of(predicate, now)
+        return window.on(field, temporal, reference.effective.arrayValued).leaves().map { Bound(it, window) }
+    }
+
+    /**
+     * Checks that each PREVIOUS step of [query], of its [steps], reads its earlier period: the steps move the range of the
+     * root filter and of the filters of the metrics they read, and nothing else, so no filter of an element, whose array
+     * is of [containers], conditions the date group's field.
+     */
+    private fun requireShiftable(
+        query: AggregationQuery,
+        steps: List<PreviousStep>,
+        containers: List<QueryField<*>>,
+    ) {
+        val windowOf = { bound: QueryField<*> -> resolver.fields.getValue(bound).window }
+        steps.forEach { step ->
             val resolved = resolver.fields.getValue(step.field)
             val field = resolved.logicalField
             val inElement = query.elements.zip(containers).any { (element, container) ->
                 field.relativeTo(container)?.let(element.filter::conditions) == true
             }
-            val movable = !inElement && step.shift(resolver.clientFilter, resolved.temporal, field) != null &&
-                step.shiftMetrics(query, resolved.temporal) != null
+            val movable = !inElement &&
+                step.shift(resolver.clientFilter, resolved.temporal, field, windowOf) != null &&
+                step.shiftMetrics(query, resolved.temporal, windowOf) != null
             requireValid(movable) {
                 QueryViolation.PreviousUnshiftable(field)
             }

@@ -74,6 +74,12 @@ internal interface ClickHouseStatements {
     suspend fun snapshot(database: String, names: Collection<String>): TableMetadataSnapshot
 
     /**
+     * The uuid of each of [names] that `system.tables` lists in [database], in one read: none for a table or view that
+     * does not exist or that the account may not see. One dropped and created again has another uuid.
+     */
+    suspend fun visibleUuids(database: String, names: Collection<String>): Map<String, String>
+
+    /**
      * Hands [take] the current `FINAL` state rows of [refs] in [database]'s `_state` table [name] as they arrive, one
      * at a time and in no order, until it answers false; returns whether it took them all. Each row is
      * [ClickHouseSinkSchema.STATE_COLUMNS] as a `JSONEachRow` object, [take]'s to change; a ref the table does not hold
@@ -176,6 +182,15 @@ internal class ClientStatements(
                     dispatcher = dispatcher,
                 ),
             )
+        }
+
+    override suspend fun visibleUuids(database: String, names: Collection<String>): Map<String, String> =
+        dispatcher.clickhouse {
+            client.queryAll(
+                VISIBLE_UUIDS_SQL,
+                ClickHouseMetadata.tablesParams(database, names),
+                METADATA_QUERY_SETTINGS,
+            ).associate { it.getString("name") to it.getString("uuid") }
         }
 
     override suspend fun hasLocalShard(cluster: String): Boolean? {
@@ -468,6 +483,10 @@ internal class ClientStatements(
 
         /** Maximum `(tenant_id, aggregate_id)` pairs queried per `SELECT ... FINAL` round-trip. */
         internal const val STATE_READ_BATCH: Int = 64
+
+        internal const val VISIBLE_UUIDS_SQL: String =
+            "SELECT name, toString(uuid) AS uuid FROM system.tables " +
+                "WHERE database = {database:String} AND name IN {names:Array(String)}"
 
         internal const val LOCAL_SHARD_SQL: String =
             "SELECT count() AS n FROM system.clusters WHERE cluster = {cluster:String} AND is_local = 1"
