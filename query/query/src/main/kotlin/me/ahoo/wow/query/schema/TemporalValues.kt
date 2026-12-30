@@ -69,6 +69,16 @@ internal fun Temporal.Epoch.epochOf(instant: Instant): Long? = try {
     null
 }
 
+/**
+ * The first count of this epoch's unit whose instant is at or after [instant], [epochOf]'s ceiling, exactly; `null` when
+ * that count is past a Long. A count's instant is at or after [instant] exactly when the count is not less than this
+ * one, so `>=` and `<` compare with it, where `>` and `<=` compare with [epochOf].
+ */
+internal fun Temporal.Epoch.epochAtOrAfter(instant: Instant): Long? {
+    val floor = epochOf(instant) ?: return null
+    return if (instantOf(floor) == instant) floor else floor.takeIf { it < Long.MAX_VALUE }?.inc()
+}
+
 /** This instant in epoch milliseconds, floored; `null` past the milliseconds a Long holds. */
 internal fun Instant.epochMilliOrNull(): Long? = try {
     toEpochMilli()

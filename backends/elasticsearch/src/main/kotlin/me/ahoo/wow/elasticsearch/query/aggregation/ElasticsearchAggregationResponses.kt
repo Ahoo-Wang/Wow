@@ -141,8 +141,9 @@ internal fun ElasticsearchAggregationMetric.Numeric.numericValue(
         AggregationFunction.AVG -> aggregations.getValue(alias).avg().value()
         AggregationFunction.MIN -> aggregations.getValue(alias).min().value()
         AggregationFunction.MAX -> aggregations.getValue(alias).max().value()
-        AggregationFunction.STDDEV -> aggregations.getValue(alias).extendedStats().stdDeviationPopulation()
-        AggregationFunction.VARIANCE -> aggregations.getValue(alias).extendedStats().variancePopulation()
+        // A spread that is not finite comes as the text Elasticsearch writes one as ("Infinity"), which reads back as it.
+        AggregationFunction.STDDEV, AggregationFunction.VARIANCE ->
+            aggregations.getValue(alias).scriptedMetric().value().to(Double::class.javaObjectType)
     }
     return requireNotNull(value) { "Aggregation metric [$alias] is missing its value." }
 }

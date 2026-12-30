@@ -16,7 +16,6 @@ package me.ahoo.wow.query
 import kotlinx.coroutines.test.runTest
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.aggregate.AggregateType
-import me.ahoo.wow.api.query.AfterNowFilter
 import me.ahoo.wow.api.query.AggregationElement
 import me.ahoo.wow.api.query.AggregationGroup
 import me.ahoo.wow.api.query.AggregationMetric
@@ -31,7 +30,6 @@ import me.ahoo.wow.api.query.DeletionState
 import me.ahoo.wow.api.query.EqualFilter
 import me.ahoo.wow.api.query.ExistsFilter
 import me.ahoo.wow.api.query.FilterExpression
-import me.ahoo.wow.api.query.GreaterThanFilter
 import me.ahoo.wow.api.query.IsNullFilter
 import me.ahoo.wow.api.query.LessThanFilter
 import me.ahoo.wow.api.query.ListQuery
@@ -124,12 +122,12 @@ class QueryAdmissionTest {
         val at = QueryField("at")
         val admitted = QueryAdmission.Trusted.aggregate(
             AggregationQuery(
-                elements = listOf(AggregationElement(QueryField("items"), AfterNowFilter(at))),
+                elements = listOf(AggregationElement(QueryField("items"), BeforeNowFilter(at))),
                 metrics = listOf(AggregationMetric.Count("due", BeforeNowFilter(at))),
             ),
             schema,
         ).query
-        val element = admitted.elements.single().filter as GreaterThanFilter
+        val element = admitted.elements.single().filter as LessThanFilter
         val metric = admitted.metrics.single().filter as LessThanFilter
         element.value.assert().isEqualTo(metric.value)
     }

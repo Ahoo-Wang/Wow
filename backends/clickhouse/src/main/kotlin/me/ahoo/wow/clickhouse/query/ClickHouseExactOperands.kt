@@ -43,3 +43,20 @@ internal fun answered(value: String, operator: ComparisonOperator, above: Boolea
     }
     return if (holds) "isNotNull($value)" else "0"
 }
+
+private const val EXACT_INT_MAX_BITS = 256
+private const val EXACT_DECIMAL256_DIGITS = 76
+
+/**
+ * An operand rounded to an exact metric's scale: an `Int256` at scale 0, a `Decimal256` at that scale otherwise; past
+ * what they hold, beyond every value of the metric, the [original] double, whose order is then the same.
+ */
+internal fun BigDecimal.exactOperand(original: Double): String {
+    val integral = precision() - scale()
+    return when {
+        scale() == 0 && unscaledValue().bitLength() < EXACT_INT_MAX_BITS -> "toInt256('${toPlainString()}')"
+        scale() > 0 && maxOf(integral, 1) + scale() <= EXACT_DECIMAL256_DIGITS ->
+            "toDecimal256('${toPlainString()}', ${scale()})"
+        else -> original.sqlLiteral()
+    }
+}

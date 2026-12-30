@@ -38,6 +38,8 @@ import java.util.concurrent.TimeUnit
  *   turns code `60` (`UNKNOWN_TABLE`) into [SinkDestinationRemovedException] (pausing the partition without parking
  *   aggregates), never recreates the table, and resumes cleanly once the table is restored by hand while re-checking
  *   its format, writing its new UUID to `wow_catalog`, and delivering version 2 through the materialized views;
+ * - a materialized view (`_state_mv`, `_events_mv`) dropped alone, which ClickHouse says nothing of, fails the write
+ *   whose records it missed, and the retry after it is restored delivers them;
  * - dropping the database under `ddl = none` turns code `81` (`UNKNOWN_DATABASE`) on both `write` and `stampAll` into
  *   [SinkDestinationRemovedException] and resumes cleanly once database and tables are restored;
  * - a least-privilege Sink account granted only `_state_events` counts grant-hidden Sink tables as present via
@@ -142,6 +144,45 @@ class ClickHouseRemovedTableNoDdlTest {
             execute("DROP DATABASE IF EXISTS $db SYNC")
         }
     }
+
+    @Test
+    fun `a dropped view fails the write that missed it, and restored has its records from the retry`(): Unit =
+        runBlocking {
+            listOf("shop__order__state_mv", "shop__order__events_mv").forEachIndexed { idx, view ->
+                val db = newDatabase("view_$idx")
+                try {
+                    createTablesAsOperator(db)
+                    val checkpoints = FakeCheckpoints()
+                    val processor = ClickHouseSinks.processorOf(2)
+                    val sink = noDdlSink(db, processor, checkpoints)
+                    sink.write(listOf(recordOf(version = 1)))
+
+                    // ClickHouse takes the insert into _state_events: nothing but the view's absence says it went nowhere.
+                    execute("DROP TABLE $db.$view SYNC")
+                    assertThrows<SinkRefusedException>(view) { sink.write(listOf(recordOf(version = 2))) }
+                        .message.assert().contains(view)
+                    count(db, "shop__order__state_events").assert().describedAs(view).isEqualTo(2L)
+                    assertThrows<SinkRefusedException>(view) { sink.prepare() }.message.assert().contains(view)
+                    noDdlSink(db, processor, checkpoints).startupRefusal()!!.assert().contains(view)
+
+                    // Under an advanced checkpoint the partition pauses instead, and a restarted node starts.
+                    checkpoints.advancedProcessors += processor
+                    assertThrows<SinkDestinationRemovedException>(view) { sink.write(listOf(recordOf(version = 2))) }
+                        .message.assert().contains(view).contains("sink.generation")
+                    noDdlSink(db, processor, checkpoints).startupRefusal().assert().describedAs(view).isNull()
+
+                    // Restored by hand, the retry's records reach the table the view fills, and the others keep theirs once.
+                    sink.schema.ddl.forEach(::execute)
+                    sink.write(listOf(recordOf(version = 2)))
+                    sink.prepared.assert().isTrue()
+                    stateVersion(db, "order-1").assert().describedAs(view).isEqualTo(2L)
+                    count(db, "shop__order__events FINAL").assert().describedAs(view).isEqualTo(4L)
+                    count(db, "shop__order__state_events FINAL").assert().describedAs(view).isEqualTo(2L)
+                } finally {
+                    execute("DROP DATABASE IF EXISTS $db SYNC")
+                }
+            }
+        }
 
     @Test
     fun `dropping the database under ddl none pauses on write and stampAll and resumes once restored`(): Unit =

@@ -34,6 +34,7 @@ import me.ahoo.wow.elasticsearch.ElasticsearchIndices
 import me.ahoo.wow.elasticsearch.ElasticsearchNames
 import me.ahoo.wow.elasticsearch.awaitElasticsearch
 import me.ahoo.wow.elasticsearch.events.ElasticsearchEventDocuments.Stamped
+import me.ahoo.wow.elasticsearch.events.ElasticsearchEventSinkMemory.Head
 import me.ahoo.wow.elasticsearch.query.orTooMuch
 import me.ahoo.wow.elasticsearch.query.smallerPage
 import me.ahoo.wow.elasticsearch.whenShardReady
@@ -47,9 +48,11 @@ import me.ahoo.wow.spi.sink.PreparableSink
 import me.ahoo.wow.spi.sink.Sink
 import me.ahoo.wow.spi.sink.SinkCheckpoints
 import me.ahoo.wow.spi.sink.SinkDestinationRemovedException
+import me.ahoo.wow.spi.sink.SinkRefusedException
 import me.ahoo.wow.spi.state.StateEventRecord
 import tools.jackson.databind.node.ObjectNode
 import java.util.IdentityHashMap
+import kotlin.time.TimeSource
 
 /**
  * The event search Sink of one aggregate type: writes each commit the
@@ -77,18 +80,23 @@ import java.util.IdentityHashMap
  *   [IllegalStateException]. A conflict a stamp did not get past fails as a [StorageUnavailableException] too, where
  *   the store's guarded writes answer it themselves: the stamp's retry reads the document again. The records a failed
  *   write wrote stay; the retry's `create`s of them answer `409`.
+ * - **Refused index**: an events index that is missing or not as declared, or one the account may not prepare, fails
+ *   the call as a [SinkRefusedException], which is no record's fault: the runtime fails the batch whole and retries it.
+ *   Until its backoff is over ([ElasticsearchRefusalBackoff]) every call answers with that refusal, asking nothing.
  *
  * - **Access attributes**: a document holds the attributes of the latest version ([StateEventRecord.accessVersion]),
  *   also when its record is read again or a stamp was cut short. After a write, a record stamps its attributes over
  *   the aggregate's earlier documents ([stampAll], the last such record of each aggregate only) when the stream before
- *   it still owes them ([Stamped.owes]): its commit changed them, or the log had them stamped as of a later version when it
- *   was read, and that stream holds an earlier one's. That stream is the record before it in the write, the last one
- *   this Sink wrote of the aggregate ([capacity] of them remembered, none while an access walk may stamp), or else its
- *   document ([Held.tellsOfEarlier]). A record whose document was there already looks at that one too, since its `409`
- *   does not say what it holds: of its attributes, the document's and those before it, the latest version's go over
- *   that document and the earlier ones. So once a write returned, the Sink has stamped the last change it found among
- *   the records over every document up to them that owed it. A stamp reads each document by id, in real time, so the
- *   documents just written are among them without a refresh.
+ *   it still owes them ([Stamped.owes]): its commit changed them, or the log had them stamped as of a later version
+ *   when it was read, and that stream holds an earlier one's. That stream is the record before it in the write, the
+ *   last one this Sink wrote of the aggregate ([capacity] of them remembered), or else its document
+ *   ([HeldStreamStamp.tellsOfEarlier]). The documents up to that last one may still owe a stamp ([Head]), the Sink's
+ *   own cut short or an access walk's that came since: the next record then stamps the whole history. A record whose
+ *   document was there already looks at that one too, since its `409` does not say what it holds: of its attributes,
+ *   the document's and those before it, the latest version's go over that document and the earlier ones. So once a
+ *   write returned, the Sink has stamped the last change it found among the records over every document up to them
+ *   that owed it. A stamp reads each document by id, in real time, so the documents just written are among them
+ *   without a refresh.
  * - **A log read again** with nothing to stamp costs its writes and, over documents that are there already, one look a
  *   write, for the aggregates the Sink remembers. For any other, a document that a stamp wrote as of the record's
  *   version or a later one tells nothing of those before it, so each write can read the aggregate's whole earlier
@@ -119,6 +127,8 @@ class ElasticsearchEventSink internal constructor(
     private val sinkCheckpoints: SinkCheckpoints? = null,
     /** The target UTF-8 byte ceiling of one `_bulk` request; a single larger document runs alone (#10754). */
     private val maxBulkBytes: Int = ElasticsearchBulk.DEFAULT_MAX_BYTES,
+    /** The clock of the backoff after a refused preparation ([ElasticsearchRefusalBackoff]). */
+    timeSource: TimeSource = TimeSource.Monotonic,
 ) : Sink,
     AccessStamps,
     PreparableSink {
@@ -137,14 +147,11 @@ class ElasticsearchEventSink internal constructor(
     @Volatile
     private var ensured = false
 
-    /** The last record this Sink wrote of each aggregate: its version and its attributes. */
-    private val last = object : LinkedHashMap<AggregateRef, Pair<Int, Stamped>>(INITIAL, LOAD, true) {
-        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<AggregateRef, Pair<Int, Stamped>>) =
-            size > capacity
-    }
+    /** What [prepare] was refused with last, read and changed under [preparation]. */
+    private val refusals = ElasticsearchRefusalBackoff(timeSource)
 
-    /** Incremented under [last] whenever [stampAll] invalidates remembered attributes. */
-    private var memoryEpoch: Long = 0L
+    /** The [Head] of each aggregate this Sink wrote last, at most [capacity] of them. */
+    private val memory = ElasticsearchEventSinkMemory(capacity)
 
     override suspend fun write(records: List<StateEventRecord>) {
         if (records.isEmpty()) return
@@ -159,13 +166,15 @@ class ElasticsearchEventSink internal constructor(
 
     /**
      * Stamps the attributes of each aggregate's records over the documents that still owe them; see the class. [again]
-     * are the records whose documents were there already.
+     * are the records whose documents were there already. The [Head] of each aggregate owes a stamp from the start
+     * ([ElasticsearchEventSinkMemory.claim]) until its documents hold what they are to
+     * ([ElasticsearchEventSinkMemory.remember]): a write that fails before leaves it owing.
      */
     private suspend fun follow(records: List<StateEventRecord>, again: List<StateEventRecord>) {
-        val startedEpoch = synchronized(last) { memoryEpoch }
-        val firsts = records.distinctBy { it.ref }.filter { it.version > 1 }
-        val before = remembered(firsts)
-        val unknown = firsts.filterNot { it.ref in before }
+        val firsts = records.distinctBy { it.ref }
+        val claimed = records.associate { it.ref to Head(it.version, null) }
+        val before = memory.claim(firsts, claimed)
+        val unknown = firsts.filter { it.version > 1 && it.ref !in before }
         val held = heldOf(unknown.map { it.ref to it.version - 1 } + again.map { it.ref to it.version })
         unknown.zip(held) { record, document ->
             before[record.ref] = document?.takeIf { it.tellsOfEarlier(record.version) }?.stamped
@@ -191,14 +200,10 @@ class ElasticsearchEventSink internal constructor(
             }
             before[record.ref] = latest
         }
-        synchronized(last) {
-            if (memoryEpoch == startedEpoch) {
-                records.forEach { last[it.ref] = it.version to checkNotNull(before[it.ref]) }
-            } else {
-                records.forEach { last.remove(it.ref) }
-            }
-        }
-        stampAll(changed.values.toList())
+        // What owes no stamp is not in doubt when another aggregate's is cut short.
+        memory.remember(claimed.filterKeys { it !in changed }, before)
+        stampRanges(changed.values.toList())
+        memory.remember(claimed.filterKeys { it in changed }, before)
     }
 
     private fun behind(record: StateEventRecord) = StorageUnavailableException(
@@ -206,32 +211,13 @@ class ElasticsearchEventSink internal constructor(
             "which its primary holds.",
     )
 
-    /** What the last record this Sink wrote before each of [firsts] held, of those it remembers. */
-    private fun remembered(firsts: List<StateEventRecord>): MutableMap<AggregateRef, Stamped?> = synchronized(last) {
-        firsts.mapNotNull { record ->
-            last[record.ref]?.takeIf { it.first == record.version - 1 }?.let { record.ref to it.second }
-        }.toMap(HashMap())
-    }
-
-    /** What a document holds, and whether it was written over since its `create`. */
-    private class Held(val stamped: Stamped, private val rewritten: Boolean) {
-        /**
-         * Whether this document, the last before a record of [version], tells whether those before it owe a stamp. One
-         * as its write created it does: the write returned once those before it held its attributes too, or later ones.
-         * So does one of an earlier version, by the attributes its own commit left. One that a stamp gave the
-         * attributes of [version] or a later one does not, since a stamp passes over a document not written yet: those
-         * before it are read, and stamped where they owe.
-         */
-        fun tellsOfEarlier(version: Int): Boolean = !rewritten || stamped.asOf == null || stamped.asOf < version
-    }
-
     /**
      * What the documents of [streams], each an aggregate's at a version, hold, read in one `mget`; null for one the
      * index lacks. A missing alias (`index_not_found_exception`) fails through [missingAlias] (pausing with
      * [SinkDestinationRemovedException] once checkpoints advanced); any other unreadable document fails through
      * [ElasticsearchFailures.readFailure], naming its aggregate and the failure's type, never its reason (#9828).
      */
-    private suspend fun heldOf(streams: List<Pair<AggregateRef, Int>>): List<Held?> {
+    private suspend fun heldOf(streams: List<Pair<AggregateRef, Int>>): List<HeldStreamStamp?> {
         if (streams.isEmpty()) return emptyList()
         val ids = streams.map { (ref, version) -> ElasticsearchNames.streamId(ref, version) }
         val response = onIndex {
@@ -247,7 +233,7 @@ class ElasticsearchEventSink internal constructor(
                 throw unreadable(ref, version, error)
             }
             val read = doc.result()
-            read.source()?.let { Held(ElasticsearchEventDocuments.stamped(it), read.version() != CREATED) }
+            read.source()?.let { HeldStreamStamp(ElasticsearchEventDocuments.stamped(it), read.version() != CREATED) }
         }
     }
 
@@ -279,22 +265,24 @@ class ElasticsearchEventSink internal constructor(
      * - **The last document last**: the last one that owes the stamp, whatever the range reaches past it, is written
      *   once the others are, so a stamp cut short leaves it owing, for the next record to find and stamp them all: each
      *   range is read from its last version down, and the first document that owes the stamp is held back ([dueNow]).
+     * - **Not masked by the memory**: what the Sink remembers of an aggregate ([Head]) counts for nothing once a stamp
+     *   reached below it, from its first request to its last, also what a write remembered meanwhile. The next record
+     *   then stamps the whole history, or, after a stamp that covered it whole, goes by the document before it.
      */
     override suspend fun stampAll(stamps: List<AccessStamp>): Int {
         val ranges = stamps.filter { it.from < it.until }
         ranges.forEach { require(it.ref.type == type) { "The Sink of $type does not stamp ${it.ref}." } }
-        if (ranges.isNotEmpty()) {
-            synchronized(last) {
-                memoryEpoch++
-                ranges.forEach { stamp ->
-                    val remembered = last[stamp.ref]
-                    if (remembered != null && remembered.first in stamp.from until stamp.until) {
-                        last.remove(stamp.ref)
-                    }
-                }
-            }
+        val told = memory.doubt(ranges)
+        try {
+            return stampRanges(ranges).also { memory.forget(told) }
+        } finally {
+            memory.doubt(ranges)
         }
-        if (ranges.distinctBy { it.ref }.size < ranges.size) return super.stampAll(ranges)
+    }
+
+    /** Writes each of [ranges], none of them empty, over its documents as [stampAll] says, whoever's they are. */
+    private suspend fun stampRanges(ranges: List<AccessStamp>): Int {
+        if (ranges.distinctBy { it.ref }.size < ranges.size) return ranges.sumOf { stampRanges(listOf(it)) }
         val pageSize = minOf(maxBatch, MAX_STAMP_PAGE)
         val streams = ranges.asSequence().flatMap { stamp ->
             (stamp.until - 1 downTo stamp.from).asSequence().map { StreamStamp(stamp, it) }
@@ -477,15 +465,19 @@ class ElasticsearchEventSink internal constructor(
     }
 
     /**
-     * The failure of a request that met no alias (deleted under a running node, or never created under `none`). Forgets
-     * that the events index was made sure of: under a host checkpoint above `0` (in every DDL mode, `none` included),
-     * fails as [SinkDestinationRemovedException] (systemic) so the partition pauses instead of recreating the index
-     * empty or parking aggregates; standalone sinks without checkpoints keep the legacy `auto` recreation warning.
+     * The failure of a request that met no alias (deleted under a running node, or never created under `none`), whose
+     * index it forgets ([forgetIndex]). Under a host checkpoint above `0` (in every DDL mode, `none` included), fails
+     * as [SinkDestinationRemovedException] (systemic) so the partition pauses instead of recreating the index empty or
+     * parking aggregates; else as [SinkRefusedException], which `none` backs off after, as only an operator makes the
+     * index there. Under `auto` the next write creates the pair again, with a warning; under `validate` its preparation
+     * refuses the missing alias itself.
      */
-    private suspend fun missingAlias(cause: Throwable? = null): IllegalStateException {
+    private suspend fun missingAlias(cause: Throwable? = null): IllegalStateException = preparation.withLock {
         ensured = false
+        forgetIndex()
         if (hasAdvanced()) {
-            return destinationRemoved(cause)
+            refusals.clear()
+            return@withLock destinationRemoved(cause)
         }
         if (ddl.creates) {
             logger.warn {
@@ -494,7 +486,8 @@ class ElasticsearchEventSink internal constructor(
                     "sink's subscription starts again from the beginning."
             }
         }
-        return IllegalStateException(ElasticsearchIndices.missingAlias(index), cause)
+        val refused = SinkRefusedException(ElasticsearchIndices.missingAlias(index), cause)
+        if (ddl.checks) refused else refusals.record(refused)
     }
 
     private fun destinationRemoved(cause: Throwable? = null): SinkDestinationRemovedException {
@@ -514,29 +507,42 @@ class ElasticsearchEventSink internal constructor(
     /**
      * Makes sure of the events index, once, as the DDL mode says; under `none` again while it does not exist, as a
      * later version of Wow may make it in another layout; refuses recreating or writing to one removed under an
-     * advanced checkpoint in every DDL mode.
+     * advanced checkpoint in every DDL mode. A refused index, by a `403` too, is forgotten and not asked for until its
+     * backoff is over ([ElasticsearchRefusalBackoff]); one missing under `none` ends none, so its pauses keep growing.
      */
     override suspend fun prepare() {
         checkServerVersion()
         if (ensured) return
         preparation.withLock {
             if (ensured) return
-            val result = indices.ensure(
-                index,
-                ElasticsearchEventIndex.KIND,
-                ElasticsearchEventIndex.FORMAT,
-                ElasticsearchEventIndex.DEFINITION,
-                ddl,
-                ::hasAdvanced,
-            )
-            if (result == ElasticsearchIndices.Ensured.REMOVED ||
-                (result == ElasticsearchIndices.Ensured.MISSING && hasAdvanced())
-            ) {
-                throw destinationRemoved()
+            refusals.active()?.let { throw it }
+            ensured = try {
+                refusals.run({ "The Elasticsearch events index [$index] of $type could not be prepared." }) { ensure() }
+            } catch (refused: SinkRefusedException) {
+                forgetIndex()
+                throw refused
             }
-            restoreCheck.requireAligned(result)
-            ensured = result == ElasticsearchIndices.Ensured.PRESENT
+            if (ensured) refusals.clear()
         }
+    }
+
+    /** Forgets that the index agrees with the log, and what its documents held: the next one may be another. */
+    private fun forgetIndex() {
+        restoreCheck.forget()
+        memory.forgetAll()
+    }
+
+    /** Whether the index is there, compared with the log. One missing is forgotten: another may return. */
+    private suspend fun ensure(): Boolean {
+        val (kind, format) = ElasticsearchEventIndex.KIND to ElasticsearchEventIndex.FORMAT
+        val result = indices.ensure(index, kind, format, ElasticsearchEventIndex.DEFINITION, ddl, ::hasAdvanced)
+        if (result != ElasticsearchIndices.Ensured.PRESENT) {
+            forgetIndex()
+            if (result == ElasticsearchIndices.Ensured.REMOVED || hasAdvanced()) throw destinationRemoved()
+            return false
+        }
+        restoreCheck.requireAligned(result)
+        return true
     }
 
     /** An index that differs, is ahead of a restored log, or is missing under `validate` ([prepare]). */
@@ -587,8 +593,6 @@ class ElasticsearchEventSink internal constructor(
 
         /** The documents a stamp reads and writes at a time: whole ones, held by the node, as a rewrite's page. */
         private const val MAX_STAMP_PAGE = 200
-        private const val INITIAL = 16
-        private const val LOAD = 0.75f
     }
 }
 

@@ -564,4 +564,185 @@ class ClickHouseSinkRemovedTest {
             .contains(sink.schema.stateView, "not visible", "SHOW TABLES", "SHOW COLUMNS")
             .doesNotContain("does not exist", "drop them")
     }
+
+    @Test
+    fun `a view dropped between two prepares fails the write that missed it`(): Unit = runTest {
+        listOf(Ddl.AUTO, Ddl.VALIDATE).forEach { ddl ->
+            val statements = RecordingStatements()
+            var now = 1_000L
+            val sink = ClickHouseSinks(
+                statements,
+                SinkFixtures.MANIFEST,
+                ClickHouseSinkOptions(ddl = ddl),
+                clock = { now },
+                processor = ClickHouseSinks.processorOf(2),
+                sinkCheckpoints = checkpoints,
+            ).sinkOf("shop", "order")
+            statements.create(sink.schema)
+            advanced.set(false)
+            sink.write(listOf(recordOf(version = 1)))
+
+            // Drop _state_mv without advancing the clock past recheckEvery; checkpoint has advanced.
+            advanced.set(true)
+            statements.tables.remove("default.${sink.schema.stateView}")
+            statements.views.remove(sink.schema.stateView)
+
+            assertThrows<SinkDestinationRemovedException>("ddl=$ddl") {
+                sink.write(listOf(recordOf(version = 2)))
+            }.message.assert().contains(sink.schema.stateView)
+        }
+    }
+
+    @Test
+    fun `ddl none refuses to prepare without a view its source table feeds`(): Unit = runTest {
+        val statements = RecordingStatements()
+        val sink = ClickHouseSinks(
+            statements,
+            SinkFixtures.MANIFEST,
+            ClickHouseSinkOptions(ddl = Ddl.NONE),
+            processor = ClickHouseSinks.processorOf(2),
+            sinkCheckpoints = checkpoints,
+        ).sinkOf("shop", "order")
+        statements.create(sink.schema)
+        statements.tables.remove("default.${sink.schema.stateView}")
+        statements.views.remove(sink.schema.stateView)
+        advanced.set(false)
+
+        assertThrows<SinkRefusedException> { sink.prepare() }
+            .message.assert().contains(sink.schema.stateView)
+
+        // Under an advanced checkpoint the view is a destination removed under the Sink.
+        advanced.set(true)
+        assertThrows<SinkDestinationRemovedException> { sink.prepare() }
+            .message.assert().contains(sink.schema.stateView, "sink.generation")
+
+        // Created by hand, the same Sink writes.
+        statements.create(sink.schema)
+        sink.write(listOf(recordOf(version = 1)))
+        statements.inserts.assert().hasSize(1)
+    }
+
+    @Test
+    fun `at checkpoint 0 a write that missed a view fails, and auto creates the view before it is tried again`(): Unit =
+        runTest {
+            val base = RecordingStatements()
+            val statements = object : ClickHouseStatements by base {
+                override suspend fun execute(sql: String) {
+                    base.execute(sql)
+                    if (sql.startsWith("CREATE MATERIALIZED VIEW")) base.create(schema)
+                }
+            }
+            val sink = sinkOf(statements, Ddl.AUTO)
+            base.create(schema)
+            advanced.set(false)
+            sink.write(listOf(recordOf(version = 1)))
+            base.executed.clear()
+
+            base.drop(schema.eventsView)
+            assertThrows<SinkRefusedException> { sink.write(listOf(recordOf(version = 2))) }
+                .message.assert().contains(schema.eventsView, "ddl=auto").doesNotContain(schema.stateView)
+            sink.prepared.assert().isFalse()
+            base.executed.assert().isEmpty()
+
+            // The refusal backs nothing off: the next write prepares at once, and inserts the same records again.
+            sink.write(listOf(recordOf(version = 2)))
+            base.executed.assert().anyMatch { it.startsWith("CREATE MATERIALIZED VIEW") && schema.eventsView in it }
+            base.inserts.map { it.third }.assert().containsExactly(
+                recordOf(version = 1).id,
+                recordOf(version = 2).id,
+                recordOf(version = 2).id,
+            )
+            sink.prepared.assert().isTrue()
+        }
+
+    @Test
+    fun `at checkpoint 0 validate and none refuse the write that missed a view, and every one after it`(): Unit = runTest {
+        listOf(Ddl.VALIDATE, Ddl.NONE).forEach { ddl ->
+            val statements = RecordingStatements()
+            val sink = sinkOf(statements, ddl)
+            statements.create(schema)
+            advanced.set(false)
+            sink.write(listOf(recordOf(version = 1)))
+
+            statements.drop(schema.stateView)
+            repeat(2) {
+                assertThrows<SinkRefusedException>("ddl=$ddl") { sink.write(listOf(recordOf(version = 2))) }
+                    .message.assert().contains(schema.stateView)
+            }
+            // The first of them had inserted before it looked; the second did not get that far.
+            statements.inserts.assert().describedAs("ddl=$ddl").hasSize(2)
+        }
+    }
+
+    @Test
+    fun `a view created again behind a write's back fails that write, once`(): Unit = runTest {
+        val statements = RecordingStatements()
+        val sink = sinkOf(statements, Ddl.NONE)
+        statements.create(schema)
+        statements.uuids["default.${schema.stateView}"] = "uuid-old"
+        advanced.set(true)
+        sink.write(listOf(recordOf(version = 1)))
+
+        // Dropped and created since the Sink last saw it: there when the write looks, and another view.
+        statements.uuids["default.${schema.stateView}"] = "uuid-new"
+        assertThrows<SinkRefusedException> { sink.write(listOf(recordOf(version = 2))) }
+            .message.assert().contains(schema.stateView).doesNotContain(schema.eventsView)
+        sink.write(listOf(recordOf(version = 2)))
+        statements.inserts.assert().hasSize(3)
+    }
+
+    @Test
+    fun `a view a write may not see, and one without the history, are not looked for`(): Unit = runTest {
+        listOf(Ddl.AUTO, Ddl.VALIDATE, Ddl.NONE).forEach { ddl ->
+            val base = RecordingStatements()
+            val probed = mutableListOf<String>()
+            val statements = object : ClickHouseStatements by base {
+                override suspend fun tableExists(database: String, name: String): ObjectLookup<Unit> {
+                    probed += name
+                    return base.tableExists(database, name)
+                }
+            }
+            val sink = ClickHouseSinks(
+                statements,
+                SinkFixtures.MANIFEST,
+                ClickHouseSinkOptions(ddl = ddl, aggregates = mapOf(ORDER to AggregateSinkOptions(history = false))),
+                processor = ClickHouseSinks.processorOf(2),
+                sinkCheckpoints = checkpoints,
+            ).sinkOf("shop", "order")
+            base.create(sink.schema)
+            advanced.set(true)
+            sink.write(listOf(recordOf(version = 1)))
+            probed.assert().describedAs("ddl=$ddl").isEmpty()
+        }
+
+        val hidden = RecordingStatements()
+        val sink = sinkOf(hidden, Ddl.NONE)
+        hidden.create(schema)
+        hidden.drop(schema.stateView)
+        hidden.hidden += "default.${schema.stateView}"
+        advanced.set(true)
+        repeat(2) { sink.write(listOf(recordOf(version = it + 1))) }
+        hidden.inserts.assert().hasSize(2)
+        // A grant lost after the Sink had seen the view is no removal either.
+        hidden.drop(schema.eventsView)
+        hidden.hidden += "default.${schema.eventsView}"
+        sink.write(listOf(recordOf(version = 3)))
+        hidden.inserts.assert().hasSize(3)
+    }
+
+    private val schema: ClickHouseSinkSchema =
+        ClickHouseSinks(RecordingStatements(), SinkFixtures.MANIFEST).schemaOf(ORDER)
+
+    private fun sinkOf(statements: ClickHouseStatements, ddl: Ddl): ClickHouseSink = ClickHouseSinks(
+        statements,
+        SinkFixtures.MANIFEST,
+        ClickHouseSinkOptions(ddl = ddl),
+        processor = ClickHouseSinks.processorOf(2),
+        sinkCheckpoints = checkpoints,
+    ).sinkOf("shop", "order")
+
+    private fun RecordingStatements.drop(view: String) {
+        tables.remove("default.$view")
+        views.remove("default.$view")
+    }
 }

@@ -13,6 +13,8 @@
 
 package me.ahoo.wow.spring.boot
 
+import com.zaxxer.hikari.HikariConfig
+import com.zaxxer.hikari.HikariDataSource
 import com.zaxxer.hikari.HikariPoolMXBean
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.result.FrameworkCodes
@@ -25,26 +27,42 @@ import me.ahoo.wow.tck.containers.WowContainers
 import org.junit.jupiter.api.AfterAll
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.TestInstance
+import org.junit.jupiter.api.assertThrows
 import org.springframework.context.annotation.Bean
 import org.springframework.context.annotation.Configuration
 import org.springframework.core.env.Environment
+import org.springframework.http.HttpHeaders
 import org.springframework.http.MediaType
 import org.springframework.test.web.reactive.server.WebTestClient
+import tools.jackson.databind.node.JsonNodeFactory
 import java.sql.Connection
 import java.sql.SQLException
 import java.time.Duration
+import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
 import java.util.concurrent.Future
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicReference
 
 /** A gated pool of [POOL_SIZE] connections, shared by the appends and the queries. */
 @Configuration(proxyBeanMethods = false)
 class LargerGatedDataSource {
     @Bean(destroyMethod = "close")
-    fun dataSource(environment: Environment): GatedDataSource =
-        GatedDataSource(pool(environment, POOL_SIZE), holdSeconds = HOLD_SECONDS)
+    fun dataSource(environment: Environment): GatedDataSource = GatedDataSource(
+        HikariDataSource(
+            HikariConfig().apply {
+                jdbcUrl = environment.getRequiredProperty("test.postgres.url")
+                username = environment.getRequiredProperty("test.postgres.username")
+                password = environment.getRequiredProperty("test.postgres.password")
+                maximumPoolSize = POOL_SIZE
+                connectionTimeout = CONNECTION_TIMEOUT_MS
+            },
+        ),
+        holdSeconds = HOLD_SECONDS,
+    )
 
     companion object {
         const val POOL_SIZE = 8
@@ -52,8 +70,14 @@ class LargerGatedDataSource {
         /** The connection the lease store keeps for itself (decision D270): the others are the appends' and queries'. */
         const val LEASE_CONNECTIONS = 1
 
-        /** Generous safety cap while queries are intentionally parked across `climb()` and `pressing()` (#11523). */
-        const val HOLD_SECONDS = 120L
+        /**
+         * Long enough that a slow runner's query gets its connection, and that the thread the test has await one goes on
+         * awaiting it while a period ends (#11523).
+         */
+        const val CONNECTION_TIMEOUT_MS = 20_000L
+
+        /** Longer than the whole test may take: a query leaves its gate when the test opens it, never before (#11523). */
+        const val HOLD_SECONDS = 600L
     }
 }
 
@@ -100,25 +124,25 @@ class PostgresAdaptiveQueryLimitTest {
             bulkhead.maxConcurrent.assert().isEqualTo(2)
             bulkhead.ceiling.assert().isEqualTo(LargerGatedDataSource.POOL_SIZE / 2)
 
-            // Dedicated client with a longer responseTimeout so intentionally gated queries parked across `climb()`
-            // and `pressing()` do not hit Host.client's 30s timeout under CI load (#11523).
+            // Dedicated client that waits longer than the gate holds, so intentionally gated queries parked across
+            // `climb()` and `pressing()` do not hit Host.client's 30s timeout under CI load (#11523).
             val queryClient = host.client.mutate()
-                .responseTimeout(Duration.ofSeconds(LargerGatedDataSource.HOLD_SECONDS))
+                .responseTimeout(Duration.ofSeconds(LargerGatedDataSource.HOLD_SECONDS + ANSWER_SECONDS))
                 .build()
-            val held = CountDownLatch(1)
-            pool.gate.set(held)
-            val queries = ArrayList<Future<Answer>>()
-            try {
+            val queries = GatedQueries(bulkhead, pool.gate, pool.look()) {
+                clients.submit<Answer> { queryClient.list() }
+            }
+            queries.gated {
                 // Calm writes, queries held back: the bound climbs to the ceiling, one more query running each time.
-                climb(queryClient, pool, limit, queries, to = bulkhead.ceiling)
+                queries.climb(limit, to = bulkhead.ceiling)
                 pool.held.get().assert().isEqualTo(bulkhead.ceiling)
 
                 // Appends wait for a connection: the bound halves, down to the floor; the held queries run on.
                 val free = LargerGatedDataSource.POOL_SIZE - LargerGatedDataSource.LEASE_CONNECTIONS - bulkhead.ceiling
                 pressing(pool, free = free) {
                     // Each period ends while a thread awaits a connection: two in a row halve the bound, 4, 2, 1.
-                    eventually {
-                        eventually { pool.awaiting() >= 1 }
+                    queries.eventually("the bound to fall to 1") {
+                        queries.eventually("a thread to await a connection") { pool.awaiting() >= 1 }
                         limit.evaluate()
                         bulkhead.limit == 1
                     }
@@ -127,92 +151,46 @@ class PostgresAdaptiveQueryLimitTest {
                 limit.decreases.assert().isEqualTo(2)
                 pool.held.get().assert().isEqualTo(bulkhead.ceiling)
                 bulkhead.running.assert().isEqualTo(bulkhead.ceiling)
-            } finally {
-                pool.gate.set(null)
-                held.countDown()
             }
-            queries.forEach { it.get(ANSWER_SECONDS, TimeUnit.SECONDS) }
-            eventually { bulkhead.running == 0 }
 
             // Under the lowered bound, one query holds a connection and the rest are refused; a command is fast.
-            verifyLoweredBoundAndRecovery(host, queryClient, pool, limit, id)
+            queries.gated { verifyLoweredBoundAndRecovery(host, pool, limit, queries, id) }
             limit.pressed.assert().isFalse()
         }
     }
 
     private fun verifyLoweredBoundAndRecovery(
         host: Host,
-        queryClient: WebTestClient,
         pool: GatedDataSource,
         limit: AdaptiveQueryLimit,
+        queries: GatedQueries,
         id: String,
     ) {
         val bulkhead = limit.bulkhead
-        val gate = CountDownLatch(1)
-        pool.gate.set(gate)
-        val again = (1..CLIENTS).map { clients.submit<Answer> { queryClient.list() } }
-        val recovered = ArrayList<Future<Answer>>()
-        try {
-            // No period ends meanwhile: one runs, against four before, and the rest are refused.
-            eventually { pool.held.get() == 1 && again.count { it.isDone } == CLIENTS - 1 }
-            bulkhead.limit.assert().isEqualTo(1)
-            again.filter { it.isDone }.forEach {
-                it.get().body!!["code"].asString().assert().isEqualTo(FrameworkCodes.QUERY_BUSY)
-            }
-            val started = System.nanoTime()
-            host.post("/bank/account/$id/deposit", """{"amount":1}""", COMMITTED).status.assert().isEqualTo(200)
-            TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started).assert().isLessThan(COMMAND_BOUND_MS)
-            // Calm again, queries held back: the bound climbs back.
-            climb(queryClient, pool, limit, recovered, to = 3)
-        } finally {
-            pool.gate.set(null)
-            gate.countDown()
+        val again = (1..CLIENTS).map { queries.send() }
+        // No period ends meanwhile: one runs, against four before, and the rest are refused.
+        queries.eventually("one query to be held and the others to be refused") {
+            pool.held.get() == 1 && again.count { it.isDone } == CLIENTS - 1
         }
-        (again + recovered).forEach { it.get(ANSWER_SECONDS, TimeUnit.SECONDS) }
-    }
-
-    /**
-     * Raises [limit]'s bound to [to], one period at a time: while every permit is held, a query sent is refused,
-     * which holds the bound back in the period the test then ends, so the bound rises by one; a query sent once it
-     * rose holds the new permit at [pool]'s gate. Each step ends with as many queries held as the bound allows.
-     */
-    private fun climb(
-        queryClient: WebTestClient,
-        pool: GatedDataSource,
-        limit: AdaptiveQueryLimit,
-        sent: MutableList<Future<Answer>>,
-        to: Int,
-    ) {
-        val bulkhead = limit.bulkhead
-        eventually { pool.held.get() == bulkhead.running }
-        while (bulkhead.limit < to) {
-            fill(queryClient, pool, bulkhead, sent)
-            val refused = clients.submit<Answer> { queryClient.list() }.also { sent += it }
-            refused.get(ANSWER_SECONDS, TimeUnit.SECONDS).status.assert().isEqualTo(429)
-            val before = bulkhead.limit
-            limit.evaluate()
-            bulkhead.limit.assert().isEqualTo(before + 1)
+        bulkhead.limit.assert().isEqualTo(1)
+        again.filter { it.isDone }.forEach {
+            it.get().body!!["code"].asString().assert().isEqualTo(FrameworkCodes.QUERY_BUSY)
         }
-        fill(queryClient, pool, bulkhead, sent)
-    }
-
-    /** Sends queries, one at a time, until as many wait at [pool]'s gate as [bulkhead]'s bound allows. */
-    private fun fill(
-        queryClient: WebTestClient,
-        pool: GatedDataSource,
-        bulkhead: QueryBulkhead,
-        sent: MutableList<Future<Answer>>,
-    ) {
-        while (bulkhead.running < bulkhead.limit) {
-            val running = bulkhead.running
-            val query = clients.submit<Answer> { queryClient.list() }.also { sent += it }
-            eventually { bulkhead.running > running || query.isDone }
-            eventually { pool.held.get() == bulkhead.running }
-        }
+        val started = System.nanoTime()
+        host.post("/bank/account/$id/deposit", """{"amount":1}""", COMMITTED).status.assert().isEqualTo(200)
+        TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started).assert().isLessThan(COMMAND_BOUND_MS)
+        // Calm again, queries held back: the bound climbs back.
+        queries.climb(limit, to = 3)
     }
 
     /** The threads awaiting a connection of this pool now, as HikariCP says. */
-    private fun GatedDataSource.awaiting(): Int = (getHikariPoolMXBean() as HikariPoolMXBean).threadsAwaitingConnection
+    private fun GatedDataSource.awaiting(): Int = hikari().threadsAwaitingConnection
+
+    private fun GatedDataSource.hikari(): HikariPoolMXBean = getHikariPoolMXBean() as HikariPoolMXBean
+
+    private fun GatedDataSource.look() = PoolLook(held = { held.get() }, awaiting = { awaiting() }) {
+        hikari().run { "active=$activeConnections, idle=$idleConnections, total=$totalConnections" }
+    }
 
     /**
      * Runs [block] while the test holds [free] connections of [pool], those the queries leave, and a thread waits
@@ -257,21 +235,209 @@ class PostgresAdaptiveQueryLimitTest {
         return checkNotNull(opened.body)["ref"]["id"].asString()
     }
 
-    private fun eventually(condition: () -> Boolean) {
-        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(ANSWER_SECONDS)
-        while (!condition()) {
-            check(System.nanoTime() < deadline) { "The condition did not hold in time." }
-            Thread.sleep(POLL_MS)
-        }
-    }
-
     private companion object {
         const val CLIENTS = 6
 
         /** Below the pool's connection timeout: a command that waited for a connection would fail after it. */
         const val COMMAND_BOUND_MS = 2000L
         const val ANSWER_SECONDS = 30L
-        const val POLL_MS = 50L
         val COMMITTED = mapOf(WowHeaders.WAIT to "committed")
+    }
+}
+
+/**
+ * What a pool says of itself now, read anew by each call: the queries [held] at its gate, the threads [awaiting] one of
+ * its connections, and its [connections] in words.
+ */
+internal class PoolLook(val held: () -> Int, val awaiting: () -> Int, private val connections: () -> String) {
+    override fun toString(): String = "held=${held()}, awaiting=${awaiting()}, ${connections()}"
+}
+
+/**
+ * The queries a test sends with [submit] to a store bounded by [bulkhead], which hold their connections at [gate] while
+ * [gated] runs. A wait that does not come true within [waitAtMost] says all it can see ([state]), and one for a query to
+ * hold its connection ends as soon as that query does: a query that failed never comes to the gate, and the bound would
+ * be waited for in vain, or filled by another that hides it (#11523).
+ */
+internal class GatedQueries(
+    private val bulkhead: QueryBulkhead,
+    private val gate: AtomicReference<CountDownLatch?>,
+    private val pool: PoolLook,
+    private val waitAtMost: Duration = Duration.ofSeconds(30),
+    private val submit: () -> Future<Answer>,
+) {
+    private val sent = ArrayList<Future<Answer>>()
+
+    /** Those of [sent] that [fill] saw hold a connection, which they do until the gate opens. */
+    private val holding = ArrayList<Future<Answer>>()
+
+    fun send(): Future<Answer> = submit().also { sent += it }
+
+    /**
+     * Runs [block] while each query waits at a gate of its own, then opens the gate and waits until none runs, waits for
+     * a permit or is held, and each has its answer: also when [block] fails, whose failure is then the one thrown.
+     */
+    fun gated(block: () -> Unit) {
+        val latch = CountDownLatch(1)
+        check(gate.compareAndSet(null, latch)) { "Another gate is closed still: ${state()}" }
+        val ran = runCatching(block)
+        gate.compareAndSet(latch, null)
+        latch.countDown()
+        val ended = runCatching {
+            eventually("every query to end once the gate opened") {
+                bulkhead.running == 0 && bulkhead.queued == 0 && pool.held() == 0 && sent.all { it.isDone }
+            }
+            // A query that failed throws its failure here.
+            sent.forEach { it.get() }
+        }
+        sent.clear()
+        holding.clear()
+        ran.onFailure { failure -> ended.exceptionOrNull()?.let(failure::addSuppressed) }.getOrThrow()
+        ended.getOrThrow()
+    }
+
+    /**
+     * Raises [limit]'s bound to [to], one period at a time: while every permit is held, a query sent is refused,
+     * which holds the bound back in the period the test then ends, so the bound rises by one; a query sent once it
+     * rose holds the new permit at the gate. Each step ends with as many queries held as the bound allows. A period ends
+     * only once no thread awaits a connection, which would press.
+     */
+    fun climb(limit: AdaptiveQueryLimit, to: Int) {
+        eventually("every running query to be held") { pool.held() == bulkhead.running }
+        while (bulkhead.limit < to) {
+            fill()
+            val refused = send()
+            eventually("a query beyond the bound to be refused") { refused.isDone }
+            refused.get().status.assert().describedAs(state()).isEqualTo(429)
+            eventually("no thread to await a connection") { pool.awaiting() == 0 }
+            val before = bulkhead.limit
+            limit.evaluate()
+            bulkhead.limit.assert().describedAs("${limit.lastSample}, ${state()}").isEqualTo(before + 1)
+        }
+        fill()
+    }
+
+    /** Sends queries, one at a time, until as many wait at the gate as the bound allows; one that ends fails it at once. */
+    fun fill() {
+        while (bulkhead.running < bulkhead.limit) {
+            val before = bulkhead.running
+            holding += send()
+            eventually("another query to hold a connection, $before running before") {
+                holding.firstOrNull { it.isDone }?.let { ended ->
+                    error("A query ended that was to hold its connection: it ${outcomeOf(ended)}. ${state()}")
+                }
+                bulkhead.running > before && pool.held() == bulkhead.running
+            }
+        }
+    }
+
+    /** Waits until [probe] is true, or fails saying [what] was waited for and what there is to see instead. */
+    fun eventually(what: String, probe: () -> Boolean) {
+        val deadline = System.nanoTime() + waitAtMost.toNanos()
+        while (!probe()) {
+            check(System.nanoTime() < deadline) { "Waited $waitAtMost in vain for $what: ${state()}" }
+            Thread.sleep(POLL_MS)
+        }
+    }
+
+    /** The bulkhead, the pool and every query sent, as they are now. */
+    private fun state(): String {
+        val outcomes = sent.withIndex().joinToString { (index, query) -> "#${index + 1} ${outcomeOf(query)}" }
+        return "bulkhead(limit=${bulkhead.limit}, running=${bulkhead.running}, queued=${bulkhead.queued}, " +
+            "ceiling=${bulkhead.ceiling}), pool($pool), queries($outcomes)"
+    }
+
+    private fun outcomeOf(query: Future<Answer>): String = when (query.state()) {
+        Future.State.RUNNING -> "runs"
+        Future.State.SUCCESS -> query.resultNow().let { "answered ${it.status} ${it.body}" }
+        Future.State.FAILED -> "failed with ${query.exceptionNow()}"
+        Future.State.CANCELLED -> "was cancelled"
+    }
+
+    private companion object {
+        const val POLL_MS = 50L
+    }
+}
+
+/** [GatedQueries] itself, without a database: a test that waits in vain has to say why, and soon (#11523). */
+class PostgresAdaptiveQueryLimitTestSupportTest {
+    private val gate = AtomicReference<CountDownLatch?>()
+
+    private fun answer(status: Int, code: String): Answer = Answer(
+        status,
+        MediaType.APPLICATION_JSON_VALUE,
+        JsonNodeFactory.instance.objectNode().put("code", code),
+        HttpHeaders(),
+    )
+
+    private fun queries(
+        vararg sent: Future<Answer>,
+        held: () -> Int = { 0 },
+        waitAtMost: Duration = Duration.ofMillis(1),
+    ): GatedQueries {
+        val left = ArrayDeque(sent.toList())
+        val pool = PoolLook(held = held, awaiting = { 3 }) { "active=8, idle=0, total=8" }
+        return GatedQueries(QueryBulkhead("main", maxConcurrent = 2), gate, pool, waitAtMost) { left.removeFirst() }
+    }
+
+    @Test
+    fun `fill should fail at once with the answer of a query that ended instead of holding a connection`() {
+        val refused = CompletableFuture.completedFuture(answer(503, "wow.store.unavailable"))
+        // Were it to wait for the bound, it would wait for an hour.
+        val started = System.nanoTime()
+        val failure = assertThrows<IllegalStateException> {
+            queries(refused, waitAtMost = Duration.ofHours(1)).fill()
+        }
+        TimeUnit.NANOSECONDS.toSeconds(System.nanoTime() - started).assert().isLessThan(60L)
+        failure.message.assert().contains("answered 503", "wow.store.unavailable", "limit=2")
+    }
+
+    @Test
+    fun `fill should fail at once with the failure of a query that never got an answer`() {
+        val lost = CompletableFuture.failedFuture<Answer>(IllegalStateException("Timeout on blocking read"))
+        assertThrows<IllegalStateException> { queries(lost, waitAtMost = Duration.ofHours(1)).fill() }
+            .message.assert().contains("failed with", "Timeout on blocking read")
+    }
+
+    @Test
+    fun `a wait in vain should say what for, and how the bulkhead, the pool and each query stand`() {
+        val queries = queries(
+            CompletableFuture(),
+            CompletableFuture.completedFuture(answer(429, FrameworkCodes.QUERY_BUSY)),
+            CompletableFuture.failedFuture(IllegalStateException("Timeout on blocking read")),
+            held = { 1 },
+        )
+        repeat(3) { queries.send() }
+        assertThrows<IllegalStateException> { queries.eventually("the bound to fall to 1") { false } }
+            .message.assert().contains(
+                "the bound to fall to 1",
+                "bulkhead(limit=2, running=0, queued=0, ceiling=2)",
+                "pool(held=1, awaiting=3, active=8, idle=0, total=8)",
+                "#1 runs",
+                "#2 answered 429",
+                FrameworkCodes.QUERY_BUSY,
+                "#3 failed with",
+                "Timeout on blocking read",
+            )
+    }
+
+    @Test
+    fun `a gate should open and its queries end before it returns, also when its block fails`() {
+        // The held queries leave one look at a time.
+        val held = AtomicInteger(3)
+        val queries = queries(held = { held.getAndUpdate { maxOf(it - 1, 0) } }, waitAtMost = Duration.ofMinutes(1))
+        assertThrows<UnsupportedOperationException> {
+            queries.gated {
+                checkNotNull(gate.get()).count.assert().isEqualTo(1L)
+                throw UnsupportedOperationException("the block's own")
+            }
+        }.message.assert().isEqualTo("the block's own")
+        gate.get().assert().isNull()
+        held.get().assert().isEqualTo(0)
+
+        val other = CountDownLatch(1)
+        gate.set(other)
+        assertThrows<IllegalStateException> { queries.gated {} }.message.assert().contains("Another gate is closed")
+        gate.get().assert().isSameAs(other)
     }
 }

@@ -223,6 +223,9 @@ internal class RecordingStatements : ClickHouseStatements {
         return TableMetadataSnapshot(database, objects, queried)
     }
 
+    override suspend fun visibleUuids(database: String, names: Collection<String>): Map<String, String> =
+        names.filter { "$database.$it" in tables }.associateWith { uuids["$database.$it"] ?: uuidOf(it) }
+
     override suspend fun execute(sql: String) {
         executed += sql
         VIEW.find(sql)?.let { comments["${it.groupValues[1]}.${it.groupValues[2]}"] = it.groupValues[3] }
@@ -271,10 +274,10 @@ internal class RecordingStatements : ClickHouseStatements {
             .compareTo(right.get("access_as_of_epoch")?.longValue() ?: 0L)
     }
 
-    /** The uuids [snapshot] answers instead of [uuidOf]'s, by `<database>.<name>`. */
+    /** The uuids [snapshot] and [visibleUuids] answer instead of [uuidOf]'s, by `<database>.<name>`. */
     val uuids = mutableMapOf<String, String>()
 
-    /** The uuid [snapshot] answers for the table [name]. */
+    /** The uuid [snapshot] and [visibleUuids] answer for the table [name]. */
     fun uuidOf(name: String): String = java.util.UUID.nameUUIDFromBytes(name.toByteArray()).toString()
 
     /** The flat view statements executed. */

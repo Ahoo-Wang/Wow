@@ -187,4 +187,35 @@ class ElasticsearchEventSinkRestoreCheckIntegrationTest {
             rebuilt.prepare()
             ElasticsearchFixture.client.indices().exists { it.index(concrete) }.await().value().assert().isTrue()
         }
+
+    @Test
+    fun `an index that never refreshes by itself is refused by its newest stream all the same`(): Unit = runBlocking {
+        val type = AggregateType(ElasticsearchFixture.newContext(), "order")
+        val ref = type.ref("tenant", "order-1")
+        val fullHistory = mapOf(
+            (ref to 1) to ("cmd-1" to 1_000L),
+            (ref to 2) to ("cmd-2" to 2_000L),
+            (ref to 3) to ("cmd-3" to 3_000L),
+        )
+        val writer = sinkOf(type, Ddl.AUTO, fullHistory, advanced = false)
+        writer.prepare()
+        ElasticsearchFixture.client.indices().putSettings { request ->
+            request.index(writer.index).settings { settings -> settings.refreshInterval { it.time(NEVER) } }
+        }.await()
+        writer.write(listOf(record(ref, 1, "cmd-1", 1_000L)))
+        ElasticsearchFixture.client.indices().refresh { it.index(writer.index) }.await()
+        writer.write(listOf(record(ref, 2, "cmd-2", 2_000L), record(ref, 3, "cmd-3", 3_000L)))
+        // 2 and 3 are written, and no search has seen them yet: the newest one it finds is 1, which the log holds.
+        ElasticsearchFixture.client.count { it.index(writer.index) }.await().count().assert().isEqualTo(1L)
+
+        val restoredToV1 = mapOf((ref to 1) to ("cmd-1" to 1_000L))
+        sinkOf(type, Ddl.AUTO, restoredToV1).startupRefusal()!!.assert().contains("$ref@3")
+        assertThrows<ElasticsearchEventsIndexAheadException> { sinkOf(type, Ddl.AUTO, restoredToV1).prepare() }
+        sinkOf(type, Ddl.AUTO, fullHistory).startupRefusal().assert().isNull()
+    }
+
+    private companion object {
+        /** The refresh interval of an index only a request refreshes. */
+        const val NEVER = "-1"
+    }
 }

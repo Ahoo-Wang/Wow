@@ -46,7 +46,9 @@ class ClickHouseStatementsStreamingTest {
             if ("insert_deduplication_token=" in query) captured += CapturedInsert(query, body)
             exchange.responseHeaders.add("X-ClickHouse-Summary", """{"written_rows":"1"}""")
             exchange.sendResponseHeaders(200, 0)
-            exchange.responseBody.close()
+            // `EXISTS TABLE` always answers a row; no table is listed or there.
+            val answer = if ("EXISTS TABLE" in body) """{"result":0}""" + "\n" else ""
+            exchange.responseBody.use { it.write(answer.toByteArray(Charsets.UTF_8)) }
         }
         server.executor = Executors.newVirtualThreadPerTaskExecutor()
         server.start()

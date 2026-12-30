@@ -74,3 +74,37 @@ internal suspend fun applyHistoryTtl(
         }
     }
 }
+
+/**
+ * Creates what is missing for [schema], and the flat view unless its lineage has this writer's definition already or a
+ * newer one ([FlatLineage.supersedes]). Returns the flat view's lineage.
+ */
+internal suspend fun createSinkObjects(
+    schema: ClickHouseSinkSchema,
+    validator: ClickHouseSinkValidator,
+    statements: ClickHouseStatements,
+    catalogWriter: ClickHouseCatalogWriter,
+    initial: TableMetadataSnapshot,
+): FlatLineage {
+    // A table or view of the Sink's names that is not the Sink's is refused before anything is created: a view's
+    // statement over it would fail ClickHouse's own analysis first, which names neither it nor the remedy.
+    val foreign = validator.foreignProblemsOf(initial)
+    if (foreign.isNotEmpty()) {
+        throw validator.refusal(foreign)
+    }
+    statements.execute(ClickHouseCatalog.ddl(schema.database))
+    catalogWriter.addMissingColumns(snapshot = initial)
+    // Before the views are created: a view selects the columns a table made before them lacks.
+    addStoredColumns(schema, statements, initial)
+    schema.ddl.forEach { statements.execute(it) }
+    addComputedColumns(schema, statements, initial)
+    applyHistoryTtl(schema, validator, statements, initial)
+    // Re-read the flat view's comment right before replacing it so a concurrent newer writer's view is not overwritten.
+    val flatComment = statements.snapshot(schema.database, listOf(schema.stateFlat)).comment(schema.stateFlat)
+    val lineage = FlatLineage.of(flatComment)
+    val fingerprint = schema.flatFingerprint
+    if (lineage.current == fingerprint || lineage.supersedes(fingerprint)) {
+        return lineage
+    }
+    return lineage.then(fingerprint).also { statements.execute(schema.flatView(it)) }
+}

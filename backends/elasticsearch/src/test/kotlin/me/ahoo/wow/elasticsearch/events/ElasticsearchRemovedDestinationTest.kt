@@ -40,6 +40,8 @@ import co.elastic.clients.elasticsearch.indices.GetIndexResponse
 import co.elastic.clients.elasticsearch.indices.GetMappingRequest
 import co.elastic.clients.elasticsearch.indices.GetMappingResponse
 import co.elastic.clients.elasticsearch.indices.IndexState
+import co.elastic.clients.elasticsearch.indices.RefreshRequest
+import co.elastic.clients.elasticsearch.indices.RefreshResponse
 import co.elastic.clients.elasticsearch.indices.get_mapping.IndexMappingRecord
 import co.elastic.clients.json.jackson.JacksonJsonpMapper
 import co.elastic.clients.util.ObjectBuilder
@@ -68,6 +70,7 @@ import me.ahoo.wow.spi.access.AccessStamp
 import me.ahoo.wow.spi.json.WowJson
 import me.ahoo.wow.spi.sink.SinkCheckpoints
 import me.ahoo.wow.spi.sink.SinkDestinationRemovedException
+import me.ahoo.wow.spi.sink.SinkRefusedException
 import me.ahoo.wow.spi.state.StateEventPayload
 import me.ahoo.wow.spi.state.StateEventRecord
 import org.junit.jupiter.api.Test
@@ -136,6 +139,10 @@ class ElasticsearchRemovedDestinationTest {
                 get(any<Function<GetIndexRequest.Builder, ObjectBuilder<GetIndexRequest>>>())
             } returns CompletableFuture.completedFuture(getResponse)
             every { getMapping(any<GetMappingRequest>()) } returns CompletableFuture.completedFuture(mappingResponse)
+            every { refresh(any<Function<RefreshRequest.Builder, ObjectBuilder<RefreshRequest>>>()) } returns
+                CompletableFuture.completedFuture(
+                    RefreshResponse.of { it.shards { s -> s.total(1).successful(1).failed(0) } },
+                )
         }
         val cluster = mockk<ElasticsearchClusterAsyncClient> {
             every {
@@ -328,7 +335,7 @@ class ElasticsearchRemovedDestinationTest {
                     .message.assert().contains(sink.index).contains("sink.generation")
             }
 
-            // Under ddl=none before any checkpoint advances, missingAlias stays plain IllegalStateException.
+            // Under ddl=none before any checkpoint advances, a missing alias is a refused destination, not a removed one.
             advanced.set(false)
             val (noneClient, _) = mockMissingClient()
             every { noneClient.bulk(any<BulkRequest>()) } returns missingResponse
@@ -341,9 +348,37 @@ class ElasticsearchRemovedDestinationTest {
                 processor = ElasticsearchEventSinks.PROCESSOR,
                 sinkCheckpoints = checkpoints,
             )
-            val thrown = assertThrows<IllegalStateException> { noneSink.write(listOf(record("o-1", 1))) }
-            (thrown is SinkDestinationRemovedException).assert().isFalse()
+            val thrown = assertThrows<SinkRefusedException> { noneSink.write(listOf(record("o-1", 1))) }
             thrown.message.assert().isEqualTo(ElasticsearchIndices.missingAlias(alias))
+        }
+
+    @Test
+    fun `bulk missing alias under auto and validate has the next write make sure of the index and check it again`(): Unit =
+        runBlocking {
+            val alias = names.events(type.context, type.name)
+            val id = "6:tenant:o-1@1"
+            fun response(item: BulkResponseItem) = CompletableFuture.completedFuture(
+                BulkResponse.of { it.took(1).errors(item.error() != null).items(listOf(item)) },
+            )
+            val missing = BulkResponseItem.of {
+                it.operationType(OperationType.Create).index(alias).id(id).status(ElasticsearchFailures.NOT_FOUND)
+                    .error(ErrorCause.of { c -> c.type("index_not_found_exception").reason("missing") })
+            }
+            val created = BulkResponseItem.of {
+                it.operationType(OperationType.Create).index(alias).id(id).status(201)
+            }
+            listOf(Ddl.AUTO, Ddl.VALIDATE).forEach { ddl ->
+                val client = mockExistingEventsClient(alias)
+                every { client.bulk(any<BulkRequest>()) } returnsMany listOf(response(missing), response(created))
+                val sink = startupSink(client, ddl) { false }
+                assertThrows<SinkRefusedException>("ddl=$ddl") { sink.write(listOf(record("o-1", 1))) }
+                    .message.assert().isEqualTo(ElasticsearchIndices.missingAlias(alias))
+                // No backoff: the index may be there again, made by the next write itself under auto.
+                sink.write(listOf(record("o-1", 1)))
+                verify(exactly = 2) { client.cluster() }
+                // One restored by hand may be ahead of the log, so its newest stream is looked at again.
+                verify(exactly = 2) { client.search(any<SearchRequest>(), ObjectNode::class.java) }
+            }
         }
 
     @Test

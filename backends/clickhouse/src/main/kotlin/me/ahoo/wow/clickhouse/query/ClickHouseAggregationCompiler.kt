@@ -50,8 +50,8 @@ import java.time.Duration
  * alias of the query ([ClickHouseTable.ownName]): a column or an alias named like one is never replaced by it. HAVING
  * compares a metric as ClickHouse computed it (exactly or in doubles), and a NULL metric satisfies no comparison, as
  * the protocol says. A metric is its
- * exact value or the query fails: SUM and AVG of an integer column up to 128 bits never wrap (256-bit integer columns
- * keep their own width, ClickHouse's widest), and a metric computed in floating point that left the double range fails
+ * exact value or the query fails: SUM and AVG of an integer column up to 128 bits and of a `Decimal` of up to 38 digits
+ * never wrap (a 256-bit column keeps its own width, ClickHouse's widest), and a metric computed in floating point that left the double range fails
  * the statement instead of reaching the result as the `NULL` an empty set has.
  * Windows and dense fill are the core's (`StorageSupport` RESIDUAL): they never
  * arrive here.
@@ -321,26 +321,33 @@ internal class ClickHouseAggregationCompiler(
         }
     }
 
-    /** The [TypedColumn.wideDecimal] this aggregates, or null. */
-    private fun AggregationMetric.Numeric.wideDecimal(): TypedColumn? =
-        (expression as? AggregationExpression.Field)?.let { filters.columnOf(it.field) }?.takeIf { it.wideDecimal }
+    /**
+     * Whether ClickHouse accumulates this metric in a `Decimal256`, which it does not turn into its nearest double
+     * ([TypedColumn.decimal256Double]): of a [TypedColumn.wideDecimal] its own, and of a column whose sum is widened
+     * ([TypedColumn.widenedScale]) that of SUM and AVG alone.
+     */
+    private fun AggregationMetric.Numeric.inDecimal256(): Boolean {
+        val column = (expression as? AggregationExpression.Field)?.let { filters.columnOf(it.field) } ?: return false
+        return column.wideDecimal || (accumulates() && column.widenedScale != null)
+    }
 
     /**
-     * A Numeric [metric], as ClickHouse computes it; but of a column it does not turn into its nearest double
-     * ([TypedColumn.double]), AVG is the exact sum by the count of values, and STDDEV and VARIANCE are of each value's
-     * double.
+     * A Numeric [metric], as ClickHouse computes it; but an AVG accumulated in a `Decimal256` is the exact sum by the
+     * count of values, and STDDEV and VARIANCE are of each value's double, by the functions that keep a running mean:
+     * `stddevPop` and `varPop` subtract the squares of sums, which leaves nothing of the spread of values far from zero
+     * (four within 12 of 10^9 have a variance of 22.5, and 0 or less by them).
      */
     private fun numeric(metric: AggregationMetric.Numeric, condition: String?): String {
-        val wide = metric.wideDecimal()
         val function = metric.function
         return when {
-            wide == null || function in EXACT_FUNCTIONS -> aggregate(function.native(), metric.input(), condition)
-            function == AggregationFunction.AVG -> {
+            function == AggregationFunction.STDDEV || function == AggregationFunction.VARIANCE ->
+                aggregate(function.native(), filters.expression(metric.expression), condition)
+            function == AggregationFunction.AVG && metric.inDecimal256() -> {
                 val input = metric.input()
                 val values = condition?.let { "countIf(isNotNull($input) AND $it)" } ?: "count($input)"
-                "${wide.double(aggregate("sum", input, condition))} / $values"
+                "${TypedColumn.decimal256Double(aggregate("sum", input, condition))} / $values"
             }
-            else -> aggregate(function.native(), filters.expression(metric.expression), condition)
+            else -> aggregate(function.native(), metric.input(), condition)
         }
     }
 
@@ -383,13 +390,19 @@ internal class ClickHouseAggregationCompiler(
 
     /**
      * A Numeric metric's input: its [nativeInput], except that SUM and AVG of an integer column wider than
-     * [NARROW_BITS] accumulate in a wider integer ([accumulated]), and a `Float32` column widens to `Float64` so native
-     * HAVING and `JSONEachRow` residual decoding see the exact same double (#8015).
+     * [NARROW_BITS] accumulate in a wider integer ([accumulated]), those of a `Decimal` that could wrap in a
+     * `Decimal256` ([TypedColumn.widenedScale]), and a `Float32` column widens to `Float64` so native HAVING and
+     * `JSONEachRow` residual decoding see the exact same double (#8015).
      */
     private fun AggregationMetric.Numeric.input(): String {
-        val (field, column) = integerSummed() ?: return floatWidened()
+        val (field, column) = summed() ?: return floatWidened()
         val native = filters.column(field)
-        return if (column.bits() > NARROW_BITS) accumulated(column, native) else native
+        val scale = column.widenedScale
+        return when {
+            scale != null -> "toDecimal256($native, $scale)"
+            column.family == ClickHouseTypeFamily.INTEGER && column.bits() > NARROW_BITS -> accumulated(column, native)
+            else -> floatWidened()
+        }
     }
 
     private fun AggregationMetric.Numeric.floatWidened(): String {
@@ -400,18 +413,21 @@ internal class ClickHouseAggregationCompiler(
         return input.nativeInput()
     }
 
-    /** The field and the column of a SUM or AVG of an integer column, or null. */
-    private fun AggregationMetric.Numeric.integerSummed(): Pair<QueryField<*>, TypedColumn>? {
+    /** Whether this adds its values up: SUM and AVG do. */
+    private fun AggregationMetric.Numeric.accumulates(): Boolean =
+        function == AggregationFunction.SUM || function == AggregationFunction.AVG
+
+    /** The field and the column of a SUM or AVG of a column, or null. */
+    private fun AggregationMetric.Numeric.summed(): Pair<QueryField<*>, TypedColumn>? {
         val input = expression
-        val accumulates = function == AggregationFunction.SUM || function == AggregationFunction.AVG
-        if (input !is AggregationExpression.Field || !accumulates) return null
-        val column = filters.columnOf(input.field)
-        return if (column.family == ClickHouseTypeFamily.INTEGER) input.field to column else null
+        if (input !is AggregationExpression.Field || !accumulates()) return null
+        return input.field to filters.columnOf(input.field)
     }
 
     /** Whether this sums an integer column of [NARROW_BITS] or fewer natively, under the bound of [bounded]. */
-    private fun AggregationMetric.Numeric.narrowSum(): Boolean =
-        integerSummed()?.let { (_, column) -> column.bits() <= NARROW_BITS } == true
+    private fun AggregationMetric.Numeric.narrowSum(): Boolean = summed()?.let { (_, column) ->
+        column.family == ClickHouseTypeFamily.INTEGER && column.bits() <= NARROW_BITS
+    } == true
 
     /**
      * The bound of the native SUM and AVG of an integer column of [NARROW_BITS] or fewer, which ClickHouse
@@ -445,11 +461,14 @@ internal class ClickHouseAggregationCompiler(
         is DerivedExpression.MetricRef -> {
             val index = query.metrics.indexOfFirst { it.alias == expression.metric }
             if (index < 0) throw QueryExecutionException("A derived metric names an unknown metric.")
-            when (val metric = query.metrics[index]) {
+            val metric = query.metrics[index]
+            when {
                 // A derived metric has no inner column: its arithmetic is inlined.
-                is AggregationMetric.Derived -> derived(metric.expression)
-                else -> (metric as? AggregationMetric.Numeric)?.takeIf { it.function in EXACT_FUNCTIONS }
-                    ?.wideDecimal()?.double(metricNames[index]) ?: "toFloat64(${metricNames[index]})"
+                metric is AggregationMetric.Derived -> derived(metric.expression)
+                // A SUM, MIN or MAX keeps the Decimal256 it is taken in; an AVG is a double already.
+                metric is AggregationMetric.Numeric && metric.function in EXACT_FUNCTIONS && metric.inDecimal256() ->
+                    TypedColumn.decimal256Double(metricNames[index])
+                else -> "toFloat64(${metricNames[index]})"
             }
         }
         is DerivedExpression.Constant -> expression.value.sqlLiteral()
@@ -528,20 +547,6 @@ internal class ClickHouseAggregationCompiler(
         data class Decimal(val scale: Int) : ExactKind
     }
 
-    /**
-     * An operand rounded to an exact metric's scale: an `Int256` at scale 0, a `Decimal256` at that scale otherwise; past
-     * what they hold, beyond every value of the metric, the [original] double, whose order is then the same.
-     */
-    private fun BigDecimal.exactOperand(original: Double): String {
-        val integral = precision() - scale()
-        return when {
-            scale() == 0 && unscaledValue().bitLength() < MAX_BITS -> "toInt256('${toPlainString()}')"
-            scale() > 0 && maxOf(integral, 1) + scale() <= DECIMAL256_DIGITS ->
-                "toDecimal256('${toPlainString()}', ${scale()})"
-            else -> original.sqlLiteral()
-        }
-    }
-
     private companion object {
         const val PERCENT = 100.0
         const val SECONDS_PER_HOUR = 3600
@@ -585,8 +590,8 @@ internal class ClickHouseAggregationCompiler(
             AggregationFunction.AVG -> "avg"
             AggregationFunction.MIN -> "min"
             AggregationFunction.MAX -> "max"
-            AggregationFunction.STDDEV -> "stddevPop"
-            AggregationFunction.VARIANCE -> "varPop"
+            AggregationFunction.STDDEV -> "stddevPopStable"
+            AggregationFunction.VARIANCE -> "varPopStable"
         }
     }
 }

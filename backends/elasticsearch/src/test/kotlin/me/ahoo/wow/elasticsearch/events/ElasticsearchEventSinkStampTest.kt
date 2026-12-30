@@ -602,11 +602,12 @@ class ElasticsearchEventSinkStampTest {
         index.unreadable = { "index_not_found_exception" }
         assertThrownBy<IllegalStateException> { runBlocking { stamp("eng", asOf = 2, until = 2) } }
             .hasMessageContaining(missing)
-        // Deleted between the read and the write.
+        // Deleted between the read and the write, of a Sink that does not back off yet.
         index.unreadable = { null }
         index.refusal = { 404 to "index_not_found_exception" }
-        assertThrownBy<IllegalStateException> { runBlocking { stamp("eng", asOf = 2, until = 2) } }
+        assertThrownBy<IllegalStateException> { runBlocking { stamp("eng", asOf = 2, until = 2, sink()) } }
             .hasMessageContaining(missing)
+        index.bulks.assert().hasSize(1)
     }
 
     @Test

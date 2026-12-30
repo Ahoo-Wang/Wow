@@ -62,6 +62,7 @@ import org.junit.jupiter.api.TestInstance
 import tools.jackson.databind.JsonNode
 import tools.jackson.databind.node.ObjectNode
 import java.math.BigDecimal
+import kotlin.math.sqrt
 
 /**
  * The exact numbers of a state, written by the Sink to a ClickHouse server and read through a dataset over its
@@ -220,6 +221,26 @@ class ExactFlatColumnsTest {
     }
 
     @Test
+    fun `a deviation and a variance should keep the spread of values far from zero`(): Unit = runBlocking {
+        // 4, 7, 13 and 16 past 10^14: 6, 3, 3 and 6 from their mean, whichever type the column has.
+        listOf("amount", "maybeAmount", "rate").forEach { property ->
+            val field = AggregationExpression.Field(QueryField(property))
+            val row = metrics(
+                "offset",
+                AggregationMetric.Numeric(AggregationFunction.VARIANCE, field, "variance"),
+                AggregationMetric.Numeric(AggregationFunction.STDDEV, field, "deviation"),
+            )
+            row.path("variance").doubleValue().assert().describedAs(property)
+                .isBetween(22.5 - ROUNDING, 22.5 + ROUNDING)
+            val deviation = sqrt(22.5)
+            row.path("deviation").doubleValue().assert().describedAs(property)
+                .isBetween(deviation - ROUNDING, deviation + ROUNDING)
+            val none = metrics("nobody", AggregationMetric.Numeric(AggregationFunction.VARIANCE, field, "variance"))
+            none.path("variance").isNull.assert().describedAs(property).isTrue()
+        }
+    }
+
+    @Test
     fun `a mean should count the values it is of, not the records`(): Unit = runBlocking {
         val field = QueryField("maybeAmount")
         fun mean(alias: String, filter: FilterExpression = MatchAllFilter) = AggregationMetric.Numeric(
@@ -309,13 +330,18 @@ class ExactFlatColumnsTest {
         const val COPIES = 4
         const val TWO_TO_65 = 36893488147419103232.0
 
+        /** What a running mean may round by, the order the rows are read in deciding it. */
+        const val ROUNDING = 1.0E-6
+
         /**
          * By their tenant, numbers a `Decimal(76, 38)` turns into another double than their nearest, 0.1 into
-         * 0.09999999999999999, and whole ones past 64 bits, which ClickHouse's JSON functions read as 0.
+         * 0.09999999999999999, whole ones past 64 bits, which ClickHouse's JSON functions read as 0, and ones so far from
+         * zero that the sum of their squares keeps nothing of their spread.
          */
         val COMPUTED = mapOf(
             "computed" to listOf("0.1", "0.1", "0.2", "99.9"),
             "whole" to listOf("36893488147419103231.5", "36893488147419103232.0", "36893488147419103232.5"),
+            "offset" to listOf("100000000000004", "100000000000007", "100000000000013", "100000000000016"),
         )
     }
 }

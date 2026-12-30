@@ -74,6 +74,9 @@ import kotlin.time.Duration.Companion.minutes
  *   version's within the format, are no reason. `auto` creates what is missing with it, adds to an existing table only
  *   the columns Wow added within the format ([ClickHouseColumn.added]) and the computed ones, and leaves it otherwise
  *   as it is, so one of another format, or of another column's type or a column of the format missing, is refused.
+ * - **The views that fill the tables**: an insert into the base table succeeds without them, so a write looks for them
+ *   once its records are in, and fails when one is gone or was made again since the write began
+ *   ([ClickHouseSinkViewWatch]). `none` refuses to write at all without them, whenever the base table came to be.
  * - **The flat view across versions**: during a rolling upgrade, writers of two state schemas run at
  *   once. The view's comment keeps the fingerprints of the definitions it was created with ([FlatLineage]): a writer
  *   replaces it only when its own definition is newer than every one before it, so an older instance that restarts
@@ -111,6 +114,7 @@ class ClickHouseSink internal constructor(
 ) : Sink, StateSink, AccessStamps, PreparableSink {
     private val preparation = Mutex()
     private val validator = ClickHouseSinkValidator(schema, statements, ClickHouseCatalog.ADDITIVE_COLUMNS)
+    private val viewWatch = ClickHouseSinkViewWatch(schema, statements, validator)
     private val startupCheck = ClickHouseSinkStartupCheck(schema, statements, validator)
     private val restoreCheck = ClickHouseSinkRestoreCheck(schema, statements, ddl, sinkCheckpoints, clock)
     private val refusalBackoff = RefusalBackoff()
@@ -129,10 +133,6 @@ class ClickHouseSink internal constructor(
     /** When the tables were last created or validated, by [clock]; null before the first time. */
     @Volatile
     private var checkedAt: Long? = null
-
-    /** With `ddl=none`, whether the tables' comments were checked without finding another format. */
-    @Volatile
-    private var formatChecked = false
 
     /** With `ddl=none`, whether the `wow_catalog` rows were described without failing; a failure is tried again. */
     @Volatile
@@ -200,6 +200,8 @@ class ClickHouseSink internal constructor(
         val table = schema.qualified(schema.target)
         val history = schema.aggregate.history
         inserting.withLock {
+            // Read before the inserts: a preparation meanwhile may see a view made again, which their records missed.
+            val watched = viewWatch.watched
             ClickHouseRows.forEachBatch(
                 records = records,
                 batchSize = batchSize,
@@ -209,10 +211,27 @@ class ClickHouseSink internal constructor(
             ) { chunk, write ->
                 onTables { withInsertPermit { statements.insert(table, tokenOf(chunk), write) } }
             }
+            requireViewsHeld(watched)
             if (recheckOnWrite) {
                 recheckOnWrite = false
             }
         }
+    }
+
+    /**
+     * Fails the write when its inserts may have missed a view, by those [watched] before them
+     * ([ClickHouseSinkViewWatch.missedSince]). The next write prepares again, where `auto` creates the view, and the
+     * records inserted again reach it: their deduplication token drops them from the tables that have them, and not
+     * from the one the view fills. Under an advanced checkpoint a view still gone stops the Sink instead
+     * ([ClickHouseSinkValidator.checkNotRemoved]).
+     */
+    private suspend fun requireViewsHeld(watched: Map<String, String?>?) {
+        val missed = viewWatch.missedSince(watched)
+        if (missed.isEmpty()) return
+        checkedAt = null
+        recheckOnWrite = true
+        validator.checkNotRemoved(processor, sinkCheckpoints)
+        throw validator.missedViewsRefusal(missed)
     }
 
     override suspend fun stamp(stamp: AccessStamp): Int = stampAll(listOf(stamp))
@@ -317,7 +336,7 @@ class ClickHouseSink internal constructor(
 
     /**
      * Tables that are missing under `validate`, incompatible under `auto` or `validate`, of another format under any
-     * mode, or ahead of a restored event log (#10436, #10329).
+     * mode, or ahead of a restored event log (#10436, #10329), and under `none` a view missing beside its base table.
      */
     override suspend fun startupRefusal(): String? = when (
         val inspected = startupCheck.inspect(ddl, processor, sinkCheckpoints)
@@ -352,6 +371,7 @@ class ClickHouseSink internal constructor(
                 if (due()) {
                     if (awaitBackoff) refusalBackoff.activeAt(clock())?.let { throw it }
                     val finalSnapshot = prepareTables()
+                    viewWatch.watch(finalSnapshot)
                     refusalBackoff.clear()
                     catalogWriter.describe(snapshot = finalSnapshot)
                     checkedAt = clock()
@@ -366,23 +386,24 @@ class ClickHouseSink internal constructor(
         }
     }
 
+    /** Whether `ddl=none` has anything to prepare, apart from a base table still to be created: only writes ask for it. */
     private fun uncheckedPrepareDue(): Boolean =
-        !formatChecked || !catalogTried || recheckOnWrite || restoreCheck.isDue(recheckEvery)
+        viewWatch.unchecked || !catalogTried || recheckOnWrite || restoreCheck.isDue(recheckEvery)
 
     private suspend fun prepareUnchecked() {
-        if (uncheckedPrepareDue() || catalogWriter.refreshDue()) {
+        if (uncheckedPrepareDue() || viewWatch.awaitsBaseTable || catalogWriter.refreshDue()) {
             preparation.withLock {
-                val force = recheckOnWrite
-                val formatSnapshot = if (!formatChecked || force) {
-                    validator.checkFormats().also { formatChecked = true }
+                // Null when the tables were checked before, and nothing says that they changed since.
+                val checked = if (recheckOnWrite || viewWatch.isCheckDue()) {
+                    viewWatch.checkUnchecked(processor, sinkCheckpoints)
                 } else {
                     null
                 }
-                if (restoreCheck.isDue(recheckEvery, force = force)) {
-                    requireRestoreAligned(snapshot = formatSnapshot)
+                if (restoreCheck.isDue(recheckEvery, force = checked != null)) {
+                    requireRestoreAligned(snapshot = checked)
                 }
-                if (!catalogTried || force || catalogWriter.refreshDue()) {
-                    val described = catalogWriter.describe(snapshot = formatSnapshot)
+                if (!catalogTried || checked != null || catalogWriter.refreshDue()) {
+                    val described = catalogWriter.describe(snapshot = checked)
                     if (described || catalogWriter.issue?.reason == ClickHouseCatalogWriter.UUID_UNREADABLE) {
                         catalogTried = true
                     }
@@ -512,7 +533,7 @@ class ClickHouseSink internal constructor(
             )
             return initial
         }
-        val lineage = create(initial)
+        val lineage = createSinkObjects(schema, validator, statements, catalogWriter, initial)
         val after = statements.snapshot(schema.database, names)
         validator.validate(lineage, after)
         return after
@@ -524,34 +545,6 @@ class ClickHouseSink internal constructor(
         }
         val last = checkedAt ?: return true
         return clock() - last >= recheckEvery.inWholeMilliseconds
-    }
-
-    /**
-     * Creates what is missing, and the flat view unless its lineage has this writer's definition already or a newer
-     * one ([FlatLineage.supersedes]). Returns the flat view's lineage.
-     */
-    private suspend fun create(initial: TableMetadataSnapshot): FlatLineage {
-        // A table or view of the Sink's names that is not the Sink's is refused before anything is created: a view's
-        // statement over it would fail ClickHouse's own analysis first, which names neither it nor the remedy.
-        val foreign = validator.foreignProblemsOf(initial)
-        if (foreign.isNotEmpty()) {
-            throw validator.refusal(foreign)
-        }
-        statements.execute(ClickHouseCatalog.ddl(schema.database))
-        catalogWriter.addMissingColumns(snapshot = initial)
-        // Before the views are created: a view selects the columns a table made before them lacks.
-        addStoredColumns(schema, statements, initial)
-        schema.ddl.forEach { statements.execute(it) }
-        addComputedColumns(schema, statements, initial)
-        applyHistoryTtl(schema, validator, statements, initial)
-        // Re-read the flat view's comment right before replacing it so a concurrent newer writer's view is not overwritten.
-        val flatComment = statements.snapshot(schema.database, listOf(schema.stateFlat)).comment(schema.stateFlat)
-        val lineage = FlatLineage.of(flatComment)
-        val fingerprint = schema.flatFingerprint
-        if (lineage.current == fingerprint || lineage.supersedes(fingerprint)) {
-            return lineage
-        }
-        return lineage.then(fingerprint).also { statements.execute(schema.flatView(it)) }
     }
 
     override fun toString(): String =

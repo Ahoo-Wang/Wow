@@ -295,9 +295,10 @@ class ClickHouseSinkRestoreCheckTest {
             afterStartup.assert().isEqualTo(2)
 
             // First write checks once (tables missing -> sets throttle at t=0); second write at t=1m skips probing.
+            // Its third probe asks whether the base table, whose views it would watch, is absent or hidden.
             sink.write(listOf(recordOf(version = 1)))
             val afterFirstWrite = existsCalls.get()
-            afterFirstWrite.assert().isEqualTo(4)
+            afterFirstWrite.assert().isEqualTo(5)
 
             now.set(1.minutes.inWholeMilliseconds)
             sink.write(listOf(recordOf(version = 2)))
@@ -307,6 +308,41 @@ class ClickHouseSinkRestoreCheckTest {
             seedTableAt(base, sink.schema, sink.schema.state, version = 7)
             now.set(15.minutes.inWholeMilliseconds)
             assertThrows<ClickHouseStateAheadException> { sink.write(listOf(recordOf(version = 3))) }
+        }
+
+    @Test
+    fun `ddl none checks at the next write when the check of tables found missing before could not be made`(): Unit =
+        runTest {
+            val now = AtomicLong(0L)
+            val base = RecordingStatements()
+            val away = AtomicBoolean(false)
+            val statements = object : ClickHouseStatements by base {
+                override suspend fun newestStateRow(
+                    database: String,
+                    name: String,
+                    maxExecutionTimeSeconds: Int?,
+                ): SampledStateRow? {
+                    if (away.get()) throw StorageUnavailableException("ClickHouse away")
+                    return base.newestStateRow(database, name, maxExecutionTimeSeconds)
+                }
+            }
+            val ahead = checkpoints(advanced = false) { _, _, _, _ -> false }
+            val sink = sinkOf(statements, ddl = Ddl.NONE, sinkCheckpoints = ahead, clock = now::get)
+
+            // The tables are missing: the check is throttled from t=0.
+            sink.prepare()
+            // The operator makes them, restored from a backup that is ahead of the log.
+            seedTableAt(base, sink.schema, sink.schema.state, version = 7)
+            away.set(true)
+            val unavailable = assertThrows<StorageUnavailableException> { sink.write(listOf(recordOf(version = 8))) }
+            unavailable.assert().isNotInstanceOf(ClickHouseStateAheadException::class.java)
+
+            // ClickHouse is back at once, long before the throttle of the missing tables would end.
+            away.set(false)
+            repeat(2) {
+                assertThrows<ClickHouseStateAheadException> { sink.write(listOf(recordOf(version = 8))) }
+            }
+            base.inserts.assert().isEmpty()
         }
 
     @Test
@@ -460,9 +496,9 @@ class ClickHouseSinkRestoreCheckTest {
         }
 
     @Test
-    fun `resource-limit codes (158, 159, 241) skip startup, settle prepare with health issue, while total-OOM unavailable throws`(): Unit =
+    fun `size-limit codes (158, 307, 396) skip startup, settle prepare with health issue, while total-OOM unavailable throws`(): Unit =
         runTest {
-            listOf(158, 159, 160, 241, 307, 396).forEach { code ->
+            listOf(158, 307, 396).forEach { code ->
                 val base = RecordingStatements()
                 val queries = AtomicInteger()
                 val statements = object : ClickHouseStatements by base {
@@ -488,7 +524,7 @@ class ClickHouseSinkRestoreCheckTest {
                 queries.get().assert().isEqualTo(1)
                 sink.healthIssues().assert().isEmpty()
 
-                // Prepare hits profile resource limit -> settles with restoreCheck resource-limit health issue and allows writes.
+                // Prepare hits the profile's size limit -> settles with restoreCheck resource-limit health issue and allows writes.
                 sink.write(listOf(recordOf(version = 1)))
                 queries.get().assert().isEqualTo(2)
                 @Suppress("UNCHECKED_CAST")

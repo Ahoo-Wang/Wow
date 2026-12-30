@@ -277,6 +277,15 @@ class ClickHouseServerVersionTest {
             every {
                 queryAll(ClickHouseServerVersion.VERSION_QUERY, any<QuerySettings>())
             } throws IllegalStateException("secret clickhouse host 10.0.0.1")
+            every {
+                query(any<String>(), any<Map<String, Any>>(), any<QuerySettings>())
+            } answers {
+                CompletableFuture.completedFuture(
+                    mockk<QueryResponse>(relaxed = true) {
+                        every { inputStream } returns ByteArrayInputStream("""{"result":0}""".toByteArray())
+                    },
+                )
+            }
         }
         val config = SinkConfig.of(
             name = "clickhouse",

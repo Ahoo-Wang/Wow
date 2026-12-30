@@ -365,7 +365,7 @@ class QueryAdmission @InternalWowApi constructor(
             entry: QueryEntry = QueryEntry.IN_PROCESS,
             now: Instant = Instant.now(),
         ) = resolve(schema, entry, emptyList(), now, trustedSources = true) {
-            AggregationResolution(this).aggregate(query)
+            AggregationResolution(this, now).aggregate(query)
         }
 
         internal fun single(
@@ -418,10 +418,12 @@ class QueryAdmission @InternalWowApi constructor(
             entry: QueryEntry,
             trusted: Collection<FilterExpression>,
             freshness: FreshnessSignal = FreshnessSignal.UNKNOWN,
-        ): AdmittedQuery<AggregationQuery> =
-            resolve(schema, entry, trusted, Instant.now(), freshness = freshness) {
-                AggregationResolution(this).aggregate(query)
+        ): AdmittedQuery<AggregationQuery> {
+            val now = Instant.now()
+            return resolve(schema, entry, trusted, now, freshness = freshness) {
+                AggregationResolution(this, now).aggregate(query)
             }
+        }
 
         private inline fun <Q : Any> resolve(
             schema: QueryModelSchema,

@@ -13,6 +13,7 @@
 
 package me.ahoo.wow.elasticsearch.query
 
+import co.elastic.clients.elasticsearch.ElasticsearchAsyncClient
 import co.elastic.clients.elasticsearch._types.ElasticsearchException
 import co.elastic.clients.elasticsearch._types.ShardStatistics
 import co.elastic.clients.elasticsearch.core.CountResponse
@@ -22,6 +23,7 @@ import co.elastic.clients.elasticsearch.indices.RefreshResponse
 import kotlinx.coroutines.future.await
 import me.ahoo.wow.elasticsearch.ElasticsearchFailures
 import me.ahoo.wow.elasticsearch.NoAnswerException
+import me.ahoo.wow.elasticsearch.awaitElasticsearch
 import me.ahoo.wow.query.error.QueryExecutionException
 import me.ahoo.wow.spi.StorageTimeoutException
 import me.ahoo.wow.spi.StorageUnavailableException
@@ -119,6 +121,21 @@ internal fun RefreshResponse.requireComplete(index: String) {
     val failed = shards()?.failed()?.toInt() ?: 0
     if (failed > 0) {
         throw StorageUnavailableException("Elasticsearch's refresh of [$index] failed on $failed shard copies.")
+    }
+}
+
+/**
+ * Refreshes [index] before a search that samples its newest or first match, so the search sees every write that
+ * returned, whatever the index's refresh interval; ignores `403 FORBIDDEN` so a read-only account still searches what
+ * was last refreshed: no scan goes on from what such a search answers. Any other failure, a missing index too, is
+ * thrown. It is asked once: run it in [me.ahoo.wow.elasticsearch.whenShardReady] to wait for a shard.
+ */
+internal suspend fun refreshForRead(client: ElasticsearchAsyncClient, index: String) {
+    try {
+        client.indices().refresh { it.index(index) }.awaitElasticsearch().requireComplete(index)
+    } catch (refused: ElasticsearchException) {
+        if (ElasticsearchFailures.hasStatus(refused, ElasticsearchFailures.FORBIDDEN)) return
+        throw refused
     }
 }
 

@@ -178,7 +178,7 @@ class DescriptorSensitivityDescriptionTest {
         descriptor.fields.single { it.path == "state.orders.lines.sku" }.scope.assert().isEqualTo("state.orders.lines")
 
         val error = assertThrows<QuerySchemaValidationException> {
-            AggregationResolution(QueryResolver(nested, Instant.EPOCH)).aggregate(
+            AggregationResolution(QueryResolver(nested, Instant.EPOCH), Instant.EPOCH).aggregate(
                 AggregationQuery(
                     elements = listOf(AggregationElement(QueryField("state.orders"))),
                     groupBy = listOf(AggregationGroup.Terms(QueryField("lines.sku"), "sku")),
@@ -188,7 +188,7 @@ class DescriptorSensitivityDescriptionTest {
         }
         error.violations.first().code.assert().isEqualTo(QueryErrorCodes.ELEMENT_SCOPE_REQUIRED)
 
-        AggregationResolution(QueryResolver(nested, Instant.EPOCH)).aggregate(
+        AggregationResolution(QueryResolver(nested, Instant.EPOCH), Instant.EPOCH).aggregate(
             AggregationQuery(
                 elements = listOf(
                     AggregationElement(QueryField("state.orders")),

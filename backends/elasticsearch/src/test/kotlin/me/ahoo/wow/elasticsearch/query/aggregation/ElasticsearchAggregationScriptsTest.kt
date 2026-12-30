@@ -13,7 +13,9 @@
 
 package me.ahoo.wow.elasticsearch.query.aggregation
 
+import co.elastic.clients.elasticsearch._types.Script
 import co.elastic.clients.elasticsearch._types.mapping.RuntimeFieldType
+import co.elastic.clients.elasticsearch._types.mapping.TypeMapping
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.query.AggregationExpression
 import me.ahoo.wow.api.query.AggregationExpressionOperator
@@ -24,6 +26,8 @@ import me.ahoo.wow.api.query.dsl.aggregationQuery
 import me.ahoo.wow.api.query.fields
 import me.ahoo.wow.elasticsearch.query.ElasticsearchFilterCompiler
 import me.ahoo.wow.elasticsearch.query.compile
+import me.ahoo.wow.elasticsearch.query.schema.ElasticsearchQuerySchemaAdapterFixtures
+import me.ahoo.wow.query.schema.QueryModelSchema
 import org.junit.jupiter.api.Test
 
 /** The scripts the compiler emits: date differences, runtime and derived arithmetic, their guards and size limit. */
@@ -175,13 +179,13 @@ internal class ElasticsearchAggregationScriptsTest : ElasticsearchAggregationCom
         val sharpness = derived[0]
         sharpness.bucketsPath["v0"].assert().isEqualTo("p95[95.0]")
         sharpness.bucketsPath["c0"].assert().isEqualTo("__wow_value_count_p95.value")
-        sharpness.bucketsPath["v1"].assert().isEqualTo("deviation.std_deviation_population")
+        sharpness.bucketsPath["v1"].assert().isEqualTo("deviation.value")
         sharpness.bucketsPath["c1"].assert().isEqualTo("__wow_value_count_deviation.value")
         requireNotNull(sharpness.script.source()).scriptString().assert().contains("/ ")
 
         val spreadPerCustomer = derived[1]
         // 引用编号为编译级首现共享：sharpness 已占用 v0/c0、v1/c1
-        spreadPerCustomer.bucketsPath["v2"].assert().isEqualTo("spread.variance_population")
+        spreadPerCustomer.bucketsPath["v2"].assert().isEqualTo("spread.value")
         spreadPerCustomer.bucketsPath["c2"].assert().isEqualTo("__wow_value_count_spread.value")
         spreadPerCustomer.bucketsPath["v3"].assert().isEqualTo("customers.value")
         spreadPerCustomer.bucketsPath.assert().doesNotContainKey("c3") // cardinality 恒非 null，无需空语义守卫
@@ -194,6 +198,53 @@ internal class ElasticsearchAggregationScriptsTest : ElasticsearchAggregationCom
             .contains(" * 2.0")
             .contains(" - 3.0")
     }
+
+    @Test
+    fun `a deviation and a variance add up around a running mean, and answer a number whatever they read`() {
+        val plan = compiler.compile(
+            aggregationQuery {
+                stddev("amount", "deviation")
+                variance("amount", "spread")
+            },
+            schema,
+        )
+        val (deviation, variance) = plan.metrics.map { (it as ElasticsearchAggregationMetric.Numeric).spread() }
+        listOf(deviation, variance).forEach { metric ->
+            // The field is a parameter, so one compiled script serves every field.
+            metric.params().mapValues { it.value.to(String::class.java) }.assert().isEqualTo(mapOf("field" to "amount"))
+            metric.initScript().text().assert().contains("state.count = 0L", "state.mean = 0.0", "state.squares = 0.0")
+            metric.mapScript().text().assert()
+                .contains("doc.containsKey(params.field)", "double number = entry.doubleValue();")
+                .doesNotContain("VALUE_OF_ENTRY", "amount", UNSIGNED_RANGE)
+            metric.combineScript().text().assert().isEqualTo("return state;")
+            // A null fails the bucket script that reads it: no value at all answers 0, beside a value count of 0.
+            metric.reduceScript().text().assert().contains("shard != null", "count == 0L ? 0.0 : squares / count")
+                .doesNotContain("return null")
+        }
+        deviation.reduceScript().text().assert().contains("return Math.sqrt(")
+        variance.reduceScript().text().assert().doesNotContain("Math.sqrt")
+    }
+
+    @Test
+    fun `the spread of an unsigned_long reads what is past a signed long as the number it is`() {
+        val unsigned = ElasticsearchQuerySchemaAdapterFixtures.bind(
+            ElasticsearchQuerySchemaAdapterFixtures.logical("amount" to scalar),
+            TypeMapping.of { mapping -> mapping.properties("amount") { field -> field.unsignedLong { it } } },
+        )
+        fun numeric(schema: QueryModelSchema, query: AggregationQuery) =
+            compiler.compile(query, schema).metrics.single() as ElasticsearchAggregationMetric.Numeric
+
+        val ofField = aggregationQuery { stddev("amount", "deviation") }
+        numeric(schema, ofField).unsigned.assert().isFalse()
+        numeric(unsigned, ofField).unsigned.assert().isTrue()
+        numeric(unsigned, ofField).spread().mapScript().text().assert()
+            .contains("entry.longValue() < 0L ? entry.doubleValue() + $UNSIGNED_RANGE : entry.doubleValue()")
+        // What a runtime field computes is a double already.
+        val computed = aggregationQuery { stddev(field("amount") * constant(2.0), "deviation") }
+        numeric(unsigned, computed).unsigned.assert().isFalse()
+    }
+
+    private fun Script?.text(): String = requireNotNull(requireNotNull(this).source()).scriptString()
 
     @Test
     fun `computed metric emits guarded parameterized native fields`() {
@@ -279,5 +330,10 @@ internal class ElasticsearchAggregationScriptsTest : ElasticsearchAggregationCom
             maximumExpression(depth - 1),
             maximumExpression(depth - 1)
         )
+    }
+
+    private companion object {
+        /** 2^64, what a signed long lacks of the `unsigned_long` whose bits it shows as a negative number. */
+        const val UNSIGNED_RANGE = "18446744073709551616.0"
     }
 }

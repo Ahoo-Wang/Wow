@@ -24,7 +24,9 @@ import me.ahoo.wow.spi.sink.SinkDestinationRemovedException
  * Read-only startup inspection for [ClickHouseSink.startupRefusal] (#10436): executes no DDL and mutates no validator
  * state.
  *
- * - Under `ddl=none`, refuses any expected table or view declaring another `wow-sink-format`.
+ * - Under `ddl=none`, refuses any expected table or view declaring another `wow-sink-format`, and at checkpoint `0` a
+ *   materialized view missing beside the `_state_events` that would feed it ([ClickHouseSinkValidator.missingViews]);
+ *   under an advanced checkpoint the node starts, and [ClickHouseSink.prepare] pauses the sink instead.
  * - Under `ddl=auto` and `ddl=validate`, classifies each object's findings into:
  *   1. **definite** mismatches (wrong format, wrong columns/computed definition, wrong engine/order/partition/sharding,
  *      TTL or missing additive/computed columns under `validate`, non-`View` or mismatched `_state_flat`, wrong MV
@@ -118,7 +120,9 @@ internal class ClickHouseSinkStartupCheck(
     ): Result {
         val snapshot = statements.snapshot(schema.database, schema.expected.map { it.name })
         if (!ddl.checks) {
-            return validator.formatRefusalOf(snapshot)?.let(Result::Refused) ?: Result.Ready(snapshot)
+            val refusal = validator.formatRefusalOf(snapshot)
+                ?: missingViewRefusal(processor, sinkCheckpoints, snapshot)
+            return refusal?.let(Result::Refused) ?: Result.Ready(snapshot)
         }
         val context = Context(
             ddl = ddl,
@@ -154,6 +158,16 @@ internal class ClickHouseSinkStartupCheck(
             )
         }
         return Result.Ready(snapshot)
+    }
+
+    private suspend fun missingViewRefusal(
+        processor: String,
+        sinkCheckpoints: SinkCheckpoints?,
+        snapshot: TableMetadataSnapshot,
+    ): String? {
+        val missing = validator.missingViews(snapshot)
+        if (missing.isEmpty() || isRemoved(processor, sinkCheckpoints, snapshot)) return null
+        return validator.missingViewsMessage(missing)
     }
 
     private suspend fun markUnknownShardHidden(

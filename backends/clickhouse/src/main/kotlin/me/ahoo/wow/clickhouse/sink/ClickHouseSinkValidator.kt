@@ -23,7 +23,7 @@ import java.util.concurrent.ConcurrentHashMap
 
 /**
  * Validates a [ClickHouseSink]'s tables, views, formats, engines, TTLs and flat-view lineage against [schema] using a
- * batched [TableMetadataSnapshot] (and comment format checks under `ddl=none`).
+ * batched [TableMetadataSnapshot] (and, under `ddl=none`, the comments' formats and that the views are there).
  */
 internal class ClickHouseSinkValidator(
     private val schema: ClickHouseSinkSchema,
@@ -47,6 +47,10 @@ internal class ClickHouseSinkValidator(
      * the current snapshot has no local evidence and [ClickHouseStatements.hasLocalShard] returns `null` (unavailable).
      */
     private val observedLocalClusters = ConcurrentHashMap.newKeySet<String>()
+
+    /** The tables and views that hold log rows or fill those that do: all but `_state_flat`, which holds none. */
+    private val dataNames: List<String>
+        get() = schema.expected.map { it.name }.filter { it != schema.stateFlat }
 
     fun healthIssues(): Map<String, Any?> = flatViewIssue?.let { mapOf(ClickHouseSink.FLAT_VIEW_ISSUE to it) } ?: emptyMap()
 
@@ -74,9 +78,7 @@ internal class ClickHouseSinkValidator(
         recordClusters: Boolean = true,
     ) {
         if (sinkCheckpoints == null) return
-        val expectedNames = schema.expected
-            .filter { it.name != schema.stateFlat }
-            .map { it.name }
+        val expectedNames = dataNames
         val resolved = snapshot ?: statements.snapshot(schema.database, expectedNames)
         if (recordClusters) {
             recordLocalClusters(expectedNames, resolved)
@@ -85,18 +87,9 @@ internal class ClickHouseSinkValidator(
         if (cause != null) {
             missing += ClickHouseMissingObjects.matchCause(cause, schema, expectedNames, resolved)
         }
-        val localShardCache = HashMap<String, Boolean>()
-        suspend fun isLocalShard(cluster: String): Boolean =
-            localShardCache.getOrPut(cluster) {
-                if (hasLocalEvidence(cluster, expectedNames, resolved)) {
-                    true
-                } else {
-                    statements.hasLocalShard(cluster) ?: (cluster in observedLocalClusters)
-                }
-            }
-
+        val localShards = LocalShards(expectedNames, resolved)
         for (name in expectedNames) {
-            missingDestination(name, resolved, ::isLocalShard)?.let { missing += it }
+            missingDestination(name, resolved, localShards::has)?.let { missing += it }
         }
         if (missing.isEmpty()) return
         if (sinkCheckpoints.hasAdvanced(schema.type, processor)) {
@@ -109,6 +102,81 @@ internal class ClickHouseSinkValidator(
             )
         }
     }
+
+    /** Whether this node holds a shard of a cluster, by [snapshot]'s evidence first; each cluster is asked for once. */
+    private inner class LocalShards(
+        private val expectedNames: List<String>,
+        private val snapshot: TableMetadataSnapshot,
+    ) {
+        private val known = HashMap<String, Boolean>()
+
+        suspend fun has(cluster: String): Boolean = known.getOrPut(cluster) {
+            if (hasLocalEvidence(cluster, expectedNames, snapshot)) {
+                true
+            } else {
+                statements.hasLocalShard(cluster) ?: (cluster in observedLocalClusters)
+            }
+        }
+    }
+
+    /**
+     * The materialized views [snapshot] found on this node, with their uuids, which fill `_state` and `_events` from
+     * each insert into `_state_events`. A coordinator of a cluster has none, its shards do; one hidden by a missing
+     * grant is not listed.
+     */
+    fun visibleViews(snapshot: TableMetadataSnapshot): Map<String, String?> =
+        schema.views.filter { it in snapshot.queried && snapshot.comment(it) != null }.associateWith(snapshot::uuid)
+
+    /**
+     * Which of the views [watched] with their uuids before an insert it may have missed: those gone since, and those
+     * made again, which have another uuid. One read of `system.tables` tells. A view it does not list is looked up once
+     * more: a coordinator of the cluster may have answered, which has no views, or a grant may hide it since (497).
+     */
+    suspend fun lostOf(watched: Map<String, String?>): List<String> {
+        if (watched.isEmpty()) return emptyList()
+        val listed = statements.visibleUuids(schema.database, watched.keys)
+        val (found, unlisted) = watched.keys.partition { it in listed }
+        val remade = found.filter { watched[it] != null && listed[it] != watched[it] }
+        if (unlisted.isEmpty()) return remade
+        val snapshot = statements.snapshot(schema.database, schema.expected.map { it.name })
+        val localShards = LocalShards(dataNames, snapshot)
+        return remade + unlisted.filter { view ->
+            when {
+                snapshot.comment(view) != null -> snapshot.uuid(view) != watched[view]
+                isShardOnlyView(view, snapshot, localShards::has) -> false
+                else -> statements.tableExists(schema.database, view) != ObjectLookup.Hidden
+            }
+        }
+    }
+
+    /**
+     * The materialized views this node lacks beside the `_state_events` that would feed them: an insert there succeeds
+     * and never reaches the table such a view fills. None without `_state_events`, whose absence fails the insert
+     * itself, on a coordinator of a cluster, whose shards have the views, or for a view hidden by a missing grant.
+     */
+    suspend fun missingViews(snapshot: TableMetadataSnapshot): List<String> {
+        if (snapshot.comment(schema.stateEvents) == null) return emptyList()
+        val localShards = LocalShards(dataNames, snapshot)
+        return schema.views.filter {
+            snapshot.comment(it) == null &&
+                !isShardOnlyView(it, snapshot, localShards::has) &&
+                statements.tableExists(schema.database, it) == ObjectLookup.Absent
+        }
+    }
+
+    /** The refusal of `ddl=none` for the [missing] views, which names the remedy. */
+    fun missingViewsMessage(missing: List<String>): String =
+        "The ClickHouse materialized view(s) ${missing.joinToString(", ")} of ${schema.type} do not exist in " +
+            "${schema.database} beside ${schema.stateEvents}: what is inserted there would never reach the tables they " +
+            "fill. Create them with the Sink's published DDL, or switch to ddl=auto."
+
+    /** The refusal of a write that the materialized views [missed] may not have been there for, from start to end. */
+    fun missedViewsRefusal(missed: List<String>): SinkRefusedException = SinkRefusedException(
+        "The ClickHouse materialized view(s) ${missed.joinToString(", ")} of ${schema.type} were removed from or " +
+            "created in ${schema.database} while the Sink was writing, so the tables they fill may lack the records " +
+            "of this write. It is tried again: ddl=auto first creates the view(s) that are missing, in any other " +
+            "mode create them with the Sink's published DDL.",
+    )
 
     private suspend fun missingDestination(
         name: String,
@@ -276,8 +344,8 @@ internal class ClickHouseSinkValidator(
     /**
      * Why an existing `_state_flat` cannot be left as is or replaced by `ddl=auto`: a non-`View` object such as a
      * table, a view declaring another `wow-sink-format`, or a view carrying this version's current [FlatLineage]
-     * fingerprint whose actual columns still mismatch (which `create()` would skip replacing); null when missing or
-     * replaceable.
+     * fingerprint whose actual columns still mismatch (which [createSinkObjects] would skip replacing); null when
+     * missing or replaceable.
      */
     fun flatViewForeignProblem(snapshot: TableMetadataSnapshot): String? {
         val comment = snapshot.comment(schema.stateFlat) ?: return null

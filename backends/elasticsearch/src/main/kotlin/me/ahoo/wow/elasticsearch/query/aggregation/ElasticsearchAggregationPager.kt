@@ -376,7 +376,7 @@ internal class ElasticsearchAggregationPager(
                             AggregationFunction.MIN -> builder.min { it.field(metric.field) }
                             AggregationFunction.MAX -> builder.max { it.field(metric.field) }
                             AggregationFunction.STDDEV, AggregationFunction.VARIANCE ->
-                                builder.extendedStats { it.field(metric.field) }
+                                builder.scriptedMetric(metric.spread())
                         }
                     },
                     metric.valueCountAlias to Aggregation.of { builder ->

@@ -190,7 +190,7 @@ class ClickHouseSinkDistributedRemovedTest {
             @Suppress("UNCHECKED_CAST")
             val names = params["names"] as Collection<String>
             return when (sql) {
-                ClickHouseMetadata.BATCH_SNAPSHOT_TABLES_SQL ->
+                ClickHouseMetadata.BATCH_SNAPSHOT_TABLES_SQL, ClientStatements.VISIBLE_UUIDS_SQL ->
                     if (db == schema.database) {
                         schema.expected.filter { it.name in names && it.name !in droppedFronts }.map(::tableRow)
                     } else {
@@ -554,6 +554,68 @@ class ClickHouseSinkDistributedRemovedTest {
                 }
             }
         }
+
+    private fun sinkOf(schema: ClickHouseSinkSchema, fixture: ClusterFixture, ddl: Ddl) = ClickHouseSink(
+        schema = schema,
+        statements = fixture.statements(),
+        ddl = ddl,
+        processor = ClickHouseSinks.processorOf(2),
+        sinkCheckpoints = checkpoints,
+    )
+
+    /** Makes this fixture answer as a coordinator of the cluster: the `Distributed` tables alone, no shard of its own. */
+    private fun ClusterFixture.answerAsCoordinator() {
+        presentLocals.clear()
+        localClusters.clear()
+        droppedFronts += schema.stateView
+        droppedFronts += schema.eventsView
+    }
+
+    @Test
+    fun `a view dropped on a shard fails the write that missed it across all ddl modes`(): Unit = runTest {
+        listOf(Ddl.AUTO, Ddl.VALIDATE, Ddl.NONE).forEach { ddl ->
+            val schema = newSchema()
+            val fixture = ClusterFixture(schema)
+            val sink = sinkOf(schema, fixture, ddl)
+            advanced.set(false)
+            sink.write(listOf(recordOf(version = 1)))
+
+            advanced.set(true)
+            fixture.droppedFronts += schema.eventsView
+            assertThrows<SinkDestinationRemovedException>("ddl=$ddl") { sink.write(listOf(recordOf(version = 2))) }
+                .message.assert().contains(schema.eventsView)
+        }
+    }
+
+    @Test
+    fun `ddl none refuses a view missing on a shard, and asks a coordinator for none`(): Unit = runTest {
+        val schema = newSchema()
+        advanced.set(false)
+        val shard = sinkOf(schema, ClusterFixture(schema).apply { droppedFronts += schema.stateView }, Ddl.NONE)
+        shard.startupRefusal()!!.assert().contains(schema.stateView).doesNotContain(schema.eventsView)
+        assertThrows<SinkRefusedException> { shard.write(listOf(recordOf(version = 1))) }
+            .message.assert().contains(schema.stateView)
+
+        listOf(false, true).forEach { checkpointAdvanced ->
+            advanced.set(checkpointAdvanced)
+            val coordinator = sinkOf(schema, ClusterFixture(schema).apply { answerAsCoordinator() }, Ddl.NONE)
+            coordinator.startupRefusal().assert().describedAs("advanced=$checkpointAdvanced").isNull()
+            repeat(2) { coordinator.write(listOf(recordOf(version = it + 1))) }
+        }
+    }
+
+    @Test
+    fun `a coordinator answering behind the load balancer is no removed view`(): Unit = runTest {
+        val schema = newSchema()
+        val fixture = ClusterFixture(schema)
+        val sink = sinkOf(schema, fixture, Ddl.NONE)
+        advanced.set(true)
+        // The shard prepared the Sink; from here on the coordinator answers, which never had the views.
+        sink.write(listOf(recordOf(version = 1)))
+        fixture.answerAsCoordinator()
+        sink.write(listOf(recordOf(version = 2)))
+        sink.prepared.assert().isTrue()
+    }
 
     @Test
     fun `startupRefusal still refuses unrelated MV SELECT mismatch when _events_local is dropped, and throws on hidden _local`(): Unit =
