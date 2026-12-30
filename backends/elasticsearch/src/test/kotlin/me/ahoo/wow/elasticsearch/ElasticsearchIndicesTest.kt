@@ -43,14 +43,16 @@ import me.ahoo.wow.elasticsearch.events.ElasticsearchEventIndex
 import me.ahoo.wow.elasticsearch.snapshot.ElasticsearchSnapshotIndex
 import me.ahoo.wow.spi.Ddl
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.params.ParameterizedTest
+import org.junit.jupiter.params.provider.EnumSource
 import java.io.StringReader
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.function.Function
 
 /**
- * How [ElasticsearchIndices] reads a name: a failure other than a missing index is the cluster's, as it is. Each layout
- * it creates is its definition whole.
+ * How [ElasticsearchIndices] reads a name: a failure other than a missing index is the cluster's, as it is, and an
+ * index that stands without its alias is no missing one. Each layout it creates is its definition whole.
  */
 class ElasticsearchIndicesTest {
     @Test
@@ -78,6 +80,47 @@ class ElasticsearchIndicesTest {
             }
         }.exceptionOrNull()
         failure.assert().isSameAs(refused)
+    }
+
+    @ParameterizedTest
+    @EnumSource(Ddl::class, names = ["AUTO", "VALIDATE"])
+    fun `ensure refuses the pair's index without its alias, unless its owner's record says removed (#11672)`(
+        ddl: Ddl,
+    ): Unit = runBlocking {
+        val alias = "wow_snapshot__shop__order"
+        val concrete = ElasticsearchIndices.concreteOf(alias)
+        fun <T> failed(status: Int, type: String): CompletableFuture<T> = CompletableFuture.failedFuture(
+            ElasticsearchException(
+                "indices",
+                ErrorResponse.of { it.status(status).error { error -> error.type(type).reason(type) } },
+            ),
+        )
+        val indices = mockk<ElasticsearchIndicesAsyncClient> {
+            every { get(any<Function<GetIndexRequest.Builder, ObjectBuilder<GetIndexRequest>>>()) } answers {
+                val request = firstArg<Function<GetIndexRequest.Builder, ObjectBuilder<GetIndexRequest>>>()
+                if (request.apply(GetIndexRequest.Builder()).build().index() == listOf(concrete)) {
+                    val detached = IndexState.of { it }
+                    CompletableFuture.completedFuture(GetIndexResponse.of { it.indices(concrete, detached) })
+                } else {
+                    failed(NOT_FOUND, "index_not_found_exception")
+                }
+            }
+            // The index is in the way of the pair, as Elasticsearch answers a request that would create it.
+            every { create(any<CreateIndexRequest>()) } returns failed(400, "resource_already_exists_exception")
+        }
+        val client = mockk<ElasticsearchAsyncClient> { every { indices() } returns indices }
+        suspend fun ensure(removed: Boolean) = ElasticsearchIndices(client).ensure(
+            alias,
+            ElasticsearchSnapshotIndex.KIND,
+            ElasticsearchSnapshotIndex.FORMAT,
+            ElasticsearchSnapshotIndex.DEFINITION,
+            ddl,
+        ) { removed }
+
+        runCatching { ensure(removed = false) }.exceptionOrNull().assert()
+            .isInstanceOf(ElasticsearchIndexRefusedException::class.java)
+            .hasMessage(ElasticsearchIndices.detachedIndex(alias))
+        ensure(removed = true).assert().isEqualTo(ElasticsearchIndices.Ensured.REMOVED)
     }
 
     @Test

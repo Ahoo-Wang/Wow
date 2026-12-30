@@ -76,6 +76,27 @@ class SourceTokenRulesTest {
     }
 
     @Test
+    fun `the Elasticsearch store should rewrite no index by query, on the server`(@TempDir root: File) {
+        File(root, "${ArchitectureRules.ELASTICSEARCH.dir}/src/main/kotlin/Rewrite.kt").apply {
+            parentFile.mkdirs()
+            writeText(
+                """
+                /** Not by [updateByQuery], nor by a reindex. */
+                fun a(client: ElasticsearchAsyncClient) = client.updateByQuery { it.index("a") }
+                // client.updateByQuery would create the index again
+                fun b(client: ElasticsearchAsyncClient) = client.reindex { it.requireAlias(true) }
+                val rate = ProviderOption.int("reindex-requests-per-second", "how fast", 1000)
+                fun c(client: ElasticsearchAsyncClient) = client.bulk { it.requireAlias(true) }
+                """.trimIndent(),
+            )
+        }
+        SourceTokenRules.ELASTICSEARCH_NO_BY_QUERY_REWRITE.violations(root).assert().containsExactly(
+            "${ArchitectureRules.ELASTICSEARCH.dir}/src/main/kotlin/Rewrite.kt:2: updateByQuery",
+            "${ArchitectureRules.ELASTICSEARCH.dir}/src/main/kotlin/Rewrite.kt:4: reindex",
+        )
+    }
+
+    @Test
     fun `a backend should name a ddl mode only as a parameter's default`(@TempDir root: File) {
         File(root, "${ArchitectureRules.POSTGRES.dir}/src/main/kotlin/Store.kt").apply {
             parentFile.mkdirs()

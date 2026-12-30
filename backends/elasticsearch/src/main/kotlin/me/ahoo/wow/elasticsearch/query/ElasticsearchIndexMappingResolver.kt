@@ -361,7 +361,7 @@ internal data class ElasticsearchIndexMapping private constructor(
                 existingMeta.forEach { (key, value) ->
                     if (key != ElasticsearchIndices.META_REWRITE) node.set(key, value)
                 }
-                rewrite?.normalized()?.let { node.set(ElasticsearchIndices.META_REWRITE, it.toJson()) }
+                rewrite?.written()?.let { node.set(ElasticsearchIndices.META_REWRITE, it.toJson()) }
             }
     }
 }

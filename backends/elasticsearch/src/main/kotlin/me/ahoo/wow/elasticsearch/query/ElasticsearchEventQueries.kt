@@ -54,13 +54,13 @@ internal class ElasticsearchEventQueries(
     private val client: ElasticsearchAsyncClient,
     private val names: ElasticsearchNames,
     private val indexDdl: Ddl = Ddl.AUTO,
-    /** How many documents a second a mapping's rewrite indexes again ([ElasticsearchStateMappings.rewrite]). */
+    /** How many documents a second a mapping's rewrite indexes again ([ElasticsearchPagedRewrite]). */
     rewriteRate: Int = ElasticsearchStateMappings.DEFAULT_REWRITE_RATE,
     /** The store's name, logged when a removed events index is refused. */
     private val store: String = ElasticsearchStoreProvider.TYPE,
     /** Host checkpoint lookup; null outside a host, where missing indices stay empty. */
     private val sinkCheckpoints: SinkCheckpoints? = null,
-    /** Times the looks at a rewrite's task ([ElasticsearchStateMappings]); a test passes one it moves. */
+    /** Times the looks at a rewrite and its pages ([ElasticsearchStateMappings]); a test passes one it moves. */
     timeSource: TimeSource = TimeSource.Monotonic,
     /** Waits out this node's claim on a rewrite ([ElasticsearchStateMappings]); a test passes one that does not wait. */
     rewritePause: suspend (Duration) -> Unit = { delay(it) },

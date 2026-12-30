@@ -39,7 +39,6 @@ import me.ahoo.wow.query.schema.QueryValueType
 import me.ahoo.wow.query.schema.querySchema
 import me.ahoo.wow.spi.json.WowJson
 import me.ahoo.wow.spi.snapshot.SnapshotRecord
-import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Test
 import tools.jackson.databind.JsonNode
 import java.io.StringReader
@@ -47,9 +46,9 @@ import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 
 /**
- * One rewrite runs on a real cluster however many nodes load a new release's schema (#10755): at a rate of one document
- * a second the task outlives the loads, so the cluster's own list of tasks says how many there are. The nodes are the
- * snapshot queries as a store opens them, their clocks and their waits the ones they run with.
+ * One rewrite runs on a real cluster however many nodes load a new release's schema (#10755): at a low rate it outlives
+ * the loads, and Elasticsearch's own count of the writes of each document (`_version`) says how often it was indexed.
+ * The nodes are the snapshot queries as a store opens them, their clocks and their waits the ones they run with.
  */
 class ElasticsearchRewriteCoordinationIntegrationTest {
     private val type = AggregateType(ElasticsearchFixture.newContext(), "order")
@@ -58,7 +57,7 @@ class ElasticsearchRewriteCoordinationIntegrationTest {
 
     /** The snapshot queries of a node of its own. */
     private fun node() =
-        ElasticsearchSnapshotQueries(ElasticsearchFixture.client, ElasticsearchFixture.names, rewriteRate = 1)
+        ElasticsearchSnapshotQueries(ElasticsearchFixture.client, ElasticsearchFixture.names, rewriteRate = RATE)
 
     /** Loads the schema of the release that adds `state.code`, as the first query of a node does. */
     private suspend fun ElasticsearchSnapshotQueries.load(): QueryModelSchema {
@@ -78,12 +77,13 @@ class ElasticsearchRewriteCoordinationIntegrationTest {
             .entity.content.use { WowJson.mapper.readTree(it) }
     }
 
-    /** The tasks that rewrite the index now, as the cluster lists them: a slice of one names its parent. */
-    private fun tasks(): List<String> =
-        rest("GET", "/_tasks", mapOf("actions" to "indices:data/write/update/byquery", "detailed" to "true"))
-            .path("nodes").flatMap { node -> node.path("tasks").properties() }
-            .filter { (_, task) -> index in task.path("description").toString() && !task.has("parent_task_id") }
-            .map { (id, _) -> id }
+    /** How many documents were written each number of times. */
+    private fun writes(): Map<Long, Int> {
+        rest("POST", "/$index/_refresh")
+        val page = mapOf("version" to "true", "_source" to "false", "size" to "$DOCUMENTS")
+        return rest("GET", "/$index/_search", page).path("hits").path("hits")
+            .groupingBy { it.path("_version").longValue() }.eachCount()
+    }
 
     /** What the index's mapping holds as `_meta.wow_rewrite` now; null when it has no such entry. */
     private fun rewrite(): JsonNode? =
@@ -98,15 +98,8 @@ class ElasticsearchRewriteCoordinationIntegrationTest {
         error("[$index] did not come to this in $seconds seconds: $what.")
     }
 
-    private fun unthrottle(task: String) =
-        rest("POST", "/_update_by_query/$task/_rethrottle", mapOf("requests_per_second" to "-1"))
-
-    /** No task outlives its row: one left at its rate would hold a scroll for two minutes. */
-    @AfterEach
-    fun endTasks() = tasks().forEach { unthrottle(it) }
-
     @Test
-    fun `nodes that load a new release's schema one after another run one rewrite, which any of them settles (#10755)`(): Unit =
+    fun `nodes that load a new release's schema one after another run one rewrite, whose end all of them find (#10755)`(): Unit =
         runBlocking {
             val (first, second, third) = List(3) { node() }
             first.indexes.prepare(type)
@@ -130,40 +123,48 @@ class ElasticsearchRewriteCoordinationIntegrationTest {
                     )
                 },
             )
+            writes().assert().isEqualTo(mapOf(1L to DOCUMENTS))
 
-            // Two nodes load it one right after the other, before either could have started a task.
+            // Two nodes load it one right after the other, before either could have rewritten a page.
             first.load()
             second.load()
-            eventually("a task is recorded") { rewrite()?.has("task") == true }
-            val task = tasks().single()
-            val running = """{"fields":["state.code"],"covers":["state.code"],"task":"$task"}"""
-            rewrite().assert().isEqualTo(WowJson.mapper.readTree(running))
+            val underWay = mapOf(1L to DOCUMENTS - PAGE, 2L to PAGE)
+            eventually("the first page is indexed again") { writes() == underWay }
+            val running = checkNotNull(rewrite())
+            running.properties().map { it.key }.assert().containsExactlyInAnyOrder("fields", "covers", "claim")
+            listOf("fields", "covers").forEach { name ->
+                running.path(name).toString().assert().isEqualTo("""["state.code"]""")
+            }
 
-            // A third finds the task running. Past the time a claim is waited for, no node has started another.
+            // A third finds it running. Past the time a claim is waited for, no node has started another.
             val schema = third.load()
             delay(ElasticsearchRewrites.DEFAULT_CLAIM_WAIT + 1.seconds)
-            tasks().assert().containsExactly(task)
-            rewrite().assert().isEqualTo(WowJson.mapper.readTree(running))
+            rewrite().assert().isEqualTo(running)
+            writes().assert().isEqualTo(underWay)
 
-            // It ends, and the queries of the node that did not start it settle it.
-            unthrottle(task)
-            eventually("the task ended") { tasks().isEmpty() }
-            ElasticsearchFixture.client.indices().refresh { it.index(index) }.awaitElasticsearch()
+            // The node that runs it settles it, and a query of any node finds every document.
+            eventually("the rewrite is settled", seconds = 60) { rewrite() == null }
             val coded = QueryAdmission.Trusted.count(
                 CountQuery(EqualFilter(QueryField("state.code"), WowJson.mapper.valueToTree("C"))),
                 schema,
             )
-            val backend = third.binding(type).backend
-            eventually("the rewrite is settled", seconds = 60) {
-                backend.countBounded(coded).count.assert().isEqualTo(DOCUMENTS.toLong())
-                rewrite() == null
+            listOf(first, second, third).forEach { queries ->
+                queries.binding(type).backend.countBounded(coded).count.assert().isEqualTo(DOCUMENTS.toLong())
             }
-            tasks().assert().isEmpty()
+            // Past the wait of whatever claim those queries could have made: each document was indexed again once.
+            delay(ElasticsearchRewrites.DEFAULT_CLAIM_WAIT + 1.seconds)
+            rewrite().assert().isNull()
+            writes().assert().isEqualTo(mapOf(2L to DOCUMENTS))
         }
 
     private companion object {
-        /** At one a second, a rewrite of so many documents runs for two minutes. */
-        const val DOCUMENTS = 120
+        const val PAGE = ElasticsearchPagedRewrite.DEFAULT_PAGE_SIZE
+
+        /** A page, and part of the next. */
+        const val DOCUMENTS = PAGE + 50
+
+        /** How many documents a second: one page holds the next back for 16 seconds. */
+        const val RATE = PAGE / 16
         const val POLLS_A_SECOND = 5
         val POLL = 200.milliseconds
 

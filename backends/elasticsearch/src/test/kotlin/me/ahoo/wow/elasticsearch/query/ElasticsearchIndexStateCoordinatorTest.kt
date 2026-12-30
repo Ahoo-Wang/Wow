@@ -41,6 +41,7 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import org.slf4j.LoggerFactory
 import tools.jackson.databind.JsonNode
+import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicInteger
 
@@ -72,9 +73,12 @@ class ElasticsearchIndexStateCoordinatorTest {
             """"state":{"type":"object","dynamic":false,"properties":{$stateFields}},""" +
             """"access":{"type":"object"},"access_present":{"type":"object"}}}""",
         concrete = ElasticsearchIndices.concreteOf(INDEX),
-    )
+    ).apply { pages.held = CompletableFuture() }
 
-    /** One node's mappings of the snapshot index's two payloads; the rewrites they owe start before a load returns. */
+    /**
+     * One node's mappings of the snapshot index's two payloads; the rewrites they owe start before a load returns, and
+     * none ends: what the index records is what the loads made of it.
+     */
     private fun node(client: ElasticsearchAsyncClient): ElasticsearchStateMappings = ElasticsearchStateMappings(
         client,
         ElasticsearchIndexMappingResolver(client),

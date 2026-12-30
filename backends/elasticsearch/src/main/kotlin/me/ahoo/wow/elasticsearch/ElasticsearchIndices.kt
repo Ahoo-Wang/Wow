@@ -71,8 +71,9 @@ internal class ElasticsearchIndices(
      *   ([missingAlias]), while an existing index's `_meta` layout (`wow_index`, `wow_format`) is still checked
      *   ([checkExistingLayout]) so a store never reads or writes an unsupported format.
      *
-     * A concrete index of the alias's name is refused under `auto` and `validate` ([concreteIndex]). Every refusal is an
-     * [ElasticsearchIndexRefusedException].
+     * A concrete index of the alias's name is refused under `auto` and `validate` ([concreteIndex]), and so is the
+     * pair's own index left without its alias ([detachedIndex], #11672), which `auto` can create no pair beside. Every
+     * refusal is an [ElasticsearchIndexRefusedException].
      *
      * Either way it returns once the index's primary shard serves requests ([awaitActive]): an index just created,
      * here or by another node a moment ago, recovers its primary before it takes a read or a write, and a first write
@@ -120,7 +121,8 @@ internal class ElasticsearchIndices(
      * What [ensure] would find of the alias [index] now, refused where [ensure] would refuse it and for the same
      * reasons, but read only: it creates no index, maps nothing and waits for no shard. So under `auto` a missing pair
      * is [Ensured.MISSING], and a property its layout gained that the index lacks is taken as added: [ensure] makes
-     * both. An index deleted between the two reads is a missing one.
+     * both; it could not make a pair whose index stands without its alias ([detachedIndex]), which is refused. An index
+     * deleted between the two reads is a missing one.
      */
     suspend fun inspect(
         index: String,
@@ -138,6 +140,7 @@ internal class ElasticsearchIndices(
         if (mapping == null) {
             return when {
                 removed() -> Ensured.REMOVED
+                detached(index) -> throw ElasticsearchIndexRefusedException(detachedIndex(index))
                 ddl.creates -> Ensured.MISSING
                 else -> throw ElasticsearchIndexRefusedException(missingAlias(index))
             }
@@ -149,14 +152,28 @@ internal class ElasticsearchIndices(
     }
 
     /** The one index behind the alias [index], which is [found]; any other name is refused: Wow writes through none. */
-    private fun writable(index: String, found: Found): Found.Alias = when (found) {
+    private suspend fun writable(index: String, found: Found): Found.Alias = when (found) {
         is Found.Alias -> found
-        Found.Missing -> throw ElasticsearchIndexRefusedException(missingAlias(index))
+        Found.Missing -> throw ElasticsearchIndexRefusedException(
+            if (detached(index)) detachedIndex(index) else missingAlias(index),
+        )
         Found.Concrete -> throw ElasticsearchIndexRefusedException(concreteIndex(index))
         is Found.Unwritable -> throw ElasticsearchIndexRefusedException(
             "The Elasticsearch alias [$index] ${found.reason}: Wow writes only through an alias of one index, its " +
                 "write index.",
         )
+    }
+
+    /**
+     * Whether the index of the pair [alias], which [resolve] found missing, stands without it. It is read with its
+     * aliases in one request: a pair another node created meanwhile shows its alias, and is not detached.
+     */
+    private suspend fun detached(alias: String): Boolean = try {
+        val concrete = concreteOf(alias)
+        val state = client.indices().get { it.index(concrete) }.awaitElasticsearch().indices()[concrete]
+        state != null && alias !in state.aliases()
+    } catch (failure: ElasticsearchException) {
+        if (ElasticsearchFailures.isIndexNotFound(failure)) false else throw failure
     }
 
     /**
@@ -368,6 +385,13 @@ internal class ElasticsearchIndices(
             "The Elasticsearch index [$alias] is a concrete index, not the alias Wow writes through. It holds " +
                 "nothing the log does not. Delete it and $REBUILD: ddl auto then creates [${concreteOf(alias)}] " +
                 "behind the alias [$alias]."
+
+        /** Why [alias] is refused when the index of its pair stands without it, and what to do with that index. */
+        fun detachedIndex(alias: String): String =
+            "The Elasticsearch index [${concreteOf(alias)}] exists without its write alias [$alias], and Wow writes " +
+                "only through the alias: a write created the index again after it was deleted, or the alias was " +
+                "removed. It holds nothing the log does not. Inspect [${concreteOf(alias)}], delete it and " +
+                "$REBUILD, then restart with ddl: auto, which creates it again behind the alias [$alias]."
 
         /** How an index that was deleted is filled again: not by the generation its checkpoints or record are of. */
         const val REBUILD =

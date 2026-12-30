@@ -57,13 +57,13 @@
 - 守住：`SnapshotFilterCases` `ElasticsearchScheduleBindingsTest` `ElasticsearchScheduleStorageAndQueryTest`
 - 来历：#10752、#10753
 
-### 一个索引的重写只跑一个任务，节点靠 `_meta` 里的认领分工
+### 一个索引的重写由一个节点分页跑，靠 `_meta` 里的认领分工
 
-滚动发布时各节点加载新 schema 若各自重写，限速会按节点数翻倍。欠重写的字段、`covers` 与任务记在索引 `_meta`，谁都能跟踪和销账：启动前写认领等 2 秒，三分钟未续由别节点接手，分页每分钟续一次；`_meta` 整块替换可能偶发双任务（只费时）。欠账期间查询答 `rebuilding`（`validate`/`none` 至多每 10 秒读 `_meta`）；分页跳过不合映射文档后不销账并释放认领，本节点与跟单节点不再重跑、答 `behind`，待文档重写或重建后由后续节点销账。
+各节点若各自重写，限速会按节点数翻倍。欠重写的字段与认领记在索引 `_meta`，谁都能销账：写认领等 2 秒才跑，每分钟续，三分钟未续由别节点从头接手；`_meta` 整块替换，偶发双跑只费时。每页带 `require_alias` 写别名，索引中途被删则下一页失败。欠账期间答 `rebuilding`；跳过不合映射的文档后不销账，本节点与跟单节点不重跑、答 `behind`，文档重写后由后来的节点销账。
 
-- 没取：仅放内存重启即忘；另建锁索引；跳过被拒文档后直接销账
-- 守住：`ElasticsearchRewriteCoordinationTest` `ElasticsearchMappingRewriteTest` `ElasticsearchRewritePagingTest`
-- 来历：#8958、#10755、#10373
+- 没取：服务端 `_update_by_query`，它不支持 `require_alias`，索引中途被删会重建出没有别名的 `--1`；只放内存；另建锁索引；跳过文档后销账
+- 守住：`ElasticsearchRewriteRemovedIndexTest` `ElasticsearchRewriteCoordinationTest` `ElasticsearchRewritePagingTest`
+- 来历：#8958、#10755、#10373、#11672
 
 ### 查询给写入让路：超出上限先短排，再拒绝
 

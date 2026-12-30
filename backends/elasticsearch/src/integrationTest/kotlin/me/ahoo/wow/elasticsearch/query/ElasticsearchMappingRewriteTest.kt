@@ -20,14 +20,12 @@ import ch.qos.logback.core.read.ListAppender
 import co.elastic.clients.elasticsearch.ElasticsearchAsyncClient
 import co.elastic.clients.elasticsearch._types.Refresh
 import co.elastic.clients.elasticsearch.core.BulkRequest
-import co.elastic.clients.elasticsearch.core.UpdateByQueryRequest
-import co.elastic.clients.elasticsearch.core.UpdateByQueryResponse
+import co.elastic.clients.elasticsearch.core.OpenPointInTimeRequest
 import co.elastic.clients.elasticsearch.core.bulk.BulkOperation
 import co.elastic.clients.elasticsearch.indices.PutMappingRequest
 import co.elastic.clients.json.JsonpUtils
 import co.elastic.clients.json.jackson.JacksonJsonpMapper
 import io.mockk.every
-import io.mockk.mockk
 import io.mockk.spyk
 import io.mockk.verify
 import kotlinx.coroutines.Dispatchers
@@ -63,8 +61,8 @@ import kotlin.time.TestTimeSource
 /**
  * Once a payload field is mapped on an index that holds documents, every document written before the mapping is
  * found by it (#8953), on the container the module's tests use. The index refreshes only when the store or the test
- * asks: a document written just before the mapping is in no refresh until one is made. The looks at the rewrite's task
- * run on a clock the test moves; the rewrite's end is waited for on the index's state, never on a time.
+ * asks: a document written just before the mapping is in no refresh until one is made. The looks at the rewrite run on
+ * a clock the test moves; the rewrite's end is waited for on the index's state, never on a time.
  */
 class ElasticsearchMappingRewriteTest {
     private val index = "it_mapped_" + UUID.randomUUID().toString().replace("-", "").take(SUFFIX)
@@ -103,16 +101,16 @@ class ElasticsearchMappingRewriteTest {
         error("The rewrite record of [$index] did not come to what the row waits for.")
     }
 
-    /** An index whose `state` is not mapped dynamically, refreshed only when asked: A refreshed, B written after. */
+    /** A pair whose `state` is not mapped dynamically, refreshed only when asked: A refreshed, B written after. */
     private fun twoDocuments() {
         val client = ElasticsearchFixture.client
         client.indices().create {
-            it.index(index).withJson(
+            it.index(ElasticsearchIndices.concreteOf(index)).withJson(
                 StringReader(
                     """{"settings":{"refresh_interval":"-1","number_of_replicas":0},""" +
                         """"mappings":{"properties":{"state":{"type":"object","dynamic":false}}}}""",
                 ),
-            )
+            ).aliases(index) { alias -> alias.isWriteIndex(true) }
         }.get()
         write("a", "A")
         client.indices().refresh { it.index(index) }.get()
@@ -160,7 +158,7 @@ class ElasticsearchMappingRewriteTest {
     fun `a rewrite that did not start runs at a later look, and the documents are found`(): Unit = runBlocking {
         twoDocuments()
         val client = spyk(ElasticsearchFixture.client)
-        every { client.updateByQuery(any<UpdateByQueryRequest>()) } returns
+        every { client.openPointInTime(any<OpenPointInTimeRequest>()) } returns
             CompletableFuture.failedFuture(IOException("no connection")) andThenAnswer { callOriginal() }
         val mappings = mappings(client)
 
@@ -174,14 +172,12 @@ class ElasticsearchMappingRewriteTest {
     }
 
     @Test
-    fun `a rewrite whose task is gone runs again, and the documents are found`(): Unit = runBlocking {
+    fun `a page of a rewrite that is lost is written again in the same run, and the documents are found`(): Unit = runBlocking {
         twoDocuments()
         val client = spyk(ElasticsearchFixture.client)
-        val node = ElasticsearchFixture.client.nodes().info().get().nodes().keys.first()
-        // Started as a task the cluster never ran: as one lost with its node, nothing indexed again.
-        val lost = mockk<UpdateByQueryResponse> { every { task() } returns "$node:$LOST" }
-        every { client.updateByQuery(any<UpdateByQueryRequest>()) } returns
-            CompletableFuture.completedFuture(lost) andThenAnswer { callOriginal() }
+        // Read, and not written: nothing of the page is indexed again.
+        every { client.bulk(any<BulkRequest>()) } returns
+            CompletableFuture.failedFuture(IOException("connection reset")) andThenAnswer { callOriginal() }
         val mappings = mappings(client)
 
         mappings.manage(index, schema)
@@ -189,7 +185,8 @@ class ElasticsearchMappingRewriteTest {
 
         found("A").assert().isEqualTo(1L)
         found("B").assert().isEqualTo(1L)
-        verify(exactly = 2) { client.updateByQuery(any<UpdateByQueryRequest>()) }
+        verify(exactly = 2) { client.bulk(any<BulkRequest>()) }
+        verify(exactly = 1) { client.openPointInTime(any<OpenPointInTimeRequest>()) }
     }
 
     @Test
@@ -230,7 +227,7 @@ class ElasticsearchMappingRewriteTest {
         val other = mappings(client)
         other.manage(index, schema).created.assert().isEmpty()
         other.owes(index).assert().isFalse()
-        verify(exactly = 1) { client.updateByQuery(any<UpdateByQueryRequest>()) }
+        verify(exactly = 1) { client.openPointInTime(any<OpenPointInTimeRequest>()) }
     }
 
     @Test
@@ -303,12 +300,12 @@ class ElasticsearchMappingRewriteTest {
 
         // Node 1 maps state.name, persists _meta.wow_rewrite alongside wow_index/wow_format, and fails before rewriting.
         val failingClient = spyk(client)
-        every { failingClient.updateByQuery(any<UpdateByQueryRequest>()) } returns
+        every { failingClient.openPointInTime(any<OpenPointInTimeRequest>()) } returns
             CompletableFuture.failedFuture(IOException("node stopping"))
         val node1 = mappings(failingClient)
         node1.manage(index, schema).created.assert().containsExactly("state.name")
         node1.owes(index).assert().isTrue()
-        // It stopped between its claim on the run and the run's start: the claim is all it leaves.
+        // It stopped between its claim on the run and the run's first page: the claim is all it leaves.
         recorded { it?.claim != null }?.covers.assert().isEqualTo(listOf("state.name"))
         found("A").assert().isEqualTo(0L)
         found("B").assert().isEqualTo(0L)
@@ -347,7 +344,7 @@ class ElasticsearchMappingRewriteTest {
         val node3 = mappings(spyClient)
         node3.manage(index, schema).created.assert().isEmpty()
         node3.owes(index).assert().isFalse()
-        verify(exactly = 0) { spyClient.updateByQuery(any<UpdateByQueryRequest>()) }
+        verify(exactly = 0) { spyClient.openPointInTime(any<OpenPointInTimeRequest>()) }
     }
 
     @Test
@@ -362,7 +359,7 @@ class ElasticsearchMappingRewriteTest {
         // Node A maps state.name; its first putMapping is held until Node B has mapped state.other and "stopped".
         val nodeA = mappings(clientHoldingFirstPutFor(client, "state.name", aPutInFlight, releaseA))
         val clientB = spyk(client)
-        every { clientB.updateByQuery(any<UpdateByQueryRequest>()) } returns
+        every { clientB.openPointInTime(any<OpenPointInTimeRequest>()) } returns
             CompletableFuture.failedFuture(IOException("node B stopped"))
         val nodeB = mappings(clientB)
 
@@ -411,14 +408,14 @@ class ElasticsearchMappingRewriteTest {
             logger.detachAppender(appender)
         }
 
-        // Every valid document — including those past the aborted first _update_by_query batch — is indexed.
+        // Every valid document is indexed, those past the page that held a refused one among them.
         found("first").assert().isEqualTo(1L)
         found("middle").assert().isEqualTo((REFUSED_TOTAL - 4).toLong())
         found("last").assert().isEqualTo(1L)
 
         // Debt still stands in _meta.wow_rewrite (without a stale claim) and status is behind (#10373).
         mappings.owes(index).assert().isTrue()
-        mappings.freshness(index)!!.freshness.assert().isEqualTo(ReadFreshness.BEHIND)
+        checkNotNull(mappings.freshness(index)).freshness.assert().isEqualTo(ReadFreshness.BEHIND)
         assertLayoutRewriteMeta(indices, RewriteMeta(listOf("state.name")))
 
         val errors = appender.list.filter { it.level == Level.ERROR }.map { it.formattedMessage }
@@ -474,8 +471,8 @@ class ElasticsearchMappingRewriteTest {
         client.indices().putSettings {
             it.index(index).withJson(StringReader("""{"index":{"refresh_interval":"-1"}}"""))
         }.get()
-        // Seed >1,000 documents (exceeding _update_by_query's 1,000-doc scroll batch) with two malformed docs whose
-        // state.name is an object instead of a string: _update_by_query aborts at batch 1 and never reaches the tail.
+        // Several pages of documents, two of them malformed, in the first page and in the last: their state.name is an
+        // object instead of a string, which Elasticsearch refuses once the field is mapped.
         val nodes = JsonNodeFactory.instance
         val operations = (0 until total).map { i ->
             val id = "doc-%04d".format(i)
@@ -577,7 +574,6 @@ class ElasticsearchMappingRewriteTest {
     private companion object {
         const val SUFFIX = 12
         const val MAX_LOOKS = 600
-        const val LOST = 999_999_999
         const val REFUSED_TOTAL = 1_050
         val LOOK_PAUSE = 50.milliseconds
     }

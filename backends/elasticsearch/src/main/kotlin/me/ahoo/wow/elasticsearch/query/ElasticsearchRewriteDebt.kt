@@ -55,32 +55,16 @@ internal class RewriteDebt(
     /** The attempts that failed; the hold orders its holders. */
     private var failures = 0
 
-    /** The task this node follows, as the index recorded it, or as this node started it. */
-    var task: String? = null
-        private set
-
-    /** The fields [task] covers. */
-    var covers: List<String> = emptyList()
-        private set
-
-    /** Whether this node started [task]. */
-    var started: Boolean = false
-        private set
-
-    /** Whether a task stopped at a document that does not fit the mapping: the next run goes in pages (#8959). */
-    var refused: Boolean = false
-        private set
-
     /**
-     * Fields covered by another node's paged rewrite that this node saw follow a refused task or renew its claim
-     * (#10373): if that claim clears leaving the same fields with neither task nor claim, that peer finished with
-     * refused documents and this node holds at `behind` instead of running another pass.
+     * The fields another node's claim, the last this node [observe]d, covers (#10373): a claim that clears and leaves
+     * the same fields owed, with no run, is of a node that finished with refused documents, so this node holds at
+     * `behind` instead of running another pass.
      */
     var peerRefusedCovers: List<String> = emptyList()
         private set
 
     /**
-     * Whether a paged rewrite on this node completed while skipping refused documents (#10373): the debt stays in
+     * Whether a rewrite, this node's or a peer's, ended while skipping refused documents (#10373): the debt stays in
      * `_meta` and queries report `behind` ([me.ahoo.wow.api.read.FreshnessSignal.HELD]), while this node runs no
      * further rewrite and only re-reads `_meta` at most once each [FOLLOW_INTERVAL] to clear if another node did.
      */
@@ -120,47 +104,13 @@ internal class RewriteDebt(
         wait = FOLLOW_INTERVAL
     }
 
-    /** The index records [task], which runs for [covers]. */
-    fun follow(task: String, covers: List<String>) {
-        if (this.task != task) {
-            started = false
-            refused = false
-            peerRefusedCovers = emptyList()
-        }
-        this.task = task
-        this.covers = covers
-        standBy()
+    /** The node whose run this one observed stopped, and this one takes it over: that run ended on no refusal. */
+    fun takeOver() {
+        peerRefusedCovers = emptyList()
     }
 
-    /** This node started [task] for [covers]. */
-    fun start(task: String, covers: List<String>) {
-        follow(task, covers)
-        started = true
-    }
-
-    /** The task this node followed is over. */
-    fun forget() {
-        task = null
-        covers = emptyList()
-        started = false
-    }
-
-    /** The task this node followed stopped at a document that does not fit the mapping. */
-    fun refuse() {
-        forget()
-        refused = true
-    }
-
-    /** Another node is running paged rewrites for [covers] after a refused task (#10373). */
-    fun watchPeerPages(covers: List<String>) {
-        forget()
-        peerRefusedCovers = covers
-    }
-
-    /** A paged rewrite on this node skipped refused documents: keep the debt owed and report `behind` (#10373). */
+    /** A rewrite skipped refused documents: keep the debt owed and report `behind` (#10373). */
     fun markHeld() {
-        forget()
-        refused = false
         peerRefusedCovers = emptyList()
         settling = null
         held = true
@@ -170,10 +120,8 @@ internal class RewriteDebt(
     /** The index records what it still owes without the fields whose rewrite ended: a new rewrite, not failed yet. */
     fun settled() {
         settling = null
-        refused = false
         peerRefusedCovers = emptyList()
         failures = 0
-        forget()
     }
 
     /** An attempt failed: the next look is due after the back-off it answers. */
@@ -190,16 +138,16 @@ internal class RewriteDebt(
     /** Whether this node wrote [claim], for this debt: no other node acts under it. */
     fun owns(claim: String?): Boolean = claim != null && claim.startsWith(owner)
 
-    /** How long, on this node's own clock, the index has recorded another node's [claim] unchanged. */
-    fun observe(claim: String, covers: List<String>): Duration {
+    /**
+     * How long, on this node's own clock, the index has recorded the run [record] names, another node's, unchanged.
+     * Only a claim is remembered in [peerRefusedCovers]: a task an earlier version recorded is taken off the record
+     * however it ended, so that its going says nothing of refused documents.
+     */
+    fun observe(record: RewriteMeta): Duration {
         standBy()
-        if (observed != claim) {
-            val previous = observed
-            // Only paged rewrites renew a claim under the same owner prefix; record its covers if observed renewing.
-            if (previous != null && previous.substringBefore(':') == claim.substringBefore(':') && covers.isNotEmpty()) {
-                peerRefusedCovers = covers
-            }
-            observed = claim
+        peerRefusedCovers = if (record.claim == null) emptyList() else record.covers
+        if (observed != record.run) {
+            observed = record.run
             observedAt = time.markNow()
         }
         return observedAt.elapsedNow()

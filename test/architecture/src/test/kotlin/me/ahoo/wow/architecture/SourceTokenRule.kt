@@ -128,11 +128,26 @@ object SourceTokenRules {
         forbidden = listOf("getAnnotationsByType"),
     )
 
+    /**
+     * No document is written by a request the server carries out over a whole index (#11672): `_update_by_query` takes
+     * no `require_alias` and writes each document back to the concrete index it read it from, so an index deleted under
+     * it is created again, without its alias, and `_reindex` leaves such a write to a task no node holds. A rewrite
+     * runs on a node instead, a page at a time through the alias (`ElasticsearchPagedRewrite`). The option
+     * `reindex-requests-per-second` only sets its rate.
+     */
+    val ELASTICSEARCH_NO_BY_QUERY_REWRITE = SourceTokenRule(
+        name = "wow-elasticsearch rewrites no index by _update_by_query or _reindex",
+        modules = listOf(ArchitectureRules.ELASTICSEARCH.dir),
+        forbidden = listOf("updateByQuery", "reindex"),
+        allowed = Regex("reindex-requests-per-second"),
+    )
+
     val ALL = listOf(
         HTTP_DECIDES_NO_READ_SCOPE,
         CORE_NAMES_NO_HOST,
         BACKENDS_BRANCH_NO_DDL_MODE,
         NO_WRITER_PRODUCES_UNKNOWN,
         COMPILER_READS_NO_ANNOTATION_PROXY,
+        ELASTICSEARCH_NO_BY_QUERY_REWRITE,
     )
 }

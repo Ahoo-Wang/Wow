@@ -129,7 +129,7 @@ internal class ElasticsearchStoreProvider : StoreProvider {
             ElasticsearchNames(config.settings.option(INDEX_PREFIX).orEmpty()),
             config.settings.option(REFRESH).refresh,
             queryRestClient = queryClient?.takeIf { it !== restClient },
-            // 0 is Wow's "no bound", as every bound's; Elasticsearch's own is -1 (`requests_per_second`).
+            // 0 is Wow's "no bound", as every bound's.
             rewriteRate = if (rewriteRate == 0) UNLIMITED_RATE else rewriteRate,
             operationTimeout = operationTimeout,
             sinkProcessor = ElasticsearchEventSinks.processorOf(generation),
@@ -194,7 +194,7 @@ internal class ElasticsearchStoreProvider : StoreProvider {
             1,
         ).perInstance()
 
-        /** Elasticsearch's `requests_per_second` of a rewrite without a limit. */
+        /** The rate of a rewrite without a limit ([ElasticsearchStateMappings]). */
         private const val UNLIMITED_RATE = -1
 
         /** The option bounding each of the store's requests. */

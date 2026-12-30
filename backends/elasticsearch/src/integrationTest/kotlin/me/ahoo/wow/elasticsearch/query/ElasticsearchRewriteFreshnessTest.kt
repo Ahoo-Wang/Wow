@@ -14,7 +14,7 @@
 package me.ahoo.wow.elasticsearch.query
 
 import co.elastic.clients.elasticsearch.ElasticsearchAsyncClient
-import co.elastic.clients.elasticsearch.core.UpdateByQueryRequest
+import co.elastic.clients.elasticsearch.core.BulkRequest
 import io.mockk.every
 import io.mockk.spyk
 import io.mockk.verify
@@ -60,7 +60,6 @@ import me.ahoo.wow.spi.snapshot.SnapshotRecord
 import me.ahoo.wow.spi.state.StateEventPayload
 import me.ahoo.wow.spi.state.StateEventRecord
 import org.junit.jupiter.api.Test
-import java.io.IOException
 import java.util.concurrent.CompletableFuture
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
@@ -68,9 +67,9 @@ import kotlin.time.TestTimeSource
 
 /**
  * Verifies #10373 end-to-end against live Elasticsearch for both snapshot and events indices:
- * - While a newly mapped field owes a rewrite (held back as in `ElasticsearchMappingRewriteTest`), queries by that
- *   field miss earlier documents and report `rebuilding` (`FreshnessSignal.REBUILDING`), as do queries not naming the
- *   field, from the very first query after schema load.
+ * - While a newly mapped field owes a rewrite (its first run fails), queries by that field miss earlier documents and
+ *   report `rebuilding` (`FreshnessSignal.REBUILDING`), as do queries not naming the field, from the very first query
+ *   after schema load.
  * - A second store under `ddl: validate` (and a third under `ddl: none`) never starts a rewrite, reports `rebuilding`
  *   while `_meta.wow_rewrite` stands, and stops reporting `rebuilding` after its background mapping check once the
  *   rewrite has ended.
@@ -126,8 +125,8 @@ class ElasticsearchRewriteFreshnessTest {
             .isEqualTo(emptyList<String>() to ReadFreshness.REBUILDING)
         queryWithFreshness(noneGateway, byNewField).assert()
             .isEqualTo(emptyList<String>() to ReadFreshness.REBUILDING)
-        verify(exactly = 0) { validateClient.updateByQuery(any<UpdateByQueryRequest>()) }
-        verify(exactly = 0) { noneClient.updateByQuery(any<UpdateByQueryRequest>()) }
+        verify(exactly = 0) { validateClient.bulk(any<BulkRequest>()) }
+        verify(exactly = 0) { noneClient.bulk(any<BulkRequest>()) }
 
         // Let the auto store run and finish the rewrite: document is found immediately once rebuilding clears (#10373).
         waitUntilCleared(autoGateway, byNewField, autoTime).assert()
@@ -143,8 +142,8 @@ class ElasticsearchRewriteFreshnessTest {
             .isEqualTo(listOf("early") to ReadFreshness.CURRENT)
         waitUntilCleared(noneGateway, byNewField, noneTime).assert()
             .isEqualTo(listOf("early") to ReadFreshness.CURRENT)
-        verify(exactly = 0) { validateClient.updateByQuery(any<UpdateByQueryRequest>()) }
-        verify(exactly = 0) { noneClient.updateByQuery(any<UpdateByQueryRequest>()) }
+        verify(exactly = 0) { validateClient.bulk(any<BulkRequest>()) }
+        verify(exactly = 0) { noneClient.bulk(any<BulkRequest>()) }
     }
 
     private suspend fun seedSnapshot(index: String) {
@@ -255,10 +254,14 @@ class ElasticsearchRewriteFreshnessTest {
         ),
     )
 
+    /**
+     * A client whose first page of a rewrite is not written; a query writes none. The failure is no transient one, which
+     * the page would be written again for: it ends the run, and the next waits for the clock.
+     */
     private fun heldBackClient(): ElasticsearchAsyncClient {
         val spy = spyk(ElasticsearchFixture.client)
-        every { spy.updateByQuery(any<UpdateByQueryRequest>()) } returns
-            CompletableFuture.failedFuture(IOException("held back")) andThenAnswer { callOriginal() }
+        every { spy.bulk(any<BulkRequest>()) } returns
+            CompletableFuture.failedFuture(IllegalStateException("held back")) andThenAnswer { callOriginal() }
         return spy
     }
 

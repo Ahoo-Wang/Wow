@@ -4,7 +4,7 @@
 
 | 结构 | 走哪里 | 格式号记在 |
 |---|---|---|
-| `EventStreamRecord` 与 `Transport`；`SnapshotRecord` | 日志；快照 | 各存储 `wow_format`（每表一条）；Elasticsearch 在 `_meta`，同层 `wow_rewrite` 记 `{fields, covers, task|claim}`，无欠不写（[05](05-queries.md)） |
+| `EventStreamRecord` 与 `Transport`；`SnapshotRecord` | 日志；快照 | 各存储 `wow_format`（每表一条）；Elasticsearch 在 `_meta`，同层 `wow_rewrite` 记 `{fields, covers, claim}`，无欠不写；候选版写的 `task` 只读不写（[05](05-queries.md)） |
 | `StateEventRecord`、`CommandWire`、回执 | Kafka，都装在 `Envelope` 里；转发给属主的 `CommandWire` 装在 `ForwardCommand` 里 | 信封；转发的看 `ForwardCommand.FORMAT` |
 | `CommandResult` | HTTP、SSE、等待信号、转发的答复、成功的回执 | 自己带 |
 | `ForwardCommand`、`ForwardReply`、`WaitSignal`、`ClusterMembers`、`ParkedNotification` | 内部端口；`WaitSignal` 与 `ClusterMembers` 也跨服务 | 自己带 |

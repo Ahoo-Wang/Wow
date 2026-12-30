@@ -13,7 +13,6 @@
 
 package me.ahoo.wow.elasticsearch.query
 
-import co.elastic.clients.elasticsearch.ElasticsearchAsyncClient
 import co.elastic.clients.elasticsearch._types.ElasticsearchException
 import io.github.oshai.kotlinlogging.KotlinLogging
 import kotlinx.coroutines.CancellationException
@@ -22,7 +21,6 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import me.ahoo.wow.api.read.FreshnessSignal
 import me.ahoo.wow.elasticsearch.ElasticsearchFailures
-import me.ahoo.wow.elasticsearch.awaitElasticsearch
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.minutes
@@ -33,51 +31,48 @@ import kotlin.time.TimeSource
  * The rewrites of earlier documents the indices owe once a payload field was mapped on them
  * ([ElasticsearchStateMappings.manage]), until one run of each has ended clean (#8953). Every node that loads the
  * schema follows the same run, which the index itself records ([RewriteMeta], #10755): however many nodes start, one
- * task runs, at the rate one task is given.
+ * of them rewrites the index, in pages ([ElasticsearchPagedRewrite]), at the rate one rewrite is given.
  *
  * What a node does at a look depends on what the index records then:
- * - **nothing**: the rewrite is done, by whichever node; the debt is dropped.
- * - **a task**: it is followed. Any node that finds it ended clean settles it: the fields it covered are owed no more,
- *   and a field mapped while it ran gets a run of its own. One that failed, was cancelled, timed out or is gone is
- *   taken off the record, and runs again after a back-off. One that stopped at a document that does not fit the
- *   mapping goes on in pages, which skip such documents (#8959).
- * - **a claim of another node**: that node is about to start a task, or rewrites the index in pages and renews its
- *   claim as it goes. A claim that stays the same for `staleClaimTimeout`, on the clock of the node that looks, is one
- *   whose node stopped: it is taken over.
- * - **neither**: the node claims the run, waits `claimWait`, and starts the task only when its claim still stands.
+ * - **nothing**: the rewrite is done, by whichever node, or the index is gone; the debt is dropped.
+ * - **the run of another node**: a claim, which that node renews as it goes, or the task a 10.0 release candidate
+ *   started. One that stays the same for `staleClaimTimeout`, on the clock of the node that looks, is taken over: its
+ *   node stopped, and the run starts again from the first page.
+ * - **no run, where the last look saw another node's claim on the same fields**: that node finished and skipped
+ *   documents that do not fit the mapping (#8959). No run changes that, so this node reports `behind` and runs none.
+ * - **no run**: the node claims it, waits `claimWait`, and rewrites the index only when its claim still stands. It
+ *   settles the fields the run covered; a field mapped meanwhile gets a run of its own.
  *
  * Elasticsearch replaces a mapping's `_meta` whole and compares nothing, so the claim narrows the race between nodes
- * and does not close it: a write held up for longer than the wait can still start a second task. That costs time, never
- * a document: each task indexes the documents again as they are.
+ * and does not close it: a write held up for longer than the wait can still let a second node start, until the renewal
+ * of one of them finds the other's claim. That costs time, never a document: each run indexes the documents again as
+ * they are.
  *
  * A look runs apart from the schema load or the query that asks for it, and holds up neither. [follow], which each
  * query of the index calls, looks at most once each [RewriteDebt.FOLLOW_INTERVAL]; nothing looks while no query comes:
  * the queries are what need the rewrite.
  */
 internal class ElasticsearchRewrites(
-    private val client: ElasticsearchAsyncClient,
-    /** Starts the rewrite of [index]'s documents for the fields named, in the background: its task's id. */
-    private val rewrite: suspend (index: String, fields: List<String>) -> String,
+    /**
+     * Rewrites the earlier documents of the index in pages, skipping documents refused with HTTP 400 so every other
+     * document is indexed (#8959), and stops before a page or a retry once `onPage` answers that it is no longer this
+     * node's to run ([ElasticsearchPagedRewrite.rewrite]).
+     */
+    private val rewrite: suspend (index: String, onPage: suspend () -> Boolean) -> PagedRewriteResult,
     /** What the indices record of the rewrites they owe, which the nodes share. */
     private val records: RewriteRecords,
-    /**
-     * Rewrites [index]'s earlier documents in pages, skipping documents refused with HTTP 400 so every other document
-     * is indexed (#8959), and stops before a page once [onPage] answers that it is no longer this node's to run.
-     */
-    private val rewritePaged: suspend (index: String, onPage: suspend () -> Boolean) -> PagedRewriteResult,
-    /** Where the looks run. Each launch is one look, bounded by the client's own timeouts; none is a loop. */
+    /** Where the looks run. Each launch is one look, which ends with the rewrite it runs, if any; none is a loop. */
     private val scope: CoroutineScope,
     private val timeSource: TimeSource = TimeSource.Monotonic,
     /** Waits out a claim; a test passes one that does not wait. */
     private val pause: suspend (Duration) -> Unit = { delay(it) },
     /** How long a claim must stand before its node acts on it: longer than a write of another node is under way. */
     private val claimWait: Duration = DEFAULT_CLAIM_WAIT,
-    /** How long another node's claim may stay unchanged before its node is taken for stopped. */
+    /** How long the run of another node may stay unchanged before that node is taken for stopped. */
     private val staleClaimTimeout: Duration = DEFAULT_STALE_CLAIM_TIMEOUT,
-    /** How often a rewrite in pages renews its claim: several times within [staleClaimTimeout]. */
-    private val pagedHeartbeatInterval: Duration = DEFAULT_PAGED_HEARTBEAT,
+    /** How often a rewrite renews its claim: several times within [staleClaimTimeout]. */
+    private val heartbeatInterval: Duration = DEFAULT_HEARTBEAT,
 ) {
-    private val outcomes = ElasticsearchRewriteOutcomes(client)
     private val owed = ConcurrentHashMap<String, RewriteDebt>()
     private val observed = ObservedRewrites(records, scope, timeSource)
 
@@ -86,7 +81,7 @@ internal class ElasticsearchRewrites(
 
     /**
      * Current freshness signal for [index], read from in-memory state only (#10373):
-     * - [FreshnessSignal.HELD] (`behind`) after a paged rewrite on this node skipped refused documents;
+     * - [FreshnessSignal.HELD] (`behind`) after a rewrite skipped refused documents;
      * - [FreshnessSignal.REBUILDING] while this node follows or observes an unfinished rewrite;
      * - `null` when no rewrite is owed or observed.
      */
@@ -190,35 +185,40 @@ internal class ElasticsearchRewrites(
     @Suppress("TooGenericExceptionCaught") // Whatever fails a look leaves the rewrite owed, for a later look.
     private suspend fun look(index: String, debt: RewriteDebt) {
         try {
-            if (debt.held) {
-                val record = records.read(index) ?: return drop(index, debt)
-                if (debt.owns(record.claim)) {
-                    records.change(index) { if (debt.owns(it.claim)) it.stopped() else it }
-                }
-                debt.standBy()
-                return
-            }
-            // Only the record is left to change of a run that ended: it is not run, nor read, again.
-            debt.settling?.let { return settle(index, debt, it) }
-            val record = recorded(index, debt) ?: return drop(index, debt)
-            val task = record.task ?: debt.task
-            if (task == null) proceed(index, debt, record) else lookAt(task, index, debt, record)
+            advance(index, debt)
         } catch (failure: CancellationException) {
             throw failure
-        } catch (failure: TaskReadForbiddenException) {
-            logLookFailure(index, debt, failure.cause ?: failure, " (check the cluster privilege monitor)")
         } catch (failure: Exception) {
-            logLookFailure(index, debt, failure, "")
+            val wait = debt.backOff()
+            log.warn(failure) {
+                "Elasticsearch index [$index]: the rewrite of its earlier documents for ${debt.fields} failed " +
+                    "($failure); it stays owed, and is looked at again in $wait, at a query of the index."
+            }
         }
     }
 
-    private fun logLookFailure(index: String, debt: RewriteDebt, failure: Throwable, hint: String) {
-        val wait = debt.backOff()
-        log.warn(failure) {
-            "Elasticsearch index [$index]: the look at the rewrite of its earlier documents for ${debt.fields} " +
-                "failed ($failure)$hint; the rewrite stays owed, and is looked at again in $wait, at a query of " +
-                "the index."
+    /** Takes the rewrite [index] owes as far as it goes now; an index deleted under it owes nothing any more. */
+    private suspend fun advance(index: String, debt: RewriteDebt) {
+        try {
+            if (debt.held) return standHeld(index, debt)
+            // Only the record is left to change of a run that ended: it is not run again.
+            debt.settling?.let { return settle(index, debt, it) }
+            val record = recorded(index, debt) ?: return drop(index, debt)
+            proceed(index, debt, record)
+        } catch (failure: ElasticsearchException) {
+            // Deleted, or its alias removed, while a run was under way (#11672): nothing is left to index again. A page
+            // read then fails with a type of its own, its point in time gone with the index, so the index is asked.
+            val missing = ElasticsearchFailures.hasStatus(failure, ElasticsearchFailures.NOT_FOUND)
+            if (!missing || records.read(index) != null) throw failure
+            drop(index, debt)
         }
+    }
+
+    /** A rewrite held behind refused documents runs no more here: only whether [index] still owes it is read. */
+    private suspend fun standHeld(index: String, debt: RewriteDebt) {
+        val record = records.read(index) ?: return drop(index, debt)
+        if (debt.owns(record.claim)) records.change(index) { if (debt.owns(it.claim)) it.stopped() else it }
+        debt.standBy()
     }
 
     /**
@@ -231,84 +231,6 @@ internal class ElasticsearchRewrites(
         val whole = if (dropped.isEmpty()) record else records.owe(index, dropped)
         debt.expected = emptyList()
         return whole
-    }
-
-    /**
-     * Looks at [task]: the one [record] names, or else the one this node followed last, which a write of another node
-     * took off the record. While that one runs it is put back, so that no other is started beside it.
-     */
-    private suspend fun lookAt(task: String, index: String, debt: RewriteDebt, record: RewriteMeta) {
-        val named = record.task != null
-        if (named) adopt(index, debt, record)
-        val outcome = readOutcome(task)
-        when {
-            outcome is RewriteOutcome.Unclean -> retry(index, debt, task, outcome.why)
-            outcome is RewriteOutcome.Running -> if (!named) publish(index, debt, task, debt.covers)
-            !named -> afterPeerHandled(outcome, index, debt, record)
-            outcome is RewriteOutcome.Refused -> {
-                log.warn {
-                    "Elasticsearch index [$index]: the rewrite of its earlier documents for ${record.covers} " +
-                        "${outcome.why}; continuing with a paged rewrite that skips documents whose values do not " +
-                        "fit the mapping."
-                }
-                debt.refuse()
-                page(index, debt, record)
-            }
-            else -> {
-                refreshIndex(index)
-                log.info { "Elasticsearch index [$index] indexed its earlier documents again for ${record.covers}." }
-                settle(index, debt, record.covers)
-            }
-        }
-    }
-
-    /** Follows up after a task no longer named in [record] ended: avoids re-running a peer's refused paged pass (#10373). */
-    private suspend fun afterPeerHandled(
-        outcome: RewriteOutcome,
-        index: String,
-        debt: RewriteDebt,
-        record: RewriteMeta,
-    ) {
-        if (outcome is RewriteOutcome.Refused) {
-            if (record.claim == null && debt.covers.containsAll(record.fields)) {
-                debt.markHeld()
-                return
-            }
-            if (record.claim != null) {
-                debt.watchPeerPages(record.covers)
-                proceed(index, debt, record)
-                return
-            }
-        }
-        debt.forget()
-        proceed(index, debt, record)
-    }
-
-    @Suppress("TooGenericExceptionCaught") // Task-read 403 is distinguished from index-write 403 for operator guidance.
-    private suspend fun readOutcome(task: String): RewriteOutcome = try {
-        outcomes.of(task)
-    } catch (failure: CancellationException) {
-        throw failure
-    } catch (failure: Exception) {
-        if (ElasticsearchFailures.hasStatus(failure, ElasticsearchFailures.FORBIDDEN)) {
-            throw TaskReadForbiddenException(failure)
-        }
-        throw failure
-    }
-
-    /**
-     * [task] ended early or is gone: takes it off the record, unless another node recorded the next one already, and
-     * leaves the next run to a look after a back-off.
-     */
-    private suspend fun retry(index: String, debt: RewriteDebt, task: String, why: String) {
-        val covers = debt.covers
-        records.change(index) { if (it.task == task) it.stopped() else it }
-        debt.forget()
-        val wait = debt.backOff()
-        log.warn {
-            "Elasticsearch index [$index]: the rewrite of its earlier documents for $covers $why; it runs again in " +
-                "$wait, after a refresh, at a query of the index."
-        }
     }
 
     /**
@@ -327,144 +249,64 @@ internal class ElasticsearchRewrites(
         }
     }
 
-    /** No task is known to run: takes the next run, unless another node has, claims, or held it behind refusals. */
+    /** Takes the next run of what [record] owes, unless another node has it, or held it behind refusals. */
     private suspend fun proceed(index: String, debt: RewriteDebt, record: RewriteMeta) {
-        if (record.task != null) return adopt(index, debt, record)
-        val claim = record.claim
-        if (claim == null && debt.peerRefusedCovers.isNotEmpty() && debt.peerRefusedCovers.containsAll(record.fields)) {
-            debt.markHeld()
-            return
-        }
+        val run = record.run
+        if (run == null && debt.peerRefusedCovers.containsAll(record.fields)) return debt.markHeld()
         // A claim of this node is one it could not act on: no node acts under it, so it is not waited for.
-        if (claim != null && !debt.owns(claim)) {
-            val unchanged = debt.observe(claim, record.covers)
+        if (run != null && !debt.owns(run)) {
+            val unchanged = debt.observe(record)
             if (unchanged < staleClaimTimeout) return
             log.warn {
-                "Elasticsearch index [$index]: the node that claimed the rewrite of its earlier documents for " +
+                "Elasticsearch index [$index]: the run [$run] of the rewrite of its earlier documents for " +
                     "${record.covers} has not renewed its claim for $unchanged, and is taken for stopped; this node " +
                     "takes the rewrite over."
             }
+            debt.takeOver()
         }
-        if (debt.refused) page(index, debt, record) else start(index, debt, record)
+        page(index, debt, record)
     }
 
     /**
      * Claims the run of every field [index] owes, where the run [judged] names still stands, and waits: answers the
-     * record once the claim outlasted the wait. Null when another node has the run: then its move is awaited.
+     * record once the claim outlasted the wait. Null when another node has the run: then its move is awaited. A claim
+     * that went and left no other says nothing of why, so this node claims again at a later look: a second pass costs
+     * time, where holding would leave the index behind.
      */
     private suspend fun claim(index: String, debt: RewriteDebt, judged: RewriteMeta): RewriteMeta? {
         val token = debt.nextClaim()
         var standing = records.change(index) {
             // What was owed a moment ago still is: a field missing since was dropped by a write that read before it.
-            if (it.task == judged.task && it.claim == judged.claim) it.owing(judged.fields).claimed(token) else it
+            if (it.run == judged.run) it.owing(judged.fields).claimed(token) else it
         }
         if (standing?.claim == token) {
             pause(claimWait)
             standing = records.read(index)
             if (standing?.claim == token) return standing
         }
-        val theirs = standing?.claim
         when {
             standing == null -> drop(index, debt)
-            standing.task != null -> adopt(index, debt, standing)
-            theirs != null -> {
-                if (debt.refused) debt.watchPeerPages(standing.covers)
-                debt.observe(theirs, standing.covers)
-            }
-            debt.refused && judged.covers.containsAll(standing.fields) -> debt.markHeld()
-            else -> debt.standBy()
+            standing.run == null || debt.owns(standing.claim) -> debt.standBy()
+            else -> debt.observe(standing)
         }
         return null
-    }
-
-    /**
-     * Claims the run, refreshes [index], so the rewrite sees every document written before its mapping, and starts its
-     * task. One that does not start leaves its claim standing: this node starts it at a look after a back-off, or
-     * another node takes it over.
-     */
-    @Suppress("TooGenericExceptionCaught") // Whatever stops the rewrite's start leaves it owed.
-    private suspend fun start(index: String, debt: RewriteDebt, judged: RewriteMeta) {
-        val covers = (claim(index, debt, judged) ?: return).covers
-        val task = try {
-            refreshIndex(index)
-            rewrite(index, covers)
-        } catch (failure: CancellationException) {
-            throw failure
-        } catch (failure: Exception) {
-            val wait = debt.backOff()
-            log.warn(failure) {
-                "Elasticsearch index [$index] did not start the rewrite of its earlier documents for $covers " +
-                    "($failure); it runs again in $wait, after a refresh, at a query of the index."
-            }
-            return
-        }
-        debt.start(task, covers)
-        publish(index, debt, task, covers)
-    }
-
-    /** Refreshes [index] and fails if any shard copy failed to refresh. */
-    private suspend fun refreshIndex(index: String) {
-        val refresh = client.indices().refresh { it.index(index) }.awaitElasticsearch()
-        val failed = refresh.shards()?.failed()?.toInt() ?: 0
-        check(failed == 0) { "its refresh failed on $failed shard copies" }
-    }
-
-    /**
-     * Records [task], which runs for [covers], for every node to follow. It replaces a claim, this node's or one written
-     * late: a task that runs stands before a node that is about to start one, which then follows it. A task another
-     * node recorded meanwhile stands, and is followed.
-     */
-    private suspend fun publish(index: String, debt: RewriteDebt, task: String, covers: List<String>) {
-        repeat(MAX_RECORD_ATTEMPTS) {
-            val standing = records.change(index) { if (it.task == null) it.running(task, covers) else it }
-                ?: return drop(index, debt)
-            if (standing.task != null) return adopt(index, debt, standing)
-        }
-    }
-
-    /** Follows the task [record] names, in place of any other; it is looked at again after the interval. */
-    private suspend fun adopt(index: String, debt: RewriteDebt, record: RewriteMeta) {
-        val task = checkNotNull(record.task) { "The rewrite record of [$index] names no task." }
-        val before = debt.task
-        if (before != task) {
-            // Only warn of a duplicate when the task this node started is still running: if another node already
-            // settled it and started the follow-up release's task, there is nothing to cancel.
-            val duplicate = before != null && debt.started && isRunning(before)
-            if (duplicate) {
-                log.warn {
-                    "Elasticsearch index [$index] records the rewrite task [$task], not [$before], which this node " +
-                        "started: another node started one too. This node follows [$task]; both index the same " +
-                        "documents again as they are, so [$before] may be cancelled if it still runs."
-                }
-            } else {
-                log.info {
-                    "Elasticsearch index [$index]: following the task [$task], which indexes its earlier documents " +
-                        "again for ${record.covers}."
-                }
-            }
-        }
-        debt.follow(task, record.covers)
-    }
-
-    @Suppress("TooGenericExceptionCaught") // Cannot tell whether [task] still runs: err on advising to check it.
-    private suspend fun isRunning(task: String): Boolean = try {
-        outcomes.of(task) is RewriteOutcome.Running
-    } catch (failure: CancellationException) {
-        throw failure
-    } catch (_: Exception) {
-        true
     }
 
     /**
      * Claims the run and rewrites [index] in pages, renewing the claim between them, so that no other node starts one
      * while this one lives (#8959). When any document was refused, logs the skipped documents and leaves the debt in
      * `_meta` (releasing our claim) while marking this node's debt held so queries report `behind` and this node does
-     * not run it again (#10373). Otherwise settles the run. Stops where it is once its claim is gone.
+     * not run it again (#10373). Otherwise settles the run. Stops where it is once its claim is gone. A run that fails
+     * leaves its claim standing: this node runs it again at a look after a back-off, or another node takes it over.
      */
     private suspend fun page(index: String, debt: RewriteDebt, judged: RewriteMeta) {
         val covers = (claim(index, debt, judged) ?: return).covers
+        log.info {
+            "Elasticsearch index [$index] indexes its earlier documents again for $covers, in pages; a search of " +
+                "these fields misses them until that ends."
+        }
         val heartbeat = Heartbeat(index, debt)
-        val result = rewritePaged(index) { heartbeat.beat() }
+        val result = rewrite(index) { heartbeat.beat() }
         if (!result.completed) return debt.standBy()
         if (result.refusedCount > 0) {
             log.error {
@@ -479,7 +321,6 @@ internal class ElasticsearchRewrites(
             holdRefused(index, debt, covers)
             return
         }
-        refreshIndex(index)
         log.info {
             "Elasticsearch index [$index] indexed its earlier documents again for $covers in pages " +
                 "(${result.updated} updated)."
@@ -494,16 +335,16 @@ internal class ElasticsearchRewrites(
         records.change(index) { if (debt.owns(it.claim)) it.stopped() else it }
     }
 
-    /** The index records nothing owed: another node finished the rewrite, or the mapping never reached the index. */
+    /** The index records nothing owed: another node finished the rewrite, or the mapping or the index is not there. */
     private fun drop(index: String, debt: RewriteDebt) {
         if (!owed.remove(index, debt)) return
         log.info {
             "Elasticsearch index [$index] records no rewrite of its earlier documents for ${debt.fields} as owed: " +
-                "another node finished it, or their mapping is not on the index."
+                "another node finished it, or their mapping is not on the index, or the index was deleted."
         }
     }
 
-    /** The claim of a rewrite in pages, renewed as it goes. */
+    /** The claim of a rewrite, renewed as it goes. */
     private inner class Heartbeat(private val index: String, private val debt: RewriteDebt) {
         private var lastAttemptAt = timeSource.markNow()
         private var lastSucceededAt = lastAttemptAt
@@ -516,7 +357,7 @@ internal class ElasticsearchRewrites(
          */
         @Suppress("TooGenericExceptionCaught") // A single renewal glitch is tolerated while the claim is still fresh.
         suspend fun beat(): Boolean {
-            if (lastAttemptAt.elapsedNow() < pagedHeartbeatInterval) return true
+            if (lastAttemptAt.elapsedNow() < heartbeatInterval) return true
             val token = debt.nextClaim()
             lastAttemptAt = timeSource.markNow()
             val standing = try {
@@ -540,18 +381,12 @@ internal class ElasticsearchRewrites(
         }
     }
 
-    /** Signals a 403 specifically from reading a task via `tasks.get` (missing cluster privilege `monitor`). */
-    private class TaskReadForbiddenException(cause: Exception) : RuntimeException(cause)
-
     internal companion object {
         val DEFAULT_CLAIM_WAIT: Duration = 2.seconds
         val DEFAULT_STALE_CLAIM_TIMEOUT: Duration = 3.minutes
-        val DEFAULT_PAGED_HEARTBEAT: Duration = 1.minutes
+        private val DEFAULT_HEARTBEAT: Duration = 1.minutes
 
         private val CLIENT_ERROR_STATUS = 400..499
-
-        /** How often a task is recorded over claims other nodes wrote late, before the next look does it. */
-        private const val MAX_RECORD_ATTEMPTS = 3
 
         private val log = KotlinLogging.logger {}
     }

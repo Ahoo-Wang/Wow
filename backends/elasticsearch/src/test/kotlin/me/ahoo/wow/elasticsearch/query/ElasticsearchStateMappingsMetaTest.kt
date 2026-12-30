@@ -17,8 +17,6 @@ import co.elastic.clients.elasticsearch.ElasticsearchAsyncClient
 import co.elastic.clients.elasticsearch._types.ElasticsearchException
 import co.elastic.clients.elasticsearch._types.ErrorCause
 import co.elastic.clients.elasticsearch._types.ErrorResponse
-import co.elastic.clients.elasticsearch.core.UpdateByQueryRequest
-import co.elastic.clients.elasticsearch.core.UpdateByQueryResponse
 import co.elastic.clients.elasticsearch.indices.ElasticsearchIndicesAsyncClient
 import co.elastic.clients.elasticsearch.indices.GetIndicesSettingsRequest
 import co.elastic.clients.elasticsearch.indices.GetIndicesSettingsResponse
@@ -27,21 +25,15 @@ import co.elastic.clients.elasticsearch.indices.GetMappingResponse
 import co.elastic.clients.elasticsearch.indices.IndexState
 import co.elastic.clients.elasticsearch.indices.PutMappingRequest
 import co.elastic.clients.elasticsearch.indices.PutMappingResponse
-import co.elastic.clients.elasticsearch.indices.RefreshRequest
-import co.elastic.clients.elasticsearch.indices.RefreshResponse
 import co.elastic.clients.elasticsearch.indices.get_mapping.IndexMappingRecord
-import co.elastic.clients.elasticsearch.tasks.ElasticsearchTasksAsyncClient
-import co.elastic.clients.elasticsearch.tasks.GetTasksRequest
-import co.elastic.clients.elasticsearch.tasks.GetTasksResponse
-import co.elastic.clients.json.JsonData
 import co.elastic.clients.json.JsonpUtils
 import co.elastic.clients.json.jackson.JacksonJsonpMapper
-import co.elastic.clients.util.ObjectBuilder
 import io.mockk.every
 import io.mockk.mockk
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
@@ -60,7 +52,6 @@ import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
-import java.util.function.Function
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.TestTimeSource
 
@@ -73,8 +64,17 @@ class ElasticsearchStateMappingsMetaTest {
     private val jsonpMapper = JacksonJsonpMapper()
     private val time = TestTimeSource()
     private val puts = CopyOnWriteArrayList<JsonNode>()
-    private val rewritesStarted = CopyOnWriteArrayList<Unit>()
+
+    /** The rewrites of the index [mockClient] answers for. */
+    private val pages = EmptyPages()
+
+    /** The looks at the rewrites, of every node. */
+    private val looks = SupervisorJob()
+
+    @Volatile
     private var currentMappingJson: String? = null
+
+    @Volatile
     private var putAcknowledged = true
 
     private val schema = LogicalQuerySchema(
@@ -133,27 +133,14 @@ class ElasticsearchStateMappingsMetaTest {
             if (putAcknowledged) currentMappingJson = currentMappingJson?.let { mergeMapping(it, body) }
             CompletableFuture.completedFuture(PutMappingResponse.of { it.acknowledged(putAcknowledged) })
         }
-        every { indices.refresh(any<Function<RefreshRequest.Builder, ObjectBuilder<RefreshRequest>>>()) } returns
-            CompletableFuture.completedFuture(
-                RefreshResponse.of { it.shards { s -> s.total(1).successful(1).failed(0) } },
-            )
-        val tasks = mockk<ElasticsearchTasksAsyncClient>()
-        every { tasks.get(any<Function<GetTasksRequest.Builder, ObjectBuilder<GetTasksRequest>>>()) } returns
-            CompletableFuture.completedFuture(
-                mockk<GetTasksResponse> {
-                    every { completed() } returns true
-                    every { error() } returns null
-                    every { response() } returns JsonData.fromJson("""{"updated":1,"failures":[]}""")
-                },
-            )
-        return mockk {
-            every { indices() } returns indices
-            every { tasks() } returns tasks
-            every { updateByQuery(any<Function<UpdateByQueryRequest.Builder, ObjectBuilder<UpdateByQueryRequest>>>()) } answers {
-                rewritesStarted += Unit
-                CompletableFuture.completedFuture(UpdateByQueryResponse.of { it.task("node:${rewritesStarted.size}") })
-            }
-        }
+        return mockk<ElasticsearchAsyncClient> { every { indices() } returns indices }
+            .also { client -> pages.answer(client, indices) }
+    }
+
+    /** Lets the page the rewrites wait at end, and waits for the looks that run them. */
+    private suspend fun endPages(held: EmptyPages) {
+        held.held.complete(Unit)
+        looks.children.toList().joinAll()
     }
 
     @Test
@@ -161,6 +148,7 @@ class ElasticsearchStateMappingsMetaTest {
         Unit = runBlocking {
         currentMappingJson =
             """{"_meta":{"wow_index":"snapshot","wow_format":1,"wow_rewrite":{"fields":["state.old"]}},"properties":{"state":{"type":"object","dynamic":false}}}"""
+        pages.held = CompletableFuture()
         val mappings = stateMappings(mockClient())
 
         mappings.manage(INDEX, schema).created.assert().containsExactly("state.name")
@@ -169,16 +157,16 @@ class ElasticsearchStateMappingsMetaTest {
         putMeta[ElasticsearchIndices.META_FORMAT].intValue().assert().isEqualTo(1)
         val both = listOf("state.old", "state.name")
         RewriteMeta.read(putMeta[ElasticsearchIndices.META_REWRITE]).assert().isEqualTo(RewriteMeta(both))
-        // Its run is recorded for every node: the fields it covers, and its task.
-        RewriteMeta.read(puts.last()["_meta"][ElasticsearchIndices.META_REWRITE]).assert()
-            .isEqualTo(RewriteMeta(both, covers = both, task = "node:1"))
+        // Its run is recorded for every node: the fields it covers, and the claim of the node that runs it.
+        val run = checkNotNull(RewriteMeta.read(puts.last()["_meta"][ElasticsearchIndices.META_REWRITE]))
+        val claim = checkNotNull(run.claim)
+        run.assert().isEqualTo(RewriteMeta(both, covers = both, claim = claim))
 
         // Another node adds state.other to _meta.wow_rewrite while this rewrite finishes: clearing removes only our fields.
         currentMappingJson =
-            """{"_meta":{"wow_index":"snapshot","wow_format":1,"wow_rewrite":{"fields":["state.old","state.name","state.other"],"covers":["state.old","state.name"],"task":"node:1"}},"properties":{"state":{"properties":{"name":{"type":"keyword"}}}}}"""
+            """{"_meta":{"wow_index":"snapshot","wow_format":1,"wow_rewrite":{"fields":["state.old","state.name","state.other"],"covers":["state.old","state.name"],"claim":"$claim"}},"properties":{"state":{"properties":{"name":{"type":"keyword"}}}}}"""
         puts.clear()
-        time += 10.seconds
-        mappings.follow(INDEX)?.join()
+        endPages(pages)
 
         val clearMeta = puts.first()["_meta"]
         clearMeta[ElasticsearchIndices.META_INDEX].stringValue().assert().isEqualTo("snapshot")
@@ -187,10 +175,7 @@ class ElasticsearchStateMappingsMetaTest {
             .isEqualTo(RewriteMeta(listOf("state.other")))
 
         // What is left gets a run of its own, and the entry goes with it.
-        rewritesStarted.size.assert().isEqualTo(2)
-        mappings.owes(INDEX).assert().isTrue()
-        time += 10.seconds
-        mappings.follow(INDEX)?.join()
+        pages.passes.assert().isEqualTo(2)
         mappings.owes(INDEX).assert().isFalse()
         puts.last()["_meta"].properties().map { it.key }.assert()
             .containsExactlyInAnyOrder(ElasticsearchIndices.META_INDEX, ElasticsearchIndices.META_FORMAT)
@@ -201,6 +186,7 @@ class ElasticsearchStateMappingsMetaTest {
         runBlocking {
             currentMappingJson =
                 """{"_meta":{"wow_index":"snapshot","wow_format":1,"wow_rewrite":{"fields":["state.name"]}},"properties":{"state":{"properties":{"name":{"type":"keyword"}}}}}"""
+            pages.held = CompletableFuture()
             val mappings = stateMappings(mockClient())
 
             // Under validate (create = false): nothing mutated, no rewrite started, and not cached as managed,
@@ -208,24 +194,24 @@ class ElasticsearchStateMappingsMetaTest {
             mappings.manage(INDEX, schema, create = false).created.assert().isEmpty()
             mappings.owes(INDEX).assert().isFalse()
             mappings.freshness(INDEX).assert().isEqualTo(FreshnessSignal.REBUILDING)
-            listOf(rewritesStarted.size, puts.size).assert().containsExactly(0, 0)
+            listOf(pages.passes, puts.size).assert().containsExactly(0, 0)
 
             // Under auto (create = true): resumes the persisted debt and starts the rewrite.
             mappings.manage(INDEX, schema, create = true).created.assert().isEmpty()
             mappings.owes(INDEX).assert().isTrue()
             mappings.freshness(INDEX).assert().isEqualTo(FreshnessSignal.REBUILDING)
-            rewritesStarted.size.assert().isEqualTo(1)
+            pages.passes.assert().isEqualTo(1)
 
             // Unacknowledged clear fails and stays owed; once acknowledged, wow_rewrite is removed while layout keys stay.
             putAcknowledged = false
-            time += 10.seconds
-            mappings.follow(INDEX)?.join()
+            endPages(pages)
             mappings.owes(INDEX).assert().isTrue()
 
             putAcknowledged = true
             time += 10.seconds
             mappings.follow(INDEX)?.join()
             mappings.owes(INDEX).assert().isFalse()
+            pages.passes.assert().isEqualTo(1)
             val clearedMeta = puts.last()["_meta"]
             clearedMeta[ElasticsearchIndices.META_INDEX].stringValue().assert().isEqualTo("snapshot")
             clearedMeta[ElasticsearchIndices.META_FORMAT].intValue().assert().isEqualTo(1)
@@ -239,13 +225,13 @@ class ElasticsearchStateMappingsMetaTest {
         val client = mockClient()
         val mappings = stateMappings(client)
 
+        pages.held = CompletableFuture()
         mappings.manage(INDEX, schema)
         puts.clear()
-        // Another node already removed wow_rewrite before this task finished: no putMapping is sent.
+        // Another node already removed wow_rewrite before this rewrite finished: no putMapping is sent.
         currentMappingJson =
             """{"_meta":{"wow_index":"snapshot","wow_format":1},"properties":{"state":{"properties":{"name":{"type":"keyword"}}}}}"""
-        time += 10.seconds
-        mappings.follow(INDEX)?.join()
+        endPages(pages)
         mappings.owes(INDEX).assert().isFalse()
         puts.assert().isEmpty()
 
@@ -253,11 +239,11 @@ class ElasticsearchStateMappingsMetaTest {
         currentMappingJson =
             """{"_meta":{"wow_index":"snapshot","wow_format":1,"wow_rewrite":{"fields":["state.name"]}},"properties":{"state":{"properties":{"name":{"type":"keyword"}}}}}"""
         val second = stateMappings(client)
+        pages.held = CompletableFuture()
         second.manage(INDEX, schema)
         puts.clear()
         currentMappingJson = null
-        time += 10.seconds
-        second.follow(INDEX)?.join()
+        endPages(pages)
         second.owes(INDEX).assert().isFalse()
         puts.assert().isEmpty()
     }
@@ -271,7 +257,7 @@ class ElasticsearchStateMappingsMetaTest {
         access.manage(INDEX, schema).created.assert().containsExactly("access.region")
         puts.single().has("_meta").assert().isFalse()
         access.owes(INDEX).assert().isFalse()
-        rewritesStarted.assert().isEmpty()
+        pages.passes.assert().isEqualTo(0)
     }
 
     @Test
@@ -300,7 +286,7 @@ class ElasticsearchStateMappingsMetaTest {
             val autoMappings = stateMappings(client)
             autoMappings.manage(INDEX, schema, create = true).assert().isEqualTo(ElasticsearchMappingReport())
             autoMappings.owes(INDEX).assert().isFalse()
-            rewritesStarted.assert().isEmpty()
+            pages.passes.assert().isEqualTo(0)
         }
 
     @Test
@@ -309,6 +295,8 @@ class ElasticsearchStateMappingsMetaTest {
         val store = FakeMappingStore(
             """{"_meta":{"wow_index":"snapshot","wow_format":1},"properties":{"state":{"type":"object","dynamic":false},"access":{"type":"object","dynamic":true}}}""",
         )
+        // No rewrite ends here, so none takes a field off the record.
+        store.pages.held = CompletableFuture()
         val aInFlight = CountDownLatch(1)
         val releaseA = CountDownLatch(1)
         val heldOnce = AtomicBoolean(false)
@@ -346,6 +334,7 @@ class ElasticsearchStateMappingsMetaTest {
         val store = FakeMappingStore(
             """{"_meta":{"wow_index":"snapshot","wow_format":1},"properties":{"state":{"type":"object","dynamic":false}}}""",
         )
+        store.pages.held = CompletableFuture()
         val reads = AtomicInteger()
         val client = store.client(
             beforeGet = {
@@ -362,8 +351,8 @@ class ElasticsearchStateMappingsMetaTest {
         val mappings = stateMappings(client)
 
         mappings.manage(INDEX, schema).created.assert().containsExactly("state.name")
-        // The mapping, then the claim and the task of the run of both: no repair.
-        listOf(store.fieldPutCount, store.putCount).assert().containsExactly(1, 3)
+        // The mapping, then the claim of the run of both: no repair.
+        listOf(store.fieldPutCount, store.putCount).assert().containsExactly(1, 2)
         store.owedRewrites().assert().containsExactly("state.other", "state.name")
     }
 
@@ -389,18 +378,17 @@ class ElasticsearchStateMappingsMetaTest {
         val nodeOld = stateMappings(client)
         val nodeNew = stateMappings(client)
 
+        store.pages.held = CompletableFuture()
         nodeOld.manage(INDEX, schemaWithSingleStateField("old"))
-        time += 10.seconds
-        val clearing = launch(Dispatchers.Default) { checkNotNull(nodeOld.follow(INDEX)).join() }
+        val clearing = launch(Dispatchers.Default) { endPages(store.pages) }
         clearInFlight.await()
         // NodeNew maps state.name and returns before NodeOld's clear put lands and wipes _meta.
         nodeNew.manage(INDEX, schema)
         releaseClear.countDown()
         clearing.join()
 
-        // NodeOld owes what it put back, and runs it.
-        nodeOld.owes(INDEX).assert().isTrue()
-        store.owedRewrites().assert().containsExactly("state.name")
+        // NodeOld owes what it put back, and runs it: a second pass, which NodeNew left to it.
+        store.pages.passes.assert().isEqualTo(2)
         time += 10.seconds
         listOf(nodeOld, nodeNew).forEach { node ->
             node.follow(INDEX)?.join()
@@ -457,11 +445,14 @@ class ElasticsearchStateMappingsMetaTest {
                     }
                 },
             )
+            contended.pages.held = CompletableFuture()
             stateMappings(contendedClient).manage(INDEX, schema)
-            // The look that starts the run puts the debt back, claims it, and records its task.
-            contended.putCount.assert().isEqualTo(contendedPuts + 3)
-            contended.rewrite().assert()
-                .isEqualTo(RewriteMeta(listOf("state.name"), covers = listOf("state.name"), task = "node:1"))
+            // The look that starts the run puts the debt back, and claims it.
+            contended.putCount.assert().isEqualTo(contendedPuts + 2)
+            val run = checkNotNull(contended.rewrite())
+            run.fields.assert().containsExactly("state.name")
+            run.covers.assert().containsExactly("state.name")
+            contended.pages.passes.assert().isEqualTo(1)
         }
 
     @Test
@@ -485,15 +476,15 @@ class ElasticsearchStateMappingsMetaTest {
                 },
             )
             val clearUnackMappings = stateMappings(clearUnackClient)
+            clearUnack.pages.held = CompletableFuture()
             clearUnackMappings.manage(INDEX, schema)
             clearing.set(true)
-            time += 10.seconds
-            clearUnackMappings.follow(INDEX)?.join()
+            endPages(clearUnack.pages)
             clearUnackMappings.owes(INDEX).assert().isTrue()
             clearPuts.get().assert().isEqualTo(2)
         }
 
-    /** One node's mappings of [payload]: a rewrite it owes is started, or looked at, before the call returns. */
+    /** One node's mappings of [payload]: a rewrite it owes has claimed its run, and is at its page, once a call ends. */
     private fun stateMappings(
         client: ElasticsearchAsyncClient,
         payload: ElasticsearchPayload = ElasticsearchPayload.Root(SnapshotFields.STATE),
@@ -503,7 +494,7 @@ class ElasticsearchStateMappingsMetaTest {
         payload,
         timeSource = time,
         rewritePause = {},
-        rewriteScope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined),
+        rewriteScope = CoroutineScope(looks + Dispatchers.Unconfined),
     )
 
     private fun schemaWithSingleStateField(field: String): LogicalQuerySchema = LogicalQuerySchema(

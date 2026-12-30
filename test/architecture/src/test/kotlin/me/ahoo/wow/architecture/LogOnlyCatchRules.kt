@@ -142,12 +142,6 @@ object LogOnlyCatchRules {
             AllowedSite(1, RecordedIn.RETRY_OR_FALLBACK, "a lost PIT fails the session's next page search, and so the query"),
         ("$ES_MAIN/query/ElasticsearchRewrites.kt" to "beat") to
             AllowedSite(1, RecordedIn.RETRY_OR_FALLBACK, "throws past staleClaimTimeout; the owed RewriteDebt answers behind"),
-        ("$ES_MAIN/query/ElasticsearchRewrites.kt" to "isRunning") to
-            AllowedSite(
-                1,
-                RecordedIn.REPLY,
-                "only picks warn vs info log in adopt(); RewriteDebt stays owed so queries report rebuilding",
-            ),
         ("$KAFKA_MAIN/KafkaPartitionedSource.kt" to "closeMetadata") to
             AllowedSite(1, RecordedIn.EXPECTED_CONTROL_FLOW, "restores thread interrupt flag in finally after closing metadata consumer"),
         ("$KAFKA_MAIN/KafkaTopicAdmin.kt" to "answeredBy") to
