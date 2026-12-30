@@ -63,8 +63,8 @@ internal class MongoLogGroupAppender(
         val sequence: Long,
     ) {
         /**
-         * Whether an insert that was sent carried it and left it without an outcome: its position was taken, or its
-         * batch failed and it was not read as landed. From then on it is never [AppendOutcome.Unwritable].
+         * Whether an insert that was sent carried it and found its position taken, which leaves it without an outcome.
+         * From then on it is never [AppendOutcome.Unwritable].
          */
         var sent = false
     }
@@ -96,9 +96,9 @@ internal class MongoLogGroupAppender(
         insertMembers(members, outcomes, deadline)
         marks?.read()
         val sent = members.filter { it.sent }.mapTo(HashSet()) { it.index }
-        // A member whose position was taken (its block sealed), one after it of its aggregate, or one a too-large
-        // document's insert did not reach, has no outcome yet: it is appended again, alone, in order, unless one of
-        // its aggregate's did not commit. Once one of them finds the store out of reach, those after it are not tried:
+        // A member whose position was taken (its block sealed), one after it of its aggregate, or one an insert cut in
+        // batches surely did not write, has no outcome yet: it is appended again, alone, in order, unless one of its
+        // aggregate's did not commit. Once one of them finds the store out of reach, those after it are not tried:
         // each would wait for the store again.
         val failed = HashMap<AggregateRef, AppendOutcome>()
         var outage: StorageUnavailableException? = null
@@ -270,7 +270,7 @@ internal class MongoLogGroupAppender(
 
     /**
      * Inserts [members] of one collection with one `insertMany`, [ordered] or not: the outcome of each member it
-     * reached, none for a member whose position was taken or that a too-large document's insert did not reach. An
+     * reached, none for a member whose position was taken or that an insert cut in batches surely did not write. An
      * ordered insert reaches the members up to its first failure, an unordered one all of them. Each member that did
      * not land adds its sequence to [gaps].
      */
@@ -315,8 +315,9 @@ internal class MongoLogGroupAppender(
     /**
      * The outcomes of [members] after their `insertMany` failed with [failure], whose write is not unknown on its face.
      * Above the split gate, a later batch's failure, thrown alone, leaves the batches before it written (#8068): what
-     * landed is read ([landedOf]). Under it, one batch, whose retry's refusal may hide an attempt that was applied: it
-     * is thrown only when none was ([MongoFailures.wroteNothing]), each member unknown otherwise (#8079).
+     * landed is read ([landedOf]). Under it, one batch: [failure] is thrown when it surely applied nothing
+     * ([MongoFailures.wroteNothing]). On either side of the gate, a failure that may hide an attempt that was applied
+     * leaves each member not known to have landed unknown (#8079).
      */
     private fun failedCall(
         collection: AggregateCollection,
@@ -325,27 +326,22 @@ internal class MongoLogGroupAppender(
         deadline: AppendDeadline,
         failure: RuntimeException,
     ): List<Pair<Member, AppendOutcome?>> {
-        if (maySplit(collection, members)) {
-            val outcomes = landedOf(collection, members, gaps, deadline, thrown = failure)
-            // One that is not there went in the batch that failed, or after it: the read alone tells of it.
-            if (!MongoFailures.wroteNothing(failure)) {
-                outcomes.forEach { (member, outcome) -> if (outcome == null) member.sent = true }
-            }
-            return outcomes
-        }
+        if (maySplit(collection, members)) return landedOf(collection, members, gaps, deadline, thrown = failure)
         if (MongoFailures.wroteNothing(failure)) throw failure
         return members.map { it to unknown(it, failure, gaps) }
     }
 
     /**
      * The outcomes of [members] after an `insertMany` the driver may have sent in several batches failed part way, the
-     * batches before the failure written: a member that landed is committed, the others are appended again alone, and
-     * one whose read fails is unknown. Their positions are read with one `find`, and only when it fails one a member,
-     * so that a read that fails leaves unknown only its own member. [thrown], when a batch failed rather than a
-     * document the driver refused before sending it, decides when no member landed. It is thrown again when it surely
-     * applied nothing ([MongoFailures.wroteNothing]). Otherwise each member is unknown (#8079): the read, a majority's,
-     * misses an attempt the primary applied whose retry's refusal hid it, and so would the lookup after the duplicate
-     * key that appending it again alone would meet, which answers a conflict for it.
+     * batches before the failure written. Their positions are read with one `find`, and only when it fails one a
+     * member: a member that landed is committed, and one whose own read fails is unknown. [thrown], null when a
+     * document's size was refused, which wrote none of its batch, decides the members not read as landed:
+     * - when it is null, or surely applied nothing ([MongoFailures.wroteNothing]), none of them is in the log, and each
+     *   is appended again alone; but when no batch landed and every read answered, [thrown] is thrown again;
+     * - when it may hide an attempt that was applied, each of them is unknown, whether or not a batch before landed
+     *   (#8079): the read, a majority's, misses an attempt the primary applied whose retry's refusal hid it, and so
+     *   would the lookup after the duplicate key that appending it again alone would meet, which answers a conflict for
+     *   a stream the log holds.
      */
     private fun landedOf(
         collection: AggregateCollection,
@@ -362,9 +358,8 @@ internal class MongoLogGroupAppender(
         ) {
             null
         }
+        val unproven = thrown?.takeUnless(MongoFailures::wroteNothing)
         var written = false
-        var landedAny = false
-        val missing = LinkedHashSet<Member>()
         val outcomes = members.map { member ->
             val landed = try {
                 read?.contains(member.index) ?: landed(collection, member, deadline)
@@ -375,23 +370,21 @@ internal class MongoLogGroupAppender(
                 written = true
                 return@map member to unknown(member, failure, gaps)
             }
-            if (landed) {
-                written = true
-                landedAny = true
-                member to outcomeOf(collection, member, null, gaps, deadline)
-            } else {
-                missing += member
-                member to null
+            when {
+                landed -> {
+                    written = true
+                    member to outcomeOf(collection, member, null, gaps, deadline)
+                }
+                // An aggregate's members come in version order: this also drops what one before it that landed left as
+                // the aggregate's last sequence.
+                unproven != null -> member to unknown(member, unproven, gaps)
+                else -> {
+                    gaps.add(member, GAP_FAILED)
+                    member to null
+                }
             }
         }
-        // A failed read leaves its own member unknown and shows nothing landed: the others are unknown too.
-        if (thrown != null && !landedAny && !MongoFailures.wroteNothing(thrown)) {
-            return outcomes.map { (member, outcome) ->
-                if (member in missing) member to unknown(member, thrown, gaps) else member to outcome
-            }
-        }
-        missing.forEach { gaps.add(it, GAP_FAILED) }
-        if (thrown != null && !written) throw thrown
+        if (thrown != null && unproven == null && !written) throw thrown
         return outcomes
     }
 

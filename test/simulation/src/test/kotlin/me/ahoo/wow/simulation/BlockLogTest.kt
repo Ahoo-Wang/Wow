@@ -19,6 +19,7 @@ import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.simulation.BlockStore.Rules
 import me.ahoo.wow.spi.log.EventLog
 import me.ahoo.wow.spi.log.EventStreamRecord
+import me.ahoo.wow.spi.log.LogEntry
 import me.ahoo.wow.spi.snapshot.SnapshotStore
 import me.ahoo.wow.tck.log.EventLogSpec
 import org.junit.jupiter.api.Test
@@ -46,6 +47,12 @@ class BlockLogTest {
         override fun failingReadAfterWrite(context: String, partitions: Int): EventLog? = null
 
         override fun losingAnswer(context: String, partitions: Int, lost: () -> Unit): EventLog? = null
+
+        /** It writes to memory over no connection: there is none to cut mid-write. */
+        override fun disconnectingWrite(context: String, partitions: Int, disconnected: () -> Unit): EventLog? = null
+
+        /** A [BlockStore] takes no committed entry back: it leaves sequences unused, and loses none. */
+        override suspend fun removeEntry(log: EventLog, entry: LogEntry): Boolean = false
 
         override fun createSnapshots(context: String): SnapshotStore? = null
 

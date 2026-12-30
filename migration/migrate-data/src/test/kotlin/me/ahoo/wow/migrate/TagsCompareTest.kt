@@ -27,7 +27,9 @@ import me.ahoo.wow.migrate.example.OrderReceived
 import me.ahoo.wow.migrate.example.OrderShipped
 import me.ahoo.wow.migrate.example.OrderStatus
 import me.ahoo.wow.migrate.example.ShippingAddress
+import me.ahoo.wow.spi.access.AccessValues
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.assertThrows
 import tools.jackson.databind.node.ObjectNode
 import java.math.BigDecimal
 
@@ -78,9 +80,65 @@ internal class TagsCompareTest : TagsMigrationFixtures() {
         comparison(snapshot(6, SNAPSHOT_TAGS), undeclared).compare(order).passed.assert().isTrue()
     }
 
+    /** Comparing refuses no value for its length: V10 refuses to store one, which the check warns of (TagsCheckTest). */
+    @Test
+    fun `a text longer than V10 stores, which it derives as 9x did, is no difference`() = runTest {
+        val over = "x".repeat(AccessValues.MAX_VALUE_BYTES + 1)
+        val (source, _) = store()
+        val plan = MigrationPlan(map(), manifest)
+        val log = InMemoryEventLog(4)
+        val checkpoints = InMemoryCheckpointRepository()
+        EventStreamImporter(source, plan, { log }, checkpoints).importAll(order)
+        val printed = mutableListOf<String>()
+        fun comparison(channels: String) = StateComparison(
+            InMemoryNineXSnapshotSource(
+                listOf(
+                    snapshot(6, """{"region": ["east"], "team": ["a", "b"], "level": ["1"], "channel": $channels}"""),
+                ),
+                source,
+            ),
+            source,
+            plan,
+            MigrationModels(listOf(orderModel(channel = over), NineXExample.cartModel)),
+            { log },
+            checkpoints,
+            CompareOptions(restart = true),
+            { printed += it },
+        )
+        comparison("""["$over"]""").compare(order).passed.assert().isTrue()
+        printed.none { it.startsWith("DIFFERS") }.assert().isTrue()
+        // Another text as long is a difference, the one value a single attribute holds and no list of one.
+        val other = "y".repeat(AccessValues.MAX_VALUE_BYTES + 1)
+        comparison("""["$other"]""").compare(order).passed.assert().isFalse()
+        printed.single { it.startsWith("DIFFERS") }.assert()
+            .endsWith("\$access.channel: 9.x \"$other\", V10 \"$over\"")
+        // Two values stay what a single attribute cannot hold, and are shown as 9.x stored them.
+        printed.clear()
+        comparison("""["web", "$over"]""").compare(order).passed.assert().isFalse()
+        printed.single { it.startsWith("DIFFERS") }.assert()
+            .endsWith("\$access.channel: 9.x [\"web\",\"$over\"], V10 \"$over\"")
+    }
+
+    @Test
+    fun `compare reads a text of any length, and every other value as the import does`() {
+        val over = "x".repeat(AccessValues.MAX_VALUE_BYTES + 1)
+        assertThrows<TagValueException> { TagValues.valueOf(region, listOf(over)) }
+        TagValues.comparedOf(region, listOf(over)).assert().isEqualTo(over)
+        TagValues.comparedOf(teams, listOf("a", over, "a")).assert().isEqualTo(listOf("a", over))
+        TagValues.comparedOf(region, null).assert().isNull()
+        TagValues.comparedOf(level, listOf("+3")).assert().isEqualTo(3L)
+        assertThrows<TagValueException> { TagValues.comparedOf(region, listOf("a", over)) }.message.assert()
+            .isEqualTo("holds 2 values, which the single attribute region cannot")
+        assertThrows<TagValueException> { TagValues.comparedOf(level, listOf("three")) }
+        assertThrows<TagValueException> { TagValues.comparedOf(flag, listOf("yes")) }
+    }
+
     internal companion object {
         /** The order's V10 model, its tags as access attributes: two set by `OrderTagged`, two derived. */
-        val taggedOrderModel = aggregate<TaggedOrderState>(NineXExample.CONTEXT, "order") {
+        val taggedOrderModel = orderModel(channel = "web")
+
+        /** [taggedOrderModel], its derived attribute `channel` holding [channel]. */
+        private fun orderModel(channel: String) = aggregate<TaggedOrderState>(NineXExample.CONTEXT, "order") {
             initial { TaggedOrderState(it.id) }
             evolve<OrderCreated>(revision = 2) { created ->
                 address = created.address
@@ -106,7 +164,7 @@ internal class TagsCompareTest : TagsMigrationFixtures() {
             access(AccessAttribute.single("region", String::class.java)) { it.region }
             access(AccessAttribute.multiple("teams", String::class.java)) { it.teams }
             access(AccessAttribute.single("level", Long::class.javaObjectType)) { it.items.size.toLong() }
-            access(AccessAttribute.single("channel", String::class.java)) { "web" }
+            access(AccessAttribute.single("channel", String::class.java)) { channel }
         }
     }
 }

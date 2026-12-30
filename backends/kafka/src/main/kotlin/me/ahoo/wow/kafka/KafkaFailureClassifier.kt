@@ -18,9 +18,22 @@ import me.ahoo.wow.spi.subscription.FailureClassifier
 
 /**
  * Classifies raw Apache Kafka client exceptions thrown by application handlers (or outside the transport's own
- * wrappers): unreachable brokers and authentication/authorization failures are [FailureClass.SYSTEMIC], and
- * permanently refused records or topics are [FailureClass.UNRECOVERABLE]. Any other failure is left to the remaining
- * classifiers.
+ * wrappers), as [KafkaFailures] tells them apart for the transport itself:
+ *
+ * - [FailureClass.SYSTEMIC], what Kafka cannot take now ([KafkaFailures.isUnavailable]): a broker or coordinator not
+ *   available, a disconnection, a timeout, too few replicas in sync, before the append or after it, and what the
+ *   client answers by fetching the metadata again: no leader or another one, a network failure, a replica's storage
+ *   that failed, a topic, partition or topic id the broker does not know. So are credentials or permissions refused
+ *   ([KafkaFailures.isAuthFailure]): the node's configuration, not the entry.
+ * - [FailureClass.UNRECOVERABLE], what the broker will never take as it is ([KafkaFailures.isRefused]): a record or
+ *   batch too large, a record it calls invalid, a topic name it does not take.
+ * - `null`, any other failure, left to the remaining classifiers.
+ *
+ * A topic the broker does not know (`UnknownTopicOrPartitionException`) is systemic, as it is unavailable to the
+ * transport: the client says the same of a topic whose metadata has not reached the broker it asked, and parking an
+ * aggregate for that would be wrong. It does not hold a partition up for ever where a handler writes to a topic that
+ * is not there: while other aggregates keep resuming the partition, the entry spends its own in-place retry budget
+ * (`max-in-place-duration`) and then parks ([FailureClass.SYSTEMIC]).
  *
  * Discovered via `ServiceLoader` from `META-INF/services/me.ahoo.wow.spi.subscription.FailureClassifier`.
  */

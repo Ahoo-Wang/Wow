@@ -13,8 +13,10 @@
 
 package me.ahoo.wow.migrate
 
+import kotlinx.coroutines.test.runTest
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.manifest.copyWith
+import me.ahoo.wow.spi.access.AccessValues
 import org.junit.jupiter.api.Test
 
 internal class TagsCheckTest : TagsMigrationFixtures() {
@@ -132,6 +134,73 @@ internal class TagsCheckTest : TagsMigrationFixtures() {
             "$order: the 9.x tags event ${MapDrafter.TAGS_EVENT}@0.0.1 (2 events) is mapped without \"tags\": true, so the " +
                 "tags it wrote would not reach the V10 attributes",
         )
+    }
+
+    @Test
+    fun `the check refuses an applied text V10 takes in no store, and warns that V10 refuses a derived one`() {
+        val over = "x".repeat(AccessValues.MAX_VALUE_BYTES + 1)
+        val exact = "x".repeat(AccessValues.MAX_VALUE_BYTES)
+        val padded = "0".repeat(2_100) + "1"
+        val (source, snapshots) = store(
+            snapshotTags = """{"region": ["$over"], "level": ["$padded"], "channel": ["$over"], "legacy": ["$over"]}""",
+        )
+        source.add(tagged(1, """{"region": ["$over"], "team": ["$exact"]}""", id = "order-2"))
+        source.add(tagged(1, """{"region": ["$exact"], "team": ["a", "$over"]}""", id = "order-3"))
+        // The target's store changes nothing: V10 bounds the value itself, before a store sees it.
+        listOf(false, true).forEach { keepsNul ->
+            val report = MappingCheck(MigrationPlan(map(), manifest, keepsNul = keepsNul))
+                .check(source.inventory(), tags = TagReader.of(source, snapshots))
+            report.problems.assert().containsExactlyInAnyOrder(
+                "$order: the 9.x tag key region, mapped to the single string attribute region, holds a value longer " +
+                    "than 2048 UTF-8 bytes in 1 tags events (streams tags-1-order-2)",
+                "$order: the 9.x tag key team, mapped to the multiple string attribute teams, holds a value longer " +
+                    "than 2048 UTF-8 bytes in 1 tags events (streams tags-1-order-3)",
+            )
+            // Compare tells nothing of it: it derives the value from the log, and one V10 derives alike is no difference
+            // (TagsCompareTest). So the warning says what V10 does with it.
+            report.warnings.filter { "longer than" in it }.assert().containsExactly(
+                "$order: the 9.x tag key channel, mapped to the single string attribute channel, holds a value longer " +
+                    "than 2048 UTF-8 bytes in 1 snapshots (instances 0VY3GwaK4OmV00E): V10 derives channel from the " +
+                    "state, so the import writes none of them, but V10 refuses the snapshot and the commit that derive " +
+                    "such a value",
+            )
+        }
+        // An event no mapping reads the tags of holds them as a domain field: its long value is none of the check's.
+        val (plain, held) = store()
+        plain.add(
+            tagged(1, """{"region": ["$over"]}""", id = "order-plain").let { stream ->
+                stream.copy(events = listOf(stream.events.single().copy(name = "order_noted")))
+            },
+        )
+        check(map { copy(events = events + EventMapping("order_noted", to = "OrderTagged")) }, plain, held)
+            .problems.assert().isEmpty()
+    }
+
+    /**
+     * The walk of the check names every stream whose text is too long, the one the counts in MongoDB pass over among
+     * them: a value that is no scalar, which 9.x's own tags never hold, and whose JSON text the conversion writes.
+     */
+    @Test
+    fun `check --decode lists each stream whose tag is too long as not converting, on both targets`() = runTest {
+        val over = "x".repeat(AccessValues.MAX_VALUE_BYTES + 1)
+        val (source, _) = store()
+        source.add(tagged(1, """{"region": ["$over"]}""", id = "order-2"))
+        source.add(tagged(1, """{"team": [{"k": "$over"}]}""", id = "order-3"))
+        source.add(tagged(1, """{"team": ["${"x".repeat(AccessValues.MAX_VALUE_BYTES)}"]}""", id = "order-4"))
+        listOf(false, true).forEach { keepsNul ->
+            val reported = mutableListOf<DecodeFailure>()
+            val plan = MigrationPlan(map(), manifest, keepsNul = keepsNul)
+            val report = DecodeCheck(source, plan, null, ImportOptions(readParallelism = 1), { reported += it })
+                .check(order)
+            report.passed.assert().isFalse()
+            report.unconverted.assert().isEqualTo(2)
+            reported.map { it.stream.substringAfter("9.x stream ").substringBefore(" ") }.assert()
+                .containsExactlyInAnyOrder("tags-1-order-2", "tags-1-order-3")
+            reported.forEach {
+                it.reason.assert().contains("UTF-8 bytes, which the string attribute", "it takes 2048 at most")
+                    .doesNotContain(over)
+            }
+        }
     }
 
     @Test

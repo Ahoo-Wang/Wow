@@ -59,8 +59,9 @@ import kotlin.time.toJavaDuration
  * unavailability fails the offset lookups of partitions being placed in a round, only those partitions fail and leave
  * the assignment so already-placed partitions keep reading without re-seeking; when other partitions are already
  * placed, those lookups use a bounded timeout ([PLACEMENT_TIMEOUT]) and a failed placement is followed by a poll turn
- * before draining queued joins so slow lookups cannot starve healthy partitions (#10713). Any other failure closes
- * every joined channel with the failure; their readers read again.
+ * before draining queued joins so slow lookups cannot starve healthy partitions (#10713). Any other failure, a topic
+ * that is gone ([KafkaFailures.isTopicGone]) among them, since no offset read of it holds any longer, closes every
+ * joined channel with the failure; their readers read again.
  *
  * A partition that no longer holds the offset its reader is to read from, when it joins or later (the retention
  * deleted what a paused partition had yet to read; the consumers reset no offset on their own), is handled by [gaps]:
@@ -184,9 +185,9 @@ internal class SharedTopicConsumer(
 
     /**
      * Polls for [session] until it ends. Broker unavailability during placement offset lookups fails only the
-     * partitions being placed in that round ([place]); any other failure, making the consumer included (a bootstrap
-     * address that does not resolve yet), ends the session so every joined reader fails with it and reads again,
-     * joining a new session with a new consumer.
+     * partitions being placed in that round ([place]); any other failure, a topic that is gone and making the consumer
+     * included (a bootstrap address that does not resolve yet), ends the session so every joined reader fails with it
+     * and reads again, joining a new session with a new consumer.
      */
     @Suppress("TooGenericExceptionCaught") // Whatever the consumer throws ends every read, which reads again.
     private suspend fun run(session: Session) {
@@ -298,7 +299,9 @@ internal class SharedTopicConsumer(
      * unavailability fails the offset lookup itself, only the [placing] batch fails and leaves the assignment so
      * already-placed partitions read on without re-seeking; when other partitions are already placed, the lookup uses
      * [placementTimeout] so a slow leader cannot block healthy partitions for `default.api.timeout.ms` (#10713).
-     * Returns true when [placing] failed due to broker unavailability while other partitions remain assigned.
+     * Returns true when [placing] failed due to broker unavailability while other partitions remain assigned. A lookup
+     * that says the topic is gone ([KafkaFailures.isTopicGone]) is thrown, as one that is no unavailability is: the
+     * placed partitions' positions are of the topic that was, which one made again under the name may hold too.
      */
     private fun place(
         consumer: Consumer<String, ByteArray>,
@@ -319,7 +322,7 @@ internal class SharedTopicConsumer(
                 consumer.beginningOffsets(partitions) to consumer.endOffsets(partitions)
             }
         } catch (failure: KafkaException) {
-            if (!KafkaFailures.isUnavailable(failure)) {
+            if (KafkaFailures.isTopicGone(failure) || !KafkaFailures.isUnavailable(failure)) {
                 throw failure
             }
             logger.warn(

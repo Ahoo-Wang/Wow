@@ -16,6 +16,7 @@ package me.ahoo.wow.tck.log
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.spi.log.EventLog
 import me.ahoo.wow.spi.log.EventStreamRecord
+import me.ahoo.wow.spi.log.LogEntry
 import me.ahoo.wow.spi.snapshot.SnapshotStore
 
 /**
@@ -30,6 +31,10 @@ internal abstract class HooklessLogSpec : EventLogSpec() {
     override fun failingReadAfterWrite(context: String, partitions: Int): EventLog? = null
 
     override fun losingAnswer(context: String, partitions: Int, lost: () -> Unit): EventLog? = null
+
+    override fun disconnectingWrite(context: String, partitions: Int, disconnected: () -> Unit): EventLog? = null
+
+    override suspend fun removeEntry(log: EventLog, entry: LogEntry): Boolean = false
 
     override val opensOneStorePerContext: Boolean = false
 

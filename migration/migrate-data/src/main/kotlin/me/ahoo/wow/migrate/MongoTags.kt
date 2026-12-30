@@ -13,13 +13,15 @@
 
 package me.ahoo.wow.migrate
 
+import me.ahoo.wow.spi.access.AccessValues
 import org.bson.Document
 
 /**
  * How the MongoDB sources count 9.x tags ([MongoNineXEventSource.tags], [MongoNineXSnapshotSource.tags]) in the store,
  * the same way [TagValueStats.of] counts one record's: a key's values are its array without nulls (a lone value as
  * one, null as none); an integer is ASCII digits, signed or not, within a 64-bit integer's range, as
- * [TagValues.integerOf] reads it; a boolean is `true` or `false` in any case.
+ * [TagValues.integerOf] reads it; a boolean is `true` or `false` in any case; a text too long is one past
+ * [AccessValues.MAX_VALUE_BYTES] in UTF-8, as [TagValues.isTooLong] measures it.
  */
 internal object MongoTags {
     /**
@@ -38,7 +40,8 @@ internal object MongoTags {
 
     /**
      * The aggregation stages that count the tags object [tags] (a field expression, `$tags`) of each document: one
-     * document per key, its `_id`, with `count`, `multiple`, `notInteger` and `notBoolean` ([stats] reads them).
+     * document per key, its `_id`, with `count`, `multiple`, `notInteger`, `notBoolean` and `tooLong` ([stats] reads
+     * them).
      */
     fun counts(tags: String): List<Document> = listOf(
         Document("\$project", Document("kv", Document("\$objectToArray", tags))),
@@ -49,8 +52,8 @@ internal object MongoTags {
 
     /**
      * The aggregation stages that count the tags object [tags] of each event document (which also holds `name` and
-     * `revision`): one document per `(name, revision, key)`, with `count`, `multiple`, `notInteger` and `notBoolean`
-     * ([statsByEvent] reads them).
+     * `revision`): one document per `(name, revision, key)`, with `count`, `multiple`, `notInteger`, `notBoolean` and
+     * `tooLong` ([statsByEvent] reads them).
      */
     fun countsByEvent(tags: String): List<Document> = listOf(
         Document(
@@ -80,7 +83,8 @@ internal object MongoTags {
             .append("count", Document("\$sum", 1))
             .append("multiple", counted(TagValueProblem.MULTIPLE))
             .append("notInteger", counted(TagValueProblem.NOT_INTEGER))
-            .append("notBoolean", counted(TagValueProblem.NOT_BOOLEAN)),
+            .append("notBoolean", counted(TagValueProblem.NOT_BOOLEAN))
+            .append("tooLong", counted(TagValueProblem.TOO_LONG)),
     )
 
     /** The counts [counts] wrote, by tag key. */
@@ -103,6 +107,7 @@ internal object MongoTags {
         multiple = document.long("multiple"),
         notInteger = document.long("notInteger"),
         notBoolean = document.long("notBoolean"),
+        tooLong = document.long("tooLong"),
     )
 
     /**
@@ -156,7 +161,35 @@ internal object MongoTags {
         TagValueProblem.NOT_INTEGER -> anyNot(integer())
         TagValueProblem.NOT_BOOLEAN ->
             anyNot(Document("\$regexMatch", Document("input", text()).append("regex", BOOLEAN).append("options", "i")))
+
+        TagValueProblem.TOO_LONG -> anyTooLong()
     }
+
+    /**
+     * Whether any of a key's values is a text past [AccessValues.MAX_VALUE_BYTES]. BSON's `undefined`, which the filter
+     * of nulls keeps ([values]), converts to null, on which `$strLenBytes` would fail the whole aggregation: it counts
+     * as empty. A non-scalar (an object, a nested array) is empty too ([text]), where the walk counts its JSON text, so
+     * a long one is not counted here; the conversion still refuses it, and [DecodeCheck] lists its stream before the
+     * import.
+     */
+    private fun anyTooLong(): Document = Document(
+        "\$anyElementTrue",
+        listOf(
+            Document(
+                "\$map",
+                Document("input", VALUES).append(
+                    "in",
+                    Document(
+                        "\$gt",
+                        listOf(
+                            Document("\$strLenBytes", Document("\$ifNull", listOf(text(), ""))),
+                            AccessValues.MAX_VALUE_BYTES,
+                        ),
+                    ),
+                ),
+            ),
+        ),
+    )
 
     /**
      * `$values` normalized to the strings the walk compares (`3` and `"3"` as one; dates as milliseconds; integral

@@ -238,6 +238,48 @@ class MongoAppendAppliedTest : MongoLogFixtures() {
         }
 
     @Test
+    fun `a cut group's later batch applied behind a refusal is unknown, though the batch before it landed`(): Unit =
+        runBlocking {
+            // The first batch, A v1, landed. The second, A v2 and v3, was applied by the attempt the retry's 13 hid, on
+            // the primary but not yet in the majority the read asks. Appended again alone, A v2 would meet its own
+            // stream and stop its aggregate, and v3 would be a conflict: a command compensated whose stream the log
+            // holds.
+            val context = MongoLogFixture.newContext()
+            val order = AggregateType(context, "order")
+            val armed = Armed()
+            val hidden = ArrayList<Document>()
+            val client = faulty(
+                many = { documents, insert ->
+                    if (streams(documents) && armed.fire()) {
+                        insert(documents.take(1))
+                        hidden += documents.drop(1)
+                        throw unauthorized()
+                    }
+                    // The hidden attempt is on the primary before the placeholders that follow the read.
+                    if (!streams(documents) && hidden.isNotEmpty()) {
+                        insert(hidden.toList())
+                        hidden.clear()
+                    }
+                    insert(documents)
+                },
+            )
+            val log = MongoEventLog(client, MongoLogFixture.DATABASE, context, 1).also { it.createSchema() }
+            val group = (1..3).map { large(stream("a", it, aggregate = order)) }
+            armed.on = true
+
+            val outcomes = log.appendAll(group.map { Append.of(it) })
+
+            outcomes[0].assert().isInstanceOf(AppendOutcome.Committed::class.java)
+            outcomes.drop(1).forEach { it.assert().isInstanceOf(AppendOutcome.Unknown::class.java) }
+            hidden.assert().isEmpty()
+            log.read(group[0].ref).toList().map { it.requestId }
+                .assert().containsExactlyElementsOf(group.map { it.requestId })
+            // The next version follows what the log holds, not what the group last saw of the aggregate.
+            log.committed(stream("a", 4, aggregate = order))
+            tailed(log, 4).map { it.stream.version }.assert().containsExactly(1, 2, 3, 4)
+        }
+
+    @Test
     fun `a cut group refused unproven, nothing landed, answers each stream unknown, none tried again`(): Unit =
         runBlocking {
             // Main threw it, and the kernel compensated each command; none is appended again alone behind an attempt

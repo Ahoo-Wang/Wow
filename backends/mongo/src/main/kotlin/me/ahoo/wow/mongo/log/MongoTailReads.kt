@@ -58,19 +58,21 @@ internal class MongoTailReads(
     /** Whether [client] talks to a mongos: a sharded cluster confirms before stepping over a final seal placeholder. */
     private val mongos: Boolean = false,
     /** Finishes a half-sealed done block that every tail began past (#7650). */
-    private val placeholders: MongoLogPlaceholders = MongoLogPlaceholders(sequencer, collections),
+    placeholders: MongoLogPlaceholders = MongoLogPlaceholders(sequencer, collections),
     /** The replica set's primary as [client] knows it now ([electedPrimary]); required so no caller forgets the guard. */
     private val primary: () -> ElectedPrimary?,
     /** Per-partition adaptive window sizing and oversized-document alerting (#11613). */
     private val budget: TailWindowBudget = TailWindowBudget(tailBatch, context),
     /** The node's observer, told when a half-sealed done block cannot be sealed ([finishSeal]). */
     private val observer: Observer = Observer.NONE,
+    /** Asked before a half-sealed done block is finished whether the log lost an entry in it (#11581). */
+    lostEntries: MongoLostEntries = MongoLostEntries(collections),
 ) {
     /** When this log last warned of each collection an open block names that the registry does not list. */
     private val unlistedWarned = ConcurrentHashMap<String, TimeMark>()
 
-    /** When this log last warned that a half-sealed done block could not be sealed under `ddl: none` (#7650). */
-    private val doneSealRefusedWarned = ConcurrentHashMap<String, TimeMark>()
+    /** The half-sealed done blocks whose seals this log's tails finish (#7650). */
+    private val halfSealed = MongoHalfSealedBlocks(context, collections, placeholders, lostEntries)
 
     /** Bounded `_id`-indexed head reads for [headOf] and [headsOf]. */
     private val heads = MongoLogHeads(committedCounters, collections, committedRegistry, context)
@@ -374,38 +376,16 @@ internal class MongoTailReads(
         return finishSeal(partition, listed)
     }
 
-    /**
-     * Finishes a half-sealed [block] across all collections it names (#7650), honoring the registry-listed and
-     * `ddl: none` safety checks of [MongoMissingSequences]. Returns true only when every collection holds every
-     * sequence of [block] with majority acknowledgement, so the caller may safely take [block] off the counter's list.
-     */
-    private fun finishSeal(partition: Int, block: MongoSequencer.OpenBlock): Boolean {
-        if (!block.collections.all(collections::lists)) {
-            return false
+    private fun finishSeal(partition: Int, block: MongoSequencer.OpenBlock): Boolean = try {
+        halfSealed.finish(partition, block)
+    } catch (failure: MongoException) {
+        Fatals.fatalIn(failure)?.let { throw it }
+        observer.observed(NodeStepFailed.of(NodeStepFailed.Step.TAIL_SEAL, "$context:$partition", failure))
+        logger.warn(failure) {
+            "Finishing half-sealed block ${block.from}..${block.to} of node ${block.node} on partition " +
+                "$partition of $context failed; it stays listed until the next grace."
         }
-        val refusal = collections.sealRefusal(block.collections)
-        if (refusal != null) {
-            val key = "$partition:${block.node}:${block.from}"
-            if (doneSealRefusedWarned[key]?.let { it.elapsedNow() < UNLISTED_REPEAT } != true) {
-                doneSealRefusedWarned[key] = TimeSource.Monotonic.markNow()
-                logger.warn {
-                    "Cannot finish half-sealed block ${block.from}..${block.to} of node ${block.node} on partition " +
-                        "$partition of $context under ddl none; it stays listed until it can be sealed. $refusal"
-                }
-            }
-            return false
-        }
-        return try {
-            placeholders.sealCollections(partition, block)
-        } catch (failure: MongoException) {
-            Fatals.fatalIn(failure)?.let { throw it }
-            observer.observed(NodeStepFailed.of(NodeStepFailed.Step.TAIL_SEAL, "$context:$partition", failure))
-            logger.warn(failure) {
-                "Finishing half-sealed block ${block.from}..${block.to} of node ${block.node} on partition " +
-                    "$partition of $context failed; it stays listed until the next grace."
-            }
-            false
-        }
+        false
     }
 
     /**
@@ -582,5 +562,8 @@ internal class TailBatch(
 // The log's category, which the tail's warning on an unlisted collection keeps.
 private val logger = KotlinLogging.logger(MongoEventLog::class.java.name)
 
-/** How often a log warns again of one collection an open block names that the registry does not list. */
-private val UNLISTED_REPEAT = 1.minutes
+/**
+ * How often a log warns again of one collection an open block names that the registry does not list, and says again of
+ * one half-sealed done block that its seal is not finished ([MongoHalfSealedBlocks]).
+ */
+internal val UNLISTED_REPEAT = 1.minutes

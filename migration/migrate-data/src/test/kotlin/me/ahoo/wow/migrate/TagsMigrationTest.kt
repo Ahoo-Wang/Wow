@@ -24,6 +24,7 @@ import io.mockk.slot
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.manifest.AccessAttributeManifest
 import me.ahoo.wow.migrate.example.NineXExample
+import me.ahoo.wow.spi.access.AccessValues
 import org.bson.Document
 import org.bson.conversions.Bson
 import org.junit.jupiter.api.Test
@@ -53,6 +54,72 @@ internal class TagsMigrationTest : TagsMigrationFixtures() {
         // The values left out (#8117): they are the domain's, and the position names the record.
         failure.message!!.assert().doesNotContain("east", "west")
             .contains("the 9.x tag region holds 2 values, which the single attribute region cannot.")
+    }
+
+    @Test
+    fun `string tags exceeding AccessValues MAX_VALUE_BYTES are refused on both PostgreSQL and MongoDB targets`() {
+        val over = "x".repeat(AccessValues.MAX_VALUE_BYTES + 1)
+        listOf(false, true).forEach { keepsNul ->
+            val converter = StreamConverter(MigrationPlan(map(), manifest, keepsNul = keepsNul))
+            assertThrows<MigrationException> {
+                converter.convert(tagged(9, """{"region": ["$over"]}"""))
+            }.message!!.assert().contains("region", "${AccessValues.MAX_VALUE_BYTES + 1}")
+                .doesNotContain(over)
+            assertThrows<MigrationException> {
+                converter.convert(tagged(10, """{"team": ["ok", "$over"]}"""))
+            }.message!!.assert().contains("team", "${AccessValues.MAX_VALUE_BYTES + 1}")
+                .doesNotContain(over)
+        }
+    }
+
+    @Test
+    fun `a string tag is measured in UTF-8 bytes, and one of exactly the limit is written on both targets`() {
+        // 683 ideographs are 2,049 bytes; 682 and two letters are the limit itself.
+        val over = "中".repeat(683)
+        val exact = "中".repeat(682) + "ab"
+        val ascii = "x".repeat(AccessValues.MAX_VALUE_BYTES)
+        listOf(false, true).forEach { keepsNul ->
+            val converter = StreamConverter(MigrationPlan(map(), manifest, keepsNul = keepsNul))
+            payloadOf(converter, tagged(9, """{"region": ["$exact"], "team": ["$exact", "$ascii"]}""")).assert()
+                .isEqualTo(json("""{"region": "$exact", "teams": ["$exact", "$ascii"]}"""))
+            assertThrows<MigrationException> { converter.convert(tagged(10, """{"region": ["$over"]}""")) }
+                .message!!.assert().doesNotContain("中").contains(
+                "the 9.x tag region holds a value of 2049 UTF-8 bytes, which the string attribute region cannot: " +
+                    "it takes 2048 at most",
+            )
+            // A key left out is not written, so its value's length stops no stream.
+            converter.convert(tagged(11, """{"region": ["east"], "legacy": ["$over"]}""")).events.assert().hasSize(1)
+        }
+    }
+
+    @Test
+    fun `only a string attribute has too long a text, as an integer's leading zeros say nothing of its number`() {
+        val padded = "0".repeat(2_100) + "1"
+        val over = "x".repeat(AccessValues.MAX_VALUE_BYTES + 1)
+        val exact = "x".repeat(AccessValues.MAX_VALUE_BYTES)
+        TagValues.valueOf(level, listOf(padded)).assert().isEqualTo(1L)
+        TagValues.valueOf(region, listOf(exact)).assert().isEqualTo(exact)
+        TagValues.valueOf(teams, listOf("a", exact)).assert().isEqualTo(listOf("a", exact))
+        assertThrows<TagValueException> { TagValues.valueOf(teams, listOf("a", over)) }.message.assert().isEqualTo(
+            "holds a value of 2049 UTF-8 bytes, which the string attribute teams cannot: it takes 2048 at most",
+        )
+
+        TagValues.isTooLong(exact).assert().isFalse()
+        TagValues.isTooLong(over).assert().isTrue()
+        TagValues.holds(TagValueProblem.TOO_LONG, listOf("a", over)).assert().isTrue()
+        TagValues.holds(TagValueProblem.TOO_LONG, listOf("a", exact)).assert().isFalse()
+        TagValues.holds(TagValueProblem.TOO_LONG, emptyList()).assert().isFalse()
+
+        // One record counts once, however many of its values are too long.
+        val stats = TagValueStats.of(listOf(over, over, "a"))
+        stats.assert().isEqualTo(TagValueStats(1, multiple = 1, notInteger = 1, notBoolean = 1, tooLong = 1))
+        (stats + stats + TagValueStats.of(listOf(exact))).tooLong.assert().isEqualTo(2L)
+        TagValues.problems(region, stats).assert()
+            .isEqualTo(mapOf(TagValueProblem.MULTIPLE to 1L, TagValueProblem.TOO_LONG to 1L))
+        TagValues.problems(teams, stats).assert().isEqualTo(mapOf(TagValueProblem.TOO_LONG to 1L))
+        TagValues.problems(teams, TagValueStats.of(listOf(exact))).assert().isEmpty()
+        TagValues.problems(level, TagValueStats.of(listOf(padded))).assert().isEmpty()
+        TagValues.problems(flag, TagValueStats(1, tooLong = 1)).assert().isEmpty()
     }
 
     @Test
@@ -274,35 +341,56 @@ internal class TagsMigrationTest : TagsMigrationFixtures() {
                     .append("count", 2)
                     .append("multiple", 1)
                     .append("notInteger", 0)
-                    .append("notBoolean", 2),
+                    .append("notBoolean", 2)
+                    .append("tooLong", 1),
             ),
-        ).assert().isEqualTo(mapOf("k" to TagValueStats(count = 2, multiple = 1, notInteger = 0, notBoolean = 2)))
+        ).assert().isEqualTo(
+            mapOf("k" to TagValueStats(count = 2, multiple = 1, notInteger = 0, notBoolean = 2, tooLong = 1)),
+        )
 
         val byEventDocs = listOf(
             Document("_id", Document("name", "order_noted").append("key", "region"))
-                .append("count", 1).append("multiple", 0).append("notInteger", 1).append("notBoolean", 1),
+                .append("count", 1).append("multiple", 0).append("notInteger", 1).append("notBoolean", 1)
+                .append("tooLong", 0),
             Document("_id", Document("name", MapDrafter.TAGS_EVENT).append("revision", "0.0.2").append("key", "region"))
-                .append("count", 2).append("multiple", 1).append("notInteger", 2).append("notBoolean", 2),
+                .append("count", 2).append("multiple", 1).append("notInteger", 2).append("notBoolean", 2)
+                .append("tooLong", 1),
         )
         MongoTags.statsByEvent(byEventDocs).assert().isEqualTo(
             mapOf(
                 NineXEventType("order_noted", NineXStream.DEFAULT_REVISION) to mapOf(
-                    "region" to TagValueStats(1, 0, 1, 1),
+                    "region" to TagValueStats(1, 0, 1, 1, 0),
                 ),
                 NineXEventType(MapDrafter.TAGS_EVENT, "0.0.2") to mapOf(
-                    "region" to TagValueStats(2, 1, 2, 2),
+                    "region" to TagValueStats(2, 1, 2, 2, 1),
                 ),
             ),
         )
     }
 
     @Test
+    fun `MongoTags counts and samples a text by its UTF-8 bytes, a value converted to null as empty`() {
+        val measured = listOf(
+            MongoTags.counts("\$tags").last(),
+            MongoTags.countsByEvent("\$tags").last(),
+        ).map { it.get("\$group", Document::class.java).get("tooLong", Document::class.java).toJson() }
+        val sampled = MongoTags.holding("tags", "k", TagValueProblem.TOO_LONG)!!.last().toJson()
+        (measured + sampled).forEach {
+            it.assert().contains("\$anyElementTrue").contains("\$strLenBytes").contains("\$ifNull")
+                .contains("${AccessValues.MAX_VALUE_BYTES}")
+        }
+        MongoTags.holding("tags", "a.b", TagValueProblem.TOO_LONG).assert().isNull()
+    }
+
+    @Test
     fun `MongoNineXEventSource returns per-event tag stats and filters tagSamples by event type (#7971)`() {
         val byEventDocs = listOf(
             Document("_id", Document("name", "order_noted").append("key", "region"))
-                .append("count", 1).append("multiple", 0).append("notInteger", 1).append("notBoolean", 1),
+                .append("count", 1).append("multiple", 0).append("notInteger", 1).append("notBoolean", 1)
+                .append("tooLong", 1),
             Document("_id", Document("name", MapDrafter.TAGS_EVENT).append("revision", "0.0.2").append("key", "region"))
-                .append("count", 2).append("multiple", 1).append("notInteger", 2).append("notBoolean", 2),
+                .append("count", 2).append("multiple", 1).append("notInteger", 2).append("notBoolean", 2)
+                .append("tooLong", 1),
         )
         val database = mockk<MongoDatabase>()
         every { database.codecRegistry } returns MongoClientSettings.getDefaultCodecRegistry()
@@ -324,7 +412,7 @@ internal class TagsMigrationTest : TagsMigrationFixtures() {
         val mongoSource = MongoNineXEventSource(database)
         val tags = mongoSource.tags(order)
         tags.appliedByEvent.assert().isEqualTo(MongoTags.statsByEvent(byEventDocs))
-        tags.applied.assert().isEqualTo(mapOf("region" to TagValueStats(3, 1, 3, 3)))
+        tags.applied.assert().isEqualTo(mapOf("region" to TagValueStats(3, 1, 3, 3, 2)))
 
         mongoSource.tagSamples(order, "region", TagValueProblem.MULTIPLE, 3, events = emptySet()).assert().isEmpty()
         mongoSource.tagSamples(order, "a.b", TagValueProblem.MULTIPLE, 3, events = null).assert().isEmpty()

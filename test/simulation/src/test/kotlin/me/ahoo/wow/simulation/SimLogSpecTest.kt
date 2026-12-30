@@ -19,6 +19,7 @@ import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.kernel.memory.InMemorySnapshotStore
 import me.ahoo.wow.spi.log.EventLog
 import me.ahoo.wow.spi.log.EventStreamRecord
+import me.ahoo.wow.spi.log.LogEntry
 import me.ahoo.wow.spi.log.RequestLookup
 import me.ahoo.wow.spi.snapshot.SnapshotStore
 import me.ahoo.wow.tck.log.EventLogSpec
@@ -71,4 +72,10 @@ class SimLogSpecTest : EventLogSpec() {
 
     /** Its answers are lost by a simulation, at random, not by a hook. */
     override fun losingAnswer(context: String, partitions: Int, lost: () -> Unit): EventLog? = null
+
+    /** Its writes fail in a simulation, at random and each whole, not by a hook: there is no connection to cut. */
+    override fun disconnectingWrite(context: String, partitions: Int, disconnected: () -> Unit): EventLog? = null
+
+    /** A [SimStore] takes no committed entry back: a simulation loses answers, never what committed. */
+    override suspend fun removeEntry(log: EventLog, entry: LogEntry): Boolean = false
 }

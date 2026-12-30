@@ -97,7 +97,7 @@ import kotlin.time.Duration.Companion.seconds
  * and an append run without the partition's lease takes exactly its own sequence: neither leaves the next owner's tail
  * a grace to wait. A node that stops without handing off, a crash or a lost lease, still does, once per open block.
  * A tail of some aggregates ([FilteredTailLog]) follows the same rules over every collection, and reads those of the
- * other aggregates by position alone ([MongoTailReads.read]).
+ * other aggregates by position alone ([MongoTailReads.read]). [MongoLostEntries] says which block no tail seals.
  *
  * **Read concern.** Every read, the tail, [head], the version slot reads ([readEntries], [positionOf]) and the
  * request lookups included, reads what a majority of the replica set has committed (`readConcern: majority`).

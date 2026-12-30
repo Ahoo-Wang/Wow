@@ -39,7 +39,8 @@ import kotlin.time.TestTimeSource
 
 /**
  * Unit tests for finishing half-sealed done blocks in [MongoTailReads.read] (#7650), covering every safety branch
- * (plain missing sequence, unlisted collection, `ddl: none` seal refusal, transient [MongoException], and success).
+ * (plain missing sequence, unlisted collection, `ddl: none` seal refusal, an entry lost in the block, transient
+ * [MongoException], and success).
  */
 class MongoHalfSealedDoneBlockTest {
     private val context = "shop"
@@ -114,6 +115,82 @@ class MongoHalfSealedDoneBlockTest {
     }
 
     @Test
+    fun `leaves a half-sealed block alone while the log shows that it lost an entry in it, and seals it once not`() {
+        val harness = Harness(lost = true)
+        harness.readThroughDocs = listOf(counter(reserved = 5, blocks = listOf(block)), sealedDoc(1))
+
+        // The tail itself is past the block: it goes on. A loss shown once is not told yet.
+        errors { harness.triggerReadThrough().through.assert().isEqualTo(3) }.assert().isEmpty()
+        // Shown by the next grace's look too it is told, and not again within the error's cooldown.
+        errors { harness.graces(1) }.single().formattedMessage.assert()
+            .contains("Cannot finish a seal begun", "partition 0", "1..3", "stopped", "restore a complete backup")
+        errors { harness.graces(1) }.assert().isEmpty()
+
+        verify(exactly = 3) { harness.lostEntries.provenIn(0, block) }
+        verify(exactly = 0) { harness.placeholders.sealCollections(any(), any()) }
+        verify(exactly = 0) { harness.sequencer.remove(any(), any()) }
+
+        every { harness.lostEntries.provenIn(any(), any()) } returns false
+        harness.graces(1)
+
+        verify(exactly = 1) { harness.placeholders.sealCollections(0, block) }
+        verify(exactly = 1) { harness.sequencer.remove(0, block) }
+    }
+
+    @Test
+    fun `a loss the next look does not show is none, so nothing is told and the seal is finished`() {
+        val harness = Harness()
+        // As right after a failover: one read is served an older commit point than the one before it.
+        every { harness.lostEntries.provenIn(any(), any()) } returnsMany listOf(true, false)
+        harness.readThroughDocs = listOf(counter(reserved = 5, blocks = listOf(block)), sealedDoc(1))
+
+        errors { harness.triggerReadThrough() }.assert().isEmpty()
+        verify(exactly = 0) { harness.placeholders.sealCollections(any(), any()) }
+        errors { harness.graces(1) }.assert().isEmpty()
+
+        verify(exactly = 1) { harness.placeholders.sealCollections(0, block) }
+        verify(exactly = 1) { harness.sequencer.remove(0, block) }
+    }
+
+    @Test
+    fun `only looks in a row that show a loss tell of it, a failed one between them counting neither way`() {
+        // Not sealed by the look that shows none, so the block stays and is looked into again.
+        val harness = Harness(sealResult = false)
+        harness.readThroughDocs = listOf(counter(reserved = 5, blocks = listOf(block)), sealedDoc(1))
+        every { harness.lostEntries.provenIn(any(), any()) } returnsMany listOf(true, false, true)
+        errors { harness.triggerReadThrough() }.assert().isEmpty()
+        errors { harness.graces(2) }.assert().describedAs("shown, not shown, shown").isEmpty()
+
+        every { harness.lostEntries.provenIn(any(), any()) } throws MongoException("transient")
+        errors { harness.graces(1) }.assert().isEmpty()
+        every { harness.lostEntries.provenIn(any(), any()) } returns true
+        errors { harness.graces(1) }.assert().hasSize(1)
+    }
+
+    @Test
+    fun `a look for a lost entry that fails seals nothing, as it proves nothing`() {
+        val harness = Harness()
+        every { harness.lostEntries.provenIn(any(), any()) } throws MongoException("transient")
+        harness.readThroughDocs = listOf(counter(reserved = 5, blocks = listOf(block)), sealedDoc(1))
+
+        harness.triggerReadThrough().through.assert().isEqualTo(3)
+
+        verify(exactly = 0) { harness.placeholders.sealCollections(any(), any()) }
+        verify(exactly = 0) { harness.sequencer.remove(any(), any()) }
+    }
+
+    @Test
+    fun `does not look for a lost entry in a block it may not seal at all`() {
+        listOf(Harness(allListed = false), Harness(sealRefusal = "refund lacks unique keys")).forEach { harness ->
+            harness.readThroughDocs = listOf(counter(reserved = 5, blocks = listOf(block)), sealedDoc(1))
+
+            harness.triggerReadThrough()
+
+            verify(exactly = 0) { harness.lostEntries.provenIn(any(), any()) }
+        }
+    }
+
+    @Test
     fun `does not seal when the counter no longer lists the block at readThrough time`() {
         val harness = Harness()
         // Counter at readThrough has reserved=0 (stale counter) and no blocks, so seq 1 is in notFinal via seq > reserved.
@@ -146,8 +223,12 @@ class MongoHalfSealedDoneBlockTest {
         sealRefusal: String? = null,
         sealResult: Boolean = true,
         sealFailure: MongoException? = null,
+        lost: Boolean = false,
     ) {
         val time = TestTimeSource()
+        val lostEntries: MongoLostEntries = mockk {
+            every { provenIn(any(), any()) } returns lost
+        }
 
         /** What the readThrough finds: the counter, then what the order collection holds. The refund collection is empty. */
         var readThroughDocs: List<Document> = emptyList()
@@ -208,6 +289,7 @@ class MongoHalfSealedDoneBlockTest {
             mongos = false,
             placeholders = placeholders,
             primary = { FIXED_PRIMARY },
+            lostEntries = lostEntries,
         )
 
         fun triggerReadThrough(): TailBatch {
@@ -215,6 +297,12 @@ class MongoHalfSealedDoneBlockTest {
             reads.read(0, 3)
             time += GRACE
             return reads.read(0, 3)
+        }
+
+        /** [count] more graces pass, each ending in a read that goes through the block again. */
+        fun graces(count: Int) = repeat(count) {
+            time += GRACE
+            reads.read(0, 3)
         }
 
         private fun raw(held: () -> List<Document>): MongoCollection<Document> = mockk(relaxed = true) {

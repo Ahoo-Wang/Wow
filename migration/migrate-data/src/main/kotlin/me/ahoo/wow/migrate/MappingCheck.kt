@@ -18,6 +18,7 @@ import me.ahoo.wow.api.aggregate.Scope
 import me.ahoo.wow.api.caller.Caller
 import me.ahoo.wow.api.lifecycle.Lifecycle
 import me.ahoo.wow.manifest.AccessAttributeManifest
+import me.ahoo.wow.spi.access.AccessValues
 
 /**
  * Checks `migration-map.json` against the event types the 9.x store actually holds and the V10 Manifest
@@ -233,7 +234,7 @@ internal class MappingCheck(private val plan: MigrationPlan) {
          * holds. The tags events' values of an applied key are problems, since the import writes them. The snapshots'
          * values of a derived key are warnings: V10 derives the attribute and the import writes none of them, but
          * 9.x merged what its state derived into the tags it kept, so a snapshot can hold a key's former values
-         * beside its current one, which compare then reports.
+         * beside its current one, which compare then reports; a text too long V10 refuses, if it still derives it.
          */
         private fun attributeProblem(tag: TagMapping) {
             val to = tag.to ?: return
@@ -245,26 +246,26 @@ internal class MappingCheck(private val plan: MigrationPlan) {
             }
             val snapshots = tag.source != TagSource.APPLIED
             val stats = (if (snapshots) tags.snapshots else applied)[tag.key] ?: return
-            val records = if (snapshots) "snapshots" else "tags events"
+            val (records, kind) = if (snapshots) "snapshots" to "instances" else "tags events" to "streams"
             TagValues.problems(attribute, stats).forEach { (problem, count) ->
-                val samples = reader.samples(
-                    subject,
-                    tag.key,
-                    problem,
-                    snapshots,
-                    if (snapshots) null else trackedEvents,
-                )
-                val kind = if (snapshots) "instances" else "streams"
+                val samples =
+                    reader.samples(subject, tag.key, problem, snapshots, if (snapshots) null else trackedEvents)
                 val found = "$subject: the 9.x tag key ${tag.key}, mapped to the ${describe(attribute)} attribute $to, " +
                     "holds ${valuesOf(problem)} in $count $records" +
                     (if (samples.isEmpty()) "" else " ($kind ${samples.joinToString()})")
                 if (snapshots) {
-                    warnings += "$found: V10 derives $to from the state, so the import writes none of them, and " +
-                        "compare reports these instances as ${StateComparison.ACCESS}.$to differences"
+                    warnings += "$found: V10 derives $to from the state, so the import writes none of them, " +
+                        derivedEnding(problem, to)
                 } else {
                     problems += found
                 }
             }
+        }
+
+        /** What [problem] in a derived key's snapshots means for V10: compare reports it, or V10 refuses the value. */
+        private fun derivedEnding(problem: TagValueProblem, to: String): String = when (problem) {
+            TagValueProblem.TOO_LONG -> "but V10 refuses the snapshot and the commit that derive such a value"
+            else -> "and compare reports these instances as ${StateComparison.ACCESS}.$to differences"
         }
 
         private fun describe(attribute: AccessAttributeManifest): String =
@@ -274,6 +275,7 @@ internal class MappingCheck(private val plan: MigrationPlan) {
             TagValueProblem.MULTIPLE -> "two values or more"
             TagValueProblem.NOT_INTEGER -> "a value that is no integer"
             TagValueProblem.NOT_BOOLEAN -> "a value that is not true or false"
+            TagValueProblem.TOO_LONG -> "a value longer than ${AccessValues.MAX_VALUE_BYTES} UTF-8 bytes"
         }
     }
 

@@ -22,6 +22,7 @@ import me.ahoo.wow.mongo.log.MongoEventLog.Companion.ID
 import me.ahoo.wow.mongo.log.MongoEventLog.Companion.STALL_GRACE
 import me.ahoo.wow.mongo.mongo
 import org.bson.Document
+import kotlin.time.TimeSource
 
 /**
  * The sequence one tail of [partition] waits at ([MongoEventLog.tail]): missing while something lies past it, where an
@@ -30,7 +31,8 @@ import org.bson.Document
  * missing for [STALL_GRACE], is resolved through the counter's open blocks ([MongoSequencer.resolve]), read from
  * [counters] as a majority committed them: this node's own remainder is closed, its own unfilled sequence filled,
  * another node's block sealed, and a seal begun that did not reach every collection finished, whoever's block it is
- * (#7597). One per tail.
+ * (#7597). No block is sealed in which the log shows that it lost a committed entry ([lostEntries], #11581). One per
+ * tail.
  *
  * **What bounds the closes at once.** The grace paced the closes of a partition to one a second; these are not paced,
  * and the tail reads again at once after each. Each closes one block of this node, and is met only when a sequence
@@ -47,10 +49,13 @@ internal class MongoMissingSequences(
     private val collections: MongoLogCollections,
     private val counters: MongoCollection<Document>,
     private val dispatcher: CoroutineDispatcher,
+    /** Asked before a block is sealed whether the log lost an entry in it. */
+    private val lostEntries: MongoLostEntries = MongoLostEntries(collections),
+    private val time: TimeSource = TimeSource.Monotonic,
 ) {
-    /** The sequence waited at, 0 for none, and since when. */
-    private var stalled = 0L
-    private var since = 0L
+    /** The sequence waited at, [NOWHERE] for none, and since when. */
+    private var stalled = NOWHERE
+    private var since = time.markNow()
 
     /** How many graces in a row the sequence waited at has had no open block holding it. */
     private var unheld = 0
@@ -59,34 +64,42 @@ internal class MongoMissingSequences(
     private var refusedSeals = 0
 
     /**
+     * How many graces in a row the log has shown that it lost an entry in [lostIn], the block of the sequence waited
+     * at, by its node and first sequence ([lost]).
+     */
+    private var lostGraces = 0
+    private var lostIn: Pair<String, Long>? = null
+
+    /**
      * The tail's read found [missing], null for none: closed at once when it is this node's never given out, else
      * resolved once it has been missing for the grace, and sealed whoever's block holds it when it is a seal's
      * placeholder not final yet ([sealing], #7597). True when it was closed at once: the tail reads again unpaced.
      */
     suspend fun met(missing: Long?, sealing: Boolean): Boolean {
         if (missing != null && closedAtOnce(missing)) {
-            stalled = 0L
-            unheld = 0
+            waitAt(NOWHERE)
             return true
         }
         when {
-            missing == null -> {
-                stalled = 0L
-                unheld = 0
-            }
-
+            missing == null -> waitAt(NOWHERE)
             missing != stalled -> {
-                stalled = missing
-                since = System.nanoTime()
-                unheld = 0
+                waitAt(missing)
+                since = time.markNow()
             }
 
-            System.nanoTime() - since >= STALL_GRACE.inWholeNanoseconds -> {
+            since.elapsedNow() >= STALL_GRACE -> {
                 dispatcher.mongo { resolve(missing, sealing) }
-                since = System.nanoTime()
+                since = time.markNow()
             }
         }
         return false
+    }
+
+    /** Waits at [sequence] from now, [NOWHERE] for none: what was counted of the one before is forgotten. */
+    private fun waitAt(sequence: Long) {
+        stalled = sequence
+        unheld = 0
+        lostGraces = 0
     }
 
     /** Whether [sequence] was this node's never given out: its block's remainder is then one range placeholder. */
@@ -140,13 +153,15 @@ internal class MongoMissingSequences(
      * Under `ddl: none` neither is a block sealed while a collection it names does not exist or lacks its unique keys
      * (#7545): the seal would create it without them. The tail waits, with an error naming the partition and the
      * collection, at its first grace and then every [UNHELD_REPEAT], until the collection exists with its keys.
+     *
+     * Nor is a block sealed while the log shows that it lost a committed entry in it ([lost]).
      */
     private fun sealListed(sequence: Long, block: MongoSequencer.OpenBlock) {
         if (!block.collections.all(collections::lists)) return
         val refusal = collections.sealRefusal(block.collections)
         if (refusal == null) {
             refusedSeals = 0
-            placeholders.seal(partition, block)
+            if (!lost(sequence, block)) placeholders.seal(partition, block)
             return
         }
         if (refusedSeals++ % UNHELD_REPEAT == 0) {
@@ -156,6 +171,35 @@ internal class MongoMissingSequences(
                     "the partition waits until it can. $refusal"
             }
         }
+    }
+
+    /**
+     * Whether the log lost a committed entry in [block] ([MongoLostEntries.provenIn]), so the tail waits at [sequence]
+     * instead of sealing it (#11581). One grace that shows it keeps the block; the next one that does tells the
+     * operator: right after a failover one read may be served an older commit point than the read before it. Nothing
+     * but a restore brings the entry back, so a loss shown twice is taken as it is and looked for again, and told
+     * again, every [UNHELD_REPEAT] graces alone ([looksAt]). A failed look is thrown and counts as no grace.
+     */
+    private fun lost(sequence: Long, block: MongoSequencer.OpenBlock): Boolean {
+        val held = block.node to block.from
+        if (held != lostIn) {
+            lostIn = held
+            lostGraces = 0
+        }
+        val grace = lostGraces + 1
+        val looks = looksAt(grace)
+        if (looks && !lostEntries.provenIn(partition, block)) {
+            lostGraces = 0
+            return false
+        }
+        lostGraces = grace
+        if (looks && grace >= LOST_CONFIRMED) {
+            logger.error {
+                "The tail of partition $partition of $context waits at sequence $sequence: " +
+                    MongoLostEntries.lossOf(context, partition, block)
+            }
+        }
+        return true
     }
 
     /**
@@ -193,6 +237,19 @@ internal class MongoMissingSequences(
 
         /** The graces without a holder after which it warns again: sixty, about a minute. */
         const val UNHELD_REPEAT = 60
+
+        /** The graces in a row that show a lost entry after which the tail tells of it. */
+        const val LOST_CONFIRMED = 2
+
+        /** No sequence waited at: a partition's first is 1. */
+        private const val NOWHERE = 0L
+
+        /**
+         * Whether a tail looks for the lost entry at the [grace]-th grace in a row it keeps a block for it: at each
+         * until it is confirmed ([LOST_CONFIRMED]), then each [UNHELD_REPEAT]-th after.
+         */
+        fun looksAt(grace: Int): Boolean =
+            grace <= LOST_CONFIRMED || (grace - LOST_CONFIRMED) % UNHELD_REPEAT == 0
 
         /** Whether a tail warns at its [graces]-th grace without a holder: the [UNHELD_WARN]-th, then each [UNHELD_REPEAT]-th. */
         fun warnsAt(graces: Int): Boolean = graces == UNHELD_WARN || graces % UNHELD_REPEAT == 0

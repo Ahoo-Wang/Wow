@@ -219,7 +219,7 @@ A backend's correctness is the contract, not its own tests. The TCK holds at lea
    }
    ```
 
-3. **Extend the per-port specs.** Each spec is an abstract JUnit 5 class: implement its abstract members, which hand the spec a fresh store, and nothing else. Its tests are final, so a backend cannot change or switch off one of them. The specs are `@WowSpi` like the ports: a minor release may add a hook to one. The ports are `@WowSpi`, an opt-in the compiler warns about, so the test class opts in with `@OptIn(WowSpi::class)` (or the test source set does) to keep the build free of warnings. The PostgreSQL log's test is the whole of what a log needs. Every hook of `EventLogSpec` that can skip a case is abstract, so a backend answers each, `null` or `false` where it has none, and a skipped case names the hook in its reason: whether a second `createLog` of one context opens the same store as another node does (`false` skips the cases that need two nodes and runs those that spread their writers over the nodes with one), another node's log whose writes call a hook it holds them at (`holdingLog`, for the case of a writer held in flight while others commit), a stream it refuses, a type it cannot write, a log whose read after a write fails once, one whose next write lands and loses its answer (`losingAnswer`, which calls the `lost` it is given as it does), whether a request id is found across the aggregate type or only in a partition of it, and the snapshot store its tails are read with. Its one-round-trip read of the snapshot and the tail stays optional:
+3. **Extend the per-port specs.** Each spec is an abstract JUnit 5 class: implement its abstract members, which hand the spec a fresh store, and nothing else. Its tests are final, so a backend cannot change or switch off one of them. The specs are `@WowSpi` like the ports: a minor release may add a hook to one. The ports are `@WowSpi`, an opt-in the compiler warns about, so the test class opts in with `@OptIn(WowSpi::class)` (or the test source set does) to keep the build free of warnings. The PostgreSQL log's test is the whole of what a log needs. Every hook of `EventLogSpec` that can skip a case is abstract, so a backend answers each, `null` or `false` where it has none, and a skipped case names the hook in its reason: whether a second `createLog` of one context opens the same store as another node does (`false` skips the cases that need two nodes and runs those that spread their writers over the nodes with one), another node's log whose writes call a hook it holds them at (`holdingLog`, for the case of a writer held in flight while others commit), a stream it refuses, a type it cannot write, a log whose read after a write fails once, one whose next write lands and loses its answer (`losingAnswer`, which calls the `lost` it is given as it does), one whose next write is cut off while it runs (`disconnectingWrite`, which calls the `disconnected` it is given as it severs the connection), the removal of a committed entry from the store behind the log's back (`removeEntry`, `false` for a store the kit cannot delete from), whether a request id is found across the aggregate type or only in a partition of it, and the snapshot store its tails are read with. Its one-round-trip read of the snapshot and the tail stays optional, and so do the two waits: `tailTimeout`, how long a case waits for a tail to give what was appended (30 seconds), and `holeStallWait`, how long a missing-entry case watches a tail stay stopped at the hole (4 seconds). A backend whose tail takes longer to resolve a missing sequence raises `holeStallWait` past that time, or the case ends before the tail could have stepped over the entry:
 
    <!-- sample: fragment -->
 
@@ -247,6 +247,15 @@ A backend's correctness is the contract, not its own tests. The TCK holds at lea
            PostgresEventLog(losingFirstAnswer(PostgresFixture.dataSource, lost), context, partitions)
                .also { it.createSchema() }
 
+       /** Another node's log, whose connection is cut while its first insert runs. */
+       override fun disconnectingWrite(context: String, partitions: Int, disconnected: () -> Unit): EventLog =
+           PostgresEventLog(disconnectingFirstWrite(PostgresFixture.dataSource, disconnected), context, partitions)
+               .also { it.createSchema() }
+
+       /** Deletes the entry's row, as an incomplete restore would have left it out. */
+       override suspend fun removeEntry(log: EventLog, entry: LogEntry): Boolean =
+           deletePostgresEntry(PostgresFixture.dataSource, entry)
+
        override fun createSnapshots(context: String): SnapshotStore =
            PostgresSnapshotStore(PostgresFixture.dataSource, context)
 
@@ -266,7 +275,7 @@ A backend's correctness is the contract, not its own tests. The TCK holds at lea
 | Spec | Artifact | Implement | Optional |
 | --- | --- | --- | --- |
 | `StoreTck` | `wow-tck` | `config()`: a store of the backend's type; `refused(stream)` and `laterFormat(port, type)`: `null` where the backend has none | `provider(type)`, `facets`, `requestKeySpansType` |
-| `EventLogSpec` | `wow-tck` | `createLog(context, partitions)`, `opensOneStorePerContext`, `holdingLog(context, partitions, hold)`, `refused(stream)`, `unwritableType(context, partitions, unwritable)`, `failingReadAfterWrite(context, partitions)`, `losingAnswer(context, partitions, lost)`, `requestKeySpansType`, `createSnapshots(context)`: `null` or `false` where the backend has none | `snapshotTailsOf(log, snapshots)`, `tailTimeout` |
+| `EventLogSpec` | `wow-tck` | `createLog(context, partitions)`, `opensOneStorePerContext`, `holdingLog(context, partitions, hold)`, `refused(stream)`, `unwritableType(context, partitions, unwritable)`, `failingReadAfterWrite(context, partitions)`, `losingAnswer(context, partitions, lost)`, `disconnectingWrite(context, partitions, disconnected)`, `removeEntry(log, entry)`, `requestKeySpansType`, `createSnapshots(context)`: `null` or `false` where the backend has none | `snapshotTailsOf(log, snapshots)`, `tailTimeout`, `holeStallWait` |
 | `SnapshotStoreSpec` | `wow-tck` | `createStore(context)` | `removeTable(aggregate)`, `createGatedStore(context, beforeRecordWrite)`, `refusedTypeStore(context, made)`, `writeRecordField(aggregate, field, value)` with `recordField(aggregate, field)` |
 | `CheckpointStoreSpec` | `wow-tck` | `createStore()` | |
 | `LeaseStoreSpec` | `wow-tck` | `createStore(clock)`: the spec moves the clock | |

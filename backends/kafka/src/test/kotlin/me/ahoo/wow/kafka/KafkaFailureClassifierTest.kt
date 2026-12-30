@@ -29,17 +29,29 @@ import org.apache.kafka.clients.admin.DescribeConfigsResult
 import org.apache.kafka.clients.admin.DescribeTopicsResult
 import org.apache.kafka.clients.admin.TopicDescription
 import org.apache.kafka.clients.consumer.Consumer
+import org.apache.kafka.common.InvalidRecordException
 import org.apache.kafka.common.KafkaFuture
 import org.apache.kafka.common.Node
 import org.apache.kafka.common.TopicPartition
 import org.apache.kafka.common.TopicPartitionInfo
 import org.apache.kafka.common.config.ConfigResource
+import org.apache.kafka.common.errors.BrokerNotAvailableException
+import org.apache.kafka.common.errors.CoordinatorNotAvailableException
 import org.apache.kafka.common.errors.DisconnectException
 import org.apache.kafka.common.errors.InvalidTopicException
+import org.apache.kafka.common.errors.KafkaStorageException
+import org.apache.kafka.common.errors.LeaderNotAvailableException
+import org.apache.kafka.common.errors.NetworkException
+import org.apache.kafka.common.errors.NotEnoughReplicasAfterAppendException
+import org.apache.kafka.common.errors.NotEnoughReplicasException
+import org.apache.kafka.common.errors.NotLeaderOrFollowerException
+import org.apache.kafka.common.errors.RecordBatchTooLargeException
 import org.apache.kafka.common.errors.RecordTooLargeException
 import org.apache.kafka.common.errors.SaslAuthenticationException
 import org.apache.kafka.common.errors.TimeoutException
 import org.apache.kafka.common.errors.TopicAuthorizationException
+import org.apache.kafka.common.errors.UnknownTopicIdException
+import org.apache.kafka.common.errors.UnknownTopicOrPartitionException
 import org.apache.kafka.common.internals.KafkaFutureImpl
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
@@ -52,18 +64,63 @@ import kotlin.time.Duration.Companion.milliseconds
  * [KafkaTopicAdmin.durability] `describeConfigs` (#8345).
  */
 class KafkaFailureClassifierTest {
-    @Test
-    fun `KafkaFailureClassifier is registered via ServiceLoader and classifies Kafka failures`() {
-        val loaded = ServiceLoader.load(FailureClassifier::class.java).toList()
-        val classifier = loaded.filterIsInstance<KafkaFailureClassifier>().single()
+    /** The classifier a subscription finds: the one registered under `META-INF/services`. */
+    private val classifier: FailureClassifier =
+        ServiceLoader.load(FailureClassifier::class.java).filterIsInstance<KafkaFailureClassifier>().single()
 
-        classifier.classify(DisconnectException("gone")).assert().isEqualTo(FailureClass.SYSTEMIC)
-        classifier.classify(TimeoutException("timed out")).assert().isEqualTo(FailureClass.SYSTEMIC)
-        classifier.classify(SaslAuthenticationException("bad auth")).assert().isEqualTo(FailureClass.SYSTEMIC)
-        classifier.classify(TopicAuthorizationException("denied")).assert().isEqualTo(FailureClass.SYSTEMIC)
-        classifier.classify(RecordTooLargeException("too large")).assert().isEqualTo(FailureClass.UNRECOVERABLE)
-        classifier.classify(InvalidTopicException("bad topic")).assert().isEqualTo(FailureClass.UNRECOVERABLE)
-        classifier.classify(IllegalStateException("other")).assert().isNull()
+    private fun classifiedAs(expected: FailureClass?, vararg failures: Throwable) = failures.forEach { failure ->
+        classifier.classify(failure).assert().describedAs(failure.toString()).isEqualTo(expected)
+    }
+
+    @Test
+    fun `brokers, coordinators and replicas not available are systemic`() {
+        classifiedAs(
+            FailureClass.SYSTEMIC,
+            BrokerNotAvailableException("down"),
+            CoordinatorNotAvailableException("down"),
+            DisconnectException("gone"),
+            TimeoutException("timed out"),
+            NotEnoughReplicasException("1 of 2"),
+            NotEnoughReplicasAfterAppendException("1 of 2"),
+        )
+    }
+
+    @Test
+    fun `what the client answers with fresh metadata is systemic, a topic the broker does not know included`() {
+        classifiedAs(
+            FailureClass.SYSTEMIC,
+            LeaderNotAvailableException("electing"),
+            NotLeaderOrFollowerException("moved"),
+            NetworkException("reset"),
+            KafkaStorageException("disk error"),
+            UnknownTopicOrPartitionException("missing"),
+            UnknownTopicIdException("unknown id"),
+        )
+    }
+
+    @Test
+    fun `credentials and permissions refused are systemic`() {
+        classifiedAs(
+            FailureClass.SYSTEMIC,
+            SaslAuthenticationException("bad auth"),
+            TopicAuthorizationException("denied"),
+        )
+    }
+
+    @Test
+    fun `what the broker will never take is unrecoverable`() {
+        classifiedAs(
+            FailureClass.UNRECOVERABLE,
+            RecordTooLargeException("too large"),
+            RecordBatchTooLargeException("too large"),
+            InvalidRecordException("no key"),
+            InvalidTopicException("bad topic"),
+        )
+    }
+
+    @Test
+    fun `any other failure is left to the remaining classifiers`() {
+        classifiedAs(null, IllegalStateException("other"))
     }
 
     @Test
@@ -155,7 +212,7 @@ class KafkaFailureClassifierTest {
         topicAdmin.durability(setOf("orders"))["orders"]!!.replicationFactor.assert().isEqualTo(1)
 
         val unknownFuture = KafkaFutureImpl<TopicDescription>().apply {
-            completeExceptionally(org.apache.kafka.common.errors.UnknownTopicOrPartitionException("missing"))
+            completeExceptionally(UnknownTopicOrPartitionException("missing"))
         }
         every { admin.describeTopics(setOf("missing")) } returns mockk {
             every { topicNameValues() } returns mapOf("missing" to unknownFuture)

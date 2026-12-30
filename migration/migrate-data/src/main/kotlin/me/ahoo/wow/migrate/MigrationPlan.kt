@@ -38,7 +38,8 @@ internal class MigrationPlan(
     tenants: Map<String, String> = emptyMap(),
     /**
      * Whether the target is MongoDB ([keepsNul]): it keeps a text holding U+0000, and one of any length in an index,
-     * and no event payload but an object. PostgreSQL is the other way round.
+     * and no event payload but an object. PostgreSQL is the other way round. An owner, a space or a string access
+     * attribute is no longer than V10 takes in either ([me.ahoo.wow.spi.access.AccessValues.MAX_VALUE_BYTES]).
      */
     val keepsNul: Boolean = true,
     /** The V10 service whose failure ledger holds imported 9.x compensation entries ([CompensationConfig.service]). */
@@ -118,7 +119,8 @@ internal class MigrationPlan(
 
 /**
  * Whether this target keeps a text holding U+0000, and one of any length in an index: MongoDB does both, PostgreSQL's
- * `text` and `jsonb` refuse the first and its indexes a long one.
+ * `text` and `jsonb` refuse the first and its indexes a long one. How long V10 takes an owner, a space or an access
+ * attribute's text is the same on both ([MigrationPlan.keepsNul]).
  */
 internal val TargetConfig.keepsNul: Boolean get() = type != TargetConfig.POSTGRES
 

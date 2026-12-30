@@ -13,7 +13,9 @@
 
 package me.ahoo.wow.migrate
 
+import me.ahoo.wow.api.aggregate.AggregateIdLimits.utf8Length
 import me.ahoo.wow.manifest.AccessAttributeManifest
+import me.ahoo.wow.spi.access.AccessValues
 import me.ahoo.wow.spi.json.WowJson
 import tools.jackson.databind.JsonNode
 
@@ -68,6 +70,7 @@ internal data class TagValueStats(
     val multiple: Long = 0,
     val notInteger: Long = 0,
     val notBoolean: Long = 0,
+    val tooLong: Long = 0,
 ) {
     /** These and [other]'s counts added. */
     operator fun plus(other: TagValueStats): TagValueStats = TagValueStats(
@@ -75,6 +78,7 @@ internal data class TagValueStats(
         multiple + other.multiple,
         notInteger + other.notInteger,
         notBoolean + other.notBoolean,
+        tooLong + other.tooLong,
     )
 
     companion object {
@@ -84,6 +88,7 @@ internal data class TagValueStats(
             multiple = if (values.distinct().size > 1) 1 else 0,
             notInteger = if (values.any { TagValues.integerOf(it) == null }) 1 else 0,
             notBoolean = if (values.any { TagValues.booleanOf(it) == null }) 1 else 0,
+            tooLong = if (values.any(TagValues::isTooLong)) 1 else 0,
         )
     }
 }
@@ -98,6 +103,9 @@ internal enum class TagValueProblem {
 
     /** A value that is not `true` or `false`, for a `BOOLEAN` attribute. */
     NOT_BOOLEAN,
+
+    /** A value longer than [AccessValues.MAX_VALUE_BYTES] UTF-8 bytes, for a `STRING` attribute. */
+    TOO_LONG,
 }
 
 /**
@@ -152,21 +160,36 @@ internal data class NineXTags(
 
 /**
  * A 9.x tag's values as the V10 access attribute they become holds them, by its Manifest entry ([AccessAttributeManifest]):
- * one the import writes into the mapped tags event, the check counts, and `compare` compares, each the same way.
+ * one the import writes into the mapped tags event, the check counts, and `compare` compares, each the same way, except
+ * that `compare` takes a text of any length ([comparedOf]).
  *
  * - A multiple attribute holds the values, without duplicates; a single one, the one value, or none for none.
  * - An `INTEGER` attribute's values are the strings 9.x stored, read as integers; a `BOOLEAN` one's, `true` or `false`
- *   in any case.
- * - What the attribute cannot hold is a [TagValueProblem]: two values or more for a single attribute, or a value that
- *   does not read as its type. The check reports each with its count; the import fails the stream that holds one.
+ *   in any case; a `STRING` one's, those strings, each no longer than V10 takes in any store
+ *   ([AccessValues.MAX_VALUE_BYTES]). How long the text of an integer is says nothing of the number: leading zeros.
+ * - What the attribute cannot hold is a [TagValueProblem]: two values or more for a single attribute, a value that does
+ *   not read as its type, or a text too long. The check reports each with its count; the import fails the stream that
+ *   holds one, naming no value.
  */
 internal object TagValues {
     /** An integer's text: ASCII digits, signed or not ([integerOf] also holds it within a 64-bit integer's range). */
     private val INTEGER = Regex("[+-]?[0-9]+")
 
     /** [values] as [attribute] holds them; [TagValueException] when it cannot. An absent key is no values. */
-    fun valueOf(attribute: AccessAttributeManifest, values: List<String>?): Any? {
-        val read = values.orEmpty().distinct().map { valueOf(attribute, it) }
+    fun valueOf(attribute: AccessAttributeManifest, values: List<String>?): Any? =
+        valueOf(attribute, values, bounded = true)
+
+    /**
+     * [valueOf] for `compare`, which writes nothing: a text of any length is the value it is. V10's state derives one
+     * that long as well, so two that are the same are no difference; that V10 refuses to store it is the check's to say
+     * ([TagValueProblem.TOO_LONG]).
+     */
+    fun comparedOf(attribute: AccessAttributeManifest, values: List<String>?): Any? =
+        valueOf(attribute, values, bounded = false)
+
+    /** [values] as [attribute] holds them, a text too long refused when [bounded]. */
+    private fun valueOf(attribute: AccessAttributeManifest, values: List<String>?, bounded: Boolean): Any? {
+        val read = values.orEmpty().distinct().map { scalarOf(attribute, it, bounded) }
         if (attribute.multiple) {
             return read
         }
@@ -203,6 +226,9 @@ internal object TagValues {
         if (attribute.type == AccessAttributeManifest.Type.BOOLEAN && stats.notBoolean > 0) {
             put(TagValueProblem.NOT_BOOLEAN, stats.notBoolean)
         }
+        if (attribute.type == AccessAttributeManifest.Type.STRING && stats.tooLong > 0) {
+            put(TagValueProblem.TOO_LONG, stats.tooLong)
+        }
     }
 
     /** Whether [values] hold [problem]. */
@@ -210,7 +236,11 @@ internal object TagValues {
         TagValueProblem.MULTIPLE -> values.distinct().size > 1
         TagValueProblem.NOT_INTEGER -> values.any { integerOf(it) == null }
         TagValueProblem.NOT_BOOLEAN -> values.any { booleanOf(it) == null }
+        TagValueProblem.TOO_LONG -> values.any(::isTooLong)
     }
+
+    /** Whether [value] is a text longer than V10 takes of a string access attribute, in any store. */
+    fun isTooLong(value: String): Boolean = utf8Length(value) > AccessValues.MAX_VALUE_BYTES
 
     /**
      * [value] read as an integer: ASCII digits, signed or not, within a 64-bit integer's range (leading zeros left
@@ -225,7 +255,12 @@ internal object TagValues {
         else -> null
     }
 
-    private fun valueOf(attribute: AccessAttributeManifest, value: String): Any = when (attribute.type) {
+    /** One value as [attribute]'s type reads it, a text too long refused when [bounded]. */
+    private fun scalarOf(
+        attribute: AccessAttributeManifest,
+        value: String,
+        bounded: Boolean,
+    ): Any = when (attribute.type) {
         AccessAttributeManifest.Type.INTEGER ->
             integerOf(value) ?: throw TagValueException(
                 "holds a value that is not an integer, which the integer attribute ${attribute.name} cannot",
@@ -236,7 +271,14 @@ internal object TagValues {
                 "holds a value that is not true or false, which the boolean attribute ${attribute.name} cannot",
             )
 
-        else -> value
+        else -> value.also {
+            if (bounded && isTooLong(it)) {
+                throw TagValueException(
+                    "holds a value of ${utf8Length(it)} UTF-8 bytes, which the string attribute ${attribute.name} " +
+                        "cannot: it takes ${AccessValues.MAX_VALUE_BYTES} at most",
+                )
+            }
+        }
     }
 }
 

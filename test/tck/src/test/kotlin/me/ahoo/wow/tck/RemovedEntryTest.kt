@@ -40,15 +40,18 @@ import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
 
 /**
- * Verifies the [me.ahoo.wow.tck.log.EventLogSpec] missing-entry contract case: a compliant log stalls `tail` at a
+ * Verifies the [me.ahoo.wow.tck.log.EventLogSpec] missing-entry contract cases: a compliant log stalls `tail` at a
  * removed committed sequence while exposing the version gap on aggregate reads, whereas a log whose tail skips the
- * hole or whose reads hide the gap fails.
+ * hole, in settled history or in a block still open, or whose reads hide the gap fails.
  */
 class RemovedEntryTest {
     private enum class Mode {
         CONTRACT,
         SKIPPING_TAIL,
         DELAYED_SKIPPING_TAIL,
+
+        /** A tail that stalls at a hole in settled history, and seals one in a block no hand-off closed. */
+        SEALING_OPEN_BLOCK,
         TRUNCATING_READ,
         EMPTY_TAIL_FROM_HOLE,
     }
@@ -56,6 +59,7 @@ class RemovedEntryTest {
     private class FakeLog(private val mode: Mode) : EventLog by unused {
         private val nextSequence = AtomicLong()
         private val entries = LinkedHashMap<Long, LogEntry>()
+        private var settled = false
 
         fun remove(entry: LogEntry): Boolean = entries.remove(entry.position.sequence) != null
 
@@ -65,7 +69,9 @@ class RemovedEntryTest {
             return AppendOutcome.Committed(position)
         }
 
-        override suspend fun handedOff(partition: Int) = Unit
+        override suspend fun handedOff(partition: Int) {
+            settled = true
+        }
 
         override fun tail(partition: Int, after: Long?): Flow<LogEntry> = flow {
             val floor = after ?: 0L
@@ -78,7 +84,7 @@ class RemovedEntryTest {
             while (true) {
                 val next = entries[expected]
                 if (next == null) {
-                    if (mode == Mode.DELAYED_SKIPPING_TAIL) {
+                    if (mode == Mode.DELAYED_SKIPPING_TAIL || mode == Mode.SEALING_OPEN_BLOCK && !settled) {
                         // Simulates a tail that stalls briefly, then resolves/skips over the hole on a later poll.
                         delay(DELAYED_SKIP_MS)
                         entries.values.filter { it.position.sequence > expected }.sortedBy { it.position.sequence }
@@ -199,6 +205,38 @@ class RemovedEntryTest {
             spec(Mode.CONTRACT, remove = false)
                 .`removing a committed entry stalls tail at the hole and leaves the version gap visible to reads`()
         }.message.assert().contains("removeEntry returned false")
+        assertThrows<TestAbortedException> {
+            spec(Mode.CONTRACT, remove = false)
+                .`removing a committed entry from an open block stalls tail at the hole and leaves the version gap visible to reads`()
+        }.message.assert().contains("removeEntry returned false")
+    }
+
+    @Test
+    fun `a compliant log stalls tail at a hole in an open block, on every node that reads it`() {
+        listOf(true, false).forEach { sharedStore ->
+            spec(Mode.CONTRACT, sharedStore = sharedStore)
+                .`removing a committed entry from an open block stalls tail at the hole and leaves the version gap visible to reads`()
+        }
+    }
+
+    @Test
+    fun `a log whose tail seals a removed entry of an open block fails, though it stalls in settled history`() {
+        spec(Mode.SEALING_OPEN_BLOCK)
+            .`removing a committed entry stalls tail at the hole and leaves the version gap visible to reads`()
+        listOf(Mode.SEALING_OPEN_BLOCK, Mode.SKIPPING_TAIL, Mode.DELAYED_SKIPPING_TAIL).forEach { mode ->
+            assertThrows<AssertionError> {
+                spec(mode)
+                    .`removing a committed entry from an open block stalls tail at the hole and leaves the version gap visible to reads`()
+            }.message.assert().contains("tail must stop at missing sequence")
+        }
+    }
+
+    @Test
+    fun `a log whose read truncates at a hole in an open block fails`() {
+        assertThrows<AssertionError> {
+            spec(Mode.TRUNCATING_READ)
+                .`removing a committed entry from an open block stalls tail at the hole and leaves the version gap visible to reads`()
+        }.message.assert().contains("read exposes version gap")
     }
 
     private companion object {
