@@ -78,6 +78,20 @@ class ElasticsearchIndicesInspectTest {
         inspect(vanished, Ddl.AUTO).assert().isEqualTo(Ensured.MISSING)
         inspect(vanished, Ddl.VALIDATE) { true }.assert().isEqualTo(Ensured.REMOVED)
         refusal(vanished, Ddl.VALIDATE).assert().isEqualTo(ElasticsearchIndices.missingAlias(INDEX))
+        // One with a name of its own leaves nothing under the pair's name either.
+        inspect(existing(mapping = null, concrete = "$INDEX--rebuilt"), Ddl.AUTO).assert().isEqualTo(Ensured.MISSING)
+    }
+
+    @ParameterizedTest
+    @EnumSource(Ddl::class, names = ["AUTO", "VALIDATE"])
+    fun `the pair's index without its alias should be refused, or removed as its owner's record says (#11672)`(
+        ddl: Ddl,
+    ): Unit = runBlocking {
+        val message = refusal(detached(), ddl)
+        message.assert().isEqualTo(ElasticsearchIndices.detachedIndex(INDEX))
+            .contains("[$INDEX--1] exists without its write alias [$INDEX]", "Inspect [$INDEX--1], delete it")
+            .contains("rebuild it from the log by raising its generation", "restart with ddl: auto")
+        inspect(detached(), ddl) { true }.assert().isEqualTo(Ensured.REMOVED)
     }
 
     @ParameterizedTest
@@ -227,6 +241,20 @@ class ElasticsearchIndicesInspectTest {
             verify(exactly = 0) { indices.putMapping(any<PutMappingRequest>()) }
         }
 
+    @Test
+    fun `ensure under validate should refuse a missing pair, and fail when its index cannot be read (#11672)`(): Unit =
+        runBlocking {
+            assertThrows<ElasticsearchIndexRefusedException> { ensure(missing(), Ddl.VALIDATE) }
+                .message.assert().isEqualTo(ElasticsearchIndices.missingAlias(INDEX))
+
+            val forbidden = answer(FORBIDDEN, "security_exception")
+            val unread = mockk<ElasticsearchIndicesAsyncClient> {
+                every { get(any<GetIndex>()) } returnsMany
+                    listOf(notFound(), forbidden).map { CompletableFuture.failedFuture(it) }
+            }
+            assertThrows<ElasticsearchException> { ensure(unread, Ddl.VALIDATE) }.assert().isSameAs(forbidden)
+        }
+
     /** The pair whose index has each of [mappings] in turn, one a read, null once it is gone; a mapping may be added. */
     private fun remapped(vararg mappings: String?): ElasticsearchIndicesAsyncClient =
         existing().also { indices ->
@@ -277,6 +305,19 @@ class ElasticsearchIndicesInspectTest {
     private fun missing(): ElasticsearchIndicesAsyncClient = mockk {
         every { get(any<GetIndex>()) } returns CompletableFuture.failedFuture(notFound())
         every { getMapping(any<GetMappingRequest>()) } returns CompletableFuture.failedFuture(notFound())
+    }
+
+    /** The index of the pair, which stands without its alias: the alias names nothing. */
+    private fun detached(): ElasticsearchIndicesAsyncClient = mockk {
+        every { get(any<GetIndex>()) } answers {
+            val name = firstArg<GetIndex>().apply(GetIndexRequest.Builder()).build().index().single()
+            if (name == "$INDEX--1") {
+                val states = mapOf(name to IndexState.of { it })
+                CompletableFuture.completedFuture(GetIndexResponse.of { it.indices(states) })
+            } else {
+                CompletableFuture.failedFuture(notFound())
+            }
+        }
     }
 
     /** The pair whose index has the mapping and the settings of the two definitions; gone since, with no [mapping]. */

@@ -138,13 +138,13 @@ internal class ElasticsearchSnapshotQueries(
     private val client: ElasticsearchAsyncClient,
     private val names: ElasticsearchNames,
     private val indexDdl: Ddl = Ddl.AUTO,
-    /** How many documents a second a mapping's rewrite indexes again ([ElasticsearchStateMappings.rewrite]). */
+    /** How many documents a second a mapping's rewrite indexes again ([ElasticsearchPagedRewrite]). */
     rewriteRate: Int = ElasticsearchStateMappings.DEFAULT_REWRITE_RATE,
     /** The store's name, which the refusal of a removed index names; its type's when none is given. */
     private val store: String = ElasticsearchStoreProvider.TYPE,
     /** How the store manages its snapshot indices: where it makes none (`none`), the refusal's log says what to make. */
     private val storeDdl: Ddl = Ddl.AUTO,
-    /** Times the looks at a rewrite's task ([ElasticsearchStateMappings]); a test passes one it moves. */
+    /** Times the looks at a rewrite and its pages ([ElasticsearchStateMappings]); a test passes one it moves. */
     timeSource: TimeSource = TimeSource.Monotonic,
     /** Waits out this node's claim on a rewrite ([ElasticsearchStateMappings]); a test passes one that does not wait. */
     rewritePause: suspend (Duration) -> Unit = { delay(it) },

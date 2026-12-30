@@ -14,9 +14,7 @@
 package me.ahoo.wow.elasticsearch.query
 
 import co.elastic.clients.elasticsearch.ElasticsearchAsyncClient
-import co.elastic.clients.elasticsearch._types.Conflicts
 import co.elastic.clients.elasticsearch._types.ElasticsearchException
-import co.elastic.clients.elasticsearch._types.SlicesCalculation
 import io.github.oshai.kotlinlogging.KotlinLogging
 import kotlinx.coroutines.CoroutineName
 import kotlinx.coroutines.CoroutineScope
@@ -27,7 +25,6 @@ import kotlinx.coroutines.delay
 import me.ahoo.wow.api.read.FreshnessSignal
 import me.ahoo.wow.elasticsearch.ElasticsearchFailures
 import me.ahoo.wow.elasticsearch.ElasticsearchIndices
-import me.ahoo.wow.elasticsearch.awaitElasticsearch
 import me.ahoo.wow.elasticsearch.snapshot.ElasticsearchSnapshotIndex
 import me.ahoo.wow.query.schema.LogicalQuerySchema
 import me.ahoo.wow.query.schema.QueryValueSchema
@@ -57,28 +54,28 @@ import kotlin.time.TimeSource
  * is written ([ElasticsearchFieldBudget], #10757).
  *
  * [manage] also adds the `text` field to a string the index maps as a `keyword` once its schema marks it; once it added
- * some, it indexes the documents written before them again ([rewrite]), so they are found by the new fields too. A
- * field the index maps already is otherwise left as it is: a `text` field whose marker was removed stays, and is no
- * longer searched.
+ * some, it indexes the documents written before them again, so they are found by the new fields too: in the background,
+ * a page at a time through the alias ([ElasticsearchPagedRewrite]). A field the index maps already is otherwise left as
+ * it is: a `text` field whose marker was removed stays, and is no longer searched.
  *
- * The rewrite reads the index as last refreshed, so the index is refreshed first, and until its task has ended clean
- * the index owes it: [follow], which each query of the index calls, runs it again when it did not end so
+ * The index owes the rewrite until a run of it has ended clean, and a search of the new fields misses the earlier
+ * documents until then: [follow], which each query of the index calls, runs it again when it did not end so
  * ([ElasticsearchRewrites], #8953). The owed fields are persisted in the index mapping's `_meta`
  * ([ElasticsearchIndices.META_REWRITE]) alongside `wow_index` and `wow_format` when the fields are mapped and removed
  * once the rewrite ends, so another node or a restarted one resumes an unfinished rewrite instead of recording the
- * index as managed (#8958). The task is recorded there too, so every node that loads the schema follows the one that
- * runs instead of starting its own (#10755). A load waits for none of it.
+ * index as managed (#8958). The claim of the node that runs it is recorded there too, so every node that loads the
+ * schema follows that run instead of starting its own (#10755). A load waits for none of it.
  */
 internal class ElasticsearchStateMappings(
-    private val client: ElasticsearchAsyncClient,
+    client: ElasticsearchAsyncClient,
     private val mappingResolver: ElasticsearchIndexMappingResolver,
     /** Where each payload lies in a document: one index's payloads are mapped together, in one request. */
     vararg payloads: ElasticsearchPayload,
-    /** How many documents a second [rewrite] indexes again, `-1` for no limit. */
-    private val rewriteRate: Int = DEFAULT_REWRITE_RATE,
-    /** Times the looks at a rewrite's task ([ElasticsearchRewrites]); a test passes one it moves. */
+    /** How many documents a second a rewrite indexes again, `-1` for no limit. */
+    rewriteRate: Int = DEFAULT_REWRITE_RATE,
+    /** Times the looks at a rewrite and its pages ([ElasticsearchRewrites]); a test passes one it moves. */
     timeSource: TimeSource = TimeSource.Monotonic,
-    /** Page size of the paged fallback rewrite ([ElasticsearchPagedRewrite]); tests may lower it to force paging. */
+    /** Page size of a rewrite ([ElasticsearchPagedRewrite]); tests may lower it to force paging. */
     rewritePageSize: Int = ElasticsearchPagedRewrite.DEFAULT_PAGE_SIZE,
     /** Waits out this node's claim on a rewrite ([ElasticsearchRewrites]); a test passes one that does not wait. */
     rewritePause: suspend (Duration) -> Unit = { delay(it) },
@@ -100,6 +97,10 @@ internal class ElasticsearchStateMappings(
     /** The budget each index was last logged to have no room for ([refusal]). */
     private val refused = ConcurrentHashMap<String, FieldBudget>()
 
+    /**
+     * Indexes the documents written before a field was mapped again, at the rate given, so that a large index is not
+     * rewritten at full speed beside its writes and queries (ES-5).
+     */
     private val pagedRewrite = ElasticsearchPagedRewrite(
         client = client,
         rewriteRate = rewriteRate,
@@ -114,12 +115,10 @@ internal class ElasticsearchStateMappings(
         rewritten = this.payloads.filter { it.rewrites }.map { "${it.path}." },
     )
 
-    /** The rewrites the indices owe, until their tasks end clean ([follow]). */
+    /** The rewrites the indices owe, until a run of each ends clean ([follow]). */
     private val rewrites = ElasticsearchRewrites(
-        client = client,
-        rewrite = ::rewrite,
+        rewrite = pagedRewrite::rewrite,
         records = records,
-        rewritePaged = pagedRewrite::rewrite,
         scope = rewriteScope,
         timeSource = timeSource,
         pause = rewritePause,
@@ -274,31 +273,6 @@ internal class ElasticsearchStateMappings(
                 "maps it. Map each by its declared kind, as ddl auto does: a string as a keyword, an integer as a " +
                 "long, a boolean as a boolean."
         }
-    }
-
-    /**
-     * Indexes again, in the background, the documents of [index] written before [fields] were mapped, so that they are
-     * found by them too: `_update_by_query` without a script, which keeps each `_source` as it is. It runs at
-     * [rewriteRate] documents a second, in as many slices as the index has shards, so that a large index is not
-     * rewritten at full speed beside its writes and queries (ES-5); a search of the new fields misses those documents
-     * until the task ends. Returns the task's id: `GET _tasks/<id>` follows it, `POST _update_by_query/<id>/_rethrottle`
-     * changes its rate. The client is told nothing of the task's end without polling it, so only its start is logged.
-     */
-    internal suspend fun rewrite(index: String, fields: List<String>): String {
-        val task = client.updateByQuery {
-            it.index(index)
-                .conflicts(Conflicts.Proceed)
-                .waitForCompletion(false)
-                .requestsPerSecond(rewriteRate.toFloat())
-                .slices { slices -> slices.computed(SlicesCalculation.Auto) }
-        }.awaitElasticsearch().task()
-        checkNotNull(task) { "Elasticsearch answered no task for the rewrite of [$index]." }
-        log.info {
-            "Elasticsearch index [$index] mapped $fields: its earlier documents are indexed again at " +
-                "${if (rewriteRate < 0) "no limit" else "$rewriteRate a second"}, task [$task]; a search of these " +
-                "fields misses them until the task ends."
-        }
-        return task
     }
 
     /**

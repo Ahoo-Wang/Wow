@@ -23,10 +23,12 @@ import tools.jackson.databind.node.ObjectNode
  * from which rewrite the index owes and which of them runs it.
  *
  * ```json
- * { "fields": ["state.a", "state.b"], "covers": ["state.a"], "task": "node:123" }
- * { "fields": ["state.a"], "covers": ["state.a"], "claim": "<opaque>" }
+ * { "fields": ["state.a", "state.b"], "covers": ["state.a"], "claim": "<opaque>" }
  * { "fields": ["state.a"] }
  * ```
+ *
+ * A 10.0 release candidate may have named a task of the server where the claim stands (`"task": "node:123"`): it is
+ * read as the run of another node ([run]), and never written.
  *
  * An index that owes nothing has no such entry. Any other shape is read as far as it makes sense ([read]): the array of
  * fields a 10.0 release candidate wrote is no record at all, and a run that does not say what it covers is no run.
@@ -36,24 +38,24 @@ internal data class RewriteMeta(
     val fields: List<String>,
     /** The fields the run settles once it ends: a field mapped while it runs is not among them, and owes the next. */
     val covers: List<String> = emptyList(),
-    /** The `_update_by_query` task that runs, or ran and is not settled yet. */
+    /** The task of the server a 10.0 release candidate started for the run: read only. */
     val task: String? = null,
-    /** The token of the node that is about to start a task, or that rewrites the index in pages. */
+    /** The token of the node that rewrites the index, or is about to. */
     val claim: String? = null,
 ) {
+    /** What names the run, whichever version recorded it; null when none is recorded. */
+    val run: String? get() = task ?: claim
+
     /** This record with [claim] on a run of every field it owes. */
     fun claimed(claim: String): RewriteMeta = RewriteMeta(fields, covers = fields, claim = claim)
 
     /** This record with its claim renewed as [claim], for the same run. */
     fun renewed(claim: String): RewriteMeta = copy(task = null, claim = claim)
 
-    /** This record with [task] running for [covers]. */
-    fun running(task: String, covers: List<String>): RewriteMeta = RewriteMeta(fields, covers, task = task)
-
     /** This record with no run: what it owes waits for the next one. */
     fun stopped(): RewriteMeta = RewriteMeta(fields)
 
-    /** This record owing [more] too, its run as it is. */
+    /** This record owing [more] too, its claim as it is. */
     fun owing(more: Collection<String>): RewriteMeta = copy(fields = (fields + more).distinct())
 
     /**
@@ -66,7 +68,7 @@ internal data class RewriteMeta(
     }
 
     /**
-     * This record as it is written: no field twice, and a run only when it names either a task or a claim, not both,
+     * This record as it is compared: no field twice, and a run only when it names either a task or a claim, not both,
      * and what it covers. Null when it owes nothing: then the entry is left out.
      */
     fun normalized(): RewriteMeta? {
@@ -76,11 +78,16 @@ internal data class RewriteMeta(
         return if (runs) RewriteMeta(owed, covers.distinct(), task, claim) else RewriteMeta(owed)
     }
 
+    /** This record as an index is given it: [normalized], its run only where a [claim] names it, never a [task]. */
+    fun written(): RewriteMeta? = (if (claim == null) stopped() else this).normalized()
+
+    /** This record as an entry of a mapping's `_meta`, its run as it was read. */
     fun toJson(): ObjectNode = JsonNodeFactory.instance.objectNode().also { node ->
         node.putArray(FIELDS).also { array -> fields.forEach(array::add) }
-        if (covers.isNotEmpty()) node.putArray(COVERS).also { array -> covers.forEach(array::add) }
-        task?.let { node.put(TASK, it) }
-        claim?.let { node.put(CLAIM, it) }
+        run?.let { run ->
+            node.putArray(COVERS).also { array -> covers.forEach(array::add) }
+            node.put(if (task != null) TASK else CLAIM, run)
+        }
     }
 
     companion object {

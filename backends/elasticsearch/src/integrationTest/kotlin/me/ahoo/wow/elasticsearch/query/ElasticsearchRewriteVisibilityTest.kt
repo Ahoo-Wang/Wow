@@ -13,35 +13,44 @@
 
 package me.ahoo.wow.elasticsearch.query
 
+import co.elastic.clients.elasticsearch.ElasticsearchAsyncClient
 import co.elastic.clients.elasticsearch._types.Refresh
 import co.elastic.clients.elasticsearch.indices.PutMappingRequest
+import co.elastic.clients.elasticsearch.indices.RefreshRequest
+import co.elastic.clients.elasticsearch.indices.RefreshResponse
+import co.elastic.clients.util.ObjectBuilder
+import io.mockk.every
+import io.mockk.spyk
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.elasticsearch.ElasticsearchFixture
-import me.ahoo.wow.spi.json.query.SnapshotFields
+import me.ahoo.wow.elasticsearch.ElasticsearchIndices
 import org.junit.jupiter.api.Test
 import java.io.StringReader
 import java.util.UUID
+import java.util.concurrent.CompletableFuture
+import java.util.function.Function
 
 /**
- * What #8953 cites of Elasticsearch, shown on the container the module's tests use: an `_update_by_query` reads the
- * index as last refreshed, so a document indexed before a field was mapped and not refreshed since is not indexed again
- * by a rewrite started then ([ElasticsearchStateMappings.rewrite]), and a search of that field never finds it. The
- * index refreshes only when the test says so (`refresh_interval: -1`): the gate is the refresh, not a time.
+ * What #8953 cites of Elasticsearch, shown on the container the module's tests use: a rewrite reads the index as last
+ * refreshed, so a document indexed before a field was mapped and not refreshed since is not indexed again by it, and a
+ * search of that field never finds it. So the store's rewrite ([ElasticsearchPagedRewrite]) refreshes the index first.
+ * The index refreshes only when the rewrite or the test says so (`refresh_interval: -1`): the gate is the refresh, not
+ * a time.
  */
 class ElasticsearchRewriteVisibilityTest {
     private val client = ElasticsearchFixture.client
     private val index = "it_rewrite_" + UUID.randomUUID().toString().replace("-", "").take(SUFFIX)
 
-    /** An index whose `state` is not mapped dynamically, as a snapshot index's, refreshed only when asked. */
+    /** A pair whose `state` is not mapped dynamically, as a snapshot index's, refreshed only when asked. */
     private fun create() {
         client.indices().create {
-            it.index(index).withJson(
+            it.index(ElasticsearchIndices.concreteOf(index)).withJson(
                 StringReader(
                     """{"settings":{"refresh_interval":"-1","number_of_replicas":0},""" +
                         """"mappings":{"properties":{"state":{"type":"object","dynamic":false}}}}""",
                 ),
-            )
+            ).aliases(index) { alias -> alias.isWriteIndex(true) }
         }.get()
     }
 
@@ -63,18 +72,30 @@ class ElasticsearchRewriteVisibilityTest {
         ).get()
     }
 
-    /** Runs the store's own rewrite of `state.name` and waits for its task: the documents it indexed again. */
-    private fun rewrite(): Int = runBlocking {
-        val mappings = ElasticsearchStateMappings(
-            client,
-            ElasticsearchIndexMappingResolver(client),
-            ElasticsearchPayload.Root(SnapshotFields.STATE),
-            rewriteRate = -1,
-        )
-        val task = mappings.rewrite(index, listOf("state.name"))
-        val done = client.tasks().get { it.taskId(task).waitForCompletion(true) }.get()
-        done.completed().assert().isTrue()
-        checkNotNull(done.response()).toJson().asJsonObject().getInt("updated")
+    /** A refreshed, and B written after it, then `state.name` mapped. */
+    private fun mapAfterTwoDocuments() {
+        create()
+        write("a", "A")
+        refresh()
+        write("b", "B")
+        mapName()
+    }
+
+    /** Runs the store's own rewrite through [client]: how many documents it indexed again. */
+    private fun rewrite(client: ElasticsearchAsyncClient): Long = runBlocking {
+        ElasticsearchPagedRewrite(client, rewriteRate = -1).rewrite(index).updated
+    }
+
+    /** A client whose refreshes answer as done, and make none. */
+    private fun refreshingNothing(): ElasticsearchAsyncClient {
+        val answered = RefreshResponse.of { it.shards { shards -> shards.total(1).successful(1).failed(0) } }
+        val spiedIndices = spyk(client.indices())
+        every {
+            spiedIndices.refresh(any<Function<RefreshRequest.Builder, ObjectBuilder<RefreshRequest>>>())
+        } returns CompletableFuture.completedFuture(answered)
+        val spied = spyk(client)
+        every { spied.indices() } returns spiedIndices
+        return spied
     }
 
     /** The documents a search of `state.name` = [name] finds, once the index is refreshed. */
@@ -85,33 +106,22 @@ class ElasticsearchRewriteVisibilityTest {
     }
 
     @Test
-    fun `a document not refreshed before a field is mapped is not indexed again by a rewrite started then`() {
-        create()
-        write("a", "A")
-        refresh()
-        // Indexed before the mapping, and not refreshed since: the rewrite's search does not see it.
-        write("b", "B")
-        mapName()
+    fun `a document not refreshed before a field is mapped is not indexed again by a rewrite that refreshes nothing`() {
+        mapAfterTwoDocuments()
 
-        val updated = rewrite()
+        // Indexed before the mapping, and not refreshed since: the rewrite's scan does not see B.
+        rewrite(refreshingNothing()).assert().isEqualTo(1L)
 
-        updated.assert().isEqualTo(1)
         found("A").assert().isEqualTo(1L)
         found("B").assert().isEqualTo(0L)
     }
 
     @Test
-    fun `a refresh before the rewrite indexes again every document written before the mapping`() {
-        create()
-        write("a", "A")
-        refresh()
-        write("b", "B")
-        mapName()
-        refresh()
+    fun `the rewrite refreshes first, so it indexes again every document written before the mapping`() {
+        mapAfterTwoDocuments()
 
-        val updated = rewrite()
+        rewrite(client).assert().isEqualTo(2L)
 
-        updated.assert().isEqualTo(2)
         found("A").assert().isEqualTo(1L)
         found("B").assert().isEqualTo(1L)
     }

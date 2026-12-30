@@ -104,7 +104,7 @@ internal class ElasticsearchRewriteRecords(
 
     /**
      * Puts [mapping], which maps [created], with those fields added to what [index] owes as read now: a run another
-     * node claimed or started stays as it is, and does not cover them (#9416). Whether every node acknowledged it.
+     * node claimed stays as it is, and does not cover them (#9416). Whether every node acknowledged it.
      */
     suspend fun putOwing(index: String, mapping: ObjectNode, created: List<String>): Boolean {
         val fresh = mappingResolver.refresh(index)

@@ -35,6 +35,7 @@ import me.ahoo.wow.spi.json.query.EventStreamFields
 import me.ahoo.wow.spi.json.query.SnapshotFields
 import org.junit.jupiter.api.Test
 import java.io.IOException
+import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
@@ -216,6 +217,8 @@ class ElasticsearchRewriteFreshnessUnitTest {
             """{"_meta":{"wow_index":"events","wow_format":1,"wow_rewrite":{"fields":["events.body.note"]}},""" +
                 """"properties":{"events":{"type":"nested","properties":{"body":{"properties":{"note":{"type":"keyword"}}}}}}}""",
         )
+        // Under auto the rewrite runs, and does not end: a query meanwhile reports it.
+        listOf(snapshotStore, eventsStore).forEach { it.pages.held = CompletableFuture() }
 
         for (ddl in listOf(Ddl.VALIDATE, Ddl.NONE, Ddl.AUTO)) {
             val snapBinding = ElasticsearchSnapshotQueries(

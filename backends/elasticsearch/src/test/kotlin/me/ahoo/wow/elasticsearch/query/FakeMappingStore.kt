@@ -18,8 +18,12 @@ import co.elastic.clients.elasticsearch._types.ElasticsearchException
 import co.elastic.clients.elasticsearch._types.ErrorCause
 import co.elastic.clients.elasticsearch._types.ErrorResponse
 import co.elastic.clients.elasticsearch._types.mapping.TypeMapping
-import co.elastic.clients.elasticsearch.core.UpdateByQueryRequest
-import co.elastic.clients.elasticsearch.core.UpdateByQueryResponse
+import co.elastic.clients.elasticsearch.core.ClosePointInTimeRequest
+import co.elastic.clients.elasticsearch.core.ClosePointInTimeResponse
+import co.elastic.clients.elasticsearch.core.OpenPointInTimeRequest
+import co.elastic.clients.elasticsearch.core.OpenPointInTimeResponse
+import co.elastic.clients.elasticsearch.core.SearchRequest
+import co.elastic.clients.elasticsearch.core.SearchResponse
 import co.elastic.clients.elasticsearch.indices.ElasticsearchIndicesAsyncClient
 import co.elastic.clients.elasticsearch.indices.GetIndicesSettingsRequest
 import co.elastic.clients.elasticsearch.indices.GetIndicesSettingsResponse
@@ -31,10 +35,6 @@ import co.elastic.clients.elasticsearch.indices.PutMappingResponse
 import co.elastic.clients.elasticsearch.indices.RefreshRequest
 import co.elastic.clients.elasticsearch.indices.RefreshResponse
 import co.elastic.clients.elasticsearch.indices.get_mapping.IndexMappingRecord
-import co.elastic.clients.elasticsearch.tasks.ElasticsearchTasksAsyncClient
-import co.elastic.clients.elasticsearch.tasks.GetTasksRequest
-import co.elastic.clients.elasticsearch.tasks.GetTasksResponse
-import co.elastic.clients.json.JsonData
 import co.elastic.clients.json.JsonpUtils
 import co.elastic.clients.json.jackson.JacksonJsonpMapper
 import co.elastic.clients.util.ObjectBuilder
@@ -84,6 +84,42 @@ internal fun mappingFailure(
 )
 
 /**
+ * What a rewrite in pages ([ElasticsearchPagedRewrite]) asks of an index that holds no document: each rewrite waits at
+ * its one page until [held] is completed.
+ */
+internal class EmptyPages {
+    private val opened = AtomicInteger()
+
+    /** How many rewrites began. */
+    val passes: Int get() = opened.get()
+
+    @Volatile
+    var held: CompletableFuture<Unit> = CompletableFuture.completedFuture(Unit)
+
+    /** Has [client], and [indices], its client of the indices, answer the requests of a rewrite. */
+    fun answer(client: ElasticsearchAsyncClient, indices: ElasticsearchIndicesAsyncClient) {
+        every { indices.refresh(any<Function<RefreshRequest.Builder, ObjectBuilder<RefreshRequest>>>()) } returns
+            CompletableFuture.completedFuture(
+                RefreshResponse.of { it.shards { s -> s.total(1).successful(1).failed(0) } },
+            )
+        every { client.openPointInTime(any<OpenPointInTimeRequest>()) } answers {
+            opened.incrementAndGet()
+            CompletableFuture.completedFuture(
+                OpenPointInTimeResponse.of { it.id("pit").shards { s -> s.total(1).successful(1).failed(0) } },
+            )
+        }
+        every { client.closePointInTime(any<ClosePointInTimeRequest>()) } returns
+            CompletableFuture.completedFuture(ClosePointInTimeResponse.of { it.succeeded(true).numFreed(1) })
+        val empty = SearchResponse.of<ObjectNode> { page ->
+            page.took(0).timedOut(false).pitId("pit")
+                .shards { it.total(1).successful(1).failed(0) }
+                .hits { it.hits(emptyList()) }
+        }
+        every { client.search(any<SearchRequest>(), ObjectNode::class.java) } answers { held.thenApply { empty } }
+    }
+}
+
+/**
  * In-memory fake Elasticsearch mapping store faithfully mirroring Elasticsearch `PUT /_mapping` semantics:
  * `properties` are merged recursively, while a `_meta` in the request body replaces the stored `_meta` whole. A request
  * it refuses maps nothing.
@@ -96,6 +132,9 @@ internal class FakeMappingStore(
     private var stored: ObjectNode? = WowJson.mapper.readTree(initialJson) as ObjectNode
     private val putsCounter = AtomicInteger()
     private val fieldPutsCounter = AtomicInteger()
+
+    /** The rewrites of the index, which holds no document. */
+    val pages = EmptyPages()
 
     /** The index's `index.mapping.total_fields.limit`, or null where it declares none. */
     @Volatile
@@ -206,31 +245,7 @@ internal class FakeMappingStore(
                 CompletableFuture.completedFuture(PutMappingResponse.of { it.acknowledged(ack) })
             }
         }
-        every { indices.refresh(any<Function<RefreshRequest.Builder, ObjectBuilder<RefreshRequest>>>()) } returns
-            CompletableFuture.completedFuture(
-                RefreshResponse.of { it.shards { s -> s.total(1).successful(1).failed(0) } },
-            )
-        val tasks = mockk<ElasticsearchTasksAsyncClient> {
-            every { get(any<Function<GetTasksRequest.Builder, ObjectBuilder<GetTasksRequest>>>()) } returns
-                CompletableFuture.completedFuture(
-                    mockk<GetTasksResponse> {
-                        every { completed() } returns true
-                        every { error() } returns null
-                        every { response() } returns JsonData.fromJson("""{"updated":1,"failures":[]}""")
-                    },
-                )
-        }
-        val started = AtomicInteger()
-        return mockk {
-            every { indices() } returns indices
-            every { tasks() } returns tasks
-            every {
-                updateByQuery(any<Function<UpdateByQueryRequest.Builder, ObjectBuilder<UpdateByQueryRequest>>>())
-            } answers {
-                CompletableFuture.completedFuture(
-                    UpdateByQueryResponse.of { it.task("node:${started.incrementAndGet()}") },
-                )
-            }
-        }
+        return mockk<ElasticsearchAsyncClient> { every { indices() } returns indices }
+            .also { client -> pages.answer(client, indices) }
     }
 }

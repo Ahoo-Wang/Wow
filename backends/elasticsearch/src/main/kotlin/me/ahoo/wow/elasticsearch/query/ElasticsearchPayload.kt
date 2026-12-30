@@ -41,7 +41,7 @@ internal interface ElasticsearchPayload {
 
     /**
      * Whether the documents written before a field was mapped may hold values of it, and are indexed again once it is
-     * ([ElasticsearchStateMappings.rewrite]): those of a payload the index does not map dynamically do.
+     * ([ElasticsearchPagedRewrite]): those of a payload the index does not map dynamically do.
      */
     val rewrites: Boolean get() = true
 

@@ -52,10 +52,10 @@ import me.ahoo.wow.query.schema.Temporal
 import me.ahoo.wow.query.schema.querySchema
 import me.ahoo.wow.query.store.QueryIndexReport
 import me.ahoo.wow.spi.Ddl
-import me.ahoo.wow.spi.json.query.SnapshotFields
 import me.ahoo.wow.spi.snapshot.SnapshotRecord
 import org.junit.jupiter.api.Test
 import java.io.StringReader
+import kotlin.time.TestTimeSource
 
 /** How each logical value of a state schema maps, and how lists stream past one page. */
 class ElasticsearchStateMappingsTest {
@@ -348,29 +348,26 @@ class ElasticsearchStateMappingsTest {
     }
 
     @Test
-    fun `the documents written before a field is mapped are indexed again by a throttled task`(): Unit = runBlocking {
-        ElasticsearchSnapshotQueries(ElasticsearchFixture.client, ElasticsearchFixture.names).indexes.prepare(type)
-        for (n in 1..3) {
-            store.save(snapshot("r$n", """{"name":"N$n"}"""))
+    fun `the documents written before a field is mapped are indexed again page by page at the store's rate`(): Unit =
+        runBlocking {
+            ElasticsearchSnapshotQueries(ElasticsearchFixture.client, ElasticsearchFixture.names).indexes.prepare(type)
+            for (n in 1..3) {
+                store.save(snapshot("r$n", """{"name":"N$n"}"""))
+            }
+            // Two documents at 50 a second hold the next page back for 40 ms, on a clock that stands; at -1 nothing.
+            mapOf(50 to listOf(40L), -1 to emptyList()).forEach { (rate, held) ->
+                val pauses = mutableListOf<Long>()
+                val rewrite = ElasticsearchPagedRewrite(
+                    ElasticsearchFixture.client,
+                    rewriteRate = rate,
+                    pageSize = 2,
+                    timeSource = TestTimeSource(),
+                    pause = { pauses += it },
+                )
+                rewrite.rewrite(index).assert().isEqualTo(PagedRewriteResult(updated = 3))
+                pauses.assert().isEqualTo(held)
+            }
         }
-        // At the store's rate, and with no limit at -1.
-        mapOf(50 to 50.0, -1 to -1.0).forEach { (rate, reported) ->
-            // A rewrite reads the index as last refreshed: one just ended would leave every document a version conflict.
-            ElasticsearchFixture.client.indices().refresh { it.index(index) }.get()
-            val mappings = ElasticsearchStateMappings(
-                ElasticsearchFixture.client,
-                ElasticsearchIndexMappingResolver(ElasticsearchFixture.client),
-                ElasticsearchPayload.Root(SnapshotFields.STATE),
-                rewriteRate = rate,
-            )
-            val task = mappings.rewrite(index, listOf("state.name"))
-            val done = ElasticsearchFixture.client.tasks().get { it.taskId(task).waitForCompletion(true) }.get()
-            done.completed().assert().isTrue()
-            val response = checkNotNull(done.response()).toJson().asJsonObject()
-            response.getJsonNumber("requests_per_second").doubleValue().assert().isEqualTo(reported)
-            response.getInt("updated").assert().isEqualTo(3)
-        }
-    }
 
     @Test
     fun `a list streams page after page past its batch`(): Unit = runBlocking {
