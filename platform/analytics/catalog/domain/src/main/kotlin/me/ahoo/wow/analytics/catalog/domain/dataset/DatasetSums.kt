@@ -14,7 +14,6 @@
 package me.ahoo.wow.analytics.catalog.domain.dataset
 
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetRollupFunction
-import java.math.BigInteger
 
 /**
  * How wide the whole numbers of a definition are computed. ClickHouse adds up an `Int64` in 64 bits, and adds, subtracts
@@ -23,241 +22,53 @@ import java.math.BigInteger
  * or 256 ([summed]). Integers stay exact: 256 bits are ClickHouse's widest, a value past them wraps around, and none is
  * computed as a double, which would round every one past 2^53.
  *
- * An integer of more than 64 bits is converted only where ClickHouse takes none: beside a double and in a choice with
- * one to a double, in a choice with a decimal to a decimal, and where a time or a number of days goes to 64 bits.
+ * Whatever ClickHouse takes as a definition writes it, it takes as widened, with the same value where that did not wrap
+ * around. So an integer of more than 64 bits is converted where ClickHouse takes none: beside a double and in a choice
+ * with one to a double, in a choice with a decimal to a decimal, where a time or a number of days goes to 64 bits, and
+ * as a condition to whether it is other than 0. Beside a decimal it is the decimal that is converted, to 256 bits. What
+ * each value is, [ExprTypes] tells.
  */
 internal object DatasetSums {
-    /** The widest integers ClickHouse computes with as they are. */
-    private const val NATIVE_BITS = 64
-
-    private const val WIDE_BITS = 128
-
-    /** A flag as an operand of `+`, `-` and `*`: 0 or 1. */
-    private const val FLAG_BITS = 1
-
     /** The most bits a value may need for an `Int256` to hold a sum of 2^64 of them. */
     private const val EXACT_BITS = 191
 
-    private const val NATIVE = "toInt64"
-    private const val EXACT = "toInt256"
-    private const val DOUBLE = "toFloat64"
-    private const val DECIMAL = "toDecimal256"
-
-    /** The operators whose result may need more bits than their operands have. */
-    private val GROWING = setOf("+", "-", "*")
-
-    /** The functions that give one of their arguments, and so one type for them all. */
-    private val CHOOSING = setOf("if", "multiIf", "coalesce", "ifNull", "greatest", "least")
-
-    /** The bits of the functions that give an integer of a type of their own. */
-    private val FUNCTION_BITS = mapOf(
-        "toInt32" to 32, "toUInt32" to 32, "toInt64" to 64, "toUInt64" to 64, EXACT to 256,
-        "toYear" to 16, "toQuarter" to 8, "toMonth" to 8, "toDayOfMonth" to 8, "toDayOfWeek" to 8,
-        "toHour" to 8, "toMinute" to 8, "toYYYYMM" to 32, "toYYYYMMDD" to 32,
-        "dateDiff" to 64, "length" to 64, "position" to 64,
-    )
-
     /**
-     * The functions that take no integer of more than 64 bits: a time, a number of days, a place in a text. None of
-     * these means anything past 64 bits, so their integers are computed in 64.
-     */
-    private val NATIVE_ARGUMENTS = setOf(
-        "toDate", "toDateTime", "toDateTime64", "addDays", "addMonths", "addHours",
-        "substring", "leftPad", "rightPad", "position",
-    )
-
-    /**
-     * The bits the value of [expression] may need: of a column its type's, of a literal its own, of `+` and `-` one more
-     * than the wider operand's, of `*` both operands' together, of a choice (`if`, `coalesce`) its widest branch's. Null
-     * when it is no integer: a decimal, a double (`/` gives one), a text, a date, a flag that nothing computes with.
+     * The bits the value of [expression] may need: of a column its type's, of a literal its own, of `+` and `-` one
+     * more than the wider operand's, of `*` both operands' together, of a choice (`if`, `coalesce`) its widest
+     * branch's. Null when it is no integer: a decimal, a double (`/` gives one), a text, a date, a flag that nothing
+     * computes with.
      */
     fun integerBits(expression: DatasetExpression, scope: RelationScope): Int? =
-        bitsOf(expression, scope, operand = false)
-
-    /**
-     * [integerBits] of [expression], where a flag counts as the number ClickHouse computes with ([FLAG_BITS]) when
-     * [operand] says that a `+`, `-` or `*` takes the value.
-     */
-    private fun bitsOf(expression: DatasetExpression, scope: RelationScope, operand: Boolean): Int? = when {
-        operand && DatasetValueTypes.isFlag(expression, scope) -> FLAG_BITS
-        expression is DatasetExpression.Ref -> DatasetValueTypes.integerBits(scope[expression].type)
-        expression is DatasetExpression.Literal -> literalBits(expression)
-        expression is DatasetExpression.Call ->
-            FUNCTION_BITS[expression.function] ?: computedBits(expression, scope, operand)
-        else -> computedBits(expression, scope, operand)
-    }
-
-    /** Whether [expression] is an integer of more than 64 bits, computed or a column's: a rollup's total is one. */
-    private fun isWide(expression: DatasetExpression, scope: RelationScope): Boolean =
-        (integerBits(expression, scope) ?: 0) > NATIVE_BITS
-
-    private fun literalBits(literal: DatasetExpression.Literal): Int? = literal.text
-        .takeIf { literal.kind == DatasetExpression.Literal.Kind.NUMBER && it.all(Char::isDigit) }
-        ?.let { BigInteger(it).bitLength().coerceAtLeast(1) }
-
-    private fun computedBits(expression: DatasetExpression, scope: RelationScope, operand: Boolean): Int? {
-        val grows = grows(expression)
-        val bits = valuesOf(expression).map { bitsOf(it, scope, operand || grows) ?: return null }
-        val widest = bits.maxOrNull() ?: return null
-        return when {
-            !grows -> widest
-            expression is DatasetExpression.Binary && expression.operator == "*" -> bits.sum()
-            else -> widest + 1
-        }
-    }
-
-    /** The operands whose values the value of [expression] is computed from, or is one of. */
-    private fun valuesOf(expression: DatasetExpression): List<DatasetExpression> = when {
-        expression is DatasetExpression.Unary && grows(expression) -> listOf(expression.operand)
-        expression is DatasetExpression.Binary && (grows(expression) || expression.operator == "%") ->
-            listOf(expression.left, expression.right)
-        expression is DatasetExpression.Call -> when (expression.function) {
-            // The second operand of `nullIf` is only compared with, that of `round` only a number of digits.
-            in DatasetValueTypes.ROUNDING, "nullIf" -> expression.arguments.take(1)
-            "intDiv" -> expression.arguments
-            else -> expression.choices.filterNot { it.isNull }
-        }
-        else -> emptyList()
-    }
-
-    private fun grows(expression: DatasetExpression): Boolean = when (expression) {
-        is DatasetExpression.Unary -> expression.operator == "-"
-        is DatasetExpression.Binary -> expression.operator in GROWING
-        else -> false
-    }
+        (ExprTypes(scope).taken(expression) as? ExprType.Whole)?.bits
 
     /**
      * [expression] with every integer arithmetic in it that may need more than 64 bits computed in 256: each operand of
-     * its `+`, `-` and `*` is converted before they compute. An integer that wide is converted in turn where what it
-     * stands beside, or what takes it, has no use for one ([besides], [alike], [native]).
+     * its `+`, `-` and `*` is converted before they compute.
      */
-    fun widened(expression: DatasetExpression, scope: RelationScope): DatasetExpression {
-        if (grows(expression) && isWide(expression, scope)) return exact(expression, scope)
-        return when (expression) {
-            is DatasetExpression.Ref, is DatasetExpression.Literal -> expression
-            is DatasetExpression.Unary -> expression.copy(operand = widened(expression.operand, scope))
-            is DatasetExpression.Binary -> expression.copy(
-                left = besides(expression.left, expression.right, expression.operator, scope),
-                right = besides(expression.right, expression.left, expression.operator, scope),
-            )
-            is DatasetExpression.Call -> alike(
-                expression.copy(
-                    arguments = expression.arguments.map {
-                        if (expression.function in NATIVE_ARGUMENTS) native(it, scope) else widened(it, scope)
-                    },
-                ),
-                scope,
-            )
-            is DatasetExpression.In -> expression.copy(
-                operand = widened(expression.operand, scope),
-                values = expression.values.map { widened(it, scope) },
-            )
-            is DatasetExpression.IsNull -> expression.copy(operand = widened(expression.operand, scope))
-            is DatasetExpression.Between -> expression.copy(
-                operand = widened(expression.operand, scope),
-                lower = widened(expression.lower, scope),
-                upper = widened(expression.upper, scope),
-            )
-        }
+    fun widened(expression: DatasetExpression, scope: RelationScope): DatasetExpression =
+        Widening(scope).widened(expression)
+
+    /** [expression], [widened], where ClickHouse asks whether it holds: a filter. */
+    fun condition(expression: DatasetExpression, scope: RelationScope): DatasetExpression =
+        Widening(scope).condition(expression)
+
+    /**
+     * The bits a rollup's `SUM` adds up integers in that may need [bits]: 64 more at least, so no number of rows a
+     * warehouse holds overflows its total. Null for those that have 256 already, which it adds up as they are.
+     */
+    fun totalBits(bits: Int): Int? = when {
+        bits <= ExprType.NATIVE_BITS -> ExprType.WIDE_BITS
+        bits <= EXACT_BITS -> ExprType.WIDEST_BITS
+        else -> null
     }
 
     /**
-     * [operand] of [operator] with [other] on its other side. ClickHouse adds, subtracts and multiplies no integer of
-     * more than 64 bits with a double or a time (`Code: 43`): beside a double it computes as one, beside a time in 64
-     * bits. Beside a decimal it stays as it is, and the result is an exact decimal.
-     */
-    private fun besides(
-        operand: DatasetExpression,
-        other: DatasetExpression,
-        operator: String,
-        scope: RelationScope,
-    ): DatasetExpression = when {
-        operator !in GROWING -> widened(operand, scope)
-        DatasetValueTypes.isTime(other, scope) -> native(operand, scope)
-        DatasetValueTypes.isFloat(other, scope) -> asDouble(widened(operand, scope), scope)
-        // Beside a value whose type only its row tells (`Dynamic`), an integer stays as its column holds it: a total
-        // cut to 64 bits would be another number, where ClickHouse refuses what it cannot add.
-        integerBits(operand, scope) != null && !isNumber(other, scope) -> operand
-        else -> widened(operand, scope)
-    }
-
-    /** Whether [expression] is a number to a `+`, `-` or `*` that takes it, as a flag is. */
-    private fun isNumber(expression: DatasetExpression, scope: RelationScope): Boolean =
-        DatasetValueTypes.isNumericExpression(expression, scope) || bitsOf(expression, scope, operand = true) != null
-
-    /**
-     * [expression] where no integer of more than 64 bits is taken: [widened] first, as what it computes on the way may
-     * need more bits than its result, and then in 64 bits when its result may need more all the same.
-     */
-    private fun native(expression: DatasetExpression, scope: RelationScope): DatasetExpression {
-        val widened = widened(expression, scope)
-        return if (isWide(expression, scope)) DatasetExpression.Call(NATIVE, listOf(widened)) else widened
-    }
-
-    /** [expression] as a double where it is an integer of more than 64 bits; ClickHouse reads a literal of one so already. */
-    private fun asDouble(expression: DatasetExpression, scope: RelationScope): DatasetExpression =
-        if (expression is DatasetExpression.Literal || !isWide(expression, scope)) {
-            expression
-        } else {
-            DatasetExpression.Call(DOUBLE, listOf(expression))
-        }
-
-    /**
-     * [call] with branches of types ClickHouse has a common one of when it chooses among them: it has none of an integer
-     * of more than 64 bits and a double or a decimal (`Code: 386`), so beside a double such an integer is one too, and
-     * beside decimals a decimal of the most fraction digits among them. Any other call as it is.
-     */
-    private fun alike(call: DatasetExpression.Call, scope: RelationScope): DatasetExpression.Call {
-        if (call.function !in CHOOSING) return call
-        val branches = call.choices.filterNot { it.isNull }
-        if (branches.none { isWide(it, scope) }) return call
-        val float = branches.any { DatasetValueTypes.isFloat(it, scope) }
-        val scale = branches.mapNotNull { DatasetValueTypes.decimalScale(it, scope) }.maxOrNull()
-        return call.copy(
-            arguments = call.arguments.map { argument ->
-                when {
-                    branches.none { it === argument } || !isWide(argument, scope) -> argument
-                    float -> asDouble(argument, scope)
-                    scale != null -> DatasetExpression.Call(DECIMAL, listOf(exactly(argument), digits(scale)))
-                    else -> argument
-                }
-            },
-        )
-    }
-
-    private fun digits(count: Int): DatasetExpression =
-        DatasetExpression.Literal(DatasetExpression.Literal.Kind.NUMBER, count.toString())
-
-    /** [expression], integer arithmetic, computed in 256 bits: every operand its operators compute with is converted. */
-    private fun exact(expression: DatasetExpression, scope: RelationScope): DatasetExpression = when {
-        expression is DatasetExpression.Binary && grows(expression) ->
-            expression.copy(left = exact(expression.left, scope), right = exact(expression.right, scope))
-        expression is DatasetExpression.Unary && grows(expression) ->
-            expression.copy(operand = exact(expression.operand, scope))
-        expression is DatasetExpression.Ref && DatasetValueTypes.isInt256(scope[expression].type) -> expression
-        else -> DatasetExpression.Call(EXACT, listOf(exactly(widened(expression, scope))))
-    }
-
-    /** What a conversion takes for [expression]: ClickHouse reads a literal past 64 bits as a double, but not its text. */
-    private fun exactly(expression: DatasetExpression): DatasetExpression =
-        if (expression is DatasetExpression.Literal && (literalBits(expression) ?: 0) > NATIVE_BITS) {
-            expression.copy(kind = DatasetExpression.Literal.Kind.STRING)
-        } else {
-            expression
-        }
-
-    /**
-     * What a rollup's `SUM` of [expression] adds up, [sql] being its text: an integer converted to one 64 bits wider at
-     * least, so no number of rows a warehouse holds overflows its total. An integer that has 256 already, and what is no
-     * integer, as it is.
+     * What a rollup's `SUM` of [expression] adds up, [sql] being its text: an integer converted to one of [totalBits],
+     * and what is no integer as it is.
      */
     fun summed(expression: DatasetExpression, sql: String, scope: RelationScope): String {
-        val bits = integerBits(expression, scope) ?: return sql
-        return when {
-            bits <= NATIVE_BITS -> "toInt128($sql)"
-            bits <= EXACT_BITS -> "$EXACT($sql)"
-            else -> sql
-        }
+        val bits = integerBits(expression, scope)?.let(::totalBits) ?: return sql
+        return "toInt$bits($sql)"
     }
 
     /**
@@ -268,13 +79,313 @@ internal object DatasetSums {
     fun typeOf(function: DatasetRollupFunction, expression: DatasetExpression, scope: RelationScope): String? {
         val bits = integerBits(expression, scope) ?: return null
         val sum = function == DatasetRollupFunction.SUM
-        val own = expression is DatasetExpression.Ref
+        val total = if (sum) totalBits(bits) else null
         val type = when {
-            own && (!sum || bits > EXACT_BITS) -> return null
-            bits <= NATIVE_BITS -> if (sum) "Int128" else "Int64"
-            bits <= WIDE_BITS && !sum -> "Int128"
-            else -> "Int256"
+            total != null -> "Int$total"
+            expression is DatasetExpression.Ref -> return null
+            sum || bits > ExprType.WIDE_BITS -> "Int256"
+            bits > ExprType.NATIVE_BITS -> "Int128"
+            else -> "Int64"
         }
         return if (DatasetValueTypes.isNullable(expression, scope)) "Nullable($type)" else type
+    }
+}
+
+/**
+ * What ClickHouse computes with a value as, whether a null may stand in its place or not. Each expression has one
+ * ([ExprTypes]), so every rule on how wide a definition computes ([DatasetSums]) asks the same question.
+ */
+internal sealed interface ExprType {
+    /**
+     * An integer that may need [bits]: a column or a function those of its type, a literal its own, what is computed
+     * those its operands make. [signed] when its type has a sign, as the definition writes it.
+     */
+    data class Whole(val bits: Int, val signed: Boolean) : ExprType {
+        /** Whether it may need more bits than ClickHouse computes integers in by itself. */
+        val wide: Boolean get() = bits > NATIVE_BITS
+    }
+
+    /** A decimal of at most [scale] fraction digits, which ClickHouse holds in at most [bits]. */
+    data class Decimal(val scale: Int, val bits: Int = NATIVE_BITS) : ExprType
+
+    data object Float : ExprType
+
+    /** True or false, 1 or 0 to arithmetic. */
+    data object Flag : ExprType
+
+    /** A date or a time: a `DateTime64` of [scale] fraction digits, any other when that is null. */
+    data class Temporal(val scale: Int? = null) : ExprType
+
+    /** The literal `null`, and what is computed with it. */
+    data object Null : ExprType
+
+    /** A value whose type only its row tells: `Dynamic`, or one inside a `JSON` column. */
+    data object Dynamic : ExprType
+
+    /** What arithmetic takes no value of, a text say. */
+    data object Other : ExprType
+
+    /** The integer arithmetic takes this for, a flag for one of a single bit; null when it takes it for none. */
+    val whole: Whole? get() = if (this == Flag) Whole(1, signed = false) else this as? Whole
+
+    val isNumber: Boolean get() = whole != null || this is Decimal || this == Float
+
+    companion object {
+        /** The bits of the widest integers ClickHouse computes with by itself, and of a decimal of up to 18 digits. */
+        const val NATIVE_BITS: Int = 64
+
+        /** The bits of a decimal of up to 38 digits, and of a total of 64-bit integers. */
+        const val WIDE_BITS: Int = 128
+
+        /** The most bits an integer or a decimal of ClickHouse has. */
+        const val WIDEST_BITS: Int = 256
+    }
+}
+
+/** What [DatasetSums] makes of the expressions over [scope], each by its [ExprType] and that of what takes it. */
+private class Widening(private val scope: RelationScope) {
+    private val types = ExprTypes(scope)
+
+    fun widened(expression: DatasetExpression): DatasetExpression = when (expression) {
+        is DatasetExpression.Ref, is DatasetExpression.Literal -> expression
+        is DatasetExpression.Unary -> when {
+            expression.operator != "-" -> expression.copy(operand = condition(expression.operand))
+            types.isWide(expression) -> exact(expression)
+            else -> expression.copy(operand = widened(expression.operand))
+        }
+        is DatasetExpression.Binary -> computed(expression)
+        is DatasetExpression.Call -> called(expression)
+        is DatasetExpression.In -> expression.copy(
+            operand = widened(expression.operand),
+            values = expression.values.map(::widened),
+        )
+        is DatasetExpression.IsNull -> expression.copy(operand = widened(expression.operand))
+        is DatasetExpression.Between -> expression.copy(
+            operand = widened(expression.operand),
+            lower = widened(expression.lower),
+            upper = widened(expression.upper),
+        )
+    }
+
+    /**
+     * [expression] where ClickHouse asks whether it holds, a filter, an operand of `and`, `or` and `not`, what an `if`
+     * chooses by: it asks no integer of more than 64 bits, so whether that is other than 0. Null stays null.
+     */
+    fun condition(expression: DatasetExpression): DatasetExpression {
+        val widened = widened(expression)
+        return if (types.isWide(expression)) callOf(NOT_EQUALS, widened, number(0)) else widened
+    }
+
+    private fun computed(binary: DatasetExpression.Binary): DatasetExpression = when {
+        binary.operator in LOGIC ->
+            binary.copy(left = condition(binary.left), right = condition(binary.right))
+        binary.operator !in DatasetValueTypes.ARITHMETIC ->
+            binary.copy(left = widened(binary.left), right = widened(binary.right))
+        binary.operator in GROWING && types.isWide(binary) -> exact(binary)
+        else -> binary.copy(
+            left = beside(binary.left, binary.right, binary.operator),
+            right = beside(binary.right, binary.left, binary.operator),
+        )
+    }
+
+    private fun called(call: DatasetExpression.Call): DatasetExpression {
+        val arguments = call.arguments
+        if (call.function == ExprTypes.INT_DIV && arguments.size == 2) {
+            val (left, right) = arguments
+            return callOf(call.function, beside(left, right, call.function), beside(right, left, call.function))
+        }
+        return when (call.function) {
+            in ExprTypes.CHOOSING -> alike(call)
+            in NATIVE_ARGUMENTS -> call.copy(arguments = arguments.map(::native))
+            in DatasetValueTypes.ROUNDING, "nullIf" -> call.copy(
+                arguments = arguments.mapIndexed { index, value -> if (index == 0) integer(value) else widened(value) },
+            )
+            else -> call.copy(arguments = arguments.map(::widened))
+        }
+    }
+
+    /** [expression], an integer, computed in 256 bits: every operand its `+`, `-` and `*` compute with is converted. */
+    private fun exact(expression: DatasetExpression): DatasetExpression = when {
+        expression is DatasetExpression.Binary && grows(expression) ->
+            expression.copy(left = exact(expression.left), right = exact(expression.right))
+        expression is DatasetExpression.Unary && grows(expression) ->
+            expression.copy(operand = exact(expression.operand))
+        expression is DatasetExpression.Ref && isInt256(expression) -> expression
+        else -> callOf(EXACT, digits(widened(expression)))
+    }
+
+    /** Whether [expression] is a `+`, `-` or `*` of integers alone: the days between two dates are none of them. */
+    private fun grows(expression: DatasetExpression): Boolean = when (expression) {
+        is DatasetExpression.Unary -> expression.operator == "-" && types.isWhole(expression.operand)
+        is DatasetExpression.Binary ->
+            expression.operator in GROWING && types.isWhole(expression.left) && types.isWhole(expression.right)
+        else -> false
+    }
+
+    /** Whether [ref] is an `Int256` to ClickHouse: of an expression's total the scope only tells how wide it may be. */
+    private fun isInt256(ref: DatasetExpression.Ref): Boolean {
+        val resolved = scope[ref]
+        val total = (resolved.relation as? Relation.Totals)?.rollup?.metricByName(ref.column)
+        return DatasetValueTypes.isInt256(resolved.type) && total?.expression == null
+    }
+
+    /**
+     * [operand] of [operator] with [other] on its other side. Beside an integer of more than 64 bits a decimal has 256:
+     * ClickHouse computes the two in the bits of the decimal and cuts the integer to them without an error, so 2.5
+     * times 2^64 - 2 would be -5.
+     */
+    private fun beside(operand: DatasetExpression, other: DatasetExpression, operator: String): DatasetExpression {
+        if (types.staysDouble(operand, other)) return operand
+        val type = types.taken(operand)
+        return when {
+            type is ExprType.Decimal && types.isWide(other) && !types.staysDouble(other, operand) ->
+                decimal(operand, type.scale)
+            types.isWide(operand) -> wideBeside(operand, types.taken(other), operator)
+            else -> widened(operand)
+        }
+    }
+
+    /**
+     * [operand], an integer of more than 64 bits, beside a value of [other]. ClickHouse adds, subtracts and multiplies
+     * none with a double or a time (`Code: 43`): beside a double it computes as one, beside a time in 64 bits.
+     */
+    private fun wideBeside(operand: DatasetExpression, other: ExprType, operator: String): DatasetExpression =
+        when (other) {
+            is ExprType.Temporal -> native(operand)
+            ExprType.Float -> if (operator in FLOATING) widened(operand) else double(operand)
+            ExprType.Dynamic, ExprType.Other -> if (operator in GROWING) asWritten(operand) else widened(operand)
+            else -> if (operator == "/") widened(operand) else integer(operand)
+        }
+
+    /**
+     * [expression], an integer beside a value whose type only its row tells (`Dynamic`), in the types its columns have:
+     * the row may hold a double, which ClickHouse adds to no integer of 256 bits, and a total cut to 64 would be
+     * another number. What it is chosen by is as wide as it needs all the same, and so is a quotient of decimals.
+     */
+    private fun asWritten(expression: DatasetExpression): DatasetExpression = when {
+        !types.isWide(expression) -> widened(expression)
+        expression is DatasetExpression.Unary -> expression.copy(operand = asWritten(expression.operand))
+        expression is DatasetExpression.Binary ->
+            expression.copy(left = asWritten(expression.left), right = asWritten(expression.right))
+        expression is DatasetExpression.Call && !dividesDecimals(expression) -> expression.copy(
+            arguments = expression.arguments.map {
+                if (isCondition(expression, it)) condition(it) else asWritten(it)
+            },
+        )
+        else -> widened(expression)
+    }
+
+    private fun dividesDecimals(call: DatasetExpression.Call): Boolean =
+        call.function == ExprTypes.INT_DIV && !call.arguments.all(types::isWhole)
+
+    /** Whether [argument] is what the `if` or `multiIf` [call] chooses by. */
+    private fun isCondition(call: DatasetExpression.Call, argument: DatasetExpression): Boolean =
+        call.function in CONDITIONAL && call.choices.none { it === argument }
+
+    /**
+     * [call] with branches of types ClickHouse has a common one of when it chooses among them (`Code: 386`): beside a
+     * double an integer of more than 64 bits is one too, and beside decimals a decimal of the most fraction digits
+     * among them. `greatest` and `least` compare it with what a row holds, so beside a `Dynamic` it is [asWritten].
+     */
+    private fun alike(call: DatasetExpression.Call): DatasetExpression {
+        val given = types.given(call)
+        val common = ExprTypes.common(given.map(types::taken))
+        // ClickHouse has no common type of an unsigned integer and a signed one as wide either. What is computed in 256
+        // bits has a sign that it has not as the definition writes it, so beside another unsigned value it loses it.
+        val others = given.count { it !is DatasetExpression.Literal } > 1
+        val unsigned = others && (common as? ExprType.Whole)?.signed == false
+        return call.copy(
+            arguments = call.arguments.map { argument ->
+                when {
+                    isCondition(call, argument) -> condition(argument)
+                    given.none { it === argument } || !types.isWide(argument) -> widened(argument)
+                    common == ExprType.Dynamic && call.function in COMPARING -> asWritten(argument)
+                    unsigned && argument !is DatasetExpression.Ref -> callOf(UNSIGNED, digits(widened(argument)))
+                    else -> chosen(argument, common)
+                }
+            },
+        )
+    }
+
+    /** [branch], an integer of more than 64 bits, as one of a choice among values of the type [common]. */
+    private fun chosen(branch: DatasetExpression, common: ExprType): DatasetExpression = when (common) {
+        is ExprType.Decimal -> decimal(branch, common.scale)
+        is ExprType.Whole -> integer(branch)
+        ExprType.Float -> double(branch)
+        else -> widened(branch)
+    }
+
+    /**
+     * [expression] where no integer of more than 64 bits is taken: [widened] first, as what it computes on the way may
+     * need more bits than its result, and then in 64 bits when its result may need more all the same.
+     */
+    private fun native(expression: DatasetExpression): DatasetExpression =
+        widened(expression).let { if (types.isWide(expression)) callOf(NATIVE, it) else it }
+
+    /** [expression], an integer, as a double; ClickHouse reads a literal past 64 bits as one already. */
+    private fun double(expression: DatasetExpression): DatasetExpression =
+        if (expression is DatasetExpression.Literal) expression else callOf(DOUBLE, widened(expression))
+
+    /** [expression], a decimal or an integer, as a decimal of 256 bits and [scale] fraction digits, if there is one. */
+    private fun decimal(expression: DatasetExpression, scale: Int): DatasetExpression =
+        widened(expression).let { if (scale in 0..MOST_DIGITS) callOf(DECIMAL, digits(it), number(scale)) else it }
+
+    /** [expression] where its value is taken as an integer, which a literal past 64 bits is only as converted. */
+    private fun integer(expression: DatasetExpression): DatasetExpression =
+        if (expression is DatasetExpression.Literal && types.isWide(expression)) {
+            exact(expression)
+        } else {
+            widened(expression)
+        }
+
+    /** What a conversion takes for [expression]: of a literal past 64 bits, which would be a double, its text. */
+    private fun digits(expression: DatasetExpression): DatasetExpression =
+        if (expression is DatasetExpression.Literal && types.isWide(expression)) {
+            expression.copy(kind = DatasetExpression.Literal.Kind.STRING)
+        } else {
+            expression
+        }
+
+    private fun number(value: Int): DatasetExpression =
+        DatasetExpression.Literal(DatasetExpression.Literal.Kind.NUMBER, value.toString())
+
+    private fun callOf(function: String, vararg arguments: DatasetExpression): DatasetExpression =
+        DatasetExpression.Call(function, arguments.toList())
+
+    private companion object {
+        const val NATIVE = "toInt64"
+        const val EXACT = "toInt256"
+        const val UNSIGNED = "toUInt256"
+        const val DOUBLE = "toFloat64"
+        const val DECIMAL = "toDecimal256"
+
+        /** The function: a definition's `!=` holds for a null. */
+        const val NOT_EQUALS = "notEquals"
+
+        /** The most digits a decimal has, and so the most fraction digits. */
+        const val MOST_DIGITS = 76
+
+        /** The operators whose result may need more bits than their operands have. */
+        val GROWING = setOf("+", "-", "*")
+
+        /** The operators that take an integer of any width beside a double. */
+        val FLOATING = setOf("/", "%")
+
+        val LOGIC = setOf("AND", "OR")
+
+        /** The functions that choose by conditions. */
+        val CONDITIONAL = setOf("if", "multiIf")
+
+        /** The functions that choose by comparing what they are given. */
+        val COMPARING = setOf("greatest", "least")
+
+        /**
+         * The functions that take no integer of more than 64 bits: a time, a number of days, a place in a text. None of
+         * these means anything past 64 bits, so their integers are computed in 64.
+         */
+        val NATIVE_ARGUMENTS = setOf(
+            "toDate", "toDateTime", "toDateTime64", "addDays", "addMonths", "addHours",
+            "substring", "leftPad", "rightPad", "position",
+        )
     }
 }

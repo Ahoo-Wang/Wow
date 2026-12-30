@@ -148,12 +148,18 @@ internal object DatasetCompilerSql {
         return if (negated) "(NOT $exists)" else exists
     }
 
+    /**
+     * Renders [rollup] as the subquery that groups and adds up its source: a key and what a metric adds up by
+     * [exprSql], a filter by [conditionSql].
+     */
+    @Suppress("LongParameterList")
     fun rollupSource(
         rollup: BoundRollup,
         read: List<String>,
         access: PublishedDatasetAccessSource?,
         sourceSql: (BoundSource, List<String>) -> String,
         exprSql: (DatasetExpression, RelationScope) -> String,
+        conditionSql: (DatasetExpression, RelationScope) -> String,
     ): String {
         val innerScope = rollup.innerScope
         val plan = if (rollup.expansion.isEmpty()) {
@@ -188,7 +194,7 @@ internal object DatasetCompilerSql {
                 append(' ').append(unnestClause(unnest, innerScope, inner = true))
             }
             if (rollup.filters.isNotEmpty()) {
-                append(" WHERE ").append(rollup.filters.joinToString(" AND ") { "(${exprSql(it, renderScope)})" })
+                append(" WHERE ").append(rollup.filters.joinToString(" AND ") { "(${conditionSql(it, renderScope)})" })
             }
             append(" GROUP BY ").append(groupExprs.joinToString(", "))
             append(") AS ${DatasetCompiler.quote(rollup.alias)}")

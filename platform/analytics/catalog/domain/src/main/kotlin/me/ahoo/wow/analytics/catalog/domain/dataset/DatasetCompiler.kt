@@ -211,7 +211,7 @@ object DatasetCompiler {
             val rollup = rollupsByAlias[bound.alias]
             append(
                 if (rollup != null) {
-                    DatasetCompilerSql.rollupSource(rollup, columns, access, ::source, ::expression)
+                    DatasetCompilerSql.rollupSource(rollup, columns, access, ::source, ::expression, ::condition)
                 } else {
                     val steps = dataset.expansions[bound.alias].orEmpty()
                     val plan = plans[bound.alias] ?: SourceExpansionPlan()
@@ -248,7 +248,7 @@ object DatasetCompiler {
                 appendUnnestOf(join.source)
             }
             if (dataset.filters.isNotEmpty()) {
-                val where = dataset.filters.joinToString(" AND ") { "(${expression(it, renderScope)})" }
+                val where = dataset.filters.joinToString(" AND ") { "(${condition(it, renderScope)})" }
                 append("\nWHERE ").append(where)
             }
             if (dataset.joins.any { it.kind == DatasetJoinKind.LEFT }) {
@@ -319,6 +319,10 @@ object DatasetCompiler {
     /** The text of [expression], a whole one of the definition, its integers as wide as they need ([DatasetSums]). */
     private fun expression(expression: DatasetExpression, scope: RelationScope): String =
         render(DatasetSums.widened(expression, scope), scope, 0)
+
+    /** The text of [expression], a filter of the definition, as [expression] and as ClickHouse filters by it. */
+    private fun condition(expression: DatasetExpression, scope: RelationScope): String =
+        render(DatasetSums.condition(expression, scope), scope, 0)
 
     @Suppress("CyclomaticComplexMethod") // One branch per kind of expression.
     private fun render(expression: DatasetExpression, scope: RelationScope, lambdaDepth: Int): String =

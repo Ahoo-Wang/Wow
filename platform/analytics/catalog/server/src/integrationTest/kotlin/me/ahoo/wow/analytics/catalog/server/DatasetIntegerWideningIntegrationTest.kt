@@ -14,6 +14,7 @@
 package me.ahoo.wow.analytics.catalog.server
 
 import com.clickhouse.client.api.Client
+import com.clickhouse.client.api.ServerException
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
@@ -64,6 +65,7 @@ import java.util.concurrent.TimeUnit
 /**
  * What a dataset computes with integers past 64 bits, on a ClickHouse server: a rollup's total and integer arithmetic
  * keep every digit, and beside a double, a decimal or a date each is of a type ClickHouse takes there (`DatasetSums`).
+ * ClickHouse itself says which: what it takes as a definition writes it, it must take as that is compiled.
  * And what a redacted flag or number, which a view shows as text, answers a query with: nothing.
  */
 @OptIn(ExperimentalWowApi::class, InternalWowApi::class, WowSpi::class)
@@ -82,7 +84,7 @@ class DatasetIntegerWideningIntegrationTest {
             execute("DROP DATABASE IF EXISTS $it")
             execute("CREATE DATABASE $it")
         }
-        listOf(FACTS, EXTREMES, EVENTS, PEOPLE).forEach { source ->
+        listOf(FACTS, EXTREMES, EVENTS, PEOPLE, KINDS).forEach { source ->
             val columns = source.columns.joinToString(", ") { "`${it.name}` ${it.type}" }
             execute("CREATE TABLE $DATABASE.${source.table} ($columns) ENGINE = MergeTree ORDER BY (tenant, id)")
         }
@@ -102,6 +104,11 @@ class DatasetIntegerWideningIntegrationTest {
                 "('t1', 'e2', $INT64_MAX, $UINT64_MAX, 1, 3)",
         )
         execute("INSERT INTO $DATABASE.people VALUES ('t1', 'p1', true, 7), ('t1', 'p2', false, 70000)")
+        execute(
+            "INSERT INTO $DATABASE.kinds VALUES " +
+                "('t1', 'k1', 7, 9, 5, 11, true, 2.5, 1.5, '2026-01-30', '2026-02-01', " +
+                "'2026-01-30 10:00:00.000', '2026-01-30 10:00:01.500', 4, 1.5, 'paid', $INT64_MAX)",
+        )
         execute(
             "INSERT INTO $DATABASE.shop__counter__state VALUES " +
                 "('t1', 'c1', 1, '{\"count\":$INT64_MAX}'), ('t1', 'c2', 1, '{\"count\":$INT64_MAX}')",
@@ -340,6 +347,132 @@ class DatasetIntegerWideningIntegrationTest {
         }
     }
 
+    /**
+     * BI-11: beside an integer past 64 bits ClickHouse computes a decimal in its own 64, and cuts the integer to them
+     * with no error; and what a flag, two times or `intDiv` make of decimals has a type of its own.
+     */
+    @Test
+    fun `bi_11 a decimal and an integer past 64 bits should compute exactly, whatever makes the decimal`() {
+        val types = answers(
+            "bi_11",
+            mapOf(
+                "decimal_product" to ("f.money * (f.most * 2)" to "46116860184273879035"),
+                "decimal_flagged" to ("(f.tag = 'paid') * f.money * (f.most * 2)" to "46116860184273879035"),
+                "decimal_sum" to ("f.money + f.most * 2" to "18446744073709551616.5"),
+                "decimal_quotient" to ("(f.most * 2) / f.money" to "7378697629483820645.6"),
+                // ClickHouse computes `Int % Decimal(P, 2)` on the unscaled values: `(18446744073709551614 % 250) / 100 = 1.14`.
+                "decimal_rest" to ("(f.most * 2) % f.money" to "1.14"),
+                "decimal_seconds" to ("(f.at - f.since) * r.total" to "15000000001.5"),
+                "whole_quotient" to ("intDiv(f.most * 2, f.money)" to "7378697629483820645"),
+                "whole_days" to ("(f.due - f.day) * f.most" to "18446744073709551614"),
+                // `intDiv` gives an integer, of 256 bits here, which ClickHouse multiplies with no double.
+                "double_quotient" to ("intDiv(f.money, r.total_days) * f.price" to "0"),
+                "double_product" to ("intDiv(f.money * r.total_days, 5) * f.price" to "3"),
+            ),
+            facts = KINDS_ID,
+        )
+        types.forEach { (column, type) ->
+            val expected = when (column.substringBefore('_')) {
+                "decimal" -> "Decimal(76, "
+                "whole" -> "Int256"
+                else -> "Float64"
+            }
+            type.assert().describedAs(column).contains(expected)
+        }
+    }
+
+    @Test
+    fun `a filter that is an integer past 64 bits should keep the rows where it is other than 0`() {
+        fun daysOf(name: String, filter: String): List<String> {
+            val artifact = publish(
+                name,
+                DatasetDefinition(
+                    sources = listOf(DatasetSource("x", EXTREMES_ID)),
+                    subject = "x",
+                    rollups = listOf(
+                        DatasetRollup(
+                            alias = "r",
+                            sourceId = EVENTS_ID,
+                            groupBy = listOf(DatasetRollupKey("tenant", "r.tenant")),
+                            metrics = listOf(DatasetRollupMetric("days", DatasetRollupFunction.SUM, "r.days")),
+                            // 0 for the event of 2 days, 2 for that of 3.
+                            filters = listOf("r.days * 2 - 4"),
+                        ),
+                    ),
+                    joins = listOf(
+                        DatasetJoin("r", listOf(DatasetJoinKey("x.tenant", "r.tenant")), DatasetJoinKind.LEFT),
+                    ),
+                    columns = listOf(DatasetColumn("days", from = "r.days")),
+                    filters = listOf(filter),
+                ),
+            )
+            return client.queryAll("SELECT toString(days) AS total FROM ${artifact.database}.${artifact.view}")
+                .map { it.getString("total") }
+        }
+        daysOf("kept_rows", "x.qty * 2").assert().containsExactly("3")
+        daysOf("dropped_rows", "x.qty * 2 - x.qty * 2").assert().isEmpty()
+    }
+
+    /** What ClickHouse answers: the text of a value, or why it [refused] to compute one. */
+    private data class Answer(val text: String?, val refused: String? = null)
+
+    /** The [expression] of the one row of [from]. Only ClickHouse's own error refuses it: any other fails the test. */
+    private fun answerOf(expression: String, from: String): Answer = runCatching {
+        Answer(client.queryAll("SELECT toString($expression) AS text FROM $from").single().getString("text"))
+    }.getOrElse { error ->
+        val refusal = generateSequence(error) { it.cause }
+            .filterIsInstance<ServerException>()
+            .firstOrNull { it.code != ServerException.CODE_UNKNOWN }
+            ?: throw error
+        Answer(text = null, refused = refusal.message.orEmpty().take(MAX_REFUSAL))
+    }
+
+    private fun asWritten(expression: String): Answer = answerOf(expression, "$DATABASE.kinds AS k")
+
+    private fun asCompiled(expression: String): Answer {
+        val definition = DatasetDefinition(
+            sources = listOf(DatasetSource("k", KINDS_ID)),
+            subject = "k",
+            columns = listOf(DatasetColumn("value", expression = expression)),
+        )
+        return when (val compiled = DatasetCompiler.compile(definition, SOURCES, "shop", "kinds", 1)) {
+            is DatasetCompilation.Compiled -> answerOf("`value`", "(${compiled.artifact.select})")
+            is DatasetCompilation.Invalid -> Answer(text = null, refused = compiled.problems.toString())
+        }
+    }
+
+    /**
+     * ClickHouse is asked what each of [FORMS] makes of each two of [KIND_VALUES], and of [NESTED]: where it takes the
+     * text of a definition, it must take what that compiles to and answer the same. The numbers are small, as past 64
+     * bits what is written wraps around and what is compiled must not. A decimal of more than 38 digits is left out:
+     * a definition reads it as a double.
+     */
+    @Test
+    fun `whatever ClickHouse takes as written it should take as compiled, with the same value`() {
+        val pairs = FORMS.flatMap { form ->
+            KIND_VALUES.flatMap { left -> KIND_VALUES.map { right -> form.format(left, right) } }
+        }
+        val taken = (pairs + NESTED).associateWith(::asWritten).filterValues { it.refused == null }
+
+        // Controls: ClickHouse is asked, not only refusing or only taking, and two answers that differ are told apart.
+        taken.keys.assert().containsAll(NESTED).contains(
+            "(k.i64 + 1) * (k.price)",
+            "(k.money) * (k.i64 + 1)",
+            "(k.i64 + 1) * (k.dyn_price)",
+            "(k.at) + (k.i64 + 1)",
+            "intDiv(k.i64 + 1, k.money)",
+            "if(k.flag, k.money, k.i64 + 1)",
+        ).doesNotContain("(k.i256) * (k.price)", "(k.day) * (k.i64)")
+        taken.size.assert().isGreaterThan(MANY)
+        val cut = "k.money * (k.most * 2)"
+        asWritten(cut).assert().isEqualTo(Answer("-5"))
+        asCompiled(cut).assert().isEqualTo(Answer("46116860184273879035"))
+
+        taken.mapNotNull { (text, written) ->
+            asCompiled(text).takeIf { it != written }?.let { "$text: $written as written, $it as compiled" }
+        }.assert().isEmpty()
+    }
+
     @Test
     fun `a redacted flag and a redacted number should answer a query with null, whatever they are`(): Unit = runBlocking {
         val artifact = publish(
@@ -396,6 +529,55 @@ class DatasetIntegerWideningIntegrationTest {
             "total_if_null",
         )
 
+        /** What is kept of ClickHouse's reason to refuse an expression. */
+        const val MAX_REFUSAL = 200
+
+        /** Fewer than ClickHouse takes of [FORMS] over the numbers of [KIND_VALUES] alone. */
+        const val MANY = 300
+
+        /** A value of each kind: `k.i64 + 1` and `k.u64 * 2` have 64 bits as written and 256 as compiled. */
+        val KIND_VALUES = listOf(
+            "k.i64", "k.u64", "k.n64", "k.i256", "k.i64 + 1", "k.u64 * 2", "k.flag", "k.money", "k.price",
+            "k.day", "k.at", "k.dyn", "k.dyn_price",
+        )
+
+        /** Whatever a definition makes of two values that ClickHouse computes in their common type. */
+        val FORMS = listOf(
+            "(%s) + (%s)",
+            "(%s) - (%s)",
+            "(%s) * (%s)",
+            "(%s) / (%s)",
+            "(%s) %% (%s)",
+            "intDiv(%s, %s)",
+            "if(k.flag, %s, %s)",
+            "greatest(%s, %s)",
+        )
+
+        /** Whatever else a definition takes an integer in, or what is computed with one. */
+        val NESTED = listOf(
+            "-(k.i64 * 2) * k.price",
+            "abs(k.i64 * 2) * k.price",
+            "round(k.u64 * 2) * k.money",
+            "nullIf(k.i64 * 2, 5) * k.price",
+            "ifNull(k.n64 * 2, 0) * k.price",
+            "coalesce(k.n64 * 2, k.money)",
+            "multiIf(k.flag, k.i64 * 2, k.flag, k.money, 0)",
+            "if(k.flag, abs(k.i64 * 2), k.u64)",
+            "k.flag * k.i64 * 2 * k.money",
+            "k.money * (k.i64 * 2) * (k.i64 * 2)",
+            "intDiv(k.i64 * 2, k.money) * k.price",
+            "(k.due - k.day) * (k.i64 * 2)",
+            "(k.at - k.since) * (k.i64 * 2)",
+            "addDays(k.day, k.i64 * 2)",
+            "substring(k.tag, k.i64 * 2 - 12)",
+            "if((k.u64 * 2) % 5, 1, 0)",
+            "if(k.i64 * 2 and k.flag, 1, 0)",
+            "if(not (k.i64 * 2), 1, 0)",
+            "if(k.i64 * 2 in (14, 15), 1, 0)",
+            "if(k.i64 * 2 between k.money and k.u64 * 2, 1, 0)",
+            "if(k.price < k.i64 * 2, 1, 0)",
+        )
+
         /** The access columns of a Sink's table, of rows no owner or space holds; an `INSERT` by position skips them. */
         const val ACCESS_DDL = "access String MATERIALIZED '{}', " +
             "access_owner Nullable(String) MATERIALIZED NULL, access_space Nullable(String) MATERIALIZED NULL"
@@ -406,6 +588,7 @@ class DatasetIntegerWideningIntegrationTest {
         val EXTREMES_ID = idOf("extremes")
         val EVENTS_ID = idOf("events")
         val PEOPLE_ID = idOf("people")
+        val KINDS_ID = idOf("kinds")
         val COUNTERS_ID = idOf("shop__counter__state")
 
         val FACTS = analyst(
@@ -440,6 +623,26 @@ class DatasetIntegerWideningIntegrationTest {
         )
 
         val PEOPLE = analyst("people", "vip" to "Bool", "score" to "Int64", redacted = setOf("vip", "score"))
+
+        /** One row with a small value of each kind ClickHouse computes with, and [INT64_MAX]. */
+        val KINDS = analyst(
+            "kinds",
+            "i64" to "Int64",
+            "u64" to "UInt64",
+            "n64" to "Nullable(Int64)",
+            "i256" to "Int256",
+            "flag" to "Bool",
+            "money" to "Decimal(18, 2)",
+            "price" to "Float64",
+            "day" to "Date",
+            "due" to "Date",
+            "since" to "DateTime64(3)",
+            "at" to "DateTime64(3)",
+            "dyn" to "Dynamic",
+            "dyn_price" to "Dynamic",
+            "tag" to "String",
+            "most" to "Int64",
+        )
 
         val COUNTERS = SourceState().apply {
             val columns = listOf(
@@ -486,6 +689,7 @@ class DatasetIntegerWideningIntegrationTest {
             EXTREMES_ID to EXTREMES,
             EVENTS_ID to EVENTS,
             PEOPLE_ID to PEOPLE,
+            KINDS_ID to KINDS,
             COUNTERS_ID to COUNTERS,
         )
 

@@ -57,6 +57,7 @@ class DatasetSumsTest {
             SourceColumn("flag", "Bool"),
             SourceColumn("day", "Date"),
             SourceColumn("at", "DateTime64(3, 'UTC')"),
+            SourceColumn("any", "Dynamic"),
         ),
         tenant = "tenant",
     )
@@ -169,6 +170,117 @@ class DatasetSumsTest {
         }
     }
 
+    /**
+     * What each kind of value is beside each kind: an integer of up to 64 bits (`I`) or more (`W`), a decimal, a double
+     * (`F`), a flag (`L`), a time, a null, a value whose type its row tells (`Y`), or what nothing computes with (`O`).
+     */
+    @Test
+    fun `every pair of kinds should have one type under every operator and in a choice`() {
+        val types = ExprTypes(bound(counted).scope)
+        val kinds = listOf("c.i32", "c.i128", "c.flag", "c.d", "c.big", "c.f", "c.day", "c.at", "null", "c.any", "c.s")
+        val double = "FFFFFFOONYO"
+        val none = "OOOOOOOONYO"
+        val last = listOf("NNNNNNNNNNN", "YYYYYYYYNYY", none)
+        val numbers = listOf("IWIDFFOONYO", "WWWDFFOONYO", "IWIDFFOONYO", "DDDDFFOONYO", double, double)
+        val moved = listOf("IWIDFFTTNYO", "WWWDFFTTNYO", "IWIDFFTTNYO", "DDDDFFOONYO", double, double)
+        val quotient = "FFFDFFOONYO"
+        // ClickHouse's `intDiv` gives an integer, of decimals too, and beside one of more than 64 bits one as wide.
+        val whole = listOf("IWIIIIOONYO", "WWWWIIOONYO", "IWIIIIOONYO", "IWIIIIOONYO", "IIIIIIOONYO", "IIIIIIOONYO")
+        val tables = mapOf(
+            "(%s) + (%s)" to moved + listOf("TTTOOOOONYO", "TTTOOOOONYO") + last,
+            "(%s) - (%s)" to numbers + listOf("TTTOOOIDNYO", "TTTOOODDNYO") + last,
+            "(%s) * (%s)" to numbers + listOf(none, none) + last,
+            "(%s) / (%s)" to
+                listOf(quotient, quotient, quotient, "DDDDFFOONYO", double, double, none, none) + last,
+            "(%s) %% (%s)" to numbers + listOf("IIIOFFOONYO", none) + last,
+            "intDiv(%s, %s)" to whole + listOf(none, none) + last,
+            "if(c.i8 = 1, %s, %s)" to listOf(
+                "IWIDFFOOIYO", "WWWDFFOOWYO", "IWLDFFOOLYO", "DDDDFFOODYO", "FFFFFFOOFYO", "FFFFFFOOFYO",
+                "OOOOOOTTTYO", "OOOOOOTTTYO", "IWLDFFTTNYO", "YYYYYYYYYYY", "OOOOOOOOOYO",
+            ),
+        )
+        tables.forEach { (form, rows) ->
+            rows.assert().describedAs(form).hasSameSizeAs(kinds)
+            kinds.zip(rows).forEach { (left, row) ->
+                val letters = kinds.joinToString("") { right ->
+                    letterOf(types.taken(DatasetExpression.parse(form.format(left, right))))
+                }
+                letters.assert().describedAs("$form of $left and each of $kinds").isEqualTo(row)
+            }
+        }
+    }
+
+    private fun letterOf(type: ExprType): String = when (type) {
+        is ExprType.Whole -> if (type.wide) "W" else "I"
+        is ExprType.Decimal -> "D"
+        ExprType.Float -> "F"
+        ExprType.Flag -> "L"
+        is ExprType.Temporal -> "T"
+        ExprType.Null -> "N"
+        ExprType.Dynamic -> "Y"
+        ExprType.Other -> "O"
+    }
+
+    @Test
+    fun `a value should have the type ClickHouse computes with it as`() {
+        listOf(
+            "UInt32" to ExprType.Whole(32, signed = false),
+            "LowCardinality(Nullable(Int8))" to ExprType.Whole(8, signed = true),
+            "SimpleAggregateFunction(sum, Int64)" to ExprType.Whole(64, signed = true),
+            "Decimal(9, 2)" to ExprType.Decimal(2),
+            "Nullable(Decimal(38, 4))" to ExprType.Decimal(4, bits = 128),
+            "Decimal(76, 38)" to ExprType.Decimal(38, bits = 256),
+            "Decimal32(3)" to ExprType.Decimal(3),
+            "Decimal256(5)" to ExprType.Decimal(5, bits = 256),
+            "Nullable(Float32)" to ExprType.Float,
+            "Nullable(Bool)" to ExprType.Flag,
+            "Date" to ExprType.Temporal(),
+            "SimpleAggregateFunction(max, Date32)" to ExprType.Temporal(),
+            "DateTime('UTC')" to ExprType.Temporal(),
+            "Nullable(DateTime)" to ExprType.Temporal(),
+            "DateTime64(6)" to ExprType.Temporal(6),
+            "Nullable(DateTime64(9, 'UTC'))" to ExprType.Temporal(9),
+            "Dynamic(max_types=16)" to ExprType.Dynamic,
+            "JSON(a Int64)" to ExprType.Dynamic,
+            "Array(Int64)" to ExprType.Other,
+            "Nullable(String)" to ExprType.Other,
+        ).forEach { (type, expected) ->
+            DatasetValueTypes.exprTypeOf(type).assert().describedAs(type).isEqualTo(expected)
+        }
+        val types = ExprTypes(bound(counted).scope)
+        listOf(
+            "c.d * c.nd" to ExprType.Decimal(6),
+            "c.d / c.nd" to ExprType.Decimal(4),
+            "c.d * c.i128" to ExprType.Decimal(2, bits = 256),
+            "intDiv(c.d, 2)" to ExprType.Whole(64, signed = true),
+            "intDiv(c.d * c.i128, 2)" to ExprType.Whole(256, signed = true),
+            // Every digit of the integer beside the fraction digits of the decimal: more than 18.
+            "if(c.i8 = 1, c.d, c.i64)" to ExprType.Decimal(2, bits = 128),
+            "if(c.i8 = 1, c.nd, c.i128)" to ExprType.Decimal(4, bits = 256),
+            "toDecimal64(c.s, 3)" to ExprType.Decimal(3),
+            "toDecimal64(c.s, 1 + 2)" to ExprType.Decimal(18),
+            "c.at - c.at" to ExprType.Decimal(3),
+            "toDateTime64(c.s, 6) - c.at" to ExprType.Decimal(6),
+            "now() - c.at" to ExprType.Decimal(3),
+            "c.day - toDate(c.at)" to ExprType.Whole(32, signed = true),
+            "addDays(c.at, 1)" to ExprType.Temporal(3),
+            "addDays(c.s, 1)" to ExprType.Temporal(3),
+            "toStartOfDay(c.at)" to ExprType.Temporal(),
+            "toStartOfDay(c.any)" to ExprType.Dynamic,
+            "abs(c.i64)" to ExprType.Whole(64, signed = false),
+            "round(c.flag)" to ExprType.Whole(1, signed = false),
+            // Neither gives what comes after the first that is never null.
+            "coalesce(c.i64, c.any)" to ExprType.Whole(64, signed = true),
+            "ifNull(c.i64, c.f)" to ExprType.Whole(64, signed = true),
+            "coalesce(c.n64, c.f)" to ExprType.Float,
+            // A literal past 64 bits is a double beside another one or a decimal, and an integer beside one.
+            "c.d + 18446744073709551616" to ExprType.Float,
+            "c.i64 + 18446744073709551616" to ExprType.Whole(66, signed = true),
+        ).forEach { (text, expected) ->
+            types.of(DatasetExpression.parse(text)).assert().describedAs(text).isEqualTo(expected)
+        }
+    }
+
     @Test
     fun `integer arithmetic that may need more than 64 bits should compute in 256, and never as doubles`() {
         val i64 = "toInt256(`c`.`i64`)"
@@ -198,6 +310,14 @@ class DatasetSumsTest {
             "c.u256 + 1" to "(toInt256(`c`.`u256`) + toInt256(1))",
             // ClickHouse reads a literal past 64 bits as a double, and its text as it is.
             "c.i64 + 18446744073709551616" to "($i64 + toInt256('18446744073709551616'))",
+            "18446744073709551617 % c.i64" to "(toInt256('18446744073709551617') % `c`.`i64`)",
+            "intDiv(18446744073709551617, 2)" to "intDiv(toInt256('18446744073709551617'), 2)",
+            "abs(18446744073709551617)" to "abs(toInt256('18446744073709551617'))",
+            "18446744073709551617 / c.i64" to "(18446744073709551617 / `c`.`i64`)",
+            // The days between two dates are an integer, and so is what is left of a date's own.
+            "(c.day - c.day) * c.i64" to "(toInt256((`c`.`day` - `c`.`day`)) * $i64)",
+            "c.day % 7 * c.i64" to "(toInt256((`c`.`day` % 7)) * $i64)",
+            "coalesce(c.i64, c.any) * c.i64" to "(toInt256(coalesce(`c`.`i64`, `c`.`any`)) * $i64)",
             // An operand that is no sum itself is converted as a whole, with what it holds as wide as that needs.
             "c.i64 % 10 + 1" to "(toInt256((`c`.`i64` % 10)) + toInt256(1))",
             "(c.i64 + 1) % 10" to "(($i64 + toInt256(1)) % 10)",
@@ -212,9 +332,9 @@ class DatasetSumsTest {
         filtersAs(table.map { (value, sql) -> "$value = 0" to "($sql = 0)" })
     }
 
-    /** ClickHouse 25.3 refuses `+`, `-` and `*` of a double and an `Int128` or `Int256` (`Code: 43`), of a decimal not. */
+    /** ClickHouse 25.3 refuses `+`, `-` and `*` of a double and an `Int128` or `Int256` (`Code: 43`). */
     @Test
-    fun `an integer of more than 64 bits should compute as a double beside one, and as it is beside a decimal`() {
+    fun `an integer of more than 64 bits should compute as a double beside one`() {
         val next = "(toInt256(`c`.`i64`) + toInt256(1))"
         val table = listOf(
             "c.f * (c.i64 + 1)" to "(`c`.`f` * toFloat64($next))",
@@ -241,11 +361,95 @@ class DatasetSumsTest {
             "c.f * 18446744073709551616" to "(`c`.`f` * 18446744073709551616)",
             "c.f / c.i128" to "(`c`.`f` / `c`.`i128`)",
             "c.f % (c.i64 + 1)" to "(`c`.`f` % $next)",
-            "c.d * (c.i64 + 1)" to "(`c`.`d` * $next)",
-            "c.d + c.i128" to "(`c`.`d` + `c`.`i128`)",
-            "c.d / 2 * c.i128" to "((`c`.`d` / 2) * `c`.`i128`)",
+            // `intDiv` gives an integer of the bits of what it divides, which another double would not take.
+            "intDiv(c.f, c.i64 + 1)" to "intDiv(`c`.`f`, toFloat64($next))",
+            "intDiv(c.i128, c.f) * c.f" to "(intDiv(toFloat64(`c`.`i128`), `c`.`f`) * `c`.`f`)",
         )
         filtersAs(table.map { (value, sql) -> "$value = 0" to "($sql = 0)" })
+    }
+
+    /**
+     * ClickHouse 25.3 computes a decimal and an `Int256` in the bits of the decimal, and cuts the integer to them with
+     * no error: `toDecimal64('2.5', 2) * (toInt256(9223372036854775807) * 2)` is -5. In 256 bits it is exact.
+     */
+    @Test
+    fun `a decimal should have 256 bits beside an integer of more than 64`() {
+        val i64 = "toInt256(`c`.`i64`)"
+        val next = "($i64 + toInt256(1))"
+        val exact = "toDecimal256(`c`.`d`, 2)"
+        val table = listOf(
+            "c.d * (c.i64 + 1)" to "($exact * $next)",
+            "c.d + c.i128" to "($exact + `c`.`i128`)",
+            "c.i128 - c.d" to "(`c`.`i128` - $exact)",
+            "c.i128 / c.nd" to "(`c`.`i128` / toDecimal256(`c`.`nd`, 4))",
+            "c.d % (c.i64 + 1)" to "($exact % $next)",
+            "c.d / 2 * c.i128" to "(toDecimal256((`c`.`d` / 2), 2) * `c`.`i128`)",
+            "round(c.d, 1) * c.i128" to "(toDecimal256(round(`c`.`d`, 1), 2) * `c`.`i128`)",
+            "coalesce(c.nd, 0) * c.i128" to "(toDecimal256(coalesce(`c`.`nd`, 0), 4) * `c`.`i128`)",
+            // What a flag or a time makes is a decimal too.
+            "(c.s = 'PAID') * c.d * (c.i64 * c.i64)" to
+                "(toDecimal256(((`c`.`s` = 'PAID') * `c`.`d`), 2) * ($i64 * $i64))",
+            "(c.at - c.at) * c.i128" to "(toDecimal256((`c`.`at` - `c`.`at`), 3) * `c`.`i128`)",
+            // Converted once more it is the same.
+            "c.d * c.i128 * c.i128" to "(toDecimal256(($exact * `c`.`i128`), 2) * `c`.`i128`)",
+            // `intDiv` gives an integer as wide as the decimal it has, and not a decimal.
+            "intDiv(c.d, c.i128)" to "intDiv($exact, `c`.`i128`)",
+            "intDiv(c.i64 + 1, c.d)" to "intDiv($next, $exact)",
+            "intDiv(c.d, c.i128) * c.f" to "(toFloat64(intDiv($exact, `c`.`i128`)) * `c`.`f`)",
+            "intDiv(c.d * c.i128, 2) * c.f" to "(toFloat64(intDiv(($exact * `c`.`i128`), 2)) * `c`.`f`)",
+            "intDiv(c.d, 2) * c.i64" to "(toInt256(intDiv(`c`.`d`, 2)) * $i64)",
+            // 64 bits it takes as they are, with an error where the result needs more; a literal past them is a double.
+            "c.d * c.i64" to "(`c`.`d` * `c`.`i64`)",
+            "intDiv(c.d, 2) * c.f" to "(intDiv(`c`.`d`, 2) * `c`.`f`)",
+            "c.d + 18446744073709551616" to "(`c`.`d` + 18446744073709551616)",
+        )
+        filtersAs(table.map { (value, sql) -> "$value = 0" to "($sql = 0)" })
+    }
+
+    /** The row of a `Dynamic` may hold a double, which ClickHouse adds to no `Int256`. */
+    @Test
+    fun `an integer beside a value whose type only its row tells should compute as the definition writes it`() {
+        val next = "(toInt256(`c`.`i64`) + toInt256(1))"
+        val table = listOf(
+            "c.any + c.i64 * 2" to "(`c`.`any` + (`c`.`i64` * 2))",
+            "-c.i64 * c.any" to "(-(`c`.`i64`) * `c`.`any`)",
+            "c.any * c.i128" to "(`c`.`any` * `c`.`i128`)",
+            "abs(intDiv(c.i64 * 2, 3)) * c.any" to "(abs(intDiv((`c`.`i64` * 2), 3)) * `c`.`any`)",
+            // What it is chosen by has nothing to do with that value, and a quotient of decimals would be cut.
+            "c.any * if(c.f * c.i128 > 1, c.i128, 0)" to
+                "(`c`.`any` * if(((`c`.`f` * toFloat64(`c`.`i128`)) > 1), `c`.`i128`, 0))",
+            "c.any * intDiv(c.d, c.i128)" to "(`c`.`any` * intDiv(toDecimal256(`c`.`d`, 2), `c`.`i128`))",
+            // These take an integer of any width beside a double.
+            "c.any / (c.i64 + 1)" to "(`c`.`any` / $next)",
+            "intDiv(c.any, c.i64 + 1)" to "intDiv(`c`.`any`, $next)",
+            // `greatest` compares it with what the row holds, and `if` only gives it.
+            "greatest(c.any, c.i64 + 1)" to "greatest(`c`.`any`, (`c`.`i64` + 1))",
+            "if(c.i8 = 1, c.any, c.i64 + 1)" to "if((`c`.`i8` = 1), `c`.`any`, $next)",
+        )
+        filtersAs(table.map { (value, sql) -> "$value = 0" to "($sql = 0)" })
+    }
+
+    /** ClickHouse 25.3 takes an `Int64` for a condition and no `Int256`, and an `if` a `UInt8` alone. */
+    @Test
+    fun `a condition that is an integer of more than 64 bits should ask whether it is other than 0`() {
+        val twice = "notEquals((toInt256(`c`.`i64`) * toInt256(2)), 0)"
+        filtersAs(
+            listOf(
+                "c.i64 * 2" to twice,
+                "c.i64 * 2 and c.flag" to "($twice AND `c`.`flag`)",
+                "c.flag or c.i64 * 2" to "(`c`.`flag` OR $twice)",
+                "not (c.i64 * 2)" to "(NOT ifNull($twice, 0))",
+                "if((c.u64 * 2) % 2, 1, 0) = 1" to
+                    "(if(notEquals(((toInt256(`c`.`u64`) * toInt256(2)) % 2), 0), 1, 0) = 1)",
+                "multiIf(c.i64 * 2 and c.flag, 1, 0) = 1" to "(multiIf(($twice AND `c`.`flag`), 1, 0) = 1)",
+                // 64 bits it takes as they are.
+                "c.i64" to "`c`.`i64`",
+                "c.i64 and c.flag" to "(`c`.`i64` AND `c`.`flag`)",
+            ),
+        )
+        val filtered = rolledUp(listOf(DatasetRollupMetric("total", SUM, from = "r.i64")))
+        selectOf(filtered.copy(rollups = filtered.rollups.map { it.copy(filters = listOf("r.i64 * 2", "r.flag")) }))
+            .assert().contains(" WHERE (notEquals((toInt256(`r`.`i64`) * toInt256(2)), 0)) AND (`r`.`flag`) GROUP BY ")
     }
 
     /** A flag is 0 or 1 to ClickHouse's arithmetic, which wraps around with one among its operands as without. */
@@ -320,6 +524,17 @@ class DatasetSumsTest {
             "if(c.i8 = 1, c.d, c.i64)" to "if($first, `c`.`d`, `c`.`i64`)",
             "if(c.i8 = 1, c.i128, c.i64)" to "if($first, `c`.`i128`, `c`.`i64`)",
             "nullIf(c.d, c.i128)" to "nullIf(`c`.`d`, `c`.`i128`)",
+            // A literal past 64 bits is an integer among integers, not a double.
+            "if(c.i8 = 1, c.i64, 18446744073709551617)" to "if($first, `c`.`i64`, toInt256('18446744073709551617'))",
+            // It gives none after the first that is never null.
+            "coalesce(c.i128, c.f)" to "coalesce(`c`.`i128`, `c`.`f`)",
+            // No integer type holds a `UInt256` and an `Int256`: what the definition writes without a sign stays so.
+            "if(c.i8 = 1, c.u256, c.u64 + 1)" to
+                "if($first, `c`.`u256`, toUInt256((toInt256(`c`.`u64`) + toInt256(1))))",
+            "greatest(c.u64, abs(c.i64 - 1))" to
+                "greatest(`c`.`u64`, toUInt256(abs((toInt256(`c`.`i64`) - toInt256(1)))))",
+            "if(c.i8 = 1, c.u64 + 1, 0)" to "if($first, (toInt256(`c`.`u64`) + toInt256(1)), 0)",
+            "if(c.i8 = 1, c.u64 + 1, c.i64)" to "if($first, (toInt256(`c`.`u64`) + toInt256(1)), `c`.`i64`)",
         )
         filtersAs(table.map { (value, sql) -> "$value = 0" to "($sql = 0)" })
     }
@@ -361,7 +576,8 @@ class DatasetSumsTest {
                     "(toDate(addDays(`c`.`at`, toInt64($next))) > `c`.`at`)",
                 "substring(c.s, c.i128) = 'x'" to "(substring(`c`.`s`, toInt64(`c`.`i128`)) = 'x')",
                 // The days between two times are a number, and no total is cut to 64 bits beside one, nor beside a flag.
-                "c.day - c.day + c.i128 = 0" to "(((`c`.`day` - `c`.`day`) + `c`.`i128`) = 0)",
+                "c.day - c.day + c.i128 = 0" to
+                    "((toInt256((`c`.`day` - `c`.`day`)) + toInt256(`c`.`i128`)) = 0)",
                 "c.flag + c.i128 = 0" to "((toInt256(`c`.`flag`) + toInt256(`c`.`i128`)) = 0)",
             ),
         )
@@ -421,6 +637,8 @@ class DatasetSumsTest {
             Total(SUM, "r.i256 + 1", "sum((`r`.`i256` + toInt256(1)))", "Nullable(Int256)"),
             Total(MAX, "r.i256 + 1", "max((`r`.`i256` + toInt256(1)))", "Nullable(Int256)"),
             Total(SUM, "r.f * r.i64", "sum((`r`.`f` * `r`.`i64`))", DatasetPathTypes.CH_FLOAT64),
+            // The quotient of a decimal is an integer too.
+            Total(SUM, "intDiv(r.d, 2)", "sum(toInt128(intDiv(`r`.`d`, 2)))", "Nullable(Int128)"),
             Total(MIN, "r.i64", "min(`r`.`i64`)", "Int64"),
             Total(MAX, "r.i32 + 1", "max((`r`.`i32` + 1))", "Nullable(Int64)"),
             Total(MAX, "r.i64 + 1", "max(($i64 + toInt256(1)))", "Nullable(Int128)"),
@@ -453,6 +671,7 @@ class DatasetSumsTest {
                 DatasetRollupMetric("huge", SUM, from = "r.i256"),
                 DatasetRollupMetric("money", SUM, expression = "r.d * r.i32"),
                 DatasetRollupMetric("weight", SUM, expression = "r.f * 2"),
+                DatasetRollupMetric("rest", MAX, expression = "r.i256 % 10"),
                 DatasetRollupMetric("first", MIN, expression = "toDate(r.at)"),
                 DatasetRollupMetric("any_paid", MAX, expression = "r.s = 'PAID'"),
                 DatasetRollupMetric("any_flag", MAX, from = "r.flag"),
@@ -463,7 +682,8 @@ class DatasetSumsTest {
             "r.total * r.total" to "(toInt256(`r`.`total`) * toInt256(`r`.`total`))",
             "r.huge + 1" to "(`r`.`huge` + toInt256(1))",
             "r.total * c.f" to "(toFloat64(`r`.`total`) * `c`.`f`)",
-            "c.d * r.total" to "(`c`.`d` * `r`.`total`)",
+            "c.d * r.total" to "(toDecimal256(`c`.`d`, 2) * `r`.`total`)",
+            "(c.at - c.at) * r.total" to "(toDecimal256((`c`.`at` - `c`.`at`), 3) * `r`.`total`)",
             "if(c.i8 = 1, c.f, r.total)" to "if((`c`.`i8` = 1), `c`.`f`, toFloat64(`r`.`total`))",
             "if(c.i8 = 1, c.d, r.total)" to "if((`c`.`i8` = 1), `c`.`d`, toDecimal256(`r`.`total`, 2))",
             "addDays(c.at, r.total)" to "addDays(`c`.`at`, toInt64(`r`.`total`))",
@@ -478,7 +698,11 @@ class DatasetSumsTest {
                 "((toInt256(`r`.`any_flag`) * toInt256(`c`.`i64`)) * toInt256(`c`.`i64`))",
             "c.day + r.total" to "(`c`.`day` + toInt64(`r`.`total`))",
             // A total of an expression is a decimal, a double or a time as the expression is.
-            "r.money * r.total" to "(`r`.`money` * `r`.`total`)",
+            "r.money * r.total" to "(toDecimal256(`r`.`money`, 2) * `r`.`total`)",
+            // A decimal of more than 18 digits, as a total of one is, has a quotient of more than 64 bits.
+            "intDiv(r.money, 2) * c.f" to "(toFloat64(intDiv(`r`.`money`, 2)) * `c`.`f`)",
+            // Only ClickHouse knows the type of a total of what an expression leaves of an `Int256`.
+            "r.rest * r.rest" to "(toInt256(`r`.`rest`) * toInt256(`r`.`rest`))",
             "if(c.i8 = 1, r.money, r.total)" to "if((`c`.`i8` = 1), `r`.`money`, toDecimal256(`r`.`total`, 2))",
             "r.weight * r.total" to "(`r`.`weight` * toFloat64(`r`.`total`))",
             "r.first + r.total" to "(`r`.`first` + toInt64(`r`.`total`))",
