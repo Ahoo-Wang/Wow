@@ -59,10 +59,11 @@
       "parked" : "/wow/internal/parked",
       "signals" : "/wow/internal/signals",
       "members" : "/wow/internal/members",
+      "access_resolve" : "/wow/internal/access/resolve",
       "standby" : "/wow/node/standby",
       "activate" : "/wow/node/activate"
     },
-    "registered" : [ "GET /wow/internal/members", "GET /wow/node/standby", "POST /wow/internal/forward", "POST /wow/internal/parked", "POST /wow/internal/signals", "POST /wow/node/activate" ],
+    "registered" : [ "GET /wow/internal/members", "GET /wow/node/standby", "POST /wow/internal/access/resolve", "POST /wow/internal/forward", "POST /wow/internal/parked", "POST /wow/internal/signals", "POST /wow/node/activate" ],
     "members_response" : {
       "format" : 1,
       "service" : "shop-service",
@@ -72,6 +73,25 @@
       }, {
         "node" : "node-2",
         "address" : "10.0.0.2:9090"
+      } ]
+    },
+    "access_resolve_response" : {
+      "results" : [ {
+        "aggregate" : "shop.cart",
+        "authorized" : true,
+        "predicate" : {
+          "type" : "comparison",
+          "attribute" : "owner",
+          "valueType" : "string",
+          "operator" : "equal",
+          "values" : [ "alice" ]
+        },
+        "ttlSeconds" : 20
+      }, {
+        "aggregate" : "shop.unknown",
+        "authorized" : false,
+        "denyCode" : "wow.auth.forbidden",
+        "ttlSeconds" : 0
       } ]
     },
     "standby_before_response" : {

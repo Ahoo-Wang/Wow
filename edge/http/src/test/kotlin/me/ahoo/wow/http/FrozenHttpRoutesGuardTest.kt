@@ -16,6 +16,8 @@ package me.ahoo.wow.http
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.aggregate.AggregateIdSource
 import me.ahoo.wow.api.aggregate.Creation
+import me.ahoo.wow.api.aggregate.Scope
+import me.ahoo.wow.api.caller.Caller
 import me.ahoo.wow.api.decide.Decision
 import me.ahoo.wow.api.lifecycle.Lifecycle
 import me.ahoo.wow.api.lifecycle.TransferOwner
@@ -25,8 +27,10 @@ import me.ahoo.wow.api.route.RouteCall
 import me.ahoo.wow.api.schedule.JobScope
 import me.ahoo.wow.api.schedule.ScheduleRule
 import me.ahoo.wow.api.wire.WowHeaders
+import me.ahoo.wow.http.caller.CallerResolver
 import me.ahoo.wow.http.internal.InternalHttp
 import me.ahoo.wow.http.internal.StandbyControl
+import me.ahoo.wow.http.internal.accessResolveRoutes
 import me.ahoo.wow.http.internal.internalRoutes
 import me.ahoo.wow.http.query.HttpQueries
 import me.ahoo.wow.http.route.ServiceRoutes
@@ -51,6 +55,7 @@ import me.ahoo.wow.query.dataset.QueryDataset
 import me.ahoo.wow.query.dataset.QueryDatasets
 import me.ahoo.wow.query.memory.InMemoryDatasetStorage
 import me.ahoo.wow.query.memory.InMemoryQueryStorage
+import me.ahoo.wow.query.policy.AccessPolicies
 import me.ahoo.wow.query.policy.OwnerRestrictions
 import me.ahoo.wow.query.policy.QueryOwnership
 import me.ahoo.wow.query.policy.ScopeQueryPolicy
@@ -88,11 +93,14 @@ import kotlin.io.path.writeText
  * - Walks every route registered on the public [wowRoutes] router via [RouterFunctions.Visitor] and asserts exact
  *   bidirectional parity with `GET /wow/openapi` (excluding experimental ops surfaces, and the context 404 catch-all).
  * - Pins the sorted public route inventory and OpenAPI operationIds in a golden snapshot.
- * - Pins the frozen internal/node route paths and wire payloads (`GET /wow/internal/members`, `GET /wow/node/standby`,
- *   `POST /wow/node/activate`, plus forward/signals paths) and frozen `Wow-*` header names (`Wow-Call`, `Wow-Reveal`,
- *   etc.).
+ * - Pins the frozen internal/node route paths and wire payloads (`GET /wow/internal/members`,
+ *   `POST /wow/internal/access/resolve`, `GET /wow/node/standby`, `POST /wow/node/activate`, plus the forward, parked
+ *   and signals paths) and frozen `Wow-*` header names (`Wow-Call`, `Wow-Reveal`, etc.).
  *
- * Run with `-Dwow-test.snapshot.update=true` to intentionally rewrite the golden file after a deliberate route change.
+ * Only before `10.0.0` does `-Dwow-test.snapshot.update=true` rewrite `frozen/http-routes.json` after a deliberate
+ * route change. From `10.0.0` on that file stays as it is (`pr-rules.mjs`): for an additive change, copy it to
+ * `frozen/<x.Y.0>/http-routes.json` of the next minor, point [GOLDEN_DIR] there and rewrite the copy.
+ * `breaking-label.mjs` compares a new copy with the golden file before it.
  */
 class FrozenHttpRoutesGuardTest {
     @Test
@@ -164,36 +172,9 @@ class FrozenHttpRoutesGuardTest {
     )
 
     private fun verifyInternalAndNodeRoutes(): Map<String, Any?> {
-        var standby = true
-        val standbyControl = object : StandbyControl {
-            override fun status(): StandbyControl.Status = StandbyControl.Status(
-                node = "node-1",
-                standby = standby,
-                activatedAt = if (standby) null else 1_760_950_800_000L,
-                activatedBy = if (standby) null else "operator-1",
-                reason = if (standby) null else "cut-over",
-            )
-
-            override suspend fun activate(by: String, reason: String?): StandbyControl.Status {
-                standby = false
-                return status()
-            }
-        }
-        val members = ClusterMembers(
-            service = "shop-service",
-            members = listOf(
-                ClusterMembers.NodeEndpoint("node-1", "10.0.0.1:9090"),
-                ClusterMembers.NodeEndpoint("node-2", "10.0.0.2:9090"),
-            ),
-        )
-        val router = internalRoutes(
-            forward = ClusterChannelHandler { ForwardReply.refused("test") },
-            signals = {},
-            service = "shop-service",
-            standby = standbyControl,
-            members = { members },
-        )
-        val registered = collectRoutes(router)
+        val router = buildInternalRouter()
+        val accessRouter = buildAccessResolveRouter()
+        val registered = (collectRoutes(router) + collectRoutes(accessRouter))
             .map { (method, path) -> "$method $path" }
             .sorted()
 
@@ -222,15 +203,73 @@ class FrozenHttpRoutesGuardTest {
                 "parked" to InternalHttp.PARKED_PATH,
                 "signals" to InternalHttp.SIGNALS_PATH,
                 "members" to InternalHttp.MEMBERS_PATH,
+                "access_resolve" to InternalHttp.ACCESS_RESOLVE_PATH,
                 "standby" to InternalHttp.STANDBY_PATH,
                 "activate" to InternalHttp.ACTIVATE_PATH,
             ),
             "registered" to registered,
             "members_response" to WowJson.mapper.readTree(membersBody),
+            "access_resolve_response" to WowJson.mapper.readTree(verifyAccessResolve(accessRouter)),
             "standby_before_response" to WowJson.mapper.readTree(standbyBeforeBody),
             "activate_response" to WowJson.mapper.readTree(activateBody),
         )
     }
+
+    private fun buildInternalRouter(): RouterFunction<ServerResponse> {
+        var standby = true
+        val standbyControl = object : StandbyControl {
+            override fun status(): StandbyControl.Status = StandbyControl.Status(
+                node = "node-1",
+                standby = standby,
+                activatedAt = if (standby) null else 1_760_950_800_000L,
+                activatedBy = if (standby) null else "operator-1",
+                reason = if (standby) null else "cut-over",
+            )
+
+            override suspend fun activate(by: String, reason: String?): StandbyControl.Status {
+                standby = false
+                return status()
+            }
+        }
+        val members = ClusterMembers(
+            service = "shop-service",
+            members = listOf(
+                ClusterMembers.NodeEndpoint("node-1", "10.0.0.1:9090"),
+                ClusterMembers.NodeEndpoint("node-2", "10.0.0.2:9090"),
+            ),
+        )
+        return internalRoutes(
+            forward = ClusterChannelHandler { ForwardReply.refused("test") },
+            signals = {},
+            service = "shop-service",
+            standby = standbyControl,
+            members = { members },
+        )
+    }
+
+    private fun buildAccessResolveRouter(): RouterFunction<ServerResponse> {
+        val manifest = queryManifest()
+        return accessResolveRoutes(
+            manifest = manifest,
+            access = AccessPolicies.of(manifest, setOf(CONTEXT), emptyList(), { emptyList() }),
+            callerResolver = CallerResolver {
+                Caller.of(tenantId = "t-1", scope = Scope(ownerId = "alice"), subject = "alice")
+            },
+        )
+    }
+
+    private fun verifyAccessResolve(accessRouter: RouterFunction<ServerResponse>): String =
+        WebTestClient.bindToRouterFunction(accessRouter).build()
+            .post().uri(InternalHttp.ACCESS_RESOLVE_PATH)
+            .header(WowHeaders.SERVICE, "insights-service")
+            .header(HttpHeaders.CONTENT_TYPE, MediaType.APPLICATION_JSON_VALUE)
+            .bodyValue(
+                """{"requests":[{"aggregate":"shop.cart","queryType":"list"},""" +
+                    """{"aggregate":"shop.unknown","queryType":"list"}]}""",
+            )
+            .exchange()
+            .expectStatus().isOk
+            .expectBody(String::class.java).returnResult().responseBody!!
 
     private fun collectRoutes(router: RouterFunction<ServerResponse>): Set<Pair<String, String>> {
         val routes = linkedSetOf<Pair<String, String>>()

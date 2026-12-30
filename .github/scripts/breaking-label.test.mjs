@@ -5,8 +5,15 @@
  */
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { readFileSync } from 'node:fs';
-import { join } from 'node:path';
+import {
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
 import { test } from 'node:test';
 import {
   LABEL,
@@ -18,6 +25,7 @@ import {
   isSurfaceFile,
   removedSurfaceLines,
 } from './breaking-label.mjs';
+import { unexplainedBreaks } from './pr-guards.mjs';
 import { ROOT } from './project-version.mjs';
 
 test('a `!` before the colon marks a breaking title', () => {
@@ -294,7 +302,11 @@ test('every committed ABI dump, API report and surface list is a surface record'
   assert.ok(tracked.some(path => path.endsWith('/http-routes.json')));
   for (const path of tracked) assert.equal(isSurfaceFile(path), true, path);
   // The ABI dumps (decision D216): a removed line there is labelled too.
-  for (const path of ['api/api/api/api.api', 'core/runtime/api/runtime.api'])
+  for (const path of [
+    'api/api/api/api.api',
+    'core/runtime/api/runtime.api',
+    'edge/http/src/test/resources/frozen/10.1.0/http-routes.json',
+  ])
     assert.equal(isSurfaceFile(path), true, path);
   for (const path of [
     'wow-api/src/main/kotlin/me/ahoo/wow/api/Identifier.kt',
@@ -501,6 +513,119 @@ test('one more key or route, one that moved, a group, or other words add no labe
     );
 });
 
+/** Where a minor keeps routes of its own, and a pull request's entry that adds them. */
+const routesOf = release => ROUTES.replace('frozen/', `frozen/${release}/`);
+const addedRoutes = (release, text) => {
+  const lines = text.trimEnd().split('\n');
+  const patch = [
+    `@@ -0,0 +1,${lines.length} @@`,
+    ...lines.map(line => `+${line}`),
+  ].join('\n');
+  return { ...modified(routesOf(release), patch), status: 'added' };
+};
+
+test('the routes of a new minor are judged by those they take the place of, though their own diff only adds', () => {
+  const flat = readFileSync(join(ROOT, ROUTES), 'utf8');
+  /** `text` with `to` in the place of `from`, which has to be there once. */
+  const swap = (text, from, to) => {
+    assert.equal(text.split(from).length, 2, from);
+    return text.replace(from, () => to);
+  };
+  const manifest = '    "GET /wow/manifest" : "wow.manifest",\n';
+  const more = swap(
+    flat,
+    manifest,
+    `${manifest}    "GET /wow/more" : "wow.more",\n`,
+  );
+  const none = '## Breaking\n\nNone.';
+  // The control: all there was, and a route more, in the public list or the one on a single line.
+  const last = '"POST /wow/node/activate" ]';
+  for (const text of [
+    flat,
+    more,
+    swap(more, last, `"POST /wow/node/a", ${last}`),
+  ]) {
+    const files = [addedRoutes('10.1.0', text)];
+    assert.deepEqual(breakingSurfaceFiles(files), []);
+    assert.deepEqual(unexplainedBreaks(files, none), []);
+  }
+
+  for (const [gone, ...lines] of [
+    [
+      '"GET /wow/internal/members", ',
+      '"registered" : "GET /wow/internal/members"',
+    ],
+    [manifest, '"GET /wow/manifest" : "wow.manifest"'],
+    ['    "call" : "Wow-Call",\n', '"call" : "Wow-Call"'],
+    // The node stands in other answers as well, and each counts by itself.
+    [
+      '      "node" : "node-1",\n      "standby" : false,\n',
+      '"node" : "node-1"',
+      '"standby" : false',
+    ],
+  ]) {
+    // What is new does not make up for what is gone.
+    const files = [addedRoutes('10.1.0', swap(more, gone, ''))];
+    const expected = [{ file: routesOf('10.1.0'), lines }];
+    assert.deepEqual(breakingSurfaceFiles(files), expected, gone);
+    // PR Safety asks the body for a word on it.
+    assert.deepEqual(unexplainedBreaks(files, none), expected, gone);
+    const told = '## Breaking\n\nIt goes: nobody called it.';
+    assert.deepEqual(unexplainedBreaks(files, told), [], gone);
+  }
+});
+
+test('the routes of a new minor take the place of the highest one below it, and count as a break when either cannot be read', () => {
+  const root = mkdtempSync(join(tmpdir(), 'routes-'));
+  const routes = (...names) =>
+    [
+      '{',
+      '  "public_routes" : {',
+      names.map(name => `    "GET /${name}" : "${name}"`).join(',\n'),
+      '  }',
+      '}\n',
+    ].join('\n');
+  const freeze = (path, ...names) => {
+    mkdirSync(dirname(join(root, path)), { recursive: true });
+    writeFileSync(join(root, path), routes(...names));
+  };
+  const lost = file =>
+    breakingSurfaceFiles([file], { root }).flatMap(({ lines }) => lines);
+  const lostBy = (release, ...names) =>
+    lost(addedRoutes(release, routes(...names)));
+  try {
+    // Nothing to compare with does not mean that nothing is lost.
+    assert.equal(lostBy('10.1.0', 'a').length, 1);
+    freeze(ROUTES, 'a');
+    assert.deepEqual(lostBy('10.1.0', 'a', 'b'), []);
+    freeze(routesOf('10.1.0'), 'a', 'b');
+    assert.deepEqual(lostBy('10.2.0', 'a', 'b', 'c'), []);
+    assert.deepEqual(lostBy('10.2.0', 'a', 'c'), ['"GET /b" : "b"']);
+    // By number and not by letter, and neither a higher one, a patch's nor an empty directory.
+    freeze(routesOf('10.9.0'), 'a', 'nine');
+    freeze(routesOf('10.10.0'), 'a', 'ten');
+    freeze(routesOf('10.10.1'), 'a', 'patch');
+    mkdirSync(join(root, dirname(routesOf('10.11.0'))));
+    assert.deepEqual(lostBy('10.12.0', 'a'), ['"GET /ten" : "ten"']);
+    assert.deepEqual(lostBy('10.10.0', 'a'), ['"GET /nine" : "nine"']);
+    assert.deepEqual(lostBy('10.2.0', 'a', 'b'), []);
+    assert.deepEqual(lostBy('10.1.0', 'a'), []);
+
+    // GitHub leaves out the patch of a very large file.
+    const unread = {
+      ...addedRoutes('10.2.0', routes('a', 'b')),
+      patch: undefined,
+    };
+    assert.equal(lost(unread).length, 1);
+    assert.equal(unexplainedBreaks([unread], 'x').length, 1);
+    // One that stands already is judged by its own diff.
+    const patch = '@@ -3,2 +3,3 @@\n     "GET /a" : "a",\n+    "GET /c" : "c",';
+    assert.deepEqual(lost(modified(routesOf('10.2.0'), patch)), []);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
 test('demoting a Promised configuration key to Tuning or Experimental adds the label (#10497)', () => {
   for (const [file, patch, expected] of [
     [
@@ -705,6 +830,12 @@ test('the labeler workflow can read the pull request diff', () => {
   // code is never checked out (pull_request_target).
   assert.match(workflow, /^ {6}- synchronize$/m, 'a new push is relabelled');
   assert.match(workflow, /GH_TOKEN: \$\{\{ github\.token \}\}/);
+  // The base's frozen routes are: those of a new minor are compared with them.
+  const [, paths] = /sparse-checkout: \|\n((?: {12}\S+\n)+)/.exec(workflow);
+  assert.deepEqual(paths.trim().split(/\s+/), [
+    '.github/scripts',
+    dirname(ROUTES),
+  ]);
   assert.doesNotMatch(
     workflow,
     /ref: \$\{\{ github\.event\.pull_request\.head/,

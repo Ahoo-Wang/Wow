@@ -26,6 +26,9 @@ import {
 //   that nightly.yml dispatches: a night of it was red, or left no finished run
 //   though main had moved. Of ci.yml it takes only what names no test: a
 //   compiler, a lost runner. A dispatch by hand counts only when it is green.
+//   nightly.yml has one of its own, `Nightly: Nightly failed`, for its dispatches
+//   and the databases it tests itself. A green run of it that left these out,
+//   since main had not moved or it was the weekly one, says nothing of them.
 //
 // A test whose job main has passed since it failed opens none, and the log says
 // so; one that was red at night, or that main passed between two failures, does.
@@ -59,6 +62,9 @@ export const WORKFLOW_NAMES = {
 export const WORKFLOWS = Object.keys(WORKFLOW_NAMES);
 const WEEKLY = WORKFLOWS.at(-1);
 const CI = 'ci.yml';
+/** The workflow that dispatches them, and its name: its own jobs may fail as well. */
+export const NIGHTLY_WORKFLOW = 'nightly.yml';
+export const NIGHTLY_WORKFLOW_NAME = 'Nightly';
 
 const HOUR = 3_600_000;
 /** The first night that is judged, a Saturday's, at the time nightly.yml has. */
@@ -469,11 +475,15 @@ function namesInOrder(text, parts) {
   });
 }
 
-/** Reports the last nights of a workflow on main, and one that has no run. */
+/**
+ * Reports the last nights of a workflow on main, and one that has no run: of one
+ * that nightly.yml dispatches, or of nightly.yml itself, which has a schedule.
+ */
 async function sweepWorkflow(workflow, github) {
   const { first, issues, now } = github;
+  const scheduled = workflow === NIGHTLY_WORKFLOW;
   const { workflow_runs: runs } = await first(
-    `actions/workflows/${workflow}/runs?branch=main&event=workflow_dispatch&status=completed&per_page=30`,
+    `actions/workflows/${workflow}/runs?branch=main${scheduled ? '' : '&event=workflow_dispatch'}&status=completed&per_page=30`,
   );
   const failures = [];
   let latest;
@@ -481,12 +491,21 @@ async function sweepWorkflow(workflow, github) {
   for (const run of runs) {
     const old = latest && Date.parse(run.created_at) <= now - WINDOW;
     if (old || !testedInFull(run)) continue;
+    const dispatched = run.event === 'workflow_dispatch';
+    if (!dispatched && !(scheduled && run.event === 'schedule')) continue;
     const all = await github.failuresOf(run);
     const finished = run.conclusion === 'success' || FAILED.has(run.conclusion);
     // One that was stopped by hand says nothing, and leaves its night unfinished.
     if (!finished && all.length === 0) continue;
     // Whoever started a run sees it fail; it makes up for a night only when green.
-    if (nightlyRuns([run]).length === 0 && all.length > 0) continue;
+    // GitHub names a person as the actor of a schedule too, who does not see it.
+    if (dispatched && nightlyRuns([run]).length === 0 && all.length > 0)
+      continue;
+    // Green without the jobs it skipped: neither a pass of these nor a night.
+    if (scheduled && all.length === 0) {
+      const jobs = (await github.jobsOf(run)).at(-1) ?? [];
+      if (jobs.some(({ conclusion }) => conclusion === 'skipped')) continue;
+    }
     // What names a test is the business of that test's issue; hand older ci.yml
     // nights on to sweepTests too so one owner decides whether it is already filed.
     if (
@@ -540,7 +559,8 @@ async function sweepWorkflow(workflow, github) {
       passed = false;
     }
   }
-  const title = `${NIGHTLY}${WORKFLOW_NAMES[workflow]} failed`;
+  const name = scheduled ? NIGHTLY_WORKFLOW_NAME : WORKFLOW_NAMES[workflow];
+  const title = `${NIGHTLY}${name} failed`;
   const [issue] = openFirst(issues.filter(it => it.title === title));
   // If ci.yml had test-owned failures on the latest night, do not close an open
   // `Nightly: CI failed` issue when a job named in its reports was skipped or
@@ -924,7 +944,8 @@ export async function sweep({
       write('label', 'create', TEST_LABEL, '--force', ...looks);
     }),
   };
-  for (const workflow of WORKFLOWS) await sweepWorkflow(workflow, github);
+  for (const workflow of [...WORKFLOWS, NIGHTLY_WORKFLOW])
+    await sweepWorkflow(workflow, github);
   await sweepTests(github);
 }
 

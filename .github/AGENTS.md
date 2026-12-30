@@ -7,7 +7,7 @@ For whoever changes `.github`, `scripts`, `codecov.yml` or `renovate.json`. What
 Two required checks on `main`, and nothing else:
 
 - **`ci-gate`**, the last job of `ci.yml`: every gating job passed or was left out by the scope, and `patch-coverage` holds. A new job goes into its `needs`, or its failure stops nobody (`release-admission.test.mjs` allows only the informational `coverage` and `coverage-trend` jobs outside it).
-- **PR Safety** (`pr-safety.sh`): no >=10% deletion, rename or emptying, and no dependency PR that deletes, renames or empties a file; in `pr-rules.mjs`, the review line, that it names the merging code, rule/design file sizes, and no edit, rename or removal under `frozen/<x.Y.0>/` once base >= `x.Y.0`; in `pr-guards.mjs`, what the body says of changed durations, defaults, keys and breaks. No concurrency group, since a cancelled required check blocks the PR.
+- **PR Safety** (`pr-safety.sh`): no >=10% deletion, rename or emptying, and none at all by a dependency PR; in `pr-rules.mjs`, the review line, that it names the merging code, rule/design file sizes, and no edit, rename or removal under `frozen/` once base >= `10.0.0` (`x.Y.0` for `frozen/<x.Y.0>/`); in `pr-guards.mjs`, what the body says of changed durations, defaults, keys and breaks. No concurrency group, since a cancelled required check blocks the PR.
 
 Codecov (`coverage` and `coverage-trend`), the dependency graph and the stories in Firefox and WebKit only inform.
 
@@ -17,7 +17,7 @@ Codecov (`coverage` and `coverage-trend`), the dependency graph and the stories 
 | --- | --- |
 | A pull request into `main` or `release-x.y`, or a push to one | `ci.yml`: the jobs the changed paths need, on JDK 25 and Node 24. In a pull request the next push cancels it; on a branch it finishes, and only the newest push waits |
 | `ci.yml` dispatched, by the nightly, a release or by hand | Every job, and also JDK 21 and Node 22, the lowest versions Wow supports, which would cost every pull request too many runners. Nothing cancels it |
-| A night after `main` moved | `nightly.yml` dispatches `soak.yml`, `mongo-cluster.yml`, `ga-e2e.yml`, `typescript-storybook-browsers.yml` and a full `ci.yml` |
+| A night after `main` moved | `nightly.yml` dispatches `soak.yml`, `mongo-cluster.yml`, `ga-e2e.yml`, `typescript-storybook-browsers.yml` and a full `ci.yml`, and itself tests on PostgreSQL 15 and MongoDB 7.0 |
 | Every Saturday night | `nightly.yml` dispatches `migration-rehearsal.yml` |
 | By hand | `bench.yml`, and any of the above: `gh workflow run <file> --ref <branch>`, once the file is on `main` |
 | A release | `package-deploy.yml`. It alone calls `image-deploy.yml` and `chart-deploy.yml`, so that a release is admitted once |

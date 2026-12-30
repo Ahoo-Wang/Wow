@@ -63,7 +63,7 @@ concurrency:
 jobs:
   admission:
     runs-on: ubuntu-latest
-    timeout-minutes: 100
+    timeout-minutes: 190
     outputs:
       version: ${{ steps.plan.outputs.version }}
       major: ${{ steps.plan.outputs.major }}
@@ -130,7 +130,7 @@ jobs:
 
       # What a version must have passed (RELEASING.md): the rules are at the
       # head of the script. It starts the full runs this commit lacks, the
-      # release's tests, and waits up to 90 minutes for them.
+      # release's tests, and waits up to 180 minutes for them.
       - name: Admit release
         env:
           GH_TOKEN: ${{ github.token }}

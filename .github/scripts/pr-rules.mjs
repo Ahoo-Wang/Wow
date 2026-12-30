@@ -250,12 +250,18 @@ export function sizeErrors(files, before, after) {
   });
 }
 
-const FROZEN_SAMPLE = /(?:^|\/)frozen\/(\d+\.\d+\.0)\//;
+/** The release that freezes what lies under `frozen/` outside a `<x.Y.0>/`. */
+const FIRST_FROZEN = '10.0.0';
+
+/** A path under a `frozen/`, with the `<x.Y.0>` right below it, if it has one. */
+const FROZEN_SAMPLE = /(?:^|\/)frozen\/(?:(\d+\.\d+\.0)\/)?/;
 
 /**
- * An error for each file under `frozen/<x.Y.0>/` that a pull request changes,
- * renames or removes once the base version is `x.Y.0` or later. A new file is
- * always allowed; pre-releases before `x.Y.0` may still update `frozen/<x.Y.0>/`.
+ * An error for each file under a `frozen/` that a pull request changes, renames
+ * or removes once the base version is the release that froze it, or later:
+ * `x.Y.0` for `frozen/<x.Y.0>/`, and 10.0.0 for a file right under `frozen/` or
+ * in any other directory there. Its pre-releases may still change it. A new
+ * file is always allowed, and a renamed one is judged by where it was.
  */
 export function frozenSampleErrors(files, version) {
   const base = parseVersion(version);
@@ -266,9 +272,11 @@ export function frozenSampleErrors(files, version) {
       status === 'renamed' ? (previous_filename ?? filename) : filename;
     const match = FROZEN_SAMPLE.exec(path);
     if (!match) return [];
-    const release = parseVersion(match[1]);
-    if (compareVersions(base, release) < 0) return [];
-    return `${path}: frozen sample under frozen/${match[1]}/ cannot be changed, renamed or removed once the base is ${match[1]} or later (base is ${version}).`;
+    const release = match[1] ?? FIRST_FROZEN;
+    if (compareVersions(base, parseVersion(release)) < 0) return [];
+    return match[1]
+      ? `${path}: frozen sample under frozen/${release}/ cannot be changed, renamed or removed once the base is ${release} or later (base is ${version}).`
+      : `${path}: frozen sample under frozen/ cannot be changed, renamed or removed once the base is ${release} or later (base is ${version}). Put what is new under frozen/<x.Y.0>/ of the next minor, and point its test there.`;
   });
 }
 

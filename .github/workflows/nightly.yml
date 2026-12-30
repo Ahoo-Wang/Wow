@@ -20,7 +20,17 @@
 # also the import from 9.x with its default inputs, migration-rehearsal.yml.
 # GitHub runs a schedule from the default branch only, which main is.
 #
-# nightly-issues.mjs takes a night without one of these runs for a failure.
+# nightly-issues.mjs watches these runs, and those of this workflow itself: it
+# keeps an issue for each workflow that is red, and takes a night without a run
+# for a failure.
+#
+# On a night that dispatches them, this workflow also runs, in a job of its own
+# for each, the integration tests of the PostgreSQL and MongoDB backends on the
+# lowest versions Wow supports, PostgreSQL 15 and MongoDB 7.0: MIN_VERSION of
+# PostgresServerVersion and MongoServerVersion, to which ci-resilience.test.mjs
+# holds the images. ci.yml runs the same tests on the newer images of
+# WowContainers. When one of these two or the dispatch fails, the issue is
+# `Nightly: Nightly failed`; a green run that skipped them does not close it.
 name: Nightly
 on:
   schedule:
@@ -40,12 +50,16 @@ jobs:
     permissions:
       actions: write
       contents: read
+    outputs:
+      # `true` once the nightly runs are dispatched; empty when main has not moved, and in the weekly run.
+      moved: ${{ steps.dispatch.outputs.moved }}
     env:
       GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
       FORCE: ${{ github.event_name == 'workflow_dispatch' }}
     steps:
       - name: Dispatch
+        id: dispatch
         if: github.event.schedule != '31 18 * * 6'
         # 36 hours: GitHub has started a night 9.5 hours late, and what merged
         # just after the night before is not tested yet.
@@ -60,6 +74,63 @@ jobs:
           gh workflow run ga-e2e.yml --ref main
           gh workflow run typescript-storybook-browsers.yml --ref main
           gh workflow run ci.yml --ref main
+          echo "moved=true" >> "$GITHUB_OUTPUT"
       - name: Dispatch the weekly run
         if: github.event.schedule == '31 18 * * 6'
         run: gh workflow run migration-rehearsal.yml --ref main
+
+  minimum-databases:
+    name: Minimum databases (${{ matrix.database }})
+    needs: dispatch
+    if: github.repository == 'Ahoo-Wang/Wow' && needs.dispatch.outputs.moved == 'true'
+    timeout-minutes: 40
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    env:
+      CI: GITHUB_ACTIONS
+      # No Gradle test retries at night, so that a race fails on attempt 1.
+      WOW_TEST_NO_RETRY: 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - database: PostgreSQL 15
+            module: postgres
+            override: -Dwow-test.postgres.image=postgres:15-alpine
+          - database: MongoDB 7.0
+            module: mongo
+            override: -Dwow-test.mongo.image=mongo:7.0
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # JDK 25 first, so 21 stays the default, Gradle's own and the toolchain's; the tests run on 25.
+      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5.7.0
+        with:
+          java-version: '25'
+          distribution: 'temurin'
+      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5.7.0
+        with:
+          java-version: '21'
+          distribution: 'temurin'
+      # Reads main's Gradle cache and saves none of its own.
+      - uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
+        with:
+          cache-read-only: true
+      - name: Install CI Maven Central mirror init script
+        run: |
+          mkdir -p "${GRADLE_USER_HOME:-$HOME/.gradle}/init.d"
+          cp .github/gradle/ci-mirror.init.gradle.kts "${GRADLE_USER_HOME:-$HOME/.gradle}/init.d/"
+      - name: Integration tests on ${{ matrix.database }}
+        env:
+          MODULE: ${{ matrix.module }}
+          OVERRIDE: ${{ matrix.override }}
+        run: ./gradlew ":$MODULE:integrationTest" "$OVERRIDE" "-Pwow.test.java=25" "-Porg.gradle.java.installations.fromEnv=JAVA_HOME_25_X64" --stacktrace
+      - name: Upload the test reports
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: min-db-${{ matrix.module }}-reports
+          path: backends/${{ matrix.module }}/build/reports/tests/integrationTest
+          if-no-files-found: ignore

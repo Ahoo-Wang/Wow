@@ -1159,3 +1159,47 @@ test('ci.yml aborts stalled git HTTP fetches before job timeouts via top-level G
     `docs-layout timeout (${docsLayoutTimeoutMinutes}m) must leave room for three ${lowSpeedTimeSeconds}s git HTTP low-speed retries plus backoff`,
   );
 });
+
+test('nightly.yml runs minimum-supported PostgreSQL and MongoDB integration tests matching MIN_VERSION constants', () => {
+  const postgresMin = /const val MIN_VERSION: String = "([^"]+)"/.exec(
+    readFileSync(
+      join(
+        ROOT,
+        'backends/postgres/src/main/kotlin/me/ahoo/wow/postgres/PostgresServerVersion.kt',
+      ),
+      'utf8',
+    ),
+  )?.[1];
+  const mongoMin = /const val MIN_VERSION: String = "([^"]+)"/.exec(
+    readFileSync(
+      join(
+        ROOT,
+        'backends/mongo/src/main/kotlin/me/ahoo/wow/mongo/MongoServerVersion.kt',
+      ),
+      'utf8',
+    ),
+  )?.[1];
+  assert.equal(postgresMin, '15');
+  assert.equal(mongoMin, '7.0');
+
+  const nightlyJobs = workflowJobs('nightly.yml');
+  const minDb = nightlyJobs['minimum-databases'];
+  assert.ok(minDb, 'nightly.yml must define a minimum-databases job');
+  assert.match(minDb.body, /WOW_TEST_NO_RETRY:\s*'true'/);
+  assert.match(
+    minDb.body,
+    new RegExp(`-Dwow-test\\.postgres\\.image=postgres:${postgresMin}-alpine`),
+  );
+  assert.match(
+    minDb.body,
+    new RegExp(
+      `-Dwow-test\\.mongo\\.image=mongo:${mongoMin.replace('.', '\\.')}`,
+    ),
+  );
+  assert.match(
+    minDb.body,
+    /:postgres:integrationTest|\$MODULE:integrationTest/,
+  );
+  assert.match(minDb.body, /module:\s*postgres/);
+  assert.match(minDb.body, /module:\s*mongo/);
+});
