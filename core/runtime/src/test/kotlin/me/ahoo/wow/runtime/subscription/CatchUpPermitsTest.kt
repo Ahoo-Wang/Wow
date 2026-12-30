@@ -477,7 +477,7 @@ class CatchUpPermitsTest {
         }
 
     @Test
-    fun `a subscription added while others wait should read at once when caught up, and wait with them when behind`():
+    fun `subscriptions added before a restart should read at once when caught up, and wait with others when behind`():
         Unit = runBlocking {
         val zero = idsIn(0, SMALL_BACKLOG + ENTRIES + 1)
         zero.dropLast(1).forEach { appender.append(it) }
@@ -485,8 +485,10 @@ class CatchUpPermitsTest {
         permits.acquire()
         starting(listOf(projector())) { runtime ->
             eventually { runtime.catchUpWaitingPartitions() == setOf(0) }
+            runtime.stop()
             runtime.add(recording("live", live, StartFrom.END))
             runtime.add(recording("late", late))
+            runtime.start(setOf(0))
             eventually { runtime.catchUpWaitingPartitions("late") == listOf(0) }
             appender.append(zero.last())
             eventually { live.entries.map { it.first } == listOf(zero.last()) }

@@ -32,7 +32,8 @@ import kotlin.time.Duration.Companion.nanoseconds
  * operator, the `remedy`), and those of a log where it waits idle behind the head for a minute ([WaitingPartitions],
  * under `waiting`, with how long, #10643). Each of them degrades it. So does a log or a topic whose heads the sample
  * could not read: the subscription is marked `unread`, without a lag. Where it read some of a topic's partitions, those
- * it could not are listed under `unreadPartitions` instead, and the lag is that of the others.
+ * it could not are listed under `unreadPartitions` instead, and the lag is that of the others. One whose parked entries
+ * the sample could not count is marked `unread` too, without `parked`: what it could not read is never taken for none.
  *
  * The partitions where it waits for one of the node's catch-up permits are counted under `catchUpWaitingPartitions`,
  * and those of all runtimes on the component itself, while there are any (#11569). A wait for its turn degrades nothing:
@@ -118,8 +119,8 @@ internal class SubscriptionsHealth(
         held: Held,
     ): ComponentHealth {
         val lag = lagOf(runtime, subscription, sample)
-        val unread = unreadDetails(runtime, sample)
         val key = ParkedSubscription(runtime.shown(), subscription)
+        val unread = unreadDetails(runtime, key, sample)
         val parked = sample.parked[key]
         val growing = parked != null && parked > (sample.previousParked[key] ?: parked)
         val status = when {
@@ -144,17 +145,25 @@ internal class SubscriptionsHealth(
     }
 
     /**
-     * The details of the heads [sample] could not read of [runtime]'s log or topic: `unread` when it read none of them,
-     * `unreadPartitions` for the ones it missed of those run here, and nothing when it read them all.
+     * The details of what [sample] could not read of [key], a subscription of [runtime]: `unread` when it read none of
+     * the heads of its log or topic, or could not count its parked entries, `unreadPartitions` for the heads it missed
+     * of those run here while it read others, and nothing when it read them all.
      */
-    private fun unreadDetails(runtime: SubscriptionRuntime, sample: NodeSample): Map<String, Any?> {
+    private fun unreadDetails(
+        runtime: SubscriptionRuntime,
+        key: ParkedSubscription,
+        sample: NodeSample,
+    ): Map<String, Any?> {
         val group = runtime.shown()
         if (group in sample.unreadHeads) {
             return mapOf("unread" to true)
         }
         val here = runtime.partitions
         val partitions = sample.unreadPartitionsOf(group).filter { it in here }
-        return if (partitions.isEmpty()) emptyMap() else mapOf("unreadPartitions" to partitions)
+        return buildMap {
+            if (key in sample.unreadParked) put("unread", true)
+            if (partitions.isNotEmpty()) put("unreadPartitions", partitions)
+        }
     }
 
     /** The details of what holds a subscription's partitions back: `paused`, `stalled`, `failing`, and `waiting`. */

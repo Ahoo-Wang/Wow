@@ -87,7 +87,11 @@ class ContextBackends @InternalWowApi constructor(
     @InternalWowApi
     val placements: LogPlacements? = null,
 ) {
-    /** The snapshots the write side and the state readers read: each type's primary target. */
+    /**
+     * The snapshots the write side and the state readers read: each type's primary target. When the types' targets are
+     * on several stores it routes between them, and its [SnapshotStore.rebuilds] throws
+     * [UnsupportedOperationException]: rebuilds are scoped to each backend's own [SnapshotStore].
+     */
     val primarySnapshots: SnapshotStore? get() = snapshots?.primary
 
     /**

@@ -38,9 +38,6 @@ import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.aggregate.Scope
 import me.ahoo.wow.kernel.memory.InMemoryEventLog
 import me.ahoo.wow.runtime.LoggedEvents
-import me.ahoo.wow.runtime.cancelledByFatal
-import me.ahoo.wow.runtime.carrying
-import me.ahoo.wow.runtime.overflown
 import me.ahoo.wow.runtime.subscription.eventually
 import me.ahoo.wow.spi.log.Append
 import me.ahoo.wow.spi.log.AppendOutcome
@@ -273,228 +270,70 @@ class PartitionAppendQueueTest {
         closing.join()
 
         appends.awaitAll().forEach { it.assert().isInstanceOf(AppendOutcome.Committed::class.java) }
-        val late = refsOfOnePartition(3).last()
+        val (late, other) = refsOfOnePartition(4).drop(2)
         val unsent = listOf(queue.append(stream(late, 1))) +
-            queue.appendAll(listOf(Append.of(stream(late, 1)), Append.of(stream(late, 2))))
-        unsent.size.assert().isEqualTo(3)
+            queue.appendAll(listOf(Append.of(stream(late, 1)), Append.of(stream(late, 2)))) +
+            queue.appendAll(listOf(Append.of(stream(late, 1)), Append.of(stream(other, 1))))
+        unsent.size.assert().isEqualTo(5)
         unsent.forEach { outcome ->
             (outcome as AppendOutcome.Unwritable).cause.assert().isInstanceOf(IllegalStateException::class.java)
                 .hasMessageContaining("closed")
         }
+        log.batches.flatten().map { it.ref }.assert().containsExactlyElementsOf(refs)
         queue.queued.assert().isZero()
     }
 
     @Test
-    fun `appendAll queues each stream on its own partition's lane`(): Unit = runBlocking {
+    fun `appendAll hands several aggregates to the log in one call of their own`(): Unit = runBlocking {
         val log = RecordingLog(InMemoryEventLog(PARTITIONS))
         val queue = PartitionAppendQueue(log, AppendQueueOptions())
-        val streams = (0 until 8).map { stream(type.ref("tenant", "spread-$it"), 1) }
+        val refs = (0 until 8).map { type.ref("tenant", "spread-$it") }
 
-        val outcomes = queue.appendAll(streams.map { Append.of(it) })
+        val outcomes = queue.appendAll(refs.map { Append.of(stream(it, 1)) })
 
+        outcomes.size.assert().isEqualTo(refs.size)
         outcomes.forEach { it.assert().isInstanceOf(AppendOutcome.Committed::class.java) }
-        log.batches.forEach { batch ->
-            batch.map { Partitioner.partitionOf(it.ref, PARTITIONS) }.toSet().size.assert().isEqualTo(1)
-        }
+        log.batches.single().map { it.ref }.assert().containsExactlyElementsOf(refs)
+        queue.appendAll(emptyList()).assert().isEmpty()
+        log.batches.assert().hasSize(1)
         queue.close()
     }
 
     @Test
-    fun `appendAll answers Unknown for a failing unit when another unit committed`(): Unit = runBlocking {
-        // #8109: two aggregates on different partitions; one unit commits while the other unit's batch throws.
-        val refsByPartition = (0 until 64).map { type.ref("tenant", "split-$it") }
-            .groupBy { Partitioner.partitionOf(it, PARTITIONS) }
-        val first = refsByPartition.getValue(0).first()
-        val second = refsByPartition.getValue(1).first()
-        val failure = IllegalStateException("Partition 1 failed.")
-        val inner = InMemoryEventLog(PARTITIONS)
-        val failingPartition = object : EventLog by inner {
-            override val appendsAcrossPartitions: Boolean = false
-
-            override suspend fun appendAll(streams: List<Append>): List<AppendOutcome> {
-                if (streams.any { Partitioner.partitionOf(it.stream.ref, PARTITIONS) == 1 }) {
-                    throw failure
-                }
-                return inner.appendAll(streams)
-            }
-        }
-        val queue = PartitionAppendQueue(failingPartition, AppendQueueOptions())
-        try {
-            // First unit commits, second unit's batch throws: returns [Committed, Unknown] instead of throwing.
-            val outcomes = queue.appendAll(listOf(Append.of(stream(first, 1)), Append.of(stream(second, 1))))
-            outcomes[0].assert().isInstanceOf(AppendOutcome.Committed::class.java)
-            (outcomes[1] as AppendOutcome.Unknown).cause.assert()
-                .isInstanceOf(IllegalStateException::class.java)
-                .hasMessage(failure.message)
-
-            // Order reversed (failing unit first, committing unit second): still returns [Unknown, Committed].
-            val reversed = queue.appendAll(listOf(Append.of(stream(second, 1)), Append.of(stream(first, 2))))
-            (reversed[0] as AppendOutcome.Unknown).cause.assert()
-                .isInstanceOf(IllegalStateException::class.java)
-                .hasMessage(failure.message)
-            reversed[1].assert().isInstanceOf(AppendOutcome.Committed::class.java)
-
-            // When no unit may have committed (first conflicts, second throws), the store failure is thrown.
-            assertThrows<IllegalStateException> {
-                runBlocking {
-                    queue.appendAll(listOf(Append.of(stream(first, 1)), Append.of(stream(second, 1))))
-                }
-            }.message.assert().isEqualTo(failure.message)
-        } finally {
-            queue.close()
-        }
-    }
-
-    @Test
-    fun `appendAll handles unknown unit, backend cancellation, caller cancellation, and fatal error`(): Unit =
+    fun `appendAll answers Unknown after a possible commit as the log does, and throws what the log throws`(): Unit =
         runBlocking {
-            // #8109 edge paths: Unknown+throw, backend CancellationException, caller cancel while awaiting, fatal rethrow.
-            val p0 = refIn(0)
-            val p1 = refIn(1)
-
-            var p0Mode = "unknown"
-            var p1Failure: Throwable = IllegalStateException("p1 failed")
+            // #8109: of one aggregate's streams or several's, the first commits and the answer for the rest is lost.
             val inner = InMemoryEventLog(PARTITIONS)
-            val customLog = object : EventLog by inner {
-                override val appendsAcrossPartitions: Boolean = false
-
-                override suspend fun appendAll(streams: List<Append>): List<AppendOutcome> {
-                    if (streams.any { partitionOf(it.stream) == 1 }) throw p1Failure
-                    if (p0Mode == "unknown" && streams.any { partitionOf(it.stream) == 0 }) {
-                        return streams.map { AppendOutcome.Unknown(IllegalStateException("p0 unknown")) }
-                    }
-                    return inner.appendAll(streams)
-                }
-            }
-            val queue = PartitionAppendQueue(customLog, AppendQueueOptions())
-            try {
-                val unknownAndThrow = queue.appendAll(listOf(Append.of(stream(p0, 1)), Append.of(stream(p1, 1))))
-                (unknownAndThrow[0] as AppendOutcome.Unknown).cause.message.assert().isEqualTo("p0 unknown")
-                (unknownAndThrow[1] as AppendOutcome.Unknown).cause.message.assert().isEqualTo("p1 failed")
-
-                p0Mode = "commit"
-                p1Failure = CancellationException("backend cancelled p1")
-                val backendCancel = queue.appendAll(listOf(Append.of(stream(p0, 1)), Append.of(stream(p1, 1))))
-                backendCancel[0].assert().isInstanceOf(AppendOutcome.Committed::class.java)
-                (backendCancel[1] as AppendOutcome.Unknown).cause.assert()
-                    .isInstanceOf(CancellationException::class.java)
-
-                // Fatal error from a unit is rethrown immediately rather than masked as Unknown.
-                p1Failure = OutOfMemoryError("synthetic fatal")
-                assertThrows<OutOfMemoryError> {
-                    runBlocking {
-                        queue.appendAll(listOf(Append.of(stream(p0, 2)), Append.of(stream(p1, 1))))
-                    }
-                }.message.assert().isEqualTo("synthetic fatal")
-            } finally {
-                queue.close()
-            }
-
-            // Caller cancels while awaiting a multi-unit appendAll -> withdraws queued units and throws cancellation.
-            val gatedCancel = GatedLog(InMemoryEventLog(PARTITIONS))
-            val cancelQueue = PartitionAppendQueue(gatedCancel, AppendQueueOptions())
-            val caller = launch(Dispatchers.Default) {
-                cancelQueue.appendAll(listOf(Append.of(stream(p0, 1)), Append.of(stream(p1, 1))))
-            }
-            withTimeout(5.seconds) { gatedCancel.entered.await() }
-            caller.cancelAndJoin()
-            caller.isCancelled.assert().isTrue()
-            gatedCancel.release.complete(Unit)
-            cancelQueue.close()
-        }
-
-    @Test
-    fun `appendAll throws a fatal error below what a unit failed with, any other failure the unit's`(): Unit =
-        runBlocking {
-            val p0 = refIn(0)
-            val p1 = refIn(1)
-            var thrown: Throwable = overflown()
-            val inner = InMemoryEventLog(PARTITIONS)
+            val lost = IllegalStateException("The answer was lost.")
+            var thrown: Throwable? = null
             val log = object : EventLog by inner {
-                override val appendsAcrossPartitions: Boolean = false
-
-                override suspend fun appendAll(streams: List<Append>): List<AppendOutcome> =
-                    if (streams.any { partitionOf(it.stream) == 1 }) throw thrown else inner.appendAll(streams)
+                override suspend fun appendAll(streams: List<Append>): List<AppendOutcome> {
+                    thrown?.let { throw it }
+                    return inner.appendAll(streams.take(1)) + streams.drop(1).map { AppendOutcome.Unknown(lost) }
+                }
             }
             val queue = PartitionAppendQueue(log, AppendQueueOptions())
-            var version = 0
-            suspend fun append(failure: Throwable): List<AppendOutcome> {
-                thrown = failure
-                version++
-                return queue.appendAll(listOf(Append.of(stream(p0, version)), Append.of(stream(p1, 1))))
-            }
+            val (one, other) = refsOfOnePartition(2)
             try {
-                listOf(overflown(), cancelledByFatal()).forEach { failure ->
-                    val outcomes = append(failure)
-                    outcomes[0].assert().isInstanceOf(AppendOutcome.Committed::class.java)
-                    (outcomes[1] as AppendOutcome.Unknown).cause.assert().isInstanceOf(failure.javaClass)
+                listOf(listOf(stream(one, 1), stream(one, 2)), listOf(stream(one, 2), stream(other, 1))).forEach {
+                    val (committed, unknown) = queue.appendAll(it.map { stream -> Append.of(stream) })
+                    committed.assert().isInstanceOf(AppendOutcome.Committed::class.java)
+                    (unknown as AppendOutcome.Unknown).cause.assert().isSameAs(lost)
                 }
-                val fatal = OutOfMemoryError("synthetic fatal")
-                val cancelled = CancellationException("backend cancelled p1").apply { addSuppressed(fatal) }
-                (carrying(fatal) + cancelled).forEach { failure ->
-                    runCatching { append(failure) }.exceptionOrNull().assert().describedAs(failure.toString())
-                        .isInstanceOf(OutOfMemoryError::class.java).hasMessage("synthetic fatal")
+                listOf(
+                    IllegalStateException("The log failed."),
+                    CancellationException("The log's call was cancelled."),
+                    OutOfMemoryError("synthetic fatal"),
+                ).forEach { failure ->
+                    thrown = failure
+                    listOf(listOf(stream(one, 3)), listOf(stream(one, 3), stream(other, 1))).forEach {
+                        runCatching { queue.appendAll(it.map { stream -> Append.of(stream) }) }.exceptionOrNull()
+                            .assert().isInstanceOf(failure.javaClass).hasMessage(failure.message)
+                    }
                 }
             } finally {
                 queue.close()
             }
-        }
-
-    @Test
-    fun `appendAll answers each unit for itself when the queue closes after an earlier one was taken`(): Unit =
-        runBlocking {
-            // #8109: queue closes after unit 0 was already taken & committed while unit 1 blocks on a full lane.
-            val p0 = refIn(0)
-            val p1 = refIn(1)
-            val p1Other = refIn(1, from = 1_000)
-            val p2 = refIn(2)
-            val p1Entered = CompletableDeferred<Unit>()
-            val p1Release = CompletableDeferred<Unit>()
-            val p0Committed = CompletableDeferred<Unit>()
-            val partialInner = InMemoryEventLog(PARTITIONS)
-            val partialLog = object : EventLog by partialInner {
-                override val appendsAcrossPartitions: Boolean = false
-
-                override suspend fun appendAll(streams: List<Append>): List<AppendOutcome> {
-                    if (streams.any { partitionOf(it.stream) == 1 }) {
-                        p1Entered.complete(Unit)
-                        p1Release.await()
-                    }
-                    val result = partialInner.appendAll(streams)
-                    if (streams.any { partitionOf(it.stream) == 0 }) {
-                        p0Committed.complete(Unit)
-                    }
-                    return result
-                }
-            }
-            val partialQueue = PartitionAppendQueue(partialLog, AppendQueueOptions(maxBatch = 1), capacity = 1)
-            val p1Blocker = async(Dispatchers.Default) { partialQueue.append(stream(p1Other, 1)) }
-            withTimeout(5.seconds) { p1Entered.await() }
-            val p1Queued = enqueued { partialQueue.append(stream(p1Other, 2)) }
-            val multi = async(Dispatchers.Default) {
-                partialQueue.appendAll(
-                    listOf(Append.of(stream(p0, 1)), Append.of(stream(p1, 1)), Append.of(stream(p2, 1))),
-                )
-            }
-            withTimeout(5.seconds) { p0Committed.await() }
-            // Wait until multi's p1 send is suspended on the full partition-1 lane (p1Queued + p1 = 2 waiting).
-            eventually(5.seconds) { partialQueue.queued == 2 }
-            // Undispatched so close() closes all lane channels synchronously before p1Release unblocks the lane.
-            val closing = launch(Dispatchers.Default, CoroutineStart.UNDISPATCHED) { partialQueue.close() }
-            p1Release.complete(Unit)
-            val partialOutcomes = withTimeout(5.seconds) { multi.await() }
-            partialOutcomes[0].assert().isInstanceOf(AppendOutcome.Committed::class.java)
-            // Kotlin Channel.close() lets an already-suspended send() complete once the lane drains, so p1 is either
-            // Committed (already in lane.send before close) or was not sent (closed before lane.send); p2 never reaches
-            // enqueue() until after close() sets closed = true, so p2 was not sent, whatever became of p0.
-            val unsent = partialOutcomes.drop(1).filter { it !is AppendOutcome.Committed }
-            unsent.forEach { outcome ->
-                (outcome as AppendOutcome.Unwritable).cause.assert().isInstanceOf(IllegalStateException::class.java)
-            }
-            unsent.last().assert().isSameAs(partialOutcomes[2])
-            p1Blocker.await().assert().isInstanceOf(AppendOutcome.Committed::class.java)
-            p1Queued.await().assert().isInstanceOf(AppendOutcome.Committed::class.java)
-            closing.join()
         }
 
     @Test
@@ -503,20 +342,12 @@ class PartitionAppendQueueTest {
             // A kernel's batch of an aggregate's commands reaches the log in one group commit.
             val log = RecordingLog(InMemoryEventLog(PARTITIONS))
             val queue = PartitionAppendQueue(log, AppendQueueOptions())
-            val (hot, other) = refsOfOnePartition(2)
+            val hot = refsOfOnePartition(1).single()
             queue.append(stream(hot, 1), null)
-            val outcomes = queue.appendAll(
-                listOf(
-                    Append.of(stream(hot, 2)),
-                    Append.of(stream(other, 1)),
-                    Append.of(stream(hot, 3)),
-                    Append.of(stream(hot, 4))
-                ),
-            )
+            val outcomes = queue.appendAll((2..4).map { Append.of(stream(hot, it)) })
             outcomes.forEach { it.assert().isInstanceOf(AppendOutcome.Committed::class.java) }
-            // The other aggregate's unit may commit in a batch of its own; the hot one's streams are in one, in order.
-            log.batches.single { batch -> batch.any { it.ref == hot && it.version == 2 } }
-                .filter { it.ref == hot }.map { it.version }.assert().containsExactly(2, 3, 4)
+            log.batches.map { batch -> batch.map { it.version } }
+                .assert().containsExactly(listOf(1), listOf(2, 3, 4))
             // A conflict at the first stops the rest of the aggregate's.
             val stopped = queue.appendAll(listOf(Append.of(stream(hot, 4, "again")), Append.of(stream(hot, 5))))
             stopped.assert().containsExactly(AppendOutcome.Conflict(4), AppendOutcome.Conflict(4))

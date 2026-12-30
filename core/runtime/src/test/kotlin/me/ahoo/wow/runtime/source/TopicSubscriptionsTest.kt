@@ -175,6 +175,36 @@ class TopicSubscriptionsTest : TopicSubscriptionsFixtures() {
         assertThrows<IllegalArgumentException> {
             TopicSubscriptions(SERVICE, ORDER_TOPIC, "n", { "a" }, topics, checkpoints, leases, ledger, twice)
         }
+        val inventory = Subscription(
+            "StockSaga.onStockReceived",
+            SubscriptionFilter(ORDER.context),
+            context = "inventory",
+        ) {}
+        val billing = Subscription(
+            "StockSaga.onStockReceived",
+            SubscriptionFilter(ORDER.context),
+            context = "billing",
+        ) {}
+        val message = assertThrows<IllegalArgumentException> {
+            TopicSubscriptions(
+                SERVICE,
+                ORDER_TOPIC,
+                "n",
+                { "a" },
+                topics,
+                checkpoints,
+                leases,
+                ledger,
+                listOf(inventory, billing),
+            )
+        }.message
+        message.assert()
+            .contains("StockSaga.onStockReceived")
+            .contains("inventory")
+            .contains("billing")
+            .contains("@Name")
+            .contains("checkpoint")
+            .contains("class")
     }
 
     @Test

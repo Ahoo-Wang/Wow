@@ -149,9 +149,6 @@ class KernelFailureLogTest {
         val memory: SnapshotStore = InMemorySnapshotStore()
         val store = object : SnapshotStore by memory {
             override suspend fun load(ref: AggregateRef): SnapshotRecord? = throw quoting(secret)
-
-            override suspend fun loadAll(refs: Collection<AggregateRef>): Map<AggregateRef, SnapshotRecord> =
-                throw quoting(secret)
         }
         val tolerant = TolerantSnapshots(store, Observer.NONE)
         val lines = logged("me.ahoo.wow.kernel", Level.DEBUG) {

@@ -73,6 +73,7 @@ class SharedTailTest {
         runtime.start(setOf(0, 1, 2, 3))
         eventually { early.size == 100 }
         log.tails.get().assert().isEqualTo(4)
+        runtime.stop()
 
         val late = Handled()
         val writer = launch(Dispatchers.Default) {
@@ -82,12 +83,13 @@ class SharedTailTest {
             }
         }
         runtime.add(Subscription("late", SubscriptionFilter("shop")) { late.record(it) })
+        runtime.start(setOf(0, 1, 2, 3))
         writer.join()
         eventually { late.size == 200 && early.size == 200 }
         runtime.stop()
 
-        // One catch-up read per partition, then the shared tail; nothing missed, nothing twice.
-        log.tails.get().assert().isEqualTo(8)
+        // The restart's shared tail and one catch-up read per partition; nothing missed, nothing twice.
+        log.tails.get().assert().isEqualTo(12)
         for (h in listOf(early, late)) {
             (0 until 16).forEach { h.versionsOf("a$it").assert().isEqualTo((1..h.versionsOf("a$it").size).toList()) }
             h.entries.map { it.first to it.second }.toSet().size.assert().isEqualTo(200)

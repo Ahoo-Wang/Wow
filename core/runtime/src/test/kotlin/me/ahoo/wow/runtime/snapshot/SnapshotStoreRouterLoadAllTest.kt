@@ -21,36 +21,53 @@ import me.ahoo.wow.kernel.memory.InMemorySnapshotStore
 import me.ahoo.wow.spi.snapshot.SnapshotRecord
 import me.ahoo.wow.spi.snapshot.SnapshotStore
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.assertThrows
 
-/** Several loads across stores ([SnapshotStoreRouter.loadAll], #8687): one call of each store with its own refs. */
+/**
+ * Several snapshots at once across stores ([SnapshotStoreRouter]): the port's defaults over the router's own `save` and
+ * `load`, each snapshot in its type's store. A rebuild is each store's own, which the router refuses.
+ */
 class SnapshotStoreRouterLoadAllTest {
-    private val counter = AggregateType("shop", "counter")
     private val order = AggregateType("shop", "order")
+    private val a = AggregateType("shop", "counter").ref("t", "a")
+    private val b = AggregateType("shop", "counter").ref("t", "b")
+    private val o = order.ref("t", "o")
 
-    private class Recording : SnapshotStore by InMemorySnapshotStore() {
-        val calls = ArrayList<List<AggregateRef>>()
-        private val held = InMemorySnapshotStore()
+    private class Recording(private val held: SnapshotStore = InMemorySnapshotStore()) : SnapshotStore by held {
+        val loaded = ArrayList<AggregateRef>()
 
-        suspend fun hold(snapshot: SnapshotRecord) = held.save(snapshot)
-
-        override suspend fun loadAll(refs: Collection<AggregateRef>): Map<AggregateRef, SnapshotRecord> =
-            held.loadAll(refs).also { calls += refs.toList() }
+        override suspend fun load(ref: AggregateRef): SnapshotRecord? = held.load(ref).also { loaded += ref }
     }
+
+    private val own = Recording()
+    private val other = Recording()
+    private val router = SnapshotStoreRouter(own, mapOf(order to other))
 
     private fun snapshot(ref: AggregateRef) = SnapshotRecord(ref, 1, "f", "{}", firstEventTime = 0, lastEventTime = 0)
 
     @Test
-    fun `each store should be called once with its own distinct refs, the answers merged`(): Unit = runBlocking {
-        val own = Recording()
-        val other = Recording()
-        val a = counter.ref("t", "a")
-        val b = counter.ref("t", "b")
-        val o = order.ref("t", "o")
-        own.hold(snapshot(a))
-        other.hold(snapshot(o))
-        val router = SnapshotStoreRouter(own, mapOf(order to other))
-        router.loadAll(listOf(a, o, b, a)).keys.assert().containsExactlyInAnyOrder(a, o)
-        own.calls.assert().containsExactly(listOf(a, b))
-        other.calls.assert().containsExactly(listOf(o))
+    fun `each distinct ref should be loaded from its type's store, the answers merged`(): Unit = runBlocking {
+        own.save(snapshot(a))
+        other.save(snapshot(o))
+        router.loadAll(listOf(a, o, b, a)).assert().isEqualTo(mapOf(a to snapshot(a), o to snapshot(o)))
+        own.loaded.assert().containsExactly(a, b)
+        other.loaded.assert().containsExactly(o)
+    }
+
+    @Test
+    fun `each snapshot should be saved to its type's store, the outcomes in the order given`(): Unit = runBlocking {
+        other.save(snapshot(o))
+        router.saveAll(listOf(snapshot(a), snapshot(o), snapshot(b))).map { it.written }
+            .assert().containsExactly(true, false, true)
+        own.load(a).assert().isEqualTo(snapshot(a))
+        own.load(b).assert().isEqualTo(snapshot(b))
+        own.load(o).assert().isNull()
+        other.load(a).assert().isNull()
+    }
+
+    @Test
+    fun `rebuilds should be refused, each store running its own`() {
+        assertThrows<UnsupportedOperationException> { router.rebuilds }
+            .message.assert().contains("each type's own SnapshotStore")
     }
 }

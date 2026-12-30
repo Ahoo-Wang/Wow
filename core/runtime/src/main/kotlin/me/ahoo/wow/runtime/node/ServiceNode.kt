@@ -122,7 +122,7 @@ import kotlin.time.TimeSource
  * [start] → serve the public port → report ready. Stopping:
  * report not ready and shut the public port down gracefully → [stop] → stop the internal port, which serves the
  * forwards and signals of the other nodes until then → close the backends. Its shutdown phase allows at least
- * the waits' maximum timeout plus `drainTimeout`.
+ * [ServiceNodeOptions.stopBound] (90 seconds with the defaults).
  */
 // The facade of a node: NodeAssembly builds it, NodeLifecycle runs it.
 class ServiceNode @InternalWowApi constructor(

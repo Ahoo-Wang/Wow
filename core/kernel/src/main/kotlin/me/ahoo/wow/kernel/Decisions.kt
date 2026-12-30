@@ -21,7 +21,15 @@ import kotlinx.coroutines.isActive
 import me.ahoo.wow.api.decide.DecideScope
 import me.ahoo.wow.api.decide.Decision
 import me.ahoo.wow.api.decide.RejectedException
+import me.ahoo.wow.api.lifecycle.AggregateDeleted
+import me.ahoo.wow.api.lifecycle.AggregateRestored
+import me.ahoo.wow.api.lifecycle.DeleteAggregate
 import me.ahoo.wow.api.lifecycle.Lifecycle
+import me.ahoo.wow.api.lifecycle.OwnerTransferred
+import me.ahoo.wow.api.lifecycle.RestoreAggregate
+import me.ahoo.wow.api.lifecycle.SpaceTransferred
+import me.ahoo.wow.api.lifecycle.TransferOwner
+import me.ahoo.wow.api.lifecycle.TransferSpace
 import me.ahoo.wow.api.schedule.ScheduleSet
 import me.ahoo.wow.api.schedule.Schedules
 import me.ahoo.wow.spi.Fatals
@@ -71,6 +79,7 @@ internal class Decisions(private val blocking: CoroutineContext) {
                 rejectedWith(model, body, it.events, decider.produces, "decide function")
             }
         }
+        foreignLifecycle(model, body, decided)
         // The kernel's own decide function of a schedule command returns one: a model decides neither `SetSchedule`
         // nor `CancelSchedule` itself (AggregateModelBuilder). Its after hooks are held to the rule as any are.
         if (body.javaClass !in KernelLifecycle.SCHEDULE_COMMANDS) {
@@ -101,6 +110,25 @@ internal class Decisions(private val blocking: CoroutineContext) {
         class Appended(val events: List<Any>) : AfterResult
 
         class Refused(val rejected: Decision.Rejected) : AfterResult
+    }
+
+    /**
+     * Fails, as the model's bug, when [command] is a lifecycle command whose decide function, which overrides the
+     * kernel's to add domain rules, [decided] another lifecycle event than the command's own (a `DeleteAggregate` that
+     * transfers the owner): the event would change what the command does not.
+     */
+    private fun foreignLifecycle(model: AggregateModel<*>, command: Any, decided: List<Any>) {
+        val commandClass = command.javaClass
+        val own = OWN_LIFECYCLE_EVENTS[commandClass] ?: return
+        val foreign = decided.map { it.javaClass }.firstOrNull { it in LIFECYCLE_EVENTS && it != own } ?: return
+        throw UndeclaredEventException(
+            model.type,
+            commandClass,
+            foreign,
+            "${model.type}'s decide function of ${commandClass.simpleName} decided ${foreign.simpleName}: a " +
+                "lifecycle command's decide function decides its own ${own.simpleName}, the aggregate's own events, " +
+                "NoOp or a rejection.",
+        )
     }
 
     /**
@@ -224,7 +252,7 @@ internal class Decisions(private val blocking: CoroutineContext) {
                 is DecideFunction.Sync -> decider.decide
                 is DecideFunction.Suspending -> decider.decide
             }
-            ThrownRejections.rejectionOf(thrown, ThrownRejections.originClassOf(handler), model.stateType, body.javaClass)
+            ThrownRejections.rejectionOf(thrown, handler.javaClass, model.stateType, body.javaClass)
                 ?.let { Decision.Rejected(it, (thrown as? RejectedException)?.events.orEmpty()) }
                 ?: throw thrown
         }
@@ -261,7 +289,7 @@ internal class Decisions(private val blocking: CoroutineContext) {
                 is AfterFunction.Sync -> after.after
                 is AfterFunction.Suspending -> after.after
             }
-            ThrownRejections.rejectionOf(thrown, ThrownRejections.originClassOf(handler), model.stateType, body.javaClass)
+            ThrownRejections.rejectionOf(thrown, handler.javaClass, model.stateType, body.javaClass)
                 ?.let { AfterResult.Refused(Decision.Rejected(it, (thrown as? RejectedException)?.events.orEmpty())) }
                 ?: throw thrown
         }
@@ -290,6 +318,14 @@ internal class Decisions(private val blocking: CoroutineContext) {
 
     internal companion object {
         private val LIFECYCLE_EVENTS: Set<Class<*>> = Lifecycle.EVENTS.values.toSet()
+
+        /** Each lifecycle command's own event ([foreignLifecycle]). */
+        private val OWN_LIFECYCLE_EVENTS: Map<Class<*>, Class<*>> = mapOf(
+            DeleteAggregate::class.java to AggregateDeleted::class.java,
+            RestoreAggregate::class.java to AggregateRestored::class.java,
+            TransferOwner::class.java to OwnerTransferred::class.java,
+            TransferSpace::class.java to SpaceTransferred::class.java,
+        )
 
         /** The schedule events, which only the kernel commits ([scheduledByHand]). */
         private val SCHEDULE_EVENTS: Set<Class<*>> = Schedules.EVENTS.values.toSet()

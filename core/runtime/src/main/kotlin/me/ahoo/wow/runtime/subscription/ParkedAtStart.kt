@@ -66,26 +66,16 @@ internal class ParkedAtStart(
     }
 
     /**
-     * [subscription]'s parked aggregates in [partitions], by partition, with the entry each is parked by, and those no
-     * longer parked of which something was skipped past [watermarkOf] their partition, with the entry that says what:
-     * of each entry what [ParkedStart] keeps. An entry parked in another incarnation of the topic
-     * ([EntrySource.ofAnotherIncarnation]) holds nothing back: it is marked skip-only, its reason saying why after the
-     * one it parked for, and its skip drops nothing this incarnation's partitions hold.
-     */
-    suspend fun parkedIn(
-        subscription: Subscription,
-        partitions: Collection<Int>,
-        watermarkOf: (partition: Int) -> Long = { 0L },
-    ): Map<Int, Map<AggregateRef, ParkedAggregate>> {
-        val parked = parkedIn(listOf(subscription), partitions) { _, partition -> watermarkOf(partition) }
-        return parked[subscription.id].orEmpty()
-    }
-
-    /**
-     * Each of [subscriptions]' parked aggregates in [partitions], by subscription and partition, where the
-     * subscription's worker starts at [watermarkOf] each partition. Coalesces concurrent startup probes through
-     * [FailureLedger.parkedSubscriptions] and skips per-subscription [FailureLedger.due] queries for subscriptions with
-     * nothing parked, while each caller's own partition `due` reads stay isolated.
+     * Each of [subscriptions]' parked aggregates in [partitions], by subscription and partition, with the entry each is
+     * parked by, and those no longer parked of which something was skipped past [watermarkOf] their partition, where
+     * the subscription's worker starts, with the entry that says what: of each entry what [ParkedStart] keeps. An entry
+     * parked in another incarnation of the topic ([EntrySource.ofAnotherIncarnation]) holds nothing back: it is marked
+     * skip-only, its reason saying why after the one it parked for, and its skip drops nothing this incarnation's
+     * partitions hold.
+     *
+     * Coalesces concurrent startup probes through [FailureLedger.parkedSubscriptions] and skips per-subscription
+     * [FailureLedger.due] queries for subscriptions with nothing parked, while each caller's own partition `due` reads
+     * stay isolated.
      */
     suspend fun parkedIn(
         subscriptions: Collection<Subscription>,

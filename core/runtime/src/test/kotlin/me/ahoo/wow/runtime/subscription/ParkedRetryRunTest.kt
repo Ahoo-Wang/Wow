@@ -95,13 +95,17 @@ class ParkedRetryRunTest {
         handled.record(entry)
     }
 
-    private fun runtime(filter: SubscriptionFilter = SubscriptionFilter("shop")) = SubscriptionRuntime(
+    private fun runtime(
+        filter: SubscriptionFilter = SubscriptionFilter("shop"),
+        onResolved: suspend (ParkedAggregate) -> Unit = {},
+    ) = SubscriptionRuntime(
         testGroup("group"),
         log,
         InMemoryCheckpointStore(),
         ledger,
         listOf(subscription(filter)),
         testOptions(maxAttempts = 1, stopTimeout = 100.milliseconds),
+        onResolved = onResolved,
     ).also { started += it }
 
     @AfterEach
@@ -235,6 +239,28 @@ class ParkedRetryRunTest {
         inner.parked(ID, cart("x")).assert().isNotNull()
         handled.versionsOf("x").assert().containsExactly(1)
     }
+
+    @Test
+    fun `#10656 a retry a stop cancels while its resolution is told answers resolved, not parked again`(): Unit =
+        runBlocking {
+            val told = CompletableDeferred<ParkedAggregate>()
+            val runtime = runtime(onResolved = {
+                told.complete(it)
+                awaitCancellation()
+            })
+            parkedFromTwo(runtime)
+            val parked = checkNotNull(inner.parked(ID, cart("x")))
+
+            val retrying = async { runCatching { runtime.retry(NAME, cart("x")) } }
+            told.await().parkingId.assert().isEqualTo(parked.parkingId)
+            // Told before it is answered: an operator's action that waits for the answer still holds the entry.
+            retrying.isCompleted.assert().isFalse()
+            runtime.stop()
+
+            retrying.await().getOrThrow().assert().isEqualTo(RetryOutcome.RESOLVED)
+            inner.parked(ID, cart("x")).assert().isNull()
+            handled.versionsOf("x").assert().containsExactly(1, 2, 3)
+        }
 
     @Test
     fun `#9783 a retry queued behind a running entry when the partition stops answers not here`(): Unit = runBlocking {

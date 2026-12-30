@@ -52,7 +52,11 @@ class SubscriptionHoldTest {
         Subscription("other", SubscriptionFilter("shop")) { seen.record(it) },
     )
 
-    private fun runtime(checkpoints: CheckpointStore, scanInterval: Duration = 1.seconds) = SubscriptionRuntime(
+    private fun runtime(
+        checkpoints: CheckpointStore,
+        scanInterval: Duration = 1.seconds,
+        subscriptions: List<Subscription> = this.subscriptions,
+    ) = SubscriptionRuntime(
         testGroup("group"),
         log,
         checkpoints,
@@ -151,22 +155,25 @@ class SubscriptionHoldTest {
         }
 
     @Test
-    fun `a subscription added while a partition starts should run in it too`(): Unit = runBlocking {
+    fun `a subscription added before a restart should run in a partition whose start outlived it too`(): Unit = runBlocking {
         val checkpoints = GatedCheckpoints()
-        val runtime = runtime(checkpoints)
+        // One subscription: what its start reads needs nothing of the run that ended.
+        val runtime = runtime(checkpoints, subscriptions = subscriptions.take(1))
         val late = Handled()
         val entry = appender.append(idIn(0))
         runtime.start()
         try {
-            val starting = launch { runtime.startPartition(0) }
+            val outlived = launch { runtime.startPartition(0) }
             eventually { checkpoints.loading.get() }
+            runtime.stop()
             runtime.add(Subscription("late", SubscriptionFilter("shop")) { late.record(it) })
+            runtime.start()
 
             checkpoints.gate.complete(Unit)
-            starting.join()
-            eventually { late.size == 1 && handled.size == 1 && seen.size == 1 }
+            outlived.join()
+            eventually { late.size == 1 && handled.size == 1 }
             late.sequences().assert().containsExactly(entry)
-            runtime.positions().map { it.subscription }.assert().containsExactlyInAnyOrder(NAME, "other", "late")
+            runtime.positions().map { it.subscription }.assert().containsExactlyInAnyOrder(NAME, "late")
         } finally {
             runtime.stop()
         }

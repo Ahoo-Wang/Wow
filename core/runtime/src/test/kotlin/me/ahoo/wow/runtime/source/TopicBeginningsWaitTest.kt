@@ -303,15 +303,18 @@ class TopicBeginningsWaitTest {
         }
 
     @Test
-    fun `a subscription added while the partition waits for a catch-up permit moves with retention too`(): Unit =
+    fun `a subscription added before a restart that waits for a catch-up permit moves with retention too`(): Unit =
         runBlocking {
             val total = SMALL_BACKLOG + 20
             send(Read.STREAM, total)
             topics.retain(TOPIC, 0, 3)
             val permits = Semaphore(1).also { it.acquire() }
 
-            val runtime = start(Read.STREAM, catchUps = permits)
+            // No partition before the restart: each subscription reads its first one after it.
+            val runtime = start(Read.STREAM, catchUps = permits, partitions = emptySet())
+            runtime.stop()
             runtime.add(subscription(ADDED, StartFrom.BEGINNING))
+            runtime.start(setOf(0))
             checkpoint(ADDED).assert().isEqualTo(3L)
 
             topics.retain(TOPIC, 0, 10)

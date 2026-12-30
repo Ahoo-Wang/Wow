@@ -149,9 +149,10 @@ class KernelCompositionTest {
                 OwnerTransferred::class.java
             )
             // The failure names the model, the command and the event it may not decide.
-            LifecycleOverride.runCatching {
-                checked(model.type, DeleteAggregate::class.java, Decision.events(OwnerTransferred("mallory")))
-            }.exceptionOrNull()?.message.assert().contains("test.ticket", "DeleteAggregate", "OwnerTransferred")
+            failure.exceptionOrNull()?.message.assert().isEqualTo(
+                "test.ticket's decide function of DeleteAggregate decided OwnerTransferred: a lifecycle command's " +
+                    "decide function decides its own AggregateDeleted, the aggregate's own events, NoOp or a rejection.",
+            )
             log.read(ref).toList().size.assert().isEqualTo(1)
         }
 

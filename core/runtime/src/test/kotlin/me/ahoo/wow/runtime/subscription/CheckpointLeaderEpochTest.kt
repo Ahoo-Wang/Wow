@@ -253,8 +253,8 @@ class CheckpointLeaderEpochTest {
             subscriptions = listOf(Subscription("fast", SubscriptionFilter("shop")) {}),
             options = testOptions(checkpointInterval = 5.milliseconds),
         )
-        runtime.start(setOf(0))
         runtime.add(Subscription("late", SubscriptionFilter("shop")) { lateHandled += it.position!!.sequence })
+        runtime.start(setOf(0))
         eventually { regressed.get() != null }
         checkNotNull(regressed.get()).let {
             it.subscription.assert().isEqualTo("late")

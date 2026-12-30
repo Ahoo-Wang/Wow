@@ -34,6 +34,7 @@ import me.ahoo.wow.runtime.wait.SignalSender
 import me.ahoo.wow.runtime.wait.WaitDeadlines
 import me.ahoo.wow.runtime.wait.WaitRegistry
 import me.ahoo.wow.spi.call.CommandCaller
+import me.ahoo.wow.spi.ledger.ParkedAggregate
 import me.ahoo.wow.spi.observation.ObservedEvent.Fatal.Component
 import me.ahoo.wow.spi.observation.Observer
 import me.ahoo.wow.spi.subscription.LeaseStore
@@ -67,6 +68,8 @@ internal class NodeWiring(
     val queries: ContextQueries,
     val peerEvents: PeerEvents,
     val notifiers: ParkedNotifier,
+    /** Told of each entry a retry resolved, of which the [notifiers] do not hear: the node's ledger publisher. */
+    val onResolved: suspend (ParkedAggregate) -> Unit,
     val classification: FailureClassification,
     val inFlight: InFlightLimit,
     val timerLoop: TimerLoop,

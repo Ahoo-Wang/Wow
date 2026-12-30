@@ -245,14 +245,17 @@ class InstantStartSearchTest {
     }
 
     @Test
-    fun `a subscription added meanwhile is read for where every other still searches`(): Unit = runBlocking {
+    fun `a subscription added before a restart is read for where every other still searches`(): Unit = runBlocking {
         append(3)
         val runtime = runtime(subscription(AUDIT), instants = mapOf(AUDIT to 2L))
         runtime.start(setOf(0))
         eventually { searches.isNotEmpty() }
 
+        runtime.stop()
         runtime.add(subscription(LIVE, StartFrom.BEGINNING))
-        eventually { sequencesOf(LIVE).size == 3 }
+        runtime.start(setOf(0))
+        eventually { sequencesOf(LIVE).size == 3 && searches.size == 2 }
+        sequencesOf(AUDIT).assert().isEmpty()
 
         searchable.complete(Unit)
         eventually { sequencesOf(AUDIT).size == 2 }
@@ -397,13 +400,15 @@ class InstantStartSearchTest {
         }
 
     @Test
-    fun `a subscription added to a running runtime searches in each partition without holding the addition up`(): Unit =
+    fun `a subscription added before a restart searches in each partition without holding the start up`(): Unit =
         runBlocking {
             append(10)
             val runtime = runtime(subscription(LIVE))
             runtime.start(setOf(0, 1))
+            runtime.stop()
 
-            withTimeout(5.seconds) { runtime.add(subscription(AUDIT)) }
+            runtime.add(subscription(AUDIT))
+            withTimeout(5.seconds) { runtime.start(setOf(0, 1)) }
             eventually { searches.toSet() == setOf(0 to 7L, 1 to 7L) }
             runtime.positions().filter { it.subscription == AUDIT }.all { it.locating }.assert().isTrue()
             append(1)
