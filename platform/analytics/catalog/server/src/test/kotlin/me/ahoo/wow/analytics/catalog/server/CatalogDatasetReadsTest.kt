@@ -166,6 +166,26 @@ class CatalogDatasetReadsTest {
         reads(placeholder, decision = { DatasetPolicyDecision.deny() }).read().assert().isEqualTo(DatasetRead.Refused)
     }
 
+    /** What a policy says of the publication's own columns, none of which its placeholder declares. */
+    @Test
+    fun `what stands for a publication never read here is unavailable, whatever the policy leaves an authorized caller`() {
+        val restricting = listOf(
+            DatasetPolicyDecision.of(columnActions = mapOf("member" to ColumnAction.MASK)),
+            DatasetPolicyDecision.of(columnActions = mapOf("member" to ColumnAction.DENY)),
+            DatasetPolicyDecision.of(rowFilter = regional),
+            DatasetPolicyDecision.of(rowFilter = regional, columnActions = mapOf("member" to ColumnAction.MASK)),
+        )
+        restricting.forEach { decision ->
+            reads(placeholder, decision = { decision }).read()
+                .assert().describedAs(decision.toString()).isEqualTo(DatasetRead.Unavailable("needs revision"))
+        }
+        // Whether it authorizes the caller is still asked, and a policy that fails is still no answer.
+        reads(placeholder, decision = { DatasetPolicyDecision.deny() }).read().assert().isEqualTo(DatasetRead.Refused)
+        assertThrownBy<IOException> { reads(placeholder, decision = { throw IOException("down") }).read() }
+        // Of a dataset that is served, the same filter lets no row be read.
+        policy(DatasetPolicyDecision.of(rowFilter = regional)).assert().isEqualTo(DatasetRead.Refused)
+    }
+
     /** A caller of t1, with a claim and a role, and the same one in the place `(shared)` of t2 the service reserves. */
     private val origin = callerIn("t1", Scope.NONE)
     private val shared = callerIn("t2", Scope(ownerId = "(shared)"))

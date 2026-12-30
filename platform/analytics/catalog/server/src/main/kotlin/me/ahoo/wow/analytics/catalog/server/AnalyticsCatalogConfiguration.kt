@@ -28,7 +28,6 @@ import me.ahoo.wow.analytics.catalog.domain.warehouse.WarehouseCatalog
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.annotation.ExperimentalWowApi
 import me.ahoo.wow.api.annotation.WowSpi
-import me.ahoo.wow.api.caller.Caller
 import me.ahoo.wow.api.caller.PlatformRoles
 import me.ahoo.wow.api.client.CommandClient
 import me.ahoo.wow.api.read.NodeQueryApi
@@ -270,13 +269,7 @@ class AnalyticsCatalogConfiguration {
                     it.state(it.type.ref(AnalyticsCatalogContext.TENANT_ID, id))?.state
                 }
             },
-            // No lambda: it would answer of the caller where it acts alone, and not of whose call it is.
-            reads = object : DatasetReads {
-                override suspend fun of(dataset: String, caller: Caller): DatasetRead = reads.value.of(dataset, caller)
-
-                override suspend fun of(dataset: String, acting: Caller, origin: Caller): DatasetRead =
-                    reads.value.of(dataset, acting, origin)
-            },
+            reads = DatasetReads { dataset, acting, origin -> reads.value.of(dataset, acting, origin) },
             manifests = { context, caller -> client.getObject().manifestOf(context, caller) },
             described = { client.getObject().manifestPeers },
             observer = Observer.of(observers.orderedStream().toList()),

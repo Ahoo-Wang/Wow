@@ -61,15 +61,15 @@ sealed interface DatasetRead {
 
 /** Decides what a caller may know of a dataset, by its id (`<context>.<name>`), as the dataset's queries decide it. */
 fun interface DatasetReads {
-    /** What [caller] may know of [dataset]. Whoever cannot decide it throws: nothing is read of the dataset then. */
-    suspend fun of(dataset: String, caller: Caller): DatasetRead
-
     /**
      * What [acting] may know of [dataset]: the caller [origin] in the tenant and scope its call acts in. The tenant may
-     * be another than its own, by a target the service reserves, which opens less to it than to that tenant's callers.
-     * By default [origin] is not asked, and [acting] decides alone.
+     * be another than its own, by a target the service reserves, which opens less to it than to that tenant's callers:
+     * so whoever decides is always told [origin]. Whoever cannot decide it throws: nothing is read of the dataset then.
      */
-    suspend fun of(dataset: String, acting: Caller, origin: Caller): DatasetRead = of(dataset, acting)
+    suspend fun of(dataset: String, acting: Caller, origin: Caller): DatasetRead
+
+    /** What [caller] may know of [dataset] where it acts as itself, in its own tenant and scope. */
+    suspend fun of(dataset: String, caller: Caller): DatasetRead = of(dataset, caller, caller)
 }
 
 /**
@@ -87,8 +87,10 @@ fun interface DatasetReads {
  * It answers for a row's actions, which show that a row holds the id of something, and act on it. So it refuses where
  * the policy lets no row be read: one whose row filter holds for none, however it is put together ([deniesAll]), one
  * that answers in groups alone ([DatasetPolicyDecision.minGroupCount]), and one that names a column the dataset does not
- * have, as a query does; and it denies each column whose value the policy hides in any way. A failure of an authorizer
- * or a policy is thrown, not taken for an answer.
+ * have, as a query does; and it denies each column whose value the policy hides in any way. Of a dataset that cannot be
+ * read now it asks the policy only whether it authorizes the caller, as a query does: no row is read, and what stands
+ * for a publication may not declare the columns the policy names. A failure of an authorizer or a policy is thrown, not
+ * taken for an answer.
  */
 internal class CatalogDatasetReads(
     private val datasets: QueryDatasets,
@@ -96,8 +98,6 @@ internal class CatalogDatasetReads(
     private val readAuthorizer: ReadAuthorizer,
     private val policyResolver: DatasetPolicyResolver,
 ) : DatasetReads {
-    override suspend fun of(dataset: String, caller: Caller): DatasetRead = of(dataset, caller, origin = caller)
-
     override suspend fun of(dataset: String, acting: Caller, origin: Caller): DatasetRead {
         val served = nameOf(dataset)?.let { datasets[it] } ?: return DatasetRead.Refused
         // Of the catalog's publications alone, whose protection their declaration already holds: no file can state it.
@@ -108,13 +108,17 @@ internal class CatalogDatasetReads(
         if (!visibility.visible(served, QueryCaller.of(acting, QueryEntry.HTTP))) return DatasetRead.Refused
         val read = ReadAction.of(QueryModelRef.Dataset(served.name), QueryType.DESCRIBE, QueryEntry.HTTP)
         if (readAuthorizer.authorize(acting, read) != Authorization.Allowed) return DatasetRead.Refused
-        val denied = if (acting.service) {
+        val decision = if (acting.service) null else policyResolver.resolve(acting, served, read)
+        // Said last: a caller that may not read the dataset is not told that there is one.
+        served.unavailable?.let { reason ->
+            return if (decision?.authorized == false) DatasetRead.Refused else DatasetRead.Unavailable(reason)
+        }
+        val denied = if (decision == null) {
             emptySet()
         } else {
-            deniedOf(policyResolver.resolve(acting, served, read), served) ?: return DatasetRead.Refused
+            deniedOf(decision, served) ?: return DatasetRead.Refused
         }
-        // Said last: a caller that may not read the dataset is not told that there is one.
-        return served.unavailable?.let(DatasetRead::Unavailable) ?: DatasetRead.Readable(denied, table)
+        return DatasetRead.Readable(denied, table)
     }
 
     /** The view [served] reads; null when it names none, as what stands for a publication never read here does. */

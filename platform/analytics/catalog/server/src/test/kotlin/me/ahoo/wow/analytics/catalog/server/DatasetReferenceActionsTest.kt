@@ -119,7 +119,7 @@ class DatasetReferenceActionsTest {
         read: DatasetRead = DatasetRead.Readable(),
     ) = DatasetReferenceActions(
         datasets = { dataset },
-        reads = DatasetReads { _, _ -> read },
+        reads = DatasetReads { _, _, _ -> read },
         manifests = { _, _ -> manifest() },
         described = { described },
         observer = observer,
@@ -128,7 +128,7 @@ class DatasetReferenceActionsTest {
     /** The relay of a caller that is told [read] of the dataset: it fails if it reads the dataset or asks a peer. */
     private fun unread(read: suspend (String, Caller) -> DatasetRead) = DatasetReferenceActions(
         datasets = { error("The dataset is read.") },
-        reads = DatasetReads { dataset, caller -> read(dataset, caller) },
+        reads = DatasetReads { dataset, acting, _ -> read(dataset, acting) },
         manifests = { _, _ -> error("A peer is asked for its Manifest.") },
         described = { error("The peers are asked for.") },
     )

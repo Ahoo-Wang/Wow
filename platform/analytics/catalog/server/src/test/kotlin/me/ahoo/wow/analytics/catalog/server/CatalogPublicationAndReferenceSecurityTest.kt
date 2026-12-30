@@ -50,6 +50,9 @@ import me.ahoo.wow.analytics.catalog.domain.warehouse.CatalogTrust
 import me.ahoo.wow.analytics.catalog.domain.warehouse.WarehouseTable
 import me.ahoo.wow.analytics.catalog.testing.MemoryWarehouse
 import me.ahoo.wow.analytics.catalog.testing.MemoryWarehouseConfiguration
+import me.ahoo.wow.api.access.AccessAttribute
+import me.ahoo.wow.api.access.AccessOperator
+import me.ahoo.wow.api.access.AccessPredicate
 import me.ahoo.wow.api.access.AccessRule
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.aggregate.Ownership
@@ -72,6 +75,7 @@ import me.ahoo.wow.query.dataset.QueryDatasetAccessSource
 import me.ahoo.wow.query.dataset.QueryDatasetLineage
 import me.ahoo.wow.query.dataset.QueryDatasets
 import me.ahoo.wow.query.policy.AccessPolicies
+import me.ahoo.wow.query.policy.ColumnAction
 import me.ahoo.wow.query.policy.DatasetPolicyDecision
 import me.ahoo.wow.query.policy.DatasetPolicyResolver
 import me.ahoo.wow.query.policy.ReadAuthorizer
@@ -544,19 +548,43 @@ class CatalogPublicationAndReferenceSecurityTest {
     }
 
     /** As a node that starts holds a dataset whose first publication it cannot read, of which it knows no view. */
-    @Test
-    fun `a dataset no publication of which was read yet is unavailable on both routes, as its queries are`() {
-        val name = DatasetName.of("shop", "invoices")
-        val placeholder = PublicationCodec.unavailable(name, PublicationStorage(), "needs revision")
-        val relay = relayOf(placeholder, published(invoices(1, "customerId")))
+    private val placeholder =
+        PublicationCodec.unavailable(DatasetName.of("shop", "invoices"), PublicationStorage(), "needs revision")
+
+    /** Both routes answer [call] that the dataset is there and cannot be read now. */
+    private fun DatasetReferenceActions.assertUnavailable(call: RouteCall, shown: String) =
         listOf<suspend () -> Unit>(
-            { relay.referenceActions(callOf(staff), INVOICES) },
-            { relay.suspendMember(callOf(staff), "customerId") },
+            { referenceActions(call, INVOICES) },
+            { suspendMember(call, "customerId") },
         ).forEach { asked ->
             val problem = assertThrownBy<WowProblemException> { runBlocking { asked() } }.actual()
-            problem.code.assert().isEqualTo(FrameworkCodes.QUERY_DATASET_UNAVAILABLE)
-            problem.status.assert().isEqualTo(409)
+            problem.code.assert().describedAs(shown).isEqualTo(FrameworkCodes.QUERY_DATASET_UNAVAILABLE)
+            problem.status.assert().describedAs(shown).isEqualTo(409)
         }
+
+    @Test
+    fun `a dataset no publication of which was read yet is unavailable on both routes, as its queries are`() {
+        relayOf(placeholder, published(invoices(1, "customerId"))).assertUnavailable(callOf(staff), "no policy")
+        commands.calls.assert().isEmpty()
+    }
+
+    /** The policy names the publication's own columns, none of which the placeholder declares. */
+    @Test
+    fun `a dataset no publication of which was read yet is unavailable to a caller its policy restricts, and unknown to one it refuses`() {
+        fun relay(decision: DatasetPolicyDecision) =
+            relayOf(placeholder, published(invoices(1, "customerId")), policies = { _, _, _ -> decision })
+
+        val regional = AccessPredicate.Comparison(
+            AccessAttribute.single<Any, String>("region", String::class.java),
+            AccessOperator.EQUAL,
+            listOf("north"),
+        )
+        listOf(
+            DatasetPolicyDecision.of(columnActions = mapOf("customerId" to ColumnAction.MASK)),
+            DatasetPolicyDecision.of(columnActions = mapOf("customerId" to ColumnAction.DENY)),
+            DatasetPolicyDecision.of(rowFilter = regional),
+        ).forEach { relay(it).assertUnavailable(callOf(staff), it.toString()) }
+        relay(DatasetPolicyDecision.deny()).refusalsOf(callOf(staff)).assert().isEqualTo(NOT_SERVED)
         commands.calls.assert().isEmpty()
     }
 
