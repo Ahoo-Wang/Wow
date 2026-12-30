@@ -65,8 +65,9 @@ interface DatasetWarehouse {
             override suspend fun describe(select: String): Described =
                 Described.Refused("The catalog has no warehouse to describe a query in.")
 
-            override fun unreadable(artifact: DatasetArtifact): List<String> =
-                listOf("The catalog has no warehouse to read ${artifact.view} from.")
+            // No verdict, not a refusal: that a node decodes a publication takes no warehouse to say, and a reason here
+            // would stop every dataset published before the catalog was started without one.
+            override fun unreadable(artifact: DatasetArtifact): List<String> = emptyList()
 
             override suspend fun drop(database: String, views: List<String>) = Unit
         }

@@ -32,6 +32,9 @@ internal object DatasetSums {
 
     private const val WIDE_BITS = 128
 
+    /** A flag as an operand of `+`, `-` and `*`: 0 or 1. */
+    private const val FLAG_BITS = 1
+
     /** The most bits a value may need for an `Int256` to hold a sum of 2^64 of them. */
     private const val EXACT_BITS = 191
 
@@ -66,14 +69,22 @@ internal object DatasetSums {
     /**
      * The bits the value of [expression] may need: of a column its type's, of a literal its own, of `+` and `-` one more
      * than the wider operand's, of `*` both operands' together, of a choice (`if`, `coalesce`) its widest branch's. Null
-     * when it is no integer: a decimal, a double (`/` gives one), a text, a date.
+     * when it is no integer: a decimal, a double (`/` gives one), a text, a date, a flag that nothing computes with.
      */
-    fun integerBits(expression: DatasetExpression, scope: RelationScope): Int? = when (expression) {
-        is DatasetExpression.Ref -> DatasetValueTypes.integerBits(scope[expression].type)
-        is DatasetExpression.Literal -> literalBits(expression)
-        is DatasetExpression.Call -> FUNCTION_BITS[expression.function] ?: computedBits(expression, scope)
-        is DatasetExpression.Unary, is DatasetExpression.Binary -> computedBits(expression, scope)
-        is DatasetExpression.In, is DatasetExpression.IsNull, is DatasetExpression.Between -> null
+    fun integerBits(expression: DatasetExpression, scope: RelationScope): Int? =
+        bitsOf(expression, scope, operand = false)
+
+    /**
+     * [integerBits] of [expression], where a flag counts as the number ClickHouse computes with ([FLAG_BITS]) when
+     * [operand] says that a `+`, `-` or `*` takes the value.
+     */
+    private fun bitsOf(expression: DatasetExpression, scope: RelationScope, operand: Boolean): Int? = when {
+        operand && DatasetValueTypes.isFlag(expression, scope) -> FLAG_BITS
+        expression is DatasetExpression.Ref -> DatasetValueTypes.integerBits(scope[expression].type)
+        expression is DatasetExpression.Literal -> literalBits(expression)
+        expression is DatasetExpression.Call ->
+            FUNCTION_BITS[expression.function] ?: computedBits(expression, scope, operand)
+        else -> computedBits(expression, scope, operand)
     }
 
     /** Whether [expression] is an integer of more than 64 bits, computed or a column's: a rollup's total is one. */
@@ -84,11 +95,12 @@ internal object DatasetSums {
         .takeIf { literal.kind == DatasetExpression.Literal.Kind.NUMBER && it.all(Char::isDigit) }
         ?.let { BigInteger(it).bitLength().coerceAtLeast(1) }
 
-    private fun computedBits(expression: DatasetExpression, scope: RelationScope): Int? {
-        val bits = valuesOf(expression).map { integerBits(it, scope) ?: return null }
+    private fun computedBits(expression: DatasetExpression, scope: RelationScope, operand: Boolean): Int? {
+        val grows = grows(expression)
+        val bits = valuesOf(expression).map { bitsOf(it, scope, operand || grows) ?: return null }
         val widest = bits.maxOrNull() ?: return null
         return when {
-            !grows(expression) -> widest
+            !grows -> widest
             expression is DatasetExpression.Binary && expression.operator == "*" -> bits.sum()
             else -> widest + 1
         }
@@ -163,17 +175,23 @@ internal object DatasetSums {
         operator !in GROWING -> widened(operand, scope)
         DatasetValueTypes.isTime(other, scope) -> native(operand, scope)
         DatasetValueTypes.isFloat(other, scope) -> asDouble(widened(operand, scope), scope)
-        // Beside a value whose type only its row tells (`Dynamic`), or a flag, an integer stays as its column holds it:
-        // a total cut to 64 bits would be another number, where ClickHouse refuses what it cannot add.
-        !DatasetValueTypes.isNumericExpression(other, scope) && integerBits(operand, scope) != null -> operand
+        // Beside a value whose type only its row tells (`Dynamic`), an integer stays as its column holds it: a total
+        // cut to 64 bits would be another number, where ClickHouse refuses what it cannot add.
+        integerBits(operand, scope) != null && !isNumber(other, scope) -> operand
         else -> widened(operand, scope)
     }
 
-    /** [expression] where no integer of more than 64 bits is taken: an integer in 64 bits, any other value [widened]. */
-    private fun native(expression: DatasetExpression, scope: RelationScope): DatasetExpression = when {
-        isWide(expression, scope) -> DatasetExpression.Call(NATIVE, listOf(expression))
-        integerBits(expression, scope) != null -> expression
-        else -> widened(expression, scope)
+    /** Whether [expression] is a number to a `+`, `-` or `*` that takes it, as a flag is. */
+    private fun isNumber(expression: DatasetExpression, scope: RelationScope): Boolean =
+        DatasetValueTypes.isNumericExpression(expression, scope) || bitsOf(expression, scope, operand = true) != null
+
+    /**
+     * [expression] where no integer of more than 64 bits is taken: [widened] first, as what it computes on the way may
+     * need more bits than its result, and then in 64 bits when its result may need more all the same.
+     */
+    private fun native(expression: DatasetExpression, scope: RelationScope): DatasetExpression {
+        val widened = widened(expression, scope)
+        return if (isWide(expression, scope)) DatasetExpression.Call(NATIVE, listOf(widened)) else widened
     }
 
     /** [expression] as a double where it is an integer of more than 64 bits; ClickHouse reads a literal of one so already. */

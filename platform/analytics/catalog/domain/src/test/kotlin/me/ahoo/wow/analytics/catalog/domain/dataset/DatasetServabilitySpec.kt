@@ -21,6 +21,7 @@ import me.ahoo.wow.analytics.catalog.api.dataset.DatasetArtifact
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetChannelPromoted
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetDistribution
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetDistributionConfigured
+import me.ahoo.wow.analytics.catalog.api.dataset.DatasetDrafted
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetNeedsRevision
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetPublicationRequested
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetPublished
@@ -40,6 +41,7 @@ import me.ahoo.wow.analytics.catalog.domain.DatasetFixtures
 import me.ahoo.wow.analytics.catalog.domain.DatasetFixtures.DEFINITION
 import me.ahoo.wow.analytics.catalog.domain.DatasetFixtures.MEMBERS_ID
 import me.ahoo.wow.analytics.catalog.domain.DatasetFixtures.ORDERS_ID
+import me.ahoo.wow.analytics.catalog.domain.DatasetFixtures.REGIONS_ID
 import me.ahoo.wow.analytics.catalog.domain.DatasetFixtures.SOURCES
 import me.ahoo.wow.analytics.catalog.domain.source.SourceState
 import me.ahoo.wow.analytics.catalog.domain.warehouse.KnownAggregates
@@ -58,22 +60,25 @@ class DatasetServabilitySpec {
     private val catalog = SOURCES.toMutableMap<String, SourceState?>()
     private val warehouse = MemoryDatasetWarehouse()
 
-    private fun spec(approvePublications: Boolean = false, block: AggregateSpec<DatasetState>.() -> Unit) =
-        aggregateSpec(
-            datasetModel(
-                datasetSources = DatasetSources { catalog[it] },
-                knownAggregates = known,
-                datasetWarehouse = warehouse,
-                datasetPolicy = DatasetPolicy(
-                    database = "bi",
-                    retention = 7.days,
-                    approvePublications = approvePublications,
-                ),
+    private fun spec(
+        approvePublications: Boolean = false,
+        datasetWarehouse: DatasetWarehouse = warehouse,
+        block: AggregateSpec<DatasetState>.() -> Unit,
+    ) = aggregateSpec(
+        datasetModel(
+            datasetSources = DatasetSources { catalog[it] },
+            knownAggregates = known,
+            datasetWarehouse = datasetWarehouse,
+            datasetPolicy = DatasetPolicy(
+                database = "bi",
+                retention = 7.days,
+                approvePublications = approvePublications,
             ),
-            id = "shop.orders",
-            tenantId = AnalyticsCatalogContext.TENANT_ID,
-            block = block,
-        )
+        ),
+        id = "shop.orders",
+        tenantId = AnalyticsCatalogContext.TENANT_ID,
+        block = block,
+    )
 
     /** Has query nodes refuse the artifacts [which] tells, as they would a semantic their column does not fit. */
     private fun unreadable(which: (DatasetArtifact) -> Boolean = { true }) {
@@ -373,10 +378,29 @@ class DatasetServabilitySpec {
     }
 
     @Test
-    fun `a catalog without a warehouse should have no publication a query node could read`() {
-        val compiled = DatasetCompiler.compile(DEFINITION, SOURCES, "shop", "orders", 1)
-        val artifact = (compiled as DatasetCompilation.Compiled).artifact
-        DatasetWarehouse.NONE.unreadable(artifact).single().assert().contains(artifact.view)
+    fun `a catalog started without its warehouse should go on serving what is published, and publish nothing`() {
+        val compiled = DatasetCompiler.compile(DEFINITION, SOURCES, "shop", "orders", 1, "bi", "Orders")
+        val artifact = (compiled as DatasetCompilation.Compiled).artifact.copy(columns = MemoryDatasetWarehouse.COLUMNS)
+        DatasetWarehouse.NONE.unreadable(artifact).assert().isEmpty()
+        spec(datasetWarehouse = DatasetWarehouse.NONE) {
+            given(
+                DatasetDrafted("shop", "orders", DEFINITION, listOf(ORDERS_ID, MEMBERS_ID, REGIONS_ID), "Orders"),
+                DatasetPublished(artifact, DEFINITION),
+            )
+            // As every dataset is recompiled after the catalog starts.
+            whenCommand(RecompileDataset) {
+                expectUnchanged()
+                expectState {
+                    status.assert().isEqualTo(DatasetStatus.PUBLISHED)
+                    serving()!!.version.assert().isEqualTo(1)
+                }
+            }
+            givenCommands(ReviseDataset(fewer, title = "Fewer"))
+            whenCommand(PublishDataset) {
+                expectRejected(DatasetRejections.VIEW_FAILED) { message.assert().contains("no warehouse") }
+                expectState { serving()!!.version.assert().isEqualTo(1) }
+            }
+        }
     }
 
     private companion object {

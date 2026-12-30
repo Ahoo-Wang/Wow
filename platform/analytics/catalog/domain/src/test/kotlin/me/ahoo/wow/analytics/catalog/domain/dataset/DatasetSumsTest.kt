@@ -149,6 +149,27 @@ class DatasetSumsTest {
     }
 
     @Test
+    fun `a flag should be no integer of its own, and one bit of the arithmetic that takes it`() {
+        val scope = bound(counted).scope
+        val table = listOf(
+            "c.flag" to null,
+            "if(c.i8 = 1, c.flag, false)" to null,
+            "(c.i8 = 1) * c.i64 * c.u64" to 129,
+            "(c.i8 in (1)) + 10" to 5,
+            "c.flag - c.flag" to 2,
+            "-(c.s = 'x')" to 2,
+            "true * c.i32" to 33,
+            "like(c.s, 'x%') * c.i8" to 9,
+            "coalesce(c.flag, 0) * c.i64" to 65,
+            "c.flag * c.d" to null,
+            "c.flag * c.s" to null,
+        )
+        table.forEach { (text, bits) ->
+            DatasetSums.integerBits(DatasetExpression.parse(text), scope).assert().describedAs(text).isEqualTo(bits)
+        }
+    }
+
+    @Test
     fun `integer arithmetic that may need more than 64 bits should compute in 256, and never as doubles`() {
         val i64 = "toInt256(`c`.`i64`)"
         val table = listOf(
@@ -227,6 +248,46 @@ class DatasetSumsTest {
         filtersAs(table.map { (value, sql) -> "$value = 0" to "($sql = 0)" })
     }
 
+    /** A flag is 0 or 1 to ClickHouse's arithmetic, which wraps around with one among its operands as without. */
+    @Test
+    fun `integer arithmetic that takes a flag should compute in 256 where it may need more than 64 bits`() {
+        val i64 = "toInt256(`c`.`i64`)"
+        val flags = listOf(
+            "c.flag" to "`c`.`flag`",
+            "true" to "true",
+            "(c.s = 'x')" to "(`c`.`s` = 'x')",
+            "(c.i8 != 1)" to "(`c`.`i8` != 1)",
+            "(c.i8 >= 1)" to "(`c`.`i8` >= 1)",
+            "(c.n64 is null)" to "`c`.`n64` IS NULL",
+            "(c.i8 in (1, 2))" to "`c`.`i8` IN (1, 2)",
+            "(c.i8 between 1 and 2)" to "(`c`.`i8` BETWEEN 1 AND 2)",
+            "(not c.flag)" to "(NOT ifNull(`c`.`flag`, 0))",
+            "(c.i8 = 1 and c.flag)" to "((`c`.`i8` = 1) AND `c`.`flag`)",
+            "(c.i8 = 1 or c.flag)" to "((`c`.`i8` = 1) OR `c`.`flag`)",
+            "startsWith(c.s, 'x')" to "startsWith(`c`.`s`, 'x')",
+            "coalesce(c.flag, false)" to "coalesce(`c`.`flag`, false)",
+        )
+        filtersAs(
+            flags.map { (flag, sql) -> "$flag * c.i64 * c.i64 = 0" to "(((toInt256($sql) * $i64) * $i64) = 0)" },
+        )
+        filtersAs(
+            listOf(
+                "c.i64 * c.i64 * (c.i8 = 1) = 0" to "((($i64 * $i64) * toInt256((`c`.`i8` = 1))) = 0)",
+                // What a condition of a flag computes is as wide as it needs too.
+                "(c.i64 * c.i64 > 5) * c.i64 * c.i64 = 0" to
+                    "(((toInt256((($i64 * $i64) > 5)) * $i64) * $i64) = 0)",
+                "c.flag * c.i64 * c.i64 * c.f = 0" to
+                    "((toFloat64(((toInt256(`c`.`flag`) * $i64) * $i64)) * `c`.`f`) = 0)",
+                "c.flag + toInt32(c.i128 * 1.5) = 0" to
+                    "((`c`.`flag` + toInt32((toFloat64(`c`.`i128`) * 1.5))) = 0)",
+                // 64 bits hold it.
+                "(c.i8 in (1)) + 10 = 0" to "(((`c`.`i8` IN (1)) + 10) = 0)",
+                "(c.i8 = 1) * c.i32 = 0" to "(((`c`.`i8` = 1) * `c`.`i32`) = 0)",
+                "c.flag * c.d = 0" to "((`c`.`flag` * `c`.`d`) = 0)",
+            ),
+        )
+    }
+
     /** ClickHouse 25.3 has no common type of an `Int128` or `Int256` and a double or a decimal (`Code: 386`). */
     @Test
     fun `a choice should give its integers of more than 64 bits the type of its doubles or its decimals`() {
@@ -274,22 +335,34 @@ class DatasetSumsTest {
                 "not (c.i64 + 1 = 0)" to "(NOT ifNull(($next = 0), 0))",
                 "if(c.i64 + 1 > 0, 1, 0) = 1" to "(if(($next > 0), 1, 0) = 1)",
                 // ClickHouse adds no integer of more than 64 bits to a time, and takes none for a number of days.
-                "c.at + c.i64 * 1 > c.at" to "((`c`.`at` + toInt64((`c`.`i64` * 1))) > `c`.`at`)",
+                // What it takes is computed as wide as it needs before that, so it does not wrap around on the way.
+                "c.at + c.i64 * 1 > c.at" to
+                    "((`c`.`at` + toInt64((toInt256(`c`.`i64`) * toInt256(1)))) > `c`.`at`)",
                 "c.at - c.i128 > c.at" to "((`c`.`at` - toInt64(`c`.`i128`)) > `c`.`at`)",
                 "c.i128 + toDate(c.at) > c.day" to "((toInt64(`c`.`i128`) + toDate(`c`.`at`)) > `c`.`day`)",
                 "c.day + 1 + c.i128 > c.day" to "(((`c`.`day` + 1) + toInt64(`c`.`i128`)) > `c`.`day`)",
                 "if(c.i8 = 1, c.day, null) + c.i128 > c.day" to
                     "((if((`c`.`i8` = 1), `c`.`day`, NULL) + toInt64(`c`.`i128`)) > `c`.`day`)",
                 "c.day + c.i64 > c.day" to "((`c`.`day` + `c`.`i64`) > `c`.`day`)",
-                "addDays(c.at, c.i64 + 1) > c.at" to "(addDays(`c`.`at`, toInt64((`c`.`i64` + 1))) > `c`.`at`)",
+                "addDays(c.at, c.i64 + 1) > c.at" to "(addDays(`c`.`at`, toInt64($next)) > `c`.`at`)",
+                "toDateTime(intDiv(c.i64 * 100, 1000000000) - 62135596800) > c.at" to
+                    "(toDateTime(toInt64((toInt256(intDiv((toInt256(`c`.`i64`) * toInt256(100)), 1000000000)) - " +
+                    "toInt256(62135596800)))) > `c`.`at`)",
+                // A result of 64 bits or fewer is taken as it is, whatever it is computed or chosen by.
+                "addDays(c.day, toInt32(c.i128 * 1.5)) > c.day" to
+                    "(addDays(`c`.`day`, toInt32((toFloat64(`c`.`i128`) * 1.5))) > `c`.`day`)",
+                "addDays(c.day, if(c.f * c.i128 > 100, 30, 0)) > c.day" to
+                    "(addDays(`c`.`day`, if(((`c`.`f` * toFloat64(`c`.`i128`)) > 100), 30, 0)) > `c`.`day`)",
+                "c.day + if(c.f * c.i128 > 100, 30, 0) > c.day" to
+                    "((`c`.`day` + if(((`c`.`f` * toFloat64(`c`.`i128`)) > 100), 30, 0)) > `c`.`day`)",
                 "addDays(c.at, c.i128) > c.at" to "(addDays(`c`.`at`, toInt64(`c`.`i128`)) > `c`.`at`)",
                 "addDays(c.at, c.i64) > c.at" to "(addDays(`c`.`at`, `c`.`i64`) > `c`.`at`)",
                 "toDate(addDays(c.at, c.i64 + 1)) > c.at" to
-                    "(toDate(addDays(`c`.`at`, toInt64((`c`.`i64` + 1)))) > `c`.`at`)",
+                    "(toDate(addDays(`c`.`at`, toInt64($next))) > `c`.`at`)",
                 "substring(c.s, c.i128) = 'x'" to "(substring(`c`.`s`, toInt64(`c`.`i128`)) = 'x')",
                 // The days between two times are a number, and no total is cut to 64 bits beside one, nor beside a flag.
                 "c.day - c.day + c.i128 = 0" to "(((`c`.`day` - `c`.`day`) + `c`.`i128`) = 0)",
-                "c.flag + c.i128 = 0" to "((`c`.`flag` + `c`.`i128`) = 0)",
+                "c.flag + c.i128 = 0" to "((toInt256(`c`.`flag`) + toInt256(`c`.`i128`)) = 0)",
             ),
         )
         selectOf(counted.copy(columns = listOf(DatasetColumn("next", expression = "c.i64 + 1")))).assert()
@@ -352,6 +425,7 @@ class DatasetSumsTest {
             Total(MAX, "r.i32 + 1", "max((`r`.`i32` + 1))", "Nullable(Int64)"),
             Total(MAX, "r.i64 + 1", "max(($i64 + toInt256(1)))", "Nullable(Int128)"),
             Total(MAX, "r.i64 * r.i64 * 3", "max((($i64 * $i64) * toInt256(3)))", "Nullable(Int256)"),
+            Total(MAX, "(r.i32 = 1) * r.i64", "max((toInt256((`r`.`i32` = 1)) * $i64))", "Nullable(Int128)"),
         )
         val definition = rolledUp(totals.mapIndexed { index, total -> total.metric("m$index") })
         val select = selectOf(definition)
@@ -380,6 +454,8 @@ class DatasetSumsTest {
                 DatasetRollupMetric("money", SUM, expression = "r.d * r.i32"),
                 DatasetRollupMetric("weight", SUM, expression = "r.f * 2"),
                 DatasetRollupMetric("first", MIN, expression = "toDate(r.at)"),
+                DatasetRollupMetric("any_paid", MAX, expression = "r.s = 'PAID'"),
+                DatasetRollupMetric("any_flag", MAX, from = "r.flag"),
             ),
         )
         listOf(
@@ -391,6 +467,15 @@ class DatasetSumsTest {
             "if(c.i8 = 1, c.f, r.total)" to "if((`c`.`i8` = 1), `c`.`f`, toFloat64(`r`.`total`))",
             "if(c.i8 = 1, c.d, r.total)" to "if((`c`.`i8` = 1), `c`.`d`, toDecimal256(`r`.`total`, 2))",
             "addDays(c.at, r.total)" to "addDays(`c`.`at`, toInt64(`r`.`total`))",
+            "addDays(c.day, toInt32(r.total * 1.5))" to
+                "addDays(`c`.`day`, toInt32((toFloat64(`r`.`total`) * 1.5)))",
+            "addDays(c.day, if(c.f * r.total > 100, 30, 0))" to
+                "addDays(`c`.`day`, if(((`c`.`f` * toFloat64(`r`.`total`)) > 100), 30, 0))",
+            // A total of a flag is one, whether its column's or an expression's.
+            "r.any_paid * c.i64 * c.i64" to
+                "((toInt256(`r`.`any_paid`) * toInt256(`c`.`i64`)) * toInt256(`c`.`i64`))",
+            "r.any_flag * c.i64 * c.i64" to
+                "((toInt256(`r`.`any_flag`) * toInt256(`c`.`i64`)) * toInt256(`c`.`i64`))",
             "c.day + r.total" to "(`c`.`day` + toInt64(`r`.`total`))",
             // A total of an expression is a decimal, a double or a time as the expression is.
             "r.money * r.total" to "(`r`.`money` * `r`.`total`)",

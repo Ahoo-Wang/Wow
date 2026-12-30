@@ -46,6 +46,7 @@ internal object DatasetValueTypes {
     private const val WRAPPED = "$STATE(?:LowCardinality\\()?(?:Nullable\\()?"
     private val FLOAT = Regex("${WRAPPED}Float(?:32|64)\\)*$")
     private val INT256 = Regex("${WRAPPED}Int256\\)*$")
+    private val BOOL = Regex("${WRAPPED}Bool\\)*$")
 
     /** A `Decimal` of any number of digits, and its fraction digits. */
     private val DECIMAL = Regex("${WRAPPED}Decimal(?:\\(\\d+, ?|(?:32|64|128|256)\\()(\\d+)\\)")
@@ -64,6 +65,10 @@ internal object DatasetValueTypes {
         "length", "position",
         "abs", "round", "floor", "ceil", "intDiv",
     )
+
+    /** The functions that give a flag. */
+    private val FLAG_FUNCTIONS =
+        setOf("toBool", "isNull", "isNotNull", "empty", "notEmpty", "like", "notLike") + DatasetExpression.TEXT_TESTS
 
     /** The functions that round a number: a double's result is a double, a decimal's a decimal, an integer's an integer. */
     val ROUNDING: Set<String> = setOf("abs", "round", "floor", "ceil")
@@ -299,6 +304,20 @@ internal object DatasetValueTypes {
         if (binary.operator !in ARITHMETIC) return null
         val scales = listOfNotNull(scaleOf(binary.left, scope), scaleOf(binary.right, scope))
         return if (binary.operator == "*") scales.reduceOrNull(Int::plus) else scales.maxOrNull()
+    }
+
+    /**
+     * Whether [expression] is a flag: a column of `Bool`, `true` or `false`, a comparison, a test, or a condition of
+     * these. ClickHouse computes with one as with a number, 0 or 1.
+     */
+    fun isFlag(expression: DatasetExpression, scope: RelationScope): Boolean = when (expression) {
+        is DatasetExpression.Ref -> totalled(expression, scope)?.let { (value, inner) -> isFlag(value, inner) }
+            ?: BOOL.matches(scope[expression].type)
+        is DatasetExpression.Literal -> expression.kind == DatasetExpression.Literal.Kind.BOOLEAN
+        is DatasetExpression.Unary -> expression.operator == "NOT"
+        is DatasetExpression.Binary -> expression.operator !in ARITHMETIC
+        is DatasetExpression.Call -> expression.function in FLAG_FUNCTIONS
+        is DatasetExpression.In, is DatasetExpression.IsNull, is DatasetExpression.Between -> true
     }
 
     /** Whether [expression] is a date or a time: a column of one, a function's result, or either moved by a number. */

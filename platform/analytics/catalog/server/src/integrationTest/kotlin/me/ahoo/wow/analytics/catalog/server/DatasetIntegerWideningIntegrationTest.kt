@@ -82,7 +82,7 @@ class DatasetIntegerWideningIntegrationTest {
             execute("DROP DATABASE IF EXISTS $it")
             execute("CREATE DATABASE $it")
         }
-        listOf(FACTS, EVENTS, PEOPLE).forEach { source ->
+        listOf(FACTS, EXTREMES, EVENTS, PEOPLE).forEach { source ->
             val columns = source.columns.joinToString(", ") { "`${it.name}` ${it.type}" }
             execute("CREATE TABLE $DATABASE.${source.table} ($columns) ENGINE = MergeTree ORDER BY (tenant, id)")
         }
@@ -95,6 +95,7 @@ class DatasetIntegerWideningIntegrationTest {
             "INSERT INTO $DATABASE.facts VALUES " +
                 "('t1', 'f1', 1084501, '9223372036854775808', 2.5, 10.50, NULL, 1.5, 10, 3, '2026-01-30')",
         )
+        execute("INSERT INTO $DATABASE.extremes VALUES ('t1', 'x1', 'paid', true, $NET_TICKS, $INT64_MAX, 1000)")
         execute(
             "INSERT INTO $DATABASE.events VALUES " +
                 "('t1', 'e1', $INT64_MAX, $UINT64_MAX, 10000000000, 2), " +
@@ -124,11 +125,14 @@ class DatasetIntegerWideningIntegrationTest {
         return artifact.copy(columns = runBlocking { warehouse.create(artifact) })
     }
 
-    /** The fact of tenant `t1` with the totals `r` of its events, and one column for each of [expressions]. */
-    private fun computed(name: String, expressions: Map<String, String>): DatasetArtifact = publish(
+    /**
+     * The one row `f` of tenant `t1` in the source [facts] with the totals `r` of its events, and one column for each of
+     * [expressions].
+     */
+    private fun computed(name: String, expressions: Map<String, String>, facts: String): DatasetArtifact = publish(
         name,
         DatasetDefinition(
-            sources = listOf(DatasetSource("f", FACTS_ID)),
+            sources = listOf(DatasetSource("f", facts)),
             subject = "f",
             rollups = listOf(
                 DatasetRollup(
@@ -162,11 +166,15 @@ class DatasetIntegerWideningIntegrationTest {
     }
 
     /**
-     * Publishes a column for each key of [table], computed by its expression, and expects the text beside that; the
-     * type the view gives each.
+     * Publishes a column for each key of [table], computed over the source [facts] by its expression, and expects the
+     * text beside that; the type the view gives each.
      */
-    private fun answers(name: String, table: Map<String, Pair<String, String>>): Map<String, String> {
-        val artifact = computed(name, table.mapValues { (_, case) -> case.first })
+    private fun answers(
+        name: String,
+        table: Map<String, Pair<String, String>>,
+        facts: String = FACTS_ID,
+    ): Map<String, String> {
+        val artifact = computed(name, table.mapValues { (_, case) -> case.first }, facts)
         textsOf(artifact, table.keys).assert().isEqualTo(table.mapValues { (_, case) -> case.second })
         return artifact.columns.filter { it.name in table }.associate { it.name to it.type }
     }
@@ -250,6 +258,62 @@ class DatasetIntegerWideningIntegrationTest {
     }
 
     @Test
+    fun `a time and a number of days should be computed as wide as they need before 64 bits take them`() {
+        answers(
+            "moved_days",
+            mapOf(
+                // 5 days of events, half as many again: 7.5, cut to 7.
+                "by_product" to ("addDays(f.day, toInt32(r.total_days * 1.5))" to "2026-02-06"),
+                "by_choice" to ("addDays(f.day, if(f.price * r.total > 100, 30, 0))" to "2026-03-01"),
+                "added_choice" to ("f.day + if(f.price * r.total > 100, 30, 0)" to "2026-03-01"),
+            ),
+        )
+        answers(
+            "net_ticks",
+            // The nanoseconds since the year 1 need more than 64 bits, and the seconds since 1970 do not.
+            mapOf(
+                "at" to ("toDateTime(intDiv(f.ticks * 100, 1000000000) - 62135596800)" to "2025-11-29 08:00:00"),
+            ),
+            facts = EXTREMES_ID,
+        )
+    }
+
+    @Test
+    fun `arithmetic that takes a flag should keep every digit past 64 bits`() {
+        val types = answers(
+            "flagged_numbers",
+            mapOf(
+                "paid" to ("(f.tag = 'paid') * f.qty * f.rate" to "9223372036854775807000"),
+                "unpaid" to ("(f.tag != 'paid') * f.qty * f.rate" to "0"),
+                "vip" to ("f.vip * f.qty * f.rate" to "9223372036854775807000"),
+                "not_vip" to ("(not f.vip) * f.qty * f.rate" to "0"),
+                "listed" to ("(f.tag in ('paid', 'open')) * f.qty * f.rate" to "9223372036854775807000"),
+                "tagged" to ("(f.tag is not null) * f.qty * f.rate" to "9223372036854775807000"),
+                "one_more" to ("f.qty + (f.tag = 'paid')" to "9223372036854775808"),
+            ),
+            facts = EXTREMES_ID,
+        )
+        types.forEach { (column, type) -> type.assert().describedAs(column).contains("Int256") }
+    }
+
+    @Test
+    fun `what takes an integer past the greatest of 64 bits should compute with it, not with what it wraps around to`() {
+        answers(
+            "taken_integers",
+            mapOf(
+                // The quotient is a double, and 2^62 is one exactly.
+                "half" to ("toInt64((f.qty + 1) / 2)" to "4611686018427387904"),
+                "rest" to ("(f.qty + 1) % 7" to "1"),
+                "whole_half" to ("intDiv(f.qty + 1, 2)" to "4611686018427387904"),
+                "magnitude" to ("abs(-(f.qty))" to INT64_MAX),
+                "rounded" to ("round(f.qty + 1)" to "9223372036854775808"),
+            ),
+            facts = EXTREMES_ID,
+        )
+        answers("small_half", mapOf("half" to ("(f.qty + 1) / 2" to "5.5")))
+    }
+
+    @Test
     fun `a choice of an integer past 64 bits and a double or a decimal should give either`() {
         val types = answers(
             "chosen_numbers",
@@ -319,6 +383,9 @@ class DatasetIntegerWideningIntegrationTest {
         const val INT64_MAX = "9223372036854775807"
         const val UINT64_MAX = "18446744073709551615"
 
+        /** A time as .NET holds it, in steps of 100 nanoseconds since the year 1: 2025-11-29 08:00:00. */
+        const val NET_TICKS = "639000000000000000"
+
         val DECIMAL_CHOICES = setOf(
             "decimal_of_next",
             "next_of_decimal",
@@ -336,6 +403,7 @@ class DatasetIntegerWideningIntegrationTest {
         fun idOf(table: String): String = AnalyticsCatalogContext.sourceIdOf("warehouse", DATABASE, table)
 
         val FACTS_ID = idOf("facts")
+        val EXTREMES_ID = idOf("extremes")
         val EVENTS_ID = idOf("events")
         val PEOPLE_ID = idOf("people")
         val COUNTERS_ID = idOf("shop__counter__state")
@@ -351,6 +419,16 @@ class DatasetIntegerWideningIntegrationTest {
             "qty" to "Int64",
             "returned" to "Int64",
             "day" to "Date",
+        )
+
+        /** One row whose numbers are at the end of 64 bits: one more of [INT64_MAX], or a product of it, wraps around. */
+        val EXTREMES = analyst(
+            "extremes",
+            "tag" to "String",
+            "vip" to "Bool",
+            "ticks" to "Int64",
+            "qty" to "Int64",
+            "rate" to "Int64",
         )
 
         val EVENTS = analyst(
@@ -403,7 +481,13 @@ class DatasetIntegerWideningIntegrationTest {
             )
         }
 
-        val SOURCES = mapOf(FACTS_ID to FACTS, EVENTS_ID to EVENTS, PEOPLE_ID to PEOPLE, COUNTERS_ID to COUNTERS)
+        val SOURCES = mapOf(
+            FACTS_ID to FACTS,
+            EXTREMES_ID to EXTREMES,
+            EVENTS_ID to EVENTS,
+            PEOPLE_ID to PEOPLE,
+            COUNTERS_ID to COUNTERS,
+        )
 
         /** An analyst's table of the columns `tenant`, `id` and [values], reviewed, with [redacted] of them redacted. */
         fun analyst(

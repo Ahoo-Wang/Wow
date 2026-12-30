@@ -48,6 +48,7 @@ class CatalogDatasetReadsTest {
     private val dataset = QueryDataset.of(name) {
         tenant("tenant_id")
         field("tenant_id") {}
+        field("owner") {}
         field("member") {}
         field("total") {}
     }
@@ -93,7 +94,7 @@ class CatalogDatasetReadsTest {
 
     @Test
     fun `a dataset the caller does not see is refused, by the default rule or by the application's`() {
-        // The default rule holds this caller to the rows it owns, and the dataset has no owner column.
+        // The default rule holds this caller to the rows it owns, and the dataset's scope names no owner.
         reads().read(by = Caller.of(tenantId = "t1", subject = "mary")).assert().isEqualTo(DatasetRead.Refused)
         reads(visibility = { _, viewer -> viewer.caller != caller || viewer.entry != QueryEntry.HTTP })
             .read().assert().isEqualTo(DatasetRead.Refused)
@@ -130,6 +131,13 @@ class CatalogDatasetReadsTest {
     /** A comparison with a claim the caller holds: some row may be its. */
     private val own = AccessPredicate.Comparison(AccessAttribute.OWNER, AccessOperator.EQUAL, listOf("mary"))
 
+    /** A comparison with a claim the caller holds, of an attribute that is no field of [dataset]. */
+    private val regional = AccessPredicate.Comparison(
+        AccessAttribute.single<Any, String>("region", String::class.java),
+        AccessOperator.EQUAL,
+        listOf("north"),
+    )
+
     private fun filtered(rowFilter: AccessPredicate): DatasetRead = policy(
         DatasetPolicyDecision.of(rowFilter = rowFilter)
     )
@@ -162,6 +170,31 @@ class CatalogDatasetReadsTest {
             AccessPredicate.Not(AccessPredicate.AnyOf(emptyList())),
             AccessPredicate.Not(AccessPredicate.AllOf(listOf(AccessPredicate.Denied, own))),
         ).forEach { filtered(it).assert().describedAs(it.toString()).isEqualTo(DatasetRead.Readable()) }
+    }
+
+    /** As its queries read such a comparison: it matches no row, and neither does its negation. */
+    @Test
+    fun `a row filter that compares what is no field of the dataset holds for no row by that, however it is negated`() {
+        listOf(
+            regional,
+            AccessPredicate.Not(regional),
+            AccessPredicate.AllOf(listOf(own, regional)),
+            AccessPredicate.AllOf(listOf(own, AccessPredicate.Not(regional))),
+            AccessPredicate.AnyOf(listOf(regional, AccessPredicate.Denied)),
+            AccessPredicate.Not(AccessPredicate.AnyOf(listOf(own, regional))),
+        ).forEach { filtered(it).assert().describedAs(it.toString()).isEqualTo(DatasetRead.Refused) }
+        listOf(
+            AccessPredicate.AnyOf(listOf(own, regional)),
+            AccessPredicate.Not(AccessPredicate.AllOf(listOf(own, regional))),
+        ).forEach { filtered(it).assert().describedAs(it.toString()).isEqualTo(DatasetRead.Readable()) }
+        // Of a dataset that has the field, some row may be its.
+        val withRegion = QueryDataset.of(name) {
+            tenant("tenant_id")
+            field("tenant_id") {}
+            field("region") {}
+        }
+        reads(served = withRegion, decision = { DatasetPolicyDecision.of(rowFilter = regional) })
+            .read().assert().isEqualTo(DatasetRead.Readable())
     }
 
     @Test

@@ -245,7 +245,9 @@ class DatasetCompilerTest {
             "not n.note between 'x' and 'y'" to "(NOT ifNull((`n`.`note` BETWEEN 'x' AND 'y'), 0))",
             "not contains(n.note, 'x')" to "(NOT ifNull((position(`n`.`note`, 'x') > 0), 0))",
             // In parentheses, since ClickHouse would deny all that follows a bare NOT.
-            "(not (n.note = 'x')) * n.a = 1" to "(((NOT ifNull((`n`.`note` = 'x'), 0)) * `n`.`a`) = 1)",
+            "(not (n.note = 'x')) * 2 = 1" to "(((NOT ifNull((`n`.`note` = 'x'), 0)) * 2) = 1)",
+            "(not (n.note = 'x')) * n.a = 1" to
+                "((toInt256((NOT ifNull((`n`.`note` = 'x'), 0))) * toInt256(`n`.`a`)) = 1)",
             "(not (n.note = 'x')) != true" to "((NOT ifNull((`n`.`note` = 'x'), 0)) != true)",
             // What is computed, by a call, arithmetic or a comparison, can be null.
             "lower(n.note) not in ('x')" to "ifNull(lower(`n`.`note`) NOT IN ('x'), 1)",

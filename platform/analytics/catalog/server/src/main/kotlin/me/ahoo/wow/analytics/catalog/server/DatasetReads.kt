@@ -94,32 +94,37 @@ internal class CatalogDatasetReads(
         return restricted.takeIf {
             decision.authorized &&
                 (decision.minGroupCount ?: 0) <= 1 &&
-                !deniesAll(decision.rowFilter) &&
+                !deniesAll(decision.rowFilter, declared) &&
                 declared.containsAll(restricted)
         }
     }
 
     /**
      * Whether [predicate], or its negation when [negated], holds for no row whatever the row's values are, read in
-     * negation normal form as [AccessPredicate.allows] reads it: a comparison with a claim the caller does not hold
-     * holds neither way, and one with a claim it holds may hold for some row, so it denies nothing by itself.
+     * negation normal form as the dataset's queries read it: a comparison with a claim the caller does not hold, or of
+     * an attribute that is no field of the dataset ([declared]), holds neither way, and any other may hold for some
+     * row, so it denies nothing by itself.
      */
-    private fun deniesAll(predicate: AccessPredicate, negated: Boolean = false): Boolean = when (predicate) {
+    private fun deniesAll(
+        predicate: AccessPredicate,
+        declared: Set<String>,
+        negated: Boolean = false,
+    ): Boolean = when (predicate) {
         AccessPredicate.Allowed -> negated
         AccessPredicate.Denied -> !negated
         AccessPredicate.Unknown -> true
-        is AccessPredicate.Not -> deniesAll(predicate.predicate, !negated)
+        is AccessPredicate.Comparison -> predicate.attribute.name !in declared
+        is AccessPredicate.Not -> deniesAll(predicate.predicate, declared, !negated)
         is AccessPredicate.AllOf -> if (negated) {
-            predicate.predicates.all { deniesAll(it, negated = true) }
+            predicate.predicates.all { deniesAll(it, declared, negated = true) }
         } else {
-            predicate.predicates.any { deniesAll(it) }
+            predicate.predicates.any { deniesAll(it, declared) }
         }
         is AccessPredicate.AnyOf -> if (negated) {
-            predicate.predicates.any { deniesAll(it, negated = true) }
+            predicate.predicates.any { deniesAll(it, declared, negated = true) }
         } else {
-            predicate.predicates.all { deniesAll(it) }
+            predicate.predicates.all { deniesAll(it, declared) }
         }
-        else -> false
     }
 
     private fun nameOf(dataset: String): DatasetName? = try {
