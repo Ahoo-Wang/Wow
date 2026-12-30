@@ -224,19 +224,23 @@ export interface DefinitionNarrowing {
    */
   withheld?: readonly string[];
   /**
-   * The paths the source never holds `null` at
-   * (`FieldDescriptor.nullable: false`), an element's field by its full path.
-   * Any other may be empty: `FieldDefinition.operators` lacking `IS_NULL` does
-   * not say that it is not. Absent where the source says it of none.
+   * The paths declared non-null (`FieldDescriptor.nullable: false`) where the
+   * source grants no presence check, an element's field by its full path:
+   * every record holds a value there, and a test for `null` is refused. One
+   * declared so that takes such a check may read `null`, as a masked column
+   * does, and one that takes no operator at all proves nothing; neither is
+   * here. Any other may be empty: `FieldDefinition.operators` lacking
+   * `IS_NULL` does not say that it is not. Absent where there is none.
    *
    * @experimental
    */
   nonNull?: readonly string[];
   /**
-   * The paths that may hold `null` and that the source takes no `IS_NULL` or
-   * no `IS_NOT_NULL` at, as one that turns its expensive operators off does at
-   * every path: nothing can be asked of the records that lack a value there.
-   * Named as `nonNull` names them; absent where there is none.
+   * The paths not proven to hold a value (`nonNull`) that the source takes no
+   * `IS_NULL` or no `IS_NOT_NULL` at, as one that turns its expensive operators
+   * off does at every such path: nothing can be asked of the records that lack
+   * a value there. A path that takes both is in neither list, whatever it is
+   * declared. Named as `nonNull` names them; absent where there is none.
    *
    * @experimental
    */

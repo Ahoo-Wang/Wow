@@ -22,6 +22,7 @@ import {
   aggregation,
   filter,
   type FieldDescriptor,
+  type QueryModelDescriptor,
 } from '@ahoo-wang/wow-client/dsl';
 import {
   builtinFieldKindRegistry,
@@ -514,11 +515,13 @@ describe('the companions a source can answer', () => {
     def: DataViewDefinition,
     operators: FilterOperator[],
     fields: Record<string, Partial<FieldDescriptor>> = {},
+    policy: Partial<QueryModelDescriptor['analysis']> = {},
   ): DataViewDefinition {
     const descriptor = ordersDescriptor({
       fields: def.fields.map(({ name }) =>
         describedField(name, { filter: { operators }, ...fields[name] }),
       ),
+      analysis: { ...ordersDescriptor().analysis, ...policy },
     });
     return narrowDefinition(def, descriptor, builtinFieldKindRegistry)
       .definition;
@@ -526,6 +529,13 @@ describe('the companions a source can answer', () => {
   const CHEAP = [FilterOperator.EQ, FilterOperator.IN];
   const EVERY = [...CHEAP, FilterOperator.IS_NULL, FilterOperator.IS_NOT_NULL];
   const NOT_NULL = { nullable: false, filter: { operators: CHEAP } };
+  /** Declared as `NOT_NULL` is, but `null` to a reader it is masked for. */
+  const MASKED = { nullable: false, filter: { operators: EVERY } };
+  /** The same with the expensive operators off, which leaves `EXISTS`. */
+  const MASKED_CHEAP = {
+    nullable: false,
+    filter: { operators: [...CHEAP, FilterOperator.EXISTS] },
+  };
   const TWO = ['m', 'm__currencies', 'm__currency'];
 
   it.each(KINDS)(
@@ -593,6 +603,76 @@ describe('the companions a source can answer', () => {
     (_, metric) => {
       const def = narrowed(hosted(), CHEAP, { currency: NOT_NULL });
       expect(aliases(def, over(metric))).toEqual(TWO);
+    },
+  );
+
+  it.each(KINDS)(
+    'counts the records beside %s whose currency is masked, though declared non-null',
+    (_, metric) => {
+      const def = narrowed(hosted(), EVERY, { currency: MASKED });
+      const config = over(metric);
+      expect(aliases(def, config)).toEqual([...TWO, 'm__currencyMissing']);
+      // 100 dollars and 50 whose currency this reader may not see.
+      const rows = [
+        {
+          m: 150,
+          m__currencies: 1,
+          m__currency: 'USD',
+          m__currencyMissing: 1,
+        },
+      ];
+      const view = projectAnalysis(def, config, rows);
+      const column = view.columns.find(one => one.alias === 'm')!;
+      expect(view.rows[0]!.m).toBe(150);
+      expect(rowCurrency(view.rows[0]!, column)).toBeUndefined();
+      expect(column.numberFormat?.currency).toBeUndefined();
+    },
+  );
+
+  it.each(KINDS)(
+    'leaves %s unchecked whose masked currency takes no check for null',
+    (_, metric) => {
+      // Whether the rest of the source takes the checks or not.
+      for (const operators of [EVERY, MASKED_CHEAP.filter.operators])
+        expectUnchecked(
+          narrowed(hosted(), operators, { currency: MASKED_CHEAP }),
+          metric,
+        );
+    },
+  );
+
+  it('tests a masked operand for null, and none that is NOT NULL', () => {
+    const { EQ, GT, LT } = FilterOperator;
+    const def = narrowed(hosted(), EVERY, {
+      price: MASKED,
+      qty: { nullable: false, filter: { operators: [EQ, GT, LT] } },
+    });
+    expect(missingOf(def, FORMULA)).toEqual(
+      aggregation.count('m__currencyMissing', {
+        filter: filter.and([
+          filter.isNotNull('price'),
+          filter.isNull('currency'),
+        ]),
+      }),
+    );
+  });
+
+  it.each(KINDS)(
+    'checks %s over a source that hides small groups only where its currency is NOT NULL',
+    (_, metric) => {
+      const hiding = (currency: Partial<FieldDescriptor>) =>
+        narrowed(hosted(), EVERY, { currency }, { hidesGroups: true });
+      expectUnchecked(hiding(MASKED), metric);
+      const config = over(metric);
+      expect(aliases(hiding(NOT_NULL), config)).toEqual(TWO);
+      expect(
+        asked(hiding(NOT_NULL), config)
+          .slice(1)
+          .map(({ type }) => type),
+      ).toEqual([
+        AggregationMetricType.DISTINCT_COUNT,
+        AggregationMetricType.ANY,
+      ]);
     },
   );
 });

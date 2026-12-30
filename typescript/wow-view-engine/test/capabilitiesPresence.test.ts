@@ -14,7 +14,8 @@
 /**
  * Which paths may be empty, and which of those take a check for it, as a
  * source says and not as a definition's operators suggest
- * (`DefinitionNarrowing.nonNull`, `presenceDenied`).
+ * (`DefinitionNarrowing.nonNull`, `presenceDenied`). A path declared
+ * non-null that still takes a presence check may read `null`.
  */
 import {
   AggregationFunction,
@@ -38,7 +39,7 @@ import { analysisConfig, ordersDefinition } from './fixtures.js';
 import { analysisContext } from './fixtures/analysis.js';
 import { describedField, ordersDescriptor } from './fixtures/descriptor.js';
 
-const { EQ, IS_NULL, IS_NOT_NULL } = FilterOperator;
+const { EQ, EXISTS, IS_NULL, IS_NOT_NULL } = FilterOperator;
 const filter = (...operators: FilterOperator[]) => ({ filter: { operators } });
 
 const narrowing = (
@@ -67,8 +68,30 @@ describe('what a source says of the values that may be missing', () => {
     ['may be, and takes one', filter(EQ, IS_NULL), 'presenceDenied'],
     ['may be, and takes the other', filter(IS_NOT_NULL), 'presenceDenied'],
     ['never is', { nullable: false, ...filter(EQ) }, 'nonNull'],
-    // Whatever it takes: a check that always answers alike denies nothing.
-    ['never is, and takes both', { nullable: false }, 'nonNull'],
+    // A masked column is declared so and reads `null` all the same, as does
+    // one of a view: the source grants the checks, so they can be asked.
+    ['is said never to be, and takes both', { nullable: false }, ''],
+    [
+      // What is left of the checks with the expensive operators off.
+      'is said never to be, and may exist',
+      { nullable: false, ...filter(EQ, EXISTS) },
+      'presenceDenied',
+    ],
+    [
+      'is said never to be, and takes one',
+      { nullable: false, ...filter(EQ, IS_NULL) },
+      'presenceDenied',
+    ],
+    [
+      'is said never to be, and takes nothing at all',
+      { nullable: false, ...filter() },
+      'presenceDenied',
+    ],
+    [
+      'is said never to be, and is protected',
+      { nullable: false, sensitivity: { level: 'pii', comparable: false } },
+      'presenceDenied',
+    ],
     [
       'is left out of an older description',
       { nullable: undefined, ...filter(EQ) },
@@ -113,6 +136,7 @@ describe('what a source says of the values that may be missing', () => {
       describedField('money.currency', {
         nullable: false,
         aliases: ['currency'],
+        ...filter(EQ),
       }),
       describedField('money.unit', { aliases: ['unit'], ...filter(EQ) }),
     ];
@@ -125,26 +149,29 @@ describe('what a source says of the values that may be missing', () => {
 
   it('knows a field a pattern alone describes, and one the definition lacks', () => {
     const { types, kind, sort } = describedField('rates.eur');
-    const pattern = (nullable: boolean) => ({
+    const pattern = (nullable: boolean, ...operators: FilterOperator[]) => ({
       pattern: 'rates.{key}',
       types,
       kind,
       sort,
       nullable,
-      ...filter(EQ),
+      ...filter(EQ, ...operators),
     });
     const under = (...dynamic: ReturnType<typeof pattern>[]) =>
       narrowing([text('rates.eur')], {
-        fields: [describedField('currency', { nullable: false })],
+        fields: [
+          describedField('currency', { nullable: false, ...filter(EQ) }),
+        ],
         dynamic,
       });
-    expect(under(pattern(true))).toEqual({
+    const unasked = { nonNull: ['currency'], presenceDenied: ['rates.eur'] };
+    expect(under(pattern(true))).toEqual(unasked);
+    // Its values are never null, but a record may lack the key.
+    expect(under(pattern(false))).toEqual(unasked);
+    expect(under(pattern(false), pattern(true))).toEqual(unasked);
+    expect(under(pattern(false, IS_NULL, IS_NOT_NULL))).toEqual({
       nonNull: ['currency'],
-      presenceDenied: ['rates.eur'],
     });
-    expect(under(pattern(false)).nonNull).toEqual(['currency', 'rates.eur']);
-    // Under two, it may be empty where either says so.
-    expect(under(pattern(false), pattern(true)).nonNull).toEqual(['currency']);
   });
 
   const LINES: FieldDefinition = {
@@ -162,15 +189,33 @@ describe('what a source says of the values that may be missing', () => {
       text('currency', { operators: [EQ] }),
     ],
   };
-  /** Lines of money, each in a currency of its own the source says `said` of. */
-  const linesOver = (said: Partial<FieldDescriptor>): DataViewDefinition => {
+  /** `LINES` a level further down, in the orders of a record. */
+  const ORDERS: FieldDefinition = {
+    name: 'orders',
+    label: 'Orders',
+    kind: 'elementMatch',
+    elements: [LINES],
+  };
+  /**
+   * Lines of money, each in a currency of its own the source says `said` of,
+   * at the root or `nested` in orders.
+   */
+  const linesOver = (
+    said: Partial<FieldDescriptor>,
+    nested: boolean,
+  ): DataViewDefinition => {
     const base = ordersDefinition();
+    const lines = nested ? 'orders.lines' : 'lines';
+    const above = nested
+      ? [{ path: 'orders', filter: true, aggregate: true }]
+      : [];
     return narrowDefinition(
       ordersDefinition({
-        fields: [...base.fields, LINES],
+        fields: [...base.fields, nested ? ORDERS : LINES],
         analysis: {
           ...base.analysis!,
           elements: [
+            ...above.map(({ path }) => ({ path, aggregations: [] })),
             {
               path: 'lines',
               aggregations: [
@@ -194,40 +239,66 @@ describe('what a source says of the values that may be missing', () => {
       ordersDescriptor({
         fields: [
           ...base.fields.map(({ name }) => describedField(name)),
-          describedField('lines'),
-          describedField('lines.price', { scope: 'lines' }),
-          describedField('lines.currency', { scope: 'lines', ...said }),
+          ...above.map(({ path }) => describedField(path)),
+          describedField(lines, nested ? { scope: 'orders' } : {}),
+          describedField(`${lines}.price`, { scope: lines }),
+          describedField(`${lines}.currency`, { scope: lines, ...said }),
         ],
-        elements: [{ path: 'lines', filter: true, aggregate: true }],
+        elements: [...above, { path: lines, filter: true, aggregate: true }],
       }),
       builtinFieldKindRegistry,
     ).definition;
   };
 
   const { count, code, missing } = companionAliases('paid');
-  it.each<[string, Partial<FieldDescriptor>, string[], object]>([
-    ['may be empty', {}, [count, code, missing], {}],
+  const SAID: [
+    string,
+    Partial<FieldDescriptor>,
+    string[],
+    'nonNull' | 'presenceDenied' | '',
+  ][] = [
+    ['may be empty', {}, [count, code, missing], ''],
+    ['never is', { nullable: false, ...filter(EQ) }, [count, code], 'nonNull'],
+    ['may be, and takes no check', filter(EQ), [], 'presenceDenied'],
     [
-      'never is',
-      { nullable: false, ...filter(EQ) },
-      [count, code],
-      { nonNull: ['lines.currency'] },
+      'is said never to be, and takes every check',
+      { nullable: false },
+      [count, code, missing],
+      '',
     ],
     [
-      'may be, and takes no check',
-      filter(EQ),
+      'is said never to be, and may exist',
+      { nullable: false, ...filter(EQ, EXISTS) },
       [],
-      { presenceDenied: ['lines.currency'] },
+      'presenceDenied',
     ],
-  ])(
-    'asks beside an element’s money for a currency that %s',
-    (_, said, beside, lists) => {
-      const definition = linesOver(said);
-      expect(definition.narrowing).toMatchObject(lists);
+  ];
+  it.each(
+    SAID.flatMap(([kind, said, beside, list]) =>
+      [false, true].map(nested => ({
+        kind,
+        said,
+        beside,
+        list,
+        nested,
+        lines: nested ? 'orders.lines' : 'lines',
+      })),
+    ),
+  )(
+    'asks beside the money of $lines for a currency that $kind',
+    ({ said, beside, list, nested, lines }) => {
+      const definition = linesOver(said, nested);
+      const { nonNull, presenceDenied } = definition.narrowing!;
+      expect({ nonNull, presenceDenied }).toEqual(
+        list === '' ? {} : { [list]: [`${lines}.currency`] },
+      );
       const { metrics } = compileAnalysis(
         definition,
         analysisConfig({
-          elements: [{ path: 'lines' }],
+          elements: [
+            ...(nested ? [{ path: 'orders' }] : []),
+            { path: 'lines' },
+          ],
           groups: [],
           metrics: [
             {
@@ -236,7 +307,7 @@ describe('what a source says of the values that may be missing', () => {
               function: AggregationFunction.SUM,
               expression: {
                 type: AggregationExpressionType.FIELD,
-                field: 'lines.price',
+                field: `${lines}.price`,
               },
             },
           ],

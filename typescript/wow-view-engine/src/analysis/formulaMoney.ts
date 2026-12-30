@@ -212,13 +212,15 @@ export interface MissingCurrencyCheck {
  * condition of its own, on the currency field and the operands.
  *
  * Whether a field may be empty is the source's to say, and it says it of the
- * path (`DefinitionNarrowing.nonNull`), not by the operators it offers there.
- * A field without `IS_NULL` may well be empty: a host cuts `operators` to
- * keep a filter menu short, and a source that turns its expensive operators
- * off drops the check from every field. So only a currency the source holds
- * in every record needs no count, and only such an operand no condition,
- * which a `NOT NULL` column would refuse the whole query for. Any other may
- * be empty, every field of a source that describes nothing included.
+ * path (`DefinitionNarrowing.nonNull`), not by the operators a host offers
+ * there. A field without `IS_NULL` may well be empty: a host cuts `operators`
+ * to keep a filter menu short, and a source that turns its expensive operators
+ * off drops the check from every field. One declared non-null may read `null`
+ * as well, as a masked column does, and the source then grants a presence
+ * check on it. So only a currency declared non-null that is granted none needs
+ * no count, and only such an operand no condition, which a `NOT NULL` column
+ * would refuse the whole query for. Any other may be empty, every field of a
+ * source that describes nothing included.
  *
  * The count cannot be asked where one of those fields takes no check for null
  * (`DefinitionNarrowing.presenceDenied`) or no condition of a metric's own.
