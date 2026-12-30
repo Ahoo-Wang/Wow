@@ -103,6 +103,18 @@ describe('放进仪表盘: engine.addToDashboard (R2-98)', () => {
       engine.addToDashboard('board-1', pending.id),
     ).rejects.toMatchObject({ issue: { code: 'view.addToDashboard.unsaved' } });
   });
+
+  it('adds a code-declared system: view without looking it up in ViewStore (RT-06)', async () => {
+    const { engine } = engineWith();
+
+    const saved = await engine.addToDashboard('board-1', 'system:orders:all');
+
+    const added = panelsOf(saved)[panelsOf(saved).length - 1]!;
+    expect(added).toMatchObject({
+      kind: 'view',
+      instanceId: 'system:orders:all',
+    });
+  });
 });
 
 /**

@@ -106,6 +106,7 @@ The list holds the codes `issue('…')` raises directly and those raised through
 | `analysis.having.unknown-metric` | The filter refers to {metric}, which is not a usable metric. |
 | `analysis.label.blank` | The display name is empty. |
 | `analysis.limit.out-of-range` | Top N groups must be a whole number from 1 to {max}. |
+| `analysis.metric.currency-crossed` | {metric} combines amounts of one record that may be in different currencies ({field} and {otherCurrency}), so its number may be in neither; grouping by currency does not separate them. |
 | `analysis.metric.currency-unchecked` | {metric} is money in each record’s own currency, which the source cannot check, so its totals may add several currencies; group by {field} to see each currency. |
 | `analysis.metric.filter-field-unsupported` | The source cannot use {field} in a metric's own condition. |
 | `analysis.metric.out-of-reach` | The span of {metric} lies outside the dates picked, so it does not apply and is left empty. |
@@ -204,6 +205,7 @@ The list holds the codes `issue('…')` raises directly and those raised through
 | `chart.gauge.empty-scale` | The scale must end above where it starts. |
 | `chart.gauge.needs-no-group` | A gauge can carry no dimension. |
 | `chart.gauge.not-a-number` | This needs a number. |
+| `chart.group.overlapping` | A record with several values of {alias} counts in several groups, so adding the groups up counts it more than once. |
 | `chart.group.unconsumed` | The chart does not use the dimension {alias}. |
 | `chart.group.unknown` | The chart uses a dimension this analysis does not have. |
 | `chart.heatmap.same-axes` | A heatmap needs two different axes. |

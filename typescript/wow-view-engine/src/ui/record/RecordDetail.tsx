@@ -49,7 +49,9 @@ import {
   RenderSlot,
   type RenderFailureHandler,
 } from '../kit/RenderBoundary.js';
+import { MissingRecord } from './MissingRecord.js';
 import { RowActions } from './RowActions.js';
+import { FreshnessNote } from '../kit/FreshnessNote.js';
 import { takeStop } from '../kit/roving.js';
 import { useSurfaceDisplay } from '../kit/ViewSurface.js';
 import { inRowCurrency } from '../kit/currency.js';
@@ -288,13 +290,12 @@ export function RecordDetail({
                 )}
               </LineAlert>
             )}
+            <FreshnessNote
+              freshness={detail.freshness}
+              slot="detail-freshness"
+            />
             {detail.missing ? (
-              <p
-                data-slot="record-detail-missing"
-                className="fve:text-muted-foreground"
-              >
-                {messages.label('label.record.detail.missing')}
-              </p>
+              <MissingRecord />
             ) : row && render ? (
               <DetailLayerContext.Provider
                 value={{ parent: row.key, section: title ?? String(row.key) }}

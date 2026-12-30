@@ -24,6 +24,8 @@ import {
   type DatasetWordingStore,
 } from '../../runtime/datasetResources.js';
 import type { DefineDatasetSpec } from '../../runtime/define/defineDataset.js';
+import { callerChangedAbort } from '../../runtime/lifetime.js';
+import { onCallerForgotten } from '../../runtime/viewChanges.js';
 import type { ViewResource } from '../../runtime/viewEngineOptions.js';
 import { ViewEngine, type RuntimeEnvironment } from '../../runtime/index.js';
 import type {
@@ -226,10 +228,24 @@ export function createWowViewApp(options: WowViewAppOptions): WowViewApp {
   };
 
   // One asking for all who call it, left by whoever's signal aborts, and
-  // asked again after one that failed (#9946).
+  // asked again after one that failed (#9946) or once the caller changed: the
+  // store in use and the datasets served are what one caller was told, so an
+  // asking that outlives theirs is called off rather than answered.
   const ready = askedOnce(async (): Promise<WowViewAppReady> => {
+    const { callerEpoch } = engine;
+    const requireCalling = () => {
+      if (engine.callerEpoch !== callerEpoch) throw callerChangedAbort();
+    };
     const { tier, capabilities } = await appStore.decide();
-    return { storeTier: tier, capabilities, ...(await refreshDatasets()) };
+    requireCalling();
+    const refreshed = await refreshDatasets();
+    requireCalling();
+    return { storeTier: tier, capabilities, ...refreshed };
+  });
+  onCallerForgotten(engine, () => {
+    ready.forget();
+    datasets?.forgetCaller();
+    rebuildBindings([]);
   });
 
   return {

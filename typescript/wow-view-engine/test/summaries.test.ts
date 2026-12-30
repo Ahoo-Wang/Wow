@@ -145,6 +145,83 @@ describe('SummaryCache', () => {
     });
   });
 
+  /**
+   * RT-03: a retry answers what its first attempt left, which may be older
+   * than what was read since. Revisions are opaque, so which is newer cannot
+   * be told: neither is written against, and the next command asks the store.
+   */
+  describe('a write that lands on a view read since', () => {
+    const at = (revision: string) => savedInstance({ id: 'one', revision });
+    const cached = async (revision: string) => {
+      const cache = new SummaryCache();
+      await listed(cache, [toSummary(at(revision))]);
+      return cache;
+    };
+
+    it.each([
+      ['the revision it was written from', '1'],
+      ['the revision it landed as', '2'],
+    ])('is remembered over %s', async (_, held) => {
+      const cache = await cached(held);
+      cache.note(at('2'), '1');
+      expect(cache.get('one')?.revision).toBe('2');
+    });
+
+    it('is remembered where nothing was known of the view', () => {
+      const cache = new SummaryCache();
+      cache.note(at('2'), '1');
+      expect(cache.get('one')?.revision).toBe('2');
+    });
+
+    it('leaves nothing to write against where the view had moved on', async () => {
+      const cache = await cached('9');
+      cache.note(at('2'), '1');
+      expect(cache.get('one')).toBeUndefined();
+      // Not known is not gone: its place in the preferences is kept.
+      expect(cache.gone('orders')).toBeUndefined();
+    });
+
+    it('still lists the view, as a listing out meanwhile read it, and remembers none of it', async () => {
+      const cache = await cached('9');
+      const page = deferred<{ stored: ViewInstanceSummary[] }>();
+      const listing = cache.listing('orders', [], () => page.promise);
+      cache.note(at('2'), '1');
+      const read = toSummary(at('9'));
+      page.resolve({ stored: [read] });
+
+      expect((await listing).items).toEqual([read]);
+      expect(cache.get('one')).toBeUndefined();
+    });
+
+    it('is known again by the next listing', async () => {
+      const cache = await cached('9');
+      cache.note(at('2'), '1');
+      await listed(cache, [toSummary(at('9'))]);
+      expect(cache.get('one')?.revision).toBe('9');
+    });
+
+    it.each([
+      ['deleted', (cache: SummaryCache) => cache.drop('one', 'orders'), 0],
+      ['written again', (cache: SummaryCache) => cache.note(at('3'), '9'), 1],
+    ])(
+      'is no longer in doubt once %s, for a listing out before either',
+      async (_, settle, count) => {
+        const cache = await cached('9');
+        const page = deferred<{ stored: ViewInstanceSummary[] }>();
+        const listing = cache.listing('orders', [], () => page.promise);
+        cache.note(at('2'), '1');
+        settle(cache);
+        page.resolve({ stored: [toSummary(at('9'))] });
+
+        const { items } = await listing;
+        expect(items).toHaveLength(count);
+        expect(items.map(item => item.revision)).toEqual(
+          count === 0 ? [] : ['3'],
+        );
+      },
+    );
+  });
+
   /** What a preferences write may leave out: only a view deleted through this engine. */
   describe('the views it knows are gone', () => {
     const one = toSummary(savedInstance({ id: 'one' }));

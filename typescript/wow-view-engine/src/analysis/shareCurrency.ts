@@ -27,7 +27,9 @@ import { measuredNumber } from '../model/values.js';
 import { isAdditiveMetric } from './additive.js';
 import { isPercentStacked, stacks } from './chartOptions.js';
 import { measuresExactText } from './chartRows.js';
+import { numericColumns, type AnalysisColumnView } from './columns.js';
 import { currenciesAcross, metricCurrencyUnit } from './currency.js';
+import { overlappingColumns, overlapRefusals } from './overlap.js';
 
 /**
  * What a chart that is a share of a whole cannot draw over these rows
@@ -47,12 +49,48 @@ import { currenciesAcross, metricCurrencyUnit } from './currency.js';
  *
  * Each says so with its family's `not-additive` code, the one a metric
  * that does not add raises at validation, here a warning about the rows.
+ *
+ * A stack split by groups that overlap, and a cumulative funnel over them,
+ * add one record up several times in any currency: refused beside these
+ * (`overlapRefusals`; `overlapping` holds the aliases, none when left out).
+ *
  * The one place the decision is made: the runtime says it beside the
  * result (`executeAnalysis`, `drawnResultIssues`), the projection shapes no
  * chart for it (`projectAnalysis`) and the hook draws the table in its
  * place (`useAnalysisResult`).
  */
 export function shareRefusals(
+  config: Pick<AnalysisViewConfig, 'metrics' | 'chart' | 'layout'>,
+  rows: readonly RecordData[],
+  numericMetrics?: Iterable<string>,
+  overlapping?: ReadonlySet<string>,
+): Issue[] {
+  return [
+    ...currencyRefusals(config, rows, numericMetrics),
+    ...overlapRefusals(config, overlapping),
+  ];
+}
+
+/** `shareRefusals` over a result on hand, read off its rows and columns. */
+export function viewRefusals(
+  config: Pick<AnalysisViewConfig, 'metrics' | 'chart' | 'layout'>,
+  view: {
+    rows: readonly RecordData[];
+    columns: readonly AnalysisColumnView[];
+    schema?: readonly AnalysisColumnView[];
+  },
+): Issue[] {
+  const columns = view.schema ?? view.columns;
+  return shareRefusals(
+    config,
+    view.rows,
+    numericColumns(columns),
+    overlappingColumns(columns),
+  );
+}
+
+/** The part of `shareRefusals` the rows' currencies decide. */
+function currencyRefusals(
   config: Pick<AnalysisViewConfig, 'metrics' | 'chart' | 'layout'>,
   rows: readonly RecordData[],
   numericMetrics?: Iterable<string>,
@@ -148,6 +186,7 @@ export const SHARE_REFUSAL_CODES: readonly string[] = [
   ...Object.values(WHOLE_CODES),
   'chart.themeRiver.not-additive',
   'chart.cartesian.percent-not-additive',
+  'chart.group.overlapping',
 ];
 
 function refusal(code: string, at: IssuePath, metric: string): Issue {

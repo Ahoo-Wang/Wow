@@ -28,6 +28,7 @@ import {
   type AnalysisColumnView,
 } from './columns.js';
 import { chartUnfit } from './fitCharts.js';
+import { overlappingColumns } from './overlap.js';
 
 /**
  * The chart drawn over the rows that ran (#8028). While the draft's groups
@@ -69,7 +70,7 @@ export function drawnUnfit(
   columns: readonly AnalysisColumnView[],
 ): string | null {
   return config.layout === 'chart'
-    ? chartUnfit(config, momentColumns(columns))
+    ? chartUnfit(config, momentColumns(columns), overlappingColumns(columns))
     : null;
 }
 

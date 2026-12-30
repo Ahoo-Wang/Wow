@@ -33,7 +33,7 @@ import type { ManagedViewRuntime, ViewRuntime } from './viewRuntimeTypes.js';
 import type { ViewChange } from './viewChanges.js';
 import { overwritePayload } from './commandChecks.js';
 import { requireSystemPanels, type ReferenceOf } from './publish.js';
-import { applyWriteEffect, writeKey } from './writeEffects.js';
+import { applyWriteEffect, meet, writeKeys } from './writeEffects.js';
 import {
   ViewCommandError,
   ViewWriteError,
@@ -67,8 +67,8 @@ export interface WriteLedgerHost {
   readonly store: ViewStore;
   /** Makes a write's request id; overridden in tests to keep them readable. */
   newRequestId?(): string;
-  /** Remembers the summary of an instance the store has just confirmed. */
-  noteInstance(instance: ViewInstance): void;
+  /** Remembers an instance the store told, written over revision `from`. */
+  noteInstance(instance: ViewInstance, from?: string): void;
   /** Forgets a deleted instance and closes every open view of it, `owner` first. */
   dropInstance(
     id: string,
@@ -117,8 +117,8 @@ export class WriteLedger {
    * the ledger (#8179).
    */
   private readonly settled = new Map<string, SettledWriteOutcome>();
-  /** Write targets with a request in flight; see `dispatch`. */
-  private readonly inFlight = new Set<string>();
+  /** What each request in flight contends for (`writeKeys`); see `replay`. */
+  private readonly inFlight = new Set<readonly string[]>();
   private readonly owners = new Map<string, ManagedViewRuntime>();
   /**
    * What each write was dispatched with, by `requestId`: a retry and an
@@ -319,13 +319,13 @@ export class WriteLedger {
     // instance and a runtime bound to only one of them. The idempotent
     // `requestId` cannot help, because each command mints its own: it dedupes
     // a retry of one write, not two writes that mean the same thing.
-    const key = writeKey(payload, runtime);
-    if (this.inFlight.has(key))
+    const keys = writeKeys(payload, runtime);
+    if ([...this.inFlight].some(held => meet(held, keys)))
       throw new ViewCommandError(
         issue('view.write.in-flight', [], { action: payload.action }),
       );
-    this.requireNoUnknownWrite(key, retryId);
-    this.inFlight.add(key);
+    this.requireNoUnknownWrite(keys, retryId);
+    this.inFlight.add(keys);
     const { calls } = this;
 
     try {
@@ -375,7 +375,7 @@ export class WriteLedger {
       this.settle(requestId, 'landed');
       return result;
     } finally {
-      if (this.calls === calls) this.inFlight.delete(key);
+      if (this.calls === calls) this.inFlight.delete(keys);
     }
   }
 
@@ -579,10 +579,10 @@ export class WriteLedger {
    * ends up as two instances, so a new intent waits; only the replay of the
    * unknown write itself, under its own `requestId`, goes through.
    */
-  private requireNoUnknownWrite(key: string, replayed?: string): void {
+  private requireNoUnknownWrite(keys: readonly string[], replayed?: string) {
     for (const [requestId, { kind, payload }] of this.writes) {
       if (requestId === replayed || kind !== 'unknown') continue;
-      if (writeKey(payload, this.owners.get(requestId)) !== key) continue;
+      if (!meet(writeKeys(payload, this.owners.get(requestId)), keys)) continue;
       const { action } = payload;
       // The id is the write to settle first, for who has only the refusal.
       throw new ViewCommandError(

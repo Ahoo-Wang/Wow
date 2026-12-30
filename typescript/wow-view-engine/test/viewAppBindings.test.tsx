@@ -94,6 +94,49 @@ describe("a WowViewApp's bindings under a ViewHost drawn before they exist", () 
     app.dispose();
   });
 
+  it('are only the host’s own once the caller changed, until the next one’s are read (G2-S2a-03)', async () => {
+    const own = bind('orders', { route: id => `/orders/${id}` });
+    const app = createWowViewApp({
+      fetcher: service(),
+      datasets: { route: (_dataset, id) => `/sales/${id}` },
+      bindings: [own],
+    });
+    const ids = () => app.bindings.map(binding => binding.definitionId);
+    await app.ready();
+    expect(ids()).toEqual(['retail.sales', 'orders']);
+    const told = vi.fn();
+    app.subscribeBindings?.(told);
+
+    app.engine.forgetCaller();
+
+    expect(ids()).toEqual(['orders']);
+    expect(app.datasets!.resources).toEqual([]);
+    expect(told).toHaveBeenCalledTimes(1);
+    expect((await app.ready()).datasets.map(({ id }) => id)).toEqual([
+      'retail.sales',
+    ]);
+    expect(ids()).toEqual(['retail.sales', 'orders']);
+    app.dispose();
+  });
+
+  it('are the next caller’s, not those a former one’s ready() was still reading', async () => {
+    const app = createWowViewApp({
+      fetcher: service(),
+      datasets: { route: (_dataset, id) => `/sales/${id}` },
+    });
+    const theirs = expect(app.ready()).rejects.toMatchObject({
+      name: 'AbortError',
+    });
+
+    app.engine.forgetCaller();
+
+    await theirs;
+    expect(app.bindings).toEqual([]);
+    await app.ready();
+    expect(app.bindings).toHaveLength(1);
+    app.dispose();
+  });
+
   it('route each dataset by its resource, and leave one the host bound itself as the host bound it', async () => {
     const options = {
       fetcher: service(),

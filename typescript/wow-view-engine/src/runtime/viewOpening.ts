@@ -30,6 +30,7 @@ import type { ViewStore } from '../store/ViewStore.js';
 import type { SourceCapabilities } from './capabilities.js';
 import { DashboardViewRuntime } from './dashboardRuntime.js';
 import type { DefinitionRegistry } from './definitions.js';
+import { waitedBy, type Lifetime } from './lifetime.js';
 import type { OpenRuntimes } from './openRuntimes.js';
 import type { RuntimeFactory, RuntimeIdentity } from './runtimeFactory.js';
 import type { TabMemory } from './tabMemory.js';
@@ -45,6 +46,8 @@ import type {
 /** What `ViewOpening` opens with: the engine's own parts, as they are. */
 export interface ViewOpeningParts {
   readonly store: ViewStore;
+  /** Who is asking: an open on its way for an earlier one is dropped. */
+  readonly caller: Lifetime;
   readonly registry: DefinitionRegistry;
   readonly capabilities: SourceCapabilities;
   readonly tabs: TabMemory;
@@ -63,7 +66,16 @@ export class ViewOpening {
     options: OpenOptions = {},
   ): Promise<AnyViewRuntime> {
     const { signal } = options;
-    const read = await this.readInstance(instanceId, signal);
+    // Who asked, taken before the first wait: each wait below is left once
+    // another is asking, or the engine is disposed, whether or not the opener
+    // gave a signal of its own, and what comes back for them lands in nothing.
+    const span = this.parts.caller.signal;
+    const requireWanted = () => {
+      signal?.throwIfAborted();
+      span.throwIfAborted();
+    };
+    const read = await waitedBy(this.readInstance(instanceId, signal), span);
+    requireWanted();
     this.parts.noteSeen?.(read.definitionId, read.id);
     const instance = this.parts.registry.ofDefinition(
       read,
@@ -71,12 +83,15 @@ export class ViewOpening {
     );
     // What its sources admit is read before the first query, so that query
     // already goes out narrowed.
-    await this.parts.capabilities.prepareFor(instance);
-    signal?.throwIfAborted();
+    await waitedBy(this.parts.capabilities.prepareFor(instance), span);
+    requireWanted();
     // A dashboard opens on its tab rather than on its first and then there:
     // only the tab on screen runs, so where it starts is what is asked.
-    const tab = await this.parts.tabs.opensOn(instance, options.tab);
-    signal?.throwIfAborted();
+    const tab = await waitedBy(
+      this.parts.tabs.opensOn(instance, options.tab),
+      span,
+    );
+    requireWanted();
     const runtime = this.attach(instance, options.scopeFilter ?? null);
     // A dashboard is judged against the instances it references, so it waits
     // for them before its first apply rather than opening into empty frames —
@@ -84,20 +99,16 @@ export class ViewOpening {
     if (runtime instanceof DashboardViewRuntime)
       try {
         runtime.opensOn(tab, options.filters, options.held);
-        await runtime.ready();
+        await waitedBy(runtime.ready(), span);
+        requireWanted();
       } catch (error) {
         // `attach` already registered it, and a dashboard may have children
-        // querying by now. Nobody is handed a runtime that failed to open,
-        // so nobody could close one: it is dropped here instead of leaking.
+        // querying by now. Nobody is handed a runtime that failed to open, or
+        // that was asked for no more while it opened, so nobody could close
+        // one: it is dropped here instead of leaking.
         this.parts.runtimes.forget(runtime);
         throw error;
       }
-    // Asked for no more while it opened: nobody holds it, so nobody would
-    // close it.
-    if (signal?.aborted) {
-      this.parts.runtimes.forget(runtime);
-      signal.throwIfAborted();
-    }
     runtime.apply();
     return runtime as AnyViewRuntime;
   }

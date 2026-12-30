@@ -100,6 +100,7 @@ export const executionFailed = defineView(executionFailedDescriptor, {
 数据集（宽表、企业仓库里的表）在运行时发布，不随应用发版。要它也先写一份定义、再发版，数据集的运行时发布就没有意义。所以对数据集，「定义是代码」放宽为**定义从描述符派生**；聚合照旧。
 
 - **`defineDataset(descriptor, { id, source, title })`** 是 **defineView** 的一种写法：`fields` 是描述符记录层的每个字段，按描述符的次序；口径取字段的 `description`，没有时取路径。数据集的声明本身就是选过的字段（没有声明的列不暴露），所以这里「全列」不违反 Q1。其余与 **defineView** 相同：敏感的自动退出分析，能力随当下的描述符，`rowKey` 取描述符的身份字段，没有身份字段的数据集只能分页。结果是一份普通的定义，准入照常判它。
+- **派生的定义自带的视图**（`runtime/define/defaultDatasetViews.ts` 的 `synthesizeDefaultDatasetViews`）：概览量的是描述符 `metrics` 里第一个视图说得全的 KPI。KPI 自己带条件（「已支付订单数」）时，条件随它进视图；有一处换不成筛选树、或准入不收的，跳过这个 KPI 看下一个（`semanticFilter.ts` 的 `filterExpressionToTree`）——少了条件的数顶着原来的名字，是错的数。维度与指标的别名取自数据集的命名，不合规则的（含点、保留前缀或后缀、两者同名）换成合规则的（`admittedAlias`），不让概览因名字打不开。（见 test/semanticFilter.test.ts、test/defaultDatasetViews.test.ts）
 - **`engine.register({ definition, source })`** 在运行时加入一份资源，同 id 的整份替换：与构造时一样准入、一样经 `onIssue` 报问题；替换后新打开的视图用新定义，已经打开的用旧的，直到重开。宿主读数据集目录（`GET /dataset`）、取每个数据集的描述符、逐个登记，`source` 就是 wow-client 的 `DatasetQueryClient`。
 - **不在打开路径上异步解析**：已存的视图引用一个宿主还没登记的数据集时，按「定义不在」报（`view.definition.not-found`），与拼错的 id 同一条路。打开路径因此保持同步，宿主决定什么时候读目录。
 - **`engine.unregister(id)`** 移除一份资源（[D85](decisions.md)）：已经打开的视图照常读完，再打开报「定义不在」。

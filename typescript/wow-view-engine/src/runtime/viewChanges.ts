@@ -117,6 +117,33 @@ export function subscribeDefinitions(engine: object, listener: () => void) {
   };
 }
 
+/**
+ * Who holds something of their own for the caller an engine asks for, by
+ * engine: what an app put together around one keeps (`createWowViewApp`), which
+ * the engine cannot reach. Kept beside the engine rather than among its
+ * `subscribe` listeners, so it outlives `dispose()`: an app React StrictMode
+ * disposes and uses again still forgets its caller.
+ */
+const callerFeeds = new WeakMap<object, Set<() => void>>();
+
+/** Runs `listener` whenever `engine` forgets its caller; answers the way to stop. */
+export function onCallerForgotten(
+  engine: object,
+  listener: () => void,
+): () => void {
+  const listeners = callerFeeds.get(engine) ?? new Set();
+  callerFeeds.set(engine, listeners);
+  listeners.add(listener);
+  return () => {
+    listeners.delete(listener);
+  };
+}
+
+/** Says that `engine` forgot its caller, once it has (`ViewEngine.forgetCaller`). */
+export function tellCallerForgotten(engine: object): void {
+  for (const listener of [...(callerFeeds.get(engine) ?? [])]) listener();
+}
+
 export function registeredDefinitions(engine: {
   readonly definitions: ReadonlyMap<string, ViewDefinition>;
 }): readonly ViewDefinition[] {

@@ -37,7 +37,7 @@ export const chartReadingMessages = {
   'label.chart.gap.holes':
     'the time axis has gaps no one can put a number on, so the line would be wrong.',
   'label.chart.gap.not-additive':
-    'the line adds up its numbers, and these do not add: they are not counts or sums, or they are amounts in different currencies.',
+    'the line adds up its numbers, and these do not add: they are not counts or sums, they are amounts in different currencies, or one record counts in several of them.',
   'label.chart.gap.negative':
     'some groups are negative, so a running share of the whole does not hold.',
   'label.chart.gap.too-few': 'there are too few points to compute it.',

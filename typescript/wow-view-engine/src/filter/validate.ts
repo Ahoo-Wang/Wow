@@ -379,6 +379,7 @@ function walkShape(
  * is wrong rather than unfilled — an unknown field, an unregistered kind, an
  * operator the field does not offer — is not blank, because forgiving it here
  * would hide the finding `validateFilter` owes.
+ * @experimental
  */
 export function isBlankFilter(
   fields: readonly FieldDefinition[],

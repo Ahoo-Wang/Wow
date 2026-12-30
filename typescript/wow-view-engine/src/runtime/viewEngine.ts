@@ -54,8 +54,10 @@ import {
   clearDefinitions,
   initDefinitions,
   notifyDefinitions,
+  tellCallerForgotten,
   type ViewChangeListener,
 } from './viewChanges.js';
+import { callerChangedAbort } from './lifetime.js';
 import { resolveDefault } from './preferences.js';
 import type { RecordAction } from './actions.js';
 import { publishCopy } from './publish.js';
@@ -563,25 +565,29 @@ export class ViewEngine {
    * — another user signs in, the reader switches space — calls it at the
    * change, and draws its views anew (a `key` of the caller on each surface):
    * an open view holds the rows it read until it is closed. What is on its
-   * way for the earlier caller lands in nothing, and a command of theirs that
-   * has sent nothing yet is refused (`view.write.caller-changed`). A write
-   * already sent is the store's to answer, so the same caller back at once
-   * may read a list older than it.
+   * way for the earlier caller lands in nothing — a view opening, an export
+   * or a record read is called off — and a command of theirs that has sent
+   * nothing yet is refused (`view.write.caller-changed`). A write already
+   * sent is the store's to answer, so the same caller back at once may read
+   * a list older than it.
    */
   forgetCaller(): void {
     this._callerEpoch += 1;
+    this.internals.caller.renew(callerChangedAbort());
     this.runner.cancelAll();
     this.internals.ledger.forget();
     this.internals.tabs.forget();
     this.internals.preferenceCommands.forget();
     this.internals.preferenceCache.forget();
     this.internals.summaries.forget();
-    this.labels.forget(new DOMException('The caller changed.', 'AbortError'));
+    this.labels.forget(callerChangedAbort());
     this.capabilities.forgetCaller();
     this.store.forgetCaller?.();
+    tellCallerForgotten(this);
   }
 
   dispose(): void {
+    this.internals.caller.renew(callerChangedAbort());
     this.internals.runtimes.disposeAll();
     this.runner.cancelAll();
     this.capabilities.dispose();

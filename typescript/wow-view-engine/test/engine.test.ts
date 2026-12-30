@@ -979,7 +979,7 @@ describe('ViewEngine with one instance open twice', () => {
     const second = await engine.open('orders-1');
     second.edit({ pageSize: 40 });
     vi.spyOn(store, 'save').mockRejectedValueOnce(
-      new ViewStoreError('UNAVAILABLE', 'timeout'),
+      new ViewStoreError('INVALID', 'refused'),
     );
     await failedWrite(engine.save(second));
 
@@ -987,9 +987,9 @@ describe('ViewEngine with one instance open twice', () => {
     await engine.save(first);
 
     // The baseline moved under the second view, but its own write is still
-    // unknown, and still its own to retry or abandon.
+    // refused, and still its own to retry or abandon.
     expect(second.getSnapshot().saved?.revision).toBe('2');
-    expect(second.getSnapshot().write?.kind).toBe('unknown');
+    expect(second.getSnapshot().write?.kind).toBe('rejected');
     expect(engine.pendingWrites().size).toBe(1);
     // The retry carries the revision it was sent with, which is stale now.
     const retried = await engine.retryWrite(second).catch(e => e);

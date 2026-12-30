@@ -20,7 +20,9 @@ import {
 import { sourceIssue } from '../runtime/failure/issues.js';
 import { reportViewFailure } from '../runtime/failure/failures.js';
 import { toIssue } from '../runtime/failure/issues.js';
+import { shownFreshness } from '../runtime/freshness.js';
 import { Generations, type Ticket } from '../runtime/generations.js';
+import type { ReadFreshness } from '../runtime/source.js';
 import type { RecordTableController } from './useRecordTable.js';
 
 /** The one operation an export window runs at a time: the fetch of every row. */
@@ -88,6 +90,12 @@ export interface RecordExportOutcome {
   changed?: boolean;
   /** How many rows matched in all, where the source reports a total. */
   total?: number;
+  /**
+   * How fresh the rows in the file are (`ExportedRows.freshness`), and for the
+   * picked rows how fresh the result they were picked from was. Left out where
+   * nobody can say, as where no page was read.
+   */
+  freshness?: ReadFreshness;
 }
 
 /**
@@ -316,6 +324,7 @@ export function useRecordExport(
             capped: result.capped,
             ...(result.changed ? { changed: true } : {}),
             ...(total === null ? {} : { total }),
+            ...(result.freshness ? { freshness: result.freshness } : {}),
           },
           fileName,
         );
@@ -346,12 +355,20 @@ export function useRecordExport(
           return fetchAll(ticket, runtime, counted, fileName);
         const picked = table.selectedRows;
         // Nothing is fetched for this one — the rows are the result on
-        // screen — so `running` is set only for as long as delivery takes.
+        // screen — so `running` is set only for as long as delivery takes,
+        // and the file is as fresh as that result is now, whatever a refresh
+        // brings while it is made.
+        const freshness = shownFreshness(runtime.getSnapshot().result?.data);
         settle({ ...IDLE, running: extent });
         return hand(
           ticket,
           picked.map(row => row.data),
-          { extent, rows: picked.length, capped: false },
+          {
+            extent,
+            rows: picked.length,
+            capped: false,
+            ...(freshness ? { freshness } : {}),
+          },
           fileName,
         );
       });

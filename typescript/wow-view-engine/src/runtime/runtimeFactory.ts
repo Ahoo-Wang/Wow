@@ -48,6 +48,7 @@ import { watchActionReads } from './actionReads.js';
 import type {
   ManagedViewRuntime,
   RuntimeCapabilities,
+  ViewRuntimeOptions,
 } from './viewRuntimeTypes.js';
 import {
   DashboardViewRuntime,
@@ -56,6 +57,7 @@ import {
 } from './dashboardRuntime.js';
 import type { DefinitionRegistry } from './definitions.js';
 import type { SourceCapabilities } from './capabilities.js';
+import type { Lifetime } from './lifetime.js';
 import { readConfig, readSaved } from './storedConfig.js';
 import { ValueCandidateSources } from './valueCandidates.js';
 import { ViewCommandError } from './write.js';
@@ -91,6 +93,8 @@ interface RuntimeFactoryHost {
    * action's rule that read a field its rows did not fetch (`actionReads.ts`).
    */
   report?(found: Issue): void;
+  /** Who is asking: what a view reads beside its query is theirs alone. */
+  readonly caller?: Lifetime;
 }
 
 /** The queries one panel may ask at once; see `RuntimeFactory.holdRoom`. */
@@ -137,23 +141,31 @@ export class RuntimeFactory {
 
     const effective = this.host.capabilities.effective(definition);
     const kinds = this.host.kinds;
+    return this.dataRuntime({
+      id: this.newRuntimeId(),
+      definition: effective.definition,
+      config: readConfig(config, effective.definition, kinds),
+      title: identity.title,
+      scope: identity.scope,
+      saved: readSaved(identity.saved, effective.definition, kinds),
+      kinds,
+      limits: effective.limits,
+      environment: this.host.environment,
+      source: this.host.resolveSource(definition.source),
+      runner: this.host.runner,
+      labels: this.host.labels,
+      scopeFilter,
+      capabilities: this.follow(definition),
+    });
+  }
+
+  /** A data view's runtime, under the caller of the moment, and watched. */
+  private dataRuntime(
+    options: ViewRuntimeOptions<DataViewConfig>,
+  ): DataViewRuntime {
+    const { caller } = this.host;
     return this.watched(
-      dataViewRuntime({
-        id: this.newRuntimeId(),
-        definition: effective.definition,
-        config: readConfig(config, effective.definition, kinds),
-        title: identity.title,
-        scope: identity.scope,
-        saved: readSaved(identity.saved, effective.definition, kinds),
-        kinds,
-        limits: effective.limits,
-        environment: this.host.environment,
-        source: this.host.resolveSource(definition.source),
-        runner: this.host.runner,
-        labels: this.host.labels,
-        scopeFilter,
-        capabilities: this.follow(definition),
-      }),
+      dataViewRuntime(options, caller && (() => caller.signal)),
     );
   }
 
@@ -310,25 +322,23 @@ export class RuntimeFactory {
     scopeFilter: FilterTree | null,
   ) => {
     const { instance, definition } = view;
-    return this.watched(
-      dataViewRuntime({
-        id: this.newRuntimeId(),
-        definition,
-        config: readConfig(view.config, definition, this.host.kinds),
-        title: view.title,
-        scope: view.scope,
-        saved: readSaved(instance, definition, this.host.kinds),
-        kinds: this.host.kinds,
-        limits: this.host.capabilities.effective(definition).limits,
-        environment: this.host.environment,
-        source: this.host.resolveSource(definition.source),
-        runner: this.host.runner,
-        labels: this.host.labels,
-        scopeFilter,
-        autoRefresh: false,
-        capabilities: this.follow(definition),
-      }),
-    );
+    return this.dataRuntime({
+      id: this.newRuntimeId(),
+      definition,
+      config: readConfig(view.config, definition, this.host.kinds),
+      title: view.title,
+      scope: view.scope,
+      saved: readSaved(instance, definition, this.host.kinds),
+      kinds: this.host.kinds,
+      limits: this.host.capabilities.effective(definition).limits,
+      environment: this.host.environment,
+      source: this.host.resolveSource(definition.source),
+      runner: this.host.runner,
+      labels: this.host.labels,
+      scopeFilter,
+      autoRefresh: false,
+      capabilities: this.follow(definition),
+    });
   };
 
   /**

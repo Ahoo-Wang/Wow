@@ -24,7 +24,8 @@ import { shareRefusals } from './shareCurrency.js';
 
 /**
  * The chart data when the layout is `'chart'`, the shape fits (`chartUnfit`),
- * and no share adds up rows in different currencies (`shareRefusals`).
+ * and the chart adds up no rows in different currencies and no groups that
+ * overlap (`shareRefusals`); `context.overlapping` names those groups.
  */
 export function projectedChart(
   config: AnalysisViewConfig,
@@ -42,10 +43,12 @@ export function projectedChart(
   numericMetrics: ReadonlySet<string>,
   context: ShapeContext,
 ): { chart?: ChartData } {
+  const { overlapping } = context;
+  const moments = momentMetrics(config.metrics, byName);
   if (
     config.layout !== 'chart' ||
-    chartUnfit(config, momentMetrics(config.metrics, byName)) !== null ||
-    shareRefusals(config, cut.rows, numericMetrics).length > 0
+    chartUnfit(config, moments, overlapping) !== null ||
+    shareRefusals(config, cut.rows, numericMetrics, overlapping).length > 0
   ) {
     return {};
   }

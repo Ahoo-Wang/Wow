@@ -32,6 +32,7 @@ export const chartIssuesZhCN = {
   'chart.fit.not-steps': '这个维度的值是并列的类目，不是先后的步骤',
   'chart.fit.needs-additive': '要记录数或总和',
   'chart.fit.needs-share': '占比只对可加的指标成立',
+  'chart.fit.overlapping-groups': '一条记录可能算进好几组，各组拼不成整体',
   'chart.fit.needs-five-numbers': '要同一字段的最小值、三个百分位与最大值',
   'chart.fit.needs-date': '要一个日期维度',
   'chart.fit.needs-ohlc': '要同一字段的期初值、最大值、最小值与期末值',
@@ -55,6 +56,8 @@ export const chartIssuesZhCN = {
     '漏斗要一个可累加的指标（记录数或总和），「{metric}」不是。',
   'chart.funnel.stages-need-category':
     '漏斗的阶段取自类别维度，日期与数值区间不行。',
+  'chart.group.overlapping':
+    '一条记录的「{alias}」有几个值，就算进几组；把各组加起来，同一条记录会算好几遍。',
   'chart.group.unconsumed': '图表没有用上维度「{alias}」。',
   'chart.group.unknown': '图表用到了一个这个分析没有的维度。',
   'chart.heatmap.same-axes': '热力图需要两个不同的轴。',

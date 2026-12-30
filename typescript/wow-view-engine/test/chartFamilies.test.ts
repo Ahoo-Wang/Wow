@@ -300,6 +300,66 @@ describe('chartFamilies', () => {
   });
 
   /**
+   * A dimension over a list field puts one record in several groups, so a
+   * chart that adds its groups up is offered over none (BI-01) — and refused
+   * by admission just where the picker greys it, with the same reason.
+   */
+  it('one rule, over groups that overlap', () => {
+    const drift: string[] = [];
+    const greyed = new Set<ChartType>();
+    for (const groups of GROUPS)
+      for (const metrics of METRICS)
+        for (const alias of groups.map(group => group.alias)) {
+          const overlapping = new Set([alias]);
+          const rows = rowsOf(groups, ['a', 'b']);
+          const shape = { groups, metrics, moments: MOMENTS, rows };
+          const apart = fitCharts(shape);
+          const fits = fitCharts({ ...shape, overlapping });
+          for (const type of CHART_TYPES) {
+            const chart = drawn(type, groups, metrics, rows);
+            const errors = validateChart(
+              analysisConfig({
+                groups,
+                metrics: metrics as [AnalysisMetric, ...AnalysisMetric[]],
+                chart,
+              }),
+              MOMENTS,
+              { overlapping },
+            ).filter(issue => issue.severity === 'error');
+            const draws =
+              chart.type === type && errors.length === 0 && measures(chart);
+            const { available, reason, recommended } = fits[type];
+            if (reason === 'chart.fit.overlapping-groups') greyed.add(type);
+            if (
+              draws !== available ||
+              (recommended && !available) ||
+              // Overlap only ever takes a chart away, and says it did.
+              (apart[type].available && !available) !==
+                (reason === 'chart.fit.overlapping-groups')
+            )
+              drift.push(
+                `${groups.map(group => group.alias).join('+')} (${alias}) × ${metrics
+                  .map(metric => metric.alias)
+                  .join(
+                    '+',
+                  )} → ${type}: offered ${available} (${reason}), draws ${draws}`,
+              );
+          }
+        }
+    expect(drift).toEqual([]);
+    expect([...greyed].sort()).toEqual([
+      'metric',
+      'pie',
+      'sankey',
+      'sunburst',
+      'themeRiver',
+      'tree',
+      'treemap',
+      'waterfall',
+    ]);
+  });
+
+  /**
    * Before anything ran there are no rows: a saved chart that is refused
    * runs nothing, and picking a type is how it is repaired. The picker then
    * reads the draft's shape and the stages its chart already names, and a

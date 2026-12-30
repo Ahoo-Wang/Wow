@@ -25,6 +25,7 @@ import {
   probeRemoteViewStoreCapabilities,
   ViewStoreError,
   type CapabilityAwareViewStore,
+  type ReadOptions,
   type ViewStore,
   type ViewStoreCapabilitiesSnapshot,
 } from '../src/index.js';
@@ -35,7 +36,12 @@ import {
   type WowViewAppStoreOption,
 } from '../src/ui/index.js';
 import { useViewList } from '../src/react/index.js';
-import { ordersDefinition, recordConfig } from './fixtures.js';
+import {
+  deferred,
+  nextTask,
+  ordersDefinition,
+  recordConfig,
+} from './fixtures.js';
 
 const apps: WowViewApp[] = [];
 afterEach(() => {
@@ -578,6 +584,191 @@ describe('forgetCaller()', () => {
         false,
       );
     }
+  });
+
+  it('clears decided capabilities, permissions, absent, and ready() memoization on forgetCaller() (G2-S2a-03)', async () => {
+    for (const mode of ['given', 'auto'] as const) {
+      const capabilities = vi.fn(says());
+      const { remote } = await server(capabilities);
+      const { app } = appOver(mode === 'given' ? remote : auto(remote));
+
+      await app.ready();
+      expect(app.engine.permissions('orders').createPersonal).toBe(true);
+      expect(capabilities).toHaveBeenCalledTimes(1);
+
+      app.engine.forgetCaller();
+
+      // Permissions reset to undecided until re-probed for the next caller.
+      expect(app.engine.permissions('orders').createPersonal).toBe(false);
+
+      // Next ready() re-probes capabilities rather than returning memoized result.
+      await app.ready();
+      expect(capabilities).toHaveBeenCalledTimes(2);
+    }
+  });
+
+  describe.each(BOTH)('over a server’s store, %s', (_how, as) => {
+    /** A server that keeps the first caller waiting for what it allows. */
+    async function slowServer() {
+      const held = deferred<ViewStoreCapabilitiesSnapshot>();
+      const signals: (AbortSignal | undefined)[] = [];
+      const capabilities = vi.fn(async (options?: ReadOptions) => {
+        signals.push(options?.signal);
+        return signals.length === 1 ? held.promise : CAPABILITIES;
+      });
+      const forgetCaller = vi.fn();
+      const made = await server(capabilities, { forgetCaller });
+      return { ...made, held, signals, capabilities, forgetCaller };
+    }
+
+    it('never sends the write a former caller was waiting to make', async () => {
+      const { remote, titles, held, capabilities } = await slowServer();
+      const { app } = appOver(as(remote));
+      const theirs = app.engine.store.create(view('Theirs', 'personal'), {
+        requestId: 'r1',
+      });
+      const refused = expect(theirs).rejects.toMatchObject({
+        name: 'AbortError',
+      });
+
+      app.engine.forgetCaller();
+      const next = app.engine.store.create(view('Next', 'personal'), {
+        requestId: 'r2',
+      });
+      // What the server let the former one do comes after all, to nobody.
+      held.resolve(CAPABILITIES);
+
+      await refused;
+      await next;
+      expect(await titles()).toEqual(['Mine', 'Next', 'Ours']);
+      expect(capabilities).toHaveBeenCalledTimes(2);
+    });
+
+    it('never sends a write whose permission came just before the change', async () => {
+      const { remote, titles, held } = await slowServer();
+      const { app } = appOver(as(remote));
+      const theirs = app.engine.store.create(view('Theirs', 'personal'), {
+        requestId: 'r1',
+      });
+      const refused = expect(theirs).rejects.toMatchObject({
+        name: 'AbortError',
+      });
+
+      held.resolve(CAPABILITIES);
+      app.engine.forgetCaller();
+
+      await refused;
+      expect(await titles()).toEqual(['Mine', 'Ours']);
+    });
+
+    it('calls the question on its way off, and tells the store once', async () => {
+      const { remote, signals, forgetCaller } = await slowServer();
+      const { app } = appOver(as(remote));
+      const asked = expect(app.ready()).rejects.toMatchObject({
+        name: 'AbortError',
+      });
+      await nextTask();
+      expect(signals).toHaveLength(1);
+
+      app.engine.forgetCaller();
+
+      await asked;
+      expect(signals[0]?.aborted).toBe(true);
+      expect(forgetCaller).toHaveBeenCalledTimes(1);
+      // The next caller's own question is another.
+      expect((await app.ready()).storeTier).toBe('remote');
+      expect(signals[1]?.aborted).toBe(false);
+    });
+
+    it('tells the store before anything was asked of it', async () => {
+      const { remote, capabilities, forgetCaller } = await slowServer();
+      const { app } = appOver(as(remote));
+
+      app.engine.forgetCaller();
+
+      expect(forgetCaller).toHaveBeenCalledTimes(1);
+      expect(capabilities).not.toHaveBeenCalled();
+    });
+
+    it('goes on for an engine disposed and used again', async () => {
+      const capabilities = says();
+      const { remote } = await server(capabilities);
+      const { app } = appOver(as(remote));
+      await app.ready();
+
+      app.engine.dispose();
+      app.engine.forgetCaller();
+
+      expect((await app.ready()).storeTier).toBe('remote');
+      expect(capabilities).toHaveBeenCalledTimes(2);
+    });
+  });
+
+  it('asks a given store again that had none for the last caller', async () => {
+    const capabilities = says().mockResolvedValueOnce({
+      ...CAPABILITIES,
+      available: false,
+    });
+    const { remote } = await server(capabilities);
+    const { app } = appOver(remote);
+    await expect(app.engine.store.list('orders')).rejects.toMatchObject({
+      code: 'UNAVAILABLE',
+    });
+
+    app.engine.forgetCaller();
+
+    expect((await app.engine.store.list('orders')).items).toHaveLength(2);
+  });
+
+  it('chooses again by auto: the browser for one caller, the server for the next', async () => {
+    const capabilities = says().mockResolvedValueOnce({
+      ...CAPABILITIES,
+      available: false,
+    });
+    const { remote } = await server(capabilities);
+    const { app } = appOver({ kind: 'auto', remote, ...browser().options });
+    expect((await app.ready()).storeTier).toBe('local');
+    expect(app.engine.store.local).toBe(true);
+
+    app.engine.forgetCaller();
+
+    // Which one it is for them is not known until it is asked.
+    expect(app.engine.store.local).toBeUndefined();
+    expect((await app.ready()).storeTier).toBe('remote');
+    expect(app.engine.store.local).toBeUndefined();
+  });
+
+  it('keeps one browser store for the app, however many callers come', async () => {
+    const { remote } = await server(says({ available: false }));
+    const { options } = browser();
+    const events = { addEventListener: vi.fn(), removeEventListener: vi.fn() };
+    const { app } = appOver({ kind: 'auto', remote, ...options, events });
+    await app.engine.store.create(view('Kept', 'personal'), {
+      requestId: 'r1',
+    });
+
+    app.engine.forgetCaller();
+
+    // Told apart by `callerKey`, as every browser store is.
+    const { items } = await app.engine.store.list('orders');
+    expect(items.map(item => item.title)).toEqual(['Kept']);
+    expect(events.addEventListener).toHaveBeenCalledTimes(1);
+    app.dispose();
+    expect(events.removeEventListener).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps nothing in memory for the next caller', async () => {
+    const { remote } = await server(says({ available: false }));
+    const { app } = appOver({ kind: 'auto', remote, fallback: 'ephemeral' });
+    await app.engine.store.create(view('Theirs', 'personal'), {
+      requestId: 'r1',
+    });
+    expect((await app.engine.store.list('orders')).items).toHaveLength(1);
+
+    app.engine.forgetCaller();
+
+    expect((await app.engine.store.list('orders')).items).toEqual([]);
+    expect((await app.ready()).storeTier).toBe('ephemeral');
   });
 });
 

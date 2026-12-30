@@ -28,7 +28,11 @@ import {
 } from '../model/index.js';
 import { inCurrency, joinCurrencies } from '../model/currency.js';
 import type { FieldKindRegistry } from '../filter/index.js';
-import { analysisScope, type AnalysisScope } from './capability.js';
+import {
+  analysisScope,
+  groupFieldsOfScope,
+  type AnalysisScope,
+} from './capability.js';
 import { companionsReading } from './currency.js';
 import {
   metricReader,
@@ -47,6 +51,7 @@ import {
 import type { ChartData, ShapeContext } from './chart.js';
 import { projectedChart } from './projectedChart.js';
 import { chartUnfit } from './fitCharts.js';
+import { overlappingGroups } from './overlap.js';
 import {
   formulaFormat,
   metricFieldOf,
@@ -310,6 +315,7 @@ export function projectAnalysis(
   const groups = new Map<string, AnalysisGroup>(
     config.groups.map(group => [group.alias, group]),
   );
+  const overlapping = overlappingGroups(config.groups, groupFields);
   // The columns whose values are the field's own: a dimension's keys, and a
   // metric that is one of the field's values (`readsAsItsField`) — the
   // latest of a datetime is a datetime, not an epoch in milliseconds.
@@ -451,6 +457,7 @@ export function projectAnalysis(
           : {}),
         ...bucketOf(groups.get(alias)),
         ...(groups.has(alias) ? ongoingOf(alias) : {}),
+        ...(overlapping.has(alias) ? { overlapping: true as const } : {}),
         // What its number is a quantity of: the unit its format declares,
         // or the field itself where none is (`metricMeasure`).
         ...(metric
@@ -488,7 +495,7 @@ export function projectAnalysis(
       byName,
       groupFields,
       numericMetrics,
-      context,
+      { ...context, overlapping },
     ),
   };
 }
@@ -526,12 +533,21 @@ export function chartAsTable(
   definition: DataViewDefinition,
   config: AnalysisViewConfig,
 ): boolean {
-  return (
-    config.layout === 'chart' &&
-    chartUnfit(
-      config,
-      momentMetrics(config.metrics, scopeOf(definition, config).fields),
-    ) !== null
+  if (config.layout !== 'chart') return false;
+  const { fields, groupFields } = scopeFieldMaps(definition, config);
+  const moments = momentMetrics(config.metrics, fields);
+  const overlapping = overlappingGroups(config.groups, groupFields);
+  return chartUnfit(config, moments, overlapping) !== null;
+}
+
+/** `overlappingGroups` over the definition's analysis scope for `config`. */
+export function overlappingOf(
+  definition: DataViewDefinition,
+  config: Pick<AnalysisViewConfig, 'groups' | 'elements'>,
+): ReadonlySet<string> {
+  return overlappingGroups(
+    config.groups,
+    groupFieldsOfScope(scopeOf(definition, config)),
   );
 }
 
@@ -548,7 +564,7 @@ function scopeFieldMaps(
 
 function scopeOf(
   definition: DataViewDefinition,
-  config: AnalysisViewConfig,
+  config: Pick<AnalysisViewConfig, 'elements'>,
 ): AnalysisScope {
   const capability = definition.analysis;
   if (!capability)
@@ -556,20 +572,4 @@ function scopeOf(
       `Definition ${definition.id} declares no analysis capability`,
     );
   return analysisScope(definition, capability, config);
-}
-
-/**
- * Fields a dimension may name while elements are expanded (D92, #10779):
- * the innermost element's fields plus the root record's fields under names the
- * element does not hold, as `drilledFields` does. Metrics still read
- * `scope.fields` only.
- */
-function groupFieldsOfScope(
-  scope: AnalysisScope,
-): ReadonlyMap<string, FieldDefinition> {
-  if (scope.elements.length === 0) return scope.fields;
-  const fields = new Map(scope.fields);
-  for (const field of scope.rootFields)
-    if (!fields.has(field.name)) fields.set(field.name, field);
-  return fields;
 }

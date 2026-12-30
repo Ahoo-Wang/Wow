@@ -188,6 +188,12 @@ export interface AnalysisColumnView {
    * (`AnalysisCapability.metricSort`); absent otherwise.
    */
   sortable?: false;
+  /**
+   * For a group over a list field: a record counts in as many groups as it
+   * holds values, so the groups' numbers compare but do not add up to the
+   * whole. Absent where each record is in one group.
+   */
+  overlapping?: true;
 }
 
 /**
@@ -354,8 +360,10 @@ export function isEstimatedMetric(
 /**
  * Each metric of money in a currency each record holds, by alias, with the
  * companions telling its currency: its own, or for a derived metric, those
- * of the metrics it is computed from (`derivedOperands`). A derived metric
- * is written in that currency only where its format says it is money.
+ * of the metrics it is computed from (`derivedOperands`). It is written in
+ * that currency only where its number is an amount in it: not a variance or
+ * an amount times an amount (`RowMoney.power`), and a derived metric only
+ * where its format says it is money.
  */
 export function metricCurrencies(
   definition: DataViewDefinition,
@@ -364,7 +372,9 @@ export function metricCurrencies(
   const { companions } = currencyCompanions(definition, config);
   if (companions.length === 0) return new Map();
   const own = new Map(companions.map(found => [found.metric, found]));
-  const money = new Set(own.keys());
+  const money = new Set(
+    companions.filter(found => found.power === 1).map(found => found.metric),
+  );
   const byAlias = new Map(config.metrics.map(metric => [metric.alias, metric]));
   const found = new Map<string, ColumnCurrency>();
   for (const metric of config.metrics) {
@@ -379,10 +389,10 @@ export function metricCurrencies(
       companions: told,
       writes:
         metricFunctionOf(metric) !== AggregationFunctions.VARIANCE &&
+        isMoneyExpression(metric, byAlias, money) &&
         (metric.type !== AggregationMetricTypes.DERIVED ||
           (metric.format?.style === 'currency' &&
-            metric.format.currency === undefined &&
-            isMoneyExpression(metric, byAlias, money))),
+            metric.format.currency === undefined)),
     });
   }
   return found;

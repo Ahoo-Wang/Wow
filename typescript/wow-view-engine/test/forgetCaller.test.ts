@@ -663,4 +663,20 @@ describe('what the last caller leaves on its way', () => {
     expect(resolveLabels).not.toHaveBeenCalled();
     expect(view.getSnapshot().result).toBeNull();
   });
+
+  it('drops an in-flight open() without an external signal when forgetCaller() runs (RT-02)', async () => {
+    const { engine, stores } = twoCallers();
+    const read = deferred<ViewInstance>();
+    vi.spyOn(stores.alice, 'get').mockReturnValueOnce(read.promise);
+
+    const opening = engine.open(mine.id);
+    await nextTask();
+    engine.forgetCaller();
+    read.resolve(mine);
+
+    await expect(opening).rejects.toMatchObject({ name: 'AbortError' });
+    expect(engine.openRuntimes()).toEqual([]);
+    // Subsequent open for the next caller succeeds.
+    await expect(engine.open(mine.id)).resolves.toBeDefined();
+  });
 });

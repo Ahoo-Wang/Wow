@@ -181,6 +181,7 @@ interface AnalysisColumnView {
     numeric?: FieldNumeric;
     // (undocumented)
     options?: readonly FieldOption[];
+    overlapping?: true;
     remote?: string;
     // (undocumented)
     role: 'group' | 'metric';
@@ -559,6 +560,7 @@ interface CartesianData {
     extremes?: SeriesExtremes;
     gaps?: CartesianGap[];
     hidesGroups?: true;
+    overlapping?: true;
     partial?: unknown[];
     points: {
         x: unknown;
@@ -2256,6 +2258,7 @@ const enCatalogue: {
     'chart.fit.not-steps': string;
     'chart.fit.needs-additive': string;
     'chart.fit.needs-share': string;
+    'chart.fit.overlapping-groups': string;
     'chart.fit.needs-five-numbers': string;
     'chart.fit.needs-date': string;
     'chart.fit.needs-ohlc': string;
@@ -2276,6 +2279,7 @@ const enCatalogue: {
     'chart.funnel.too-few-stages': string;
     'chart.funnel.not-additive': string;
     'chart.funnel.stages-need-category': string;
+    'chart.group.overlapping': string;
     'chart.group.unconsumed': string;
     'chart.group.unknown': string;
     'chart.heatmap.same-axes': string;
@@ -2996,6 +3000,7 @@ const enCatalogue: {
     'analysis.result.at-limit': string;
     'analysis.result.mixed-currency': string;
     'analysis.metric.currency-unchecked': string;
+    'analysis.metric.currency-crossed': string;
     'analysis.split.whole-failed': string;
     'analysis.sort.direction-invalid': string;
     'analysis.sort.duplicate': string;
@@ -3887,6 +3892,7 @@ type EpochTimeUnit = `${typeof TimeUnit.MILLISECONDS | typeof TimeUnit.SECONDS}`
 interface ExportedRows {
     capped: boolean;
     changed?: boolean;
+    freshness?: ReadFreshness;
     // (undocumented)
     rows: RecordData[];
     total?: number;
@@ -4933,6 +4939,7 @@ interface ParallelSpec {
 interface PieData {
     notAboveZero?: number;
     omitted?: number;
+    overlapping?: true;
     // (undocumented)
     slices: PieSlice[];
     // (undocumented)
@@ -5252,7 +5259,7 @@ interface RecordViewConfig extends DataViewConfigBase {
 // @public
 interface RecordViewRuntime<P extends RecordPagingMode = RecordPagingMode> extends ViewRuntime<RecordViewConfig> {
     exportRows(options?: ExportRowsOptions): Promise<ExportedRows>;
-    fetchRecord(key: RecordKey, options?: ReadOptions): Promise<RecordData | null>;
+    fetchRecord(key: RecordKey, options?: SourceOptions): Promise<RecordData | null>;
     loadLane(laneId: string): void;
     // (undocumented)
     page(target: RecordPageTarget<P>): void;

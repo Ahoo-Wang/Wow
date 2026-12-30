@@ -215,7 +215,7 @@ export class ViewWriteError extends Error {
 
 ## 一条记录读全
 
-`RecordViewRuntime.fetchRecord(key, signal?)`（`runtime/fetchRecord.ts`）按行键单独取一条完整记录，供详情用：条件只有「行键等于 key」、宿主注入的作用域（一个租户的视图打不开别的租户的记录）与视图的删除状态（D17-2：Wow 的源不说就只答没删的记录，回收站里那一行不带它读就成了「这条记录已不在了」，#6910；只带页上每一行都满足的那些，即一路都在「都满足」组里的 `DELETION` 条件），**不带**页上的其余条件、排序与投影——详情是关于这条记录的，一条被命令改过的记录可能已不满足页上的条件；按定义的分页方式问第一条，没有就是 `null`。它和导出一样走在请求线之外，不占调度槽位、不动屏幕上的行。（见 test/recordDetail.test.tsx「a record read whole」、test/runtime.test.ts「a record read whole from a view of deleted records」）
+`RecordViewRuntime.fetchRecord(key, signal?)`（`runtime/fetchRecord.ts`）按行键单独取一条完整记录，供详情用：条件只有「行键等于 key」、宿主注入的作用域（一个租户的视图打不开别的租户的记录）与视图的删除状态（D17-2：Wow 的源不说就只答没删的记录，回收站里那一行不带它读就成了「这条记录已不在了」，#6910；只带页上每一行都满足的那些，即一路都在「都满足」组里的 `DELETION` 条件），**不带**页上的其余条件、排序与投影——详情是关于这条记录的，一条被命令改过的记录可能已不满足页上的条件；按定义的分页方式问第一条，没有就是 `null`。它和导出一样走在请求线之外，不占调度槽位、不动屏幕上的行。数据源说这次答复有多新，经 `options.onFreshness` 在交出记录之前告诉调用方，没说就是 `unknown`；`null` 也有新鲜度——落后的索引里没有，不等于记录没了。（见 test/recordDetail.test.tsx「a record read whole」、test/exportFreshness.test.tsx「forwards onFreshness through RecordViewRuntime.fetchRecord」、test/runtime.test.ts「a record read whole from a view of deleted records」）
 
 ## 条件的值取自数据
 
@@ -236,7 +236,9 @@ export class ViewWriteError extends Error {
 - **分块、限流**：一次至多 `RuntimeLimits.referenceBatch`（200）个，导出与分组多的结果按块问；整个引擎同时在途的请求至多 `RuntimeLimits.referenceConcurrency`（4）个，不分 remote，其余按先来后到排队，有请求落地再发；排队中的请求同样可以并入，所有等它的调用方都取消了就直接丢掉、从不发出。**两条道**：视图自己的（页、分组、条件里的 id、读全的一条记录）排在导出前面，导出只在没有视图的请求在等时才占槽位，所以写文件从不拖慢屏上的名称；视图并入导出排着的请求，就把它带进自己这条道。导出把每个 remote 的全部 id 一次交给缓存（`lane: 'export'`），分块与限流都由缓存做；
 - **没回来就显示 id**：等待中、答里没有、读失败都显示 id 本身，不挡渲染；答里没有的记作「未解析」不再问，**失败不缓存**，下次再问，并经 `onError` 报（`kind: 'query'`、`operation: 'labels'`、`remote`）；
 - **取消与超时**：一个请求只在**所有**等它的调用方都取消后才取消，取消时**当即**让出槽位——源不理会 signal、永远不答也占不住它，迟到的答复丢掉；每个请求至多 `RuntimeLimits.referenceTimeout`（10 秒），超时按失败处理：不缓存、显示 id、经 `onError` 报（`ReferenceLabelTimeoutError`）。下一份结果问过之后，上一份的请求才放开，视图释放时一并取消；
-- **换了调用者**：`ViewEngine.forgetCaller()` 一次忘掉为前一个调用者读到与写下的：名称、列表、偏好、未了结的写入与没写出去的页签；在途的请求被叫停或落不进任何缓存，它的写入也不记结局；命令从开始时就认定自己的调用者（`WriteLedger.begin`），换人之后还没发出的一律拒绝（`view.write.caller-changed`）；数据源的描述在下一次打开时重新问；`DatasetResources.forgetCaller()` 另外忘掉数据集与它们的措辞。打开着的视图由宿主以调用者为 `key` 重画；
+- **换了调用者**：`ViewEngine.forgetCaller()` 一次忘掉为前一个调用者读到与写下的：名称、列表、偏好、未了结的写入与没写出去的页签；在途的请求被叫停或落不进任何缓存，它的写入也不记结局；命令从开始时就认定自己的调用者（`WriteLedger.begin`），换人之后还没发出的一律拒绝（`view.write.caller-changed`）；数据源的描述在下一次打开时重新问；`DatasetResources.forgetCaller()` 另外忘掉数据集与它们的措辞。打开着的视图由宿主以调用者为 `key` 重画。
+  - **请求线之外的读取同样叫停**：正在打开的视图（`open` 的每一处等待）、导出与读一条记录都挂在引擎这一任调用者的 `Lifetime`（`runtime/lifetime.ts`）上，换人与 `dispose()` 时以 `AbortError` 结束（导出是 `ExportCancelledError`），不要求调用方自己传 `signal`；晚到的答复不会变成新调用者的视图、文件或记录。`Lifetime` 换任不锁死：换人或释放之后再用引擎（React StrictMode），新的一任照常。（见 test/callerSpan.test.ts、test/exportFreshness.test.tsx「RT-02: exportRows cancelled on forgetCaller() / dispose() without external signal」）
+  - **`createWowViewApp` 的存储按调用者重新裁定**（`ui/workbench/viewAppStore.ts` 的 `perCaller`）：服务端答的许可、有没有视图存储、`auto` 选了哪一个、每个视图的受众，都是答给一个人的，换人时一起丢掉，下一位的第一次调用重新问。还在等这个答案的调用以 `AbortError` 拒绝，前一位排着的写入因此从不以后一位的名义发出去；被包着的存储无论问没问完都恰好被告知一次。浏览器里的兜底存储整个应用只造一份（各调用者由 `callerKey` 分开），内存里的兜底随调用者丢掉；`ready()` 与数据集派生的绑定同样重来。（见 test/viewAppStore.test.ts「forgetCaller()」、test/viewAppBindings.test.tsx）
 - **失效**：`ViewEngine.invalidateLabels(remote?, ids?)` 忘掉读过的名称，屏上的视图重画时再问；
 - **按名称排序与搜索不在这里**：服务端只能按存着的 id 排、按存着的文本搜，名称要排、要搜就冗余进读模型（例如 `customerName`）再按它排、按它搜（D354 ⑤）。规则只有一个 `sortable`，不另加字段：
   - **缺省不排**：`defineView` 给带 `remote` 的 `reference` 缺省 `sortable` 关，描述符能排也一样，规格写 `sortable: true` 才开；手写的 `FieldDefinition` 本来就要写 `true`；
@@ -253,6 +255,7 @@ export class ViewWriteError extends Error {
 - **停在 `options.max ?? limits.maxExportRows`，分页源再停在窗口里的最后一整页**（`pageWindow`：运行时的 `maxPageWindow`，定义声明了更小的 `RecordCapability.maxWindow` 时取它；游标源没有窗口。`exportPlan`：每页条数不超过窗口，上限取 ⌊窗口 / 每页⌋ × 每页），并在结果里以 `capped` 说明文件是截断的（源精确计数、且总数不过上限时不算截断：恰好读完全部匹配的行、条数正好等于上限的导出不说「只含前 N 条」；不计数或只给下界的源停在上限时照旧算截断，因为不再问一次就排除不了上限之外还有行，#6912，test/exportRows.test.ts）——越过窗口的那一页源直接拒绝，接着要下去就是拉完前面所有行之后整次失败；导出窗口事先说的上限也是这个数；空页当作结果的结束，哪怕源还报着下一页——这也是"源一直回空页"时唯一的出口；
 - **取消用 `AbortSignal`**，每一页各自建一个 `AbortController` 跟着它，把它的 signal 交给那一页的读法（`{ signal }`），取消时 Promise 以 `ExportCancelledError` 拒绝，由 `isExportCancelledError` 认出来——它是用户的答复，不是要报出来的失败；
 - **分页期间数据变动时按主键去重并标出 `changed`**（#10699）：按 `definition.record.rowKey` 只保留首次读到的行，上限按**已读行数**计数（免得一次重复把下一次请求推过 `maxWindow`）；有重复或后续页的精确总数与首页不同时置 `changed: true`，由导出完成页与 AI 工具告知读者文件可能缺少部分记录、需要完整结果请重新导出；
+- **文件有多新，结果里说**（`ExportedRows.freshness`）：一份文件由许多次读取拼成，取其中最差的一次（`FreshnessCollector`，与屏上结果同一个优先级），有一页没说就是 `unknown`；一页都没读（`max: 0`）时没有这个成员。它不进 `state.issues`：说的是文件，不是屏幕上的结果，由导出完成页说（见 test/exportFreshness.test.tsx）；
 - **进度是 `(fetched, total?)`**：分页源有总数就报，游标源没有总数，那就不报一个没人算得出的数。（见 test/exportRows.test.ts）
 
 ## Dashboard

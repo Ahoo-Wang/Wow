@@ -373,6 +373,7 @@ The list is generated from the packages' sources, with the entry each is importe
 | `HttpResponseLike` | interface | `@ahoo-wang/wow-view-engine` |
 | `invalidateDatasetDirectoryCache` | function | `@ahoo-wang/wow-view-engine` |
 | `isActionInputError` | function | `@ahoo-wang/wow-view-engine` |
+| `isBlankFilter` | function | `@ahoo-wang/wow-view-engine` |
 | `isExportCancelledError` | function | `@ahoo-wang/wow-view-engine` |
 | `isRecordRuntime` | function | `@ahoo-wang/wow-view-engine` |
 | `isReferenceLabelTimeoutError` | function | `@ahoo-wang/wow-view-engine` |

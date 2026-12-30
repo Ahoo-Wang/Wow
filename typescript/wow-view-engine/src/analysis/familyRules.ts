@@ -245,7 +245,13 @@ export const FAMILY_RULES = Object.freeze({
         : { ...next, pie: { category: '', value: lead } },
     fit: (chart, shape) => ({ ...chart, pie: pieSlots(chart.pie, shape) }),
     shape: (chart, input) =>
-      chart.pie && shapePie(chart.pie, input.rows, rowsOf(input)),
+      chart.pie &&
+      shapePie(
+        chart.pie,
+        input.rows,
+        rowsOf(input),
+        input.context.overlapping?.has(chart.pie.category),
+      ),
     validate: pieIssues,
     boundTo: UNBOUND,
   },

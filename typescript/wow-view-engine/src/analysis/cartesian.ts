@@ -160,6 +160,12 @@ export interface CartesianData {
    * is not drawn (`DerivedGap`, `hidden`). Absent where it leaves none out.
    */
   hidesGroups?: true;
+  /**
+   * The x's values overlap (`ShapeContext.overlapping`): a record counts at
+   * several of them, so no running line adds them up (`derivedGap`). Absent
+   * where each record is at one.
+   */
+  overlapping?: true;
 }
 
 /** Whether the metric `alias` names adds up, so a group of nothing is 0. */
@@ -197,6 +203,7 @@ export function shapeCartesian(
   whole?: RecordData,
 ): CartesianData {
   const { cutShort = false, splitWhole, now, numericMetrics } = context;
+  const { overlapping } = context;
   const hidesGroups = context.hidesGroups === true;
   const byX = new Map<unknown, Record<string, number | null>>();
   // A histogram the source filled itself (`dense`) answers an empty bucket
@@ -317,13 +324,14 @@ export function shapeCartesian(
     ...(cycle ? { cycle: true as const } : {}),
     series: splitOrder(config, spec, points, series),
     ...(hidesGroups ? { hidesGroups: true as const } : {}),
+    ...(overlapping?.has(spec.x) ? { overlapping: true as const } : {}),
   };
   // Past the palette, a split that may fold (`splitFoldable`: it adds up,
   // nothing kept by 「只保留」) folds its rest into 「其他」 where the axis's
   // whole is known (`foldOther`); anything else is drawn whole, and says
   // its colours repeat — a whole handed in for any other split included.
   const data =
-    splitWhole && splitFoldable(config)
+    splitWhole && splitFoldable(config, overlapping)
       ? foldOther(shaped, config, splitWhole, numericMetrics, readOff)
       : shaped;
   const crowded = data.series.length > CHART_COLOR_SLOTS;

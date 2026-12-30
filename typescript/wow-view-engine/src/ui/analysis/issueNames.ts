@@ -39,8 +39,11 @@ export type AnalysisNaming = MetricNaming &
 /** The params a finding names a dimension or a metric by. */
 const COLUMN_PARAMS = ['alias', 'metric'] as const;
 
-/** The params a finding names a field by: its path, or an expansion's. */
-const FIELD_PARAMS = ['field', 'path'] as const;
+/**
+ * The params a finding names a field by: its path, or an expansion's; and
+ * the second of two currencies, a field or a fixed code said as it is.
+ */
+const FIELD_PARAMS = ['field', 'path', 'otherCurrency'] as const;
 
 /**
  * The families whose findings the analysis view shows. `filter.*` rides
@@ -67,7 +70,8 @@ const ALIAS_ITSELF = 'analysis.alias.';
  *   header, the sort and 「只保留」 use). 「漏斗要一个可累加的指标，avg 不
  *   是」 named the program's key for 「金额的平均」, which the reader never
  *   typed and cannot find on screen;
- * - a field (`field`, `path`) by its label, as the tray's pickers list it;
+ * - a field (`field`, `path`, `otherCurrency`) by its label, as the tray's
+ *   pickers list it;
  * - a summary (`fn`) as the metric's summary select says it, 「平均」 for
  *   `AVG`, and the earliest of a moment 「最早」;
  * - a time unit (`unit`) as the dimension's granularity reads, 「按月」, and

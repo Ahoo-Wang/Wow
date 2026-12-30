@@ -19,7 +19,6 @@ import {
 import {
   DERIVED_FORMAT_STYLES,
   MAX_DERIVED_DECIMALS,
-  currencyPathOf,
   dateDiffUnitsOf,
   isFieldlessKind,
   isValueMetric,
@@ -57,10 +56,10 @@ import { queryFilterIssues } from './queryFilter.js';
 import { displayNameIssues } from './validateAliases.js';
 import {
   derivedOperandFormat,
-  metricFieldOf,
   metricFormats,
   momentMetrics,
 } from './metricFormat.js';
+import { rowMoneyOf } from './formulaMoney.js';
 
 const NUMERIC_FUNCTIONS: ReadonlySet<unknown> = new Set(
   Object.values(AggregationFunctions),
@@ -480,13 +479,12 @@ function derivedFormatIssues(
     return [];
   // An operand in the currency each record holds is read row by row
   // (`currencyCompanions`, D50): that is a currency, just not one per field.
+  // A formula is such an operand where its number is an amount in one.
   const byAlias = new Map(config.metrics.map(one => [one.alias, one]));
   const rowMoneyAliases = new Set(
     derivedOperands(metric, byAlias).filter(alias => {
       const operand = byAlias.get(alias);
-      const name = operand && metricFieldOf(operand);
-      const field = name === undefined ? undefined : scope.fields.get(name);
-      return field !== undefined && currencyPathOf(field, name) !== undefined;
+      return operand && rowMoneyOf(operand, scope.fields)?.power === 1;
     }),
   );
   return isMoneyExpression(metric, byAlias, rowMoneyAliases)

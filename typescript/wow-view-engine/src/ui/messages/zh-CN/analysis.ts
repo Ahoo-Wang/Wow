@@ -323,6 +323,8 @@ export const analysisZhCN = {
     '{metric}：有的组的记录分属几种货币，这些组的金额加不到一起，不显示；按「{field}」分组可以分开看。',
   'analysis.metric.currency-unchecked':
     '{metric} 按每条记录自己的币种记账，但数据源核对不了币种，加起来的数可能混了几种货币；按「{field}」分组可以分开看。',
+  'analysis.metric.currency-crossed':
+    '{metric} 把同一条记录里币种可能不同的金额（{field} 与 {otherCurrency}）算在了一起，得出的数可能哪种货币都不是；按币种分组也分不开。',
   'analysis.split.whole-failed':
     '没能把较小的系列并成「其他」，颜色会重复：{reason}',
   'analysis.sort.direction-invalid':

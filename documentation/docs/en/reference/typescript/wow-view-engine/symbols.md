@@ -460,6 +460,7 @@ Every name `@ahoo-wang/wow-view-engine` exports, with its kind and the first sen
 | `inRows` | function | Panels laid out row by row, so a board written in code says only how big each panel is: each row starts under the tallest panel of the row above, and its panels go left to right from the first column, each `w` wide. | — |
 | `invalidateDatasetDirectoryCache` | function | Evicts cached `/wow/dataset` entries for `fetcher` (all or one `basePath`/`tag`). | — |
 | `isActionInputError` | function | By name and shape, as every guard of the engine's errors (`isViewStoreError`): an `ActionInputError` a host's action throws from another copy of this package, or one it builds itself, is the same refusal of the form. | — |
+| `isBlankFilter` | function | True when the tree says nothing: it has no condition, or every condition it has is still waiting to be filled in. | — |
 | `isExportCancelledError` | function | By name, as every guard of the engine's errors (`isViewStoreError`). | — |
 | `isRecordRuntime` | function | Whether a data view's runtime is a Record view's, with its rows' commands: a dashboard panel's runtime (`DashboardPanelState.runtime`) is either kind. | — |
 | `isReferenceLabelTimeoutError` | function | Whether `error` is a `ReferenceLabelTimeoutError`: what `onError` receives for a lookup that ran past `RuntimeLimits.referenceTimeout`, and what the lookup's signal is aborted with. | — |

@@ -52,7 +52,7 @@ Record 工作台的结果区组件。三种视图共用的骨架、状态条、�
 
 - **一、先摆清楚要导什么**：有勾选时一组 `RadioGroup`——「选中（N）」（默认）与「所有（N，按当前筛选）」；没勾选只有「所有」（D4）。「所有」是唯一其行不在屏幕上的口径，所以要说「按当前筛选」；总数报不出时（游标源）不编数。底下四行说**文件里会有什么**：多少条；按什么条件（`summaryText`，视图条件加宿主作用域，导出跑的就是合并后那份）；哪几列（`table.columns` 可见列，投影顺序，按 `label.filter.join` 连起来）；文件名（`<视图名>-<yyyy-MM-dd>.csv`，`ui/kit/download.ts` 的 `fileName`）。**名字在窗口打开那一刻定下**，这一趟（含重试）都用它——跨午夜再算，承诺的与交出去的就不是同一个名字。条数超过 `limits.maxExportRows` 时多一行「超过上限 {max} 条，文件只会有前 {max} 条」——**按下「导出」就是同意**，所以 `useRecordExport` 没有另外的超上限问句；
 - **二、跑起来**：shadcn `Progress`（`role="progressbar"`）加「已拉取 {fetched} / {total} 条」，总数未知时不定态（`value={null}`）；只有「取消」，**在途时 Esc 与点遮罩就是取消**。「选中」那一路直接到结果，不闪进度条；
-- **三、结果**：「已导出 {count} 条」加文件名，被上限截断时多一句（总数未知时不编数），只有「关闭」。关窗 `reset()`，下次重新问；
+- **三、结果**：「已导出 {count} 条」加文件名，被上限截断时多一句（总数未知时不编数），数据源没有确认是最新的再多一句（`FreshnessNote`，`data-slot="export-freshness"`，用屏上结果那几句 `runtime.freshness.*`），只有「关闭」。关窗 `reset()`，下次重新问；
 - **四、失败**：`export.failed` 旁边「重试」与「关闭」，原地重试。所以状态行里没有导出的事，`RecordWorkbench` 的 `strips` 只有查询失败；取消什么也不说；
 - **值就是表上那一份**：宿主在 `ViewHost.cellRenderers` 里为某列提供了 `{ render, text }` 时，`useExportOffer` 先问 `cellRenderers[field].text(value, column, row)`；返回 `undefined` 退回 `csvCell`，返回字符串一律按非数字文本（`numeric: false`）写出，仍走 `writeCsv` 的 RFC 4180 转义与公式中和（`neutralizeFormulas`）；屏幕上工作台、仪表盘记录面板与嵌入记录视图都走同一份 `cellRenderers`，保证屏幕与 CSV 口径一致。其余列走 `cellText`（枚举取标签、时间按 `ViewSurface` 的时区与语言、数字按 `numberFormat`）；但**文件里的数字是数**（`csvCell`）：没配格式的写成 534897 而不是 534,897，否则表格软件当文本、没法求和；声明了格式的照声明写（test/display.test.ts「csvCell」）；读法来自描述语义的数（`RecordColumnView.numeric`：金额、小数）写原数，金额后面另起「{列名}（币种）」一列，写固定币种或这一行的币种（[D50](../decisions.md#d50-金额与小数按描述的语义读2026-09-25)，test/money.test.tsx）；
 - **公式缺省中和**（[D37](../decisions.md#d37-导出文件缺省中和公式2026-09-24)）：文件会离开页面、在别人的 Excel 里打开，所以文本以 `=`、`+`、`-`、`@`、制表符或回车开头的格子（表头也算）前面加 `'`；值是数的格子与文本就是一个纯数的格子不动（规则见 [kernels.md#导出序列化](../kernels.md#导出序列化)）。宿主要原样的文本，把 `limits.exportNeutralizeFormulas` 设成 `false`（test/recordExportUi.test.tsx「neutralizes a formula in the file, unless the host turned that off」）；
@@ -139,7 +139,8 @@ Record 工作台的结果区组件。三种视图共用的骨架、状态条、�
 - **命令在详情里说结局**：在详情头部按下的命令，结局行（`BulkStatus`）也画在抽屉里，不只画在被抽屉盖住的行下面（`ActionSurface.detailStatus`；UI 走查 UI-29；见 test/declaredActions.test.tsx「says how a command pressed in the detail went, in the detail」）。
 - **上一条／下一条**（R2-97）：头部的 ↑／↓ 两颗按钮与 K／J 在当前页里挪到前后一条，不关抽屉（`RecordDetail` 的 `rows` 与 `DetailStep`，一次挪动就是打开那一行，地址的 `?id=` 跟着走），旁边写「第 3 / 20 条」。到页首页尾那一颗留在键盘所在之处、名字换成原因（「已是本页第一条」），按下不动（`aria-disabled`，与被拒的行操作同一个做法）。不用 ↑／↓ 键：长记录要靠它们滚。凭链接打开、不在这一页上的记录、看板视图（卡片分在各栏，没有一个顺序）与嵌套的第二层都没有这一组（见 test/recordDetail.test.tsx「steps to the record before and after」）；
 - **结构读全**：数组对象**逐个元素**展开——「第 n 项」加标题徽章，再按元素声明的子字段逐项读，最后是未声明的部分；未声明元素的对象**逐个键**展开（原键名、等宽）；纯值数组连成一行；嵌套超过六层整段写出。结构与长文本放在名字**下面**、占满整宽（左侧竖线表示层级，`blockOf`），短值放在旁边——否则每深一层都再让出一列名字宽度（`record/DetailStructure.tsx`，子字段由 `cardField` 解析为 `elements`）（test/detailStructure.test.tsx「a structure in a record detail, read whole」）；
-- **读不到与已不在**：失败说出源的原因（`sourceReason`），下面仍是已有字段；记录已删除或出了作用域，说「这条记录已不在了」（test/recordDetail.test.tsx「a record read whole」「detailSections」）。
+- **读不到与已不在**：失败说出源的原因（`sourceReason`），下面仍是已有字段；记录已删除或出了作用域，说「这条记录已不在了」（test/recordDetail.test.tsx「a record read whole」「detailSections」）；
+- **读到的可能不是最新**：详情是另一次读取，视图自己的新鲜度告警说不到它，所以数据源没有确认最新时在抽屉里另说一句（`FreshnessNote`，`data-slot="detail-freshness"`），「已不在了」的上面也说——落后的索引里没有，不等于记录没了（test/freshnessBeside.test.tsx「one record read whole」）。
 
 ### 宿主节与受控打开（G2）
 

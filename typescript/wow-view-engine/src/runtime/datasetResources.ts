@@ -31,6 +31,7 @@ import {
   type StandingEntry,
 } from './datasetListing.js';
 import { Generations, type Ticket } from './generations.js';
+import { callerChangedAbort } from './lifetime.js';
 
 export type {
   DatasetDuplicate,
@@ -286,16 +287,14 @@ export class DatasetResources {
       });
     } catch (error) {
       if (!(error instanceof Overtaken)) throw error;
-      if (this.calls !== calls)
-        throw new DOMException('The caller changed.', 'AbortError');
+      if (this.calls !== calls) throw callerChangedAbort();
       options.signal?.throwIfAborted();
       for (;;) {
         const later = this.latestRun;
         try {
           return await later.run;
         } catch (laterError) {
-          if (this.calls !== calls)
-            throw new DOMException('The caller changed.', 'AbortError');
+          if (this.calls !== calls) throw callerChangedAbort();
           options.signal?.throwIfAborted();
           if (!later.signal?.aborted) throw laterError;
           if (this.latestRun !== later) continue;

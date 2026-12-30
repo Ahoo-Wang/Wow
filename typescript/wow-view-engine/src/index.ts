@@ -245,6 +245,7 @@ export {
 export { type FilterPath } from './filter/tree.js';
 export {
   type ValidateFilterOptions,
+  isBlankFilter,
   validateFilter,
 } from './filter/validate.js';
 export {
@@ -385,8 +386,7 @@ export {
   validateDashboard,
 } from './dashboard/validate.js';
 export { type FilterReach, sameEntityReference } from './dashboard/wiring.js';
-// runtime — the engine, the runtime contracts and the types their
-// signatures name; never a part the runtime is built from.
+// runtime — the engine, its contracts and the types they name; never a part.
 export { ViewEngine } from './runtime/viewEngine.js';
 export type {
   ViewEngineOptions,

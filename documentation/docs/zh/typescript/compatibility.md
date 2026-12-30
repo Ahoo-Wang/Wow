@@ -373,6 +373,7 @@ pnpm add -D --save-exact @ahoo-wang/wow-generator
 | `HttpResponseLike` | interface | `@ahoo-wang/wow-view-engine` |
 | `invalidateDatasetDirectoryCache` | function | `@ahoo-wang/wow-view-engine` |
 | `isActionInputError` | function | `@ahoo-wang/wow-view-engine` |
+| `isBlankFilter` | function | `@ahoo-wang/wow-view-engine` |
 | `isExportCancelledError` | function | `@ahoo-wang/wow-view-engine` |
 | `isRecordRuntime` | function | `@ahoo-wang/wow-view-engine` |
 | `isReferenceLabelTimeoutError` | function | `@ahoo-wang/wow-view-engine` |

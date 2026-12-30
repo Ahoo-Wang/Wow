@@ -58,11 +58,17 @@ import { narrowsGroups } from './top.js';
  * cartesian chart split by a dimension, its one metric adding up — a rest
  * of averages is no average of anything — and no 「只保留」, since a having
  * drops groups by their numbers, so the axis's whole would count groups the
- * split never had. The one rule both the runtime (`foldsSplit`, whether to
- * ask for the whole) and the kernel (`shapeCartesian`, whether to fold a
- * whole it was handed) read.
+ * split never had. Nor over a split whose groups overlap (`overlapping`,
+ * the aliases of `overlappingGroups`): the axis's whole counts a record
+ * once and the seven kept may count it seven times, so the rest would come
+ * out too small, or below zero. The one rule both the runtime (`foldsSplit`,
+ * whether to ask for the whole) and the kernel (`shapeCartesian`, whether to
+ * fold a whole it was handed) read.
  */
-export function splitFoldable(config: AnalysisViewConfig): boolean {
+export function splitFoldable(
+  config: AnalysisViewConfig,
+  overlapping?: ReadonlySet<string>,
+): boolean {
   const spec = config.chart.cartesian;
   if (
     chartFamilyOf(config.chart.type) !== 'cartesian' ||
@@ -77,21 +83,24 @@ export function splitFoldable(config: AnalysisViewConfig): boolean {
     spec.series.length !== 1
   )
     return false;
-  if (narrowsGroups(config)) return false;
+  if (narrowsGroups(config) || overlapping?.has(spec.splitBy)) return false;
   return isAdditiveMetric(config.metrics.find(one => one.alias === metric));
 }
 
 /**
  * Whether a config's chart folds its split over these rows: it may
  * (`splitFoldable`), and the rows hold more split values than colours.
+ * `overlapping` names the dimensions whose groups overlap; a caller that
+ * leaves it out may ask for a whole nothing is folded against.
  * @experimental
  */
 export function foldsSplit(
   config: AnalysisViewConfig,
   rows: readonly RecordData[],
+  overlapping?: ReadonlySet<string>,
 ): boolean {
   const split = config.chart.cartesian?.splitBy;
-  if (split === undefined || !splitFoldable(config)) return false;
+  if (split === undefined || !splitFoldable(config, overlapping)) return false;
   const values = new Set(rows.map(row => seriesKey(row[split])));
   return values.size > CHART_COLOR_SLOTS;
 }

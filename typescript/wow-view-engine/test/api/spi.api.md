@@ -239,6 +239,7 @@ interface AnalysisColumnView {
     numeric?: FieldNumeric;
     // (undocumented)
     options?: readonly FieldOption[];
+    overlapping?: true;
     remote?: string;
     // (undocumented)
     role: 'group' | 'metric';
@@ -670,6 +671,7 @@ interface CartesianData {
     extremes?: SeriesExtremes;
     gaps?: CartesianGap[];
     hidesGroups?: true;
+    overlapping?: true;
     partial?: unknown[];
     points: {
         x: unknown;
@@ -774,6 +776,7 @@ export interface ChartShape {
     // (undocumented)
     metrics: readonly AnalysisMetric[];
     moments?: ReadonlySet<string>;
+    overlapping?: ReadonlySet<string>;
     rows?: readonly RecordData[];
     steps?: ReadonlySet<string>;
 }
@@ -832,7 +835,7 @@ type ChartStage = 'load' | 'draw';
 type ChartType = 'bar' | 'line' | 'area' | 'combo' | 'waterfall' | 'pie' | 'treemap' | 'heatmap' | 'scatter' | 'funnel' | 'metric' | 'gauge' | 'boxplot' | 'candlestick' | 'radar' | 'parallel' | 'sunburst' | 'tree' | 'sankey' | 'calendar' | 'themeRiver' | 'map';
 
 // @public
-type ChartUnfit = 'chart.fit.needs-dimension' | 'chart.fit.needs-one-dimension' | 'chart.fit.needs-two-dimensions' | 'chart.fit.too-many-dimensions' | 'chart.fit.needs-two-metrics' | 'chart.fit.needs-no-dimension' | 'chart.fit.needs-quantity' | 'chart.fit.needs-category' | 'chart.fit.needs-two-stages' | 'chart.fit.not-steps' | 'chart.fit.needs-additive' | 'chart.fit.needs-share' | 'chart.fit.needs-five-numbers' | 'chart.fit.needs-date' | 'chart.fit.needs-ohlc' | 'chart.fit.needs-three-metrics' | 'chart.fit.too-many-levels' | 'chart.fit.needs-day' | 'chart.fit.needs-date-and-split' | 'chart.fit.needs-region' | 'chart.fit.needs-map';
+type ChartUnfit = 'chart.fit.needs-dimension' | 'chart.fit.needs-one-dimension' | 'chart.fit.needs-two-dimensions' | 'chart.fit.too-many-dimensions' | 'chart.fit.needs-two-metrics' | 'chart.fit.needs-no-dimension' | 'chart.fit.needs-quantity' | 'chart.fit.needs-category' | 'chart.fit.needs-two-stages' | 'chart.fit.not-steps' | 'chart.fit.needs-additive' | 'chart.fit.needs-share' | 'chart.fit.overlapping-groups' | 'chart.fit.needs-five-numbers' | 'chart.fit.needs-date' | 'chart.fit.needs-ohlc' | 'chart.fit.needs-three-metrics' | 'chart.fit.too-many-levels' | 'chart.fit.needs-day' | 'chart.fit.needs-date-and-split' | 'chart.fit.needs-region' | 'chart.fit.needs-map';
 
 // @public
 export function choiceOf(action: RecordAction): ActionChoice | null;
@@ -1741,7 +1744,7 @@ interface FixedMoneyNumeric {
 export function focusOn(config: AnalysisViewConfig, conditions: readonly FilterNode[]): Pick<AnalysisViewConfig, 'filter' | 'filterMode'>;
 
 // @public
-export function foldsSplit(config: AnalysisViewConfig, rows: readonly RecordData[]): boolean;
+export function foldsSplit(config: AnalysisViewConfig, rows: readonly RecordData[], overlapping?: ReadonlySet<string>): boolean;
 
 // @public
 interface FunnelData {
@@ -2330,6 +2333,7 @@ export function parseCapabilities(raw: unknown): ViewStoreCapabilitiesSnapshot;
 interface PieData {
     notAboveZero?: number;
     omitted?: number;
+    overlapping?: true;
     // (undocumented)
     slices: PieSlice[];
     // (undocumented)
@@ -2988,7 +2992,8 @@ interface SourceOptions {
 
 // @public
 export function splitBy(config: AnalysisViewConfig, conditions: readonly FilterNode[], group: AnalysisGroup,
-moments?: ReadonlySet<string>): Pick<AnalysisViewConfig, 'filter' | 'filterMode' | 'groups' | 'top' | 'sort' | 'table' | 'chart'>;
+moments?: ReadonlySet<string>,
+overlapping?: ReadonlySet<string>): Pick<AnalysisViewConfig, 'filter' | 'filterMode' | 'groups' | 'top' | 'sort' | 'table' | 'chart'>;
 
 // @public
 export function splitFor(action: RecordAction, keys: readonly RecordKey[], rowOf: (key: RecordKey) => RecordRow | undefined, context: ActionContext, newestOf?: (key: RecordKey) => RecordRow | undefined): ActionSplit;

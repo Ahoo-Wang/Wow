@@ -47,6 +47,8 @@ export interface InstanceWritesHost {
   holders(id: string): ManagedViewRuntime[];
   /** The instance as the last list read it. */
   listed(id: string): ViewInstanceSummary | undefined;
+  /** One view whole, code-declared or stored (`ViewOpening.readInstance`). */
+  readInstance(id: string): Promise<ViewInstance>;
   /** The views a definition declares in code; none for one not registered. */
   declared(definitionId: string): ViewInstance[];
   maxDashboardPanels: number;
@@ -127,7 +129,9 @@ export class InstanceWrites {
     if (holders.some(holder => holder.getSnapshot().dirty))
       throw new ViewCommandError(issue('view.addToDashboard.unsaved', []));
     const board = runtime?.getSnapshot().saved ?? (await store.get(boardId));
-    const view = await store.get(instanceId);
+    // The board is a stored one (`locate`); what goes on it may be declared
+    // in code, which no store holds.
+    const view = await this.host.readInstance(instanceId);
     // A board saved and not opened, or opened and refused by its admission,
     // is read as it was stored (#7897).
     const added = addPanel(

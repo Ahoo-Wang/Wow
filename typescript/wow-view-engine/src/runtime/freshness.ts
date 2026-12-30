@@ -14,7 +14,7 @@
 import { issue } from '../filter/index.js';
 import type { Issue } from '../model/index.js';
 import type { RecordProjection } from '../record/index.js';
-import type { ReadFreshness, SourceOptions } from './source.js';
+import type { ProjectedView, ReadFreshness, SourceOptions } from './source.js';
 
 /** Precedence across queries in one view: behind > rebuilding > unknown > current. */
 const FRESHNESS_RANK: Readonly<Record<ReadFreshness, number>> = {
@@ -106,6 +106,19 @@ export function freshnessFromIssues(issues: readonly Issue[]): ReadFreshness {
   return merged;
 }
 
+/**
+ * How fresh the records on screen are, for what is made out of them (an
+ * export of the picked rows): the page query's own level where it is kept,
+ * or what the result's findings say, as a kanban's lanes do. `undefined`
+ * where no records are shown.
+ */
+export function shownFreshness(
+  data: ProjectedView | undefined,
+): ReadFreshness | undefined {
+  if (data?.kind !== 'record') return undefined;
+  return pageFreshnessOf(data.view) ?? freshnessFromIssues(data.issues);
+}
+
 /** Converts a merged freshness level to its single warning issue, or `null` for `current`. */
 export function freshnessIssue(freshness: ReadFreshness | null): Issue | null {
   switch (freshness) {
@@ -145,6 +158,11 @@ export class FreshnessCollector {
 
   constructor(initial: ReadFreshness | null = null) {
     this.level = initial;
+  }
+
+  /** The worst level reported so far, or `null` while no query has answered. */
+  get merged(): ReadFreshness | null {
+    return this.level;
   }
 
   /** Records one reported freshness level, keeping the worst seen. */

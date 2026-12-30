@@ -104,6 +104,8 @@ export class SummaryCache {
   private generations = new Generations<string>();
   /** The view ids of each definition this engine deleted; see `gone`. */
   private goneIds = new Map<string, Set<string>>();
+  /** The views whose revision a write left open; see `note`. */
+  private unsure = new Set<string>();
 
   /**
    * A definition's list, read through and remembered: the views it declares
@@ -122,7 +124,7 @@ export class SummaryCache {
     read: () => Promise<T>,
   ): Promise<Omit<T, 'stored'> & { items: ViewInstanceSummary[] }> {
     // What a listing lands in is what it was issued for; see `forget`.
-    const { cache, generations, goneIds } = this;
+    const { cache, generations, goneIds, unsure } = this;
     return generations.run(`list\u0000${definitionId}`, async ticket => {
       const { stored, ...told } = await read();
       const items = [...declared, ...stored].flatMap(listed => {
@@ -136,10 +138,14 @@ export class SummaryCache {
               ? { ...listed, config: known.config }
               : listed;
           cache.set(summary.id, summary);
+          unsure.delete(summary.id);
           return [summary];
         }
         const cached = cache.get(listed.id);
-        return cached ? [cached] : [];
+        if (cached) return [cached];
+        // Still there, but what it is now nobody could say when a write of it
+        // landed (`note`): listed as it was read, and not remembered.
+        return unsure.has(listed.id) ? [listed] : [];
       });
       for (const item of items) unmarkGone(goneIds, definitionId, item.id);
       return { items, ...told };
@@ -151,11 +157,28 @@ export class SummaryCache {
     this.cache = new Map();
     this.generations = new Generations();
     this.goneIds = new Map();
+    this.unsure = new Set();
   }
 
-  /** Remembers the instance a write has just confirmed, as its summary. */
-  note(instance: ViewInstance): void {
-    this.cache.set(instance.id, toListedSummary(instance));
+  /**
+   * Remembers the instance a write has just confirmed, as its summary.
+   *
+   * `from` is the revision the write was made on. A summary held at neither
+   * that one nor the one it landed as came from a read or a write this
+   * landing knows nothing of: a retry may answer what its first attempt left,
+   * long after others wrote. Which of the two is newer cannot be told, so
+   * neither is kept, and the next command by id reads the store.
+   */
+  note(instance: ViewInstance, from?: string): void {
+    const held = this.cache.get(instance.id)?.revision;
+    const unrelated = held !== from && held !== instance.revision;
+    if (from !== undefined && held !== undefined && unrelated) {
+      this.cache.delete(instance.id);
+      this.unsure.add(instance.id);
+    } else {
+      this.cache.set(instance.id, toListedSummary(instance));
+      this.unsure.delete(instance.id);
+    }
     this.generations.confirm(instance.id);
     this.noteSeen(instance.definitionId, instance.id);
   }
@@ -174,6 +197,7 @@ export class SummaryCache {
   drop(id: string, definitionId?: string): void {
     const resolvedDef = definitionId ?? this.cache.get(id)?.definitionId;
     this.cache.delete(id);
+    this.unsure.delete(id);
     this.generations.confirm(id);
     if (resolvedDef !== undefined && !isSystemInstanceId(id))
       markGone(this.goneIds, resolvedDef, id);

@@ -52,21 +52,28 @@ export function applyWriteEffect(
     case 'rename':
     case 'changeAudience': {
       const instance = result as ViewInstance;
-      host.noteInstance(instance);
+      const from = payload.revision;
+      host.noteInstance(instance, from);
       // Every open view of this instance moves to the new baseline, not
       // only the one the command came through: the same view open twice
-      // would otherwise keep a revision nobody can write against. Only a
-      // save is the view's own write, and only it is marked saved — which
-      // settles the view's outcome and, on a board, starts its history
-      // again. A rename or a change of audience carries no config: it
-      // moves the baseline and leaves the draft, the board's undo and any
-      // write of the view's own still waiting exactly as they were.
+      // would otherwise keep a revision nobody can write against. One that
+      // stands on neither the revision written from nor the one landed
+      // (`follows`) is left where it is: a retry answers what its first
+      // attempt left, which may be older than what that view has read
+      // since. Only a save is the view's own write, and only it is marked
+      // saved — which settles the view's outcome and, on a board, starts
+      // its history again. A rename or a change of audience carries no
+      // config: it moves the baseline and leaves the draft, the board's
+      // undo and any write of the view's own still waiting as they were.
       if (payload.action === 'save') runtime?.markSaved(instance);
       const added = payload.action === 'save' ? payload.addedPanel : undefined;
-      for (const holder of host.holders(instance.id))
+      for (const holder of host.holders(instance.id)) {
+        const own = holder === runtime;
+        if (!own && !follows(holder, from, instance)) continue;
         if (added !== undefined) addedToBoard(holder, instance, added);
-        else if (payload.action !== 'save' || holder !== runtime)
+        else if (payload.action !== 'save' || !own)
           holder.moveBaseline(instance);
+      }
       announce(host, payload.action, instance);
       return;
     }
@@ -83,6 +90,23 @@ export function applyWriteEffect(
     case 'preferences':
       host.notePreferences(payload.definitionId, result as ViewPreferences);
   }
+}
+
+/**
+ * Whether an open view's baseline is the one a confirmed write moved: the
+ * revision it was written `from`, or the one it `landed` as already. Any
+ * other is a state the write knows nothing of, and moving it would put an
+ * older revision under a newer view, or take a draft for one made on what
+ * another writer left. Revisions are opaque (`Generations`), so this asks
+ * which one it is, never which is newer.
+ */
+export function follows(
+  holder: ManagedViewRuntime,
+  from: string,
+  landed: ViewInstance,
+): boolean {
+  const revision = holder.getSnapshot().saved?.revision;
+  return revision === from || revision === landed.revision;
 }
 
 /** The actions that hand back an instance say so the same way. */
@@ -164,21 +188,35 @@ function promotePanel(
 }
 
 /**
- * What a write contends for. A runtime is its own target — the design allows
- * one in-flight write per open view, whatever the command — and a write with
- * no runtime behind it contends for the instance or the preferences it names.
+ * Everything a write contends for: two writes that share one of these
+ * (`meet`) may not be out at once, nor may one follow another whose outcome
+ * is unknown.
+ *
+ * An open view is a target of its own: the design allows one in-flight write
+ * per open view, whatever the command. What the write names is one too,
+ * whether or not it goes out through a view: a saved view renamed from the
+ * list is the instance its open view saves, and one open twice is still one
+ * in the store. A create names nothing yet, so one through a view contends
+ * for that view alone, and one through none for the title it gives.
  */
-export function writeKey(
+export function writeKeys(
   payload: WritePayload,
   runtime: ManagedViewRuntime | undefined,
-): string {
-  if (runtime) return `runtime:${runtime.id}`;
+): readonly string[] {
+  const through = runtime ? [`runtime:${runtime.id}`] : [];
   switch (payload.action) {
     case 'preferences':
-      return `preferences:${payload.definitionId}`;
+      return [...through, `preferences:${payload.definitionId}`];
     case 'create':
-      return `create:${payload.input.definitionId}:${payload.input.title}`;
+      return runtime
+        ? through
+        : [`create:${payload.input.definitionId}:${payload.input.title}`];
     default:
-      return `instance:${payload.id}`;
+      return [...through, `instance:${payload.id}`];
   }
+}
+
+/** Whether two writes contend for the same thing (`writeKeys`). */
+export function meet(a: readonly string[], b: readonly string[]): boolean {
+  return a.some(key => b.includes(key));
 }

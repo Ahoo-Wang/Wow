@@ -33,6 +33,7 @@ import { TabMemory } from './tabMemory.js';
 import { RuntimeFactory } from './runtimeFactory.js';
 import { SourceCapabilities } from './capabilities.js';
 import { readsInForce } from './definitionInForce.js';
+import { Lifetime } from './lifetime.js';
 import { Resources } from './resources.js';
 import { reportingStore } from './failure/failures.js';
 import {
@@ -55,6 +56,8 @@ export function assembleEngine(
   const runtimes = new OpenRuntimes();
   const summaries = new SummaryCache();
   const refs: { resources?: Resources; opening?: ViewOpening } = {};
+  // Whose opens, exports and records read are on their way.
+  const caller = new Lifetime();
 
   const capabilities = new SourceCapabilities({
     kinds,
@@ -83,7 +86,7 @@ export function assembleEngine(
   const ledger = new WriteLedger({
     store,
     newRequestId: options.newRequestId,
-    noteInstance: instance => summaries.note(instance),
+    noteInstance: (instance, from) => summaries.note(instance, from),
     dropInstance: (id, definitionId, owner) => {
       summaries.drop(id, definitionId);
       for (const holder of runtimes.holders(id, owner)) runtimes.forget(holder);
@@ -125,6 +128,7 @@ export function assembleEngine(
     prune: () => runtimes.prune(),
     holders: id => runtimes.holders(id),
     listed: id => summaries.get(id),
+    readInstance: id => refs.opening!.readInstance(id),
     declared: id => {
       const def = resources.definitions.get(id);
       return def ? systemInstances(def) : [];
@@ -144,9 +148,11 @@ export function assembleEngine(
     readInstance: id => refs.opening!.readInstance(id),
     capabilities,
     report: found => resources.report(found),
+    caller,
   });
   const opening = new ViewOpening({
     store,
+    caller,
     registry,
     capabilities,
     tabs,
@@ -169,6 +175,7 @@ export function assembleEngine(
     preferenceCache,
     preferenceCommands,
     runtimes,
+    caller,
     opening,
     ledger,
     panelViews,

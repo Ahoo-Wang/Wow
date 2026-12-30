@@ -23,7 +23,9 @@ import {
 } from '../model/index.js';
 import { FIRST_PAGE, compileRecord } from '../record/index.js';
 import type { KernelContext } from './execute.js';
+import { FreshnessCollector } from './freshness.js';
 import { withScopeFilter } from './scope.js';
+import type { ReadFreshness } from './source.js';
 
 /**
  * One record, whole, by its row key — what a detail panel reads.
@@ -42,8 +44,10 @@ import { withScopeFilter } from './scope.js';
  * without it is answered as gone (#6910). It is kept where every record of
  * the page meets it, a condition under 「都满足」 groups only.
  *
- * Answers `null` when the record is no longer there. Runs beside the view,
- * as an export does: no scheduler slot, and the rows on screen untouched.
+ * Answers `null` for the record when it is no longer there, and beside it how
+ * fresh the source said its answer is: a record read from an index that is
+ * behind may not be what it is now, nor gone. Runs beside the view, as an
+ * export does: no scheduler slot, and the rows on screen untouched.
  */
 export async function fetchRecord(
   context: KernelContext,
@@ -51,7 +55,7 @@ export async function fetchRecord(
   scope: FilterTree | null,
   key: RecordKey,
   signal?: AbortSignal,
-): Promise<RecordData | null> {
+): Promise<{ record: RecordData | null; freshness: ReadFreshness }> {
   const { definition, kinds, environment, source } = context;
   const capability = definition.record;
   if (!capability)
@@ -89,10 +93,11 @@ export async function fetchRecord(
       page: cursored ? FIRST_PAGE.cursor : FIRST_PAGE.paged,
     }),
   );
+  const read = new FreshnessCollector().prepare(signal);
   const page = cursored
-    ? await source.cursor(query, { signal })
-    : await source.paged(query, { signal });
-  return page.list[0] ?? null;
+    ? await source.cursor(query, read.options)
+    : await source.paged(query, read.options);
+  return { record: page.list[0] ?? null, freshness: read.settle() };
 }
 
 /**

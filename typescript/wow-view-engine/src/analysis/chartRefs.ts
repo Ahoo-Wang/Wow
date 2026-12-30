@@ -18,6 +18,7 @@ import type {
   IssuePath,
 } from '../model/index.js';
 import { issue } from '../filter/index.js';
+import { overlapIssue } from './overlap.js';
 
 /**
  * What every family's chart rules read (`validateChart`): the aliases the
@@ -34,6 +35,8 @@ export interface ChartContext {
   windows: readonly string[];
   /** Metrics whose currency each record holds and is checked (`checkedMoney`). */
   money: ReadonlySet<string>;
+  /** The groups that overlap (`overlappingGroups`): no chart adds them up. */
+  overlapping: ReadonlySet<string>;
   chart: ChartSpec;
   path: IssuePath;
 }
@@ -46,6 +49,21 @@ export function group(
   return context.groups.has(alias)
     ? []
     : [issue('chart.group.unknown', path, { alias })];
+}
+
+/**
+ * A group whose values the chart adds up — slices, tiles, steps, streams, a
+ * trend's buckets: one the result has, and whose records each count once. It
+ * is `addsUpItsGroups`, read once the slots are filled.
+ */
+export function part(
+  context: ChartContext,
+  alias: string,
+  path: IssuePath,
+): Issue[] {
+  const unknown = group(context, alias, path);
+  if (unknown.length > 0) return unknown;
+  return context.overlapping.has(alias) ? [overlapIssue(alias, path)] : [];
 }
 
 export function metric(

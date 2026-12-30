@@ -20,7 +20,13 @@ import {
   AggregationGroupTypes,
 } from '../model/index.js';
 import { issue } from '../filter/index.js';
-import { consumesAll, group, measure, type ChartContext } from './chartRefs.js';
+import {
+  consumesAll,
+  group,
+  measure,
+  part,
+  type ChartContext,
+} from './chartRefs.js';
 import { isAdditiveMetric } from './additive.js';
 import { isOhlcSet, OHLC_SLOTS } from './candlestick.js';
 
@@ -119,8 +125,8 @@ export function themeRiverIssues(
   if (!spec) return [];
   const path: IssuePath = [...context.path, 'themeRiver'];
   const issues = [
-    ...group(context, spec.x, [...path, 'x']),
-    ...group(context, spec.splitBy, [...path, 'splitBy']),
+    ...part(context, spec.x, [...path, 'x']),
+    ...part(context, spec.splitBy, [...path, 'splitBy']),
   ];
   const along = config.groups.find(entry => entry.alias === spec.x);
   if (along && along.type !== AggregationGroupTypes.DATE_HISTOGRAM)
@@ -177,7 +183,7 @@ export function levelled(context: ChartContext): Issue[] {
   const path: IssuePath = [...context.path, family];
   const issues: Issue[] = [];
   spec.levels.forEach((alias, index) =>
-    issues.push(...group(context, alias, [...path, 'levels', index])),
+    issues.push(...part(context, alias, [...path, 'levels', index])),
   );
   if (spec.levels.length < 2)
     issues.push(issue(codes.few, [...path, 'levels']));

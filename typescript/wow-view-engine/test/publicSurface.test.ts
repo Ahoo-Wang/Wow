@@ -192,7 +192,9 @@ describe('the public surface of each entry', () => {
     // applies the bound internally and hosts do not need the helper.
     // 67 (#10564): `ephemeralViewStore` left: `new MemoryViewStore(...)` is
     // the same in-memory store.
-    expect(values).toHaveLength(67);
+    // 68 (GT-VE-03): +1 `isBlankFilter`: a host's own field kind whose value
+    // is a filter tree answers `isBlank` with it, as `elementMatch` does.
+    expect(values).toHaveLength(68);
   });
 
   /**
