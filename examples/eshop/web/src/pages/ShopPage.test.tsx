@@ -649,4 +649,56 @@ describe("adding to the basket again after an answer was lost", () => {
     expect(sent[1].id).not.toBe(sent[0].id);
     expect(sent[2].id).toBe(sent[0].id);
   });
+
+  it("takes a new request id for the next press once a retry succeeds while an earlier stalled add is still open", async () => {
+    const base = stocked();
+    const sent: string[] = [];
+    let failFirst!: () => void;
+    let calls = 0;
+    const heldFirst: typeof fetch = async (input, init) => {
+      if (ADD.test(String(input))) {
+        calls += 1;
+        const headers = new Headers(init?.headers);
+        sent.push(headers.get("wow-request-id") ?? "");
+        if (calls === 1) {
+          await new Promise<void>((resolve) => {
+            failFirst = resolve;
+          });
+          return new Response(
+            JSON.stringify({ title: "Bad Gateway", status: 502 }),
+            { status: 502, headers: { "content-type": "application/problem+json" } },
+          );
+        }
+      }
+      return base(input, init);
+    };
+
+    renderShop("/", ALICE, heldFirst);
+    // 1. First press stalls while Alice navigates away and back.
+    await pressAdd();
+    await waitFor(() => expect(sent).toHaveLength(1));
+    await userEvent.click(screen.getByRole("link", { name: "Orders" }));
+    await userEvent.click(screen.getByRole("link", { name: "Shop" }));
+
+    // 2. Second press reuses the stalled request's id and succeeds.
+    await pressAdd();
+    expect(await screen.findByRole("status")).toHaveTextContent(
+      "Added Wow mug to your basket.",
+    );
+    expect(sent).toHaveLength(2);
+    expect(sent[1]).toBe(sent[0]);
+
+    // 3. Third press is a genuinely new add and must get a fresh request id.
+    await pressAdd();
+    await waitFor(() => expect(sent).toHaveLength(3));
+    expect(sent[2]).toBeTruthy();
+    expect(sent[2]).not.toBe(sent[0]);
+
+    // 4. First stalled send failing with 502 later must not reopen the slot.
+    failFirst();
+    await pressAdd();
+    await waitFor(() => expect(sent).toHaveLength(4));
+    expect(sent[3]).not.toBe(sent[0]);
+    expect(sent[3]).not.toBe(sent[2]);
+  });
 });

@@ -340,7 +340,7 @@ export async function checkoutOnce(
   const settled = () => {
     const settling = results.filter(settlesCommand);
     if (settling.some((result) => result.status === CommandResultStatus.SUCCEEDED))
-      requests.basketCheckedOut();
+      requests.basketCheckedOut(attempt.openedAt);
     return settling.length > 0;
   };
   try {

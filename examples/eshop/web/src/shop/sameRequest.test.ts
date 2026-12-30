@@ -103,6 +103,40 @@ describe("a request whose outcome is unknown", () => {
     expect(requests.isOpen(SLOT)).toBe(false);
   });
 
+  it("closes the slot as soon as the latest attempt settles, even while an earlier send is still pending", () => {
+    const requests = new SameRequests();
+    const stalled = requests.begin(SLOT, MUG);
+    const retried = requests.begin(SLOT, MUG);
+    expect(retried.requestId).toBe(stalled.requestId);
+
+    retried.settle();
+    expect(requests.isOpen(SLOT)).toBe(false);
+
+    // A later press with the same body is a new request, not swallowed as a duplicate.
+    const next = requests.begin(SLOT, MUG);
+    expect(next.requestId).not.toBe(stalled.requestId);
+    next.settle();
+    expect(requests.isOpen(SLOT)).toBe(false);
+
+    // The earlier stalled send timing out later must not reopen the slot.
+    stalled.failed(problemError(502));
+    expect(requests.isOpen(SLOT)).toBe(false);
+    expect(requests.begin(SLOT, MUG).requestId).not.toBe(stalled.requestId);
+  });
+
+  it("does not let an earlier refusal close the slot after a later attempt lost its answer", () => {
+    const requests = new SameRequests();
+    const first = requests.begin(SLOT, MUG);
+    const second = requests.begin(SLOT, MUG);
+    second.failed(problemError(502));
+    first.failed(problemError(422, "eshop-basket.basket.empty"));
+    expect(requests.isOpen(SLOT)).toBe(true);
+    const third = requests.begin(SLOT, MUG);
+    expect(third.requestId).toBe(first.requestId);
+    third.settle();
+    expect(requests.isOpen(SLOT)).toBe(false);
+  });
+
   it("is the same request again without a body, whatever it says", () => {
     const requests = new SameRequests();
     const first = requests.begin(CHECKOUT_SLOT, { items: [MUG] });
@@ -200,5 +234,25 @@ describe("a slot", () => {
     expect(requests.isOpen(SLOT)).toBe(false);
     expect(requests.isOpen(basketItemSlot("cap"))).toBe(false);
     expect(requests.isOpen(shipSlot("SO-1"))).toBe(true);
+  });
+
+  it("keeps item requests opened after a checkout began when that checkout later settles", () => {
+    const requests = new SameRequests();
+    requests.begin(SLOT, MUG).failed(problemError(502));
+    const checkout = requests.begin(CHECKOUT_SLOT, { items: [MUG] });
+    checkout.failed(problemError(502));
+    const pen = requests.begin(basketItemSlot("pen"), { productId: "pen", quantity: 1 });
+    pen.failed(problemError(502));
+
+    const retried = requests.begin(CHECKOUT_SLOT);
+    requests.basketCheckedOut(retried.openedAt);
+    retried.settle();
+
+    expect(requests.isOpen(SLOT)).toBe(false);
+    expect(requests.isOpen(CHECKOUT_SLOT)).toBe(false);
+    expect(requests.isOpen(basketItemSlot("pen"))).toBe(true);
+    expect(
+      requests.begin(basketItemSlot("pen"), { productId: "pen", quantity: 1 }).requestId,
+    ).toBe(pen.requestId);
   });
 });
