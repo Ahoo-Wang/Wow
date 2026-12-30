@@ -52,14 +52,6 @@ sealed interface DerivedExpression {
         val left: DerivedExpression,
         val right: DerivedExpression,
     ) : DerivedExpression {
-        /** This Binary with the given values replaced; for Wow's own query rewriting. */
-        @InternalWowApi
-        fun copy(
-            operator: AggregationExpressionOperator = this.operator,
-            left: DerivedExpression = this.left,
-            right: DerivedExpression = this.right,
-        ): Binary = Binary(operator, left, right)
-
         companion object {
             /** A [Binary] of the given values. */
             @JvmStatic

@@ -45,21 +45,31 @@ class CommandReceiptTest {
         signalTime = 1L,
     )
 
-    private fun rejected(): CommandReceipt.Rejected<ReserveStock> = CommandReceipt.Rejected(
-        commandId = "cmd-2",
-        commandType = "inventory.stock.ReserveStock",
+    private fun rejected(
+        commandId: String = "cmd-2",
+        commandType: String = "inventory.stock.ReserveStock",
+        version: Int? = null,
+    ): CommandReceipt.Rejected<ReserveStock> = CommandReceipt.Rejected(
+        commandId = commandId,
+        commandType = commandType,
         ref = stock,
         error = ErrorInfo("stock.insufficient", "Not enough stock"),
         causation = Causation("cmd-1", "$order@1"),
         executionId = ExecutionId(order.type.context, "OrderSaga.onOrderCreated", order, 1),
+        version = version,
     )
 
-    private fun committed(): CommandReceipt.Committed<ReserveStock> = CommandReceipt.Committed(
-        commandId = "cmd-2",
-        commandType = "inventory.stock.ReserveStock",
+    private fun committed(
+        commandId: String = "cmd-2",
+        commandType: String = "inventory.stock.ReserveStock",
+        version: Int = 3,
+        outcome: CommandResult = result(),
+    ): CommandReceipt.Committed<ReserveStock> = CommandReceipt.Committed(
+        commandId = commandId,
+        commandType = commandType,
         ref = stock,
-        version = 3,
-        result = result(),
+        version = version,
+        result = outcome,
         causation = Causation("cmd-1", "$order@1"),
         executionId = ExecutionId(order.type.context, "OrderSaga.onOrderCreated", order, 1),
     )
@@ -95,20 +105,19 @@ class CommandReceiptTest {
     @Test
     fun `a handler of both receipts tells them apart and reads what they share`() {
         outcomeOf(rejected()).assert().isEqualTo("cmd-2 rejected at null: stock.insufficient")
-        outcomeOf(rejected().copyWith(version = 2)).assert().isEqualTo("cmd-2 rejected at 2: stock.insufficient")
+        outcomeOf(rejected(version = 2)).assert().isEqualTo("cmd-2 rejected at 2: stock.insufficient")
         outcomeOf(committed()).assert().isEqualTo("cmd-2 committed at 3")
     }
 
     @Test
     fun `a receipt names its command and its type, a commit a version and a result that succeeded`() {
-        assertThrownBy<IllegalArgumentException> { rejected().copyWith(commandId = " ") }
-        assertThrownBy<IllegalArgumentException> { rejected().copyWith(commandType = "") }
-        assertThrownBy<IllegalArgumentException> { committed().copyWith(commandId = " ") }
-        assertThrownBy<IllegalArgumentException> { committed().copyWith(commandType = "") }
-        assertThrownBy<IllegalArgumentException> { committed().copyWith(version = -1) }
-        assertThrownBy<IllegalArgumentException> {
-            committed().copyWith(result = result(CommandResult.Status.REJECTED))
-        }
+        assertThrownBy<IllegalArgumentException> { rejected(commandId = " ") }
+        assertThrownBy<IllegalArgumentException> { rejected(commandType = "") }
+        assertThrownBy<IllegalArgumentException> { committed(commandId = " ") }
+        assertThrownBy<IllegalArgumentException> { committed(commandType = "") }
+        assertThrownBy<IllegalArgumentException> { committed(version = -1) }
+        val refused = result(CommandResult.Status.REJECTED)
+        assertThrownBy<IllegalArgumentException> { committed(outcome = refused) }
     }
 
     @Test

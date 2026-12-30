@@ -21,6 +21,7 @@ import me.ahoo.wow.api.caller.Caller
 import me.ahoo.wow.api.caller.TargetScope
 import me.ahoo.wow.api.result.CommandResult
 import me.ahoo.wow.api.result.FrameworkCodes
+import me.ahoo.wow.api.result.FunctionInfo
 import me.ahoo.wow.api.result.WaitPlan
 import me.ahoo.wow.api.result.WaitSignal
 import me.ahoo.wow.kernel.memory.InMemoryTopics
@@ -395,7 +396,8 @@ class RelayedCallerAdmissionTest {
             val unknown = named("Nothing")
             former.assertRefused(FrameworkCodes.COMMAND_UNHANDLED, "$ITEM has no command Refill.")
             unknown.assertRefused(FrameworkCodes.COMMAND_UNHANDLED, "$ITEM has no command Nothing.")
-            former.function.assert().isEqualTo(unknown.function.copyWith(name = "Refill"))
+            former.function.assert()
+                .isEqualTo(unknown.function.let { FunctionInfo(it.kind, it.context, it.processor, "Refill") })
             former.ref.assert().isEqualTo(unknown.ref)
             topics.messages(COMMANDS).assert().isEmpty()
         }

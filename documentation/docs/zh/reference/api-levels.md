@@ -252,6 +252,7 @@ API 只是升级要保持兼容的三样东西之一。在同一个主版本内�
 | `me.ahoo.wow.query.backend.CachedQueryBindings` | class | `wow-query` |
 | `me.ahoo.wow.query.backend.PositionedRecord` | class | `wow-query` |
 | `me.ahoo.wow.query.backend.chunks` | fun | `wow-query` |
+| `me.ahoo.wow.query.cache.SnapshotWriteCheckpoint` | interface | `wow-query` |
 | `me.ahoo.wow.query.dataset.datasetMaskOf` | fun | `wow-query` |
 | `me.ahoo.wow.query.dataset.withRunnableMetrics` | fun | `wow-query` |
 | `me.ahoo.wow.query.dataset.DatasetVisibility` | interface | `wow-query` |

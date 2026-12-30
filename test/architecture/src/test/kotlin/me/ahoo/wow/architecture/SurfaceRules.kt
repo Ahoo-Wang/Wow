@@ -258,7 +258,6 @@ object SurfaceRules {
         "me.ahoo.wow.query.schema.QueryMask" to "what a MaskStrategyResolver resolves",
         "me.ahoo.wow.query.cache.QueryCountCache" to "a bean the application gives (guide/spring-boot.md)",
         "me.ahoo.wow.query.cache.QueryCountCacheOptions" to "the bounds a QueryCountCache is built with",
-        "me.ahoo.wow.query.cache.SnapshotWriteCheckpoint" to "the checkpoint a QueryCountCache is built with",
         "me.ahoo.wow.query.read.QueryNotServedException" to "what an in-process read of a model not served throws",
         "me.ahoo.wow.query.descriptor.SemanticMetricDescriptor" to "predefined KPI metric declared on a dataset",
         "me.ahoo.wow.query.schema.QueryValueType" to "logical value type of a declared dataset field",

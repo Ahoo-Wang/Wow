@@ -14,6 +14,7 @@
 package me.ahoo.wow.api.result
 
 import me.ahoo.wow.api.annotation.InternalWowApi
+import me.ahoo.wow.api.annotation.Poko
 import me.ahoo.wow.api.subscribe.SystemSubscriptions
 import me.ahoo.wow.api.wire.WaitHeader
 import me.ahoo.wow.api.wire.WireNames
@@ -59,6 +60,7 @@ enum class Stage {
  * A null [context] means the context of the command the wait started with. Build one with [accepted], [committed],
  * [handled] or [snapshot]; fields may be added, so the constructor is internal to Wow.
  */
+@Poko
 class Hop @InternalWowApi constructor(
     val stage: Stage,
     val context: String? = null,
@@ -106,19 +108,6 @@ class Hop @InternalWowApi constructor(
         context: String? = this.context,
         subscription: String? = this.subscription,
     ): Hop = Hop(stage, context, subscription)
-
-    override fun equals(other: Any?): Boolean =
-        this === other || other is Hop &&
-            stage == other.stage &&
-            context == other.context &&
-            subscription == other.subscription
-
-    override fun hashCode(): Int {
-        var result = stage.hashCode()
-        result = 31 * result + (context?.hashCode() ?: 0)
-        result = 31 * result + (subscription?.hashCode() ?: 0)
-        return result
-    }
 
     companion object {
         /** [Stage.ACCEPTED] in [context]. */
@@ -175,6 +164,7 @@ class Hop @InternalWowApi constructor(
  * a `java.time.Duration` too); read it back with [timeout] or [javaTimeout]. Fields may be added, so the
  * constructor is internal to Wow.
  */
+@Poko
 class WaitPlan @InternalWowApi constructor(
     val hops: List<Hop>,
     val timeout: Duration = DEFAULT_TIMEOUT,
@@ -196,21 +186,6 @@ class WaitPlan @InternalWowApi constructor(
 
     /** This plan waiting at most [timeout]. */
     fun within(timeout: JavaDuration): WaitPlan = within(timeout.toKotlinDuration())
-
-    override fun equals(other: Any?): Boolean =
-        this === other || other is WaitPlan &&
-            isDefault == other.isDefault &&
-            timeout == other.timeout &&
-            hops == other.hops
-
-    override fun hashCode(): Int {
-        var result = hops.hashCode()
-        result = 31 * result + timeout.hashCode()
-        result = 31 * result + isDefault.hashCode()
-        return result
-    }
-
-    override fun toString(): String = "WaitPlan(hops=$hops, timeout=$timeout, isDefault=$isDefault)"
 
     companion object {
         private val DEFAULT_HOPS = listOf(Hop.snapshot())

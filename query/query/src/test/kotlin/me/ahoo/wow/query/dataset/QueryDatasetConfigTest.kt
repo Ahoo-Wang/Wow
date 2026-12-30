@@ -21,22 +21,22 @@ import org.junit.jupiter.api.assertThrows
 
 class QueryDatasetConfigTest {
     private val database = ProviderOption.string("database", "the database.", "default")
-    private val enabled = ProviderOption.boolean("query.enabled", "whether it serves datasets.")
+    private val enabled = ProviderOption.boolean("dataset.enabled", "whether it serves datasets.")
 
     @Test
     fun `a dataset backend should read its options, its settings under a prefix, and name its key`() {
         val config = QueryDatasetConfig.of(
             "clickhouse",
-            mapOf("database" to "bi", "query.settings.max_threads" to "4", "query.enabled" to "maybe"),
+            mapOf("database" to "bi", "dataset.settings.max_threads" to "4", "dataset.enabled" to "maybe"),
         )
         config.key.assert().isEqualTo("wow.clickhouse")
         config.settings.option(database).assert().isEqualTo("bi")
         QueryDatasetConfig.of("clickhouse").settings.option(database).assert().isEqualTo("default")
-        config.settings.options("query.settings").assert().isEqualTo(mapOf("max_threads" to "4"))
+        config.settings.options("dataset.settings").assert().isEqualTo(mapOf("max_threads" to "4"))
         assertThrows<WowConfigurationException> { config.settings.option(enabled) }.key.assert()
-            .isEqualTo("wow.clickhouse.query.enabled")
+            .isEqualTo("wow.clickhouse.dataset.enabled")
         config.toString().assert().isEqualTo(
-            "QueryDatasetConfig(type=clickhouse, options=[database, query.settings.max_threads, query.enabled])",
+            "QueryDatasetConfig(type=clickhouse, options=[database, dataset.settings.max_threads, dataset.enabled])",
         )
     }
 }

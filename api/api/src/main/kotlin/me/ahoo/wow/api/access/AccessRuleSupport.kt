@@ -16,6 +16,7 @@ package me.ahoo.wow.api.access
 import me.ahoo.wow.api.aggregate.Ownership
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.api.caller.Caller
+import me.ahoo.wow.api.wire.WireNames
 import java.security.MessageDigest
 
 /**
@@ -196,14 +197,14 @@ private fun StringBuilder.appendRuleJson(rule: AccessRule) {
             append("{\"attribute\":")
             appendJsonString(rule.attribute)
             append(",\"operator\":\"")
-            append(operatorWireName(rule.operator))
+            append(WireNames.of(rule.operator))
             append("\",\"type\":\"comparison\"")
             rule.value?.let { value ->
                 append(",\"value\":")
                 appendValueJson(value)
             }
             append(",\"valueType\":\"")
-            append(valueTypeWireName(rule.valueType))
+            append(WireNames.of(rule.valueType))
             append("\"}")
         }
     }
@@ -270,21 +271,4 @@ private fun StringBuilder.appendJsonString(text: String) {
         }
     }
     append('"')
-}
-
-private fun operatorWireName(operator: AccessOperator): String = when (operator) {
-    AccessOperator.EQUAL -> "equal"
-    AccessOperator.IN -> "in"
-    AccessOperator.STARTS_WITH -> "starts-with"
-    AccessOperator.IS_NULL -> "is-null"
-    AccessOperator.CONTAINS -> "contains"
-    AccessOperator.CONTAINS_ANY -> "contains-any"
-    AccessOperator.IS_EMPTY -> "is-empty"
-}
-
-private fun valueTypeWireName(valueType: AccessValueType): String = when (valueType) {
-    AccessValueType.STRING -> "string"
-    AccessValueType.INT -> "int"
-    AccessValueType.LONG -> "long"
-    AccessValueType.BOOLEAN -> "boolean"
 }

@@ -468,7 +468,7 @@ test('one more key or route, one that moved, a group, or other words add no labe
       'fe4f4be2fd: groups of the host, whose keys stay',
       {
         [HOST]:
-          '@@ -5,6 +5,2 @@\n   }, {\n-    "name" : "wow.clickhouse.query",\n-    "type" : "me.ahoo.wow.clickhouse.ClickHouseProperties$Query",\n-  }, {\n-    "name" : "wow.clickhouse.sink",\n     "type" : "me.ahoo.wow.clickhouse.sink.ClickHouseSinkProvider",',
+          '@@ -5,6 +5,2 @@\n   }, {\n-    "name" : "wow.clickhouse.dataset",\n-    "type" : "me.ahoo.wow.clickhouse.ClickHouseProperties$Query",\n-  }, {\n-    "name" : "wow.clickhouse.sink",\n     "type" : "me.ahoo.wow.clickhouse.sink.ClickHouseSinkProvider",',
       },
     ],
     [

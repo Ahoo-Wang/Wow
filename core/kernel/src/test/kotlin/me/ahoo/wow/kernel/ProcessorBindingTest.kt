@@ -40,7 +40,12 @@ class ProcessorBindingTest {
 
     private val order = AggregateType("shop", "order")
     private val cart = AggregateType("shop", "cart")
-    private val event = StateEvent(
+    private val event = eventWith()
+
+    private fun eventWith(
+        causation: Causation? = Causation("root", "shop.order/t/o-0@1"),
+        headers: Map<String, String> = emptyMap(),
+    ) = StateEvent(
         order.ref("t", "o-1"),
         3,
         "c-3",
@@ -50,7 +55,8 @@ class ProcessorBindingTest {
         listOf("placed"),
         CartState("o-1"),
         scope = Scope("alice", "space-a"),
-        causation = Causation("root", "shop.order/t/o-0@1"),
+        causation = causation,
+        headers = headers,
         operator = Operator("alice", "t"),
     )
 
@@ -235,18 +241,22 @@ class ProcessorBindingTest {
             ExecutionSagaContext.derivedId(execution, cart.unassigned("t"), String::class.java)
         )
         ExecutionSagaContext.derivedId(
-            execution.copyWith(version = 4),
+            ExecutionId(execution.context, execution.subscription, execution.ref, 4),
             alice,
             String::class.java
         ).assert().isNotEqualTo(commands[0].id)
-        ExecutionSagaContext.derivedId(execution.copyWith(subscription = "Other.saga"), alice, String::class.java)
-            .assert().isNotEqualTo(commands[0].id)
+        ExecutionSagaContext.derivedId(
+            ExecutionId(execution.context, "Other.saga", execution.ref, execution.version),
+            alice,
+            String::class.java
+        ).assert().isNotEqualTo(commands[0].id)
         assertThrownBy<IllegalArgumentException> {
             ExecutionSagaContext.derivedId(execution, alice, String::class.java, eventIndex = -1)
         }
-        assertThrownBy<IllegalArgumentException> { ExecutionSagaContext(execution.copyWith(version = 2), event) }
+        val another = ExecutionId(execution.context, execution.subscription, execution.ref, 2)
+        assertThrownBy<IllegalArgumentException> { ExecutionSagaContext(another, event) }
         // A command a user sends directly is its own root: its derived commands' root is that command.
-        val root = event.copyWith(causation = null)
+        val root = eventWith(causation = null)
         ExecutionSagaContext(
             execution,
             root
@@ -257,7 +267,7 @@ class ProcessorBindingTest {
     @Test
     fun `a saga's command should inherit only the commit's request facts that propagate`() {
         val execution = ExecutionId(event.ref.type.context, "CartSaga.onOrderPlaced", event.ref, event.version)
-        val requested = event.copyWith(
+        val requested = eventWith(
             headers = mapOf(
                 RequestFacts.APP_ID to "console",
                 RequestFacts.REMOTE_IP to "10.0.0.7",
@@ -272,7 +282,7 @@ class ProcessorBindingTest {
             .isEqualTo(mapOf(RequestFacts.APP_ID to "console"))
         ExecutionSagaContext(
             execution,
-            event.copyWith(headers = emptyMap())
+            eventWith(headers = emptyMap())
         ).derive(CommandRequest.to(cart.ref("t", "alice"), "x"))
             .headers.assert().isEmpty()
     }

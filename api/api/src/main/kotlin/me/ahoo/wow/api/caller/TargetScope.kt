@@ -15,6 +15,7 @@ package me.ahoo.wow.api.caller
 
 import me.ahoo.wow.api.aggregate.Scope
 import me.ahoo.wow.api.annotation.InternalWowApi
+import me.ahoo.wow.api.annotation.Poko
 
 /**
  * The tenant and scope a request asks to act in instead of its sender's own: [tenantId], when given, replaces the
@@ -32,6 +33,7 @@ import me.ahoo.wow.api.annotation.InternalWowApi
  *
  * Fields may be added: construct one with [of]; the constructor is internal to Wow.
  */
+@Poko
 class TargetScope @InternalWowApi constructor(val tenantId: String? = null, val scope: Scope? = null) {
     init {
         require(tenantId == null || tenantId.isNotBlank()) { "A target tenant, when present, is not blank." }
@@ -52,13 +54,6 @@ class TargetScope @InternalWowApi constructor(val tenantId: String? = null, val 
     @InternalWowApi
     fun elsewhereFor(caller: Caller): TargetScope? =
         takeUnless { (tenantId ?: caller.tenantId) == caller.tenantId && scopeFor(caller.scope) == caller.scope }
-
-    override fun equals(other: Any?): Boolean =
-        this === other || other is TargetScope && tenantId == other.tenantId && scope == other.scope
-
-    override fun hashCode(): Int = 31 * tenantId.hashCode() + scope.hashCode()
-
-    override fun toString(): String = "TargetScope(tenantId=$tenantId, scope=$scope)"
 
     companion object {
         /**

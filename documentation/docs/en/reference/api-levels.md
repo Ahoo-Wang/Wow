@@ -252,6 +252,7 @@ The two lists below are generated from the sources of the published modules: the
 | `me.ahoo.wow.query.backend.CachedQueryBindings` | class | `wow-query` |
 | `me.ahoo.wow.query.backend.PositionedRecord` | class | `wow-query` |
 | `me.ahoo.wow.query.backend.chunks` | fun | `wow-query` |
+| `me.ahoo.wow.query.cache.SnapshotWriteCheckpoint` | interface | `wow-query` |
 | `me.ahoo.wow.query.dataset.datasetMaskOf` | fun | `wow-query` |
 | `me.ahoo.wow.query.dataset.withRunnableMetrics` | fun | `wow-query` |
 | `me.ahoo.wow.query.dataset.DatasetVisibility` | interface | `wow-query` |

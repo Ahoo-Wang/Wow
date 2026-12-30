@@ -34,9 +34,9 @@ class ClickHouseDatasetProviderTest {
                 "clickhouse",
                 mapOf(
                     "database" to "analytics",
-                    "query.metadata-ttl" to "10s",
-                    "query.max-offset-window" to "500",
-                    "query.settings.max_memory_usage" to "1000000",
+                    "dataset.metadata-ttl" to "10s",
+                    "dataset.max-offset-window" to "500",
+                    "dataset.settings.max_memory_usage" to "1000000",
                 ),
             ),
         )
@@ -48,12 +48,12 @@ class ClickHouseDatasetProviderTest {
         defaults.database.assert().isEqualTo("default")
         defaults.metadataTtl.assert().isEqualTo(Duration.ofMinutes(1))
         defaults.maxOffsetWindow.assert().isEqualTo(ClickHouseDatasetOptions.DEFAULT_MAX_OFFSET_WINDOW)
-        provider.optionsOf(QueryDatasetConfig.of("clickhouse", mapOf("query.max-offset-window" to "0")))
+        provider.optionsOf(QueryDatasetConfig.of("clickhouse", mapOf("dataset.max-offset-window" to "0")))
             .maxOffsetWindow.assert().isNull()
         val invalidWindow = assertThrows<WowConfigurationException> {
-            provider.optionsOf(QueryDatasetConfig.of("clickhouse", mapOf("query.max-offset-window" to "-1")))
+            provider.optionsOf(QueryDatasetConfig.of("clickhouse", mapOf("dataset.max-offset-window" to "-1")))
         }
-        invalidWindow.key.assert().isEqualTo("wow.clickhouse.query.max-offset-window")
+        invalidWindow.key.assert().isEqualTo("wow.clickhouse.dataset.max-offset-window")
         invalidWindow.message.assert().contains("cannot be -1")
         provider.options.map { it.key }.assert().containsExactly(
             "endpoint",
@@ -63,10 +63,10 @@ class ClickHouseDatasetProviderTest {
             "operation-timeout",
             "keep-alive-timeout",
             "connection-ttl",
-            "query.enabled",
-            "query.metadata-ttl",
-            "query.max-offset-window",
-            "query.settings",
+            "dataset.enabled",
+            "dataset.metadata-ttl",
+            "dataset.max-offset-window",
+            "dataset.settings",
         )
     }
 
@@ -75,7 +75,7 @@ class ClickHouseDatasetProviderTest {
         provider.available(QueryDatasetConfig.of("clickhouse")).assert().isFalse()
         provider.available(QueryDatasetConfig.of("clickhouse", mapOf("endpoint" to "http://127.0.0.1:1"))).assert()
             .isTrue()
-        val off = mapOf("endpoint" to "http://127.0.0.1:1", "query.enabled" to "false")
+        val off = mapOf("endpoint" to "http://127.0.0.1:1", "dataset.enabled" to "false")
         provider.available(QueryDatasetConfig.of("clickhouse", off)).assert().isFalse()
         val own = provider.open(QueryDatasetConfig.of("clickhouse", mapOf("endpoint" to "http://127.0.0.1:1")))
         own.assert().isInstanceOf(AutoCloseable::class.java)
@@ -85,7 +85,7 @@ class ClickHouseDatasetProviderTest {
     @Test
     fun `open closes owned client on option failure and leaves shared client open`() {
         val ownedClient = mockk<Client>(relaxed = true)
-        val invalidConfig = QueryDatasetConfig.of("clickhouse", mapOf("query.metadata-ttl" to "not-a-duration"))
+        val invalidConfig = QueryDatasetConfig.of("clickhouse", mapOf("dataset.metadata-ttl" to "not-a-duration"))
         assertThrows<WowConfigurationException> {
             provider.open(invalidConfig) { ClickHouseClients.OwnedClient(ownedClient, owned = true) }
         }

@@ -129,15 +129,14 @@ class Pagination @InternalWowApi constructor(
  *
  * Projection controls which fields are included in or excluded from query results.
  * Use include to select nodes and their descendants, or exclude to omit them.
- * If both lists are empty, all fields are included. Combining include and exclude follows backend restrictions.
+ * If both lists are empty, all fields are included. If both name fields, the result is what include selects without
+ * what exclude names, on every backend.
  *
- * MongoDB single/list/paged queries retain the native `_id` field by default even when include omits it.
- * It is returned as `aggregateId` for snapshots and `id` for event streams. Explicitly exclude that logical
- * field to suppress it; MongoDB permits this ID exclusion alongside include. Elasticsearch does not add
- * an unrequested ID. Cursor queries remove fields fetched only for sorting, including an unrequested ID.
+ * The id is a field like any other: when include names fields, it is returned only when it is among them. Cursor
+ * queries remove fields fetched only for sorting, including an unrequested ID.
  *
  * ```
- * val includeOnly = Projection.of(include = listOf(QueryField("name"), QueryField("email")))  // MongoDB also retains ID
+ * val includeOnly = Projection.of(include = listOf(QueryField("name"), QueryField("email")))  // These two, no ID
  * val excludeSome = Projection.of(exclude = listOf(QueryField("password"), QueryField("secret")))  // All but these
  * val allFields = Projection.ALL  // Return all fields
  * ```
@@ -147,12 +146,12 @@ class Projection @InternalWowApi constructor(
     exclude: List<QueryField<*>> = emptyList()
 ) {
     /**
-     * Nodes to return, subject to the MongoDB ID exception above; a copy, like [exclude], so a list its caller changes
-     * later changes neither this projection nor its hash.
+     * Nodes to return; a copy, like [exclude], so a list its caller changes later changes neither this projection nor
+     * its hash.
      */
     val include: List<QueryField<*>> = include.copied()
 
-    /** Nodes to omit, including the logical ID when it should not be returned. */
+    /** Nodes to omit, also from what [include] selects. */
     val exclude: List<QueryField<*>> = exclude.copied()
 
     companion object {

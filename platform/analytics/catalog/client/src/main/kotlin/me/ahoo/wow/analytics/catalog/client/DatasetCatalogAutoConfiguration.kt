@@ -91,7 +91,7 @@ internal class DatasetCatalogAutoConfiguration {
         "${DatasetCatalogProperties.CATALOG_PREFIX}.enabled",
         "true",
         "The node subscribes to an analytics catalog, but no dataset backend is active.",
-        "Turn a dataset backend on (wow.clickhouse.query.enabled), or turn the subscription off and " +
+        "Turn a dataset backend on (wow.clickhouse.dataset.enabled), or turn the subscription off and " +
             "list the peer that hosts the datasets under wow.peers.<context>.datasets.",
     )
 

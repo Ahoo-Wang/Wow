@@ -39,16 +39,20 @@ class RejectionBindingTest {
     private class Add : CartCommand
 
     private val execution = ExecutionId(order.context, "CartSaga.onOrderPlaced", order.ref("t", "o-1"), 3)
-    private val rejected = CommandReceipt.Rejected<Remove>(
-        "c-1",
-        "shop.cart.Remove",
-        cart.ref("t", "alice"),
-        ErrorInfo("cart.forbidden", "No."),
-        Causation("root", "shop.order/t/o-1@3"),
-        execution,
-        Operator("alice", "t"),
-        Scope("alice", "space-a"),
-    )
+    private val rejected = rejectedWith()
+
+    private fun rejectedWith(commandId: String = "c-1", headers: Map<String, String> = emptyMap()) =
+        CommandReceipt.Rejected<Remove>(
+            commandId,
+            "shop.cart.Remove",
+            cart.ref("t", "alice"),
+            ErrorInfo("cart.forbidden", "No."),
+            Causation("root", "shop.order/t/o-1@3"),
+            execution,
+            Operator("alice", "t"),
+            Scope("alice", "space-a"),
+            headers,
+        )
 
     private fun handler(function: String, type: Class<*>?) =
         RejectionBinding.of("CartSaga", function, type) { _, _ -> emptyList() }
@@ -138,7 +142,7 @@ class RejectionBindingTest {
                 it.headers.assert().isEmpty()
             }
             // The compensations inherit the request facts the rejected command inherited (decision D232).
-            val inApp = rejected.copyWith(headers = mapOf(RequestFacts.APP_ID to "console"))
+            val inApp = rejectedWith(headers = mapOf(RequestFacts.APP_ID to "console"))
             handler.invoke(inApp, rejectionContextOf(handler, inApp)).map { it.headers }.assert()
                 .containsOnly(mapOf(RequestFacts.APP_ID to "console"))
             // Two compensations of one type to one target: two keys, two requests.
@@ -156,10 +160,8 @@ class RejectionBindingTest {
             // Handling the same rejection again derives the same requests; another rejection, others.
             handler.invoke(rejected, rejectionContextOf(handler, rejected)).map { it.id }
                 .assert().isEqualTo(commands.map { it.id })
-            handler.invoke(
-                rejected.copyWith(commandId = "c-2"),
-                rejectionContextOf(handler, rejected.copyWith(commandId = "c-2"))
-            )
+            val another = rejectedWith(commandId = "c-2")
+            handler.invoke(another, rejectionContextOf(handler, another))
                 .map { it.id }.assert().doesNotContainAnyElementsOf(commands.map { it.id })
             // Not the ids the saga's execution derives itself.
             commands[0].id.assert().isNotEqualTo(

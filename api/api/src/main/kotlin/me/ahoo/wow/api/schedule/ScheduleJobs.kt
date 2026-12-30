@@ -200,13 +200,8 @@ class JobRescheduled @InternalWowApi constructor(val rule: ScheduleRule.Cron, va
  * with one, a bare `JobDisabled` would compile as that object, a value equal to no JobDisabled, and as a `when`
  * branch too; without one the compiler refuses it and names each place to write `JobDisabled()`.
  */
-class JobDisabled(val held: Boolean = false) {
-    override fun equals(other: Any?): Boolean = this === other || other is JobDisabled && held == other.held
-
-    override fun hashCode(): Int = 31 * javaClass.hashCode() + held.hashCode()
-
-    override fun toString(): String = "JobDisabled(held=$held)"
-}
+@Poko
+class JobDisabled(val held: Boolean = false)
 
 /**
  * The system event `wow.schedule.JobTicked`: the instance ran the [slot] of its [timer], due at [due], after [skipped]

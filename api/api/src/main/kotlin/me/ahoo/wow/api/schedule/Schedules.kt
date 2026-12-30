@@ -124,14 +124,6 @@ sealed interface ScheduleRule {
 
         override fun problem(): String? = problem(expression, timeZone)
 
-        /** This Cron with the given fields replaced: Wow's own copy, left out of the ABI. */
-        @InternalWowApi
-        fun copyWith(
-            expression: String = this.expression,
-            timeZone: String = this.timeZone,
-            misfire: Misfire = this.misfire,
-        ): Cron = Cron(expression, timeZone, misfire)
-
         companion object {
             /** A Cron of the given fields; parameters added later come last, with a default. */
             @JvmStatic

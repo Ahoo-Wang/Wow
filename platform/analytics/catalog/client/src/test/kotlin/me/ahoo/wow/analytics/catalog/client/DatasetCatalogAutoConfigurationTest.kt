@@ -165,7 +165,7 @@ class DatasetCatalogAutoConfigurationTest {
         key.assert().isEqualTo("wow.query.dataset.catalog.enabled")
         value.assert().isEqualTo("true")
         reason.assert().contains("no dataset backend is active")
-        fix.assert().contains("wow.clickhouse.query.enabled").contains("wow.peers.<context>.datasets")
+        fix.assert().contains("wow.clickhouse.dataset.enabled").contains("wow.peers.<context>.datasets")
     }
 
     private fun WowConfigurationException.assertQueryPlaneOff() {
@@ -173,7 +173,7 @@ class DatasetCatalogAutoConfigurationTest {
         value.assert().isEqualTo("true")
         reason.assert().contains("query plane (wow.query.enabled) is off")
         fix.assert().contains("wow.query.enabled")
-            .doesNotContain("wow.clickhouse.query.enabled")
+            .doesNotContain("wow.clickhouse.dataset.enabled")
             .doesNotContain("wow.peers.<context>.datasets")
     }
 

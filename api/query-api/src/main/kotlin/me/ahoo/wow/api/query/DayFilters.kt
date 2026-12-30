@@ -30,13 +30,6 @@ class TodayFilter @InternalWowApi constructor(
         validateConfiguration()
     }
 
-    /** This TodayFilter with the given values replaced; for Wow's own query rewriting. */
-    @InternalWowApi
-    fun copy(
-        field: QueryField<*> = this.field,
-        timeZone: String? = this.timeZone,
-    ): TodayFilter = TodayFilter(field, timeZone)
-
     companion object {
         /** A [TodayFilter] of the given values. */
         @JvmStatic
@@ -67,14 +60,6 @@ class BeforeTodayFilter @InternalWowApi constructor(
         validateConfiguration()
     }
 
-    /** This BeforeTodayFilter with the given values replaced; for Wow's own query rewriting. */
-    @InternalWowApi
-    fun copy(
-        field: QueryField<*> = this.field,
-        time: String = this.time,
-        timeZone: String? = this.timeZone,
-    ): BeforeTodayFilter = BeforeTodayFilter(field, time, timeZone)
-
     companion object {
         /** A [BeforeTodayFilter] of the given values. */
         @JvmStatic
@@ -100,13 +85,6 @@ class TomorrowFilter @InternalWowApi constructor(
         validateConfiguration()
     }
 
-    /** This TomorrowFilter with the given values replaced; for Wow's own query rewriting. */
-    @InternalWowApi
-    fun copy(
-        field: QueryField<*> = this.field,
-        timeZone: String? = this.timeZone,
-    ): TomorrowFilter = TomorrowFilter(field, timeZone)
-
     companion object {
         /** A [TomorrowFilter] of the given values. */
         @JvmStatic
@@ -128,13 +106,6 @@ class YesterdayFilter @InternalWowApi constructor(
     override fun withField(field: QueryField<*>): YesterdayFilter = YesterdayFilter(field, timeZone)
 
     init { validateConfiguration() }
-
-    /** This YesterdayFilter with the given values replaced; for Wow's own query rewriting. */
-    @InternalWowApi
-    fun copy(
-        field: QueryField<*> = this.field,
-        timeZone: String? = this.timeZone,
-    ): YesterdayFilter = YesterdayFilter(field, timeZone)
 
     companion object {
         /** A [YesterdayFilter] of the given values. */

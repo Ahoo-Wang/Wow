@@ -213,15 +213,6 @@ class LedgerAggregate @InternalWowApi constructor(
     /** The aggregate this names. */
     fun toRef(): AggregateRef = AggregateType(context, name).ref(tenantId, id)
 
-    /** This LedgerAggregate with the given fields replaced: Wow's own copy, left out of the ABI. */
-    @InternalWowApi
-    fun copyWith(
-        context: String = this.context,
-        name: String = this.name,
-        tenantId: String = this.tenantId,
-        id: String = this.id,
-    ): LedgerAggregate = LedgerAggregate(context, name, tenantId, id)
-
     @InternalWowApi
     companion object {
         /** [ref] as the ledger's commands name it. */

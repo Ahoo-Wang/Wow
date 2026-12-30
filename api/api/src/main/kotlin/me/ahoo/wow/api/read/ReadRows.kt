@@ -146,12 +146,8 @@ class CommittedEvent @InternalWowApi constructor(val name: String, val revision:
  *
  * Fields may be added: construct one with [of]; the constructor is internal to Wow.
  */
+@Poko
 class Positioned<out R : Any> @InternalWowApi constructor(val row: R, val position: String?) {
-    override fun equals(other: Any?): Boolean =
-        this === other || other is Positioned<*> && row == other.row && position == other.position
-
-    override fun hashCode(): Int = listOf(row, position).hashCode()
-
     // The row named by its class and the position by its length alone: a cursor encodes sort values (#8124).
     override fun toString(): String =
         "Positioned(row=${row.javaClass.name}, position=${position?.let { "${it.length} chars" }})"

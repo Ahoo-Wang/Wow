@@ -110,32 +110,6 @@ sealed interface CommandReceipt<C : Any> {
             }
         }
 
-        /** This Rejected with the given fields replaced: Wow's own copy, left out of the ABI. */
-        @InternalWowApi
-        fun copyWith(
-            commandId: String = this.commandId,
-            commandType: String = this.commandType,
-            ref: AggregateRef = this.ref,
-            error: ErrorInfo = this.error,
-            causation: Causation = this.causation,
-            executionId: ExecutionId = this.executionId,
-            operator: Operator? = this.operator,
-            scope: Scope = this.scope,
-            headers: Map<String, String> = this.headers,
-            version: Int? = this.version,
-        ): Rejected<C> = Rejected(
-            commandId,
-            commandType,
-            ref,
-            error,
-            causation,
-            executionId,
-            operator,
-            scope,
-            headers,
-            version,
-        )
-
         override fun toString(): String =
             "CommandReceipt.Rejected(commandId=$commandId, commandType=$commandType, ref=$ref, error=$error, " +
                 "causation=$causation, executionId=$executionId, operator=$operator, scope=$scope, " +
@@ -175,32 +149,6 @@ sealed interface CommandReceipt<C : Any> {
                 "A success receipt holds a result that succeeded."
             }
         }
-
-        /** This Committed with the given fields replaced: Wow's own copy, left out of the ABI. */
-        @InternalWowApi
-        fun copyWith(
-            commandId: String = this.commandId,
-            commandType: String = this.commandType,
-            ref: AggregateRef = this.ref,
-            version: Int = this.version,
-            result: CommandResult = this.result,
-            causation: Causation = this.causation,
-            executionId: ExecutionId = this.executionId,
-            operator: Operator? = this.operator,
-            scope: Scope = this.scope,
-            headers: Map<String, String> = this.headers,
-        ): Committed<C> = Committed(
-            commandId,
-            commandType,
-            ref,
-            version,
-            result,
-            causation,
-            executionId,
-            operator,
-            scope,
-            headers,
-        )
 
         override fun toString(): String =
             "CommandReceipt.Committed(commandId=$commandId, commandType=$commandType, ref=$ref, version=$version, " +

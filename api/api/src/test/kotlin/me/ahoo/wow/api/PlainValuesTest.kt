@@ -99,7 +99,8 @@ class PlainValuesTest {
         valueSemantics({ ScheduleRule.At.of(1L) }, ScheduleRule.At.of(2L))
         valueSemantics({ ScheduleRule.After.of(1L) }, ScheduleRule.After.of(2L))
         valueSemantics({ ScheduleRule.Cron.of("0 0 3 * * *") }, ScheduleRule.Cron.of("0 0 3 * * *", "Asia/Shanghai"))
-        cron.copyWith(misfire = Misfire.CATCH_UP).misfire.assert().isEqualTo(Misfire.CATCH_UP)
+        cron.misfire.assert().isEqualTo(Misfire.COALESCE)
+        ScheduleRule.Cron.of(cron.expression, misfire = Misfire.CATCH_UP).misfire.assert().isEqualTo(Misfire.CATCH_UP)
         valueSemantics(
             { SetSchedule.of("pay", cron, "sales.order.Pay", commandOf()) },
             SetSchedule.of("pay", cron, "a.b.C", commandOf())
@@ -152,8 +153,7 @@ class PlainValuesTest {
             { FunctionInfo.of(FunctionKind.COMMAND, "sales", "order", "Place") },
             FunctionInfo.of(FunctionKind.SAGA, "sales", "order", "Place"),
         )
-        FunctionInfo.of(FunctionKind.COMMAND, "sales", "order", "Place").copyWith(name = "Pay").name.assert()
-            .isEqualTo("Pay")
+        FunctionInfo.of(FunctionKind.COMMAND, "sales", "order", "Pay").name.assert().isEqualTo("Pay")
         valueSemantics({ Violation.of("items", "min", "too few") }, Violation.of("items", "max", "too many"))
     }
 

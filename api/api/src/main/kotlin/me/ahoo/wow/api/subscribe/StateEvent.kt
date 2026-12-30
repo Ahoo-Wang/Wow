@@ -79,37 +79,6 @@ interface StateEvent<out S> {
     @InternalWowApi
     fun positionOf(index: Int): Int = index
 
-    /** This stream with the given fields replaced, a whole stream again: Wow's own copy, left out of the ABI. */
-    @InternalWowApi
-    fun copyWith(
-        ref: AggregateRef = this.ref,
-        version: Int = this.version,
-        commandId: String = this.commandId,
-        requestId: String = this.requestId,
-        commandType: String = this.commandType,
-        commitTime: Long = this.commitTime,
-        events: List<Any> = this.events,
-        state: @UnsafeVariance S = this.state,
-        scope: Scope = this.scope,
-        causation: Causation? = this.causation,
-        headers: Map<String, String> = this.headers,
-        operator: Operator? = this.operator,
-    ): StateEvent<S> = CommittedStateEvent(
-        ref,
-        version,
-        commandId,
-        requestId,
-        commandType,
-        commitTime,
-        events,
-        lazyOf(state),
-        scope,
-        causation,
-        headers,
-        operator,
-        positions = if (events === this.events) positionsOf(this) else null,
-    )
-
     companion object {
         /** A committed stream; the runtime and the test DSL build them. */
         @InternalWowApi
@@ -223,7 +192,7 @@ private class CommittedStateEvent<out S>(
     override val operator: Operator?,
     positions: List<Int>?,
 ) : StateEvent<S> {
-    internal val positions: List<Int>?
+    private val positions: List<Int>?
 
     init {
         require(version >= 1) { "A committed version starts at 1." }
@@ -260,7 +229,7 @@ private class CommittedStateEvent<out S>(
 
 /** [StateTypedEvent]'s view of the [eventIndex]-th event of [stream]. */
 private class TypedStateEvent<out S, out E : Any>(
-    internal val stream: StateEvent<S>,
+    private val stream: StateEvent<S>,
     override val eventIndex: Int,
 ) : StateTypedEvent<S, E>, StateEvent<S> by stream {
     init {
@@ -284,10 +253,4 @@ private class TypedStateEvent<out S, out E : Any>(
     // The event named by its class: it holds the domain's data.
     override fun toString(): String =
         "StateTypedEvent(eventIndex=$eventIndex, event=${event.javaClass.name}, stream=$stream)"
-}
-
-private fun positionsOf(event: StateEvent<*>): List<Int>? = when (event) {
-    is CommittedStateEvent<*> -> event.positions
-    is TypedStateEvent<*, *> -> positionsOf(event.stream)
-    else -> event.events.indices.map(event::positionOf).takeIf { list -> list.indices.any { list[it] != it } }
 }

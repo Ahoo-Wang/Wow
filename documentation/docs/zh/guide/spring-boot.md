@@ -144,7 +144,7 @@ dependencies {
 
 开发 profile 之外，且请求不由 CoSec 决定时，只有应用说明了命令、读取和 `@ServiceRoute` 路由各由谁授权，宿主才会启动：每一类给一个授权器 Bean，对所有人开放的给该类型的 `ALLOW_ALL`（[说明由谁授权](../operate/security#say-who-authorizes)）。
 
-面向应用的扩展钩子（`CallerResolver`、`AccessPolicy`、各类授权器、转换器、校验器、`ProblemMapper`，以及 `MaskStrategyResolver`、`QueryCountCache`、`ParkedNotifier` 与 `WowOpenApiSecurity`）均属于稳定公开 API。宿主同时接管的底层运行时与后端扩展点——`GlobalIdGenerator`、`AggregateIdGenerator`、`FailureClassifier`、`FailureDescriber`、`Observer`、`CommandCaller`、`QueryFilter`、`QueryObserver`、`DatasetVisibility`、`DatasetPolicyResolver`、`PeerDiscovery`（同时带 `@ExperimentalWowApi`）以及存储/传输/Sink 提供者（`StoreProvider`、`TransportProvider`、`SinkProvider`）——标注为 `@WowSpi`：10.x 次版本可能会扩展这些 SPI（例如为观察者新增回调阶段，参见[API 级别](../reference/api-levels)），因此实现类需标注 `@OptIn(WowSpi::class)` 以免编译器告警，并在升级前查阅对应扩展点的发布说明。
+面向应用的扩展钩子（`CallerResolver`、`AccessPolicy`、各类授权器、转换器、校验器、`ProblemMapper`，以及 `MaskStrategyResolver`、`QueryCountCache`、`ParkedNotifier` 与 `WowOpenApiSecurity`）均属于稳定公开 API；`QueryCountCache` 本身也是，但构建它（以 `SnapshotWriteCheckpoint` 调用 `QueryCountCache.of`）用到 Wow 的 SPI（`@WowSpi`），需要 `@OptIn(WowSpi::class)`。宿主同时接管的底层运行时与后端扩展点——`GlobalIdGenerator`、`AggregateIdGenerator`、`FailureClassifier`、`FailureDescriber`、`Observer`、`CommandCaller`、`QueryFilter`、`QueryObserver`、`DatasetVisibility`、`DatasetPolicyResolver`、`PeerDiscovery`（同时带 `@ExperimentalWowApi`）以及存储/传输/Sink 提供者（`StoreProvider`、`TransportProvider`、`SinkProvider`）——标注为 `@WowSpi`：10.x 次版本可能会扩展这些 SPI（例如为观察者新增回调阶段，参见[API 级别](../reference/api-levels)），因此实现类需标注 `@OptIn(WowSpi::class)` 以免编译器告警，并在升级前查阅对应扩展点的发布说明。
 
 大多数扩展点支持按顺序（`@Order`、`Ordered` 或 `@Priority`）注册多个 Bean，涵盖各类授权器、转换器、校验器、`ProblemMapper`、观察者、失败分类器/描述器、查询过滤器与查询观察者：
 

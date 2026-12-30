@@ -66,7 +66,7 @@ ClickHouse 的 Sink 把发布的状态事件写成哪几张表，为什么这样
 
 ### ClickHouse 数据集只接受名单里的资源设置
 
-`wow.clickhouse.query.settings.<name>` 只收 `ClickHouseDatasetOptions` 列出的：内存、行数、线程、带宽与并发。会改变答案的设置列不全，漏掉一个，数据集就悄悄算错；不在名单里的，连它的默认值也在启动时拒绝。要加一项，先确认它取任何值都不改变读到哪些行、答什么。`*_overflow_mode` 只能是 `throw`，每条语句都带上：超限就失败，不拿一部分当全部。
+`wow.clickhouse.dataset.settings.<name>` 只收 `ClickHouseDatasetOptions` 列出的：内存、行数、线程、带宽与并发。会改变答案的设置列不全，漏掉一个，数据集就悄悄算错；不在名单里的，连它的默认值也在启动时拒绝。要加一项，先确认它取任何值都不改变读到哪些行、答什么。`*_overflow_mode` 只能是 `throw`，每条语句都带上：超限就失败，不拿一部分当全部。
 
 - 没取：只拦已知不安全的设置：用过，每审一轮都又找到没列上的
 - 代价：不改变答案的性能设置（如 `max_block_size`）也不收，写进 ClickHouse 用户的 settings profile

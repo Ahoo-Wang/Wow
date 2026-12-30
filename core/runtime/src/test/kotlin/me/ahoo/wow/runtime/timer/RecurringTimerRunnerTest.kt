@@ -176,7 +176,7 @@ class RecurringTimerRunnerTest {
 
     @Test
     fun `a catching-up timer sends each slot it missed in turn`(): Unit = runBlocking {
-        store.put(timer(MONTHLY.copyWith(misfire = Misfire.CATCH_UP)))
+        store.put(timer(ScheduleRule.Cron(MONTHLY.expression, misfire = Misfire.CATCH_UP)))
         moveTo("2026-04-02T00:00:00Z")
         runner().startPartition(0)
         eventually { held().slot == 4L }

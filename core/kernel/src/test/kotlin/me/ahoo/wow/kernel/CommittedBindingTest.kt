@@ -41,7 +41,9 @@ class CommittedBindingTest {
     private class Release : StockCommand
 
     private val execution = ExecutionId(order.context, "OrderSaga.onOrderPlaced", order.ref("t", "o-1"), 3)
-    private val committed = CommandReceipt.Committed<Reserve>(
+    private val committed = committedWith(headers = emptyMap())
+
+    private fun committedWith(headers: Map<String, String>) = CommandReceipt.Committed<Reserve>(
         commandId = "c-1",
         commandType = "inventory.stock.Reserve",
         ref = stock.ref("t", "s-1"),
@@ -61,6 +63,7 @@ class CommittedBindingTest {
         executionId = execution,
         operator = Operator("alice", "t"),
         scope = Scope("alice", "space-a"),
+        headers = headers,
     )
 
     private fun handler(function: String, type: Class<*>?) =
@@ -147,7 +150,7 @@ class CommittedBindingTest {
             command.scope.assert().isEqualTo(Scope("alice", "space-a"))
             command.headers.assert().isEmpty()
             // The request facts the receipt's command inherited are inherited in turn (decision D232).
-            val inApp = committed.copyWith(headers = mapOf(RequestFacts.APP_ID to "console"))
+            val inApp = committedWith(headers = mapOf(RequestFacts.APP_ID to "console"))
             handler.invoke(inApp, committedContextOf(handler, inApp)).single().headers.assert()
                 .isEqualTo(mapOf(RequestFacts.APP_ID to "console"))
             // Handling the same receipt again derives the same request.

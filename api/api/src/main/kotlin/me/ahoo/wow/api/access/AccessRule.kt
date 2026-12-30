@@ -13,6 +13,8 @@
 
 package me.ahoo.wow.api.access
 
+import me.ahoo.wow.api.annotation.Poko
+
 /**
  * The scalar value type of an access attribute referenced by an [AccessRule.Comparison]: [STRING] (including enum
  * names), [INT], [LONG] or [BOOLEAN].
@@ -81,45 +83,33 @@ sealed interface AccessValue {
     }
 
     /** The first value of the caller's claim [name] that is not blank; a caller without one holds no value of it. */
+    @Poko
     class CallerClaim(val name: String) : Single {
         init {
             require(name.isNotBlank()) { "A caller claim name is not blank." }
         }
 
-        override fun equals(other: Any?): Boolean =
-            this === other || other is CallerClaim && name == other.name
-
-        override fun hashCode(): Int = name.hashCode()
-
         override fun toString(): String = "CallerClaim($name)"
     }
 
     /** All values of the caller's claim [name] that are not blank. */
+    @Poko
     class CallerClaims(val name: String) : Multiple {
         init {
             require(name.isNotBlank()) { "A caller claim name is not blank." }
         }
 
-        override fun equals(other: Any?): Boolean =
-            this === other || other is CallerClaims && name == other.name
-
-        override fun hashCode(): Int = name.hashCode()
-
         override fun toString(): String = "CallerClaims($name)"
     }
 
     /** A single policy literal scalar (`String`, `Int`, `Long` or `Boolean`). */
+    @Poko
     class Literal(val value: Any) : Single {
         init {
             require(isScalar(value)) {
                 "An access rule literal must be a String, Int, Long or Boolean, not ${value.javaClass.name}."
             }
         }
-
-        override fun equals(other: Any?): Boolean =
-            this === other || other is Literal && value == other.value
-
-        override fun hashCode(): Int = value.hashCode()
 
         override fun toString(): String = "Literal(${value.javaClass.simpleName})"
     }
@@ -179,15 +169,11 @@ sealed interface AccessRule {
     }
 
     /** Grants every aggregate when the caller holds [role], and denies otherwise (`allowIf(caller.hasRole(role))`). */
+    @Poko
     class HasRole(val role: String) : AccessRule {
         init {
             require(role.isNotBlank()) { "A role name is not blank." }
         }
-
-        override fun equals(other: Any?): Boolean =
-            this === other || other is HasRole && role == other.role
-
-        override fun hashCode(): Int = role.hashCode()
 
         override fun toString(): String = "HasRole($role)"
     }
@@ -196,6 +182,7 @@ sealed interface AccessRule {
      * Compares the aggregate's access attribute named [attribute] (of [valueType]) by [operator] against [value]
      * (required when [AccessOperator.compares] is true, null otherwise).
      */
+    @Poko
     class Comparison(
         val attribute: String,
         val valueType: AccessValueType,
@@ -247,16 +234,6 @@ sealed interface AccessRule {
             }
         }
 
-        override fun equals(other: Any?): Boolean =
-            this === other ||
-                other is Comparison &&
-                attribute == other.attribute &&
-                valueType == other.valueType &&
-                operator == other.operator &&
-                value == other.value
-
-        override fun hashCode(): Int = listOf(attribute, valueType, operator, value).hashCode()
-
         override fun toString(): String =
             if (value == null) "$attribute $operator" else "$attribute $operator $value"
 
@@ -271,12 +248,8 @@ sealed interface AccessRule {
     }
 
     /** Holds when [rule] does not, under the same deny-by-default semantics as [AccessPredicate.Not]. */
+    @Poko
     class Not(val rule: AccessRule) : AccessRule {
-        override fun equals(other: Any?): Boolean =
-            this === other || other is Not && rule == other.rule
-
-        override fun hashCode(): Int = rule.hashCode()
-
         override fun toString(): String = "not($rule)"
     }
 

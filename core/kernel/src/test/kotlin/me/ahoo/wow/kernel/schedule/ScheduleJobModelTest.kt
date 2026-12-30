@@ -132,7 +132,8 @@ class ScheduleJobModelTest {
 
     @Test
     fun `a catching-up job runs each slot it missed`() {
-        val catchUp = ScheduleJob("invoice", monthly.copyWith(misfire = Misfire.CATCH_UP), JobScope.TENANT)
+        val everySlot = ScheduleRule.Cron(monthly.expression, misfire = Misfire.CATCH_UP)
+        val catchUp = ScheduleJob("invoice", everySlot, JobScope.TENANT)
         aggregateSpec(ScheduleJobModel.model("billing", listOf(catchUp)), id = "invoice", tenantId = "acme") {
             whenCommand(EnableJob("invoice")) { expectEventTypes(JobEnabled::class) }
             advanceTime(91.days) {
@@ -150,7 +151,8 @@ class ScheduleJobModelTest {
         val shanghai = JobRule(timeZone = "Asia/Shanghai")
         aggregateSpec(model, id = "invoice", tenantId = "acme") {
             whenCommand(EnableJob("invoice", shanghai)) {
-                expectEvents(JobEnabled("invoice", monthly.copyWith(timeZone = "Asia/Shanghai"), shanghai))
+                val inShanghai = ScheduleRule.Cron(monthly.expression, timeZone = "Asia/Shanghai")
+                expectEvents(JobEnabled("invoice", inShanghai, shanghai))
             }
             // Midnight of February 1st in Shanghai is 16:00 UTC on January 31st.
             advanceTime(30.days + 16.hours) {

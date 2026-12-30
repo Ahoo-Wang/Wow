@@ -59,15 +59,6 @@ class ExecutionId @InternalWowApi constructor(
      */
     override fun toString(): String = "$context.${Escapes.escaped(subscription, "%:")}:$ref@$version"
 
-    /** This ExecutionId with the given fields replaced: Wow's own copy, left out of the ABI. */
-    @InternalWowApi
-    fun copyWith(
-        context: String = this.context,
-        subscription: String = this.subscription,
-        ref: AggregateRef = this.ref,
-        version: Int = this.version,
-    ): ExecutionId = ExecutionId(context, subscription, ref, version)
-
     companion object {
         /** What a context never holds, so the text's first `.` ends it: a bounded context's name holds none of them. */
         private const val CONTEXT_RESERVED = ".:%"

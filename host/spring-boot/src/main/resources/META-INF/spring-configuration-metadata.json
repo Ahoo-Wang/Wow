@@ -384,6 +384,29 @@
     "sourceType" : "me.ahoo.wow.clickhouse.sink.ClickHouseSinkProvider",
     "defaultValue" : "default"
   }, {
+    "name" : "wow.clickhouse.dataset.enabled",
+    "type" : "java.lang.Boolean",
+    "description" : "Whether the datasets are served over ClickHouse when the endpoint is set or the application has a ClickHouse client. Experimental: may change or be removed in a 10.x minor release.",
+    "sourceType" : "me.ahoo.wow.clickhouse.query.ClickHouseDatasetProvider",
+    "defaultValue" : true
+  }, {
+    "name" : "wow.clickhouse.dataset.max-offset-window",
+    "type" : "java.lang.Integer",
+    "description" : "The furthest record an offset page may reach (offset + limit); 0 removes the storage bound so only the query budget applies. Experimental: may change or be removed in a 10.x minor release.",
+    "sourceType" : "me.ahoo.wow.clickhouse.query.ClickHouseDatasetProvider",
+    "defaultValue" : 10000
+  }, {
+    "name" : "wow.clickhouse.dataset.metadata-ttl",
+    "type" : "java.time.Duration",
+    "description" : "How long a dataset table's columns and engine are reused before system.columns is read again. Tuning: may change or be removed in a 10.x minor release.",
+    "sourceType" : "me.ahoo.wow.clickhouse.query.ClickHouseDatasetProvider",
+    "defaultValue" : "PT1M"
+  }, {
+    "name" : "wow.clickhouse.dataset.settings",
+    "type" : "java.util.Map<java.lang.String,java.lang.String>",
+    "description" : "Resource settings every dataset query runs under, such as max_memory_usage, of those the ClickHouse page lists; any other is refused, and the execution time comes from each query's budget (wow.query.budgets.http.timeout). Experimental: may change or be removed in a 10.x minor release.",
+    "sourceType" : "me.ahoo.wow.clickhouse.query.ClickHouseDatasetProvider"
+  }, {
     "name" : "wow.clickhouse.ddl",
     "type" : "me.ahoo.wow.spi.Ddl",
     "description" : "How the Sink manages its tables: auto creates what is missing, _state's computed columns included, then validates; validate creates nothing and refuses a table that is missing, is not of the Sink's format (its comment's wow-sink-format:1), has other columns or lacks a computed column; none creates nothing and checks only that no table or view says another format than wow-sink-format:1. wow.ddl when not set.",
@@ -411,29 +434,6 @@
     "description" : "The password to sign in with.",
     "sourceType" : "me.ahoo.wow.clickhouse.sink.ClickHouseSinkProvider",
     "defaultValue" : ""
-  }, {
-    "name" : "wow.clickhouse.query.enabled",
-    "type" : "java.lang.Boolean",
-    "description" : "Whether the datasets are served over ClickHouse when the endpoint is set or the application has a ClickHouse client.",
-    "sourceType" : "me.ahoo.wow.clickhouse.query.ClickHouseDatasetProvider",
-    "defaultValue" : true
-  }, {
-    "name" : "wow.clickhouse.query.max-offset-window",
-    "type" : "java.lang.Integer",
-    "description" : "The furthest record an offset page may reach (offset + limit); 0 removes the storage bound so only the query budget applies.",
-    "sourceType" : "me.ahoo.wow.clickhouse.query.ClickHouseDatasetProvider",
-    "defaultValue" : 10000
-  }, {
-    "name" : "wow.clickhouse.query.metadata-ttl",
-    "type" : "java.time.Duration",
-    "description" : "How long a dataset table's columns and engine are reused before system.columns is read again. Tuning: may change or be removed in a 10.x minor release.",
-    "sourceType" : "me.ahoo.wow.clickhouse.query.ClickHouseDatasetProvider",
-    "defaultValue" : "PT1M"
-  }, {
-    "name" : "wow.clickhouse.query.settings",
-    "type" : "java.util.Map<java.lang.String,java.lang.String>",
-    "description" : "Resource settings every dataset query runs under, such as max_memory_usage, of those the ClickHouse page lists; any other is refused, and the execution time comes from each query's budget (wow.query.budgets.http.timeout).",
-    "sourceType" : "me.ahoo.wow.clickhouse.query.ClickHouseDatasetProvider"
   }, {
     "name" : "wow.clickhouse.sink.batch-size",
     "type" : "java.lang.Integer",
@@ -1086,12 +1086,12 @@
   }, {
     "name" : "wow.postgres.dataset.data-source",
     "type" : "java.lang.String",
-    "description" : "The name of the DataSource bean PostgreSQL datasets read through; the only DataSource when not set.",
+    "description" : "The name of the DataSource bean PostgreSQL datasets read through; the only DataSource when not set. Experimental: may change or be removed in a 10.x minor release.",
     "sourceType" : "me.ahoo.wow.postgres.query.PostgresDatasetProvider"
   }, {
     "name" : "wow.postgres.dataset.enabled",
     "type" : "java.lang.Boolean",
-    "description" : "Whether read-only datasets are served over PostgreSQL when a DataSource bean is available.",
+    "description" : "Whether read-only datasets are served over PostgreSQL when a DataSource bean is available. Experimental: may change or be removed in a 10.x minor release.",
     "sourceType" : "me.ahoo.wow.postgres.query.PostgresDatasetProvider",
     "defaultValue" : false
   }, {
@@ -1103,7 +1103,7 @@
   }, {
     "name" : "wow.postgres.dataset.max-offset-window",
     "type" : "java.lang.Integer",
-    "description" : "The furthest record an offset page may reach (offset + limit); 0 removes the storage bound so only the query budget applies.",
+    "description" : "The furthest record an offset page may reach (offset + limit); 0 removes the storage bound so only the query budget applies. Experimental: may change or be removed in a 10.x minor release.",
     "sourceType" : "me.ahoo.wow.postgres.query.PostgresDatasetProvider",
     "defaultValue" : 10000
   }, {
@@ -1115,7 +1115,7 @@
   }, {
     "name" : "wow.postgres.dataset.schema",
     "type" : "java.lang.String",
-    "description" : "The default PostgreSQL schema of a dataset table or view whose storage binding omits one.",
+    "description" : "The default PostgreSQL schema of a dataset table or view whose storage binding omits one. Experimental: may change or be removed in a 10.x minor release.",
     "sourceType" : "me.ahoo.wow.postgres.query.PostgresDatasetProvider",
     "defaultValue" : "public"
   }, {

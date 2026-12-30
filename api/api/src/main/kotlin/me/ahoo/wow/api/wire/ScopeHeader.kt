@@ -15,6 +15,7 @@ package me.ahoo.wow.api.wire
 
 import me.ahoo.wow.api.aggregate.Scope
 import me.ahoo.wow.api.annotation.InternalWowApi
+import me.ahoo.wow.api.annotation.Poko
 import me.ahoo.wow.api.caller.TargetScope
 import me.ahoo.wow.api.query.CrossTenant
 import java.io.ByteArrayOutputStream
@@ -107,14 +108,8 @@ object ScopeHeader {
      * What `Wow-Scope` names on a query route: the [targetScope] and, for a cross-tenant query, the tenants it reads
      * ([crossTenant]), in which case [targetScope] names no tenant.
      */
-    class QueryTarget @InternalWowApi constructor(val targetScope: TargetScope, val crossTenant: CrossTenant?) {
-        override fun equals(other: Any?): Boolean =
-            this === other || other is QueryTarget && targetScope == other.targetScope && crossTenant == other.crossTenant
-
-        override fun hashCode(): Int = 31 * targetScope.hashCode() + crossTenant.hashCode()
-
-        override fun toString(): String = "QueryTarget(targetScope=$targetScope, crossTenant=$crossTenant)"
-    }
+    @Poko
+    class QueryTarget @InternalWowApi constructor(val targetScope: TargetScope, val crossTenant: CrossTenant?)
 
     /** The id [key] names: a string or a token; null for `?0`, none. */
     private fun Member.id(key: String): String? {

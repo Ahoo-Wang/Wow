@@ -146,7 +146,7 @@ class ConfigurationMetadataTest {
             "wow.clickhouse.sink.max-batch-bytes",
             "wow.clickhouse.sink.max-concurrent-inserts",
             "wow.clickhouse.sink.include-client-facts",
-            "wow.clickhouse.query.settings",
+            "wow.clickhouse.dataset.settings",
         )
     }
 

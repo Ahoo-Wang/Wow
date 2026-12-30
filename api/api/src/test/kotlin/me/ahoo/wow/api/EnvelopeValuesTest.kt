@@ -116,9 +116,6 @@ class EnvelopeValuesTest {
     fun `Wow's own copy replaces the fields it is given`() {
         result().copyWith(version = 3).assert().isEqualTo(result(3))
         command().copyWith(id = "c-9").assert().isEqualTo(command("c-9"))
-        event().copyWith(version = 2).assert().isEqualTo(event(2))
-        committed().copyWith(version = 2).assert().isEqualTo(committed(2))
-        rejected().copyWith(commandId = "c-3").assert().isEqualTo(rejected("c-3"))
         Hop.committed().copyWith(context = "sales").assert().isEqualTo(Hop.committed("sales"))
     }
 

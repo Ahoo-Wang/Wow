@@ -14,6 +14,7 @@
 package me.ahoo.wow.api.caller
 
 import me.ahoo.wow.api.annotation.InternalWowApi
+import me.ahoo.wow.api.annotation.Poko
 
 /**
  * The roles by whose name a service grants platform-wide power: what every tenant reads, or what lives in the platform's
@@ -29,6 +30,7 @@ import me.ahoo.wow.api.annotation.InternalWowApi
  *
  * Fields may be added: construct one with [of]; the constructor is internal to Wow.
  */
+@Poko
 class PlatformRoles @InternalWowApi constructor(val names: Set<String>) {
     init {
         require(names.none { it.isBlank() }) { "A platform role is named: $names" }
@@ -56,12 +58,6 @@ class PlatformRoles @InternalWowApi constructor(val names: Set<String>) {
 
     /** These and [other]'s. */
     operator fun plus(other: PlatformRoles): PlatformRoles = PlatformRoles(names + other.names)
-
-    override fun equals(other: Any?): Boolean = this === other || other is PlatformRoles && names == other.names
-
-    override fun hashCode(): Int = names.hashCode()
-
-    override fun toString(): String = "PlatformRoles(names=$names)"
 
     companion object {
         /** No platform role. */

@@ -67,8 +67,9 @@ class LedgerRecordsTest {
     fun `a ledger aggregate is the ref it names`() {
         aggregate.assert().isEqualTo(LedgerAggregate("sales", "order", "tenant", "o-1"))
         aggregate.toRef().assert().isEqualTo(ref)
-        valueSemantics(aggregate, LedgerAggregate.of("sales", "order", "tenant", "o-1"), aggregate.copyWith(id = "o-2"))
-        aggregate.copyWith(id = "o-2").toRef().id.assert().isEqualTo("o-2")
+        val other = LedgerAggregate.of("sales", "order", "tenant", "o-2")
+        valueSemantics(aggregate, LedgerAggregate.of("sales", "order", "tenant", "o-1"), other)
+        other.toRef().id.assert().isEqualTo("o-2")
     }
 
     @Test

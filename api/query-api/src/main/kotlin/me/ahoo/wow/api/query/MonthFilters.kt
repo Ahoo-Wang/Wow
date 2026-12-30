@@ -29,13 +29,6 @@ class ThisMonthFilter @InternalWowApi constructor(
         validateConfiguration()
     }
 
-    /** This ThisMonthFilter with the given values replaced; for Wow's own query rewriting. */
-    @InternalWowApi
-    fun copy(
-        field: QueryField<*> = this.field,
-        timeZone: String? = this.timeZone,
-    ): ThisMonthFilter = ThisMonthFilter(field, timeZone)
-
     companion object {
         /** A [ThisMonthFilter] of the given values. */
         @JvmStatic
@@ -60,13 +53,6 @@ class LastMonthFilter @InternalWowApi constructor(
         validateConfiguration()
     }
 
-    /** This LastMonthFilter with the given values replaced; for Wow's own query rewriting. */
-    @InternalWowApi
-    fun copy(
-        field: QueryField<*> = this.field,
-        timeZone: String? = this.timeZone,
-    ): LastMonthFilter = LastMonthFilter(field, timeZone)
-
     companion object {
         /** A [LastMonthFilter] of the given values. */
         @JvmStatic
@@ -88,13 +74,6 @@ class NextMonthFilter @InternalWowApi constructor(
     override fun withField(field: QueryField<*>): NextMonthFilter = NextMonthFilter(field, timeZone)
 
     init { validateConfiguration() }
-
-    /** This NextMonthFilter with the given values replaced; for Wow's own query rewriting. */
-    @InternalWowApi
-    fun copy(
-        field: QueryField<*> = this.field,
-        timeZone: String? = this.timeZone,
-    ): NextMonthFilter = NextMonthFilter(field, timeZone)
 
     companion object {
         /** A [NextMonthFilter] of the given values. */

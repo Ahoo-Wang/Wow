@@ -75,15 +75,15 @@ The settings of ClickHouse: the connection the Sink and the dataset backend shar
 | --- | --- | --- | --- | --- |
 | `wow.clickhouse.connection-ttl` | 调优 | `Duration` | `PT1M` | Maximum total lifetime of a pooled HTTP connection of a ClickHouse client Wow builds (connection_ttl): bounds how long even active connections stay open before the pool replaces them. |
 | `wow.clickhouse.database` | 承诺 | `String` | `default` | The database of the Sink's tables and of a dataset whose table names none. |
+| `wow.clickhouse.dataset.enabled` | 实验性 | `Boolean` | `true` | Whether the datasets are served over ClickHouse when the endpoint is set or the application has a ClickHouse client. |
+| `wow.clickhouse.dataset.max-offset-window` | 实验性 | `Integer` | `10000` | The furthest record an offset page may reach (offset + limit); 0 removes the storage bound so only the query budget applies. |
+| `wow.clickhouse.dataset.metadata-ttl` | 调优 | `Duration` | `PT1M` | How long a dataset table's columns and engine are reused before system.columns is read again. |
+| `wow.clickhouse.dataset.settings` | 实验性 | `Map<String,String>` |  | Resource settings every dataset query runs under, such as max_memory_usage, of those the ClickHouse page lists; any other is refused, and the execution time comes from each query's budget (wow.query.budgets.http.timeout). |
 | `wow.clickhouse.ddl` | 承诺 | `Ddl` |  | How the Sink manages its tables: auto creates what is missing, _state's computed columns included, then validates; validate creates nothing and refuses a table that is missing, is not of the Sink's format (its comment's wow-sink-format:1), has other columns or lacks a computed column; none creates nothing and checks only that no table or view says another format than wow-sink-format:1. wow.ddl when not set. |
 | `wow.clickhouse.endpoint` | 承诺 | `String` |  | The ClickHouse server's HTTP endpoint, such as http://localhost:8123: the Sink and the datasets open a client of it and its credentials, unless the application has a ClickHouse Client bean, which they use. |
 | `wow.clickhouse.keep-alive-timeout` | 调优 | `Duration` | `PT5S` | How long an idle pooled HTTP connection of a ClickHouse client Wow builds may be reused (http_keep_alive_timeout): kept below ClickHouse's server keep_alive_timeout so idle connections expire locally before the server drops them. |
 | `wow.clickhouse.operation-timeout` | 承诺 | `Duration` | `PT30S` | How long each call of a ClickHouse client Wow builds may wait to connect, borrow a connection or read a reply (socket_timeout, connection_timeout and connection_request_timeout): a server that stops answering fails its callers instead of blocking them forever. |
 | `wow.clickhouse.password` | 承诺 | `String` | `""` | The password to sign in with. |
-| `wow.clickhouse.query.enabled` | 承诺 | `Boolean` | `true` | Whether the datasets are served over ClickHouse when the endpoint is set or the application has a ClickHouse client. |
-| `wow.clickhouse.query.max-offset-window` | 承诺 | `Integer` | `10000` | The furthest record an offset page may reach (offset + limit); 0 removes the storage bound so only the query budget applies. |
-| `wow.clickhouse.query.metadata-ttl` | 调优 | `Duration` | `PT1M` | How long a dataset table's columns and engine are reused before system.columns is read again. |
-| `wow.clickhouse.query.settings` | 承诺 | `Map<String,String>` |  | Resource settings every dataset query runs under, such as max_memory_usage, of those the ClickHouse page lists; any other is refused, and the execution time comes from each query's budget (wow.query.budgets.http.timeout). |
 | `wow.clickhouse.sink.batch-size` | 调优 | `Integer` | `1000` | The most records one insert carries. |
 | `wow.clickhouse.sink.deduplication-window` | 承诺 | `Integer` | `1000` | How many recent inserts each table remembers to drop a retried one: the non_replicated_deduplication_window of the tables auto creates. |
 | `wow.clickhouse.sink.enabled` | 承诺 | `Boolean` | `false` | Whether the Manifest's published streams are written to ClickHouse; off unless set, so a ClickHouse client or endpoint alone writes nothing. |
@@ -467,12 +467,12 @@ The settings of every postgres store; a store's own options override them.
 | 键 | 级别 | 类型 | 默认值 | 说明 |
 | --- | --- | --- | --- | --- |
 | `wow.postgres.append-timeout` | 调优 | `Duration` | `PT5S` | How long an append may take, its statement and the locks it waits for: below the default wait timeout, so a command appending while the database is stalled is answered before its wait ends. The server cancels the statement at the bound, so it commits nothing. The wait for a connection counts against it, but only the pool ends that wait: spring.datasource.hikari.connection-timeout should not exceed it. |
-| `wow.postgres.dataset.data-source` | 承诺 | `String` |  | The name of the DataSource bean PostgreSQL datasets read through; the only DataSource when not set. |
-| `wow.postgres.dataset.enabled` | 承诺 | `Boolean` | `false` | Whether read-only datasets are served over PostgreSQL when a DataSource bean is available. |
+| `wow.postgres.dataset.data-source` | 实验性 | `String` |  | The name of the DataSource bean PostgreSQL datasets read through; the only DataSource when not set. |
+| `wow.postgres.dataset.enabled` | 实验性 | `Boolean` | `false` | Whether read-only datasets are served over PostgreSQL when a DataSource bean is available. |
 | `wow.postgres.dataset.fetch-size` | 调优 | `Integer` | `256` | How many rows a streamed PostgreSQL dataset list fetches at a time. |
-| `wow.postgres.dataset.max-offset-window` | 承诺 | `Integer` | `10000` | The furthest record an offset page may reach (offset + limit); 0 removes the storage bound so only the query budget applies. |
+| `wow.postgres.dataset.max-offset-window` | 实验性 | `Integer` | `10000` | The furthest record an offset page may reach (offset + limit); 0 removes the storage bound so only the query budget applies. |
 | `wow.postgres.dataset.metadata-ttl` | 调优 | `Duration` | `PT1M` | How long a PostgreSQL dataset relation's columns are reused before pg_catalog is read again. |
-| `wow.postgres.dataset.schema` | 承诺 | `String` | `public` | The default PostgreSQL schema of a dataset table or view whose storage binding omits one. |
+| `wow.postgres.dataset.schema` | 实验性 | `String` | `public` | The default PostgreSQL schema of a dataset table or view whose storage binding omits one. |
 | `wow.postgres.operation-timeout` | 承诺 | `Duration` | `PT30S` | How long each call of a PostgreSQL store may wait for a reply besides the schema's statements (5 minutes), the appends (append-timeout) and the queries (their own statement_timeout): a reply lost on the way fails the call, and its connection, instead of blocking it forever. |
 
 ## `wow.query`
