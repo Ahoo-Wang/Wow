@@ -493,20 +493,26 @@ export class FilterValues {
    * since, the one read stays: the wires and the scope name the fields as it
    * does, and the source answers to those names too. Whether groups are
    * hidden is the source's word now either way, also where its descriptor
-   * contradicts the definition, which leaves none to be found.
+   * contradicts the definition, which leaves none to be found (`refused`).
+   * A source that has not described itself yet, as one registered in place
+   * of another, takes off no mark the panel was `read` with: that is never
+   * done unsaid (`syncHidesGroups`). A definition no longer registered is
+   * not refused: the board keeps what it read.
    */
   private inForce(read: DataViewDefinition): CandidateDefinition {
     const found = this.host.definitions(read.id)?.definition;
-    const now = found?.kind === 'data' ? found : read;
+    const data = found?.kind === 'data' ? found : undefined;
+    const now = data ?? read;
+    const currentHides = this.host.hidesGroups?.(read.id);
     return {
       definition: dequal(now.narrowing?.renamed, read.narrowing?.renamed)
         ? now
         : read,
-      hidesGroups:
-        found?.kind === 'data'
-          ? found.analysis?.hidesGroups === true
-          : (this.host.hidesGroups?.(read.id) ??
-            read.analysis?.hidesGroups === true),
+      hidesGroups: data
+        ? data.analysis?.hidesGroups === true ||
+          (data.narrowing === undefined && read.analysis?.hidesGroups === true)
+        : (currentHides ?? read.analysis?.hidesGroups === true),
+      refused: data === undefined && currentHides !== undefined,
     };
   }
 

@@ -25,6 +25,8 @@ export interface CandidateDefinition {
   definition: DataViewDefinition;
   /** Whether the source leaves out the groups of few records. */
   hidesGroups: boolean;
+  /** The definition as it stands now is refused whole: it offers no values. */
+  refused?: boolean;
 }
 
 /**
@@ -137,15 +139,21 @@ export class FilterCandidates {
 
   /**
    * One panel's sources, made again once its definition in force has changed;
-   * `null` for one the engine will not build a source for, which offers no
-   * values: the panel itself says why (#9890).
+   * `null` for one refused whole since, or one the engine will not build a
+   * source for, which offers no values: the panel itself says why (#9890).
    */
   private sourcesOf(
     make: CandidateSourceFactory,
     { panelId, inForce, scope }: CandidateTarget,
   ): ValueCandidateSources | null {
-    const { definition, hidesGroups } = inForce();
+    const { definition, hidesGroups, refused } = inForce();
     const at = `${panelId}\u0000${definition.id}`;
+    // Asked before what is held: a refusal may leave the definition read and
+    // its word on hidden groups as they were, and nothing else would tell.
+    if (refused) {
+      this.panels.delete(at);
+      return null;
+    }
     const held = this.panels.get(at);
     if (held?.definition === definition && held.hidesGroups === hidesGroups)
       return held.sources;
