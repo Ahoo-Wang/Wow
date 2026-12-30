@@ -481,6 +481,20 @@ class PostgresDatasetSqlCompilerTest {
     }
 
     @Test
+    fun `strings are read and compared as text, cast from every type but text and varchar`() {
+        fun textOf(typeName: String, isEnum: Boolean = false): String =
+            PostgresDatasetColumn("c", typeName, NOT_NULL, isEnum).textExpression("\"c\"")
+
+        listOf("bpchar", "citext", "name", "uuid").forEach { textOf(it).assert().isEqualTo("\"c\"::text") }
+        textOf("status_enum", isEnum = true).assert().isEqualTo("\"c\"::text")
+        listOf("_varchar", "_bpchar").forEach { textOf(it).assert().isEqualTo("\"c\"::text[]") }
+        // Bare, for an index on the column; and a column of no strings is not text.
+        listOf("text", "varchar", "_text", "int8", "numeric", "bool", "timestamptz").forEach {
+            textOf(it).assert().isEqualTo("\"c\"")
+        }
+    }
+
+    @Test
     fun `in-filter edge cases and numeric scalar conversions handle mismatched and non-finite operands`() {
         val admitted = mockk<AdmittedQuery<*>>(relaxed = true) {
             every { physicalPath(any()) } answers { firstArg<QueryField<*>>().path }

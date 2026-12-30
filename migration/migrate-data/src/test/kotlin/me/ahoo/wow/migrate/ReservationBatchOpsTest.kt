@@ -39,7 +39,6 @@ import me.ahoo.wow.kernel.memory.InMemoryReservationStore
 import me.ahoo.wow.migrate.example.NineXExample
 import me.ahoo.wow.spi.reservation.ReservationHold
 import me.ahoo.wow.spi.reservation.ReservationRow
-import me.ahoo.wow.spi.reservation.ReservationRow.Conf
 import me.ahoo.wow.spi.reservation.ReservationRows
 import me.ahoo.wow.spi.reservation.ReservationScope
 import me.ahoo.wow.spi.reservation.ReservationStore
@@ -58,8 +57,8 @@ import java.sql.Array as SqlArray
 /**
  * Unit tests for page-level reservation batching (#7954):
  * - [reservationStorageName] matching `MongoNames` / `PostgresIdentifiers`
- * - [FallbackReservationBatchOps]
- * - [MongoReservationBatchOps] (batch `$in` find, unordered `bulkWrite`, duplicate-key fallback, error propagation)
+ * - [MongoReservationBatchOps] (batch `$in` find of each key once, unordered `bulkWrite`, duplicate-key fallback, error
+ *   propagation)
  * - [PostgresReservationBatchOps] (batch `unnest` read, JDBC `executeBatch`, conflict fallback)
  * - [MongoNineXEventSource.tenantsOf] batched `$in` query and source count helpers
  */
@@ -92,31 +91,7 @@ class ReservationBatchOpsTest {
     }
 
     @Test
-    fun `FallbackReservationBatchOps handles empty inputs, deduplicated finds, and who has each imported key`() = runTest {
-        val store = InMemoryReservationStore()
-        val ops = FallbackReservationBatchOps(store, concurrency = 2)
-        ops.findAll(type, emptyList()).assert().isEmpty()
-        ops.importAll(type, emptyList()).assert().isEmpty()
-
-        ReservationRows(store).import(scopeT1, k1, owner1)
-        val found = ops.findAll(
-            type,
-            listOf(
-                ReservationKeyRef(scopeT1, k1),
-                ReservationKeyRef(scopeT1, k1),
-                ReservationKeyRef(scopeT1, k2)
-            ),
-        )
-        found.keys.assert().containsExactly(ReservationKeyRef(scopeT1, k1))
-        found.getValue(ReservationKeyRef(scopeT1, k1)).conf.assert()
-            .isEqualTo(Conf(owner1, ReservationRow.IMPORTED))
-
-        ops.importAll(type, listOf(give(scopeT1, k1, owner2), give(scopeT1, k2, owner2)))
-            .assert().containsExactly(owner1, owner2)
-    }
-
-    @Test
-    fun `MongoReservationBatchOps batches findAll in one query`() = runTest {
+    fun `MongoReservationBatchOps batches findAll in one query, asking for a repeated key once`() = runTest {
         val collectionName = reservationStorageName(type)
         val storedDocs = listOf(
             Document("_id", Document("t", "t1").append("n", "order.no").append("k", k1))
@@ -128,8 +103,9 @@ class ReservationBatchOpsTest {
                 .append("key_digest", c1)
                 .append("reservation", pending),
         )
+        val filters = mutableListOf<Bson>()
         val collection = mockk<MongoCollection<Document>>(relaxed = true) {
-            every { find(any<Bson>()) } returns findIterableOf(storedDocs)
+            every { find(capture(filters)) } returns findIterableOf(storedDocs)
         }
         val client = mockk<MongoClient> {
             every { getDatabase("wow") } returns mockMongoDatabase(collectionName, collection)
@@ -140,14 +116,19 @@ class ReservationBatchOpsTest {
         ops.findAll(type, emptyList()).assert().isEmpty()
         val found = ops.findAll(
             type,
-            listOf(ReservationKeyRef(scopeT1, k1), ReservationKeyRef(scopeSys, c1)),
+            listOf(
+                ReservationKeyRef(scopeT1, k1),
+                ReservationKeyRef(scopeT1, k1),
+                ReservationKeyRef(scopeSys, c1),
+            ),
         )
         found.size.assert().isEqualTo(2)
         found.getValue(ReservationKeyRef(scopeT1, k1)).text.assert().isEqualTo(ReservationRow.imported(owner1))
         found.getValue(ReservationKeyRef(scopeSys, c1)).text.assert().isEqualTo(pending)
         // The store made the collection sure once, before the page's one query.
         coVerify(exactly = 1) { store.read(any(), any(), any()) }
-        verify(exactly = 1) { collection.find(any<Bson>()) }
+        val asked = filters.single().toBsonDocument().getDocument("_id").getArray("\$in")
+        asked.map { it.asDocument().getString("k").value }.assert().containsExactly(k1, c1)
     }
 
     @Test

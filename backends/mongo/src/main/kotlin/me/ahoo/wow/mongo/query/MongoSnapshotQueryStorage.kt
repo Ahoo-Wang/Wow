@@ -55,7 +55,10 @@ class MongoSnapshotQueryStorage @JvmOverloads constructor(
     client: MongoClient,
     databaseName: String,
     val context: String,
-    val options: MongoQueryOptions = MongoQueryOptions(),
+    /** How the query indexes are managed ([manageIndexes]). */
+    private val indexDdl: Ddl = Ddl.AUTO,
+    /** How many documents a streamed list fetches at a time. */
+    private val fetchSize: Int = MongoSnapshotQueryBackend.DEFAULT_FETCH_SIZE,
     private val dispatcher: CoroutineDispatcher = VirtualThreads.dispatcher,
     private val readPreference: ReadPreference? = null,
     /**
@@ -71,6 +74,10 @@ class MongoSnapshotQueryStorage @JvmOverloads constructor(
     /** The store's name, which the refusal of a removed collection logs; its type's when none is given. */
     private val store: String = MongoStoreProvider.TYPE,
 ) : CachedQueryBindings<AggregateType>({ it }) {
+    init {
+        MongoSnapshotQueryBackend.requireFetchSize(fetchSize)
+    }
+
     private val database = MongoDatabases.plainDocuments(client.getDatabase(databaseName))
 
     /**
@@ -101,7 +108,7 @@ class MongoSnapshotQueryStorage @JvmOverloads constructor(
             MongoSnapshotQueryBackend(
                 QueryModelRef.Snapshot(key),
                 collectionOf(key),
-                options,
+                fetchSize,
                 dispatcher,
             ) { refuseRemoved(key) },
             MongoQuerySchemaAdapter(stores, collection, dispatcher, operationTimeout),
@@ -141,7 +148,7 @@ class MongoSnapshotQueryStorage @JvmOverloads constructor(
 
     /**
      * Manages [indexes], planned by [MongoQueryIndexes.plan] for [aggregate] of this context, as
-     * [MongoQueryOptions.indexDdl] says ([MongoQueryIndexManagement]): builds what is missing, blocking, and answers
+     * [indexDdl] says ([MongoQueryIndexManagement]): builds what is missing, blocking, and answers
      * what then stands. `auto` makes sure of a missing collection as the snapshot store does (its format record and
      * key) before it indexes it; a collection removed under its table's record is not created again, nor indexed.
      */
@@ -152,7 +159,7 @@ class MongoSnapshotQueryStorage @JvmOverloads constructor(
         val collection = collection(aggregate)
         val tableRecords = latest.of(stores.getCollection(MongoSnapshotStore.TABLES))
         if (MongoSnapshotTables.removedUnder(tableRecords, stores, collection)) return QueryIndexReport.NONE
-        return MongoQueryIndexManagement.manage(builds, admin, options.indexDdl, collection, indexes) {
+        return MongoQueryIndexManagement.manage(builds, admin, indexDdl, collection, indexes) {
             MongoSnapshotStore.ensure(stores, context, aggregate)
         }
     }
@@ -165,7 +172,7 @@ class MongoSnapshotQueryStorage @JvmOverloads constructor(
         MongoQueryIndexManagement.manage(
             builds,
             admin,
-            options.indexDdl,
+            indexDdl,
             collection(aggregate),
             indexes,
             create = false
@@ -173,5 +180,5 @@ class MongoSnapshotQueryStorage @JvmOverloads constructor(
 
     /** Drops the managed indexes of [aggregate] that [indexes] do not name, once they all stand; their names. */
     fun dropUnplannedIndexes(aggregate: String, indexes: List<MongoQueryIndex>): List<String> =
-        MongoQueryIndexManagement.dropUnplanned(builds, admin, options.indexDdl, collection(aggregate), indexes)
+        MongoQueryIndexManagement.dropUnplanned(builds, admin, indexDdl, collection(aggregate), indexes)
 }

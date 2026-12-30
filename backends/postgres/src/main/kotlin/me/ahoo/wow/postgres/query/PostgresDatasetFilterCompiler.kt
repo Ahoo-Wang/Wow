@@ -187,11 +187,7 @@ internal class PostgresDatasetFilterCompiler(
         )
 
     fun compared(column: PostgresDatasetColumn): String = when (column.family) {
-        PostgresDatasetTypeFamily.STRING -> if (column.typeName == "text" || column.typeName == "varchar") {
-            "(${raw(column)} COLLATE \"C\")"
-        } else {
-            "(${raw(column)}::text COLLATE \"C\")"
-        }
+        PostgresDatasetTypeFamily.STRING -> "(${column.textExpression(raw(column))} COLLATE \"C\")"
         PostgresDatasetTypeFamily.DATE -> "((${raw(column)}::timestamp) AT TIME ZONE 'UTC')"
         PostgresDatasetTypeFamily.TIMESTAMP -> if (column.typeName == "timestamptz") {
             raw(column)
@@ -296,15 +292,16 @@ internal class PostgresDatasetFilterCompiler(
     @Suppress("CyclomaticComplexMethod")
     private fun arrayPredicate(column: PostgresDatasetColumn, filter: FieldPredicate): String {
         val col = raw(column)
+        val texts = column.textExpression(col)
         return when (filter) {
-            is EqualFilter -> arrayEqual(col, filter.value)
-            is NotEqualFilter -> "(${arrayEqual(col, filter.value)}) IS NOT TRUE"
+            is EqualFilter -> arrayEqual(texts, filter.value)
+            is NotEqualFilter -> "(${arrayEqual(texts, filter.value)}) IS NOT TRUE"
             is InFilter -> {
                 val strings = filter.values.mapNotNull { it.operandValue() as? String }.filterNot { it.holdsNul() }
                 if (strings.isEmpty()) {
                     FALSE
                 } else {
-                    "($col && ${parameters.bind(
+                    "($texts && ${parameters.bind(
                         SqlParameter.Array("text", strings)
                     )}::text[])"
                 }
@@ -314,7 +311,7 @@ internal class PostgresDatasetFilterCompiler(
                 if (strings.isEmpty()) {
                     TRUE
                 } else {
-                    "($col && ${parameters.bind(
+                    "($texts && ${parameters.bind(
                         SqlParameter.Array("text", strings)
                     )}::text[]) IS NOT TRUE"
                 }
@@ -325,7 +322,7 @@ internal class PostgresDatasetFilterCompiler(
                     FALSE
                 } else {
                     val strings = values.map { it as String }
-                    "($col @> ${parameters.bind(SqlParameter.Array("text", strings))}::text[])"
+                    "($texts @> ${parameters.bind(SqlParameter.Array("text", strings))}::text[])"
                 }
             }
             is IsEmptyFilter, is IsNullFilter, is NotExistsFilter -> "($col IS NULL OR cardinality($col) = 0)"
@@ -334,16 +331,16 @@ internal class PostgresDatasetFilterCompiler(
         }
     }
 
-    private fun arrayEqual(col: String, value: Any?): String {
+    private fun arrayEqual(texts: String, value: Any?): String {
         val operand = value.operandValue() ?: return FALSE
         if (operand is List<*>) {
             if (operand.any { it !is String || it.holdsNul() }) return FALSE
             val strings = operand.map { it as String }
-            return "($col = ${parameters.bind(SqlParameter.Array("text", strings))}::text[])"
+            return "($texts = ${parameters.bind(SqlParameter.Array("text", strings))}::text[])"
         }
         val text = operand as? String ?: return FALSE
         if (text.holdsNul()) return FALSE
-        return "(${parameters.bind(SqlParameter.Text(text))}::text = ANY($col))"
+        return "(${parameters.bind(SqlParameter.Text(text))}::text = ANY($texts))"
     }
 
     private fun nulPredicate(column: PostgresDatasetColumn, filter: FieldPredicate): String? {

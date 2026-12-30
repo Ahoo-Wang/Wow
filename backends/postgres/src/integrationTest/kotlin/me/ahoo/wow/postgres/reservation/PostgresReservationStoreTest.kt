@@ -52,61 +52,68 @@ class PostgresReservationStoreTest : ReservationStoreSpec() {
 
     @Test
     fun `a table of another format, or without a record, is refused`() {
-        val unrecorded = AggregateType(PostgresFixture.newContext("reservation"), "user")
-        PostgresFixture.createUnrecorded(PostgresReservationTables(unrecorded.context, unrecorded.name).name)
-        assertThrownBy<IllegalStateException> {
-            runBlocking { touch(PostgresReservationStore(PostgresFixture.dataSource), unrecorded) }
-        }
-        val newer = AggregateType(PostgresFixture.newContext("reservation"), "user")
-        runBlocking { touch(PostgresReservationStore(PostgresFixture.dataSource), newer) }
-        PostgresFixture.bumpFormat(PostgresReservationTables(newer.context, newer.name).name)
-        assertThrownBy<IllegalStateException> {
-            runBlocking { touch(PostgresReservationStore(PostgresFixture.dataSource), newer) }
+        // In a schema of its own: a store that starts on the shared one checks each table recorded there.
+        PostgresFixture.isolated("reservation_format").use { isolated ->
+            val unrecorded = AggregateType(PostgresFixture.newContext("reservation"), "user")
+            PostgresFixture.createUnrecorded(tableOf(unrecorded), isolated)
+            assertThrownBy<IllegalStateException> {
+                runBlocking { touch(PostgresReservationStore(isolated), unrecorded) }
+            }
+            val newer = AggregateType(PostgresFixture.newContext("reservation"), "user")
+            runBlocking { touch(PostgresReservationStore(isolated), newer) }
+            PostgresFixture.bumpFormat(tableOf(newer), dataSource = isolated)
+            assertThrownBy<IllegalStateException> {
+                runBlocking { touch(PostgresReservationStore(isolated), newer) }
+            }
         }
     }
+
+    private fun tableOf(type: AggregateType) = PostgresReservationTables(type.context, type.name).name
 
     /** A key such a table holds would otherwise look free, or fail as a statement no operator can place. */
     @Test
     fun `a table missing the reservation column is refused by every call`(): Unit = runBlocking {
-        val type = AggregateType(PostgresFixture.newContext("reservation"), "user")
-        val scope = names(type)
-        touch(PostgresReservationStore(PostgresFixture.dataSource), type)
-        val tables = PostgresReservationTables(type.context, type.name)
-        PostgresFixture.dataSource.connection.use { connection ->
-            connection.createStatement().use { statement ->
-                statement.execute("DROP TABLE ${tables.table}")
-                statement.execute(
-                    """
-                    CREATE TABLE ${tables.table} (
-                        tenant_id text COLLATE "C" NOT NULL,
-                        namespace text COLLATE "C" NOT NULL,
-                        key_digest text COLLATE "C" NOT NULL,
-                        aggregate_tenant_id text NOT NULL,
-                        aggregate_id text NOT NULL,
-                        expires_at bigint,
-                        holds jsonb NOT NULL DEFAULT '[]',
-                        version integer NOT NULL DEFAULT 0,
-                        PRIMARY KEY (tenant_id, namespace, key_digest)
+        PostgresFixture.isolated("reservation_column").use { isolated ->
+            val type = AggregateType(PostgresFixture.newContext("reservation"), "user")
+            val scope = names(type)
+            touch(PostgresReservationStore(isolated), type)
+            val tables = PostgresReservationTables(type.context, type.name)
+            isolated.connection.use { connection ->
+                connection.createStatement().use { statement ->
+                    statement.execute("DROP TABLE ${tables.table}")
+                    statement.execute(
+                        """
+                        CREATE TABLE ${tables.table} (
+                            tenant_id text COLLATE "C" NOT NULL,
+                            namespace text COLLATE "C" NOT NULL,
+                            key_digest text COLLATE "C" NOT NULL,
+                            aggregate_tenant_id text NOT NULL,
+                            aggregate_id text NOT NULL,
+                            expires_at bigint,
+                            holds jsonb NOT NULL DEFAULT '[]',
+                            version integer NOT NULL DEFAULT 0,
+                            PRIMARY KEY (tenant_id, namespace, key_digest)
+                        )
+                        """.trimIndent(),
                     )
-                    """.trimIndent(),
-                )
-                statement.execute(
-                    "INSERT INTO ${tables.table} VALUES " +
-                        "('t', 'ns', '${scope.digestOf("alice")}', 't', 'u-1', NULL, '[]', 1)",
-                )
+                    statement.execute(
+                        "INSERT INTO ${tables.table} VALUES " +
+                            "('t', 'ns', '${scope.digestOf("alice")}', 't', 'u-1', NULL, '[]', 1)",
+                    )
+                }
             }
-        }
-        Ddl.entries.forEach { ddl ->
-            val store = PostgresReservationStore(PostgresFixture.dataSource, ddl = ddl)
-            listOf<suspend () -> Any?>(
-                { store.read(scope, scope.digestOf("alice")) },
-                { store.replace(scope, scope.digestOf("alice"), null, "row") },
-                { store.replace(scope, scope.digestOf("alice"), "row", "other") },
-                { store.replace(scope, scope.digestOf("alice"), "row", null) },
-            ).forEach { call ->
-                assertThrownBy<IllegalStateException> { runBlocking { call() } }
-                    .hasMessageContaining(tables.name)
-                    .hasMessageNotContaining("alice").hasMessageNotContaining(scope.digestOf("alice"))
+            Ddl.entries.forEach { ddl ->
+                val store = PostgresReservationStore(isolated, ddl = ddl)
+                listOf<suspend () -> Any?>(
+                    { store.read(scope, scope.digestOf("alice")) },
+                    { store.replace(scope, scope.digestOf("alice"), null, "row") },
+                    { store.replace(scope, scope.digestOf("alice"), "row", "other") },
+                    { store.replace(scope, scope.digestOf("alice"), "row", null) },
+                ).forEach { call ->
+                    assertThrownBy<IllegalStateException> { runBlocking { call() } }
+                        .hasMessageContaining(tables.name)
+                        .hasMessageNotContaining("alice").hasMessageNotContaining(scope.digestOf("alice"))
+                }
             }
         }
     }

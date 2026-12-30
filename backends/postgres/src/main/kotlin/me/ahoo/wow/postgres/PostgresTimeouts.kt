@@ -34,7 +34,7 @@ import kotlin.time.Duration.Companion.seconds
  * interruptibly ([jdbcRead]) so a lost reply or a caller that leaves ends the read and its connection at the budget
  * instead of waiting forever; their schema reads take the store's `operation-timeout`.
  *
- * Each transaction a store opens tells the server the same bound with `SET LOCAL` ([boundTransaction]):
+ * Each transaction a store opens tells the server the same bound with `SET LOCAL` ([transactionBound]):
  * its statements and lock waits stop a margin before the client gives up ([serverMillis]), and it may sit idle at most
  * twice as long, so a crashed node's open transaction is ended by the server. `SET LOCAL` ends with the transaction:
  * nothing stays on a connection the application's own pool lends again. An autocommitted statement carries no server
@@ -102,23 +102,13 @@ object PostgresTimeouts {
         if (networkMillis <= 0) 0 else maxOf(networkMillis - MARGIN_MILLIS, MARGIN_MILLIS)
 
     /**
-     * Bounds the transaction [connection] has just opened by its network timeout: its statements and its
-     * lock waits by [serverMillis], its idle time, between two statements, by twice the network timeout. A query's
-     * transaction gives its own budget instead ([statementMillis]) and is [readOnly], of one snapshot
-     * ([TransactionBound]). One round trip, before the transaction's first statement (`SET TRANSACTION ISOLATION
-     * LEVEL` fails after a query); nothing on a connection without a network timeout that is given neither. A store's
-     * own transaction sends them with its first statement instead ([inTransaction]).
-     */
-    fun boundTransaction(connection: Connection, statementMillis: Long? = null, readOnly: Boolean = false) {
-        val bound = transactionBound(connection, statementMillis, readOnly)
-        connection.createStatement().use { it.execute(bound.alone) }
-    }
-
-    /**
-     * The bound of a transaction of [connection], as [boundTransaction] sends it. One instance for each network
-     * timeout, statement budget, read-only and asynchronous flag seen lately: a store's transactions take theirs without
-     * building it again. An [asynchronous] transaction commits without waiting for its WAL flush
-     * (`synchronous_commit = off`), for writes another durable commit covers.
+     * The bound of a transaction of [connection], by its network timeout: its statements and its lock waits by
+     * [serverMillis], its idle time, between two statements, by twice the network timeout. A query's transaction gives
+     * its own budget instead ([statementMillis]) and is [readOnly], of one snapshot ([TransactionBound]). It is sent
+     * before or with the transaction's first statement ([inTransaction]): `SET TRANSACTION ISOLATION LEVEL` fails after
+     * a query. One instance for each network timeout, statement budget, read-only and asynchronous flag seen lately: a
+     * store's transactions take theirs without building it again. An [asynchronous] transaction commits without waiting
+     * for its WAL flush (`synchronous_commit = off`), for writes another durable commit covers.
      */
     internal fun transactionBound(
         connection: Connection,

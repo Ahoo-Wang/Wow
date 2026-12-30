@@ -20,6 +20,7 @@ import me.ahoo.wow.query.error.QueryExecutionException
 import me.ahoo.wow.query.error.QueryOutOfRangeException
 import me.ahoo.wow.spi.StorageRefusedException
 import me.ahoo.wow.spi.StorageTimeoutException
+import me.ahoo.wow.spi.StorageUnavailableException
 import org.junit.jupiter.api.Test
 import java.sql.SQLException
 import java.time.Duration
@@ -52,11 +53,21 @@ class PostgresQueryFailureTest {
     }
 
     @Test
-    fun `a query cancelled at its timeout should be the core's timeout, and without one as any statement`() {
+    fun `a query cancelled at its timeout should be the core's timeout, and without one the store's failure`() {
         val cancelled = SQLException("ERROR: canceling statement due to statement timeout", "57014")
         PostgresQueryBackend.queryFailure(cancelled, Duration.ofSeconds(1))
             .assert().isInstanceOf(StorageTimeoutException::class.java)
-        PostgresQueryBackend.queryFailure(cancelled, timeout = null).assert().isSameAs(cancelled)
+        PostgresQueryBackend.queryFailure(cancelled, timeout = null)
+            .assert().isInstanceOf(StorageUnavailableException::class.java).hasCause(cancelled)
+    }
+
+    @Test
+    fun `a query whose lock wait timed out should be the store's failure, with a timeout or without`() {
+        val lockTimeout = SQLException("ERROR: canceling statement due to lock timeout", "55P03")
+        listOf(null, Duration.ofSeconds(1)).forEach { timeout ->
+            PostgresQueryBackend.queryFailure(lockTimeout, timeout)
+                .assert().isInstanceOf(StorageUnavailableException::class.java).hasCause(lockTimeout)
+        }
     }
 
     @Test

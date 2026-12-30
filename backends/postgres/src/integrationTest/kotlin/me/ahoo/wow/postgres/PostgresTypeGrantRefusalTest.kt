@@ -100,7 +100,7 @@ class PostgresTypeGrantRefusalTest : PostgresGrantRefusalFixture() {
         }
 
     @Test
-    fun `under ddl none a re-read of a missing table that fails leaves the chunk and an append alone unknown`() =
+    fun `under ddl none a re-read of a missing table that fails leaves the group and an append alone unknown`() =
         withAccount(mapOf(ORDER to ALL)) { account ->
             runBlocking {
                 // Once a statement met no table, the third existence read on: past the check of the other type's table
@@ -158,26 +158,27 @@ class PostgresTypeGrantRefusalTest : PostgresGrantRefusalFixture() {
         }
 
     @Test
-    fun `a type without INSERT in a later chunk is refused alone, after the first chunk committed`() =
+    fun `a type without INSERT in a group bound as arrays is refused alone, and the others commit`() =
         withAccount(mapOf(ORDER to ALL, REFUND to "SELECT, UPDATE")) { account ->
             runBlocking {
                 val log = account.open(Ddl.VALIDATE)
-                val first = (1..STATEMENT_STREAMS).map { stream(order.ref("t", "a$it"), 1) }
-                val second = listOf(stream(refund.ref("t", "x"), 1), stream(order.ref("t", "b"), 1))
+                val refused = PostgresBatches.ARRAYS_ABOVE
+                val before = (1..refused).map { stream(order.ref("t", "a$it"), 1) }
+                val last = stream(order.ref("t", "b"), 1)
 
-                val outcomes = log.appendAll((first + second).map { Append.of(it) })
+                val outcomes = log.appendAll((before + stream(refund.ref("t", "x"), 1) + last).map { Append.of(it) })
 
-                outcomes.filterIndexed { at, _ -> at != STATEMENT_STREAMS }
+                outcomes.filterIndexed { at, _ -> at != refused }
                     .forEach { it.assert().isInstanceOf(AppendOutcome.Committed::class.java) }
-                log.read(second[1].ref).toList().single().version.assert().isEqualTo(1)
+                log.read(last.ref).toList().single().version.assert().isEqualTo(1)
                 val alone = log.append(stream(refund.ref("t", "z"), 1)).unwritten<IllegalStateException>()
-                outcomes[STATEMENT_STREAMS].assertRefusedAs(alone)
-                log.head(0).assert().isEqualTo(STATEMENT_STREAMS + 1L)
+                outcomes[refused].assertRefusedAs(alone)
+                log.head(0).assert().isEqualTo(refused + 1L)
             }
         }
 
     @Test
-    fun `a grant given back before the grants are read leaves the chunk unknown, not thrown`() =
+    fun `a grant given back before the grants are read leaves the group unknown, not thrown`() =
         withAccount(mapOf(ORDER to ALL, REFUND to "SELECT, UPDATE")) { account ->
             runBlocking {
                 val read = AtomicInteger()
@@ -197,7 +198,7 @@ class PostgresTypeGrantRefusalTest : PostgresGrantRefusalFixture() {
         }
 
     @Test
-    fun `a read of the grants that fails leaves the chunk and an append alone unknown, not thrown`() =
+    fun `a read of the grants that fails leaves the group and an append alone unknown, not thrown`() =
         withAccount(mapOf(ORDER to ALL, REFUND to "SELECT, UPDATE")) { account ->
             runBlocking {
                 val read = AtomicInteger()
@@ -218,7 +219,7 @@ class PostgresTypeGrantRefusalTest : PostgresGrantRefusalFixture() {
         }
 
     @Test
-    fun `a row-level security refusal with every grant present leaves the chunk and an append alone unknown`() =
+    fun `a row-level security refusal with every grant present leaves the group and an append alone unknown`() =
         withAccount(mapOf(ORDER to ALL, REFUND to ALL)) { account ->
             runBlocking {
                 val table = "${account.schema}.${logOf(REFUND)}"
@@ -240,7 +241,7 @@ class PostgresTypeGrantRefusalTest : PostgresGrantRefusalFixture() {
         }
 
     @Test
-    fun `the partition counters denied refuse the chunk unwritable and an append alone, naming UPDATE`() =
+    fun `the partition counters denied refuse the group unwritable and an append alone, naming UPDATE`() =
         withAccount(mapOf(ORDER to ALL, REFUND to ALL)) { account ->
             runBlocking {
                 val log = account.open(Ddl.VALIDATE)
@@ -350,7 +351,7 @@ class PostgresTypeGrantRefusalTest : PostgresGrantRefusalFixture() {
         }
 
     @Test
-    fun `a table dropped before its grants are read refuses no type and leaves the chunk unknown, not thrown`() =
+    fun `a table dropped before its grants are read refuses no type and leaves the group unknown, not thrown`() =
         withAccount(mapOf(ORDER to ALL, REFUND to "SELECT, UPDATE")) { account ->
             runBlocking {
                 // Refund lacks INSERT, so PostgreSQL refuses the group's statement for a privilege (42501); refund's
@@ -444,8 +445,5 @@ class PostgresTypeGrantRefusalTest : PostgresGrantRefusalFixture() {
     private companion object {
         const val CART = "cart"
         const val INSUFFICIENT_PRIVILEGE = "42501"
-
-        /** The streams of one statement, as the log cuts a group ([PostgresLogGroupAppender.appendAll]). */
-        const val STATEMENT_STREAMS = 1000
     }
 }

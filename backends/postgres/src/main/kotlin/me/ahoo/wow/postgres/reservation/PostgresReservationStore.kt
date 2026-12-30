@@ -52,10 +52,22 @@ class PostgresReservationStore(
     private val created = PostgresEnsuredTables<String, PostgresReservationTables>()
 
     /**
-     * Nothing to create up front: each aggregate type's table is created on its first use, since the store does not
-     * know the aggregate types. Kept for the host, which calls it at startup.
+     * Validates, under a [ddl] that checks, the reservation tables the database already has, those recorded in
+     * [PostgresFormat.TABLE] in the current schema, whichever service's they are: one that differs from what Wow makes,
+     * its key missing, refuses the start rather than the type's first reservation. Creates none: the store does not
+     * know the aggregate types, so each type's table is created on its first use, and one recorded that was dropped is
+     * left so.
      */
-    fun createSchema() = Unit
+    fun createSchema() {
+        if (!ddl.checks) return
+        dataSource.autoCommitted { connection ->
+            if (!PostgresFormat.tableExists(connection, PostgresFormat.TABLE)) return@autoCommitted
+            PostgresFormat.recordedTables(connection, "${PostgresReservationTables.PREFIX}__").forEach { name ->
+                val tables = PostgresReservationTables.recorded(name)
+                PostgresFormat.schema(connection, ddl, listOf(name to PostgresReservationTables.FORMAT), tables.ddl)
+            }
+        }
+    }
 
     /**
      * The table of [type]'s reservations, created on [connection] when this store has not yet made sure of it;

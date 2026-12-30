@@ -31,8 +31,8 @@ import java.sql.SQLException
  * #8088 on PostgreSQL across partitions, for a store's account that lacks a grant: a group across partitions, bound
  * as a values list or as arrays, refuses the type whose table the account may not insert into, and the others commit
  * in each partition. After a definite abort, appended a partition at a time, a type is refused for a lacking grant
- * or a table that still does not exist only while no partition's statement of the chunk ran. Once one ran, it may
- * have committed streams of any type: a `42501` leaves the chunk unknown, and a `42P01` makes the tables sure of
+ * or a table that still does not exist only while no partition's statement of the group ran. Once one ran, it may
+ * have committed streams of any type: a `42501` leaves the group unknown, and a `42P01` makes the tables sure of
  * again and sends again, with the re-check of each type as before, a stream sent again then refused for a privilege
  * left unknown. A stream appended alone after its partition's own statement aborted, refused for a privilege, refuses
  * its type in that partition only: a stream of the type an earlier partition committed stays committed.
@@ -66,7 +66,7 @@ class PostgresCrossPartitionGrantRefusalTest : PostgresGrantRefusalFixture() {
         }
 
     @Test
-    fun `INSERT revoked once a definite abort's partition committed a stream of the type leaves the chunk unknown`() =
+    fun `INSERT revoked once a definite abort's partition committed a stream of the type leaves the group unknown`() =
         withAccount(mapOf(ORDER to ALL, REFUND to ALL), TWO_PARTITIONS) { account ->
             runBlocking {
                 // A NUL fails the statement across partitions at bind, a definite abort: each partition is then a
@@ -144,7 +144,7 @@ class PostgresCrossPartitionGrantRefusalTest : PostgresGrantRefusalFixture() {
         }
 
     @Test
-    fun `a type without INSERT met after a definite abort's earlier partition committed leaves the chunk unknown`() =
+    fun `a type without INSERT met after a definite abort's earlier partition committed leaves the group unknown`() =
         withAccount(mapOf(ORDER to ALL, REFUND to "SELECT, UPDATE"), TWO_PARTITIONS) { account ->
             runBlocking {
                 // As above with no race: refund lacks INSERT from the start, and only the second partition holds it.
@@ -176,7 +176,7 @@ class PostgresCrossPartitionGrantRefusalTest : PostgresGrantRefusalFixture() {
             runBlocking {
                 // A NUL in the second partition fails the statement across partitions at bind, a definite abort. The
                 // first partition's statement, holding refund, is then refused for a privilege before any partition's
-                // ran: nothing of the chunk committed, so refund is refused and the others are sent again, where
+                // ran: nothing of the group committed, so refund is refused and the others are sent again, where
                 // each commits afresh (none AlreadyCommitted), the NUL's stream appended alone and rejected.
                 val kinds = mutableListOf<String>()
                 val log = account.open(Ddl.VALIDATE, recording(account.dataSource, kinds))
@@ -208,12 +208,12 @@ class PostgresCrossPartitionGrantRefusalTest : PostgresGrantRefusalFixture() {
         }
 
     @Test
-    fun `a table dropped once a definite abort's partition committed leaves the chunk unknown under ddl none`() =
+    fun `a table dropped once a definite abort's partition committed leaves the group unknown under ddl none`() =
         withAccount(mapOf(ORDER to ALL, REFUND to ALL), TWO_PARTITIONS) { account ->
             runBlocking {
                 // As the revoke above, with refund's table dropped as the second partition's statement is prepared:
                 // it fails with 42P01 after refund's r committed. The tables are made sure of again once, refusing
-                // none, and the chunk sent again meets no table too.
+                // none, and the group sent again meets no table too.
                 val kinds = mutableListOf<String>()
                 var groups = 0
                 val dropping = recording(account.dataSource, kinds) { kind ->
@@ -242,7 +242,7 @@ class PostgresCrossPartitionGrantRefusalTest : PostgresGrantRefusalFixture() {
         }
 
     @Test
-    fun `a grant the re-check lacks once a definite abort's partition committed leaves the chunk unknown`() =
+    fun `a grant the re-check lacks once a definite abort's partition committed leaves the group unknown`() =
         withAccount(mapOf(ORDER to ALL, REFUND to ALL), TWO_PARTITIONS) { account ->
             runBlocking {
                 // As the drop above under ddl auto: order's table is dropped as the second partition's statement is

@@ -40,23 +40,16 @@ object PostgresFormat {
     const val TABLE = "wow_format"
 
     /**
-     * Records [structure], the table about to be created, at [version] when it has no version yet. Fails when it is
-     * recorded at another version, or when the table already exists without a record.
+     * Records [structure], the table about to be created, at [version] when it has no version yet; answers whether it
+     * did not yet exist as a table before this step. Fails when it is recorded at another version, or when the table
+     * already exists without a record.
      */
-    fun claim(connection: Connection, structure: String, version: Int) {
-        claimStructure(connection, structure, version)
-    }
-
-    /** [claim], returning whether [structure] did not yet exist as a table before this step. */
-    private fun claimStructure(connection: Connection, structure: String, version: Int): Boolean {
+    internal fun claimStructure(connection: Connection, structure: String, version: Int): Boolean {
         PostgresSchema.execute(connection, listOf(FORMAT_TABLE))
         val exists = tableOrMissing(connection, structure)
         val stored = recorded(connection, structure) ?: run {
             // The record is written before the table is created, so a table without one is not of a layout Wow recorded.
-            check(!exists) {
-                "$structure exists without a format record: Wow did not record its layout, so it is not read. " +
-                    "Drop it, or restore its record with it."
-            }
+            check(!exists) { unrecorded(structure) }
             connection.prepareStatement(
                 "INSERT INTO $TABLE (structure, version) VALUES (?, ?) ON CONFLICT (structure) DO NOTHING",
             ).use { insert ->
@@ -209,10 +202,7 @@ object PostgresFormat {
                 checkUnshadowed(connection, rereadFormat, structure)
                 val reread = if (rereadFormat != PathFormat.ABSENT) recorded(connection, structure) else null
                 reread ?: version.also {
-                    check(!ddl.checks) {
-                        "$structure exists without a format record: Wow did not record its layout, so it is not " +
-                            "read. Drop it, or restore its record with it."
-                    }
+                    check(!ddl.checks) { unrecorded(structure) }
                 }
             } else {
                 continue
@@ -222,6 +212,11 @@ object PostgresFormat {
         }
         return verified
     }
+
+    /** The refusal of [structure], a table that exists without a record in [TABLE]. */
+    private fun unrecorded(structure: String): String =
+        "$structure exists without a format record: Wow did not record its layout, so it is not read. " +
+            "Drop it, or restore its record with it."
 
     private fun checkVersion(structure: String, stored: Int, version: Int) = check(stored == version) {
         "$structure is stored in format $stored; this version of Wow reads format $version. " +
@@ -239,10 +234,7 @@ object PostgresFormat {
         val exists = tableOrMissing(connection, structure)
         val stored = if (tableOrMissing(connection, TABLE)) recorded(connection, structure) else null
         if (stored == null) {
-            check(!exists) {
-                "$structure exists without a format record: Wow did not record its layout, so it is not read. " +
-                    "Drop it, or restore its record with it."
-            }
+            check(!exists) { unrecorded(structure) }
             return false
         }
         checkVersion(structure, stored, version)
@@ -417,6 +409,12 @@ object PostgresFormat {
         "SELECT c.relkind::text FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace " +
             "WHERE n.nspname = current_schema() AND c.relname = ?"
 
+    /** `starts_with`, not `LIKE`: the names' `_` would be a wildcard. */
+    private const val RECORDED_IN_CURRENT_SCHEMA =
+        "SELECT f.structure FROM $TABLE f JOIN pg_class c ON c.relname = f.structure " +
+            "JOIN pg_namespace n ON n.oid = c.relnamespace " +
+            "WHERE n.nspname = current_schema() AND starts_with(f.structure, ?) ORDER BY f.structure"
+
     private const val KIND_ON_PATH = "SELECT c.relkind::text FROM pg_class c WHERE c.oid = to_regclass(?)"
 
     private const val KINDS_ON_SEARCH_PATH =
@@ -431,14 +429,29 @@ object PostgresFormat {
             "JOIN pg_namespace a ON a.oid = active.relnamespace " +
             "WHERE s.oid = to_regclass(?) AND f.oid <> active.oid"
 
-    /** Whether [table] exists in the current schema (from `pg_class`, so an ungranted table is not hidden). */
+    /**
+     * Whether [table] exists in the current schema as a table; another kind of relation of the name is not refused, as
+     * [tableOrMissing] refuses it, but is no table.
+     */
     internal fun tableExists(connection: Connection, table: String): Boolean =
-        connection.prepareStatement(
-            "SELECT 1 FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace " +
-                "WHERE n.nspname = current_schema() AND c.relname = ? AND c.relkind IN ('r', 'p')",
-        ).use { query ->
-            query.setString(1, table)
-            query.executeQuery().use { it.next() }
+        relationKind(connection, table, KIND_IN_CURRENT_SCHEMA) in PostgresSchema.Kind.TABLE.relkinds
+
+    /**
+     * The structures recorded in [TABLE] whose names start with [prefix] and that the current schema holds a relation
+     * of, by name. One recorded whose table was dropped, a retired type's, is left out: there is nothing to check, and
+     * nothing to create again. The relation's kind is not looked at, so that one that is no table is refused by whoever
+     * checks the structure ([schema]).
+     */
+    internal fun recordedTables(connection: Connection, prefix: String): List<String> =
+        connection.prepareStatement(RECORDED_IN_CURRENT_SCHEMA).use { query ->
+            query.setString(1, prefix)
+            query.executeQuery().use { rows ->
+                buildList {
+                    while (rows.next()) {
+                        add(rows.getString(1))
+                    }
+                }
+            }
         }
 
     /** Whether a statement on [connection] that names [table], quoted, finds it, wherever its search path has it. */

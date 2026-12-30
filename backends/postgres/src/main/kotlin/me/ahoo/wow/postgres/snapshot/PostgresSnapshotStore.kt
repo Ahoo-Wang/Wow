@@ -58,7 +58,6 @@ import tools.jackson.databind.json.JsonMapper
 import java.sql.Connection
 import java.sql.ResultSet
 import java.sql.SQLException
-import java.util.concurrent.atomic.AtomicLong
 import javax.sql.DataSource
 
 /**
@@ -90,11 +89,6 @@ class PostgresSnapshotStore(
     /** The store's configured name, which its warnings name. */
     private val store: String = PostgresStoreProvider.TYPE,
 ) : SnapshotStore, SnapshotRebuildStore {
-    private val failedBinds = AtomicLong()
-
-    /** The array saves whose parameters did not bind: a defect, each logged and its batch failed. */
-    internal val bindFailures: Long get() = failedBinds.get()
-
     /**
      * Whether the node covered this context's snapshot writes ([me.ahoo.wow.spi.store.CoveredSnapshots]): its log, the
      * checkpoints of its snapshot subscription and all its snapshots on this store's database, so [saveAll] commits
@@ -464,7 +458,6 @@ class PostgresSnapshotStore(
             if (arrays && failure.sqlState == PostgresBatches.INVALID_PARAMETER_VALUE) {
                 // A defect of the statement, not a refused snapshot: thrown as no SQL failure, so that no save takes
                 // it for refused rows and saves them again alone.
-                failedBinds.incrementAndGet()
                 val size = snapshots.size
                 logger.error("A save of {} snapshots as arrays did not bind; it is failed whole.", size, failure)
                 throw IllegalStateException("A save of $size snapshots as arrays did not bind.", failure)

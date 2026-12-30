@@ -441,7 +441,7 @@ class PostgresPartitionCountersIntegrityTest : PostgresLogFixtures() {
         }
 
     @Test
-    fun `a counter table dropped after an earlier partition committed leaves the chunk unknown rather than unwritable`(): Unit =
+    fun `a counter table dropped after an earlier partition committed leaves the group unknown rather than unwritable`(): Unit =
         runBlocking {
             // Mirror of #8202: a NUL aborts the cross-partition statement; partition 0 commits order's a; the counter
             // table is dropped right before partition 1 runs. Already-committed streams must stay Unknown, not Unwritable.

@@ -100,7 +100,7 @@ class KafkaTopicAdminTest {
                 KafkaFixture.options.bootstrapServers,
                 mapOf("metadata.max.age.ms" to "500"),
             )
-            KafkaPartitionedSource.create(options).use { source ->
+            KafkaPartitionedSource.create(options, OffsetGapPolicy.FAIL).use { source ->
                 val missing = "wow.it.admin.missing.state"
                 source.partitions(missing).assert().isEmpty()
                 admin.partitions(setOf(missing)).assert().isEmpty()

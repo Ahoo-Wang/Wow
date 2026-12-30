@@ -74,9 +74,9 @@ import kotlin.time.toJavaDuration
  *   still in flight.
  *
  * Either way, an offset before the partition's earliest retained offset is a gap: the read never steps over it
- * silently, but logs an error, counts it in [offsetGaps] and does what [offsetGap] says, by default failing with an
+ * silently, but logs an error, tells the node's observer and does what [offsetGap] says, by default failing with an
  * [OffsetGapException]. A partition that ends before the read's offset, and a record at a lower leader epoch than the
- * one before it, are another topic of the same name: whatever [offsetGap] says, the read ends, counted and logged the
+ * one before it, are another topic of the same name: whatever [offsetGap] says, the read ends, logged and told the
  * same way ([OffsetGapPolicy]), the shared tail and a read of its own alike ([LeaderEpochs]).
  *
  * Each consumer is named after what it does ([consumers] takes the name, `client.id` with [KafkaOptions]): `metadata`
@@ -107,9 +107,6 @@ class KafkaPartitionedSource(
 ) : PartitionedSource, BoundedOffsetsSource, AutoCloseable {
 
     private val gaps = OffsetGaps(offsetGap, observer)
-
-    /** The offset gaps this source's reads met, each logged as an error: a counter to alert on. */
-    val offsetGaps: Long get() = gaps.count
 
     /** Guards [metadata]: a Kafka consumer is not safe for concurrent use. */
     private val lock = Mutex()
@@ -476,12 +473,9 @@ class KafkaPartitionedSource(
         /** [role] with a number unique in the process: the client registers its metrics once per client id. */
         private fun named(role: String) = "$role-${made.incrementAndGet()}"
 
-        /** A source whose consumers have [options]' configuration ([KafkaOptions.consumerConfig]). */
-        fun create(options: KafkaOptions): KafkaPartitionedSource = create(options, OffsetGapPolicy.FAIL)
-
         /**
-         * A source whose consumers have [options]' configuration, its reads meeting an offset gap as [offsetGap] says
-         * and telling [observer] of it, each topic's incarnation the id [admin] reads.
+         * A source whose consumers have [options]' configuration ([KafkaOptions.consumerConfig]), its reads meeting an
+         * offset gap as [offsetGap] says and telling [observer] of it, each topic's incarnation the id [admin] reads.
          */
         fun create(
             options: KafkaOptions,

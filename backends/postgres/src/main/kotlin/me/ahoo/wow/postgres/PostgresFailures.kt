@@ -35,21 +35,38 @@ import java.util.concurrent.Semaphore
  * answers it as a retryable error, the second stays the driver's exception.
  *
  * Transient are the JDBC transient and recoverable exceptions (a pool that timed out handing out a connection
- * included) and the SQL states of a connection that failed or that the server ended:
+ * included), the SQL states of a connection that failed or that the server ended, and those of a statement the server
+ * cancelled:
  *
  * - class `08`, connection exception (refused, reset, closed);
  * - `57P01` admin shutdown, `57P02` crash shutdown, `57P03` cannot connect now (a server restarting);
- * - `53300` too many connections, a server at its capacity: a [StorageBusyException].
+ * - `53300` too many connections, a server at its capacity: a [StorageBusyException];
+ * - `57014` query canceled (by `statement_timeout` among others), `55P03` lock not available (by `lock_timeout`): the
+ *   server rolled the statement back, and its connection is still sound ([breaksConnection]).
  */
 internal object PostgresFailures {
     private const val CONNECTION_EXCEPTION_CLASS = "08"
     private const val TOO_MANY_CONNECTIONS = "53300"
-    private val TRANSIENT_STATES = setOf("57P01", "57P02", "57P03", TOO_MANY_CONNECTIONS)
+
+    /** The SQLSTATE of a statement cancelled, by `statement_timeout` among others. */
+    const val QUERY_CANCELED = "57014"
+    private val CANCELLED_STATES = setOf(QUERY_CANCELED, PostgresSchema.LOCK_NOT_AVAILABLE)
+    private val TRANSIENT_STATES = setOf("57P01", "57P02", "57P03", TOO_MANY_CONNECTIONS) + CANCELLED_STATES
     private val REFUSED_CLASSES = listOf("22", "54")
 
     /** Whether [failure], or an exception it was caused by, is a transient failure of the server or the connection. */
     fun isTransient(failure: SQLException): Boolean =
         causesOf(failure).filterIsInstance<SQLException>().any { it.transient }
+
+    /**
+     * Whether [failure] is a transient one ([isTransient]) of the connection itself, which is not used again: not a
+     * statement the server cancelled ([isCancelled]), whose connection serves the next.
+     */
+    fun breaksConnection(failure: SQLException): Boolean =
+        causesOf(failure).filterIsInstance<SQLException>().any { it.transient && !isCancelled(it) }
+
+    /** Whether the server cancelled the statement: `57014` ([QUERY_CANCELED]), or `55P03`, a lock not available. */
+    fun isCancelled(failure: SQLException): Boolean = failure.sqlState in CANCELLED_STATES
 
     private val SQLException.transient: Boolean
         get() = this is SQLTransientException ||

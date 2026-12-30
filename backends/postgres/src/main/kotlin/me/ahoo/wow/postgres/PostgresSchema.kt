@@ -188,23 +188,6 @@ object PostgresSchema {
     }
 
     /**
-     * Runs [block] with the session's lock waits bounded by [wait] (`SET lock_timeout`), for a statement that cannot
-     * run in a transaction (`CREATE INDEX CONCURRENTLY`), then gives the session its own bound back.
-     */
-    fun <T> boundSessionLockWaits(connection: Connection, wait: LockWait, block: () -> T): T {
-        connection.createStatement().use { it.execute("SET lock_timeout = '${wait.timeout.inWholeMilliseconds}ms'") }
-        var primary: Throwable? = null
-        try {
-            return block()
-        } catch (@Suppress("TooGenericExceptionCaught") failure: Throwable) {
-            primary = failure
-            throw failure
-        } finally {
-            runCleanup(primary) { connection.createStatement().use { it.execute("RESET lock_timeout") } }
-        }
-    }
-
-    /**
      * Runs [block], a schema step of [table], holding the session-level advisory lock of the table's schema steps,
      * so that the nodes of a service that start together run them one at a time: a step's catalog check
      * and the statements it runs, in a transaction or not (`CREATE INDEX CONCURRENTLY`). [connection] is in autocommit

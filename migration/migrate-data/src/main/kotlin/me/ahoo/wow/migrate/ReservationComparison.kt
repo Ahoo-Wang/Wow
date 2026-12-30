@@ -63,19 +63,19 @@ internal class ReservationComparison(
     private val reservations: NineXReservationSource,
     private val plan: MigrationPlan,
     private val store: suspend () -> ReservationStore,
+    private val batchOps: suspend () -> ReservationBatchOps,
     private val pageSize: Int,
     private val imported: ImportedKeys = InMemoryImportedKeys(),
     private val report: (String) -> Unit = {},
     private val running: () -> Boolean = { true },
     private val clock: () -> Long = System::currentTimeMillis,
-    private val batchOps: (suspend () -> ReservationBatchOps)? = null,
 ) {
     suspend fun compare(name: String): ReservationComparisonResult {
         val reservationPlan = plan.reservations[name]
             ?: throw MigrationException("migration-map.json does not map the 9.x PrepareKey $name.")
         val startedAt = clock()
         val total = blocking { reservations.count(name) }
-        val batch = batchOps?.invoke() ?: FallbackReservationBatchOps(store(), DEFAULT_CONCURRENCY)
+        val batch = batchOps()
         var result = ReservationComparisonResult(name, 0, 0, 0, total = total, walked = 0, done = false)
         var after: String? = null
         var walked = 0L
@@ -170,9 +170,5 @@ internal class ReservationComparison(
             }
         }
         return result.copy(compared = compared, differ = differ, unresolved = unresolved, excluded = excluded)
-    }
-
-    private companion object {
-        const val DEFAULT_CONCURRENCY = 8
     }
 }

@@ -63,12 +63,17 @@ class MongoEventQueryStorage @JvmOverloads constructor(
     client: MongoClient,
     databaseName: String,
     val context: String,
-    val options: MongoQueryOptions = MongoQueryOptions(),
+    /** How many documents a streamed list fetches at a time. */
+    private val fetchSize: Int = MongoSnapshotQueryBackend.DEFAULT_FETCH_SIZE,
     private val dispatcher: CoroutineDispatcher = VirtualThreads.dispatcher,
     private val readPreference: ReadPreference? = null,
     /** The partition count of the context's log, when this node has it open; without it no query is given partitions. */
     private val partitions: () -> Int? = { null },
 ) : CachedQueryBindings<AggregateType>({ it }) {
+    init {
+        MongoSnapshotQueryBackend.requireFetchSize(fetchSize)
+    }
+
     private val database = MongoDatabases.plainDocuments(client.getDatabase(databaseName))
 
     /** The log collection of [aggregateName]. */
@@ -89,7 +94,7 @@ class MongoEventQueryStorage @JvmOverloads constructor(
             MongoSnapshotQueryBackend(
                 QueryModelRef.Events(key),
                 collectionOf(key),
-                options,
+                fetchSize,
                 dispatcher,
                 MongoEventStreams(key, partitions),
             ),
@@ -171,8 +176,8 @@ internal object MongoEventDocuments : MongoQueryDocuments {
         PHYSICAL.forEach { (logical, physical) ->
             if (!document.containsKey(physical)) {
                 // A stream of an anonymous caller stores no operator, one not stamped no access attributes, one
-                // without an owner or a space neither.
-                if (logical in ABSENT_AS_NULL && document.containsKey("tenant_id")) putNull(logical)
+                // without an owner or a space neither. One the query does not project is taken out after it.
+                if (logical in ABSENT_AS_NULL) putNull(logical)
                 return@forEach
             }
             when (logical) {

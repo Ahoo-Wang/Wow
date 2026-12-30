@@ -245,23 +245,13 @@ internal class PostgresSnapshotSqlCompiler(
             sort.indices.map { KeysetPlan.Key(sort[it].direction, mayHoldNull = !notNull[it]) },
             values,
         )
-        if (plan.branches.isEmpty()) return PostgresFilterCompiler.FALSE
-        return plan.branches.joinToString(" OR ", "(", ")") { branch ->
-            val ties = branch.ties.map { tie ->
-                val (tied, tiedType) = keys[tie.key]
-                if (tie.isNull) "$tied IS NULL" else "$tied = ${parameters.bind(position(tiedType, values[tie.key]!!))}"
-            }
-            val step = when (val s = branch.step) {
-                is KeysetPlan.Step.NotNull -> "${keys[s.key].first} IS NOT NULL"
-                is KeysetPlan.Step.After -> {
-                    val (col, type) = keys[s.key]
-                    val bound = parameters.bind(position(type, values[s.key]!!))
-                    val op = if (sort[s.key].direction == Sort.Direction.ASC) ">" else "<"
-                    if (s.orNull) "($col $op $bound OR $col IS NULL)" else "$col $op $bound"
-                }
-            }
-            (ties + step).joinToString(" AND ", "(", ")")
-        }
+        val rows = keysetSql(
+            plan,
+            direction = { sort[it].direction },
+            column = { keys[it].first },
+            bind = { parameters.bind(position(keys[it].second, checkNotNull(values[it]))) },
+        )
+        return "($rows)"
     }
 
     companion object {

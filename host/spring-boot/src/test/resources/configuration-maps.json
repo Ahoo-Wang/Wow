@@ -197,7 +197,7 @@
   }, {
     "name" : "wow.stores.<name>.append-timeout",
     "type" : "java.time.Duration",
-    "description" : "On mongo: how long an append may take, all its round trips together (a block's reservation, the read of the aggregate's previous stream, the insert and what follows a refusal): below the default wait timeout, so a command appending during an outage is answered before its wait ends. On postgres: how long an append may take, all of it (its wait for a connection, its statement and the locks it waits for): below the default wait timeout, so a command appending while the database is stalled is answered before its wait ends. The server cancels the statement at the bound, so it commits nothing. Tuning: may change or be removed in a 10.x minor release.",
+    "description" : "On mongo: how long an append may take, all its round trips together (a block's reservation, the read of the aggregate's previous stream, the insert and what follows a refusal): below the default wait timeout, so a command appending during an outage is answered before its wait ends. On postgres: how long an append may take, its statement and the locks it waits for: below the default wait timeout, so a command appending while the database is stalled is answered before its wait ends. The server cancels the statement at the bound, so it commits nothing. The wait for a connection counts against it, but only the pool ends that wait: spring.datasource.hikari.connection-timeout should not exceed it. Tuning: may change or be removed in a 10.x minor release.",
     "sourceType" : "me.ahoo.wow.mongo.MongoStoreProvider",
     "defaultValue" : "PT5S"
   }, {

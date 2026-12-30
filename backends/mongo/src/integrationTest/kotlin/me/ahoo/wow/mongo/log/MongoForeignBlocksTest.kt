@@ -112,15 +112,19 @@ class MongoForeignBlocksTest : MongoLogFixtures() {
             2,
         )
         blocks.appendedElsewhere(mapOf(0 to 0L, 1 to 0L)).assert().containsExactly(0)
-        blocks.remembered(0).assert().isEqualTo(1)
+        // Remembered while it is asked about and listed: not reported again.
+        blocks.appendedElsewhere(mapOf(0 to 0L, 1 to 0L)).assert().isEmpty()
         // A partition not asked about is forgotten (its tail closed): asked again, it is reported again.
         blocks.appendedElsewhere(mapOf(1 to 0L)).assert().isEmpty()
-        blocks.remembered(0).assert().isZero()
         blocks.appendedElsewhere(mapOf(0 to 0L)).assert().containsExactly(0)
-        // A block the counter no longer lists (taken out by its node, or sealed) is no longer remembered.
-        counters.updateOne(Filters.eq("_id", 0), Updates.set(MongoSequencer.BLOCKS, emptyList<Document>()))
+        // A block the counter no longer lists (taken out by its node, or sealed) is forgotten too: listed again, it is
+        // reported again.
+        val partition = Filters.eq("_id", 0)
+        val listed = checkNotNull(counters.find(partition).first()).getList(MongoSequencer.BLOCKS, Document::class.java)
+        counters.updateOne(partition, Updates.set(MongoSequencer.BLOCKS, emptyList<Document>()))
         blocks.appendedElsewhere(mapOf(0 to 0L)).assert().isEmpty()
-        blocks.remembered(0).assert().isZero()
+        counters.updateOne(partition, Updates.set(MongoSequencer.BLOCKS, listed))
+        blocks.appendedElsewhere(mapOf(0 to 0L)).assert().containsExactly(0)
     }
 
     @Test

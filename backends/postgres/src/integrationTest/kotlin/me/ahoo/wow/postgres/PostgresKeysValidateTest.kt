@@ -17,19 +17,24 @@ import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.postgres.ledger.PostgresFailureLedger
+import me.ahoo.wow.postgres.reservation.PostgresReservationStore
+import me.ahoo.wow.postgres.reservation.PostgresReservationTables
 import me.ahoo.wow.postgres.snapshot.PostgresSnapshotStore
 import me.ahoo.wow.postgres.snapshot.PostgresSnapshotTables
 import me.ahoo.wow.postgres.timer.PostgresTimerStore
 import me.ahoo.wow.postgres.timer.PostgresTimerTables
 import me.ahoo.wow.spi.Ddl
+import me.ahoo.wow.spi.reservation.ReservationScope
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
+import javax.sql.DataSource
 
 /**
  * The keys and indexes of a store's tables, checked under `validate` and `auto` (#7062): a table Wow's schema made, or
  * one made by hand, that lacks a unique key its statements declare is refused, since the stores rely on it to refuse a
  * duplicate write; an index is made by `auto` and must exist under `validate`. A store checks, as it starts, each table
- * its registry lists (a log, those of the types its node serves), not only at a type's first use (#7686).
+ * its registry lists (a log, those of the types its node serves; a reservation store, those `wow_format` lists), not
+ * only at a type's first use (#7686).
  */
 class PostgresKeysValidateTest {
     private val dataSource = PostgresFixture.dataSource
@@ -81,6 +86,54 @@ class PostgresKeysValidateTest {
         }.message.assert().contains(tables.ownerIndex, "does not exist")
         PostgresSnapshotStore(dataSource, context).createTable("order")
         PostgresSnapshotStore(dataSource, context, ddl = Ddl.VALIDATE).createTable("order")
+    }
+
+    @Test
+    fun `a reservation table without its key refuses the start of a reservation store that checks, not a first key`() {
+        PostgresFixture.isolated("reservation_keys").use { isolated ->
+            val tables = reservationTable(isolated, "order")
+            isolated.connection.use { connection ->
+                connection.createStatement().use {
+                    it.execute("ALTER TABLE ${tables.table} DROP CONSTRAINT \"${tables.primaryKey}\"")
+                }
+            }
+
+            listOf(Ddl.VALIDATE, Ddl.AUTO).forEach { ddl ->
+                assertThrows<IllegalStateException> {
+                    PostgresReservationStore(isolated, ddl = ddl).createSchema()
+                }.message.assert().contains(tables.name, "tenant_id, namespace, key_digest")
+            }
+            PostgresReservationStore(isolated, ddl = Ddl.NONE).createSchema()
+        }
+    }
+
+    @Test
+    fun `a reservation store starts on an empty database, and leaves a recorded table that was dropped alone`() {
+        PostgresFixture.isolated("reservation_start").use { isolated ->
+            Ddl.entries.forEach { PostgresReservationStore(isolated, ddl = it).createSchema() }
+
+            val kept = reservationTable(isolated, "order")
+            val retired = reservationTable(isolated, "retired")
+            isolated.connection.use { connection ->
+                connection.createStatement().use { it.execute("DROP TABLE ${retired.table}") }
+            }
+
+            Ddl.entries.forEach { ddl ->
+                PostgresReservationStore(isolated, ddl = ddl).createSchema()
+                isolated.connection.use { connection ->
+                    PostgresFormat.tableExists(connection, kept.name).assert().isTrue()
+                    PostgresFormat.tableExists(connection, retired.name).assert().describedAs("$ddl").isFalse()
+                }
+            }
+        }
+    }
+
+    /** The reservation table of the type [aggregate] of a new context, made in [database] by its first use. */
+    private fun reservationTable(database: DataSource, aggregate: String): PostgresReservationTables {
+        val type = AggregateType(PostgresFixture.newContext("keys"), aggregate)
+        val scope = ReservationScope(type, "t", "email")
+        runBlocking { PostgresReservationStore(database).read(scope, scope.digestOf("a@example.com")) }
+        return PostgresReservationTables(type.context, type.name)
     }
 
     @Test

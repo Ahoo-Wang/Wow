@@ -103,6 +103,7 @@ class ImportedKeysInV10Test {
             keys,
             plan,
             { store },
+            { OneByOneReservationBatchOps(store) },
             checkpoints,
             ImportOptions(restart = true),
             {},

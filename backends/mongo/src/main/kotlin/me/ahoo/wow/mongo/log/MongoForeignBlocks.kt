@@ -87,7 +87,4 @@ internal class MongoForeignBlocks(
         }
         return reported.keys
     }
-
-    /** How many of [partition]'s other nodes' blocks it remembers: what the counters list, for the tests. */
-    internal fun remembered(partition: Int): Int = synchronized(seen) { seen[partition]?.size ?: 0 }
 }

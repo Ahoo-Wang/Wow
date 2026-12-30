@@ -566,19 +566,15 @@ class PostgresHotPathAllocationsTest {
     }
 
     @Test
-    fun `PostgresEventLogTables single-table and IntArray overloads match List overloads`() {
+    fun `PostgresEventLogTables single-table statements are those of the group's one table`() {
         val tables = PostgresEventLogTables(context)
         val order = tables.aggregate("order")
-        val cart = tables.aggregate("cart")
 
-        tables.appendGroup(0, order, 3).assert().isSameAs(tables.appendGroup(0, listOf(order), listOf(0, 0, 0)))
-        tables.appendGroupAcross(order, 3).assert().isSameAs(tables.appendGroupAcross(listOf(order), listOf(0, 0, 0)))
-        tables.appendGroupAcross(order, 70).assert()
-            .isSameAs(tables.appendGroupAcross(listOf(order), List(70) { 0 }))
-
-        val multiGroup = tables.appendGroup(0, listOf(cart, order), intArrayOf(0, 1))
-        tables.appendGroup(0, listOf(cart, order), listOf(0, 1)).assert().isSameAs(multiGroup)
-        val multiAcross = tables.appendGroupAcross(listOf(cart, order), intArrayOf(1, 0))
-        tables.appendGroupAcross(listOf(cart, order), listOf(1, 0)).assert().isSameAs(multiAcross)
+        tables.appendGroup(0, order, 3).assert()
+            .isEqualTo(tables.appendGroup(0, listOf(order), intArrayOf(0, 0, 0)))
+        listOf(3, 70).forEach { size ->
+            tables.appendGroupAcross(order, size).assert()
+                .isEqualTo(tables.appendGroupAcross(listOf(order), IntArray(size)))
+        }
     }
 }

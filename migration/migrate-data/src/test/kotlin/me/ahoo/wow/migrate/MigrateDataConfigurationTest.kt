@@ -310,6 +310,9 @@ internal class MigrateDataConfigurationTest : MigrateDataFixtures() {
 
             override suspend fun reservationStore(): ReservationStore = reservationStore
 
+            override suspend fun reservationBatchOps(): ReservationBatchOps =
+                OneByOneReservationBatchOps(reservationStore())
+
             override suspend fun checkpointStore(): CheckpointStore = checkpointStore
 
             override fun close() = Unit

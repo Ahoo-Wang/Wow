@@ -40,8 +40,8 @@ import javax.sql.DataSource
 
 /**
  * PostgreSQL's batch statements bound as arrays above [PostgresBatches.ARRAYS_ABOVE] rows: one statement a call
- * whatever its size, and a statement that does not bind failed whole and counted, never written again a partition or a
- * snapshot at a time.
+ * whatever its size, and a statement that does not bind failed whole, never written again a partition or a snapshot
+ * at a time.
  */
 class PostgresArrayBatchesTest : PostgresLogFixtures() {
     private val order = AggregateType(context, "order")
@@ -129,7 +129,7 @@ class PostgresArrayBatchesTest : PostgresLogFixtures() {
         }
 
     @Test
-    fun `a single-partition array append that does not bind is failed whole and counted, never appended alone`(): Unit =
+    fun `a single-partition array append that does not bind is failed whole, never appended alone`(): Unit =
         runBlocking {
             val unbound = UnboundArrays(PostgresFixture.dataSource)
             val log = PostgresEventLog(unbound.dataSource, order.context, PARTITIONS).also {
@@ -138,9 +138,7 @@ class PostgresArrayBatchesTest : PostgresLogFixtures() {
             }
             val group = singlePartitionGroup(0, PostgresBatches.ARRAYS_ABOVE + 1)
             val mark = unbound.prepared.size
-            val outcomes = runCatching { log.appendAll(group) }
-            outcomes.getOrNull()?.assert()?.noneMatch { it is AppendOutcome.Committed }
-            log.bindFailures.assert().isEqualTo(1L)
+            assertUnbound(log.appendAll(group))
             unbound.prepared.drop(mark).assert().hasSize(1)
             PostgresFixture.log(PARTITIONS, order.context).head(0).assert().isNull()
         }
@@ -170,7 +168,7 @@ class PostgresArrayBatchesTest : PostgresLogFixtures() {
         }
 
     @Test
-    fun `an array append that does not bind is failed whole and counted, never appended a partition at a time`(): Unit =
+    fun `an array append that does not bind is failed whole, never appended a partition at a time`(): Unit =
         runBlocking {
             val unbound = UnboundArrays(PostgresFixture.dataSource)
             val log = PostgresEventLog(unbound.dataSource, order.context, PARTITIONS).also {
@@ -179,9 +177,7 @@ class PostgresArrayBatchesTest : PostgresLogFixtures() {
             }
             val group = group(PARTITIONS, 0, PostgresBatches.ARRAYS_ABOVE + 1)
             val mark = unbound.prepared.size
-            val outcomes = runCatching { log.appendAll(group) }
-            outcomes.getOrNull()?.assert()?.noneMatch { it is AppendOutcome.Committed }
-            log.bindFailures.assert().isEqualTo(1L)
+            assertUnbound(log.appendAll(group))
             // The one statement that failed, no other: nothing was appended a partition at a time.
             unbound.prepared.drop(mark).assert().hasSize(1)
             val written = PostgresFixture.log(PARTITIONS, order.context)
@@ -189,7 +185,7 @@ class PostgresArrayBatchesTest : PostgresLogFixtures() {
         }
 
     @Test
-    fun `an array save that does not bind is failed whole and counted, never saved a snapshot at a time`(): Unit =
+    fun `an array save that does not bind is failed whole, never saved a snapshot at a time`(): Unit =
         runBlocking {
             val unbound = UnboundArrays(PostgresFixture.dataSource)
             val store = PostgresSnapshotStore(unbound.dataSource, order.context, arraysAbove = 0)
@@ -199,11 +195,20 @@ class PostgresArrayBatchesTest : PostgresLogFixtures() {
                 SnapshotRecord(ref, 1, "fingerprint", "{}", firstEventTime = 1, lastEventTime = 1)
             }
             val mark = unbound.prepared.size
-            assertThrows<IllegalStateException> { store.saveAll(snapshots) }
-            store.bindFailures.assert().isEqualTo(1L)
+            generateSequence<Throwable>(assertThrows<IllegalStateException> { store.saveAll(snapshots) }) { it.cause }
+                .map { it.message }.toList().assert().contains("A save of 3 snapshots as arrays did not bind.")
             // The one save that failed, none a snapshot at a time.
             unbound.prepared.drop(mark).filter { "INSERT INTO \"wow_snapshot__" in it }.assert().hasSize(1)
         }
+
+    /** Asserts each of [outcomes], a whole group's, is unknown for its one statement of arrays that did not bind. */
+    private fun assertUnbound(outcomes: List<AppendOutcome>) {
+        outcomes.assert().hasSize(PostgresBatches.ARRAYS_ABOVE + 1)
+        outcomes.forEach { outcome ->
+            (outcome as AppendOutcome.Unknown).cause.assert().isInstanceOf(IllegalStateException::class.java)
+                .hasMessage("An append of ${outcomes.size} streams as arrays did not bind.")
+        }
+    }
 
     /** A data source whose array statements fail to bind ([PostgresBatches.INVALID_PARAMETER_VALUE]). */
     private class UnboundArrays(target: DataSource) {

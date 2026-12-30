@@ -78,6 +78,9 @@ internal abstract class MigrateDataFixtures {
 
         override suspend fun reservationStore(): ReservationStore = reservationStore
 
+        override suspend fun reservationBatchOps(): ReservationBatchOps =
+            OneByOneReservationBatchOps(reservationStore())
+
         override suspend fun checkpointStore(): CheckpointStore = checkpointStore
 
         override val compensation: NineXCompensationSource? get() = nineXCompensation

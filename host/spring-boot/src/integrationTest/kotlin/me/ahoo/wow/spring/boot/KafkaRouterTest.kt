@@ -62,6 +62,7 @@ import me.ahoo.wow.spi.ledger.FailureLedger
 import me.ahoo.wow.spi.log.EventLog
 import me.ahoo.wow.spi.subscription.CheckpointStore
 import me.ahoo.wow.spi.subscription.LeaseStore
+import me.ahoo.wow.spi.transport.OffsetGapPolicy
 import me.ahoo.wow.tck.containers.WowContainers
 import org.junit.jupiter.api.AfterAll
 import org.junit.jupiter.api.Test
@@ -107,7 +108,7 @@ class KafkaRouterTest {
         channel,
         options = NODE_OPTIONS,
         topics = SourceTopics(
-            KafkaPartitionedSource.create(options).also { sources += it },
+            KafkaPartitionedSource.create(options, OffsetGapPolicy.FAIL).also { sources += it },
             producer = producer,
             admin = admin,
             ddl = Ddl.AUTO,

@@ -32,6 +32,7 @@ import me.ahoo.wow.api.query.LessThanOrEqualFilter
 import me.ahoo.wow.api.query.NotEqualFilter
 import me.ahoo.wow.api.query.NotInFilter
 import me.ahoo.wow.api.query.QueryField
+import me.ahoo.wow.api.query.Sort
 import me.ahoo.wow.api.query.StartsWithFilter
 import me.ahoo.wow.api.query.StringComparison
 import me.ahoo.wow.postgres.query.PostgresFilterCompiler.Companion.FALSE
@@ -40,6 +41,7 @@ import me.ahoo.wow.postgres.query.PostgresFilterCompiler.Companion.TRUE
 import me.ahoo.wow.postgres.query.PostgresFilterCompiler.Companion.comparison
 import me.ahoo.wow.postgres.query.PostgresFilterCompiler.Companion.escapeLike
 import me.ahoo.wow.postgres.query.PostgresFilterCompiler.Companion.holdsNul
+import me.ahoo.wow.query.backend.KeysetPlan
 import me.ahoo.wow.query.schema.QueryViolation
 import java.util.concurrent.TimeUnit
 
@@ -89,12 +91,41 @@ internal fun compileComputedExpression(
     }
 }
 
+/**
+ * The rows after a cursor position as [plan] has them, an `OR` of its branches, `FALSE` when it has none: [column] is
+ * a sort key's SQL expression, [direction] its order, and [bind] binds the position's value of the key, called as the
+ * value is printed (a branch's ties, then its step), so the statement's values keep the order of its text.
+ */
+internal fun keysetSql(
+    plan: KeysetPlan,
+    direction: (Int) -> Sort.Direction,
+    column: (Int) -> String,
+    bind: (Int) -> String,
+): String {
+    if (plan.branches.isEmpty()) return FALSE
+    return plan.branches.joinToString(" OR ") { branch ->
+        val ties = branch.ties.map { tie ->
+            if (tie.isNull) "${column(tie.key)} IS NULL" else "${column(tie.key)} = ${bind(tie.key)}"
+        }
+        val past = when (val step = branch.step) {
+            is KeysetPlan.Step.NotNull -> "${column(step.key)} IS NOT NULL"
+            is KeysetPlan.Step.After -> {
+                val operator = if (direction(step.key) == Sort.Direction.ASC) ">" else "<"
+                val comparison = "${column(step.key)} $operator ${bind(step.key)}"
+                if (step.orNull) "($comparison OR ${column(step.key)} IS NULL)" else comparison
+            }
+        }
+        (ties + past).joinToString(" AND ", "(", ")")
+    }
+}
+
 /** Converts an epoch column/expression in [unit] to epoch milliseconds. */
 internal fun epochMillisSql(rawExpr: String, unit: TimeUnit): String {
     val perUnit = unit.toNanos(1)
     return when {
         unit == TimeUnit.MILLISECONDS -> rawExpr
-        perUnit > NANOS_PER_MILLI -> "($rawExpr * ${perUnit / NANOS_PER_MILLI})"
+        // As bigint: the seconds of an integer column in milliseconds are past its range.
+        perUnit > NANOS_PER_MILLI -> "($rawExpr * ${perUnit / NANOS_PER_MILLI}::bigint)"
         else -> "floor($rawExpr / ${NANOS_PER_MILLI / perUnit}.0)"
     }
 }

@@ -21,12 +21,14 @@ import java.sql.SQLTimeoutException
 import java.util.concurrent.TimeUnit
 
 /**
- * The bound of one append, [millis] (`append-timeout`) in all, from the call's start (#8522), as MongoDB's
- * `AppendDeadline` bounds its round trips: its wait for a dispatcher thread and for a connection, its statements and the
- * locks they wait for, alone or in a group. A store's first use of a type, its table made sure of under the schema's
- * bound, counts too.
+ * The bound of one append, [millis] (`append-timeout`) from the call's start (#8522), as MongoDB's `AppendDeadline`
+ * bounds its round trips: it ends the append's statements and the locks they wait for, alone or in a group. What comes
+ * before them counts too: the wait for a dispatcher thread and for a connection, and a store's first use of a type, its
+ * table made sure of under the schema's bound.
  *
- * - **Nothing left once a connection is lent:** the append is not sent ([within] throws), so it is surely not appended.
+ * - **The wait for a connection** counts, but only the pool ends it (HikariCP's `connectionTimeout`, which should not
+ *   exceed the bound). Nothing left once a connection is lent: the append is not sent ([within] throws), so it is
+ *   surely not appended.
  * - **The client** waits what is left for each reply (the connection's network timeout), at least the server's bound and
  *   [PostgresTimeouts]' margin, so that the server gives up first. It never loosens the timeout the connection was lent
  *   with: an `operation-timeout`, or a pool's `socketTimeout`, below that ends the wait first, the append unknown.
@@ -59,8 +61,8 @@ internal class PostgresAppendDeadline(
 
     /**
      * Runs [block] on [connection], just lent, with its network timeout what is left, at least the server's bound and
-     * the margin, and never above the one it was lent with, then gives it back the timeout it had. Throws a [SQLTimeoutException] and sends nothing when nothing
-     * is left.
+     * the margin, and never above the one it was lent with, then gives it back the timeout it had. Throws a
+     * [SQLTimeoutException] and sends nothing when nothing is left.
      */
     inline fun <T> within(connection: Connection, block: () -> T): T {
         val left = left()
@@ -96,7 +98,8 @@ internal class PostgresAppendDeadline(
      * result was read ([query]): it committed, and a later statement was cancelled, one that gives the connection back
      * as it was lent among them.
      */
-    fun cancelledFirst(failure: SQLException): Boolean = inserts == 1 && !answered && isCancelled(failure)
+    fun cancelledFirst(failure: SQLException): Boolean =
+        inserts == 1 && !answered && PostgresFailures.isCancelled(failure)
 
     /**
      * [cancel], the server's of the append at its bound, as the transient failure it is: nothing was appended, and the
@@ -157,12 +160,5 @@ internal class PostgresAppendDeadline(
         /** The server's bound of a statement sent with [left] milliseconds left: whole seconds, at least one. */
         fun serverMillis(left: Long): Long =
             maxOf(MARGIN_MILLIS, (left - MARGIN_MILLIS) / MARGIN_MILLIS * MARGIN_MILLIS)
-
-        /** `57014` (a statement cancelled, by `statement_timeout` among others) or `55P03` (a lock not available). */
-        fun isCancelled(failure: SQLException): Boolean =
-            failure.sqlState == QUERY_CANCELED || failure.sqlState == LOCK_NOT_AVAILABLE
-
-        private const val QUERY_CANCELED = "57014"
-        private const val LOCK_NOT_AVAILABLE = "55P03"
     }
 }

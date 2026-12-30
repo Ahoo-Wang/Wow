@@ -97,14 +97,7 @@ class PostgresQueryBackend internal constructor(
         val statement = records.list(query)
         val projection = query.query.projection
         val read = transaction(query.timeout, { emptyList() }) { connection ->
-            statement.prepare(connection).use { prepared ->
-                prepared.fetchSize = options.fetchSize
-                prepared.executeQuery().use { rows ->
-                    val result = ArrayList<ObjectNode>()
-                    while (rows.next()) result += project(query, layout.record(rows, projection))
-                    result
-                }
-            }
+            statement.list(connection, options.fetchSize) { project(query, layout.record(it, projection)) }
         }
         read.forEach { emit(it) }
     }
@@ -132,8 +125,8 @@ class PostgresQueryBackend internal constructor(
         }
         val projection = query.query.projection
         return transaction(query.timeout, { BackendPage(emptyList(), count?.let { 0L }) }) { connection ->
-            val rows = read(connection, statement) { project(query, layout.record(it, projection)) }
-            BackendPage(rows, count?.let { count(connection, it) })
+            val rows = statement.list(connection) { project(query, layout.record(it, projection)) }
+            BackendPage(rows, count?.count(connection))
         }
     }
 
@@ -148,7 +141,7 @@ class PostgresQueryBackend internal constructor(
         val keys = query.query.sort.size
         return transaction(query.timeout, { BackendPage(emptyList(), positions = emptyList()) }) { connection ->
             val positions = ArrayList<CursorPosition>()
-            fun rows(statement: SqlStatement) = read(connection, statement) { row ->
+            fun rows(statement: SqlStatement) = statement.list(connection) { row ->
                 positions += CursorPosition((0 until keys).map { position(row.getObject(PostgresSnapshotSqlCompiler.key(it))) })
                 project(query, layout.record(row, projection))
             }
@@ -161,7 +154,7 @@ class PostgresQueryBackend internal constructor(
 
     override suspend fun count(query: AdmittedQuery<CountQuery>): Long {
         val statement = records.count(query, query.query.filter, query.query.limit?.let { it + 1L })
-        return transaction(query.timeout, { 0L }) { connection -> count(connection, statement) }
+        return transaction(query.timeout, { 0L }, statement::count)
     }
 
     override fun aggregate(query: AdmittedQuery<AggregationQuery>, window: GroupWindow): Flow<ObjectNode> = flow {
@@ -170,7 +163,7 @@ class PostgresQueryBackend internal constructor(
         val metrics = query.query.metrics.map { it.alias }
         // Read in full before any is emitted, as stream reads: the groups are bounded by the window.
         val read = transaction(query.timeout, { emptyList() }) { connection ->
-            read(connection, statement) { group(it, groups, metrics) }
+            statement.list(connection) { group(it, groups, metrics) }
         }
         read.forEach { emit(it) }
     }
@@ -216,27 +209,7 @@ class PostgresQueryBackend internal constructor(
             }
         }
 
-    private fun <T> read(connection: Connection, statement: SqlStatement, map: (ResultSet) -> T): List<T> =
-        statement.prepare(connection).use { prepared ->
-            prepared.executeQuery().use { rows ->
-                val result = ArrayList<T>()
-                while (rows.next()) result += map(rows)
-                result
-            }
-        }
-
-    private fun count(connection: Connection, statement: SqlStatement): Long =
-        statement.prepare(connection).use { prepared ->
-            prepared.executeQuery().use { rows ->
-                rows.next()
-                rows.getLong(1)
-            }
-        }
-
     internal companion object {
-        /** PostgreSQL's SQLSTATE of a statement cancelled, by `statement_timeout` among others. */
-        const val QUERY_CANCELED = "57014"
-
         /** PostgreSQL's SQLSTATE of a table that does not exist. */
         const val UNDEFINED_TABLE = "42P01"
 
@@ -286,7 +259,8 @@ class PostgresQueryBackend internal constructor(
          * ([PostgresFailures.translate]). A write's out-of-range value stays the store's refusal.
          */
         fun queryFailure(error: SQLException, timeout: Duration?): Exception = when {
-            timeout != null && error.sqlState == QUERY_CANCELED -> StorageTimeoutException(timeout, error)
+            timeout != null && error.sqlState == PostgresFailures.QUERY_CANCELED ->
+                StorageTimeoutException(timeout, error)
             error.sqlState == NUMERIC_VALUE_OUT_OF_RANGE -> QueryOutOfRangeException(error)
             else -> nonFiniteMessageOf(error)?.let { QueryExecutionException(it, error) }
                 ?: PostgresFailures.translate(error)

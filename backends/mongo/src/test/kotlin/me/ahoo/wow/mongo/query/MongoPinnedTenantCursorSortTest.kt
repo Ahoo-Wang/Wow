@@ -86,7 +86,6 @@ class MongoPinnedTenantCursorSortTest {
         val backend = MongoSnapshotQueryBackend(
             ref = ref,
             collection = collection,
-            options = MongoQueryOptions(),
             dispatcher = VirtualThreads.dispatcher,
         )
         runBlocking { block(backend) }

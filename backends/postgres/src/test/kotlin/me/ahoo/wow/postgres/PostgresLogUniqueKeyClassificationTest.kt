@@ -170,7 +170,7 @@ class PostgresLogUniqueKeyClassificationTest {
 
         val groupStatement = mockk<PreparedStatement>(relaxed = true)
         groupStatement.answering { throw groupFailure }
-        val groupSql = tables.appendGroup(0, listOf(orderTable), listOf(0, 0))
+        val groupSql = tables.appendGroup(0, orderTable, 2)
         every { connection.prepareStatement(match { it.endsWith(groupSql) }) } returns groupStatement
 
         if (failCatalog) {

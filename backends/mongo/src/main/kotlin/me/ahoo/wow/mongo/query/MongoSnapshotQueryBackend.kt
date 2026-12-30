@@ -88,19 +88,24 @@ import kotlin.time.Duration.Companion.milliseconds
 class MongoSnapshotQueryBackend internal constructor(
     override val ref: QueryModelRef,
     private val collection: MongoCollection<Document>,
-    private val options: MongoQueryOptions,
+    /** How many documents a streamed list fetches at a time. */
+    private val fetchSize: Int = DEFAULT_FETCH_SIZE,
     private val dispatcher: CoroutineDispatcher,
     private val documents: MongoQueryDocuments = MongoSnapshotDocuments,
     /** Asked before each query reads: it throws the refusal of a collection that is not to be answered from. */
     private val before: () -> Unit = {},
 ) : QueryBackend {
+    init {
+        requireFetchSize(fetchSize)
+    }
+
     override val cursorPositions: CursorPositionCodec = MongoCursorCodec
 
     override fun stream(query: AdmittedQuery<ListQuery>): Flow<ObjectNode> {
         val find = collection.find(match(query.query.filter, query))
             .projection(MongoProjections.native(query, unread = documents.unread))
             .sort(totalSort(query))
-            .batchSize(options.fetchSize)
+            .batchSize(fetchSize)
             .maxTime(query.timeout)
         val limited = query.query.limit?.let(find::limit) ?: find
         return rows(query.timeout, limited::cursor) { row(query, it) }
@@ -393,6 +398,11 @@ class MongoSnapshotQueryBackend internal constructor(
         timeout?.let { maxTime(maxTimeMillis(it), TimeUnit.MILLISECONDS) } ?: this
 
     internal companion object {
+        const val DEFAULT_FETCH_SIZE: Int = 256
+
+        /** Refuses a [fetchSize] MongoDB would not take as a batch: by the storages too, before their first binding. */
+        fun requireFetchSize(fetchSize: Int) = require(fetchSize >= 1) { "fetchSize must be at least 1." }
+
         /** MongoDB's error code of an operation that exceeded its `maxTimeMS`. */
         const val MAX_TIME_MS_EXPIRED = 50
 

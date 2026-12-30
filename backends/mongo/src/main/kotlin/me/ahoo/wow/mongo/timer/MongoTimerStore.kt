@@ -13,7 +13,6 @@
 
 package me.ahoo.wow.mongo.timer
 
-import com.mongodb.ExplainVerbosity
 import com.mongodb.client.MongoClient
 import com.mongodb.client.MongoCollection
 import com.mongodb.client.model.BulkWriteOptions
@@ -163,16 +162,21 @@ class MongoTimerStore(
      * Claims the format of [aggregate]'s collection, creates its indexes ([MongoTimerIndexes]), checks the index of its
      * shard key when it is sharded ([MongoShards.checkTimers]) and records it in the registry. Each step is idempotent,
      * so nodes creating one collection at once agree; two aggregates that take one name are refused.
+     *
+     * A store that creates the collection records it first: a node starting between the two refuses a collection
+     * without a record ([createSchema]), and one recorded that does not exist yet is made by whoever starts. A store
+     * that does not create records it last, so a collection it refuses leaves no record.
      */
     private fun ensure(aggregate: String): TimerCollection {
         val collection = TimerCollection(aggregate, database.getCollection(collectionName(aggregate)))
         val timers = collection.timers
         registry.claim(collection)
-        MongoTimerIndexes.ALL.forEach { MongoFormat.index(timers, it, ddl) }
         if (ddl.checks) {
             MongoShards.checkTimers(timers)
         }
-        registry.record(collection)
+        if (ddl.creates) registry.record(collection)
+        MongoTimerIndexes.ALL.forEach { MongoFormat.index(timers, it, ddl) }
+        if (!ddl.creates) registry.record(collection)
         return collection
     }
 
@@ -399,35 +403,6 @@ class MongoTimerStore(
                 target += row
                 taken++
             }
-        }
-    }
-
-    /** Explains the due `find` query this store runs against each known timer collection: a test asserts its plan. */
-    internal fun explainDue(partitions: Set<Int>, until: Long, perPartition: Int): Map<String, Document> {
-        val sorted = partitions.sorted()
-        return currentCollections().associate { collection ->
-            val explained = if (sorted.size == 1) {
-                collection.timers.find(partitionDueFilter(sorted.single(), until))
-                    .sort(DUE_ORDER)
-                    .limit(perPartition)
-                    .explain(ExplainVerbosity.EXECUTION_STATS)
-            } else {
-                collection.timers.find(partitionsDueFilter(sorted, until))
-                    .sort(PARTITION_DUE_ORDER)
-                    .limit(probeLimitOf(sorted.size, perPartition))
-                    .explain(ExplainVerbosity.EXECUTION_STATS)
-            }
-            collection.name to explained
-        }
-    }
-
-    /** The due `find` filter this store runs for [partitions] and [until]: a test asserts its shape. */
-    internal fun dueFilter(partitions: Set<Int>, until: Long): Bson {
-        val sorted = partitions.sorted()
-        return if (sorted.size == 1) {
-            partitionDueFilter(sorted.single(), until)
-        } else {
-            partitionsDueFilter(sorted, until)
         }
     }
 

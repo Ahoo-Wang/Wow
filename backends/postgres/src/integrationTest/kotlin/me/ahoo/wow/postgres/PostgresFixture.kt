@@ -19,6 +19,7 @@ import me.ahoo.wow.postgres.snapshot.PostgresSnapshotStore
 import me.ahoo.wow.tck.containers.WowContainers
 import java.util.UUID
 import java.util.concurrent.atomic.AtomicInteger
+import javax.sql.DataSource
 
 /** One PostgreSQL container for the test JVM, and a fresh context (so fresh tables) per log or snapshot store. */
 object PostgresFixture {
@@ -79,14 +80,14 @@ object PostgresFixture {
     }
 
     /** Creates [table] without its format record: the table alone, as Wow does not create it. */
-    fun createUnrecorded(table: String) {
+    fun createUnrecorded(table: String, dataSource: DataSource = this.dataSource) {
         dataSource.connection.use { connection ->
             connection.createStatement().use { it.execute("CREATE TABLE \"$table\" (id integer)") }
         }
     }
 
     /** Moves the recorded format version of [structure] [by] ahead, as a newer Wow would have written it. */
-    fun bumpFormat(structure: String, by: Int = 1) {
+    fun bumpFormat(structure: String, by: Int = 1, dataSource: DataSource = this.dataSource) {
         dataSource.connection.use { connection ->
             connection.prepareStatement(
                 "UPDATE ${PostgresFormat.TABLE} SET version = version + ? WHERE structure = ?",

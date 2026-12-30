@@ -1080,7 +1080,7 @@
   }, {
     "name" : "wow.postgres.append-timeout",
     "type" : "java.time.Duration",
-    "description" : "How long an append may take, all of it (its wait for a connection, its statement and the locks it waits for): below the default wait timeout, so a command appending while the database is stalled is answered before its wait ends. The server cancels the statement at the bound, so it commits nothing. Tuning: may change or be removed in a 10.x minor release.",
+    "description" : "How long an append may take, its statement and the locks it waits for: below the default wait timeout, so a command appending while the database is stalled is answered before its wait ends. The server cancels the statement at the bound, so it commits nothing. The wait for a connection counts against it, but only the pool ends that wait: spring.datasource.hikari.connection-timeout should not exceed it. Tuning: may change or be removed in a 10.x minor release.",
     "sourceType" : "me.ahoo.wow.postgres.PostgresStoreProvider",
     "defaultValue" : "PT5S"
   }, {

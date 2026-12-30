@@ -37,10 +37,11 @@ import kotlin.time.Duration.Companion.seconds
 import kotlin.time.TimeSource
 
 /**
- * An append is bounded, all of it, by the store's `append-timeout` (#8522): a statement held on a lock is cancelled by
- * the server at the bound and commits nothing, alone or in a group, so the append is answered within it as not
- * appended, the retryable storage error, never as unknown; an append that waited the bound for a connection is not
- * sent. The server's bound ends with the statement: the connection the pool lends again keeps its own settings.
+ * An append's statement, and the locks it waits for, are bounded by the store's `append-timeout` (#8522): a statement
+ * held on a lock is cancelled by the server at the bound and commits nothing, alone or in a group, so the append is
+ * answered within it as not appended, the retryable storage error, never as unknown. The wait for a connection counts
+ * against the bound, but only the pool ends it; an append that gets its connection after the bound is not sent. The
+ * server's bound ends with the statement: the connection the pool lends again keeps its own settings.
  */
 class PostgresAppendTimeoutTest : PostgresLogFixtures() {
     private val table get() = PostgresEventLogTables(context).aggregate(type.name).base

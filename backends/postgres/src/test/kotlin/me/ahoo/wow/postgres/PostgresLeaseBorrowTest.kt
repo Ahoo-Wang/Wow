@@ -30,6 +30,8 @@ import me.ahoo.wow.spi.subscription.LeaseGroup
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import java.sql.Connection
+import java.sql.PreparedStatement
+import java.sql.SQLException
 import java.sql.SQLTimeoutException
 import java.sql.SQLTransientConnectionException
 import java.util.concurrent.CountDownLatch
@@ -41,7 +43,7 @@ import kotlin.time.TimeSource
 
 /**
  * A lease call's borrow of a new connection, after the pinned one was lost, waits for the pool at most what is left of
- * the call's bound, one lending at a time (#10101).
+ * the call's bound, one lending at a time (#10101); a statement the server cancelled loses no pinned connection.
  */
 class PostgresLeaseBorrowTest {
     private val group = LeaseGroup.of("", "service")
@@ -109,6 +111,26 @@ class PostgresLeaseBorrowTest {
             verify { connection.transactionIsolation = Connection.TRANSACTION_REPEATABLE_READ }
             verify(exactly = 0) { connection.prepareStatement(any<String>()) }
             assertThrows<IllegalStateException> { store.owners(group) }.message.assert().contains("closed")
+        }
+
+    @Test
+    fun `a statement the server cancelled keeps the pinned connection, and one that failed is given back`(): Unit =
+        runBlocking {
+            listOf("57014" to true, "55P03" to true, "08006" to false).forEach { (state, kept) ->
+                val failure = SQLException("The statement failed.", state)
+                val connection = connection()
+                every { connection.isClosed } returns false
+                val asked = IntArray(1)
+                val store = PostgresLeaseStore(pool(connection, CountDownLatch(0), asked))
+                store.owners(group).assert().isEmpty()
+                every { connection.prepareStatement(any<String>()) } throws failure andThen
+                    mockk<PreparedStatement>(relaxed = true)
+                val thrown = assertThrows<StorageUnavailableException> { store.owners(group) }
+                generateSequence<Throwable>(thrown) { it.cause }.toList().assert().contains(failure)
+                store.owners(group).assert().isEmpty()
+                asked[0].assert().describedAs("connections borrowed after $state").isEqualTo(if (kept) 1 else 2)
+                verify(exactly = if (kept) 0 else 1) { connection.close() }
+            }
         }
 
     @Test

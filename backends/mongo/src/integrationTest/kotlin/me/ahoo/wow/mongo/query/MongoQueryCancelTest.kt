@@ -96,7 +96,7 @@ class MongoQueryCancelTest {
                         client,
                         DATABASE,
                         CONTEXT,
-                        options = MongoQueryOptions(fetchSize = FETCH_SIZE),
+                        fetchSize = FETCH_SIZE,
                         operationTimeout = OPERATION_TIMEOUT,
                     ).binding(type),
                 )
@@ -106,7 +106,7 @@ class MongoQueryCancelTest {
                         client,
                         DATABASE,
                         CONTEXT,
-                        options = MongoQueryOptions(fetchSize = FETCH_SIZE),
+                        fetchSize = FETCH_SIZE,
                         partitions = { PARTITIONS },
                     ).binding(type),
                 )

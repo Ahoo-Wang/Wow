@@ -70,9 +70,10 @@ import kotlin.time.TimeSource
  *
  * Every operation is one autocommitted statement, on a connection the store borrows once and keeps:
  * the store's operations run one at a time on it, so a renewal never waits behind the commands for a connection of
- * the pool they share. A connection that fails as a connection ([PostgresFailures.isTransient]) is given back and the
- * failure thrown; the next operation borrows another. The pool lends the commands one connection less, and a pool
- * that detects leaks reports this one once. An acquisition is an upsert whose update applies only when the
+ * the pool they share. A connection that fails as a connection ([PostgresFailures.breaksConnection]) is given back and
+ * the failure thrown; the next operation borrows another. A statement the server cancelled fails its operation alone:
+ * the connection is kept. The pool lends the commands one connection less, and a pool that detects leaks reports this
+ * one once. An acquisition is an upsert whose update applies only when the
  * stored lease has expired or belongs to the acquiring node; PostgreSQL re-checks that condition against the latest
  * row after waiting for a concurrent writer, so concurrent acquisitions have exactly one winner. A release keeps the
  * row with expiry 0, so the next acquisition continues its epoch.
@@ -389,7 +390,7 @@ class PostgresLeaseStore(
                         held.connection.prepareStatement(sql).use { it.block() }
                     }
                 } catch (failure: SQLException) {
-                    if (PostgresFailures.isTransient(failure) || held.connection.isClosed) {
+                    if (PostgresFailures.breaksConnection(failure) || held.connection.isClosed) {
                         pinned = null
                         runCatching { held.release() }
                     }

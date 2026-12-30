@@ -53,9 +53,10 @@ import kotlin.time.Duration.Companion.milliseconds
 /**
  * The PostgreSQL stores (`wow.stores.<name>.type: postgres`), each over the application's `DataSource`
  * that its `data-source` option names, else the only one, and its queries over the one its `query-data-source` option
- * names, else the same; its `append-timeout` option bounds an append, all of it
+ * names, else the same; its `append-timeout` option bounds an append, its statement and the locks it waits for
  * ([PostgresEventLogOptions.DEFAULT_APPEND_TIMEOUT] when not set), and its `operation-timeout` option each of its other
- * calls ([PostgresTimeouts.OPERATION] when not set). Found by `ServiceLoader`.
+ * calls ([PostgresTimeouts.OPERATION] when not set). The wait for a connection counts against the append's bound, but
+ * only the pool ends it. Found by `ServiceLoader`.
  */
 internal class PostgresStoreProvider : StoreProvider {
     override val type: String = TYPE
@@ -92,7 +93,8 @@ internal class PostgresStoreProvider : StoreProvider {
             "${config.key}.${APPEND_TIMEOUT.key}",
             append,
             "Set it (or wow.$TYPE.${APPEND_TIMEOUT.key}) to at least a millisecond and at most " +
-                "${Int.MAX_VALUE.milliseconds}: an append takes that long at most, its wait for a connection included.",
+                "${Int.MAX_VALUE.milliseconds}: an append takes that long at most. Its wait for a connection counts, " +
+                "but only the pool ends that wait: spring.datasource.hikari.connection-timeout should not exceed it.",
         ) { "The append timeout of the PostgreSQL store ${config.name} cannot be $append." }
         return PostgresStore(config, dataSource, queries ?: dataSource, timeout, append)
     }
@@ -116,12 +118,17 @@ internal class PostgresStoreProvider : StoreProvider {
                 "take the appends' connections; the store's data-source when not set.",
         ).perInstance()
 
-        /** The option bounding an append, all of it: its wait for a connection, its statements and their locks. */
+        /**
+         * The option bounding an append: its statements and their locks, from the call's start. Its wait for a
+         * connection counts against the bound, but the pool alone bounds that wait.
+         */
         val APPEND_TIMEOUT = ProviderOption.duration(
             "append-timeout",
-            "how long an append may take, all of it (its wait for a connection, its statement and the locks it waits " +
-                "for): below the default wait timeout, so a command appending while the database is stalled is " +
-                "answered before its wait ends. The server cancels the statement at the bound, so it commits nothing.",
+            "how long an append may take, its statement and the locks it waits for: below the default wait timeout, " +
+                "so a command appending while the database is stalled is answered before its wait ends. The server " +
+                "cancels the statement at the bound, so it commits nothing. The wait for a connection counts against " +
+                "it, but only the pool ends that wait: spring.datasource.hikari.connection-timeout should not exceed " +
+                "it.",
             PostgresEventLogOptions.DEFAULT_APPEND_TIMEOUT,
         )
 

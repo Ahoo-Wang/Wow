@@ -18,14 +18,12 @@ import org.junit.jupiter.api.Test
 
 class TopicDurabilityTest {
     @Test
-    fun `a topic's durability is made by of, equal by its fields`() {
-        val durability = TopicDurability.of(3, 2)
-        durability.assert().isEqualTo(
-            durability
-        ).isEqualTo(TopicDurability.of(3, 2)).isNotEqualTo(TopicDurability.of(1, 1))
-        durability.hashCode().assert().isEqualTo(TopicDurability.of(3, 2).hashCode())
+    fun `a topic's durability is equal by its fields`() {
+        val durability = TopicDurability(3, 2)
+        durability.assert().isEqualTo(TopicDurability(3, 2)).isNotEqualTo(TopicDurability(1, 1))
+        durability.hashCode().assert().isEqualTo(TopicDurability(3, 2).hashCode())
         durability.toString().assert()
             .isEqualTo("TopicDurability(replicationFactor=3, minInsyncReplicas=2, compacting=false)")
-        TopicDurability.of(3, 2, compacting = true).compacting.assert().isTrue()
+        TopicDurability(3, 2, compacting = true).compacting.assert().isTrue()
     }
 }

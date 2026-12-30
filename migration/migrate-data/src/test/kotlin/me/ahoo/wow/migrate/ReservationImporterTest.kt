@@ -88,6 +88,7 @@ class ReservationImporterTest {
         keys,
         plan,
         { store },
+        { OneByOneReservationBatchOps(store) },
         checkpoints,
         options,
         { reports += it.render() },
@@ -96,7 +97,16 @@ class ReservationImporterTest {
         imported,
     )
 
-    private fun comparison() = ReservationComparison(events, keys, plan, { store }, 2, imported, { reports += it })
+    private fun comparison(report: (String) -> Unit = { reports += it }) = ReservationComparison(
+        events,
+        keys,
+        plan,
+        { store },
+        { OneByOneReservationBatchOps(store) },
+        2,
+        imported,
+        report,
+    )
 
     private fun ReservationProgress.withoutTimings(): ReservationProgress =
         copy(elapsedMillis = 0, phases = ReservationPhases())
@@ -201,13 +211,27 @@ class ReservationImporterTest {
         importer(ImportOptions(dryRun = true)).importAll("order_no").imported.assert().isEqualTo(2)
         store.held(scope("(0)"), "NO-1").assert().isNull()
         // The dry run of the streams before it recorded no checkpoint.
-        ReservationImporter(events, keys, plan, { store }, InMemoryCheckpointRepository(), ImportOptions(dryRun = true))
-            .importAll("order_no").imported.assert().isEqualTo(2)
+        ReservationImporter(
+            events,
+            keys,
+            plan,
+            { store },
+            { error("A dry run opens no batch.") },
+            InMemoryCheckpointRepository(),
+            ImportOptions(dryRun = true),
+        ).importAll("order_no").imported.assert().isEqualTo(2)
     }
 
     @Test
     fun `the owner's streams are imported first, and the PrepareKey must be mapped`(): Unit = runTest {
-        val fresh = ReservationImporter(events, keys, plan, { store }, InMemoryCheckpointRepository())
+        val fresh = ReservationImporter(
+            events,
+            keys,
+            plan,
+            { store },
+            { OneByOneReservationBatchOps(store) },
+            InMemoryCheckpointRepository(),
+        )
         assertThrows<MigrationException> { fresh.importAll("order_no") }.message!!.assert()
             .contains("The full import of example-service.order has not completed")
         assertThrows<MigrationException> { importer().importAll("user_name") }.message!!.assert()
@@ -266,7 +290,8 @@ class ReservationImporterTest {
                     ImportCheckpoints.EMPTY.with(order, AggregateCheckpoint(startedAt = 0, completed = true)),
                 )
                 fun importer(restart: Boolean = false, stop: Boolean = false) = ReservationImporter(
-                    events, this@ReservationImporterTest.keys, plan, { store }, checkpoints,
+                    events, this@ReservationImporterTest.keys, plan,
+                    { store }, { OneByOneReservationBatchOps(store) }, checkpoints,
                     ImportOptions(pageSize = 1, restart = restart),
                     { if (stop) throw MigrationException("stopped") }, {}, { now }, keys,
                 )
@@ -435,6 +460,7 @@ class ReservationImporterTest {
             pagedKeys,
             plan,
             { storeOf(failNo3Once) },
+            { OneByOneReservationBatchOps(storeOf(failNo3Once)) },
             pagedCheckpoints,
             ImportOptions(pageSize = 2),
             {},
@@ -465,6 +491,7 @@ class ReservationImporterTest {
             pagedKeys,
             plan,
             { pagedStore },
+            { OneByOneReservationBatchOps(pagedStore) },
             2,
             recordStore(),
             { compareReports += it },
@@ -525,6 +552,7 @@ class ReservationImporterTest {
                 pagedKeys,
                 plan,
                 { storeOf(failAt) },
+                { OneByOneReservationBatchOps(storeOf(failAt)) },
                 pagedCheckpoints,
                 ImportOptions(pageSize = pageSize),
                 {},
@@ -583,8 +611,7 @@ class ReservationImporterTest {
         // Compare deduplicates stale keys even if the record store holds duplicates.
         keys.remove("order_no", "NO-1")
         val compareReports = mutableListOf<String>()
-        val result = ReservationComparison(events, keys, plan, { store }, 2, imported, { compareReports += it })
-            .compare("order_no")
+        val result = comparison { compareReports += it }.compare("order_no")
         result.stale.assert().isEqualTo(1L)
         compareReports.count { it.startsWith("DIFFERS PrepareKey order_no/NO-1:") }.assert().isEqualTo(1)
 
@@ -672,7 +699,7 @@ class ReservationImporterTest {
     }
 
     private class CountingBatchOps(store: ReservationStore) : ReservationBatchOps {
-        private val delegate = FallbackReservationBatchOps(store, concurrency = 4)
+        private val delegate = OneByOneReservationBatchOps(store)
         var findBatches = 0
         var importBatches = 0
         val importedKeys = mutableListOf<String>()

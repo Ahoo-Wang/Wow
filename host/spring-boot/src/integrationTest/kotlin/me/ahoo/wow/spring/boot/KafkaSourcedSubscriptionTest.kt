@@ -63,6 +63,7 @@ import me.ahoo.wow.runtime.subscription.SubscriptionFilter
 import me.ahoo.wow.runtime.subscription.SubscriptionOptions
 import me.ahoo.wow.spi.json.WowJson
 import me.ahoo.wow.spi.log.Partitioner
+import me.ahoo.wow.spi.observation.Observer
 import me.ahoo.wow.spi.state.PublishedState
 import me.ahoo.wow.spi.state.StateEventPayload
 import me.ahoo.wow.spi.state.StateEventRecord
@@ -154,6 +155,7 @@ class KafkaSourcedSubscriptionTest {
         partitionRefreshInterval: Duration = Duration.INFINITE,
         admin: KafkaTopicAdmin? = null,
         from: StartFrom = StartFrom.BEGINNING,
+        observer: Observer = Observer.NONE,
     ): TopicSubscriptions {
         val board = Subscription(BOARD, SubscriptionFilter(ORDER.context), from) { entry ->
             failing[entry.ref]?.let { from ->
@@ -164,7 +166,8 @@ class KafkaSourcedSubscriptionTest {
         val source = KafkaPartitionedSource.create(
             KafkaOptions(options.bootstrapServers, options.properties, options.pollTimeout, 200.milliseconds),
             OffsetGapPolicy.FAIL,
-            admin = admin,
+            observer,
+            admin,
         )
         return TopicSubscriptions(
             service = SERVICE,
@@ -335,18 +338,19 @@ class KafkaSourcedSubscriptionTest {
         publish(topic, *refs.take(5).map { record(it, 1) }.toTypedArray(), partitions = 1)
         deleteBefore(topic, 3)
 
-        val first = start("node-1", topic, admin = topicAdmin)
+        val trimmed = OffsetGapObserver()
+        val first = start("node-1", topic, admin = topicAdmin, observer = trimmed)
         val group = CheckpointGroup.of(topicGroup(SERVICE, topic), checkNotNull(topicAdmin.topicId(topic)))
         eventually { checkpoints.loadCheckpoint(group, BOARD, 0)?.position == 5L }
         handled.map { it.second }.assert().containsExactlyInAnyOrder(refs[3], refs[4])
-        started.last().second.offsetGaps.assert().isZero()
+        trimmed.met.assert().isEmpty()
         first.stop()
 
         publish(topic, *refs.drop(5).map { record(it, 1) }.toTypedArray(), partitions = 1)
         deleteBefore(topic, 7)
-        start("node-1", topic, admin = topicAdmin)
-        val again = started.last().second
-        eventually { again.offsetGaps >= 2 }
+        val lost = OffsetGapObserver()
+        start("node-1", topic, admin = topicAdmin, observer = lost)
+        eventually { lost.met.size >= 2 }
         handled.size.assert().isEqualTo(2)
         checkpoints.loadCheckpoint(group, BOARD, 0)?.position.assert().isEqualTo(5L)
     }
@@ -553,7 +557,7 @@ class KafkaSourcedSubscriptionTest {
     }
 
     private suspend fun endOf(topic: String, partition: Int): Long =
-        KafkaPartitionedSource.create(options).use { it.offsets(topic, partition).end }
+        KafkaPartitionedSource.create(options, OffsetGapPolicy.FAIL).use { it.offsets(topic, partition).end }
 
     private suspend fun eventually(timeout: Duration = 60.seconds, condition: suspend () -> Boolean) {
         withTimeout(timeout) {

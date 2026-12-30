@@ -403,8 +403,31 @@ class ConfiguredConnectionsTest {
     @Test
     fun `reservationBatchOps opens the backend-specific batch implementation for postgres and mongo targets`(): Unit =
         runBlocking {
-            ConfiguredConnections(config()).use { pg ->
-                pg.reservationBatchOps(4).assert().isInstanceOf(PostgresReservationBatchOps::class.java)
+            val sessionRows = mockk<java.sql.ResultSet>(relaxed = true) {
+                every { next() } returnsMany listOf(true, false)
+                every { getString(1) } returns "read committed"
+                every { getString(2) } returns "on"
+                every { getString(3) } returns null
+            }
+            val statement = mockk<java.sql.Statement>(relaxed = true) {
+                every { executeQuery(any()) } returns sessionRows
+            }
+            val rows = mockk<java.sql.ResultSet>(relaxed = true) {
+                every { next() } returns false
+            }
+            val prepared = mockk<java.sql.PreparedStatement>(relaxed = true) {
+                every { executeQuery() } returns rows
+            }
+            val connection = mockk<java.sql.Connection>(relaxed = true) {
+                every { autoCommit } returns true
+                every { createStatement() } returns statement
+                every { prepareStatement(any()) } returns prepared
+            }
+            val pgDataSource = mockk<javax.sql.DataSource> {
+                every { this@mockk.connection } returns connection
+            }
+            ConfiguredConnections(config(), postgresDataSource = { pgDataSource }).use { pg ->
+                pg.reservationBatchOps().assert().isInstanceOf(PostgresReservationBatchOps::class.java)
             }
             val database = mockk<MongoDatabase>(relaxed = true) {
                 every { withCodecRegistry(any()) } returns this
@@ -425,7 +448,7 @@ class ConfiguredConnectionsTest {
                 ),
             )
             ConfiguredConnections(mongoCfg, mongoClient = { client }).use { mongo ->
-                mongo.reservationBatchOps(4).assert().isInstanceOf(MongoReservationBatchOps::class.java)
+                mongo.reservationBatchOps().assert().isInstanceOf(MongoReservationBatchOps::class.java)
             }
         }
 }

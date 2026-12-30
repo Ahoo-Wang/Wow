@@ -20,13 +20,11 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import java.sql.Connection
 import java.sql.SQLException
-import java.sql.Statement
 import javax.sql.DataSource
-import kotlin.time.Duration.Companion.seconds
 
 /**
- * Verifies [autoCommitted], [inTransaction], and [PostgresSchema.boundSessionLockWaits] suppress secondary cleanup
- * [SQLException]s rather than masking the primary failure (#8342).
+ * Verifies [autoCommitted] and [inTransaction] suppress secondary cleanup [SQLException]s rather than masking the
+ * primary failure (#8342), as [PostgresTimeouts.ddl] does ([PostgresStoreProbeAndDdlTimeoutTest]).
  */
 class PostgresCleanupSuppressionTest {
     @Test
@@ -181,31 +179,5 @@ class PostgresCleanupSuppressionTest {
 
         val restoreOnly = assertThrows<SQLException> { failingSource.autoCommitted { "ok" } }
         (restoreOnly as Throwable).assert().isSameAs(isoErr)
-    }
-
-    @Test
-    fun `boundSessionLockWaits preserves primary failure when RESET lock_timeout throws`() {
-        val primary = SQLException("create index failed", "55P03")
-        val resetErr = SQLException("reset lock_timeout failed", "08003")
-        val statement = mockk<Statement>(relaxed = true) {
-            every { execute(match { it.startsWith("SET lock_timeout") }) } returns false
-            every { execute("RESET lock_timeout") } throws resetErr
-        }
-        val connection = mockk<Connection>(relaxed = true) {
-            every { createStatement() } returns statement
-        }
-        val wait = PostgresSchema.LockWait(1.seconds, 1, 1.seconds)
-
-        val thrown = assertThrows<SQLException> {
-            PostgresSchema.boundSessionLockWaits(connection, wait) { throw primary }
-        }
-        (thrown as Throwable).assert().isSameAs(primary)
-        thrown.suppressed.toList().assert().containsExactly(resetErr)
-
-        // When the block succeeds, RESET failure still propagates.
-        val resetOnly = assertThrows<SQLException> {
-            PostgresSchema.boundSessionLockWaits(connection, wait) { "ok" }
-        }
-        (resetOnly as Throwable).assert().isSameAs(resetErr)
     }
 }

@@ -17,8 +17,10 @@ import com.mongodb.ReadConcern
 import com.mongodb.ReadPreference
 import com.mongodb.client.MongoClients
 import me.ahoo.test.asserts.assert
+import me.ahoo.test.asserts.assertThrownBy
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.spi.log.Partitioner
+import org.bson.Document
 import org.junit.jupiter.api.Test
 
 /**
@@ -73,6 +75,27 @@ class MongoEventQueryStorageTest {
         // Null leaves them to AdmittedQuery.tieBreakers: an order that holds whatever the log's partition count.
         MongoEventDocuments.tieBreakers.assert().isNull()
         MongoEventStreams(order) { PARTITIONS }.tieBreakers.assert().isNull()
+    }
+
+    @Test
+    fun `a record projected without tenant_id still renders absent nullable fields as null`() {
+        val record = MongoEventDocuments.record(Document("aggregate_id", "o6").append("version", 1))
+        listOf("ownerId", "spaceId", "operator", "access").forEach { field ->
+            record.has(field).assert().describedAs(field).isTrue()
+            record.path(field).isNull.assert().describedAs(field).isTrue()
+        }
+    }
+
+    @Test
+    fun `a storage refuses to fetch less than a document at a time`() {
+        MongoClients.create("mongodb://localhost:1/").use { client ->
+            listOf(
+                { MongoEventQueryStorage(client, "wow", "shop", fetchSize = 0) },
+                { MongoSnapshotQueryStorage(client, "wow", "shop", fetchSize = 0) },
+            ).forEach { storage ->
+                assertThrownBy<IllegalArgumentException> { storage() }.hasMessage("fetchSize must be at least 1.")
+            }
+        }
     }
 
     private fun partitionOf(id: String): Int = Partitioner.partitionOf(order.ref(TENANT, id), PARTITIONS)

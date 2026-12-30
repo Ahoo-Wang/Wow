@@ -22,8 +22,8 @@ import me.ahoo.wow.postgres.PostgresIdentifiers
  * alone ([me.ahoo.wow.spi.reservation.ReservationScope.digestOf]), compared by code point (`COLLATE "C"`) whatever the
  * database's default (the system tenant is the empty string).
  */
-internal class PostgresReservationTables(context: String, aggregate: String) {
-    val name: String = PostgresIdentifiers.of(PREFIX, context, aggregate)
+internal class PostgresReservationTables private constructor(val name: String) {
+    constructor(context: String, aggregate: String) : this(PostgresIdentifiers.of(PREFIX, context, aggregate))
 
     val table = "\"$name\""
     val primaryKey: String = PostgresIdentifiers.limited(name, "pkey")
@@ -68,5 +68,8 @@ internal class PostgresReservationTables(context: String, aggregate: String) {
         /** The prefix of the tables' names, `wow_reservation__<context>__<aggregate>`. */
         const val PREFIX = "wow_reservation"
         private const val KEY = "tenant_id = ? AND namespace = ? AND key_digest = ?"
+
+        /** The table [name], as `wow_format` has it recorded, whichever type it is of. */
+        fun recorded(name: String): PostgresReservationTables = PostgresReservationTables(name)
     }
 }

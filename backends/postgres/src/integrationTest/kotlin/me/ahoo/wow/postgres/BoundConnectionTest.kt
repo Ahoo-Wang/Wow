@@ -30,8 +30,8 @@ import java.sql.Statement
 import kotlin.time.Duration.Companion.seconds
 
 /**
- * A store's transaction sends its bound with its first statement, whatever kind of statement that is: the caller sees
- * plain JDBC, and the transaction takes one round trip fewer. A first statement that batches keeps its update counts.
+ * A store's transaction sends its bound with its first statement when that is a prepared one, one round trip fewer, and
+ * on its own before any other kind: the caller sees plain JDBC either way.
  */
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
 class BoundConnectionTest {
@@ -103,7 +103,7 @@ class BoundConnectionTest {
     }
 
     @Test
-    fun `a first plain statement carries the bound too`() {
+    fun `a first plain statement sends the bound on its own first`() {
         val (value, trips) = transaction { bound ->
             bound.createStatement().use { statement ->
                 statement.executeQuery("SELECT 41 + 1").use { rows ->
@@ -113,7 +113,7 @@ class BoundConnectionTest {
             }
         }
         value.assert().isEqualTo(42)
-        trips.assert().isEqualTo(1)
+        trips.assert().isEqualTo(2)
     }
 
     @Test
@@ -256,7 +256,7 @@ class BoundConnectionTest {
     }
 
     @Test
-    fun `large updates carry the bound and answer their own counts`() {
+    fun `large updates answer their own counts, whether they carry the bound or follow it`() {
         transaction { bound ->
             bound.prepareStatement("INSERT INTO $table (id, v) VALUES (?, 1) ON CONFLICT (id) DO NOTHING").use {
                 it.setInt(1, 501)
@@ -267,12 +267,12 @@ class BoundConnectionTest {
             bound.createStatement().use {
                 it.executeLargeUpdate("INSERT INTO $table (id, v) VALUES (502, 1) ON CONFLICT (id) DO NOTHING")
             }
-        }.assert().isEqualTo(1L to 1)
+        }.assert().isEqualTo(1L to 2)
         transaction { bound ->
             bound.createStatement().use {
                 it.executeUpdate("INSERT INTO $table (id, v) VALUES (503, 1) ON CONFLICT (id) DO NOTHING")
             }
-        }.assert().isEqualTo(1 to 1)
+        }.assert().isEqualTo(1 to 2)
     }
 
     @Test
@@ -344,7 +344,7 @@ class BoundConnectionTest {
             }
         }
         answers.assert().containsOnly(true)
-        trips.assert().isEqualTo(5)
+        trips.assert().isEqualTo(6)
     }
 
     @Test
@@ -391,7 +391,7 @@ class BoundConnectionTest {
     }
 
     @Test
-    fun `the first statements unwrap to themselves or to what they wrap`() {
+    fun `the first prepared statement unwraps to itself or to what it wraps`() {
         transaction { bound ->
             bound.prepareStatement("SELECT 1").use { query ->
                 query.isWrapperFor(PreparedStatement::class.java).assert().isTrue()
@@ -399,29 +399,6 @@ class BoundConnectionTest {
                 query.isWrapperFor(org.postgresql.PGStatement::class.java).assert().isTrue()
                 query.unwrap(org.postgresql.PGStatement::class.java).assert().isNotNull()
                 query.executeQuery().close()
-            }
-        }
-        transaction { bound ->
-            bound.createStatement().use { statement ->
-                statement.isWrapperFor(Statement::class.java).assert().isTrue()
-                statement.unwrap(Statement::class.java).assert().isSameAs(statement)
-                statement.isWrapperFor(org.postgresql.PGStatement::class.java).assert().isTrue()
-                statement.unwrap(org.postgresql.PGStatement::class.java).assert().isNotNull()
-                statement.execute("SELECT 1")
-            }
-        }
-    }
-
-    @Test
-    fun `a bound sent on its own bounds the transaction too`() {
-        timed.connection.use { connection ->
-            connection.autoCommit = false
-            try {
-                PostgresTimeouts.boundTransaction(connection)
-                bounds(connection).assert().isEqualTo(listOf("2s", "2s", "6s"))
-            } finally {
-                connection.rollback()
-                connection.autoCommit = true
             }
         }
     }

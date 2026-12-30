@@ -19,11 +19,6 @@ import com.mongodb.client.MongoClient
 import com.mongodb.client.model.BulkWriteOptions
 import com.mongodb.client.model.Filters
 import com.mongodb.client.model.InsertOneModel
-import kotlinx.coroutines.async
-import kotlinx.coroutines.awaitAll
-import kotlinx.coroutines.coroutineScope
-import kotlinx.coroutines.sync.Semaphore
-import kotlinx.coroutines.sync.withPermit
 import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.naming.NameRules
@@ -47,7 +42,7 @@ internal data class ReservationImport(val key: ReservationKeyRef, val owner: Agg
 
 /**
  * Page-level batch read and import over a V10 [ReservationStore] (#7954):
- * - [findAll] reads the row of every key in [keys] of [type] that has one, in one round trip where supported;
+ * - [findAll] reads the row of every key in [keys] of [type] that has one, in one round trip;
  * - [importAll] gives every key in [entries] of [type] to its owner in one batch write, as [ReservationRows.import]
  *   does one, and answers who has each key then, in input order: its owner, or the other aggregate that holds it.
  */
@@ -55,30 +50,6 @@ internal interface ReservationBatchOps {
     suspend fun findAll(type: AggregateType, keys: List<ReservationKeyRef>): Map<ReservationKeyRef, ReservationRow>
 
     suspend fun importAll(type: AggregateType, entries: List<ReservationImport>): List<AggregateRef>
-}
-
-/**
- * Fallback [ReservationBatchOps] over any [ReservationStore] (used by in-memory stores and test doubles): one key at a
- * time, with at most [concurrency] in flight.
- */
-internal class FallbackReservationBatchOps(store: ReservationStore, concurrency: Int) : ReservationBatchOps {
-    private val rows = ReservationRows(store)
-    private val permits = Semaphore(concurrency)
-
-    override suspend fun findAll(
-        type: AggregateType,
-        keys: List<ReservationKeyRef>,
-    ): Map<ReservationKeyRef, ReservationRow> = buildMap {
-        eachOf(keys.distinct()) { key -> rows.read(key.scope, key.digest)?.let { key to it } }
-            .filterNotNull().toMap(this)
-    }
-
-    override suspend fun importAll(type: AggregateType, entries: List<ReservationImport>): List<AggregateRef> =
-        eachOf(entries) { rows.import(it.key.scope, it.key.digest, it.owner) }
-
-    private suspend fun <T, R> eachOf(items: List<T>, op: suspend (T) -> R): List<R> = coroutineScope {
-        items.map { async { permits.withPermit { op(it) } } }.awaitAll()
-    }
 }
 
 /**

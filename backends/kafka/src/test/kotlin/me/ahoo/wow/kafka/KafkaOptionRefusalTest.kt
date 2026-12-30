@@ -45,17 +45,11 @@ class KafkaOptionRefusalTest {
             )
         }
         partitioner.key.assert().isEqualTo("wow.kafka.properties.partitioner.class")
-        assertThrows<IllegalArgumentException> {
-            KafkaOptions("localhost:9092", mapOf("partitioner.class" to "com.example.Custom"))
-        }
 
         val ignoreKeys = assertThrows<WowConfigurationException> {
             KafkaTransportProvider.options(config("properties.partitioner.ignore.keys" to "true"))
         }
         ignoreKeys.key.assert().isEqualTo("wow.kafka.properties.partitioner.ignore.keys")
-        assertThrows<IllegalArgumentException> {
-            KafkaOptions("localhost:9092", mapOf("partitioner.ignore.keys" to "true"))
-        }
 
         // Explicitly setting partitioner.ignore.keys=false is accepted (not enabled).
         KafkaTransportProvider.options(config("properties.partitioner.ignore.keys" to "false"))
@@ -68,9 +62,6 @@ class KafkaOptionRefusalTest {
             KafkaTransportProvider.options(config("properties.transactional.id" to "tx-1"))
         }
         failure.key.assert().isEqualTo("wow.kafka.properties.transactional.id")
-        assertThrows<IllegalArgumentException> {
-            KafkaOptions("localhost:9092", mapOf("transactional.id" to "tx-1"))
-        }
     }
 
     @Test

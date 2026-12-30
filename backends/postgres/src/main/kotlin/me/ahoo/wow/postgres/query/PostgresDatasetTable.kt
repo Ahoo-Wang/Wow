@@ -100,6 +100,17 @@ internal data class PostgresDatasetColumn(
     val mayHoldNonFinite: Boolean
         get() = family == PostgresDatasetTypeFamily.FLOAT || family == PostgresDatasetTypeFamily.DECIMAL
 
+    /**
+     * [rawExpr], this column in a statement, as the `text` or `text[]` its strings are read and compared as: any type
+     * but `text` and `varchar` is cast, so `char(n)` loses its padding and `citext` compares by code point; one that
+     * already compares as `text` stays bare, for an index on it. A column of no strings is as it is.
+     */
+    fun textExpression(rawExpr: String): String = when {
+        family == PostgresDatasetTypeFamily.STRING && typeName != "text" && typeName != "varchar" -> "$rawExpr::text"
+        array && typeName != "_text" -> "$rawExpr::text[]"
+        else -> rawExpr
+    }
+
     companion object {
         private val STRING_TYPES = setOf("text", "varchar", "bpchar", "name", "citext", "uuid")
         private val INTEGER_TYPES = setOf("int2", "int4", "int8")

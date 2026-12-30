@@ -82,6 +82,7 @@ import me.ahoo.wow.spi.subscription.Checkpoint
 import me.ahoo.wow.spi.subscription.CheckpointGroup
 import me.ahoo.wow.spi.subscription.CheckpointStore
 import me.ahoo.wow.spi.subscription.LeaseGroup
+import me.ahoo.wow.spi.transport.OffsetGapPolicy
 import me.ahoo.wow.tck.containers.WowContainers
 import org.apache.kafka.clients.CommonClientConfigs
 import org.apache.kafka.clients.admin.Admin
@@ -161,7 +162,7 @@ class KafkaCommandIntakeTest {
 
     private fun topics(prefix: String = PREFIX, intake: Boolean = false, ddl: Ddl = Ddl.NONE): SourceTopics =
         SourceTopics(
-            KafkaPartitionedSource.create(options).also { sources += it },
+            KafkaPartitionedSource.create(options, OffsetGapPolicy.FAIL).also { sources += it },
             prefix,
             producer,
             intake,
@@ -235,8 +236,9 @@ class KafkaCommandIntakeTest {
             val partition = Partitioner.partitionOf(item, PARTITIONS)
             val intake = checkNotNull(stock.context(STOCK).intake)
             intake.partitions.assert().isEqualTo((0 until PARTITIONS).toSet())
-            KafkaPartitionedSource.create(options).use { it.offsets(PREFIX + "wow.stock.commands", partition) }
-                .end.assert().isGreaterThanOrEqualTo(1L)
+            KafkaPartitionedSource.create(options, OffsetGapPolicy.FAIL).use {
+                it.offsets(PREFIX + "wow.stock.commands", partition)
+            }.end.assert().isGreaterThanOrEqualTo(1L)
             // The rejected one came back once, to the saga's handler, which cancelled the order.
             val rejected = rejections.single()
             rejected.ref.assert().isEqualTo(ITEM.ref(TENANT, "o-2"))
@@ -277,7 +279,7 @@ class KafkaCommandIntakeTest {
             // Its successor reads the command again from the last checkpoint: decided once, its receipt sent again.
             node(STOCK_SERVICE, stockModel(), stockManifest(), topics(prefix, intake = true), backends = stockBackends)
                 .start()
-            KafkaPartitionedSource.create(options).use { source ->
+            KafkaPartitionedSource.create(options, OffsetGapPolicy.FAIL).use { source ->
                 eventually { (0 until PARTITIONS).sumOf { source.offsets(prefix + "wow.sales.receipts", it).end } == 2L }
             }
             delay(500.milliseconds)
@@ -372,7 +374,9 @@ class KafkaCommandIntakeTest {
             tx.send(ProducerRecord(topic, partition, message.key, message.value, headers)).get()
             tx.commitTransaction()
         }
-        KafkaPartitionedSource.create(options).use { src -> eventually { src.offsets(topic, partition).end == 2L } }
+        KafkaPartitionedSource.create(options, OffsetGapPolicy.FAIL).use { src ->
+            eventually { src.offsets(topic, partition).end == 2L }
+        }
 
         val stock = stockNode(topics(prefix, intake = true)).also { it.start() }
         val meters = SimpleMeterRegistry()

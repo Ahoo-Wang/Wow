@@ -53,6 +53,7 @@ import kotlin.time.Duration.Companion.seconds
 class RecreatedTopicReadTest {
     private val topic = "wow.shop.order.state"
     private val zero = TopicPartition(topic, 0)
+    private val gaps = OffsetGapObserver()
 
     private fun record(offset: Long, epoch: Int?) = ConsumerRecord<String, ByteArray>(
         topic,
@@ -72,6 +73,10 @@ class RecreatedTopicReadTest {
         updateBeginningOffsets(mapOf(zero to 0L))
         updateEndOffsets(mapOf(zero to 0L))
     }
+
+    /** A source reading through [consumer], its offset gaps told to [gaps]. */
+    private fun sourceOf(consumer: MockConsumer<String, ByteArray>, offsetGap: OffsetGapPolicy = OffsetGapPolicy.FAIL) =
+        KafkaPartitionedSource({ consumer }, 1.milliseconds, offsetGap = offsetGap, observer = gaps)
 
     private suspend fun eventually(condition: () -> Boolean) {
         withTimeout(10.seconds) {
@@ -122,7 +127,7 @@ class RecreatedTopicReadTest {
     fun `a record at a lower leader epoch than the one before it ends the read as a gap, after what came before`(): Unit =
         runBlocking {
             val shared = consumer()
-            val source = KafkaPartitionedSource({ shared }, pollTimeout = 1.milliseconds)
+            val source = sourceOf(shared)
 
             val (seen, ended) = tail(shared, source, listOf(4, 4, 0, 0), count = 4)
 
@@ -134,7 +139,7 @@ class RecreatedTopicReadTest {
                 it.epoch.assert().isEqualTo(0)
                 it.previous.assert().isEqualTo(4)
             }
-            source.offsetGaps.assert().isEqualTo(1L)
+            gaps.met.assert().containsExactly(topic to 0)
             source.close()
         }
 
@@ -142,7 +147,7 @@ class RecreatedTopicReadTest {
     fun `a read that meets a lower epoch hands on all it took before, though its channel was full`(): Unit =
         runBlocking {
             val shared = consumer()
-            val source = KafkaPartitionedSource({ shared }, pollTimeout = 1.milliseconds)
+            val source = sourceOf(shared)
             val seen = CopyOnWriteArrayList<Long>()
             val open = CompletableDeferred<Unit>()
             val reading = async(Dispatchers.Default) {
@@ -162,7 +167,7 @@ class RecreatedTopicReadTest {
                 (0 until MANY).forEach { shared.addRecord(record(it.toLong(), 4)) }
                 shared.addRecord(record(MANY.toLong(), 0))
             }
-            eventually { source.offsetGaps == 1L }
+            eventually { gaps.met.size == 1 }
             open.complete(Unit)
 
             withTimeout(10.seconds) { reading.await() }.assert().isInstanceOf(RecreatedTopicException::class.java)
@@ -175,27 +180,27 @@ class RecreatedTopicReadTest {
         runBlocking {
             // A topic whose leader never changed, a single broker's, is at epoch 0, as the topic created again is.
             val shared = consumer()
-            val source = KafkaPartitionedSource({ shared }, pollTimeout = 1.milliseconds)
+            val source = sourceOf(shared)
 
             val (seen, ended) = tail(shared, source, listOf(0, 0, 0, 0), count = 4)
 
             seen.assert().containsExactly(0L, 1L, 2L, 3L)
             ended!!.message.assert().isEqualTo(READ_ENOUGH)
-            source.offsetGaps.assert().isEqualTo(0L)
+            gaps.met.assert().isEmpty()
             source.close()
         }
 
     @Test
     fun `a record carrying no leader epoch is read on and compares nothing`(): Unit = runBlocking {
         val shared = consumer()
-        val source = KafkaPartitionedSource({ shared }, pollTimeout = 1.milliseconds)
+        val source = sourceOf(shared)
 
         // The epoch before the one that carries none is the one a later record is compared with.
         val (seen, ended) = tail(shared, source, listOf(5, null, 5, 2), count = 4)
 
         seen.assert().containsExactly(0L, 1L, 2L)
         (ended as RecreatedTopicException).previous.assert().isEqualTo(5)
-        source.offsetGaps.assert().isEqualTo(1L)
+        gaps.met.assert().containsExactly(topic to 0)
         source.close()
     }
 
@@ -205,7 +210,7 @@ class RecreatedTopicReadTest {
             // #7495: the end drops below a read's offset only when the topic was created again (or truncated), so the
             // earliest policy, which decides an offset the retention deleted, does not place it at the new start.
             val shared = consumer()
-            val source = KafkaPartitionedSource({ shared }, 1.milliseconds, offsetGap = OffsetGapPolicy.EARLIEST)
+            val source = sourceOf(shared, OffsetGapPolicy.EARLIEST)
             val seen = CopyOnWriteArrayList<Long>()
             val reading = async(Dispatchers.Default) {
                 runCatching {
@@ -231,7 +236,7 @@ class RecreatedTopicReadTest {
             ended!!.message.assert().contains("ends at 1, before offset 2")
             // Nothing of the new topic is handed on.
             seen.assert().containsExactly(0L, 1L)
-            source.offsetGaps.assert().isEqualTo(1L)
+            gaps.met.assert().containsExactly(topic to 0)
             source.close()
         }
 
@@ -239,7 +244,12 @@ class RecreatedTopicReadTest {
     fun `a read placed past its partition's end fails under the earliest policy too, tail or bounded`(): Unit =
         runBlocking {
             val ended = { consumer().apply { updateEndOffsets(mapOf(zero to 3L)) } }
-            val source = KafkaPartitionedSource({ ended() }, 1.milliseconds, offsetGap = OffsetGapPolicy.EARLIEST)
+            val source = KafkaPartitionedSource(
+                { ended() },
+                1.milliseconds,
+                offsetGap = OffsetGapPolicy.EARLIEST,
+                observer = gaps,
+            )
             val tail = runCatching {
                 withTimeout(10.seconds) { source.read(topic, 0, ReadPosition.Resume.of(10)).toList() }
             }.exceptionOrNull()
@@ -249,7 +259,7 @@ class RecreatedTopicReadTest {
                 withTimeout(10.seconds) { source.read(topic, 0, ReadPosition.Resume.of(10), 20).toList() }
             }
             bounded.exceptionOrNull().assert().isInstanceOf(OffsetGapException::class.java)
-            source.offsetGaps.assert().isEqualTo(2L)
+            gaps.met.assert().containsExactly(topic to 0, topic to 0)
             source.close()
         }
 
@@ -262,6 +272,7 @@ class RecreatedTopicReadTest {
         val source = KafkaPartitionedSource(
             { name -> if (name.startsWith("tail.")) shared else own },
             pollTimeout = 1.milliseconds,
+            observer = gaps,
         )
         val tailing = async(Dispatchers.Default) {
             runCatching { source.read(topic, 0, ReadPosition.Resume.of(0)).collect {} }
@@ -282,7 +293,7 @@ class RecreatedTopicReadTest {
         (ended as RecreatedTopicException).offset.assert().isEqualTo(2L)
         ended.previous.assert().isEqualTo(4)
         seen.assert().containsExactly(0L, 1L)
-        source.offsetGaps.assert().isEqualTo(1L)
+        gaps.met.assert().containsExactly(topic to 0)
         tailing.cancel()
         source.close()
     }
@@ -292,7 +303,7 @@ class RecreatedTopicReadTest {
         runBlocking {
             listOf(OffsetGapPolicy.FAIL, OffsetGapPolicy.EARLIEST).forEach { policy ->
                 val mock = consumer().apply { updateEndOffsets(mapOf(zero to 1L)) }
-                val source = KafkaPartitionedSource({ mock }, 1.milliseconds, offsetGap = policy)
+                val source = sourceOf(mock, policy)
 
                 val ended = runCatching {
                     withTimeout(10.seconds) { source.read(topic, 0, ReadPosition.Resume.of(0L), 3L).toList() }
@@ -306,7 +317,8 @@ class RecreatedTopicReadTest {
                     it.end.assert().isEqualTo(1L)
                     it.message.assert().contains("ends at 1, before offset 3")
                 }
-                source.offsetGaps.assert().isEqualTo(1L)
+                gaps.met.assert().containsExactly(topic to 0)
+                gaps.met.clear()
                 source.close()
             }
         }
@@ -314,7 +326,7 @@ class RecreatedTopicReadTest {
     @Test
     fun `a bounded read whose partition is recreated shorter while reading ends as a gap`(): Unit = runBlocking {
         val shared = consumer().apply { updateEndOffsets(mapOf(zero to 3L)) }
-        val source = KafkaPartitionedSource({ shared }, 1.milliseconds, offsetGap = OffsetGapPolicy.EARLIEST)
+        val source = sourceOf(shared, OffsetGapPolicy.EARLIEST)
         val firstSeen = CompletableDeferred<Unit>()
         val seen = CopyOnWriteArrayList<Long>()
         val reading = async(Dispatchers.Default) {
@@ -344,7 +356,7 @@ class RecreatedTopicReadTest {
             it.message.assert().contains("ends at 2, before offset 3")
         }
         seen.assert().containsExactly(0L, 1L)
-        source.offsetGaps.assert().isEqualTo(1L)
+        gaps.met.assert().containsExactly(topic to 0)
         source.close()
     }
 
@@ -362,7 +374,7 @@ class RecreatedTopicReadTest {
             updateEndOffsets(mapOf(zero to 3L))
         }
         mock.schedulePollTask { (0L..2L).forEach { mock.addRecord(record(it, 0)) } }
-        val source = KafkaPartitionedSource({ mock }, 1.milliseconds)
+        val source = sourceOf(mock)
 
         val read = withTimeout(10.seconds) {
             source.read(topic, 0, ReadPosition.Resume.of(0L), 3L).filterIsInstance<SourceMessage>().toList()
@@ -389,7 +401,7 @@ class RecreatedTopicReadTest {
         }
         // Control record / transaction marker at offset 1: poll returns empty and advances position to until (2).
         mock.schedulePollTask { mock.seek(zero, 2L) }
-        val source = KafkaPartitionedSource({ mock }, 1.milliseconds)
+        val source = sourceOf(mock)
 
         val read = withTimeout(10.seconds) { source.read(topic, 0, ReadPosition.Resume.of(1L), 2L).toList() }
 
@@ -418,14 +430,14 @@ class RecreatedTopicReadTest {
                 mock.addRecord(record(1, 0))
                 mock.addRecord(record(2, 0))
             }
-            val source = KafkaPartitionedSource({ mock }, 1.milliseconds)
+            val source = sourceOf(mock)
 
             val read = withTimeout(10.seconds) {
                 source.read(topic, 0, ReadPosition.Resume.of(0L), 3L).filterIsInstance<SourceMessage>().toList()
             }
 
             read.map { it.offset }.assert().containsExactly(0L, 1L, 2L)
-            source.offsetGaps.assert().isEqualTo(0L)
+            gaps.met.assert().isEmpty()
             // Once in place(), once on the empty poll (and not on the non-empty polls).
             endChecks.assert().isEqualTo(2)
             source.close()
@@ -439,12 +451,12 @@ class RecreatedTopicReadTest {
                 mock.updateBeginningOffsets(mapOf(zero to 4L))
                 mock.setPollException(OffsetOutOfRangeException("deleted", mapOf(zero to 0L)))
             }
-            val source = KafkaPartitionedSource({ mock }, 1.milliseconds, offsetGap = OffsetGapPolicy.EARLIEST)
+            val source = sourceOf(mock, OffsetGapPolicy.EARLIEST)
 
             val read = withTimeout(10.seconds) { source.read(topic, 0, ReadPosition.Resume.of(0L), 3L).toList() }
 
             read.assert().containsExactly(SourceGap.of(0L, 4L))
-            source.offsetGaps.assert().isEqualTo(1L)
+            gaps.met.assert().containsExactly(topic to 0)
             source.close()
         }
 

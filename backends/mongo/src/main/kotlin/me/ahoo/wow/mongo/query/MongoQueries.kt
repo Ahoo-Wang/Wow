@@ -111,7 +111,7 @@ private class MongoEventQueries(private val store: MongoStore, options: StoreQue
 }
 
 private class MongoSnapshotQueries(private val store: MongoStore, options: StoreQueryOptions) : StoreQueryBindings {
-    private val queryOptions = MongoQueryOptions(indexDdl = options.indexDdl)
+    private val indexDdl = options.indexDdl
     private val readPreference = store.queryReadPreference
     private val storages = ConcurrentHashMap<String, MongoSnapshotQueryStorage>()
 
@@ -120,7 +120,7 @@ private class MongoSnapshotQueries(private val store: MongoStore, options: Store
             store.client,
             store.database,
             it,
-            queryOptions,
+            indexDdl,
             readPreference = readPreference,
             storeDdl = store.config.ddl,
             operationTimeout = store.operationTimeout,
