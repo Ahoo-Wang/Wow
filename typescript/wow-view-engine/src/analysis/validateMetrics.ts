@@ -11,19 +11,13 @@
  * limitations under the License.
  */
 
-import {
-  SensitivityLevel,
-  sensitivityLevelOf,
-  type AggregationMetricType,
-} from '@ahoo-wang/wow-client/dsl';
+import type { AggregationMetricType } from '@ahoo-wang/wow-client/dsl';
 import {
   DERIVED_FORMAT_STYLES,
   MAX_DERIVED_DECIMALS,
-  currencyPathOf,
   dateDiffUnitsOf,
   isFieldlessKind,
   isValueMetric,
-  isWithheldField,
   type AnalysisMetric,
   type AnalysisViewConfig,
   type DataViewDefinition,
@@ -48,19 +42,20 @@ import {
   type AnalysisScope,
 } from './capability.js';
 import type { BudgetCounter } from './budget.js';
-import { derivedOperands, isMoneyExpression } from './currency.js';
 import {
   budgetedDerivedIssues,
   budgetedExpressionIssues,
 } from './expressions.js';
+import { allowsMetricFilterField } from './metricFilterField.js';
 import { queryFilterIssues } from './queryFilter.js';
 import { displayNameIssues } from './validateAliases.js';
 import {
   derivedOperandFormat,
-  metricFieldOf,
   metricFormats,
   momentMetrics,
 } from './metricFormat.js';
+import { inRowCurrency, metricsMoney } from './derivedMoney.js';
+import { isCrossed, PLAIN } from './formulaMoney.js';
 
 const NUMERIC_FUNCTIONS: ReadonlySet<unknown> = new Set(
   Object.values(AggregationFunctions),
@@ -70,46 +65,6 @@ const BUDGET_CODES: ReadonlySet<string> = new Set([
   'filter.tree.too-deep',
   'filter.tree.too-many-nodes',
 ]);
-
-/**
- * Whether a scalar, non-fieldless field in `scope.fields` may appear in a
- * metric's own condition.
- *
- * If the field has an entry in `scope.aggregations`, `inMetricFilter !== false`
- * decides. If `narrowDefinition` dropped the field's aggregation entry
- * (`capability.analysis.field-unavailable` in `definition.narrowing.findings`),
- * it is refused (#9910) so narrowing cannot accidentally widen a field whose
- * `inMetricFilter: false` entry was removed. Otherwise, any non-sensitive
- * filterable scalar field in `scope.fields` is admitted.
- */
-export function allowsMetricFilterField(
-  definition: Pick<DataViewDefinition, 'narrowing'> | undefined,
-  scope: Pick<AnalysisScope, 'aggregations' | 'fields'>,
-  field: string,
-): boolean {
-  const entry = scope.aggregations.get(field);
-  if (entry !== undefined) return entry.inMetricFilter !== false;
-  if (
-    definition?.narrowing?.findings.some(
-      finding =>
-        finding.code === 'capability.analysis.field-unavailable' &&
-        finding.params?.field === field,
-    )
-  )
-    return false;
-  const declared = scope.fields.get(field);
-  const sensitivity = declared?.sensitivity;
-  if (sensitivity === undefined) return true;
-  if (sensitivity.comparable !== true) return false;
-  if (isWithheldField(declared)) {
-    return (
-      sensitivityLevelOf(sensitivity.level) === SensitivityLevel.DISPLAY &&
-      (sensitivity.aggregationFilterable === true ||
-        sensitivity.aggregatable === true)
-    );
-  }
-  return sensitivity.aggregatable !== false;
-}
 
 export function validateMetrics(
   config: AnalysisViewConfig,
@@ -431,7 +386,10 @@ function metricTypeIssues(
  * styles, a whole number of decimals from 0 to `MAX_DERIVED_DECIMALS`, and a
  * currency the runtime knows. A money format that names no currency takes
  * its operands' one currency, and where they are in none or in two it has to
- * be said: a guessed currency is a wrong number.
+ * be said: a guessed currency is a wrong number. A fixed currency beside the
+ * one each record holds is two, whichever the format would find first. A
+ * number that is not once over in that one currency — an amount times an
+ * amount, a count per amount, a ratio of two — is in none (`CurrencyPower`).
  */
 function derivedFormatIssues(
   metric: Extract<
@@ -472,24 +430,22 @@ function derivedFormatIssues(
     return typeof currency === 'string' && isCurrency(currency)
       ? []
       : [issue('analysis.derived.currency-invalid', [...path, 'currency'])];
-  const formats = metricFormats(
-    config.metrics.slice(0, config.metrics.indexOf(metric)),
-    name => scope.fields.get(name),
-  );
-  if (derivedOperandFormat(metric.expression, alias => formats.get(alias)))
-    return [];
-  // An operand in the currency each record holds is read row by row
-  // (`currencyCompanions`, D50): that is a currency, just not one per field.
-  const byAlias = new Map(config.metrics.map(one => [one.alias, one]));
-  const rowMoneyAliases = new Set(
-    derivedOperands(metric, byAlias).filter(alias => {
-      const operand = byAlias.get(alias);
-      const name = operand && metricFieldOf(operand);
-      const field = name === undefined ? undefined : scope.fields.get(name);
-      return field !== undefined && currencyPathOf(field, name) !== undefined;
-    }),
-  );
-  return isMoneyExpression(metric, byAlias, rowMoneyAliases)
+  const fieldOf = (name: string) => scope.fields.get(name);
+  const before = config.metrics.slice(0, config.metrics.indexOf(metric));
+  const money = metricsMoney([...before, metric], fieldOf);
+  const uses = money.get(metric.alias) ?? PLAIN;
+  // The currency each record holds is read row by row (`currencyCompanions`,
+  // D50): that is a currency, just not one per field.
+  if (inRowCurrency(uses)) return [];
+  const formats = metricFormats(before, fieldOf);
+  const known =
+    !isCrossed(uses) &&
+    derivedOperandFormat(
+      metric.expression,
+      alias => formats.get(alias),
+      alias => money.get(alias),
+    );
+  return known
     ? []
     : [issue('analysis.derived.currency-unknown', [...path, 'currency'])];
 }

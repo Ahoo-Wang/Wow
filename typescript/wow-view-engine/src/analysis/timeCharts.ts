@@ -36,7 +36,7 @@ import {
   registerChartCurrencies,
   registerThemeRiverMeta,
 } from './chartCurrencies.js';
-import { amountCurrency } from './currency.js';
+import { amountCurrency, heldCurrency } from './currency.js';
 import { bucketReach } from './metricWindow.js';
 
 /** One day of a calendar: its bucket, its date in the zone, its number. */
@@ -88,6 +88,7 @@ export function shapeCalendar(
   const read = rowReader(config, numericMetrics);
   const days: CalendarDay[] = [];
   const currencies: (string | undefined)[] = [];
+  const held: (string | undefined)[] = [];
   for (const row of forwardInTime(rows, entry => entry[spec.date])) {
     const value = read(row, spec.value);
     const instant = readInstant(row[spec.date]);
@@ -96,6 +97,7 @@ export function shapeCalendar(
     if (!canReadTimeZone(zone)) continue;
     days.push({ at: row[spec.date], date: zonedDay(instant.ms, zone), value });
     currencies.push(amountCurrency(spec.value, config, row));
+    held.push(heldCurrency(spec.value, config, row));
   }
   const values = days.map(day => day.value);
   const data: CalendarData = {
@@ -105,11 +107,11 @@ export function shapeCalendar(
     low: values.length > 0 ? Math.min(...values) : 0,
     high: values.length > 0 ? Math.max(...values) : 0,
   };
-  if (hasAnyCurrency(currencies)) {
+  if (hasAnyCurrency(held)) {
     registerChartCurrencies(data, {
       type: 'calendar',
       days: currencies,
-      mixed: hasDistinctCurrencies(currencies),
+      mixed: hasDistinctCurrencies(held),
     });
   }
   return data;

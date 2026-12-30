@@ -55,19 +55,59 @@ export function aliasesOf(config: AnalysisViewConfig) {
   };
 }
 
+/**
+ * What is wrong with one alias by itself: more than one segment, a character
+ * no segment takes, or a name kept for Wow or for the currency companions.
+ * Whether another alias of the same query is spelled so is the caller's to
+ * know (`validateAliases`, `admittedAlias`).
+ */
+export function aliasIssues(alias: string, path: IssuePath): Issue[] {
+  const issues: Issue[] = [];
+  if (alias.includes('.'))
+    issues.push(issue('analysis.alias.not-a-segment', path, { alias }));
+  else if (!ALIAS_PATTERN.test(alias))
+    issues.push(issue('analysis.alias.invalid', path, { alias }));
+  if (
+    alias.startsWith(RESERVED_ALIAS_PREFIX) ||
+    RESERVED_ALIAS_SUFFIXES.some(suffix => alias.endsWith(suffix))
+  )
+    issues.push(issue('analysis.alias.reserved', path, { alias }));
+  return issues;
+}
+
+/**
+ * An alias this file admits, for a name somebody else chose — a dataset's
+ * field or KPI: `wanted` as it is where nothing is wrong with it and it is
+ * not `taken`. Otherwise what it says in the characters a segment takes, or
+ * `fallback` where that is nothing (「订单」), numbered from 2 past the
+ * aliases `taken`.
+ *
+ * Every reserved name holds two underscores side by side, so running them
+ * into one leaves none; a leading digit gets the underscore a segment may
+ * begin with.
+ */
+export function admittedAlias(
+  wanted: string,
+  fallback: string,
+  taken: ReadonlySet<string>,
+): string {
+  const usable = aliasIssues(wanted, []).length === 0;
+  if (usable && !taken.has(wanted)) return wanted;
+  const spelled = wanted
+    .replace(/[^A-Za-z0-9-]+/g, '_')
+    .replace(/^[_-]+|[_-]+$/g, '')
+    .replace(/^(?=\d)/, '_');
+  const stem = usable ? wanted : spelled || fallback;
+  let alias = stem;
+  for (let next = 2; taken.has(alias); next += 1) alias = `${stem}_${next}`;
+  return alias;
+}
+
 export function validateAliases(config: AnalysisViewConfig): Issue[] {
   const issues: Issue[] = [];
   const seen = new Set<string>();
   const check = (alias: string, path: IssuePath) => {
-    if (alias.includes('.'))
-      issues.push(issue('analysis.alias.not-a-segment', path, { alias }));
-    else if (!ALIAS_PATTERN.test(alias))
-      issues.push(issue('analysis.alias.invalid', path, { alias }));
-    if (
-      alias.startsWith(RESERVED_ALIAS_PREFIX) ||
-      RESERVED_ALIAS_SUFFIXES.some(suffix => alias.endsWith(suffix))
-    )
-      issues.push(issue('analysis.alias.reserved', path, { alias }));
+    issues.push(...aliasIssues(alias, path));
     if (seen.has(alias))
       issues.push(issue('analysis.alias.duplicate', path, { alias }));
     seen.add(alias);

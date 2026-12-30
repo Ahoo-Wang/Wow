@@ -36,6 +36,10 @@ export const chartIssueMessages = {
   'chart.fit.needs-additive': 'Needs a count or a sum',
   // A pie's slices are shares of a whole (D33 Q56): an average has none.
   'chart.fit.needs-share': 'Shares hold only for a count or a sum',
+  // Over a list field a record counts once per value it holds: such groups
+  // compare, and make up no whole.
+  'chart.fit.overlapping-groups':
+    'One record can count in several of these groups, so they make up no whole',
   // A box is five numbers of one field (`fiveNumberSets`), which the tray
   // adds in one go from a metric card's menu.
   'chart.fit.needs-five-numbers':
@@ -78,6 +82,8 @@ export const chartIssueMessages = {
     'A funnel needs a metric that adds up (a record count or a sum), not {metric}.',
   'chart.funnel.stages-need-category':
     'A funnel’s stages are the values of a category, not dates or number ranges.',
+  'chart.group.overlapping':
+    'A record with several values of {alias} counts in several groups, so adding the groups up counts it more than once.',
   'chart.group.unconsumed': 'The chart does not use the dimension {alias}.',
   // An alias the analysis does not have has no header to be said by, and
   // its program name tells a reader nothing: the slot is marked instead.

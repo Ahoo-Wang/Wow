@@ -32,12 +32,16 @@ import {
   type MetricCardData,
   type RecordData,
 } from '../src/index.js';
+import { rowCurrency } from '../src/analysis/columns.js';
 import {
   amountCurrency,
   currenciesAcross,
-  isMoneyExpression,
+  currencyIssues,
+  heldCurrency,
   metricCurrencyReading,
 } from '../src/analysis/currency.js';
+import { inRowCurrency, metricsMoney } from '../src/analysis/derivedMoney.js';
+import { PLAIN } from '../src/analysis/formulaMoney.js';
 import { derivedOperandFormat } from '../src/analysis/metricFormat.js';
 import { projectAnalysis } from '../src/analysis/project.js';
 import { shareRefusals } from '../src/analysis/shareCurrency.js';
@@ -404,20 +408,24 @@ describe('derived metric currency unit follows its expression (D532 ③, #8024)'
   });
 
   it('keeps amounts added/subtracted, scaled by pure numbers, and unknown units as money', () => {
-    for (const moneyAlias of [
-      'net',
-      'tax',
-      'scaledLeft',
-      'aov',
-      'product',
-      'inverse',
-      'mixedAdd',
-    ]) {
+    for (const moneyAlias of ['net', 'tax', 'scaledLeft', 'aov', 'mixedAdd']) {
       expect(currenciesAcross(moneyAlias, CONFIG, [USD_DAY, JPY_DAY])).toBe(
         true,
       );
       expect(amountCurrency(moneyAlias, CONFIG, USD_DAY)).toBe('USD');
       expect(amountCurrency(moneyAlias, CONFIG, JPY_DAY)).toBe('JPY');
+    }
+    // A square or an inverse of dollars is no amount of them, and is as much
+    // apart from one of yen.
+    for (const alias of ['product', 'inverse']) {
+      expect(currenciesAcross(alias, CONFIG, [USD_DAY, JPY_DAY])).toBe(true);
+      for (const [day, code] of [
+        [USD_DAY, 'USD'],
+        [JPY_DAY, 'JPY'],
+      ] as const) {
+        expect(amountCurrency(alias, CONFIG, day)).toBeUndefined();
+        expect(heldCurrency(alias, CONFIG, day)).toBe(code);
+      }
     }
 
     // Average reference line over `net` across USD and JPY days stays withheld.
@@ -467,12 +475,16 @@ describe('derived metric currency unit follows its expression (D532 ③, #8024)'
         cycleB,
       ].map(m => [m.alias, m]),
     );
-    const money = new Set(['total', 'refund']);
-    expect(isMoneyExpression(pureConst, byAlias, money)).toBe(false);
-    expect(isMoneyExpression(missingOperand, byAlias, money)).toBe(false);
-    expect(isMoneyExpression(cycleA, byAlias, money)).toBe(false);
-    expect(isMoneyExpression(RATE, byAlias, money)).toBe(false);
-    expect(isMoneyExpression(NET, byAlias, money)).toBe(true);
+    const fields = new Map(
+      rowMoneyDefinition().fields.map(field => [field.name, field] as const),
+    );
+    const money = metricsMoney([...byAlias.values(), NET], name =>
+      fields.get(name),
+    );
+    const written = (alias: string) => inRowCurrency(money.get(alias) ?? PLAIN);
+    for (const alias of ['half', 'broken', 'cycleA', 'cycleB', 'rate'])
+      expect(written(alias)).toBe(false);
+    expect(written('net')).toBe(true);
     expect(metricCurrencyReading(pureConst, byAlias, USD_DAY)).toBeUndefined();
     expect(
       metricCurrencyReading(missingOperand, byAlias, USD_DAY),
@@ -593,5 +605,370 @@ describe('derived metric currency unit follows its expression (D532 ③, #8024)'
         context: CONTEXT,
       }).chart?.type,
     ).toBe('cartesian');
+  });
+});
+
+/**
+ * A fixed currency has no companion beside it, and neither has a formula
+ * that already combines two: a derived metric that puts one beside the
+ * currency each record holds must not pass for an amount in the latter.
+ */
+describe('a derived metric over currencies no companion tells', () => {
+  const { ADD, SUBTRACT, MULTIPLY, DIVIDE } = AggregationExpressionOperator;
+
+  /** Amounts in each record's currency, beside others in a fixed one. */
+  function feesDefinition(): DataViewDefinition {
+    const money = (name: string, of: object) => ({
+      name,
+      label: name,
+      kind: 'number' as const,
+      numeric: { type: 'money' as const, scale: 2, ...of },
+    });
+    const amounts = [
+      money('amount', { currencyField: 'currency' }),
+      money('cost', { currencyField: 'currency' }),
+      money('duty', { currencyField: 'dutyCurrency' }),
+      money('usd', { currency: 'USD' }),
+      money('fee', { currency: 'CNY' }),
+      money('postage', { currency: 'CNY' }),
+    ] as DataViewDefinition['fields'];
+    const currencies = ['currency', 'dutyCurrency'];
+    return ordersDefinition({
+      fields: [
+        { name: 'id', label: 'Order', kind: 'string', sortable: true },
+        { name: 'createdAt', label: 'Created', kind: 'datetime' },
+        ...amounts,
+        ...currencies.map(name => ({
+          name,
+          label: name,
+          kind: 'string' as const,
+        })),
+      ],
+      analysis: {
+        count: true,
+        expressions: true,
+        fields: [
+          {
+            field: 'createdAt',
+            groups: [AggregationGroupType.DATE_HISTOGRAM],
+            functions: [],
+            dateUnits: [AggregationDateUnit.DAY],
+          },
+          ...amounts.map(({ name }) => ({
+            field: name,
+            groups: [],
+            functions: [AggregationFunction.SUM],
+          })),
+          ...currencies.map(field => ({
+            field,
+            groups: [AggregationGroupType.TERMS],
+            functions: [],
+            any: true,
+            distinctCount: true,
+          })),
+        ],
+      },
+    });
+  }
+
+  const sum = (alias: string, field: string): AnalysisMetric => ({
+    type: AggregationMetricType.NUMERIC,
+    alias,
+    function: AggregationFunction.SUM,
+    expression: { type: AggregationExpressionType.FIELD, field },
+  });
+  /** SUM(usd + fee): a formula two fixed currencies are in already. */
+  const CROSSED: AnalysisMetric = {
+    type: AggregationMetricType.NUMERIC,
+    alias: 'crossed',
+    function: AggregationFunction.SUM,
+    expression: {
+      type: AggregationExpressionType.BINARY,
+      operator: ADD,
+      left: { type: AggregationExpressionType.FIELD, field: 'usd' },
+      right: { type: AggregationExpressionType.FIELD, field: 'fee' },
+    },
+  };
+  const OPERANDS: AnalysisMetric[] = [
+    TOTAL,
+    sum('costs', 'cost'),
+    sum('duties', 'duty'),
+    sum('dollars', 'usd'),
+    sum('fees', 'fee'),
+    sum('stamps', 'postage'),
+    CROSSED,
+    ORDERS,
+  ];
+
+  const inCurrency = (alias: string, code: string): RecordData => ({
+    [`${alias}__currencies`]: 1,
+    [`${alias}__currency`]: code,
+    [`${alias}__currencyMissing`]: 0,
+  });
+  /** A day of records in `code`: every total a different, telling number. */
+  const row = (code: string, value: number, day = D1): RecordData => ({
+    day: Date.parse(day),
+    total: 100,
+    ...inCurrency('total', code),
+    costs: 40,
+    ...inCurrency('costs', code),
+    duties: 5,
+    ...inCurrency('duties', code),
+    dollars: 100,
+    fees: 10,
+    stamps: 2,
+    crossed: 50,
+    orders: 4,
+    net: value,
+  });
+
+  const configOf = (...metrics: AnalysisMetric[]) =>
+    analysisConfig({
+      groups: [DAY],
+      metrics: [...OPERANDS, ...metrics] as [
+        AnalysisMetric,
+        ...AnalysisMetric[],
+      ],
+      layout: 'table',
+    });
+  const project = (metrics: AnalysisMetric[], rows: RecordData[]) =>
+    projectAnalysis(feesDefinition(), configOf(...metrics), rows, {
+      context: CONTEXT,
+    });
+  /** What a reader sees of `net` on each row: its number and its currency. */
+  const read = (net: AnalysisMetric, ...rows: RecordData[]) => {
+    const { columns, rows: shown } = project([net], rows);
+    const column = columns.find(found => found.alias === 'net')!;
+    return {
+      stamped: column.numberFormat?.currency,
+      writes: column.currency?.writes ?? false,
+      values: shown.map(one => one.net),
+      currencies: shown.map(one => rowCurrency(one, column)),
+    };
+  };
+  const warned = (rows: RecordData[], ...metrics: AnalysisMetric[]) =>
+    currencyIssues(feesDefinition(), configOf(...metrics), rows)
+      .filter(found => found.code === 'analysis.metric.currency-crossed')
+      .map(found => found.params);
+  const refusals = (net: AnalysisMetric) =>
+    validateAnalysis(
+      feesDefinition(),
+      configOf(net),
+      builtinFieldKindRegistry,
+    ).map(found => found.code);
+
+  const net = (
+    operator: AggregationExpressionOperator,
+    left: string,
+    right: string,
+    format?: Parameters<typeof derived>[2],
+  ) => derived('net', bin(operator, ref(left), ref(right)), format);
+
+  const CURRENCY = { style: 'currency' } as const;
+  const MIXED = { type: 'mixed', count: 2 };
+
+  it.each<[string, AnalysisMetric]>([
+    [
+      'a fixed fee off a row’s amount',
+      net(SUBTRACT, 'total', 'fees', CURRENCY),
+    ],
+    ['the amount off the fee', net(SUBTRACT, 'fees', 'total', CURRENCY)],
+    ['a fee per amount', net(DIVIDE, 'fees', 'total', CURRENCY)],
+    ['two fixed currencies', net(ADD, 'dollars', 'fees', CURRENCY)],
+    ['two currencies of a record', net(ADD, 'total', 'duties', CURRENCY)],
+    ['a formula across two', net(ADD, 'total', 'crossed', CURRENCY)],
+    ['that formula per order', net(DIVIDE, 'crossed', 'orders', CURRENCY)],
+  ])('asks which currency %s is in', (_, metric) => {
+    expect(refusals(metric)).toEqual(['analysis.derived.currency-unknown']);
+  });
+
+  it.each<[string, AnalysisMetric]>([
+    ['a fee per order', net(DIVIDE, 'fees', 'orders', CURRENCY)],
+    ['two fees in one currency', net(ADD, 'fees', 'stamps', CURRENCY)],
+    ['an amount per order', net(DIVIDE, 'total', 'orders', CURRENCY)],
+    ['an amount less its cost', net(SUBTRACT, 'total', 'costs', CURRENCY)],
+    [
+      'a fee off an amount in a currency the author names',
+      net(SUBTRACT, 'total', 'fees', { style: 'currency', currency: 'USD' }),
+    ],
+  ])('takes %s as it is', (_, metric) => {
+    expect(refusals(metric)).toEqual([]);
+  });
+
+  it.each<[string, Parameters<typeof derived>[2]]>([
+    ['no format', undefined],
+    ['a plain number', { style: 'number' }],
+    ['a currency its author names', { style: 'currency', currency: 'USD' }],
+    // Refused above, so only a view stored before it was could ask for it.
+    ['a currency left open', CURRENCY],
+  ])(
+    'shows no 100 dollars less 10 yuan as 90 dollars, under %s',
+    (_, format) => {
+      const metric = net(SUBTRACT, 'total', 'fees', format);
+      const shown = read(metric, row('USD', 90));
+      expect(shown.values).toEqual([null]);
+      expect(shown.currencies).toEqual([MIXED]);
+      expect(shown.writes).toBe(false);
+      // No code but the one its author wrote.
+      expect(shown.stamped).toBe(format?.currency);
+
+      expect(warned([row('USD', 90)], metric)).toEqual([
+        { metric: 'crossed', field: 'USD', otherCurrency: 'CNY' },
+        { metric: 'net', field: 'currency', otherCurrency: 'CNY' },
+      ]);
+    },
+  );
+
+  it('keeps the number of a row whose own currency is the fixed one', () => {
+    const shown = read(
+      net(SUBTRACT, 'total', 'fees'),
+      row('USD', 90),
+      row('CNY', 90, D2),
+    );
+    expect(shown.values).toEqual([null, 90]);
+    expect(shown.currencies).toEqual([MIXED, { type: 'one', code: 'CNY' }]);
+  });
+
+  it.each<[string, AnalysisMetric, object]>([
+    [
+      'two fixed currencies',
+      net(ADD, 'dollars', 'fees'),
+      { metric: 'net', field: 'USD', otherCurrency: 'CNY' },
+    ],
+    [
+      'an amount and a formula across two',
+      net(ADD, 'total', 'crossed'),
+      { metric: 'net', field: 'currency', otherCurrency: 'USD' },
+    ],
+    [
+      'a formula across two, per order',
+      net(DIVIDE, 'crossed', 'orders'),
+      { metric: 'net', field: 'USD', otherCurrency: 'CNY' },
+    ],
+  ])('has no number for %s, whatever the row holds', (_, metric, params) => {
+    const rows = [row('USD', 110), row('CNY', 110, D2)];
+    const shown = read(metric, ...rows);
+    expect(shown.values).toEqual([null, null]);
+    expect(shown.currencies).toEqual([MIXED, MIXED]);
+    expect(shown.stamped).toBeUndefined();
+    expect(warned(rows, metric)).toContainEqual(params);
+  });
+
+  it('warns of two currencies each record holds, and masks where they differ', () => {
+    const metric = net(ADD, 'total', 'duties');
+    const apart = { ...row('USD', 105), ...inCurrency('duties', 'CNY') };
+    expect(read(metric, apart, row('USD', 105, D2)).values).toEqual([
+      null,
+      105,
+    ]);
+    expect(warned([apart], metric)).toContainEqual({
+      metric: 'net',
+      field: 'currency',
+      otherCurrency: 'dutyCurrency',
+    });
+  });
+
+  it.each<[string, AnalysisMetric, object | undefined]>([
+    [
+      'an amount per order',
+      net(DIVIDE, 'total', 'orders'),
+      { type: 'one', code: 'USD' },
+    ],
+    [
+      'an amount and a count',
+      net(ADD, 'total', 'orders'),
+      { type: 'one', code: 'USD' },
+    ],
+    [
+      'an amount over its cost',
+      net(DIVIDE, 'total', 'costs'),
+      { type: 'one', code: 'USD' },
+    ],
+    [
+      'an amount less its cost',
+      net(SUBTRACT, 'total', 'costs'),
+      { type: 'one', code: 'USD' },
+    ],
+    // Written in its one currency by its format, with nothing beside it.
+    ['two fees in one currency', net(ADD, 'fees', 'stamps'), undefined],
+    ['a fee per order', net(DIVIDE, 'fees', 'orders'), undefined],
+  ])('says nothing of %s', (_, metric, currency) => {
+    const shown = read(metric, row('USD', 12));
+    expect(shown.values).toEqual([12]);
+    expect(shown.currencies).toEqual([currency]);
+    // Of the formula across two alone, which is asked for beside it.
+    expect(warned([row('USD', 12)], metric).map(one => one?.metric)).toEqual([
+      'crossed',
+    ]);
+  });
+
+  it('writes an amount in the rows’ currency where a fixed one cancels', () => {
+    // Its share of the fees: dollars times yuan over yuan is dollars.
+    const share = derived(
+      'net',
+      bin(MULTIPLY, ref('total'), bin(DIVIDE, ref('stamps'), ref('fees'))),
+      CURRENCY,
+    );
+    expect(refusals(share)).toEqual([]);
+    const shown = read(share, row('USD', 20));
+    expect(shown).toMatchObject({ values: [20], stamped: 'USD', writes: true });
+    expect(warned([row('USD', 20)], share)).toHaveLength(1);
+  });
+
+  it('follows what a derived metric is computed into', () => {
+    const metrics = [
+      net(SUBTRACT, 'total', 'fees'),
+      derived('perOrder', bin(DIVIDE, ref('net'), ref('orders'))),
+      derived('margin', bin(DIVIDE, ref('net'), ref('total'))),
+    ];
+    const at = { perOrder: 22.5, margin: 0.9 };
+    const { rows } = project(metrics, [
+      { ...row('USD', 90), ...at },
+      { ...row('CNY', 90, D2), ...at },
+    ]);
+    expect(rows.map(one => [one.net, one.perOrder, one.margin])).toEqual([
+      [null, null, null],
+      [90, 22.5, 0.9],
+    ]);
+    expect(
+      warned(rows as RecordData[], ...metrics).map(one => one?.metric),
+    ).toEqual(['crossed', 'net', 'perOrder', 'margin']);
+  });
+
+  it('keeps a number whose currency nobody could read, in no currency', () => {
+    const unread = { ...row('USD', 90), total__currencies: 0 };
+    const metric = net(SUBTRACT, 'total', 'fees', CURRENCY);
+    const shown = read(metric, unread);
+    expect(shown).toMatchObject({
+      values: [90],
+      stamped: undefined,
+      currencies: [undefined],
+    });
+    expect(warned([unread], metric)).toHaveLength(2);
+  });
+
+  it('adds up no card over days that combine two currencies', () => {
+    const card = (...rows: RecordData[]) =>
+      projectAnalysis(
+        feesDefinition(),
+        analysisConfig({
+          groups: [DAY],
+          metrics: [TOTAL, OPERANDS[4], net(SUBTRACT, 'total', 'fees')],
+          layout: 'chart',
+          chart: {
+            type: 'metric',
+            metric: { metric: 'net', trend: { x: 'day', headline: 'whole' } },
+          },
+        }),
+        rows,
+        { context: CONTEXT },
+      ).chart as MetricCardData;
+
+    const dollars = card(row('USD', 90), row('USD', 90, D2));
+    expect(dollars.value).toBeNull();
+    expect(dollars.mixedCurrency).toBe(true);
+    const yuan = card(row('CNY', 90), row('CNY', 90, D2));
+    expect(yuan.value).toBe(180);
+    expect(yuan.mixedCurrency).toBeUndefined();
   });
 });

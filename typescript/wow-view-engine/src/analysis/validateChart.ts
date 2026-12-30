@@ -97,11 +97,13 @@ function colors(chart: ChartSpec, path: IssuePath): Issue[] {
  * Source-dependent context `validateChart` uses beside `moments`: which
  * window functions the source computes and which metrics carry per-record
  * currency companions (`checkedMoney`), both used to check `MAX_WINDOWS`
- * (#8009).
+ * (#8009); and which groups overlap (`overlappingGroups`), which no chart
+ * adds up.
  */
 export interface ValidateChartOptions {
   windows?: readonly string[];
   money?: ReadonlySet<string>;
+  overlapping?: ReadonlySet<string>;
 }
 
 /**
@@ -150,6 +152,7 @@ export function validateChart(
     moments,
     windows: options.windows ?? [],
     money: options.money ?? new Set(),
+    overlapping: options.overlapping ?? new Set(),
     chart,
     path,
   };

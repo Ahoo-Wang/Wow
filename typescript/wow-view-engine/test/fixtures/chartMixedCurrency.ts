@@ -125,8 +125,8 @@ export function labelFor(
   return (alias, value, compact, currency) => {
     const column = alias === undefined ? undefined : byAlias.get(alias);
     const format =
-      currency !== undefined
-        ? inCurrency(column?.numberFormat, currency)
+      currency !== undefined && column?.currency?.writes === true
+        ? inCurrency(column.numberFormat, currency)
         : column?.numberFormat;
     if (compact && typeof value === 'number') {
       return formatNumber(value, compactFormat(format), locale);

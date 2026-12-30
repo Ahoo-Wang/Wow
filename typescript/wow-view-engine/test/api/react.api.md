@@ -198,6 +198,7 @@ interface AnalysisColumnView {
     numeric?: FieldNumeric;
     // (undocumented)
     options?: readonly FieldOption[];
+    overlapping?: true;
     remote?: string;
     // (undocumented)
     role: 'group' | 'metric';
@@ -793,6 +794,7 @@ interface CartesianData {
     extremes?: SeriesExtremes;
     gaps?: CartesianGap[];
     hidesGroups?: true;
+    overlapping?: true;
     partial?: unknown[];
     points: {
         x: unknown;
@@ -807,6 +809,7 @@ interface CartesianData {
         value?: unknown;
         other?: true;
     }[];
+    splitOverlapping?: true;
     timeline?: true;
     // (undocumented)
     type: 'cartesian';
@@ -934,7 +937,7 @@ type ChartStage = 'load' | 'draw';
 type ChartType = 'bar' | 'line' | 'area' | 'combo' | 'waterfall' | 'pie' | 'treemap' | 'heatmap' | 'scatter' | 'funnel' | 'metric' | 'gauge' | 'boxplot' | 'candlestick' | 'radar' | 'parallel' | 'sunburst' | 'tree' | 'sankey' | 'calendar' | 'themeRiver' | 'map';
 
 // @public
-type ChartUnfit = 'chart.fit.needs-dimension' | 'chart.fit.needs-one-dimension' | 'chart.fit.needs-two-dimensions' | 'chart.fit.too-many-dimensions' | 'chart.fit.needs-two-metrics' | 'chart.fit.needs-no-dimension' | 'chart.fit.needs-quantity' | 'chart.fit.needs-category' | 'chart.fit.needs-two-stages' | 'chart.fit.not-steps' | 'chart.fit.needs-additive' | 'chart.fit.needs-share' | 'chart.fit.needs-five-numbers' | 'chart.fit.needs-date' | 'chart.fit.needs-ohlc' | 'chart.fit.needs-three-metrics' | 'chart.fit.too-many-levels' | 'chart.fit.needs-day' | 'chart.fit.needs-date-and-split' | 'chart.fit.needs-region' | 'chart.fit.needs-map';
+type ChartUnfit = 'chart.fit.needs-dimension' | 'chart.fit.needs-one-dimension' | 'chart.fit.needs-two-dimensions' | 'chart.fit.too-many-dimensions' | 'chart.fit.needs-two-metrics' | 'chart.fit.needs-no-dimension' | 'chart.fit.needs-quantity' | 'chart.fit.needs-category' | 'chart.fit.needs-two-stages' | 'chart.fit.not-steps' | 'chart.fit.needs-additive' | 'chart.fit.needs-share' | 'chart.fit.overlapping-groups' | 'chart.fit.needs-five-numbers' | 'chart.fit.needs-date' | 'chart.fit.needs-ohlc' | 'chart.fit.needs-three-metrics' | 'chart.fit.too-many-levels' | 'chart.fit.needs-day' | 'chart.fit.needs-date-and-split' | 'chart.fit.needs-region' | 'chart.fit.needs-map';
 
 // @public
 interface ColumnCurrency {
@@ -1597,6 +1600,8 @@ type DefinitionFor<C extends ViewConfig> = C extends DashboardViewConfig ? Dashb
 interface DefinitionNarrowing {
     // (undocumented)
     findings: readonly Issue[];
+    nonNull?: readonly string[];
+    presenceDenied?: readonly string[];
     renamed?: Readonly<Record<string, string>>;
     version: string;
     withheld?: readonly string[];
@@ -1749,6 +1754,7 @@ type EpochTimeUnit = `${typeof TimeUnit.MILLISECONDS | typeof TimeUnit.SECONDS}`
 interface ExportedRows {
     capped: boolean;
     changed?: boolean;
+    freshness?: ReadFreshness;
     // (undocumented)
     rows: RecordData[];
     total?: number;
@@ -3029,6 +3035,7 @@ type Picked = ChartType | 'table';
 interface PieData {
     notAboveZero?: number;
     omitted?: number;
+    overlapping?: true;
     // (undocumented)
     slices: PieSlice[];
     // (undocumented)
@@ -3425,6 +3432,7 @@ export interface RecordExportOutcome {
     changed?: boolean;
     // (undocumented)
     extent: RecordExportExtent;
+    freshness?: ReadFreshness;
     rows: number;
     total?: number;
 }
@@ -3637,7 +3645,7 @@ interface RecordViewConfig extends DataViewConfigBase {
 // @public
 interface RecordViewRuntime<P extends RecordPagingMode = RecordPagingMode> extends ViewRuntime<RecordViewConfig> {
     exportRows(options?: ExportRowsOptions): Promise<ExportedRows>;
-    fetchRecord(key: RecordKey, options?: ReadOptions): Promise<RecordData | null>;
+    fetchRecord(key: RecordKey, options?: SourceOptions): Promise<RecordData | null>;
     loadLane(laneId: string): void;
     // (undocumented)
     page(target: RecordPageTarget<P>): void;

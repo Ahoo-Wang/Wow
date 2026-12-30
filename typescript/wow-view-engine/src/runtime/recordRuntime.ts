@@ -11,7 +11,6 @@
  * limitations under the License.
  */
 
-import type { ReadOptions } from '../store/ViewStore.js';
 import { QueryErrorCodes } from '@ahoo-wang/wow-client/dsl';
 import { dequal } from 'dequal';
 import type {
@@ -26,6 +25,7 @@ import { issue } from '../filter/index.js';
 import { pageAfterShrink, restyleRecord } from '../record/index.js';
 import { executeSummaries, firstPageOf } from './execute.js';
 import {
+  ExportCancelledError,
   fetchExportRows,
   isExportCancelledError,
   wantExportLabels,
@@ -36,11 +36,12 @@ import { fetchRecord } from './fetchRecord.js';
 import { carryPageFreshness } from './freshness.js';
 import { carryKanbanAskedAt, executeLanePage } from './kanban.js';
 import { fieldHolders, idsOf } from './labelIds.js';
+import { waitedBy } from './lifetime.js';
 import { failureReporter, isCalledOff, viewPlace } from './failure/failures.js';
 import { restyledOnly } from './restyle.js';
 import { withScopeFilter } from './scope.js';
 import type { SourceFailure } from './failure/sourceReason.js';
-import type { ProjectedView } from './source.js';
+import type { ProjectedView, SourceOptions } from './source.js';
 import { DataViewRuntime } from './viewRuntime.js';
 import { ViewCommandError } from './write.js';
 import type {
@@ -85,7 +86,17 @@ export class RecordDataViewRuntime
     () => viewPlace(this),
   );
 
-  constructor(options: ViewRuntimeOptions<RecordViewConfig>) {
+  /** Aborts as the view closes; see `ended`. */
+  private readonly disposing = new AbortController();
+
+  /**
+   * `caller` answers the span of whoever is asking now (`Lifetime`); left
+   * out, what the view reads is called off by its own closing alone.
+   */
+  constructor(
+    options: ViewRuntimeOptions<RecordViewConfig>,
+    private readonly caller?: () => AbortSignal,
+  ) {
     super(options);
     this.target = firstPageOf(options.definition);
   }
@@ -170,28 +181,43 @@ export class RecordDataViewRuntime
     const refused = this.appliedRefusal();
     if (refused) return Promise.reject(new ViewCommandError(refused));
     const config = withScopeFilter(this.state.applied, this.scopeFilter);
-    return fetchExportRows(this.context, config, options)
+    // Called off by whoever asked for the file, by the view closing or by the
+    // caller changing: rows read for one caller are no file of the next. The
+    // last two end the wait at once, whatever the source does with a signal.
+    const ended = this.ended();
+    const signal = options.signal
+      ? AbortSignal.any([options.signal, ended])
+      : ended;
+    const reading = fetchExportRows(this.context, config, {
+      ...options,
+      signal,
+    });
+    return waitedBy(reading, ended)
       .then(async exported => {
         await wantExportLabels(
           this.labels,
           this.context,
           config,
           exported.rows,
-          options.signal,
+          signal,
         );
+        if (ended.aborted) throw new ExportCancelledError();
         return exported;
       })
       .catch((error: unknown) => {
         // A cancel is the user's answer, not a failure: every read the
-        // export makes says one as `ExportCancelledError`.
-        if (!isExportCancelledError(error)) this.exportFailed('fetch', error);
+        // export makes says one as `ExportCancelledError`, and so is the wait
+        // for them left.
+        if (isExportCancelledError(error)) throw error;
+        if (ended.aborted) throw new ExportCancelledError();
+        this.exportFailed('fetch', error);
         throw error;
       });
   }
 
   fetchRecord(
     key: RecordKey,
-    options: ReadOptions = {},
+    options: SourceOptions = {},
   ): Promise<RecordData | null> {
     const { signal } = options;
     if (this.disposed)
@@ -200,23 +226,48 @@ export class RecordDataViewRuntime
     if (held) return Promise.reject(new ViewCommandError(held));
     const refused = this.appliedRefusal();
     if (refused) return Promise.reject(new ViewCommandError(refused));
-    return fetchRecord(
+    // The view closing or the caller changing calls the source off, as the
+    // reader's own signal does, and ends the wait whatever the source does.
+    const ended = this.ended();
+    const reading = fetchRecord(
       this.context,
       this.state.applied,
       this.scopeFilter,
       key,
-      signal,
-    ).then(
-      record => {
+      signal ? AbortSignal.any([signal, ended]) : ended,
+    );
+    return waitedBy(reading, ended).then(
+      ({ record, freshness }) => {
+        ended.throwIfAborted();
+        if (!signal?.aborted) options.onFreshness?.(freshness);
         if (record) this.askRecordLabels(record, signal);
         return record;
       },
       (error: unknown) => {
+        ended.throwIfAborted();
         if (!isCalledOff(error, signal))
           void this.context.queryFailed('record', error);
         throw error;
       },
     );
+  }
+
+  override dispose(): void {
+    super.dispose();
+    this.disposing.abort(
+      new DOMException('The view was closed.', 'AbortError'),
+    );
+  }
+
+  /**
+   * Aborts once nobody is there for what is read beside the view (an export,
+   * a record's detail): the view closed, or the caller it was read for
+   * changed. Taken as the read starts, so one asked for later stands under
+   * the caller of its own moment.
+   */
+  private ended(): AbortSignal {
+    const closed = this.disposing.signal;
+    return this.caller ? AbortSignal.any([closed, this.caller()]) : closed;
   }
 
   /**
@@ -413,12 +464,19 @@ function isInvalidCursor(failure: SourceFailure): boolean {
   return failure.violation?.code === QueryErrorCodes.INVALID_CURSOR;
 }
 
-/** The runtime a data view of this config's kind runs on. */
+/**
+ * The runtime a data view of this config's kind runs on, its reads beside the
+ * view under `caller` (`RecordDataViewRuntime`).
+ */
 export function dataViewRuntime(
   options: ViewRuntimeOptions<DataViewConfig>,
+  caller?: () => AbortSignal,
 ): DataViewRuntime {
   return options.config.kind === 'record'
-    ? new RecordDataViewRuntime(options as ViewRuntimeOptions<RecordViewConfig>)
+    ? new RecordDataViewRuntime(
+        options as ViewRuntimeOptions<RecordViewConfig>,
+        caller,
+      )
     : new DataViewRuntime(options);
 }
 

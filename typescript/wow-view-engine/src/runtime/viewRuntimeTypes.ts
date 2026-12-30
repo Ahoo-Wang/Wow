@@ -38,10 +38,10 @@ import type {
   ViewScope,
 } from '../model/index.js';
 import type { FieldKindRegistry } from '../filter/index.js';
-import type { ReadOptions } from '../store/ViewStore.js';
 import type { RuntimeEnvironment } from './environment.js';
 import type { RequestRunner } from './requestRunner.js';
-import type { OptionSource, ProjectedView, RecordSource } from './source.js';
+import type { OptionSource, ProjectedView } from './source.js';
+import type { RecordSource, SourceOptions } from './source.js';
 import type { ExportRowsOptions, ExportedRows } from './exportRows.js';
 import type { ValueCandidateSource } from './valueCandidates.js';
 import type { WriteState } from './write.js';
@@ -247,11 +247,11 @@ export interface RecordViewRuntime<
   /**
    * One record, whole, by its row key — for a detail panel (`fetchRecord`):
    * every field, within the injected scope and not the page's conditions.
-   * `null` when it is no longer there.
+   * `null` when it is no longer there. Tells `options.onFreshness` once read.
    */
   fetchRecord(
     key: RecordKey,
-    options?: ReadOptions,
+    options?: SourceOptions,
   ): Promise<RecordData | null>;
   /**
    * A kanban lane's next page, put after the cards it has (「加载更多」, D83):

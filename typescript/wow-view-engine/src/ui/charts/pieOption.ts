@@ -92,6 +92,9 @@ export const LABELLED_SHARE = 0.03;
  * then be one colour, and a pie is read by telling its slices apart, so a
  * tone paints only the one category that holds it; the others take their
  * slots, as a category without a tone does.
+ *
+ * Slices that overlap (`PieData.overlapping`) are parts of no whole, so none
+ * has a share: a slice then says its value and nothing else.
  */
 export function drawnSlices(
   data: PieData,
@@ -127,8 +130,12 @@ export function drawnSlices(
   }));
 }
 
-/** The whole the shares are of: every slice that has a share to give. */
+/**
+ * The whole the shares are of: every slice that has a share to give, and
+ * nothing where the slices overlap, whose sum counts a record twice.
+ */
 function wholeOf(data: PieData): number {
+  if (data.overlapping) return 0;
   return data.slices.reduce(
     (sum, slice) => (slice.value > 0 ? sum + slice.value : sum),
     0,
@@ -268,7 +275,8 @@ export function pieFit(
  * number (`omitted`): the slices then add up to less than a whole nobody
  * measured (#7900). Nor over rows cut short, whose sum is of the groups
  * shown, or with a slice below zero, where the slices drawn and the rows
- * add up to two different numbers (#9932). The tooltip is the slice's value, whole, and its share.
+ * add up to two different numbers (#9932), nor over slices that overlap
+ * (`wholeOf`). The tooltip is the slice's value, whole, and its share.
  */
 export function pieOption(
   data: PieData,

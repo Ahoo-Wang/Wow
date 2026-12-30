@@ -18,7 +18,7 @@ import {
   hasDistinctCurrencies,
   registerChartCurrencies,
 } from './chartCurrencies.js';
-import { amountCurrency } from './currency.js';
+import { amountCurrency, heldCurrency } from './currency.js';
 import {
   absenceReader,
   orNull,
@@ -152,12 +152,11 @@ export function shapeFunnel(
   // Each stage's currency, for money whose currency each record holds: two
   // stages in different ones are two amounts, neither a part of the other.
   const { stages: from } = spec;
-  const codes =
+  const codesBy = (codeOf: typeof heldCurrency) =>
     from.from === 'metrics'
-      ? from.items.map(item => amountCurrency(item.metric, config, rows[0]))
-      : stageRows(from, rows).map(row =>
-          amountCurrency(from.value, config, row),
-        );
+      ? from.items.map(item => codeOf(item.metric, config, rows[0]))
+      : stageRows(from, rows).map(row => codeOf(from.value, config, row));
+  const codes = codesBy(heldCurrency);
   const raw: FunnelStage[] =
     spec.stages.from === 'metrics'
       ? spec.stages.items.map(item => {
@@ -181,14 +180,16 @@ export function shapeFunnel(
       ? { cumulative: true as const }
       : {}),
   };
-  const stageCodes = stages.map((stage, index) =>
-    stageValue(stage) === null ? undefined : codes[index],
-  );
-  if (hasAnyCurrency(stageCodes)) {
+  const measured = (of: readonly (string | undefined)[]) =>
+    stages.map((stage, index) =>
+      stageValue(stage) === null ? undefined : of[index],
+    );
+  const held = measured(codes);
+  if (hasAnyCurrency(held)) {
     registerChartCurrencies(data, {
       type: 'funnel',
-      stages: stageCodes,
-      mixed: hasDistinctCurrencies(stageCodes),
+      stages: measured(codesBy(amountCurrency)),
+      mixed: hasDistinctCurrencies(held),
     });
   }
   return data;

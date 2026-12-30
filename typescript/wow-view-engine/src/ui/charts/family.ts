@@ -201,12 +201,14 @@ export function useValueLabel(
     // no value in the surface's words, a number band as the band,
     // what the field's kind names next, then a number in its format and a
     // boolean in words, all in the surface's language. A band is short
-    // already, so the axis and the tooltip read it alike.
+    // already, so the axis and the tooltip read it alike. A currency is
+    // written only where the table writes one (`ColumnCurrency.writes`): a
+    // variance of dollars, or an amount times an amount, is in none.
     return (alias, value, compact, currency) => {
       const column = columnOf(alias);
       const format =
-        currency !== undefined
-          ? inCurrency(column?.numberFormat, currency)
+        currency !== undefined && column?.currency?.writes === true
+          ? inCurrency(column.numberFormat, currency)
           : column?.numberFormat;
       const shown =
         column &&

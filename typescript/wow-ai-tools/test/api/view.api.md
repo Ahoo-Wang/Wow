@@ -14,6 +14,7 @@ import { FilterNode } from '@ahoo-wang/wow-view-engine';
 import { Issue } from '@ahoo-wang/wow-view-engine';
 import { Manifest } from '@ahoo-wang/wow-client';
 import { QueryStatus } from '@ahoo-wang/wow-view-engine';
+import { ReadFreshness } from '@ahoo-wang/wow-view-engine';
 import { RecordActions } from '@ahoo-wang/wow-view-engine';
 import { RecordActionsController } from '@ahoo-wang/wow-view-engine/react';
 import { RecordData } from '@ahoo-wang/wow-view-engine';
@@ -230,6 +231,7 @@ export interface ExportCsvPayload {
     readonly columns: readonly ExportCsvColumn[];
     readonly csv: string;
     readonly filename: string;
+    readonly freshness?: ReadFreshness;
     readonly hidesGroups?: boolean;
     readonly rowCount: number;
     readonly rows: readonly Record<string, unknown>[];

@@ -12,7 +12,7 @@
  */
 
 import type { ToolJsonObject } from '../core/contract.js';
-import type { ViewAudience } from '@ahoo-wang/wow-view-engine';
+import type { AnyViewRuntime, ViewAudience } from '@ahoo-wang/wow-view-engine';
 import type { ViewEngine, WriteHandle } from '@ahoo-wang/wow-view-engine';
 import { sameCaller } from '@ahoo-wang/wow-view-engine/spi';
 import type { ManageEffect } from './manageViewConfirm.js';
@@ -160,7 +160,15 @@ export async function executeManageAction(
         });
       }
       const stillAsked = sameCaller(engine);
-      const opened = await engine.open(effect.view.id, { signal });
+      let opened: AnyViewRuntime;
+      try {
+        opened = await engine.open(effect.view.id, { signal });
+      } catch (error) {
+        // The engine ends an open whose caller changed as an abort nobody
+        // here asked for: refused as every other write of theirs is.
+        if (!signal.aborted) stillAsked();
+        throw error;
+      }
       try {
         stillAsked();
         const saved = await engine.saveAs(opened, {

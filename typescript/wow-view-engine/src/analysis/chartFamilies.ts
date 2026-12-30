@@ -57,6 +57,7 @@ export type ChartUnfit =
   | 'chart.fit.not-steps'
   | 'chart.fit.needs-additive'
   | 'chart.fit.needs-share'
+  | 'chart.fit.overlapping-groups'
   | 'chart.fit.needs-five-numbers'
   | 'chart.fit.needs-date'
   | 'chart.fit.needs-ohlc'
@@ -180,6 +181,10 @@ export interface ChartFamilyTraits {
  * that are quantities: the earliest or the latest of a date is a moment, and
  * a shape of nothing else is greyed with `chart.fit.needs-quantity` once its
  * dimensions would fit. A card writes its headline out, so a moment is one.
+ *
+ * What a family that adds its groups up asks besides — that a record counts
+ * in one of them only — is `addsUpItsGroups` (`overlap.ts`), read after its
+ * fit here (`fitCharts`).
  */
 export const CHART_FAMILIES: Readonly<Record<ChartFamily, ChartFamilyTraits>> =
   Object.freeze({

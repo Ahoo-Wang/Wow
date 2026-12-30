@@ -31,8 +31,10 @@ import {
   type RuntimeLimits,
 } from '../model/index.js';
 import type { KernelContext } from './execute.js';
+import { FreshnessCollector } from './freshness.js';
 import { idsOf } from './labelIds.js';
 import type { ReferenceLabels } from './referenceLabels.js';
+import type { ReadFreshness } from './source.js';
 
 /**
  * How `RecordViewRuntime.exportRows` runs: its signal, its progress callback
@@ -75,6 +77,12 @@ export interface ExportedRows {
    * exact total than the first page. Absent when no change was observed.
    */
   changed?: boolean;
+  /**
+   * How fresh the rows are: the worst any page read reported
+   * (`SourceOptions.onFreshness`), `unknown` where one reported nothing.
+   * Absent when no page was read, as under `max: 0`.
+   */
+  freshness?: ReadFreshness;
 }
 
 /**
@@ -182,6 +190,16 @@ export async function fetchExportRows(
   /** The total, when the source counted it exactly. */
   let counted: number | undefined;
   let changed = false;
+  // One file out of many reads: it is as fresh as the worst of them.
+  const freshness = new FreshnessCollector();
+  /** The result, cut to the ceiling. */
+  const done = (capped: boolean): ExportedRows => ({
+    rows: rows.length > max ? rows.slice(0, max) : rows,
+    ...(total === undefined ? {} : { total }),
+    capped: capped || rows.length > max,
+    ...(changed ? { changed: true } : {}),
+    ...(freshness.merged === null ? {} : { freshness: freshness.merged }),
+  });
   let target: RecordPageTarget = cursored
     ? FIRST_PAGE.cursor
     : FIRST_PAGE.paged;
@@ -191,11 +209,7 @@ export async function fetchExportRows(
     // a full paging window never pushes the next request past `maxWindow`.
     if (read >= max)
       return done(
-        rows,
-        max,
-        total,
         counted === undefined || counted > Math.min(rows.length, max),
-        changed,
       );
     stopIfCancelled(options.signal);
     const query = compileRecord(definition, paged, {
@@ -203,7 +217,14 @@ export async function fetchExportRows(
       context: filterContext,
       page: target,
     });
-    const page = await fetchPage(context, query, target, size, options.signal);
+    const page = await fetchPage(
+      context,
+      query,
+      target,
+      size,
+      options.signal,
+      freshness,
+    );
     stopIfCancelled(options.signal);
 
     read += page.list.length;
@@ -229,8 +250,7 @@ export async function fetchExportRows(
     // said about a next one — and it is what keeps a source that answers
     // every request with an empty page from being asked forever. A page whose
     // rows were all repeats still has `page.list.length > 0` and continues.
-    if (page.next === null || page.list.length === 0)
-      return done(rows, max, total, false, changed);
+    if (page.next === null || page.list.length === 0) return done(false);
     target = page.next;
   }
 }
@@ -275,6 +295,7 @@ async function fetchPage(
   target: RecordPageTarget,
   size: number,
   signal: AbortSignal | undefined,
+  freshness: FreshnessCollector,
 ): Promise<{
   list: readonly RecordData[];
   total?: number;
@@ -282,15 +303,18 @@ async function fetchPage(
   exact?: boolean;
   next: RecordPageTarget | null;
 }> {
+  const read = freshness.prepare(signal);
   try {
     if ('cursor' in target) {
-      const page = await context.source.cursor(query, { signal });
+      const page = await context.source.cursor(query, read.options);
+      read.settle();
       return {
         list: page.list,
         next: page.nextCursor === null ? null : { cursor: page.nextCursor },
       };
     }
-    const page = await context.source.paged(query, { signal });
+    const page = await context.source.paged(query, read.options);
+    read.settle();
     // A short page is the last one. A full page may still be the last, and
     // the next request answers that; asking once more is cheaper than the
     // row a wrong guess would drop.
@@ -309,22 +333,6 @@ async function fetchPage(
     stopIfCancelled(signal);
     throw error;
   }
-}
-
-/** The result, cut to the ceiling. */
-function done(
-  rows: RecordData[],
-  max: number,
-  total: number | undefined,
-  capped: boolean,
-  changed: boolean,
-): ExportedRows {
-  return {
-    rows: rows.length > max ? rows.slice(0, max) : rows,
-    ...(total === undefined ? {} : { total }),
-    capped: capped || rows.length > max,
-    ...(changed ? { changed: true } : {}),
-  };
 }
 
 function stopIfCancelled(signal: AbortSignal | undefined): void {

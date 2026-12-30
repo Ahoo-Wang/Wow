@@ -16,12 +16,13 @@ import {
   type AggregationMetric,
   type FilterExpression,
 } from '@ahoo-wang/wow-client/dsl';
-import type {
-  AnalysisMetric,
-  AnalysisViewConfig,
-  DataViewDefinition,
-  FilterTree,
-  RecordData,
+import {
+  type AnalysisMetric,
+  type AnalysisViewConfig,
+  type DataViewDefinition,
+  type FilterTree,
+  type RecordData,
+  AggregationMetricTypes,
 } from '../model/index.js';
 import { metricNodes } from '../filter/queryWeight.js';
 import {
@@ -67,7 +68,7 @@ interface BesideCompile {
  * condition weighs as the sum's does, so the filter nodes the source admits
  * (`nodes`) are room too: a question it answers is not refused for the
  * currency companions or record counts asked beside it. A companion whose
- * three metrics would exceed either the remaining filter-node budget or
+ * metrics would exceed either the remaining filter-node budget or
  * `maxMetrics` is omitted, and `currencyIssues` flags its metric unchecked. A
  * source that hides the groups of few records (`hidesGroups`) answers for
  * none that way: it leaves the group out, and a count would only take the
@@ -125,8 +126,10 @@ export function carriedBeside(
   maxMetrics?: number,
 ): Pick<AskedBeside, 'money' | 'room'> {
   const carried = (hidden: string) => rows.some(row => hidden in row);
+  // A derived metric's is the projection's own (`tellCurrencies`): not asked.
   const money = new Set(
     config.metrics
+      .filter(metric => metric.type !== AggregationMetricTypes.DERIVED)
       .map(metric => metric.alias)
       .filter(alias => carried(companionAliases(alias).count)),
   );

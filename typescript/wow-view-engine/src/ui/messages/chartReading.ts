@@ -37,7 +37,7 @@ export const chartReadingMessages = {
   'label.chart.gap.holes':
     'the time axis has gaps no one can put a number on, so the line would be wrong.',
   'label.chart.gap.not-additive':
-    'the line adds up its numbers, and these do not add: they are not counts or sums, or they are amounts in different currencies.',
+    'the line adds up its numbers, and these do not add: they are not counts or sums, they are amounts in different currencies, or one record counts in several of them.',
   'label.chart.gap.negative':
     'some groups are negative, so a running share of the whole does not hold.',
   'label.chart.gap.too-few': 'there are too few points to compute it.',
@@ -125,6 +125,12 @@ export const chartReadingMessages = {
     '{count} periods from {first} to {last}, {trend}; highest {high}, {highValue}; lowest {low}, {lowValue}.',
   'label.chart.sentence.time-one':
     '1 period from {first} to {last}, {trend}; highest {high}, {highValue}; lowest {low}, {lowValue}.',
+  // Split by values that overlap (a record of two tags is in two series):
+  // the series add up to no whole, so no way it went is said.
+  'label.chart.sentence.time-no-trend':
+    '{count} periods from {first} to {last}; highest {high}, {highValue}; lowest {low}, {lowValue}.',
+  'label.chart.sentence.time-no-trend-one':
+    '1 period from {first} to {last}; highest {high}, {highValue}; lowest {low}, {lowValue}.',
   'label.chart.sentence.up': 'rising overall',
   'label.chart.sentence.down': 'falling overall',
   'label.chart.sentence.flat': 'about level overall',

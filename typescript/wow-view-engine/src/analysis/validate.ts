@@ -24,10 +24,11 @@ import {
   validateDataConfigBase,
   type FieldKindRegistry,
 } from '../filter/index.js';
-import { analysisScope } from './capability.js';
+import { analysisScope, groupFieldsOfScope } from './capability.js';
 import { checkedMoney } from './currency.js';
 import { chartUnfit } from './fitCharts.js';
 import { momentMetrics } from './metricFormat.js';
+import { overlappingGroups } from './overlap.js';
 import { validateChart } from './validateChart.js';
 import { validateShape } from './validateShape.js';
 import { validateAliases } from './validateAliases.js';
@@ -107,7 +108,11 @@ export function validateAnalysis(
   issues.push(...validateTop(config, capability, moments));
   issues.push(...validateSortAndColumns(config, capability));
   issues.push(...validateLimits(config, capability, limits));
-  issues.push(...chartFindings(definition, config, moments));
+  const overlapping = overlappingGroups(
+    config.groups,
+    groupFieldsOfScope(scope),
+  );
+  issues.push(...chartFindings(definition, config, moments, overlapping));
   return issues;
 }
 
@@ -133,9 +138,10 @@ function chartFindings(
   definition: DataViewDefinition,
   config: AnalysisViewConfig,
   moments: ReadonlySet<string>,
+  overlapping: ReadonlySet<string>,
 ): Issue[] {
   if (config.layout !== 'chart') return [];
-  const unfit = chartUnfit(config, moments);
+  const unfit = chartUnfit(config, moments, overlapping);
   if (unfit)
     return [
       issue(
@@ -148,6 +154,7 @@ function chartFindings(
   const windows = definition.analysis?.windows;
   return validateChart(config, moments, {
     windows,
+    overlapping,
     money:
       windows && windows.length > 0 && config.chart.cartesian?.derived?.length
         ? checkedMoney(definition, config)

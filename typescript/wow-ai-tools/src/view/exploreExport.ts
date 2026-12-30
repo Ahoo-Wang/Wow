@@ -13,20 +13,19 @@
 
 import type { ToolJsonObject } from '../core/contract.js';
 import type {
+  AnalysisViewRuntime,
   DataViewConfig,
+  ReadFreshness,
   RecordData,
+  RecordViewRuntime,
   TextResolver,
+  ViewRuntime,
 } from '@ahoo-wang/wow-view-engine';
 import {
   plainFile,
   type FileColumn,
   type PlainFile,
 } from '@ahoo-wang/wow-view-engine/spi';
-import type {
-  AnalysisViewRuntime,
-  RecordViewRuntime,
-  ViewRuntime,
-} from '@ahoo-wang/wow-view-engine';
 import type { ExportCsvColumn, SurfaceRegistrationEntry } from './types.js';
 import type { BudgetShrinkStep } from '../core/budget.js';
 import { sameCaller, type CallerMark } from '../core/confirmedTool.js';
@@ -36,13 +35,16 @@ import {
   exportMarksOf,
   exportWarnings,
   filterLines,
+  freshnessFromIssues,
+  readExportRows,
+  readForNobody,
   titleOf,
   type BuiltExport,
 } from './exportFile.js';
 import type { ToolLocale } from './titles.js';
 import { PERIODS_WITHHELD, withholdsPeriods } from './insights.js';
 import { answerOnPanel, withheldOnPanel } from './withheldBoard.js';
-import { withheldOrUnnamed, withheldSafeError } from './withheldConditions.js';
+import { withheldOrUnnamed } from './withheldConditions.js';
 import { withheldInAnswer } from './projectedView.js';
 import {
   formatBoundedList,
@@ -309,9 +311,9 @@ export async function buildCsvExport(
   if (dataRuntime.kind === 'record') {
     const recordRuntime = dataRuntime as RecordViewRuntime;
     const snap = recordRuntime.getSnapshot();
-    const view =
-      snap.result?.data.kind === 'record' ? snap.result.data.view : null;
-    if (!view) {
+    const data = snap.result?.data;
+    const view = data?.kind === 'record' ? data.view : null;
+    if (!data || !view) {
       return toolError(
         'not_found',
         'No record result is available to export.',
@@ -323,6 +325,7 @@ export async function buildCsvExport(
     let rows: readonly RecordData[];
     let truncated = false;
     let changed = false;
+    let freshness: ReadFreshness | undefined;
     let staleWarning: string | null = null;
     if (scope === 'selected') {
       const stale = staleResultError(snap, 'record');
@@ -334,9 +337,10 @@ export async function buildCsvExport(
       rows = view.rows
         .filter(row => selectedSet.has(row.key))
         .map(row => row.data);
+      freshness = freshnessFromIssues(data.issues);
     } else {
-      const read = await withheldSafeError(
-        () => recordRuntime.exportRows({ signal }),
+      const read = await readExportRows(
+        recordRuntime,
         panelId === undefined
           ? { view: recordRuntime }
           : {
@@ -353,6 +357,7 @@ export async function buildCsvExport(
       rows = exported.rows;
       truncated = exported.capped;
       changed = exported.changed === true;
+      freshness = exported.freshness;
     }
     const withholdsPath = withheldOrUnnamed(recordRuntime.definition);
     const redactedRows = rows.map(
@@ -387,7 +392,7 @@ export async function buildCsvExport(
       ({ field }, at) => ({ field, label: titles[at] }),
     );
     const { maxExportRows } = recordRuntime.limits;
-    const marks = { truncated, ...(changed ? { changed: true } : {}) };
+    const marks = exportMarksOf({ truncated, changed, freshness });
     return {
       kind: 'record',
       scope,
@@ -431,9 +436,9 @@ export async function buildCsvExport(
 
   const analysisRuntime = dataRuntime as AnalysisViewRuntime;
   const snap = analysisRuntime.getSnapshot();
-  const view =
-    snap.result?.data.kind === 'analysis' ? snap.result.data.view : null;
-  if (!view) {
+  const data = snap.result?.data;
+  const view = data?.kind === 'analysis' ? data.view : null;
+  if (!data || !view) {
     return toolError(
       'not_found',
       'No analysis result is available to export.',
@@ -495,11 +500,12 @@ export async function buildCsvExport(
   const columns: readonly ExportCsvColumn[] = view.columns.map(
     ({ alias }, at) => ({ field: alias, label: titles[at] }),
   );
-  const marks = {
+  const marks = exportMarksOf({
     truncated: view.truncated,
-    ...(view.atLimit !== undefined ? { atLimit: view.atLimit } : {}),
-    ...(view.hidesGroups ? { hidesGroups: true } : {}),
-  };
+    atLimit: view.atLimit,
+    hidesGroups: view.hidesGroups,
+    freshness: freshnessFromIssues(data.issues),
+  });
   return {
     kind: 'analysis',
     title: titleOf(entry, analysisRuntime, panelId, resolver),
@@ -565,12 +571,8 @@ export async function handleExportCsv(
   );
   if (!isBuiltExport(built)) return built;
   if (!sameCaller(caller, callerNow())) {
-    return toolError(
-      'conflict',
-      'The view was closed, or who is signed in changed, while its rows were read: none of them are shown.',
-      {
-        hint: 'Call view_inspect to see what is on screen now, then ask for the preview again.',
-      },
+    return readForNobody(
+      'Call view_inspect to see what is on screen now, then ask for the preview again.',
     );
   }
   return exportPreviewResult(built, previewLines, exportTool);

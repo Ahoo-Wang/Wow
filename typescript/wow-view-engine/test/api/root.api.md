@@ -200,6 +200,7 @@ export interface AnalysisColumnView {
     numeric?: FieldNumeric;
     // (undocumented)
     options?: readonly FieldOption[];
+    overlapping?: true;
     remote?: string;
     // (undocumented)
     role: 'group' | 'metric';
@@ -620,6 +621,7 @@ export interface CartesianData {
     extremes?: SeriesExtremes;
     gaps?: CartesianGap[];
     hidesGroups?: true;
+    overlapping?: true;
     partial?: unknown[];
     points: {
         x: unknown;
@@ -634,6 +636,7 @@ export interface CartesianData {
         value?: unknown;
         other?: true;
     }[];
+    splitOverlapping?: true;
     timeline?: true;
     // (undocumented)
     type: 'cartesian';
@@ -761,7 +764,7 @@ export type ChartStage = 'load' | 'draw';
 export type ChartType = 'bar' | 'line' | 'area' | 'combo' | 'waterfall' | 'pie' | 'treemap' | 'heatmap' | 'scatter' | 'funnel' | 'metric' | 'gauge' | 'boxplot' | 'candlestick' | 'radar' | 'parallel' | 'sunburst' | 'tree' | 'sankey' | 'calendar' | 'themeRiver' | 'map';
 
 // @public
-export type ChartUnfit = 'chart.fit.needs-dimension' | 'chart.fit.needs-one-dimension' | 'chart.fit.needs-two-dimensions' | 'chart.fit.too-many-dimensions' | 'chart.fit.needs-two-metrics' | 'chart.fit.needs-no-dimension' | 'chart.fit.needs-quantity' | 'chart.fit.needs-category' | 'chart.fit.needs-two-stages' | 'chart.fit.not-steps' | 'chart.fit.needs-additive' | 'chart.fit.needs-share' | 'chart.fit.needs-five-numbers' | 'chart.fit.needs-date' | 'chart.fit.needs-ohlc' | 'chart.fit.needs-three-metrics' | 'chart.fit.too-many-levels' | 'chart.fit.needs-day' | 'chart.fit.needs-date-and-split' | 'chart.fit.needs-region' | 'chart.fit.needs-map';
+export type ChartUnfit = 'chart.fit.needs-dimension' | 'chart.fit.needs-one-dimension' | 'chart.fit.needs-two-dimensions' | 'chart.fit.too-many-dimensions' | 'chart.fit.needs-two-metrics' | 'chart.fit.needs-no-dimension' | 'chart.fit.needs-quantity' | 'chart.fit.needs-category' | 'chart.fit.needs-two-stages' | 'chart.fit.not-steps' | 'chart.fit.needs-additive' | 'chart.fit.needs-share' | 'chart.fit.overlapping-groups' | 'chart.fit.needs-five-numbers' | 'chart.fit.needs-date' | 'chart.fit.needs-ohlc' | 'chart.fit.needs-three-metrics' | 'chart.fit.too-many-levels' | 'chart.fit.needs-day' | 'chart.fit.needs-date-and-split' | 'chart.fit.needs-region' | 'chart.fit.needs-map';
 
 // @public
 export interface ColumnCurrency {
@@ -1431,6 +1434,8 @@ export type DefinitionLookup = (definitionId: string) => PanelDefinition | null;
 export interface DefinitionNarrowing {
     // (undocumented)
     findings: readonly Issue[];
+    nonNull?: readonly string[];
+    presenceDenied?: readonly string[];
     renamed?: Readonly<Record<string, string>>;
     version: string;
     withheld?: readonly string[];
@@ -1586,6 +1591,7 @@ export interface ExportColumn {
 export interface ExportedRows {
     capped: boolean;
     changed?: boolean;
+    freshness?: ReadFreshness;
     // (undocumented)
     rows: RecordData[];
     total?: number;
@@ -2263,6 +2269,9 @@ export function invalidateDatasetDirectoryCache(fetcher: HttpFetcherLike, option
 export function isActionInputError(error: unknown): error is ActionInputError;
 
 // @public
+export function isBlankFilter(fields: readonly FieldDefinition[], tree: FilterTree, kinds: FieldKindRegistry): boolean;
+
+// @public
 export function isExportCancelledError(error: unknown): error is ExportCancelledError;
 
 // @public
@@ -2781,6 +2790,7 @@ export type Picked = ChartType | 'table';
 export interface PieData {
     notAboveZero?: number;
     omitted?: number;
+    overlapping?: true;
     // (undocumented)
     slices: PieSlice[];
     // (undocumented)
@@ -3126,7 +3136,7 @@ export interface RecordViewConfig extends DataViewConfigBase {
 // @public
 export interface RecordViewRuntime<P extends RecordPagingMode = RecordPagingMode> extends ViewRuntime<RecordViewConfig> {
     exportRows(options?: ExportRowsOptions): Promise<ExportedRows>;
-    fetchRecord(key: RecordKey, options?: ReadOptions): Promise<RecordData | null>;
+    fetchRecord(key: RecordKey, options?: SourceOptions): Promise<RecordData | null>;
     loadLane(laneId: string): void;
     // (undocumented)
     page(target: RecordPageTarget<P>): void;
@@ -3401,6 +3411,7 @@ export interface ShapeContext {
     hidesGroups?: boolean;
     now?: Date;
     numericMetrics?: readonly string[];
+    overlapping?: ReadonlySet<string>;
     splitWhole?: readonly RecordData[];
     timeZone?: string;
     valueOrder?: Readonly<Record<string, readonly (string | number)[]>>;

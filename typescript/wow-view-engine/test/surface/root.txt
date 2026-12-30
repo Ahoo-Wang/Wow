@@ -446,6 +446,7 @@ value hasResult
 value inRows
 value invalidateDatasetDirectoryCache
 value isActionInputError
+value isBlankFilter
 value isExportCancelledError
 value isRecordRuntime
 value isReferenceLabelTimeoutError

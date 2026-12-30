@@ -31,7 +31,7 @@ import type {
   ScatterData,
   ShapeContext,
 } from './chart.js';
-import { amountCurrency } from './currency.js';
+import { amountCurrency, heldCurrency } from './currency.js';
 import {
   measuredRows,
   metricReader,
@@ -90,7 +90,8 @@ export function withUnfinished<
  * `CHART_COLOR_SLOTS` colours and a ninth slice would wear the first one
  * again: two wedges one colour, and a legend that cannot say which is which.
  * Folding is only a sum, which every pie can take: its metric adds up, or it
- * is no pie (`chart.pie.not-additive`, D33 Q56).
+ * is no pie (`chart.pie.not-additive`, D33 Q56). Slices that overlap
+ * (`overlapping`) have no such sum: they are all kept, and marked.
  *
  * A pie has no axis, so its slices keep the rows' order even over time;
  * once folded they go largest first, since "the rest" means the smallest.
@@ -99,6 +100,7 @@ export function shapePie(
   spec: NonNullable<AnalysisViewConfig['chart']['pie']>,
   rows: readonly RecordData[],
   read: RowReader,
+  overlapping = false,
 ): PieData {
   const measured = measuredRows(rows, [spec.value], read);
   const slices: PieSlice[] = measured.drawn
@@ -111,9 +113,11 @@ export function shapePie(
   const omitted = {
     ...withOmitted(measured.omitted),
     ...(notAboveZero > 0 ? { notAboveZero } : {}),
+    ...(overlapping ? { overlapping: true as const } : {}),
   };
   const cap = Math.min(spec.maxSlices ?? CHART_COLOR_SLOTS, CHART_COLOR_SLOTS);
-  if (slices.length <= cap) return { type: 'pie', slices, ...omitted };
+  if (overlapping || slices.length <= cap)
+    return { type: 'pie', slices, ...omitted };
 
   const sorted = [...slices].sort((a, b) => b.value - a.value);
   const kept = sorted.slice(0, cap - 1);
@@ -158,6 +162,7 @@ export function shapeHeatmap(
   let ys: unknown[] = [];
   const cells = new Map<string, number | null>();
   const cellCurrencies = new Map<string, string | undefined>();
+  const held = new Map<string, string | undefined>();
   const read = metricReader(config, numericMetrics);
 
   for (const row of rows) {
@@ -170,6 +175,7 @@ export function shapeHeatmap(
     cells.set(key, value);
     if (value !== null) {
       cellCurrencies.set(key, amountCurrency(spec.value, config, row));
+      held.set(key, heldCurrency(spec.value, config, row));
     }
   }
   // Columns run left to right and rows top to bottom, so either one over
@@ -217,15 +223,11 @@ export function shapeHeatmap(
     cells: ys.map(y => xs.map(x => cells.get(cellKey(y, x)) ?? null)),
     ...(across || cycleAcross ? { xAlong: true as const } : {}),
   };
-  const currencyGrid = ys.map(y =>
-    xs.map(x => cellCurrencies.get(cellKey(y, x))),
-  );
-  const flatCurrencies = currencyGrid.flat();
-  if (hasAnyCurrency(flatCurrencies)) {
+  if (hasAnyCurrency(held.values())) {
     registerChartCurrencies(data, {
       type: 'heatmap',
-      cells: currencyGrid,
-      mixed: hasDistinctCurrencies(flatCurrencies),
+      cells: ys.map(y => xs.map(x => cellCurrencies.get(cellKey(y, x)))),
+      mixed: hasDistinctCurrencies(held.values()),
     });
   }
   return data;
@@ -284,30 +286,27 @@ export function shapeScatter(
     ...withOmitted(measured.omitted),
   };
   if (config) {
-    const points: ScatterPointCurrency[] = measured.drawn.map(({ row }) => {
-      const x = amountCurrency(spec.x, config, row);
-      const y = amountCurrency(spec.y, config, row);
-      const size =
-        spec.size === undefined
-          ? undefined
-          : amountCurrency(spec.size, config, row);
-      return {
-        ...(x === undefined ? {} : { x }),
-        ...(y === undefined ? {} : { y }),
-        ...(size === undefined ? {} : { size }),
-      };
-    });
-    const xs = points.map(point => point.x);
-    const ys = points.map(point => point.y);
-    const sizes = points.map(point => point.size);
-    if (hasAnyCurrency(xs) || hasAnyCurrency(ys) || hasAnyCurrency(sizes)) {
+    const codes = (codeOf: typeof heldCurrency): ScatterPointCurrency[] =>
+      measured.drawn.map(({ row }) => {
+        const x = codeOf(spec.x, config, row);
+        const y = codeOf(spec.y, config, row);
+        const size =
+          spec.size === undefined ? undefined : codeOf(spec.size, config, row);
+        return {
+          ...(x === undefined ? {} : { x }),
+          ...(y === undefined ? {} : { y }),
+          ...(size === undefined ? {} : { size }),
+        };
+      });
+    const points = codes(heldCurrency);
+    const held = (['x', 'y', 'size'] as const).map(slot =>
+      points.map(point => point[slot]),
+    );
+    if (held.some(hasAnyCurrency)) {
       registerChartCurrencies(data, {
         type: 'scatter',
-        points,
-        mixed:
-          hasDistinctCurrencies(xs) ||
-          hasDistinctCurrencies(ys) ||
-          hasDistinctCurrencies(sizes),
+        points: codes(amountCurrency),
+        mixed: held.some(hasDistinctCurrencies),
       });
     }
   }

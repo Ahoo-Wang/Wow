@@ -35,7 +35,9 @@ import {
   projectAnalysis,
   type AnalysisViewConfig,
   type DataViewDefinition,
+  type ReadFreshness,
   type RecordData,
+  type SourceOptions,
   type ViewSource,
 } from '../src/index.js';
 import {
@@ -403,15 +405,24 @@ function stubObjectUrls(fail = false) {
   return createObjectURL;
 }
 
-function source(groups: RecordData[] = GROUPS): ViewSource {
+function source(
+  groups: RecordData[] = GROUPS,
+  freshness?: ReadFreshness,
+): ViewSource {
   return testSource({
-    aggregate: vi.fn((query: { groupBy?: unknown; limit?: number }) =>
-      Promise.resolve({
-        rows:
-          query.groupBy === undefined
-            ? [WHOLE]
-            : groups.slice(0, query.limit ?? groups.length),
-      }),
+    aggregate: vi.fn(
+      (
+        query: { groupBy?: unknown; limit?: number },
+        options?: SourceOptions,
+      ) => {
+        if (freshness) options?.onFreshness?.(freshness);
+        return Promise.resolve({
+          rows:
+            query.groupBy === undefined
+              ? [WHOLE]
+              : groups.slice(0, query.limit ?? groups.length),
+        });
+      },
     ),
   });
 }
@@ -518,6 +529,32 @@ describe('「导出」 on the analysis result’s toolbar', () => {
     expect(fromChart).toBe(fromTable);
     expect(fromChart).toBe(`${FILE}\r\n`);
   });
+
+  it.each([
+    ['behind', 'behind'],
+    ['rebuilding', 'rebuilding'],
+    // A source that says nothing has confirmed nothing.
+    [undefined, 'unknown'],
+    ['current', null],
+  ] as const)(
+    'says how fresh the file is once it went, over a source that says %s',
+    async (told, said) => {
+      const createObjectURL = stubObjectUrls();
+      const { user } = show({ from: source(GROUPS, told) });
+      await user.click(await exportButton());
+      const dialog = await screen.findByRole('dialog', { name: 'Export' });
+      await user.click(within(dialog).getByRole('button', { name: 'Export' }));
+      await waitFor(() => expect(createObjectURL).toHaveBeenCalledTimes(1));
+
+      const done = dialog.querySelector('[data-slot="export-done"]')!;
+      const note = done.querySelector<HTMLElement>(
+        '[data-slot="export-freshness"]',
+      );
+      expect(note?.dataset.code ?? null).toBe(
+        said && `runtime.freshness.${said}`,
+      );
+    },
+  );
 
   it('says why a file did not go, and tries again', async () => {
     stubObjectUrls(true);

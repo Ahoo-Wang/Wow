@@ -485,6 +485,9 @@ export const analysisMessages = {
     '{metric}: some groups hold records in several currencies, so their amounts are not added up; group by {field} to see each currency.',
   'analysis.metric.currency-unchecked':
     '{metric} is money in each record’s own currency, which the source cannot check, so its totals may add several currencies; group by {field} to see each currency.',
+  // A formula over two currencies of one record: no grouping parts them.
+  'analysis.metric.currency-crossed':
+    '{metric} combines amounts of one record that may be in different currencies ({field} and {otherCurrency}), so its number may be in neither; grouping by currency does not separate them.',
   // The split past the palette folds its rest into “Other” from a second
   // query; refused, every series is drawn and colours repeat (D42).
   'analysis.split.whole-failed':

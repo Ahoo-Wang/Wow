@@ -468,7 +468,7 @@ describe('the system-board rule names each panel by its own view (#8071)', () =>
 });
 
 describe('a save the ledger is given no scope for (#8071)', () => {
-  function ledgerOver() {
+  function ledgerOver(until: () => Promise<void> = async () => {}) {
     const save = vi.fn(async () => ({
       ...TEAM_ORDERS,
       id: 'board-1',
@@ -484,10 +484,12 @@ describe('a save the ledger is given no scope for (#8071)', () => {
       },
       holders: () => [],
       noteChange: () => {},
-      referenceOf: async (id: string) =>
-        id === 'team-orders'
+      referenceOf: async (id: string) => {
+        await until();
+        return id === 'team-orders'
           ? { scope: 'shared' as const, title: 'Team orders' }
-          : undefined,
+          : undefined;
+      },
     } satisfies WriteLedgerHost;
     return { ledger: new WriteLedger(host), save };
   }
@@ -509,6 +511,34 @@ describe('a save the ledger is given no scope for (#8071)', () => {
     });
     expect(save).not.toHaveBeenCalled();
   });
+
+  it.each([
+    ['refuses the board', 'team-orders'],
+    ['lets the board pass', 'system:orders:all'],
+  ])(
+    'says that the caller changed while it was asked, where it %s',
+    async (_name, shown) => {
+      const go = deferred<void>();
+      const { ledger, save } = ledgerOver(() => go.promise);
+      const refused = failureOf(
+        ledger.dispatch(
+          {
+            ...payload,
+            config: dashboardConfig({
+              panels: [viewPanel('p1', shown)] as never,
+            }),
+          },
+          undefined,
+        ),
+      );
+      ledger.forget();
+      go.resolve();
+      expect(await refused).toMatchObject({
+        issue: { code: 'view.write.caller-changed' },
+      });
+      expect(save).not.toHaveBeenCalled();
+    },
+  );
 
   it('asks it at the scope it is given', async () => {
     const { ledger, save } = ledgerOver();

@@ -22,7 +22,7 @@ import {
   registerChartCurrencies,
 } from './chartCurrencies.js';
 import { measure, measuredRows, type RowReader } from './chartRows.js';
-import { amountCurrency } from './currency.js';
+import { amountCurrency, heldCurrency } from './currency.js';
 
 /** One region of a map: a value of the region dimension and its number. */
 export interface MapRegion {
@@ -65,6 +65,7 @@ export function shapeMap(
   const pairs = drawn.map(({ row, values }) => ({
     region: { group: row[spec.region], value: values[0] },
     currency: config ? amountCurrency(spec.value, config, row) : undefined,
+    held: config ? heldCurrency(spec.value, config, row) : undefined,
   }));
   pairs.sort((a, b) => b.region.value - a.region.value);
   const regions = pairs.map(pair => pair.region);
@@ -76,12 +77,12 @@ export function shapeMap(
     high: values.length > 0 ? Math.max(...values) : 0,
     omitted,
   };
-  const currencies = pairs.map(pair => pair.currency);
-  if (hasAnyCurrency(currencies)) {
+  const held = pairs.map(pair => pair.held);
+  if (hasAnyCurrency(held)) {
     registerChartCurrencies(data, {
       type: 'map',
-      regions: currencies,
-      mixed: hasDistinctCurrencies(currencies),
+      regions: pairs.map(pair => pair.currency),
+      mixed: hasDistinctCurrencies(held),
     });
   }
   return data;

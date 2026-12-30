@@ -31,6 +31,7 @@ import {
   drillSpan,
   drilledFields,
 } from '../analysis/drill.js';
+import { overlappingGroups } from '../analysis/overlap.js';
 import { describeFilter, type FilterSummaryItem } from '../filter/index.js';
 import {
   overlaid,
@@ -281,10 +282,12 @@ function split(
   const field = runtime.fields.find(entry => entry.name === name);
   const option = fields.find(entry => entry.field === name);
   if (!field || !option) return null;
+  const group = groupFor(field, option, runtime.kinds.get(field.kind));
   return splitBy(
     config,
     conditions,
-    groupFor(field, option, runtime.kinds.get(field.kind)),
+    group,
     moments,
+    overlappingGroups([group], new Map([[name, field]])),
   );
 }

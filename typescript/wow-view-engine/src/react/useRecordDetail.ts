@@ -20,6 +20,7 @@ import {
 } from '../record/index.js';
 import type { QueryStatus, RecordViewRuntime } from '../runtime/index.js';
 import { recordReadIssue } from '../runtime/failure/issues.js';
+import type { ReadFreshness } from '../runtime/source.js';
 import { rowsOnScreen } from './recordSelection.js';
 import { useViewRuntime } from './useViewRuntime.js';
 
@@ -75,6 +76,12 @@ export interface RecordDetailController {
   error: Issue | null;
   /** The record is no longer there: deleted, or out of the injected scope. */
   missing: boolean;
+  /**
+   * How fresh the source said the record read whole is, or that there is none
+   * (`missing`): an index that is behind may not know yet what changed. Left
+   * out until a read has answered.
+   */
+  freshness?: ReadFreshness;
   /** How the detail is laid out: the definition's groups (`detailSections`). */
   sections: readonly DetailSection[];
   open(row: RecordRow): void;
@@ -94,6 +101,7 @@ interface Read {
   whole: RecordData | null;
   error: Issue | null;
   missing: boolean;
+  freshness: ReadFreshness | undefined;
   /**
    * Which of the view's results the read answered, boxed so that "no result
    * yet" is an answer too. The detail is loading while it answers an older
@@ -147,7 +155,15 @@ export function useRecordDetail(
     if (!runtime || key === null) return;
     const controller = new AbortController();
     const answered = { landed, attempt };
-    runtime.fetchRecord(key, { signal: controller.signal }).then(
+    // Told before the record is handed over (`RecordViewRuntime.fetchRecord`).
+    let freshness: ReadFreshness | undefined;
+    const reading = runtime.fetchRecord(key, {
+      signal: controller.signal,
+      onFreshness: reported => {
+        freshness = reported;
+      },
+    });
+    reading.then(
       whole => {
         if (controller.signal.aborted) return;
         setRead({
@@ -156,6 +172,7 @@ export function useRecordDetail(
           whole,
           error: null,
           missing: whole === null,
+          freshness,
           answered,
         });
       },
@@ -163,15 +180,20 @@ export function useRecordDetail(
         if (controller.signal.aborted) return;
         const error = await recordReadIssue(failure);
         if (controller.signal.aborted) return;
-        // A failed read keeps what an earlier one of the same record had.
-        setRead(was => ({
-          runtime,
-          key,
-          whole: was && sameRecord(was, runtime, key) ? was.whole : null,
-          error,
-          missing: false,
-          answered,
-        }));
+        // A failed read keeps what an earlier one of the same record had,
+        // and how fresh that was.
+        setRead(was => {
+          const kept = was && sameRecord(was, runtime, key) ? was : null;
+          return {
+            runtime,
+            key,
+            whole: kept?.whole ?? null,
+            error,
+            missing: false,
+            freshness: kept?.whole ? kept.freshness : undefined,
+            answered,
+          };
+        });
       },
     );
     return () => controller.abort();
@@ -224,6 +246,7 @@ export function useRecordDetail(
             : 'success',
     error: current?.error ?? null,
     missing: current?.missing ?? false,
+    ...(current?.freshness ? { freshness: current.freshness } : {}),
     sections: runtime ? detailSections(runtime.definition) : [],
     open,
     close,

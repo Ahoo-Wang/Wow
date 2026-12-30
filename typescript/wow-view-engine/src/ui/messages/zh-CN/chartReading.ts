@@ -32,7 +32,7 @@ export const chartReadingZhCN = {
   'label.chart.gap.cut-short': '结果只显示了前 {limit} 组，算出的线会不完整。',
   'label.chart.gap.holes': '时间轴上有不确知的空缺，算出的线会不准。',
   'label.chart.gap.not-additive':
-    '这条线要把数相加，可这些数加不起来：它们不是记录数或总和，或是不同币种的金额。',
+    '这条线要把数相加，可这些数加不起来：它们不是记录数或总和，或是不同币种的金额，或是同一条记录算进了好几组。',
   'label.chart.gap.negative': '有些组是负数，整体是净值，累计占比不再成立。',
   'label.chart.gap.too-few': '点太少，算不出。',
   'label.chart.gap.unsupported':
@@ -94,6 +94,10 @@ export const chartReadingZhCN = {
     '共 {count} 期，从 {first} 到 {last}，{trend}；最高 {high} {highValue}，最低 {low} {lowValue}。',
   'label.chart.sentence.time-one':
     '共 1 期，从 {first} 到 {last}，{trend}；最高 {high} {highValue}，最低 {low} {lowValue}。',
+  'label.chart.sentence.time-no-trend':
+    '共 {count} 期，从 {first} 到 {last}；最高 {high} {highValue}，最低 {low} {lowValue}。',
+  'label.chart.sentence.time-no-trend-one':
+    '共 1 期，从 {first} 到 {last}；最高 {high} {highValue}，最低 {low} {lowValue}。',
   'label.chart.sentence.up': '总体上升',
   'label.chart.sentence.down': '总体下降',
   'label.chart.sentence.flat': '总体持平',

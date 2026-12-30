@@ -22,6 +22,9 @@
  * asked again by the next. A store the host gave is never replaced: a server
  * that has none fails `ready()` and every call alike, and is no reason to keep
  * the views somewhere else.
+ *
+ * The decision is one caller's (`perCaller`): `forgetCaller` drops it with
+ * everything it was told by, and the next one's first call asks again.
  */
 
 import {
@@ -30,6 +33,11 @@ import {
   type ViewInstance,
   type ViewScope,
 } from '../../model/index.js';
+import {
+  callerChangedAbort,
+  Lifetime,
+  waitedBy,
+} from '../../runtime/lifetime.js';
 import { ALLOW_ALL, bothAllow } from '../../runtime/permissions.js';
 import {
   viewPermissionsFromCapabilities,
@@ -52,6 +60,7 @@ import type {
   WowViewAppStoreOption,
   WowViewStoreTier,
 } from './viewApp.js';
+import { audienceOver, callsOver, type OnStore } from './viewAppCalls.js';
 
 /** What an app's store was decided to be. */
 export interface DecidedStore {
@@ -87,39 +96,23 @@ const UNDECIDED: ViewPermissions = Object.freeze({
   instance: () => NO_WRITES,
 });
 
-/**
- * `promise`, left by whoever's `signal` aborts: the work goes on for the
- * others waiting on it.
- */
-export function waitedBy<T>(
-  promise: Promise<T>,
-  signal: AbortSignal | undefined,
-): Promise<T> {
-  if (!signal) return promise;
-  return new Promise<T>((resolve, reject) => {
-    const leave = () => reject(signal.reason as Error);
-    if (signal.aborted) {
-      // Left before it was waited for: its failure is nobody's here.
-      promise.catch(() => {});
-      leave();
-      return;
-    }
-    signal.addEventListener('abort', leave, { once: true });
-    promise.then(resolve, reject).finally(() => {
-      signal.removeEventListener('abort', leave);
-    });
-  });
+/** Work asked once for all who wait on it; see `askedOnce`. */
+export interface Asked<T> {
+  (options?: ReadOptions): Promise<T>;
+  /**
+   * Drops the answer held and the asking on its way, which ends for those
+   * already waiting on it as it will: the next to call asks anew.
+   */
+  forget(): void;
 }
 
 /**
  * Work many wait on and one starts: the last asking's answer, or a new asking
- * after one that failed.
+ * after one that failed or was forgotten.
  */
-export function askedOnce<T>(
-  ask: () => Promise<T>,
-): (options?: ReadOptions) => Promise<T> {
+export function askedOnce<T>(ask: () => Promise<T>): Asked<T> {
   let asked: Promise<T> | null = null;
-  return (options = {}) => {
+  const wait = (options: ReadOptions = {}): Promise<T> => {
     if (asked === null) {
       const asking = ask();
       asked = asking;
@@ -129,6 +122,11 @@ export function askedOnce<T>(
     }
     return waitedBy(asked, options.signal);
   };
+  return Object.assign(wait, {
+    forget() {
+      asked = null;
+    },
+  });
 }
 
 /**
@@ -139,11 +137,14 @@ const ASKING_MS = 15_000;
 
 /**
  * What `ask` answers of a store, or an `UNAVAILABLE` where it is no answer,
- * takes longer than `ASKING_MS`, or the app is disposed first.
+ * takes longer than `ASKING_MS`, or the app is disposed first. Once the
+ * `caller` it is asked for is gone it ends as called off: what the server lets
+ * one do says nothing of the next.
  */
 async function capabilitiesOf(
   ask: (options: ReadOptions) => Promise<ViewStoreCapabilitiesSnapshot>,
   disposed: AbortSignal,
+  caller: AbortSignal,
 ): Promise<ViewStoreCapabilitiesSnapshot> {
   const asking = new AbortController();
   const stop = (why: string) =>
@@ -158,7 +159,9 @@ async function capabilitiesOf(
     onDispose();
     asking.signal.throwIfAborted();
   }
+  const onForgotten = () => asking.abort(caller.reason);
   disposed.addEventListener('abort', onDispose, { once: true });
+  caller.addEventListener('abort', onForgotten, { once: true });
   const timer = setTimeout(() => stop('it did not answer'), ASKING_MS);
   try {
     const { signal } = asking;
@@ -179,6 +182,7 @@ async function capabilitiesOf(
   } finally {
     clearTimeout(timer);
     disposed.removeEventListener('abort', onDispose);
+    caller.removeEventListener('abort', onForgotten);
   }
 }
 
@@ -194,7 +198,8 @@ function isViewStore(value: unknown): value is CapabilityAwareViewStore {
 /**
  * Each view's audience as `store` last answered it, kept as the calls pass
  * through: what a capability is asked by, since a server answers per audience
- * and a permission is asked per id.
+ * and a permission is asked per id. Made for one caller (`perCaller`), whose
+ * views these are.
  */
 function scopesSeen(store: ViewStore): {
   store: ViewStore;
@@ -266,11 +271,6 @@ function scopesSeen(store: ViewStore): {
         store.getPreferences(definitionId, options),
       setPreferences: (definitionId, preferences, options) =>
         store.setPreferences(definitionId, preferences, options),
-      forgetCaller() {
-        scopes.clear();
-        written.clear();
-        store.forgetCaller?.();
-      },
     },
   };
 }
@@ -376,8 +376,12 @@ export function appStoreOf(options: WowViewAppOptions): AppStore {
   };
   if (spec.kind === 'local') return known(browser());
 
+  // The browser's own is one for the app, whoever asks: made again for each
+  // caller, every one would go on listening until the app is disposed. One in
+  // memory goes with the caller whose views it holds.
+  let kept: DecidedStore | null = null;
   const fallback = () =>
-    spec.fallback === 'ephemeral' ? ephemeral() : browser();
+    spec.fallback === 'ephemeral' ? ephemeral() : (kept ??= browser());
   const { remote } = spec;
   // A store of the host's own, behind a route only it knows: what a Wow view
   // store would answer on the app's fetcher says nothing about it.
@@ -387,20 +391,25 @@ export function appStoreOf(options: WowViewAppOptions): AppStore {
       tier: remote.local ? 'local' : 'remote',
       capabilities: null,
     });
-  return chosenStore(async () => {
-    const capabilities = await capabilitiesOf(
-      probing => remote.capabilities!(probing),
-      disposing.signal,
-    );
-    if (!capabilities.available) return { ...fallback(), capabilities };
-    const { store, scopeOf } = scopesSeen(remote);
-    const permissions = permissionsUnder(remote, capabilities, scopeOf);
-    return {
-      store: { ...store, permissions },
-      tier: 'remote',
-      capabilities,
-    };
-  }, dispose);
+  return chosenStore(
+    async ended => {
+      const capabilities = await capabilitiesOf(
+        probing => remote.capabilities!(probing),
+        disposing.signal,
+        ended,
+      );
+      if (!capabilities.available) return { ...fallback(), capabilities };
+      const { store, scopeOf } = scopesSeen(remote);
+      const permissions = permissionsUnder(remote, capabilities, scopeOf);
+      return {
+        store: { ...store, permissions },
+        tier: 'remote',
+        capabilities,
+      };
+    },
+    () => remote.forgetCaller?.(),
+    dispose,
+  );
 }
 
 /**
@@ -426,117 +435,154 @@ function givenStore(
         ),
       dispose,
     };
-  const { store, scopeOf } = scopesSeen(given);
-  let permissions: (definitionId: string) => ViewPermissions = () => UNDECIDED;
-  let absent = false;
-  let decided: DecidedStore | null = null;
-  const decide = askedOnce(async (): Promise<DecidedStore> => {
-    if (decided) return decided;
-    const capabilities = await capabilitiesOf(
-      options => given.capabilities!(options),
-      disposed,
-    );
-    absent = !capabilities.available;
-    if (absent)
-      throw new ViewStoreError(
-        'UNAVAILABLE',
-        'The view store given to createWowViewApp is not available on its server.',
-      );
-    permissions = permissionsUnder(given, capabilities, scopeOf);
-    return (decided = { store: asking, tier, capabilities });
+  const choices = perCaller((ended): GivenChoice => {
+    const { store, scopeOf } = scopesSeen(given);
+    const choice: GivenChoice = {
+      ended,
+      store,
+      absent: false,
+      permissions: () => UNDECIDED,
+      decide: askedOnce(async (): Promise<DecidedStore> => {
+        const capabilities = await capabilitiesOf(
+          options => given.capabilities!(options),
+          disposed,
+          ended,
+        );
+        choice.absent = !capabilities.available;
+        if (choice.absent)
+          throw new ViewStoreError(
+            'UNAVAILABLE',
+            'The view store given to createWowViewApp is not available on its server.',
+          );
+        choice.permissions = permissionsUnder(given, capabilities, scopeOf);
+        return { store: asking, tier, capabilities };
+      }),
+    };
+    return choice;
   });
-  const asked = async (options?: ReadOptions): Promise<ViewStore> => {
+  const asked: OnStore = async (options, call) => {
+    const choice = choices.current;
     try {
-      await decide(options);
+      await choice.decide(options);
     } catch (error) {
-      if (absent || options?.signal?.aborted) throw error;
+      choice.ended.throwIfAborted();
+      if (choice.absent || options?.signal?.aborted) throw error;
     }
-    return store;
+    choice.ended.throwIfAborted();
+    return call(choice.store);
   };
   const asking: ViewStore = {
-    ...(store.local ? { local: true } : {}),
+    ...(given.local ? { local: true } : {}),
     ...callsOver(asked),
-    ...(store.changeAudience
-      ? {
-          changeAudience: async (id, audience, revision, options) => {
-            await asked(options);
-            return store.changeAudience!(id, audience, revision, options);
-          },
-        }
-      : {}),
-    permissions: definitionId => permissions(definitionId),
+    ...(given.changeAudience ? { changeAudience: audienceOver(asked) } : {}),
+    permissions: definitionId => choices.current.permissions(definitionId),
     forgetCaller: () => {
-      store.forgetCaller?.();
+      choices.forget();
+      given.forgetCaller?.();
     },
   };
-  return { store: asking, decide, dispose };
-}
-
-/** Every read and write of a store, each made on the one `chosen` answers. */
-function callsOver(
-  chosen: (options?: ReadOptions) => Promise<ViewStore>,
-): Omit<
-  ViewStore,
-  'local' | 'permissions' | 'changeAudience' | 'forgetCaller'
-> {
   return {
-    list: async (definitionId, options) =>
-      (await chosen(options)).list(definitionId, options),
-    get: async (id, options) => (await chosen(options)).get(id, options),
-    create: async (input, options) =>
-      (await chosen(options)).create(input, options),
-    save: async (id, config, revision, options) =>
-      (await chosen(options)).save(id, config, revision, options),
-    rename: async (id, title, revision, options) =>
-      (await chosen(options)).rename(id, title, revision, options),
-    delete: async (id, revision, options) =>
-      (await chosen(options)).delete(id, revision, options),
-    getPreferences: async (definitionId, options) =>
-      (await chosen(options)).getPreferences(definitionId, options),
-    setPreferences: async (definitionId, preferences, options) =>
-      (await chosen(options)).setPreferences(
-        definitionId,
-        preferences,
-        options,
-      ),
+    store: asking,
+    decide: options => choices.current.decide(options),
+    dispose,
   };
 }
 
-/** A store chosen by `choose`, every call waiting for the choice. */
+/** What is held of a store for one caller, and dropped once another is asking. */
+interface Choice {
+  /** Aborts once another is asking: nothing of this caller's is sent after. */
+  readonly ended: AbortSignal;
+  /** Which store it is for them, asked once. */
+  readonly decide: Asked<DecidedStore>;
+}
+
+/** A given store's: it is known, and what its server lets this caller do is not. */
+interface GivenChoice extends Choice {
+  /** The store, the audiences this caller's calls answered kept beside it. */
+  readonly store: ViewStore;
+  /** The server said it has no such store. */
+  absent: boolean;
+  permissions: (definitionId: string) => ViewPermissions;
+}
+
+/**
+ * `make`'s answer for whoever is asking now, made anew once another is:
+ * everything one caller was told — what the server lets them do, whether it
+ * has a store for them, the audience of each view they saw — goes with them,
+ * and a call of theirs still waiting for it is refused rather than sent in
+ * the next one's name.
+ */
+function perCaller<C extends Choice>(
+  make: (ended: AbortSignal) => C,
+): { readonly current: C; forget(): void } {
+  const span = new Lifetime();
+  let current = make(span.signal);
+  return {
+    get current() {
+      return current;
+    },
+    forget() {
+      span.renew(callerChangedAbort());
+      current = make(span.signal);
+    },
+  };
+}
+
+/** A chosen store's: which one it is, once it is known. */
+interface MadeChoice extends Choice {
+  decided: DecidedStore | null;
+}
+
+/**
+ * A store chosen by `choose`, every call waiting for the choice. Each caller's
+ * is their own: a server may have a store for one and none for the next.
+ * `forgetCaller` tells the store asked, whether or not it was the one chosen,
+ * or had answered yet.
+ */
 function chosenStore(
-  choose: () => Promise<DecidedStore>,
+  choose: (ended: AbortSignal) => Promise<DecidedStore>,
+  forgetCaller: () => void,
   dispose: () => void,
 ): AppStore {
-  let decided: DecidedStore | null = null;
-  const decide = askedOnce(async () => (decided ??= await choose()));
-  const chosen = async (options?: ReadOptions) => (await decide(options)).store;
+  const choices = perCaller((ended): MadeChoice => {
+    const choice: MadeChoice = {
+      ended,
+      decided: null,
+      decide: askedOnce(async () => (choice.decided = await choose(ended))),
+    };
+    return choice;
+  });
+  const chosen: OnStore = async (options, call) => {
+    const choice = choices.current;
+    const { store } = await choice.decide(options);
+    choice.ended.throwIfAborted();
+    return call(store);
+  };
+  const changeAudience = audienceOver(chosen);
   return {
-    decide,
+    decide: options => choices.current.decide(options),
     dispose,
     store: {
       // What the store is and may do, as its members say once it is chosen.
       get local() {
-        return decided?.store.local;
+        return choices.current.decided?.store.local;
       },
       get changeAudience(): ViewStore['changeAudience'] {
-        if (decided) return decided.store.changeAudience?.bind(decided.store);
+        const { decided } = choices.current;
         // Not known yet: asked like any other call, and refused then.
-        return async (id, audience, revision, options) => {
-          const store = await chosen(options);
-          if (!store.changeAudience)
-            throw new ViewStoreError(
-              'UNSUPPORTED',
-              'The view store cannot move a view to another audience.',
-            );
-          return store.changeAudience(id, audience, revision, options);
-        };
+        return decided && !decided.store.changeAudience
+          ? undefined
+          : changeAudience;
       },
-      permissions: definitionId =>
-        decided === null
+      permissions: definitionId => {
+        const { decided } = choices.current;
+        return decided === null
           ? UNDECIDED
-          : (decided.store.permissions?.(definitionId) ?? ALLOW_ALL),
+          : (decided.store.permissions?.(definitionId) ?? ALLOW_ALL);
+      },
       forgetCaller: () => {
-        decided?.store.forgetCaller?.();
+        choices.forget();
+        forgetCaller();
       },
       ...callsOver(chosen),
     },

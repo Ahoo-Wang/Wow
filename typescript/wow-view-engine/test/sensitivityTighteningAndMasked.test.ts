@@ -18,7 +18,7 @@ import {
 } from '@ahoo-wang/wow-client/dsl';
 import { describe, expect, it } from 'vitest';
 import { analysisScope } from '../src/analysis/capability.js';
-import { allowsMetricFilterField } from '../src/analysis/validateMetrics.js';
+import { allowsMetricFilterField } from '../src/analysis/metricFilterField.js';
 import { narrowDefinition } from '../src/capabilities/index.js';
 import { describedField as matchDescribedField } from '../src/capabilities/match.js';
 import {

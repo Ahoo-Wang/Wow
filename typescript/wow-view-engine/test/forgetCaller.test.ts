@@ -28,6 +28,7 @@ import {
   type ViewInstance,
   type ViewPermissions,
   type ViewPreferences,
+  type ViewRuntime,
   type ViewStore,
 } from '../src/index.js';
 import { memorySource } from '../src/testing/index.js';
@@ -309,6 +310,22 @@ const shared = (
   ...over,
 });
 
+/** A shared board over one system view. */
+const BOARD = shared('board', {
+  definitionId: 'overview',
+  config: dashboardConfig({
+    panels: [
+      {
+        id: 'p',
+        kind: 'view',
+        instanceId: 'sys',
+        bindings: [],
+        layout: { x: 0, y: 0, w: 12, h: 4 },
+      },
+    ] as never,
+  }),
+});
+
 /** The members of the store a command writes through. */
 const WRITES = [
   'create',
@@ -319,26 +336,25 @@ const WRITES = [
   'setPreferences',
 ] as const;
 
+const NOTHING = (): ViewPermissions => ({
+  createPersonal: false,
+  createShared: false,
+  reorder: false,
+  setDefault: false,
+  editSystem: false,
+  instance: () => ({
+    save: false,
+    rename: false,
+    delete: false,
+    changeAudience: false,
+  }),
+});
+
 /**
  * A command that has read and not yet written when the caller changes: it
  * was asked for by the last one, so it is not sent as the next one's.
  */
 describe('a command that has sent nothing when the caller changes', () => {
-  const BOARD = shared('board', {
-    definitionId: 'overview',
-    config: dashboardConfig({
-      panels: [
-        {
-          id: 'p',
-          kind: 'view',
-          instanceId: 'sys',
-          bindings: [],
-          layout: { x: 0, y: 0, w: 12, h: 4 },
-        },
-      ] as never,
-    }),
-  });
-
   it.each<{
     name: string;
     /** The read the command is held at, and which call of it. */
@@ -484,6 +500,284 @@ describe('a command that has sent nothing when the caller changes', () => {
     engine.forgetCaller();
     await told;
     expect(create).not.toHaveBeenCalled();
+  });
+
+  it.each<
+    [string, (engine: ViewEngine, view: ViewRuntime) => Promise<unknown>]
+  >([
+    ['save', (engine, view) => engine.save(view)],
+    [
+      'save-as',
+      (engine, view) =>
+        engine.saveAs(view, { title: 'Copy', scope: 'personal' }),
+    ],
+  ])(
+    'refuses a %s whose view was closed at the change, and asks nothing again',
+    async (_name, run) => {
+      const store = new MemoryViewStore({
+        instances: [shared('view')],
+        permissions: ADMIN,
+      });
+      const source = testSource();
+      const engine = new ViewEngine({
+        resources: [{ definition: ordersDefinition(), source }],
+        store,
+      });
+      const view = await engine.open('view');
+      await vi.waitFor(() =>
+        expect(view.getSnapshot().query.status).toBe('success'),
+      );
+      const late = deferred<never>();
+      vi.mocked(source.paged).mockReturnValueOnce(late.promise);
+      view.edit({ pageSize: 40 });
+      const told = expect(run(engine, view)).rejects.toMatchObject({
+        issue: { code: 'view.write.caller-changed' },
+      });
+      // What a host does where another user signs in: its surfaces go too.
+      engine.forgetCaller();
+      const asked = vi.mocked(source.paged).mock.calls.length;
+      engine.close(view);
+      await told;
+      expect(source.paged).toHaveBeenCalledTimes(asked);
+    },
+  );
+
+  it('runs no draft again for a save whose caller changed', async () => {
+    const store = new MemoryViewStore({
+      instances: [shared('view')],
+      permissions: ADMIN,
+    });
+    const source = testSource();
+    const engine = new ViewEngine({
+      resources: [{ definition: ordersDefinition(), source }],
+      store,
+    });
+    const view = await engine.open('view');
+    await vi.waitFor(() =>
+      expect(view.getSnapshot().query.status).toBe('success'),
+    );
+    vi.mocked(source.paged).mockReturnValueOnce(deferred<never>().promise);
+    view.edit({ pageSize: 40 });
+    const told = expect(engine.save(view)).rejects.toMatchObject({
+      issue: { code: 'view.write.caller-changed' },
+    });
+    // Typed while the query was out, so the save would run it as well.
+    view.edit({ pageSize: 50 });
+    const asked = vi.mocked(source.paged).mock.calls.length;
+    engine.forgetCaller();
+    await told;
+    await nextTask();
+    expect(source.paged).toHaveBeenCalledTimes(asked);
+  });
+});
+
+/**
+ * What the next caller may do is unread at first, so nothing is granted
+ * (`createWowViewApp`): a command of the last one is refused as theirs, and
+ * never judged by the permissions of whoever is asking by then.
+ */
+describe('a command whose permissions go with its caller', () => {
+  function revoking() {
+    let granted = true;
+    const store = Object.assign(
+      new MemoryViewStore({
+        instances: [
+          shared('view'),
+          shared('sys', { scope: 'system', stored: true }),
+          BOARD,
+        ],
+        permissions: () => (granted ? ADMIN() : NOTHING()),
+      }),
+      { forgetCaller: () => void (granted = false) },
+    );
+    const engine = new ViewEngine({
+      resources: [
+        { definition: ordersDefinition(), source: testSource() },
+        { definition: overviewDefinition() },
+      ],
+      store,
+    });
+    const writes = WRITES.map(member => vi.spyOn(store, member));
+    return {
+      engine,
+      store,
+      expectNothingSent: () => {
+        for (const write of writes) expect(write).not.toHaveBeenCalled();
+        expect(engine.pendingWrites().size).toBe(0);
+      },
+    };
+  }
+
+  const CALLER_CHANGED = { issue: { code: 'view.write.caller-changed' } };
+
+  interface Held {
+    name: string;
+    /** The instance whose read the command is held at, and which read of it. */
+    of: string;
+    nth: number;
+    run(engine: ViewEngine): Promise<unknown>;
+  }
+
+  const HELD: readonly Held[] = [
+    {
+      name: 'rename',
+      of: 'view',
+      nth: 1,
+      run: engine => engine.rename('view', 'Alice’s'),
+    },
+    {
+      name: 'delete',
+      of: 'view',
+      nth: 1,
+      run: engine => engine.delete('view'),
+    },
+    {
+      name: 'changeAudience',
+      of: 'view',
+      nth: 1,
+      run: engine => engine.changeAudience('view', 'personal'),
+    },
+    {
+      name: 'changeAudience to the audience it has, as it reads the answer',
+      of: 'view',
+      nth: 2,
+      run: engine => engine.changeAudience('view', 'shared'),
+    },
+    {
+      name: 'publishAsSystem',
+      of: 'view',
+      nth: 1,
+      run: engine => engine.publishAsSystem('view'),
+    },
+    {
+      name: 'addToDashboard, as it looks the board up',
+      of: 'board',
+      nth: 1,
+      run: engine => engine.addToDashboard('board', 'view'),
+    },
+    {
+      name: 'addToDashboard, as it reads the board',
+      of: 'board',
+      nth: 2,
+      run: engine => engine.addToDashboard('board', 'view'),
+    },
+    {
+      name: 'addToDashboard, as it reads the view',
+      of: 'view',
+      nth: 1,
+      run: engine => engine.addToDashboard('board', 'view'),
+    },
+  ];
+
+  /** The store's `nth` read of `of` waits on `go`, and fails if that does. */
+  function holding(store: MemoryViewStore, { of, nth }: Held) {
+    const go = deferred<void>();
+    const get = store.get.bind(store);
+    let reads = 0;
+    const read = vi.spyOn(store, 'get').mockImplementation(async id => {
+      if (id === of) {
+        reads += 1;
+        if (reads === nth) await go.promise;
+      }
+      return get(id);
+    });
+    const reached = () => vi.waitFor(() => expect(reads).toBe(nth));
+    return { go, read, reached };
+  }
+
+  it.each(HELD)('refuses $name', async held => {
+    const { engine, store, expectNothingSent } = revoking();
+    const { go, read, reached } = holding(store, held);
+
+    const told = expect(held.run(engine)).rejects.toMatchObject(CALLER_CHANGED);
+    await reached();
+    const before = read.mock.calls.length;
+    engine.forgetCaller();
+    go.resolve();
+    await told;
+
+    // Nor is anything more read in the next one's name.
+    expect(read).toHaveBeenCalledTimes(before);
+    expectNothingSent();
+  });
+
+  // As `viewAppStore` does: the last caller's reads end with an abort.
+  it.each(HELD)('refuses $name, its read called off', async held => {
+    const { engine, store, expectNothingSent } = revoking();
+    const { go, read, reached } = holding(store, held);
+    const forget = store.forgetCaller;
+    store.forgetCaller = () => {
+      forget();
+      go.reject(new DOMException('The caller changed.', 'AbortError'));
+    };
+
+    const told = expect(held.run(engine)).rejects.toMatchObject(CALLER_CHANGED);
+    await reached();
+    const before = read.mock.calls.length;
+    engine.forgetCaller();
+    await told;
+
+    expect(read).toHaveBeenCalledTimes(before);
+    expectNothingSent();
+  });
+
+  it.each(HELD)(
+    'says why the store could not be read for $name, to whom still asks',
+    async held => {
+      const { engine, store, expectNothingSent } = revoking();
+      const { go, reached } = holding(store, held);
+      const gone = new ViewStoreError('UNAVAILABLE', 'gone');
+
+      const told = expect(held.run(engine)).rejects.toBe(gone);
+      await reached();
+      go.reject(gone);
+      await told;
+
+      expectNothingSent();
+    },
+  );
+
+  it.each<{
+    name: string;
+    view(engine: ViewEngine): Promise<ViewRuntime> | ViewRuntime;
+    run(engine: ViewEngine, view: ViewRuntime): Promise<unknown>;
+  }>([
+    {
+      name: 'save',
+      view: async engine => (await engine.open('view')) as ViewRuntime,
+      run: (engine, view) => engine.save(view),
+    },
+    {
+      name: 'a first save',
+      view: engine =>
+        engine.create('orders', {
+          title: 'New',
+          audience: 'personal',
+          config: recordConfig(),
+        }) as ViewRuntime,
+      run: (engine, view) => engine.save(view),
+    },
+    {
+      name: 'saveAs',
+      view: async engine => (await engine.open('view')) as ViewRuntime,
+      run: (engine, view) =>
+        engine.saveAs(view, { title: 'Copy', scope: 'personal' }),
+    },
+  ])('refuses $name, a query of it out or none', async ({ view, run }) => {
+    for (const out of [true, false]) {
+      const { engine, expectNothingSent } = revoking();
+      const open = await view(engine);
+      await vi.waitFor(() =>
+        expect(open.getSnapshot().query.status).toBe('success'),
+      );
+      if (out) open.refresh();
+      const told = expect(run(engine, open)).rejects.toMatchObject(
+        CALLER_CHANGED,
+      );
+      engine.forgetCaller();
+      await told;
+      expectNothingSent();
+    }
   });
 });
 
@@ -662,5 +956,21 @@ describe('what the last caller leaves on its way', () => {
     await nextTask();
     expect(resolveLabels).not.toHaveBeenCalled();
     expect(view.getSnapshot().result).toBeNull();
+  });
+
+  it('drops an in-flight open() without an external signal when forgetCaller() runs (RT-02)', async () => {
+    const { engine, stores } = twoCallers();
+    const read = deferred<ViewInstance>();
+    vi.spyOn(stores.alice, 'get').mockReturnValueOnce(read.promise);
+
+    const opening = engine.open(mine.id);
+    await nextTask();
+    engine.forgetCaller();
+    read.resolve(mine);
+
+    await expect(opening).rejects.toMatchObject({ name: 'AbortError' });
+    expect(engine.openRuntimes()).toEqual([]);
+    // Subsequent open for the next caller succeeds.
+    await expect(engine.open(mine.id)).resolves.toBeDefined();
   });
 });

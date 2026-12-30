@@ -111,6 +111,12 @@ export interface PieData {
    * (#9933). Absent when there is none.
    */
   notAboveZero?: number;
+  /**
+   * The slices overlap: a record counts in several, so they are parts of no
+   * whole. None is folded into a rest, and none has a share. `projectAnalysis`
+   * shapes no such pie; a host that shapes one itself (`shapeChart`) is told.
+   */
+  overlapping?: true;
 }
 
 /**
@@ -202,6 +208,12 @@ export interface ShapeContext {
    * exact text.
    */
   numericMetrics?: readonly string[];
+  /**
+   * The dimensions, by alias, whose groups overlap: over a list field, a
+   * record counts once per value it holds, so nothing is added up across
+   * them — no rest is folded, no running line drawn. Left out, none does.
+   */
+  overlapping?: ReadonlySet<string>;
 }
 
 /**

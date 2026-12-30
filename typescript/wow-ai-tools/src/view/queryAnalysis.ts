@@ -43,6 +43,7 @@ import type { AnalysisSurfaceBinding } from './types.js';
 import { buildNextFilterWithWarnings } from './normalizeConfig.js';
 import { topValidationHint } from './normalizeDateValue.js';
 import { normalizeFilterInput } from './normalizeFilter.js';
+import { overlappingGroupsIn } from './overlappingGroups.js';
 import {
   formatBoundedList,
   isRecordObject,
@@ -399,6 +400,7 @@ export async function handleAnalysisQuery(
             groups: nextConfig.groups,
             metrics: nextConfig.metrics,
             moments,
+            overlapping: overlappingGroupsIn(def, nextConfig),
             chart: nextConfig.chart,
           })
         : null;
@@ -435,10 +437,12 @@ export async function handleAnalysisQuery(
     const prevRows =
       snap.result?.data.kind === 'analysis' ? snap.result.data.view.rows : [];
     const offeredWindows = def.analysis?.windows ?? [];
+    // Over groups that overlap no split folds, so none asks for its whole.
+    const folds = (config: AnalysisViewConfig) =>
+      foldsSplit(config, prevRows, overlappingGroupsIn(def, config));
     const needsServerDataForChart =
       (asksForWhole(nextConfig) && !asksForWhole(prevApplied)) ||
-      (foldsSplit(nextConfig, prevRows) &&
-        !foldsSplit(prevApplied, prevRows)) ||
+      (folds(nextConfig) && !folds(prevApplied)) ||
       JSON.stringify(
         hiddenMetrics(offeredWindows, nextConfig, line =>
           movingWindow(nextConfig, line),

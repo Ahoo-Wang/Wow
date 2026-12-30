@@ -288,6 +288,33 @@ describe('a panel’s save dialog holding an unknown (#8104)', () => {
     });
   });
 
+  it('says nothing was saved by a retry whose view was deleted since, and saves again', async () => {
+    const { user, dialog, engine, runtime, store } = await opened(['lost']);
+    await submit(user, dialog);
+    const again = await within(dialog).findByRole('button', {
+      name: 'Try again',
+    });
+    const made = async () =>
+      (await engine.list('orders')).items.filter(
+        item => item.title === 'Mine' && item.id !== 'same-title',
+      );
+    const [first] = await made();
+    await engine.delete(first!.id);
+    await user.click(again);
+
+    await waitFor(() => expect(engine.pendingWrites().size).toBe(0));
+    expect(screen.getByRole('dialog', { name: 'Save as a view' })).toBe(dialog);
+    expect(runtime()?.getSnapshot().draft.panels[0]).toMatchObject({
+      owned: { definitionId: 'orders' },
+    });
+
+    await submit(user, dialog);
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    const [second] = await made();
+    expect(second!.id).not.toBe(first!.id);
+    expect(await store.get(second!.id)).toMatchObject({ title: 'Mine' });
+  });
+
   it('says a retry the store refuses, as the first refusal is said, then settles it', async () => {
     const { user, dialog, engine } = await opened(['lost', 'forbidden']);
     await submit(user, dialog);

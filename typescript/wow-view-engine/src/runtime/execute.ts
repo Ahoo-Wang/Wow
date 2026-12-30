@@ -31,11 +31,11 @@ import {
   type AnalysisProjection,
 } from '../analysis/index.js';
 import { currencyIssues } from '../analysis/currency.js';
-import { numericColumns } from '../analysis/columns.js';
+import { overlappingColumns } from '../analysis/overlap.js';
 import {
   SHARE_REFUSAL_CODES,
   drawsWholeOfRows,
-  shareRefusals,
+  viewRefusals,
 } from '../analysis/shareCurrency.js';
 import { foldsSplit, splitWholeConfig } from '../analysis/splitOther.js';
 import { drawnAnalysis, drawnAsTable } from '../analysis/drawnChart.js';
@@ -374,8 +374,9 @@ async function executeAnalysis(
   // rows' currencies refuse still asks: a chart edit that lifts the refusal
   // (the stack turned off) draws the split at once, and needs its rest.
   const unfit = chartAsTable(definition, config);
+  const overlapping = overlappingColumns(projected.columns);
   const wholeRead =
-    !unfit && foldsSplit(config, projected.rows)
+    !unfit && foldsSplit(config, projected.rows, overlapping)
       ? freshness.prepare(controller.signal)
       : null;
   const whole = wholeRead
@@ -537,7 +538,7 @@ function cutShortIssues(
  * (`shareRefusals`): bars redrawn as a pie over a yen shop and a dollar
  * shop say why the pie is a table, and the groups cut short are judged as
  * the table drawn in its place; a refusal the draft's own validation makes
- * as an error is not said again. The facts are the run's (`truncated`,
+ * already is not said again. The facts are the run's (`truncated`,
  * `atLimit`, its sort and limit, its rows); only how the rows are drawn is
  * the draft's.
  */
@@ -568,18 +569,18 @@ export function drawnResultIssues(
     drawn.layout === 'chart' &&
     !asTable &&
     !said.some(one => SHARE_REFUSAL_CODES.includes(one.code)) &&
-    foldsSplit(drawn, view.rows) &&
+    foldsSplit(drawn, view.rows, overlappingColumns(columns)) &&
     ran.chart.cartesian?.x === drawn.chart.cartesian?.x;
-  // A shape the draft's own validation refuses already says so, as an
-  // error about its metric: said again as a warning about the rows, it
-  // would be the same sentence twice.
+  // What the draft's own validation already says of its chart — an error
+  // about its metric, a warning about a dimension whose groups overlap —
+  // said again about the rows would be the same sentence twice.
   const draftSays = state?.issues ?? [];
-  const sameError = (one: Issue) =>
+  const alreadySaid = (one: Issue) =>
     draftSays.some(
-      error =>
-        error.severity === 'error' &&
-        error.code === one.code &&
-        error.params?.metric === one.params?.metric,
+      own =>
+        own.code === one.code &&
+        own.params?.metric === one.params?.metric &&
+        own.params?.alias === one.params?.alias,
     );
   return [
     ...found.filter(
@@ -588,13 +589,14 @@ export function drawnResultIssues(
         !SHARE_REFUSAL_CODES.includes(one.code) &&
         (folds || one.code !== SPLIT_WHOLE_FAILED),
     ),
-    ...said.filter(one => !sameError(one)),
+    ...said.filter(one => !alreadySaid(one)),
   ];
 }
 
 /**
  * What the result says about how `config` draws its rows: a share of a
- * whole the rows' currencies refuse (`shareRefusals`), unless the chart is
+ * whole the rows' currencies or their overlapping groups refuse
+ * (`viewRefusals`), unless the chart is
  * drawn as the table for its shape (`asTable`, `chart.as-table`), and the
  * groups cut short (`cutShortIssues`) — judged as the table wherever the
  * table is drawn in the chart's place, for either reason.
@@ -607,13 +609,7 @@ function howDrawn(
   >,
   asTable: boolean,
 ): Issue[] {
-  const refused = asTable
-    ? []
-    : shareRefusals(
-        config,
-        view.rows,
-        numericColumns(view.schema ?? view.columns),
-      );
+  const refused = asTable ? [] : viewRefusals(config, view);
   return [
     ...cutShortIssues(
       asTable || refused.length > 0 ? { ...config, layout: 'table' } : config,

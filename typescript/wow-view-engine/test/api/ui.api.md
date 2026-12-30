@@ -219,6 +219,7 @@ interface AnalysisColumnView {
     numeric?: FieldNumeric;
     // (undocumented)
     options?: readonly FieldOption[];
+    overlapping?: true;
     remote?: string;
     // (undocumented)
     role: 'group' | 'metric';
@@ -737,6 +738,7 @@ interface CartesianData {
     extremes?: SeriesExtremes;
     gaps?: CartesianGap[];
     hidesGroups?: true;
+    overlapping?: true;
     partial?: unknown[];
     points: {
         x: unknown;
@@ -751,6 +753,7 @@ interface CartesianData {
         value?: unknown;
         other?: true;
     }[];
+    splitOverlapping?: true;
     timeline?: true;
     // (undocumented)
     type: 'cartesian';
@@ -1765,6 +1768,8 @@ type DefinitionFor<C extends ViewConfig> = C extends DashboardViewConfig ? Dashb
 interface DefinitionNarrowing {
     // (undocumented)
     findings: readonly Issue[];
+    nonNull?: readonly string[];
+    presenceDenied?: readonly string[];
     renamed?: Readonly<Record<string, string>>;
     version: string;
     withheld?: readonly string[];
@@ -2791,6 +2796,7 @@ const enCatalogue: {
     'chart.fit.not-steps': string;
     'chart.fit.needs-additive': string;
     'chart.fit.needs-share': string;
+    'chart.fit.overlapping-groups': string;
     'chart.fit.needs-five-numbers': string;
     'chart.fit.needs-date': string;
     'chart.fit.needs-ohlc': string;
@@ -2811,6 +2817,7 @@ const enCatalogue: {
     'chart.funnel.too-few-stages': string;
     'chart.funnel.not-additive': string;
     'chart.funnel.stages-need-category': string;
+    'chart.group.overlapping': string;
     'chart.group.unconsumed': string;
     'chart.group.unknown': string;
     'chart.heatmap.same-axes': string;
@@ -2917,6 +2924,8 @@ const enCatalogue: {
     'label.chart.sentence-one': string;
     'label.chart.sentence.time': string;
     'label.chart.sentence.time-one': string;
+    'label.chart.sentence.time-no-trend': string;
+    'label.chart.sentence.time-no-trend-one': string;
     'label.chart.sentence.up': string;
     'label.chart.sentence.down': string;
     'label.chart.sentence.flat': string;
@@ -3531,6 +3540,7 @@ const enCatalogue: {
     'analysis.result.at-limit': string;
     'analysis.result.mixed-currency': string;
     'analysis.metric.currency-unchecked': string;
+    'analysis.metric.currency-crossed': string;
     'analysis.split.whole-failed': string;
     'analysis.sort.direction-invalid': string;
     'analysis.sort.duplicate': string;
@@ -4455,6 +4465,7 @@ export interface ExportedFile {
 interface ExportedRows {
     capped: boolean;
     changed?: boolean;
+    freshness?: ReadFreshness;
     // (undocumented)
     rows: RecordData[];
     total?: number;
@@ -5774,6 +5785,7 @@ export type PickAnchor = Element | {
 interface PieData {
     notAboveZero?: number;
     omitted?: number;
+    overlapping?: true;
     // (undocumented)
     slices: PieSlice[];
     // (undocumented)
@@ -6173,6 +6185,7 @@ interface RecordExportOutcome {
     changed?: boolean;
     // (undocumented)
     extent: RecordExportExtent;
+    freshness?: ReadFreshness;
     rows: number;
     total?: number;
 }
@@ -6453,7 +6466,7 @@ export interface RecordViewOptions {
 // @public
 interface RecordViewRuntime<P extends RecordPagingMode = RecordPagingMode> extends ViewRuntime<RecordViewConfig> {
     exportRows(options?: ExportRowsOptions): Promise<ExportedRows>;
-    fetchRecord(key: RecordKey, options?: ReadOptions): Promise<RecordData | null>;
+    fetchRecord(key: RecordKey, options?: SourceOptions): Promise<RecordData | null>;
     loadLane(laneId: string): void;
     // (undocumented)
     page(target: RecordPageTarget<P>): void;

@@ -106,6 +106,7 @@ export type IssuePath = (string | number)[];
 | `analysis.having.unknown-metric` | 筛选引用了「{metric}」，它不是可用的指标。 |
 | `analysis.label.blank` | 显示名是空的。 |
 | `analysis.limit.out-of-range` | 前 N 组须为 1～{max} 的整数。 |
+| `analysis.metric.currency-crossed` | {metric} 把同一条记录里币种可能不同的金额（{field} 与 {otherCurrency}）算在了一起，得出的数可能哪种货币都不是；按币种分组也分不开。 |
 | `analysis.metric.currency-unchecked` | {metric} 按每条记录自己的币种记账，但数据源核对不了币种，加起来的数可能混了几种货币；按「{field}」分组可以分开看。 |
 | `analysis.metric.filter-field-unsupported` | 数据源不能在指标自己的条件里用「{field}」。 |
 | `analysis.metric.out-of-reach` | 「{metric}」的时段不在所选日期内，这一列不适用，留空。 |
@@ -204,6 +205,7 @@ export type IssuePath = (string | number)[];
 | `chart.gauge.empty-scale` | 刻度终点要大于起点。 |
 | `chart.gauge.needs-no-group` | 刻度盘不能有维度。 |
 | `chart.gauge.not-a-number` | 这里要一个数。 |
+| `chart.group.overlapping` | 一条记录的「{alias}」有几个值，就算进几组；把各组加起来，同一条记录会算好几遍。 |
 | `chart.group.unconsumed` | 图表没有用上维度「{alias}」。 |
 | `chart.group.unknown` | 图表用到了一个这个分析没有的维度。 |
 | `chart.heatmap.same-axes` | 热力图需要两个不同的轴。 |

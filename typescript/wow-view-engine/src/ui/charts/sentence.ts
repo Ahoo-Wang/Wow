@@ -431,8 +431,8 @@ function extremes(
 /**
  * A cartesian chart: its groups and their extremes, each named by its
  * category and — with several series — the series; over a time axis, from
- * its first bucket to its last and which way the whole went between the two
- * (every series added up).
+ * its first bucket to its last and which way the whole went between the two,
+ * where the series add up to one.
  */
 export function cartesianSentence(
   data: Extract<ChartData, { type: 'cartesian' }>,
@@ -500,8 +500,7 @@ export function cartesianSentence(
       oneWhole(ctx, data, cartesian?.x, periods[0].x, seriesName) + skipped
     ).trimStart();
   const bounds = highLow(itemsOn(false));
-  // Points are drawn, and none of them a whole period: that is what there
-  // is to say.
+  // Points are drawn, none of them a whole period: that is what to say.
   if (!bounds) return skipped === '' ? undefined : skipped.trimStart();
   const other = highLow(itemsOn(true));
   const otherClause = other
@@ -516,45 +515,47 @@ export function cartesianSentence(
         ...said(ctx, other),
       })
     : '';
+  const clauses = otherClause + skipped;
+  const ends = said(ctx, bounds);
   if (data.timeline !== true || count < 2)
     return (
       ctx.messages.label('label.chart.sentence', {
         count: read.length,
-        ...said(ctx, bounds),
-      }) +
-      otherClause +
-      skipped
+        ...ends,
+      }) + clauses
     );
-  const first = periods[0];
-  const last = periods[count - 1];
+  const span = {
+    count,
+    first: ctx.label(cartesian?.x, periods[0].x),
+    last: ctx.label(cartesian?.x, periods[count - 1].x),
+    ...ends,
+  };
+  // Parts that share records add up to no whole, and no way it went is said:
+  // 100 orders of one tag, then 90 of two, would read as 100 rising to 180.
+  if (data.splitOverlapping === true)
+    return (
+      ctx.messages.label('label.chart.sentence.time-no-trend', span) + clauses
+    );
   // The way the lead metric went, its parts added up (a split, a stack) —
-  // never two metrics added together, and read along every period rather
-  // than its first against its last: a day and a month of the same rows
-  // said 「总体下降」 and 「总体上升」, each from its own two ends.
+  // never two metrics added together, and read along every period: by its two
+  // ends alone, a day and a month of the same rows said opposite ways.
   const leadMetric = data.series[0]?.metric;
   const leading = data.series.filter(entry => entry.metric === leadMetric);
-  const trend = ctx.messages.label(
-    `label.chart.sentence.${fittedDirection(
-      periods.map(point => standing(point.values, leading)),
-    )}`,
+  const way = fittedDirection(
+    periods.map(point => standing(point.values, leading)),
   );
-  const metrics = new Set(data.series.map(entry => entry.metric));
+  const trend = ctx.messages.label(`label.chart.sentence.${way}`);
   return (
     ctx.messages.label('label.chart.sentence.time', {
-      count,
-      first: ctx.label(cartesian?.x, first.x),
-      last: ctx.label(cartesian?.x, last.x),
+      ...span,
       trend:
-        metrics.size > 1 && leadMetric !== undefined
+        leading.length < data.series.length && leadMetric !== undefined
           ? ctx.messages.label('label.chart.sentence.trend-of', {
               measure: ctx.column(leadMetric) ?? leadMetric,
               trend,
             })
           : trend,
-      ...said(ctx, bounds),
-    }) +
-    otherClause +
-    skipped
+    }) + clauses
   );
 }
 

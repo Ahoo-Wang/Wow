@@ -14,7 +14,6 @@
 import { useEffect, useMemo } from 'react';
 import {
   fitChartSlots,
-  fitCharts,
   measureColumns,
   momentColumns,
   asksForWhole,
@@ -32,7 +31,8 @@ import { drillGap, drillRecordConditions } from '../analysis/drill.js';
 import { movingWindow } from '../analysis/derived.js';
 import { valueOrderOf } from '../analysis/project.js';
 import { numericColumns } from '../analysis/columns.js';
-import { shareRefusals } from '../analysis/shareCurrency.js';
+import { overlappingColumns } from '../analysis/overlap.js';
+import { viewRefusals } from '../analysis/shareCurrency.js';
 import { drawnChart } from '../analysis/drawnChart.js';
 import { carriedBeside } from '../analysis/askedBeside.js';
 import { hiddenMetrics } from '../analysis/serverLines.js';
@@ -48,8 +48,8 @@ import {
   type RecordData,
 } from '../model/index.js';
 import { hasAsked, type ViewRuntime } from '../runtime/index.js';
-import type { AnalysisFieldOption } from './analysisFields.js';
 import type { AnalysisEditorController } from './useAnalysisEditor.js';
+import { useChartFits } from './useChartFits.js';
 import type { FollowUpHost } from './usePanelFollowUps.js';
 import { followUpOf, type FollowUp } from './followUp.js';
 
@@ -234,6 +234,8 @@ export function useAnalysisResult(
   // reads as a date is one (`momentMetrics`), and no mark measures it.
   const moments = useMemo(() => momentColumns(columns), [columns]);
   const numericMetrics = useMemo(() => [...numericColumns(columns)], [columns]);
+  // Its dimensions whose groups overlap, which no chart adds up.
+  const overlapping = useMemo(() => overlappingColumns(columns), [columns]);
   // And what each measures (`metricMeasure`), so a combo picked here puts a
   // count and an amount on two axes as the editor would.
   const measures = useMemo(() => measureColumns(columns), [columns]);
@@ -257,57 +259,28 @@ export function useAnalysisResult(
         : analysis.chart,
     [analysis.chart, question, draftGroups, draftMetrics, columns],
   );
-  // What the picker offers. Over rows, the shape that ran and the rows
-  // themselves: a funnel over one dimension takes its stages from them the
-  // moment it is picked (`withStagesFrom`), so only they say whether it has
-  // the two it needs. Before anything ran — a saved view whose chart is
-  // refused runs nothing — the draft's shape, and the stages its chart
-  // already names: picking from there is how such a view is repaired.
-  const fits = useMemo(
-    () =>
-      question
-        ? fitCharts({
-            groups: question.groups,
-            metrics: question.metrics,
-            moments,
-            steps: stepsOf(question.groups, analysis.fields),
-            ...(view ? { rows: view.rows } : {}),
-          })
-        : fitCharts({
-            groups: analysis.groups,
-            metrics: analysis.metrics,
-            moments: analysis.moments,
-            steps: stepsOf(analysis.groups, analysis.fields),
-            chart: analysis.chart,
-          }),
-    [
-      question,
-      view,
-      moments,
-      analysis.groups,
-      analysis.metrics,
-      analysis.moments,
-      analysis.chart,
-      analysis.fields,
-    ],
-  );
+  const fits = useChartFits(analysis, {
+    question,
+    view,
+    moments,
+    overlapping,
+    definition,
+    draft: state?.draft,
+  });
   // A chart the question's shape cannot draw — every metric a moment,
   // nothing to measure — is its table: the rows are there, and an empty
   // frame would say there were none. Before anything was asked there is no
   // shape to judge. So is a share of a whole over rows in different
-  // currencies (`shareRefusals`), which the runtime says why of beside the
-  // result (`drawnResultIssues`); the table reads each row in its own.
+  // currencies or groups that overlap (`viewRefusals`), which the runtime
+  // says why of beside the result (`drawnResultIssues`); the table reads
+  // each row by itself.
   const fitting = !question || fits[chart.type]?.available !== false;
   const refused = useMemo(
     () =>
       view !== null &&
       ran !== undefined &&
-      shareRefusals(
-        { ...ran, chart, layout: 'chart' },
-        view.rows,
-        numericMetrics,
-      ).length > 0,
-    [view, ran, chart, numericMetrics],
+      viewRefusals({ ...ran, chart, layout: 'chart' }, view).length > 0,
+    [view, ran, chart],
   );
   const drawable = fitting && !refused;
   // Shaped as the runtime shaped it (`projectAnalysis`): day buckets stepped
@@ -331,10 +304,21 @@ export function useAnalysisResult(
               askedAt,
               definition,
               numericMetrics,
+              overlapping,
             ),
           )
         : undefined,
-    [view, ran, chart, drawable, timeZone, askedAt, definition, numericMetrics],
+    [
+      view,
+      ran,
+      chart,
+      drawable,
+      timeZone,
+      askedAt,
+      definition,
+      numericMetrics,
+      overlapping,
+    ],
   );
   // A refused share of a whole stays the chart picked: its options — the
   // stack, the 100% box, the value — are how it is put right, and the
@@ -366,8 +350,8 @@ export function useAnalysisResult(
     ran !== undefined &&
     analysis.layout === 'chart' &&
     drawable &&
-    foldsSplit({ ...ran, chart }, view.rows) &&
-    (!foldsSplit(ran, view.rows) ||
+    foldsSplit({ ...ran, chart }, view.rows, overlapping) &&
+    (!foldsSplit(ran, view.rows, overlapping) ||
       ran.chart.cartesian?.x !== chart.cartesian?.x);
   // And so does a chart that asks the source for a hidden metric the rows
   // that ran lack — a line Wow computes (D87–D88), a card's same period a
@@ -485,8 +469,10 @@ function chartShapeContext(
   askedAt: number | undefined,
   definition: DataViewDefinition | undefined,
   numericMetrics: readonly string[],
+  overlapping: ReadonlySet<string>,
 ) {
   return {
+    overlapping,
     ...(timeZone === undefined ? {} : { timeZone }),
     ...(askedAt === undefined ? {} : { now: new Date(askedAt) }),
     cutShort: view.truncated || view.atLimit !== undefined,
@@ -515,25 +501,6 @@ function repair(
     analysis.setChartType(next);
   }
   if (!analysis.pending) analysis.submit();
-}
-
-/**
- * The dimensions, by alias, whose field the definition declares the steps of
- * one process (`AggregationFieldCapability.steps`): a funnel is offered as
- * fitting over these alone.
- */
-function stepsOf(
-  groups: readonly AnalysisGroup[],
-  fields: readonly AnalysisFieldOption[],
-): ReadonlySet<string> {
-  const declared = new Set(
-    fields.filter(field => field.steps).map(field => field.field),
-  );
-  return new Set(
-    groups
-      .filter(group => declared.has(group.field ?? ''))
-      .map(group => group.alias),
-  );
 }
 
 /**

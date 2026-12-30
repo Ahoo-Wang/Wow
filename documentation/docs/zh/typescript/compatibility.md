@@ -323,6 +323,7 @@ pnpm add -D --save-exact @ahoo-wang/wow-generator
 | `CalendarData` | interface | `@ahoo-wang/wow-view-engine` |
 | `CandlestickData` | interface | `@ahoo-wang/wow-view-engine` |
 | `CartesianData` | interface | `@ahoo-wang/wow-view-engine` |
+| `CartesianData.splitOverlapping` | property | `@ahoo-wang/wow-view-engine` |
 | `ChartData` | type | `@ahoo-wang/wow-view-engine` |
 | `ChartFit` | interface | `@ahoo-wang/wow-view-engine` |
 | `ChartUnfit` | type | `@ahoo-wang/wow-view-engine` |
@@ -349,6 +350,8 @@ pnpm add -D --save-exact @ahoo-wang/wow-generator
 | `DefineViewOptions` | interface | `@ahoo-wang/wow-view-engine` |
 | `DefineViewSpec` | interface | `@ahoo-wang/wow-view-engine` |
 | `DefinitionLookup` | type | `@ahoo-wang/wow-view-engine` |
+| `DefinitionNarrowing.nonNull` | property | `@ahoo-wang/wow-view-engine` |
+| `DefinitionNarrowing.presenceDenied` | property | `@ahoo-wang/wow-view-engine` |
 | `DefinitionNarrowing.withheld` | property | `@ahoo-wang/wow-view-engine` |
 | `DrillContext` | interface | `@ahoo-wang/wow-view-engine` |
 | `Dropped` | interface | `@ahoo-wang/wow-view-engine` |
@@ -373,6 +376,7 @@ pnpm add -D --save-exact @ahoo-wang/wow-generator
 | `HttpResponseLike` | interface | `@ahoo-wang/wow-view-engine` |
 | `invalidateDatasetDirectoryCache` | function | `@ahoo-wang/wow-view-engine` |
 | `isActionInputError` | function | `@ahoo-wang/wow-view-engine` |
+| `isBlankFilter` | function | `@ahoo-wang/wow-view-engine` |
 | `isExportCancelledError` | function | `@ahoo-wang/wow-view-engine` |
 | `isRecordRuntime` | function | `@ahoo-wang/wow-view-engine` |
 | `isReferenceLabelTimeoutError` | function | `@ahoo-wang/wow-view-engine` |

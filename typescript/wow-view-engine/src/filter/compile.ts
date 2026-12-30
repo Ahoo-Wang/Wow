@@ -117,20 +117,25 @@ export function compileFilter(
 
 /**
  * Matches records holding an amount (`IS_NOT_NULL`) yet no currency
- * (`IS_NULL`), intersected with `predicate` when present (#10776). Flattens
- * an `AND` predicate so it adds two leaves rather than a nested group.
+ * (`IS_NULL`), intersected with `predicate` when present (#10776). An amount
+ * a formula computes is held where every field it reads is (`amount` as a
+ * list): a record lacking one adds nothing, whatever its currency. A field
+ * that is never empty is left out of the list, as its source refuses the
+ * check; the currency's alone is then the whole filter. Flattens an `AND`
+ * predicate so it adds leaves rather than a nested group.
  */
 export function missingCurrencyFilter(
-  amount: string,
+  amount: string | readonly string[],
   currency: string,
   predicate?: FilterExpression,
 ): FilterExpression {
+  const held = typeof amount === 'string' ? [amount] : amount;
   const checks: FilterExpression[] = [
-    filter.isNotNull(amount),
+    ...held.map(field => filter.isNotNull(field)),
     filter.isNull(currency),
   ];
   if (!predicate || predicate.op === FilterOperators.MATCH_ALL)
-    return filter.and(checks);
+    return checks.length === 1 ? checks[0] : filter.and(checks);
   if (predicate.op === FilterOperators.AND)
     return filter.and([...checks, ...predicate.operands]);
   return filter.and([...checks, predicate]);

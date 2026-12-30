@@ -49,8 +49,10 @@ import {
   companionAliases,
   currenciesAcross,
   derivedOperands,
+  heldCurrency,
   metricCurrencyReading,
 } from './currency.js';
+import { rowLike } from './derivedMoney.js';
 
 /**
  * Registers per-datum currencies beside a shaped `MetricCardData`: the
@@ -64,29 +66,31 @@ export function withMetricCurrencies(
   buckets: readonly RecordData[],
   measured: RowReader,
 ): MetricCardData {
-  const headlineCode =
-    data.value === null
-      ? undefined
-      : amountCurrency(spec.metric, config, headline);
-  const compareCode =
-    spec.compare && data.compare?.value !== null
-      ? amountCurrency(spec.compare.metric, config, headline)
-      : undefined;
-  const trendCodes = spec.trend
-    ? buckets.map(bucket =>
-        orNull(measured(bucket, spec.metric)) === null
-          ? undefined
-          : amountCurrency(spec.metric, config, bucket),
-      )
-    : undefined;
-  const scaleCodes = [headlineCode, ...(trendCodes ?? [])];
-  if (hasAnyCurrency([...scaleCodes, compareCode])) {
+  const codes = (codeOf: typeof heldCurrency) => ({
+    headline:
+      data.value === null ? undefined : codeOf(spec.metric, config, headline),
+    compare:
+      spec.compare && data.compare?.value !== null
+        ? codeOf(spec.compare.metric, config, headline)
+        : undefined,
+    trend: spec.trend
+      ? buckets.map(bucket =>
+          orNull(measured(bucket, spec.metric)) === null
+            ? undefined
+            : codeOf(spec.metric, config, bucket),
+        )
+      : undefined,
+  });
+  const held = codes(heldCurrency);
+  const onScale = [held.headline, ...(held.trend ?? [])];
+  if (hasAnyCurrency([...onScale, held.compare])) {
+    const { headline: code, compare, trend } = codes(amountCurrency);
     registerChartCurrencies(data, {
       type: 'metric',
-      ...(headlineCode === undefined ? {} : { headline: headlineCode }),
-      ...(compareCode === undefined ? {} : { compare: compareCode }),
-      ...(trendCodes === undefined ? {} : { trend: trendCodes }),
-      mixed: hasDistinctCurrencies(scaleCodes),
+      ...(code === undefined ? {} : { headline: code }),
+      ...(compare === undefined ? {} : { compare }),
+      ...(trend === undefined ? {} : { trend }),
+      mixed: hasDistinctCurrencies(onScale),
     });
   }
   return data;
@@ -155,7 +159,7 @@ export function summed(
   outAt: (row: RecordData) => readonly string[],
   numericMetrics?: Iterable<string>,
 ): RecordData {
-  const row: RecordData = {};
+  const row = rowLike(rows[0]);
   const exactAliases = new Set<string>();
   const read = rowReader(config, numericMetrics);
   const direct = metricReader(config, numericMetrics);
@@ -205,6 +209,11 @@ export function summed(
     ) {
       // Computed from operands in different currencies — dollars less yen
       // — it is no amount, as a row the source answered is not (`settleRow`).
+      // Nor is it over a bucket the projection found to be none: a currency
+      // no companion tells is beside no sum either (`tellCurrencies`).
+      const own = companionAliases(metric.alias);
+      if (rows.some(bucket => companionReading(bucket, own)?.type === 'mixed'))
+        row[own.count] = 2;
       if (
         metricCurrencyReading(metric, byAlias, row)?.type === 'mixed' ||
         joinCurrencies(
@@ -324,15 +333,15 @@ function evaluate(
   }
 }
 
-/** Whether metrics `a` and `b` on `row` are amounts in different currencies. */
+/** Whether metrics `a` and `b` on `row` are money in different currencies. */
 export function apartIn(
   config: Pick<AnalysisViewConfig, 'metrics'>,
   row: RecordData,
   a: string,
   b: string,
 ): boolean {
-  const one = amountCurrency(a, config, row);
-  const other = amountCurrency(b, config, row);
+  const one = heldCurrency(a, config, row);
+  const other = heldCurrency(b, config, row);
   return one !== undefined && other !== undefined && one !== other;
 }
 

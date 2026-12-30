@@ -24,12 +24,14 @@ import {
   group,
   measure,
   metric,
+  part,
   type ChartContext,
 } from './chartRefs.js';
 import { FIVE_NUMBER_SLOTS, isFiveNumberSet } from './boxplot.js';
 import { isPercentStacked, stacks } from './chartOptions.js';
 import { referenceIssues } from './validateReferences.js';
 import { isAdditiveMetric, readsOffSums } from './additive.js';
+import { overlapIssue } from './overlap.js';
 
 /**
  * The rules of each family the D41 levels and time charts do not cover
@@ -182,6 +184,15 @@ export function cartesianIssues(
           },
         ),
       );
+    // Nor are a split's segments parts of a sum where its groups overlap. A
+    // warning: the query runs, and its table is drawn (`overlapRefusals`).
+    else if (
+      spec.splitBy !== undefined &&
+      context.overlapping.has(spec.splitBy)
+    )
+      issues.push(
+        overlapIssue(spec.splitBy, [...path, 'percentStack'], 'warning'),
+      );
   }
 
   issues.push(...referenceIssues(spec, path, config, context));
@@ -211,9 +222,9 @@ export function pieIssues(context: ChartContext): Issue[] {
   const path: IssuePath = [...context.path, 'pie'];
   // A slice is a share of the whole, and the merged 「其他」 the sum of the
   // slices it swallowed: both only mean something for a metric that adds up
-  // (D33 Q56, settling Q9).
+  // (D33 Q56, settling Q9), over groups that do too (`part`).
   const issues = [
-    ...group(context, spec.category, [...path, 'category']),
+    ...part(context, spec.category, [...path, 'category']),
     ...summed(
       context,
       spec.value,
@@ -346,7 +357,7 @@ export function waterfallIssues(context: ChartContext): Issue[] {
   if (!spec) return [];
   const path: IssuePath = [...context.path, 'waterfall'];
   return [
-    ...group(context, spec.x, [...path, 'x']),
+    ...part(context, spec.x, [...path, 'x']),
     ...summed(
       context,
       spec.value,
@@ -362,7 +373,7 @@ export function treemapIssues(context: ChartContext): Issue[] {
   if (!spec) return [];
   const path: IssuePath = [...context.path, 'treemap'];
   const issues = [
-    ...group(context, spec.category, [...path, 'category']),
+    ...part(context, spec.category, [...path, 'category']),
     ...summed(
       context,
       spec.value,
@@ -371,7 +382,7 @@ export function treemapIssues(context: ChartContext): Issue[] {
     ),
   ];
   if (spec.parent !== undefined) {
-    issues.push(...group(context, spec.parent, [...path, 'parent']));
+    issues.push(...part(context, spec.parent, [...path, 'parent']));
     if (spec.parent === spec.category)
       issues.push(issue('chart.treemap.same-levels', [...path, 'parent']));
   }
@@ -422,6 +433,12 @@ export function funnelIssues(
       issue('chart.funnel.stages-need-category', [...path, 'category']),
     );
   issues.push(...counted(context, stages.value, [...path, 'value']));
+  // "Reached at least here" adds up every later stage, and stages that
+  // overlap count one record in several of them (`overlapRefusals`).
+  if (stages.cumulative === true && context.overlapping.has(stages.category))
+    issues.push(
+      overlapIssue(stages.category, [...path, 'cumulative'], 'warning'),
+    );
   if (stages.order.length < 2)
     issues.push(issue('chart.funnel.too-few-stages', [...path, 'order']));
   if (new Set(stages.order).size !== stages.order.length)
@@ -474,6 +491,8 @@ export function cardIssues(
         alias: dateGroups[0].alias,
       }),
     );
+  // The headline adds the buckets up where the whole was not asked for.
+  else issues.push(...part(context, spec.trend.x, [...path, 'trend', 'x']));
 
   // Read as the whole, the headline over a trend is the totals row when that
   // query ran, and otherwise the sum of the buckets — which only means

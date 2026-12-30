@@ -261,6 +261,8 @@ describe('useRecordExport runs', () => {
         extent: 'selected',
         rows: 1,
         capped: false,
+        // As fresh as the result the rows were picked from.
+        freshness: 'current',
       }),
     );
   });
@@ -293,6 +295,8 @@ describe('useRecordExport runs', () => {
         rows: 5,
         capped: false,
         total: 5,
+        // This source says nothing of how fresh its pages are.
+        freshness: 'unknown',
       }),
     );
     expect(result.current.exporter.running).toBeNull();
@@ -367,6 +371,7 @@ describe('useRecordExport limits and failures', () => {
         rows: 10,
         capped: true,
         total: 40,
+        freshness: 'unknown',
       }),
     );
     expect(result.current.exporter.error).toBeNull();

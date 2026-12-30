@@ -191,6 +191,7 @@ interface AnalysisColumnView {
     numeric?: FieldNumeric;
     // (undocumented)
     options?: readonly FieldOption[];
+    overlapping?: true;
     remote?: string;
     // (undocumented)
     role: 'group' | 'metric';
@@ -640,6 +641,7 @@ interface CartesianData {
     extremes?: SeriesExtremes;
     gaps?: CartesianGap[];
     hidesGroups?: true;
+    overlapping?: true;
     partial?: unknown[];
     points: {
         x: unknown;
@@ -654,6 +656,7 @@ interface CartesianData {
         value?: unknown;
         other?: true;
     }[];
+    splitOverlapping?: true;
     timeline?: true;
     // (undocumented)
     type: 'cartesian';
@@ -1220,6 +1223,8 @@ type DefinitionFor<C extends ViewConfig> = C extends DashboardViewConfig ? Dashb
 interface DefinitionNarrowing {
     // (undocumented)
     findings: readonly Issue[];
+    nonNull?: readonly string[];
+    presenceDenied?: readonly string[];
     renamed?: Readonly<Record<string, string>>;
     version: string;
     withheld?: readonly string[];
@@ -1332,6 +1337,7 @@ type EpochTimeUnit = `${typeof TimeUnit.MILLISECONDS | typeof TimeUnit.SECONDS}`
 interface ExportedRows {
     capped: boolean;
     changed?: boolean;
+    freshness?: ReadFreshness;
     // (undocumented)
     rows: RecordData[];
     total?: number;
@@ -2364,6 +2370,7 @@ type PendingFieldOptions = {
 interface PieData {
     notAboveZero?: number;
     omitted?: number;
+    overlapping?: true;
     // (undocumented)
     slices: PieSlice[];
     // (undocumented)
@@ -2705,7 +2712,7 @@ interface RecordViewConfig extends DataViewConfigBase {
 // @public
 interface RecordViewRuntime<P extends RecordPagingMode = RecordPagingMode> extends ViewRuntime<RecordViewConfig> {
     exportRows(options?: ExportRowsOptions): Promise<ExportedRows>;
-    fetchRecord(key: RecordKey, options?: ReadOptions): Promise<RecordData | null>;
+    fetchRecord(key: RecordKey, options?: SourceOptions): Promise<RecordData | null>;
     loadLane(laneId: string): void;
     // (undocumented)
     page(target: RecordPageTarget<P>): void;

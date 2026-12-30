@@ -15,6 +15,7 @@ import { describe, expect, it, vi } from 'vitest';
 import {
   MemoryViewStore,
   ViewEngine,
+  ViewStoreError,
   type ViewInstance,
   type ViewPermissions,
   type ViewStore,
@@ -69,49 +70,94 @@ const shared = (
 });
 
 describe('forgetCaller with view_manage', () => {
-  it('copies no view the assistant opened for the last caller', async () => {
-    const store = new MemoryViewStore({
-      instances: [shared('view')],
-      permissions: ADMIN,
-    });
-    const engine = new ViewEngine({
-      resources: [{ definition: ordersDefinition(), source: testSource() }],
-      store,
-    });
-    const go = deferred<void>();
-    const get = store.get.bind(store);
-    const read = vi.spyOn(store, 'get').mockImplementation(async (...args) => {
-      await go.promise;
-      return get(...args);
-    });
-    const create = vi.spyOn(store, 'create');
-    const told = expect(
-      executeManageAction(
-        {
-          action: 'duplicate',
-          targetId: null,
-          view: {
-            id: 'view',
-            title: 'view',
-            scope: 'shared',
-            definitionId: 'orders',
-            revision: '1',
+  it.each<{
+    what: string;
+    /** What happens while the view to copy is being opened. */
+    during(engine: ViewEngine, abort: AbortController): void;
+    /** What the store answers the read with, where it does not find the view. */
+    fails?: Error;
+    told: object;
+  }>([
+    {
+      what: 'opened for the last caller',
+      during: engine => engine.forgetCaller(),
+      told: { issue: { code: 'view.write.caller-changed' } },
+    },
+    {
+      what: 'whose call was aborted',
+      during: (_engine, abort) => abort.abort(),
+      told: { name: 'AbortError' },
+    },
+    {
+      what: 'whose call was aborted before the caller changed',
+      during: (engine, abort) => {
+        abort.abort();
+        engine.forgetCaller();
+      },
+      told: { name: 'AbortError' },
+    },
+    {
+      what: 'over an engine that was disposed',
+      during: engine => engine.dispose(),
+      told: { name: 'AbortError' },
+    },
+    {
+      what: 'the store does not give',
+      during: () => {},
+      fails: new ViewStoreError('UNAVAILABLE', 'gone'),
+      told: { name: 'ViewStoreError', code: 'UNAVAILABLE' },
+    },
+  ])(
+    'copies no view $what, and says so',
+    async ({ during, fails, told: expected }) => {
+      const store = new MemoryViewStore({
+        instances: [shared('view')],
+        permissions: ADMIN,
+      });
+      const engine = new ViewEngine({
+        resources: [{ definition: ordersDefinition(), source: testSource() }],
+        store,
+      });
+      const go = deferred<void>();
+      const get = store.get.bind(store);
+      const read = vi
+        .spyOn(store, 'get')
+        .mockImplementation(async (...args) => {
+          const found = await get(...args);
+          await go.promise;
+          if (fails) throw fails;
+          return found;
+        });
+      const create = vi.spyOn(store, 'create');
+      const abort = new AbortController();
+      const told = expect(
+        executeManageAction(
+          {
+            action: 'duplicate',
+            targetId: null,
+            view: {
+              id: 'view',
+              title: 'view',
+              scope: 'shared',
+              definitionId: 'orders',
+              revision: '1',
+            },
+            newTitle: 'view (Copy)',
+            audience: 'personal',
           },
-          newTitle: 'view (Copy)',
-          audience: 'personal',
-        },
-        undefined,
-        engine,
-        new AbortController().signal,
-      ),
-    ).rejects.toMatchObject({ issue: { code: 'view.write.caller-changed' } });
-    await vi.waitFor(() => expect(read).toHaveBeenCalled());
-    engine.forgetCaller();
-    go.resolve();
-    await told;
-    expect(create).not.toHaveBeenCalled();
-    expect(engine.openRuntimes()).toEqual([]);
-  });
+          undefined,
+          engine,
+          abort.signal,
+        ),
+      ).rejects.toMatchObject(expected);
+      await vi.waitFor(() => expect(read).toHaveBeenCalled());
+      during(engine, abort);
+      go.resolve();
+      await told;
+      expect(create).not.toHaveBeenCalled();
+      expect(engine.openRuntimes()).toEqual([]);
+    },
+  );
 
   const CALLS: ToolJsonObject[] = [
     { action: 'rename', instanceId: 'view', title: 'Alice’s' },

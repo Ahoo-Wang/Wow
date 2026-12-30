@@ -31,6 +31,7 @@ import type {
   ViewStore,
 } from '../store/ViewStore.js';
 import { requireReadable, requireTitle } from './commandChecks.js';
+import { readFor } from './lifetime.js';
 import type { PermissionGuard } from './permissions.js';
 import type { ManagedViewRuntime } from './viewRuntimeTypes.js';
 import { ViewCommandError, type WritePayload } from './write.js';
@@ -47,6 +48,8 @@ export interface InstanceWritesHost {
   holders(id: string): ManagedViewRuntime[];
   /** The instance as the last list read it. */
   listed(id: string): ViewInstanceSummary | undefined;
+  /** One view whole, code-declared or stored (`ViewOpening.readInstance`). */
+  readInstance(id: string): Promise<ViewInstance>;
   /** The views a definition declares in code; none for one not registered. */
   declared(definitionId: string): ViewInstance[];
   maxDashboardPanels: number;
@@ -65,7 +68,11 @@ export class InstanceWrites {
   async rename(id: string, title: string): Promise<ViewInstance> {
     const dispatch = this.host.ledger.begin();
     title = requireTitle(title);
-    const { revision, runtime } = await this.locate(id, 'rename');
+    const { revision, runtime } = await this.locate(
+      id,
+      'rename',
+      dispatch.stillCalling,
+    );
     const payload: WritePayload = { action: 'rename', id, revision, title };
     return (await dispatch(payload, runtime)) as ViewInstance;
   }
@@ -81,9 +88,13 @@ export class InstanceWrites {
     const { revision, scope, runtime } = await this.locate(
       id,
       'changeAudience',
+      dispatch.stillCalling,
     );
     if (audienceOf(scope) === audience)
-      return runtime?.getSnapshot().saved ?? store.get(id);
+      return (
+        runtime?.getSnapshot().saved ??
+        (await readFor(dispatch.stillCalling, store.get(id)))
+      );
     const payload: WritePayload = {
       action: 'changeAudience',
       id,
@@ -95,7 +106,11 @@ export class InstanceWrites {
 
   async delete(id: string): Promise<void> {
     const dispatch = this.host.ledger.begin();
-    const { definitionId, revision, runtime } = await this.locate(id, 'delete');
+    const { definitionId, revision, runtime } = await this.locate(
+      id,
+      'delete',
+      dispatch.stillCalling,
+    );
     const payload: WritePayload = {
       action: 'delete',
       id,
@@ -118,6 +133,7 @@ export class InstanceWrites {
     const { revision, definitionId, scope, runtime } = await this.locate(
       boardId,
       'save',
+      dispatch.stillCalling,
     );
     if (this.host.definition(definitionId).kind !== 'dashboard')
       throw new ViewCommandError(issue('view.addToDashboard.not-board', []));
@@ -126,8 +142,15 @@ export class InstanceWrites {
     const holders = this.host.holders(boardId);
     if (holders.some(holder => holder.getSnapshot().dirty))
       throw new ViewCommandError(issue('view.addToDashboard.unsaved', []));
-    const board = runtime?.getSnapshot().saved ?? (await store.get(boardId));
-    const view = await store.get(instanceId);
+    const board =
+      runtime?.getSnapshot().saved ??
+      (await readFor(dispatch.stillCalling, store.get(boardId)));
+    // The board is a stored one (`locate`); what goes on it may be declared
+    // in code, which no store holds.
+    const view = await readFor(
+      dispatch.stillCalling,
+      this.host.readInstance(instanceId),
+    );
     // A board saved and not opened, or opened and refused by its admission,
     // is read as it was stored (#7897).
     const added = addPanel(
@@ -218,11 +241,13 @@ export class InstanceWrites {
    * What a command needs about an instance it was given only the id of: the
    * revision to write against, the definition whose list it belongs to, and
    * the open view it came through, from an open view, the last list, or the
-   * store — and this reader's right to `action` it.
+   * store — and this reader's right to `action` it, asked only while the
+   * command is still theirs (`stillCalling`, see `WriteLedger.begin`).
    */
   private async locate(
     id: string,
     action: keyof InstancePermissions,
+    stillCalling: () => void,
   ): Promise<{
     revision: string;
     definitionId: string;
@@ -234,7 +259,10 @@ export class InstanceWrites {
       throw new ViewCommandError(
         issue('view.system.read-only', [], { action }),
       );
-    const { summary, runtime } = await this.found(id, {});
+    const { summary, runtime } = await readFor(
+      stillCalling,
+      this.found(id, {}),
+    );
     this.host.guard.requireInstance(summary, action);
     return {
       revision: summary.revision,

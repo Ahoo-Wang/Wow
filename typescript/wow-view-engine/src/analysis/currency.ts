@@ -18,7 +18,6 @@ import {
   type FilterExpression,
 } from '@ahoo-wang/wow-client/dsl';
 import {
-  currencyPathOf,
   type AnalysisDerivedExpression,
   type AnalysisMetric,
   type AnalysisViewConfig,
@@ -41,27 +40,37 @@ import { issue, missingCurrencyFilter } from '../filter/index.js';
 import { analysisScope, relativeName } from './capability.js';
 import { derivedRefs } from './additive.js';
 import { measuresExactText } from './chartRows.js';
-import { metricFieldOf, metricFunctionOf } from './metricFormat.js';
+import { currencyNames, metricsMoney, powerOn } from './derivedMoney.js';
+import {
+  isAmount,
+  isCrossed,
+  missingCurrencyCheck,
+  NEVER,
+  PLAIN,
+  powerAfter,
+  rowMoneyOf,
+  type CurrencyPower,
+  type MissingCurrencyCheck,
+} from './formulaMoney.js';
 
 /**
- * The three metrics asked beside a metric of money whose currency each record
+ * The metrics asked beside a metric of money whose currency each record
  * holds, so its answer can say whose money it is (capabilities.md 21, #10776):
  * how many currencies the records behind each row hold (`count`, a
  * `DISTINCT_COUNT` of the currency field), one of them (`code`, an `ANY`),
- * and how many records hold an amount without a currency (`missing`, a
- * `COUNT`). One currency with zero uncurrencied amounts is that currency;
- * more than one means the row's sum adds unlike amounts, and it is not shown
- * as a number at all; one currency alongside an uncurrencied amount leaves
- * the currency unknown.
+ * and, where a record may lack one (`checkMissing`), how many records hold
+ * an amount without a currency (`missing`, a `COUNT`). One currency with
+ * zero uncurrencied amounts is that currency; more than one means the row's
+ * sum adds unlike amounts, and it is not shown as a number at all; one
+ * currency alongside an uncurrencied amount leaves the currency unknown.
  *
  * They carry the metric's own condition, so a conditioned metric is told
- * about the records it counted, not the whole group.
+ * about the records it counted, not the whole group. How many times over the
+ * metric is in that currency (`CurrencyPower`) is said beside them.
  */
-interface CurrencyCompanion {
+interface CurrencyCompanion extends MissingCurrencyCheck, CurrencyPower {
   /** The metric it tells about. */
   metric: string;
-  /** The amount field, as the config spells a field. */
-  amount: string;
   /** The currency field, as the config spells a field. */
   field: string;
   /** Alias of the `ANY` of the currency field. */
@@ -84,18 +93,22 @@ export function companionAliases(alias: string): {
 /**
  * The metrics of a config that are money in a currency each record holds,
  * with what tells their currency. A metric is one when its value is in the
- * field's unit — a sum, an average, a smallest or largest, a percentile, a
- * value of one record — of a field whose `numeric` is row-currency money and
- * whose author declared no format of their own. A count, a distinct count
- * or a formula is in no one's currency.
+ * unit of what it reads — a sum, an average, a smallest or largest, a
+ * percentile, a value of one record — and that is a field whose `numeric` is
+ * row-currency money and whose author declared no format of their own, or a
+ * formula over such a field (`rowMoneyOf`). A count or a distinct count is
+ * in no one's currency, and neither is a ratio of two amounts in one.
  *
- * Companions are asked only where the source can answer all three: `COUNT`,
- * and on the currency field both `DISTINCT_COUNT` and `ANY` in this scope,
+ * Companions are asked only where the source can answer them all: on the
+ * currency field both `DISTINCT_COUNT` and `ANY` in this scope, and the
+ * `COUNT` a currency that may be empty asks for (`missingCurrencyCheck`),
  * and the metrics fit both the capability's `maxMetrics` and Wow's own
  * `MAX_METRICS` with them (after any per-group top-N rank metric). Where it
  * cannot, the metric is listed in `unchecked`: its currency cannot be told,
  * and a reader is told so rather than shown a sum that may add yen to
- * dollars or stamp an uncurrencied amount with another's currency.
+ * dollars or stamp an uncurrencied amount with another's currency. A formula
+ * that combines two currencies within one record is listed there too: there
+ * is no one currency to ask about (`currencyIssues` says which they are).
  */
 export function currencyCompanions(
   definition: DataViewDefinition,
@@ -105,16 +118,6 @@ export function currencyCompanions(
   const capability = definition.analysis;
   if (!capability) return { companions: [], unchecked: [] };
   const scope = analysisScope(definition, capability, config);
-  const found: { metric: AnalysisMetric; amount: string; field: string }[] = [];
-  for (const metric of config.metrics) {
-    if (!carriesCurrency(metric)) continue;
-    const name = metricFieldOf(metric);
-    if (name === undefined) continue;
-    const field = scope.fields.get(name);
-    const currency = field && currencyPathOf(field, name);
-    if (currency !== undefined)
-      found.push({ metric, amount: name, field: currency });
-  }
   const ceiling = Math.min(
     capability.limits?.maxMetrics ?? Number.POSITIVE_INFINITY,
     AGGREGATION_LIMITS.MAX_METRICS,
@@ -122,21 +125,31 @@ export function currencyCompanions(
   const room = ceiling - config.metrics.length - (config.top ? 1 : 0);
   const companions: CurrencyCompanion[] = [];
   const unchecked: string[] = [];
-  for (const { metric, amount, field } of found) {
+  let used = 0;
+  for (const metric of config.metrics) {
+    const money = rowMoneyOf(metric, scope.fields);
+    if (money?.crossed) unchecked.push(metric.alias);
+    if (!money || money.crossed) continue;
+    const [field] = money.currencies;
     const aggregation = scope.aggregations.get(field);
-    const answerable =
-      capability.count === true &&
+    const check = missingCurrencyCheck(definition, scope, money);
+    const slots = check?.checkMissing ? 3 : 2;
+    if (
+      check &&
       aggregation?.any === true &&
       aggregation.distinctCount === true &&
-      (companions.length + 1) * 3 <= room;
-    if (answerable)
+      used + slots <= room
+    ) {
+      used += slots;
       companions.push({
         metric: metric.alias,
-        amount,
+        ...check,
         field,
+        low: money.low,
+        high: money.high,
         ...companionAliases(metric.alias),
       });
-    else unchecked.push(metric.alias);
+    } else unchecked.push(metric.alias);
   }
   return { companions, unchecked };
 }
@@ -158,23 +171,12 @@ export function checkedMoney(
   );
 }
 
-/** Whether a metric's value is in its field's unit, and so in its currency. */
-function carriesCurrency(metric: AnalysisMetric): boolean {
-  switch (metricFunctionOf(metric)) {
-    case AggregationMetricTypes.COUNT:
-    case AggregationMetricTypes.DISTINCT_COUNT:
-    case AggregationMetricTypes.DERIVED:
-      return false;
-    default:
-      return true;
-  }
-}
-
 /**
  * The companions of a config, compiled as metrics the query asks beside its
- * own: the currency field's `DISTINCT_COUNT` and `ANY`, plus a `COUNT` of
- * records holding an amount and no currency (`missingCurrencyFilter`), each
- * carrying the metric's own condition.
+ * own: the currency field's `DISTINCT_COUNT` and `ANY`, plus, where it may
+ * be empty (`checkMissing`), a `COUNT` of records holding an amount and no
+ * currency (`missingCurrencyFilter`), each carrying the metric's own
+ * condition.
  */
 export function compileCompanionMetrics(
   config: Pick<AnalysisViewConfig, 'metrics'>,
@@ -190,18 +192,20 @@ export function compileCompanionMetrics(
     const predicate = tree ? compileTree(tree) : undefined;
     const options = predicate === undefined ? {} : { filter: predicate };
     const currency = relativeName(companion.field, prefix);
-    const amount = relativeName(companion.amount, prefix);
-    return [
+    const told: AggregationMetric[] = [
       aggregation.distinctCount(
         aggregation.field(currency),
         companion.count,
         options,
       ),
       aggregation.any(currency, companion.code, options),
-      aggregation.count(companion.missing, {
-        filter: missingCurrencyFilter(amount, currency, predicate),
-      }),
     ];
+    if (!companion.checkMissing) return told;
+    const held = companion.nullableOperands.map(name =>
+      relativeName(name, prefix),
+    );
+    const missing = missingCurrencyFilter(held, currency, predicate);
+    return [...told, aggregation.count(companion.missing, { filter: missing })];
   });
 }
 
@@ -250,20 +254,23 @@ export function currencyUnseen(
   );
 }
 
+/** A plain number, or one in a currency as many times over as its powers say. */
 type ExpressionUnit =
   | { kind: 'pure' }
-  | {
+  | ({
       kind: 'amount';
       reading: CurrencyReading | undefined;
       readings: readonly CurrencyReading[];
-    };
+    } & CurrencyPower);
 
 /**
  * The currency readings of `metric` on `row`, following its expression
  * (D532 ③, #8024): `reading` is the strict single-row reading
  * (`mixed > unknown > one`), while `readings` collects each surviving amount
  * operand's known currency so cross-row checks still catch one operand
- * crossing currencies beside an unread sibling.
+ * crossing currencies beside an unread sibling. A derived metric computed
+ * with a currency no companion tells — a fixed one, a formula across two —
+ * reads what the projection wrote beside it (`tellCurrencies`).
  */
 export function metricCurrencyUnit(
   metric: AnalysisMetric,
@@ -294,16 +301,17 @@ function metricUnit(
   row: RecordData | undefined,
   seen: ReadonlySet<string>,
 ): ExpressionUnit {
-  if (metric.type !== AggregationMetricTypes.DERIVED) {
-    const companion = companionAliases(metric.alias);
-    if (row === undefined || !(companion.count in row)) return { kind: 'pure' };
+  const companion = companionAliases(metric.alias);
+  if (row !== undefined && companion.count in row) {
     const reading = companionReading(row, companion);
     return {
       kind: 'amount',
+      ...powerOn(row, metric),
       reading,
       readings: reading === undefined ? [] : [reading],
     };
   }
+  if (metric.type !== AggregationMetricTypes.DERIVED) return { kind: 'pure' };
   const inside = new Set(seen).add(metric.alias);
   return expressionUnit(metric.expression, byAlias, row, inside);
 }
@@ -323,61 +331,19 @@ function expressionUnit(
   if (node.type !== DerivedExpressionTypes.BINARY) return { kind: 'pure' };
   const left = expressionUnit(node.left, byAlias, row, seen);
   const right = expressionUnit(node.right, byAlias, row, seen);
-  if (left.kind === 'pure' && right.kind === 'pure') return { kind: 'pure' };
-  if (left.kind === 'pure') return right;
   if (right.kind === 'pure') return left;
-  if (
-    node.operator === AggregationExpressionOperators.DIVIDE &&
-    left.reading?.type === 'one' &&
-    right.reading?.type === 'one' &&
-    left.reading.code === right.reading.code
-  )
+  if (left.kind === 'pure')
+    return node.operator === AggregationExpressionOperators.DIVIDE
+      ? { ...right, ...powerAfter(node.operator, NEVER, right) }
+      : right;
+  const power = powerAfter(node.operator, left, right);
+  const reading = joinCurrencies([left.reading, right.reading]);
+  // Only a currency known to be the same one cancels, and only all of it: an
+  // amount squared over an amount is an amount still.
+  if (reading?.type === 'one' && power.low === 0 && power.high === 0)
     return { kind: 'pure' };
-  return {
-    kind: 'amount',
-    reading: joinCurrencies([left.reading, right.reading]),
-    readings: [...left.readings, ...right.readings],
-  };
-}
-
-/**
- * Whether `metric`'s expression yields an amount in its operands' currency
- * (D532 ③, #8024), given the set of non-derived metrics that carry row money:
- * a ratio of two amounts is a pure number, while amounts added or subtracted,
- * scaled by a pure number, or combined in a way the engine cannot tell stay
- * amounts.
- */
-export function isMoneyExpression(
-  metric: AnalysisMetric,
-  byAlias: ReadonlyMap<string, AnalysisMetric>,
-  moneyMetrics: ReadonlySet<string>,
-  seen: ReadonlySet<string> = new Set(),
-): boolean {
-  if (metric.type !== AggregationMetricTypes.DERIVED)
-    return moneyMetrics.has(metric.alias);
-  const inside = new Set(seen).add(metric.alias);
-  return expressionIsMoney(metric.expression, byAlias, moneyMetrics, inside);
-}
-
-function expressionIsMoney(
-  node: AnalysisDerivedExpression | undefined,
-  byAlias: ReadonlyMap<string, AnalysisMetric>,
-  moneyMetrics: ReadonlySet<string>,
-  seen: ReadonlySet<string>,
-): boolean {
-  if (!node || typeof node !== 'object') return false;
-  if (node.type === DerivedExpressionTypes.METRIC_REF) {
-    const operand = byAlias.get(node.metric);
-    if (!operand || seen.has(node.metric)) return false;
-    return isMoneyExpression(operand, byAlias, moneyMetrics, seen);
-  }
-  if (node.type !== DerivedExpressionTypes.BINARY) return false;
-  const left = expressionIsMoney(node.left, byAlias, moneyMetrics, seen);
-  const right = expressionIsMoney(node.right, byAlias, moneyMetrics, seen);
-  if (!left && !right) return false;
-  if (node.operator === AggregationExpressionOperators.DIVIDE && left && right)
-    return false;
-  return true;
+  const readings = [...left.readings, ...right.readings];
+  return { kind: 'amount', ...power, reading, readings };
 }
 
 /**
@@ -411,21 +377,45 @@ export function currenciesAcross(
 }
 
 /**
- * The one currency `metric`'s amount on `row` is in — following its
- * expression for a derived metric (D532 ③) — or none: a pure number, several
- * currencies, or none anybody could read. What compares two amounts read off
- * different rows or metrics (a funnel's stages, a card's delta) asks it of
- * each.
+ * The one currency `metric`'s number on `row` is in, however many times over
+ * — following its expression for a derived metric (D532 ③) — or none: a pure
+ * number, several currencies, or none anybody could read. What compares two
+ * numbers read off different rows or metrics (a funnel's stages, a card's
+ * delta, marks on one scale) asks it of each: a variance of dollars and one
+ * of yen are no more alike than the amounts are.
+ */
+export function heldCurrency(
+  metric: string,
+  config: Pick<AnalysisViewConfig, 'metrics'>,
+  row: RecordData | undefined,
+): string | undefined {
+  return codeOn(metric, config, row, () => true);
+}
+
+/**
+ * The currency `metric`'s number on `row` is an amount in, so that it may be
+ * written in it: `heldCurrency`, and once over (`isAmount`).
  */
 export function amountCurrency(
   metric: string,
   config: Pick<AnalysisViewConfig, 'metrics'>,
   row: RecordData | undefined,
 ): string | undefined {
+  return codeOn(metric, config, row, isAmount);
+}
+
+function codeOn(
+  metric: string,
+  config: Pick<AnalysisViewConfig, 'metrics'>,
+  row: RecordData | undefined,
+  admits: (power: CurrencyPower) => boolean,
+): string | undefined {
   const byAlias = new Map(config.metrics.map(entry => [entry.alias, entry]));
   const entry = byAlias.get(metric);
-  const reading = entry && metricCurrencyReading(entry, byAlias, row);
-  return reading?.type === 'one' ? reading.code : undefined;
+  const unit = entry && metricUnit(entry, byAlias, row, new Set());
+  return unit?.kind === 'amount' && unit.reading?.type === 'one' && admits(unit)
+    ? unit.reading.code
+    : undefined;
 }
 
 /**
@@ -493,11 +483,12 @@ export function companionsReading(
 /**
  * The codes a result says about its money beside the rows
  * (`currencyIssues`): drawn beside the result they are about, with the offer
- * to group by the currency field.
+ * to group by the currency field where that would answer them.
  */
 export const CURRENCY_ISSUE_CODES: readonly string[] = [
   'analysis.result.mixed-currency',
   'analysis.metric.currency-unchecked',
+  'analysis.metric.currency-crossed',
 ];
 
 /**
@@ -509,6 +500,14 @@ export const CURRENCY_ISSUE_CODES: readonly string[] = [
  * `currencyField` a screen offers to group by), because grouping by it is
  * what separates the amounts. A result already grouped by it is in one
  * currency per row and says nothing: its companions tell each row's.
+ *
+ * A formula that combines two currencies within one record is said whatever
+ * the grouping (`analysis.metric.currency-crossed`), naming both (`field`
+ * and `otherCurrency`, a field or a fixed code) and offering nothing: no
+ * group of records makes a yen less a dollar an amount. So is a derived
+ * metric that combines two (`metricsMoney`), or reads one that does: a row
+ * known to hold both has no number (`settleRow`), one whose currency nobody
+ * could read has one nobody can vouch for.
  */
 export function currencyIssues(
   definition: DataViewDefinition,
@@ -547,25 +546,36 @@ export function currencyIssues(
       ),
     );
   }
-  const allUnchecked = [...unchecked, ...omitted];
   const capability = definition.analysis;
-  if (allUnchecked.length > 0 && capability) {
-    const scope = analysisScope(definition, capability, config);
-    for (const alias of allUnchecked) {
-      const metric = config.metrics[index.get(alias) ?? -1];
-      const name = metric && metricFieldOf(metric);
-      const field = name === undefined ? undefined : scope.fields.get(name);
-      const currency = field && name && currencyPathOf(field, name);
-      if (currency === undefined || grouped(currency)) continue;
+  if (!capability) return found;
+  const { fields } = analysisScope(definition, capability, config);
+  const money = metricsMoney(config.metrics, name => fields.get(name));
+  const derived = config.metrics
+    .filter(metric => metric.type === AggregationMetricTypes.DERIVED)
+    .map(metric => metric.alias)
+    .filter(alias => isCrossed(money.get(alias) ?? PLAIN));
+  for (const alias of [...unchecked, ...omitted, ...derived]) {
+    const at = ['metrics', index.get(alias) ?? 0];
+    const uses = money.get(alias) ?? PLAIN;
+    const [currency, other] = currencyNames(uses);
+    if (isCrossed(uses))
+      found.push(
+        issue(
+          'analysis.metric.currency-crossed',
+          at,
+          { metric: alias, field: currency, otherCurrency: other },
+          'warning',
+        ),
+      );
+    else if (currency !== undefined && !grouped(currency))
       found.push(
         issue(
           'analysis.metric.currency-unchecked',
-          ['metrics', index.get(alias) ?? 0],
+          at,
           { metric: alias, field: currency, currencyField: currency },
           'warning',
         ),
       );
-    }
   }
   return found;
 }

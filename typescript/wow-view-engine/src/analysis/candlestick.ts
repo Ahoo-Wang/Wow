@@ -27,7 +27,7 @@ import {
   registerChartCurrencies,
 } from './chartCurrencies.js';
 import { measure, measuredRows, type RowReader } from './chartRows.js';
-import { amountCurrency } from './currency.js';
+import { amountCurrency, heldCurrency } from './currency.js';
 import { freeAlias } from './freeAlias.js';
 import { forwardInTime } from './timeAxis.js';
 
@@ -324,20 +324,21 @@ export function shapeCandlestick(
   );
   const data: CandlestickData = { type: 'candlestick', candles, omitted };
   if (config) {
-    const candleCurrencies = drawn.map(({ row }) => {
-      const entry: Partial<Record<keyof Ohlc, string>> = {};
-      for (const slot of OHLC_SLOTS) {
-        const code = amountCurrency(spec[slot], config, row);
-        if (code !== undefined) entry[slot] = code;
-      }
-      return entry;
-    });
-    const allCodes = candleCurrencies.flatMap(entry => Object.values(entry));
-    if (hasAnyCurrency(allCodes)) {
+    const codes = (codeOf: typeof heldCurrency) =>
+      drawn.map(({ row }) => {
+        const entry: Partial<Record<keyof Ohlc, string>> = {};
+        for (const slot of OHLC_SLOTS) {
+          const code = codeOf(spec[slot], config, row);
+          if (code !== undefined) entry[slot] = code;
+        }
+        return entry;
+      });
+    const held = codes(heldCurrency).flatMap(entry => Object.values(entry));
+    if (hasAnyCurrency(held)) {
       registerChartCurrencies(data, {
         type: 'candlestick',
-        candles: candleCurrencies,
-        mixed: hasDistinctCurrencies(allCodes),
+        candles: codes(amountCurrency),
+        mixed: hasDistinctCurrencies(held),
       });
     }
   }

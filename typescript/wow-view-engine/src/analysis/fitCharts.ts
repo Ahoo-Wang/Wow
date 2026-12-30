@@ -28,6 +28,7 @@ import { ohlcSets } from './candlestick.js';
 import { familyOf, type ChartUnfit, type ShapeFacts } from './chartFamilies.js';
 import { stageValues } from './chartOptions.js';
 import { isAdditiveMetric, readsOffSums } from './additive.js';
+import { addsUpItsGroups } from './overlap.js';
 
 /**
  * Whether a chart type can draw the analysis as it stands, and why not when it
@@ -81,6 +82,11 @@ export interface ChartShape {
    * judged: a funnel over any category is offered.
    */
   steps?: ReadonlySet<string>;
+  /**
+   * The dimensions, by alias, whose groups overlap (a list field's): a chart
+   * that adds its groups up does not fit them. Left out, none does.
+   */
+  overlapping?: ReadonlySet<string>;
 }
 
 /**
@@ -97,7 +103,7 @@ export function fitCharts(shape: ChartShape): Record<ChartType, ChartFit> {
   const facts = shapeFacts(shape);
   const fits = Object.fromEntries(
     CHART_TYPES.map(type => {
-      const reason = familyOf(type).unfit(facts);
+      const reason = unfitOf(type, shape, facts);
       return [
         type,
         reason ? { available: false, reason } : { available: true },
@@ -131,16 +137,37 @@ export function fitCharts(shape: ChartShape): Record<ChartType, ChartFit> {
  * cannot draw (D20): the result is drawn as its table, which draws any
  * shape, and the chart waits for a shape it can draw. Nothing is shaped
  * for it (`projectAnalysis`), and its rules are not asked (`validateAnalysis`).
+ * `overlapping` names the dimensions whose groups overlap, which a chart that
+ * adds its groups up does not fit; left out, none does.
  */
 export function chartUnfit(
   config: Pick<AnalysisViewConfig, 'groups' | 'metrics' | 'chart'>,
   moments: ReadonlySet<string>,
+  overlapping?: ReadonlySet<string>,
 ): ChartUnfit | null {
   const type = config.chart.type;
   if (!CHART_TYPES.includes(type)) return null;
-  return familyOf(type).unfit(
-    shapeFacts({ groups: config.groups, metrics: config.metrics, moments }),
-  );
+  const { groups, metrics } = config;
+  const shape: ChartShape = { groups, metrics, moments, overlapping };
+  return unfitOf(type, shape, shapeFacts(shape));
+}
+
+/**
+ * A type's fit: its family's (`CHART_FAMILIES`), and then whether it adds up
+ * groups that overlap (`addsUpItsGroups`). Every family that does draws all
+ * its dimensions, so one that overlaps is enough.
+ */
+function unfitOf(
+  type: ChartType,
+  shape: ChartShape,
+  facts: ShapeFacts,
+): ChartUnfit | null {
+  const reason = familyOf(type).unfit(facts);
+  if (reason !== null) return reason;
+  return addsUpItsGroups(type, facts.groups) &&
+    shape.groups.some(group => shape.overlapping?.has(group.alias))
+    ? 'chart.fit.overlapping-groups'
+    : null;
 }
 
 function shapeFacts(shape: ChartShape): ShapeFacts {

@@ -24,6 +24,7 @@ import {
 } from '../../record/export.js';
 import { toIssue } from '../../runtime/failure/issues.js';
 import { reportViewFailure } from '../../runtime/failure/failures.js';
+import { shownFreshness } from '../../runtime/freshness.js';
 import type { ViewRuntime } from '../../runtime/index.js';
 import { fileCells, fileLabels } from '../../runtime/viewFile.js';
 import {
@@ -223,6 +224,7 @@ export function useAnalysisExportOffer({
   if (!view || !file || view.rows.length === 0) return null;
   // The groups, the totals row not counted: 「已导出 12 组」 is about groups.
   const groups = view.rows.length;
+  const freshness = shownFreshness(data);
   const control: RecordExportController = {
     extents: { all: groups },
     running: null,
@@ -232,7 +234,7 @@ export function useAnalysisExportOffer({
       try {
         downloadFile({ name, content: file.text, type: CSV_TYPE });
         setAnswer({
-          outcome: { extent: 'all', rows: groups, capped: false },
+          outcome: { extent: 'all', rows: groups, capped: false, freshness },
           error: null,
         });
       } catch (caught) {

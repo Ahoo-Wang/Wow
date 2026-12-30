@@ -1003,4 +1003,35 @@ describe('WriteLedger settled outcomes and blocking create lookup (#8179)', () =
     });
     expect(store.save).toHaveBeenCalledTimes(callsBefore);
   });
+
+  it('blocks a write on an open view while an unowned unknown write on the same instance is pending (RT-03)', async () => {
+    const runtime = fakeRuntime('runtime-1');
+    const { ledger, store } = harness([runtime]);
+
+    store.rename.mockRejectedValueOnce(
+      new ViewStoreError('UNAVAILABLE', 'down'),
+    );
+    await expectWriteError(
+      ledger.dispatch(
+        { action: 'rename', id: mine.id, title: 'Renamed', revision: '1' },
+        undefined,
+      ),
+    );
+
+    const refused = await expectCommandError(
+      ledger.dispatch(savePayload(), runtime),
+    );
+    expect(refused.issue.code).toBe('view.write.unknown-pending');
+    expect(store.save).not.toHaveBeenCalled();
+  });
+
+  it('does not rewind another holder whose baseline is already past the replayed write (RT-03)', async () => {
+    const newer = fakeRuntime('runtime-2');
+    newer.getSnapshot().saved = { ...mine, revision: '9' };
+    const { ledger } = harness([newer]);
+
+    await ledger.dispatch(savePayload(), fakeRuntime('runtime-1'));
+
+    expect(newer.moveBaseline).not.toHaveBeenCalled();
+  });
 });

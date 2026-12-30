@@ -36,6 +36,7 @@ import {
 import { Progress } from '../components/progress.js';
 import { RadioGroup, RadioGroupItem } from '../components/radio-group.js';
 import type { ExportOffer, ExportWindowOptions } from './ExportDialog.js';
+import { FreshnessNote } from './FreshnessNote.js';
 import { useViewMessages, type MessageFormatters } from './MessagesProvider.js';
 import { conditionsText } from './summary.js';
 import { useSurfaceDisplay } from './ViewSurface.js';
@@ -282,6 +283,7 @@ export function DoneStep({
           {messages.label('label.export.done-changed')}
         </span>
       )}
+      <FreshnessNote freshness={outcome.freshness} slot="export-freshness" />
     </div>
   );
 }

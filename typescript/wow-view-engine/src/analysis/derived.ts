@@ -71,7 +71,8 @@ import {
  *   and a line that adds amounts across rows in different currencies — a
  *   running total, a share, a moving average, a trend over money whose
  *   currency each record holds, a yen day beside a dollar day — adds what
- *   does not add (`currenciesAcross`).
+ *   does not add (`currenciesAcross`); so does a running line along groups
+ *   that overlap (`CartesianData.overlapping`).
  * - `negative`: a running share over negative group values has a net whole,
  *   so its shares pass 100% or turn negative and do not hold (#8122).
  * - `too-few`: fewer measured points than the line needs (two for a trend,
@@ -184,12 +185,8 @@ export function derivedGap(
       (data.points.some(point => !server.has(point.x)) || unmeasured)
     : (time && data.timeline !== true) || unmeasured;
   if (holes) return 'holes';
-  if (
-    running &&
-    !isAdditiveMetric(
-      config.metrics.find(metric => metric.alias === derived.metric),
-    )
-  )
+  const of = config.metrics.find(metric => metric.alias === derived.metric);
+  if (running && (data.overlapping || !isAdditiveMetric(of)))
     return 'not-additive';
   // A Pareto running share ("the first N groups make up this much") holds only
   // when every group part is non-negative; a negative part makes the whole a

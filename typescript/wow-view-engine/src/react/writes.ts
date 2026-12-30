@@ -121,7 +121,7 @@ export const UNRECOVERED: RecoveredWrite = {
 /**
  * What a replay or a conflict choice resolved with, as a {@link
  * RecoveredWrite}. Reaching this at all means the command landed; preferences
- * resolve too, and carry no instance.
+ * resolve too, with no instance; a create whose view is gone, with nothing.
  */
 export function recovered(
   result: ViewInstance | ViewPreferences | void,
@@ -129,7 +129,7 @@ export function recovered(
 ): RecoveredWrite {
   return {
     landed: true,
-    written,
+    written: written && result !== undefined,
     instance:
       typeof result === 'object' && result !== null && 'config' in result
         ? result

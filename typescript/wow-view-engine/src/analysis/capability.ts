@@ -111,12 +111,19 @@ export function analysisScope(
   // The config walks down the declared chain and may stop early, so level `i`
   // is expanded only if every level above it was. A config that names another
   // path at some level does not continue the chain, and the scope ends there;
-  // `validateElements` reports which entry broke it.
+  // `validateElements` reports which entry broke it. The pickers of a view
+  // refused for its shape read a scope too, so `elements` that is no list,
+  // or an entry that is none, ends the chain as well (`validateShape`).
   let held: readonly FieldDefinition[] = rootFields;
   let absolute = '';
-  (config?.elements ?? []).forEach((entry, index) => {
+  const asked: NonNullable<AnalysisViewConfig['elements']> = Array.isArray(
+    config?.elements,
+  )
+    ? config.elements
+    : [];
+  asked.forEach((entry, index) => {
     const step = declared[index];
-    if (elements.length !== index || !step || step.path !== entry.path) return;
+    if (elements.length !== index || !step || step.path !== entry?.path) return;
     const holder = held.find(field => field.name === step.path);
     if (!holder) return;
     absolute = absolute === '' ? step.path : qualify(absolute, step.path);
@@ -158,6 +165,22 @@ export function analysisScope(
         ? rootAggregations
         : new Map(),
   };
+}
+
+/**
+ * Fields a dimension may name while elements are expanded (D92, #10779):
+ * the innermost element's fields plus the root record's fields under names the
+ * element does not hold, as `drilledFields` does. Metrics still read
+ * `scope.fields` only.
+ */
+export function groupFieldsOfScope(
+  scope: AnalysisScope,
+): ReadonlyMap<string, FieldDefinition> {
+  if (scope.elements.length === 0) return scope.fields;
+  const fields = new Map(scope.fields);
+  for (const field of scope.rootFields)
+    if (!fields.has(field.name)) fields.set(field.name, field);
+  return fields;
 }
 
 /**

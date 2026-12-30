@@ -30,7 +30,9 @@ import { freeAlias, usedAliases } from './editing.js';
  *
  * `issues` are already named for the screen; the raw currency field rides
  * in `currencyField`. The offer is left out where the field cannot be a
- * dimension here, or already is one.
+ * dimension here, or already is one, and for a formula that combines two
+ * currencies in one record: it names no such field, since no grouping
+ * would answer it.
  */
 export function CurrencyStrip({
   issues,

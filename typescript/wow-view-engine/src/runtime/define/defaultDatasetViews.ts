@@ -13,6 +13,7 @@
 
 import type {
   AggregationMetric,
+  FilterExpression,
   QueryModelDescriptor,
   SemanticMetricDescriptor,
 } from '@ahoo-wang/wow-client/dsl';
@@ -35,9 +36,19 @@ import {
   type RecordViewConfig,
   type SystemView,
 } from '../../model/index.js';
-import { defaultAnalysisConfig, fitChartSlots } from '../../analysis/index.js';
+import {
+  defaultAnalysisConfig,
+  fitChartSlots,
+  validateAnalysis,
+} from '../../analysis/index.js';
+import { admittedAlias } from '../../analysis/validateAliases.js';
+import {
+  builtinFieldKindRegistry,
+  type FieldKindRegistry,
+} from '../../filter/index.js';
 import { defaultRecordConfig } from '../../record/index.js';
 import { defineView, type DefineViewOptions } from './defineView.js';
+import { filterExpressionToTree } from './semanticFilter.js';
 
 /** System technical columns folded out of default dataset table views. */
 const SYSTEM_COLUMN_NAMES: ReadonlySet<string> = new Set([
@@ -87,7 +98,9 @@ export interface SynthesizeDatasetViewsOptions extends DefineViewOptions {
  *    `timeField` (`DATE_HISTOGRAM`) when available — else by the first
  *    non-system categorical `TERMS` field, else a KPI summary — and measures
  *    the first valid semantic KPI from top-level `descriptor.metrics` (falling
- *    back to the first summable numeric metric or `COUNT`).
+ *    back to the first summable numeric metric or `COUNT`). A KPI that counts
+ *    only some records keeps its filter, or is passed over where a view cannot
+ *    say that filter whole (`filterExpressionToTree`).
  * @experimental
  */
 export function synthesizeDefaultDatasetViews(
@@ -105,7 +118,8 @@ export function synthesizeDefaultDatasetViews(
       config: detail,
     });
   }
-  const overview = synthesizeOverview(descriptor, definition);
+  const kinds = options.kinds ?? builtinFieldKindRegistry;
+  const overview = synthesizeOverview(descriptor, definition, kinds);
   if (overview) {
     views.push({
       id: 'overview',
@@ -183,17 +197,31 @@ export function deriveDatasetTimeField(
 function synthesizeOverview(
   descriptor: QueryModelDescriptor,
   definition: DataViewDefinition,
+  kinds: FieldKindRegistry,
 ): AnalysisViewConfig | null {
   if (!definition.analysis) return null;
   const base = defaultAnalysisConfig(definition);
   const analysis = definition.analysis;
 
-  const group = pickOverviewGroup(descriptor, definition);
-  const metric =
-    pickSemanticMetric(descriptor.metrics, definition) ??
+  const picked =
+    pickSemanticMetric(descriptor.metrics, definition, base, kinds) ??
     pickFallbackMetric(definition) ??
     base.metrics[0];
-  if (!metric) return null;
+  if (!picked) return null;
+  // Both are named after what the dataset calls its fields and KPIs, which
+  // need be no alias Wow takes, and may be one name for the two.
+  const taken = new Set<string>();
+  const aliased = <T extends { alias: string }>(
+    one: T,
+    fallback: string,
+  ): T => {
+    const alias = admittedAlias(one.alias, fallback, taken);
+    taken.add(alias);
+    return alias === one.alias ? one : { ...one, alias };
+  };
+  const dimension = pickOverviewGroup(descriptor, definition);
+  const group = dimension && aliased(dimension, 'overview_group');
+  const metric = aliased(picked, 'overview_metric');
 
   const groups: AnalysisGroup[] = group ? [group] : [];
   const chartType =
@@ -269,18 +297,37 @@ function pickOverviewGroup(
   return fallbackIdentityGroup;
 }
 
+/**
+ * The first KPI a view can hold as the dataset declares it: one whose
+ * measure and filter it can say, and which the analysis admits as a metric
+ * — a field may refuse to be filtered on inside one (`inMetricFilter`).
+ */
 function pickSemanticMetric(
   metrics: readonly SemanticMetricDescriptor[] | undefined,
   definition: DataViewDefinition,
+  base: AnalysisViewConfig,
+  kinds: FieldKindRegistry,
 ): AnalysisMetric | null {
-  if (!metrics?.length || !definition.analysis) return null;
-  for (const entry of metrics) {
-    const converted = toAnalysisMetric(entry, definition);
-    if (converted) return converted;
+  for (const entry of metrics ?? []) {
+    const measure = toAnalysisMetric(entry, definition);
+    if (!measure) continue;
+    const { filter } = entry.metric as { filter?: FilterExpression };
+    const tree = filterExpressionToTree(filter, definition, kinds);
+    if (tree === null) continue;
+    const metric = tree ? { ...measure, filter: tree } : measure;
+    // The alias is settled later, beside the dimension's.
+    const asked = { ...metric, alias: 'overview_metric' };
+    const refused = validateAnalysis(
+      definition,
+      { ...base, groups: [], metrics: [asked], sort: [], layout: 'table' },
+      kinds,
+    ).some(found => found.severity === 'error' && found.path[0] === 'metrics');
+    if (!refused) return metric;
   }
   return null;
 }
 
+/** What a KPI measures, over every record; its filter is read beside it. */
 function toAnalysisMetric(
   entry: SemanticMetricDescriptor,
   definition: DataViewDefinition,

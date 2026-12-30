@@ -15,7 +15,6 @@ import {
   isViewStoreError,
   type Issue,
   type ViewInstance,
-  type ViewScope,
   type ViewStoreError,
   type ViewPreferences,
 } from '../model/index.js';
@@ -27,13 +26,22 @@ import {
   LedgerFeed,
   type SettledWriteOutcome,
 } from './ledgerFeed.js';
+import { readFor } from './lifetime.js';
 import { newRequestId } from './requestId.js';
 import type { ViewStore, WriteOptions } from '../store/ViewStore.js';
 import type { ManagedViewRuntime, ViewRuntime } from './viewRuntimeTypes.js';
 import type { ViewChange } from './viewChanges.js';
 import { overwritePayload } from './commandChecks.js';
 import { requireSystemPanels, type ReferenceOf } from './publish.js';
-import { applyWriteEffect, writeKey } from './writeEffects.js';
+import {
+  applyWriteEffect,
+  baselineOf,
+  createdNow,
+  meet,
+  reload,
+  writeKeys,
+  type DispatchOptions,
+} from './writeEffects.js';
 import {
   ViewCommandError,
   ViewWriteError,
@@ -67,8 +75,10 @@ export interface WriteLedgerHost {
   readonly store: ViewStore;
   /** Makes a write's request id; overridden in tests to keep them readable. */
   newRequestId?(): string;
-  /** Remembers the summary of an instance the store has just confirmed. */
-  noteInstance(instance: ViewInstance): void;
+  /** Remembers an instance the store told (`SummaryCache.note`). */
+  noteInstance(instance: ViewInstance, from?: string | null, late?: true): void;
+  /** The revision an instance was last met at (`SummaryCache.knownRevision`). */
+  knownRevision?(id: string): string | null | undefined;
   /** Forgets a deleted instance and closes every open view of it, `owner` first. */
   dropInstance(
     id: string,
@@ -90,6 +100,12 @@ export interface WriteLedgerHost {
   /** A panel's saved view, read for a board headed for the system views. */
   referenceOf: ReferenceOf;
 }
+
+/** The way out of a command that has begun; see `WriteLedger.begin`. */
+type BegunDispatch = WriteLedger['dispatch'] & {
+  /** Refuses the command once another caller is asking. */
+  readonly stillCalling: () => void;
+};
 
 /**
  * The write ledger: one account of every write that left and has not been
@@ -117,8 +133,8 @@ export class WriteLedger {
    * the ledger (#8179).
    */
   private readonly settled = new Map<string, SettledWriteOutcome>();
-  /** Write targets with a request in flight; see `dispatch`. */
-  private readonly inFlight = new Set<string>();
+  /** What each request in flight contends for (`writeKeys`); see `replay`. */
+  private readonly inFlight = new Set<readonly string[]>();
   private readonly owners = new Map<string, ManagedViewRuntime>();
   /**
    * What each write was dispatched with, by `requestId`: a retry and an
@@ -158,13 +174,23 @@ export class WriteLedger {
    * query to wait for — and what it then sends is this caller's, so it asks
    * for this before its first wait: once another is asking (`forget`), it is
    * refused (`view.write.caller-changed`) and nothing is sent in their name.
+   *
+   * A command asks `stillCalling` right after each wait, before it reads on
+   * or asks what it may do: the permissions in force are by then another's,
+   * and neither their refusal nor their leave is an answer to this caller.
    */
-  begin(): WriteLedger['dispatch'] {
+  begin(): BegunDispatch {
     const { calls } = this;
-    return async (payload, runtime, options) => {
-      this.requireCalling(calls);
+    const stillCalling = () => this.requireCalling(calls);
+    const dispatch: WriteLedger['dispatch'] = async (
+      payload,
+      runtime,
+      options,
+    ) => {
+      stillCalling();
       return this.dispatch(payload, runtime, options);
     };
+    return Object.assign(dispatch, { stillCalling });
   }
 
   /**
@@ -206,7 +232,7 @@ export class WriteLedger {
       payload,
       undefined,
       runtime,
-      { target, scope: saving?.scope },
+      { target, scope: saving?.scope, ownerBaseline: baselineOf(runtime) },
       into
         ? () =>
             requireSystemPanels(into.config, this.host.referenceOf, into.scope)
@@ -248,22 +274,23 @@ export class WriteLedger {
   /**
    * Drops the outcome and keeps the draft; a later save is a new intent.
    *
-   * A conflict told the engine what the store holds now, and that stays
-   * true whatever the reader chose: the cached summary and preferences take
-   * the store's revision, so the next command given only an id — a rename
-   * from the list, a reorder — is not refused against a revision already
-   * known to be gone. An open view keeps its baseline: its draft was written
-   * against that one, and only the reader's choice moves it.
+   * A conflict told what the store held then, whatever the reader chose: the
+   * cached summary and preferences take that over what was written from, so
+   * the next command given only an id is not refused against a revision known
+   * to be gone. An open view keeps its baseline: its draft was written against
+   * that one, and only the reader's choice moves it.
    */
   abandonWrite(target: WriteTarget): void {
     const { requestId, state } = this.requireWrite(target);
+    const { payload } = state;
     if (state.kind === 'conflict') {
-      if (state.payload.action === 'preferences')
+      const from = 'revision' in payload ? payload.revision : null;
+      if (payload.action === 'preferences')
         this.host.notePreferences(
-          state.payload.definitionId,
+          payload.definitionId,
           state.remote as ViewPreferences,
         );
-      else this.host.noteInstance(state.remote as ViewInstance);
+      else this.host.noteInstance(state.remote as ViewInstance, from, true);
     }
     this.settle(requestId, 'abandoned');
   }
@@ -285,10 +312,10 @@ export class WriteLedger {
 
     const runtime = this.owners.get(requestId);
     const options = this.options.get(requestId);
-    if (choice === 'reload') {
-      this.settle(requestId, 'resolved');
-      return this.reload(state, runtime);
-    }
+    if (choice === 'reload')
+      return reload(this.host, state, runtime, () =>
+        this.settle(this.requireWrite({ id: requestId }).requestId, 'resolved'),
+      );
     return this.dispatchWrite(
       overwritePayload(state.payload, state.remote),
       runtime,
@@ -319,20 +346,17 @@ export class WriteLedger {
     // instance and a runtime bound to only one of them. The idempotent
     // `requestId` cannot help, because each command mints its own: it dedupes
     // a retry of one write, not two writes that mean the same thing.
-    const key = writeKey(payload, runtime);
-    if (this.inFlight.has(key))
+    const keys = writeKeys(payload, runtime);
+    if ([...this.inFlight].some(held => meet(held, keys)))
       throw new ViewCommandError(
         issue('view.write.in-flight', [], { action: payload.action }),
       );
-    this.requireNoUnknownWrite(key, retryId);
-    this.inFlight.add(key);
+    this.requireNoUnknownWrite(keys, retryId);
+    this.inFlight.add(keys);
     const { calls } = this;
 
     try {
-      if (before) {
-        await before();
-        this.requireCalling(calls);
-      }
+      if (before) await readFor(() => this.requireCalling(calls), before());
       if (resolves !== undefined) {
         if (!this.writes.has(resolves))
           throw new ViewCommandError(issue('view.write.not-pending', []));
@@ -357,7 +381,10 @@ export class WriteLedger {
         // the summary the user confirms against is the one the store now
         // holds rather than the title and revision they asked to delete.
         if (payload.action === 'delete' && state.kind === 'conflict')
-          this.host.noteInstance(state.remote as ViewInstance);
+          this.host.noteInstance(
+            state.remote as ViewInstance,
+            payload.revision,
+          );
         this.writes.set(requestId, state);
         const undecided = isViewStoreError(error) ? error.undecided : undefined;
         if (state.kind !== 'unknown' || undecided === false)
@@ -368,14 +395,25 @@ export class WriteLedger {
           runtime.setWrite(state);
         throw new ViewWriteError(state);
       }
+      if (this.calls === calls && payload.action === 'create') {
+        const told = result as ViewInstance;
+        const now = await createdNow(this.host, payload.input, told);
+        if (!now && this.calls === calls) {
+          // Deleted since: nothing is saved, and the next save creates again.
+          this.settle(requestId, 'abandoned');
+          if (retryId) return;
+          throw new ViewCommandError(issue('view.write.not-found', []));
+        }
+        result = now ?? told;
+      }
       if (this.calls !== calls) return result;
       // Once the store has confirmed the write, its landing never answers for
       // the write (#8208): only `send` failures enter the store-error catch.
-      applyWriteEffect(this.host, payload, result, runtime, options.target);
+      applyWriteEffect(this.host, payload, result, runtime, options, retryId);
       this.settle(requestId, 'landed');
       return result;
     } finally {
-      if (this.calls === calls) this.inFlight.delete(key);
+      if (this.calls === calls) this.inFlight.delete(keys);
     }
   }
 
@@ -541,24 +579,6 @@ export class WriteLedger {
     }
   }
 
-  /** The `reload` half of `resolveConflict`: take what the server holds. */
-  private async reload(
-    state: Extract<WriteState, { kind: 'conflict' }>,
-    runtime: ManagedViewRuntime | undefined,
-  ): Promise<WriteResult> {
-    if (state.payload.action === 'preferences')
-      return this.host.readPreferences(state.payload.definitionId);
-    const remote = state.remote as ViewInstance;
-    // Only a `save` was carrying a config, so only reloading that one means
-    // taking the server's config and dropping the draft. A rename or a delete
-    // carries no config (§7.1), and the edits the user has not saved yet are
-    // not theirs to discard: the baseline moves and the draft stays.
-    if (state.payload.action === 'save') runtime?.adoptSaved(remote);
-    else runtime?.moveBaseline(remote);
-    this.host.noteInstance(remote);
-    return remote;
-  }
-
   /** The entry a recovery action names, whether by open view or by handle. */
   private requireWrite(target: WriteTarget): {
     requestId: string;
@@ -579,10 +599,10 @@ export class WriteLedger {
    * ends up as two instances, so a new intent waits; only the replay of the
    * unknown write itself, under its own `requestId`, goes through.
    */
-  private requireNoUnknownWrite(key: string, replayed?: string): void {
+  private requireNoUnknownWrite(keys: readonly string[], replayed?: string) {
     for (const [requestId, { kind, payload }] of this.writes) {
       if (requestId === replayed || kind !== 'unknown') continue;
-      if (writeKey(payload, this.owners.get(requestId)) !== key) continue;
+      if (!meet(writeKeys(payload, this.owners.get(requestId)), keys)) continue;
       const { action } = payload;
       // The id is the write to settle first, for who has only the refusal.
       throw new ViewCommandError(
@@ -618,14 +638,6 @@ export class WriteLedger {
     }
     this.settled.set(requestId, outcome);
   }
-}
-
-/** What a write carries besides its body and the runtime it goes out through. */
-export interface DispatchOptions {
-  /** A runtime the write's effect acts on that it does not go out through. */
-  target?: ManagedViewRuntime;
-  /** The scope of the instance a save writes. */
-  scope?: ViewScope;
 }
 
 /**
