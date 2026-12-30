@@ -163,14 +163,16 @@ export class SummaryCache {
   /**
    * Remembers the instance a write has just confirmed, as its summary.
    *
-   * `from` is the revision the write was made on. A summary held at neither
-   * that one nor the one it landed as came from a read or a write this
-   * landing knows nothing of: a retry may answer what its first attempt left,
-   * long after others wrote. Which of the two is newer cannot be told, so
-   * neither is kept, and the next command by id reads the store.
+   * `from` is the revision the write was made on, `null` for a create. A
+   * summary held at neither that one nor the one it landed as came from a
+   * read or a write this landing knows nothing of: a retry may answer what
+   * its first attempt left, long after others wrote. Which of the two is
+   * newer cannot be told, so neither is kept, and the next command by id reads
+   * the store. What a conflict told (`late`) is kept over a held one alone.
    */
-  note(instance: ViewInstance, from?: string): void {
+  note(instance: ViewInstance, from?: string | null, late = false): void {
     const held = this.cache.get(instance.id)?.revision;
+    if (late && held === undefined) return;
     const unrelated = held !== from && held !== instance.revision;
     if (from !== undefined && held !== undefined && unrelated) {
       this.cache.delete(instance.id);

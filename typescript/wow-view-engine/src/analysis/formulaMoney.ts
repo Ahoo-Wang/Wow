@@ -48,8 +48,8 @@ export interface RowMoney {
   readonly power: number;
   /**
    * Whether one record's own number already combines different currencies —
-   * two currency fields, or one and a fixed currency — so no grouping
-   * separates them.
+   * two currency fields, one and a fixed currency, or two fixed ones (then
+   * `currencies` is empty) — so no grouping separates them.
    */
   readonly crossed: boolean;
 }
@@ -78,9 +78,9 @@ const PLAIN: Uses = { held: NONE, mixed: NONE };
 /**
  * The money of `metric` whose currency each record holds, or `null` where
  * its number is in no record's currency: a count, a distinct count, a
- * derived metric (its operands say), a field in no currency or in a fixed
- * one, and a formula whose currency cancels out — 「单价 ÷ 成本」 of one
- * record, both in that record's currency, is a ratio whichever it is.
+ * derived metric (its operands say), a field in no currency, a number in one
+ * fixed currency alone, and a formula whose currency cancels out — 「单价 ÷
+ * 成本」, both in one record's currency, is a ratio whichever it is.
  *
  * A formula is followed as a unit is through arithmetic: a product adds the
  * powers of a currency and a quotient takes them away; a sum keeps the
@@ -96,8 +96,8 @@ export function rowMoneyOf(
   const { held, mixed } = usesOf(measuredBy(metric), fields, operands);
   const all = [...new Map([...mixed, ...held]).values()];
   const currencies = all.filter(one => !one.fixed).map(one => one.name);
-  if (currencies.length === 0) return null;
   const crossed = mixed.size > 0 || all.length > 1;
+  if (currencies.length === 0 && !crossed) return null;
   const [{ low, high }] = all;
   return {
     operands: [...operands],

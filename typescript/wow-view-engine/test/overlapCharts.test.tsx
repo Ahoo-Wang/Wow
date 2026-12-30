@@ -18,10 +18,12 @@
  * total, a folded rest, a share — is not, and the reader is told why.
  */
 import {
+  AggregationExpressionOperator as Op,
   AggregationExpressionType,
   AggregationFunction,
   AggregationGroupType,
   AggregationMetricType,
+  DerivedExpressionType,
   SortDirection,
 } from '@ahoo-wang/wow-client/dsl';
 import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
@@ -32,6 +34,7 @@ import {
   projectAnalysis,
   validateAnalysis,
   ViewEngine,
+  type AnalysisDerivedExpression,
   type AnalysisGroup,
   type AnalysisMetric,
   type AnalysisViewConfig,
@@ -327,6 +330,108 @@ describe('overlapRefusals: a chart that can draw them, set to add them up', () =
     );
     // Left out, as an older caller leaves it, nothing is refused.
     expect(overlapRefusals(asked, undefined)).toEqual([]);
+  });
+
+  describe('a stack of a metric derived from others', () => {
+    type Node = AnalysisDerivedExpression;
+    const ref = (metric: string): Node => ({
+      type: DerivedExpressionType.METRIC_REF,
+      metric,
+    });
+    const fixed = (value: number): Node => ({
+      type: DerivedExpressionType.CONSTANT,
+      value,
+    });
+    const of =
+      (operator: Op) =>
+      (left: Node, right: Node): Node => ({
+        type: DerivedExpressionType.BINARY,
+        operator,
+        left,
+        right,
+      });
+    const plus = of(Op.ADD);
+    const minus = of(Op.SUBTRACT);
+    const times = of(Op.MULTIPLY);
+    const over = of(Op.DIVIDE);
+    const derived = (alias: string, expression: Node): AnalysisMetric => ({
+      type: AggregationMetricType.DERIVED,
+      alias,
+      expression,
+    });
+    const COST: AnalysisMetric = { ...TOTAL, alias: 'cost' };
+    const COUNT: AnalysisMetric = {
+      type: AggregationMetricType.COUNT,
+      alias: 'n',
+    };
+    const profit = minus(ref('total'), ref('cost'));
+    const stackOf = (expression: Node, more: AnalysisMetric[] = []) =>
+      config(
+        bars([{ metric: 'derived', stack: 'one' }]),
+        [SHOP, TAGS],
+        [TOTAL, COST, COUNT, MEAN, ...more, derived('derived', expression)],
+      );
+
+    it.each<[string, Node, AnalysisMetric[]?]>([
+      ['a difference of sums', profit],
+      ['a sum of sums and a count', plus(profit, ref('n'))],
+      ['a sum times a number', times(ref('total'), fixed(2))],
+      ['a number times a difference', times(fixed(2), profit)],
+      ['a difference over a number', over(profit, fixed(100))],
+      ['one scaled by a formula', times(profit, minus(fixed(1), fixed(0.1)))],
+      [
+        'one derived from another',
+        over(ref('margin'), fixed(2)),
+        [derived('margin', profit)],
+      ],
+    ])('is refused for %s, which adds up', (_, expression, more) => {
+      expect(overlapRefusals(stackOf(expression, more), BY_TAG)).toEqual([
+        {
+          code: 'chart.group.overlapping',
+          path: ['chart', 'cartesian', 'series', 0, 'stack'],
+          params: { alias: 'tags' },
+          severity: 'warning',
+        },
+      ]);
+    });
+
+    it.each<[string, unknown, AnalysisMetric[]?]>([
+      ['a ratio of two metrics', over(ref('total'), ref('n'))],
+      ['a sum times a ratio', times(profit, over(ref('cost'), ref('total')))],
+      ['a number over a sum', over(fixed(1), ref('total'))],
+      ['a product of two sums', times(ref('total'), ref('cost'))],
+      ['a sum plus a number', plus(ref('total'), fixed(5))],
+      ['a sum less an average', minus(ref('total'), ref('mean'))],
+      ['a number alone', fixed(5)],
+      ['a metric that is not there', ref('gone')],
+      ['itself', ref('derived')],
+      [
+        'one that comes back to it',
+        ref('loop'),
+        [derived('loop', plus(ref('derived'), ref('total')))],
+      ],
+      ['no expression', undefined],
+      ['one lacking a side', { ...profit, right: null }],
+      ['one of a later release', { type: 'LATER' }],
+    ])('is not refused for %s', (_, expression, more) => {
+      expect(
+        overlapRefusals(stackOf(expression as Node, more), BY_TAG),
+      ).toEqual([]);
+    });
+
+    it('withholds the chart of a profit, and not that of a ratio', () => {
+      const row = { shop: 'A', total: 9, cost: 4, n: 1, mean: 9, derived: 5 };
+      const rows = [
+        { ...row, tags: 'a' },
+        { ...row, tags: 'b' },
+      ];
+      const refused = (asked: AnalysisViewConfig) =>
+        viewRefusals(asked, projectAnalysis(definition(), asked, rows)).map(
+          found => found.code,
+        );
+      expect(refused(stackOf(profit))).toEqual(['chart.group.overlapping']);
+      expect(refused(stackOf(over(ref('total'), ref('n'))))).toEqual([]);
+    });
   });
 
   it('is what the result says of its rows, read off the marked columns', () => {

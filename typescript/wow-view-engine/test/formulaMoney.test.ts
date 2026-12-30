@@ -56,6 +56,18 @@ function multiCurrencyDefinition(): DataViewDefinition {
         kind: 'number',
         numeric: { type: 'money', scale: 2, currencyField: 'costCurrency' },
       },
+      {
+        name: 'usd',
+        label: 'Dollars',
+        kind: 'number',
+        numeric: { type: 'money', scale: 2, currency: 'USD' },
+      },
+      {
+        name: 'cny',
+        label: 'Yuan',
+        kind: 'number',
+        numeric: { type: 'money', scale: 2, currency: 'CNY' },
+      },
       { name: 'qty', label: 'Qty', kind: 'number' },
       { name: 'currency', label: 'Currency', kind: 'string' },
       { name: 'costCurrency', label: 'Cost Currency', kind: 'string' },
@@ -191,6 +203,41 @@ describe('formula money expressions in currency checking (BI-02)', () => {
     ]);
     expect(issues.length).toBeGreaterThan(0);
   });
+
+  it.each([
+    ['usd', 'cny', ['analysis.metric.currency-crossed']],
+    ['usd', 'usd', []],
+  ])(
+    'warns of SUM(%s + %s), both in a fixed currency, only where they differ',
+    (left, right, codes) => {
+      const def = multiCurrencyDefinition();
+      const config: AnalysisViewConfig = analysisConfig({
+        groups: [],
+        metrics: [
+          {
+            type: AggregationMetricType.NUMERIC,
+            alias: 'sum',
+            function: AggregationFunction.SUM,
+            expression: {
+              type: AggregationExpressionType.BINARY,
+              operator: AggregationExpressionOperator.ADD,
+              left: { type: AggregationExpressionType.FIELD, field: left },
+              right: { type: AggregationExpressionType.FIELD, field: right },
+            },
+          },
+        ],
+      });
+
+      // No record holds its currency, so nothing is asked beside it.
+      expect(currencyCompanions(def, config)).toEqual({
+        companions: [],
+        unchecked: codes.length > 0 ? ['sum'] : [],
+      });
+      expect(
+        currencyIssues(def, config, [{ sum: 107 }]).map(found => found.code),
+      ).toEqual(codes);
+    },
+  );
 
   it('treats same-currency ratio SUM(price / cost) as pure and asks no currency companion', () => {
     const def = multiCurrencyDefinition();

@@ -20,7 +20,7 @@ import type {
   Issue,
   IssuePath,
 } from '../model/index.js';
-import { isAdditiveMetric } from './additive.js';
+import { isAdditiveSeries } from './additive.js';
 import { isPercentStacked, stacks } from './chartOptions.js';
 import { chartFamilyOf } from './chartSkeleton.js';
 import type { AnalysisColumnView } from './columns.js';
@@ -110,8 +110,8 @@ export function overlapIssue(
  * warning beside the result; the table is drawn in its place, as for a share
  * across currencies (`shareRefusals`):
  *
- * - a stack, plain or to 100%, of a metric that adds up, split by such a
- *   dimension: the bar's height counts a record once per value it holds.
+ * - a stack, plain or to 100%, of what adds up (`isAdditiveSeries`), split by
+ *   such a dimension: the bar's height counts a record once per value it holds.
  *   A stack along one splits each group by something else, and holds.
  * - a cumulative funnel over one: a stage adds up every later stage.
  *
@@ -147,7 +147,7 @@ export function overlapRefusals(
     series =>
       series.stack !== undefined &&
       stacks(chart.type, series) &&
-      isAdditiveMetric(metrics.find(metric => metric.alias === series.metric)),
+      isAdditiveSeries(series.metric, metrics),
   );
   if (stacked < 0) return [];
   // A combo never draws to 100% (`stackPlan`): its stack is its series'.

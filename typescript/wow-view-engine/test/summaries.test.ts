@@ -193,6 +193,29 @@ describe('SummaryCache', () => {
       expect(cache.get('one')).toBeUndefined();
     });
 
+    it('is not remembered where a create is answered after it moved on', async () => {
+      const cache = await cached('2');
+      cache.note(at('1'), null);
+      expect(cache.get('one')).toBeUndefined();
+      for (const held of [new SummaryCache(), await cached('1')]) {
+        held.note(at('1'), null);
+        expect(held.get('one')?.revision).toBe('1');
+      }
+    });
+
+    it('takes what a conflict told late over what it was written from alone', async () => {
+      const known = await cached('1');
+      known.note(at('2'), '1', true);
+      expect(known.get('one')?.revision).toBe('2');
+
+      const cache = await cached('3');
+      cache.note(at('2'), '1', true);
+      expect(cache.get('one')).toBeUndefined();
+      // Nor by a second one settled after it: nobody can say yet.
+      cache.note(at('2'), '1', true);
+      expect(cache.get('one')).toBeUndefined();
+    });
+
     it('is known again by the next listing', async () => {
       const cache = await cached('9');
       cache.note(at('2'), '1');

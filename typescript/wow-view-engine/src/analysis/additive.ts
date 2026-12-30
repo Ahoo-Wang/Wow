@@ -16,6 +16,7 @@ import type {
   AnalysisMetric,
 } from '../model/index.js';
 import {
+  AggregationExpressionOperators,
   AggregationFunctions,
   AggregationMetricTypes,
   DerivedExpressionTypes,
@@ -61,6 +62,35 @@ export function readsOffSums(
   return derivedRefs(metric.expression).every(alias =>
     readsOffSums(metricOf(alias), metricOf, inside),
   );
+}
+
+/**
+ * Whether the groups' numbers of the metric `alias` add up to the whole's: it
+ * adds, or is derived by adding, subtracting or scaling metrics that do, as
+ * 利润 = 收入 − 成本 is (`degree` 1; 0 is a fixed number, and a ratio neither).
+ */
+export function isAdditiveSeries(
+  alias: string,
+  metrics: readonly AnalysisMetric[],
+): boolean {
+  const metric = metrics.find(one => one.alias === alias);
+  if (metric?.type !== AggregationMetricTypes.DERIVED)
+    return isAdditiveMetric(metric);
+  const others = metrics.filter(one => one !== metric); // So no cycle recurs.
+  const degree = (node: AnalysisDerivedExpression | undefined): number => {
+    if (node?.type === DerivedExpressionTypes.METRIC_REF)
+      return isAdditiveSeries(node.metric, others) ? 1 : NaN;
+    if (node?.type !== DerivedExpressionTypes.BINARY)
+      return node?.type === DerivedExpressionTypes.CONSTANT ? 0 : NaN;
+    const left = degree(node.left);
+    const right = degree(node.right);
+    if (node.operator === AggregationExpressionOperators.MULTIPLY)
+      return left + right;
+    if (node.operator === AggregationExpressionOperators.DIVIDE)
+      return right === 0 ? left : NaN;
+    return left === right ? left : NaN;
+  };
+  return degree(metric.expression) === 1;
 }
 
 /**

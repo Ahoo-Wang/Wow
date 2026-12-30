@@ -222,7 +222,9 @@ describe('rowMoneyOf: the currency of a metric’s number', () => {
       'a margin: a difference over an amount',
       over(minus('price', 'fee'), 'price'),
     ],
-    ['two fixed currencies', minus('yuan', 'dollars')],
+    ['one fixed currency added to itself', plus('yuan', 'yuan')],
+    ['one fixed currency less itself', minus('dollars', 'dollars')],
+    ['a ratio within one fixed currency', over('dollars', 'dollars')],
     ['a number', number(3)],
   ])('is null for %s', (_, expression) => {
     expect(moneyIn(expression)).toBeNull();
@@ -239,6 +241,8 @@ describe('rowMoneyOf: the currency of a metric’s number', () => {
       ['currency'],
       ['USD'],
     ],
+    ['fixed both, subtracted', minus('yuan', 'dollars'), [], ['CNY', 'USD']],
+    ['fixed both, divided', over('dollars', 'yuan'), [], ['USD', 'CNY']],
   ])('is crossed for two currencies %s', (_, expression, currencies, fixed) => {
     expect(moneyIn(expression)).toMatchObject({
       crossed: true,
@@ -479,6 +483,7 @@ describe('a formula’s column', () => {
 
   it.each<[string, AnalysisExpression]>([
     ['in two currencies', plus('price', 'cost')],
+    ['in two fixed currencies', plus('dollars', 'yuan')],
     ['times an amount', times('price', 'fee')],
     ['a ratio', over('price', 'fee')],
   ])('leaves a derived metric without one for a formula %s', (_, formula) => {
@@ -523,6 +528,17 @@ describe('what a reader is told of a formula’s money', () => {
       );
       expect(codes(minus('price', 'yuan'), groups)).toEqual(crossed('CNY'));
     }
+  });
+
+  it('says two fixed currencies in one record, by their codes', () => {
+    for (const source of [definition(), unasked])
+      expect(codes(plus('dollars', 'yuan'), ['warehouse'], source)).toEqual([
+        [
+          'analysis.metric.currency-crossed',
+          { metric: 'm', field: 'USD', otherCurrency: 'CNY' },
+        ],
+      ]);
+    expect(codes(plus('dollars', 'dollars'), ['warehouse'])).toEqual([]);
   });
 
   const editor = (metrics: AnalysisMetric[]) =>

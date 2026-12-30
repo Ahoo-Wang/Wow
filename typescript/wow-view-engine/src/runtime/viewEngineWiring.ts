@@ -86,7 +86,8 @@ export function assembleEngine(
   const ledger = new WriteLedger({
     store,
     newRequestId: options.newRequestId,
-    noteInstance: (instance, from) => summaries.note(instance, from),
+    noteInstance: (...told) => summaries.note(...told),
+    knownRevision: id => summaries.get(id)?.revision,
     dropInstance: (id, definitionId, owner) => {
       summaries.drop(id, definitionId);
       for (const holder of runtimes.holders(id, owner)) runtimes.forget(holder);

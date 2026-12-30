@@ -13,6 +13,7 @@
 
 import {
   isViewStoreError,
+  sameJson,
   type Issue,
   type ViewInstance,
   type ViewScope,
@@ -33,7 +34,13 @@ import type { ManagedViewRuntime, ViewRuntime } from './viewRuntimeTypes.js';
 import type { ViewChange } from './viewChanges.js';
 import { overwritePayload } from './commandChecks.js';
 import { requireSystemPanels, type ReferenceOf } from './publish.js';
-import { applyWriteEffect, meet, writeKeys } from './writeEffects.js';
+import {
+  applyWriteEffect,
+  heldNow,
+  meet,
+  reload,
+  writeKeys,
+} from './writeEffects.js';
 import {
   ViewCommandError,
   ViewWriteError,
@@ -67,8 +74,10 @@ export interface WriteLedgerHost {
   readonly store: ViewStore;
   /** Makes a write's request id; overridden in tests to keep them readable. */
   newRequestId?(): string;
-  /** Remembers an instance the store told, written over revision `from`. */
-  noteInstance(instance: ViewInstance, from?: string): void;
+  /** Remembers an instance the store told (`SummaryCache.note`). */
+  noteInstance(instance: ViewInstance, from?: string | null, late?: true): void;
+  /** The revision an instance was last listed or written at, if remembered. */
+  knownRevision?(id: string): string | undefined;
   /** Forgets a deleted instance and closes every open view of it, `owner` first. */
   dropInstance(
     id: string,
@@ -248,22 +257,23 @@ export class WriteLedger {
   /**
    * Drops the outcome and keeps the draft; a later save is a new intent.
    *
-   * A conflict told the engine what the store holds now, and that stays
-   * true whatever the reader chose: the cached summary and preferences take
-   * the store's revision, so the next command given only an id — a rename
-   * from the list, a reorder — is not refused against a revision already
-   * known to be gone. An open view keeps its baseline: its draft was written
-   * against that one, and only the reader's choice moves it.
+   * A conflict told what the store held then, whatever the reader chose: the
+   * cached summary and preferences take that over what was written from, so
+   * the next command given only an id is not refused against a revision known
+   * to be gone. An open view keeps its baseline: its draft was written against
+   * that one, and only the reader's choice moves it.
    */
   abandonWrite(target: WriteTarget): void {
     const { requestId, state } = this.requireWrite(target);
+    const { payload } = state;
     if (state.kind === 'conflict') {
-      if (state.payload.action === 'preferences')
+      const from = 'revision' in payload ? payload.revision : null;
+      if (payload.action === 'preferences')
         this.host.notePreferences(
-          state.payload.definitionId,
+          payload.definitionId,
           state.remote as ViewPreferences,
         );
-      else this.host.noteInstance(state.remote as ViewInstance);
+      else this.host.noteInstance(state.remote as ViewInstance, from, true);
     }
     this.settle(requestId, 'abandoned');
   }
@@ -285,10 +295,10 @@ export class WriteLedger {
 
     const runtime = this.owners.get(requestId);
     const options = this.options.get(requestId);
-    if (choice === 'reload') {
-      this.settle(requestId, 'resolved');
-      return this.reload(state, runtime);
-    }
+    if (choice === 'reload')
+      return reload(this.host, state, runtime, () =>
+        this.settle(this.requireWrite({ id: requestId }).requestId, 'resolved'),
+      );
     return this.dispatchWrite(
       overwritePayload(state.payload, state.remote),
       runtime,
@@ -367,6 +377,13 @@ export class WriteLedger {
         if (runtime && this.mayShow(runtime, payload, requestId))
           runtime.setWrite(state);
         throw new ViewWriteError(state);
+      }
+      if (this.calls === calls && payload.action === 'create') {
+        // A retry answers a view as created. Where another config was saved
+        // since, that stands: the draft's next save conflicts, not overwrites.
+        const told = result as ViewInstance;
+        const now = await heldNow(this.host, null, told).catch(() => told);
+        if (sameJson(now.config, told.config)) result = now;
       }
       if (this.calls !== calls) return result;
       // Once the store has confirmed the write, its landing never answers for
@@ -539,24 +556,6 @@ export class WriteLedger {
     } catch {
       return null;
     }
-  }
-
-  /** The `reload` half of `resolveConflict`: take what the server holds. */
-  private async reload(
-    state: Extract<WriteState, { kind: 'conflict' }>,
-    runtime: ManagedViewRuntime | undefined,
-  ): Promise<WriteResult> {
-    if (state.payload.action === 'preferences')
-      return this.host.readPreferences(state.payload.definitionId);
-    const remote = state.remote as ViewInstance;
-    // Only a `save` was carrying a config, so only reloading that one means
-    // taking the server's config and dropping the draft. A rename or a delete
-    // carries no config (§7.1), and the edits the user has not saved yet are
-    // not theirs to discard: the baseline moves and the draft stays.
-    if (state.payload.action === 'save') runtime?.adoptSaved(remote);
-    else runtime?.moveBaseline(remote);
-    this.host.noteInstance(remote);
-    return remote;
   }
 
   /** The entry a recovery action names, whether by open view or by handle. */

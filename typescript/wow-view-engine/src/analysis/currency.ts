@@ -118,11 +118,11 @@ export function currencyCompanions(
   const unchecked: string[] = [];
   for (const metric of config.metrics) {
     const money = rowMoneyOf(metric, scope.fields);
-    if (!money) continue;
+    if (money?.crossed) unchecked.push(metric.alias);
+    if (!money || money.crossed) continue;
     const [field] = money.currencies;
     const aggregation = scope.aggregations.get(field);
     const answerable =
-      !money.crossed &&
       capability.count === true &&
       aggregation?.any === true &&
       aggregation.distinctCount === true &&

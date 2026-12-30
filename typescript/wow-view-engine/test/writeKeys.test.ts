@@ -12,11 +12,19 @@
  */
 
 import { describe, expect, it, vi } from 'vitest';
-import { MemoryViewStore, ViewEngine, ViewStoreError } from '../src/index.js';
+import {
+  isViewWriteError,
+  MemoryViewStore,
+  ViewEngine,
+  ViewStoreError,
+  type ViewInstance,
+  type ViewWriteError,
+} from '../src/index.js';
 import type { ManagedViewRuntime } from '../src/runtime/viewRuntimeTypes.js';
 import type { WritePayload } from '../src/runtime/write.js';
 import { follows, meet, writeKeys } from '../src/runtime/writeEffects.js';
 import {
+  deferred,
   mine,
   ordersDefinition,
   recordConfig,
@@ -195,5 +203,258 @@ describe('a view open twice, the save of one unanswered', () => {
       dirty: true,
     });
     await expect(engine.save(first)).resolves.toMatchObject({ revision: '3' });
+  });
+});
+
+/**
+ * What a write is told may be older than what the engine met since: a
+ * conflict is settled whenever its reader gets to it, and a retried create
+ * answers the view as it was created. Neither takes a view, or what is
+ * remembered of it, back to that (BIVIEW-R1-01, BIVIEW-R1-02).
+ */
+describe('an answer older than what was met since', () => {
+  function setUp() {
+    const store = new MemoryViewStore({ instances: [mine] });
+    const engine = new ViewEngine({
+      resources: resourcesOf([ordersDefinition()], () => testSource()),
+      store,
+    });
+    let others = 0;
+    /** Another writer's rename, which this engine is told nothing of. */
+    const renamedElsewhere = (title: string, revision: string) =>
+      store.rename(mine.id, title, revision, {
+        requestId: `other-${(others += 1)}`,
+      });
+    /** The revision the engine remembers of a view, or that it has to ask. */
+    const remembered = async (id: string = mine.id) => {
+      const asked = vi.spyOn(store, 'get').mockRejectedValue(new Error('ask'));
+      const known = await engine.instance(id).catch(() => null);
+      asked.mockRestore();
+      return known?.revision ?? 'asks the store';
+    };
+    return { engine, store, renamedElsewhere, remembered };
+  }
+  const failed = async (write: Promise<unknown>): Promise<ViewWriteError> => {
+    const error = await write.catch((thrown: unknown) => thrown);
+    if (!isViewWriteError(error)) throw new Error('expected a failed write');
+    return error;
+  };
+
+  /** A rename and a save of one open view, both refused; the save overwritten. */
+  async function overtaken(listed: boolean) {
+    const at = setUp();
+    if (listed) await at.engine.list('orders');
+    const view = await at.engine.open(mine.id);
+    await at.renamedElsewhere('Theirs', '1');
+    const older = await failed(at.engine.rename(mine.id, 'Renamed'));
+    view.edit({ pageSize: 40 });
+    const newer = await failed(at.engine.save(view));
+    expect([older.state, newer.state]).toMatchObject([
+      { kind: 'conflict', remote: { revision: '2' } },
+      { kind: 'conflict', remote: { revision: '2' } },
+    ]);
+    await at.engine.resolveConflict(newer.handle, 'overwrite');
+    expect(view.getSnapshot()).toMatchObject({
+      saved: { revision: '3' },
+      dirty: false,
+    });
+    return { ...at, view, older };
+  }
+
+  it.each([
+    ['listed before', true],
+    ['never listed', false],
+  ])(
+    'reloads an older conflict as the store holds it now, the view %s',
+    async (_, listed) => {
+      const { engine, view, older, remembered } = await overtaken(listed);
+
+      await expect(
+        engine.resolveConflict(older.handle, 'reload'),
+      ).resolves.toMatchObject({ revision: '3' });
+
+      expect(view.getSnapshot()).toMatchObject({
+        saved: { revision: '3' },
+        dirty: false,
+      });
+      expect(engine.pendingWrites().size).toBe(0);
+      engine.close(view);
+      expect(await remembered()).toBe('3');
+      await expect(engine.rename(mine.id, 'Again')).resolves.toMatchObject({
+        revision: '4',
+      });
+    },
+  );
+
+  it.each([
+    ['listed before', true],
+    ['never listed', false],
+  ])(
+    'abandons an older conflict without going back to it, the view %s',
+    async (_, listed) => {
+      const { engine, view, older, remembered } = await overtaken(listed);
+
+      engine.abandonWrite(older.handle);
+
+      expect(view.getSnapshot().saved?.revision).toBe('3');
+      engine.close(view);
+      expect(await remembered()).toBe('asks the store');
+      await expect(engine.rename(mine.id, 'Again')).resolves.toMatchObject({
+        revision: '4',
+      });
+    },
+  );
+
+  it('keeps the conflict and the view while the store cannot be read again', async () => {
+    const { engine, store, view, older } = await overtaken(true);
+    const down = new ViewStoreError('UNAVAILABLE', 'down');
+    vi.spyOn(store, 'get').mockRejectedValueOnce(down);
+
+    await expect(engine.resolveConflict(older.handle, 'reload')).rejects.toBe(
+      down,
+    );
+
+    expect(view.getSnapshot().saved?.revision).toBe('3');
+    expect(engine.pendingWrites().has(older.handle.id)).toBe(true);
+    await engine.resolveConflict(older.handle, 'reload');
+    expect(engine.pendingWrites().size).toBe(0);
+  });
+
+  it('leaves the view where a write that lands during that read took it', async () => {
+    const { engine, store, view, older } = await overtaken(true);
+    const read = await store.get(mine.id);
+    const answer = deferred<ViewInstance>();
+    vi.spyOn(store, 'get').mockReturnValueOnce(answer.promise);
+    const reloading = engine.resolveConflict(older.handle, 'reload');
+    view.edit({ pageSize: 50 });
+    await engine.save(view);
+    answer.resolve(read);
+    await reloading;
+
+    expect(view.getSnapshot()).toMatchObject({
+      saved: { revision: '4' },
+      dirty: false,
+    });
+    engine.close(view);
+    expect(await engine.instance(mine.id)).toMatchObject({ revision: '4' });
+  });
+
+  it('remembers nothing for a caller who came during that read', async () => {
+    const { engine, store, older, remembered } = await overtaken(true);
+    const answer = deferred<ViewInstance>();
+    vi.spyOn(store, 'get').mockReturnValueOnce(answer.promise);
+    const reloading = engine.resolveConflict(older.handle, 'reload');
+    for (const view of engine.openRuntimes()) engine.close(view);
+    engine.forgetCaller();
+    answer.resolve({ ...mine, revision: '3' });
+
+    await expect(reloading).rejects.toMatchObject({
+      issue: { code: 'view.write.not-pending' },
+    });
+    expect(await remembered()).toBe('asks the store');
+  });
+
+  it.each([
+    ['reload', '3'],
+    ['abandon', 'asks the store'],
+  ])(
+    'does not %s a conflict over what a later list said',
+    async (choice, known) => {
+      const { engine, renamedElsewhere, remembered } = setUp();
+      await engine.list('orders');
+      await renamedElsewhere('Theirs', '1');
+      const { handle } = await failed(engine.rename(mine.id, 'Renamed'));
+      await renamedElsewhere('Theirs again', '2');
+      await engine.list('orders');
+
+      if (choice === 'abandon') engine.abandonWrite(handle);
+      else
+        await expect(
+          engine.resolveConflict(handle, 'reload'),
+        ).resolves.toMatchObject({ revision: '3', title: 'Theirs again' });
+
+      expect(await remembered()).toBe(known);
+      expect(await engine.instance(mine.id)).toMatchObject({ revision: '3' });
+    },
+  );
+
+  /** A first save whose answer was lost, and which a list has shown since. */
+  async function createdUnheard({ engine, store }: ReturnType<typeof setUp>) {
+    const view = engine.create('orders', {
+      title: 'New',
+      audience: 'personal',
+      config: recordConfig(),
+    });
+    const create = store.create.bind(store);
+    vi.spyOn(store, 'create').mockImplementationOnce(async (...sent) => {
+      await create(...sent);
+      throw new ViewStoreError('UNAVAILABLE', 'timeout');
+    });
+    const { state } = await failed(engine.save(view));
+    expect(state.kind).toBe('unknown');
+    const { items } = await engine.list('orders');
+    const { id } = items.find(item => item.title === 'New')!;
+    return { view, id };
+  }
+
+  it('takes a create answered late as it was renamed to since', async () => {
+    const at = setUp();
+    const { engine, remembered } = at;
+    const { view, id } = await createdUnheard(at);
+    await engine.rename(id, 'Renamed');
+    const now = { id, revision: '2', title: 'Renamed' };
+
+    await expect(engine.retryWrite(view)).resolves.toMatchObject(now);
+
+    expect(await engine.instance(id)).toMatchObject(now);
+    expect(view.getSnapshot()).toMatchObject({
+      saved: now,
+      title: 'Renamed',
+      dirty: false,
+      write: null,
+    });
+    engine.close(view);
+    expect(await remembered(id)).toBe('2');
+  });
+
+  it('remembers no older revision of it while the store cannot be read', async () => {
+    const at = setUp();
+    const { engine, store, remembered } = at;
+    const { view, id } = await createdUnheard(at);
+    await engine.rename(id, 'Renamed');
+    vi.spyOn(store, 'get').mockRejectedValueOnce(new Error('offline'));
+
+    // It did land, so the view is that one; its next save is a conflict.
+    await engine.retryWrite(view);
+
+    expect(view.getSnapshot().saved).toMatchObject({ id, revision: '1' });
+    engine.close(view);
+    expect(await remembered(id)).toBe('asks the store');
+  });
+
+  it('writes over no config saved to it since without a conflict', async () => {
+    const at = setUp();
+    const { engine, store } = at;
+    const { view, id } = await createdUnheard(at);
+    const other = await engine.open(id);
+    other.edit({ pageSize: 30 });
+    await engine.save(other);
+
+    await engine.retryWrite(view);
+    view.edit({ pageSize: 40 });
+
+    expect((await failed(engine.save(view))).state.kind).toBe('conflict');
+    expect((await store.get(id)).config).toMatchObject({ pageSize: 30 });
+  });
+
+  it('asks nothing more of a create nobody touched since', async () => {
+    const at = setUp();
+    const { view, id } = await createdUnheard(at);
+    const read = vi.spyOn(at.store, 'get');
+
+    await at.engine.retryWrite(view);
+
+    expect(view.getSnapshot().saved).toMatchObject({ id, revision: '1' });
+    expect(read).not.toHaveBeenCalled();
   });
 });

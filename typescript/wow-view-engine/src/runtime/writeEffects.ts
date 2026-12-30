@@ -18,7 +18,7 @@ import type {
   ViewPreferences,
 } from '../model/index.js';
 import { isManagedBoard, type ManagedViewRuntime } from './viewRuntimeTypes.js';
-import type { WritePayload } from './write.js';
+import type { WritePayload, WriteState } from './write.js';
 import type { WriteLedgerHost, WriteResult } from './writeLedger.js';
 
 /**
@@ -42,7 +42,7 @@ export function applyWriteEffect(
   switch (payload.action) {
     case 'create': {
       const instance = result as ViewInstance;
-      host.noteInstance(instance);
+      host.noteInstance(instance, null);
       if (payload.intent === 'first-save') runtime?.markSaved(instance);
       if (payload.panel) promotePanel(target, payload.panel, instance);
       announce(host, 'create', instance);
@@ -102,11 +102,57 @@ export function applyWriteEffect(
  */
 export function follows(
   holder: ManagedViewRuntime,
-  from: string,
+  from: string | null,
   landed: ViewInstance,
 ): boolean {
   const revision = holder.getSnapshot().saved?.revision;
   return revision === from || revision === landed.revision;
+}
+
+/**
+ * The instance an answer `told`, read again where a list or an open view met
+ * it at neither that revision nor the one written `from`: it may be older.
+ */
+export async function heldNow(
+  host: WriteLedgerHost,
+  from: string | null,
+  told: ViewInstance,
+): Promise<ViewInstance> {
+  const known = host.knownRevision?.(told.id) ?? told.revision;
+  const related = known === from || known === told.revision;
+  return related && host.holders(told.id).every(it => follows(it, from, told))
+    ? told
+    : host.store.get(told.id);
+}
+
+/**
+ * The `reload` of a conflict: take what the server holds (`heldNow`), then
+ * `settle` it. While that cannot be read it stays pending, and nothing moves.
+ */
+export async function reload(
+  host: WriteLedgerHost,
+  { payload, remote }: Extract<WriteState, { kind: 'conflict' }>,
+  runtime: ManagedViewRuntime | undefined,
+  settle: () => void,
+): Promise<WriteResult> {
+  if (payload.action === 'preferences') {
+    settle();
+    return host.readPreferences(payload.definitionId);
+  }
+  const from = 'revision' in payload ? payload.revision : null;
+  const baseline = runtime?.getSnapshot().saved;
+  const now = await heldNow(host, from, remote as ViewInstance);
+  settle();
+  if (now === remote) host.noteInstance(now, from, true);
+  else host.noteInstance(now, null);
+  if (runtime?.getSnapshot().saved !== baseline) return now; // Moved meanwhile.
+  // Only a `save` was carrying a config, so only reloading that one means
+  // taking the server's config and dropping the draft. A rename or a delete
+  // carries no config (§7.1), and the edits the user has not saved yet are
+  // not theirs to discard: the baseline moves and the draft stays.
+  if (payload.action === 'save') runtime?.adoptSaved(now);
+  else runtime?.moveBaseline(now);
+  return now;
 }
 
 /** The actions that hand back an instance say so the same way. */

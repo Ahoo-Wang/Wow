@@ -122,6 +122,7 @@ export interface ViewPreferences {
 - 这四种结局的载体就是上述两处，对应的动作是 `engine.retryWrite`、`engine.abandonWrite` 与 `engine.resolveConflict`；三种结局都保留原 `requestId` 与原 `payload`（改名保留目标标题，保存保留提交的配置，创建保留 `intent` 以区分首次保存与另存，偏好保留完整的目标 `ViewPreferences`；偏好冲突的 `remote` 是最新偏好而不是实例），覆盖与重试重放的是原意图而不是当前草稿，创建意图的重试返回新实例供 UI 提供"打开"。
 - `save` 等方法在非成功结局时先写入该状态再 reject，调用方据此展示选项。
 - **落地的写入只推进它确实写在上面的基线**：除了写入经过的那个 runtime，别处打开着的同一实例只在基线是这次写入的起点（`payload.revision`）或已经是落地的那个修订时才跟着走（`follows`），否则留在原处。重试答回的可能是第一次尝试留下的旧修订，而那个视图此后已读到更新的；修订是不透明的，分不出谁新，跟着走就可能倒退。摘要缓存同一条规则：手里那份既不是起点也不是落地的，两份都不留，下一条按 id 的命令去问 store（`SummaryCache.note` 的 `from`）；这期间回来的列表照样列出这个视图，但不记住它的修订。（见 test/writeKeys.test.ts「whether an open view follows a write that landed」、test/summaries.test.ts「a write that lands on a view read since」）
+- **晚到的答复不把视图带回旧修订**（`runtime/writeEffects.ts` 的 `heldNow`）：冲突带回的 `remote` 是撞上冲突那一刻的，读者可能过很久才处理；首次保存的重试答回的是创建时的那一份，其后可能已按 id 改过名。引擎在列表或打开着的视图里见过这个实例的别的修订时（既不是写入的起点，也不是答复说的那个），「重新加载」与创建落地都向 store 再读一次，用读到的那份；「重新加载」读不到时冲突留着、什么都不动，读的期间又落地了一次写入的视图也留在原处。创建读不到，或读到的配置已不是创建的那份，就按答复的修订绑定，下一次保存于是报冲突，而不是悄悄覆盖别人的配置。放弃冲突只把手里那份从写入的起点换成 `remote`（`SummaryCache.note` 的 `late`）：是别的修订就两份都不留，手里没有就不记。（见 test/writeKeys.test.ts「an answer older than what was met since」）
 - 未知结果不是失败也不是成功。重试成功即推进基线；放弃后草稿仍在，用户可再次保存，此时生成新的 `requestId`；放弃或重试之前，同一目标不接受新的写入。
 - 删除遇到 `CONFLICT` 时刷新摘要后要求再次确认。
 
