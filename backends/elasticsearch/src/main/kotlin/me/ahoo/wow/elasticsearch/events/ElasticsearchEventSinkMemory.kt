@@ -102,6 +102,12 @@ internal class ElasticsearchEventSinkMemory(private val capacity: Int) {
         heads.forEach { (ref, head) -> if (last[ref] === head) last.remove(ref) }
     }
 
+    /**
+     * Forgets every head: the index went missing, and the documents of the one that comes back, restored from a backup
+     * perhaps, may hold less than these say. The next record of each aggregate goes by its document.
+     */
+    fun forgetAll() = synchronized(last) { last.clear() }
+
     private companion object {
         private const val INITIAL = 16
         private const val LOAD = 0.75f

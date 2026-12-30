@@ -359,10 +359,9 @@ sealed interface QueryViolation {
     }
 
     /**
-     * A PREVIOUS window steps along the date group on [field], but the query conditions the field where its range
-     * cannot be shifted: outside the top-level AND of the root filter or of the filter of a metric the window reads (an
-     * element's filter and an ELEMENT_MATCH included),
-     * or with a value that is not an instant.
+     * A PREVIOUS window steps along the date group on [field], but a filter it shifts, the root's or that of a metric it
+     * reads, conditions the field outside its top-level AND, by no instant, or by a bound or a range the earlier period
+     * has no counterpart of: moved back, the bound lands between two counts of the field's unit, or the range's ends meet.
      */
     @Poko
     class PreviousUnshiftable @InternalWowApi constructor(override val field: QueryField<*>) : QueryViolation {
@@ -370,9 +369,10 @@ sealed interface QueryViolation {
             get() = QueryErrorCodes.PREVIOUS_UNSHIFTABLE
 
         override val message: String
-            get() = "PREVIOUS reads the earlier period by shifting the range of [${this.field}] in the filter and in " +
-                "that of each metric it reads, so each must condition the field only in its top-level AND, with " +
-                "instant values, and no element's filter or element match may condition it."
+            get() = "PREVIOUS shifts the range of [${this.field}] in the filter and in that of each metric it reads: " +
+                "condition it only in their top-level AND, by instants, not in an element's filter or element match. " +
+                "Each bound and range needs a counterpart in the earlier period: where a bound falls between two counts " +
+                "of the field's unit, use a relative-time filter in the group's zone, or a zone without offset changes, such as UTC."
     }
 
     /*

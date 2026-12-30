@@ -89,8 +89,14 @@ internal class ElasticsearchEventSinkRestoreCheck(
             "then creates it again from the log."
     }
 
-    suspend fun requireAligned(ensured: ElasticsearchIndices.Ensured) {
-        val reason = refusal(ensured) ?: return
+    /**
+     * Fails when the index is ahead of the log ([refusal]). Returns whether the check is done: true once it succeeded,
+     * or when there is nothing to check (no host checkpoints, or no index); false when the index vanished before the
+     * search, which decides nothing about the one that comes back.
+     */
+    suspend fun requireAligned(ensured: ElasticsearchIndices.Ensured): Boolean {
+        val reason = refusal(ensured)
+            ?: return verified || ensured != ElasticsearchIndices.Ensured.PRESENT || sinkCheckpoints == null
         if (!loggedRefusal) {
             loggedRefusal = true
             log.error { reason }

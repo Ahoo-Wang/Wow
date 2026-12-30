@@ -115,6 +115,8 @@ fun elasticsearchResponseTimeout(): Rest5ClientBuilderCustomizer = object : Rest
 
 在聚合的 `elements` 作用域内（Elasticsearch 在只保存各元素字段、不保存根记录键的嵌套文档上求值），`ANY`、`FIRST` 和 `LAST` 无法按根记录的键（`tenantId`、`aggregateId` 或 `version`）打破并列：`ANY` 返回匹配元素中出现次数最多的值，而非按记录键排序的第一个值；`FIRST` 和 `LAST` 在 `orderBy` 并列时按分片的内部顺序决定结果（不同分片数下可能不同）。在根记录层级上，三者均遵循标准的并列打破规则。
 
+**运行脚本的聚合。** `stddev` 和 `variance` 以 `scripted_metric` 聚合运行，对表达式或派生指标的聚合也会运行脚本，它们都是内联的 Painless 脚本。Elasticsearch 默认允许这些脚本。限制脚本的集群必须在 `script.allowed_types` 中保留 `inline`；设置了 `script.allowed_contexts` 时，要列出 `aggs_init`、`aggs_map`、`aggs_combine` 和 `aggs_reduce` 这几个上下文；并让 `search.aggs.only_allowed_metric_scripts` 保持 `false`。否则它会拒绝用到 `stddev` 或 `variance` 的查询。
+
 状态和事件 body 中的字符串字段映射为带 `ignore_above: 8191` 的 `keyword`，以免超过 Lucene 32,766 字节词项上限的值导致写入失败。超过 8,191 个字符的字符串仍保存在 `_source` 中，快照加载和列表行均可原样读回，根层级的 `exists` 与 `isNull` 过滤也仍通过 `_ignored` 识别它；但它不会被索引，也没有 doc value：等值、范围、字面匹配、排序、`TERMS` 分组、表达式以及基于 doc value 的 `ANY`、`FIRST` 和 `LAST` 聚合都会跳过它。描述符会在 `overlong-keyword-skipped` 约束中列出所有受影响的字段。
 
 状态和事件 body 中的日期字符串映射为 `date`，它保留到毫秒。过滤不受影响，因为查询在每种存储上都按毫秒比较日期。排序会受影响：同一毫秒内的两个时刻视为相等，只有排序的下一个字段能区分先后。Wow 不使用能保留其余小数位的 `date_nanos`，因为它只能表示大约 1970 年到 2262 年的日期。其他日期（例如 1965 年的生日，或用 9999 年表示的无限期）会留在 `_source` 中而没有索引（`index.mapping.ignore_malformed`），过滤和排序会漏掉它们，且不报错。
@@ -263,7 +265,11 @@ curl -X PUT "$ELASTICSEARCH_URL/_index_template/shop-wow-snapshots" \
 
 Sink 让每个文档的访问属性保持为聚合当前的访问属性：一次提交改变了它们，Sink 就用新属性为这个聚合更早的文档盖章；访问遍历则随日志一起为这个索引盖章（[重建与重放](./replay#access-attributes)）。盖章按 ID 实时读取每个完整的文档，正如命令加载时读取快照，再把它写回，每次至多 200 个：它能写到每个写入已经返回的文档，包括还没有被刷新、尚不可检索的文档。每个文档都带着最新版本的访问属性，提交被重新读到、或盖章中途断了，也一样：Sink 查看提交之前的那个文档，提交自己的文档若已存在也一并查看；从它们断定不了更早的文档是否也带着这些属性时，就读取这段历史，给没带着的盖章。在默认的 `refresh: none` 下它不要求刷新，所以无论 Sink 还是访问遍历，都不会给处在写入负载下的索引增加刷新，检索在刷新间隔之内看到盖章，正如看到任何写入。索引不持有的版本会被当作尚未写入而略过。经由指向多个索引的别名按 ID 读取，Elasticsearch 会拒绝，所以事件别名只指向一个索引（[索引及其别名](#indices-and-aliases)）。
 
-Sink 所用的账号在事件索引上需要：`index`（或 `write`），用于它的写入和盖章（`create_doc` 能写入，但会拒绝盖章）；`read`，用于读取提交之前的那个流、再次写入的提交自己的文档，以及要盖章的文档。它必须看到每个完整的文档，所以它在事件索引上的角色不使用字段级或文档级安全：盖章会把读到的内容写回。在 `ddl: validate` 或 `auto` 下，它还需要 `view_index_metadata` 和集群权限 `monitor`，用来读取这一对索引和它的映射、等待它的主分片；在 `auto` 下还需要 `manage`，用来连同别名一起建出这一对（只有 `create_index` 会被拒绝）。在默认的 `refresh: none` 下它不需要 `maintenance`；在 `immediate` 下它的每个请求都会刷新索引，因而需要它。
+Sink 所用的账号在事件索引上需要：`index`（或 `write`），用于它的写入和盖章（`create_doc` 能写入，但会拒绝盖章）；`read`，用于读取提交之前的那个流、再次写入的提交自己的文档，以及要盖章的文档。它必须看到每个完整的文档，所以它在事件索引上的角色不使用字段级或文档级安全：盖章会把读到的内容写回。在 `ddl: validate` 或 `auto` 下，它还需要 `view_index_metadata` 和集群权限 `monitor`，用来读取这一对索引和它的映射、等待它的主分片；在 `auto` 下还需要 `manage`，用来连同别名一起建出这一对（只有 `create_index` 会被拒绝）。在默认的 `refresh: none` 下，它的写入和盖章不需要 `maintenance`；在 `immediate` 下它们每次都会刷新索引，因而需要它。
+
+有一项检查无论 `refresh` 怎么设置都会刷新事件索引。节点启动时，以及启动时未能得出结论而在 Sink 首次写入之前，Sink 会把索引中最新的提交与日志比较；索引持有日志里没有的提交时（例如日志从更早的备份恢复之后），Sink 拒绝这个索引。这次刷新需要 `maintenance`（或 `manage`）。没有它，检查照样进行，但只看得到上一次刷新时的内容，可能漏掉刚写入的提交：请把它授予 Sink 所用的账号。
+
+**被拒绝的索引隔一段时间才会再次请求。** Sink 准备不了的事件索引（在 `validate` 或 `none` 下缺失、与声明不符，或账号被以 `403` 拒绝）会让 Sink 的写入失败，但不停放任何聚合。Sink 在 1 秒后再次向 Elasticsearch 请求它，此后每次间隔翻倍，最长 30 秒，所以索引修好之后，Sink 至多 30 秒就会继续。集群不可用时没有这样的间隔：每次重试都会再次请求。
 
 每个 Sink 都作为名为 `wow.elasticsearch-sink.<aggregate>` 的订阅运行，所以它从检查点续读；它的新一代，即存储的 `sink.generation` 调到 n 之后的 `wow.elasticsearch-sink@<n>.<aggregate>`，从日志开头开始（[重建](#rebuild)）。宿主会自行启动这些 Sink，只有存储的这一项配置：对 `query.events.store` 指向的每个 Elasticsearch 存储，它把正好这些聚合的流写入该存储，不论服务是否发布它们。
 

@@ -25,18 +25,22 @@ import me.ahoo.wow.spi.Ddl
 import me.ahoo.wow.spi.StorageUnavailableException
 import me.ahoo.wow.spi.access.AccessValues
 import me.ahoo.wow.spi.json.WowJson
+import me.ahoo.wow.spi.sink.SinkRefusedException
 import me.ahoo.wow.spi.state.StateEventPayload
 import me.ahoo.wow.spi.state.StateEventRecord
 import org.junit.jupiter.api.Test
+import kotlin.time.Duration.Companion.seconds
+import kotlin.time.TestTimeSource
 
 /**
  * Unresolved stamp doubt and eviction ordering in [ElasticsearchEventSinkMemory] across failed stamps, lower-version
- * replays, and multi-aggregate batches.
+ * replays, multi-aggregate batches, and an index that went missing.
  */
 class ElasticsearchEventSinkMemoryTest {
     private val type = AggregateType("shop", "order")
     private val ref = type.ref("tenant", "o1")
     private val index = EventsIndexFake()
+    private val clock = TestTimeSource()
     private val sink = sink()
 
     private fun sink(
@@ -52,6 +56,7 @@ class ElasticsearchEventSinkMemoryTest {
         capacity = capacity,
         maxBatch = maxBatch,
         maxBulkBytes = maxBulkBytes,
+        timeSource = clock,
     )
 
     private fun access(department: String) =
@@ -162,6 +167,21 @@ class ElasticsearchEventSinkMemoryTest {
 
         // A replay of v1 succeeds on its own document, but must not clear the unresolved doubt on v5's history (2 & 4).
         sink.write(listOf(record(1, "sales")))
+        sink.write(listOf(record(6, "eng")))
+        departments(1..6).assert().containsExactly(*Array(6) { "eng" to 6 })
+    }
+
+    @Test
+    fun `a commit after the index went missing goes by the documents of the one that came back`(): Unit = runBlocking {
+        sink.write((1..5).map { record(it, "eng") })
+        index.refusal = { 404 to "index_not_found_exception" }
+        assertThrownBy<SinkRefusedException> { runBlocking { sink.write(listOf(record(6, "eng"))) } }
+
+        // Restored from a backup taken before "sales" was revoked.
+        index.documents.clear()
+        hold(1..5)
+        index.refusal = { null }
+        clock += 1.seconds
         sink.write(listOf(record(6, "eng")))
         departments(1..6).assert().containsExactly(*Array(6) { "eng" to 6 })
     }

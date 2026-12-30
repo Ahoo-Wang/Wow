@@ -47,6 +47,7 @@ import java.time.DayOfWeek
 import java.time.Instant
 import java.time.LocalDate
 import java.time.LocalTime
+import java.time.ZoneId
 import java.time.ZonedDateTime
 import java.time.temporal.TemporalAdjusters
 
@@ -58,6 +59,10 @@ import java.time.temporal.TemporalAdjusters
  * the field holds, so what moves a window to another period, a PREVIOUS window, moves the moments and rounds them there.
  */
 internal class TimeWindow(val start: ZonedDateTime?, val end: ZonedDateTime?) {
+    /** The zone of the filter's days. */
+    val zone: ZoneId
+        get() = checkNotNull(start ?: end).zone
+
     /**
      * This window as a condition on [field], its bounds written as [temporal] stores time. Two comparisons on an array
      * may each hold on an element of its own, a day before the window and one after it, so an [arrayValued] field, one

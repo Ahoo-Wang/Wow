@@ -28,7 +28,6 @@ import me.ahoo.wow.api.query.BetweenFilter
 import me.ahoo.wow.api.query.DerivedExpression
 import me.ahoo.wow.api.query.EarlierDaysFilter
 import me.ahoo.wow.api.query.EqualFilter
-import me.ahoo.wow.api.query.FieldPredicate
 import me.ahoo.wow.api.query.FilterExpression
 import me.ahoo.wow.api.query.GreaterThanFilter
 import me.ahoo.wow.api.query.GreaterThanOrEqualFilter
@@ -80,17 +79,38 @@ import java.time.temporal.ChronoUnit
 import java.util.concurrent.TimeUnit
 
 /**
- * PREVIOUS along an hourly histogram in a zone with daylight saving time (#5482): a step is one bucket of the
- * histogram's own sequence, so it reaches the bucket before across both transitions, never its own, and the range it
- * reads moves with it: a whole window to a whole window, or the query is refused.
+ * PREVIOUS across the changes of a zone's offset (#5482) and the ends of months of different lengths. A step along the
+ * buckets is one of the histogram's own sequence, so it reaches the bucket before across both transitions, never its own.
+ * The range it reads moves with it: a whole window to a whole window, a bound the caller wrote to the count at its own
+ * moment, or the query is refused.
  */
 class PreviousAcrossTransitionsTest {
     private val at = QueryField("at")
     private val hour = AggregationGroup.DateHistogram(at, "hour", AggregationDateUnit.HOUR, NEW_YORK)
     private val day = AggregationGroup.DateHistogram(at, "day", AggregationDateUnit.DAY, NEW_YORK)
     private val month = AggregationGroup.DateHistogram(at, "month", AggregationDateUnit.MONTH, NEW_YORK)
+    private val utcDay = AggregationGroup.DateHistogram(at, "day", AggregationDateUnit.DAY)
+
+    /** Every comparison a caller may write with one count. */
+    private val comparisons: List<(Long) -> FilterExpression> = listOf(
+        { EqualFilter(at, it) },
+        { NotEqualFilter(at, it) },
+        { GreaterThanFilter(at, it) },
+        { GreaterThanOrEqualFilter(at, it) },
+        { LessThanFilter(at, it) },
+        { LessThanOrEqualFilter(at, it) },
+        { InFilter(at, listOf(it)) },
+        { NotInFilter(at, listOf(it)) },
+        { BetweenFilter(at, it, it) },
+        { OrFilter(listOf(BetweenFilter(at, it, it))) },
+        { NorFilter(listOf(BetweenFilter(at, it, it))) },
+    )
 
     private fun epoch(text: String): Long = Instant.parse(text).toEpochMilli()
+
+    private fun from(bound: Any): FilterExpression = GreaterThanOrEqualFilter(at, bound)
+
+    private fun until(bound: Any): FilterExpression = LessThanFilter(at, bound)
 
     @Test
     fun `a step reaches the bucket before across a spring gap and a repeated hour`() {
@@ -139,27 +159,30 @@ class PreviousAcrossTransitionsTest {
     }
 
     @Test
-    fun `a bound in epoch days moves to the first day at or after its moved instant`() {
+    fun `a bound in epoch days moves to the count at its moved instant or is refused`() {
         val step = PreviousStep(day, 1, AggregationDateUnit.MONTH)
-        // 2026-11-30T00:00:00Z (day 20787) is 2026-11-29 19:00 EST -> minus 1 month is 2026-10-29 19:00 EDT (2026-10-29T23:00:00Z),
-        // so >= must ceiling to 2026-10-30T00:00:00Z (day 20756), not floor to 20755.
-        val shifted = step.shift(GreaterThanOrEqualFilter(at, 20787L), epochDays) as GreaterThanOrEqualFilter
-        shifted.value.assert().isEqualTo(20756L)
-        // Equality on a day whose shifted instant is not a whole UTC day cannot be represented and returns null.
-        step.shift(EqualFilter(at, 20787L), epochDays).assert().isNull()
-        step.shift(NotEqualFilter(at, 20787L), epochDays).assert().isNull()
-        step.shift(InFilter(at, listOf(20786L, 20787L)), epochDays).assert().isNull()
-        step.shift(NotInFilter(at, listOf(20787L)), epochDays).assert().isNull()
-        // A range within the one day is that equality; a longer one, or one empty as the caller wrote it, moves.
-        step.shift(BetweenFilter(at, 20787L, 20787L), epochDays).assert().isNull()
-        step.shift(BetweenFilter(at, 20786L, 20787L), epochDays).assert().isEqualTo(BetweenFilter(at, 20755L, 20755L))
-        step.shift(BetweenFilter(at, 20787L, 20786L), epochDays).assert().isEqualTo(BetweenFilter(at, 20756L, 20754L))
-        // A step that crosses no transition lands on a whole day, and an equality moves with it.
-        step.shift(EqualFilter(at, 20680L), epochDays).assert().isEqualTo(EqualFilter(at, 20649L))
+        // 2026-11-30T00:00:00Z (day 20787) is 2026-11-29 19:00 EST, and a month before is 2026-10-29 19:00 EDT, which is
+        // 2026-10-29T23:00:00Z: between days 20755 and 20756.
+        for (compared in comparisons) {
+            step.shift(compared(20787L), epochDays).assert().describedAs(compared(20787L).toString()).isNull()
+        }
+        listOf(
+            InFilter(at, listOf(20680L, 20787L)),
+            BetweenFilter(at, 20786L, 20787L),
+            BetweenFilter(at, 20680L, 20787L),
+            BetweenFilter(at, 20787L, 20800L),
+            BetweenFilter(at, 20787L, 20786L),
+        ).forEach { step.shift(it, epochDays).assert().describedAs(it.toString()).isNull() }
+        // A step that crosses no transition lands on a whole day: 2026-08-15 on 2026-07-15.
+        for (compared in comparisons) {
+            step.shift(compared(20680L), epochDays).assert().isEqualTo(compared(20649L))
+        }
+        // A range the caller wrote empty stays so.
+        step.shift(BetweenFilter(at, 20680L, 20679L), epochDays).assert().isEqualTo(BetweenFilter(at, 20649L, 20648L))
     }
 
     @Test
-    fun `a count is in a moved range exactly when its instant is, in every unit`() {
+    fun `a bound moves to the count of its moved instant exactly when there is one, in every unit`() {
         // Bounds on both sides of the transitions of 2026, and of Monrovia's of 1972 (-00:44:30 to 0).
         val zones = mapOf(
             "America/New_York" to listOf("2026-03-08T12:00:00Z", "2026-11-30T00:00:00Z", "2026-08-22T00:00:00Z"),
@@ -175,19 +198,11 @@ class PreviousAcrossTransitionsTest {
             for (bound in checkNotNull(epoch.epochOf(Instant.parse(moment))).let { it - 1..it + 1 }) {
                 val moved = checkNotNull(epoch.instantOf(bound)).atZone(ZoneId.of(zone)).toLocalDateTime()
                     .minusMonths(1).atZone(ZoneId.of(zone)).toInstant()
-                val counts = checkNotNull(epoch.epochOf(moved)).let { it - 2..it + 2 }
-                fun compare(filter: FieldPredicate, value: (FieldPredicate) -> Any?, holds: (Int) -> Boolean) {
-                    val end = value(step.shift(filter, epoch) as FieldPredicate) as Long
-                    counts.filter { holds(it.compareTo(end)) }.assert().describedAs("$filter in $unit, $zone")
-                        .isEqualTo(counts.filter { holds(checkNotNull(epoch.instantOf(it)).compareTo(moved)) })
+                val count = epoch.epochOf(moved)?.takeIf { epoch.instantOf(it) == moved }
+                for (compared in comparisons) {
+                    step.shift(compared(bound), epoch).assert().describedAs("${compared(bound)} in $unit, $zone")
+                        .isEqualTo(count?.let(compared))
                 }
-                compare(GreaterThanOrEqualFilter(at, bound), { (it as GreaterThanOrEqualFilter).value }) { it >= 0 }
-                compare(GreaterThanFilter(at, bound), { (it as GreaterThanFilter).value }) { it > 0 }
-                compare(LessThanFilter(at, bound), { (it as LessThanFilter).value }) { it < 0 }
-                compare(LessThanOrEqualFilter(at, bound), { (it as LessThanOrEqualFilter).value }) { it <= 0 }
-                val equal = step.shift(EqualFilter(at, bound), epoch) as EqualFilter?
-                (equal?.value as Long?)?.let(epoch::instantOf).assert().describedAs("eq $bound in $unit, $zone")
-                    .isEqualTo(moved.takeIf { instant -> counts.any { epoch.instantOf(it) == instant } })
             }
         }
     }
@@ -282,55 +297,167 @@ class PreviousAcrossTransitionsTest {
     }
 
     @Test
-    fun `a window in epoch days the caller wrote is refused where a bound lands between two counts`() {
+    fun `a bound in epoch days the caller wrote is refused where it lands between two counts`() {
         // March 8th in New York, as TODAY has it: which moments these counts were rounded from is not known.
-        val from = GreaterThanOrEqualFilter(at, 20521L)
-        val until = LessThanFilter(at, 20522L)
-        refuse(previousAlong(day, AndFilter(listOf(from, until))))
-        refuse(
-            previousAlong(month, AndFilter(listOf(GreaterThanOrEqualFilter(at, 20545L), LessThanFilter(at, 20575L))))
-        )
+        refuse(previousAlong(day, AndFilter(listOf(from(20521L), until(20522L)))))
+        refuse(previousAlong(month, AndFilter(listOf(from(20545L), until(20575L)))))
+        // One bound alone is refused as well, and is moved where the step crosses no transition.
+        refuse(previousAlong(day, from(20521L)))
+        epochDayRecords.answer(previousAlong(day, from(20560L)), Instant.now()).ranges().assert()
+            .containsExactly(listOf(">= 20560"), listOf(">= 20559"))
         val step = PreviousStep(day, 1, null)
-        listOf(
-            AndFilter(listOf(from, until)),
-            AndFilter(listOf(until, AndFilter(listOf(from)))),
+        // From day 20521, in spring, the step lands an hour past a midnight at UTC; from 20759, in fall, an hour before one.
+        for (compared in comparisons) for (bound in listOf(20521L, 20759L)) {
+            step.shift(compared(bound), epochDays).assert().describedAs(compared(bound).toString()).isNull()
+        }
+        for (compared in comparisons) for (bound in listOf(20520L, 20522L, 20560L, 20758L, 20760L)) {
+            step.shift(compared(bound), epochDays).assert().isEqualTo(compared(bound - 1))
+        }
+        val between = listOf(20520L to 20521L, 20521L to 20522L, 20758L to 20759L, 20759L to 20760L)
+            .map { (lower, upper) -> BetweenFilter(at, lower, upper) }
+            .flatMap { listOf<FilterExpression>(it, OrFilter(listOf(it)), NorFilter(listOf(it))) }
+        val windows = listOf<FilterExpression>(
+            AndFilter(listOf(until(20522L), AndFilter(listOf(from(20521L))))),
             AndFilter(listOf(GreaterThanFilter(at, 20520L), LessThanOrEqualFilter(at, 20521L))),
             // Neither before nor after the window, and either: a day's `ne`.
-            NorFilter(listOf(LessThanFilter(at, 20521L), GreaterThanOrEqualFilter(at, 20522L))),
-            OrFilter(listOf(LessThanFilter(at, 20521L), GreaterThanOrEqualFilter(at, 20522L))),
-        ).forEach { step.shift(it, epochDays).assert().describedAs(it.toString()).isNull() }
-        // One bound alone is rounded: every count beyond it is in the range still.
-        step.shift(from, epochDays).assert().isEqualTo(from)
-        // Where the step crosses no transition both land on counts.
-        step.shift(
-            AndFilter(listOf(GreaterThanOrEqualFilter(at, 20560L), LessThanFilter(at, 20561L))),
-            epochDays
-        ).assert()
-            .isEqualTo(AndFilter(listOf(GreaterThanOrEqualFilter(at, 20559L), LessThanFilter(at, 20560L))))
+            NorFilter(listOf(until(20521L), from(20522L))),
+            OrFilter(listOf(until(20521L), from(20522L))),
+        )
+        (between + windows).forEach { step.shift(it, epochDays).assert().describedAs(it.toString()).isNull() }
+        step.shift(AndFilter(listOf(from(20560L), until(20561L))), epochDays).assert()
+            .isEqualTo(AndFilter(listOf(from(20559L), until(20560L))))
         // A bound that equals the relative window's own is the caller's still, on either side of it.
         val now = Instant.parse("2026-03-08T16:00:00Z")
         val today = TodayFilter(at, NEW_YORK)
-        refuse(previousAlong(day, AndFilter(listOf(today, from))), now)
-        refuse(previousAlong(day, AndFilter(listOf(from, today))), now)
+        refuse(previousAlong(day, AndFilter(listOf(today, from(20521L)))), now)
+        refuse(previousAlong(day, AndFilter(listOf(from(20521L), today))), now)
     }
 
     @Test
-    fun `a window whose ends meet once moved back is refused in every unit`() {
-        // A month before both March 30th and 31st is February 28th.
-        val now = Instant.parse("2026-03-30T16:00:00Z")
-        refuse(previousAlong(day, TodayFilter(at, NEW_YORK), AggregationDateUnit.MONTH), now)
-        val step = PreviousStep(day, 1, AggregationDateUnit.MONTH)
-        val from = GreaterThanOrEqualFilter(at, epoch("2026-03-30T04:00:00Z"))
-        val next = epoch("2026-03-31T04:00:00Z")
-        step.shift(AndFilter(listOf(from, LessThanFilter(at, next))), null).assert().isNull()
-        // Its last millisecond moves to that of the 28th, so the day is one still.
-        val moved = listOf(epoch("2026-02-28T05:00:00Z"), epoch("2026-03-01T05:00:00Z") - 1)
-        step.shift(AndFilter(listOf(from, LessThanOrEqualFilter(at, next - 1))), null).assert()
-            .isEqualTo(AndFilter(listOf(GreaterThanOrEqualFilter(at, moved[0]), LessThanOrEqualFilter(at, moved[1]))))
-        // A range the caller wrote empty stays so.
-        val empty = AndFilter(listOf(LessThanFilter(at, next), GreaterThanOrEqualFilter(at, next)))
-        step.shift(empty, null).assert().isNotNull()
+    fun `a relative window of another zone than the group's moves in epoch days as bounds the caller wrote`() {
+        // March 9th at UTC is New York's from 20:00 EDT on the 8th, a day before which is 01:00 at UTC on the 8th: rounded
+        // there, both of its ends would be day 20521, and the earlier period silently empty.
+        val today = previousAlong(day, TodayFilter(at))
+        refuse(today, Instant.parse("2026-03-09T12:00:00Z"))
+        epochDayRecords.answer(today, Instant.parse("2026-04-15T12:00:00Z")).ranges().assert()
+            .containsExactly(listOf(">= 20558", "< 20559"), listOf(">= 20557", "< 20558"))
+        // Milliseconds hold the moments it moves to.
+        Records.of(TimeUnit.MILLISECONDS, listOf(0L to 1)).answer(today, Instant.parse("2026-03-09T12:00:00Z"))
+            .ranges().last().assert()
+            .containsExactly(">= ${epoch("2026-03-08T01:00:00Z")}", "< ${epoch("2026-03-09T00:00:00Z")}")
     }
+
+    @Test
+    fun `days the earlier month lacks compare with its last day`() {
+        val last = (20506..20512).map(Int::toDouble)
+        // By PREVIOUS, one month back: the seven days until March 28th, the 30th, and December 30th.
+        val expected = mapOf(
+            "2026-03-28" to last,
+            // The 24th to the 28th, then the 29th and the 30th: February 24th to 28th, and the 28th twice more.
+            "2026-03-30" to last.drop(2) + listOf(20512.0, 20512.0),
+            // November 24th to 30th.
+            "2026-12-30" to (20781..20787).map(Int::toDouble),
+        )
+        for (unit in listOf(TimeUnit.DAYS, TimeUnit.HOURS, TimeUnit.MILLISECONDS)) {
+            val records = Records.of(unit, (20454..20818).map { unit.convert(it.toLong(), TimeUnit.DAYS) to it })
+            fun previousOn(date: String, filter: FilterExpression): List<Double?> =
+                records.answer(previousAlong(utcDay, filter, AggregationDateUnit.MONTH), noonOf(date))
+                    .previous.values.toList()
+            for ((date, amounts) in expected) {
+                previousOn(date, RecentDaysFilter(at, 7)).assert().describedAs("RECENT_DAYS on $date in $unit")
+                    .isEqualTo(amounts)
+            }
+            for (date in listOf("2026-03-28", "2026-03-29", "2026-03-30", "2026-03-31")) {
+                previousOn(date, TodayFilter(at)).assert().describedAs("TODAY on $date in $unit")
+                    .isEqualTo(listOf(20512.0))
+            }
+        }
+    }
+
+    @Test
+    fun `the end of a range that begins a day the earlier month lacks moves to the end of that month`() {
+        // RECENT_DAYS and TODAY, in epoch days: the earlier range ends with February, or November.
+        fun rangeOn(date: String, filter: FilterExpression, along: AggregationGroup.DateHistogram = utcDay) =
+            epochDayRecords.answer(previousAlong(along, filter, AggregationDateUnit.MONTH), noonOf(date))
+                .ranges().last()
+        rangeOn("2026-03-28", RecentDaysFilter(at, 7)).assert().containsExactly(">= 20506", "< 20513")
+        rangeOn("2026-03-30", RecentDaysFilter(at, 7)).assert().containsExactly(">= 20508", "< 20513")
+        rangeOn("2026-12-30", RecentDaysFilter(at, 7)).assert().containsExactly(">= 20781", "< 20788")
+        rangeOn("2026-03-30", TodayFilter(at, NEW_YORK), day).assert().containsExactly(">= 20513", "< 20514")
+
+        // The same end as the caller writes it.
+        val step = PreviousStep(utcDay, 1, AggregationDateUnit.MONTH)
+        val march = epoch("2026-03-01T00:00:00Z")
+        for (end in listOf("2026-03-29", "2026-03-30", "2026-03-31")) {
+            step.shift(until(epoch("${end}T00:00:00Z")), null).assert().describedAs(end).isEqualTo(until(march))
+            step.shift(until(end), Temporal.Date).assert().isEqualTo(until("2026-03-01"))
+            step.shift(until("${end}T00:00:00Z"), Temporal.Date).assert().isEqualTo(until("2026-03-01T00:00:00Z"))
+        }
+        // March 28th has its day in February: a range until it leaves February 28th out.
+        step.shift(until(20540L), epochDays).assert().isEqualTo(until(20512L))
+        // An end within a day moves to the same local time, and a bound that is in the range is no end past it.
+        step.shift(until(epoch("2026-03-30T12:00:00Z")), null).assert()
+            .isEqualTo(until(epoch("2026-02-28T12:00:00Z")))
+        step.shift(LessThanOrEqualFilter(at, 20542L), epochDays).assert().isEqualTo(LessThanOrEqualFilter(at, 20512L))
+        step.shift(BetweenFilter(at, 20536L, 20542L), epochDays).assert().isEqualTo(BetweenFilter(at, 20508L, 20512L))
+        step.shift(from(20542L), epochDays).assert().isEqualTo(from(20512L))
+        // In a `nor` the end is `>=`, and `<` is where the range begins.
+        step.shift(NorFilter(listOf(from(20543L))), epochDays).assert().isEqualTo(NorFilter(listOf(from(20513L))))
+        step.shift(NorFilter(listOf(until(20542L))), epochDays).assert().isEqualTo(NorFilter(listOf(until(20512L))))
+        // Along any buckets, and in a zone whose days begin between two counts.
+        val utcMonth = AggregationGroup.DateHistogram(at, "month", AggregationDateUnit.MONTH)
+        PreviousStep(utcMonth, 1, AggregationDateUnit.MONTH).shift(until(20543L), epochDays).assert()
+            .isEqualTo(until(20513L))
+        val shanghai = PreviousStep(
+            AggregationGroup.DateHistogram(at, "day", AggregationDateUnit.DAY, "Asia/Shanghai"),
+            1,
+            AggregationDateUnit.MONTH,
+        )
+        shanghai.shift(AndFilter(listOf(from(20542L), until(20543L))), epochDays).assert()
+            .isEqualTo(AndFilter(listOf(from(20512L), until(20513L))))
+        // One bucket back is no calendar step: the end moves by a day.
+        PreviousStep(utcDay, 1, null).shift(until(20543L), epochDays).assert().isEqualTo(until(20542L))
+    }
+
+    @Test
+    fun `whole weeks up to a day the earlier month lacks shift to whole weeks`() {
+        // The four weeks from March 2nd until Monday the 30th: those from February 2nd, the last of which ends on March 1st.
+        val week = AggregationGroup.DateHistogram(at, "week", AggregationDateUnit.WEEK)
+        val weeks = AndFilter(listOf(from(20514L), until(20542L)))
+        PreviousStep(week, 1, AggregationDateUnit.MONTH).shift(weeks, epochDays).assert()
+            .isEqualTo(AndFilter(listOf(from(20486L), until(20514L))))
+    }
+
+    @Test
+    fun `a day the earlier month lacks moves to its last day, and a range within such days is refused`() {
+        // TODAY in New York on March 30th, by month: February 28th.
+        val answer = epochDayRecords.answer(
+            previousAlong(day, TodayFilter(at, NEW_YORK), AggregationDateUnit.MONTH),
+            Instant.parse("2026-03-30T16:00:00Z"),
+        )
+        answer.ranges().assert().containsExactly(listOf(">= 20543", "< 20544"), listOf(">= 20513", "< 20514"))
+        answer.previous.values.toList().assert().containsExactly(20513.0)
+        // The same day as the caller writes it, until the next one or until its last millisecond.
+        val step = PreviousStep(day, 1, AggregationDateUnit.MONTH)
+        val start = from(epoch("2026-03-30T04:00:00Z"))
+        val next = epoch("2026-03-31T04:00:00Z")
+        val earlier = from(epoch("2026-02-28T05:00:00Z"))
+        val march = epoch("2026-03-01T05:00:00Z")
+        step.shift(AndFilter(listOf(start, until(next))), null).assert()
+            .isEqualTo(AndFilter(listOf(earlier, until(march))))
+        step.shift(AndFilter(listOf(start, LessThanOrEqualFilter(at, next - 1))), null).assert()
+            .isEqualTo(AndFilter(listOf(earlier, LessThanOrEqualFilter(at, march - 1))))
+        // From noon of the 29th: to noon of the 30th, and to its end, both of which hold a part of the 28th alone.
+        val noon = from(epoch("2026-03-29T16:00:00Z"))
+        step.shift(AndFilter(listOf(noon, until(epoch("2026-03-30T16:00:00Z")))), null).assert().isNull()
+        step.shift(AndFilter(listOf(noon, until(next))), null).assert().isNull()
+        step.shift(BetweenFilter(at, epoch("2026-03-29T16:00:00Z"), epoch("2026-03-30T15:00:00Z")), null)
+            .assert().isNull()
+        // A range the caller wrote empty is not refused: it has no bucket to compare.
+        step.shift(AndFilter(listOf(until(next), from(next))), null).assert().isNotNull()
+    }
+
+    private fun noonOf(date: String): Instant = Instant.parse("${date}T12:00:00Z")
 
     private fun refuse(query: AggregationQuery, now: Instant = Instant.now()) {
         assertThrows<QuerySchemaValidationException> { epochDayRecords.answer(query, now) }

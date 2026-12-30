@@ -466,8 +466,8 @@ class ElasticsearchEventSink internal constructor(
 
     /**
      * The failure of a request that met no alias (deleted under a running node, or never created under `none`). Forgets
-     * that the events index was made sure of, and that it was aligned with the log, since the one that comes back may be
-     * another. Under a host checkpoint above `0` (in every DDL mode, `none` included), fails as
+     * that the events index was made sure of and aligned with the log, and what its documents held ([memory]), since the
+     * one that comes back may be another. Under a host checkpoint above `0` (in every DDL mode, `none` included), fails as
      * [SinkDestinationRemovedException] (systemic) so the partition pauses instead of recreating the index empty or
      * parking aggregates; else as [SinkRefusedException], which `none` backs off after, as only an operator makes the
      * index there. Under `auto` the next write creates the pair again, with a warning; under `validate` its preparation
@@ -476,6 +476,7 @@ class ElasticsearchEventSink internal constructor(
     private suspend fun missingAlias(cause: Throwable? = null): IllegalStateException = preparation.withLock {
         ensured = false
         restoreCheck.forget()
+        memory.forgetAll()
         if (hasAdvanced()) {
             refusals.clear()
             return@withLock destinationRemoved(cause)
@@ -507,9 +508,10 @@ class ElasticsearchEventSink internal constructor(
 
     /**
      * Makes sure of the events index, once, as the DDL mode says; under `none` again while it does not exist, as a
-     * later version of Wow may make it in another layout; refuses recreating or writing to one removed under an
-     * advanced checkpoint in every DDL mode. A refused index is not asked for again until its backoff is over
-     * ([ElasticsearchRefusalBackoff]); an index still missing under `none` does not end one, so its pauses keep growing.
+     * later version of Wow may make it in another layout, and in any mode when it vanished before it was compared with
+     * the log ([restoreCheck]); refuses recreating or writing to one removed under an advanced checkpoint in every DDL
+     * mode. A refused index is not asked for again until its backoff is over ([ElasticsearchRefusalBackoff]); an index
+     * still missing under `none` does not end one, so its pauses keep growing.
      */
     override suspend fun prepare() {
         checkServerVersion()
@@ -517,15 +519,15 @@ class ElasticsearchEventSink internal constructor(
         preparation.withLock {
             if (ensured) return
             refusals.active()?.let { throw it }
-            val result = refusals.run(
+            ensured = refusals.run(
                 { "The Elasticsearch events index [$index] of $type could not be prepared." },
             ) { ensure() }
-            ensured = result == ElasticsearchIndices.Ensured.PRESENT
             if (ensured) refusals.clear()
         }
     }
 
-    private suspend fun ensure(): ElasticsearchIndices.Ensured {
+    /** Whether the index is there, as the DDL mode wants it, and its check against the log is done. */
+    private suspend fun ensure(): Boolean {
         val result = indices.ensure(
             index,
             ElasticsearchEventIndex.KIND,
@@ -539,8 +541,7 @@ class ElasticsearchEventSink internal constructor(
         ) {
             throw destinationRemoved()
         }
-        restoreCheck.requireAligned(result)
-        return result
+        return restoreCheck.requireAligned(result) && result == ElasticsearchIndices.Ensured.PRESENT
     }
 
     /** An index that differs, is ahead of a restored log, or is missing under `validate` ([prepare]). */

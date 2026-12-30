@@ -141,6 +141,9 @@ internal class ClickHouseSinkRestoreCheck(
         if (sinkCheckpoints == null) return
         val pending = pendingTables(onlyTables)
         if (pending.isEmpty()) return
+        // The throttle is for tables this check finds missing. One that fails or refuses leaves none: the next write
+        // checks again, also where an earlier check had found tables missing that exist by now.
+        missingCheckedAt = null
         val resolved = snapshot?.takeIf { s -> pending.all { it in s.queried } }
             ?: loadSnapshot(pending, settle = true)
             ?: return
@@ -152,7 +155,7 @@ internal class ClickHouseSinkRestoreCheck(
                 is TableOutcome.Refused -> failAhead(outcome.reason)
             }
         }
-        missingCheckedAt = if (anyMissing && !isSettled) clock() else null
+        if (anyMissing && !isSettled) missingCheckedAt = clock()
     }
 
     private fun pendingTables(onlyTables: Set<String>?): List<String> = probeTables.filter { table ->
@@ -162,7 +165,6 @@ internal class ClickHouseSinkRestoreCheck(
     }
 
     private fun failAhead(reason: String): Nothing {
-        missingCheckedAt = null
         if (!loggedRefusal) {
             loggedRefusal = true
             log.error { reason }
@@ -287,8 +289,6 @@ internal class ClickHouseSinkRestoreCheck(
             recordUncheckable(table, REASON_RESOURCE_LIMIT, settle = true, failure)
             return
         }
-        // Not a missing table's throttle: the next write checks at once.
-        missingCheckedAt = null
         throw StorageUnavailableException(
             "The ClickHouse restored-log check on [${schema.database}.$table] of ${schema.type} hit a time or memory " +
                 "limit (code $code) before it could tell whether the table is ahead of the event log; nothing is " +

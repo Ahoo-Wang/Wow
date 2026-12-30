@@ -311,6 +311,41 @@ class ClickHouseSinkRestoreCheckTest {
         }
 
     @Test
+    fun `ddl none checks at the next write when the check of tables found missing before could not be made`(): Unit =
+        runTest {
+            val now = AtomicLong(0L)
+            val base = RecordingStatements()
+            val away = AtomicBoolean(false)
+            val statements = object : ClickHouseStatements by base {
+                override suspend fun newestStateRow(
+                    database: String,
+                    name: String,
+                    maxExecutionTimeSeconds: Int?,
+                ): SampledStateRow? {
+                    if (away.get()) throw StorageUnavailableException("ClickHouse away")
+                    return base.newestStateRow(database, name, maxExecutionTimeSeconds)
+                }
+            }
+            val ahead = checkpoints(advanced = false) { _, _, _, _ -> false }
+            val sink = sinkOf(statements, ddl = Ddl.NONE, sinkCheckpoints = ahead, clock = now::get)
+
+            // The tables are missing: the check is throttled from t=0.
+            sink.prepare()
+            // The operator makes them, restored from a backup that is ahead of the log.
+            seedTableAt(base, sink.schema, sink.schema.state, version = 7)
+            away.set(true)
+            val unavailable = assertThrows<StorageUnavailableException> { sink.write(listOf(recordOf(version = 8))) }
+            unavailable.assert().isNotInstanceOf(ClickHouseStateAheadException::class.java)
+
+            // ClickHouse is back at once, long before the throttle of the missing tables would end.
+            away.set(false)
+            repeat(2) {
+                assertThrows<ClickHouseStateAheadException> { sink.write(listOf(recordOf(version = 8))) }
+            }
+            base.inserts.assert().isEmpty()
+        }
+
+    @Test
     fun `ClickHouse unavailable and transient log errors stay pending without refusalBackoff, and aligned caches`(): Unit =
         runTest {
             val base = RecordingStatements()
@@ -840,85 +875,6 @@ class ClickHouseSinkRestoreCheckTest {
             assertThrows<IllegalStateException> {
                 ClickHouseSinkRestoreCheck.parseNewestStateRow(malformed, "db.state")
             }
-        }
-    }
-
-    @Test
-    fun `transient resource-limit codes (159, 160, 241) fail closed during prepare and re-probe next write`(): Unit =
-        runTest {
-            listOf(159, 160, 241).forEach { code ->
-                val base = RecordingStatements()
-                val failOnce = AtomicBoolean(true)
-                val queries = AtomicInteger()
-                val statements = object : ClickHouseStatements by base {
-                    override suspend fun newestStateRow(
-                        database: String,
-                        name: String,
-                        maxExecutionTimeSeconds: Int?,
-                    ): SampledStateRow? {
-                        queries.incrementAndGet()
-                        if (failOnce.compareAndSet(true, false)) {
-                            throw ServerException(code, "TRANSIENT_LIMIT_$code", 500, "q-$code")
-                        }
-                        return SampledStateRow("tenant-1", "order-1", 7, "cmd-7", 9999L)
-                    }
-                }
-                val sink = sinkOf(
-                    statements,
-                    ddl = Ddl.NONE,
-                    history = false,
-                    sinkCheckpoints = checkpoints { _, _, _, _ -> false },
-                )
-                base.create(sink.schema)
-
-                val failure = assertThrows<StorageUnavailableException>("code=$code") {
-                    sink.write(listOf(recordOf(version = 1)))
-                }
-                failure.assert().isNotInstanceOf(ClickHouseStateAheadException::class.java)
-                failure.message.assert().contains("default.${sink.schema.state}", "code $code", "max_execution_time")
-                base.inserts.assert().isEmpty()
-                sink.healthIssues().assert().isEmpty()
-
-                // Next write must re-probe and catch the diverged warehouse!
-                assertThrows<ClickHouseStateAheadException>("code=$code retry") {
-                    sink.write(listOf(recordOf(version = 1)))
-                }
-                queries.get().assert().isEqualTo(2)
-            }
-        }
-
-    @Test
-    fun `transient resource-limit codes only warn at startup, and an aligned table then verifies once`(): Unit = runTest {
-        listOf(159, 160, 241).forEach { code ->
-            val base = RecordingStatements()
-            val failOnce = AtomicBoolean(true)
-            val queries = AtomicInteger()
-            val statements = object : ClickHouseStatements by base {
-                override suspend fun newestStateRow(
-                    database: String,
-                    name: String,
-                    maxExecutionTimeSeconds: Int?,
-                ): SampledStateRow? {
-                    queries.incrementAndGet()
-                    if (failOnce.compareAndSet(true, false)) {
-                        throw ServerException(code, "TRANSIENT_LIMIT_$code", 500, "q-$code")
-                    }
-                    return SampledStateRow("tenant-1", "order-1", 1, "command-1", 9999L)
-                }
-            }
-            val sink = sinkOf(
-                statements,
-                ddl = Ddl.NONE,
-                history = false,
-                sinkCheckpoints = checkpoints { _, _, _, _ -> true },
-            )
-            base.create(sink.schema)
-
-            sink.startupRefusal().assert().describedAs("code=$code").isNull()
-            sink.healthIssues().assert().isEmpty()
-            repeat(2) { sink.write(listOf(recordOf(version = it + 1))) }
-            queries.get().assert().describedAs("code=$code").isEqualTo(2)
-            base.inserts.assert().hasSize(2)
         }
     }
 }

@@ -16,13 +16,23 @@ package me.ahoo.wow.elasticsearch.events
 import co.elastic.clients.elasticsearch.ElasticsearchAsyncClient
 import co.elastic.clients.elasticsearch._types.ElasticsearchException
 import co.elastic.clients.elasticsearch._types.ErrorResponse
+import co.elastic.clients.elasticsearch._types.ShardStatistics
 import co.elastic.clients.elasticsearch.core.BulkRequest
 import co.elastic.clients.elasticsearch.core.BulkResponse
+import co.elastic.clients.elasticsearch.core.MgetRequest
+import co.elastic.clients.elasticsearch.core.MgetResponse
+import co.elastic.clients.elasticsearch.core.SearchRequest
+import co.elastic.clients.elasticsearch.core.SearchResponse
+import co.elastic.clients.elasticsearch.core.mget.MultiGetResponseItem
+import co.elastic.clients.elasticsearch.core.search.Hit
+import co.elastic.clients.elasticsearch.core.search.HitsMetadata
 import co.elastic.clients.elasticsearch.indices.ElasticsearchIndicesAsyncClient
 import co.elastic.clients.elasticsearch.indices.GetIndexRequest
 import co.elastic.clients.elasticsearch.indices.GetIndexResponse
 import co.elastic.clients.elasticsearch.indices.GetMappingRequest
 import co.elastic.clients.elasticsearch.indices.GetMappingResponse
+import co.elastic.clients.elasticsearch.indices.RefreshRequest
+import co.elastic.clients.elasticsearch.indices.RefreshResponse
 import co.elastic.clients.util.ObjectBuilder
 import io.mockk.every
 import io.mockk.mockk
@@ -31,6 +41,7 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
+import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.aggregate.Scope
 import me.ahoo.wow.elasticsearch.ElasticsearchIndexRefusedException
@@ -39,11 +50,13 @@ import me.ahoo.wow.elasticsearch.ElasticsearchNames
 import me.ahoo.wow.spi.Ddl
 import me.ahoo.wow.spi.StorageUnavailableException
 import me.ahoo.wow.spi.json.WowJson
+import me.ahoo.wow.spi.sink.SinkCheckpoints
 import me.ahoo.wow.spi.sink.SinkRefusedException
 import me.ahoo.wow.spi.state.StateEventPayload
 import me.ahoo.wow.spi.state.StateEventRecord
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
+import tools.jackson.databind.node.ObjectNode
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.function.Function
@@ -112,6 +125,9 @@ class ElasticsearchEventSinkRefusalTest {
     /** The writes on their way, for the test to answer; null where each is answered at once. */
     private var inFlight: MutableList<CompletableFuture<BulkResponse>>? = null
 
+    /** The version of the newest stream a search finds; null where the search finds no index. */
+    private var newest: Int? = null
+
     private fun answer(status: Int, type: String) = ElasticsearchException(
         "es",
         ErrorResponse.of { it.status(status).error { e -> e.type(type).reason("the reason of $type") } },
@@ -123,8 +139,31 @@ class ElasticsearchEventSinkRefusalTest {
         return CompletableFuture.failedFuture(failure)
     }
 
+    /** A search for the newest stream, answered as [newest] says. */
+    private fun searched(): CompletableFuture<SearchResponse<ObjectNode>> {
+        val version = newest ?: return CompletableFuture.failedFuture(answer(404, "index_not_found_exception"))
+        val source = ElasticsearchEventDocuments.document(record(version))
+        val hits = listOf(Hit.of<ObjectNode> { it.index("events").id("newest").source(source) })
+        return CompletableFuture.completedFuture(
+            SearchResponse.of { response ->
+                response.took(1)
+                    .timedOut(false)
+                    .shards(ShardStatistics.of { it.total(1).successful(1).skipped(0).failed(0) })
+                    .hits(HitsMetadata.of { it.hits(hits) })
+            },
+        )
+    }
+
+    /** A log that holds none of the streams it is asked for, and no checkpoint of the Sink. */
+    private val restoredLog = object : SinkCheckpoints {
+        override suspend fun hasAdvanced(type: AggregateType, processor: String): Boolean = false
+
+        override suspend fun holds(ref: AggregateRef, version: Int, commandId: String, commitTime: Long): Boolean =
+            false
+    }
+
     /** A Sink whose index has no layout to check under `none`; no test has one that is there under `validate`. */
-    private fun sink(ddl: Ddl): ElasticsearchEventSink {
+    private fun sink(ddl: Ddl, sinkCheckpoints: SinkCheckpoints? = null): ElasticsearchEventSink {
         val state = mockk<GetIndexResponse>()
         val mapping = mockk<GetMappingResponse> { every { mappings() } returns emptyMap() }
         val indices = mockk<ElasticsearchIndicesAsyncClient> {
@@ -132,9 +171,32 @@ class ElasticsearchEventSinkRefusalTest {
                 answered(state)
             }
             every { getMapping(any<GetMappingRequest>()) } answers { answered(mapping) }
+            every { refresh(any<Function<RefreshRequest.Builder, ObjectBuilder<RefreshRequest>>>()) } answers {
+                CompletableFuture.completedFuture(
+                    RefreshResponse.of { it.shards { s -> s.total(1).successful(1).failed(0) } },
+                )
+            }
         }
         val client = mockk<ElasticsearchAsyncClient> {
             every { indices() } returns indices
+            every { search(any<SearchRequest>(), ObjectNode::class.java) } answers { searched() }
+            every {
+                mget(any<Function<MgetRequest.Builder, ObjectBuilder<MgetRequest>>>(), ObjectNode::class.java)
+            } answers {
+                val request = firstArg<Function<MgetRequest.Builder, ObjectBuilder<MgetRequest>>>()
+                    .apply(MgetRequest.Builder()).build()
+                CompletableFuture.completedFuture(
+                    MgetResponse.of<ObjectNode> { response ->
+                        response.docs(
+                            request.ids().map { id ->
+                                MultiGetResponseItem.of { item ->
+                                    item.result { it.index("p_wow_events__shop__order").id(id).found(false) }
+                                }
+                            },
+                        )
+                    },
+                )
+            }
             every { bulk(any<BulkRequest>()) } answers {
                 written++
                 val waiting = inFlight
@@ -147,7 +209,15 @@ class ElasticsearchEventSinkRefusalTest {
                 }
             }
         }
-        return ElasticsearchEventSink(client, ElasticsearchNames("p"), type, ddl, null, timeSource = clock)
+        return ElasticsearchEventSink(
+            client,
+            ElasticsearchNames("p"),
+            type,
+            ddl,
+            null,
+            sinkCheckpoints = sinkCheckpoints,
+            timeSource = clock,
+        )
     }
 
     private fun refused(sink: ElasticsearchEventSink, version: Int = 1): SinkRefusedException =
@@ -214,6 +284,20 @@ class ElasticsearchEventSinkRefusalTest {
         clock += 1.seconds
         runBlocking { sink.write(listOf(record(2))) }
         written.assert().isEqualTo(3)
+    }
+
+    @Test
+    fun `an index that vanished before it was compared with the log is compared at the next write`() {
+        val sink = sink(Ddl.NONE, restoredLog)
+        // Listed, gone at the search for its newest stream, and back for the write.
+        runBlocking { sink.write(listOf(record(1))) }
+        (asked to written).assert().isEqualTo(1 to 1)
+        // The one that came back is ahead of the log.
+        newest = 7
+        repeat(2) { again ->
+            assertThrows<ElasticsearchEventsIndexAheadException> { runBlocking { sink.write(listOf(record(2))) } }
+            (asked to written).assert().isEqualTo(2 + again to 1)
+        }
     }
 
     @Test

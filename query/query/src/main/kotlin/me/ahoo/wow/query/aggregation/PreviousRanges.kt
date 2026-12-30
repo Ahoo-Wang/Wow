@@ -34,7 +34,6 @@ import me.ahoo.wow.query.schema.Temporal
 import me.ahoo.wow.query.schema.instantOf
 import java.time.Instant
 import java.time.ZonedDateTime
-import java.util.concurrent.TimeUnit
 
 /** A [predicate] on the date group's field that a filter holds a record to or, unless it [holds], holds it not to. */
 internal class RangeCondition(val predicate: FieldPredicate, val holds: Boolean)
@@ -69,9 +68,8 @@ private fun FilterExpression.excluded(): List<RangeCondition> =
     childFilters().filterIsInstance<FieldPredicate>().map { RangeCondition(it, false) }
 
 /**
- * Which ranges between two bounds a PREVIOUS step may move, on a field that keeps time as [temporal]. One bound alone
- * may be rounded to a count: every count beyond it is still in the range. Between two, a rounded bound silently adds a
- * count to the earlier period or takes one from it, up to the only one it had.
+ * Which ranges between two bounds a PREVIOUS step may move, on a field that keeps time as [temporal], once the step moved
+ * each bound: two that had records between them may meet, and the earlier period would silently be empty.
  */
 internal class PreviousRanges(
     temporal: Temporal?,
@@ -79,23 +77,21 @@ internal class PreviousRanges(
     private val windowOf: (QueryField<*>) -> TimeWindow?,
     /** An instant moved back by the step, or null when that leaves the instants a date-time holds. */
     private val movedBack: (Instant) -> Instant?,
-    /** Whether a bound's value moved back is a count of the field's unit still. */
-    private val landsOnCount: (Any?) -> Boolean,
+    /** The end of a range, which the range leaves out, moved back by the step, or null as [movedBack] is. */
+    private val movedEnd: (Instant) -> Instant?,
+    /** Whether an instant is the first of its day that the field may hold. */
+    private val startsDay: (Instant) -> Boolean,
 ) {
     private val unit: Temporal.Epoch = temporal as? Temporal.Epoch ?: EPOCH_MILLIS
 
     /**
-     * Whether the range of [conditions] moved back is that range still. Its two bounds may not meet where they had not,
-     * as the 30th's do a month back, both on February 28th. And in a unit longer than a second, on which a local day does
-     * not begin, each bound the caller wrote must land on a count: which moment it was rounded from is not known. A
-     * relative-time filter's is, so its bounds are those the filter would have had. A `BETWEEN` is refused by the step
-     * where it would come to hold no count.
+     * Whether the two bounds of the range of [conditions] stay apart moved back, where they were: noon of March 29th and
+     * noon of the 30th do not a month back, both at noon of February 28th. A range with one bound is always kept, and a
+     * `BETWEEN` that an `or` or a `nor` holds is refused by the step where it would come to hold no count.
      */
     fun kept(conditions: List<RangeCondition>): Boolean {
         val (ends, starts) = conditions.flatMap(::boundsOf).partition { it.upper }
-        if (starts.isEmpty() || ends.isEmpty()) return true
-        return starts.all { start -> ends.all { end -> stayApart(start, end) } } &&
-            (unit.timeUnit <= TimeUnit.SECONDS || conditions.all(::landsExactly))
+        return starts.all { start -> ends.all { end -> stayApart(start, end) } }
     }
 
     /** One bound of a range: its moment, [at], which is in the range unless it is [open], and the side it is on. */
@@ -104,11 +100,18 @@ internal class PreviousRanges(
         fun reaches(end: Bound): Boolean = at < end.at || at == end.at && !open && !end.open
     }
 
+    /**
+     * Whether [start] and [end] do not meet moved back, unless they did before. An [end] left out may move past the last
+     * day of the earlier month ([movedEnd]), which several days of the range then reach. A range that starts within a day
+     * holds that last day only in part, so there [end] counts by its local time: March 29th from noon to the end of the
+     * 30th is refused, and the 29th and the 30th whole are kept.
+     */
     private fun stayApart(start: Bound, end: Bound): Boolean {
         if (!start.reaches(end)) return true
-        val movedStart = movedBack(start.at) ?: return false
-        val movedEnd = movedBack(end.at) ?: return false
-        return Bound(movedStart, start.upper, start.open).reaches(Bound(movedEnd, end.upper, end.open))
+        val earlierStart = movedBack(start.at) ?: return false
+        val wholeDays = end.open && !start.open && startsDay(start.at)
+        val earlierEnd = (if (wholeDays) movedEnd(end.at) else movedBack(end.at)) ?: return false
+        return Bound(earlierStart, start.upper, start.open).reaches(Bound(earlierEnd, end.upper, end.open))
     }
 
     private fun boundsOf(condition: RangeCondition): List<Bound> {
@@ -136,16 +139,5 @@ internal class PreviousRanges(
         val count = value.integralLong() ?: return value?.let(DateOperands::textOf)
             ?.let { parseInstant(it) ?: DateOperands.instantOf(it) }
         return unit.instantOf(count)
-    }
-
-    private fun landsExactly(condition: RangeCondition): Boolean {
-        val value = when (val predicate = condition.predicate) {
-            is GreaterThanFilter -> predicate.value
-            is GreaterThanOrEqualFilter -> predicate.value
-            is LessThanFilter -> predicate.value
-            is LessThanOrEqualFilter -> predicate.value
-            else -> return true
-        }
-        return windowOf(condition.predicate.field) != null || landsOnCount(value)
     }
 }

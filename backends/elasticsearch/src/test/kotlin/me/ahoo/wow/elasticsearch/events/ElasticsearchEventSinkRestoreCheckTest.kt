@@ -341,6 +341,28 @@ class ElasticsearchEventSinkRestoreCheckTest {
         }
 
     @Test
+    fun `requireAligned is done once the check succeeded or has nothing to check, not when the index vanished`(): Unit =
+        runBlocking {
+            val client = refreshable()
+            every { client.search(any<SearchRequest>(), ObjectNode::class.java) } returns
+                refused(404, "index_not_found_exception")
+            val check = ElasticsearchEventSinkRestoreCheck(client, index, type, checkpoints(true))
+            repeat(2) { check.requireAligned(ElasticsearchIndices.Ensured.PRESENT).assert().isFalse() }
+
+            every { client.search(any<SearchRequest>(), ObjectNode::class.java) } returns searchResponse(streamSource())
+            repeat(2) { check.requireAligned(ElasticsearchIndices.Ensured.PRESENT).assert().isTrue() }
+            verify(exactly = 3) { client.search(any<SearchRequest>(), ObjectNode::class.java) }
+
+            // No index, or no host checkpoints: neither searches.
+            val fresh = ElasticsearchEventSinkRestoreCheck(client, index, type, checkpoints(false))
+            fresh.requireAligned(ElasticsearchIndices.Ensured.MISSING).assert().isTrue()
+            fresh.requireAligned(ElasticsearchIndices.Ensured.REMOVED).assert().isTrue()
+            ElasticsearchEventSinkRestoreCheck(client, index, type, sinkCheckpoints = null)
+                .requireAligned(ElasticsearchIndices.Ensured.PRESENT).assert().isTrue()
+            verify(exactly = 3) { client.search(any<SearchRequest>(), ObjectNode::class.java) }
+        }
+
+    @Test
     fun `an index that went missing is checked again when it is back`(): Unit = runBlocking {
         val client = refreshable()
         every { client.search(any<SearchRequest>(), ObjectNode::class.java) } returns searchResponse(streamSource())
