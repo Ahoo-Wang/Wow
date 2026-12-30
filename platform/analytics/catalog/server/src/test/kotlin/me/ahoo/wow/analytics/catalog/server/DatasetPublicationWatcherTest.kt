@@ -258,6 +258,19 @@ class DatasetPublicationWatcherTest {
         }
 
     @Test
+    fun `a dataset whose current version stopped should serve the version stable is pinned to, unless it is that one`(): Unit =
+        runBlocking {
+            rows = listOf(row("orders", 2, at = now, revision = false, stableChannelVersion = 1))
+            watcher.sync().assert().isEqualTo(1)
+            val served = datasets[DatasetName.of("shop", "orders")]!!
+            served.unavailable.assert().isNull()
+            served.storage["table"].asString().assert().isEqualTo("wow_datasets.ds_shop_orders_v1")
+            rows = listOf(row("orders", 2, at = now, revision = false, stableChannelVersion = 2))
+            watcher.sync().assert().isEqualTo(1)
+            datasets[DatasetName.of("shop", "orders")]!!.unavailable.assert().isEqualTo("needs revision")
+        }
+
+    @Test
     fun `a tenantless dataset without identity should be served without a tenant`() {
         val artifact = artifact("regions", 1).copy(
             scope = DatasetScope(tenantless = true),

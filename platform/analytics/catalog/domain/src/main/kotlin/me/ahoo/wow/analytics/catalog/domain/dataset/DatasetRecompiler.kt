@@ -28,7 +28,7 @@ internal sealed interface Recompilation {
     /** What it decides of the dataset; null when nothing changes. */
     val event: Any?
 
-    /** The version served once this is decided. */
+    /** The published version served once this is decided; null when it is served no more, whatever a pin gives. */
     val serving: DatasetVersion?
 
     data class Unchanged(override val serving: DatasetVersion?) : Recompilation {
@@ -106,7 +106,7 @@ internal class DatasetRecompiler(
         return createView(artifact, exposure)
     }
 
-    /** The dataset needs revision for [problems] and serves no version until then. */
+    /** The dataset needs revision for [problems] and does not serve its published version until then. */
     private fun unserved(problems: List<String>): Recompilation =
         needsRevisionEvent(problems, serving = false)?.let { Recompilation.NeedsRevision(it, serving = null) }
             ?: Recompilation.Unchanged(serving = null)

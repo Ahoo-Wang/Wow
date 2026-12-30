@@ -45,9 +45,17 @@ class DatasetSumsTest {
             SourceColumn("lc", "LowCardinality(UInt64)"),
             SourceColumn("i128", "Int128"),
             SourceColumn("i256", "Int256"),
+            SourceColumn("n256", "Nullable(Int256)"),
+            SourceColumn("u256", "UInt256"),
             SourceColumn("d", "Decimal(18, 2)"),
+            SourceColumn("nd", "Nullable(Decimal(18, 4))"),
+            SourceColumn("big", "Decimal(76, 38)"),
             SourceColumn("f", "Float64"),
+            SourceColumn("f32", "Float32"),
+            SourceColumn("nf", "Nullable(Float64)"),
             SourceColumn("s", "String"),
+            SourceColumn("flag", "Bool"),
+            SourceColumn("day", "Date"),
             SourceColumn("at", "DateTime64(3, 'UTC')"),
         ),
         tenant = "tenant",
@@ -141,9 +149,8 @@ class DatasetSumsTest {
     }
 
     @Test
-    fun `integer arithmetic that may need more than 64 bits should compute in 256, or as doubles past 191`() {
+    fun `integer arithmetic that may need more than 64 bits should compute in 256, and never as doubles`() {
         val i64 = "toInt256(`c`.`i64`)"
-        val double = "toFloat64(`c`.`i64`)"
         val table = listOf(
             // 64 bits hold it: the text of a definition that needs none stays.
             "c.i32 + c.i32" to "(`c`.`i32` + `c`.`i32`)",
@@ -160,10 +167,14 @@ class DatasetSumsTest {
             "c.i128 + 1" to "(toInt256(`c`.`i128`) + toInt256(1))",
             // The whole tree computes in one type, so nothing on the way wraps around either.
             "c.i32 * c.i32 + 1" to "((toInt256(`c`.`i32`) * toInt256(`c`.`i32`)) + toInt256(1))",
-            // 64 + 64 + 63 bits, and one bit more.
             "c.i64 * c.i64 * 9223372036854775807" to "(($i64 * $i64) * toInt256(9223372036854775807))",
-            "c.i64 * c.i64 * c.i64" to "(($double * $double) * $double)",
-            "c.i256 + 1" to "(toFloat64(`c`.`i256`) + toFloat64(1))",
+            "c.i64 * c.i64 * c.i64" to "(($i64 * $i64) * $i64)",
+            // What has 256 bits already is not converted again; without a sign, it is.
+            "c.i256 + 1" to "(`c`.`i256` + toInt256(1))",
+            "c.n256 - c.i64" to "(`c`.`n256` - $i64)",
+            "-c.i256" to "-(`c`.`i256`)",
+            "c.i256 * c.i128" to "(`c`.`i256` * toInt256(`c`.`i128`))",
+            "c.u256 + 1" to "(toInt256(`c`.`u256`) + toInt256(1))",
             // ClickHouse reads a literal past 64 bits as a double, and its text as it is.
             "c.i64 + 18446744073709551616" to "($i64 + toInt256('18446744073709551616'))",
             // An operand that is no sum itself is converted as a whole, with what it holds as wide as that needs.
@@ -174,12 +185,80 @@ class DatasetSumsTest {
             "if(c.i32 > 0, c.i64, 0) + 1" to "(toInt256(if((`c`.`i32` > 0), `c`.`i64`, 0)) + toInt256(1))",
             "coalesce(c.n64, 0) + c.i32" to "(toInt256(coalesce(`c`.`n64`, 0)) + toInt256(`c`.`i32`))",
             "nullIf(c.i64, 0) + 1" to "(toInt256(nullIf(`c`.`i64`, 0)) + toInt256(1))",
-            // A double or a decimal computes as before, beside an integer that does not.
             "c.i64 / 2" to "(`c`.`i64` / 2)",
             "(c.i64 + 1) / 2" to "(($i64 + toInt256(1)) / 2)",
+        )
+        filtersAs(table.map { (value, sql) -> "$value = 0" to "($sql = 0)" })
+    }
+
+    /** ClickHouse 25.3 refuses `+`, `-` and `*` of a double and an `Int128` or `Int256` (`Code: 43`), of a decimal not. */
+    @Test
+    fun `an integer of more than 64 bits should compute as a double beside one, and as it is beside a decimal`() {
+        val next = "(toInt256(`c`.`i64`) + toInt256(1))"
+        val table = listOf(
+            "c.f * (c.i64 + 1)" to "(`c`.`f` * toFloat64($next))",
+            "(c.i64 + 1) * 1.5" to "(toFloat64($next) * 1.5)",
+            "c.i128 + 1e3" to "(toFloat64(`c`.`i128`) + 1e3)",
+            "c.f + c.i128" to "(`c`.`f` + toFloat64(`c`.`i128`))",
+            "c.i256 - c.f32" to "(toFloat64(`c`.`i256`) - `c`.`f32`)",
+            "c.nf * -c.i64" to "(`c`.`nf` * toFloat64(-(toInt256(`c`.`i64`))))",
+            // A decimal of more than 38 digits is read as a double.
+            "c.big * (c.i64 - c.i32)" to
+                "(JSONExtractFloat(concat(toString(`c`.`big`), 'e0')) * " +
+                "toFloat64((toInt256(`c`.`i64`) - toInt256(`c`.`i32`))))",
+            // Whatever gives a double is one.
+            "c.i64 / 2 + c.i128" to "((`c`.`i64` / 2) + toFloat64(`c`.`i128`))",
+            "toFloat64(c.d) * c.i128" to "(toFloat64(`c`.`d`) * toFloat64(`c`.`i128`))",
+            "-c.f * c.i128" to "(-(`c`.`f`) * toFloat64(`c`.`i128`))",
+            "abs(c.f) * c.i128" to "(abs(`c`.`f`) * toFloat64(`c`.`i128`))",
+            "nullIf(c.f, 0) * c.i128" to "(nullIf(`c`.`f`, 0) * toFloat64(`c`.`i128`))",
+            "if(c.i8 = 1, c.f, 0) * c.i128" to "(if((`c`.`i8` = 1), `c`.`f`, 0) * toFloat64(`c`.`i128`))",
+            "c.d * 1.5 * c.i128" to "((`c`.`d` * 1.5) * toFloat64(`c`.`i128`))",
+            // 64 bits a double takes as they are, a literal past them ClickHouse reads as a double, and `/` and `%` take all.
             "c.f * c.i64" to "(`c`.`f` * `c`.`i64`)",
-            "c.f * (c.i64 + 1)" to "(`c`.`f` * ($i64 + toInt256(1)))",
             "c.i64 * 1.5" to "(`c`.`i64` * 1.5)",
+            "c.f * 18446744073709551616" to "(`c`.`f` * 18446744073709551616)",
+            "c.f / c.i128" to "(`c`.`f` / `c`.`i128`)",
+            "c.f % (c.i64 + 1)" to "(`c`.`f` % $next)",
+            "c.d * (c.i64 + 1)" to "(`c`.`d` * $next)",
+            "c.d + c.i128" to "(`c`.`d` + `c`.`i128`)",
+            "c.d / 2 * c.i128" to "((`c`.`d` / 2) * `c`.`i128`)",
+        )
+        filtersAs(table.map { (value, sql) -> "$value = 0" to "($sql = 0)" })
+    }
+
+    /** ClickHouse 25.3 has no common type of an `Int128` or `Int256` and a double or a decimal (`Code: 386`). */
+    @Test
+    fun `a choice should give its integers of more than 64 bits the type of its doubles or its decimals`() {
+        val first = "(`c`.`i8` = 1)"
+        val next = "(toInt256(`c`.`i64`) + toInt256(1))"
+        val table = listOf(
+            "if(c.i8 = 1, c.f, c.i128)" to "if($first, `c`.`f`, toFloat64(`c`.`i128`))",
+            "if(c.i8 = 1, c.i64 + 1, 1.5)" to "if($first, toFloat64($next), 1.5)",
+            "if(c.i8 = 1, c.big, c.i128)" to
+                "if($first, JSONExtractFloat(concat(toString(`c`.`big`), 'e0')), toFloat64(`c`.`i128`))",
+            "if(c.i8 = 1, c.f, if(c.i8 = 2, c.i128, 0))" to
+                "if($first, `c`.`f`, toFloat64(if((`c`.`i8` = 2), `c`.`i128`, 0)))",
+            "coalesce(c.nf, c.i128, 0)" to "coalesce(`c`.`nf`, toFloat64(`c`.`i128`), 0)",
+            "greatest(c.f, c.i128)" to "greatest(`c`.`f`, toFloat64(`c`.`i128`))",
+            "if(c.i8 = 1, c.d, c.i64 + 1)" to "if($first, `c`.`d`, toDecimal256($next, 2))",
+            "if(c.i8 = 1, c.d, c.i128)" to "if($first, `c`.`d`, toDecimal256(`c`.`i128`, 2))",
+            "ifNull(c.nd, c.i256)" to "ifNull(`c`.`nd`, toDecimal256(`c`.`i256`, 4))",
+            "ifNull(c.nd, 18446744073709551616)" to "ifNull(`c`.`nd`, toDecimal256('18446744073709551616', 4))",
+            "least(c.d, c.i128)" to "least(`c`.`d`, toDecimal256(`c`.`i128`, 2))",
+            // The most fraction digits of its decimals, as many as each computes.
+            "multiIf(c.i8 = 1, c.d, c.i8 = 2, c.nd, c.i8 = 3, null, c.i128)" to
+                "multiIf($first, `c`.`d`, (`c`.`i8` = 2), `c`.`nd`, (`c`.`i8` = 3), NULL, toDecimal256(`c`.`i128`, 4))",
+            "if(c.i8 = 1, c.d * c.nd, c.i128)" to "if($first, (`c`.`d` * `c`.`nd`), toDecimal256(`c`.`i128`, 6))",
+            "if(c.i8 = 1, c.nd - c.d, c.i128)" to "if($first, (`c`.`nd` - `c`.`d`), toDecimal256(`c`.`i128`, 4))",
+            "if(c.i8 = 1, -c.d, c.i128)" to "if($first, -(`c`.`d`), toDecimal256(`c`.`i128`, 2))",
+            "if(c.i8 = 1, round(c.d, 1), c.i128)" to "if($first, round(`c`.`d`, 1), toDecimal256(`c`.`i128`, 2))",
+            "if(c.i8 = 1, toDecimal64(c.s, 3), c.i128)" to
+                "if($first, toDecimal64(`c`.`s`, 3), toDecimal256(`c`.`i128`, 3))",
+            // 64 bits have a common type with a decimal, integers with each other, and `nullIf` only compares its second.
+            "if(c.i8 = 1, c.d, c.i64)" to "if($first, `c`.`d`, `c`.`i64`)",
+            "if(c.i8 = 1, c.i128, c.i64)" to "if($first, `c`.`i128`, `c`.`i64`)",
+            "nullIf(c.d, c.i128)" to "nullIf(`c`.`d`, `c`.`i128`)",
         )
         filtersAs(table.map { (value, sql) -> "$value = 0" to "($sql = 0)" })
     }
@@ -194,11 +273,23 @@ class DatasetSumsTest {
                 "c.i64 + 1 between 0 and c.i64 + 1" to "($next BETWEEN 0 AND $next)",
                 "not (c.i64 + 1 = 0)" to "(NOT ifNull(($next = 0), 0))",
                 "if(c.i64 + 1 > 0, 1, 0) = 1" to "(if(($next > 0), 1, 0) = 1)",
-                // ClickHouse adds no 256-bit integer to a time, and takes none for a number of days.
-                "c.at + c.i64 * 1 > c.at" to "((`c`.`at` + (`c`.`i64` * 1)) > `c`.`at`)",
-                "addDays(c.at, c.i64 + 1) > c.at" to "(addDays(`c`.`at`, (`c`.`i64` + 1)) > `c`.`at`)",
+                // ClickHouse adds no integer of more than 64 bits to a time, and takes none for a number of days.
+                "c.at + c.i64 * 1 > c.at" to "((`c`.`at` + toInt64((`c`.`i64` * 1))) > `c`.`at`)",
+                "c.at - c.i128 > c.at" to "((`c`.`at` - toInt64(`c`.`i128`)) > `c`.`at`)",
+                "c.i128 + toDate(c.at) > c.day" to "((toInt64(`c`.`i128`) + toDate(`c`.`at`)) > `c`.`day`)",
+                "c.day + 1 + c.i128 > c.day" to "(((`c`.`day` + 1) + toInt64(`c`.`i128`)) > `c`.`day`)",
+                "if(c.i8 = 1, c.day, null) + c.i128 > c.day" to
+                    "((if((`c`.`i8` = 1), `c`.`day`, NULL) + toInt64(`c`.`i128`)) > `c`.`day`)",
+                "c.day + c.i64 > c.day" to "((`c`.`day` + `c`.`i64`) > `c`.`day`)",
+                "addDays(c.at, c.i64 + 1) > c.at" to "(addDays(`c`.`at`, toInt64((`c`.`i64` + 1))) > `c`.`at`)",
+                "addDays(c.at, c.i128) > c.at" to "(addDays(`c`.`at`, toInt64(`c`.`i128`)) > `c`.`at`)",
+                "addDays(c.at, c.i64) > c.at" to "(addDays(`c`.`at`, `c`.`i64`) > `c`.`at`)",
                 "toDate(addDays(c.at, c.i64 + 1)) > c.at" to
-                    "(toDate(addDays(`c`.`at`, (`c`.`i64` + 1))) > `c`.`at`)",
+                    "(toDate(addDays(`c`.`at`, toInt64((`c`.`i64` + 1)))) > `c`.`at`)",
+                "substring(c.s, c.i128) = 'x'" to "(substring(`c`.`s`, toInt64(`c`.`i128`)) = 'x')",
+                // The days between two times are a number, and no total is cut to 64 bits beside one, nor beside a flag.
+                "c.day - c.day + c.i128 = 0" to "(((`c`.`day` - `c`.`day`) + `c`.`i128`) = 0)",
+                "c.flag + c.i128 = 0" to "((`c`.`flag` + `c`.`i128`) = 0)",
             ),
         )
         selectOf(counted.copy(columns = listOf(DatasetColumn("next", expression = "c.i64 + 1")))).assert()
@@ -225,7 +316,6 @@ class DatasetSumsTest {
 
     @Test
     fun `a rollup should add up its integers in a type their total cannot outgrow, and say so to what reads it`() {
-        val double = "toFloat64(`r`.`i64`)"
         val i64 = "toInt256(`r`.`i64`)"
         val totals = listOf(
             Total(SUM, "r.i8", "sum(toInt128(`r`.`i8`))", "Int128"),
@@ -239,7 +329,7 @@ class DatasetSumsTest {
             Total(SUM, "r.f", "sum(`r`.`f`)", "Float64"),
             Total(SUM, "r.i32 * r.i32", "sum(toInt128((`r`.`i32` * `r`.`i32`)))", "Nullable(Int128)"),
             Total(SUM, "r.i64 * r.i32", "sum(toInt256(($i64 * toInt256(`r`.`i32`))))", "Nullable(Int256)"),
-            Total(SUM, "r.i64 * r.i64 * r.i64", "sum((($double * $double) * $double))", "Nullable(Float64)"),
+            Total(SUM, "r.i64 * r.i64 * r.i64", "sum((($i64 * $i64) * $i64))", "Nullable(Int256)"),
             Total(SUM, "-r.i64", "sum(toInt256(-($i64)))", "Int256"),
             Total(SUM, "-r.n64", "sum(toInt256(-(toInt256(`r`.`n64`))))", "Nullable(Int256)"),
             Total(
@@ -252,9 +342,11 @@ class DatasetSumsTest {
             Total(
                 SUM,
                 "abs(r.i64 * r.i64 * r.i64)",
-                "sum(abs((($double * $double) * $double)))",
-                "Nullable(Float64)",
+                "sum(abs((($i64 * $i64) * $i64)))",
+                "Nullable(Int256)",
             ),
+            Total(SUM, "r.i256 + 1", "sum((`r`.`i256` + toInt256(1)))", "Nullable(Int256)"),
+            Total(MAX, "r.i256 + 1", "max((`r`.`i256` + toInt256(1)))", "Nullable(Int256)"),
             Total(SUM, "r.f * r.i64", "sum((`r`.`f` * `r`.`i64`))", DatasetPathTypes.CH_FLOAT64),
             Total(MIN, "r.i64", "min(`r`.`i64`)", "Int64"),
             Total(MAX, "r.i32 + 1", "max((`r`.`i32` + 1))", "Nullable(Int64)"),
@@ -277,5 +369,37 @@ class DatasetSumsTest {
         selectOf(
             definition.copy(columns = listOf(DatasetColumn("twice", expression = "r.total + r.total"))),
         ).assert().contains("(toInt256(`r`.`total`) + toInt256(`r`.`total`)) AS `twice`")
+    }
+
+    @Test
+    fun `a total should compute with what stands beside it as a column of its type does`() {
+        val definition = rolledUp(
+            listOf(
+                DatasetRollupMetric("total", SUM, from = "r.i64"),
+                DatasetRollupMetric("huge", SUM, from = "r.i256"),
+                DatasetRollupMetric("money", SUM, expression = "r.d * r.i32"),
+                DatasetRollupMetric("weight", SUM, expression = "r.f * 2"),
+                DatasetRollupMetric("first", MIN, expression = "toDate(r.at)"),
+            ),
+        )
+        listOf(
+            "r.total * c.i64" to "(toInt256(`r`.`total`) * toInt256(`c`.`i64`))",
+            "r.total * r.total" to "(toInt256(`r`.`total`) * toInt256(`r`.`total`))",
+            "r.huge + 1" to "(`r`.`huge` + toInt256(1))",
+            "r.total * c.f" to "(toFloat64(`r`.`total`) * `c`.`f`)",
+            "c.d * r.total" to "(`c`.`d` * `r`.`total`)",
+            "if(c.i8 = 1, c.f, r.total)" to "if((`c`.`i8` = 1), `c`.`f`, toFloat64(`r`.`total`))",
+            "if(c.i8 = 1, c.d, r.total)" to "if((`c`.`i8` = 1), `c`.`d`, toDecimal256(`r`.`total`, 2))",
+            "addDays(c.at, r.total)" to "addDays(`c`.`at`, toInt64(`r`.`total`))",
+            "c.day + r.total" to "(`c`.`day` + toInt64(`r`.`total`))",
+            // A total of an expression is a decimal, a double or a time as the expression is.
+            "r.money * r.total" to "(`r`.`money` * `r`.`total`)",
+            "if(c.i8 = 1, r.money, r.total)" to "if((`c`.`i8` = 1), `r`.`money`, toDecimal256(`r`.`total`, 2))",
+            "r.weight * r.total" to "(`r`.`weight` * toFloat64(`r`.`total`))",
+            "r.first + r.total" to "(`r`.`first` + toInt64(`r`.`total`))",
+        ).forEach { (value, sql) ->
+            selectOf(definition.copy(columns = listOf(DatasetColumn("v", expression = value)))).assert()
+                .describedAs(value).contains("$sql AS `v`")
+        }
     }
 }

@@ -72,7 +72,7 @@ class DatasetState {
     var problems: List<String> = emptyList()
         private set
 
-    /** Whether a dataset that needs revision still serves its published version ([DatasetNeedsRevision.serving]). */
+    /** Whether a dataset that needs revision still serves its [current] version ([DatasetNeedsRevision.serving]). */
     var stillServing: Boolean = false
         private set
 
@@ -210,14 +210,18 @@ class DatasetState {
      * The artifact queries read on the catalog's default (`stable`) channel, or null when none is published or it is not
      * served ([serves]).
      */
-    fun serving(): DatasetArtifact? = resolvedVersion(DatasetDistribution.STABLE_CHANNEL)?.artifact?.takeIf { serves() }
+    fun serving(): DatasetArtifact? =
+        resolvedVersion(DatasetDistribution.STABLE_CHANNEL)?.artifact?.takeIf { serves(it.version) }
 
     /**
-     * Whether queries read a resolved version of this dataset: not retired, and not needing revision once its
-     * published version stopped serving ([stillServing]).
+     * Whether queries read [version] where a channel or an override gives it. A dataset that is a draft or retired
+     * serves none. One that needs revision says so of its [current] version alone, which stops when [stillServing] is
+     * false. Another version goes on: the recompilation that stops the current one moves every pin off a version that
+     * may be served no more ([DatasetPins.held]).
      */
-    fun serves(): Boolean =
-        status == DatasetStatus.PUBLISHED || status == DatasetStatus.NEEDS_REVISION && stillServing
+    fun serves(version: Int): Boolean =
+        status == DatasetStatus.PUBLISHED ||
+            status == DatasetStatus.NEEDS_REVISION && (stillServing || version != current)
 }
 
 /** What to do of a dataset whose version is served no more for the types of its source columns; it mends no pin to it. */

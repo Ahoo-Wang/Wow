@@ -61,7 +61,8 @@ data class DatasetViewsDropped(val views: List<String>)
  * has another type now. While the published version's view still gives the columns it was published with, its source
  * columns have the types they had, and it protects no less than its definition would today, it goes on [serving];
  * otherwise its queries are answered `wow.query.dataset-unavailable` until the dataset is published again or its
- * sources come back.
+ * sources come back. That is said of the current version alone: one a channel or an application is pinned to goes on
+ * while it may be served itself.
  */
 @Summary("A dataset needs revision")
 data class DatasetNeedsRevision(val problems: List<String>, val serving: Boolean = false)

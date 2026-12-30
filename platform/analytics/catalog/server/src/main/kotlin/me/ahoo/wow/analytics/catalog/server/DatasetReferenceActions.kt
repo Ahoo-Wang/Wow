@@ -103,11 +103,16 @@ object ReferenceActionErrors {
  *   where it is served, while a direct call of it is 404 on the public port. The owning service's refusal passes
  *   through, in its code, status and words.
  *
+ * They are offered on the datasets this catalog node hosts (`catalogHosted = true`, the default of a distribution's
+ * targets), the ones `/wow/dataset` answers on it: a dataset whose targets leave the catalog out has none here, and is
+ * 404 as an unknown one is, though other nodes serve it.
+ *
  * Before either reads anything of the dataset or of a peer it asks what the caller may know of the dataset ([reads],
- * which decides as the dataset's queries do): one the caller may not read is 404, as an unknown one is; one whose
- * queries are refused now is 409 `wow.query.dataset-unavailable`; and a field whose value the caller may not see is no
- * reference field to it. Which rows the caller reads is not asked: the id is the caller's own word, and the owning
- * service authorizes the command on it.
+ * which decides as the dataset's queries on this node do, by its visibility, its `ReadAuthorizer` and its
+ * `DatasetPolicyResolver`, the last of which is not asked of a service caller): one the caller may not read is 404, as
+ * an unknown one is; one whose queries are refused now is 409 `wow.query.dataset-unavailable`; and a field whose value
+ * the caller may not see is no reference field to it. Which rows the caller reads is not asked: the id is the caller's
+ * own word, and the owning service authorizes the command on it.
  *
  * Both are service routes of the context: [referenceActions] and [sendReferenceAction].
  */

@@ -268,6 +268,72 @@ class PublishedDatasetDescriptorsTest {
         PublishedDatasetDescriptors.fromState(canaryOnly, channel = "canary")!!.catalogVersion.assert().isEqualTo(1)
     }
 
+    /** Two versions of the sales, `stable` and `canary` pinned each to its own, and an application to the second. */
+    private fun twoVersions(second: DatasetArtifact, change: DatasetState.() -> Unit = {}): DatasetState {
+        val definition = DatasetDefinition(
+            sources = listOf(DatasetSource("o", "s")),
+            subject = "o",
+            columns = listOf(DatasetColumn("note", from = "o.note")),
+        )
+        return DatasetState().apply {
+            onSourcing(DatasetDrafted("shop", "sales", definition, listOf("s")))
+            onSourcing(DatasetPublished(sampleArtifact().copy(version = 1, view = "ds_shop_sales_abc_v1"), definition))
+            onSourcing(DatasetPublished(second, definition))
+            onSourcing(
+                DatasetDistributionConfigured(
+                    DatasetDistribution(
+                        channels = mapOf("stable" to 1, "canary" to 2),
+                        appOverrides = mapOf("web" to 2),
+                    ),
+                ),
+            )
+            change()
+        }
+    }
+
+    private fun DatasetState.unavailableOn(channel: String, app: String? = null): String? =
+        PublishedDatasetDescriptors.fromState(this, channel, app)!!.unavailable
+
+    @Test
+    fun `fromState should make each channel unavailable for the version it gives alone`() {
+        val sample = sampleArtifact()
+        // An amount that is text: a query node withholds the version.
+        val unreadable = sample.copy(
+            fields = sample.fields + DatasetField("label", semantic = DatasetColumnSemantic.money("USD", scale = 2)),
+            columns = sample.columns + SourceColumn("label", "String"),
+        )
+        val stopped = DatasetNeedsRevision(listOf("No query node could read shop.sales."), serving = false)
+
+        // The current version stopped, for what is wrong with it or with its sources.
+        for (second in listOf(unreadable, sample)) {
+            val state = twoVersions(second) { onSourcing(stopped) }
+            state.serving()!!.version.assert().isEqualTo(1)
+            val stable = PublishedDatasetDescriptors.fromState(state, "stable")!!
+            stable.catalogVersion.assert().isEqualTo(1)
+            stable.unavailable.assert().isNull()
+            PublishedDatasetDescriptors.toQueryDataset(stable).unavailable.assert().isNull()
+            state.unavailableOn("canary").assert().isEqualTo(DatasetPublicationWatcher.NEEDS_REVISION)
+            state.unavailableOn("stable", app = "web").assert().isEqualTo(DatasetPublicationWatcher.NEEDS_REVISION)
+        }
+
+        // `stable` moved to it: both stop.
+        val moved = twoVersions(sample) {
+            onSourcing(stopped)
+            onSourcing(
+                DatasetDistributionConfigured(DatasetDistribution(channels = mapOf("stable" to 2, "canary" to 2)))
+            )
+        }
+        moved.serving().assert().isNull()
+        listOf("stable", "canary").forEach {
+            moved.unavailableOn(it).assert().describedAs(it).isEqualTo(DatasetPublicationWatcher.NEEDS_REVISION)
+        }
+
+        // One no node can read is so before a recompilation says it, and one that needs revision and serves is not.
+        twoVersions(unreadable).unavailableOn("canary").assert().isEqualTo(DatasetPublicationWatcher.NEEDS_REVISION)
+        twoVersions(unreadable).unavailableOn("stable").assert().isNull()
+        twoVersions(sample) { onSourcing(stopped.copy(serving = true)) }.unavailableOn("canary").assert().isNull()
+    }
+
     @Test
     fun `fromState returns null for RETIRED and withdrawal carries dataset name alone`() {
         val definition = DatasetDefinition(

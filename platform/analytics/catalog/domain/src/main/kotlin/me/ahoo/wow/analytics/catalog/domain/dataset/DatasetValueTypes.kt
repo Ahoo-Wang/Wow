@@ -13,6 +13,8 @@
 
 package me.ahoo.wow.analytics.catalog.domain.dataset
 
+import me.ahoo.wow.analytics.catalog.api.dataset.DatasetRollupFunction
+
 /**
  * ClickHouse type classification and expression type/nullability/precision rules over a [RelationScope].
  */
@@ -40,6 +42,17 @@ internal object DatasetValueTypes {
     /** A `Decimal` of 39 to 76 digits, as a Wow table's of a `BigDecimal` is, and its fraction digits. */
     private val WIDE_DECIMAL = Regex("$STATE(?:Nullable\\()?Decimal\\((?:39|[4-7]\\d), ?(\\d+)\\)")
 
+    /** What may stand before the name of a number's type, or of a time's. */
+    private const val WRAPPED = "$STATE(?:LowCardinality\\()?(?:Nullable\\()?"
+    private val FLOAT = Regex("${WRAPPED}Float(?:32|64)\\)*$")
+    private val INT256 = Regex("${WRAPPED}Int256\\)*$")
+
+    /** A `Decimal` of any number of digits, and its fraction digits. */
+    private val DECIMAL = Regex("${WRAPPED}Decimal(?:\\(\\d+, ?|(?:32|64|128|256)\\()(\\d+)\\)")
+
+    /** `Date`, `Date32`, `DateTime` and `DateTime64`, with a time zone or without. */
+    private val TIME = Regex("${WRAPPED}Date(?:32|Time|Time64)?(?:\\(|\\)|$)")
+
     /** The most digits of a whole literal a decimal takes as one of its own type. */
     private const val LITERAL_DIGITS = 18
 
@@ -50,6 +63,15 @@ internal object DatasetValueTypes {
         "toYYYYMM", "toYYYYMMDD", "dateDiff",
         "length", "position",
         "abs", "round", "floor", "ceil", "intDiv",
+    )
+
+    /** The functions that round a number: a double's result is a double, a decimal's a decimal, an integer's an integer. */
+    val ROUNDING: Set<String> = setOf("abs", "round", "floor", "ceil")
+
+    /** The functions that give a date or a time. */
+    private val TIME_FUNCTIONS = setOf(
+        "toDate", "toDateTime", "toDateTime64", "today", "now", "addDays", "addMonths", "addHours",
+        "toStartOfYear", "toStartOfQuarter", "toStartOfMonth", "toStartOfWeek", "toStartOfDay", "toStartOfHour",
     )
 
     /**
@@ -184,6 +206,9 @@ internal object DatasetValueTypes {
     /** The bits of the integer type [type], signed or not; null when it is no integer type. */
     fun integerBits(type: String): Int? = INTEGER.matchEntire(type)?.groupValues?.get(1)?.toInt()
 
+    /** Whether [type] is `Int256`, the widest integer type with a sign. */
+    fun isInt256(type: String): Boolean = INT256.matches(type)
+
     /** Whether [type] is a numeric type (integer, float, or decimal). */
     fun isNumericType(type: String): Boolean = NUMERIC.matches(type)
 
@@ -217,6 +242,89 @@ internal object DatasetValueTypes {
             else -> false
         }
         is DatasetExpression.In, is DatasetExpression.Between, is DatasetExpression.IsNull -> false
+    }
+
+    /**
+     * Whether ClickHouse computes with [expression] as a double: a column of `Float32` or `Float64`, a decimal of more
+     * than 38 digits, which arithmetic reads as one ([wideScale]), a literal with a fraction or an exponent, a quotient
+     * without a decimal in it, and whatever is computed from one of these or chooses one.
+     */
+    fun isFloat(expression: DatasetExpression, scope: RelationScope): Boolean =
+        wideScale(expression, scope) != null || when (expression) {
+            is DatasetExpression.Ref -> totalled(expression, scope)?.let { (value, inner) -> isFloat(value, inner) }
+                ?: FLOAT.matches(scope[expression].type)
+            is DatasetExpression.Literal ->
+                expression.kind == DatasetExpression.Literal.Kind.NUMBER && !expression.text.all(Char::isDigit)
+            is DatasetExpression.Unary -> expression.operator == "-" && isFloat(expression.operand, scope)
+            is DatasetExpression.Binary -> isFloatResult(expression, scope)
+            is DatasetExpression.Call -> isFloatCall(expression, scope)
+            else -> false
+        }
+
+    private fun isFloatResult(binary: DatasetExpression.Binary, scope: RelationScope): Boolean {
+        if (binary.operator !in ARITHMETIC) return false
+        val operands = listOf(binary.left, binary.right)
+        return operands.any { isFloat(it, scope) } ||
+            binary.operator == "/" && operands.all { scaleOf(it, scope) == null }
+    }
+
+    private fun isFloatCall(call: DatasetExpression.Call, scope: RelationScope): Boolean = when (call.function) {
+        "toFloat64" -> true
+        // The second operand of `nullIf` is only compared with, that of `round` only a number of digits.
+        in ROUNDING, "nullIf" -> call.arguments.take(1).any { isFloat(it, scope) }
+        else -> call.choices.any { isFloat(it, scope) }
+    }
+
+    /**
+     * The fraction digits of [expression] where ClickHouse computes with it as a decimal: those of its type, or more
+     * for a quotient. Null for any other value, and for a decimal that is read as a double ([isFloat]).
+     */
+    fun decimalScale(expression: DatasetExpression, scope: RelationScope): Int? =
+        if (isFloat(expression, scope)) null else scaleOf(expression, scope)
+
+    private fun scaleOf(expression: DatasetExpression, scope: RelationScope): Int? = when (expression) {
+        is DatasetExpression.Ref -> totalled(expression, scope)?.let { (value, inner) -> scaleOf(value, inner) }
+            ?: DECIMAL.find(scope[expression].type)?.groupValues?.get(1)?.toInt()
+        is DatasetExpression.Unary -> scaleOf(expression.operand, scope)
+        is DatasetExpression.Binary -> scaleOfResult(expression, scope)
+        is DatasetExpression.Call -> when (expression.function) {
+            "toDecimal64" -> (expression.arguments.getOrNull(1) as? DatasetExpression.Literal)?.text?.toIntOrNull()
+            in ROUNDING, "nullIf" -> expression.arguments.take(1).firstNotNullOfOrNull { scaleOf(it, scope) }
+            else -> expression.choices.mapNotNull { scaleOf(it, scope) }.maxOrNull()
+        }
+        else -> null
+    }
+
+    private fun scaleOfResult(binary: DatasetExpression.Binary, scope: RelationScope): Int? {
+        if (binary.operator !in ARITHMETIC) return null
+        val scales = listOfNotNull(scaleOf(binary.left, scope), scaleOf(binary.right, scope))
+        return if (binary.operator == "*") scales.reduceOrNull(Int::plus) else scales.maxOrNull()
+    }
+
+    /** Whether [expression] is a date or a time: a column of one, a function's result, or either moved by a number. */
+    fun isTime(expression: DatasetExpression, scope: RelationScope): Boolean = when (expression) {
+        is DatasetExpression.Ref -> totalled(expression, scope)?.let { (value, inner) -> isTime(value, inner) }
+            ?: TIME.containsMatchIn(scope[expression].type)
+        is DatasetExpression.Binary -> when (expression.operator) {
+            "+" -> isTime(expression.left, scope) || isTime(expression.right, scope)
+            // Two times apart are a number.
+            "-" -> isTime(expression.left, scope) && !isTime(expression.right, scope)
+            else -> false
+        }
+        is DatasetExpression.Call ->
+            expression.function in TIME_FUNCTIONS || expression.choices.any { isTime(it, scope) }
+        else -> false
+    }
+
+    /**
+     * What the rollup's `SUM`, `MIN` or `MAX` that [ref] names is computed from when that is an expression, and the
+     * scope it reads: ClickHouse gives a double, a decimal or a time as the expression does, which the type the scope
+     * holds for such a total does not tell. Null for any other reference.
+     */
+    private fun totalled(ref: DatasetExpression.Ref, scope: RelationScope): Pair<DatasetExpression, RelationScope>? {
+        val rollup = (scope[ref].relation as? Relation.Totals)?.rollup ?: return null
+        val metric = rollup.metricByName(ref.column)?.takeIf { it.function != DatasetRollupFunction.COUNT }
+        return metric?.expression?.let { it to rollup.innerScope }
     }
 
     /** Whether [expression] is text already: a column of a text type, or a value read out of JSON text as `String`. */

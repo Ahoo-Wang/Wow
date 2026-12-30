@@ -169,13 +169,19 @@ class DatasetPinnedVersionSpec {
     }
 
     @Test
-    fun `a dataset that serves nothing should keep its pins, and hold them once it serves a version`() = spec {
+    fun `pins exposed with the current version should stop with it, and serve the next one published`() = spec {
         firstVersionPinned()
         givenCommands(ReviseDataset(fewer()), PublishDataset)
         catalog[MEMBERS_ID] = DatasetFixtures.members(access = "policy")
         whenCommand(RecompileDataset) {
-            expectEventTypes(DatasetNeedsRevision::class)
-            expectState { serving().assert().isNull() }
+            // Both versions read the members: a pin left on the first would go on serving it.
+            expectEventTypes(DatasetNeedsRevision::class, DatasetDistributionConfigured::class)
+            expectState {
+                distribution.assert().isEqualTo(
+                    pinnedToFirst.copy(channels = mapOf("stable" to 2), appOverrides = mapOf("web" to 2)),
+                )
+                serving().assert().isNull()
+            }
         }
         whenCommand(ReviseDataset(fewer(members = false))) {}
         whenCommand(PublishDataset) {

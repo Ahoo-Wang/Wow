@@ -55,8 +55,8 @@ import java.time.Duration
  * - Every [interval] it reads the datasets whose snapshot changed since the newest change it saw (less a margin for
  *   the clocks of the nodes that commit them), and every [reconcileInterval] all of them, which also catches a
  *   dataset that is gone. A version published is queryable on every node within [interval] and one read.
- * - A dataset that serves a version is put under its name, its version's view as its table; one retired is
- *   removed; one whose version is served no more ([DatasetState.serves]), as it needs revision, is put
+ * - A dataset that serves a version on `stable` is put under its name, its version's view as its table; one retired is
+ *   removed; one whose `stable` version is served no more ([DatasetState.serves]), as it needs revision, is put
  *   [unavailable][QueryDataset.unavailable], its queries answered `wow.query.dataset-unavailable`, and why is logged. A
  *   dataset of the same name from a dataset file takes precedence: it is left in place.
  * - A failed read is logged and tried again at the next one; the datasets keep the versions they have, so queries
@@ -228,7 +228,7 @@ class DatasetPublicationWatcher(
     )
 
     private fun resolveTarget(state: DatasetState): ResolvedTarget? {
-        // A dataset not retired that serves its published version no more is served unavailable.
+        // A dataset not retired whose `stable` version is served no more is served unavailable.
         val revision = state.status != DatasetStatus.RETIRED && state.serving() == null
         val artifact = state.serving()
             ?: state.resolvedVersion(DatasetDistribution.STABLE_CHANNEL)?.artifact?.takeIf { revision }

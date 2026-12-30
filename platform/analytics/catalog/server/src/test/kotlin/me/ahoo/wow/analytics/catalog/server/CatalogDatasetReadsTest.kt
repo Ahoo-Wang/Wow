@@ -18,6 +18,8 @@ package me.ahoo.wow.analytics.catalog.server
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
 import me.ahoo.test.asserts.assertThrownBy
+import me.ahoo.wow.api.access.AccessAttribute
+import me.ahoo.wow.api.access.AccessOperator
 import me.ahoo.wow.api.access.AccessPredicate
 import me.ahoo.wow.api.annotation.ExperimentalWowApi
 import me.ahoo.wow.api.annotation.WowSpi
@@ -123,6 +125,88 @@ class CatalogDatasetReadsTest {
             DatasetPolicyDecision.of(minGroupCount = 2),
         ).forEach { policy(it).assert().describedAs(it.toString()).isEqualTo(DatasetRead.Refused) }
         policy(DatasetPolicyDecision.of(minGroupCount = 1)).assert().isEqualTo(DatasetRead.Readable())
+    }
+
+    /** A comparison with a claim the caller holds: some row may be its. */
+    private val own = AccessPredicate.Comparison(AccessAttribute.OWNER, AccessOperator.EQUAL, listOf("mary"))
+
+    private fun filtered(rowFilter: AccessPredicate): DatasetRead = policy(
+        DatasetPolicyDecision.of(rowFilter = rowFilter)
+    )
+
+    @Test
+    fun `a row filter put together to hold for no row refuses the dataset`() {
+        listOf(
+            AccessPredicate.AllOf(listOf(own, AccessPredicate.Unknown)),
+            AccessPredicate.AllOf(listOf(own, AccessPredicate.Denied)),
+            AccessPredicate.AnyOf(emptyList()),
+            AccessPredicate.AnyOf(listOf(AccessPredicate.Denied, AccessPredicate.Unknown)),
+            AccessPredicate.Not(AccessPredicate.Allowed),
+            AccessPredicate.Not(AccessPredicate.AllOf(emptyList())),
+            // A claim the caller does not hold grants nothing, however it is negated.
+            AccessPredicate.Not(AccessPredicate.Unknown),
+            AccessPredicate.Not(AccessPredicate.AnyOf(listOf(AccessPredicate.Allowed, own))),
+            AccessPredicate.Not(AccessPredicate.AnyOf(listOf(own, AccessPredicate.Unknown))),
+            AccessPredicate.Not(AccessPredicate.Not(AccessPredicate.Denied)),
+        ).forEach { filtered(it).assert().describedAs(it.toString()).isEqualTo(DatasetRead.Refused) }
+    }
+
+    @Test
+    fun `a row filter that may hold for some row lets the dataset be read`() {
+        listOf(
+            own,
+            AccessPredicate.Not(own),
+            AccessPredicate.AllOf(emptyList()),
+            AccessPredicate.AnyOf(listOf(own, AccessPredicate.Unknown)),
+            AccessPredicate.Not(AccessPredicate.Denied),
+            AccessPredicate.Not(AccessPredicate.AnyOf(emptyList())),
+            AccessPredicate.Not(AccessPredicate.AllOf(listOf(AccessPredicate.Denied, own))),
+        ).forEach { filtered(it).assert().describedAs(it.toString()).isEqualTo(DatasetRead.Readable()) }
+    }
+
+    @Test
+    fun `two policies that together let the caller read no row refuse the dataset`() {
+        fun answering(rowFilter: AccessPredicate) =
+            DatasetPolicyResolver { _, _, _ -> DatasetPolicyDecision.of(rowFilter = rowFilter) }
+
+        fun together(vararg filters: AccessPredicate): DatasetRead = CatalogDatasetReads(
+            QueryDatasets(listOf(dataset)),
+            DatasetVisibility.DEFAULT,
+            ReadAuthorizer.ALLOW_ALL,
+            DatasetPolicyResolver.allOf(filters.map(::answering)),
+        ).read()
+
+        together(own, AccessPredicate.Unknown).assert().isEqualTo(DatasetRead.Refused)
+        together(AccessPredicate.Unknown, own).assert().isEqualTo(DatasetRead.Refused)
+        together(own, AccessPredicate.Allowed).assert().isEqualTo(DatasetRead.Readable())
+        together(own, AccessPredicate.Not(own)).assert().isEqualTo(DatasetRead.Readable())
+    }
+
+    private val service = Caller.of(tenantId = "t1", subject = "svc", service = true)
+
+    @Test
+    fun `a service reads the dataset without its policy asked, as its queries do`() {
+        reads(decision = { DatasetPolicyDecision.deny() }).read(by = service).assert().isEqualTo(DatasetRead.Readable())
+        reads(decision = { throw IOException("down") }).read(by = service).assert().isEqualTo(DatasetRead.Readable())
+        reads(decision = { DatasetPolicyDecision.of(columnActions = mapOf("member" to ColumnAction.DENY)) })
+            .read(by = service).assert().isEqualTo(DatasetRead.Readable())
+        asked.distinct().assert().containsExactly("visibility", "authorizer")
+    }
+
+    @Test
+    fun `a service is refused by every other guard of the dataset, and told why it is not served now`() {
+        reads(served = null).read(by = service).assert().isEqualTo(DatasetRead.Refused)
+        reads(visibility = { _, _ -> false }).read(by = service).assert().isEqualTo(DatasetRead.Refused)
+        reads(authorization = { Authorization.Denied.of("No.") })
+            .read(by = service).assert().isEqualTo(DatasetRead.Refused)
+        // A dataset without a tenant column is the default tenant's, and a service of another learns nothing of it.
+        val shared = QueryDataset.of(name) {
+            tenantless()
+            field("total") {}
+        }
+        reads(served = shared).read(by = service).assert().isEqualTo(DatasetRead.Refused)
+        reads(served = dataset.withUnavailable("needs revision"))
+            .read(by = service).assert().isEqualTo(DatasetRead.Unavailable("needs revision"))
     }
 
     @Test

@@ -20,21 +20,25 @@ import me.ahoo.wow.analytics.catalog.api.dataset.ConfigureDatasetDistribution
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetArtifact
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetChannelPromoted
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetDistribution
+import me.ahoo.wow.analytics.catalog.api.dataset.DatasetDistributionConfigured
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetNeedsRevision
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetPublicationRequested
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetPublished
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetRevisionCleared
+import me.ahoo.wow.analytics.catalog.api.dataset.DatasetRolledBack
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetStatus
 import me.ahoo.wow.analytics.catalog.api.dataset.DraftDataset
 import me.ahoo.wow.analytics.catalog.api.dataset.PromoteDatasetChannel
 import me.ahoo.wow.analytics.catalog.api.dataset.PublishDataset
 import me.ahoo.wow.analytics.catalog.api.dataset.RecompileDataset
+import me.ahoo.wow.analytics.catalog.api.dataset.RetireDataset
 import me.ahoo.wow.analytics.catalog.api.dataset.ReviseDataset
 import me.ahoo.wow.analytics.catalog.api.dataset.RollbackDataset
 import me.ahoo.wow.analytics.catalog.api.source.FieldSensitivity
 import me.ahoo.wow.analytics.catalog.api.source.SourceColumn
 import me.ahoo.wow.analytics.catalog.domain.DatasetFixtures
 import me.ahoo.wow.analytics.catalog.domain.DatasetFixtures.DEFINITION
+import me.ahoo.wow.analytics.catalog.domain.DatasetFixtures.MEMBERS_ID
 import me.ahoo.wow.analytics.catalog.domain.DatasetFixtures.ORDERS_ID
 import me.ahoo.wow.analytics.catalog.domain.DatasetFixtures.SOURCES
 import me.ahoo.wow.analytics.catalog.domain.source.SourceState
@@ -46,7 +50,8 @@ import kotlin.time.Duration.Companion.days
 
 /**
  * No version is stored, pinned or kept as published that no query node could read ([DatasetWarehouse.unreadable]):
- * the command that would is refused, with the node's own reason, instead of each query of the dataset later.
+ * the command that would is refused, with the node's own reason, instead of each query of the dataset later. One that
+ * was stored all the same stops alone: the versions other channels are pinned to are served or not for themselves.
  */
 class DatasetServabilitySpec {
     private val known = KnownAggregates { context, aggregate -> context == "shop" && aggregate == "member" }
@@ -84,9 +89,27 @@ class DatasetServabilitySpec {
         sensitivity = listOf("tenant", "owner", "phone", "member_id", "region").map { FieldSensitivity(it) },
     )
 
+    /** [DEFINITION] without its last column. */
+    private val fewer = DEFINITION.copy(columns = DEFINITION.columns.dropLast(1), eventTime = null)
+
+    /** [DEFINITION] without the members it joins. */
+    private val withoutMembers = DEFINITION.copy(
+        sources = DEFINITION.sources.filter { it.sourceId != MEMBERS_ID },
+        joins = DEFINITION.joins.filter { it.alias != "m" },
+        columns = DEFINITION.columns.filter { it.name != "member_phone" },
+    )
+
     private fun AggregateSpec<DatasetState>.published() {
         givenCommands(DraftDataset("shop", "orders", DEFINITION, title = "Orders"), PublishDataset)
     }
+
+    /** Version 1 of [DEFINITION], and the current version 2 of [fewer]. */
+    private fun AggregateSpec<DatasetState>.publishedTwice() {
+        published()
+        givenCommands(ReviseDataset(fewer, title = "Fewer"), PublishDataset)
+    }
+
+    private fun channels(vararg pins: Pair<String, Int>) = DatasetDistribution(channels = mapOf(*pins))
 
     private fun AggregateSpec<DatasetState>.refused(command: Any) {
         whenCommand(command) {
@@ -195,9 +218,7 @@ class DatasetServabilitySpec {
 
     @Test
     fun `a version no query node could read should be pinned to nothing, and its view stay`() = spec {
-        published()
-        val fewer = DEFINITION.copy(columns = DEFINITION.columns.dropLast(1), eventTime = null)
-        givenCommands(ReviseDataset(fewer, title = "Fewer"), PublishDataset)
+        publishedTwice()
         unreadable { it.version == 1 }
         refused(PromoteDatasetChannel("canary", 1))
         refused(ConfigureDatasetDistribution(DatasetDistribution(channels = mapOf("canary" to 1))))
@@ -205,6 +226,150 @@ class DatasetServabilitySpec {
         warehouse.created.assert().hasSize(2)
         warehouse.dropped.assert().isEmpty()
         whenCommand(PromoteDatasetChannel("stable", 2)) { expectEventTypes(DatasetChannelPromoted::class) }
+    }
+
+    @Test
+    fun `a current version no query node can read should stop alone, and one another channel is pinned to go on`() = spec {
+        publishedTwice()
+        givenCommands(ConfigureDatasetDistribution(channels("stable" to 1, "canary" to 2)))
+        unreadable { it.version == 2 }
+        whenCommand(RecompileDataset) {
+            // No pin moves: the first version is what it was.
+            expectEvents(DatasetNeedsRevision(listOf(REFUSAL), serving = false))
+            expectState {
+                stillServing.assert().isFalse()
+                distribution.assert().isEqualTo(channels("stable" to 1, "canary" to 2))
+                serving()!!.version.assert().isEqualTo(1)
+                serves(1).assert().isTrue()
+                serves(2).assert().isFalse()
+            }
+        }
+        whenCommand(RecompileDataset) { expectUnchanged() }
+    }
+
+    @Test
+    fun `a current version its sources protect more should stop alone, where a pinned one reads none of them`() = spec {
+        givenCommands(
+            DraftDataset("shop", "orders", withoutMembers, title = "Orders"),
+            PublishDataset,
+            PromoteDatasetChannel("stable", 1),
+            ReviseDataset(DEFINITION, title = "Orders"),
+            PublishDataset,
+            PromoteDatasetChannel("canary", 2),
+        )
+        catalog[MEMBERS_ID] = DatasetFixtures.members(access = "policy")
+        whenCommand(RecompileDataset) {
+            expectEventTypes(DatasetNeedsRevision::class)
+            expectState {
+                stillServing.assert().isFalse()
+                distribution.assert().isEqualTo(channels("stable" to 1, "canary" to 2))
+                serving()!!.version.assert().isEqualTo(1)
+                serves(2).assert().isFalse()
+            }
+        }
+    }
+
+    @Test
+    fun `a pinned version that may be served no more should stop with the current one, whatever is wrong with it`() {
+        val changes = listOf<() -> Unit>(
+            // Both versions read the members, whose rows an access policy decides from now on.
+            { catalog[MEMBERS_ID] = DatasetFixtures.members(access = "policy") },
+            { unreadable() },
+        )
+        for (change in changes) {
+            catalog[MEMBERS_ID] = DatasetFixtures.MEMBERS
+            warehouse.unreadable = { emptyList() }
+            spec {
+                publishedTwice()
+                givenCommands(ConfigureDatasetDistribution(channels("stable" to 1, "canary" to 2)))
+                change()
+                whenCommand(RecompileDataset) {
+                    expectEventTypes(DatasetNeedsRevision::class, DatasetDistributionConfigured::class)
+                    expectState {
+                        distribution.assert().isEqualTo(channels("stable" to 2, "canary" to 2))
+                        serving().assert().isNull()
+                        serves(2).assert().isFalse()
+                    }
+                }
+                whenCommand(RecompileDataset) { expectUnchanged() }
+            }
+        }
+    }
+
+    @Test
+    fun `the first promotion of a channel should pin stable to no version that no query node can read`() = spec {
+        publishedTwice()
+        unreadable { it.version == 2 }
+        whenCommand(PromoteDatasetChannel("canary", 1)) {
+            expectRejected(DatasetRejections.DEFINITION_INVALID) { message.assert().isEqualTo(REFUSAL) }
+            expectState { distribution.assert().isEqualTo(DatasetDistribution.DEFAULT) }
+        }
+        // Once `stable` is given a version that can be read, the promotion takes no pin with it.
+        whenCommand(PromoteDatasetChannel("stable", 1)) {
+            expectEvents(DatasetChannelPromoted("stable", 1, previousVersion = null))
+            expectState { serving()!!.version.assert().isEqualTo(1) }
+        }
+        whenCommand(PromoteDatasetChannel("canary", 1)) {
+            expectEvents(DatasetChannelPromoted("canary", 1, previousVersion = null))
+        }
+    }
+
+    @Test
+    fun `a pin to a version no query node can read should move to the version published or switched to next`() {
+        fun pinned(version: Int) = channels("stable" to version).copy(appOverrides = mapOf("web" to version))
+
+        fun pinnedToUnreadable(block: AggregateSpec<DatasetState>.() -> Unit) = spec {
+            warehouse.unreadable = { emptyList() }
+            publishedTwice()
+            givenCommands(ConfigureDatasetDistribution(pinned(2)))
+            unreadable { it.version == 2 }
+            block()
+        }
+        pinnedToUnreadable {
+            givenCommands(ReviseDataset(withoutMembers, title = "Fewer"))
+            whenCommand(PublishDataset) {
+                expectEventTypes(DatasetPublished::class, DatasetDistributionConfigured::class)
+                expectState {
+                    distribution.assert().isEqualTo(pinned(3))
+                    serving()!!.version.assert().isEqualTo(3)
+                }
+            }
+        }
+        pinnedToUnreadable {
+            whenCommand(RollbackDataset(1)) {
+                expectEvents(DatasetRolledBack(1, from = 2), DatasetDistributionConfigured(pinned(1)))
+                expectState { serving()!!.version.assert().isEqualTo(1) }
+            }
+        }
+    }
+
+    @Test
+    fun `a pin to a version no query node can read should move when the dataset is judged as it is`() {
+        for (command in listOf(RecompileDataset, PublishDataset, RollbackDataset(2))) {
+            warehouse.unreadable = { emptyList() }
+            spec {
+                publishedTwice()
+                givenCommands(ConfigureDatasetDistribution(channels("stable" to 1)))
+                unreadable { it.version == 1 }
+                whenCommand(command) {
+                    expectEvents(DatasetDistributionConfigured(channels("stable" to 2)))
+                    expectState { serving()!!.version.assert().isEqualTo(2) }
+                }
+                whenCommand(command) { expectUnchanged() }
+            }
+        }
+    }
+
+    @Test
+    fun `a dataset should serve no version before it publishes one, nor once it is retired`() = spec {
+        DatasetState().serves(1).assert().isFalse()
+        published()
+        whenCommand(RetireDataset) {
+            expectState {
+                serves(1).assert().isFalse()
+                serving().assert().isNull()
+            }
+        }
     }
 
     @Test

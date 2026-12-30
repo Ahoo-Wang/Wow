@@ -160,7 +160,7 @@ class Dataset(private val state: DatasetState) {
             DatasetCompilations.same(published.artifact, artifact)
         ) {
             DatasetKeys.requireReadable(published.artifact, warehouse)
-            return eventsOf(DatasetPins(state).held(published, compilations, warehouse))
+            return eventsOf(DatasetPins(state).held(published, compilations, warehouse, warehouse::unreadable))
         }
         val reasons = approvalReasons(artifact, policy)
         if (reasons.isNotEmpty()) return requested(artifact, definition, state.title, reasons, warehouse)
@@ -276,8 +276,8 @@ class Dataset(private val state: DatasetState) {
      *
      * While no channel is pinned, every channel is given the current version. The first pin of a channel other than
      * `stable` ends that, so it pins `stable` to the current version with it, in the same decision: the applications on
-     * `stable` go on reading what they read. A distribution configured as a whole ([onConfigureDistribution]) pins what
-     * it names and nothing else.
+     * `stable` go on reading what they read. Where no query node can read that version, the promotion is refused. A
+     * distribution configured as a whole ([onConfigureDistribution]) pins what it names and nothing else.
      */
     // Decision: the channel's pin, and before it that of `stable` a first pin takes with it, or nothing.
     @OnCommand(produces = [DatasetChannelPromoted::class])
@@ -319,8 +319,9 @@ class Dataset(private val state: DatasetState) {
 
     /**
      * The pin of `stable` to the current version that [command] takes with it when it is the first to pin a channel, and
-     * another one; null when it is not. A pinned version has its view, so the current one's is created again where it
-     * is known to be gone.
+     * another one; null when it is not. A pin gives a version a query node can read, so a current one that none can
+     * refuses the promotion; and one that has its view, so the current one's is created again where it is known to be
+     * gone.
      */
     private suspend fun stableKept(
         command: PromoteDatasetChannel,
@@ -330,6 +331,7 @@ class Dataset(private val state: DatasetState) {
         val stable = DatasetDistribution.STABLE_CHANNEL
         val current = state.current
         if (state.distribution.channels.isNotEmpty() || command.channel == stable || current <= 0) return null
+        DatasetKeys.requireReadable(checkNotNull(state.published()).artifact, warehouse)
         if (current != command.version && current in state.droppedVersions) pins.requireView(current, warehouse)
         return DatasetChannelPromoted(stable, current, previousVersion = null)
     }
@@ -341,7 +343,12 @@ class Dataset(private val state: DatasetState) {
         warehouse: DatasetWarehouse,
     ): Decision = eventsOf(
         published,
-        DatasetPins(state).held(DatasetVersion(published.artifact, published.definition), compilations, warehouse),
+        DatasetPins(state).held(
+            DatasetVersion(published.artifact, published.definition),
+            compilations,
+            warehouse,
+            warehouse::unreadable,
+        ),
     )
 
     private fun eventsOf(vararg events: Any?): Decision {
@@ -358,8 +365,9 @@ class Dataset(private val state: DatasetState) {
      * goes on serving while its view still gives the columns it was published with and its sources neither protect
      * more nor hold another type ([DatasetExposure.exposed]), and is refused otherwise. When the warehouse gives no
      * verdict now, recompilation schedules a 5-minute retry (stopping serving first if exposed). The versions its
-     * channels and overrides give are held to their sources too ([DatasetPins.held]). Any other failure of the
-     * warehouse ends what is exposed just the same; where nothing is, the command fails with it.
+     * channels and overrides give are held to their sources too, each on its own ([DatasetPins.held]): one that may
+     * be served goes on, whatever became of the published one. Any other failure of the warehouse ends what is exposed
+     * just the same; where nothing is, the command fails with it.
      */
     // Decision: a publication, a revision needed or one cleared, and the pins that changes, four kinds of event.
     @Suppress("UnusedParameter") // No body.
@@ -381,7 +389,7 @@ class Dataset(private val state: DatasetState) {
         if (published == null || state.status !in RECOMPILED) return Decision.NoOp
         val compilations = DatasetCompilations(state, sources, policy)
         val result = DatasetRecompiler(state, compilations, warehouse).recompile(published)
-        val pins = DatasetPins(state).held(result.serving, compilations)
+        val pins = DatasetPins(state).held(result.serving, compilations, unreadable = warehouse::unreadable)
         if (result is Recompilation.Deferred) {
             val cause = result.cause
             if (cause !is StorageUnavailableException && result.event == null && pins == null) throw cause
@@ -437,7 +445,7 @@ class Dataset(private val state: DatasetState) {
             command.version !in state.droppedVersions
         ) {
             DatasetKeys.requireReadable(version.artifact, warehouse)
-            return eventsOf(DatasetPins(state).held(version, compilations, warehouse))
+            return eventsOf(DatasetPins(state).held(version, compilations, warehouse, warehouse::unreadable))
         }
         val artifact = compilePublishable(version.definition, version.artifact.title, compilations)
         val reasons = approvalReasons(artifact, policy)
@@ -451,7 +459,7 @@ class Dataset(private val state: DatasetState) {
         scope.cancelSchedule(DROP_VIEWS)
         return eventsOf(
             DatasetRolledBack(command.version, state.current),
-            DatasetPins(state).held(version, compilations, warehouse),
+            DatasetPins(state).held(version, compilations, warehouse, warehouse::unreadable),
         )
     }
 

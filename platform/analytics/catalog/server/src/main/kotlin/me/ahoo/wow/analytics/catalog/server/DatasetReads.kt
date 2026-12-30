@@ -58,13 +58,14 @@ fun interface DatasetReads {
 /**
  * [DatasetReads] by what guards this node's dataset queries, asked in the order a query asks them: that the node serves
  * the dataset ([datasets]), that the caller sees it ([visibility]), that no read authorizer refuses its descriptor
- * ([readAuthorizer], [QueryType.DESCRIBE]), and what the enterprise's policy leaves of it ([policyResolver]).
+ * ([readAuthorizer], [QueryType.DESCRIBE]), and what the enterprise's policy leaves of it ([policyResolver]), which is
+ * not asked of a [service][Caller.service], as its queries do not ask it.
  *
  * It answers for a row's actions, which show that a row holds the id of something, and act on it. So it refuses where
- * the policy lets no row be read: one that grants none, one that answers in groups alone
- * ([DatasetPolicyDecision.minGroupCount]), and one that names a column the dataset does not have, as a query does; and
- * it denies each column whose value the policy hides in any way. A failure of an authorizer or a policy is thrown, not
- * taken for an answer.
+ * the policy lets no row be read: one whose row filter holds for none, however it is put together ([deniesAll]), one
+ * that answers in groups alone ([DatasetPolicyDecision.minGroupCount]), and one that names a column the dataset does not
+ * have, as a query does; and it denies each column whose value the policy hides in any way. A failure of an authorizer
+ * or a policy is thrown, not taken for an answer.
  */
 internal class CatalogDatasetReads(
     private val datasets: QueryDatasets,
@@ -77,7 +78,11 @@ internal class CatalogDatasetReads(
         if (!visibility.visible(served, QueryCaller.of(caller, QueryEntry.HTTP))) return DatasetRead.Refused
         val read = ReadAction.of(QueryModelRef.Dataset(served.name), QueryType.DESCRIBE, QueryEntry.HTTP)
         if (readAuthorizer.authorize(caller, read) is Authorization.Denied) return DatasetRead.Refused
-        val denied = deniedOf(policyResolver.resolve(caller, served, read), served) ?: return DatasetRead.Refused
+        val denied = if (caller.service) {
+            emptySet()
+        } else {
+            deniedOf(policyResolver.resolve(caller, served, read), served) ?: return DatasetRead.Refused
+        }
         // Said last: a caller that may not read the dataset is not told that there is one.
         return served.unavailable?.let(DatasetRead::Unavailable) ?: DatasetRead.Readable(denied)
     }
@@ -89,19 +94,37 @@ internal class CatalogDatasetReads(
         return restricted.takeIf {
             decision.authorized &&
                 (decision.minGroupCount ?: 0) <= 1 &&
-                decision.rowFilter !in NO_ROW &&
+                !deniesAll(decision.rowFilter) &&
                 declared.containsAll(restricted)
         }
+    }
+
+    /**
+     * Whether [predicate], or its negation when [negated], holds for no row whatever the row's values are, read in
+     * negation normal form as [AccessPredicate.allows] reads it: a comparison with a claim the caller does not hold
+     * holds neither way, and one with a claim it holds may hold for some row, so it denies nothing by itself.
+     */
+    private fun deniesAll(predicate: AccessPredicate, negated: Boolean = false): Boolean = when (predicate) {
+        AccessPredicate.Allowed -> negated
+        AccessPredicate.Denied -> !negated
+        AccessPredicate.Unknown -> true
+        is AccessPredicate.Not -> deniesAll(predicate.predicate, !negated)
+        is AccessPredicate.AllOf -> if (negated) {
+            predicate.predicates.all { deniesAll(it, negated = true) }
+        } else {
+            predicate.predicates.any { deniesAll(it) }
+        }
+        is AccessPredicate.AnyOf -> if (negated) {
+            predicate.predicates.any { deniesAll(it, negated = true) }
+        } else {
+            predicate.predicates.all { deniesAll(it) }
+        }
+        else -> false
     }
 
     private fun nameOf(dataset: String): DatasetName? = try {
         DatasetName.parse(dataset)
     } catch (_: IllegalArgumentException) {
         null
-    }
-
-    private companion object {
-        /** The row filters that hold for no row: a denial, and a comparison with a claim the caller does not hold. */
-        val NO_ROW: Set<AccessPredicate> = setOf(AccessPredicate.Denied, AccessPredicate.Unknown)
     }
 }

@@ -48,7 +48,8 @@ internal object PublishedDatasetDescriptors {
 
     /**
      * The publication of [state] for [channel] and optional [app], or `null` when the dataset is a draft, retired, or
-     * not mapped to [channel].
+     * not mapped to [channel]. It is unavailable when the version they give is served no more ([DatasetState.serves])
+     * or no query node could read it ([unreadable]), whatever another channel gives.
      */
     fun fromState(
         state: DatasetState,
@@ -58,9 +59,11 @@ internal object PublishedDatasetDescriptors {
     ): Publication? {
         if (state.status == DatasetStatus.DRAFT || state.status == DatasetStatus.RETIRED) return null
         val version = state.resolvedVersion(channel = channel, app = app) ?: return null
-        val unavailable = DatasetPublicationWatcher.NEEDS_REVISION.takeIf { !state.serves() }
+        val artifact = version.artifact
+        val unavailable = DatasetPublicationWatcher.NEEDS_REVISION
+            .takeIf { !state.serves(artifact.version) || unreadable(artifact).isNotEmpty() }
         return fromArtifact(
-            artifact = version.artifact,
+            artifact = artifact,
             channel = channel,
             status = state.status,
             unavailable = unavailable,
