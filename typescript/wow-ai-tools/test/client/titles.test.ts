@@ -14,7 +14,7 @@
 import { describe, expect, it } from 'vitest';
 import type { CommandFormOpener, WowTool } from '../../src/core/contract.js';
 import { createWowClientTools } from '../../src/client.js';
-import { toolTitleOf } from '../../src/core/approval.js';
+import { toolTitleOf, type ToolLocale } from '../../src/core/approval.js';
 import { testFetcher } from '../fixtures/fetchStub.js';
 import { TEST_MANIFEST } from './fixtures.js';
 
@@ -115,6 +115,24 @@ describe('createWowClientTools localization & toolTitles overrides', () => {
       ),
     ).toBe('默认标题');
   });
+
+  it.each(['en-US', 'zh', '', 'toString', '__proto__', null])(
+    'falls back to the English titles for the locale %j, which a host of plain JavaScript may pass',
+    untyped => {
+      const locale = untyped as unknown as ToolLocale;
+      expect(titleMap(createAllClientTools({ locale }))).toEqual(
+        EXPECTED_EN_TITLES,
+      );
+      const titles = { wow_query: { en: 'Query', 'zh-CN': '查询' } };
+      expect(toolTitleOf(titles, 'wow_query', { locale })).toBe('Query');
+      expect(
+        toolTitleOf(titles, 'wow_query', {
+          locale,
+          toolTitles: { wow_query: 'Ours' },
+        }),
+      ).toBe('Ours');
+    },
+  );
 
   it('localizes wow_command_execute confirmation prompts in zh-CN (unavailable, open-form, and direct execute)', async () => {
     const opener: CommandFormOpener = {

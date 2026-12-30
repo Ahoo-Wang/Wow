@@ -23,7 +23,7 @@ import type {
   ToolRisk,
   WowTool,
 } from './contract.js';
-import { hasOwnKey } from './ownKeys.js';
+import { hasOwnKey, ownValue } from './ownKeys.js';
 import { inspectWowToolResult } from './resultFormat.js';
 
 /** Supported built-in localization locales for Wow tools. */
@@ -42,7 +42,11 @@ export interface ToolTitleOptions {
   readonly toolTitles?: Readonly<Partial<Record<string, string>>>;
 }
 
-/** The title of the tool `name`: the host's own, else the one of `titles` in the language asked for. */
+/**
+ * The title of the tool `name`: the host's own, else the one of `titles` in
+ * the language asked for, else the English one: a host of plain JavaScript may
+ * ask for a language there is none in.
+ */
 export function toolTitleOf<NAME extends string>(
   titles: ToolTitles<NAME>,
   name: NoInfer<NAME>,
@@ -50,7 +54,7 @@ export function toolTitleOf<NAME extends string>(
 ): string {
   const own =
     toolTitles && hasOwnKey(toolTitles, name) ? toolTitles[name]?.trim() : '';
-  return own || titles[name][locale];
+  return own || (ownValue(titles[name], locale) ?? titles[name].en);
 }
 
 /**

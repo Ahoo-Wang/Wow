@@ -342,13 +342,29 @@ describe('G1-H04 cross-caller TOCTOU protection', () => {
   describe('a view_run_action over several records', () => {
     const KEYS = ['o1', 'o2', 'o3'];
 
-    /** What the run answers where `during` happens as the first record is run. */
+    /** The answer of a run that was stopped after its first record. */
+    const STOPPED = {
+      ok: false,
+      code: 'aborted',
+      message: expect.stringContaining('signed in changed'),
+      succeededKeys: ['o1'],
+      notStarted: ['o2', 'o3'],
+      hint: expect.stringContaining('never again'),
+    };
+
+    /**
+     * What the run answers where `during` happens as the first record is run;
+     * `hostHasEngine`: the host context holds the engine of the view as well.
+     */
     async function bulkRun(
       during: (surface: {
         readonly engine: ViewEngine;
         readonly swapEngine: () => void;
         readonly close: () => void;
+        readonly openAs: (targetId: string, engine: ViewEngine) => void;
+        readonly setHostEngine: (engine: ViewEngine | undefined) => void;
       }) => Promise<void> | void,
+      hostHasEngine = false,
     ) {
       const source = memorySource(
         KEYS.map(id => ({ id, warehouse: 'CN', status: 'NEW', amount: 1 })),
@@ -381,12 +397,21 @@ describe('G1-H04 cross-caller TOCTOU protection', () => {
                   swapEngine: () =>
                     registry.updateSurface({ ...surface, engine: engineOf() }),
                   close,
+                  openAs: (targetId, other) =>
+                    registry.registerSurface({
+                      ...surface,
+                      targetId,
+                      engine: other,
+                    }),
+                  setHostEngine: other =>
+                    registry.setHostContext({ engine: other }),
                 });
             },
           },
         ]),
       };
       const close = registry.registerSurface({ ...surface, engine });
+      if (hostHasEngine) registry.setHostContext({ engine });
       const tool = createViewRunActionTool({
         registry,
         policy: { enabled: true, allowedActions: ['ship'] },
@@ -414,14 +439,51 @@ describe('G1-H04 cross-caller TOCTOU protection', () => {
       async (_, during) => {
         const { ran, out } = await bulkRun(during);
         expect(ran).toEqual(['o1']);
-        expect(out).toMatchObject({
-          ok: false,
-          code: 'aborted',
-          message: expect.stringContaining('signed in changed'),
-          succeededKeys: ['o1'],
-          notStarted: ['o2', 'o3'],
-          hint: expect.stringContaining('never again'),
-        });
+        expect(out).toMatchObject(STOPPED);
+      },
+    );
+
+    it.each<[string, Parameters<typeof bulkRun>[0]]>([
+      [
+        'the view is closed and the host has another engine',
+        ({ close, setHostEngine }) => {
+          close();
+          setHostEngine(engineOf());
+        },
+      ],
+      [
+        'the view is opened again over another engine, as another target',
+        ({ close, openAs, setHostEngine }) => {
+          const other = engineOf();
+          close();
+          openAs('orders-of-bob', other);
+          setHostEngine(other);
+        },
+      ],
+      [
+        'the host has another engine before the view is closed',
+        ({ setHostEngine }) => setHostEngine(engineOf()),
+      ],
+      [
+        'the view is closed and the host has no engine any more',
+        ({ close, setHostEngine }) => {
+          close();
+          setHostEngine(undefined);
+        },
+      ],
+      [
+        'the view is closed and the caller forgotten',
+        ({ close, engine }) => {
+          close();
+          engine.forgetCaller();
+        },
+      ],
+    ])(
+      'sends nothing more, where the host gave its engine, once %s',
+      async (_, during) => {
+        const { ran, out } = await bulkRun(during, true);
+        expect(ran).toEqual(['o1']);
+        expect(out).toMatchObject(STOPPED);
       },
     );
 
@@ -445,6 +507,16 @@ describe('G1-H04 cross-caller TOCTOU protection', () => {
       const { ran, out } = await bulkRun(({ close }) => close());
       expect(ran).toEqual(KEYS);
       expect(out).toMatchObject({ ok: true, succeededKeys: KEYS });
+    });
+
+    it('goes on where the view is only closed and the host keeps its engine', async () => {
+      const { ran, out } = await bulkRun(({ close, engine, setHostEngine }) => {
+        close();
+        setHostEngine(engine);
+      }, true);
+      expect(ran).toEqual(KEYS);
+      expect(out).toMatchObject({ ok: true, succeededKeys: KEYS });
+      expect(out).not.toHaveProperty('notStarted');
     });
   });
 

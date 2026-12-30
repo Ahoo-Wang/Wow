@@ -311,6 +311,59 @@ describe('defineConfirmedTool', () => {
     });
   });
 
+  it.each<[string, () => Promise<never>]>([
+    [
+      'throws',
+      () => {
+        throw new Error('offline');
+      },
+    ],
+    ['rejects', () => Promise.reject(new Error('offline'))],
+  ])(
+    'drops what was shown before for the same call once planning it again %s',
+    async (_how, failing) => {
+      let offline = false;
+      const executed = vi.fn(() => ({ ok: true }));
+      const tool = defineConfirmedTool<ToolJsonObject, string>({
+        name: 'write',
+        title: 'Write',
+        description: 'Writes.',
+        domain: 'view',
+        risk: 'confirm',
+        parameters: { type: 'object', properties: {} },
+        abortedMessage: 'aborted',
+        staleMissingMessage: 'not shown',
+        staleChangedMessage: 'changed',
+        staleHint: 'ask again',
+        plan: () => (offline ? failing() : { ok: true, plan: 'data' }),
+        freeze: plan => plan,
+        prompt: () => ({ title: 'Write?', lines: [] }),
+        unavailablePrompt: reason => ({ title: reason, lines: [] }),
+        matches: (frozen, plan) => frozen === plan,
+        execute: executed,
+      });
+      const confirm = async () =>
+        tool.confirmation!({}, ctx({ callId: 'again' }));
+
+      expect((await confirm()).title).toBe('Write?');
+      offline = true;
+      await expect(confirm()).rejects.toThrow('offline');
+      // It can be planned again, and nobody has been shown it since.
+      offline = false;
+      expect(
+        await tool.execute(
+          {},
+          ctx({ callId: 'again', confirmedAt: Date.now() }),
+        ),
+      ).toMatchObject({
+        ok: false,
+        code: 'stale_confirmation',
+        message: 'not shown',
+      });
+      expect(executed).not.toHaveBeenCalled();
+    },
+  );
+
   describe.each([true, false])(
     'whose call it is, where the plan is made again on execute: %s',
     replans => {

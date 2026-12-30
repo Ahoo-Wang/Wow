@@ -143,6 +143,23 @@ function callerOfRun(
 }
 
 /**
+ * Asks, before each record of `plan`, whether who is signed in is still who
+ * was as the run began. The host's engine is asked beside the one of the
+ * records: a host that mounts its views anew for the next user closes the
+ * surface and leaves its former engine as it was, which then tells nothing.
+ * A host that gave no engine as the run began is judged by the records' alone.
+ */
+function callerKept(deps: RunActionDeps, plan: ResolvedActionPlan) {
+  const callerOfHost = () =>
+    callerMarkOf(deps.registry.getHostContext().engine);
+  const caller = callerOfRun(deps, plan);
+  const hostCaller = callerOfHost();
+  return (): boolean =>
+    sameCaller(caller, callerOfRun(deps, plan)) &&
+    (hostCaller === null || sameCaller(hostCaller, callerOfHost()));
+}
+
+/**
  * Runs `plan` over the records as they were confirmed (`confirmedRows`); what
  * the view has read of them since is asked as well, and never sent in their
  * place. A host's own runner is handed the keys.
@@ -287,13 +304,14 @@ async function runResolvedActionPlan(
   const failed: { key: RecordKey; reason: string }[] = [];
   const unknown: { key: RecordKey; reason: string }[] = [];
   const keys = plan.resolvedRowKeys;
-  // Whoever confirmed: `defineConfirmedTool` has compared them right before.
-  const caller = callerOfRun(deps, plan);
+  // The records are still those of whoever confirmed: `defineConfirmedTool`
+  // has compared their caller right before.
+  const sameCallerStill = callerKept(deps, plan);
   let callerChanged = false;
   let started = 0;
   while (started < keys.length && !ctx.signal.aborted) {
     // The next record would be sent as whoever is signed in by now.
-    callerChanged = !sameCaller(caller, callerOfRun(deps, plan));
+    callerChanged = !sameCallerStill();
     if (callerChanged) break;
     const key = keys[started];
     started += 1;

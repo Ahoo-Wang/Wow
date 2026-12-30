@@ -266,13 +266,16 @@ export function defineConfirmedTool<
         : toDecision(planned);
     },
     confirmation: (args, ctx) => {
+      const key = snapshotKey(args, ctx);
+      // Before anything that may throw: asked for again, what was shown for
+      // the same call before is not to approve, whatever comes of this one.
+      snapshots.delete(key);
       const caller = spec.callerOf?.(args);
       const finish = (
         outcome: ConfirmedPlanOutcome<Plan>,
       ): ToolConfirmationPrompt => {
-        const key = snapshotKey(args, ctx);
         if (!outcome.ok) {
-          // What was shown for the same call before is no longer to approve.
+          // Nor what another request for the same call has shown meanwhile.
           snapshots.delete(key);
           return spec.unavailablePrompt(
             outcome.unavailableReason ?? outcome.message,
