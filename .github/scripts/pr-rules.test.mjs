@@ -654,15 +654,21 @@ test('PR Safety refuses what the body does not say of a limit, a break and what 
   );
 });
 
-test('frozen/<x.Y.0>/ samples cannot be changed, renamed or removed once base is x.Y.0 or later', () => {
+test('frozen/** samples (both frozen/<x.Y.0>/ and flat frozen/) cannot be changed, renamed or removed once locked', () => {
   const sample =
     'core/runtime/src/test/resources/frozen/10.0.0/runtime-wire.json';
   const renamedInside =
     'core/runtime/src/test/resources/frozen/10.0.0/other.json';
-  const renamedOut = 'core/runtime/src/test/resources/frozen/other.json';
+  const renamedOut = 'core/runtime/src/test/resources/other.json';
   const flatGolden = 'core/runtime/src/test/resources/frozen/runtime-wire.json';
+  const flatOther = 'core/runtime/src/test/resources/frozen/other.json';
+  const flatSub = 'core/runtime/src/test/resources/frozen/sub/shape.json';
+  const flatPatchDir =
+    'core/runtime/src/test/resources/frozen/10.0.1/shape.json';
   const nextSample =
     'core/runtime/src/test/resources/frozen/10.1.0/runtime-wire.json';
+  const nextNested =
+    'core/runtime/src/test/resources/frozen/10.1.0/sub/runtime-wire.json';
   const tsGolden =
     'typescript/wow-view-engine/test/fixtures/frozen/10.0.0/record-view.json';
 
@@ -707,11 +713,72 @@ test('frozen/<x.Y.0>/ samples cannot be changed, renamed or removed once base is
     [{ filename: sample, status: 'added' }, '10.0.0-rc.32', 0],
     [{ filename: sample, status: 'added' }, '10.0.0', 0],
     [{ filename: sample, status: 'added' }, '10.1.0-alpha.1', 0],
+    [{ filename: flatGolden, status: 'added' }, '10.0.0', 0],
+    [{ filename: flatGolden, status: 'copied' }, '10.0.0', 0],
     // Next minor's directory stays mutable during its pre-release, then locks at 10.1.0.
     [{ filename: nextSample, status: 'modified' }, '10.1.0-alpha.1', 0],
     [{ filename: nextSample, status: 'modified' }, '10.1.0', 1],
-    // Flat golden files outside frozen/<x.Y.0>/ are unaffected.
-    [{ filename: flatGolden, status: 'modified' }, '10.0.0', 0],
+    [{ filename: nextNested, status: 'modified' }, '10.1.0-alpha.1', 0],
+    [{ filename: nextNested, status: 'modified' }, '10.1.0', 1],
+    // Flat golden files directly under frozen/ belong to the initial 10.0.0 freeze.
+    [{ filename: flatGolden, status: 'modified' }, '10.0.0-rc.32', 0],
+    [{ filename: flatGolden, status: 'modified' }, '10.0.0', 1],
+    [{ filename: flatGolden, status: 'modified' }, '10.0.1', 1],
+    [{ filename: flatGolden, status: 'modified' }, '10.1.0-alpha.1', 1],
+    [{ filename: flatGolden, status: 'removed' }, '10.0.0-rc.32', 0],
+    [{ filename: flatGolden, status: 'removed' }, '10.0.0', 1],
+    [
+      {
+        filename: renamedOut,
+        previous_filename: flatGolden,
+        status: 'renamed',
+      },
+      '10.0.0',
+      1,
+    ],
+    [
+      { filename: flatOther, previous_filename: flatGolden, status: 'renamed' },
+      '10.0.0',
+      1,
+    ],
+    [
+      { filename: sample, previous_filename: flatGolden, status: 'renamed' },
+      '10.0.0',
+      1,
+    ],
+    [
+      {
+        filename: nextSample,
+        previous_filename: flatGolden,
+        status: 'renamed',
+      },
+      '10.0.0',
+      1,
+    ],
+    [
+      {
+        filename: flatGolden,
+        previous_filename: renamedOut,
+        status: 'renamed',
+      },
+      '10.0.0',
+      0,
+    ],
+    // Non-minor subdirectories under frozen/ fail closed at 10.0.0.
+    [{ filename: flatSub, status: 'modified' }, '10.0.0-rc.32', 0],
+    [{ filename: flatSub, status: 'modified' }, '10.0.0', 1],
+    [{ filename: flatPatchDir, status: 'modified' }, '10.0.0', 1],
+    // Non-frozen lookalike paths are false-alarm controls and must never match.
+    [{ filename: 'x/unfrozen/a.json', status: 'modified' }, '10.0.0', 0],
+    [{ filename: 'x/frozen.json', status: 'modified' }, '10.0.0', 0],
+    [
+      {
+        filename: '.github/scripts/docs-frozen-samples.mjs',
+        status: 'modified',
+      },
+      '10.0.0',
+      0,
+    ],
   ];
   for (const [file, version, expected] of rows) {
     const errors = frozenSampleErrors([file], version);
@@ -722,27 +789,73 @@ test('frozen/<x.Y.0>/ samples cannot be changed, renamed or removed once base is
     );
   }
 
+  // Every tracked file under any frozen/ directory is covered and is a test resource (false-alarm control).
+  const allFrozen = TRACKED.filter(path => /(?:^|\/)frozen\//.test(path));
+  const flatFrozen = allFrozen.filter(
+    path => !/(?:^|\/)frozen\/\d+\.\d+\.0\//.test(path),
+  );
+  assert.ok(
+    flatFrozen.length >= 13,
+    `expected at least 13 flat frozen files, found ${flatFrozen.length}`,
+  );
+  assert.ok(
+    flatFrozen.includes('edge/http/src/test/resources/frozen/http-routes.json'),
+    'http-routes.json must be in the flat frozen inventory',
+  );
+  for (const path of allFrozen) {
+    assert.match(
+      path,
+      /\/(?:src\/(?:test|\w+Test)\/resources|test\/fixtures)\/(?:.+\/)?frozen\//,
+      `${path}: unexpected non-test path under frozen/`,
+    );
+    for (const file of [
+      { filename: path, status: 'modified' },
+      { filename: path, status: 'removed' },
+      { filename: renamedOut, previous_filename: path, status: 'renamed' },
+    ]) {
+      assert.equal(
+        frozenSampleErrors([file], '10.0.0-rc.32').length,
+        0,
+        `${file.status} ${path} @ 10.0.0-rc.32`,
+      );
+      assert.equal(
+        frozenSampleErrors([file], '99.0.0').length,
+        1,
+        `${file.status} ${path} @ 99.0.0`,
+      );
+    }
+  }
+
   // Wired into pr-safety.sh -> pr-rules.mjs main(), reading live base.ref gradle.properties and failing closed.
-  const touched = {
-    ...filesOf({ [sample]: 2 })[0],
-    status: 'modified',
-  };
-  assert.equal(
-    prSafety({ pages: [[touched]], body: '', baseVersion: '10.0.0-rc.32' })
-      .status,
-    0,
-  );
-  const refused = prSafety({
-    pages: [[touched]],
-    body: '',
-    baseVersion: '10.0.0',
-  });
-  assert.equal(refused.status, 1);
-  assert.match(
-    refused.commands.join(),
-    /^::error title=PR Safety::core\/runtime\/src\/test\/resources\/frozen\/10\.0\.0\/runtime-wire\.json: frozen sample under frozen\/10\.0\.0\//,
-  );
-  const missing = prSafety({ pages: [[touched]], body: '' });
-  assert.equal(missing.status, 1);
-  assert.match(missing.commands.join(), /^::error .*Re-run this check/);
+  for (const [target, expectedPattern] of [
+    [
+      sample,
+      /^::error title=PR Safety::core\/runtime\/src\/test\/resources\/frozen\/10\.0\.0\/runtime-wire\.json: frozen sample under frozen\/10\.0\.0\//,
+    ],
+    [
+      flatGolden,
+      /^::error title=PR Safety::core\/runtime\/src\/test\/resources\/frozen\/runtime-wire\.json: frozen sample under frozen\//,
+    ],
+  ]) {
+    const touched = {
+      ...filesOf({ [target]: 2 })[0],
+      status: 'modified',
+    };
+    assert.equal(
+      prSafety({ pages: [[touched]], body: '', baseVersion: '10.0.0-rc.32' })
+        .status,
+      0,
+      target,
+    );
+    const refused = prSafety({
+      pages: [[touched]],
+      body: '',
+      baseVersion: '10.0.0',
+    });
+    assert.equal(refused.status, 1, target);
+    assert.match(refused.commands.join(), expectedPattern, target);
+    const missing = prSafety({ pages: [[touched]], body: '' });
+    assert.equal(missing.status, 1, target);
+    assert.match(missing.commands.join(), /^::error .*Re-run this check/);
+  }
 });

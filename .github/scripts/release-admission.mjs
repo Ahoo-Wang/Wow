@@ -44,7 +44,8 @@ import { publishedNames } from './publish-npm.mjs';
 //    required jobs directly (rather than the run's overall conclusion) keeps
 //    advisory jobs outside ci-gate, such as coverage-trend, from blocking a
 //    release (#8814). Admission starts the runs the commit lacks on the release
-//    tag and waits for them; the longest, the soak, takes about 65 minutes.
+//    tag and waits WAIT_MINUTES for them; the longest, migration-rehearsal.yml,
+//    may take 155 minutes.
 // 3. Breaking changes ship only in x.Y.0: when any commit since the previous
 //    v* tag is a breaking conventional commit, or its pull request carries the
 //    `breaking-change` label, the release must be x.Y.0. The label catches
@@ -116,6 +117,12 @@ export const LONG_RUNS = {
   'migration-rehearsal.yml':
     /^(?:deploy\/migrate-data|migration|platform\/view-store|test\/migration-rehearsal)\//,
 };
+
+/**
+ * How long admission waits for the runs it needs: longer than the longest of
+ * them may take. The job that runs it has ten minutes more (package-deploy.yml).
+ */
+export const WAIT_MINUTES = 180;
 
 /** What all four run: the modules of Wow and what they are built with. */
 const WOW =
@@ -1092,7 +1099,7 @@ export async function admit({
       },
     );
   };
-  const deadline = now() + (dryRun ? 0 : 90 * 60_000);
+  const deadline = now() + (dryRun ? 0 : WAIT_MINUTES * 60_000);
   const started = new Set();
   let waiting = required;
   for (;;) {

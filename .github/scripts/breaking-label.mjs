@@ -24,10 +24,11 @@ import { isBreaking } from './release-admission.mjs';
 // surface record: a Kotlin ABI dump (`<module>/api/<module>.api`), an API
 // Extractor report (`typescript/*/test/api/*.api.md`), a surface list
 // (`typescript/*/test/surface/*.txt`) or the frozen routes and headers
-// (`http-routes.json` of edge/http). These files are one declaration per
-// line, but for the lists of the routes, so a removed or renamed declaration
-// is a `-` line and a changed signature is a `-`/`+` pair; a pure addition is
-// `+` lines only. See `removedSurfaceLines` for the lines that do not count.
+// (`http-routes.json` of edge/http, under `frozen/` or a `frozen/<x.Y.0>/`).
+// These files are one declaration per line, but for the lists of the routes,
+// so a removed or renamed declaration is a `-` line and a changed signature is
+// a `-`/`+` pair; a pure addition is `+` lines only. See `removedSurfaceLines`
+// for the lines that do not count.
 //
 // And one whose diff takes out a configuration key or demotes a `Promised`
 // key to `Tuning` or `Experimental`: the host's from the page generated of
@@ -149,7 +150,7 @@ const SURFACE_FILES = [
   /(?:^|\/)api\/[^/]+\.api$/,
   /^typescript\/[^/]+\/test\/api\/[^/]+\.api\.md$/,
   /^typescript\/[^/]+\/test\/surface\/[^/]+\.txt$/,
-  /^edge\/http\/src\/test\/resources\/frozen\/http-routes\.json$/,
+  /^edge\/http\/src\/test\/resources\/frozen\/(?:\d+\.\d+\.0\/)?http-routes\.json$/,
 ];
 
 // The configuration keys: the host's metadata has no key below a map

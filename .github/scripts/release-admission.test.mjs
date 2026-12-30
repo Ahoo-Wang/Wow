@@ -60,6 +60,7 @@ import {
   requireReleaseBranch,
   requireStableReleaseNotes,
   requireSuccessfulJob,
+  WAIT_MINUTES,
 } from './release-admission.mjs';
 import { NEW_BASELINES_RUN, OWN_INPUTS_RUN } from './ci-run.mjs';
 
@@ -846,26 +847,42 @@ test('what a version is decides which rules bind it', () => {
 test('an exception holds until the version it ends with, and excuses the issues its heading names', () => {
   for (const [heading, version, ended, issues = []] of [
     ['## 1. x #12（到 10.1.0）', '10.0.0', false, [12]],
+    ['## 1. x (#12)（到 10.1.0）', '10.0.0', false, [12]],
     ['## 1. x #12 #13（到 10.1.0）', '10.1.0', true, [12, 13]],
     ['## 1. x（到 10.1.0）', '10.2.0', true],
     ['## 1. x（到 10.10.0）', '10.2.0', false],
     // One that ends with an event is for a reader.
     ['## 1. x（到它转为正式能力为止）', '10.2.0', false],
+    ['## 3. x (#12)（到它转为正式能力为止）', '10.2.0', false, [12]],
     // What does not say when it ends has ended.
     ['## 1. x', '10.0.0', true],
     ['## 1. x（到 10.1）', '10.0.0', true],
   ])
     assert.deepEqual(
       readExceptions(`# E\n\n${heading}\n\nsee #99\n`, version),
-      [{ number: '1', issues, ended }],
+      [{ number: /^\d+/.exec(heading.slice(3))[0], issues, ended }],
       `${heading} ${version}`,
     );
-  // The file as it is can be read.
+  // The file as it is can be read at 10.0.0 and every exception names a tracking issue in its heading.
   const real = readExceptions(
     repositoryFile('documentation/designs/exceptions.md'),
-    '0.1.0',
+    '10.0.0',
   );
-  assert.ok(real.every(({ number, ended }) => /^\d+$/.test(number) && !ended));
+  assert.ok(
+    real.length >= 5,
+    `expected at least 5 exceptions, found ${real.length}`,
+  );
+  assert.deepEqual(
+    real.map(({ number }) => number),
+    real.map((_, i) => String(i + 1)),
+  );
+  for (const { number, issues, ended } of real) {
+    assert.ok(
+      issues.length > 0,
+      `exception ${number} names no issue in its heading`,
+    );
+    assert.ok(!ended, `exception ${number} has ended by 10.0.0`);
+  }
 });
 
 test('the checks marked ▲ are wanted by 10.0.0, the others by 10.1.0', () => {
@@ -1620,18 +1637,67 @@ test('a run counts when it is whole and green: one that is not whole is no run, 
 });
 
 test('the runs are waited for side by side, as long as the job has time', async () => {
-  const waits = release('10.1.0', { ends: { 'ci.yml': 25, 'soak.yml': 65 } });
+  const waits = release('10.1.0', {
+    ends: { 'ci.yml': 25, 'soak.yml': 65, 'migration-rehearsal.yml': 155 },
+  });
   await waits.admit();
   assert.equal(waits.started.length, 5);
 
   // At the limit a run that is not done refuses, and says how to go on.
-  const late = await refusalOf(release('10.1.0', { ends: { 'soak.yml': 91 } }));
+  const late = await refusalOf(
+    release('10.1.0', { ends: { 'soak.yml': WAIT_MINUTES + 1 } }),
+  );
   assert.match(
     late,
     /:\n- soak\.yml: .* \(run \d+ is in_progress\); once it has, re-run this job, which takes that run$/,
   );
-  const { body } = workflowJobs('package-deploy.yml').admission;
-  assert.ok(Number(/^ {4}timeout-minutes: (\d+)$/m.exec(body)[1]) >= 100);
+});
+
+test('the admission wait outlasts every workflow it waits for, and docs stay in sync', () => {
+  assert.equal(WAIT_MINUTES, 180);
+  const deploy = repositoryFile('.github/workflows/package-deploy.yml');
+  const { body: admissionBody } = workflowJobs('package-deploy.yml').admission;
+  const admissionTimeout = Number(
+    /^ {4}timeout-minutes: (\d+)$/m.exec(admissionBody)?.[1],
+  );
+  // Ten minutes for the steps before the wait, and the questions after it.
+  assert.ok(
+    admissionTimeout >= WAIT_MINUTES + 10,
+    `admission timeout-minutes (${admissionTimeout}) must exceed wait (${WAIT_MINUTES}) by ten`,
+  );
+
+  for (const workflow of [
+    ...REQUIRED.map(({ workflow: file }) => file),
+    ...Object.keys(LONG_RUNS),
+  ]) {
+    const jobs = workflowJobs(workflow);
+    const timeoutOf = name => {
+      const m =
+        /^ {4}timeout-minutes: (?:(\d+)|\$\{\{ .* \|\| (\d+) \}\})$/m.exec(
+          jobs[name].body,
+        );
+      assert.ok(m, `${workflow}:${name} has no readable timeout-minutes`);
+      return Number(m[1] ?? m[2]);
+    };
+    const memo = new Map();
+    const chainOf = name => {
+      if (memo.has(name)) return memo.get(name);
+      const upstream = jobs[name].needs.map(chainOf);
+      const total =
+        timeoutOf(name) + (upstream.length ? Math.max(...upstream) : 0);
+      memo.set(name, total);
+      return total;
+    };
+    const longestChain = Math.max(...Object.keys(jobs).map(chainOf));
+    assert.ok(
+      longestChain <= WAIT_MINUTES,
+      `${workflow} longest job chain (${longestChain}m) exceeds admission wait (${WAIT_MINUTES}m)`,
+    );
+  }
+
+  const said = new RegExp(`waits up to ${WAIT_MINUTES} minutes`);
+  assert.match(deploy, said);
+  assert.match(repositoryFile('RELEASING.md'), said);
 });
 
 test('a question or a start that fails once does not end the wait', async () => {

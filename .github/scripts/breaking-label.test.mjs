@@ -294,7 +294,11 @@ test('every committed ABI dump, API report and surface list is a surface record'
   assert.ok(tracked.some(path => path.endsWith('/http-routes.json')));
   for (const path of tracked) assert.equal(isSurfaceFile(path), true, path);
   // The ABI dumps (decision D216): a removed line there is labelled too.
-  for (const path of ['api/api/api/api.api', 'core/runtime/api/runtime.api'])
+  for (const path of [
+    'api/api/api/api.api',
+    'core/runtime/api/runtime.api',
+    'edge/http/src/test/resources/frozen/10.1.0/http-routes.json',
+  ])
     assert.equal(isSurfaceFile(path), true, path);
   for (const path of [
     'wow-api/src/main/kotlin/me/ahoo/wow/api/Identifier.kt',
