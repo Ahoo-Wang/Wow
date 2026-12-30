@@ -33,6 +33,7 @@ import co.elastic.clients.elasticsearch.indices.GetMappingRequest
 import co.elastic.clients.elasticsearch.indices.GetMappingResponse
 import co.elastic.clients.elasticsearch.indices.RefreshRequest
 import co.elastic.clients.elasticsearch.indices.RefreshResponse
+import co.elastic.clients.elasticsearch.indices.get_mapping.IndexMappingRecord
 import co.elastic.clients.util.ObjectBuilder
 import io.mockk.every
 import io.mockk.mockk
@@ -51,6 +52,7 @@ import me.ahoo.wow.spi.Ddl
 import me.ahoo.wow.spi.StorageUnavailableException
 import me.ahoo.wow.spi.json.WowJson
 import me.ahoo.wow.spi.sink.SinkCheckpoints
+import me.ahoo.wow.spi.sink.SinkDestinationRemovedException
 import me.ahoo.wow.spi.sink.SinkRefusedException
 import me.ahoo.wow.spi.state.StateEventPayload
 import me.ahoo.wow.spi.state.StateEventRecord
@@ -128,6 +130,12 @@ class ElasticsearchEventSinkRefusalTest {
     /** The version of the newest stream a search finds; null where the search finds no index. */
     private var newest: Int? = null
 
+    /** Whether a checkpoint of the Sink is above 0. */
+    private var advanced = false
+
+    /** The mappings behind the name of the index; empty where it has none to check. */
+    private var layout = emptyMap<String, IndexMappingRecord>()
+
     private fun answer(status: Int, type: String) = ElasticsearchException(
         "es",
         ErrorResponse.of { it.status(status).error { e -> e.type(type).reason("the reason of $type") } },
@@ -154,18 +162,18 @@ class ElasticsearchEventSinkRefusalTest {
         )
     }
 
-    /** A log that holds none of the streams it is asked for, and no checkpoint of the Sink. */
+    /** A log restored to its first commit, holding none after it, with checkpoints of the Sink as [advanced] says. */
     private val restoredLog = object : SinkCheckpoints {
-        override suspend fun hasAdvanced(type: AggregateType, processor: String): Boolean = false
+        override suspend fun hasAdvanced(type: AggregateType, processor: String): Boolean = advanced
 
         override suspend fun holds(ref: AggregateRef, version: Int, commandId: String, commitTime: Long): Boolean =
-            false
+            version == 1
     }
 
     /** A Sink whose index has no layout to check under `none`; no test has one that is there under `validate`. */
     private fun sink(ddl: Ddl, sinkCheckpoints: SinkCheckpoints? = null): ElasticsearchEventSink {
         val state = mockk<GetIndexResponse>()
-        val mapping = mockk<GetMappingResponse> { every { mappings() } returns emptyMap() }
+        val mapping = mockk<GetMappingResponse> { every { mappings() } answers { layout } }
         val indices = mockk<ElasticsearchIndicesAsyncClient> {
             every { get(any<Function<GetIndexRequest.Builder, ObjectBuilder<GetIndexRequest>>>()) } answers {
                 answered(state)
@@ -287,16 +295,57 @@ class ElasticsearchEventSinkRefusalTest {
     }
 
     @Test
-    fun `an index that vanished before it was compared with the log is compared at the next write`() {
+    fun `an index that vanished before it was compared with the log takes no write until it is`() {
         val sink = sink(Ddl.NONE, restoredLog)
-        // Listed, gone at the search for its newest stream, and back for the write.
-        runBlocking { sink.write(listOf(record(1))) }
-        (asked to written).assert().isEqualTo(1 to 1)
+        // Listed, and gone at the search for its newest stream: asked for again at every write, with no pause.
+        repeat(2) { again ->
+            assertThrows<StorageUnavailableException> { runBlocking { sink.write(listOf(record(2))) } }
+                .message.assert().contains("vanished before it was compared with the event log")
+            (asked to written).assert().isEqualTo(1 + again to 0)
+        }
         // The one that came back is ahead of the log.
         newest = 7
-        repeat(2) { again ->
-            assertThrows<ElasticsearchEventsIndexAheadException> { runBlocking { sink.write(listOf(record(2))) } }
-            (asked to written).assert().isEqualTo(2 + again to 1)
+        assertThrows<ElasticsearchEventsIndexAheadException> { runBlocking { sink.write(listOf(record(2))) } }
+        (asked to written).assert().isEqualTo(3 to 0)
+        // The one after it is not.
+        newest = 1
+        runBlocking { sink.write(listOf(record(2))) }
+        (asked to written).assert().isEqualTo(4 to 1)
+    }
+
+    /** Startup finds the index aligned, a preparation finds it [gone], and a write the one that is back, ahead. */
+    private fun comparedAgain(gone: String, prepare: (ElasticsearchEventSink) -> Unit) {
+        newest = 1
+        advanced = false
+        val sink = sink(Ddl.NONE, restoredLog)
+        runBlocking { sink.startupRefusal() }.assert().describedAs(gone).isNull()
+        prepare(sink)
+        // Restored by hand, from a backup of the index that is ahead of the log.
+        refusal = null
+        layout = emptyMap()
+        newest = 7
+        clock += 1.seconds
+        assertThrows<ElasticsearchEventsIndexAheadException>(gone) {
+            runBlocking { sink.write(listOf(record(2))) }
+        }
+        written.assert().describedAs(gone).isEqualTo(0)
+    }
+
+    @Test
+    fun `an index gone after startup compared it with the log is compared again once one is back`() {
+        comparedAgain("missing") { sink ->
+            refusal = answer(404, "index_not_found_exception")
+            runBlocking { sink.prepare() }
+        }
+        comparedAgain("removed") { sink ->
+            refusal = answer(404, "index_not_found_exception")
+            advanced = true
+            assertThrows<SinkDestinationRemovedException> { runBlocking { sink.prepare() } }
+        }
+        comparedAgain("refused") { sink ->
+            layout = mapOf("another" to IndexMappingRecord.of { it.mappings { mapping -> mapping } })
+            assertThrows<SinkRefusedException> { runBlocking { sink.prepare() } }
+                .cause.assert().isInstanceOf(ElasticsearchIndexRefusedException::class.java)
         }
     }
 

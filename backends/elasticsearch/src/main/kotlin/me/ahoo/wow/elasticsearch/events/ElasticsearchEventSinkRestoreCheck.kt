@@ -90,18 +90,24 @@ internal class ElasticsearchEventSinkRestoreCheck(
     }
 
     /**
-     * Fails when the index is ahead of the log ([refusal]). Returns whether the check is done: true once it succeeded,
-     * or when there is nothing to check (no host checkpoints, or no index); false when the index vanished before the
-     * search, which decides nothing about the one that comes back.
+     * Fails when the index is ahead of the log ([refusal]), and as unavailable when it vanished before the search,
+     * which decides nothing about the one that comes back. Without host checkpoints, or an index, there is nothing to
+     * check.
      */
-    suspend fun requireAligned(ensured: ElasticsearchIndices.Ensured): Boolean {
+    suspend fun requireAligned(ensured: ElasticsearchIndices.Ensured) {
         val reason = refusal(ensured)
-            ?: return verified || ensured != ElasticsearchIndices.Ensured.PRESENT || sinkCheckpoints == null
-        if (!loggedRefusal) {
-            loggedRefusal = true
-            log.error { reason }
+        if (reason != null) {
+            if (!loggedRefusal) {
+                loggedRefusal = true
+                log.error { reason }
+            }
+            throw ElasticsearchEventsIndexAheadException(reason)
         }
-        throw ElasticsearchEventsIndexAheadException(reason)
+        if (!verified && ensured == ElasticsearchIndices.Ensured.PRESENT && sinkCheckpoints != null) {
+            throw StorageUnavailableException(
+                "The Elasticsearch events index [$index] of $type vanished before it was compared with the event log.",
+            )
+        }
     }
 
     /** Forgets what it found: the index went missing, and the one that comes back may be another, restored by hand. */

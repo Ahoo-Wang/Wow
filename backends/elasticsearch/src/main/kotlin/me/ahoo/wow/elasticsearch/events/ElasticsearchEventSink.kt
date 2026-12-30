@@ -508,10 +508,9 @@ class ElasticsearchEventSink internal constructor(
 
     /**
      * Makes sure of the events index, once, as the DDL mode says; under `none` again while it does not exist, as a
-     * later version of Wow may make it in another layout, and in any mode when it vanished before it was compared with
-     * the log ([restoreCheck]); refuses recreating or writing to one removed under an advanced checkpoint in every DDL
-     * mode. A refused index is not asked for again until its backoff is over ([ElasticsearchRefusalBackoff]); an index
-     * still missing under `none` does not end one, so its pauses keep growing.
+     * later version of Wow may make it in another layout; refuses recreating or writing to one removed under an
+     * advanced checkpoint in every DDL mode. A refused index is not asked for again until its backoff is over
+     * ([ElasticsearchRefusalBackoff]); one still missing under `none` does not end one, so its pauses keep growing.
      */
     override suspend fun prepare() {
         checkServerVersion()
@@ -526,22 +525,24 @@ class ElasticsearchEventSink internal constructor(
         }
     }
 
-    /** Whether the index is there, as the DDL mode wants it, and its check against the log is done. */
+    /** Whether the index is there, compared with the log. One missing or refused is forgotten: another may return. */
     private suspend fun ensure(): Boolean {
-        val result = indices.ensure(
-            index,
-            ElasticsearchEventIndex.KIND,
-            ElasticsearchEventIndex.FORMAT,
-            ElasticsearchEventIndex.DEFINITION,
-            ddl,
-            ::hasAdvanced,
-        )
-        if (result == ElasticsearchIndices.Ensured.REMOVED ||
-            (result == ElasticsearchIndices.Ensured.MISSING && hasAdvanced())
-        ) {
-            throw destinationRemoved()
+        val (kind, format) = ElasticsearchEventIndex.KIND to ElasticsearchEventIndex.FORMAT
+        val result = try {
+            indices.ensure(index, kind, format, ElasticsearchEventIndex.DEFINITION, ddl, ::hasAdvanced)
+        } catch (refused: ElasticsearchIndexRefusedException) {
+            restoreCheck.forget()
+            memory.forgetAll()
+            throw refused
         }
-        return restoreCheck.requireAligned(result) && result == ElasticsearchIndices.Ensured.PRESENT
+        if (result != ElasticsearchIndices.Ensured.PRESENT) {
+            restoreCheck.forget()
+            memory.forgetAll()
+            if (result == ElasticsearchIndices.Ensured.REMOVED || hasAdvanced()) throw destinationRemoved()
+            return false
+        }
+        restoreCheck.requireAligned(result)
+        return true
     }
 
     /** An index that differs, is ahead of a restored log, or is missing under `validate` ([prepare]). */
