@@ -1051,11 +1051,28 @@ describe('what a text filter offers', () => {
       said(2, true, { ...describedField('site'), aliases: ['warehouse'] }),
     );
 
-    await expect(
-      runtime.valueCandidates('region')?.search(''),
-    ).resolves.toEqual(HIDDEN);
+    const hidingSource = runtime.valueCandidates('region')!;
+    await expect(hidingSource.search('')).resolves.toEqual(HIDDEN);
     expect(asked()).toHaveLength(2);
     expect(asked()[1]).toBe(asked()[0]);
+    // Because hidesGroups is synced onto the effective definition, search('')
+    // is NOT cached as complete and a narrowed query still asks the source.
+    await expect(hidingSource.search('US')).resolves.toMatchObject({
+      complete: false,
+      hidesGroups: true,
+    });
+    expect(asked()).toHaveLength(3);
+    expect(asked()[2]).toContain('"US"');
+
+    // Reverse transition: turning hidesGroups off alongside a rename clears
+    // the mark so candidates are once again reported complete.
+    await redescribed(
+      said(3, false, { ...describedField('site'), aliases: ['warehouse'] }),
+    );
+    const openSource = runtime.valueCandidates('region')!;
+    expect(openSource).not.toBe(hidingSource);
+    await expect(openSource.search('')).resolves.toEqual(WHOLE);
+    expect(asked()).toHaveLength(4);
   });
 });
 

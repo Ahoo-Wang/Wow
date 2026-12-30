@@ -575,4 +575,60 @@ describe('a view runtime offers value candidates', () => {
       runtime.dispose();
     },
   );
+
+  it('keeps hidesGroups on an in-flight answer asked while groups were hidden even if a non-hiding descriptor arrives first', async () => {
+    const rows = deferred<{ rows: RecordData[] }>();
+    const { analysis } = ordersDescriptor();
+    const described = vi
+      .fn<() => Promise<DescriptorResult>>()
+      .mockResolvedValueOnce(
+        read(
+          ordersDescriptor({
+            version: 'v1',
+            analysis: { ...analysis, hidesGroups: true },
+          }),
+        ),
+      )
+      .mockResolvedValueOnce(
+        read(
+          ordersDescriptor({
+            version: 'v2',
+            analysis: { ...analysis, hidesGroups: false },
+          }),
+        ),
+      );
+    const source = testSource({
+      aggregate: () => rows.promise,
+      describe: described,
+    });
+    const engine = new ViewEngine({
+      resources: resourcesOf([ordersDefinition()], () => source),
+      store: new MemoryViewStore({ instances: [] }),
+    });
+    const runtime = engine.create('orders', {
+      title: 'Scratch',
+      audience: 'personal',
+      config: recordConfig(),
+    });
+    await nextTask();
+    const searching = runtime.valueCandidates('warehouse')!.search('');
+
+    // Revalidate descriptor to hidesGroups: false while the query is in flight.
+    const { capabilities } = engine as unknown as {
+      capabilities: {
+        recheck(sourceKey: string, code: string): Promise<boolean>;
+      };
+    };
+    await capabilities.recheck('orders', 'refused');
+    rows.resolve({ rows: [{ value: 'CN', count: 9 }] });
+
+    // The rows were counted while small groups were hidden, so this answer
+    // must still carry hidesGroups: true and complete: false (and not be cached).
+    await expect(searching).resolves.toEqual({
+      values: [{ value: 'CN', count: 9 }],
+      complete: false,
+      hidesGroups: true,
+    });
+    runtime.dispose();
+  });
 });

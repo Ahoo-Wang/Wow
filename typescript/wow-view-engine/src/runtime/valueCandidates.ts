@@ -195,10 +195,16 @@ export class ValueCandidateSources {
         throw error;
       });
     signal?.throwIfAborted();
-    // By the definition in force now, not the one it was asked by: a descriptor
-    // that landed while it was on its way may say that groups are hidden.
-    const now = this.context.definition;
-    const answer = readValueCandidates(now, config, rows, limits);
+    // Judge the probe limit by the definition the query was compiled with, and
+    // mark groups hidden if either that definition or the one in force now
+    // hides small groups: rows already counted while hiding stayed suppressed,
+    // and a descriptor that landed meanwhile may have turned hiding on.
+    const base = readValueCandidates(definition, config, rows, limits);
+    const answer =
+      this.context.definition.analysis?.hidesGroups === true &&
+      !base.hidesGroups
+        ? { ...base, complete: false, hidesGroups: true as const }
+        : base;
     if (generation === this.generation) this.rememberAnswer(key, answer);
     return answer;
   }

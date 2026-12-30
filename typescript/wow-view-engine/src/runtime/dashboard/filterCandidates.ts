@@ -150,7 +150,18 @@ export class FilterCandidates {
     if (held?.definition === definition && held.hidesGroups === hidesGroups)
       return held.sources;
     try {
-      const sources = make(definition, scope);
+      // When a field rename kept the read definition for wire compatibility,
+      // sync the current hidesGroups flag onto it so ValueCandidateSources
+      // never caches a suppressed list as complete or keeps a cleared mark.
+      const effective =
+        definition.analysis &&
+        (definition.analysis.hidesGroups === true) !== hidesGroups
+          ? {
+              ...definition,
+              analysis: { ...definition.analysis, hidesGroups },
+            }
+          : definition;
+      const sources = make(effective, scope);
       this.panels.set(at, { definition, hidesGroups, sources });
       return sources;
     } catch (error) {
