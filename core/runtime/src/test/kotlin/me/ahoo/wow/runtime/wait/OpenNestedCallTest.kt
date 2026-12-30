@@ -18,31 +18,41 @@ import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.aggregate.Creation
+import me.ahoo.wow.api.client.CommandRejectedException
 import me.ahoo.wow.api.client.CommandRequest
 import me.ahoo.wow.api.decide.Command
 import me.ahoo.wow.api.decide.Decision
 import me.ahoo.wow.api.problem.RetryAdvice
 import me.ahoo.wow.api.problem.WowProblemException
 import me.ahoo.wow.api.result.CommandResult
+import me.ahoo.wow.api.result.ErrorInfo
 import me.ahoo.wow.api.result.FrameworkCodes
+import me.ahoo.wow.api.result.FunctionInfo
+import me.ahoo.wow.api.result.FunctionKind
+import me.ahoo.wow.api.result.Hop
+import me.ahoo.wow.api.result.Stage
 import me.ahoo.wow.kernel.AggregateModel
 import me.ahoo.wow.kernel.Kernel
+import me.ahoo.wow.kernel.RejectionCodes
 import me.ahoo.wow.kernel.aggregate
 import me.ahoo.wow.kernel.memory.InMemoryEventLog
 import me.ahoo.wow.runtime.Executor
 import me.ahoo.wow.spi.call.DecidingCommand
 import me.ahoo.wow.spi.call.requestIdOf
+import me.ahoo.wow.spi.causesOf
 import me.ahoo.wow.spi.observation.Observer
 import me.ahoo.wow.spi.wait.Origin
-import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.DynamicTest
+import org.junit.jupiter.api.TestFactory
 import java.time.Clock
 import java.util.concurrent.CopyOnWriteArrayList
-import kotlin.time.Duration.Companion.seconds
 
 /**
- * A decide function, or an after hook, charges a payment of another service, whose answer is lost after it committed.
- * The command is told as UNKNOWN, not as one that failed for good: its caller sends it again with the same request id,
- * which makes the same call, and the payment is charged once.
+ * A decide function, or an after hook, charges a payment of another service, whose answer does not say that nothing
+ * was charged: it is lost after the payment committed, or tells what failed or was refused past that commit. The
+ * command is told as UNKNOWN, neither as one that failed for good nor as rejected: its caller sends it again with the
+ * same request id, which makes the same call, and the payment is charged once. A refusal of the charge itself is the
+ * command's own.
  */
 class OpenNestedCallTest {
     data class PlaceOrder(val amount: Int)
@@ -60,85 +70,211 @@ class OpenNestedCallTest {
         evolve<Charged> { amount += it.amount }
     }
     private val payment = payments.type.ref("t", "p-1")
-    private val paymentLog = InMemoryEventLog()
-    private val paymentKernel = Kernel(paymentLog)
 
-    /** The request ids the payment service was called with, in order. */
-    private val sent = CopyOnWriteArrayList<String>()
+    /** The payment service: its first call ends with [firstAnswer], once it committed when it [commits]. */
+    private inner class PaymentService(private val firstAnswer: Exception, private val commits: Boolean) {
+        private val log = InMemoryEventLog()
+        private val kernel = Kernel(log)
 
-    /** Charges the payment as a client does while deciding; the answer of the first call never comes. */
-    private suspend fun charge(amount: Int) {
-        val request = CommandRequest.of(Charge(amount), payment.id)
-        val requestId = checkNotNull(currentCoroutineContext().requestIdOf(request)) { "It is called while deciding." }
-        sent += requestId
-        val call = Command<Any>("charge-${sent.size}", requestId, payment, Charge(amount))
-        paymentKernel.execute(payments, call)
-        if (sent.size == 1) {
-            throw WowProblemException(
-                FrameworkCodes.WAIT_TIMEOUT,
-                504,
-                RetryAdvice.SAME_REQUEST,
-                1.seconds,
-                "The payment did not answer in time.",
-            )
+        /** The request ids it was called with, in order. */
+        val sent = CopyOnWriteArrayList<String>()
+
+        /** How many charges it committed. */
+        suspend fun charged(): Int = log.read(payment).toList().size
+
+        /** Charges the payment as a client does while deciding. */
+        suspend fun charge(amount: Int) {
+            val request = CommandRequest.of(Charge(amount), payment.id)
+            val requestId = checkNotNull(currentCoroutineContext().requestIdOf(request)) {
+                "It is called while deciding."
+            }
+            sent += requestId
+            if (commits) {
+                kernel.execute(payments, Command<Any>("charge-${sent.size}", requestId, payment, Charge(amount)))
+            }
+            if (sent.size == 1) throw firstAnswer
         }
     }
 
-    private suspend fun assertChargedOnce(orders: AggregateModel<Total>) {
-        val log = InMemoryEventLog()
-        val executor = Executor(Kernel(log))
-        val local = LocalExecution(executor, SubscriptionDirectory.NONE, Observer.NONE, Clock.systemUTC()) {
-            Origin("shop", "node-1")
-        }
-        val order = orders.type.ref("t", "o-1")
-
-        val open = local.execute(orders, Command<Any>("c-1", "r-1", order, PlaceOrder(5)), null)
-
-        open.committed.status.assert().isEqualTo(CommandResult.Status.FAILED)
-        open.committed.error!!.code.assert().isEqualTo(ResultCodes.UNKNOWN)
-        open.outcome.assert().isNull()
-        (open.cause as WowProblemException).code.assert().isEqualTo(FrameworkCodes.WAIT_TIMEOUT)
-        // It says that the command committed nothing, and it did not: the payment alone is charged.
-        log.read(order).toList().assert().isEmpty()
-        paymentLog.read(payment).toList().assert().hasSize(1)
-
-        // The caller's retry arrives under another command id, and keeps its request id.
-        val retried = local.execute(orders, Command<Any>("c-2", "r-1", order, PlaceOrder(5)), null)
-
-        retried.committed.status.assert().isEqualTo(CommandResult.Status.SUCCEEDED)
-        log.read(order).toList().assert().hasSize(1)
-        val derived = DecidingCommand.requestIdOf(order.type, order.tenantId, "r-1", 0)
-        sent.assert().containsExactly(derived, derived)
-        paymentLog.read(payment).toList().assert().hasSize(1)
-    }
-
-    @Test
-    fun `a decide function's call that lost its answer is made again by a retry, and commits once`(): Unit =
-        runBlocking {
-            assertChargedOnce(
-                aggregate<Total>("shop", "order") {
-                    initial { Total() }
-                    decideSuspending<PlaceOrder>(Creation.ALLOWED) { _, body ->
-                        charge(body.amount)
-                        Decision.events(OrderPlaced(body.amount))
-                    }
-                    evolve<OrderPlaced> { amount += it.amount }
-                },
-            )
-        }
-
-    @Test
-    fun `an after hook's call that lost its answer is made again by a retry, and commits once`(): Unit = runBlocking {
-        assertChargedOnce(
+    /** The order's model by where it charges the payment. */
+    private val callers: Map<String, (PaymentService) -> AggregateModel<Total>> = mapOf(
+        "decide function" to { service: PaymentService ->
+            aggregate<Total>("shop", "order") {
+                initial { Total() }
+                decideSuspending<PlaceOrder>(Creation.ALLOWED) { _, body ->
+                    service.charge(body.amount)
+                    Decision.events(OrderPlaced(body.amount))
+                }
+                evolve<OrderPlaced> { amount += it.amount }
+            }
+        },
+        "after hook" to { service: PaymentService ->
             aggregate<Total>("shop", "order") {
                 initial { Total() }
                 decide<PlaceOrder>(Creation.ALLOWED) { _, body -> Decision.events(OrderPlaced(body.amount)) }
                 afterSuspending { _, body ->
-                    charge((body as PlaceOrder).amount)
+                    service.charge((body as PlaceOrder).amount)
                     emptyList()
                 }
                 evolve<OrderPlaced> { amount += it.amount }
-            },
-        )
+            }
+        },
+    )
+
+    /** The order service of [model], and what its log holds. */
+    private class OrderService(private val model: AggregateModel<Total>) {
+        val log = InMemoryEventLog()
+        val order = model.type.ref("t", "o-1")
+        private val local =
+            LocalExecution(Executor(Kernel(log)), SubscriptionDirectory.NONE, Observer.NONE, Clock.systemUTC()) {
+                Origin("shop", "node-1")
+            }
+
+        suspend fun place(commandId: String): Settlement =
+            local.execute(model, Command<Any>(commandId, "r-1", order, PlaceOrder(5)), null)
+
+        suspend fun placed(): Int = log.read(order).toList().size
+    }
+
+    /** What the payment service answers at [hop] by [code], of the charge itself or of the derived [commandId]. */
+    private fun answer(status: CommandResult.Status, hop: Hop, code: String, commandId: String) = CommandResult(
+        commandId = commandId,
+        requestId = "request-of-$commandId",
+        correlationId = CHARGE,
+        ref = payment,
+        hop = hop,
+        function = FunctionInfo(FunctionKind.COMMAND, "payment", "payment", "Charge"),
+        status = status,
+        error = ErrorInfo(code, "The payment said so."),
+        signalTime = 1L,
+    )
+
+    private fun problem(code: String, status: Int, retry: RetryAdvice, result: CommandResult? = null) =
+        WowProblemException(code, status, retry, null, "The payment did not answer for good.", result)
+
+    private fun failure(code: String, commandId: String = CHARGE) = problem(
+        code,
+        500,
+        RetryAdvice.NONE,
+        answer(CommandResult.Status.FAILED, Hop.committed("payment"), code, commandId),
+    )
+
+    private fun refusal(hop: Hop, code: String = DECLINED, commandId: String = CHARGE) =
+        CommandRejectedException(answer(CommandResult.Status.REJECTED, hop, code, commandId))
+
+    /** [test] of the order that charges the payment in its decide function, and of the one that does so in its hook. */
+    private fun eachWay(
+        name: String,
+        test: suspend ((PaymentService) -> AggregateModel<Total>) -> Unit,
+    ): List<DynamicTest> = callers.map { (caller, model) ->
+        DynamicTest.dynamicTest("$caller: $name") { runBlocking { test(model) } }
+    }
+
+    @TestFactory
+    fun `a call that may have taken effect is made again by a retry, and commits once`(): List<DynamicTest> {
+        val handled = Hop.handled("payment.saga", "payment")
+        val voided = FrameworkCodes.COMMAND_REQUEST_VOIDED
+        return mapOf(
+            "a wait that ran out" to problem(FrameworkCodes.WAIT_TIMEOUT, 504, RetryAdvice.SAME_REQUEST),
+            "a bare 500" to problem("http.500", 500, RetryAdvice.NONE),
+            "a derived command that failed" to failure("payment.down", "derived-1"),
+            "a failure by a newer release's code" to failure("wow.command.later"),
+            "a newer release's code without a result" to problem("wow.command.later", 500, RetryAdvice.NONE),
+            "a handler's refusal" to refusal(handled),
+            "a refusal at a newer release's stage" to refusal(Hop(Stage.UNKNOWN, "payment")),
+            "a derived command's refusal" to refusal(Hop.committed("payment"), commandId = "derived-1"),
+            "a derived command's refusal by its intake" to refusal(Hop.accepted("payment"), commandId = "derived-1"),
+            "a derived command's voided request" to refusal(Hop.committed("payment"), voided, "derived-1"),
+            "a voided request told at a handler's hop" to refusal(handled, voided),
+            "a wrapped refusal past the commit" to RuntimeException("Not charged.", refusal(handled)),
+        ).flatMap { (name, firstAnswer) -> eachWay(name) { assertChargedOnce(firstAnswer, it) } }
+    }
+
+    private suspend fun assertChargedOnce(firstAnswer: Exception, model: (PaymentService) -> AggregateModel<Total>) {
+        val service = PaymentService(firstAnswer, commits = true)
+        val orders = OrderService(model(service))
+
+        val open = orders.place("c-1")
+
+        open.committed.status.assert().isEqualTo(CommandResult.Status.FAILED)
+        open.committed.error!!.code.assert().isEqualTo(ResultCodes.UNKNOWN)
+        open.outcome.assert().isNull()
+        causesOf(open.cause!!).any { it === firstAnswer }.assert().isTrue()
+        // It says that the command committed nothing, and it did not: the payment alone is charged.
+        orders.placed().assert().isEqualTo(0)
+        service.charged().assert().isEqualTo(1)
+
+        // The caller's retry arrives under another command id, and keeps its request id.
+        val retried = orders.place("c-2")
+
+        retried.committed.status.assert().isEqualTo(CommandResult.Status.SUCCEEDED)
+        orders.placed().assert().isEqualTo(1)
+        val derived = DecidingCommand.requestIdOf(orders.order.type, orders.order.tenantId, "r-1", 0)
+        service.sent.assert().containsExactly(derived, derived)
+        service.charged().assert().isEqualTo(1)
+    }
+
+    @TestFactory
+    fun `a call that committed nothing for good rejects the command as it was refused itself`(): List<DynamicTest> =
+        mapOf(
+            "refused at admission" to refusal(Hop.accepted("payment")),
+            "refused by its aggregate" to refusal(Hop.committed("payment")),
+        ).flatMap { (name, refused) ->
+            eachWay(name) { model ->
+                val rejected = assertRejected(refused, model)
+                rejected.code.assert().isEqualTo(DECLINED)
+                rejected.message.assert().isEqualTo("The payment said so.")
+            }
+        }
+
+    @TestFactory
+    fun `a call whose own request was voided rejects the command`(): List<DynamicTest> =
+        listOf(Hop.accepted("payment"), Hop.committed("payment")).flatMap { hop ->
+            eachWay("voided at $hop") { model ->
+                val rejected = assertRejected(refusal(hop, FrameworkCodes.COMMAND_REQUEST_VOIDED), model)
+                // The framework reserves the code: a domain command's rejection names it beside its own.
+                rejected.code.assert().isEqualTo(FrameworkCodes.COMMAND_FAILED)
+                rejected.extensions[RejectionCodes.REJECTED_CODE].assert()
+                    .isEqualTo(FrameworkCodes.COMMAND_REQUEST_VOIDED)
+            }
+        }
+
+    /** Asserts that the order is REJECTED when its charge is [refused], nothing committed on either side; its error. */
+    private suspend fun assertRejected(
+        refused: CommandRejectedException,
+        model: (PaymentService) -> AggregateModel<Total>,
+    ): ErrorInfo {
+        val service = PaymentService(refused, commits = false)
+        val orders = OrderService(model(service))
+
+        val settlement = orders.place("c-1")
+
+        settlement.committed.status.assert().isEqualTo(CommandResult.Status.REJECTED)
+        settlement.failed.assert().isFalse()
+        orders.placed().assert().isEqualTo(0)
+        service.charged().assert().isEqualTo(0)
+        return settlement.committed.error!!
+    }
+
+    @TestFactory
+    fun `a call answered for good without a rejection leaves the command FAILED`(): List<DynamicTest> = mapOf(
+        "a peer's 404 passed on" to problem("http.404", 404, RetryAdvice.NONE),
+        "a newer release's refusal without a result" to problem("wow.command.later", 400, RetryAdvice.NONE),
+        "a decision that threw" to failure(FrameworkCodes.COMMAND_FAILED),
+    ).flatMap { (name, answered) ->
+        eachWay(name) { model ->
+            val service = PaymentService(answered, commits = false)
+            val orders = OrderService(model(service))
+            val settlement = orders.place("c-1")
+            settlement.committed.status.assert().isEqualTo(CommandResult.Status.FAILED)
+            settlement.committed.error!!.code.assert().isEqualTo(ResultCodes.FAILED)
+            orders.placed().assert().isEqualTo(0)
+        }
+    }
+
+    private companion object {
+        /** The command id of the charge, the root of whatever its commit derives. */
+        const val CHARGE = "charge-1"
+        const val DECLINED = "payment.payment.declined"
     }
 }

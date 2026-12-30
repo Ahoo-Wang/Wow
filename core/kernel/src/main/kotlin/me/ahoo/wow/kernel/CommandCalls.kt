@@ -95,3 +95,14 @@ fun CommandResult.isSettlingRejection(): Boolean =
             hop.stage == Stage.HANDLED ||
             error?.code == FrameworkCodes.COMMAND_REQUEST_VOIDED
         )
+
+/**
+ * Whether this result, of a command that did not succeed, is the command's own and no further than its commit: at
+ * [Stage.ACCEPTED] or [Stage.COMMITTED], its `commandId` its `correlationId`. A refusal there says that the command
+ * committed nothing. Elsewhere the command has committed, or may have: a handler of its commit failed or refused, a
+ * command a saga derived from it did, or a newer target names a stage this node does not know. That holds whatever the
+ * error's code: a [FrameworkCodes.COMMAND_REQUEST_VOIDED] there speaks of the derived command's request.
+ */
+@InternalWowApi
+fun CommandResult.endsBeforeCommit(): Boolean =
+    commandId == correlationId && (hop.stage == Stage.ACCEPTED || hop.stage == Stage.COMMITTED)

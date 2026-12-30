@@ -17,8 +17,6 @@ import ch.qos.logback.classic.Level
 import ch.qos.logback.classic.Logger
 import ch.qos.logback.classic.spi.ILoggingEvent
 import ch.qos.logback.core.read.ListAppender
-import io.mockk.every
-import io.mockk.mockk
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.test.runTest
@@ -37,6 +35,10 @@ import me.ahoo.wow.api.lifecycle.DeleteAggregate
 import me.ahoo.wow.api.result.CommandResult
 import me.ahoo.wow.api.result.ErrorInfo
 import me.ahoo.wow.api.result.FrameworkCodes
+import me.ahoo.wow.api.result.FunctionInfo
+import me.ahoo.wow.api.result.FunctionKind
+import me.ahoo.wow.api.result.Hop
+import me.ahoo.wow.api.result.Stage
 import me.ahoo.wow.api.schedule.ScheduleRule
 import me.ahoo.wow.kernel.memory.InMemoryEventLog
 import me.ahoo.wow.kernel.suborigin.DomainSubpackageGuard
@@ -103,12 +105,32 @@ class ThrownRejectionsTest {
 
     private fun command(body: Any) = Command("c-${++sequence}", "r-$sequence", ref, body)
 
-    private val remote = CommandRejectedException(
-        mockk<CommandResult>(relaxed = true) {
-            every { status } returns CommandResult.Status.REJECTED
-            every { error } returns ErrorInfo("stock.item.out-of-stock", "None left.")
-        },
+    /**
+     * The refusal, by [code], a call to the stock service ends with at [hop]: of the called command `call-1` itself, or
+     * of [commandId], which a saga derived from it.
+     */
+    private fun refusedAt(
+        hop: Hop,
+        code: String = "stock.item.out-of-stock",
+        commandId: String = "call-1",
+    ) = CommandRejectedException(
+        CommandResult(
+            commandId = commandId,
+            requestId = "request-of-$commandId",
+            correlationId = "call-1",
+            ref = AggregateType("stock", "item").ref("t", "i-1"),
+            hop = hop,
+            function = FunctionInfo(FunctionKind.COMMAND, "stock", "item", "Take"),
+            status = CommandResult.Status.REJECTED,
+            error = ErrorInfo(code, "None left.", extensions = mapOf("left" to 0)),
+            signalTime = 1L,
+        ),
     )
+
+    private val remote = refusedAt(Hop.committed("stock"))
+
+    private fun rejectionOf(thrown: Throwable): Rejection? =
+        ThrownRejections.rejectionOf(thrown, ThrownRejectionsTest::class.java, Account::class.java)
 
     /** Each exception kind and the rejection code it is answered with; null for a failure, which is thrown. */
     private val cases: List<Triple<String, () -> Nothing, String?>> = listOf(
@@ -153,6 +175,8 @@ class ThrownRejectionsTest {
             FrameworkCodes.COMMAND_INVALID,
         ),
         Triple("remote rejection", { throw remote }, "stock.item.out-of-stock"),
+        // The called command has committed: its rejection would invite a new request, which takes the stock twice.
+        Triple("remote rejection past its commit", { throw refusedAt(Hop.handled("order.saga", "stock")) }, null),
         // IllegalStateException (check, checkNotNull, error, direct throw, library) is always a failure (#8442).
         Triple(
             "check",
@@ -436,6 +460,41 @@ class ThrownRejectionsTest {
         ThrownRejections.isRefusal(IllegalStateException("x")).assert().isFalse()
         ThrownRejections.isRefusal(CancellationException("x")).assert().isFalse()
         ThrownRejections.isRefusal(NumberFormatException("x")).assert().isFalse()
+    }
+
+    @Test
+    fun `a call's refusal of the called command itself, up to its commit, should be relayed as it is`() {
+        val voided = FrameworkCodes.COMMAND_REQUEST_VOIDED
+        listOf(
+            refusedAt(Hop.accepted("stock")),
+            refusedAt(Hop.committed("stock")),
+            refusedAt(Hop.accepted("stock"), voided),
+            refusedAt(Hop.committed("stock"), voided),
+        ).forEach { refused ->
+            val rejection = rejectionOf(refused)
+            rejection.assert().describedAs(refused.result.toString()).isNotNull()
+            rejection!!.code.assert().isEqualTo(refused.code)
+            rejection.message.assert().isEqualTo("None left.")
+            rejection.extensions.assert().isEqualTo(mapOf("left" to 0))
+        }
+    }
+
+    @Test
+    fun `a call's refusal past the called command's commit should be a failure, never relayed`() {
+        val handled = Hop.handled("order.saga", "stock")
+        val later = Hop(Stage.UNKNOWN, "stock")
+        listOf(
+            refusedAt(handled),
+            refusedAt(later),
+            // A command a saga derived from the called one's commit: refused in its own lane, or by its topic's intake.
+            refusedAt(Hop.committed("stock"), commandId = "derived-1"),
+            refusedAt(Hop.accepted("stock"), commandId = "derived-1"),
+            // The voided request is the derived command's, told at the saga's hop or its own: the called one committed.
+            refusedAt(handled, FrameworkCodes.COMMAND_REQUEST_VOIDED),
+            refusedAt(Hop.committed("stock"), FrameworkCodes.COMMAND_REQUEST_VOIDED, commandId = "derived-1"),
+        ).forEach { refused ->
+            rejectionOf(refused).assert().describedAs(refused.result.toString()).isNull()
+        }
     }
 
     @Test

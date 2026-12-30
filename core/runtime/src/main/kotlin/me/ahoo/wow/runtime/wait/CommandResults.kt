@@ -41,7 +41,8 @@ object ResultCodes {
 
     /**
      * Whether the command committed is unknown, or only some of the instances of the sharded job it addresses took
-     * it; retrying with the same request id is safe.
+     * it, or a call made while deciding it did not end with a final answer (the command itself then committed nothing,
+     * but the call may have taken effect); retrying with the same request id is safe.
      */
     const val UNKNOWN = FrameworkCodes.COMMAND_UNKNOWN
 

@@ -21,6 +21,7 @@ import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.aggregate.Creation
 import me.ahoo.wow.api.aggregate.Scope
+import me.ahoo.wow.api.client.CommandRejectedException
 import me.ahoo.wow.api.decide.Command
 import me.ahoo.wow.api.decide.Decision
 import me.ahoo.wow.api.problem.RetryAdvice
@@ -39,6 +40,7 @@ import me.ahoo.wow.kernel.UnreadableEventException
 import me.ahoo.wow.kernel.aggregate
 import me.ahoo.wow.runtime.Executor
 import me.ahoo.wow.runtime.LoggedEvents
+import me.ahoo.wow.spi.causesOf
 import me.ahoo.wow.spi.log.EventRecord
 import me.ahoo.wow.spi.log.EventStreamRecord
 import me.ahoo.wow.spi.observation.Observer
@@ -260,20 +262,71 @@ class LocalExecutionTest {
         retry: RetryAdvice = RetryAdvice.NONE,
         result: CommandResult? = null,
         cause: Throwable? = null,
-    ) = WowProblemException(code, 500, retry, null, "The peer said: $PEER_DETAIL", result, cause)
+        status: Int = 500,
+    ) = WowProblemException(code, status, retry, null, "The peer said: $PEER_DETAIL", result, cause)
 
-    /** What the target of a call answered at [hop]. */
-    private fun answerAt(hop: Hop, status: CommandResult.Status = CommandResult.Status.FAILED) = CommandResult(
-        commandId = "peer-c-1",
+    /**
+     * What the target of a call answered at [hop], by [code]: of the called command `peer-c-1` itself, or of
+     * [commandId], which a saga derived from it.
+     */
+    private fun answerAt(
+        hop: Hop,
+        status: CommandResult.Status = CommandResult.Status.FAILED,
+        commandId: String = "peer-c-1",
+        code: String = "peer.failed",
+    ) = CommandResult(
+        commandId = commandId,
         requestId = "peer-r-1",
         correlationId = "peer-c-1",
         ref = model.type.ref("t", "peer-1"),
         hop = hop,
         function = FunctionInfo(FunctionKind.COMMAND, "shop", "order", "Place"),
         status = status,
-        error = if (status == CommandResult.Status.UNKNOWN) null else ErrorInfo("peer.failed", PEER_DETAIL),
+        error = if (status == CommandResult.Status.UNKNOWN) null else ErrorInfo(code, PEER_DETAIL),
         signalTime = 1L,
     )
+
+    /** The rejection a call ends with at [hop], by [code]: of the called command, or of the derived [commandId]. */
+    private fun refusal(hop: Hop, commandId: String = "peer-c-1", code: String = "peer.refused") =
+        CommandRejectedException(answerAt(hop, CommandResult.Status.REJECTED, commandId, code))
+
+    /** The code of the outermost answer of a call in [thrown]'s causes. */
+    private fun codeOf(thrown: Throwable): String = causesOf(thrown).firstNotNullOf {
+        (it as? WowProblemException)?.code ?: (it as? CommandRejectedException)?.code
+    }
+
+    /** Asserts that [thrown] leaves the command UNKNOWN, and tells its caller and the log nothing but its code. */
+    private suspend fun assertLeftOpen(thrown: Throwable) {
+        val logged = LoggedEvents.of<WaitCoordinator>().use { events ->
+            val settlement = settlementOf(thrown)
+            settlement.cause.assert().isSameAs(thrown)
+            settlement.outcome.assert().isNull()
+            settlement.failed.assert().isTrue()
+            val function = settlement.committed.function
+            settlement.committed.error!!.code.assert().describedAs("$thrown").isEqualTo(ResultCodes.UNKNOWN)
+            settlement.committed.error!!.message.assert().isEqualTo(
+                "A call made by ${function.processor}.${function.name} did not end with a final answer. " +
+                    "This command committed nothing; send it again with the same request id.",
+            )
+            events.events
+        }
+        logged.single().level.assert().isEqualTo(Level.WARN)
+        logged.single().formattedMessage.assert().isEqualTo(
+            "Command ${command.id} on ${command.ref} failed: a call its handling made ended with ${codeOf(thrown)}, " +
+                "without a final answer.",
+        )
+        // A copy of the failure without its messages, made once: it names the failure's class, not the copy's.
+        logged.single().throwableProxy.message.assert().isEqualTo(thrown.javaClass.name)
+    }
+
+    /** Asserts that [thrown] leaves the command FAILED, for a new request, with nothing of what it says told. */
+    private suspend fun assertFailed(thrown: Throwable) {
+        val settlement = settlementOf(thrown)
+        settlement.cause.assert().isSameAs(thrown)
+        settlement.committed.error!!.code.assert().describedAs("$thrown").isEqualTo(ResultCodes.FAILED)
+        settlement.committed.error!!.message.assert()
+            .contains("unexpected error in", "committed nothing").doesNotContain(PEER_DETAIL)
+    }
 
     @Test
     fun `a call whose answer does not say whether it took effect leaves the command UNKNOWN, told by its code alone`():
@@ -287,31 +340,86 @@ class LocalExecutionTest {
             problem("peer.newer", result = answerAt(Hop(Stage.UNKNOWN, "shop"))),
             // Failed past its commit.
             problem("peer.failed", result = answerAt(Hop.handled("order.saga", "shop"))),
+            // A command a saga derived from its commit failed: the called one has committed.
+            problem("peer.failed", result = answerAt(Hop.committed("shop"), commandId = "derived-1")),
+            problem("peer.failed", result = answerAt(Hop.accepted("shop"), commandId = "derived-1")),
+            // The code alone leaves it open, whatever its retry.
+            problem(FrameworkCodes.COMMAND_UNKNOWN),
+            problem(FrameworkCodes.WAIT_TIMEOUT, result = answerAt(Hop.committed("shop"))),
             // The outermost problem is what the call ended with, whatever it came from.
             problem(
                 FrameworkCodes.WAIT_TIMEOUT,
                 RetryAdvice.SAME_REQUEST,
                 cause = problem(FrameworkCodes.COMMAND_FAILED),
             ),
+            // One the log takes without its messages anyway is copied once all the same.
+            problem(
+                FrameworkCodes.COMMAND_UNKNOWN,
+                RetryAdvice.SAME_REQUEST,
+                cause = NonContiguousHistoryException(command.ref, expected = 2, actual = 3),
+            ),
         )
-        for (thrown in open) {
-            val logged = LoggedEvents.of<WaitCoordinator>().use { events ->
-                val settlement = settlementOf(thrown)
-                settlement.cause.assert().isSameAs(thrown)
-                settlement.outcome.assert().isNull()
-                settlement.failed.assert().isTrue()
-                val function = settlement.committed.function
-                settlement.committed.error!!.code.assert().describedAs(thrown.code).isEqualTo(ResultCodes.UNKNOWN)
-                settlement.committed.error!!.message.assert().isEqualTo(
-                    "A call made by ${function.processor}.${function.name} did not end with a final answer and may " +
-                        "have taken effect. This command committed nothing; send it again with the same request id.",
-                )
-                events.events
-            }
-            logged.single().level.assert().isEqualTo(Level.WARN)
-            logged.single().formattedMessage.assert().contains(command.id, thrown.code).doesNotContain(PEER_DETAIL)
-        }
+        open.forEach { assertLeftOpen(it) }
     }
+
+    @Test
+    fun `a 5xx without a code of the service's leaves the command UNKNOWN, any other status alone FAILED`(): Unit =
+        runBlocking {
+            // The target's route threw, after its command committed maybe, or a gateway answered in its stead.
+            for (status in listOf(500, 502, 503, 504)) {
+                assertLeftOpen(problem("http.$status", status = status))
+            }
+            assertFailed(problem("http.404", status = 404))
+            assertFailed(problem("http.400", status = 400))
+            // A domain's own code is the service's word, at any status.
+            assertFailed(problem("peer.http.500"))
+        }
+
+    @Test
+    fun `a failure by a framework code of a newer target leaves the command UNKNOWN, its refusal FAILED`(): Unit =
+        runBlocking {
+            val later = "wow.command.later"
+            assertLeftOpen(problem(later, result = answerAt(Hop.committed("shop"), code = later)))
+            assertLeftOpen(problem(later))
+            // Refused before anything ran: the request was at fault, whatever the code says of it.
+            val refused = answerAt(Hop.accepted("shop"), CommandResult.Status.REJECTED, code = later)
+            assertFailed(problem(later, result = refused, status = 400))
+            assertFailed(problem(later, status = 400))
+        }
+
+    @Test
+    fun `a call refused past the called command's commit leaves the command UNKNOWN, wrapped or not`(): Unit =
+        runBlocking {
+            val handled = Hop.handled("order.saga", "shop")
+            val open = listOf(
+                refusal(handled),
+                refusal(Hop(Stage.UNKNOWN, "shop")),
+                refusal(Hop.committed("shop"), commandId = "derived-1"),
+                refusal(Hop.accepted("shop"), commandId = "derived-1"),
+                // The voided request is the derived command's: the called one has committed.
+                refusal(handled, code = FrameworkCodes.COMMAND_REQUEST_VOIDED),
+                refusal(Hop.committed("shop"), "derived-1", FrameworkCodes.COMMAND_REQUEST_VOIDED),
+            )
+            for (thrown in open) {
+                assertLeftOpen(thrown)
+                assertLeftOpen(RuntimeException("wrapped: $PEER_DETAIL", thrown))
+            }
+            // The outermost answer decides between the two kinds too.
+            assertLeftOpen(RuntimeException("wrapped", refusal(handled).apply { initCause(problem("peer.failed")) }))
+        }
+
+    @Test
+    fun `a wrapped refusal of the called command itself, and a voided request, leave the command FAILED`(): Unit =
+        runBlocking {
+            // Unwrapped, the kernel relays it as the command's own rejection (OpenNestedCallTest).
+            assertFailed(RuntimeException("wrapped", refusal(Hop.accepted("shop"))))
+            assertFailed(RuntimeException("wrapped", refusal(Hop.committed("shop"))))
+            val voided = FrameworkCodes.COMMAND_REQUEST_VOIDED
+            assertFailed(RuntimeException("wrapped", refusal(Hop.committed("shop"), code = voided)))
+            // No attempt of it ever commits, whether its result was read or not.
+            assertFailed(problem(voided, status = 409))
+            assertFailed(problem(voided, result = answerAt(Hop.committed("shop"), code = voided), status = 409))
+        }
 
     @Test
     fun `a call with a final answer, or one that was never sent, leaves the command FAILED`(): Unit = runBlocking {
@@ -321,6 +429,8 @@ class LocalExecutionTest {
             problem(FrameworkCodes.QUERY_BUSY, RetryAdvice.NEW_REQUEST),
             // The target's own code, with no result and with one that committed nothing.
             problem("peer.out-of-stock"),
+            problem(FrameworkCodes.COMMAND_FAILED),
+            problem(FrameworkCodes.AGGREGATE_HISTORY_INCOMPLETE),
             problem(FrameworkCodes.COMMAND_FAILED, result = answerAt(Hop.committed("shop"))),
             problem(
                 FrameworkCodes.COMMAND_MALFORMED,
@@ -332,13 +442,7 @@ class LocalExecutionTest {
                 cause = problem(FrameworkCodes.WAIT_TIMEOUT, RetryAdvice.SAME_REQUEST),
             ),
         )
-        for (thrown in answered) {
-            val settlement = settlementOf(thrown)
-            settlement.cause.assert().isSameAs(thrown)
-            settlement.committed.error!!.code.assert().describedAs(thrown.code).isEqualTo(ResultCodes.FAILED)
-            settlement.committed.error!!.message.assert()
-                .contains("unexpected error in", "committed nothing").doesNotContain(PEER_DETAIL)
-        }
+        answered.forEach { assertFailed(it) }
     }
 
     @Test

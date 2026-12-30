@@ -38,7 +38,9 @@ internal interface OriginCarrier {
  * handling, each answered as the rejection it stands for, exactly as a returned one:
  *
  * - a [RejectedException] ([me.ahoo.wow.api.decide.DecideScope.reject]): its rejection;
- * - a [CommandRejectedException] of a Wow client call to another context: a rejection with the target's code;
+ * - a [CommandRejectedException] of a Wow client call to another context that proves the called command committed
+ *   nothing: refused itself, at `ACCEPTED` or `COMMITTED` ([endsBeforeCommit]), a `wow.command.request-voided` among
+ *   them: a rejection with the target's code;
  * - an [IllegalArgumentException] itself (`require`, `requireNotNull`, or a direct throw) raised from the domain's own
  *   code (the handler's, state's, or non-system command's package and subpackages, their shared service/bounded-context
  *   root, `.domain`/`.api` layer root, or organization root, excluding JDK, Kotlin standard library, and shared
@@ -53,7 +55,14 @@ internal interface OriginCarrier {
  *   `UUID.fromString`, Kotlin standard library, frameworks, or third-party libraries);
  * - any subclass (`CancellationException`, `NumberFormatException`, a library's own exception, a Wow API's
  *   [me.ahoo.wow.api.decide.Misuse]);
- * - any other exception, a remote call's `IOException` or timeout included.
+ * - any other exception, a remote call's `IOException` included.
+ *
+ * A call to another Wow service that may have taken effect is a failure too, but one the runtime answers with
+ * `wow.command.unknown`, to be sent again with the same request id, never with `wow.command.failed` nor a rejection:
+ * either invites a new request, which would carry the call out twice. It is:
+ * - a [CommandRejectedException] past the called command's commit (at `HANDLED`, or a stage this node does not know),
+ *   or of a command a saga derived from it, whatever its code;
+ * - a Wow client's call that timed out or ended without a final answer ([me.ahoo.wow.api.problem.WowProblemException]).
  */
 internal object ThrownRejections {
     /** Standard library and JVM platform prefixes whose `IllegalArgumentException` is never a domain refusal. */
@@ -169,7 +178,11 @@ internal object ThrownRejections {
         if (thrown is CancellationException) return null
         val rejection = when {
             thrown is RejectedException -> thrown.rejection
-            thrown is CommandRejectedException -> Rejection(thrown.code, thrown.error.message, thrown.error.extensions)
+            thrown is CommandRejectedException -> if (thrown.result.endsBeforeCommit()) {
+                Rejection(thrown.code, thrown.error.message, thrown.error.extensions)
+            } else {
+                null
+            }
             thrown.javaClass == IllegalArgumentException::class.java -> {
                 if (isFromDomain(thrown, handlerClass, stateClass, commandClass)) {
                     Rejection(FrameworkCodes.COMMAND_INVALID, thrown.message.orEmpty())
