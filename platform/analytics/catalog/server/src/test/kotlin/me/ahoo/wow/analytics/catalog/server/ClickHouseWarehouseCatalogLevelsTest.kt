@@ -25,12 +25,17 @@ class ClickHouseWarehouseCatalogLevelsTest {
         ClickHouseWarehouseCatalog.levelOf("display", "db.t/wow_sink").assert().isEqualTo(SensitivityLevel.DISPLAY)
         ClickHouseWarehouseCatalog.levelOf("confidential", "db.t/wow_sink").assert()
             .isEqualTo(SensitivityLevel.CONFIDENTIAL)
+        ClickHouseWarehouseCatalog.levelOf("later").assert().isEqualTo(SensitivityLevel.CONFIDENTIAL)
+        ClickHouseWarehouseCatalog.unknownLevels.assert().containsExactly("wow_catalog")
         // A later version's level, and a pre-release row's constant name: the strongest this version enforces.
         listOf("later", "DISPLAY").forEach { level ->
             ClickHouseWarehouseCatalog.levelOf(level, "db.t/wow_sink").assert().isEqualTo(SensitivityLevel.CONFIDENTIAL)
         }
         // Deduplicated by catalog source (never storing raw level strings) and bounded at MAX_UNKNOWN_LEVELS.
-        ClickHouseWarehouseCatalog.unknownLevels.assert().containsExactly("db.t/wow_sink")
+        ClickHouseWarehouseCatalog.unknownLevels.assert().containsExactlyInAnyOrder(
+            "wow_catalog",
+            "db.t/wow_sink",
+        )
 
         repeat(ClickHouseWarehouseCatalog.MAX_UNKNOWN_LEVELS + 50) { i ->
             ClickHouseWarehouseCatalog.levelOf("unknown-$i", "db.t_$i/rogue").assert()

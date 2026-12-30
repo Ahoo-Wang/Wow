@@ -343,7 +343,7 @@ class ClickHouseWarehouseCatalog(
             val engine = row.text("engine")
             if (name == ClickHouseCatalog.TABLE) {
                 catalogDatabases += database
-            } else if (isSourceTable(name, engine)) {
+            } else if (engine != WarehouseDefinition.MATERIALIZED_VIEW_ENGINE && !name.startsWith('.')) {
                 val info = tableInfoOrRecordFailure(database, row, scannedMeta, spreads, failuresByDb) ?: continue
                 tablesByDb[database]?.add(info)
             }
@@ -511,11 +511,6 @@ class ClickHouseWarehouseCatalog(
         }
         throw failure
     }
-
-    private fun isSourceTable(name: String, engine: String): Boolean =
-        engine != WarehouseDefinition.MATERIALIZED_VIEW_ENGINE &&
-            name != ClickHouseCatalog.TABLE &&
-            !name.startsWith('.')
 
     private suspend fun rows(sql: String, parameters: Map<String, Any>): List<JsonNode> =
         ClickHouseDatasetWarehouse.readJsonRows(client, sql, parameters)
