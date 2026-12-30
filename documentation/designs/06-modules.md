@@ -65,7 +65,7 @@
 
 `test/` 里其余模块不发布：`architecture` 守本页规则；`simulation` 让多节点内核共用日志跑在带种子的虚拟时间上核对历史；`spi-consumer` 不 opt in 任何标记，只凭公开端口实现快照存储跑合同测试（日志端口靠 §7 闭包规则）；`mutations` 手动把修过的缺陷放回代码验套件红不红；端到端在 `:eshop-e2e`。
 
-`platform/` 与 `examples/` 作为真实应用验证框架：套用 Gradle 插件，按坐标引 Wow（根构建替换成项目），不 opt in 内部接口，公开面缺口由编译器报出（`InternalOptInTest`，放行的逐条记理由）。平台 `api` 模块例外：按框架模块编译，默认 opt in。
+`platform/`（含平台 `api` 模块）与 `examples/` 作为真实应用验证框架：套用 Gradle 插件，按坐标引 Wow（根构建替换成项目），不 opt in 内部接口，公开面缺口由编译器报出（`InternalOptInTest`，放行的逐条记理由，含平台 `api` 的 `of` 工厂调用自身内部构造器）。
 
 ### 2.1 `wow-api` 放什么
 

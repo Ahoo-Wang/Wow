@@ -118,18 +118,34 @@ class InternalOptInTest {
     }
 
     @Test
-    fun `user projects should include every platform domain and catch opt-ins in analytics-catalog-domain`(
+    fun `user projects should include every platform module and catch opt-ins in platform apis and domains`(
         @TempDir root: File,
     ) {
-        val platformDomains = ArchitectureRules.PLATFORM_MODULES.filter { it.name.endsWith("-domain") }
-        InternalOptInRules.USER_PROJECTS.assert().containsAll(platformDomains)
+        InternalOptInRules.USER_PROJECTS.assert().containsAll(ArchitectureRules.PLATFORM_MODULES)
         val domain = ArchitectureRules.ANALYTICS_CATALOG_DOMAIN.dir
         root.writeSource(
             domain,
             "me/ahoo/wow/analytics/catalog/domain/Bad.kt",
             "package me.ahoo.wow.analytics.catalog.domain\n\n@OptIn(InternalWowApi::class)\nfun bad() = Unit\n",
         )
-        InternalOptInRules.internalOptIns(root).assert().containsExactly(
+        val opsApi = ArchitectureRules.OPS_API.dir
+        val apiPath = "$opsApi/src/main/kotlin/me/ahoo/wow/ops/api/Sample.kt"
+        root.writeSource(
+            opsApi,
+            "me/ahoo/wow/ops/api/Sample.kt",
+            "package me.ahoo.wow.ops.api\n\nimport me.ahoo.wow.api.annotation.InternalWowApi\n\n" +
+                "class Sample @InternalWowApi constructor(val id: String) {\n" +
+                "    companion object {\n" +
+                "        @OptIn(InternalWowApi::class)\n" +
+                "        fun of(id: String) = Sample(id)\n\n" +
+                "        @OptIn(InternalWowApi::class)\n" +
+                "        fun sneaky() = Unit\n" +
+                "    }\n" +
+                "}\n",
+        )
+        InternalOptInRules.internalOptIns(root, mapOf("$apiPath#of" to "own factory")).assert().containsExactly(
+            "$apiPath:3: import me.ahoo.wow.api.annotation.InternalWowApi",
+            "$apiPath:10: @OptIn(InternalWowApi::class)",
             "$domain/src/main/kotlin/me/ahoo/wow/analytics/catalog/domain/Bad.kt:3: @OptIn(InternalWowApi::class)",
         )
     }
@@ -264,8 +280,25 @@ class InternalOptInTest {
                 "reads wow.query.budgets.http.max-page-size from the host's bound QueryProperties bean (#10493)",
         )
 
+        private const val OPS_PARKED_RECORDS =
+            "platform/ops/ops-api/src/main/kotlin/me/ahoo/wow/ops/api/parked/ParkedRecords.kt"
+        private const val VIEW_STORE_SYSTEM_VIEW =
+            "platform/view-store/view-store-api/src/main/kotlin/me/ahoo/wow/viewstore/api/SystemView.kt"
+        private const val VIEW_STORE_VIEW_ENTRY =
+            "platform/view-store/view-store-api/src/main/kotlin/me/ahoo/wow/viewstore/api/ViewEntry.kt"
+
+        /**
+         * The platform API modules' `of` factories call their own classes' `@InternalWowApi` constructors so fields can
+         * be added later without breaking callers.
+         */
+        val PLATFORM_API_FACTORIES: Map<String, String> = mapOf(
+            "$OPS_PARKED_RECORDS#of" to "factory calls its own class's @InternalWowApi constructor",
+            "$VIEW_STORE_SYSTEM_VIEW#of" to "factories call their own classes' @InternalWowApi constructors",
+            "$VIEW_STORE_VIEW_ENTRY#of" to "factory calls its own class's @InternalWowApi constructor",
+        )
+
         val ALLOWED: Map<String, String> = BENCHMARK_INSTRUMENTS + CATALOG_PROTOCOL_READERS +
             CATALOG_SCHEMA_READERS + CATALOG_FAILURE_REPORTING + CATALOG_PUBLICATION_WIRE + OPS_TOPOLOGY_LOOP +
-            VIEW_STORE_LIMITS
+            VIEW_STORE_LIMITS + PLATFORM_API_FACTORIES
     }
 }

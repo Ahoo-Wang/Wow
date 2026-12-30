@@ -21,9 +21,10 @@ import org.junit.jupiter.api.Test
 import tools.jackson.databind.JsonNode
 
 /**
- * What [ApplyRetrySpec] takes at admission, over the table the console's form checks against too
- * (`apply-retry-spec-inputs.json`, read by `platform/ops/console`'s tests): the host refuses what its constraints refuse
- * (`wow.command.invalid`) and a body its JSON cannot read as the command (`wow.command.malformed`).
+ * What [ApplyRetrySpec] takes at admission, over `apply-retry-spec-inputs.json`: the host refuses what its constraints
+ * refuse (`wow.command.invalid`, including [me.ahoo.wow.ops.api.parked.RetryDuration] for durations) and a body its
+ * JSON cannot read as the command (`wow.command.malformed`). The ops console's tests read `maxRetries` from the same
+ * table for form validation; durations are judged by the service alone.
  */
 class ApplyRetrySpecInputTest {
     private val validator = Validation.buildDefaultValidatorFactory().validator
