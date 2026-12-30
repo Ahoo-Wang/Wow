@@ -3146,6 +3146,7 @@ export function valueCandidateField(definition: DataViewDefinition, name: string
 // @public
 interface ValueCandidates {
     complete: boolean;
+    hidesGroups?: true;
     values: ValueCandidate[];
 }
 

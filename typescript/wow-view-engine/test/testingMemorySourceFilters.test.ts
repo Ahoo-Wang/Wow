@@ -195,6 +195,77 @@ describe('memorySource: filters and readings', () => {
       ).resolves.toEqual(['soon']);
     });
 
+    it('truncates exact multiples and pre-epoch instants with JVM parity', async () => {
+      // 7 hours after epoch: 7 * 3_600_000 * (1 / 3_600_000) is 6.999999999999999
+      // in IEEE-754 and would truncate to 6 without exact division.
+      const sevenHours = memoryRecords(
+        [
+          { id: 'h6', hours: 6 },
+          { id: 'h7', hours: 7 },
+          { id: 'h8', hours: 8 },
+        ],
+        {
+          now: () => new Date(7 * HOUR),
+          timeUnits: { hours: TimeUnit.HOURS },
+        },
+      );
+      const before = await sevenHours.paged({
+        filter: {
+          op: FilterOperator.BEFORE_NOW,
+          field: 'hours',
+          offset: 'PT0S',
+        } as FilterExpression,
+      });
+      expect(before.list.map(row => row.id)).toEqual(['h6']);
+      const after = await sevenHours.paged({
+        filter: {
+          op: FilterOperator.AFTER_NOW,
+          field: 'hours',
+          offset: 'PT0S',
+        } as FilterExpression,
+      });
+      expect(after.list.map(row => row.id)).toEqual(['h8']);
+
+      // Pre-epoch parity with FilterNormalizer.epoch: sub-second units floor
+      // (-1.5ms -> -2ms) while coarser-than-second units truncate epochSecond toward zero (-30s -> 0 min).
+      const preEpoch = memoryRecords(
+        [
+          { id: 'm-2', ms: -2, min: -1 },
+          { id: 'm-1', ms: -1, min: 0 },
+          { id: 'm0', ms: 0, min: 1 },
+        ],
+        {
+          now: () => new Date(0),
+          timeUnits: { ms: TimeUnit.MILLISECONDS, min: TimeUnit.MINUTES },
+        },
+      );
+      const msBefore = await preEpoch.paged({
+        filter: {
+          op: FilterOperator.BEFORE_NOW,
+          field: 'ms',
+          offset: '-PT0.0015S',
+        } as FilterExpression,
+      });
+      expect(msBefore.list.map(row => row.id)).toEqual([]);
+      const msAfter = await preEpoch.paged({
+        filter: {
+          op: FilterOperator.AFTER_NOW,
+          field: 'ms',
+          offset: '-PT0.0015S',
+        } as FilterExpression,
+      });
+      expect(msAfter.list.map(row => row.id)).toEqual(['m-1', 'm0']);
+
+      const minBefore = await preEpoch.paged({
+        filter: {
+          op: FilterOperator.BEFORE_NOW,
+          field: 'min',
+          offset: '-PT30S',
+        } as FilterExpression,
+      });
+      expect(minBefore.list.map(row => row.id)).toEqual(['m-2']);
+    });
+
     it('reads the current time when no clock is given', () => {
       const overdue = {
         op: FilterOperator.BEFORE_NOW,

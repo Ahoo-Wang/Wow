@@ -3649,6 +3649,7 @@ export interface ValueCandidate {
 // @public
 export interface ValueCandidates {
     complete: boolean;
+    hidesGroups?: true;
     values: ValueCandidate[];
 }
 

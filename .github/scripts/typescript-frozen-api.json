@@ -4,7 +4,8 @@
     "@ahoo-wang/wow-view-store"
   ],
   "experimentalEntries": [
-    "@ahoo-wang/wow-client/spi"
+    "@ahoo-wang/wow-client/spi",
+    "@ahoo-wang/wow-view-engine/react/surface-host"
   ],
   "entries": {
     "@ahoo-wang/wow-view-engine": [

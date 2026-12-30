@@ -163,14 +163,22 @@ export async function heldNow(
  * What a create `told`, as the store holds it now (`heldNow`); `null` once
  * the view was deleted. Where that cannot be read, or its config is not the
  * one created, `told` stands: the next save conflicts, and overwrites nothing.
+ *
+ * One retried (`retryId`) is read again too where no list has shown the view:
+ * it is answered with the first attempt's outcome, and nothing here has seen
+ * that the view, which another tab may have deleted since, is still there.
  */
 export async function createdNow(
   host: WriteLedgerHost,
   { config }: Pick<ViewInstance, 'config'>,
   told: ViewInstance,
+  retryId: string | undefined,
 ): Promise<ViewInstance | null> {
   try {
-    const now = await heldNow(host, null, told);
+    const unseen = retryId && host.knownRevision?.(told.id) === undefined;
+    const now = unseen
+      ? await host.store.get(told.id)
+      : await heldNow(host, null, told);
     return sameJson(now.config, config) ? now : told;
   } catch (error) {
     return isViewStoreError(error) && error.code === 'NOT_FOUND' ? null : told;

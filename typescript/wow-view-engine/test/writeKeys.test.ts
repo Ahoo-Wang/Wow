@@ -378,8 +378,11 @@ describe('an answer older than what was met since', () => {
     },
   );
 
-  /** A first save whose answer was lost, and which a list has shown since. */
-  async function createdUnheard({ engine, store }: ReturnType<typeof setUp>) {
+  /** A first save whose answer was lost, and which a list has `shown` since. */
+  async function createdUnheard(
+    { engine, store }: ReturnType<typeof setUp>,
+    shown = true,
+  ) {
     const view = engine.create('orders', {
       title: 'New',
       audience: 'personal',
@@ -392,7 +395,7 @@ describe('an answer older than what was met since', () => {
     });
     const { state } = await failed(engine.save(view));
     expect(state.kind).toBe('unknown');
-    const { items } = await engine.list('orders');
+    const { items } = await (shown ? engine : store).list('orders');
     const { id } = items.find(item => item.title === 'New')!;
     return { view, id };
   }
@@ -499,6 +502,18 @@ describe('an answer older than what was met since', () => {
       saved: { id: saved.id },
       dirty: false,
     });
+  });
+
+  it('is saved as nothing by a retried create whose view another tab deleted before any list here showed it', async () => {
+    const at = setUp();
+    const { engine, store } = at;
+    const { view, id } = await createdUnheard(at, false);
+    await store.delete(id, '1', { requestId: 'other-delete' });
+
+    await expect(engine.retryWrite(view)).resolves.toBeUndefined();
+
+    expect(view.getSnapshot()).toMatchObject({ saved: null, write: null });
+    expect(engine.pendingWrites().size).toBe(0);
   });
 
   it('says so of a view deleted before its first save was answered', async () => {

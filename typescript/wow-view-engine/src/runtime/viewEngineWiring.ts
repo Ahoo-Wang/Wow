@@ -109,7 +109,10 @@ export function assembleEngine(
     goneViewIds,
     begin: () => {
       const dispatch = ledger.begin();
-      return payload => dispatch(payload, undefined);
+      return Object.assign(
+        (payload: WritePayload) => dispatch(payload, undefined),
+        { stillCalling: dispatch.stillCalling },
+      );
     },
   });
   const tabs = new TabMemory({

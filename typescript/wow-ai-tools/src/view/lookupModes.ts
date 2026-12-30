@@ -392,6 +392,25 @@ function wiresShown(
   );
 }
 
+/**
+ * Whether dashboard filter `name` is wired to a panel whose source leaves the
+ * groups of few records out of its answers (`AnalysisCapability.hidesGroups`),
+ * so that a list of the values it offers may lack some.
+ */
+export function filterHidesGroups(
+  name: string,
+  runtime: DashboardRuntime,
+  engine: ViewEngine,
+): boolean {
+  return wiresShown(name, runtime, engine)
+    .flat()
+    .some(
+      ({ panel }) =>
+        resolvePanelDefinition(panel, runtime, engine)?.analysis
+          ?.hidesGroups === true,
+    );
+}
+
 const UNREAD_WIRE = 'is wired to a panel field that cannot be read';
 
 /**

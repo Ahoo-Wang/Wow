@@ -973,4 +973,25 @@ describe('what the last caller leaves on its way', () => {
     // Subsequent open for the next caller succeeds.
     await expect(engine.open(mine.id)).resolves.toBeDefined();
   });
+
+  it('refuses preference commands with view.write.caller-changed when the store aborts getPreferences on forgetCaller', async () => {
+    for (const run of [
+      (engine: ViewEngine) => engine.reorder('orders', ['system:orders:all']),
+      (engine: ViewEngine) => engine.setDefault('orders', 'orders-1'),
+      (engine: ViewEngine) => engine.setAutoRun('orders', false),
+    ]) {
+      const { engine, stores } = twoCallers();
+      const read = deferred<ViewPreferences>();
+      vi.spyOn(stores.alice, 'getPreferences').mockReturnValueOnce(
+        read.promise,
+      );
+      const pending = expect(run(engine)).rejects.toMatchObject({
+        issue: { code: 'view.write.caller-changed' },
+      });
+      await nextTask();
+      engine.forgetCaller();
+      read.reject(new DOMException('The caller changed.', 'AbortError'));
+      await pending;
+    }
+  });
 });

@@ -12,58 +12,135 @@
  */
 
 import { readdirSync, readFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { dirname, join, relative, resolve, sep } from 'node:path';
 import ts from 'typescript';
 import { describe, expect, it } from 'vitest';
 
 const SRC = join(import.meta.dirname, '..', 'src');
 
+/** The packages `src` loads. Any other is refused, one for AI, chat or MCP too. */
+const PACKAGES: readonly string[] = [
+  '@ahoo-wang/wow-client',
+  '@ahoo-wang/wow-view-engine',
+  'mdast-util-from-markdown',
+  'react',
+];
+
+/** The packages `src` names for their types alone, which the build leaves out. */
+const TYPE_PACKAGES: readonly string[] = ['@ahoo-wang/fetcher'];
+
+/** A module a file names, in any form TypeScript has for it. */
+interface ModuleReference {
+  /** `null` for an `import(…)` whose module is known only as it runs. */
+  readonly specifier: string | null;
+  /** Whether it is named for its types alone, so that nothing is loaded. */
+  readonly typeOnly: boolean;
+}
+
+/** Every source file under `subdir` of `src`, at any depth. */
 function filesIn(subdir: string): string[] {
   const dir = join(SRC, subdir);
-  return readdirSync(dir)
+  return readdirSync(dir, { recursive: true, encoding: 'utf8' })
     .filter(name => /\.tsx?$/.test(name))
     .map(name => join(dir, name));
 }
 
-function runtimeImportsOf(file: string): string[] {
-  const source = ts.createSourceFile(
-    file,
-    readFileSync(file, 'utf8'),
-    ts.ScriptTarget.Latest,
-    true,
+function textOf(node: ts.Node | undefined): string | null {
+  return node && ts.isStringLiteralLike(node) ? node.text : null;
+}
+
+function isTypeOnlyImport(clause: ts.ImportClause | undefined): boolean {
+  if (!clause) return false;
+  if (clause.isTypeOnly) return true;
+  const bindings = clause.namedBindings;
+  return (
+    !clause.name &&
+    bindings !== undefined &&
+    ts.isNamedImports(bindings) &&
+    bindings.elements.every(element => element.isTypeOnly)
   );
-  const found: string[] = [];
-  for (const stmt of source.statements) {
-    if (
-      ts.isImportDeclaration(stmt) &&
-      ts.isStringLiteral(stmt.moduleSpecifier)
-    ) {
-      if (stmt.importClause?.isTypeOnly) continue;
-      if (
-        stmt.importClause?.namedBindings &&
-        ts.isNamedImports(stmt.importClause.namedBindings) &&
-        stmt.importClause.namedBindings.elements.every(el => el.isTypeOnly)
-      ) {
-        continue;
-      }
-      found.push(stmt.moduleSpecifier.text);
-    } else if (
-      ts.isExportDeclaration(stmt) &&
-      stmt.moduleSpecifier &&
-      ts.isStringLiteral(stmt.moduleSpecifier)
-    ) {
-      if (stmt.isTypeOnly) continue;
-      if (
-        stmt.exportClause &&
-        ts.isNamedExports(stmt.exportClause) &&
-        stmt.exportClause.elements.every(el => el.isTypeOnly)
-      ) {
-        continue;
-      }
-      found.push(stmt.moduleSpecifier.text);
-    }
-  }
+}
+
+function isTypeOnlyExport(node: ts.ExportDeclaration): boolean {
+  return (
+    node.isTypeOnly ||
+    (node.exportClause !== undefined &&
+      ts.isNamedExports(node.exportClause) &&
+      node.exportClause.elements.every(element => element.isTypeOnly))
+  );
+}
+
+function referenceOf(node: ts.Node): ModuleReference | null {
+  if (ts.isImportDeclaration(node))
+    return {
+      specifier: textOf(node.moduleSpecifier),
+      typeOnly: isTypeOnlyImport(node.importClause),
+    };
+  if (ts.isExportDeclaration(node) && node.moduleSpecifier)
+    return {
+      specifier: textOf(node.moduleSpecifier),
+      typeOnly: isTypeOnlyExport(node),
+    };
+  if (
+    ts.isImportEqualsDeclaration(node) &&
+    ts.isExternalModuleReference(node.moduleReference)
+  )
+    return {
+      specifier: textOf(node.moduleReference.expression),
+      typeOnly: node.isTypeOnly,
+    };
+  if (ts.isImportTypeNode(node))
+    return {
+      specifier: ts.isLiteralTypeNode(node.argument)
+        ? textOf(node.argument.literal)
+        : null,
+      typeOnly: true,
+    };
+  if (
+    ts.isCallExpression(node) &&
+    node.expression.kind === ts.SyntaxKind.ImportKeyword
+  )
+    return { specifier: textOf(node.arguments[0]), typeOnly: false };
+  return null;
+}
+
+/** Every module `file` names, wherever in it, in the order it names them. */
+function moduleReferencesOf(
+  file: string,
+  text = readFileSync(file, 'utf8'),
+): ModuleReference[] {
+  const found: ModuleReference[] = [];
+  const visit = (node: ts.Node): void => {
+    const reference = referenceOf(node);
+    if (reference) found.push(reference);
+    ts.forEachChild(node, visit);
+  };
+  visit(ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true));
   return found;
+}
+
+function runtimeImportsOf(file: string): string[] {
+  return moduleReferencesOf(file).flatMap(({ specifier, typeOnly }) =>
+    specifier === null || typeOnly ? [] : [specifier],
+  );
+}
+
+/** Whether `specifier`, named in `file`, is `src/client.ts` or under `src/client/`. */
+function isClientModule(file: string, specifier: string | null): boolean {
+  if (!specifier?.startsWith('.')) return false;
+  const [top] = relative(SRC, resolve(dirname(file), specifier)).split(sep);
+  return /^client(\.[jt]sx?)?$/.test(top);
+}
+
+/** Whether `src` may name the module: one of its own, or a package listed above. */
+function isAllowed({ specifier, typeOnly }: ModuleReference): boolean {
+  if (specifier === null) return false;
+  if (/^\.\.?(\/|$)/.test(specifier)) return true;
+  const name = specifier
+    .split('/')
+    .slice(0, specifier.startsWith('@') ? 2 : 1)
+    .join('/');
+  return PACKAGES.includes(name) || (typeOnly && TYPE_PACKAGES.includes(name));
 }
 
 describe('@ahoo-wang/wow-ai-tools entry isolation', () => {
@@ -118,6 +195,76 @@ describe('@ahoo-wang/wow-ai-tools entry isolation', () => {
             spec.startsWith('@ahoo-wang/wow-view-engine/ui'),
         )
         .map(spec => `${file} -> ${spec}`),
+    );
+    expect(violations).toEqual([]);
+  });
+
+  it.each<[code: string, specifier: string | null, typeOnly: boolean]>([
+    ["import 'pkg';", 'pkg', false],
+    ["import a, { type B } from 'pkg';", 'pkg', false],
+    ["import { type A } from 'pkg';", 'pkg', true],
+    ["import type { A } from 'pkg';", 'pkg', true],
+    ["export * from 'pkg';", 'pkg', false],
+    ["export { a, type B } from 'pkg';", 'pkg', false],
+    ["export type { A } from 'pkg';", 'pkg', true],
+    ["import a = require('pkg');", 'pkg', false],
+    ["function f(a: import('pkg').A) {}", 'pkg', true],
+    ["const f = () => { void import('pkg'); };", 'pkg', false],
+    ['const f = () => import(`pkg`);', 'pkg', false],
+    ['const f = (name: string) => import(name);', null, false],
+    ['const f = (name: string) => import(`pkg/${name}`);', null, false],
+  ])('sees the module that `%s` names', (code, specifier, typeOnly) => {
+    expect(moduleReferencesOf('probe.ts', code)).toEqual([
+      { specifier, typeOnly },
+    ]);
+  });
+
+  it('loads src/client from src/view in compose.ts alone, for its types too', () => {
+    const compose = join(SRC, 'view', 'compose.ts');
+    const nested = join(SRC, 'view', 'nested', 'deeper.ts');
+    for (const specifier of ['../client', '../client.js', '../client/types.js'])
+      expect(isClientModule(compose, specifier), specifier).toBe(true);
+    expect(isClientModule(nested, '../../client/index.js')).toBe(true);
+    for (const specifier of ['./client.js', '../core/client.js', '../clients'])
+      expect(isClientModule(compose, specifier), specifier).toBe(false);
+
+    const loading = filesIn('view').filter(file =>
+      moduleReferencesOf(file).some(({ specifier }) =>
+        isClientModule(file, specifier),
+      ),
+    );
+    expect(loading).toEqual([compose]);
+  });
+
+  it('imports nothing in src/view by a name known only as it runs', () => {
+    const violations = filesIn('view').filter(file =>
+      moduleReferencesOf(file).some(({ specifier }) => specifier === null),
+    );
+    expect(violations).toEqual([]);
+  });
+
+  it('loads no package but the listed ones anywhere in src, so none for AI, chat or MCP', () => {
+    for (const specifier of [
+      'ai/react',
+      'openai',
+      '@modelcontextprotocol/sdk/client',
+      '@ahoo-wang/wow-view-engine-chat',
+      '@ahoo-wang/fetcher',
+      'react-dom',
+      'node:fs',
+      null,
+    ])
+      expect(isAllowed({ specifier, typeOnly: false }), `${specifier}`).toBe(
+        false,
+      );
+
+    const violations = filesIn('').flatMap(file =>
+      moduleReferencesOf(file)
+        .filter(reference => !isAllowed(reference))
+        .map(
+          ({ specifier }) =>
+            `${relative(SRC, file)} -> ${specifier ?? 'import(…)'}`,
+        ),
     );
     expect(violations).toEqual([]);
   });

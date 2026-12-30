@@ -464,7 +464,7 @@ D20 屏 B 的两件事各有一个内核文件，都只是纯函数——托盘�
 
 - **哪些字段给**（`valueCandidateField`）：定义允许按值分组（能力里该字段的 `groups` 含 `TERMS`）且允许数记录（`count: true`）——这是 Wow 已经收得下的问题；一条记录在那儿只存一个字符串（`isSingleStringField`），分组键才是等值条件能比的值；字段**没有** `options`（封闭集合自己列、带标签）也没有 `remote`（宿主去搜）。只看根字段：元素里的字段按记录数出来的数不是谓词逐条判的那些元素；
 - **上限**：`VALUE_CANDIDATE_LIMIT`（50：几十个值的字段——处理器、错误码——一次列全，又短得能读而不是滚），再被 `limitBounds` 的 `max`（定义的 `maxLimit`、`limits.maxAnalysisRows` 与 Wow 的 `AGGREGATION_LIMITS.MAX_LIMIT` 取小）压住；
-- **全不全是问出来的**：编译照常多要一行探针（`analysisProbeLimit`），`readValueCandidates` 据此给出 `complete`——探针回来了就是还有更多值；顶在天花板上不探时，填满就算不全（可能不全）；
+- **全不全是问出来的**：编译照常多要一行探针（`analysisProbeLimit`），`readValueCandidates` 据此给出 `complete`——探针回来了就是还有更多值；顶在天花板上不探时，填满就算不全（可能不全）。**源隐去记录少的组时**（`analysis.hidesGroups`）从不算全，答案另带 `hidesGroups: true`：探针只说得出还有没有更多的组，说不出隐去了哪些，所以少一个值不等于数据里没有它；
 - **分组不带哨兵桶**，和 `groupOfType` 给维度的默认相反：维度不能悄悄丢掉没有值的记录，而一张「可比的值」清单用不着它们——「没有值」是 `IS_NULL`，自己就是一个条件。同理，键不是非空字符串的行（空串、数字）读回来时落掉：空串是 `IS_EMPTY_STRING` 问的，数字不是文本条件比得了的；
 - **打字缩小范围**（`valueCandidateNarrowing`）：字段给了 `CONTAINS` 就用子串（打「saga」要找到「QuotationSaga」），否则 `STARTS_WITH`，都没有就是 `null`——源缩不了，只能在手里缩（`narrowValueCandidates`，大小写跟字段的 `stringComparison` 走，与源的读法一致）。条件照字段自己的条件编译，大小写在内。
 

@@ -8494,6 +8494,7 @@ interface ValueCandidate {
 // @public
 interface ValueCandidates {
     complete: boolean;
+    hidesGroups?: true;
     values: ValueCandidate[];
 }
 

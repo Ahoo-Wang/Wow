@@ -730,6 +730,19 @@ test('the compatibility page lists the packages’ experimental declarations by 
   const declarations = typescriptPackageDeclarations(ROOT, read);
   const frozen = JSON.parse(read(FROZEN_API_PATH));
   assert.deepEqual(unclassifiedExports(ROOT, read, declarations, frozen), []);
+  // The surface host entry is experimental whole: an export of it that loses
+  // its mark is reported, though `/react` exports it too.
+  const surfaceHost = '@ahoo-wang/wow-view-engine/react/surface-host';
+  assert.ok(frozen.experimentalEntries.includes(surfaceHost), surfaceHost);
+  assert.deepEqual(
+    unclassifiedExports(
+      ROOT,
+      read,
+      declarations.filter(({ name }) => name !== 'SurfaceScope'),
+      frozen,
+    ).filter(({ entry }) => entry === surfaceHost),
+    [{ entry: surfaceHost, name: 'SurfaceScope', reason: 'unclassified' }],
+  );
   assert.deepEqual(
     unmarkedExperimentalDependencies(ROOT, read, declarations),
     [],

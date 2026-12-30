@@ -397,7 +397,7 @@ export class WriteLedger {
       }
       if (this.calls === calls && payload.action === 'create') {
         const told = result as ViewInstance;
-        const now = await createdNow(this.host, payload.input, told);
+        const now = await createdNow(this.host, payload.input, told, retryId);
         if (!now && this.calls === calls) {
           // Deleted since: nothing is saved, and the next save creates again.
           this.settle(requestId, 'abandoned');

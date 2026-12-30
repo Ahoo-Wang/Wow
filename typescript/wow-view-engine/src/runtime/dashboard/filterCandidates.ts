@@ -50,7 +50,9 @@ export type CandidateSourceFactory = (
  * board. Within one definition and field, each distinct scope is asked once
  * (an unscoped panel alone when present), keeping the larger count and
  * `complete: false` when scopes are combined; across different definitions,
- * counts add — the records the filter would find across the board.
+ * counts add — the records the filter would find across the board. Where one
+ * of the sources hides the groups of few records, the merged list may lack
+ * values too, and says so (`ValueCandidates.hidesGroups`).
  *
  * A source is handed out once per filter for as long as it asks the same
  * fields, so an editor may key an effect on it; the answers belong to the
@@ -169,7 +171,11 @@ function mergeScopeAnswers(
   for (const answer of answers)
     for (const { value, count } of answer.values)
       counts.set(value, Math.max(counts.get(value) ?? 0, count));
-  return { values: sortCounts(counts), complete: false };
+  return {
+    values: sortCounts(counts),
+    complete: false,
+    ...hiddenGroupsOf(answers),
+  };
 }
 
 /** Several answers across distinct fields as one: the same value once, its counts added. */
@@ -182,7 +188,17 @@ function mergeAnswers(answers: readonly ValueCandidates[]): ValueCandidates {
   return {
     values: sortCounts(counts),
     complete: answers.every(answer => answer.complete),
+    ...hiddenGroupsOf(answers),
   };
+}
+
+/** The mark of a merged list, one of whose sources may have left values out. */
+function hiddenGroupsOf(
+  answers: readonly ValueCandidates[],
+): Pick<ValueCandidates, 'hidesGroups'> {
+  return answers.some(answer => answer.hidesGroups)
+    ? { hidesGroups: true }
+    : {};
 }
 
 function sortCounts(counts: ReadonlyMap<string, number>) {

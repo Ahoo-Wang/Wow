@@ -68,7 +68,7 @@ pnpm add -D --save-exact @ahoo-wang/wow-generator
 
 实验性的 TypeScript 声明在 TSDoc 中带有 `@experimental`（与 Kotlin 的 `@ExperimentalWowApi` 相对应，见 [API 级别](../reference/api-levels#experimental-declarations)），编辑器悬停时会显示。10.0 API 的冻结不覆盖它们：10.x 的次版本可能改动或移除其中的声明，并在发布说明中写明。
 
-在 10.0.0 中，`@ahoo-wang/wow-client`（除 `/spi` 外的全部入口，包括聚合协议、数据集查询与操作以及查询 schema 类型）、`@ahoo-wang/wow-view-store`、`@ahoo-wang/wow-generator` 生成的代码、视图定义以及 `@ahoo-wang/wow-view-engine` 正在使用的导出（连同它们带出的类型与 `--fve-*` 主题变量）已冻结。`@ahoo-wang/wow-react`、`@ahoo-wang/wow-ai-tools`（全部四个入口）、`@ahoo-wang/wow-generator` 的编程入口、`@ahoo-wang/wow-view-engine/spi`（不含同时从根入口导出的 `MetricFunction` 与 `NewFilter`）以及 `@ahoo-wang/wow-view-engine` 其余未冻结的导出（包括未使用的 `/testing` 导出）均带有 `@experimental` 标记，`@ahoo-wang/wow-client/spi`（各 Wow 包共用的 Manifest schema 与字段查找辅助函数）也全部如此。
+在 10.0.0 中，`@ahoo-wang/wow-client`（除 `/spi` 外的全部入口，包括聚合协议、数据集查询与操作以及查询 schema 类型）、`@ahoo-wang/wow-view-store`、`@ahoo-wang/wow-generator` 生成的代码、视图定义以及 `@ahoo-wang/wow-view-engine` 正在使用的导出（连同它们带出的类型与 `--fve-*` 主题变量）已冻结。`@ahoo-wang/wow-react`、`@ahoo-wang/wow-ai-tools`（全部四个入口）、`@ahoo-wang/wow-generator` 的编程入口、`@ahoo-wang/wow-view-engine/spi`（不含同时从根入口导出的 `MetricFunction` 与 `NewFilter`）、`@ahoo-wang/wow-view-engine/react/surface-host`（全部 19 个导出，`/react` 也重新导出它们）以及 `@ahoo-wang/wow-view-engine` 其余未冻结的导出（包括未使用的 `/testing` 导出）均带有 `@experimental` 标记，`@ahoo-wang/wow-client/spi`（各 Wow 包共用的 Manifest schema 与字段查找辅助函数）也全部如此。
 
 已保存的分析视图（视图存储中的 `AnalysisViewConfig`）直接持久化了聚合协议的线缆名称与结构；打开视图时 `validateAnalysis` 会校验存储配置，拒绝不符合当前协议的形状。
 

@@ -252,6 +252,7 @@ function sourceAnswering(values: Record<string, number>): ViewSource {
 async function harness(
   config: DashboardViewConfig = board(),
   filters?: DashboardFilters,
+  data: readonly DataViewDefinition[] = [orders(), shipments()],
 ) {
   const clock = testEnvironment();
   const sources: Record<string, ViewSource> = {
@@ -261,7 +262,7 @@ async function harness(
   const store = new MemoryViewStore({ instances: views });
   const engine = new ViewEngine({
     resources: resourcesOf(
-      [orders(), shipments(), overviewDefinition()],
+      [...data, overviewDefinition()],
       key => sources[key],
     ),
     store,
@@ -868,6 +869,55 @@ describe('what a text filter offers', () => {
       ],
       complete: false,
     });
+  });
+
+  it('says that values may be missing where one of its sources hides small groups', async () => {
+    const hiding = orders();
+    hiding.analysis = { ...hiding.analysis!, hidesGroups: true };
+    const wired = (panelId: string, instanceId: string, phase: string) =>
+      view(panelId, instanceId, [
+        { dashboardField: 'region', panelField: 'warehouse' },
+        { dashboardField: phase, panelField: 'status' },
+      ]);
+    const { runtime } = await harness(
+      dashboardConfig({
+        fields: [
+          { name: 'region', label: 'Region', kind: 'string' },
+          { name: 'phaseA', label: 'Phase A', kind: 'string' },
+          { name: 'phaseB', label: 'Phase B', kind: 'string' },
+        ],
+        panels: [
+          wired('a', 'orders-trend', 'phaseA'),
+          wired('b', 'orders-trend', 'phaseB'),
+          // Shipments hide nothing, and their list is whole.
+          view('c', 'ship-trend', [
+            { dashboardField: 'region', panelField: 'warehouse' },
+          ]),
+        ],
+      }),
+      undefined,
+      [hiding, shipments()],
+    );
+    const merged = {
+      values: [
+        { value: 'CN', count: 5 },
+        { value: 'US', count: 5 },
+        { value: 'EU', count: 1 },
+      ],
+      complete: false,
+      hidesGroups: true,
+    };
+    // Across two data, …
+    await expect(
+      runtime.valueCandidates('region')?.search(''),
+    ).resolves.toEqual(merged);
+    // … and across two scopes of the one that hides them.
+    runtime.holdFilters({
+      values: { phaseA: ['PENDING'], phaseB: ['SHIPPED'] },
+    });
+    await expect(
+      runtime.valueCandidates('region')?.search(''),
+    ).resolves.toEqual(merged);
   });
 });
 

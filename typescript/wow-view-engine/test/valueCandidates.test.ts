@@ -492,4 +492,47 @@ describe('a view runtime offers value candidates', () => {
     expect(aggregate).toHaveBeenCalledTimes(130);
     runtime.dispose();
   });
+
+  it('never marks candidates complete or narrows from a cached unnarrowed list when hidesGroups is true', async () => {
+    const base = ordersDefinition();
+    const hidingDef: DataViewDefinition = {
+      ...base,
+      analysis: { ...base.analysis!, hidesGroups: true },
+    };
+    const cfg = valueCandidatesConfig(
+      hidingDef,
+      fieldOf(hidingDef, 'warehouse'),
+      kinds,
+    );
+    const read = readValueCandidates(hidingDef, cfg, [
+      { value: 'CN', count: 10 },
+    ]);
+    expect(read).toEqual({
+      values: [{ value: 'CN', count: 10 }],
+      complete: false,
+      hidesGroups: true,
+    });
+
+    const { source, aggregate } = answering(() => [{ value: 'CN', count: 10 }]);
+    const engine = new ViewEngine({
+      resources: resourcesOf([hidingDef], () => source),
+      store: new MemoryViewStore({ instances: [] }),
+    });
+    const runtime = engine.create('orders', {
+      title: 'Scratch',
+      audience: 'personal',
+      config: recordConfig(),
+    });
+    const warehouse = runtime.valueCandidates('warehouse')!;
+    const initial = await warehouse.search('');
+    expect(initial.complete).toBe(false);
+    expect(initial.hidesGroups).toBe(true);
+    // Because the unnarrowed list may omit hidden groups, a narrowed query must
+    // still ask the source instead of short-circuiting to client-side filtering.
+    const narrowed = await warehouse.search('US');
+    expect(narrowed.complete).toBe(false);
+    expect(narrowed.hidesGroups).toBe(true);
+    expect(aggregate).toHaveBeenCalledTimes(2);
+    runtime.dispose();
+  });
 });

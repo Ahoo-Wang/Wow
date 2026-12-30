@@ -68,9 +68,17 @@ export interface ValueCandidates {
   /**
    * Whether these are every value the question matches. False when the
    * source had more than the limit, so a value that is not listed may still
-   * exist — the list is the most frequent, and typing narrows it.
+   * exist — the list is the most frequent, and typing narrows it — and
+   * always false with `hidesGroups`.
    */
   complete: boolean;
+  /**
+   * Set where the source leaves the groups of few records out of its answers
+   * (`AnalysisCapability.hidesGroups`): a value few records hold is then not
+   * listed, however few values there are, and a query that finds none does
+   * not say that no record holds it. Absent where the source hides none.
+   */
+  hidesGroups?: true;
 }
 
 /** The aliases the candidate query names its two columns by. */
@@ -217,7 +225,9 @@ export function valueCandidatesConfig(
  * Whether the list is whole is read off the probe row `compileAnalysis` asks
  * for (`analysisProbeLimit`): it came back, so there are more values than the
  * limit. With no probe — the limit already on a ceiling — a full list is
- * called incomplete, since it may be.
+ * called incomplete, since it may be. A source that hides the groups of few
+ * records does not say what it left out, so its list is incomplete at any
+ * length, and marked (`hidesGroups`).
  */
 export function readValueCandidates(
   definition: DataViewDefinition,
@@ -225,11 +235,13 @@ export function readValueCandidates(
   rows: readonly RecordData[],
   limits?: Pick<RuntimeLimits, 'maxAnalysisRows'>,
 ): ValueCandidates {
+  const hidesGroups = definition.analysis?.hidesGroups === true;
   const probe = analysisProbeLimit(definition, config, limits);
   const complete =
-    probe > config.limit
+    !hidesGroups &&
+    (probe > config.limit
       ? rows.length <= config.limit
-      : rows.length < config.limit;
+      : rows.length < config.limit);
   const values = rows.slice(0, config.limit).flatMap(row => {
     const value = row[VALUE];
     const count = row[COUNT];
@@ -237,7 +249,7 @@ export function readValueCandidates(
       ? [{ value, count: typeof count === 'number' ? count : 0 }]
       : [];
   });
-  return { values, complete };
+  return { values, complete, ...(hidesGroups ? { hidesGroups: true } : {}) };
 }
 
 /**

@@ -61,7 +61,9 @@ const DEFAULT_MAX_CANDIDATE_ANSWERS = 128;
  * unnarrowed list came back whole there is nothing more the source could
  * add, and a field that offers no substring or prefix condition cannot be
  * narrowed by the source at all — so the source is asked only for a question
- * whose answer is not already in hand.
+ * whose answer is not already in hand. The list of a source that hides the
+ * groups of few records never comes back whole (`readValueCandidates`), so
+ * what is typed there is asked wherever the source can narrow it.
  *
  * The answers belong to the scope they were asked under. A host that
  * narrows the view to another tenant is asking about other records, so
@@ -128,6 +130,7 @@ export class ValueCandidateSources {
       return {
         values: narrowValueCandidates(all.values, field, kinds, text),
         complete: all.complete,
+        ...(all.hidesGroups ? { hidesGroups: true } : {}),
       };
     }
     return this.ask(field, text, scope, signal);
