@@ -11,6 +11,7 @@
  * limitations under the License.
  */
 
+import { toolTitleOf, type ToolTitleOptions } from '../core/approval.js';
 import type { WowTool } from '../core/contract.js';
 import type {
   AggregationDateUnitName,
@@ -18,6 +19,7 @@ import type {
   RecordData,
 } from '@ahoo-wang/wow-view-engine';
 import { filterTypeOf, type TextWords } from '@ahoo-wang/wow-view-engine/spi';
+import { VIEW_TOOL_TITLES } from './titles.js';
 import type { DashboardSurfaceBinding, ViewToolRegistry } from './types.js';
 import { maskedPressRefusal, withheldClickRefusal } from './withheldPress.js';
 import { IN_APP_ONLY, type ContentUrlRule } from './contentUrls.js';
@@ -55,7 +57,7 @@ export { DASHBOARD_EDIT_ACTIONS };
 
 const EDIT_ACTIONS: ReadonlySet<string> = new Set(DASHBOARD_EDIT_ACTIONS);
 
-export interface ControlDashboardDeps {
+export interface ControlDashboardDeps extends ToolTitleOptions {
   readonly registry: ViewToolRegistry;
   readonly allowDraftEdit: boolean;
   readonly allowSaveAsPersonal?: boolean;
@@ -477,7 +479,7 @@ export function createDashboardControlTool(
 ): WowTool {
   return {
     name: 'dashboard_control',
-    title: 'Control Dashboard',
+    title: toolTitleOf(VIEW_TOOL_TITLES, 'dashboard_control', deps),
     description: deps.allowDraftEdit
       ? 'Control dashboard tabs, global filters (respecting fixed/held locks), time grouping, cross-filtering, refreshes, and in-memory draft layout/panel authoring without persisting to storage.'
       : 'Read-only dashboard control for tabs, global filters (respecting fixed/held locks), time grouping, cross-filtering, refreshes, and opening panels in workbench.',

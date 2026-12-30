@@ -381,7 +381,7 @@ describe('composeWowTools unified locale (4a)', () => {
     expect(aggBProps.resolveLabels?.description).toContain('Optional:');
   });
 
-  it('preserves default locale behavior when neither top-level nor sub-option sets locale', () => {
+  it('speaks the language of the view engine tools in the client tools too, when no locale is given for them', () => {
     const registry = createViewToolRegistry();
     const tools = composeWowTools({
       viewEngine: {
@@ -403,9 +403,10 @@ describe('composeWowTools unified locale (4a)', () => {
     expect(tools.find(t => t.name === 'view_inspect')!.title).toBe(
       '查看当前视图',
     );
-    expect(tools.find(t => t.name === 'wow_query')!.title).toBe(
-      'Query Wow Data',
-    );
+    expect(tools.find(t => t.name === 'wow_query')!.title).toBe('查询业务数据');
+    const { resolveLabels } = tools.find(t => t.name === 'wow_aggregate')!
+      .parameters.properties as Record<string, { description?: string }>;
+    expect(resolveLabels?.description).toContain('可选');
   });
 });
 

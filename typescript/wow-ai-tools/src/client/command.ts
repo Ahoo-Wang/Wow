@@ -12,7 +12,11 @@
  */
 
 import { CommandClient } from '@ahoo-wang/wow-client';
-import { normalizeConfirmDecision } from '../core/approval.js';
+import {
+  normalizeConfirmDecision,
+  toolTitleOf,
+  type ToolTitleOptions,
+} from '../core/approval.js';
 import { toToolJsonValue } from '../core/budget.js';
 import { confirmationBodyBound } from '../core/confirmationContent.js';
 import {
@@ -48,6 +52,7 @@ import {
 import {
   buildCommandConfirmationPrompt,
   buildCommandUnavailablePrompt,
+  CLIENT_TOOL_TITLES,
   type ToolLocale,
 } from './titles.js';
 import type { WowCatalogAccessSubject, WowCommandPolicy } from './types.js';
@@ -73,11 +78,10 @@ interface PlannedCommand {
 export function createWowCommandTool(
   registry: ServiceRegistry,
   policy: WowCommandPolicy,
-  options?: {
+  options?: ToolTitleOptions & {
     readonly confirmationTtlMs?: number;
     readonly now?: () => number;
     readonly canAccess?: (subject: WowCatalogAccessSubject) => boolean;
-    readonly locale?: ToolLocale;
   },
 ): WowTool {
   const locale: ToolLocale = options?.locale ?? 'en';
@@ -129,7 +133,7 @@ export function createWowCommandTool(
 
   return defineConfirmedTool<ToolJsonObject, PlannedCommand, FrozenCommand>({
     name: 'wow_command_execute',
-    title: 'Execute Wow Command',
+    title: toolTitleOf(CLIENT_TOOL_TITLES, 'wow_command_execute', options),
     description:
       'Execute an allowlisted Wow domain command via CommandClient.wait (or open and prefill its host form when preferForm is enabled) with explicit user confirmation.',
     domain: 'wow',

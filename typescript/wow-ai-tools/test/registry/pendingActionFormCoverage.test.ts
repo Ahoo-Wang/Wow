@@ -16,8 +16,8 @@ import {
   buildPendingFormSnapshot,
   createPendingActionHandle,
   type PendingActionHandleRefs,
-  type PendingSubmitWaiter,
 } from '../../src/registry/pendingActionForm.js';
+import type { PendingSubmitWaiter } from '../../src/registry/pendingSubmit.js';
 import type {
   PendingAction,
   RecordActionsController,

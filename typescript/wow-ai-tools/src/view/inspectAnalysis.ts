@@ -164,7 +164,8 @@ function cutPeriodsOf(
  * In what an analysis's answer is not whole or not exact, for a summary that
  * lists no columns: that a group it lacks may have been left out
  * ({@link GROUPS_HIDDEN}), the estimated metrics by alias, and each date's
- * period still under way or cut short, or that the periods are withheld.
+ * period still under way or cut short, or that the periods are withheld. A
+ * withheld column is not named.
  */
 export function analysisMarks(
   view: AnalysisProjection,
@@ -172,7 +173,10 @@ export function analysisMarks(
   answer: BoardAnswer | undefined,
 ): ToolJsonObject {
   const approximate = view.columns
-    .filter(column => isEstimated(column, view.approximate))
+    .filter(
+      column =>
+        isEstimated(column, view.approximate) && !withholdsAlias(column.alias),
+    )
     .map(column => column.alias);
   const unfinished = view.columns.flatMap(column => {
     const key = unfinishedOf(column, withholdsAlias);
@@ -201,13 +205,25 @@ export function analysisMarks(
   });
 }
 
-function collectAnalysisWarnings(params: {
-  readonly queryStatus: 'idle' | 'loading' | 'success' | 'error';
-  readonly queryErrorCode?: string;
-  readonly draftIssueCount: number;
-  readonly drawnIssueCount: number;
-  readonly rowLimit: number;
-  readonly resultView: {
+/** The issues an analysis's answer has of its own, as a tool lists them. */
+export function analysisIssuesShown(
+  issues: ReturnType<typeof drawnResultIssues>,
+): ToolJsonObject[] {
+  return issues.map(found =>
+    toToolJsonObject({
+      severity: found.severity,
+      code: found.code,
+      message: found.code,
+    }),
+  );
+}
+
+/**
+ * What an analysis's answer is told with (internal): where it is not whole or
+ * is estimated. `changedBy` says how the question is put again.
+ */
+export function answerWarnings(
+  view: {
     readonly rows: readonly unknown[];
     readonly truncated: boolean;
     readonly atLimit?: number;
@@ -217,7 +233,56 @@ function collectAnalysisWarnings(params: {
       readonly function?: string;
     }[];
     readonly approximate?: readonly string[];
-  } | null;
+  },
+  options: {
+    readonly changedBy: string;
+    /** How many of the rows the tool shows, where it shows them. */
+    readonly rowLimit?: number;
+    readonly arePeriodsWithheld?: boolean;
+  },
+): string[] {
+  const { changedBy, rowLimit, arePeriodsWithheld } = options;
+  const warnings: string[] = [];
+  if (view.atLimit != null) {
+    // Told only at the ceiling, where one group more cannot be asked for.
+    warnings.push(
+      `Analysis result reached the group limit (${view.atLimit} groups); there may be more groups, so do not call it complete. Narrow filters or add a top/having clause ${changedBy} to be sure.`,
+    );
+  } else if (view.truncated) {
+    warnings.push(
+      `Analysis result groups were truncated by the backend; narrow filters or adjust limit/sort ${changedBy}.`,
+    );
+  } else if (rowLimit !== undefined && view.rows.length > rowLimit) {
+    warnings.push(
+      `Returned analysis rows were capped at rowLimit (${rowLimit} of ${view.rows.length}). Pass a higher rowLimit (up to 50) to inspect more buckets.`,
+    );
+  }
+  if (view.columns.some(column => isEstimated(column, view.approximate))) {
+    warnings.push('One or more analysis metric columns are approximate.');
+  }
+  if (view.hidesGroups) warnings.push(GROUPS_HIDDEN);
+  if (arePeriodsWithheld) warnings.push(PERIODS_WITHHELD);
+  return warnings;
+}
+
+/** That an answer has `count` issues of its own, listed in it as `listedAs`. */
+export function resultIssueWarnings(
+  kind: 'Analysis' | 'Record',
+  count: number,
+  listedAs: 'resultIssues' | 'result.resultIssues',
+): string[] {
+  return count > 0
+    ? [`${kind} result reported ${count} issue(s) (see ${listedAs}).`]
+    : [];
+}
+
+function collectAnalysisWarnings(params: {
+  readonly queryStatus: 'idle' | 'loading' | 'success' | 'error';
+  readonly queryErrorCode?: string;
+  readonly draftIssueCount: number;
+  readonly drawnIssueCount: number;
+  readonly rowLimit: number;
+  readonly resultView: Parameters<typeof answerWarnings>[0] | null;
   readonly arePeriodsWithheld: boolean;
   readonly redactedResult?: {
     readonly rows: readonly ToolJsonObject[];
@@ -236,36 +301,26 @@ function collectAnalysisWarnings(params: {
     );
   }
   if (params.resultView) {
-    if (params.resultView.atLimit != null) {
-      warnings.push(
-        `Analysis result hit the group limit (${params.resultView.atLimit} groups); remaining groups were truncated. Narrow filters, add a top/having clause, or increase limit via view_query.`,
-      );
-    } else if (params.resultView.truncated) {
-      warnings.push(
-        'Analysis result groups were truncated by the backend; narrow filters or adjust limit/sort via view_query.',
-      );
-    } else if (params.resultView.rows.length > params.rowLimit) {
-      warnings.push(
-        `Returned analysis rows were capped at rowLimit (${params.rowLimit} of ${params.resultView.rows.length}). Pass a higher rowLimit (up to 50) to inspect more buckets.`,
-      );
-    }
-    const { approximate } = params.resultView;
-    if (params.resultView.columns.some(col => isEstimated(col, approximate))) {
-      warnings.push('One or more analysis metric columns are approximate.');
-    }
-    if (params.resultView.hidesGroups) warnings.push(GROUPS_HIDDEN);
-    if (params.arePeriodsWithheld) warnings.push(PERIODS_WITHHELD);
+    warnings.push(
+      ...answerWarnings(params.resultView, {
+        changedBy: 'via view_query',
+        rowLimit: params.rowLimit,
+        arePeriodsWithheld: params.arePeriodsWithheld,
+      }),
+    );
   }
   if (params.draftIssueCount > 0) {
     warnings.push(
       `Draft analysis configuration has ${params.draftIssueCount} validation issue(s) (see question.issues); fix them via view_query.`,
     );
   }
-  if (params.drawnIssueCount > 0) {
-    warnings.push(
-      `Analysis result reported ${params.drawnIssueCount} issue(s) (see result.resultIssues).`,
-    );
-  }
+  warnings.push(
+    ...resultIssueWarnings(
+      'Analysis',
+      params.drawnIssueCount,
+      'result.resultIssues',
+    ),
+  );
   if (
     params.redactedResult &&
     (containsMarkerValue(params.redactedResult.rows, REDACTED_VALUE) ||
@@ -453,13 +508,7 @@ export function buildAnalysisInspect({
                 projected.withholdsAlias,
               )
             : null,
-          resultIssues: drawnIssues.map(found =>
-            toToolJsonObject({
-              severity: found.severity,
-              code: found.code,
-              message: found.code,
-            }),
-          ),
+          resultIssues: analysisIssuesShown(drawnIssues),
           rows: resultView.rows
             .slice(0, rowLimit)
             .map(row =>

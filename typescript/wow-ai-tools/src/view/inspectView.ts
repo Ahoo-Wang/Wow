@@ -11,6 +11,7 @@
  * limitations under the License.
  */
 
+import { toolTitleOf, type ToolTitleOptions } from '../core/approval.js';
 import type {
   ToolJsonObject,
   ToolSchemaObject,
@@ -28,6 +29,7 @@ import type {
   RecordViewRuntime,
   ViewRuntime,
 } from '@ahoo-wang/wow-view-engine';
+import { VIEW_TOOL_TITLES } from './titles.js';
 import type { SurfaceRegistrationEntry, ViewToolRegistry } from './types.js';
 import type { ViewInspectBase } from './inspectTypes.js';
 import { applyOutputBudget, DEFAULT_MAX_OUTPUT_BYTES } from '../core/budget.js';
@@ -124,7 +126,7 @@ const VIEW_INSPECT_SCHEMA: ToolSchemaObject = {
   },
 };
 
-export interface InspectViewDeps {
+export interface InspectViewDeps extends ToolTitleOptions {
   readonly registry: ViewToolRegistry;
   readonly textWords?: TextWords;
   readonly maxOutputBytes?: number;
@@ -282,7 +284,7 @@ export function createViewInspectTool(deps: InspectViewDeps): WowTool {
 
   return {
     name: 'view_inspect',
-    title: 'Inspect Active View',
+    title: toolTitleOf(VIEW_TOOL_TITLES, 'view_inspect', deps),
     description:
       'Inspect the active record table/cards/kanban, analysis chart/table, or dashboard (and optionally a specific dashboard panelId). Omitting targetId and panelId safely probes current page state (returns ok: true with hasActiveSurface: false when no view surface is registered). Returns schema, filters, paging, rows, structured chart insights, and action disabledReason within a 24 KB budget.',
     domain: 'view',

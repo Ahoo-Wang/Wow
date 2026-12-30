@@ -195,7 +195,6 @@ describe('wow-client tools self-audit hardening', () => {
         undefined,
         undefined,
         [{ type: 'count', alias: 'c' }],
-        undefined,
         [{ field: '' }],
       ).ok,
     ).toBe(false);

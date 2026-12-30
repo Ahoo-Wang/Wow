@@ -11,6 +11,7 @@
  * limitations under the License.
  */
 
+import { toolTitleOf } from '../core/approval.js';
 import type {
   ToolCallContext,
   ToolConfirmationPrompt,
@@ -43,11 +44,13 @@ import {
   toToolJsonObject,
 } from './text.js';
 import { collectLoadedRows } from './actionInput.js';
+import { surfaceCallerOf } from './caller.js';
 import type { WorkbenchActionRunResult } from './types.js';
 import {
   buildActionUnavailableConfirmationPrompt,
   buildViewActionConfirmationPrompt,
   type ToolLocale,
+  VIEW_TOOL_TITLES,
 } from './titles.js';
 
 const VIEW_RUN_ACTION_SCHEMA: ToolSchemaObject = {
@@ -362,7 +365,7 @@ export function createViewRunActionTool(deps: RunActionDeps): WowTool {
     FrozenActionSnapshot
   >({
     name: 'view_run_action',
-    title: 'Run Record Action',
+    title: toolTitleOf(VIEW_TOOL_TITLES, 'view_run_action', deps),
     description:
       'Invoke a whitelisted record action (global, row, detail, bulk, or kanban lane move) after explicit user confirmation. Enforces actionPolicy whitelists, blocks danger actions by default, caps bulk count, and verifies target rows against stale confirmations.',
     domain: 'view',
@@ -404,10 +407,7 @@ export function createViewRunActionTool(deps: RunActionDeps): WowTool {
       ...(plan.moveToLane !== undefined ? { moveToLane: plan.moveToLane } : {}),
       ...(plan.choice !== undefined ? { choice: plan.choice.value } : {}),
     }),
-    callerEpochOf: plan =>
-      typeof plan.binding.engine.callerEpoch === 'number'
-        ? plan.binding.engine.callerEpoch
-        : undefined,
+    callerOf: args => surfaceCallerOf(deps.registry, args.targetId, ['record']),
     prompt: plan => buildActionConfirmationPrompt(plan, locale),
     unavailablePrompt: reason =>
       buildActionUnavailableConfirmationPrompt(locale, reason),

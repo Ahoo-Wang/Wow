@@ -11,6 +11,7 @@
  * limitations under the License.
  */
 
+import { toolTitleOf, type ToolTitleOptions } from '../core/approval.js';
 import {
   visibleText,
   type ToolConfirmationLine,
@@ -35,8 +36,9 @@ import {
   type BuiltExport,
 } from './exportFile.js';
 import type { TextWords } from '@ahoo-wang/wow-view-engine/spi';
+import { surfaceCallerOf } from './caller.js';
 import { buildTextResolver } from './text.js';
-import type { ToolLocale } from './titles.js';
+import { type ToolLocale, VIEW_TOOL_TITLES } from './titles.js';
 import type {
   ExportCsvHandler,
   ExportCsvPayload,
@@ -71,15 +73,16 @@ const VIEW_EXPORT_SCHEMA: ToolSchemaObject = {
   },
 };
 
-export interface ExportViewDeps {
+export interface ExportViewDeps extends ToolTitleOptions {
   readonly registry: ViewToolRegistry;
   readonly onExportCsv: ExportCsvHandler;
-  readonly locale: ToolLocale;
   readonly textWords?: TextWords;
 }
 
+/** The file the user was shown, and what the answer about it warns of. */
 interface ShownExport {
   readonly payload: ExportCsvPayload;
+  readonly warnings: readonly string[];
 }
 
 /** The export a call is about to hand over, as built from its arguments. */
@@ -108,7 +111,7 @@ async function buildFor(
     },
     resolver,
     signal,
-    deps.locale,
+    deps.locale ?? 'en',
     'user',
   );
 }
@@ -129,7 +132,11 @@ function linesOf(
         ? zh
           ? '（结果已截断）'
           : ' (the result is truncated)'
-        : '';
+        : built.atLimit !== undefined
+          ? zh
+            ? `（已达到 ${built.atLimit} 个分组的上限，可能还有更多）`
+            : ` (reached the limit of ${built.atLimit} groups; there may be more)`
+          : '';
   const changed = built.changed
     ? zh
       ? '（导出过程中记录发生变化，可能缺少部分记录）'
@@ -159,6 +166,16 @@ function linesOf(
             : `${rows} (selected)`
           : `${rows}${capped}${changed}`,
     },
+    ...(built.hidesGroups
+      ? [
+          {
+            label: zh ? '未包含' : 'Not in the file',
+            value: zh
+              ? '数据源隐去的、记录过少的分组'
+              : 'groups with too few records, which the source leaves out',
+          },
+        ]
+      : []),
     {
       label: zh
         ? `列（${built.header.length}）`
@@ -199,11 +216,6 @@ function unavailablePrompt(
   };
 }
 
-interface BuiltExportPlan {
-  readonly built: BuiltExport;
-  readonly callerEpoch?: number;
-}
-
 /**
  * Creates `view_export`, which hands a view's rows to the host's
  * `onExportCsv` as a CSV file only after the user approved a prompt that
@@ -211,18 +223,10 @@ interface BuiltExportPlan {
  * the file name; it hands over exactly the file built for that prompt.
  */
 export function createViewExportTool(deps: ExportViewDeps): WowTool {
-  const callerEpochFor = (args: ToolJsonObject): number | undefined => {
-    const targetId =
-      typeof args.targetId === 'string' ? args.targetId : undefined;
-    const resolved = resolveSurfaceOrError(deps.registry, targetId);
-    if (!resolved.ok) return undefined;
-    const epoch = resolved.entry.binding.engine.callerEpoch;
-    return typeof epoch === 'number' ? epoch : undefined;
-  };
-
-  return defineConfirmedTool<ToolJsonObject, BuiltExportPlan, ShownExport>({
+  const locale: ToolLocale = deps.locale ?? 'en';
+  return defineConfirmedTool<ToolJsonObject, BuiltExport, ShownExport>({
     name: 'view_export',
-    title: 'Export View Data',
+    title: toolTitleOf(VIEW_TOOL_TITLES, 'view_export', deps),
     description:
       'Export the rows of a record or analysis view (or a dashboard data panel) as a CSV file handed to the application, after the user approves a prompt showing the view, filters, row count, columns and file name. Cells are formula-neutralized and sensitive fields redacted. Use view_explore(action: "export_csv") for a preview without a file.',
     domain: 'view',
@@ -279,7 +283,7 @@ export function createViewExportTool(deps: ExportViewDeps): WowTool {
       }
       return { allowed: true };
     },
-    plan: async (args, ctx): Promise<ConfirmedPlanOutcome<BuiltExportPlan>> => {
+    plan: async (args, ctx): Promise<ConfirmedPlanOutcome<BuiltExport>> => {
       const built = await buildFor(deps, args, ctx.signal);
       if (!isBuiltExport(built)) {
         return {
@@ -291,21 +295,16 @@ export function createViewExportTool(deps: ExportViewDeps): WowTool {
               : 'Nothing to export.',
         };
       }
-      const callerEpoch = callerEpochFor(args);
-      return {
-        ok: true,
-        plan: {
-          built,
-          ...(callerEpoch !== undefined ? { callerEpoch } : {}),
-        },
-      };
+      return { ok: true, plan: built };
     },
-    freeze: plan => ({ payload: exportPayloadOf(plan.built) }),
-    callerEpochOf: plan => plan.callerEpoch,
-    liveCallerEpoch: callerEpochFor,
-    prompt: plan => promptOf(plan.built, deps.locale),
-    unavailablePrompt: reason => unavailablePrompt(reason, deps.locale),
+    freeze: built => ({
+      payload: exportPayloadOf(built),
+      warnings: built.warnings,
+    }),
+    callerOf: args => surfaceCallerOf(deps.registry, args.targetId),
+    prompt: built => promptOf(built, locale),
+    unavailablePrompt: reason => unavailablePrompt(reason, locale),
     execute: (_args, _ctx, _plan, frozen) =>
-      deliverExport(frozen.payload, deps.onExportCsv),
+      deliverExport(frozen.payload, frozen.warnings, deps.onExportCsv),
   });
 }

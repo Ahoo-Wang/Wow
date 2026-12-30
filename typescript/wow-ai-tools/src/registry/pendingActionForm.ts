@@ -28,38 +28,7 @@ import type {
   FormSubmitResult,
   FormToolHandle,
 } from '../view/types.js';
-
-export interface PendingSubmitWaiter {
-  readonly prevOutcome: RecordActionsController['outcome'];
-  readonly prevReturned: PendingAction['returned'];
-  sawRunning: boolean;
-  readonly resolve: (result: FormSubmitResult) => void;
-  readonly cleanupAbort: () => void;
-}
-
-/**
- * What a submission nobody waits for any more answers. A waiter is there from
- * the moment the run starts, so what it sent is under way.
- */
-function unanswered(why: string): FormSubmitResult {
-  return {
-    ok: false,
-    code: 'outcome_unknown',
-    message: `${why} after the submission was sent: whether it took is unknown.`,
-  };
-}
-
-/** Settles the waiter, if there is one, of a submission nobody waits for any more. */
-export function abandonSubmitWaiter(
-  waiterRef: { current: PendingSubmitWaiter | null },
-  why: string,
-): void {
-  const waiter = waiterRef.current;
-  if (!waiter) return;
-  waiterRef.current = null;
-  waiter.cleanupAbort();
-  waiter.resolve(unanswered(why));
-}
+import { unanswered, type PendingSubmitWaiter } from './pendingSubmit.js';
 
 export interface PendingActionHandleRefs {
   readonly controllerRef: { readonly current: RecordActionsController | null };
@@ -460,6 +429,7 @@ export function createPendingActionHandle(
         refs.waiterRef.current = {
           prevOutcome: current.outcome,
           prevReturned: activePending.returned,
+          sentKeys: activePending.able,
           sawRunning: false,
           resolve,
           cleanupAbort: () => signal.removeEventListener('abort', onAbort),
@@ -468,111 +438,4 @@ export function createPendingActionHandle(
       });
     },
   };
-}
-
-/** What a run came to, told whole: no record is left out of what it lists. */
-function resultOf(
-  outcome: NonNullable<RecordActionsController['outcome']>,
-): FormSubmitResult {
-  const { succeeded, failed, refused, unknown, skipped } = outcome;
-  const reasonsOf = (records: typeof failed) =>
-    records.map(({ key, reason }) => ({ key, reason }));
-  const data = {
-    doneCount: succeeded.length,
-    doneKeys: [...succeeded],
-    ...(failed.length > 0 ? { failed: reasonsOf(failed) } : {}),
-    ...(refused.length > 0 ? { refused: reasonsOf(refused) } : {}),
-    ...(unknown.length > 0 ? { unknown: reasonsOf(unknown) } : {}),
-    ...(skipped.length > 0 ? { notStarted: [...skipped] } : {}),
-  };
-  if (unknown.length > 0)
-    return {
-      ok: false,
-      code: 'outcome_unknown',
-      message: unknown[0].reason,
-      data,
-    };
-  if (skipped.length > 0)
-    return {
-      ok: false,
-      code: 'aborted',
-      message: `Action run was stopped: done for ${succeeded.length} record(s), not started for ${skipped.length}.`,
-      data,
-    };
-  const [first] = [...failed, ...refused];
-  if (first !== undefined)
-    return {
-      ok: false,
-      code: 'failed',
-      message: first.reason || 'Action execution failed.',
-      data,
-    };
-  return {
-    ok: true,
-    message: `Completed for ${succeeded.length} record(s).`,
-    data,
-  };
-}
-
-/**
- * Settles an active {@link PendingSubmitWaiter} when a
- * {@link RecordActionsController}'s `running`, `outcome`, or `pending.returned`
- * state transitions. Used by `ViewToolRegistry.syncActionController`.
- */
-export function settlePendingSubmitWaiter(
-  waiterRef: { current: PendingSubmitWaiter | null },
-  controller: RecordActionsController | null,
-  hasOpenForm: boolean,
-): void {
-  const waiter = waiterRef.current;
-  if (!waiter) return;
-  const running = controller?.running ?? null;
-  if (running !== null) {
-    waiter.sawRunning = true;
-    return;
-  }
-  const pending = controller?.pending ?? null;
-  const outcome = controller?.outcome ?? null;
-  const returned = pending?.returned;
-
-  const returnedChanged =
-    returned !== undefined && returned !== waiter.prevReturned;
-  const outcomeChanged = outcome !== null && outcome !== waiter.prevOutcome;
-
-  if (returnedChanged && pending) {
-    waiterRef.current = null;
-    waiter.cleanupAbort();
-    waiter.resolve({
-      ok: false,
-      code: 'validation_failed',
-      message:
-        returned.reason ??
-        Object.values(pending.invalid)[0] ??
-        'Action input was refused.',
-      fieldErrors: pending.invalid,
-      ...(returned.reason ? { formErrors: [returned.reason] } : {}),
-    });
-    return;
-  }
-
-  if (outcomeChanged) {
-    waiterRef.current = null;
-    waiter.cleanupAbort();
-    waiter.resolve(resultOf(outcome));
-    return;
-  }
-
-  if (waiter.sawRunning) {
-    abandonSubmitWaiter(waiterRef, 'The run ended without an outcome');
-    return;
-  }
-  if (!hasOpenForm) {
-    waiterRef.current = null;
-    waiter.cleanupAbort();
-    waiter.resolve({
-      ok: false,
-      code: 'rejected',
-      message: 'Action dialog closed before completing.',
-    });
-  }
 }

@@ -25,12 +25,12 @@ import type {
   ToolHostContext,
   ViewToolRegistry,
 } from '../view/types.js';
+import { createPendingActionHandle } from './pendingActionForm.js';
 import {
-  createPendingActionHandle,
   abandonSubmitWaiter,
   settlePendingSubmitWaiter,
   type PendingSubmitWaiter,
-} from './pendingActionForm.js';
+} from './pendingSubmit.js';
 
 const ROLE_WEIGHT: Record<SurfaceRole, number> = {
   modal: 3,

@@ -13,6 +13,7 @@
 
 import { describe, expect, it, vi } from 'vitest';
 import {
+  type CallerMark,
   defineConfirmedTool,
   type ConfirmedPlanOutcome,
   type ConfirmedToolSpec,
@@ -30,7 +31,7 @@ function ctx(overrides: Partial<ToolCallContext> = {}): ToolCallContext {
 }
 
 describe('defineConfirmedTool', () => {
-  it('runs precheck, confirmation, anti-TOCTOU verification, callerEpoch check, and execute', async () => {
+  it('runs precheck, confirmation, anti-TOCTOU verification, caller check, and execute', async () => {
     let clock = 1000;
     let liveVersion = 'v1';
     let epoch = 0;
@@ -83,7 +84,7 @@ describe('defineConfirmedTool', () => {
         return { ok: true, plan: { id: args.id, version: liveVersion } };
       },
       freeze: plan => ({ ...plan }),
-      callerEpochOf: () => epoch,
+      callerOf: () => ({ source: spec, epoch }),
       prompt: plan => ({ title: `Write ${plan.id}`, lines: [] }),
       unavailablePrompt: reason => ({
         title: `Unavailable: ${reason}`,
@@ -181,7 +182,7 @@ describe('defineConfirmedTool', () => {
       message: 'changed snapshot',
     });
 
-    // callerEpoch change -> stale_confirmation
+    // Another caller -> stale_confirmation
     await tool.confirmation!({ id: 'a' }, ctx({ callId: 'c3' }));
     epoch = 1;
     expect(
@@ -261,8 +262,9 @@ describe('defineConfirmedTool', () => {
     ).toEqual({ ok: true, ran: 'same-effect@v2' });
   });
 
-  it('supports replanOnExecute: false with liveCallerEpoch invalidation and fallback discard', async () => {
+  it('supports replanOnExecute: false with invalidation when the caller changes and fallback discard', async () => {
     let epoch = 0;
+    const source = {};
     const tool = defineConfirmedTool<ToolJsonObject, string, string>({
       name: 'frozen_export',
       title: 'Frozen Export',
@@ -278,8 +280,7 @@ describe('defineConfirmedTool', () => {
       staleHint: 're-export',
       plan: () => ({ ok: true, plan: 'csv-data' }),
       freeze: plan => plan,
-      callerEpochOf: () => epoch,
-      liveCallerEpoch: () => epoch,
+      callerOf: () => ({ source, epoch }),
       prompt: () => ({ title: 'Export', lines: [] }),
       unavailablePrompt: reason => ({ title: reason, lines: [] }),
       execute: (_args, _ctx, _plan, frozen) => ({ ok: true, data: frozen }),
@@ -309,4 +310,135 @@ describe('defineConfirmedTool', () => {
       message: 'missing export',
     });
   });
+
+  describe.each([true, false])(
+    'whose call it is, where the plan is made again on execute: %s',
+    replans => {
+      const ENGINE = {};
+      /** A tool that writes for `caller()`, whose plan runs `planning` as it reads. */
+      function writer(
+        callerOf: (() => CallerMark | null | undefined) | undefined,
+        planning: () => void = () => {},
+      ) {
+        const executed = vi.fn(() => ({ ok: true }));
+        const tool = defineConfirmedTool<ToolJsonObject, string>({
+          name: 'write',
+          title: 'Write',
+          description: 'Writes.',
+          domain: 'view',
+          risk: 'confirm',
+          parameters: { type: 'object', properties: {} },
+          abortedMessage: 'aborted',
+          staleMissingMessage: 'not shown',
+          staleChangedMessage: 'changed',
+          staleHint: 'ask again',
+          plan: async () => {
+            await Promise.resolve();
+            planning();
+            return { ok: true, plan: 'data of the caller' };
+          },
+          freeze: plan => plan,
+          ...(callerOf === undefined ? {} : { callerOf }),
+          prompt: plan => ({
+            title: 'Write?',
+            lines: [{ label: 'What', value: plan }],
+          }),
+          unavailablePrompt: reason => ({ title: reason, lines: [] }),
+          execute: executed,
+          ...(replans
+            ? { matches: (frozen, plan) => frozen === plan }
+            : { replanOnExecute: false }),
+        });
+        return {
+          executed,
+          confirm: () => tool.confirmation!({}, ctx({ callId: 'w' })),
+          run: () =>
+            tool.execute({}, ctx({ callId: 'w', confirmedAt: Date.now() })),
+        };
+      }
+
+      it('keeps nothing to approve when the caller changes while the plan is made', async () => {
+        let epoch = 0;
+        const { executed, confirm, run } = writer(
+          () => ({ source: ENGINE, epoch }),
+          () => {
+            epoch += 1;
+          },
+        );
+        const prompt = await confirm();
+        expect(prompt.title).toContain('signed in changed');
+        expect(JSON.stringify(prompt)).not.toContain('data of the caller');
+        expect(await run()).toMatchObject({
+          code: 'stale_confirmation',
+          message: 'not shown',
+        });
+        expect(executed).not.toHaveBeenCalled();
+      });
+
+      it('drops what an earlier caller was shown for the same call', async () => {
+        let epoch = 0;
+        let changes = false;
+        const { executed, confirm, run } = writer(
+          () => ({ source: ENGINE, epoch }),
+          () => {
+            if (changes) epoch += 1;
+          },
+        );
+        expect((await confirm()).title).toBe('Write?');
+        changes = true;
+        await confirm();
+        changes = false;
+        epoch = 0;
+        expect(await run()).toMatchObject({
+          code: 'stale_confirmation',
+          message: 'not shown',
+        });
+        expect(executed).not.toHaveBeenCalled();
+      });
+
+      it('refuses a caller that could not be read when it was shown, also if it can be now', async () => {
+        let caller: CallerMark | undefined = undefined;
+        const { executed, confirm, run } = writer(() => caller);
+        expect((await confirm()).title).toContain('could not be read');
+        caller = { source: ENGINE, epoch: 0 };
+        expect(await run()).toMatchObject({ code: 'stale_confirmation' });
+        expect(executed).not.toHaveBeenCalled();
+      });
+
+      it('refuses a caller that can no longer be read', async () => {
+        let caller: CallerMark | undefined = { source: ENGINE, epoch: 0 };
+        const { executed, confirm, run } = writer(() => caller);
+        expect((await confirm()).title).toBe('Write?');
+        caller = undefined;
+        expect(await run()).toMatchObject({
+          code: 'stale_confirmation',
+          message: 'changed',
+        });
+        expect(executed).not.toHaveBeenCalled();
+      });
+
+      it('takes another source for another caller, whatever its count says', async () => {
+        let source = {};
+        const { executed, confirm, run } = writer(() => ({ source, epoch: 0 }));
+        await confirm();
+        source = {};
+        expect(await run()).toMatchObject({
+          code: 'stale_confirmation',
+          message: 'changed',
+        });
+        expect(executed).not.toHaveBeenCalled();
+      });
+
+      it.each<[string, (() => CallerMark | null) | undefined]>([
+        ['the same caller', () => ({ source: ENGINE, epoch: 3 })],
+        ['a host with nothing to tell callers by', () => null],
+        ['a tool that is not held to a caller', undefined],
+      ])('runs for %s', async (_who, callerOf) => {
+        const { executed, confirm, run } = writer(callerOf);
+        expect((await confirm()).title).toBe('Write?');
+        expect(await run()).toEqual({ ok: true });
+        expect(executed).toHaveBeenCalledTimes(1);
+      });
+    },
+  );
 });

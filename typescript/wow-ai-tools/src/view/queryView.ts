@@ -11,10 +11,12 @@
  * limitations under the License.
  */
 
+import { toolTitleOf, type ToolTitleOptions } from '../core/approval.js';
 import type { ToolSchemaObject, WowTool } from '../core/contract.js';
 import { CHART_TYPES, type TextWords } from '@ahoo-wang/wow-view-engine/spi';
 import { FilterOperators } from './wire.js';
 import type { DataViewConfig } from '@ahoo-wang/wow-view-engine';
+import { VIEW_TOOL_TITLES } from './titles.js';
 import type {
   AnalysisSurfaceBinding,
   RecordSurfaceBinding,
@@ -243,7 +245,7 @@ const VIEW_QUERY_SCHEMA: ToolSchemaObject = {
   },
 };
 
-export interface QueryViewDeps {
+export interface QueryViewDeps extends ToolTitleOptions {
   readonly registry: ViewToolRegistry;
   readonly textWords?: TextWords;
 }
@@ -252,7 +254,7 @@ export interface QueryViewDeps {
 export function createViewQueryTool(deps: QueryViewDeps): WowTool {
   return {
     name: 'view_query',
-    title: 'Query & Configure Active View',
+    title: toolTitleOf(VIEW_TOOL_TITLES, 'view_query', deps),
     description:
       'Filter, search, sort, page, switch presets/layouts/columns/summaries/selection/detail on record views, or configure elements/groups/metrics/having/top/charts on analysis views. Validates via validateDataConfig before applying and never alters host scopeFilter.',
     domain: 'view',

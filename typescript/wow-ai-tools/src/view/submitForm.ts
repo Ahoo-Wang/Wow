@@ -11,6 +11,7 @@
  * limitations under the License.
  */
 
+import { toolTitleOf, type ToolTitleOptions } from '../core/approval.js';
 import type {
   ToolJsonObject,
   ToolJsonValue,
@@ -33,12 +34,13 @@ import {
   type BudgetShrinkStep,
   DEFAULT_MAX_OUTPUT_BYTES,
 } from '../core/budget.js';
+import { callerMarkOf } from './caller.js';
 import { isSensitiveFieldOnForm, redactSensitiveValues } from './redact.js';
 import { sentOf, shownSubmit } from './submitFormShown.js';
+import { submitHintOf } from './submitHints.js';
 import {
   ABORTED_HINT,
   buildTextResolver,
-  CHECK_UNKNOWN_HINT,
   formatBoundedList,
   resolveJsonText,
   resolveText,
@@ -50,6 +52,7 @@ import {
   buildFormSubmitConfirmationPrompt,
   buildFormUnavailableConfirmationPrompt,
   type ToolLocale,
+  VIEW_TOOL_TITLES,
 } from './titles.js';
 
 const FORM_SUBMIT_SCHEMA: ToolSchemaObject = {
@@ -68,11 +71,10 @@ const FORM_SUBMIT_SCHEMA: ToolSchemaObject = {
   },
 };
 
-export interface SubmitFormDeps {
+export interface SubmitFormDeps extends ToolTitleOptions {
   readonly registry: ViewToolRegistry;
   readonly policy: FormSubmitPolicy;
   readonly now?: () => number;
-  readonly locale?: ToolLocale;
   readonly maxOutputBytes?: number;
 }
 
@@ -101,27 +103,6 @@ type GateResult =
       readonly hint: string;
       readonly extra?: Readonly<Record<string, unknown>>;
     };
-
-const SUBMIT_RESULT_HINTS: Readonly<Record<string, string>> = {
-  validation_failed:
-    'Fix invalid/missing fields with form_prefill (inspect schema via form_inspect), then retry form_submit.',
-  conflict:
-    'A version or state conflict occurred; refresh the underlying record/form via form_inspect before retrying.',
-  forbidden:
-    'Submission was forbidden; do not retry the same call and inform the user.',
-  not_found:
-    'Target resource or form no longer exists; re-inspect active surfaces/forms first.',
-  rejected:
-    'Domain command was rejected; review the error message and adjust fields via form_prefill or inform the user.',
-  aborted: 'Submission was cancelled; only retry if the user asks again.',
-  outcome_unknown: CHECK_UNKNOWN_HINT,
-  failed:
-    'Submission failed; review the error message and form state via form_inspect before retrying.',
-};
-
-/** For a run that was stopped with some of its records done. */
-const STOPPED_PART_WAY_HINT =
-  'The run was stopped part way: "data" lists the records it was done for (doneKeys), the ones that failed, and the ones it was not started for (notStarted). Tell the user which; submit again only for the last, and only if the user asks.';
 
 function isFormWhitelisted(
   snap: FormSnapshot,
@@ -326,7 +307,7 @@ export function createFormSubmitTool(deps: SubmitFormDeps): WowTool {
     FrozenSubmitSnapshot
   >({
     name: 'form_submit',
-    title: 'Submit Active Form',
+    title: toolTitleOf(VIEW_TOOL_TITLES, 'form_submit', deps),
     description:
       'Submit the topmost open whitelisted form after explicit user confirmation. Enforces policy whitelists, blocks destructive and secret-bearing forms by default, validates before confirming, and rejects stale confirmation payloads.',
     domain: 'form',
@@ -497,10 +478,7 @@ export function createFormSubmitTool(deps: SubmitFormDeps): WowTool {
         };
       })();
     },
-    callerEpochOf: () => {
-      const epoch = deps.registry.getHostContext().engine?.callerEpoch;
-      return typeof epoch === 'number' ? epoch : undefined;
-    },
+    callerOf: () => callerMarkOf(deps.registry.getHostContext().engine),
     freeze: plan => ({
       formId: plan.shown.formId,
       sessionId: plan.shown.sessionId,
@@ -549,11 +527,7 @@ export function createFormSubmitTool(deps: SubmitFormDeps): WowTool {
                   ),
                 }
               : {}),
-            hint:
-              result.code === 'aborted' && result.data !== undefined
-                ? STOPPED_PART_WAY_HINT
-                : (SUBMIT_RESULT_HINTS[result.code] ??
-                  SUBMIT_RESULT_HINTS.failed),
+            hint: submitHintOf(result),
           },
         );
         return refused.data === undefined

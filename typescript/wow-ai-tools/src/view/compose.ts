@@ -51,6 +51,7 @@ import {
   resolveGroupLabelsForDefinition,
 } from './resolveLabels.js';
 import { buildTextResolver, isRecordObject, toToolJsonObject } from './text.js';
+import { resolveViewEngineToolLocale } from './titles.js';
 
 /**
  * Structured telemetry event emitted per tool invocation (re-exported from
@@ -93,7 +94,9 @@ export interface ComposeWowToolsOptions {
   /**
    * Optional shared locale propagated to both `viewEngine` (unless
    * `viewEngine.locale` is explicitly provided) and `wowClient` (unless
-   * `wowClient.locale` is explicitly provided).
+   * `wowClient.locale` is explicitly provided). When omitted, `wowClient`
+   * speaks the language of the `viewEngine` tools, as `viewEngine.locale` or
+   * their words tell it.
    */
   readonly locale?: 'zh-CN' | 'en';
   /**
@@ -452,16 +455,25 @@ export function composeWowToolsWith(
 
   let wowClientTools: readonly WowTool[] = [];
   if (hasWowClient && options.wowClient) {
+    // Both toolsets speak one language, also where only the words of the view
+    // engine's tools tell which.
+    const locale =
+      options.wowClient.locale ??
+      options.locale ??
+      (options.viewEngine === undefined
+        ? 'en'
+        : resolveViewEngineToolLocale(
+            options.viewEngine.locale,
+            options.viewEngine.textWords,
+            options.viewEngine.registry.getHostContext().textWords,
+          ));
     const wowClientOpts: CreateWowClientToolsOptions = {
       ...options.wowClient,
       ...(hasViewEngine ? { includeCatalogTool: false } : {}),
-      ...(options.wowClient.locale === undefined && options.locale !== undefined
-        ? { locale: options.locale }
-        : {}),
+      locale,
     };
     const rawClientTools = createWowClientTools(wowClientOpts);
     if (hasViewEngine && options.viewEngine) {
-      const aggregateLocale = wowClientOpts.locale ?? 'en';
       const viewEngineOpts = options.viewEngine;
       wowClientTools = rawClientTools.map(tool =>
         tool.name === 'wow_aggregate'
@@ -469,7 +481,7 @@ export function composeWowToolsWith(
               tool,
               viewEngineOpts,
               wowClientOpts,
-              aggregateLocale,
+              locale,
             )
           : tool,
       );

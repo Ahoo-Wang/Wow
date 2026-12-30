@@ -33,10 +33,7 @@ import { createFormPrefillTool } from './prefillForm.js';
 import { createViewQueryTool } from './queryView.js';
 import { createViewRunActionTool } from './runAction.js';
 import { createFormSubmitTool } from './submitForm.js';
-import {
-  localizeViewEngineTools,
-  resolveViewEngineToolLocale,
-} from './titles.js';
+import { resolveViewEngineToolLocale } from './titles.js';
 import { DATA_IS_DATA } from './text.js';
 
 /** The tools whose results carry records, labels or the application's text. */
@@ -78,11 +75,16 @@ export function createViewEngineTools(
   options: CreateViewEngineToolsOptions,
 ): readonly WowTool[] {
   const profile: ToolProfile = options.profile ?? 'operator';
-  const locale = resolveViewEngineToolLocale(
-    options.locale,
-    options.textWords,
-    options.registry.getHostContext().textWords,
-  );
+  // What every tool is made with.
+  const common = {
+    registry: options.registry,
+    locale: resolveViewEngineToolLocale(
+      options.locale,
+      options.textWords,
+      options.registry.getHostContext().textWords,
+    ),
+    toolTitles: options.toolTitles,
+  };
   const allowDraftEdit =
     options.allowDashboardDraftEdit ??
     (profile === 'analyst' || profile === 'full');
@@ -95,24 +97,24 @@ export function createViewEngineTools(
 
   const tools: WowTool[] = [
     createCatalogDiscoverTool({
-      registry: options.registry,
+      ...common,
       catalogProvider: options.catalogProvider,
       textWords: options.textWords,
       maxOutputBytes: options.maxOutputBytes,
     }),
     createFieldLookupValuesTool({
-      registry: options.registry,
+      ...common,
       textWords: options.textWords,
       maxOutputBytes: options.maxOutputBytes,
     }),
     createViewInspectTool({
-      registry: options.registry,
+      ...common,
       textWords: options.textWords,
       maxOutputBytes: options.maxOutputBytes,
       allowDashboardDraftEdit: allowDraftEdit,
     }),
     createViewQueryTool({
-      registry: options.registry,
+      ...common,
       textWords: options.textWords,
     }),
   ];
@@ -120,19 +122,17 @@ export function createViewEngineTools(
   if (profile !== 'readonly') {
     tools.push(
       createViewExploreTool({
-        registry: options.registry,
+        ...common,
         textWords: options.textWords,
         maxOutputBytes: options.maxOutputBytes,
         onExportCsv: options.onExportCsv,
-        locale,
       }),
     );
     if (options.onExportCsv) {
       tools.push(
         createViewExportTool({
-          registry: options.registry,
+          ...common,
           onExportCsv: options.onExportCsv,
-          locale,
           textWords: options.textWords,
         }),
       );
@@ -141,7 +141,7 @@ export function createViewEngineTools(
 
   tools.push(
     createDashboardControlTool({
-      registry: options.registry,
+      ...common,
       allowDraftEdit,
       allowSaveAsPersonal,
       textWords: options.textWords,
@@ -152,23 +152,20 @@ export function createViewEngineTools(
   if (profile === 'operator' || profile === 'full') {
     tools.push(
       createFormInspectTool({
-        registry: options.registry,
+        ...common,
         maxOutputBytes: options.maxOutputBytes,
       }),
-      createFormPrefillTool({
-        registry: options.registry,
-      }),
+      createFormPrefillTool(common),
     );
   }
 
   if (profile !== 'readonly' && options.viewManagePolicy?.enabled === true) {
     tools.push(
       createViewManageTool({
-        registry: options.registry,
+        ...common,
         policy: options.viewManagePolicy,
         textWords: options.textWords,
         now: options.now,
-        locale,
       }),
     );
   }
@@ -179,10 +176,9 @@ export function createViewEngineTools(
   ) {
     tools.push(
       createFormSubmitTool({
-        registry: options.registry,
+        ...common,
         policy: options.submitPolicy,
         now: options.now,
-        locale,
         maxOutputBytes: options.maxOutputBytes,
       }),
     );
@@ -194,23 +190,18 @@ export function createViewEngineTools(
   ) {
     tools.push(
       createViewRunActionTool({
-        registry: options.registry,
+        ...common,
         policy: options.actionPolicy,
         textWords: options.textWords,
         now: options.now,
-        locale,
       }),
     );
   }
 
-  return localizeViewEngineTools(
-    tools.map(tool =>
-      RETURNS_DATA.has(tool.name)
-        ? { ...tool, description: tool.description + DATA_IS_DATA }
-        : tool,
-    ),
-    locale,
-    options.toolTitles,
+  return tools.map(tool =>
+    RETURNS_DATA.has(tool.name)
+      ? { ...tool, description: tool.description + DATA_IS_DATA }
+      : tool,
   );
 }
 

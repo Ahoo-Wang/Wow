@@ -11,6 +11,7 @@
  * limitations under the License.
  */
 
+import { toolTitleOf, type ToolTitleOptions } from '../core/approval.js';
 import { toToolJsonValue } from '../core/budget.js';
 import type {
   ToolJsonObject,
@@ -23,6 +24,7 @@ import type {
 import { isNonBlankString, isPlainObject } from './fieldLookup.js';
 import { type ToolArgRule, validateToolArgs } from './schemaIssues.js';
 import { rejectForbiddenArgs, toolError } from './serviceRegistry.js';
+import { CLIENT_TOOL_TITLES } from './titles.js';
 
 const CATALOG_DISCOVER_PARAMETERS: ToolSchemaObject = {
   type: 'object',
@@ -107,10 +109,11 @@ const CATALOG_ARG_RULES: Readonly<Record<string, ToolArgRule>> = {
  */
 export function createCatalogDiscoverTool(
   provider: WowCatalogProvider,
+  options?: ToolTitleOptions,
 ): WowTool {
   return {
     name: 'catalog_discover',
-    title: 'Discover Wow Catalog',
+    title: toolTitleOf(CLIENT_TOOL_TITLES, 'catalog_discover', options),
     description:
       'Discover Wow contexts, aggregates, commands, datasets, custom service routes, query model descriptors, and command JSON Schemas.',
     domain: 'catalog',
