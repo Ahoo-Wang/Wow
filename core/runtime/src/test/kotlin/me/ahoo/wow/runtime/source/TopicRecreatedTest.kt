@@ -14,6 +14,9 @@
 package me.ahoo.wow.runtime.source
 
 import ch.qos.logback.classic.Level
+import io.mockk.every
+import io.mockk.mockk
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
@@ -25,7 +28,13 @@ import me.ahoo.test.asserts.assert
 import me.ahoo.wow.kernel.memory.InMemoryTopics
 import me.ahoo.wow.runtime.LoggedEvents
 import me.ahoo.wow.runtime.cluster.fastOptions
+import me.ahoo.wow.runtime.health.ComponentHealth
+import me.ahoo.wow.runtime.health.HealthOptions
+import me.ahoo.wow.runtime.health.HealthStatus
 import me.ahoo.wow.runtime.health.LoopReport
+import me.ahoo.wow.runtime.health.TopicsHealth
+import me.ahoo.wow.runtime.node.CommandTopics
+import me.ahoo.wow.runtime.node.ServiceNode
 import me.ahoo.wow.runtime.subscription.RetryOutcome
 import me.ahoo.wow.runtime.subscription.SubscriptionWorker
 import me.ahoo.wow.runtime.subscription.eventually
@@ -487,30 +496,125 @@ class TopicRecreatedTest : TopicSubscriptionsFixtures() {
     }
 
     @Test
-    fun `a node that cannot read the earlier incarnations' checkpoints reads the topic once it can judge them, and says so`(): Unit =
+    fun `a node that cannot read the earlier incarnations' checkpoints is joining until it can, then reads the topic`(): Unit =
         runBlocking {
-            val warnings = warningsOf<TopicSubscriptions>()
             val base = reading().group
             // The lease group's checkpoints cannot be read at first: the join waits until it can tell none of them is
-            // unadopted (#8064), then the report of the earlier incarnations fails, and the topic is read all the same.
+            // unadopted (#8064), then until it can tell which of its subscriptions read the topic before.
             val reads = AtomicInteger()
+            val entered = CompletableDeferred<Unit>()
+            val release = CompletableDeferred<Unit>()
             val failing = object : CheckpointStore by checkpoints {
-                override suspend fun listByIncarnation(group: LeaseGroup): Map<String, List<Checkpoint>> =
-                    if (group == base && reads.incrementAndGet() in setOf(1, 2, 4)) {
-                        throw IllegalStateException("The store is down.")
-                    } else {
-                        checkpoints.listByIncarnation(group)
+                override suspend fun listByIncarnation(group: LeaseGroup): Map<String, List<Checkpoint>> {
+                    if (group == base) {
+                        when (reads.incrementAndGet()) {
+                            1, 2, 4 -> throw IllegalStateException("The store is down.")
+                            5 -> {
+                                entered.complete(Unit)
+                                release.await()
+                            }
+                        }
                     }
+                    return checkpoints.listByIncarnation(group)
+                }
             }
-            reading(checkpoints = failing).also {
-                it.start()
-                it.awaitStarted()
-            }
+            val subscriptions = reading(checkpoints = failing).also { it.start() }
+            entered.await()
+            subscriptions.joinState.assert().isEqualTo(TopicSubscriptions.JoinState.JOINING)
+            subscriptions.joinFailures.assert().isEqualTo(3)
             write("o-1")
+
+            release.complete(Unit)
+            subscriptions.awaitStarted()
             eventually { handled.size == 1 }
-            warnings.messages.any { "could not read the checkpoints of the earlier incarnations" in it }
-                .assert().isTrue()
+            subscriptions.joinState.assert().isEqualTo(TopicSubscriptions.JoinState.READING)
+            subscriptions.joinFailures.assert().isEqualTo(0)
         }
+
+    /** What the health of a node tells of the topic its [subscriptions] join, which it [required]s to be ready or not. */
+    private fun healthOf(subscriptions: TopicSubscriptions, required: Boolean = true): ComponentHealth {
+        val commands = mockk<CommandTopics> { every { states } returns emptyList() }
+        val node = mockk<ServiceNode> {
+            every { topicSubscriptions } returns mapOf(ORDER_TOPIC to subscriptions)
+            every { commandTopics } returns commands
+            every { standby } returns false
+        }
+        return TopicsHealth.of(node, HealthOptions(topicsRequired = required)).component(ORDER_TOPIC)!!
+    }
+
+    @Test
+    fun `a failed earlier-incarnation checkpoint read surfaces in join health and retries until reported`():
+        Unit = runBlocking {
+        // Seed an earlier incarnation's checkpoint so earlier() is non-empty when joining B.
+        checkpoints.saveAll(CheckpointGroup.of(reading().group, A), listOf(Checkpoint.of(BOARD, 0, 1L)))
+        source.recreate(B)
+        val warnings = warningsOf<TopicSubscriptions>()
+        val base = reading().group
+        val reads = AtomicInteger()
+        val thirdEntered = CompletableDeferred<Unit>()
+        val releaseThird = CompletableDeferred<Unit>()
+        val failing = object : CheckpointStore by checkpoints {
+            override suspend fun listByIncarnation(group: LeaseGroup): Map<String, List<Checkpoint>> {
+                if (group == base) {
+                    when (reads.incrementAndGet()) {
+                        2 -> throw StorageUnavailableException("earlier checkpoints unreadable")
+                        3 -> {
+                            thirdEntered.complete(Unit)
+                            releaseThird.await()
+                        }
+                    }
+                }
+                return checkpoints.listByIncarnation(group)
+            }
+        }
+        val subscriptions = reading(checkpoints = failing).also { it.start() }
+        thirdEntered.await()
+
+        // While the retry is held after the failed earlier-incarnation read, join health must surface the failure.
+        subscriptions.joinState.assert().isEqualTo(TopicSubscriptions.JoinState.JOINING)
+        subscriptions.joinFailures.assert().isEqualTo(1)
+        subscriptions.lastJoinFailure.assert().isInstanceOf(StorageUnavailableException::class.java)
+        healthOf(subscriptions).let {
+            it.status.assert().isEqualTo(HealthStatus.DOWN)
+            it.details["joinFailures"].assert().isEqualTo(1)
+            it.details["lastJoinFailure"].assert().isEqualTo("StorageUnavailableException")
+        }
+        healthOf(subscriptions, required = false).status.assert().isEqualTo(HealthStatus.DEGRADED)
+
+        releaseThird.complete(Unit)
+        subscriptions.awaitStarted()
+        subscriptions.joinState.assert().isEqualTo(TopicSubscriptions.JoinState.READING)
+        subscriptions.joinFailures.assert().isEqualTo(0)
+        subscriptions.lastJoinFailure.assert().isNull()
+        healthOf(subscriptions).let {
+            it.status.assert().isEqualTo(HealthStatus.UP)
+            it.details.keys.assert().doesNotContain("lastJoinFailure")
+        }
+        warnings.messages.filter { "earlier incarnations" in it && "1 checkpoints" in it }.size.assert().isEqualTo(1)
+    }
+
+    @Test
+    fun `a join that takes several attempts tells of the earlier incarnations once`(): Unit = runBlocking {
+        checkpoints.saveAll(CheckpointGroup.of(reading().group, A), listOf(Checkpoint.of(BOARD, 0, 1L)))
+        source.recreate(B)
+        val warnings = warningsOf<TopicSubscriptions>()
+        // They can be read; what fails comes after them, as the join records how many partitions there are.
+        val recorded = AtomicInteger()
+        val failing = object : CheckpointStore by checkpoints {
+            override suspend fun begin(group: CheckpointGroup, checkpoints: List<Checkpoint>): List<Checkpoint> {
+                if (recorded.incrementAndGet() <= 2) throw StorageUnavailableException("The store takes no write.")
+                return this@TopicRecreatedTest.checkpoints.begin(group, checkpoints)
+            }
+        }
+
+        reading(checkpoints = failing).also {
+            it.start()
+            it.awaitStarted()
+        }
+
+        recorded.get().assert().isGreaterThan(2)
+        warnings.messages.filter { "earlier incarnations" in it }.assert().hasSize(1)
+    }
 
     @Test
     fun `a refresh that fails to read the topic tries again, and a topic created again without partitions yet waits`():

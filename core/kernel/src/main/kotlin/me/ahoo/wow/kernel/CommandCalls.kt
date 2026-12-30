@@ -95,3 +95,20 @@ fun CommandResult.isSettlingRejection(): Boolean =
             hop.stage == Stage.HANDLED ||
             error?.code == FrameworkCodes.COMMAND_REQUEST_VOIDED
         )
+
+/**
+ * Whether this non-succeeded result proves that neither this attempt nor any earlier attempt of the called command
+ * under the same request id committed: the command's own result (`commandId == correlationId`), answered inside its
+ * aggregate's lane ([Stage.COMMITTED]), or [FrameworkCodes.COMMAND_REQUEST_VOIDED] at [Stage.ACCEPTED].
+ *
+ * Any other refusal at [Stage.ACCEPTED] is unproven ([isSettlingRejection]): an earlier attempt of the same request
+ * may have committed. Elsewhere ([Stage.HANDLED], [Stage.UNKNOWN], or a derived command whose `commandId` differs from
+ * `correlationId`), the called command has committed or may have, whatever the error code (including a derived
+ * command's [FrameworkCodes.COMMAND_REQUEST_VOIDED]).
+ */
+@InternalWowApi
+fun CommandResult.settlesBeforeCommit(): Boolean =
+    commandId == correlationId && (
+        hop.stage == Stage.COMMITTED ||
+            (hop.stage == Stage.ACCEPTED && error?.code == FrameworkCodes.COMMAND_REQUEST_VOIDED)
+        )

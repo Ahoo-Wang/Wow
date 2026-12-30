@@ -38,6 +38,7 @@ import me.ahoo.wow.api.result.FrameworkCodes
 import me.ahoo.wow.api.result.FunctionInfo
 import me.ahoo.wow.api.result.FunctionKind
 import me.ahoo.wow.api.result.Hop
+import me.ahoo.wow.api.result.Stage
 import me.ahoo.wow.api.result.WaitPlan
 import me.ahoo.wow.kernel.AggregateModel
 import me.ahoo.wow.kernel.aggregate
@@ -70,6 +71,7 @@ import kotlin.time.Duration.Companion.seconds
  * Unit tests for [AcceptedCommands]: retry bounds, `skipOnly` parking, reason merging/fencing, and ledger outages
  * (#10414).
  */
+@Suppress("LargeClass") // One fixture over every bound of the detached commands.
 class AcceptedCommandsTest {
     private data class SecretPayload(val secret: String)
     private data class SecretRecorded(val secret: String)
@@ -665,5 +667,86 @@ class AcceptedCommandsTest {
             messages.assert().hasSize(2)
             messages[0].assert().contains(c1.id, "${c1.ref}", "vault.denied").doesNotContain(markerFirst)
             messages[1].assert().contains(c2.id, "${c2.ref}", "vault.locked").doesNotContain(markerRetry)
+        }
+
+    @Test
+    fun `unproven ACCEPTED-hop and UNKNOWN-hop refusals retry and park skipOnly instead of vanishing`(): Unit =
+        runBlocking {
+            val ledger = InMemoryFailureLedger()
+            val sub = SubscriptionId("vault", AcceptedCommands.SUBSCRIPTION)
+
+            fun unprovenSettlement(cmd: Command<*>, hop: Hop, code: String, message: String) = Settlement(
+                CommandResult(
+                    commandId = cmd.id,
+                    requestId = cmd.requestId,
+                    correlationId = cmd.id,
+                    ref = cmd.ref,
+                    hop = hop,
+                    function = FunctionInfo(FunctionKind.COMMAND, "vault", "item", "SecretPayload"),
+                    status = CommandResult.Status.REJECTED,
+                    error = ErrorInfo(code, message),
+                    signalTime = 1L,
+                ),
+            )
+
+            // Transient unproven ACCEPTED refusal twice, then succeeds on 3rd attempt: a wide window, which a slow
+            // machine does not use up before that attempt.
+            val recovering = AcceptedCommands("vault", { SkipLedger(ledger, 2) }, options = fastOptions(5.seconds))
+            val recovered = command("unproven-ok", ref = ref("v-unproven-ok"))
+            val recoveredAttempts = AtomicInteger()
+            recovering.run(model, recovered) {
+                if (recoveredAttempts.incrementAndGet() <= 2) {
+                    unprovenSettlement(
+                        recovered,
+                        Hop.accepted("vault"),
+                        FrameworkCodes.COMMAND_MALFORMED,
+                        "secret-body-msg",
+                    )
+                } else {
+                    succeededSettlement(recovered)
+                }
+            }
+            recoveredAttempts.get().assert().isEqualTo(3)
+            ledger.parked(sub, recovered.ref).assert().isNull()
+
+            // Persistent unproven ACCEPTED refusal exhausts retries and parks skipOnly without leaking message/body.
+            val parking = AcceptedCommands(
+                "vault",
+                { SkipLedger(ledger, 2) },
+                options = fastOptions(retryWindow = 40.milliseconds),
+            )
+            val persistent = command("unproven-park", ref = ref("v-unproven-park"), secret = "SECRET-PAYLOAD-7711")
+            val persistentAttempts = AtomicInteger()
+            parking.run(model, persistent) {
+                persistentAttempts.incrementAndGet()
+                unprovenSettlement(
+                    persistent,
+                    Hop.accepted("vault"),
+                    FrameworkCodes.COMMAND_MALFORMED,
+                    "SECRET-MSG-7711",
+                )
+            }
+            persistentAttempts.get().assert().isGreaterThan(1)
+            val parkedAccepted = ledger.parked(sub, persistent.ref)!!
+            parkedAccepted.skipOnly.assert().isTrue()
+            parkedAccepted.reason.assert()
+                .contains(FrameworkCodes.COMMAND_UNKNOWN, FrameworkCodes.COMMAND_MALFORMED)
+                .doesNotContain("SECRET-MSG-7711", "SECRET-PAYLOAD-7711")
+
+            // Persistent UNKNOWN-stage refusal also retries and parks skipOnly.
+            val unknownStage = command("unproven-unknown", ref = ref("v-unproven-unknown"))
+            parking.run(model, unknownStage) {
+                unprovenSettlement(
+                    unknownStage,
+                    Hop(Stage.UNKNOWN, "vault", null),
+                    FrameworkCodes.COMMAND_INVALID,
+                    "SECRET-UNKNOWN-MSG",
+                )
+            }
+            val parkedUnknown = ledger.parked(sub, unknownStage.ref)!!
+            parkedUnknown.skipOnly.assert().isTrue()
+            parkedUnknown.reason.assert()
+                .contains(FrameworkCodes.COMMAND_UNKNOWN, FrameworkCodes.COMMAND_INVALID)
+                .doesNotContain("SECRET-UNKNOWN-MSG")
         }
 }

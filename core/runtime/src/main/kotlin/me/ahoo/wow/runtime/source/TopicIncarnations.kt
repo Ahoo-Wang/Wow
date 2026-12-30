@@ -113,10 +113,11 @@ internal class TopicIncarnations(
      * starts the new incarnation from its beginning across every partition, rather than skipping to the end where
      * another subscription saved a checkpoint first (#8086).
      */
-    suspend fun earlierReaders(current: String?): Set<String> {
-        val now = named(current) ?: return emptySet()
-        return (kept(readers) - UNNAMED - now).values.flatten().mapTo(mutableSetOf()) { it.subscription }
-    }
+    suspend fun earlierReaders(current: String?): Set<String> = readersOf(earlier(current))
+
+    /** [earlierReaders], told from the checkpoints [earlier] answered. */
+    fun readersOf(earlier: Map<String, List<Checkpoint>>): Set<String> =
+        (earlier - UNNAMED).values.flatten().mapTo(mutableSetOf()) { it.subscription }
 
     private class UnadoptedState(val unadopted: List<Checkpoint>, val mixed: Boolean)
 
@@ -208,8 +209,12 @@ internal class TopicIncarnations(
      * are harmless, and left alone: no read is placed from one, and that a subscription has them is what tells a
      * `JOIN` one that it read the topic before ([earlierReaders]), so without them it could start at the end.
      */
-    suspend fun earlierReport(incarnation: String?, left: String?): String? {
-        val earlier = earlier(incarnation).takeIf { it.isNotEmpty() } ?: return null
+    suspend fun earlierReport(incarnation: String?, left: String?): String? =
+        reportOf(earlier(incarnation), incarnation, left)
+
+    /** [earlierReport], told from the checkpoints [earlier] answered for [incarnation]. */
+    fun reportOf(earlier: Map<String, List<Checkpoint>>, incarnation: String?, left: String?): String? {
+        if (earlier.isEmpty()) return null
         val kept = earlier.entries.joinToString("; ") { (id, saved) ->
             val names = saved.map { it.subscription }.distinct().sorted().joinToString()
             "${id.ifEmpty { "none named" }}: ${saved.size} ($names)"

@@ -21,6 +21,7 @@ import me.ahoo.wow.kernel.memory.InMemoryTopics
 import me.ahoo.wow.runtime.cluster.fastOptions
 import me.ahoo.wow.runtime.health.NodeFatals
 import me.ahoo.wow.runtime.subscription.Handled
+import me.ahoo.wow.runtime.subscription.ParkedRetryOptions
 import me.ahoo.wow.runtime.subscription.RecordingCheckpoints
 import me.ahoo.wow.runtime.subscription.RuntimeFailures
 import me.ahoo.wow.runtime.subscription.Subscription
@@ -85,6 +86,7 @@ abstract class TopicSubscriptionsFixtures {
         classification: FailureClassification = RuntimeFailures.DEFAULT,
         fatals: NodeFatals = NodeFatals.NONE,
         signals: SignalSender = SignalSender.NONE,
+        parked: ParkedRetryOptions = ParkedRetryOptions(),
     ): TopicSubscriptions = TopicSubscriptions(
         service = SERVICE,
         topic = ORDER_TOPIC,
@@ -95,7 +97,7 @@ abstract class TopicSubscriptionsFixtures {
         leases = leases,
         ledger = ledger,
         subscriptions = listOf(subscription),
-        options = testOptions().copyWith(starts = starts),
+        options = testOptions().copyWith(starts = starts, parked = parked),
         cluster = fastOptions(),
         observer = observer,
         classification = classification,

@@ -53,9 +53,13 @@ import kotlin.time.Duration.Companion.seconds
 
 /**
  * Runs detached commands answered at `accepted` (without a command topic) for one bounded context: retries failed
- * commands (never rejected ones) with the same request id within a bounded window and concurrency cap, and records
- * commands that still fail as `skipOnly` entries in the aggregate's failure ledger under [SUBSCRIPTION]
- * (`wow.commands.accepted`) (#10414).
+ * commands with the same request id within a bounded window and concurrency cap, and records commands that still fail
+ * as `skipOnly` entries in the aggregate's failure ledger under [SUBSCRIPTION] (`wow.commands.accepted`) (#10414).
+ *
+ * A rejection that settles the command ([Settlement.rejection]) ends it, logged at DEBUG alone. A refusal made before
+ * the aggregate's lane ([Settlement.unprovenRejection]: a partition's owner that does not read the body, say, amid a
+ * rolling upgrade) proves no outcome, and no caller is left to hear of it: it is retried, and recorded, as a failure
+ * whose outcome is unknown, the entry naming the code it was refused with.
  *
  * No worker handles [SUBSCRIPTION], so entries hold up no other command or subscription; an operator lists and skips
  * them via [me.ahoo.wow.runtime.node.ParkedOps], and the sender must re-send the command. Multiple lost commands for
@@ -91,7 +95,10 @@ class AcceptedCommands internal constructor(
         stopping.complete(Unit)
     }
 
-    /** Executes a detached [command], retrying non-unrecoverable failures and parking unrecovered ones as `skipOnly`. */
+    /**
+     * Executes a detached [command], retrying non-unrecoverable failures, an unproven refusal among them, and parking
+     * unrecovered ones as `skipOnly`. A rejection that settles it ends it.
+     */
     suspend fun run(model: AggregateModel<*>, command: Command<*>, execute: suspend () -> Settlement) {
         try {
             when (val first = attempt(execute)) {
@@ -171,7 +178,17 @@ class AcceptedCommands internal constructor(
         val committed = settlement.committed
         when (committed.status) {
             CommandResult.Status.SUCCEEDED -> AttemptOutcome.Succeeded
-            CommandResult.Status.REJECTED -> AttemptOutcome.Rejected(committed.error)
+            CommandResult.Status.REJECTED -> if (settlement.unprovenRejection) {
+                AttemptOutcome.Failed(
+                    retryable = true,
+                    code = FrameworkCodes.COMMAND_UNKNOWN,
+                    cause = null,
+                    refusedCode = committed.error?.code,
+                )
+            } else {
+                AttemptOutcome.Rejected(committed.error)
+            }
+
             CommandResult.Status.FAILED -> {
                 val code = checkNotNull(committed.error).code
                 val cause = settlement.failure
@@ -339,7 +356,14 @@ class AcceptedCommands internal constructor(
     private sealed interface AttemptOutcome {
         data object Succeeded : AttemptOutcome
         class Rejected(val error: ErrorInfo?) : AttemptOutcome
-        class Failed(val retryable: Boolean, val code: String, val cause: Throwable?) : AttemptOutcome
+
+        /** Failed with [code]; [refusedCode] is the unproven refusal's, null for any other failure. */
+        class Failed(
+            val retryable: Boolean,
+            val code: String,
+            val cause: Throwable?,
+            val refusedCode: String? = null,
+        ) : AttemptOutcome
     }
 
     /** Health counts for detached accepted commands in one context. */
@@ -387,11 +411,16 @@ class AcceptedCommands internal constructor(
         private val MORE_SUFFIX = Regex("; and (\\d+) more$")
         private val logger = KotlinLogging.logger {}
 
+        /**
+         * Why [command] is recorded: its type, id and request id, then [code], the class of [cause] and the code an
+         * unproven refusal had ([refusedCode]). Codes and names alone, never a message or a value of the command.
+         */
         internal fun formatReason(
             model: AggregateModel<*>,
             command: Command<*>,
             code: String,
             cause: Throwable?,
+            refusedCode: String? = null,
         ): String {
             val typeName = model.findCommandType(command.body.javaClass)?.name
                 ?: command.body.javaClass.simpleName.ifBlank { command.body.javaClass.name }
@@ -400,11 +429,14 @@ class AcceptedCommands internal constructor(
             val causePart = cause?.let { it::class.java.simpleName.ifBlank { it::class.java.name } }
                 ?.let { ", $it" }
                 .orEmpty()
-            return "$typeName $safeId (request $safeRequestId): $code$causePart".truncateUtf16(MAX_REASON)
+            val refusedPart = refusedCode?.takeIf { it.isNotBlank() }
+                ?.let { ", refused with ${sanitizeControlChars(it)}" }
+                .orEmpty()
+            return "$typeName $safeId (request $safeRequestId): $code$causePart$refusedPart".truncateUtf16(MAX_REASON)
         }
 
         private fun formatReason(model: AggregateModel<*>, command: Command<*>, failure: AttemptOutcome.Failed): String =
-            formatReason(model, command, failure.code, failure.cause)
+            formatReason(model, command, failure.code, failure.cause, failure.refusedCode)
 
         internal fun sanitizeControlChars(text: String): String = buildString(text.length) {
             text.forEach { ch -> append(if (ch.isISOControl()) ' ' else ch) }

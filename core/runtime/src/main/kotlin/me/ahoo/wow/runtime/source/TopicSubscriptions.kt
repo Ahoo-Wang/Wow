@@ -14,7 +14,6 @@
 package me.ahoo.wow.runtime.source
 
 import io.github.oshai.kotlinlogging.KotlinLogging
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -336,6 +335,11 @@ class TopicSubscriptions internal constructor(
     /**
      * Joins the lease group over [partitions] partitions of [incarnation] until it succeeds: each attempt that fails
      * has undone itself ([PartitionOwnership.start]), so the next one starts afresh.
+     *
+     * Each attempt reads the checkpoints kept under the topic's other incarnations ([TopicIncarnations.earlier]) once:
+     * they tell which subscriptions read the topic before, and, when [warnEarlier] says so, what the warning of them
+     * names, [left] being the incarnation read until now. When they cannot be read, the attempt fails as at any other
+     * read, and [joinFailures] tells of it.
      */
     private suspend fun join(
         partitions: Int,
@@ -349,15 +353,19 @@ class TopicSubscriptions internal constructor(
         retryForever(options.readRetry, { "join $topic over checkpoints of no incarnation" }, ::joinFailed) {
             incarnations.requireAdopted(incarnation, readers)
         }
-        if (warnEarlier) {
-            tellEarlier(incarnation, left)
-        }
+        var warns = warnEarlier
         val run = retryForever(
             options.readRetry,
             { "join ${group.display} over $partitions partitions" },
             ::joinFailed
         ) {
-            joinOver(partitions, incarnation)
+            val earlier = incarnations.earlier(incarnation)
+            if (warns) {
+                // Before any handler runs in this incarnation, and once, however many attempts the join takes.
+                incarnations.reportOf(earlier, incarnation, left)?.let { logger.warn { it } }
+                warns = false
+            }
+            joinOver(partitions, incarnation, incarnations.readersOf(earlier))
         }
         running = run
         joinFailures = 0
@@ -376,9 +384,8 @@ class TopicSubscriptions internal constructor(
      * checkpoints are its own group's ([TopicIncarnations.groupOf]) and whose reads are guarded against another one. The
      * partitions added since a subscription last read the topic get its first checkpoints before anything is read.
      */
-    private suspend fun joinOver(partitions: Int, incarnation: String?): Running {
+    private suspend fun joinOver(partitions: Int, incarnation: String?, earlierReaders: Set<String>): Running {
         partitionCounts.reach(incarnation, subscriptions, partitions)
-        val earlierReaders = incarnations.earlierReaders(incarnation)
         val runtime = SubscriptionRuntime(
             incarnations.groupOf(incarnation),
             entries(incarnations.guarded(source, incarnation), partitions, incarnation),
@@ -420,25 +427,6 @@ class TopicSubscriptions internal constructor(
     }
 
     /**
-     * Warns, once a join of [incarnation] is done, of the checkpoints its subscriptions keep under the topic's other
-     * incarnations, which nothing reads any more ([TopicIncarnations.earlier]); [left] is the one they read until now.
-     */
-    private suspend fun tellEarlier(incarnation: String?, left: String?) {
-        val report = try {
-            incarnations.earlierReport(incarnation, left)
-        } catch (cancelled: CancellationException) {
-            throw cancelled
-        } catch (@Suppress("TooGenericExceptionCaught") failure: Exception) {
-            logger.warn(RuntimeFailures.DEFAULT.forLog(failure)) {
-                "$node could not read the checkpoints of the earlier incarnations of $topic: " +
-                    "${RuntimeFailures.DEFAULT.reasonOf(failure)}."
-            }
-            return
-        }
-        report?.let { logger.warn { it } }
-    }
-
-    /**
      * One round of the partitions' refresh: reads the topic's partitions and its incarnation after
      * [partitionRefreshInterval], and joins again when there are more partitions or another incarnation: the held
      * partitions are handed off with their checkpoints saved, then the group joined over all of them, retrying as
@@ -446,7 +434,7 @@ class TopicSubscriptions internal constructor(
      * ([TopicPartitionCounts.reach]) before anything is handed off, so what the node holds is read while the store is
      * away. So is a count the join refuses ([requireValidPartitions]); the join of the one that mends it records the
      * rest. Another incarnation is joined with no checkpoint of its own yet, so each subscription starts in it as its
-     * start says, and the one left is told of ([tellEarlier]). Until the round, its reads are refused
+     * start says, and the one left is told of ([join]). Until the round, its reads are refused
      * ([TopicIncarnations.guarded]).
      */
     private suspend fun refresh() {

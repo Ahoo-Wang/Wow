@@ -441,10 +441,10 @@ class WaitCoordinator(
     /**
      * Accepts [command], whose wait plan has only an ACCEPTED hop ([isAcceptedOnly], a chain that is always valid),
      * and returns its result at ACCEPTED at once. The command is routed and executed in [scope], apart from the caller,
-     * with no wait context, so nothing is signalled about it; on a running node, transient failures are retried with
-     * the same request id within [AcceptedCommands]' bounds and unrecovered ones are parked as `skipOnly` under
-     * `wow.commands.accepted` (rejections are only debug-logged). Not durable: a node that stops before running or
-     * parking it loses it.
+     * with no wait context, so nothing is signalled about it; on a running node, transient failures, and refusals made
+     * before its aggregate's lane, are retried with the same request id within [AcceptedCommands]' bounds and
+     * unrecovered ones are parked as `skipOnly` under `wow.commands.accepted` (a rejection that settles the command is
+     * only debug-logged). Not durable: a node that stops before running or parking it loses it.
      *
      * A command of a type [topicRouter] routes is durable instead: it is answered at ACCEPTED
      * once the broker acknowledged it on its context's command topic, and FAILED at ACCEPTED when the broker did not

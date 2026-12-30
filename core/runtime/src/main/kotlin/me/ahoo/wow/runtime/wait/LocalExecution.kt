@@ -16,7 +16,10 @@ package me.ahoo.wow.runtime.wait
 import io.github.oshai.kotlinlogging.KotlinLogging
 import kotlinx.coroutines.CancellationException
 import me.ahoo.wow.api.aggregate.AggregateType
+import me.ahoo.wow.api.client.CommandRejectedException
 import me.ahoo.wow.api.decide.Command
+import me.ahoo.wow.api.problem.RetryAdvice
+import me.ahoo.wow.api.problem.WowProblemException
 import me.ahoo.wow.api.result.CommandResult
 import me.ahoo.wow.api.result.FrameworkCodes
 import me.ahoo.wow.api.result.FunctionInfo
@@ -31,14 +34,19 @@ import me.ahoo.wow.kernel.ScheduleNotDueException
 import me.ahoo.wow.kernel.UndeclaredEventException
 import me.ahoo.wow.kernel.UnreadableEventException
 import me.ahoo.wow.kernel.schedule.UnknownScheduleJobException
+import me.ahoo.wow.kernel.settlesBeforeCommit
+import me.ahoo.wow.manifest.FrameworkErrors
 import me.ahoo.wow.runtime.CommandWithdrawnException
 import me.ahoo.wow.runtime.Executor
 import me.ahoo.wow.runtime.ExecutorBusyException
 import me.ahoo.wow.runtime.ExecutorClosedException
 import me.ahoo.wow.spi.StorageUnavailableException
+import me.ahoo.wow.spi.causesOf
 import me.ahoo.wow.spi.log.EventStreamRecord
 import me.ahoo.wow.spi.observation.ObservedEvent
 import me.ahoo.wow.spi.observation.Observer
+import me.ahoo.wow.spi.redacted
+import me.ahoo.wow.spi.truncateUtf16
 import me.ahoo.wow.spi.wait.Origin
 import me.ahoo.wow.spi.wait.WaitContext
 import java.time.Clock
@@ -81,7 +89,10 @@ internal class LocalExecution(
      * twice ([NonContiguousHistoryException]) is [ResultCodes.HISTORY_INCOMPLETE], naming the aggregate and the
      * version (#10352). A tick of a non-sharded job this node does not declare ([UnknownScheduleJobException]) is
      * FAILED with [FrameworkCodes.SCHEDULE_JOB_INVALID] (carrying the exception as [Settlement.cause]), logged at
-     * DEBUG, so the firing runner keeps the slot pending without parking it (#10420). Any other
+     * DEBUG, so the firing runner keeps the slot pending without parking it (#10420). A call its handling made that
+     * did not end with a final answer ([openCall]: its wait ran out, or it was refused at admission or past its commit,
+     * say) is [ResultCodes.UNKNOWN]: the command committed nothing, and the same request id makes the same call again,
+     * which its target answers as a repeat. Any other
      * failure of its handling (a decide function or an after hook that throws, a missing
      * dependency), which the kernel compensated, is [ResultCodes.FAILED], logged with its cause and answered without
      * it: the owner of a forwarded command answers it so, not with an error the sender could not tell from a lost
@@ -179,8 +190,10 @@ internal class LocalExecution(
      * warning (#8484); an unreadable historical event ([UnreadableEventException]) is [ResultCodes.FAILED], naming the
      * event, its revision, its stream version and the missing upgrade rather than blaming the decide function; a
      * non-contiguous history of the target aggregate ([NonContiguousHistoryException]) is
-     * [ResultCodes.HISTORY_INCOMPLETE], naming the aggregate and the missing or duplicate version (#10352); any
-     * other is [ResultCodes.FAILED], logged with its cause and answered without it.
+     * [ResultCodes.HISTORY_INCOMPLETE], naming the aggregate and the missing or duplicate version (#10352); a call it
+     * made that did not end with a final answer ([openCall]) is [ResultCodes.UNKNOWN], logged as a warning and answered
+     * without what the call's target said; any other is [ResultCodes.FAILED], logged with its cause and answered
+     * without it.
      */
     private fun failed(command: Command<*>, function: FunctionInfo, hop: Hop, failure: Exception): Settlement {
         val result = reachedResult(command, function, hop, clock.millis())
@@ -213,6 +226,21 @@ internal class LocalExecution(
                 cause = failure,
             )
         }
+        openCall(failure)?.let { code ->
+            // The code alone, on one line: the answer's message and result are the target's, about its own command.
+            logger.warn(failure.redacted()) {
+                "Command ${command.id} on ${command.ref} failed: a call its handling made ended with " +
+                    "${loggable(code)}, without a final answer."
+            }
+            return Settlement(
+                result.failed(
+                    ResultCodes.UNKNOWN,
+                    "A call made by ${function.processor}.${function.name} did not end with a final answer. " +
+                        "This command committed nothing; send it again with the same request id.",
+                ),
+                cause = failure,
+            )
+        }
         logger.error(reasons.forLog(failure)) {
             "Command ${command.id} on ${command.ref} failed: its handling threw ${reasons.reasonOf(failure)}."
         }
@@ -225,6 +253,63 @@ internal class LocalExecution(
             cause = failure,
         )
     }
+
+    /**
+     * The code of the answer [failure] says a call ended with, when that answer is not final: an attempt of the call,
+     * this one or an earlier one under the same request id, may have taken effect. Null for a failure of no call, and
+     * for a final answer. The outermost answer in its causes decides, as what the call ended with: one below it is
+     * what that answer came from.
+     *
+     * A rejection is final only when it proves that no attempt committed ([settlesBeforeCommit]); for a problem, see
+     * [leavesOpen].
+     */
+    private fun openCall(failure: Throwable): String? {
+        val answer = causesOf(failure).firstOrNull { it is WowProblemException || it is CommandRejectedException }
+        return when (answer) {
+            is WowProblemException -> answer.code.takeIf { leavesOpen(answer) }
+            is CommandRejectedException -> answer.code.takeUnless { answer.result.settlesBeforeCommit() }
+            else -> null
+        }
+    }
+
+    /**
+     * Whether the call that ended with [problem] leaves open what came of it, by this attempt or by an earlier one
+     * under its request id. An earlier attempt of this command may have made the same call, so an answer that speaks
+     * of the last attempt alone (a validator's refusal, a node out of reach) settles nothing. The HTTP client reads an
+     * answer so too: a command's is final here only where `settled-commands.json` has its `earlier` as `settled`.
+     *
+     * - With a result, it is a command's answer, open unless the result [settles] the command, and its retry
+     *   ([RetryAdvice.SAME_REQUEST]) and its code ([LEFT_OPEN]) say nothing else.
+     * - Without one, but naming the request id the command was sent with, it is open unless that request was voided
+     *   ([FrameworkCodes.COMMAND_REQUEST_VOIDED]), which no attempt then commits. A result the client could not read,
+     *   of a later format, is told so too.
+     * - With neither, it is a query's answer, or a failure of this process. It is open when a retry may get past it,
+     *   by its retry or by its code ([LEFT_OPEN]), and when it is a 5xx without a code of the service's (`http.500`: a
+     *   route that threw, or a gateway) or by a code of a newer target ([isLater]). Any other a retry meets again.
+     */
+    private fun leavesOpen(problem: WowProblemException): Boolean {
+        val result = problem.result
+        return when {
+            result != null ->
+                problem.retry == RetryAdvice.SAME_REQUEST || problem.code in LEFT_OPEN || !settles(result, problem.code)
+            problem.requestId != null -> problem.code != FrameworkCodes.COMMAND_REQUEST_VOIDED
+            problem.retry != RetryAdvice.NONE || problem.code in LEFT_OPEN -> true
+            else -> problem.status >= SERVER_ERROR && (RELAYED_STATUS.matches(problem.code) || isLater(problem.code))
+        }
+    }
+
+    /**
+     * Whether [result], of a command that failed by [code], proves that no attempt of it committed
+     * ([settlesBeforeCommit]), in words this node knows: its status is one a command ends with ([ENDED]), and it did
+     * not fail by a code of a newer target ([isLater]).
+     */
+    private fun settles(result: CommandResult, code: String): Boolean =
+        result.settlesBeforeCommit() && result.status in ENDED &&
+            !(result.status == CommandResult.Status.FAILED && isLater(code))
+
+    /** Whether [code] is a framework one this node does not know: a newer target's. */
+    private fun isLater(code: String): Boolean =
+        code.startsWith(FrameworkCodes.PREFIX) && code !in FrameworkErrors.BY_CODE
 
     /** [command] settled FAILED as a bug of its model: it produced an event its function does not declare. */
     private fun undeclared(
@@ -334,6 +419,26 @@ internal class LocalExecution(
     private companion object {
         /** How the node's log takes a failure, and what a line names of one it takes without its messages. */
         val reasons: FailureReasons get() = FailureReasons.DEFAULT
+
+        /** The codes that say of a call, whatever its retry, that it may have taken effect ([leavesOpen]). */
+        val LEFT_OPEN: Set<String> =
+            setOf(FrameworkCodes.COMMAND_UNKNOWN, FrameworkCodes.WAIT_TIMEOUT, FrameworkCodes.SUBSCRIPTION_PARKED)
+
+        /** How a command that did not succeed ends, as far as this node knows: a newer target's status says nothing. */
+        val ENDED: Set<CommandResult.Status> = setOf(CommandResult.Status.REJECTED, CommandResult.Status.FAILED)
+
+        /** The first HTTP status of a server's own errors. */
+        const val SERVER_ERROR = 500
+
+        /** The code of a problem whose service gave none: its HTTP status alone. */
+        val RELAYED_STATUS = Regex("""http\.\d{3}""")
+
+        /** The most characters of a target's code a line of the log takes. */
+        const val MAX_LOGGED_CODE = 200
+
+        /** [code], a target's own word, as a line of the log takes it: bounded, and without a control character. */
+        fun loggable(code: String): String =
+            AcceptedCommands.sanitizeControlChars(code.truncateUtf16(MAX_LOGGED_CODE))
 
         // The lines moved from the coordinator keep its logger's name.
         val logger = KotlinLogging.logger(WaitCoordinator::class.java.name)
