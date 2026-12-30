@@ -20,8 +20,9 @@ dependencies {
     compileOnly("org.springframework.cloud:spring-cloud-netflix-eureka-client")
     compileOnly("org.springframework.cloud:spring-cloud-zookeeper-discovery")
     compileOnly("org.apache.curator:curator-x-discovery")
-    // The configuration the host imports (AutoConfiguration.imports) is plain Spring: only the host imports Spring
-    // Boot (decision D118's module rules), as in wow-cosid.
+    // The auto-configuration this module ships (AutoConfiguration.imports) is plain Spring for now. A module that ships
+    // one may also compile against Spring Boot's binder and conditions, compileOnly as wow-cosid does, so that its
+    // users' runtime class path gains no Spring Boot from it (06-modules.md §3).
     compileOnly("org.springframework:spring-context")
     // The reactive discovery client and LoadBalancer, awaited.
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-reactor")

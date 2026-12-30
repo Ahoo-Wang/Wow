@@ -16,6 +16,9 @@ package me.ahoo.wow.gateway.affinity
 import me.ahoo.wow.api.annotation.ExperimentalWowApi
 import me.ahoo.wow.api.annotation.InternalWowApi
 import org.springframework.beans.factory.ObjectProvider
+import org.springframework.boot.autoconfigure.condition.ConditionalOnClass
+import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean
+import org.springframework.boot.autoconfigure.condition.SearchStrategy
 import org.springframework.cloud.loadbalancer.annotation.LoadBalancerClientSpecification
 import org.springframework.cloud.loadbalancer.core.ReactorLoadBalancer
 import org.springframework.cloud.loadbalancer.core.ReactorServiceInstanceLoadBalancer
@@ -23,19 +26,18 @@ import org.springframework.cloud.loadbalancer.core.RoundRobinLoadBalancer
 import org.springframework.cloud.loadbalancer.core.ServiceInstanceListSupplier
 import org.springframework.cloud.loadbalancer.support.LoadBalancerClientFactory
 import org.springframework.context.annotation.Bean
-import org.springframework.context.annotation.Condition
-import org.springframework.context.annotation.ConditionContext
-import org.springframework.context.annotation.Conditional
 import org.springframework.context.annotation.Configuration
-import org.springframework.context.annotation.ConfigurationCondition
 import org.springframework.core.env.Environment
-import org.springframework.core.type.AnnotatedTypeMetadata
-import org.springframework.util.ClassUtils
+
+private const val DEFAULT_SPECIFICATION_NAME = "default.wowGatewayAffinity"
+private const val GATEWAY_LB_FILTER = "org.springframework.cloud.gateway.filter.ReactiveLoadBalancerClientFilter"
+private const val LB_CLIENT_FACTORY = "org.springframework.cloud.loadbalancer.support.LoadBalancerClientFactory"
+private const val COSEC_SECURITY_CONTEXT = "me.ahoo.cosec.api.context.SecurityContext"
 
 /**
- * Plain Spring auto-configuration loaded via
- * `META-INF/spring/org.springframework.boot.autoconfigure.AutoConfiguration.imports` (imports no Spring Boot type,
- * compatible with CoSec's `/opt/cosec-gateway-server/plugins` external plugin directory).
+ * Auto-configuration loaded via `META-INF/spring/org.springframework.boot.autoconfigure.AutoConfiguration.imports`
+ * (compatible with CoSec's `/opt/cosec-gateway-server/plugins` external plugin directory: the gateway brings Spring
+ * Boot, this module does not).
  *
  * Registers:
  * - [PassiveRouteTableRegistry] (overridable)
@@ -46,21 +48,22 @@ import org.springframework.util.ClassUtils
  * - [WowPartitionKeyStripFilter] and [WowRouteHintResponseFilter]
  */
 @Configuration(proxyBeanMethods = false)
-@Conditional(WowGatewayAffinityAutoConfiguration.HasGatewayAndLoadBalancer::class)
+@ConditionalOnClass(name = [GATEWAY_LB_FILTER, LB_CLIENT_FACTORY])
 @ExperimentalWowApi
 class WowGatewayAffinityAutoConfiguration {
     @Bean
-    @Conditional(MissingPassiveRouteTableRegistry::class)
+    @ConditionalOnMissingBean
     @InternalWowApi
     fun wowPassiveRouteTableRegistry(): PassiveRouteTableRegistry = PassiveRouteTableRegistry()
 
     @Bean
-    @Conditional(MissingNodeIdResolver::class)
+    @ConditionalOnMissingBean
     @InternalWowApi
     fun wowServiceInstanceNodeIdResolver(): ServiceInstanceNodeIdResolver = DefaultServiceInstanceNodeIdResolver()
 
     @Bean
-    @Conditional(HasCoSecWebFlux::class, MissingGatewayTenantResolver::class)
+    @ConditionalOnClass(name = [COSEC_SECURITY_CONTEXT])
+    @ConditionalOnMissingBean
     @InternalWowApi
     fun wowCoSecGatewayTenantResolver(): GatewayTenantResolver = CoSecGatewayTenantResolver()
 
@@ -73,65 +76,28 @@ class WowGatewayAffinityAutoConfiguration {
         )
 
     @Bean
-    @Conditional(MissingPartitionKeyStripFilter::class)
+    @ConditionalOnMissingBean
     @InternalWowApi
     fun wowPartitionKeyStripFilter(): WowPartitionKeyStripFilter = WowPartitionKeyStripFilter()
 
     @Bean
-    @Conditional(MissingRouteHintResponseFilter::class)
+    @ConditionalOnMissingBean
     @InternalWowApi
     fun wowRouteHintResponseFilter(registry: PassiveRouteTableRegistry): WowRouteHintResponseFilter =
         WowRouteHintResponseFilter(registry)
-
-    internal class HasGatewayAndLoadBalancer : Condition {
-        override fun matches(context: ConditionContext, metadata: AnnotatedTypeMetadata): Boolean =
-            ClassUtils.isPresent(GATEWAY_LB_FILTER, context.classLoader) &&
-                ClassUtils.isPresent(LB_CLIENT_FACTORY, context.classLoader)
-    }
-
-    internal class HasCoSecWebFlux : Condition {
-        override fun matches(context: ConditionContext, metadata: AnnotatedTypeMetadata): Boolean =
-            ClassUtils.isPresent(COSEC_SECURITY_CONTEXT, context.classLoader)
-    }
-
-    internal class MissingPassiveRouteTableRegistry : MissingBeanCondition(PassiveRouteTableRegistry::class.java)
-
-    internal class MissingNodeIdResolver : MissingBeanCondition(ServiceInstanceNodeIdResolver::class.java)
-
-    internal class MissingGatewayTenantResolver : MissingBeanCondition(GatewayTenantResolver::class.java)
-
-    internal class MissingPartitionKeyStripFilter : MissingBeanCondition(WowPartitionKeyStripFilter::class.java)
-
-    internal class MissingRouteHintResponseFilter : MissingBeanCondition(WowRouteHintResponseFilter::class.java)
-
-    private companion object {
-        const val DEFAULT_SPECIFICATION_NAME = "default.wowGatewayAffinity"
-        const val GATEWAY_LB_FILTER = "org.springframework.cloud.gateway.filter.ReactiveLoadBalancerClientFilter"
-        const val LB_CLIENT_FACTORY = "org.springframework.cloud.loadbalancer.support.LoadBalancerClientFactory"
-        const val COSEC_SECURITY_CONTEXT = "me.ahoo.cosec.api.context.SecurityContext"
-    }
 }
-
-internal open class MissingBeanCondition(private val type: Class<*>) : ConfigurationCondition {
-    override fun getConfigurationPhase(): ConfigurationCondition.ConfigurationPhase =
-        ConfigurationCondition.ConfigurationPhase.REGISTER_BEAN
-
-    override fun matches(context: ConditionContext, metadata: AnnotatedTypeMetadata): Boolean =
-        context.beanFactory?.getBeanNamesForType(type, true, false).isNullOrEmpty()
-}
-
-internal class MissingReactorLoadBalancer : MissingBeanCondition(ReactorLoadBalancer::class.java)
 
 /**
  * Child-context configuration applied by [LoadBalancerClientFactory] for each load-balanced service.
  *
- * Defers to any per-service `@LoadBalancerClient` defining its own [ReactorLoadBalancer] bean in the child context.
+ * Defers to any per-service `@LoadBalancerClient` defining its own [ReactorLoadBalancer] bean in the child context; one
+ * in the gateway's own context is no service's, and does not count.
  */
 @Configuration(proxyBeanMethods = false)
 @InternalWowApi
 class WowPartitionAffinityLoadBalancerClientConfiguration {
     @Bean
-    @Conditional(MissingReactorLoadBalancer::class)
+    @ConditionalOnMissingBean(ReactorLoadBalancer::class, search = SearchStrategy.CURRENT)
     fun wowPartitionAffinityLoadBalancer(
         environment: Environment,
         clientFactory: LoadBalancerClientFactory,

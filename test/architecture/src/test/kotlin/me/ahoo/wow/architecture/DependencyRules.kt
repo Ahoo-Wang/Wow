@@ -17,7 +17,10 @@ import me.ahoo.wow.architecture.ArchitectureRules.ANALYTICS_CATALOG_CLIENT
 import me.ahoo.wow.architecture.ArchitectureRules.API
 import me.ahoo.wow.architecture.ArchitectureRules.CLICKHOUSE
 import me.ahoo.wow.architecture.ArchitectureRules.CLIENT
+import me.ahoo.wow.architecture.ArchitectureRules.COCACHE
 import me.ahoo.wow.architecture.ArchitectureRules.COSEC
+import me.ahoo.wow.architecture.ArchitectureRules.COSID
+import me.ahoo.wow.architecture.ArchitectureRules.GATEWAY_AFFINITY
 import me.ahoo.wow.architecture.ArchitectureRules.HTTP
 import me.ahoo.wow.architecture.ArchitectureRules.KERNEL
 import me.ahoo.wow.architecture.ArchitectureRules.MANIFEST
@@ -32,12 +35,15 @@ import me.ahoo.wow.architecture.ArchitectureRules.RUNTIME
 import me.ahoo.wow.architecture.ArchitectureRules.SIMULATION
 import me.ahoo.wow.architecture.ArchitectureRules.SPI
 import me.ahoo.wow.architecture.ArchitectureRules.SPRING_BOOT
+import me.ahoo.wow.architecture.ArchitectureRules.SPRING_CLOUD
 import me.ahoo.wow.architecture.ArchitectureRules.TCK
 import me.ahoo.wow.architecture.ArchitectureRules.TCK_CONTAINERS
+import me.ahoo.wow.architecture.ArchitectureRules.TEST_CONFIGURATION
 import me.ahoo.wow.architecture.ArchitectureRules.TEST_DSL
 import me.ahoo.wow.architecture.ArchitectureRules.TEST_MATRIX
 import me.ahoo.wow.architecture.ArchitectureRules.TEST_QUERY
 import me.ahoo.wow.architecture.ArchitectureRules.TEST_SPRING_BOOT
+import java.io.File
 
 /** What the production sources of each module may import (06-modules.md §3): the [DEPENDENCY_RULES]. */
 object DependencyRules {
@@ -230,13 +236,52 @@ object DependencyRules {
     )
 
     /**
-     * Only the host, the kit that starts it for a test, and what a service adds to the host for a catalog's datasets
-     * (#10485) depend on Spring Boot.
+     * What brings its users Spring Boot: the host, the kit that starts it for a test, and what a service adds to the
+     * host for a catalog's datasets (#10485).
      */
+    private val BRINGS_SPRING_BOOT = setOf(SPRING_BOOT, TEST_SPRING_BOOT, ANALYTICS_CATALOG_CLIENT)
+
+    /**
+     * The extensions that wire themselves, each through an auto-configuration of its own that the host does not import:
+     * they may compile against Spring Boot and never bring it ([springBootDeclarations]). [importedAutoConfigurations]
+     * finds the same ones by what they ship.
+     */
+    val AUTO_CONFIGURATION_MODULES = listOf(COSID, COCACHE, SPRING_CLOUD, GATEWAY_AFFINITY)
+
+    /** Any other module runs without Spring Boot, so it names nothing of it. */
     val ONLY_HOST_USES_SPRING_BOOT = DependencyRule(
-        name = "only wow-spring-boot, wow-test-spring-boot and wow-analytics-catalog-client import Spring Boot",
-        modules = (MODULES - SPRING_BOOT - TEST_SPRING_BOOT - ANALYTICS_CATALOG_CLIENT).map { it.dir },
+        name = "only the modules that bring Spring Boot and the auto-configurations import it",
+        modules = (MODULES - BRINGS_SPRING_BOOT - AUTO_CONFIGURATION_MODULES.toSet()).map { it.dir },
         forbidden = listOf("org.springframework.boot"),
+    )
+
+    /**
+     * An extension's auto-configuration reads its keys and says when it applies through Spring Boot. Its order is in
+     * `spring-autoconfigure-metadata.properties`, not in annotations, and the rest of Spring Boot (its web server, its
+     * actuator, ...) is the host's (06 §3).
+     */
+    val AUTO_CONFIGURATIONS_BIND_AND_CONDITION = DependencyRule(
+        name = "an extension's auto-configuration imports only Spring Boot's binder and conditions",
+        modules = AUTO_CONFIGURATION_MODULES.map { it.dir },
+        forbidden = listOf("org.springframework.boot"),
+        allowed = listOf(
+            "org.springframework.boot.context.properties.bind",
+            "org.springframework.boot.autoconfigure.condition",
+        ),
+    )
+
+    /** Backends are framework-free besides their own drivers (06 §3): no Spring and no Reactor. */
+    val BACKENDS_ARE_FRAMEWORK_FREE = DependencyRule(
+        name = "backends import no Spring and no Reactor",
+        modules = MODULES.map { it.dir }.filter { it.startsWith("backends/") },
+        forbidden = SPRING + REACTOR_TYPES,
+    )
+
+    /** Extensions other than Spring Cloud's two stay free of Reactor (06 §3). */
+    val EXTENSIONS_WITHOUT_REACTOR = DependencyRule(
+        name = "extensions except Spring Cloud's two import no Reactor",
+        modules = (MODULES - SPRING_CLOUD - GATEWAY_AFFINITY).map { it.dir }.filter { it.startsWith("extensions/") },
+        forbidden = REACTOR_TYPES,
     )
 
     /** The Manifest is plain data (06 §3): JSON libraries read and write its tree, it imports none. */
@@ -338,6 +383,9 @@ object DependencyRules {
         ENTRIES_READ_THROUGH_FACADE,
         ONLY_OBSERVABILITY_OBSERVES,
         ONLY_HOST_USES_SPRING_BOOT,
+        AUTO_CONFIGURATIONS_BIND_AND_CONDITION,
+        BACKENDS_ARE_FRAMEWORK_FREE,
+        EXTENSIONS_WITHOUT_REACTOR,
         MANIFEST_IS_PLAIN_DATA,
         QUERY_API_IS_PLAIN_DATA,
         MANIFEST_TOOLS_WITHOUT_KERNEL,
@@ -345,4 +393,43 @@ object DependencyRules {
         CLICKHOUSE_ROOT_IS_LAYER_FREE,
         CLICKHOUSE_SINK_IGNORES_QUERY,
     )
+
+    private const val AUTO_CONFIGURATION_IMPORTS =
+        "src/main/resources/META-INF/spring/org.springframework.boot.autoconfigure.AutoConfiguration.imports"
+
+    /** The one configuration that puts a library on a module's compile class path and leaves it out of its POM. */
+    private const val COMPILE_ONLY = "compileOnly"
+
+    /**
+     * Spring Boot declared in a build script: a library of its group or its BOM from the version catalog, bare or as a
+     * platform, the configuration in group 1 (`implementation(...)`, `"wowBuildPlatform"(...)`).
+     */
+    private val BOOT_DECLARATION = Regex(
+        """\b(\w+)"?\(\s*(?:(?:enforcedP|p)latform\(\s*)?""" +
+            """(?:"org\.springframework\.boot:[^"]*"|libs\.spring\.boot\b[\w.]*)""",
+    )
+
+    /** The modules that ship an auto-configuration: they list it in their own `AutoConfiguration.imports`. */
+    fun importedAutoConfigurations(repositoryRoot: File): Set<WowProject> =
+        MODULES.filter { File(repositoryRoot, "${it.dir}/$AUTO_CONFIGURATION_IMPORTS").isFile }.toSet()
+
+    /**
+     * The Spring Boot dependencies no module but [BRINGS_SPRING_BOOT] may declare, each as
+     * `<build script>: <configuration>`: any in a configuration of its main code. A module that ships an
+     * auto-configuration, which runs only where Spring Boot does, may declare it [COMPILE_ONLY]; a module's tests may
+     * declare it as they like.
+     */
+    fun springBootDeclarations(repositoryRoot: File): List<String> {
+        val autoConfigurations = importedAutoConfigurations(repositoryRoot)
+        return (MODULES - BRINGS_SPRING_BOOT).flatMap { module ->
+            val buildScript = File(repositoryRoot, "${module.dir}/build.gradle.kts")
+            if (!buildScript.isFile) return@flatMap emptyList()
+            BOOT_DECLARATION.findAll(SourceLexer.stripCommentsPreserveLines(buildScript.readText()))
+                .map { it.groupValues[1] }
+                .filterNot { TEST_CONFIGURATION.matches(it) }
+                .filterNot { it == COMPILE_ONLY && module in autoConfigurations }
+                .map { "${module.dir}/build.gradle.kts: $it" }
+                .toList()
+        }
+    }
 }

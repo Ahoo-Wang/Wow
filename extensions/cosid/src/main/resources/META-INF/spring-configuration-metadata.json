@@ -2,7 +2,7 @@
   "groups" : [ {
     "name" : "wow.cosid",
     "type" : "me.ahoo.wow.cosid.WowCosIdProperties",
-    "description" : "wow-cosid's settings, `wow.cosid.*`: the one default of each key, and the class its configuration metadata comes from. The module imports no Spring Boot, so WowCosIdAutoConfiguration reads its key from Spring's `Environment`, falling back to the default here; the host knows the key from the metadata this module ships."
+    "description" : "wow-cosid's settings, `wow.cosid.*`: the one default of each key, and the class its configuration metadata comes from. The module registers no properties bean; WowCosIdAutoConfiguration binds its key through Spring Boot's binder (compiled `compileOnly`), falling back to the default here; the host knows the key from the metadata this module ships."
   } ],
   "properties" : [ {
     "name" : "wow.cosid.aggregate-generator",

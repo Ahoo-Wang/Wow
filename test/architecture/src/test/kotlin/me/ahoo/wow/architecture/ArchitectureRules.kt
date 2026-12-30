@@ -512,7 +512,9 @@ object ArchitectureRules {
 
     private val CONFIGURED_PROJECT_DEPENDENCY =
         Regex("""\b(\w+)\(\s*(?:testFixtures\(\s*)?project\(\s*":([\w-]+)"\s*\)""")
-    private val TEST_CONFIGURATION = Regex("""test\w*|\w+Test\w*""")
+
+    /** The name of a configuration of a module's tests: `testImplementation`, `integrationTestImplementation`, ... */
+    internal val TEST_CONFIGURATION = Regex("""test\w*|\w+Test\w*""")
 
     /** The projects [module]'s build script depends on in a configuration of its main code, not of its tests. */
     fun mainProjectDependencies(repositoryRoot: File, module: WowProject): Set<String> =

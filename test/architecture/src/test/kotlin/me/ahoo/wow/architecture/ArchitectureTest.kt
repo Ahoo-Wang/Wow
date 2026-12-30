@@ -300,6 +300,22 @@ class ArchitectureTest {
         }
 
     @Test
+    fun `no module but those that bring Spring Boot should declare it, an auto-configuration's compileOnly aside`() {
+        DependencyRules.springBootDeclarations(repositoryRoot).assert().isEmpty()
+    }
+
+    @Test
+    fun `the extensions that ship an auto-configuration should be the ones the rules list`() {
+        val bringSpringBoot = setOf(
+            ArchitectureRules.SPRING_BOOT,
+            ArchitectureRules.TEST_SPRING_BOOT,
+            ArchitectureRules.ANALYTICS_CATALOG_CLIENT,
+        )
+        (DependencyRules.importedAutoConfigurations(repositoryRoot) - bringSpringBoot).assert()
+            .isEqualTo(DependencyRules.AUTO_CONFIGURATION_MODULES.toSet())
+    }
+
+    @Test
     fun `no deleted 9x project should come back or be depended on`() {
         ArchitectureRules.deletedNineXViolations(repositoryRoot).assert().isEmpty()
     }

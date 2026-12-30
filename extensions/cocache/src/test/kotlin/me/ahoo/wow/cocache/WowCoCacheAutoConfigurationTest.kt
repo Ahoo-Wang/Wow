@@ -206,6 +206,24 @@ class WowCoCacheAutoConfigurationTest {
     }
 
     @Test
+    fun `CoCache in the parent context alone should give the child context nothing`() {
+        runtimeOn(me.ahoo.cocache.core.memory.InMemoryBackend()).use { runtime ->
+            ApplicationContextRunner().withBean(CacheRuntime::class.java, { runtime }).run { parent ->
+                ApplicationContextRunner().withParent(parent)
+                    .withClassLoader(ContractClassLoader(javaClass.classLoader, ORDER_VIEWS))
+                    .withConfiguration(AutoConfigurations.of(WowCoCacheAutoConfiguration::class.java))
+                    .withBean(QueryApi::class.java, { mockk<QueryApi>() })
+                    .withPropertyValues("wow.cocache.publish=shop.order")
+                    .run { child ->
+                        child.startupFailure.assert().isNull()
+                        child.getBeansOfType(StateViewCaches::class.java).assert().isEmpty()
+                        child.getBeansOfType(PublishedSinks::class.java).assert().isEmpty()
+                    }
+            }
+        }
+    }
+
+    @Test
     fun `the owner should write the states it publishes through a sink subscription of its own`() {
         runner.withBean(Manifest::class.java, { shopManifest() }).withBean(StateMasks::class.java, { NO_MASKS })
             .withPropertyValues("cocache.backend=memory", "wow.cocache.publish[0]=shop.order")
@@ -403,6 +421,15 @@ class WowCoCacheAutoConfigurationTest {
             ConfigurationPropertySources.attach(this)
         }
         WowCoCacheAutoConfiguration.publishOf(fromCollection).assert()
+            .containsExactly("shop.order", "shop.cart", "shop.pay")
+
+        // An ArrayList is a List<Object> already, so Binder hands its elements over as they are.
+        val fromArrayList = StandardEnvironment().apply {
+            val values = arrayListOf("shop.order", null, "\${p:shop.cart}", StringBuilder("shop.pay"))
+            propertySources.addFirst(MapPropertySource("app", mapOf("wow.cocache.publish" to values)))
+            ConfigurationPropertySources.attach(this)
+        }
+        WowCoCacheAutoConfiguration.publishOf(fromArrayList).assert()
             .containsExactly("shop.order", "shop.cart", "shop.pay")
 
         val fromArray = StandardEnvironment().apply {

@@ -2,7 +2,7 @@
   "groups" : [ {
     "name" : "wow.cocache",
     "type" : "me.ahoo.wow.cocache.WowCoCacheProperties",
-    "description" : "wow-cocache's settings, `wow.cocache.*`: the one default of each key, and the class its configuration metadata comes from. The module imports no Spring Boot, so WowCoCacheAutoConfiguration reads its keys from Spring's `Environment`, falling back to the defaults here; the host knows the keys from the metadata this module ships. A reader's settings of each cache (its local copies among them) are CoCache's own, `cocache.caches.[wow.<context>.<aggregate>].*`; what a reader fills lives for ten seconds at most, whatever they say."
+    "description" : "wow-cocache's settings, `wow.cocache.*`: the one default of each key, and the class its configuration metadata comes from. The module registers no properties bean; WowCoCacheAutoConfiguration binds its keys through Spring Boot's binder (compiled `compileOnly`), falling back to the defaults here; the host knows the keys from the metadata this module ships. A reader's settings of each cache (its local copies among them) are CoCache's own, `cocache.caches.[wow.<context>.<aggregate>].*`; what a reader fills lives for ten seconds at most, whatever they say."
   } ],
   "properties" : [ {
     "name" : "wow.cocache.publish",

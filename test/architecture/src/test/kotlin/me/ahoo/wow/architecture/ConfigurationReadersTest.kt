@@ -177,9 +177,9 @@ class ConfigurationReadersTest {
                 "a provider's own settings, `wow.<type>.*` and `wow.stores.<name>.*`, handed to it as a map: the " +
                 "settings its provider declares, which no properties bean knows",
             "extensions/cosid/src/main/kotlin/me/ahoo/wow/cosid/WowCosIdAutoConfiguration.kt" to
-                "module imports no Spring Boot (D118): it reads its key, WowCosIdProperties holding the one default",
+                "registers no properties bean and binds its one key itself, WowCosIdProperties holding the default",
             "extensions/cocache/src/main/kotlin/me/ahoo/wow/cocache/WowCoCacheAutoConfiguration.kt" to
-                "module imports no Spring Boot (D118): it reads its keys, WowCoCacheProperties holding the defaults",
+                "registers no properties bean and binds its keys itself, WowCoCacheProperties holding the defaults",
             "platform/analytics/catalog/client/src/main/kotlin/me/ahoo/wow/analytics/catalog/client/" +
                 "DatasetCatalogAutoConfiguration.kt" to
                 "binds DatasetCatalogProperties itself, the one reader of its wow.query.dataset.catalog.* keys",

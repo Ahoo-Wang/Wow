@@ -17,8 +17,9 @@ import me.ahoo.cosid.runtime.RuntimeSpec
 
 /**
  * wow-cosid's settings, `wow.cosid.*`: the one default of each key, and the class its configuration metadata comes
- * from. The module imports no Spring Boot, so [WowCosIdAutoConfiguration] reads its key from Spring's
- * `Environment`, falling back to the default here; the host knows the key from the metadata this module ships.
+ * from. The module registers no properties bean; [WowCosIdAutoConfiguration] binds its key through Spring Boot's
+ * binder (compiled `compileOnly`), falling back to the default here; the host knows the key from the metadata this
+ * module ships.
  */
 internal class WowCosIdProperties {
     /**

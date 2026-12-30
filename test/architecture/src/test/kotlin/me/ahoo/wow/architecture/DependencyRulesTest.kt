@@ -279,4 +279,180 @@ class DependencyRulesTest {
             "$ch/sink/BadSink.kt:4: me.ahoo.wow.clickhouse.query.ClickHouseTable",
         )
     }
+
+    @Test
+    fun `backend rule should catch Spring and Reactor, but not the backend's own driver`(@TempDir root: File) {
+        root.writeSource(
+            ArchitectureRules.MONGO.dir,
+            "me/ahoo/wow/mongo/Bad.kt",
+            """
+            package me.ahoo.wow.mongo
+
+            import com.mongodb.kotlin.client.coroutine.MongoClient
+            import org.springframework.data.mongodb.core.MongoTemplate
+            import reactor.core.publisher.Mono
+            """.trimIndent(),
+        )
+        root.writeSource(
+            ArchitectureRules.POSTGRES.dir,
+            "me/ahoo/wow/postgres/Bad.kt",
+            """
+            package me.ahoo.wow.postgres
+
+            import org.postgresql.PGConnection
+
+            val flux = kotlinx.coroutines.reactor.asFlux(events)
+            """.trimIndent(),
+        )
+        val mongo = "${ArchitectureRules.MONGO.dir}/src/main/kotlin/me/ahoo/wow/mongo/Bad.kt"
+        val postgres = "${ArchitectureRules.POSTGRES.dir}/src/main/kotlin/me/ahoo/wow/postgres/Bad.kt"
+        DependencyRules.BACKENDS_ARE_FRAMEWORK_FREE.violations(root).assert().containsExactlyInAnyOrder(
+            "$mongo:4: org.springframework.data.mongodb.core.MongoTemplate",
+            "$mongo:5: reactor.core.publisher.Mono",
+            "$postgres:5: kotlinx.coroutines.reactor.asFlux",
+        )
+    }
+
+    @Test
+    fun `extension rule should catch Reactor in every extension but Spring Cloud's two`(@TempDir root: File) {
+        val withoutReactor = listOf(
+            ArchitectureRules.COSID,
+            ArchitectureRules.COCACHE,
+            ArchitectureRules.COCACHE_API,
+            ArchitectureRules.MODELS,
+        )
+        val withReactor = listOf(ArchitectureRules.SPRING_CLOUD, ArchitectureRules.GATEWAY_AFFINITY)
+        (withoutReactor + withReactor).forEach { module ->
+            root.writeSource(
+                module.dir,
+                "me/ahoo/wow/extension/Reactive.kt",
+                """
+                package me.ahoo.wow.extension
+
+                import reactor.core.publisher.Mono
+                """.trimIndent(),
+            )
+        }
+        DependencyRules.EXTENSIONS_WITHOUT_REACTOR.violations(root).assert().containsExactlyInAnyOrderElementsOf(
+            withoutReactor.map {
+                "${it.dir}/src/main/kotlin/me/ahoo/wow/extension/Reactive.kt:3: reactor.core.publisher.Mono"
+            },
+        )
+    }
+
+    @Test
+    fun `Spring Boot rule should catch it in a module that ships no auto-configuration only`(@TempDir root: File) {
+        listOf(ArchitectureRules.KERNEL, ArchitectureRules.COSID).forEach { module ->
+            root.writeSource(
+                module.dir,
+                "me/ahoo/wow/boot/Binds.kt",
+                """
+                package me.ahoo.wow.boot
+
+                import org.springframework.boot.context.properties.bind.Binder
+                """.trimIndent(),
+            )
+        }
+        DependencyRules.ONLY_HOST_USES_SPRING_BOOT.violations(root).assert().containsExactly(
+            "${ArchitectureRules.KERNEL.dir}/src/main/kotlin/me/ahoo/wow/boot/Binds.kt:3: " +
+                "org.springframework.boot.context.properties.bind.Binder",
+        )
+    }
+
+    @Test
+    fun `auto-configuration rule should allow the binder and the conditions alone`(@TempDir root: File) {
+        root.writeSource(
+            ArchitectureRules.COSID.dir,
+            "me/ahoo/wow/cosid/Bad.kt",
+            """
+            package me.ahoo.wow.cosid
+
+            import org.springframework.boot.actuate.health.HealthIndicator
+            import org.springframework.boot.autoconfigure.AutoConfiguration
+            import org.springframework.boot.autoconfigure.AutoConfigureAfter
+            import org.springframework.boot.autoconfigure.condition.ConditionalOnBean
+            import org.springframework.boot.context.properties.bind.Binder
+
+            val factory = org.springframework.boot.web.server.WebServerFactory::class
+            """.trimIndent(),
+        )
+        val bad = "${ArchitectureRules.COSID.dir}/src/main/kotlin/me/ahoo/wow/cosid/Bad.kt"
+        DependencyRules.AUTO_CONFIGURATIONS_BIND_AND_CONDITION.violations(root).assert().containsExactly(
+            "$bad:3: org.springframework.boot.actuate.health.HealthIndicator",
+            "$bad:4: org.springframework.boot.autoconfigure.AutoConfiguration",
+            "$bad:5: org.springframework.boot.autoconfigure.AutoConfigureAfter",
+            "$bad:9: org.springframework.boot.web.server.WebServerFactory",
+        )
+    }
+
+    @Test
+    fun `an auto-configuration should declare Spring Boot compileOnly or for its tests`(@TempDir root: File) {
+        root.writeAutoConfigurationImports(ArchitectureRules.COSID)
+        root.writeBuildScript(
+            ArchitectureRules.COSID,
+            """
+            dependencies {
+                compileOnly("org.springframework.boot:spring-boot-autoconfigure")
+                testImplementation("org.springframework.boot:spring-boot-test")
+                // implementation("org.springframework.boot:spring-boot")
+                /* api("org.springframework.boot:spring-boot") */
+            }
+            """.trimIndent(),
+        )
+        DependencyRules.importedAutoConfigurations(root).assert().containsExactly(ArchitectureRules.COSID)
+        DependencyRules.springBootDeclarations(root).assert().isEmpty()
+
+        root.writeBuildScript(
+            ArchitectureRules.COSID,
+            """
+            dependencies {
+                implementation("org.springframework.boot:spring-boot")
+                api(platform(libs.spring.boot.dependencies))
+                runtimeOnly("org.springframework.boot:spring-boot-autoconfigure")
+                compileOnlyApi("org.springframework.boot:spring-boot-autoconfigure")
+            }
+            """.trimIndent(),
+        )
+        val script = "${ArchitectureRules.COSID.dir}/build.gradle.kts"
+        DependencyRules.springBootDeclarations(root).assert().containsExactly(
+            "$script: implementation",
+            "$script: api",
+            "$script: runtimeOnly",
+            "$script: compileOnlyApi",
+        )
+    }
+
+    @Test
+    fun `a module without an auto-configuration should declare Spring Boot for its tests only`(@TempDir root: File) {
+        root.writeBuildScript(
+            ArchitectureRules.KERNEL,
+            """
+            dependencies {
+                compileOnly("org.springframework.boot:spring-boot-autoconfigure")
+                testImplementation("org.springframework.boot:spring-boot-test")
+                integrationTestImplementation(platform(libs.spring.boot.dependencies))
+            }
+            """.trimIndent(),
+        )
+        DependencyRules.springBootDeclarations(root).assert()
+            .containsExactly("${ArchitectureRules.KERNEL.dir}/build.gradle.kts: compileOnly")
+    }
+
+    private fun File.writeBuildScript(module: WowProject, content: String) {
+        File(this, "${module.dir}/build.gradle.kts").apply {
+            parentFile.mkdirs()
+            writeText(content)
+        }
+    }
+
+    private fun File.writeAutoConfigurationImports(module: WowProject) {
+        File(
+            this,
+            "${module.dir}/src/main/resources/META-INF/spring/" +
+                "org.springframework.boot.autoconfigure.AutoConfiguration.imports",
+        ).apply {
+            parentFile.mkdirs()
+            writeText("me.ahoo.wow.Example\n")
+        }
+    }
 }
