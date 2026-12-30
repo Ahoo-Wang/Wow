@@ -82,10 +82,11 @@ class MongoGroupCarriedTest : MongoLogFixtures() {
 
     @Test
     fun `an insert the driver may have cut in batches keeps what its earlier batches wrote`(): Unit = runBlocking {
-        // A later batch's failure, which the driver throws alone: the first member landed, the others go alone.
+        // A later batch's failure, which the driver throws alone and which surely applied nothing of it: the first member
+        // landed, the others go alone.
         val context = MongoLogFixture.newContext()
         val order = AggregateType(context, "order")
-        val log = splitting(context, landed = 1)
+        val log = splitting(context, landed = 1) { wroteNothing() }
         val group = listOf("a", "b", "c").map { large(stream(it, 1, aggregate = order)) }
 
         val outcomes = log.appendAll(group.map { Append.of(it) })
@@ -93,6 +94,27 @@ class MongoGroupCarriedTest : MongoLogFixtures() {
         outcomes.forEach { it.assert().isInstanceOf(AppendOutcome.Committed::class.java) }
         group.forEach { log.read(it.ref).toList().single().requestId.assert().isEqualTo(it.requestId) }
     }
+
+    @Test
+    fun `an insert the driver may have cut in batches leaves unknown what an unproven failure left out`(): Unit =
+        runBlocking {
+            // The first member landed; the later batch's failure may hide an attempt of it that was applied, so the
+            // others are unknown, never appended again alone (MongoAppendAppliedTest has one that was applied).
+            val context = MongoLogFixture.newContext()
+            val order = AggregateType(context, "order")
+            val log = splitting(context, landed = 1) { refused() }
+            val group = listOf("a", "b", "c").map { large(stream(it, 1, aggregate = order)) }
+
+            val outcomes = log.appendAll(group.map { Append.of(it) })
+
+            outcomes[0].assert().isInstanceOf(AppendOutcome.Committed::class.java)
+            outcomes.drop(1).forEach { it.assert().isInstanceOf(AppendOutcome.Unknown::class.java) }
+            log.read(group[0].ref).toList().single().requestId.assert().isEqualTo(group[0].requestId)
+            group.drop(1).forEach { log.read(it.ref).toList().assert().isEmpty() }
+            // The tail goes on past the sequences no stream took.
+            log.append(stream("d", 1, aggregate = order)).assert().isInstanceOf(AppendOutcome.Committed::class.java)
+            tailed(log, 2).map { it.stream.ref.id }.assert().containsExactly("a", "d")
+        }
 
     @Test
     fun `an insert the driver may have cut in batches keeps what they wrote, whatever a later one throws`(): Unit =
@@ -113,15 +135,22 @@ class MongoGroupCarriedTest : MongoLogFixtures() {
     fun `an insert of more members than a connection may send at once keeps what its earlier batches wrote`(): Unit =
         runBlocking {
             // Small streams, past the batch count a connection falls back to: the driver may have cut them. Across
-            // partitions, each member is read back at its own.
-            val context = MongoLogFixture.newContext()
-            val order = AggregateType(context, "order")
-            val log = splitting(context, landed = BATCH_FALLBACK, partitions = PARTITIONS)
-            val group = (0..BATCH_FALLBACK).map { stream("a$it", 1, aggregate = order) }
+            // partitions, each member is read back at its own. The one left out goes alone when the failure surely wrote
+            // nothing, and is unknown when it may hide an attempt that was applied.
+            listOf<Pair<() -> RuntimeException, Class<out AppendOutcome>>>(
+                ::wroteNothing to AppendOutcome.Committed::class.java,
+                ::refused to AppendOutcome.Unknown::class.java,
+            ).forEach { (failure, left) ->
+                val context = MongoLogFixture.newContext()
+                val order = AggregateType(context, "order")
+                val log = splitting(context, landed = BATCH_FALLBACK, partitions = PARTITIONS, failure = failure)
+                val group = (0..BATCH_FALLBACK).map { stream("a$it", 1, aggregate = order) }
 
-            val outcomes = log.appendAll(group.map { Append.of(it) })
+                val outcomes = log.appendAll(group.map { Append.of(it) })
 
-            outcomes.forEach { it.assert().isInstanceOf(AppendOutcome.Committed::class.java) }
+                outcomes.dropLast(1).forEach { it.assert().isInstanceOf(AppendOutcome.Committed::class.java) }
+                outcomes.last().assert().isInstanceOf(left)
+            }
         }
 
     @Test
@@ -179,7 +208,7 @@ class MongoGroupCarriedTest : MongoLogFixtures() {
             val other = MongoLogFixture.log(1, context)
             val client = faulty(many = { documents, insert ->
                 val ids = documents.map { it.getString(MongoEventLog.AGGREGATE_ID) }
-                if (ids.all { it == "e" }) throw MongoException(QUOTA_EXCEEDED, "refused")
+                if (ids.all { it == "e" }) throw refused()
                 if ("d" in ids) {
                     // Another node takes D v1 once this group is sequenced, before its insert.
                     runBlocking { other.append(stream("d", 1, aggregate = order)) }
@@ -209,36 +238,42 @@ class MongoGroupCarriedTest : MongoLogFixtures() {
     fun `a stream behind a committed one of its aggregate follows it, though one before that is unknown`(): Unit =
         runBlocking {
             // A cut insert landed A v1 and v2: the read of all fails, read again a member at a time v1's fails, v2 is
-            // read as landed, v3 did not land and goes alone behind v2, never answered by v1's unknown outcome.
-            val context = MongoLogFixture.newContext()
-            val order = AggregateType(context, "order")
-            val inserted = AtomicBoolean()
-            val failed = AtomicInteger()
-            val client = faulty(
-                many = { documents, insert ->
-                    if (documents.size > 1 && documents.none { it.containsKey(MongoEventLog.GAP) }) {
-                        inserted.set(true)
-                        insert(documents.take(2))
-                        throw MongoException(QUOTA_EXCEEDED, "refused")
-                    }
-                    insert(documents)
-                },
-                find = {
-                    if (inserted.get() && failed.getAndIncrement() < 2) {
-                        throw MongoException(QUOTA_EXCEEDED, "failed once after a write")
-                    }
-                },
-            )
-            val log = MongoEventLog(client, MongoLogFixture.DATABASE, context, 1).also { it.createSchema() }
-            val group = (1..3).map { large(stream("a", it, aggregate = order)) }
+            // read as landed, v3 did not land. When the failure surely wrote nothing of it, v3 goes alone behind v2,
+            // never answered by v1's unknown outcome; when it may hide an attempt that was applied, v3 is unknown too.
+            listOf<Triple<() -> RuntimeException, Class<out AppendOutcome>, List<Int>>>(
+                Triple(::wroteNothing, AppendOutcome.Committed::class.java, listOf(1, 2, 3)),
+                Triple(::refused, AppendOutcome.Unknown::class.java, listOf(1, 2)),
+            ).forEach { (failure, last, versions) ->
+                val context = MongoLogFixture.newContext()
+                val order = AggregateType(context, "order")
+                val inserted = AtomicBoolean()
+                val failed = AtomicInteger()
+                val client = faulty(
+                    many = { documents, insert ->
+                        if (documents.size > 1 && documents.none { it.containsKey(MongoEventLog.GAP) }) {
+                            inserted.set(true)
+                            insert(documents.take(2))
+                            throw failure()
+                        }
+                        insert(documents)
+                    },
+                    find = {
+                        if (inserted.get() && failed.getAndIncrement() < 2) {
+                            throw MongoException(QUOTA_EXCEEDED, "failed once after a write")
+                        }
+                    },
+                )
+                val log = MongoEventLog(client, MongoLogFixture.DATABASE, context, 1).also { it.createSchema() }
+                val group = (1..3).map { large(stream("a", it, aggregate = order)) }
 
-            val outcomes = log.appendAll(group.map { Append.of(it) })
+                val outcomes = log.appendAll(group.map { Append.of(it) })
 
-            failed.get().assert().isGreaterThanOrEqualTo(2)
-            outcomes[0].assert().isInstanceOf(AppendOutcome.Unknown::class.java)
-            outcomes[1].assert().isInstanceOf(AppendOutcome.Committed::class.java)
-            outcomes[2].assert().isInstanceOf(AppendOutcome.Committed::class.java)
-            log.read(group[0].ref).toList().map { it.version }.assert().containsExactly(1, 2, 3)
+                failed.get().assert().isGreaterThanOrEqualTo(2)
+                outcomes[0].assert().isInstanceOf(AppendOutcome.Unknown::class.java)
+                outcomes[1].assert().isInstanceOf(AppendOutcome.Committed::class.java)
+                outcomes[2].assert().isInstanceOf(last)
+                log.read(group[0].ref).toList().map { it.version }.assert().containsExactlyElementsOf(versions)
+            }
         }
 
     @Test
@@ -279,15 +314,20 @@ class MongoGroupCarriedTest : MongoLogFixtures() {
     }
 
     /**
-     * [context]'s log of [partitions] whose group inserts of more than one stream write their first [landed] documents and then fail
-     * with [failure], by default a server error the driver does not take as a write of unknown outcome, as a cut
-     * insert's later batch does.
+     * A server's refusal the driver does not take as a write of unknown outcome, without a word on whether an earlier
+     * attempt was applied.
+     */
+    private fun refused(): MongoException = MongoException(QUOTA_EXCEEDED, "refused")
+
+    /**
+     * [context]'s log of [partitions] whose group inserts of more than one stream write their first [landed] documents
+     * and then fail with [failure], as a cut insert's later batch does.
      */
     private fun splitting(
         context: String,
         landed: Int,
         partitions: Int = 1,
-        failure: () -> RuntimeException = { MongoException(QUOTA_EXCEEDED, "refused") },
+        failure: () -> RuntimeException,
     ): MongoEventLog {
         val client = faulty(many = { documents, insert ->
             if (documents.size > 1 && documents.none { it.containsKey(MongoEventLog.GAP) }) {

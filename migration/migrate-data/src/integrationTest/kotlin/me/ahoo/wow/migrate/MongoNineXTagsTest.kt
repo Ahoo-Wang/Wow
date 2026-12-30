@@ -17,7 +17,9 @@ import com.mongodb.client.model.Filters
 import com.mongodb.client.model.Updates
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.migrate.example.NineXExample
+import me.ahoo.wow.spi.access.AccessValues
 import me.ahoo.wow.spi.json.WowJson
+import org.bson.BsonUndefined
 import org.junit.jupiter.api.Test
 import java.util.Date
 
@@ -80,6 +82,23 @@ class MongoNineXTagsTest {
     }
     private val integerOrder = NineXAggregate("integer-service", "order")
 
+    /** Tag values by key, each with whether one is longer than V10 takes of a string attribute, in UTF-8 bytes. */
+    private val lengths = mapOf(
+        "exact" to (listOf(EXACT) to 0L),
+        "over" to (listOf(OVER) to 1L),
+        "exact-cjk" to (listOf("中".repeat(682) + "ab") to 0L),
+        "over-cjk" to (listOf("中".repeat(683)) to 1L),
+        "one-of-many" to (listOf("a", OVER) to 1L),
+        "many-over" to (listOf(OVER, OVER + "y") to 1L),
+        "many-exact" to (listOf("a", EXACT) to 0L),
+        "blank" to (listOf("") to 0L),
+        "nothing" to (emptyList<String>() to 0L),
+        // Long as a text, and an integer all the same: only a string attribute reads the count.
+        "padded" to (listOf("0".repeat(2_100) + "1") to 1L),
+    )
+    private val longTags = WowJson.mapper.writeValueAsString(lengths.mapValues { (_, value) -> value.first })
+    private val longOrder = NineXAggregate("long-service", "order")
+
     private val texts = listOf(
         stream("tags-5", "0VY3GwaK4OmV00E", 5, tagsEvent("e-5", """{"region":["west"],"team":["a","b"]}""")),
         // A retag, at another revision: 9.x replaced the whole map.
@@ -114,9 +133,13 @@ class MongoNineXTagsTest {
                 """{"intStr":[3,"3"],"longStr":[3,"3"],"boolStr":[true,"true"],"dateStr":[${DATE.time},"${DATE.time}"],"dblMatch":[3.0,"3.0"],"dblDiff":[3.0,"3"],"sameObj":[{"k":1},{"k":1}],"diffObj":[{"k":1},{"k":2}],"sameArr":[[1,2],[1,2]]}""",
             ),
         ).replace("example-service", "mixed-service"),
+        stream("long-tags", "long-order", 1, tagsEvent("e-l", longTags)).replace("example-service", "long-service"),
+        stream("odd-tags", "odd-order", 1, tagsEvent("e-u", """{"undefined":["a"],"object":[{"k":"$OVER"}]}"""))
+            .replace("example-service", "odd-service"),
     )
 
     private val snapshotTexts = listOf(
+        snapshot("long-order", longTags).replace("example-service", "long-service"),
         snapshot("tagged-order", """{"region":["west","east"],"channel":["web"],"level":"7"}"""),
         snapshot("z-tagged", """{"channel":["app"],"region":null}"""),
         snapshot("other-order", """{"region":["south","north"]}""").replace("example-service", "other-service"),
@@ -147,6 +170,11 @@ class MongoNineXTagsTest {
             .updateOne(Filters.eq("_id", "mixed-tags"), mixedBson("body.0.body.tags"))
         database.getCollection("order${MongoNineXSnapshotSource.SUFFIX}")
             .updateOne(Filters.eq("_id", "mixed-order"), mixedBson("tags"))
+        // What an old shell left of a value it did not have: deprecated, and still held by a 9.x store.
+        database.getCollection("order${MongoNineXEventSource.SUFFIX}").updateOne(
+            Filters.eq("_id", "odd-tags"),
+            Updates.set("body.0.body.tags.undefined", listOf(BsonUndefined(), "a")),
+        )
     }
 
     /** The same store in memory, whose tags the sources' own walk counts. */
@@ -267,7 +295,40 @@ class MongoNineXTagsTest {
         snapshots.tagSamples(mixedOrder, "diffObj", TagValueProblem.MULTIPLE, 3).assert().containsExactly("mixed-order")
     }
 
+    @Test
+    fun `a text is measured in UTF-8 bytes as the walk and the import measure it, in a tags event and in a snapshot`() {
+        val expected = lengths.mapValues { (_, value) -> value.second }
+        streams.tags(longOrder).applied.mapValues { it.value.tooLong }.assert().isEqualTo(expected)
+        snapshots.tags(longOrder).mapValues { it.value.tooLong }.assert().isEqualTo(expected)
+        inMemoryStreams.tags(longOrder).assert().isEqualTo(streams.tags(longOrder))
+        inMemorySnapshots.tags(longOrder).assert().isEqualTo(snapshots.tags(longOrder))
+        lengths.forEach { (key, value) ->
+            val (values, tooLong) = value
+            TagValues.holds(TagValueProblem.TOO_LONG, values).assert().describedAs(key).isEqualTo(tooLong == 1L)
+            streams.tagSamples(longOrder, key, TagValueProblem.TOO_LONG, 3).assert().describedAs(key)
+                .isEqualTo(if (tooLong == 1L) listOf("long-tags") else emptyList<String>())
+            snapshots.tagSamples(longOrder, key, TagValueProblem.TOO_LONG, 3).assert().describedAs(key)
+                .isEqualTo(if (tooLong == 1L) listOf("long-order") else emptyList<String>())
+        }
+    }
+
+    /** BSON's `undefined` converts to null, on which `$strLenBytes` alone would fail the whole count. */
+    @Test
+    fun `an undefined value and one that is no scalar count as empty, and fail neither the counts nor the samples`() {
+        val oddOrder = NineXAggregate("odd-service", "order")
+        val applied = streams.tags(oddOrder).applied
+        applied.keys.assert().containsExactlyInAnyOrder("undefined", "object")
+        applied.values.forEach { it.tooLong.assert().isEqualTo(0L) }
+        applied.keys.forEach { streams.tagSamples(oddOrder, it, TagValueProblem.TOO_LONG, 3).assert().isEmpty() }
+        // The walk measures an object's JSON text, as the conversion writes it: check --decode lists its stream.
+        inMemoryStreams.tags(oddOrder).applied.getValue("object").tooLong.assert().isEqualTo(1L)
+    }
+
     private companion object {
+        /** A text of as many bytes as V10 takes of a string attribute, and one of a byte more. */
+        val EXACT = "x".repeat(AccessValues.MAX_VALUE_BYTES)
+        val OVER = EXACT + "x"
+
         val DATE = Date(1792004186903L)
 
         /** The tag values MongoDB holds as BSON rather than as the strings 9.x wrote, by key. */

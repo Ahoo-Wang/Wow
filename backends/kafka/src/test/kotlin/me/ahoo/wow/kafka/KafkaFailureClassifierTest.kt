@@ -36,10 +36,13 @@ import org.apache.kafka.common.TopicPartitionInfo
 import org.apache.kafka.common.config.ConfigResource
 import org.apache.kafka.common.errors.DisconnectException
 import org.apache.kafka.common.errors.InvalidTopicException
+import org.apache.kafka.common.errors.NotEnoughReplicasAfterAppendException
+import org.apache.kafka.common.errors.NotLeaderOrFollowerException
 import org.apache.kafka.common.errors.RecordTooLargeException
 import org.apache.kafka.common.errors.SaslAuthenticationException
 import org.apache.kafka.common.errors.TimeoutException
 import org.apache.kafka.common.errors.TopicAuthorizationException
+import org.apache.kafka.common.errors.UnknownTopicOrPartitionException
 import org.apache.kafka.common.internals.KafkaFutureImpl
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
@@ -59,6 +62,9 @@ class KafkaFailureClassifierTest {
 
         classifier.classify(DisconnectException("gone")).assert().isEqualTo(FailureClass.SYSTEMIC)
         classifier.classify(TimeoutException("timed out")).assert().isEqualTo(FailureClass.SYSTEMIC)
+        classifier.classify(UnknownTopicOrPartitionException("missing")).assert().isEqualTo(FailureClass.SYSTEMIC)
+        classifier.classify(NotLeaderOrFollowerException("moved")).assert().isEqualTo(FailureClass.SYSTEMIC)
+        classifier.classify(NotEnoughReplicasAfterAppendException("1 of 2")).assert().isEqualTo(FailureClass.SYSTEMIC)
         classifier.classify(SaslAuthenticationException("bad auth")).assert().isEqualTo(FailureClass.SYSTEMIC)
         classifier.classify(TopicAuthorizationException("denied")).assert().isEqualTo(FailureClass.SYSTEMIC)
         classifier.classify(RecordTooLargeException("too large")).assert().isEqualTo(FailureClass.UNRECOVERABLE)
@@ -155,7 +161,7 @@ class KafkaFailureClassifierTest {
         topicAdmin.durability(setOf("orders"))["orders"]!!.replicationFactor.assert().isEqualTo(1)
 
         val unknownFuture = KafkaFutureImpl<TopicDescription>().apply {
-            completeExceptionally(org.apache.kafka.common.errors.UnknownTopicOrPartitionException("missing"))
+            completeExceptionally(UnknownTopicOrPartitionException("missing"))
         }
         every { admin.describeTopics(setOf("missing")) } returns mockk {
             every { topicNameValues() } returns mapOf("missing" to unknownFuture)

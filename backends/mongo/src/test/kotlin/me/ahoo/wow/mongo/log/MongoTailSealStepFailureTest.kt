@@ -68,6 +68,28 @@ class MongoTailSealStepFailureTest {
         )
     }
 
+    /** What the look before the seal could not read is no proof either way (#11581): it is told as the seal's failure. */
+    @Test
+    fun `a failed look for a lost entry emits TAIL_SEAL, and a lost entry found none`() {
+        val time = TestTimeSource()
+        val lostEntries: MongoLostEntries = mockk {
+            every { provenIn(any(), any()) } returns true
+        }
+        val reads = failingSealReads("shop", time, MongoException("never sealed"), lostEntries)
+
+        reads.read(0, 3)
+        time += 30.seconds
+        reads.read(0, 3)
+        seen.assert().isEmpty()
+
+        every { lostEntries.provenIn(any(), any()) } throws MongoException("secret-replica-address")
+        time += 30.seconds
+        reads.read(0, 3)
+        seen.assert().containsExactly(
+            NodeStepFailed(NodeStepFailed.Step.TAIL_SEAL, "shop:0", MongoException::class.java.name),
+        )
+    }
+
     @Test
     fun `an error fatal to the JVM that a MongoException wraps escapes the read, untold`() {
         val time = TestTimeSource()
@@ -100,7 +122,13 @@ class MongoTailSealStepFailureTest {
     private fun fieldOf(owner: Any, name: String): Any =
         owner.javaClass.getDeclaredField(name).apply { isAccessible = true }.get(owner)
 
-    private fun failingSealReads(context: String, time: TestTimeSource, failure: MongoException): MongoTailReads {
+    /** Reads that finish the seal of a done block, which fails with [failure] unless [lostEntries] keeps the block. */
+    private fun failingSealReads(
+        context: String,
+        time: TestTimeSource,
+        failure: MongoException,
+        lostEntries: MongoLostEntries = mockk { every { provenIn(any(), any()) } returns false },
+    ): MongoTailReads {
         val orderName = MongoNames.of(MongoEventLog.PREFIX, context, "order")
         val block = MongoSequencer.OpenBlock("stopped", 1L, 3L, listOf(orderName))
         val encoded = listOf(
@@ -148,7 +176,7 @@ class MongoTailSealStepFailureTest {
             mockk<MongoClient>(relaxed = true), committedCounters, collections, sequencer, MongoLogDocuments(context),
             tailBatch = 10, committedRegistry = mockk(relaxed = true), context = context,
             doneBlocks = DoneBlocks(30.seconds, time), mongos = false, placeholders = placeholders,
-            primary = { FIXED_PRIMARY }, observer = observer,
+            primary = { FIXED_PRIMARY }, observer = observer, lostEntries = lostEntries,
         )
     }
 }

@@ -27,8 +27,12 @@ import me.ahoo.wow.spi.transport.TransportUnavailableException
 import org.apache.kafka.clients.producer.Callback
 import org.apache.kafka.clients.producer.MockProducer
 import org.apache.kafka.clients.producer.Producer
+import org.apache.kafka.common.errors.InconsistentTopicIdException
+import org.apache.kafka.common.errors.NotEnoughReplicasAfterAppendException
+import org.apache.kafka.common.errors.NotLeaderOrFollowerException
 import org.apache.kafka.common.errors.RecordTooLargeException
 import org.apache.kafka.common.errors.TimeoutException
+import org.apache.kafka.common.errors.UnknownTopicIdException
 import org.apache.kafka.common.errors.UnknownTopicOrPartitionException
 import org.apache.kafka.common.serialization.ByteArraySerializer
 import org.apache.kafka.common.serialization.StringSerializer
@@ -227,8 +231,10 @@ class KafkaTopicProducerTest {
             exists.set(false)
             val failed = async(Dispatchers.Default) { runCatching { guarded.send(topic, message("a", 2)) } }
             withTimeout(10.seconds) { while (manualMock.history().size < 2) delay(1) }
-            manualMock.errorNext(UnknownTopicOrPartitionException("deleted")).assert().isTrue()
-            failed.await().exceptionOrNull().assert().isInstanceOf(UnknownTopicOrPartitionException::class.java)
+            val gone = UnknownTopicOrPartitionException("deleted")
+            manualMock.errorNext(gone).assert().isTrue()
+            failed.await().exceptionOrNull().assert().isInstanceOf(TransportUnavailableException::class.java)
+                .hasCause(gone)
             checks.get().assert().isEqualTo(1)
 
             // Retry re-verifies before sending, refusing instead of recreating the deleted topic.
@@ -246,6 +252,82 @@ class KafkaTopicProducerTest {
             recovered.await()
             checks.get().assert().isEqualTo(3)
         }
+
+    /** A producer whose every send fails at once with [failure], each counted in [calls]. */
+    private fun failing(failure: Exception, calls: AtomicInteger = AtomicInteger(0)): Producer<String, ByteArray> =
+        mockk {
+            every { send(any(), any<Callback>()) } answers {
+                calls.incrementAndGet()
+                secondArg<Callback>().onCompletion(null, failure)
+                CompletableFuture.completedFuture(null)
+            }
+        }
+
+    @Test
+    fun `a send that finds the topic made again evicts it, one that meets a partition's moved leader does not`(): Unit =
+        runBlocking {
+            listOf(
+                UnknownTopicIdException("unknown id") to 2,
+                InconsistentTopicIdException("another id") to 2,
+                NotLeaderOrFollowerException("moved") to 1,
+                NotEnoughReplicasAfterAppendException("1 of 2") to 1,
+            ).forEach { (failure, described) ->
+                val checks = AtomicInteger(0)
+                val guarded = KafkaTopicProducer(failing(failure), Dispatchers.Unconfined) {
+                    checks.incrementAndGet()
+                    1
+                }
+                repeat(2) {
+                    assertThrows<TransportUnavailableException> { guarded.send(topic, message("a", 1)) }
+                        .cause.assert().isSameAs(failure)
+                }
+                checks.get().assert().describedAs("times described after $failure").isEqualTo(described)
+            }
+        }
+
+    @Test
+    fun `a batch stops at a failure of the topic's metadata or replicas, whether its keys repeat or not`(): Unit =
+        runBlocking {
+            val batches = listOf(
+                (0..4).map { message("k$it", 1) },
+                listOf(message("a", 1), message("b", 1), message("a", 2), message("c", 1)),
+            )
+            stopping.forEach { failure ->
+                batches.forEach { batch ->
+                    val calls = AtomicInteger(0)
+                    val stopped = KafkaTopicProducer(failing(failure, calls), Dispatchers.Unconfined)
+                    assertThrows<TransportUnavailableException> { stopped.send(topic, batch) }
+                        .cause.assert().isSameAs(failure)
+                    calls.get().assert().describedAs("records handed before $failure").isEqualTo(1)
+                }
+            }
+        }
+
+    @Test
+    fun `a key's next message is not handed once another key's failed on the topic's metadata or replicas`(): Unit =
+        runBlocking {
+            stopping.forEach { failure ->
+                val manualMock = MockProducer(false, null, StringSerializer(), ByteArraySerializer())
+                val messages = listOf(message("a", 1), message("b", 1), message("a", 2), message("b", 2))
+                val sending = async(Dispatchers.Default) {
+                    runCatching { KafkaTopicProducer(manualMock).send(topic, messages) }
+                }
+                withTimeout(10.seconds) { while (manualMock.history().size < 2) delay(1) }
+                // a1 fails, then b1 is acknowledged: b's chain finds the batch stopped.
+                manualMock.errorNext(failure).assert().isTrue()
+                manualMock.completeNext().assert().isTrue()
+                sending.await().exceptionOrNull().assert()
+                    .isInstanceOf(TransportUnavailableException::class.java).hasCause(failure)
+                manualMock.history().map { it.value().decodeToString() }.assert().containsExactly("a1", "b1")
+            }
+        }
+
+    /** The failures that say Kafka cannot take the topic's records now, none of which says so of one record alone. */
+    private val stopping = listOf(
+        UnknownTopicOrPartitionException("deleted"),
+        NotLeaderOrFollowerException("moved"),
+        NotEnoughReplicasAfterAppendException("1 of 2"),
+    )
 
     @Test
     fun `callback TimeoutException evicts the verified topic so the next send re-verifies`(): Unit = runBlocking {

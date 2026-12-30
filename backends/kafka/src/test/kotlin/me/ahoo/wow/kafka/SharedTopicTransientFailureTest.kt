@@ -22,6 +22,7 @@ import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import me.ahoo.test.asserts.assert
+import me.ahoo.wow.spi.causesOf
 import me.ahoo.wow.spi.transport.OffsetGapException
 import me.ahoo.wow.spi.transport.ReadPosition
 import me.ahoo.wow.spi.transport.SourceMessage
@@ -32,9 +33,13 @@ import org.apache.kafka.clients.consumer.MockConsumer
 import org.apache.kafka.clients.consumer.OffsetOutOfRangeException
 import org.apache.kafka.common.KafkaException
 import org.apache.kafka.common.TopicPartition
+import org.apache.kafka.common.errors.InconsistentTopicIdException
+import org.apache.kafka.common.errors.NotEnoughReplicasAfterAppendException
+import org.apache.kafka.common.errors.NotLeaderOrFollowerException
 import org.apache.kafka.common.errors.SaslAuthenticationException
 import org.apache.kafka.common.errors.TimeoutException
 import org.apache.kafka.common.errors.TopicAuthorizationException
+import org.apache.kafka.common.errors.UnknownTopicIdException
 import org.apache.kafka.common.errors.UnknownTopicOrPartitionException
 import org.junit.jupiter.api.Test
 import java.time.Duration
@@ -47,7 +52,7 @@ import kotlin.time.Duration.Companion.seconds
 /**
  * Broker unavailability during placement offset lookups fails only the partitions being placed, bounds the lookup
  * timeout when healthy partitions are already placed, and guarantees a poll turn before draining queued rejoins
- * (#10713).
+ * (#10713). A topic that is gone ends every tail of it instead.
  */
 class SharedTopicTransientFailureTest {
     private val topic = "wow.shop.order.receipts"
@@ -128,7 +133,11 @@ class SharedTopicTransientFailureTest {
         }
     }
 
-    private fun joiningFails(fail: (Tail, KafkaException?) -> Unit): Unit = runBlocking {
+    /** A partition joins as [fail] has its offset lookups throw [failure]: it fails alone, the placed one reads on. */
+    private fun joiningFails(
+        failure: KafkaException = TimeoutException("Failed to get offsets by times in 5000ms"),
+        fail: (Tail, KafkaException?) -> Unit,
+    ): Unit = runBlocking {
         val tail = Tail(listOf(zero, one))
         val made = AtomicInteger()
         val source = KafkaPartitionedSource(
@@ -149,11 +158,12 @@ class SharedTopicTransientFailureTest {
         tail.addRecord(record(0, 0))
         eventually { tail.position(zero) == 1L }
 
-        fail(tail, TimeoutException("Failed to get offsets by times in 5000ms"))
+        fail(tail, failure)
         val joining = withTimeout(10.seconds) {
             runCatching { source.read(topic, 1, ReadPosition.Resume.of(0)).toList() }.exceptionOrNull()
         }
         joining.assert().isInstanceOf(TransportUnavailableException::class.java)
+        causesOf(checkNotNull(joining)).toList().assert().contains(failure)
         eventually { tail.assignment() == setOf(zero) }
         // With partition 0 already placed, the joining lookup uses the bounded 5s timeout.
         tail.startTimeouts.last().assert().isEqualTo(Duration.ofSeconds(5))
@@ -183,6 +193,14 @@ class SharedTopicTransientFailureTest {
     @Test
     fun `a joining partition whose end the broker does not tell in time fails alone`() =
         joiningFails { tail, failure -> tail.ends = failure }
+
+    @Test
+    fun `a joining partition whose leader moved fails alone`() =
+        joiningFails(NotLeaderOrFollowerException("moved")) { tail, failure -> tail.starts = failure }
+
+    @Test
+    fun `a joining partition whose leader lost its replicas fails alone`() =
+        joiningFails(NotEnoughReplicasAfterAppendException("1 of 2")) { tail, failure -> tail.ends = failure }
 
     @Test
     fun `two partitions joining together fail placement while a placed third reads on`(): Unit = runBlocking {
@@ -297,9 +315,11 @@ class SharedTopicTransientFailureTest {
         }
 
     @Test
-    fun `non-unavailable placement failures end every tail at once with their translated type`(): Unit = runBlocking {
+    fun `a topic gone or a failure that is no unavailability ends every tail, translated`(): Unit = runBlocking {
         val cases = listOf(
-            UnknownTopicOrPartitionException("recreated") to UnknownTopicOrPartitionException::class.java,
+            UnknownTopicOrPartitionException("deleted") to TransportUnavailableException::class.java,
+            UnknownTopicIdException("unknown id") to TransportUnavailableException::class.java,
+            InconsistentTopicIdException("recreated") to TransportUnavailableException::class.java,
             TopicAuthorizationException("denied") to TransportUnavailableException::class.java,
             SaslAuthenticationException("bad creds") to TransportUnavailableException::class.java,
             KafkaException("defect") to KafkaException::class.java,
@@ -315,8 +335,10 @@ class SharedTopicTransientFailureTest {
                 val joining = withTimeout(10.seconds) {
                     runCatching { source.read(topic, 1, ReadPosition.Resume.of(0)).toList() }.exceptionOrNull()
                 }
-                joining.assert().isInstanceOf(expectedType)
-                withTimeout(10.seconds) { placed.await() }.assert().isInstanceOf(expectedType)
+                listOf(joining, withTimeout(10.seconds) { placed.await() }).forEach { ended ->
+                    ended.assert().isInstanceOf(expectedType)
+                    causesOf(checkNotNull(ended)).toList().assert().describedAs("what ended a tail").contains(failure)
+                }
                 eventually { placeTail.closed() }
             }
         }

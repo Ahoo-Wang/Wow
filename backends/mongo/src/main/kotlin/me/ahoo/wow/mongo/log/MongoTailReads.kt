@@ -65,11 +65,13 @@ internal class MongoTailReads(
     private val budget: TailWindowBudget = TailWindowBudget(tailBatch, context),
     /** The node's observer, told when a half-sealed done block cannot be sealed ([finishSeal]). */
     private val observer: Observer = Observer.NONE,
+    /** Asked before a half-sealed done block is finished whether the log lost an entry in it (#11581). */
+    private val lostEntries: MongoLostEntries = MongoLostEntries(collections),
 ) {
     /** When this log last warned of each collection an open block names that the registry does not list. */
     private val unlistedWarned = ConcurrentHashMap<String, TimeMark>()
 
-    /** When this log last warned that a half-sealed done block could not be sealed under `ddl: none` (#7650). */
+    /** When this log last said of each half-sealed done block, and for which cause, that it is not sealed (#7650). */
     private val doneSealRefusedWarned = ConcurrentHashMap<String, TimeMark>()
 
     /** Bounded `_id`-indexed head reads for [headOf] and [headsOf]. */
@@ -375,9 +377,9 @@ internal class MongoTailReads(
     }
 
     /**
-     * Finishes a half-sealed [block] across all collections it names (#7650), honoring the registry-listed and
-     * `ddl: none` safety checks of [MongoMissingSequences]. Returns true only when every collection holds every
-     * sequence of [block] with majority acknowledgement, so the caller may safely take [block] off the counter's list.
+     * Finishes a half-sealed [block] across all collections it names (#7650), honoring the registry-listed, `ddl: none`
+     * and lost-entry ([lostEntries]) checks of [MongoMissingSequences]. Returns true only when every collection holds
+     * every sequence of [block] with majority acknowledgement, so the caller may safely take it off the counter's list.
      */
     private fun finishSeal(partition: Int, block: MongoSequencer.OpenBlock): Boolean {
         if (!block.collections.all(collections::lists)) {
@@ -385,9 +387,7 @@ internal class MongoTailReads(
         }
         val refusal = collections.sealRefusal(block.collections)
         if (refusal != null) {
-            val key = "$partition:${block.node}:${block.from}"
-            if (doneSealRefusedWarned[key]?.let { it.elapsedNow() < UNLISTED_REPEAT } != true) {
-                doneSealRefusedWarned[key] = TimeSource.Monotonic.markNow()
+            if (says("ddl", partition, block)) {
                 logger.warn {
                     "Cannot finish half-sealed block ${block.from}..${block.to} of node ${block.node} on partition " +
                         "$partition of $context under ddl none; it stays listed until it can be sealed. $refusal"
@@ -396,7 +396,11 @@ internal class MongoTailReads(
             return false
         }
         return try {
-            placeholders.sealCollections(partition, block)
+            val lost = lostEntries.provenIn(partition, block)
+            if (lost && says("lost", partition, block)) {
+                logger.error { "Cannot finish a seal begun: ${MongoLostEntries.lossOf(context, partition, block)}" }
+            }
+            !lost && placeholders.sealCollections(partition, block)
         } catch (failure: MongoException) {
             Fatals.fatalIn(failure)?.let { throw it }
             observer.observed(NodeStepFailed.of(NodeStepFailed.Step.TAIL_SEAL, "$context:$partition", failure))
@@ -406,6 +410,14 @@ internal class MongoTailReads(
             }
             false
         }
+    }
+
+    /** Whether to say now that [block] is not sealed for [cause]: at the first time, then each [UNLISTED_REPEAT]. */
+    private fun says(cause: String, partition: Int, block: MongoSequencer.OpenBlock): Boolean {
+        val key = "$cause:$partition:${block.node}:${block.from}"
+        if (doneSealRefusedWarned[key]?.let { it.elapsedNow() < UNLISTED_REPEAT } == true) return false
+        doneSealRefusedWarned[key] = TimeSource.Monotonic.markNow()
+        return true
     }
 
     /**

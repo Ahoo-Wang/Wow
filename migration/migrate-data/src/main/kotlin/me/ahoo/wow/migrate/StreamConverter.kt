@@ -55,8 +55,9 @@ import tools.jackson.databind.node.ObjectNode
  *   ([tagsProblem]): the tail checks only the map's targets ([MappingCheck.mapProblems]), so a key 9.x began to write since is never dropped unsaid.
  *
  * - **Texts.** Kept as they are. A stream with one the target does not keep, or cannot index ([MigrationPlan.keepsNul]),
- *   fails, naming each: the log would refuse it half-way through the import. [DecodeCheck] lists such streams before it
- *   starts.
+ *   or whose owner or space is longer than V10 takes in any store ([AccessValues.MAX_VALUE_BYTES]), fails, naming each:
+ *   the log would refuse it half-way through the import, or V10 its instance's snapshot and next command after it.
+ *   [DecodeCheck] lists such streams before it starts.
  *
  * Every failure is a [MigrationException] naming the stream: the mapping check passed, so one means the store changed
  * since, or a stream is malformed. A stream of an aggregate id V10 refuses ([RefusedIds]) fails too, naming the entry
@@ -116,10 +117,8 @@ internal class StreamConverter(
             headers = headersOf(aggregate, stream) + filled.orEmpty(),
             operator = NineXOperators.operatorOf(stream.header, tenantId),
         )
-        if (!plan.keepsNul) {
-            refuseNul(stream, record, converted, subject)
-            refuseLong(aggregate, stream, record, converted, subject)
-        }
+        if (!plan.keepsNul) refuseNul(stream, record, converted, subject)
+        refuseLong(aggregate, stream, record, converted, subject)
         stream.header.keys.filterNot { it in aggregate.headers || NineXHeaders.isFramework(it) }
             .sorted()
             .forEach { onDroppedHeader(subject, it) }
@@ -166,12 +165,13 @@ internal class StreamConverter(
     }
 
     /**
-     * Fails [stream], which [subject] names, when its [record] fills a row of an index of PostgreSQL's log or snapshots
-     * past [MAX_INDEXED]. Each such index leads with the tenant, then holds one more of its ids: the request id with the
-     * stream's id, as [InstanceAppends] writes it when another instance holds it, and the owner and the space as V10
-     * records them, which it takes no longer than [AccessValues.MAX_VALUE_BYTES] each. The fields are named with their
-     * lengths, and never with their values. PostgreSQL compresses a long text first, by what it holds, so a row that
-     * would have fitted is refused too.
+     * Fails [stream], which [subject] names, when the owner or the space V10 records of it is longer than
+     * [AccessValues.MAX_VALUE_BYTES], which V10 takes in no store, or, for PostgreSQL ([MigrationPlan.keepsNul]), when
+     * its [record] fills a row of an index of the log or snapshots past [MAX_INDEXED]. Each such index leads with the
+     * tenant, then holds one more of its ids: the request id with the stream's id, as [InstanceAppends] writes it when
+     * another instance holds it, and the owner and the space. The fields are named with their lengths, and never with
+     * their values. PostgreSQL compresses a long text first, by what it holds, so a row that would have fitted is
+     * refused too.
      */
     private fun refuseLong(
         aggregate: AggregatePlan,
@@ -180,27 +180,38 @@ internal class StreamConverter(
         converted: List<Pair<NineXEvent, List<EventRecord>>>,
         subject: String,
     ) {
-        val tenant = "tenantId" to record.ref.tenantId
-        val request = if (stream.requestId.isBlank()) "commandId" else "requestId"
         val ownerField = scopeField(aggregate, converted, Lifecycle.OWNER_TRANSFERRED, "ownerId")
         val spaceField = scopeField(aggregate, converted, Lifecycle.SPACE_TRANSFERRED, "spaceId")
         val scope = listOf(ownerField to record.scope.ownerId.orEmpty(), spaceField to record.scope.spaceId.orEmpty())
+        val overlong = scope.filter { (_, text) -> utf8Length(text) > AccessValues.MAX_VALUE_BYTES }
+        if (plan.keepsNul) {
+            if (overlong.isEmpty()) return
+            throw MigrationException(
+                "$subject: V10 takes no owner or space longer than ${AccessValues.MAX_VALUE_BYTES} bytes in any " +
+                    "store, and this stream's are longer: ${sized(overlong)}; $MEND_TEXT or exclude it with " +
+                    "${exclusionOf(stream)}.",
+            )
+        }
+        val tenant = "tenantId" to record.ref.tenantId
+        val request = if (stream.requestId.isBlank()) "commandId" else "requestId"
         val rows = listOf(
             listOf(tenant, "aggregateId" to record.ref.id),
             listOf(tenant, request to record.requestId, "_id" to stream.id),
         ) + scope.map { listOf(tenant, it) }
-        val long = rows.filter { row -> row.sumOf { (_, text) -> utf8Length(text) } > MAX_INDEXED }.flatten() +
-            scope.filter { (_, text) -> utf8Length(text) > AccessValues.MAX_VALUE_BYTES }
+        val long = rows.filter { row -> row.sumOf { (_, text) -> utf8Length(text) } > MAX_INDEXED }.flatten() + overlong
         if (long.isNotEmpty()) {
             throw MigrationException(
                 "$subject: PostgreSQL's indexes take no row longer than $INDEX_ROW bytes, so a stream's texts in one " +
                     "are at most $MAX_INDEXED bytes together, an owner or a space ${AccessValues.MAX_VALUE_BYTES} " +
-                    "alone, and this one's are longer: " +
-                    "${long.distinct().joinToString { (field, text) -> "$field (${utf8Length(text)} bytes)" }}; $MEND_TEXT or " +
-                    "exclude it with ${exclusionOf(stream)}.",
+                    "alone, and this one's are longer: ${sized(long.distinct())}; $MEND_TEXT or exclude it with " +
+                    "${exclusionOf(stream)}.",
             )
         }
     }
+
+    /** Each of [fields] with its length in bytes, and never its value. */
+    private fun sized(fields: List<Pair<String, String>>): String =
+        fields.joinToString { (field, text) -> "$field (${utf8Length(text)} bytes)" }
 
     /**
      * Where [v10Field] of the stream's final scope came from: the stream's own field, or the 9.x event and payload

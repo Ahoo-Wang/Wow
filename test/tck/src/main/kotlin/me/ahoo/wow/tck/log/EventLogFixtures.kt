@@ -74,7 +74,7 @@ abstract class EventLogFixtures internal constructor() {
     protected open val tailTimeout: Duration = 30.seconds
 
     /**
-     * How long the missing-entry case waits for a tail to stay stopped at a hole: past MongoDB's 1-second stall grace
+     * How long a missing-entry case waits for a tail to stay stopped at a hole: past MongoDB's 1-second stall grace
      * plus two maximum poll intervals (1 second each) and read latency, so MongoDB's missing-sequence resolver runs
      * and a subsequent poll proves it never steps over a deleted entry.
      */
@@ -143,11 +143,13 @@ abstract class EventLogFixtures internal constructor() {
     /**
      * Removes the committed [entry] directly from [log]'s underlying store, leaving a hole in its partition's sequences
      * and in its aggregate's versions, and returns `true`; or returns `false` (the default) for a backend whose store
-     * the kit cannot delete from directly, which skips the missing-entry case.
+     * the kit cannot delete from directly, which skips the missing-entry cases.
      *
-     * The case settles any open sequence block ([EventLog.handedOff] followed by a trailing append) before calling
-     * [removeEntry], so the hole lies in settled history: on a block-based log such as MongoDB, an entry deleted from
-     * a block still listed as open is indistinguishable to another node from an abandoned write and is sealed.
+     * One case settles any open sequence block ([EventLog.handedOff] followed by a trailing append) before calling
+     * [removeEntry], so the hole lies in settled history. The other leaves the block open and removes an entry whose
+     * aggregate has a later version, which tells every node of a block-based log such as MongoDB that the entry was
+     * lost. Neither removes an aggregate's last version, or its only one, from an open block: another node cannot tell
+     * that hole from an abandoned write, and seals it.
      */
     protected open suspend fun removeEntry(log: EventLog, entry: LogEntry): Boolean = false
 

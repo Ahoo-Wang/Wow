@@ -26,15 +26,21 @@ import org.apache.kafka.common.InvalidRecordException
 import org.apache.kafka.common.errors.BrokerNotAvailableException
 import org.apache.kafka.common.errors.CoordinatorNotAvailableException
 import org.apache.kafka.common.errors.DisconnectException
+import org.apache.kafka.common.errors.InconsistentTopicIdException
 import org.apache.kafka.common.errors.InvalidTopicException
+import org.apache.kafka.common.errors.KafkaStorageException
 import org.apache.kafka.common.errors.LeaderNotAvailableException
 import org.apache.kafka.common.errors.NetworkException
+import org.apache.kafka.common.errors.NotEnoughReplicasAfterAppendException
 import org.apache.kafka.common.errors.NotEnoughReplicasException
+import org.apache.kafka.common.errors.NotLeaderOrFollowerException
 import org.apache.kafka.common.errors.RecordBatchTooLargeException
 import org.apache.kafka.common.errors.RecordTooLargeException
 import org.apache.kafka.common.errors.SaslAuthenticationException
 import org.apache.kafka.common.errors.TimeoutException
 import org.apache.kafka.common.errors.TopicAuthorizationException
+import org.apache.kafka.common.errors.UnknownTopicIdException
+import org.apache.kafka.common.errors.UnknownTopicOrPartitionException
 import org.apache.kafka.common.serialization.ByteArraySerializer
 import org.apache.kafka.common.serialization.StringSerializer
 import org.junit.jupiter.api.Test
@@ -57,6 +63,44 @@ class KafkaFailuresTest {
         }
         val unknown = IllegalStateException("broken")
         KafkaFailures.translate(unknown).assert().isSameAs(unknown)
+    }
+
+    @Test
+    fun `metadata and post-append replica failures translate as transport unavailable`() {
+        listOf(
+            UnknownTopicOrPartitionException("unknown"),
+            UnknownTopicIdException("unknown id"),
+            InconsistentTopicIdException("another id"),
+            NotLeaderOrFollowerException("not leader"),
+            KafkaStorageException("disk error"),
+            NotEnoughReplicasAfterAppendException("isr shrunk after append"),
+        ).forEach { failure ->
+            KafkaFailures.translate(failure).assert().isInstanceOf(TransportUnavailableException::class.java)
+                .hasCause(failure)
+        }
+    }
+
+    @Test
+    fun `a topic is gone when the broker does not know it, its partition or its id, and for no other failure`() {
+        listOf(
+            UnknownTopicOrPartitionException("unknown"),
+            UnknownTopicIdException("unknown id"),
+            InconsistentTopicIdException("another id"),
+        ).forEach { gone ->
+            KafkaFailures.isTopicGone(gone).assert().describedAs(gone.toString()).isTrue()
+        }
+        listOf(
+            NotLeaderOrFollowerException("not leader"),
+            LeaderNotAvailableException("electing"),
+            KafkaStorageException("disk error"),
+            NotEnoughReplicasAfterAppendException("isr shrunk after append"),
+            TimeoutException("Expiring 1 record"),
+            InvalidTopicException("bad name"),
+            TopicAuthorizationException("Not authorized to access topics: [t]"),
+            IllegalStateException("broken"),
+        ).forEach { other ->
+            KafkaFailures.isTopicGone(other).assert().describedAs(other.toString()).isFalse()
+        }
     }
 
     @Test

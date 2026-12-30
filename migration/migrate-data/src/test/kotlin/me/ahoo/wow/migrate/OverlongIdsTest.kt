@@ -27,28 +27,71 @@ import org.junit.jupiter.params.provider.MethodSource
 import kotlin.random.Random
 
 /**
- * 9.x texts too long together for a row of an index of a PostgreSQL target's (#10387): the stream is refused by the
- * fields the row holds and their lengths, as one holding U+0000 is ([UnstorableTextsTest]), which holds what `check`,
- * `import` and `tail` do with a refused stream. What PostgreSQL itself takes and refuses is the integration test's.
+ * 9.x texts too long together for a row of an index of a PostgreSQL target's (#10387), and an owner or a space longer
+ * than V10 takes in any store: the stream is refused by the fields and their lengths, as one holding U+0000 is
+ * ([UnstorableTextsTest]), which holds what `check`, `import` and `tail` do with a refused stream. What PostgreSQL
+ * itself takes and refuses is the integration test's.
  */
 internal class OverlongIdsTest {
     private fun converter(map: MigrationMap = NineXExample.map, keepsNul: Boolean = false) =
         StreamConverter(MigrationPlan(map, NineXExample.manifest, keepsNul = keepsNul))
 
-    private fun refused(stream: NineXStream, map: MigrationMap = NineXExample.map): String? =
-        assertThrows<MigrationException> { converter(map).convert(stream) }.message
+    private fun refused(
+        stream: NineXStream,
+        map: MigrationMap = NineXExample.map,
+        keepsNul: Boolean = false,
+    ): String? = assertThrows<MigrationException> { converter(map, keepsNul).convert(stream) }.message
 
     @ParameterizedTest(name = "{0}")
     @MethodSource("rows")
-    fun `a stream filling an index row past the bound is refused by the field, and taken up to it and by MongoDB`(
+    fun `a stream filling an index row past the bound is refused by the field, by MongoDB for an owner or a space`(
         field: String,
         rest: Int,
         fill: NineXStream.(String) -> NineXStream,
     ) {
-        converter().convert(order("long") { fill(text(MAX_INDEXED - rest)) })
+        val fits = order("long") { fill(text(MAX_INDEXED - rest)) }
+        listOf(false, true).forEach { keepsNul -> converter(keepsNul = keepsNul).convert(fits) }
         val past = order("long") { fill(text(MAX_INDEXED - rest + 1)) }
-        refused(past).assert().contains("$field (${MAX_INDEXED - rest + 1} bytes)")
-        converter(keepsNul = true).convert(past)
+        val named = "$field (${MAX_INDEXED - rest + 1} bytes)"
+        refused(past).assert().contains(named)
+        // MongoDB indexes a text of any length; V10 takes an owner or a space no longer there than on PostgreSQL.
+        if (field == "ownerId" || field == "spaceId") {
+            refused(past, keepsNul = true).assert().contains(named).doesNotContain("PostgreSQL")
+        } else {
+            converter(keepsNul = true).convert(past)
+        }
+    }
+
+    @Test
+    fun `an owner or a space is at most 2,048 bytes of UTF-8 on either target`() {
+        val fields = listOf<Pair<String, NineXStream.(String) -> NineXStream>>(
+            "ownerId" to { copy(ownerId = it) },
+            "spaceId" to { copy(spaceId = it) },
+        )
+        listOf(false, true).forEach { keepsNul ->
+            fields.forEach { (field, fill) ->
+                listOf(text(AccessValues.MAX_VALUE_BYTES), "中".repeat(682)).forEach { fits ->
+                    converter(keepsNul = keepsNul).convert(order("long") { fill(fits) })
+                }
+                // One byte too many: 2,049, and 683 characters of three bytes.
+                listOf(text(AccessValues.MAX_VALUE_BYTES + 1), "中".repeat(683)).forEach { over ->
+                    refused(order("long") { fill(over) }, keepsNul = keepsNul).assert()
+                        .contains("$field (${AccessValues.MAX_VALUE_BYTES + 1} bytes)")
+                        .doesNotContain(over)
+                }
+            }
+        }
+    }
+
+    @Test
+    fun `MongoDB's refusal names the owner and the space with their lengths, the ways out, and no value`() {
+        val stream = order("long") { copy(requestId = text(3000), ownerId = text(3000), spaceId = text(2049)) }
+        refused(stream, keepsNul = true).assert().isEqualTo(
+            "9.x stream s-long (example-service.order/(0)/long v1): V10 takes no owner or space longer than 2048 bytes " +
+                "in any store, and this stream's are longer: ownerId (3000 bytes), spaceId (2049 bytes); correct it in " +
+                "the 9.x store, in the instance's streams and its snapshot, or exclude it with {\"aggregate\": " +
+                "\"example-service.order\", \"stream\": \"long\", \"reason\": \"…\"}.",
+        )
     }
 
     @Test
@@ -121,26 +164,32 @@ internal class OverlongIdsTest {
             val transfer = NineXEvent("e-1", ownerTransferred.from, NineXStream.DEFAULT_REVISION, body)
             copy(ownerId = from, events = listOf(transfer))
         }
-        refused(transferOwner("customer-1", text(3000)), map).assert()
-            .contains("tenantId (3 bytes), event 0 (owner_transferred) toOwnerId (3000 bytes);")
-        converter(map).convert(transferOwner(text(3000), "customer-2")).scope.ownerId.assert().isEqualTo("customer-2")
-
         fun transferSpace(from: String, to: String) = order("long") {
             val body = WowJson.mapper.createObjectNode().put("toSpaceId", to)
             val transfer = NineXEvent("e-1", spaceTransferred.from, NineXStream.DEFAULT_REVISION, body)
             copy(spaceId = from, events = listOf(transfer))
         }
-        refused(transferSpace("space-1", text(3000)), map).assert()
-            .contains("tenantId (3 bytes), event 0 (space_transferred) toSpaceId (3000 bytes);")
-        converter(map).convert(transferSpace(text(3000), "space-2")).scope.spaceId.assert().isEqualTo("space-2")
-
-        val composed = order("long") {
-            val body = WowJson.mapper.createObjectNode().put("newSpace", text(3000))
+        fun composed(from: String, to: String) = order("long") {
+            val body = WowJson.mapper.createObjectNode().put("newSpace", to)
             val event = NineXEvent("e-1", composedSpace.from, NineXStream.DEFAULT_REVISION, body)
-            copy(spaceId = "space-1", events = listOf(event))
+            copy(spaceId = from, events = listOf(event))
         }
-        refused(composed, map).assert()
-            .contains("tenantId (3 bytes), event 0 (order_moved) newSpace (3000 bytes);")
+        // PostgreSQL's row holds the tenant too.
+        listOf(false to "tenantId (3 bytes), ", true to "are longer: ").forEach { (keepsNul, before) ->
+            refused(transferOwner("customer-1", text(3000)), map, keepsNul).assert()
+                .contains("${before}event 0 (owner_transferred) toOwnerId (3000 bytes);")
+            refused(transferSpace("space-1", text(3000)), map, keepsNul).assert()
+                .contains("${before}event 0 (space_transferred) toSpaceId (3000 bytes);")
+            refused(composed("space-1", text(3000)), map, keepsNul).assert()
+                .contains("${before}event 0 (order_moved) newSpace (3000 bytes);")
+
+            // The one a transfer replaces is not recorded, and the new one is taken up to the bound.
+            val converter = converter(map, keepsNul)
+            val fits = text(AccessValues.MAX_VALUE_BYTES)
+            converter.convert(transferOwner(text(3000), fits)).scope.ownerId.assert().isEqualTo(fits)
+            converter.convert(transferSpace(text(3000), fits)).scope.spaceId.assert().isEqualTo(fits)
+            converter.convert(composed(text(3000), fits)).scope.spaceId.assert().isEqualTo(fits)
+        }
     }
 
     companion object {

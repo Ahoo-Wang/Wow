@@ -237,17 +237,13 @@ abstract class EventLogReadCases internal constructor() : EventLogEntryCases() {
             val pos1 = (log.append(first) as AppendOutcome.Committed).position
             val pos2 = (log.append(middle) as AppendOutcome.Committed).position
             val pos3 = (log.append(third) as AppendOutcome.Committed).position
-            // Settle any open sequence block before deleting entry 2 so the hole lies in settled history rather than
-            // in an open block another node's tail may seal as an abandoned write.
+            // Settle any open sequence block before deleting entry 2 so the hole lies in settled history; the case
+            // below leaves the block open.
             log.handedOff(0)
             val trailing = stream("b", 1)
             val pos4 = (log.append(trailing) as AppendOutcome.Committed).position
 
-            val removed = removeEntry(log, LogEntry(pos2, middle, null))
-            Assumptions.assumeTrue(
-                removed,
-                "removeEntry returned false: this backend's store cannot remove a committed entry directly.",
-            )
+            Assumptions.assumeTrue(removeEntry(log, LogEntry(pos2, middle, null)), NOT_REMOVED)
 
             val snapshots = createSnapshots(context)
             val readers = if (opensOneStorePerContext) listOf(log, createLog(context, 1)) else listOf(log)
@@ -275,6 +271,35 @@ abstract class EventLogReadCases internal constructor() : EventLogEntryCases() {
                         tail.earlier.map { it.version }.assert().containsExactly(1)
                     }
                 }
+            }
+        }
+
+    /**
+     * The same of an entry removed while the block its sequence came from is still open (#11581): a log that numbers its
+     * streams from blocks closes, from another node's tail, what an abandoned write left in one, and must not take the
+     * lost entry for such a write. The aggregate's later version tells the two apart. An aggregate's last version
+     * removed from an open block leaves no such trace, so no case asks for it ([removeEntry]).
+     */
+    @Test
+    fun `removing a committed entry from an open block stalls tail at the hole and leaves the version gap visible to reads`(): Unit =
+        runBlocking {
+            val log = createLog(partitions = 1)
+            val first = stream("a", 1)
+            val middle = stream("a", 2)
+            val pos1 = (log.append(first) as AppendOutcome.Committed).position
+            val pos2 = (log.append(middle) as AppendOutcome.Committed).position
+            val pos3 = (log.append(stream("a", 3)) as AppendOutcome.Committed).position
+            // Never handed off: the block stays open.
+            Assumptions.assumeTrue(removeEntry(log, LogEntry(pos2, middle, null)), NOT_REMOVED)
+
+            val readers = if (opensOneStorePerContext) listOf(log, createLog(context, 1)) else listOf(log)
+            coroutineScope {
+                readers.map { reader -> async { assertTailStallsAtHole(reader, pos1, pos2, pos3) } }.awaitAll()
+            }
+            for (reader in readers) {
+                reader.read(first.ref).toList().map { it.version }.assert()
+                    .describedAs("read exposes version gap")
+                    .containsExactly(1, 3)
             }
         }
 
@@ -361,5 +386,9 @@ abstract class EventLogReadCases internal constructor() : EventLogEntryCases() {
 
         /** The request keys a tail read asks for before the tail. */
         const val EARLIER = 5
+
+        /** Why a missing-entry case is skipped. */
+        const val NOT_REMOVED =
+            "removeEntry returned false: this backend's store cannot remove a committed entry directly."
     }
 }

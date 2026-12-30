@@ -307,6 +307,7 @@ public abstract class me/ahoo/wow/tck/log/EventLogReadCases : me/ahoo/wow/tck/lo
 	public final fun readTail gives fewer earlier request keys only when none is left before them ()V
 	public final fun readTail gives one page of a longer tail, with the latest earlier request keys ()V
 	public final fun readTail gives the tail from a version and the latest earlier request keys, newest first ()V
+	public final fun removing a committed entry from an open block stalls tail at the hole and leaves the version gap visible to reads ()V
 	public final fun removing a committed entry stalls tail at the hole and leaves the version gap visible to reads ()V
 }
 

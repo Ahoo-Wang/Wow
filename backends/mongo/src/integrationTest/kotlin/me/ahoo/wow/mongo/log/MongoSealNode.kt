@@ -28,15 +28,15 @@ import kotlin.time.TimeSource
 
 /**
  * A node's tail reads, placeholders and sequencer of [context] over [client], as [MongoEventLog] wires them, its done
- * blocks taken out after [doneGrace] as [time] counts it: what the seal tests drive one read or one seal at a time
- * (#7597).
+ * blocks taken out after [doneGrace] and its missing sequences resolved after the stall grace, both as [time] counts
+ * them: what the seal tests drive one read or one seal at a time (#7597).
  */
 internal class SealNode(
     client: MongoClient,
     private val context: String,
     name: String,
     doneGrace: Duration = DoneBlocks.GRACE,
-    time: TimeSource = TimeSource.Monotonic,
+    private val time: TimeSource = TimeSource.Monotonic,
     mongos: Boolean = MongoLogFixture.sharded,
 ) {
     private val database = MongoDatabases.of(client, MongoLogFixture.DATABASE)
@@ -72,8 +72,16 @@ internal class SealNode(
     val placeholders = MongoLogPlaceholders(sequencer, collections)
 
     /** The missing sequences one tail of the partition meets, as [MongoEventLog.tail] makes them. */
-    fun missingSequences() =
-        MongoMissingSequences(context, 0, sequencer, placeholders, collections, committedCounters, Dispatchers.IO)
+    fun missingSequences() = MongoMissingSequences(
+        context,
+        0,
+        sequencer,
+        placeholders,
+        collections,
+        committedCounters,
+        Dispatchers.IO,
+        time = time,
+    )
 
     fun counter(): Document? = committedCounters.find(Filters.eq("_id", 0)).first()
 

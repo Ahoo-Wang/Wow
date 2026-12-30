@@ -30,7 +30,6 @@ import org.apache.kafka.clients.producer.Producer
 import org.apache.kafka.clients.producer.ProducerRecord
 import org.apache.kafka.common.errors.InterruptException
 import org.apache.kafka.common.errors.TimeoutException
-import org.apache.kafka.common.errors.UnknownTopicOrPartitionException
 import org.slf4j.LoggerFactory
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicInteger
@@ -76,8 +75,8 @@ class KafkaTopicProducer(
     /**
      * How many partitions a topic has on the broker, null when it does not exist, read without triggering
      * auto-creation (`AdminClient.describeTopics`): once per topic before the first [send], again when a message names
-     * a partition past the count, and after a send that failed with [UnknownTopicOrPartitionException],
-     * [TimeoutException], or [InterruptException]; null skips the check (direct test construction).
+     * a partition past the count, and after a send that failed because the topic is gone ([KafkaFailures.isTopicGone])
+     * or with a [TimeoutException] or an [InterruptException]; null skips the check (direct test construction).
      */
     private val partitionCount: (suspend (String) -> Int?)? = null,
 ) : TopicProducer, AutoCloseable {
@@ -338,9 +337,9 @@ class KafkaTopicProducer(
         return KafkaFailures.translate(failure)
     }
 
-    /** Evicts [topic] from [partitionCounts] when [failure] may mean the topic was deleted or is absent from metadata. */
+    /** Evicts [topic] from [partitionCounts] when [failure], the client's own, says it is gone or may hide that. */
     private fun evictIfUncertain(topic: String, failure: Throwable) {
-        if (causesOf(failure).any { it is UnknownTopicOrPartitionException || it is TimeoutException }) {
+        if (causesOf(failure).any { KafkaFailures.isTopicGone(it) || it is TimeoutException }) {
             partitionCounts.remove(topic)
         }
     }
