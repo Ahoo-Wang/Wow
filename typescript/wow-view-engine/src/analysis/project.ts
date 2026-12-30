@@ -336,8 +336,10 @@ export function projectAnalysis(
   // is no number — its sum adds unlike amounts — so its value goes, and
   // the companions stay to say why (`currencyCompanions`). A column all of
   // whose rows are in one currency is written in it, axis and card
-  // included; one whose rows differ is read row by row (`rowCurrency`).
-  const currencies = metricCurrencies(definition, config);
+  // included; one whose rows differ is read row by row (`rowCurrency`). A
+  // derived metric that puts a fixed currency beside another is told by no
+  // companion: `tell` writes the currency of each row beside it.
+  const { currencies, tell } = metricCurrencies(definition, config, byName);
   // A metric whose own dates miss the question's counted nothing of the
   // span it names: null, not a 0 that reads as a period with no sales.
   // And one whose own dates miss a bucket's counted nothing of that bucket.
@@ -353,7 +355,7 @@ export function projectAnalysis(
   const numericMetrics = numericValueMetrics(config.metrics, byName);
   const measured = metricReader(config, numericMetrics);
   const settle = (rows: readonly RecordData[]) =>
-    withoutOutOfReach(rows, reach, inBucket).map(row =>
+    withoutOutOfReach(tell(rows), reach, inBucket).map(row =>
       settleRow(row, currencies, measured),
     );
   const kept = cutShort(definition, config, settle(result), limits);

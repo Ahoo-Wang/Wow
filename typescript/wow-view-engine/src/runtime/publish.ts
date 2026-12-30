@@ -34,6 +34,7 @@ import { isPlainObject, issue } from '../filter/index.js';
 import { requireReadable, requireStorable } from './commandChecks.js';
 import type { ViewStore } from '../store/ViewStore.js';
 import type { DefinitionRegistry } from './definitions.js';
+import { readFor } from './lifetime.js';
 import type { PermissionGuard } from './permissions.js';
 import type { SummaryCache } from './summaries.js';
 import { ViewCommandError } from './write.js';
@@ -63,8 +64,9 @@ export async function publishCopy(
   const dispatch = ledger.begin();
   // A view declared in code is refused before anything is read: no store
   // holds it.
-  const source = isSystemInstanceId(id) ? null : await read();
-  dispatch.stillCalling();
+  const source = isSystemInstanceId(id)
+    ? null
+    : await readFor(dispatch.stillCalling, read());
   if (!source || isSystemScope(source.scope))
     throw new ViewCommandError(
       issue('view.system.read-only', [], { action: 'publish' }),

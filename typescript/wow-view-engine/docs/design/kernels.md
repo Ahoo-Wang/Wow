@@ -403,7 +403,7 @@ D20 屏 G。展开一个数组就是换掉计数单位：`订单 → 明细项` 
 | `MIN`、`MAX`、`PERCENTILE`、`FIRST`、`LAST`、`ANY` | 字段格式与字段自己的 `cell`／`options`         |
 | `DERIVED`                                          | 自己的 `format`（D38）；没写时两位小数的普通数 |
 
-**派生指标的读法**（D38，`DerivedFormat`）：`number`、`percent`、`currency` 三种，外加固定的小数位（0～`MAX_DERIVED_DECIMALS`，没写时百分比 1 位、其余 2 位）。百分比读的是**比值本身**——0.259 读「25.9%」，不先乘 100。金额没写币种时取操作数共有的那一个（GMV ÷ 订单数的币种是 GMV 的，订单数不带币种；`derivedOperandFormat`），操作数没有币种或有两种时准入报 `analysis.derived.currency-unknown`：猜出来的币种是错的数。形状不对报 `analysis.derived.format-invalid`，小数位越界报 `analysis.derived.decimals`，不是币种代码报 `analysis.derived.currency-invalid`。`format` 只是视图的，从不发给 Wow。声明了单位的派生指标按这个单位量（`metricMeasure` 写成 `value:<单位>`），所以两个百分比率在组合图里同一根轴。（见 test/derivedFormat.test.tsx）
+**派生指标的读法**（D38，`DerivedFormat`）：`number`、`percent`、`currency` 三种，外加固定的小数位（0～`MAX_DERIVED_DECIMALS`，没写时百分比 1 位、其余 2 位）。百分比读的是**比值本身**——0.259 读「25.9%」，不先乘 100。金额没写币种时取操作数共有的那一个（GMV ÷ 订单数的币种是 GMV 的，订单数不带币种；`derivedOperandFormat`），操作数没有币种或有两种时准入报 `analysis.derived.currency-unknown`：猜出来的币种是错的数；按记录的币种旁边再加一个固定币种也是两种（`metricsMoney`，见 [capabilities.md 第 21 节](capabilities.md#21-数值语义的落地记录2026-09-25d50)）。形状不对报 `analysis.derived.format-invalid`，小数位越界报 `analysis.derived.decimals`，不是币种代码报 `analysis.derived.currency-invalid`。`format` 只是视图的，从不发给 Wow。声明了单位的派生指标按这个单位量（`metricMeasure` 写成 `value:<单位>`），所以两个百分比率在组合图里同一根轴。（见 test/derivedFormat.test.tsx）
 
 `projectAnalysis` 把结果写进 `AnalysisColumnView.numberFormat`，表格、合计行、坐标轴、提示与指标卡因此都按同一份格式打印；列另带 `fn`（这一列是哪一种汇总），供界面把表头拼成「〈字段〉的〈汇总方式〉」，同一字段的两个汇总方式于是是两个不同的表头。（见 test/analysisProject.test.ts「metricFormat」）
 

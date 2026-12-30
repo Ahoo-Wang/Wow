@@ -41,11 +41,19 @@ import {
   AggregationMetricTypes,
 } from '../model/index.js';
 import {
+  companionAliases,
   companionsReading,
   currencyCompanions,
   derivedOperands,
   isMoneyExpression,
 } from './currency.js';
+import {
+  inRowCurrency,
+  metricsMoney,
+  tellCurrencies,
+  untoldByCompanions,
+} from './derivedMoney.js';
+import { PLAIN } from './formulaMoney.js';
 import {
   metricFieldOf,
   metricFunctionOf,
@@ -360,17 +368,25 @@ export function isEstimatedMetric(
 /**
  * Each metric of money in a currency each record holds, by alias, with the
  * companions telling its currency: its own, or for a derived metric, those
- * of the metrics it is computed from (`derivedOperands`). It is written in
+ * of the metrics it is computed from (`derivedOperands`) — or, where those
+ * do not say it all (`untoldByCompanions`), the ones `tell` writes beside it
+ * on the rows, which is to be asked before a row is read. It is written in
  * that currency only where its number is an amount in it: not a variance or
  * an amount times an amount (`RowMoney.power`), and a derived metric only
- * where its format says it is money.
+ * where its format says it is money and its one currency is its rows': never
+ * a fixed one, nor two.
  */
 export function metricCurrencies(
   definition: DataViewDefinition,
   config: AnalysisViewConfig,
-): Map<string, ColumnCurrency> {
+  fields: ReadonlyMap<string, FieldDefinition>,
+): {
+  currencies: ReadonlyMap<string, ColumnCurrency>;
+  tell(rows: readonly RecordData[]): readonly RecordData[];
+} {
   const { companions } = currencyCompanions(definition, config);
-  if (companions.length === 0) return new Map();
+  const metricsIn = metricsMoney(config.metrics, name => fields.get(name));
+  const untold = untoldByCompanions(config.metrics, metricsIn);
   const own = new Map(companions.map(found => [found.metric, found]));
   const money = new Set(
     companions.filter(found => found.power === 1).map(found => found.metric),
@@ -378,12 +394,10 @@ export function metricCurrencies(
   const byAlias = new Map(config.metrics.map(metric => [metric.alias, metric]));
   const found = new Map<string, ColumnCurrency>();
   for (const metric of config.metrics) {
-    const told = derivedOperands(metric, byAlias).flatMap(alias => {
-      const companion = own.get(alias);
-      return companion
-        ? [{ code: companion.code, count: companion.count }]
-        : [];
-    });
+    const from = untold.has(metric.alias)
+      ? [companionAliases(metric.alias)]
+      : derivedOperands(metric, byAlias).flatMap(alias => own.get(alias) ?? []);
+    const told = from.map(({ code, count }) => ({ code, count }));
     if (told.length === 0) continue;
     found.set(metric.alias, {
       companions: told,
@@ -392,10 +406,14 @@ export function metricCurrencies(
         isMoneyExpression(metric, byAlias, money) &&
         (metric.type !== AggregationMetricTypes.DERIVED ||
           (metric.format?.style === 'currency' &&
-            metric.format.currency === undefined)),
+            metric.format.currency === undefined &&
+            inRowCurrency(metricsIn.get(metric.alias) ?? PLAIN))),
     });
   }
-  return found;
+  return {
+    currencies: found,
+    tell: rows => tellCurrencies(rows, config.metrics, metricsIn, untold),
+  };
 }
 
 /**

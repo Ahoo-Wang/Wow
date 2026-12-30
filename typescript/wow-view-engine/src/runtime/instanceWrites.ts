@@ -31,6 +31,7 @@ import type {
   ViewStore,
 } from '../store/ViewStore.js';
 import { requireReadable, requireTitle } from './commandChecks.js';
+import { readFor } from './lifetime.js';
 import type { PermissionGuard } from './permissions.js';
 import type { ManagedViewRuntime } from './viewRuntimeTypes.js';
 import { ViewCommandError, type WritePayload } from './write.js';
@@ -89,11 +90,11 @@ export class InstanceWrites {
       'changeAudience',
       dispatch.stillCalling,
     );
-    if (audienceOf(scope) === audience) {
-      const there = runtime?.getSnapshot().saved ?? (await store.get(id));
-      dispatch.stillCalling();
-      return there;
-    }
+    if (audienceOf(scope) === audience)
+      return (
+        runtime?.getSnapshot().saved ??
+        (await readFor(dispatch.stillCalling, store.get(id)))
+      );
     const payload: WritePayload = {
       action: 'changeAudience',
       id,
@@ -141,12 +142,15 @@ export class InstanceWrites {
     const holders = this.host.holders(boardId);
     if (holders.some(holder => holder.getSnapshot().dirty))
       throw new ViewCommandError(issue('view.addToDashboard.unsaved', []));
-    const board = runtime?.getSnapshot().saved ?? (await store.get(boardId));
-    dispatch.stillCalling();
+    const board =
+      runtime?.getSnapshot().saved ??
+      (await readFor(dispatch.stillCalling, store.get(boardId)));
     // The board is a stored one (`locate`); what goes on it may be declared
     // in code, which no store holds.
-    const view = await this.host.readInstance(instanceId);
-    dispatch.stillCalling();
+    const view = await readFor(
+      dispatch.stillCalling,
+      this.host.readInstance(instanceId),
+    );
     // A board saved and not opened, or opened and refused by its admission,
     // is read as it was stored (#7897).
     const added = addPanel(
@@ -255,8 +259,10 @@ export class InstanceWrites {
       throw new ViewCommandError(
         issue('view.system.read-only', [], { action }),
       );
-    const { summary, runtime } = await this.found(id, {});
-    stillCalling();
+    const { summary, runtime } = await readFor(
+      stillCalling,
+      this.found(id, {}),
+    );
     this.host.guard.requireInstance(summary, action);
     return {
       revision: summary.revision,

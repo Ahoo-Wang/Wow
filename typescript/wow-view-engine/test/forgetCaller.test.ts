@@ -542,13 +542,15 @@ describe('a command whose permissions go with its caller', () => {
 
   const CALLER_CHANGED = { issue: { code: 'view.write.caller-changed' } };
 
-  it.each<{
+  interface Held {
     name: string;
     /** The instance whose read the command is held at, and which read of it. */
     of: string;
     nth: number;
     run(engine: ViewEngine): Promise<unknown>;
-  }>([
+  }
+
+  const HELD: readonly Held[] = [
     {
       name: 'rename',
       of: 'view',
@@ -597,8 +599,10 @@ describe('a command whose permissions go with its caller', () => {
       nth: 1,
       run: engine => engine.addToDashboard('board', 'view'),
     },
-  ])('refuses $name', async ({ of, nth, run }) => {
-    const { engine, store, expectNothingSent } = revoking();
+  ];
+
+  /** The store's `nth` read of `of` waits on `go`, and fails if that does. */
+  function holding(store: MemoryViewStore, { of, nth }: Held) {
     const go = deferred<void>();
     const get = store.get.bind(store);
     let reads = 0;
@@ -609,9 +613,16 @@ describe('a command whose permissions go with its caller', () => {
       }
       return get(id);
     });
+    const reached = () => vi.waitFor(() => expect(reads).toBe(nth));
+    return { go, read, reached };
+  }
 
-    const told = expect(run(engine)).rejects.toMatchObject(CALLER_CHANGED);
-    await vi.waitFor(() => expect(reads).toBe(nth));
+  it.each(HELD)('refuses $name', async held => {
+    const { engine, store, expectNothingSent } = revoking();
+    const { go, read, reached } = holding(store, held);
+
+    const told = expect(held.run(engine)).rejects.toMatchObject(CALLER_CHANGED);
+    await reached();
     const before = read.mock.calls.length;
     engine.forgetCaller();
     go.resolve();
@@ -621,6 +632,42 @@ describe('a command whose permissions go with its caller', () => {
     expect(read).toHaveBeenCalledTimes(before);
     expectNothingSent();
   });
+
+  // As `viewAppStore` does: the last caller's reads end with an abort.
+  it.each(HELD)('refuses $name, its read called off', async held => {
+    const { engine, store, expectNothingSent } = revoking();
+    const { go, read, reached } = holding(store, held);
+    const forget = store.forgetCaller;
+    store.forgetCaller = () => {
+      forget();
+      go.reject(new DOMException('The caller changed.', 'AbortError'));
+    };
+
+    const told = expect(held.run(engine)).rejects.toMatchObject(CALLER_CHANGED);
+    await reached();
+    const before = read.mock.calls.length;
+    engine.forgetCaller();
+    await told;
+
+    expect(read).toHaveBeenCalledTimes(before);
+    expectNothingSent();
+  });
+
+  it.each(HELD)(
+    'says why the store could not be read for $name, to whom still asks',
+    async held => {
+      const { engine, store, expectNothingSent } = revoking();
+      const { go, reached } = holding(store, held);
+      const gone = new ViewStoreError('UNAVAILABLE', 'gone');
+
+      const told = expect(held.run(engine)).rejects.toBe(gone);
+      await reached();
+      go.reject(gone);
+      await told;
+
+      expectNothingSent();
+    },
+  );
 
   it.each<{
     name: string;

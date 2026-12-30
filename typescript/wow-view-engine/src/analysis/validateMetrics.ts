@@ -59,7 +59,8 @@ import {
   metricFormats,
   momentMetrics,
 } from './metricFormat.js';
-import { rowMoneyOf } from './formulaMoney.js';
+import { metricsMoney } from './derivedMoney.js';
+import { isCrossed, rowMoneyOf } from './formulaMoney.js';
 
 const NUMERIC_FUNCTIONS: ReadonlySet<unknown> = new Set(
   Object.values(AggregationFunctions),
@@ -430,7 +431,8 @@ function metricTypeIssues(
  * styles, a whole number of decimals from 0 to `MAX_DERIVED_DECIMALS`, and a
  * currency the runtime knows. A money format that names no currency takes
  * its operands' one currency, and where they are in none or in two it has to
- * be said: a guessed currency is a wrong number.
+ * be said: a guessed currency is a wrong number. A fixed currency beside the
+ * one each record holds is two, whichever the format would find first.
  */
 function derivedFormatIssues(
   metric: Extract<
@@ -471,10 +473,12 @@ function derivedFormatIssues(
     return typeof currency === 'string' && isCurrency(currency)
       ? []
       : [issue('analysis.derived.currency-invalid', [...path, 'currency'])];
-  const formats = metricFormats(
-    config.metrics.slice(0, config.metrics.indexOf(metric)),
-    name => scope.fields.get(name),
-  );
+  const fieldOf = (name: string) => scope.fields.get(name);
+  const before = config.metrics.slice(0, config.metrics.indexOf(metric));
+  const money = metricsMoney([...before, metric], fieldOf).get(metric.alias);
+  if (money && isCrossed(money))
+    return [issue('analysis.derived.currency-unknown', [...path, 'currency'])];
+  const formats = metricFormats(before, fieldOf);
   if (derivedOperandFormat(metric.expression, alias => formats.get(alias)))
     return [];
   // An operand in the currency each record holds is read row by row

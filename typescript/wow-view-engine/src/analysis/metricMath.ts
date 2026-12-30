@@ -205,6 +205,11 @@ export function summed(
     ) {
       // Computed from operands in different currencies — dollars less yen
       // — it is no amount, as a row the source answered is not (`settleRow`).
+      // Nor is it over a bucket the projection found to be none: a currency
+      // no companion tells is beside no sum either (`tellCurrencies`).
+      const own = companionAliases(metric.alias);
+      if (rows.some(bucket => companionReading(bucket, own)?.type === 'mixed'))
+        row[own.count] = 2;
       if (
         metricCurrencyReading(metric, byAlias, row)?.type === 'mixed' ||
         joinCurrencies(

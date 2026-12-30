@@ -65,6 +65,24 @@ export function waitedBy<T>(
   });
 }
 
+/**
+ * `read`, for a command that is its caller's alone: `stillCalling`
+ * (`WriteLedger.begin`) is asked as soon as it settles, whichever way. A
+ * store that ends an earlier caller's reads refuses them with an abort, which
+ * says nothing of the command, so its own refusal goes first; to a caller who
+ * is still asking, the store's error is the answer, as it came.
+ */
+export async function readFor<T>(
+  stillCalling: () => void,
+  read: Promise<T>,
+): Promise<T> {
+  try {
+    return await read;
+  } finally {
+    stillCalling();
+  }
+}
+
 /** What work asked for an earlier caller ends with. */
 export function callerChangedAbort(): DOMException {
   return new DOMException('The caller changed.', 'AbortError');

@@ -40,7 +40,8 @@ import { issue, missingCurrencyFilter } from '../filter/index.js';
 import { analysisScope, relativeName } from './capability.js';
 import { derivedRefs } from './additive.js';
 import { measuresExactText } from './chartRows.js';
-import { rowMoneyOf } from './formulaMoney.js';
+import { currencyNames, metricsMoney } from './derivedMoney.js';
+import { isCrossed, PLAIN, rowMoneyOf } from './formulaMoney.js';
 
 /**
  * The three metrics asked beside a metric of money whose currency each record
@@ -250,7 +251,9 @@ type ExpressionUnit =
  * (D532 ③, #8024): `reading` is the strict single-row reading
  * (`mixed > unknown > one`), while `readings` collects each surviving amount
  * operand's known currency so cross-row checks still catch one operand
- * crossing currencies beside an unread sibling.
+ * crossing currencies beside an unread sibling. A derived metric computed
+ * with a currency no companion tells — a fixed one, a formula across two —
+ * reads what the projection wrote beside it (`tellCurrencies`).
  */
 export function metricCurrencyUnit(
   metric: AnalysisMetric,
@@ -281,9 +284,8 @@ function metricUnit(
   row: RecordData | undefined,
   seen: ReadonlySet<string>,
 ): ExpressionUnit {
-  if (metric.type !== AggregationMetricTypes.DERIVED) {
-    const companion = companionAliases(metric.alias);
-    if (row === undefined || !(companion.count in row)) return { kind: 'pure' };
+  const companion = companionAliases(metric.alias);
+  if (row !== undefined && companion.count in row) {
     const reading = companionReading(row, companion);
     return {
       kind: 'amount',
@@ -291,6 +293,7 @@ function metricUnit(
       readings: reading === undefined ? [] : [reading],
     };
   }
+  if (metric.type !== AggregationMetricTypes.DERIVED) return { kind: 'pure' };
   const inside = new Set(seen).add(metric.alias);
   return expressionUnit(metric.expression, byAlias, row, inside);
 }
@@ -501,7 +504,10 @@ export const CURRENCY_ISSUE_CODES: readonly string[] = [
  * A formula that combines two currencies within one record is said whatever
  * the grouping (`analysis.metric.currency-crossed`), naming both (`field`
  * and `otherCurrency`, a field or a fixed code) and offering nothing: no
- * group of records makes a yen less a dollar an amount.
+ * group of records makes a yen less a dollar an amount. So is a derived
+ * metric that combines two (`metricsMoney`), or reads one that does: a row
+ * known to hold both has no number (`settleRow`), one whose currency nobody
+ * could read has one nobody can vouch for.
  */
 export function currencyIssues(
   definition: DataViewDefinition,
@@ -540,34 +546,36 @@ export function currencyIssues(
       ),
     );
   }
-  const allUnchecked = [...unchecked, ...omitted];
   const capability = definition.analysis;
-  if (allUnchecked.length > 0 && capability) {
-    const scope = analysisScope(definition, capability, config);
-    for (const alias of allUnchecked) {
-      const at = index.get(alias) ?? 0;
-      const money = rowMoneyOf(config.metrics[at], scope.fields);
-      if (!money) continue;
-      const [currency, other] = [...money.currencies, ...money.fixed];
-      if (money.crossed)
-        found.push(
-          issue(
-            'analysis.metric.currency-crossed',
-            ['metrics', at],
-            { metric: alias, field: currency, otherCurrency: other },
-            'warning',
-          ),
-        );
-      else if (!grouped(currency))
-        found.push(
-          issue(
-            'analysis.metric.currency-unchecked',
-            ['metrics', at],
-            { metric: alias, field: currency, currencyField: currency },
-            'warning',
-          ),
-        );
-    }
+  if (!capability) return found;
+  const { fields } = analysisScope(definition, capability, config);
+  const money = metricsMoney(config.metrics, name => fields.get(name));
+  const derived = config.metrics
+    .filter(metric => metric.type === AggregationMetricTypes.DERIVED)
+    .map(metric => metric.alias)
+    .filter(alias => isCrossed(money.get(alias) ?? PLAIN));
+  for (const alias of [...unchecked, ...omitted, ...derived]) {
+    const at = ['metrics', index.get(alias) ?? 0];
+    const uses = money.get(alias) ?? PLAIN;
+    const [currency, other] = currencyNames(uses);
+    if (isCrossed(uses))
+      found.push(
+        issue(
+          'analysis.metric.currency-crossed',
+          at,
+          { metric: alias, field: currency, otherCurrency: other },
+          'warning',
+        ),
+      );
+    else if (currency !== undefined && !grouped(currency))
+      found.push(
+        issue(
+          'analysis.metric.currency-unchecked',
+          at,
+          { metric: alias, field: currency, currencyField: currency },
+          'warning',
+        ),
+      );
   }
   return found;
 }

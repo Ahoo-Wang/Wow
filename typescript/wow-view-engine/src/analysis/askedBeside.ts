@@ -16,12 +16,13 @@ import {
   type AggregationMetric,
   type FilterExpression,
 } from '@ahoo-wang/wow-client/dsl';
-import type {
-  AnalysisMetric,
-  AnalysisViewConfig,
-  DataViewDefinition,
-  FilterTree,
-  RecordData,
+import {
+  type AnalysisMetric,
+  type AnalysisViewConfig,
+  type DataViewDefinition,
+  type FilterTree,
+  type RecordData,
+  AggregationMetricTypes,
 } from '../model/index.js';
 import { metricNodes } from '../filter/queryWeight.js';
 import {
@@ -125,8 +126,10 @@ export function carriedBeside(
   maxMetrics?: number,
 ): Pick<AskedBeside, 'money' | 'room'> {
   const carried = (hidden: string) => rows.some(row => hidden in row);
+  // A derived metric's is the projection's own (`tellCurrencies`): not asked.
   const money = new Set(
     config.metrics
+      .filter(metric => metric.type !== AggregationMetricTypes.DERIVED)
       .map(metric => metric.alias)
       .filter(alias => carried(companionAliases(alias).count)),
   );

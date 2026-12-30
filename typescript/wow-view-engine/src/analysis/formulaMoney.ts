@@ -15,6 +15,7 @@ import {
   currencyPathOf,
   isValueMetric,
   numberFormatOf,
+  type AggregationExpressionOperatorName,
   type AnalysisExpression,
   type AnalysisMetric,
   type FieldDefinition,
@@ -55,7 +56,7 @@ export interface RowMoney {
 }
 
 /** One currency in a value, with the powers its terms hold it in. */
-interface CurrencyUse {
+export interface CurrencyUse {
   /** The currency field, or the code of a fixed currency. */
   readonly name: string;
   readonly fixed: boolean;
@@ -64,7 +65,7 @@ interface CurrencyUse {
 }
 
 /** The currencies an expression's value is in, by currency. */
-interface Uses {
+export interface Uses {
   readonly held: ReadonlyMap<string, CurrencyUse>;
   /** The currencies a sum or a difference mixed: no division undoes that. */
   readonly mixed: ReadonlyMap<string, CurrencyUse>;
@@ -73,7 +74,12 @@ interface Uses {
 const NONE: ReadonlyMap<string, CurrencyUse> = new Map();
 
 /** A plain number: a constant, a time between two moments, a quantity. */
-const PLAIN: Uses = { held: NONE, mixed: NONE };
+export const PLAIN: Uses = { held: NONE, mixed: NONE };
+
+/** What tells a field's currency, by the field's name as a config spells it. */
+export type MoneyFieldOf = (
+  name: string,
+) => Pick<FieldDefinition, 'numberFormat' | 'numeric'> | undefined;
 
 /**
  * The money of `metric` whose currency each record holds, or `null` where
@@ -93,10 +99,10 @@ export function rowMoneyOf(
   fields: ReadonlyMap<string, FieldDefinition>,
 ): RowMoney | null {
   const operands = new Set<string>();
-  const { held, mixed } = usesOf(measuredBy(metric), fields, operands);
-  const all = [...new Map([...mixed, ...held]).values()];
+  const uses = usesOfMetric(metric, name => fields.get(name), operands);
+  const all = currenciesIn(uses);
   const currencies = all.filter(one => !one.fixed).map(one => one.name);
-  const crossed = mixed.size > 0 || all.length > 1;
+  const crossed = isCrossed(uses);
   if (currencies.length === 0 && !crossed) return null;
   const [{ low, high }] = all;
   return {
@@ -106,6 +112,30 @@ export function rowMoneyOf(
     power: crossed ? 0 : high === 1 ? low : high,
     crossed,
   };
+}
+
+/**
+ * Every currency the number of `metric` is in, the one fixed currency
+ * included that `rowMoneyOf` answers `null` for: beside another metric's
+ * currency it counts (`metricsMoney`). A derived metric reads no field and
+ * is in none here. `operands` is given every field the number is read from.
+ */
+export function usesOfMetric(
+  metric: AnalysisMetric,
+  fieldOf: MoneyFieldOf,
+  operands: Set<string> = new Set(),
+): Uses {
+  return usesOf(measuredBy(metric), fieldOf, operands);
+}
+
+/** The currencies of a value, each once, those a sum mixed first. */
+export function currenciesIn({ held, mixed }: Uses): CurrencyUse[] {
+  return [...new Map([...mixed, ...held]).values()];
+}
+
+/** Whether a value combines different currencies (`RowMoney.crossed`). */
+export function isCrossed({ held, mixed }: Uses): boolean {
+  return mixed.size > 0 || held.size > 1;
 }
 
 /** What a metric reads per record, where its value is in that number's unit. */
@@ -120,7 +150,7 @@ function measuredBy(metric: AnalysisMetric): AnalysisExpression | undefined {
 
 function usesOf(
   expression: AnalysisExpression | undefined,
-  fields: ReadonlyMap<string, FieldDefinition>,
+  fieldOf: MoneyFieldOf,
   operands: Set<string>,
 ): Uses {
   // A stored formula may lack a side: validation says so, this reads on.
@@ -128,30 +158,44 @@ function usesOf(
   switch (expression.type) {
     case AggregationExpressionTypes.FIELD:
       operands.add(expression.field);
-      return usesOfField(expression.field, fields.get(expression.field));
+      return usesOfField(expression.field, fieldOf(expression.field));
     case AggregationExpressionTypes.DATE_DIFF:
       operands.add(expression.from).add(expression.to);
       return PLAIN;
-    case AggregationExpressionTypes.BINARY: {
-      const left = usesOf(expression.left, fields, operands);
-      const right = usesOf(expression.right, fields, operands);
-      switch (expression.operator) {
-        case AggregationExpressionOperators.MULTIPLY:
-          return scaled(left, right, 1);
-        case AggregationExpressionOperators.DIVIDE:
-          return scaled(left, right, -1);
-        default:
-          return summed(left, right);
-      }
-    }
+    case AggregationExpressionTypes.BINARY:
+      return combined(
+        expression.operator,
+        usesOf(expression.left, fieldOf, operands),
+        usesOf(expression.right, fieldOf, operands),
+      );
     default:
       return PLAIN;
   }
 }
 
-function usesOfField(name: string, field: FieldDefinition | undefined): Uses {
+/**
+ * What currencies `left` and `right` are in once `operator` puts them
+ * together: the one arithmetic the fields of a formula and the operands of
+ * a derived metric follow.
+ */
+export function combined(
+  operator: AggregationExpressionOperatorName,
+  left: Uses,
+  right: Uses,
+): Uses {
+  switch (operator) {
+    case AggregationExpressionOperators.MULTIPLY:
+      return scaled(left, right, 1);
+    case AggregationExpressionOperators.DIVIDE:
+      return scaled(left, right, -1);
+    default:
+      return summed(left, right);
+  }
+}
+
+function usesOfField(name: string, field: ReturnType<MoneyFieldOf>): Uses {
   if (!field) return PLAIN;
-  const path = currencyPathOf(field, name);
+  const path = currencyPathOf({ ...field, name });
   if (path !== undefined) return amountIn(path, false);
   const format = numberFormatOf(field);
   return format?.style === 'currency' && format.currency
@@ -159,8 +203,13 @@ function usesOfField(name: string, field: FieldDefinition | undefined): Uses {
     : PLAIN;
 }
 
-function amountIn(name: string, fixed: boolean): Uses {
-  const use: CurrencyUse = { name, fixed, low: 1, high: 1 };
+/** A value in one currency alone: an amount in it, or in the powers given. */
+export function amountIn(
+  name: string,
+  fixed: boolean,
+  { low, high }: Pick<CurrencyUse, 'low' | 'high'> = { low: 1, high: 1 },
+): Uses {
+  const use: CurrencyUse = { name, fixed, low, high };
   // A field may be named as a code is, so the two are told apart.
   return { held: new Map([[`${fixed ? '=' : ''}${name}`, use]]), mixed: NONE };
 }

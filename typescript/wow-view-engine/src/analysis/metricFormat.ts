@@ -31,6 +31,8 @@ import {
   DateDiffUnits,
   DerivedExpressionTypes,
 } from '../model/index.js';
+import { metricsMoney } from './derivedMoney.js';
+import { isCrossed, PLAIN } from './formulaMoney.js';
 
 /**
  * Which summary a metric is, in one token.
@@ -184,7 +186,9 @@ export function derivedOperandFormat(
  * declared — so a derived metric reads its operands' formats, which come
  * before it: a summary of a field in the field's format, a formula in the
  * one its fields share (`formulaFormat`), a derived one as its own `format`
- * says over what its operands share.
+ * says over what its operands share. What two currencies are combined in
+ * (`metricsMoney`) shares none, though only one of them is in a format: the
+ * currency each record holds is in no field's.
  */
 export function metricFormats(
   metrics: readonly AnalysisMetric[],
@@ -193,6 +197,7 @@ export function metricFormats(
   ) => Pick<FieldDefinition, 'numberFormat' | 'numeric'> | undefined,
 ): Map<string, NumberFormat | undefined> {
   const formats = new Map<string, NumberFormat | undefined>();
+  const money = metricsMoney(metrics, fieldOf);
   for (const metric of metrics) {
     const name = metricFieldOf(metric);
     const field =
@@ -200,9 +205,11 @@ export function metricFormats(
         ? fieldOf(name)
         : metric.type === AggregationMetricTypes.DERIVED
           ? {
-              numberFormat: derivedOperandFormat(metric.expression, alias =>
-                formats.get(alias),
-              ),
+              numberFormat: isCrossed(money.get(metric.alias) ?? PLAIN)
+                ? undefined
+                : derivedOperandFormat(metric.expression, alias =>
+                    formats.get(alias),
+                  ),
             }
           : metric.type === AggregationMetricTypes.NUMERIC ||
               metric.type === AggregationMetricTypes.PERCENTILE
