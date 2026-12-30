@@ -177,9 +177,7 @@ internal object SchemaWords {
         val getters = member.getters
         if (getters.isEmpty()) return sequenceOf(ownAnnotations(member))
         val getterNames = getters.map { it.name }.distinct()
-        val target = member.described
-        val hierarchy = sequenceOf(target) + OverriddenMembers.supertypes(target).asSequence()
-        return hierarchy.map { type ->
+        return OverriddenMembers.hierarchy(member.described).asSequence().map { type ->
             if (type == member.declaring) {
                 ownAnnotations(member)
             } else {

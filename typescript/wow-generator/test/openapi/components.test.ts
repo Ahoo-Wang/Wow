@@ -24,7 +24,7 @@ import {
   COMPONENTS_RESPONSES_REF,
   COMPONENTS_SCHEMAS_REF,
 } from '../../src/openapi/components';
-import {
+import type {
   Components,
   Reference,
   Response,

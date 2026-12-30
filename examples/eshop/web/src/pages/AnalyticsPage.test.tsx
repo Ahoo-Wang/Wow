@@ -38,10 +38,12 @@ import {
   createEshopAnalyticsApp,
 } from "@/analytics/eshopAnalytics";
 import { shopClients } from "@/shop/clients";
+import { SameRequests } from "@/shop/sameRequest";
 import {
   ALICE,
   ERIN,
   fakeServices,
+  loseAnswers,
   renderShop,
   result,
 } from "@/test/fakeShop";
@@ -427,6 +429,37 @@ describe("eShop analytics view-engine integration", () => {
 
     employeeApp.dispose();
     buyerApp.dispose();
+  });
+
+  it("ships an order as the same request until it is answered, also after the workbench was made again", async () => {
+    const { transport, sent } = loseAnswers(
+      salesServices("missing").transport,
+      /ship-order$/,
+      ["gateway", "network"],
+    );
+    const clients = shopClients(ERIN, transport);
+    const requests = new SameRequests();
+    const ship = async () => {
+      const app = createEshopAnalyticsApp(ERIN, clients, requests);
+      const action = app.bindings
+        .find((binding) => binding.definitionId === "eshop-ordering.sales")
+        ?.actions?.find(({ id }) => id === "shipOrder");
+      const row = { key: "ord-101", data: { status: "PAID" } };
+      try {
+        await action?.run(row, {}, { signal: new AbortController().signal });
+      } finally {
+        app.dispose();
+      }
+    };
+    await expect(ship()).rejects.toThrow();
+    await expect(ship()).rejects.toThrow();
+    await ship();
+    await ship();
+    const ids = sent.map((request) => request.id);
+    expect(ids).toHaveLength(4);
+    expect(ids[0]).toBeTruthy();
+    expect(new Set(ids.slice(0, 3)).size).toBe(1);
+    expect(ids[3]).not.toBe(ids[0]);
   });
 
   it("refreshes datasets on demand and keeps selected view in URL search params", async () => {

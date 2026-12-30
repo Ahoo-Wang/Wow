@@ -21,10 +21,11 @@ import {
 } from '../../src/input/parsers';
 import { GeneratorError } from '../../src/api/errors';
 import { loadResource } from '../../src/input/resources';
+import type * as resources from '../../src/input/resources';
 
 // Mock the loadResource function while keeping pure helpers like redactLocation.
 vi.mock('../../src/input/resources', async importOriginal => ({
-  ...(await importOriginal<typeof import('../../src/input/resources')>()),
+  ...(await importOriginal<typeof resources>()),
   loadResource: vi.fn(),
 }));
 

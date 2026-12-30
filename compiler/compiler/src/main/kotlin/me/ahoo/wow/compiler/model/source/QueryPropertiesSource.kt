@@ -35,11 +35,11 @@ import me.ahoo.wow.compiler.model.symbol.JavaBeans
 import me.ahoo.wow.compiler.model.symbol.QueryBeans
 import me.ahoo.wow.compiler.model.symbol.QueryLeaves
 import me.ahoo.wow.compiler.model.symbol.aliased
-import me.ahoo.wow.compiler.model.symbol.allSuperTypeDeclarations
 import me.ahoo.wow.compiler.model.symbol.allSuperTypesExpanded
 import me.ahoo.wow.compiler.model.symbol.annotationSites
 import me.ahoo.wow.compiler.model.symbol.beanSetter
 import me.ahoo.wow.compiler.model.symbol.declarations
+import me.ahoo.wow.compiler.model.symbol.hierarchyFiles
 import me.ahoo.wow.compiler.model.symbol.hierarchyProperties
 import me.ahoo.wow.compiler.model.symbol.isModuleInternal
 import me.ahoo.wow.compiler.model.symbol.iteratedElement
@@ -139,8 +139,9 @@ internal object QueryPropertiesSource {
      * annotations, an argument without a value, are what it returns instead, writing nothing.
      *
      * An isolating output, whose origins are every file its paths are read from: the [root]'s, the state's, those of
-     * each class a path walks into or ends at, their supertypes included, and those of the annotations they bundle. So
-     * KSP writes it again whenever one of them changes, not only when the state's own file does.
+     * each property's class, whether a path walks into it, ends at it or leaves it out, their supertypes', their
+     * annotations' and those of every type alias any of these is written through. So KSP writes it again whenever one
+     * of them changes, not only when the state's own file does.
      */
     fun generate(
         codeGenerator: CodeGenerator,
@@ -228,8 +229,7 @@ internal object QueryPropertiesSource {
         languageVersion: KotlinVersion,
     ) {
         // Its own properties and its supertypes', each of a file of its own.
-        (sequenceOf(owner) + owner.allSuperTypeDeclarations())
-            .mapNotNull { it.containingFile }.forEach(origins::add)
+        origins += owner.hierarchyFiles()
         val written = Written(
             owner,
             owner.jsonIgnoredProperties(problems),
@@ -357,7 +357,8 @@ internal object QueryPropertiesSource {
     /**
      * The member Jackson writes under [wireName], of [type], as the annotations at its [sites] make it: none when they
      * hide or rename it as the compiler cannot tell, or its type is marked `@JsonIgnoreType`; a leaf when they change
-     * how its value is written, or the module [named] it a query leaf.
+     * how its value is written, or the module [named] it a query leaf. The files of its annotations and of its type are
+     * added to [origins], a member left out too: it comes back when one of them changes.
      */
     private fun member(
         wireName: String,
@@ -367,7 +368,8 @@ internal object QueryPropertiesSource {
         origins: MutableSet<KSFile>,
     ): Member? {
         val kind = QueryBeans.memberKind(sites, origins)
-        if (kind == AnnotationKind.SKIP || QueryBeans.ignoredType(type)) return null
+        val ignored = QueryBeans.ignoredType(type, origins)
+        if (kind == AnnotationKind.SKIP || ignored) return null
         return Member(wireName, type, named || kind == AnnotationKind.VALUE)
     }
 

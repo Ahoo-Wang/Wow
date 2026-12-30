@@ -13,7 +13,7 @@
 
 import { describe, expect, it } from 'vitest';
 import { extractResponseJsonSchema } from '../../src/openapi/responses';
-import { Response, Schema } from '@ahoo-wang/fetcher-openapi';
+import type { Response, Schema } from '@ahoo-wang/fetcher-openapi';
 import { ContentTypeValues } from '@ahoo-wang/fetcher';
 
 describe('responses', () => {

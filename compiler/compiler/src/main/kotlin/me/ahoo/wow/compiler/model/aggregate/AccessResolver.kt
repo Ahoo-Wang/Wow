@@ -47,6 +47,7 @@ import me.ahoo.wow.compiler.model.symbol.isOf
 import me.ahoo.wow.compiler.model.symbol.javaPackageReason
 import me.ahoo.wow.compiler.model.symbol.jsonPropertiesIn
 import me.ahoo.wow.compiler.model.symbol.jsonWriteOnlyIn
+import me.ahoo.wow.compiler.model.symbol.sourceFile
 import me.ahoo.wow.compiler.model.symbol.sourceName
 import me.ahoo.wow.manifest.AccessAttributeName
 
@@ -318,7 +319,7 @@ internal object AccessResolver {
                 "STRING",
                 declaration.isModuleInternal(),
                 sensitive = sensitive,
-                originFiles = listOfNotNull(declaration.containingFile),
+                originFiles = listOfNotNull(declaration.sourceFile()),
             )
         }
         return if (wrapped) null else wrappedBy(declaration, problems)
@@ -345,7 +346,7 @@ internal object AccessResolver {
             else -> jsonValueSensitivityOf(declaration, problems)
                 ?: sensitivityOf(declaration, property)?.let { "$name.${property.simpleName.asString()}" }
         }
-        val wrapperFiles = listOfNotNull(declaration.containingFile) + rawWrapped.aliasFiles()
+        val wrapperFiles = listOfNotNull(declaration.sourceFile()) + rawWrapped.aliasFiles()
         return scalarOf(wrapped, problems, wrapped = true)?.let {
             it.copy(
                 internal = it.internal || declaration.isModuleInternal(),

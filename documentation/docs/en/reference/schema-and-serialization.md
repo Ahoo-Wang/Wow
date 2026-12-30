@@ -79,10 +79,12 @@ The plugin does not guess what a custom serializer writes. `generateWowManifestF
 
 - any class, interface, abstract class, or enum with `@JsonSerialize(using = …)` or `converter` (own or inherited);
 - any property with `@JsonSerialize(using / converter / contentUsing / contentConverter)` or `@JsonRawValue` (e.g. a `Long` written as a string with `ToStringSerializer`);
-- any **value type**: a class with a `@JsonValue` member (own, superclass, interface getter, or value-class function; `@JsonValue(false)` restores bean handling), an enum whose `@JsonValue` returns a non-scalar, or a Kotlin `value class` used as a collection/array element, map value, type argument (`Page<Holder>`), `Optional` referent, or any-getter value. A value class that is itself a collection (`value class Lines(val all: List<Line>) : List<Line> by all`) is described as the list it holds there.
+- any **value type** that is not written as a scalar the build can name: a class or an enum whose `@JsonValue` member (own, superclass, interface getter, or value-class function) returns a non-scalar, an abstract class with such a member whatever it returns, or a Kotlin `value class` with none used as a collection/array element, map value, type argument (`Page<Holder>`), `Optional` referent, or any-getter value. A value class that is itself a collection (`value class Lines(val all: List<Line>) : List<Line> by all`) is described as the list it holds there.
 
-A Kotlin `value class` held directly as a property (nullable or computed) is described as its underlying member type, except in two refused shapes:
-1. a value class written by a `@JsonValue` function of a different type than its property;
+A `@JsonValue` alone does not stop the build. A concrete class whose member returns a scalar of [JSON Values](./json-values) is described as that scalar (`class OrderNo(@get:JsonValue val value: String)` as a `string`), an enum by the values its member gives, and `@JsonValue(false)` restores bean handling. A schema declared for such a class still wins.
+
+A Kotlin `value class` held directly as a property (nullable or computed) is described as its underlying member type, or as the scalar its `@JsonValue` function gives, except in two refused shapes:
+1. a value class written by a `@JsonValue` function that gives another type than its property, and no scalar;
 2. an unbounded generic value class (`value class Box<T>(val value: T)`) whose type argument can hold an application object (`Box<Card>`, `Box<List<Card>>`), where sensitive fields could hide below any-value. A scalar that JSON tells apart (`Box<String>`) and a star projection (`Box<*>`) become any-value; bounded parameters (`Box<T : Card>`) are described by their bound.
 
 A declared schema answers for what is written alone, a computed property's value: a value class that does not read back as itself is refused whatever is declared ([below](#a-value-class-that-does-not-read-back)).

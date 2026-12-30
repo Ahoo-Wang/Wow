@@ -12,7 +12,7 @@ For whoever changes `typescript/`, the pnpm workspace or one of the web apps (th
 
 ## What users build on
 
-- `test/surface/*.txt` lists every public name and `test/api/*.api.md` every signature; `wow-generator` has the names alone, so name a changed signature of its API in the pull request yourself. An export written for a neighbouring file does not belong there. When you mean a change, accept it, so that the review sees it as lines:
+- `test/surface/*.txt` lists every public name and `test/api/*.api.md` every signature. An export written for a neighbouring file does not belong there. When you mean a change, accept it, so that the review sees it as lines:
 
   ```bash
   pnpm --filter <package> exec vitest run test/publicSurface.test.ts -u

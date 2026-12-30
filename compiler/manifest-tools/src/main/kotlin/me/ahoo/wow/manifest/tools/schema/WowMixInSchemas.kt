@@ -15,6 +15,7 @@ package me.ahoo.wow.manifest.tools.schema
 
 import com.fasterxml.jackson.annotation.JsonSubTypes
 import com.fasterxml.jackson.annotation.JsonTypeInfo
+import me.ahoo.wow.manifest.tools.model.TypeIds
 import me.ahoo.wow.spi.json.WowJson
 import tools.jackson.databind.json.JsonMapper
 
@@ -53,23 +54,12 @@ internal class WowMixInSchemas(private val mapper: JsonMapper) {
 
     /** The discriminator metadata for [rawClass] from a supertype's mix-in, or null. */
     fun subtypeOf(rawClass: Class<*>): MixInSubtype? =
-        supertypesOf(rawClass).firstNotNullOfOrNull { supertype ->
+        TypeIds.supertypesOf(rawClass).drop(1).firstNotNullOfOrNull { supertype ->
             val spec = mixInSpecOf(supertype) ?: return@firstNotNullOfOrNull null
             val listed = spec.subtypes.firstOrNull { it.value.java == rawClass } ?: return@firstNotNullOfOrNull null
             val name = listed.name.ifEmpty { rawClass.simpleName }
             MixInSubtype(spec.property, name, isDefault = spec.defaultId == name)
         }
-
-    private fun supertypesOf(type: Class<*>): Sequence<Class<*>> = sequence {
-        type.interfaces.forEach {
-            yield(it)
-            yieldAll(supertypesOf(it))
-        }
-        type.superclass?.let {
-            yield(it)
-            yieldAll(supertypesOf(it))
-        }
-    }
 
     companion object {
         /** Polymorphic mix-in definitions read from [WowJson.mapper]. */

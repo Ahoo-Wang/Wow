@@ -29,7 +29,10 @@ export interface GeneratorConfiguration {
   apiClients?: Record<string, ApiClientConfiguration>;
 }
 
-/** @experimental */
+/**
+ * How the API client of one tag is generated.
+ * @experimental
+ */
 export interface ApiClientConfiguration {
   /**
    * The path parameters the client leaves out, because an interceptor fills

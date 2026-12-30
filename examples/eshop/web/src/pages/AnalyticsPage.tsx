@@ -45,15 +45,15 @@ const STORE_TIER_LABEL: Record<WowViewStoreTier, string> = {
  */
 export function AnalyticsPage() {
   useTitle("Analytics");
-  const { user, clients } = useSession();
+  const { user, clients, requests } = useSession();
   const router = useReactRouter();
   const [params, setParams] = useSearchParams();
   const rolePreset = analyticsRolePreset(user);
   const [storeTier, setStoreTier] = useState<WowViewStoreTier | null>(null);
 
   const app = useMemo(
-    () => createEshopAnalyticsApp(user, clients),
-    [user, clients],
+    () => createEshopAnalyticsApp(user, clients, requests),
+    [user, clients, requests],
   );
   const initializedRef = useRef(false);
   // The apps a cleanup is about to dispose. StrictMode runs the effect again

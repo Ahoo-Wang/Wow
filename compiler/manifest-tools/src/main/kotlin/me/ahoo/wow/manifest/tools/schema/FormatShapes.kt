@@ -14,6 +14,7 @@
 package me.ahoo.wow.manifest.tools.schema
 
 import com.fasterxml.jackson.annotation.JsonFormat
+import me.ahoo.wow.manifest.tools.model.JacksonReads
 import me.ahoo.wow.manifest.tools.model.WrittenModels
 import me.ahoo.wow.manifest.tools.model.WrittenPlaces
 import me.ahoo.wow.manifest.tools.schema.WireTypes.JsonType
@@ -126,9 +127,7 @@ internal object FormatShapes {
     fun formatOf(type: Class<*>, own: JsonFormat.Value?): JsonFormat.Value? =
         classFormats.computeIfAbsent(type) {
             val config = StateJson.mapper.serializationConfig()
-            val annotated = config.classIntrospectorInstance().forOperation(config)
-                .introspectClassAnnotations(config.constructType(type))
-            val own = config.annotationIntrospector.findFormat(config, annotated)
+            val own = config.annotationIntrospector.findFormat(config, JacksonReads.annotationsOf(config, type))
             config.getDefaultPropertyFormat(type).withOverrides(own)
         }.withOverrides(own).takeIf { it.shape != JsonFormat.Shape.ANY || it.hasPattern() }
 

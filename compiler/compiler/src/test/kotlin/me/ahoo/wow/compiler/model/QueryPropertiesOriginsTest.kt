@@ -131,21 +131,199 @@ class QueryPropertiesOriginsTest {
         val recorded = linkedMapOf<String, List<String>>()
     }
 
-    @Test
-    fun `a state's query fields should declare every file their paths are read from`() {
+    /** The origins of the query fields of [state], compiled from [sources]. */
+    private fun originsOf(state: String, sources: List<SourceFile>): List<String> {
         recorded.clear()
         val compilation = KotlinCompilation().apply {
             inheritClassPath = true
-            this.sources = this@QueryPropertiesOriginsTest.sources
+            this.sources = sources
             configureKsp { symbolProcessorProviders += SymbolProcessorProvider(::Writer) }
             jvmTarget = "21"
         }
         val result = compilation.compile()
         result.exitCode.assert().withFailMessage { result.messages }.isEqualTo(KotlinCompilation.ExitCode.OK)
+        return recorded.getValue("${state}Properties")
+    }
+
+    /** `Box.kt`, an aggregate root; `BoxState.kt`, its state of [members]; and `Unrelated.kt`, which neither reads. */
+    private fun box(members: String): List<SourceFile> = listOf(
+        source(
+            "Box.kt",
+            """
+            package sample
+
+            import me.ahoo.wow.api.annotation.AggregateRoot
+
+            data class Fill(val sku: String)
+            data class Filled(val sku: String)
+
+            @AggregateRoot
+            class Box(private val state: BoxState) {
+                fun onCommand(command: Fill): Filled = Filled(command.sku)
+            }
+            """,
+        ),
+        source(
+            "BoxState.kt",
+            "package sample\n\nclass BoxState(val id: String) {\n$members\n    fun onSourcing(event: Filled) = Unit\n}\n",
+        ),
+        source("Unrelated.kt", "package sample\n\nclass Unrelated(val note: String)\n"),
+    )
+
+    /** The file `<name>.kt` that holds [declaration] alone. */
+    private fun file(name: String, declaration: String) = source("$name.kt", "package sample\n\n$declaration\n")
+
+    @Test
+    fun `a state's query fields should declare every file their paths are read from`() {
         // The root's file, the state's, the class a path walks into and that class's supertype, and the type a path
         // ends at by the alternatives it lists, which continues when it lists one fewer (#7869); not the files of the
         // classes it lists, nor a file of the module no path reads.
-        recorded.getValue("CargoStateProperties").assert()
+        originsOf("CargoState", sources).assert()
             .containsExactlyInAnyOrder("Cargo.kt", "CargoState.kt", "Item.kt", "Counted.kt", "Seal.kt")
+    }
+
+    @Test
+    fun `a state's query fields should declare typealias and JsonIgnoreType files as origins`() {
+        val aliasAndIgnoredSources = box(
+            """
+            var destination: OuterAlias? = null
+            var secret: SecretAlias? = null
+            """,
+        ) + listOf(
+            file("OuterAlias", "typealias OuterAlias = InnerAlias"),
+            file("InnerAlias", "typealias InnerAlias = Address"),
+            file("Address", "class Address(val city: String)"),
+            file("SecretAlias", "typealias SecretAlias = SecretBox"),
+            file("SecretBox", "class SecretBox(val token: String) : IgnoredBase()"),
+            file("IgnoredBase", "@com.fasterxml.jackson.annotation.JsonIgnoreType\nopen class IgnoredBase"),
+        )
+        originsOf("BoxState", aliasAndIgnoredSources).assert().containsExactlyInAnyOrder(
+            "Box.kt",
+            "BoxState.kt",
+            "OuterAlias.kt",
+            "InnerAlias.kt",
+            "Address.kt",
+            "SecretAlias.kt",
+            "SecretBox.kt",
+            "IgnoredBase.kt",
+        )
+    }
+
+    @Test
+    fun `the aliases a path's type and its elements are written through should be origins`() {
+        val sources = box(
+            """
+            var home: Home? = null
+            var lines: List<LineAlias> = emptyList()
+            var stops: StopList = emptyList()
+            var totals: Totals? = null
+            """,
+        ) + listOf(
+            // A property's class, direct; an element's, and one inside the alias of its list.
+            file("Home", "typealias Home = Address"),
+            file("Address", "class Address(val city: String)"),
+            file("LineAlias", "typealias LineAlias = Line"),
+            file("Line", "class Line(val sku: String)"),
+            file("StopList", "typealias StopList = List<StopAlias>"),
+            file("StopAlias", "typealias StopAlias = Stop"),
+            file("Stop", "class Stop(val port: String)"),
+            // A collection of the application's whose supertype is written through an alias.
+            file("Totals", "class Totals : TotalList()"),
+            file("TotalList", "typealias TotalList = java.util.ArrayList<TotalAlias>"),
+            file("TotalAlias", "typealias TotalAlias = Total"),
+            file("Total", "class Total(val amount: Long)"),
+        )
+        originsOf("BoxState", sources).assert().containsExactlyInAnyOrder(
+            "Box.kt",
+            "BoxState.kt",
+            "Home.kt",
+            "Address.kt",
+            "LineAlias.kt",
+            "Line.kt",
+            "StopList.kt",
+            "StopAlias.kt",
+            "Stop.kt",
+            "Totals.kt",
+            "TotalList.kt",
+            "TotalAlias.kt",
+            "Total.kt",
+        )
+    }
+
+    @Test
+    fun `the type of a property left out for it should be an origin, wherever its mark stands`() {
+        val ignored = "@com.fasterxml.jackson.annotation.JsonIgnoreType"
+        val sources = box(
+            """
+            var marked: Marked? = null
+            var inherited: Inherited? = null
+            var aliased: MarkedAlias? = null
+            var chained: OuterMarked? = null
+            var hidden: Hidden? = null
+            """,
+        ) + listOf(
+            file("Marked", "$ignored\nclass Marked(val token: String)"),
+            file("Inherited", "class Inherited(val token: String) : BaseAlias()"),
+            file("BaseAlias", "typealias BaseAlias = Base"),
+            file("Base", "$ignored\nopen class Base"),
+            file("MarkedAlias", "typealias MarkedAlias = AliasedMarked"),
+            file("AliasedMarked", "$ignored\nclass AliasedMarked(val token: String)"),
+            file("OuterMarked", "typealias OuterMarked = InnerMarked"),
+            file("InnerMarked", "typealias InnerMarked = ChainedMarked"),
+            file("ChainedMarked", "$ignored\nclass ChainedMarked(val token: String)"),
+            // The mark itself is written through an alias, which may come to name another annotation.
+            file("Hidden", "@Hide\nclass Hidden(val token: String)"),
+            file("Hide", "typealias Hide = com.fasterxml.jackson.annotation.JsonIgnoreType"),
+        )
+        originsOf("BoxState", sources).assert().containsExactlyInAnyOrder(
+            "Box.kt",
+            "BoxState.kt",
+            "Marked.kt",
+            "Inherited.kt",
+            "BaseAlias.kt",
+            "Base.kt",
+            "MarkedAlias.kt",
+            "AliasedMarked.kt",
+            "OuterMarked.kt",
+            "InnerMarked.kt",
+            "ChainedMarked.kt",
+            "Hidden.kt",
+            "Hide.kt",
+        )
+    }
+
+    @Test
+    fun `an application's annotation should be an origin, on a class or a member, by its name or an alias`() {
+        val inside = "@com.fasterxml.jackson.annotation.JacksonAnnotationsInside"
+        val sources = box(
+            """
+            var label: Label? = null
+            @get:Shown
+            var title: String = ""
+            @get:AsText
+            var weight: Long = 0
+            """,
+        ) + listOf(
+            // Jackson reads neither yet: each would change what is written once it bundled a Jackson annotation.
+            // A class annotation written through a type alias keeps its alias in KSP2's annotationType.
+            file("Label", "@AuditAlias\nclass Label(val text: String)"),
+            file("AuditAlias", "typealias AuditAlias = Audited"),
+            file("Audited", "annotation class Audited"),
+            file("Shown", "annotation class Shown"),
+            file(
+                "AsText",
+                "$inside\n@com.fasterxml.jackson.annotation.JsonFormat(" +
+                    "shape = com.fasterxml.jackson.annotation.JsonFormat.Shape.STRING)\nannotation class AsText",
+            ),
+        )
+        originsOf("BoxState", sources).assert().containsExactlyInAnyOrder(
+            "Box.kt",
+            "BoxState.kt",
+            "Label.kt",
+            "AuditAlias.kt",
+            "Audited.kt",
+            "Shown.kt",
+            "AsText.kt",
+        )
     }
 }

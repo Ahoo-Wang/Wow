@@ -14,6 +14,7 @@
 package me.ahoo.wow.manifest.tools.schema
 
 import me.ahoo.wow.manifest.tools.model.DescribedClass
+import me.ahoo.wow.manifest.tools.model.JacksonReads
 import me.ahoo.wow.manifest.tools.model.ValueClassJson
 import me.ahoo.wow.manifest.tools.model.ValueMember
 import me.ahoo.wow.manifest.tools.model.WrittenModel
@@ -143,7 +144,7 @@ internal object UnsignedValueClasses {
             "lets it through."
 
     private fun rawJsonValueOf(type: Class<*>, seen: MutableSet<Class<*>> = HashSet()): String? {
-        if (!seen.add(type) || hasOwnSerializer(type)) return null
+        if (!seen.add(type) || JacksonReads.hasOwnSerializer(StateJson.mapper, type)) return null
         val member = ValueMember.of(type)?.takeIf { it.byJsonValue } ?: return null
         if (hasMemberOwnSerializer(member)) return null
         val given = member.kotlinType ?: return null
@@ -179,15 +180,6 @@ internal object UnsignedValueClasses {
         StateJson.mapper.serializationConfig().let { config ->
             config.annotationIntrospector.findKeySerializer(config, member) != null
         }
-
-    private fun hasOwnSerializer(type: Class<*>): Boolean {
-        val config = StateJson.mapper.serializationConfig()
-        val annotations = config.classIntrospectorInstance()
-            .introspectClassAnnotations(StateJson.mapper.typeFactory.constructType(type))
-        val introspector = config.annotationIntrospector
-        return introspector.findSerializer(config, annotations) != null ||
-            introspector.findSerializationConverter(config, annotations) != null
-    }
 
     /**
      * The properties of [type] Jackson writes or reads whose type holds a value class over an unsigned number: as the

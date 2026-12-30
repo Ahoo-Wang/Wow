@@ -13,24 +13,17 @@
 
 package me.ahoo.wow.manifest.tools.probe
 
-import com.fasterxml.jackson.annotation.JsonProperty
 import me.ahoo.wow.manifest.Manifest
 import me.ahoo.wow.manifest.tools.model.WrittenModel
 import me.ahoo.wow.manifest.tools.model.WrittenModels
 import me.ahoo.wow.manifest.tools.model.WrittenShapes
-import me.ahoo.wow.manifest.tools.model.attempt
 import me.ahoo.wow.manifest.tools.model.isAnyGetterOf
 import me.ahoo.wow.manifest.tools.model.isReadByBuilder
 import me.ahoo.wow.manifest.tools.model.isReadOnlyMarked
-import me.ahoo.wow.manifest.tools.model.membersOf
 import me.ahoo.wow.spi.json.StateJson
-import tools.jackson.databind.BeanDescription
-import tools.jackson.databind.DeserializationContext
 import tools.jackson.databind.JavaType
-import tools.jackson.databind.SerializationContext
 import tools.jackson.databind.introspect.BeanPropertyDefinition
 import java.lang.reflect.Field
-import java.lang.reflect.Member
 import java.lang.reflect.Modifier
 import me.ahoo.wow.manifest.tools.model.WrittenNode as Node
 
@@ -132,35 +125,32 @@ internal object UnheldStateMembers {
      */
     fun problems(label: String, state: Class<*>, models: WrittenModels, warn: (String) -> Unit = {}): List<Found> {
         val model = models.of(state, StateJson.mapper, StateJson.mapper)
-        return unheldOf(label, model, partly = true, warn) +
+        return unheldOf(label, model, warn) +
             UnheldCollections.of(model, warn).map { (type, name) -> Found(label, type, name, Why.COLLECTION) }
     }
 
     /**
      * The members of each object [model] holds that a value of its class can be assigned after construction and that the
-     * JSON of [label] does not hold: a state's, and an event's ([UnheldEventMembers]). With [partly], those it leaves out
-     * for some values only as well.
+     * JSON of [label] does not hold, or leaves out for some values: a state's, and an event's ([UnheldEventMembers]).
      */
-    fun unheldOf(label: String, model: WrittenModel, partly: Boolean, warn: (String) -> Unit): List<Found> {
+    fun unheldOf(label: String, model: WrittenModel, warn: (String) -> Unit): List<Found> {
         val writing = StateJson.mapper._serializationContext()
         val reading = StateJson.mapper._deserializationContext()
         // The classes whose members a probe was asked of: told to [warn] where it could not round-trip one.
         val probed = LinkedHashSet<JavaType>()
-        val unprobedCustom = LinkedHashMap<JavaType, MutableSet<Assignable>>()
+        val unprobedCustom = LinkedHashMap<JavaType, MutableSet<HeldMember>>()
         val found = ReachedObjects.readBackIn(model)
             .filter { (it.readsProperties || it.readerKind == Node.ReaderKind.CUSTOM) && !isPlatform(it.type.rawClass) }
-            .flatMap { owner ->
-                if (owner.readsProperties) {
-                    unheld(writing, reading, owner, partly) { probed += owner.type }
-                } else {
-                    unheldCustom(
-                        writing,
-                        reading,
-                        owner,
-                        onProbed = { probed += owner.type },
-                        onUnprobed = { member -> unprobedCustom.getOrPut(owner.type) { LinkedHashSet() } += member },
-                    )
-                }
+            .flatMap { node ->
+                val members = AssignableMembers.of(node.type)
+                // A class read by a deserializer of its own is described only where it has a member to ask of.
+                if (members.isEmpty() && !node.readsProperties) return@flatMap emptyList()
+                Judged(
+                    JudgedOwner(writing, reading, node),
+                    members,
+                    onProbed = { probed += node.type },
+                    onUnprobed = { member -> unprobedCustom.getOrPut(node.type) { LinkedHashSet() } += member },
+                ).unheld()
             }
         probed.forEach { type ->
             val classReason = UnprobedClasses.reasonOf(type)
@@ -196,173 +186,164 @@ internal object UnheldStateMembers {
             "back (remove what ignores it), or make it a val, a by lazy val or a computed getter derived from the " +
             "members Wow's JSON writes."
 
-    /**
-     * The members of [owner]'s class that [owner], as the model holds it at its position, does not hold: what Wow's
-     * JSON writes and reads there is the model's (its writer's and its reader's own properties, an unwrapped one and
-     * a builder's among them), each property known by its internal name, which Jackson's descriptions of the class
-     * give a member by its field, getter, setter or creator's parameter.
-     */
-    private fun unheld(
-        writing: SerializationContext,
-        reading: DeserializationContext,
-        owner: Node.Object,
-        partly: Boolean,
-        onProbed: () -> Unit,
-    ): List<Pair<Assignable, Why>> {
-        val type = owner.type
-        val writes = writing.introspectBeanDescription(type)
-        val reads = reading.introspectBeanDescription(type)
-        val written = owner.properties.filter { it.written }.mapTo(HashSet()) { it.internalName }
-        val read = owner.properties.filter { it.read != null }.mapTo(HashSet()) { it.internalName }
-        // An any-setter reads back what an any-getter writes, from members the build cannot tell.
-        val entriesHeld = owner.open?.anyGetter != null && owner.anySetter != null
-        val members = AssignableMembers.of(type)
-        // A setter or a creator's parameter of no field of its own anywhere in the object's class may set any member.
-        val bridging = isBridging(writes, reads, written, read, members)
-        val classIgnoredNames = attempt {
-            reading.config.getDefaultPropertyIgnorals(type.rawClass, reads.classInfo).ignored
-        }.orEmpty()
-        val includedNames = attempt {
-            reading.config.getDefaultPropertyInclusions(type.rawClass, reads.classInfo).included
-        }
-        val unpairedAnyGetterName = owner.open?.anyGetter?.takeIf { owner.anySetter == null }
-        val marked = ignoreMarked(reading, reads, writes)
-        val accessMarked = accessMarked(reading, reads, writes)
-        val heldProperties = heldIn(owner, partly)
-        return members.mapNotNull { member ->
-            val definitionNames = definitionNamesOf(member, writes, reads)
-            val names = internalNamesOf(member, members, definitionNames)
-            val wireNames = wireNamesOf(member, names, writes, reads)
-            val held = names.any { it in written } && names.any { it in read }
-            val unpairedAnyGetter = unpairedAnyGetterName?.let { isAnyGetterOf(it, member.name, names) } == true
-            val holderWhy = holderUnheldWhy(owner, wireNames, names.any { it in written })
-            when {
-                held -> heldPartialWhy(member, heldProperties, names, onProbed)
-                unpairedAnyGetter -> member to Why.UNREAD
-                // [UnwrittenReads]' to refuse, or a value a written property's setter sets again, or a back reference.
-                names.any { it in read } -> null
-                holderWhy != null -> member to holderWhy
-                else -> classifyUnheld(
-                    onProbed,
-                    reading,
-                    writes,
-                    reads,
-                    member,
-                    definitionNames,
-                    names,
-                    written,
-                    bridging || entriesHeld,
-                    classIgnoredNames,
-                    includedNames,
-                    marked,
-                    accessMarked,
-                    heldProperties,
-                )
-            }
-        }
-    }
-
-    private fun unprobedCustomWarning(type: JavaType, member: Assignable): String =
+    private fun unprobedCustomWarning(type: JavaType, member: HeldMember): String =
         "The build could not decide by a snapshot round trip whether ${type.rawClass.name}#${member.name} " +
             "(${member.valueType.name}) is preserved. Verify that snapshots preserve ${member.name}."
 
     /**
-     * Probes assignable members of an object whose reader is a custom deserializer or converter ([Node.ReaderKind.CUSTOM],
-     * #10389): refuses any member whose value is lost across a snapshot round trip, warns via [onUnprobed] when no
-     * distinct sample can be constructed for a member, and triggers [onProbed] so an uninstantiable class is warned of.
+     * Which of [members], those of [owner]'s class a value can be assigned to, the object does not hold where the model
+     * holds it. [onProbed] is told of each probe, so an uninstantiable class is warned of; [onUnprobed] of a member no
+     * distinct sample can be made for, in a class read by a deserializer of its own.
      */
-    private fun unheldCustom(
-        writing: SerializationContext,
-        reading: DeserializationContext,
-        owner: Node.Object,
-        onProbed: () -> Unit,
-        onUnprobed: (Assignable) -> Unit,
-    ): List<Pair<Assignable, Why>> {
-        val type = owner.type
-        val members = AssignableMembers.of(type)
-        if (members.isEmpty()) return emptyList()
-        val writes = writing.introspectBeanDescription(type)
-        val reads = reading.introspectBeanDescription(type)
-        val written = owner.properties.filter { it.written }.mapTo(HashSet()) { it.internalName }
-        val classIgnoredNames = attempt {
-            reading.config.getDefaultPropertyIgnorals(type.rawClass, reads.classInfo).ignored
-        }.orEmpty()
-        val includedNames = attempt {
-            reading.config.getDefaultPropertyInclusions(type.rawClass, reads.classInfo).included
+    private class Judged(
+        private val owner: JudgedOwner,
+        private val members: List<HeldMember>,
+        private val onProbed: () -> Unit,
+        private val onUnprobed: (HeldMember) -> Unit,
+    ) {
+        fun unheld(): List<Pair<HeldMember, Why>> {
+            if (!owner.node.readsProperties) return judge(::whyCustomUnheld)
+            // A setter or a creator's parameter of no field of its own, or an any-setter, may set any member.
+            val bridged = owner.isBridging(members) || owner.entriesHeld
+            return judge { member, own, names -> whyUnheld(member, own, names, bridged) }
         }
-        val marked = ignoreMarked(reading, reads, writes)
-        val accessMarked = accessMarked(reading, reads, writes)
-        return members.mapNotNull { member ->
-            judgeCustomMember(
-                reading,
-                owner,
-                members,
-                member,
-                writes,
-                reads,
-                written,
-                classIgnoredNames,
-                includedNames,
-                marked,
-                accessMarked,
-                onProbed,
-                onUnprobed,
+
+        /** Each member [why] gives a reason for, asked with its own property definitions and their internal names. */
+        private fun judge(
+            why: (member: HeldMember, own: List<BeanPropertyDefinition>, names: Set<String>) -> Why?,
+        ): List<Pair<HeldMember, Why>> = members.mapNotNull { member ->
+            val own = owner.definitionsOf(member)
+            why(member, own, owner.internalNamesOf(member, members, own))?.let { member to it }
+        }
+
+        private fun whyUnheld(
+            member: HeldMember,
+            own: List<BeanPropertyDefinition>,
+            names: Set<String>,
+            bridged: Boolean,
+        ): Why? {
+            val isWritten = names.any { it in owner.written }
+            val isRead = names.any { it in owner.read }
+            val holderWhy = holderUnheldWhy(owner.node, owner.wireNamesOf(names, own).ifEmpty { names }, isWritten)
+            return when {
+                isWritten && isRead -> heldPartialWhy(member, names)
+                owner.unpairedAnyGetter?.let { isAnyGetterOf(it, member.name, names) } == true -> Why.UNREAD
+                // [UnwrittenReads]' to refuse, or a value a written property's setter sets again, or a back reference.
+                isRead -> null
+                holderWhy != null -> holderWhy
+                else -> whyLeftOut(member, own, names, bridged)
+            }
+        }
+
+        private fun heldPartialWhy(member: HeldMember, names: Set<String>): Why? {
+            val properties = owner.heldProperties.filter { it.internalName in names }
+            if (properties.any(PartialHolds::isPartiallyHeld)) onProbed()
+            return PartialHolds.whyLost(member.roundTripSlot(), properties, bridged = false)
+        }
+
+        /**
+         * Why an object whose reader is a custom deserializer or converter ([Node.ReaderKind.CUSTOM], #10389) does not
+         * hold [member]: its holder leaves it out, or its value is lost across a snapshot round trip.
+         */
+        private fun whyCustomUnheld(
+            member: HeldMember,
+            own: List<BeanPropertyDefinition>,
+            names: Set<String>,
+        ): Why? {
+            val isWritten = names.any { it in owner.written }
+            val holderWhy = holderUnheldWhy(owner.node, owner.wireNamesOf(names, emptyList()), isWritten)
+            if (holderWhy != null) return holderWhy
+            onProbed()
+            return when (member.snapshotSlot?.let(StateSnapshotProbe::roundTrips)) {
+                true -> null
+                false -> whyLost(member, own, names)
+                null -> {
+                    onUnprobed(member)
+                    null
+                }
+            }
+        }
+
+        /** Why a [member] Wow's JSON does not both write and read is not held: as a round trip shows, where one can. */
+        private fun whyLeftOut(
+            member: HeldMember,
+            own: List<BeanPropertyDefinition>,
+            names: Set<String>,
+            bridged: Boolean,
+        ): Why? {
+            val roundTrip = member.snapshotSlot?.let {
+                onProbed()
+                StateSnapshotProbe.roundTrips(it)
+            }
+            return when (roundTrip) {
+                true -> PartialHolds.whyLost(member.roundTripSlot(), owner.heldProperties, bridged = true)
+                false -> whyLost(member, own, names)
+                null -> if (bridged) null else whyStaticallyUnheld(member, own, names)
+            }
+        }
+
+        private fun whyLost(member: HeldMember, own: List<BeanPropertyDefinition>, names: Set<String>): Why =
+            whyRoundTripLost(
+                ignoredType = owner.isIgnoredType(member),
+                excluded = owner.isExcluded(member, names),
+                isWritten = names.any { it in owner.written },
+                explicitlyIgnored = isExplicitlyIgnored(member, own, names),
+                transientField = member.transientField,
             )
+
+        private fun whyStaticallyUnheld(
+            member: HeldMember,
+            own: List<BeanPropertyDefinition>,
+            names: Set<String>,
+        ): Why? {
+            val isWritten = names.any { it in owner.written }
+            val explicitlyIgnored = isExplicitlyIgnored(member, own, names)
+            return when {
+                owner.isIgnoredType(member) -> Why.IGNORED_TYPE
+                owner.isExcluded(member, names) -> Why.EXCLUDED
+                isWritten && isMarkedUnread(member, names, explicitlyIgnored) -> Why.UNREAD
+                !isWritten && explicitlyIgnored -> Why.IGNORED
+                member.transientField -> Why.TRANSIENT
+                // Nothing Jackson writes or reads reaches it, whatever value the class holds: lost, probed or not. One
+                // written under its name may be read back into its field (WowJson), which only a round trip shows.
+                !isWritten && isUnreached(member, own) -> Why.UNPROBED
+                else -> null
+            }
         }
-    }
 
-    @Suppress("LongParameterList")
-    private fun judgeCustomMember(
-        reading: DeserializationContext,
-        owner: Node.Object,
-        members: List<Assignable>,
-        member: Assignable,
-        writes: BeanDescription,
-        reads: BeanDescription,
-        written: Set<String>,
-        classIgnoredNames: Set<String>,
-        includedNames: Set<String>?,
-        marked: Set<Member>,
-        accessMarked: Set<Member>,
-        onProbed: () -> Unit,
-        onUnprobed: (Assignable) -> Unit,
-    ): Pair<Assignable, Why>? {
-        val definitionNames = definitionNamesOf(member, writes, reads)
-        val names = internalNamesOf(member, members, definitionNames)
-        val isWritten = names.any { it in written }
-        val wireNames = (writes.findProperties() + reads.findProperties())
-            .filter { it.internalName in names }
-            .mapTo(HashSet()) { it.name }
-        holderUnheldWhy(owner, wireNames, isWritten)?.let { return member to it }
-        onProbed()
-        val roundTrip = member.snapshotSlot?.let(StateSnapshotProbe::roundTrips)
-        if (roundTrip == true) return null
-        val explicitlyIgnored = member.accessors.any { it in marked || it in accessMarked } ||
-            definitionNames.any { it in reads.ignoredPropertyNames } ||
-            names.any { it in classIgnoredNames }
-        val excluded = includedNames != null && member.name !in includedNames && names.none { it in includedNames }
-        val ignoredType = isIgnoredType(reading, member.valueType)
-        if (roundTrip == null) {
-            onUnprobed(member)
-            return null
-        }
-        return member to whyRoundTripLost(ignoredType, excluded, isWritten, explicitlyIgnored, member.transientField)
-    }
+        /**
+         * Whether [member] is ignored by a mark of its own or by its class's ignorals. One access mark of its own is
+         * enough: conflicting ones (a field's `READ_ONLY` beside its getter's `WRITE_ONLY`) make Jackson drop the
+         * property (#9227).
+         */
+        private fun isExplicitlyIgnored(
+            member: HeldMember,
+            own: List<BeanPropertyDefinition>,
+            names: Set<String>,
+        ): Boolean = member.accessors.any { it in owner.ignoreMarked || it in owner.accessMarks } ||
+            own.any { it.internalName in owner.reads.ignoredPropertyNames } ||
+            names.any { it in owner.classIgnoredNames }
 
-    private fun heldPartialWhy(
-        member: Assignable,
-        heldProperties: List<Node.Property>,
-        names: Set<String>,
-        onProbed: () -> Unit,
-    ): Pair<Assignable, Why>? {
-        val properties = heldProperties.filter { it.internalName in names }
-        if (properties.any(PartialHolds::isPartiallyHeld)) onProbed()
-        return PartialHolds.whyLost(member.roundTripSlot, properties, bridged = false)?.let { member to it }
-    }
+        /**
+         * Whether a written [member] is marked as one nothing reads back: read-only, or, unless a builder sets it by
+         * another name, by its class's ignorals or its field's own modifier.
+         */
+        private fun isMarkedUnread(member: HeldMember, names: Set<String>, explicitlyIgnored: Boolean): Boolean =
+            isReadOnlyMarked(owner.reading, owner.writes, owner.reads, names, member.accessors) ||
+                (explicitlyIgnored || isTransient(member)) && !isReadByBuilder(owner.reading, owner.reads)
 
-    /** The properties [owner] writes and reads back, which may leave out some values; none where not asked [partly]. */
-    private fun heldIn(owner: Node.Object, partly: Boolean): List<Node.Property> =
-        if (partly) owner.properties.filter { it.written && it.read != null } else emptyList()
+        /**
+         * Whether nothing of Jackson's reaches [member]: no property definition is its [own], none goes by its name
+         * (Jackson joins a field to accessors of its name, a superclass's included), and its class is not read through
+         * a builder, which may set any member.
+         */
+        private fun isUnreached(member: HeldMember, own: List<BeanPropertyDefinition>): Boolean = own.isEmpty() &&
+            owner.definitions.none { it.internalName == member.name } && !isReadByBuilder(owner.reading, owner.reads)
+
+        /** Whether [member]'s field is transient: Jackson makes no property of it, though a getter of its name writes it. */
+        private fun isTransient(member: HeldMember): Boolean =
+            member.accessors.any { it is Field && Modifier.isTransient(it.modifiers) }
+    }
 
     /**
      * Why a holder property's contextual `@JsonIgnoreProperties` / `@JsonIncludeProperties` leaves a member unheld at
@@ -376,63 +357,7 @@ internal object UnheldStateMembers {
         else -> null
     }
 
-    /** Wire names Jackson assigns to [member] (from definitions owning its accessors or [names]), else [names]. */
-    private fun wireNamesOf(
-        member: Assignable,
-        names: Set<String>,
-        writes: BeanDescription,
-        reads: BeanDescription,
-    ): Set<String> = (writes.findProperties() + reads.findProperties())
-        .filter { def -> def.internalName in names || membersOf(def).any { it.member in member.accessors } }
-        .mapTo(HashSet()) { it.name }
-        .ifEmpty { names }
-
-    @Suppress("LongParameterList")
-    private fun classifyUnheld(
-        onProbed: () -> Unit,
-        reading: DeserializationContext,
-        writes: BeanDescription,
-        reads: BeanDescription,
-        member: Assignable,
-        definitionNames: Set<String>,
-        names: Set<String>,
-        written: Set<String>,
-        hasBridge: Boolean,
-        classIgnoredNames: Set<String>,
-        includedNames: Set<String>?,
-        marked: Set<Member>,
-        accessMarked: Set<Member>,
-        heldProperties: List<Node.Property>,
-    ): Pair<Assignable, Why>? {
-        val explicitlyIgnored = member.accessors.any { it in marked || it in accessMarked } ||
-            definitionNames.any { it in reads.ignoredPropertyNames } ||
-            names.any { it in classIgnoredNames }
-        val isWritten = names.any { it in written }
-        val excluded = includedNames != null && member.name !in includedNames && names.none { it in includedNames }
-        val ignoredType = isIgnoredType(reading, member.valueType)
-        val roundTrip = member.snapshotSlot?.let {
-            onProbed()
-            StateSnapshotProbe.roundTrips(it)
-        }
-        val why = when (roundTrip) {
-            true -> PartialHolds.whyLost(member.roundTripSlot, heldProperties, bridged = true)
-            false -> whyRoundTripLost(ignoredType, excluded, isWritten, explicitlyIgnored, member.transientField)
-            null -> whyStaticallyUnheld(
-                hasBridge,
-                ignoredType,
-                excluded,
-                isWritten,
-                explicitlyIgnored,
-                member.transientField,
-                isReadOnlyMarked(reading, writes, reads, names, member.accessors),
-                // Its class's ignorals or its field's own modifier say so, unless a builder sets it by another name.
-                writtenUnread = (explicitlyIgnored || isTransient(member)) && !isReadByBuilder(reading, reads),
-                unreached = isUnreached(reading, writes, reads, member, definitionNames),
-            )
-        }
-        return why?.let { member to it }
-    }
-
+    /** Why a round trip loses a member: the first of what is said of it that tells. */
     internal fun whyRoundTripLost(
         ignoredType: Boolean,
         excluded: Boolean,
@@ -446,139 +371,6 @@ internal object UnheldStateMembers {
         explicitlyIgnored -> Why.IGNORED
         transientField -> Why.TRANSIENT
         else -> Why.UNSEEN
-    }
-
-    @Suppress("LongParameterList")
-    private fun whyStaticallyUnheld(
-        hasBridge: Boolean,
-        ignoredType: Boolean,
-        excluded: Boolean,
-        isWritten: Boolean,
-        explicitlyIgnored: Boolean,
-        transientField: Boolean,
-        readOnlyMarked: Boolean,
-        writtenUnread: Boolean,
-        unreached: Boolean,
-    ): Why? = when {
-        hasBridge -> null
-        ignoredType -> Why.IGNORED_TYPE
-        excluded -> Why.EXCLUDED
-        isWritten && (readOnlyMarked || writtenUnread) -> Why.UNREAD
-        !isWritten && explicitlyIgnored -> Why.IGNORED
-        transientField -> Why.TRANSIENT
-        // Nothing Jackson writes or reads reaches it, whatever value the class holds: lost, probed or not. One written
-        // under its name may be read back into its field (WowJson), which only a round trip shows.
-        !isWritten && unreached -> Why.UNPROBED
-        else -> null
-    }
-
-    /**
-     * Whether nothing of Jackson's reaches [member]: no property definition owns its field, getter or setter
-     * ([definitionNames]), none goes by its name (Jackson joins a field to accessors of its name, a superclass's
-     * included), and its class is not read through a builder, which may set any member.
-     */
-    private fun isUnreached(
-        reading: DeserializationContext,
-        writes: BeanDescription,
-        reads: BeanDescription,
-        member: Assignable,
-        definitionNames: Set<String>,
-    ): Boolean = definitionNames.isEmpty() &&
-        (writes.findProperties() + reads.findProperties()).none { it.internalName == member.name } &&
-        !isReadByBuilder(reading, reads)
-
-    /** Whether [member]'s field is transient: Jackson makes no property of it, though a getter of its name writes it. */
-    private fun isTransient(member: Assignable): Boolean =
-        member.accessors.any { it is Field && Modifier.isTransient(it.modifiers) }
-
-    internal fun isIgnoredType(reading: DeserializationContext, valueType: Class<*>): Boolean = attempt {
-        val annotated = reading.config.classIntrospectorInstance()
-            .introspectClassAnnotations(reading.constructType(valueType))
-        reading.annotationIntrospector.isIgnorableType(reading.config, annotated)
-    } == true
-
-    /**
-     * The Java members of the class Jackson's introspection finds an ignoral marker on (`@JsonIgnore`, in a bundle or a
-     * mix-in as well): its fields and its methods, as the reader's and the writer's descriptions hold them.
-     */
-    private fun ignoreMarked(reading: DeserializationContext, vararg described: BeanDescription): Set<Member> {
-        val introspector = reading.annotationIntrospector
-        return described.flatMap { description ->
-            description.classInfo.fields() + description.classInfo.memberMethods()
-        }.filter { member -> attempt { introspector.hasIgnoreMarker(reading.config, member) } == true }
-            .mapNotNullTo(HashSet()) { it.member }
-    }
-
-    /**
-     * The Java members of the class carrying an explicit `READ_ONLY` or `WRITE_ONLY` access marker, so conflicting
-     * access marks (e.g. field `READ_ONLY` + getter `WRITE_ONLY`) that cause Jackson to drop the property are still
-     * attributed to the member itself (#9227).
-     */
-    private fun accessMarked(reading: DeserializationContext, vararg described: BeanDescription): Set<Member> {
-        val introspector = reading.annotationIntrospector
-        return described.flatMap { description ->
-            description.classInfo.fields() + description.classInfo.memberMethods()
-        }.filter { member ->
-            val access = attempt { introspector.findPropertyAccess(reading.config, member) }
-            access == JsonProperty.Access.READ_ONLY || access == JsonProperty.Access.WRITE_ONLY
-        }.mapNotNullTo(HashSet()) { it.member }
-    }
-
-    /**
-     * The internal names of Jackson property definitions that directly own one of [member]'s field, getter, or setter.
-     */
-    private fun definitionNamesOf(
-        member: Assignable,
-        writes: BeanDescription,
-        reads: BeanDescription,
-    ): Set<String> = (writes.findProperties() + reads.findProperties()).filter { definition ->
-        membersOf(definition).any { it.member in member.accessors }
-    }.mapTo(HashSet()) { it.internalName }
-
-    /**
-     * The internal names of every property Jackson makes of [member]: [definitionNames], or with none, the member's own
-     * name, by which Jackson joins a field it does not use (a transient one) to the accessors it does, unless a member
-     * of a subclass of [members] goes by that name and hides it.
-     */
-    private fun internalNamesOf(
-        member: Assignable,
-        members: List<Assignable>,
-        definitionNames: Set<String>,
-    ): Set<String> {
-        if (definitionNames.isNotEmpty()) return definitionNames
-        val hidden = members.any {
-            it.name == member.name && it.declaring != member.declaring && member.declaring.isAssignableFrom(it.declaring)
-        }
-        return if (hidden) emptySet() else setOf(member.name)
-    }
-
-    /**
-     * Whether the object's class, at any level, has a property Wow's JSON writes and reads back with no field of its
-     * own: a computed getter beside a setter, or beside a creator's parameter (`class Account(balance: Long) { private
-     * var current = balance; val balance get() = current }`), declared by the class or inherited (an abstract base's
-     * accessor pair over a subclass's member). The setter or the creator may set any member of the object (a private
-     * backing one), so the build cannot tell which member it holds, and refuses none of them. A property one of
-     * [members] is behind has a field of its own: its field (one Jackson does not use, a transient one, joins it by
-     * name), or its accessors, which name it apart from its field (an `internal` one's `region$module`, a `@JvmName`
-     * one's).
-     */
-    private fun isBridging(
-        writes: BeanDescription,
-        reads: BeanDescription,
-        written: Set<String>,
-        read: Set<String>,
-        members: List<Assignable>,
-    ): Boolean {
-        val accessors = members.flatMapTo(HashSet()) { it.accessors }
-        val names = members.mapTo(HashSet()) { it.name }
-        fun fieldless(definition: BeanPropertyDefinition): Boolean = !definition.hasField() &&
-            definition.internalName !in names && membersOf(definition).none { it.member in accessors }
-        val writtenNames = writes.findProperties().filter { it.internalName in written && fieldless(it) }
-            .mapTo(HashSet()) { it.internalName }
-        return reads.findProperties().any {
-            it.internalName in writtenNames && it.internalName in read && fieldless(it) &&
-                (attempt { it.setter } != null || it.constructorParameters.hasNext())
-        }
     }
 
     internal fun isPlatform(type: Class<*>): Boolean = WrittenShapes.UNWALKED_PACKAGES.any { type.name.startsWith(it) }

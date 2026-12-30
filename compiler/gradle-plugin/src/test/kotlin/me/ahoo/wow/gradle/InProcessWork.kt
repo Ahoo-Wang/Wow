@@ -18,90 +18,25 @@ import io.mockk.mockk
 import org.gradle.api.Action
 import org.gradle.api.Project
 import org.gradle.testfixtures.ProjectBuilder
-import org.gradle.workers.WorkAction
-import org.gradle.workers.WorkParameters
 import org.gradle.workers.WorkQueue
 import java.io.File
 
-/** A work queue that runs each item in process, as the worker would. */
-internal fun inProcessQueue(project: Project): WorkQueue {
+/**
+ * A work queue that runs each item in process as it is submitted, as the worker would; [calls] takes the tools' names,
+ * and `await` where the task waits for them.
+ */
+internal fun inProcessQueue(project: Project, calls: MutableList<String> = mutableListOf()): WorkQueue {
     val queue = mockk<WorkQueue>()
-    queue.runs<ManifestToolsWork.WriteSchemaOverrides.Parameters>(
-        project,
-        ManifestToolsWork.WriteSchemaOverrides::class.java,
-    ) {
-        object : ManifestToolsWork.WriteSchemaOverrides() {
-            override fun getParameters() = it
-        }
+    every { queue.submit(ManifestToolsWork.Call::class.java, any()) } answers {
+        val work = project.objects.newInstance(ManifestToolsWork.Call.Parameters::class.java)
+        secondArg<Action<ManifestToolsWork.Call.Parameters>>().execute(work)
+        calls += work.method.get()
+        object : ManifestToolsWork.Call() {
+            override fun getParameters() = work
+        }.execute()
     }
-    queue.runs<ManifestToolsWork.CompleteFragment.Parameters>(project, ManifestToolsWork.CompleteFragment::class.java) {
-        object : ManifestToolsWork.CompleteFragment() {
-            override fun getParameters() = it
-        }
-    }
-    queue.runs<ManifestToolsWork.Merge.Parameters>(project, ManifestToolsWork.Merge::class.java) {
-        object : ManifestToolsWork.Merge() {
-            override fun getParameters() = it
-        }
-    }
-    queue.runs<ManifestToolsWork.GenerateContract.Parameters>(project, ManifestToolsWork.GenerateContract::class.java) {
-        object : ManifestToolsWork.GenerateContract() {
-            override fun getParameters() = it
-        }
-    }
-    queue.runs<ManifestToolsWork.AssembleContract.Parameters>(project, ManifestToolsWork.AssembleContract::class.java) {
-        object : ManifestToolsWork.AssembleContract() {
-            override fun getParameters() = it
-        }
-    }
-    queue.runs<ManifestToolsWork.GenerateContractSources.Parameters>(
-        project,
-        ManifestToolsWork.GenerateContractSources::class.java,
-    ) {
-        object : ManifestToolsWork.GenerateContractSources() {
-            override fun getParameters() = it
-        }
-    }
-    queue.runs<ManifestToolsWork.GenerateOpenApi.Parameters>(project, ManifestToolsWork.GenerateOpenApi::class.java) {
-        object : ManifestToolsWork.GenerateOpenApi() {
-            override fun getParameters() = it
-        }
-    }
-    queue.runs<ManifestToolsWork.GenerateHelmValues.Parameters>(
-        project,
-        ManifestToolsWork.GenerateHelmValues::class.java,
-    ) {
-        object : ManifestToolsWork.GenerateHelmValues() {
-            override fun getParameters() = it
-        }
-    }
-    queue.runs<ManifestToolsWork.CheckCompatibility.Parameters>(
-        project,
-        ManifestToolsWork.CheckCompatibility::class.java,
-    ) {
-        object : ManifestToolsWork.CheckCompatibility() {
-            override fun getParameters() = it
-        }
-    }
-    queue.runs<ManifestToolsWork.RecordBaseline.Parameters>(project, ManifestToolsWork.RecordBaseline::class.java) {
-        object : ManifestToolsWork.RecordBaseline() {
-            override fun getParameters() = it
-        }
-    }
+    every { queue.await() } answers { calls.add("await") }
     return queue
-}
-
-/** Runs the work [action] makes of its parameters when [type] is submitted to this queue. */
-private inline fun <reified P : WorkParameters> WorkQueue.runs(
-    project: Project,
-    type: Class<out WorkAction<P>>,
-    crossinline action: (P) -> WorkAction<P>,
-) {
-    every { submit(type, any()) } answers {
-        val parameters = project.objects.newInstance(P::class.java)
-        secondArg<Action<P>>().execute(parameters)
-        action(parameters).execute()
-    }
 }
 
 /** A project of [id] in [directory]: the domain role on its sources, and the service's (`WowPlugin.SERVICE_ID`). */

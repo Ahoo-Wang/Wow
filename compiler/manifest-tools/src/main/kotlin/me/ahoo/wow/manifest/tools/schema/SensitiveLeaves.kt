@@ -48,49 +48,65 @@ internal class SensitiveLeaves(private val defs: Map<String, Any?>) {
     private val schemas = Schemas(defs)
 
     /** The places of the schema [ref] refers to. */
-    fun of(ref: String): Set<String> = buildSet { walk(schemas.of(mapOf(REF to ref)), "", emptySet()) }
+    fun of(ref: String): Set<String> {
+        val places = linkedSetOf<String>()
+        Walk(
+            enter = { schema, path ->
+                val marked = QueryKeywords.SENSITIVE_KEYWORD in schema.tree
+                if (marked) {
+                    places += path
+                } else {
+                    // Below a key no walk reads (#7691), marked so that no property's name, a query path segment, can
+                    // spell it.
+                    SensitiveSchemas.unread(schema.tree, defs).forEach { key -> places += "$path<$key>" }
+                }
+                !marked
+            },
+        ).walk(ref)
+        return places
+    }
 
     /**
      * The places of the properties of the schema [ref] refers to, each with whether it is write-only
      * ([SensitiveSchemas.writeOnly]), named as [of] names a sensitive one (#7711): what a reader of each side removes.
      * Below a write-only property nothing is a place: its value is never given.
      */
-    fun writeOnly(ref: String): Map<String, Boolean> =
-        buildMap { properties(schemas.of(mapOf(REF to ref)), "", emptySet()) }
-
-    private fun MutableMap<String, Boolean>.properties(schema: Schema?, path: String, entered: Set<String>) {
-        if (schema == null) return
-        schema.refKey?.let { key -> if (key !in entered) properties(schemas[key], path, entered + key) }
-        schema.properties.forEach { (name, property) ->
-            val place = join(path, name)
-            val writeOnly = SensitiveSchemas.writeOnly(property)
-            put(place, getOrDefault(place, false) || writeOnly)
-            if (!writeOnly) properties(property, place, entered)
-        }
-        properties(schema.items, "$path[]", entered)
-        (schema.additional as? Additional.Of)?.let { properties(it.schema, "$path{}", entered) }
-        val partPath = soleSubtypePath(schema, path) ?: path
-        schema.parts.forEach { properties(it, partPath, entered) }
-        alternativesOf(schema, path).forEach { (at, alternative) -> properties(alternative, at, entered) }
-        schema.prefixItems.forEachIndexed { index, member -> properties(member, "$path[$index]", entered) }
+    fun writeOnly(ref: String): Map<String, Boolean> {
+        val places = linkedMapOf<String, Boolean>()
+        Walk(
+            enterProperty = { property, place ->
+                val writeOnly = SensitiveSchemas.writeOnly(property)
+                places[place] = places[place] == true || writeOnly
+                !writeOnly
+            },
+        ).walk(ref)
+        return places
     }
 
-    private fun MutableSet<String>.walk(schema: Schema?, path: String, entered: Set<String>) {
-        if (schema == null) return
-        if (QueryKeywords.SENSITIVE_KEYWORD in schema.tree) {
-            add(path)
-            return
+    /**
+     * A walk of every place of a schema: [enter] is asked at each schema, with its path, and [enterProperty] at each
+     * property before its schema. The walk goes below only what both let it.
+     */
+    private inner class Walk(
+        private val enter: (Schema, String) -> Boolean = { _, _ -> true },
+        private val enterProperty: (Schema, String) -> Boolean = { _, _ -> true },
+    ) {
+        fun walk(ref: String) = walk(schemas.of(mapOf(REF to ref)), "", emptySet())
+
+        private fun walk(schema: Schema?, path: String, entered: Set<String>) {
+            if (schema == null || !enter(schema, path)) return
+            schema.refKey?.let { key -> if (key !in entered) walk(schemas[key], path, entered + key) }
+            schema.properties.forEach { (name, property) ->
+                val place = join(path, name)
+                if (enterProperty(property, place)) walk(property, place, entered)
+            }
+            walk(schema.items, "$path[]", entered)
+            (schema.additional as? Additional.Of)?.let { walk(it.schema, "$path{}", entered) }
+            val partPath = soleSubtypePath(schema, path) ?: path
+            schema.parts.forEach { walk(it, partPath, entered) }
+            alternativesOf(schema, path).forEach { (at, alternative) -> walk(alternative, at, entered) }
+            schema.prefixItems.forEachIndexed { index, member -> walk(member, "$path[$index]", entered) }
         }
-        // Below a key no walk reads (#7691), marked so that no property's name, a query path segment, can spell it.
-        SensitiveSchemas.unread(schema.tree, defs).forEach { key -> add("$path<$key>") }
-        schema.refKey?.let { key -> if (key !in entered) walk(schemas[key], path, entered + key) }
-        schema.properties.forEach { (name, property) -> walk(property, join(path, name), entered) }
-        walk(schema.items, "$path[]", entered)
-        (schema.additional as? Additional.Of)?.let { walk(it.schema, "$path{}", entered) }
-        val partPath = soleSubtypePath(schema, path) ?: path
-        schema.parts.forEach { walk(it, partPath, entered) }
-        alternativesOf(schema, path).forEach { (at, alternative) -> walk(alternative, at, entered) }
-        schema.prefixItems.forEachIndexed { index, member -> walk(member, "$path[$index]", entered) }
     }
 
     /** The type-id place of a single-member `allOf` holding one subtype (revision 2), matching the `anyOf` form. */

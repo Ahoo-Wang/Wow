@@ -21,6 +21,7 @@ import {
   fakeServices,
   listAnswer,
   holdReads,
+  loseAnswers,
   problemAnswer,
   renderShop,
   result,
@@ -495,5 +496,56 @@ describe("the orders past one answer (#9120)", () => {
       await screen.findByText("No orders are listed: the ordering service says it has some."),
     ).toBeInTheDocument();
     expect(screen.queryByText("No orders")).toBeNull();
+  });
+});
+
+describe("Ship after an answer was lost", () => {
+  const SHIP = /ship-order$/;
+  const UNKNOWN = /trying again sends the same request/i;
+  const press = async (name: string) => {
+    const button = await screen.findByRole("button", { name });
+    await waitFor(() => expect(button).not.toHaveAttribute("aria-disabled", "true"));
+    await userEvent.click(button);
+  };
+
+  it.each([
+    ["the orders page", "/orders", "Ship SO-261031-1"],
+    ["the order's page", "/orders/SO-261031-1", "Ship the order"],
+  ])("ships from %s as the same request until it is answered", async (_page, path, ship) => {
+    const { transport, sent } = loseAnswers(ordering().transport, SHIP, ["gateway", "network"]);
+    renderShop(path, ERIN, transport);
+    await press(ship);
+    expect(await screen.findByRole("alert")).toHaveTextContent(UNKNOWN);
+    for (const count of [2, 3, 4]) {
+      await press(ship);
+      await waitFor(() => expect(sent).toHaveLength(count));
+    }
+    const ids = sent.map((request) => request.id);
+    expect(ids[0]).toBeTruthy();
+    expect(new Set(ids.slice(0, 3)).size).toBe(1);
+    expect(ids[3]).not.toBe(ids[0]);
+  });
+
+  it("is the same request on the order's page as on the orders page", async () => {
+    const { transport, sent } = loseAnswers(ordering().transport, SHIP);
+    renderShop("/orders", ERIN, transport);
+    await press("Ship SO-261031-1");
+    await screen.findByRole("alert");
+    await userEvent.click(screen.getByRole("link", { name: "SO-261031-1" }));
+    await press("Ship the order");
+    await waitFor(() => expect(sent).toHaveLength(2));
+    expect(sent[1].id).toBe(sent[0].id);
+  });
+
+  it("is another request after a refusal", async () => {
+    const { transport, sent } = loseAnswers(ordering().transport, SHIP, [
+      problemAnswer(409, "Conflict", "eshop-ordering.order.wrong-status"),
+    ]);
+    renderShop("/orders/SO-261031-1", ERIN, transport);
+    await press("Ship the order");
+    expect(await screen.findByRole("alert")).not.toHaveTextContent(UNKNOWN);
+    await press("Ship the order");
+    await waitFor(() => expect(sent).toHaveLength(2));
+    expect(sent[1].id).not.toBe(sent[0].id);
   });
 });

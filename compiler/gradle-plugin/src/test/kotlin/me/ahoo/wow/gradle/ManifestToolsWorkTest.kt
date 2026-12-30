@@ -25,7 +25,7 @@ import java.io.File
 import java.io.FileNotFoundException
 import java.util.function.Consumer
 
-/** The work that reaches the Manifest tools ([ManifestToolsWork]): by name, rethrowing what they throw, in work actions. */
+/** The work that reaches the Manifest tools ([ManifestToolsWork]): by name, rethrowing what they throw, in the tasks' order. */
 class ManifestToolsWorkTest {
     @TempDir
     lateinit var directory: File
@@ -64,44 +64,38 @@ class ManifestToolsWorkTest {
     }
 
     @Test
-    fun `the work actions should complete and merge fragments`() {
+    fun `a merge should write the service of the Manifest it has merged, where it is given a place for it`() {
         val project = project()
+        val calls = mutableListOf<String>()
+        val queue = inProcessQueue(project, calls)
         val skeleton = File(directory, "skeleton.json")
         ManifestJson.write(Manifest(), skeleton)
         val fragment = File(directory, "classes/${Manifest.FRAGMENT_DIRECTORY}/shop.json")
-        val complete = project.objects.newInstance(ManifestToolsWork.CompleteFragment.Parameters::class.java).apply {
-            this.fragment.set(skeleton)
-            output.set(fragment)
-            schemaOverrides.set(emptyMap())
-        }
-        object : ManifestToolsWork.CompleteFragment() {
-            override fun getParameters() = complete
-        }.execute()
+        ManifestToolsWork.submit(queue, "completeFragment", skeleton, fragment, emptyMap<String, String>(), warn = true)
         fragment.isFile.assert().isTrue()
 
-        val manifest = File(directory, "manifest.json")
-        val merge = project.objects.newInstance(ManifestToolsWork.Merge.Parameters::class.java).apply {
-            classpath.from(File(directory, "classes"))
-            defaultServiceName.set("shop")
-            serviceVersion.set("1.0.0")
-            output.set(manifest)
-            serviceBuild.set(File(directory, "service/${ServiceRole.SERVICE_RESOURCE}"))
-        }
-        object : ManifestToolsWork.Merge() {
-            override fun getParameters() = merge
-        }.execute()
+        val merge = project.tasks.getByName(WowPlugin.MERGE_TASK) as MergeManifest
+        merge.classpath.setFrom(File(directory, "classes"))
+        merge.owners.set(emptyMap())
+        merge.serviceVersion.set("1.0.0")
+        merge.submit(queue)
+        val manifest = merge.outputFile.get().asFile
         ManifestJson.read(manifest).service.assert().isEqualTo(ServiceInfo("shop", "1.0.0"))
         // The service the Manifest names, which the service module's jar carries for the node to compare with.
-        File(directory, "service/${ServiceRole.SERVICE_RESOURCE}").readText().assert()
+        val service = merge.serviceResources.file(ServiceRole.SERVICE_RESOURCE).get().asFile
+        service.readText().assert()
             .isEqualTo("{\n  \"format\" : 1,\n  \"name\" : \"shop\",\n  \"contexts\" : [ ]\n}\n")
+        // Read from the merged Manifest, so written once the merge is done.
+        calls.assert().containsExactly("completeFragment", "merge", "await", "writeServiceBuild")
+
         // Without a place for it, the merge writes the Manifest alone.
-        val service = File(directory, "service/${ServiceRole.SERVICE_RESOURCE}").apply { delete() }
-        merge.serviceBuild.set(null as File?)
-        object : ManifestToolsWork.Merge() {
-            override fun getParameters() = merge
-        }.execute()
+        service.delete()
+        calls.clear()
+        merge.serviceResources.set(null as File?)
+        merge.submit(queue)
         service.exists().assert().isFalse()
         manifest.isFile.assert().isTrue()
+        calls.assert().containsExactly("merge")
     }
 
     @Test

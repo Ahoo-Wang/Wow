@@ -118,7 +118,8 @@ class WowPluginTest {
         update.tools.from.assert().contains(project.configurations.getByName(WowPlugin.TOOLS_CONFIGURATION))
         // The gate reads the merge's class path, which this project has no repository to resolve: none here.
         (project.tasks.getByName(WowPlugin.MERGE_TASK) as MergeManifest).classpath.setFrom()
-        val queue = inProcessQueue(project)
+        val calls = mutableListOf<String>()
+        val queue = inProcessQueue(project, calls)
 
         // With auto-initialization disabled (or in CI), a missing baseline fails the gate naming the full path.
         val baseline = File(directory, WowPlugin.BASELINE_FILE)
@@ -132,10 +133,13 @@ class WowPluginTest {
         // With auto-initialization enabled locally, a missing baseline is written, then the build still fails
         // naming the full path so it is reviewed and committed; a second run finds the file and passes (#10428).
         check.autoInitializeBaseline.set(true)
+        calls.clear()
         assertThrows<IllegalStateException> { check.submit(queue) }.message.assert().contains(
             "project ':' had no Manifest baseline: wrote the initial baseline to ${baseline.canonicalPath}.",
             "Review it, commit it, and run the build again.",
         )
+        // Written before the build fails, and never compared with itself.
+        calls.assert().containsExactly("recordBaseline", "await")
         baseline.isFile.assert().isTrue()
         ManifestJson.read(baseline).service.assert().isEqualTo(ServiceInfo("shop"))
         check.submit(queue)

@@ -16,6 +16,7 @@ package me.ahoo.wow.manifest.tools.schema
 import me.ahoo.wow.manifest.Manifest
 import me.ahoo.wow.manifest.QueryFieldNames
 import me.ahoo.wow.manifest.tools.codegen.StateFields
+import me.ahoo.wow.manifest.tools.model.JacksonReads
 import me.ahoo.wow.spi.json.StateJson
 import tools.jackson.databind.JavaType
 import tools.jackson.databind.SerializationContext
@@ -190,14 +191,11 @@ internal object StateQueryFields {
          */
         private fun ignoreRemedy(type: JavaType, name: String): String {
             // The description lists a property the class's @JsonIgnoreProperties drops, which Jackson reads no more.
-            val read = StateJson.mapper.deserializationConfig().let { config ->
-                val introspector = config.classIntrospectorInstance()
-                val annotated = introspector.introspectClassAnnotations(type)
-                val ignored = config.getDefaultPropertyIgnorals(type.rawClass, annotated)
-                    .findIgnoredForDeserialization()
-                name !in ignored && introspector.introspectForDeserialization(type, annotated)
-                    .findProperties().any { it.name == name && it.couldDeserialize() }
-            }
+            val described = JacksonReads.reading(StateJson.mapper, type)
+            val ignored = StateJson.mapper.deserializationConfig()
+                .getDefaultPropertyIgnorals(type.rawClass, described.classInfo).findIgnoredForDeserialization()
+            val read = name !in ignored &&
+                described.findProperties().any { it.name == name && it.couldDeserialize() }
             val declaring = declaringOf(type.rawClass, name)
             val inherited = declaring != type.rawClass
             val owner = declaring.name

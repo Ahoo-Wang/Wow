@@ -53,9 +53,6 @@ internal abstract class GenerateOpenApi @Inject constructor(private val workers:
     }
 
     internal fun submit(queue: WorkQueue) {
-        queue.submit(ManifestToolsWork.GenerateOpenApi::class.java) { parameters ->
-            parameters.manifest.set(manifestFile)
-            parameters.output.set(outputFile)
-        }
+        ManifestToolsWork.submit(queue, "generateOpenApi", manifestFile, outputFile)
     }
 }

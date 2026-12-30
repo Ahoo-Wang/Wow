@@ -15,6 +15,7 @@ import { render, screen } from "@testing-library/react";
 import {
   CommandRejectedError,
   CommandResultStatus,
+  Stage,
   WowProblemError,
   requestIdOf,
 } from "@ahoo-wang/wow-client";
@@ -144,9 +145,77 @@ describe("a problem", () => {
         status,
       });
       expect(shown.detail).toContain("unknown");
-      expect(shown.detail).toMatch(/check before sending it again/i);
+      expect(shown.detail).toMatch(
+        /no need to check before sending it again.*trying again sends the same request/i,
+      );
       expect(shown.detail).not.toContain("Try again in a moment");
     }
+  });
+
+  it.each([
+    ["wow.command.unknown", 503],
+    ["wow.wait.timeout", 504],
+  ])("says of %s that the outcome is unknown and trying again sends the same request", (code, status) => {
+    const error = new WowProblemError({
+      type: `urn:wow:error:${code}`,
+      title: "Not known",
+      status,
+      code,
+      detail: "Not answered in time.",
+    });
+    const shown = problemOf(error, "catalog");
+    expect(shown).toMatchObject({ title: "Not known", status, code });
+    expect(shown.detail).toMatch(/^Not answered in time\. Whether it was carried out is unknown\./);
+    expect(shown.detail).toMatch(/trying again sends the same request/);
+  });
+
+  it("says it of a command no server answered, and of a result something after the command rejected", async () => {
+    const lost = await shopClients(ALICE, async () => {
+      throw new TypeError("Failed to fetch");
+    })
+      .basket.basket.commands.addBasketItemOwn({ productId: "mug", unitPrice: "10", quantity: 1 })
+      .catch((thrown: unknown) => thrown);
+    const later = new CommandRejectedError(
+      result({
+        status: CommandResultStatus.REJECTED,
+        hop: { stage: Stage.HANDLED },
+        error: { code: "eshop-ordering.order.items-invalid", message: "No such item" },
+      }),
+    );
+    for (const error of [lost, later])
+      expect(problemOf(error, "basket").detail).toMatch(/unknown.*trying again sends the same request/);
+  });
+
+  it("asks to check first when pressing again may say something else", () => {
+    const error = new WowProblemError({
+      type: "urn:wow:error:wow.command.unknown",
+      title: "Not known",
+      status: 503,
+      code: "wow.command.unknown",
+      detail: "Not answered in time.",
+    });
+    const detail =
+      "Not answered in time. Whether it was carried out is unknown. " +
+      "Check the current state before pressing again: " +
+      "if it did not change, pressing again sends the same request.";
+    expect(problemOf(error, "basket", { checkFirst: true }).detail).toBe(detail);
+    render(<ProblemAlert error={error} service="basket" checkFirst />);
+    expect(screen.getByRole("alert")).toHaveTextContent(detail);
+    expect(screen.getByRole("alert")).not.toHaveTextContent(/no need to check|never carried out twice/i);
+  });
+
+  it("says nothing of an outcome for a refusal, or a read a gateway answered", () => {
+    const refused = new CommandRejectedError(
+      result({
+        status: CommandResultStatus.REJECTED,
+        hop: { stage: Stage.COMMITTED },
+        error: { code: "eshop-basket.basket.empty", message: "Empty" },
+      }),
+    );
+    const read = new WowProblemError({ type: "about:blank", title: "Bad Gateway", status: 502 });
+    for (const error of [refused, read])
+      for (const checkFirst of [false, true])
+        expect(problemOf(error, "basket", { checkFirst }).detail).not.toMatch(/unknown|same request/);
   });
 
   it("is anything else's message", () => {

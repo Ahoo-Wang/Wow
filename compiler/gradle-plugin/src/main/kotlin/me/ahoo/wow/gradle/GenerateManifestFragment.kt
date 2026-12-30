@@ -108,13 +108,10 @@ internal abstract class GenerateManifestFragment @Inject constructor(
             upgrade.copyTo(output.resolve("${DomainRole.UPGRADE_RESOURCES}/$name"))
         }
         fragments.files.sortedBy { it.invariantSeparatorsPath }.forEach { fragment ->
-            queue.submit(ManifestToolsWork.CompleteFragment::class.java) { parameters ->
-                parameters.fragment.set(fragment)
-                // Its path below the fragments' directory, which names it: a nested project's is a directory's.
-                val name = fragment.invariantSeparatorsPath.substringAfterLast("${DomainRole.FRAGMENT_RESOURCES}/")
-                parameters.output.set(output.resolve("${DomainRole.FRAGMENT_RESOURCES}/$name"))
-                parameters.schemaOverrides.set(schemaOverrides)
-            }
+            // Its path below the fragments' directory, which names it: a nested project's is a directory's.
+            val name = fragment.invariantSeparatorsPath.substringAfterLast("${DomainRole.FRAGMENT_RESOURCES}/")
+            val completed = output.resolve("${DomainRole.FRAGMENT_RESOURCES}/$name")
+            ManifestToolsWork.submit(queue, "completeFragment", fragment, completed, schemaOverrides, warn = true)
         }
     }
 }

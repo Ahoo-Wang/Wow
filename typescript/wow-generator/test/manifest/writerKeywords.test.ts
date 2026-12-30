@@ -23,7 +23,7 @@
 
 import { readdirSync, readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { isObject } from '../../src/manifest/document';
+import { isObject, type ManifestDocument } from '../../src/manifest/document';
 
 const KEYWORDS: Record<string, string[]> = JSON.parse(
   readFileSync(
@@ -167,21 +167,22 @@ function keywordsOf(schema: unknown, into: Map<string, string>, at: string) {
 }
 
 /** The schemas of a Manifest: its `$defs`, and its service routes' bodies, answers and parameters. */
-function schemasOf(manifest: any): [string, unknown][] {
+function schemasOf(manifest: ManifestDocument): [string, unknown][] {
+  const routes = (manifest.contexts ?? []).flatMap(
+    context => context.routes ?? [],
+  );
   return [
     ...Object.entries(manifest.$defs ?? {}).map(
-      ([key, schema]) => [`$defs.${key}`, schema] as [string, unknown],
+      ([key, schema]): [string, unknown] => [`$defs.${key}`, schema],
     ),
-    ...(manifest.contexts ?? []).flatMap((context: any) =>
-      (context.routes ?? []).flatMap((route: any) => [
-        [`${route.name}.request`, route.request],
-        [`${route.name}.response`, route.response],
-        ...(route.parameters ?? []).map((parameter: any) => [
-          `${route.name}.${parameter.name}`,
-          parameter.schema,
-        ]),
+    ...routes.flatMap((route): [string, unknown][] => [
+      [`${route.name}.request`, route.request],
+      [`${route.name}.response`, route.response],
+      ...(route.parameters ?? []).map((parameter): [string, unknown] => [
+        `${route.name}.${parameter.name}`,
+        parameter.schema,
       ]),
-    ),
+    ]),
   ];
 }
 

@@ -16,6 +16,8 @@ import { CircleAlertIcon, RefreshCwIcon } from "lucide-react";
 import {
   CommandRejectedError,
   CommandResultStatus,
+  FrameworkErrorCodes,
+  mayHaveCommitted,
   requestIdOf,
   WowProblemError,
   type CommandResult,
@@ -38,17 +40,64 @@ export interface ShownProblem {
 const UNAVAILABLE = [502, 503, 504];
 
 /**
+ * What a command says that may have been carried out. One whose body is fixed
+ * is sent again as the same request (`SameRequests`), whatever became of it.
+ */
+const OUTCOME_UNKNOWN =
+  "Whether it was carried out is unknown. There is no need to check before sending it again: " +
+  "trying again sends the same request, which is never carried out twice.";
+
+/**
+ * The same for a control that computes its body from the state read again (one
+ * more, one less): once the lost command shows in that state, the same press
+ * says something else and is another request, so the user checks first.
+ */
+const OUTCOME_UNKNOWN_CHECK_FIRST =
+  "Whether it was carried out is unknown. Check the current state before pressing again: " +
+  "if it did not change, pressing again sends the same request.";
+
+/** The codes of an unknown outcome, which only a command is answered with. */
+const UNKNOWN_CODES: readonly (string | undefined)[] = [
+  FrameworkErrorCodes.COMMAND_UNKNOWN,
+  FrameworkErrorCodes.WAIT_TIMEOUT,
+];
+
+/** Whether `error` is a command's, not a read's, and the command may have been carried out. */
+function leavesOutcomeUnknown(error: unknown): boolean {
+  const ofCommand =
+    error instanceof CommandRejectedError ||
+    (error instanceof WowProblemError &&
+      (requestIdOf(error) !== undefined || UNKNOWN_CODES.includes(error.code)));
+  return ofCommand && mayHaveCommitted(error);
+}
+
+/**
  * Reads an error as the problem it carries: an RFC 9457 problem
  * (`WowProblemError`, with its `code` and violations), a command's result
  * that was rejected after admission, or anything else. A gateway's answer for
  * a service that did not answer (502, 503 or 504 without a Wow code) says so,
- * naming `service` when the caller knows which one it asked.
+ * naming `service` when the caller knows which one it asked. The error of a
+ * command that may have been carried out says so too, whatever answered it;
+ * with `checkFirst`, for a control that computes its command from the state
+ * read again, it asks to check that state before pressing again.
  */
-export function problemOf(error: unknown, service?: string): ShownProblem {
+export function problemOf(
+  error: unknown,
+  service?: string,
+  options?: { checkFirst?: boolean },
+): ShownProblem {
+  const problem = problemIn(error, service);
+  if (!leavesOutcomeUnknown(error)) return problem;
+  const unknown = options?.checkFirst ? OUTCOME_UNKNOWN_CHECK_FIRST : OUTCOME_UNKNOWN;
+  return { ...problem, detail: [problem.detail, unknown].filter(Boolean).join(" ") };
+}
+
+/** The problem `error` carries. */
+function problemIn(error: unknown, service?: string): ShownProblem {
   // A rejection shows as the problem it came in, else as its result.
   if (error instanceof CommandRejectedError) {
     return error.cause instanceof WowProblemError
-      ? problemOf(error.cause)
+      ? problemIn(error.cause)
       : problemOfResult(error.result as CommandResult);
   }
   if (
@@ -60,9 +109,9 @@ export function problemOf(error: unknown, service?: string): ShownProblem {
     return {
       title: "Service unavailable",
       status: error.status,
-      detail: requestIdOf(error)
-        ? `The ${target} service did not answer (${error.status} ${error.problem.title}). Whether it was carried out is unknown — check before sending it again.`
-        : `The ${target} service did not answer (${error.status} ${error.problem.title}). Try again in a moment.`,
+      detail:
+        `The ${target} service did not answer (${error.status} ${error.problem.title}).` +
+        (leavesOutcomeUnknown(error) ? "" : " Try again in a moment."),
       violations: [],
     };
   }
@@ -133,6 +182,7 @@ export function ProblemAlert({
   error,
   service,
   subject,
+  checkFirst,
   retrying,
   onRetry,
 }: {
@@ -141,11 +191,13 @@ export function ProblemAlert({
   service?: string;
   /** What was being read or acted on when narrower than `service` (for example, an order id or a read name). */
   subject?: string;
+  /** True when the control that failed computes its command from the state read again (`problemOf`). */
+  checkFirst?: boolean;
   /** True while a retry of this failure is in flight: keeps focus on Try again. */
   retrying?: boolean;
   onRetry?: () => void;
 }) {
-  const problem = problemOf(error, service);
+  const problem = problemOf(error, service, { checkFirst });
   const context =
     subject ??
     (service ? `${service[0].toUpperCase()}${service.slice(1)} service` : undefined);

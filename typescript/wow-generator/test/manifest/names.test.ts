@@ -128,3 +128,33 @@ describe("the names a context's schemas.ts declares", () => {
     expect(typeNames({ emitSchemas: true })).toEqual(['SalesShopEnumValue']);
   });
 });
+
+describe('the names the generated modules import from wow-client', () => {
+  const holding = (key: string) =>
+    ({
+      format: 1,
+      contexts: [
+        {
+          name: 'shop',
+          aggregates: [{ name: 'order', state: { schema: `#/$defs/${key}` } }],
+        },
+      ],
+      $defs: {
+        [key]: { type: 'object', properties: { note: { type: 'string' } } },
+      },
+    }) as unknown as ManifestDocument;
+  const typeNames = (key: string) =>
+    analyzeManifest(holding(key)).model.types.map(type => type.name);
+
+  it('hold no MANIFEST_FORMAT, which none imports, so a type named so stays unqualified', () => {
+    const key = 'sales.MANIFEST_FORMAT';
+    expect(generatedNames(holding(key))).not.toContain('MANIFEST_FORMAT');
+    expect(typeNames(key)).toEqual(['ManifestFormat']);
+  });
+
+  it('qualify a type of a name one does import', () => {
+    expect(typeNames('sales.RoutingManifest')).toEqual([
+      'SalesRoutingManifest',
+    ]);
+  });
+});

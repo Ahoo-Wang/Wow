@@ -21,11 +21,12 @@
 
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { IndentationText, Project, QuoteKind } from 'ts-morph';
+import { IndentationText, Project, QuoteKind, ts } from 'ts-morph';
 import { describe, expect, it } from 'vitest';
 import { GeneratorError } from '../../src/api/errors';
 import { ModuleSet } from '../../src/emit/moduleBuilder';
 import { emitRouting } from '../../src/emitters/manifest/routing';
+import { applyTypeOnlyImports } from '../../src/finalize/typeOnlyImports';
 import { analyzeManifest } from '../../src/manifest/analyze';
 import {
   type ManifestDocument,
@@ -101,7 +102,10 @@ function probe(requires: {
   } as unknown as ManifestDocument;
 }
 
-/** The routing part `emitRouting` writes of the one context of `manifest`. */
+/**
+ * The routing part `emitRouting` writes of the one context of `manifest`, its
+ * imports typed as every generation finishes them.
+ */
 function routing(manifest: ManifestDocument): string {
   const files = new Project({ useInMemoryFileSystem: true });
   files.manipulationSettings.set({
@@ -117,6 +121,7 @@ function routing(manifest: ManifestDocument): string {
   const { model } = analyzeManifest(manifest);
   emitRouting(model.contexts[0]!, modules, model.requires);
   modules.build();
+  applyTypeOnlyImports(files.getSourceFiles());
   return files.getSourceFileOrThrow('/out/probe/manifest.ts').getFullText();
 }
 
@@ -130,7 +135,7 @@ describe('the routing part a generated client carries', () => {
       }),
     );
     expect(text).toContain(
-      "  format: MANIFEST_FORMAT,\n  requires: ['a', 'b'],\n  contexts: [\n",
+      "  format: 1,\n  requires: ['a', 'b'],\n  contexts: [\n",
     );
     expect(text).toContain("      name: 'probe',\n      requires: ['c'],\n");
     expect(text).toContain(
@@ -140,5 +145,48 @@ describe('the routing part a generated client carries', () => {
 
   it('writes no requires where none stands', () => {
     expect(routing(probe({}))).not.toContain('requires');
+  });
+
+  it('emits format literal and type-only RoutingManifest import with zero runtime wow-client dependency', () => {
+    const text = routing(probe({}));
+    expect(text).toContain(
+      "import type { RoutingManifest } from '@ahoo-wang/wow-client';",
+    );
+    expect(text).toContain('  format: 1,\n');
+    expect(text).not.toContain('MANIFEST_FORMAT');
+  });
+
+  it('loads where nothing resolves @ahoo-wang/wow-client', async () => {
+    // `verbatimModuleSyntax` keeps every import that is not `import type`, as
+    // a type-stripping runtime does; a `data:` module resolves no package.
+    const { outputText } = ts.transpileModule(routing(probe({})), {
+      compilerOptions: {
+        target: ts.ScriptTarget.ES2022,
+        module: ts.ModuleKind.ESNext,
+        verbatimModuleSyntax: true,
+      },
+    });
+    const loaded = (await import(
+      `data:text/javascript,${encodeURIComponent(outputText)}`
+    )) as { ProbeManifest: unknown };
+    expect(loaded.ProbeManifest).toEqual({
+      format: 1,
+      contexts: [
+        {
+          name: 'probe',
+          aggregates: [
+            {
+              name: 'thing',
+              commands: [
+                {
+                  name: 'Do',
+                  routes: [{ method: 'POST', path: '/probe/thing/{id}/do' }],
+                },
+              ],
+            },
+          ],
+        },
+      ],
+    });
   });
 });

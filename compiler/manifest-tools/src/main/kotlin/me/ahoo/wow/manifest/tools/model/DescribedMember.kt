@@ -78,7 +78,7 @@ internal class DescribedMember(
         /** The public getter of the field [name] by its JavaBean names, in [type] or the nearest supertype with one. */
         private fun beanGetterOf(type: Class<*>, name: String): Method? {
             val names = beanGetterNames(name)
-            return (sequenceOf(type) + OverriddenMembers.supertypes(type).asSequence())
+            return OverriddenMembers.hierarchy(type).asSequence()
                 .flatMap { it.declaredMethods.asSequence() }
                 .firstOrNull {
                     it.name in names && it.parameterCount == 0 && !it.isSynthetic &&

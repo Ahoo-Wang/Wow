@@ -39,7 +39,7 @@ A command is a data class in `*-api`. It carries only what the caller asks for â
 @CreateAggregate
 @Summary("Submit an order")
 data class SubmitOrder(
-    @field:NotEmpty @field:Valid val items: List<OrderItem>,
+    @field:NotEmpty val items: List<@Valid OrderItem>,
 )
 ```
 
@@ -55,7 +55,7 @@ Creating commands sent without `{id}` reuse the aggregate ID created by an earli
 
 ### Check its shape
 
-Put input-shape rules (positive quantities, non-blank strings, non-empty lists) on command properties as Jakarta Bean Validation constraints using Kotlin's `@field:` target (and `@field:Valid` for nested objects):
+Put input-shape rules (positive quantities, non-blank strings, non-empty lists) on command properties as Jakarta Bean Validation constraints using Kotlin's `@field:` target. To check what a property holds, use `@field:Valid` for a single nested object, and `List<@Valid OrderItem>` for the elements of a collection, with `-Xemit-jvm-type-annotations` enabled on that Kotlin module: without the flag Kotlin leaves the annotation out of the class file and no element is checked.
 
 <!-- sample: examples/eshop/basket/basket-api/src/main/kotlin/me/ahoo/wow/example/eshop/basket/api/basket/BasketCommands.kt#add-item -->
 

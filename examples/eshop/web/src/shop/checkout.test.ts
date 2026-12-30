@@ -15,6 +15,7 @@ import {
   CommandResultStatus,
   formatWaitPlan,
   FunctionKind,
+  Stage,
   WaitPlan,
   WowProblemError,
 } from "@ahoo-wang/wow-client";
@@ -23,6 +24,7 @@ import { ALICE, fakeServices, problemAnswer, result } from "@/test/fakeShop";
 import { shopClients } from "./clients";
 import {
   checkout,
+  checkoutOnce,
   CHECKOUT_TO_PAID,
   isPaid,
   orderIdOf,
@@ -30,6 +32,7 @@ import {
   stepsReached,
   type CheckoutProgress,
 } from "./checkout";
+import { basketItemSlot, CHECKOUT_SLOT, SameRequests } from "./sameRequest";
 
 /** The README's checkout wait, "Waiting for the order", hop for hop. */
 const README_CHAIN =
@@ -270,5 +273,94 @@ describe("the checkout", () => {
     expect(stream.locked).toBe(false);
     expect(seen).toHaveLength(1);
     expect(seen[0].done).toBe(false);
+  });
+
+  it.each([
+    ["no results", false],
+    ["only an accepted result", true],
+  ])(
+    "releases pending count on a cleanly ended unsettled stream (%s) so a settled retry closes the slot",
+    async (_label, withAccepted) => {
+      let attempt = 0;
+      const { transport, received } = fakeServices([
+        [
+          "POST",
+          /checkout-basket$/,
+          (request) => {
+            attempt += 1;
+            if (attempt > 1) return { events: hops(15) };
+            return {
+              events: withAccepted
+                ? [
+                    result({
+                      context: "eshop-basket",
+                      aggregate: "basket",
+                      id: "alice",
+                      requestId: request.headers["wow-request-id"],
+                      hop: { stage: Stage.ACCEPTED, context: "eshop-basket" },
+                    }),
+                  ]
+                : [],
+            };
+          },
+        ],
+      ]);
+      const clients = shopClients(ALICE, transport);
+      const requests = new SameRequests();
+      const basket = { items: [], checkouts: 0 };
+
+      await checkoutOnce(clients, requests, basket, () => {});
+      expect(requests.isOpen(CHECKOUT_SLOT)).toBe(true);
+
+      const retried = await checkoutOnce(clients, requests, basket, () => {});
+      expect(isPaid(retried)).toBe(true);
+      expect(requests.isOpen(CHECKOUT_SLOT)).toBe(false);
+      expect(received).toHaveLength(2);
+      expect(received[1].headers["wow-request-id"]).toBe(
+        received[0].headers["wow-request-id"],
+      );
+    },
+  );
+
+  it("keeps item requests lost after a lost checkout when retrying that checkout settles", async () => {
+    let attempt = 0;
+    const { transport } = fakeServices([
+      [
+        "POST",
+        /checkout-basket$/,
+        () => {
+          attempt += 1;
+          if (attempt === 1) {
+            return { status: 502, json: { title: "Bad Gateway", status: 502 } };
+          }
+          return { events: hops(15) };
+        },
+      ],
+    ]);
+    const clients = shopClients(ALICE, transport);
+    const requests = new SameRequests();
+
+    const mugBefore = requests.begin(basketItemSlot("mug"), { productId: "mug", quantity: 1 });
+    mugBefore.failed(
+      new WowProblemError({ type: "about:blank", title: "Bad Gateway", status: 502 }),
+    );
+
+    await expect(
+      checkoutOnce(clients, requests, { items: [], checkouts: 0 }, () => {}),
+    ).rejects.toBeInstanceOf(WowProblemError);
+
+    const penAfter = requests.begin(basketItemSlot("pen"), { productId: "pen", quantity: 1 });
+    penAfter.failed(
+      new WowProblemError({ type: "about:blank", title: "Bad Gateway", status: 502 }),
+    );
+
+    const retried = await checkoutOnce(clients, requests, undefined, () => {});
+    expect(isPaid(retried)).toBe(true);
+    expect(requests.isOpen(CHECKOUT_SLOT)).toBe(false);
+    expect(requests.isOpen(basketItemSlot("mug"))).toBe(false);
+    expect(requests.isOpen(basketItemSlot("pen"))).toBe(true);
+    expect(
+      requests.begin(basketItemSlot("pen"), { productId: "pen", quantity: 1 }).requestId,
+    ).toBe(penAfter.requestId);
   });
 });

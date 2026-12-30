@@ -7,7 +7,7 @@ description: "Migrate downstream Wow 9.x services and TypeScript callers to V10:
 
 ## Scope gate
 
-This Skill covers **Wow 9.x to V10 only**. A service on an earlier major version (8.x or before) must first move to 9.x by the 9.x documentation (and the `v9` branch's plugin); state that this Skill does not apply and stop rather than jumping straight to V10.
+This Skill covers **Wow 9.x to V10 only**. Settle the version first: read the `me.ahoo.wow` version the build resolves (`./gradlew :<application>:dependencyInsight --configuration runtimeClasspath --dependency me.ahoo.wow`, or `mvn dependency:tree -Dincludes=me.ahoo.wow`), and where the build cannot run, the one its version catalog, BOM import or `pom.xml` declares, marked `MISSING EVIDENCE`. Below 9.x (8.x or before), the service must first move to 9.x by the 9.x documentation (and the `v9` branch's plugin); state that this Skill does not apply and stop rather than jumping straight to V10.
 
 Use only for a downstream application. The Wow framework repository and its modules never qualify, with one exception: porting a 9.x platform module of that repository (a view store, ops, dataset registry or analytics domain; its 9.x source is on `v9` or `v10-9x-baseline`, not on `main`) to a V10 project under `platform/`, which uses this Skill as a downstream port would. The framework itself, its releases and its other modules stay excluded. Require the scoped source to be on Wow 9.x moving to V10 (code, configuration, generated contracts, TypeScript callers, or Wow-managed storage/data migration, reconciliation, cutover, or rollback). Routine V10 same-major upgrades and first adoption stay with `wow-develop` unless adoption requires Wow-managed 9.x history/compatibility conversion, data reconciliation/cutover, or rollback after incompatible V10 writes. A migration of the application's own tables (Flyway, Liquibase) that leaves Wow's version, API, configuration, stores and runtime contracts unchanged does not qualify, nor do checkout-wide markers and unrelated application contracts. Otherwise state that this Skill does not apply and stop using it.
 
@@ -36,7 +36,7 @@ Own the complete 9.x-to-V10 migration task. Treat the upgrade and its storage/da
 
 Execute only the stages required by the requested mode and explicitly authorized scope. Audit, planning, review, and diagnosis remain read-only unless a code fix is requested. `Adapt` requires code-write authorization. `Rehearse data` and every write performed by `Validate integrations and data` require an exact isolated target plus explicit non-production data-write authorization. Cutover, traffic changes, production data writes, and release each require their own explicit production authorization. Skip data conversion when target-specific evidence proves no conversion or rebuild is needed.
 
-1. **Baseline**: resolve current Wow, Spring Boot, Kotlin/KSP, Java, storage, messaging, runtime customization, generated contracts, and deployment topology.
+1. **Baseline**: resolve the current Wow (9.x, as the scope gate settled), Spring Boot, Kotlin/KSP, Java, storage, messaging, runtime customization, generated contracts, and deployment topology.
 2. **Target**: pin the exact target release and verify its platform and storage contracts from that tag.
 3. **Matrix**: classify every dependency, source API, generated artifact, configuration, runtime owner, store, and release gate.
 4. **Adapt**: change platform and source in dependency order; regenerate contracts from their source.
@@ -60,10 +60,7 @@ Execute only the stages required by the requested mode and explicitly authorized
 | Runtime dependency, isolated startup, HTTP/REST or actual transport, and shutdown validation | `references/runtime-rest-validation.md` |
 | 9.x → V10 data with `wow-migrate-data`: the map check, import, tail, compare, snapshots, tags as access attributes and what stamps them, reservations and parked executions | `references/data.md` |
 | Cut-over window, inventory, the types with no way back, rollback before and after V10 writes (`export`) | `references/cutover-evidence.md` |
-| Detecting pre-9.x (v6–v8) exposure before stopping | Read `scripts/audit-v6-usage.sh`, run it with `--help`, then execute it with the explicit target application/module root—not a monorepo default; if pre-9.x usage is found, stop and direct the service to move to 9.x first by the 9.x documentation |
 | Migration plan or status report | Copy `assets/migration-matrix.md` and fill only evidence-backed fields |
-
-The audit script reports leads, not incompatibility proof or completeness. Verify every match against the pinned 9.x baseline and V10 target tag.
 
 ## Hard safety gates
 

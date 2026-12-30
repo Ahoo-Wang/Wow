@@ -22,6 +22,7 @@ import org.gradle.api.tasks.Classpath
 import org.gradle.api.tasks.Input
 import org.gradle.api.tasks.InputFile
 import org.gradle.api.tasks.InputFiles
+import org.gradle.api.tasks.Internal
 import org.gradle.api.tasks.OutputFile
 import org.gradle.api.tasks.PathSensitive
 import org.gradle.api.tasks.PathSensitivity
@@ -75,8 +76,12 @@ internal abstract class CheckManifestCompatibility @Inject constructor(
      * Whether to write the initial [baseline] automatically when the file does not exist yet (enabled only in non-CI
      * builds when [WowServiceExtension.autoInitializeBaseline] is `true`); the build that writes the file still fails
      * so the baseline is reviewed and committed before a build passes.
+     *
+     * No input: it is read only while there is no baseline, when the gate is neither up to date nor cached (its
+     * `outputs`, in [ServiceRole]). As an input, the `CI` variable behind it would split the build cache between local
+     * builds and CI.
      */
-    @get:Input
+    @get:Internal
     abstract val autoInitializeBaseline: Property<Boolean>
 
     /** The classified changes, the breaking ones first. */
@@ -89,13 +94,27 @@ internal abstract class CheckManifestCompatibility @Inject constructor(
     }
 
     internal fun submit(queue: WorkQueue) {
-        queue.submit(ManifestToolsWork.CheckCompatibility::class.java) { parameters ->
-            parameters.baseline.set(baseline)
-            parameters.manifest.set(manifest)
-            parameters.report.set(report)
-            parameters.owner.set(owner)
-            parameters.classpath.from(classpath)
-            parameters.autoInitializeBaseline.set(autoInitializeBaseline)
+        val baselineFile = baseline.get().asFile
+        if (autoInitializeBaseline.getOrElse(false) && !baselineFile.exists()) {
+            ManifestToolsWork.submit(
+                queue,
+                "recordBaseline",
+                manifest,
+                baselineFile,
+                false,
+                report,
+                owner,
+                classpath,
+                false,
+                warn = true,
+            )
+            // The baseline is on disk before the build fails for it.
+            queue.await()
+            error(
+                "${owner.get()} had no Manifest baseline: wrote the initial baseline to " +
+                    "${baselineFile.absolutePath}. Review it, commit it, and run the build again.",
+            )
         }
+        ManifestToolsWork.submit(queue, "checkCompatibility", baselineFile, manifest, report, owner, classpath)
     }
 }

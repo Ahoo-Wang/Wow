@@ -41,7 +41,7 @@ This prevents split-brain security bugs where HTTP/query admission thinks an agg
 
 ## A type written by a custom serializer
 
-The Gradle plugin derives schemas by asking Jackson how it serializes each class. Whenever a class or property uses a custom serializer (`@JsonSerialize(using = …)`, `converter`, `@JsonRawValue`, `@JsonValue`, or an opaque platform type like `Charset`/`Path`), the plugin refuses to guess and fails the build with the exact key to declare:
+The Gradle plugin derives schemas by asking Jackson how it serializes each class. A class or an enum whose `@JsonValue` gives a scalar (`class OrderNo(@get:JsonValue val value: String)`) is described as that scalar and needs nothing more. Whenever a class or property uses a custom serializer (`@JsonSerialize(using = …)`, `converter`, `@JsonRawValue`, or an opaque platform type like `Charset`/`Path`), or a `@JsonValue` gives something other than a scalar, the plugin refuses to guess and fails the build with the exact key to declare:
 
 ```text
 Jackson does not write com.example.ledger.Ledger as an object (a custom serializer or @JsonValue), so its schema cannot be introspected: declare it in wow { schemaOverrides.put("com.example.ledger.Ledger", "<JSON Schema>") } and give it a reader.

@@ -108,7 +108,7 @@ A command body holds pure business data. Delete tenant, owner, version, and rout
 @CreateAggregate
 @Summary("Submit an order")
 data class SubmitOrder(
-    @field:NotEmpty @field:Valid val items: List<OrderItem>,
+    @field:NotEmpty val items: List<@Valid OrderItem>,
 )
 ```
 
@@ -182,7 +182,7 @@ fun onCommand(command: SubmitOrder): OrderSubmitted {
 ```
 
 - **Structured details:** Move 9.x `bindingErrors` into rejection `extensions` (or `message`), which RFC 9457 problems expose as top-level members; update clients accordingly.
-- **Input validation vs domain rejections:** Replace `CommandValidator` and stateless `require` checks on command fields with Jakarta Bean Validation constraints (like `@field:NotEmpty @field:Valid` on `SubmitOrder`): admission checks them and answers `wow.command.invalid` (400). Rules needing aggregate state remain rejections.
+- **Input validation vs domain rejections:** Replace `CommandValidator` and stateless `require` checks on command fields with Jakarta Bean Validation constraints (like `@field:NotEmpty` and `List<@Valid OrderItem>` on `SubmitOrder`; use `@field:Valid` for a single nested object, and `List<@Valid OrderItem>`, with `-Xemit-jvm-type-annotations` enabled on that Kotlin module, for collection elements): admission checks them and answers `wow.command.invalid` (400). Rules needing aggregate state remain rejections.
 
 ## Events and state
 

@@ -12,6 +12,7 @@
  */
 
 import type { ModuleSet } from '../../emit/moduleBuilder';
+import { MANIFEST_FORMAT } from '../../manifest/document';
 import type {
   ContextModel,
   Route,
@@ -31,6 +32,8 @@ import { addStatement, doc, WOW_CLIENT } from './generatedModule';
  * Manifest's (`requires`, the top level's), the context's and each
  * aggregate's, so the client's `checkManifest` refuses what it does not
  * understand.
+ * The format is written as its number, the one this generator reads: the
+ * module then imports only a type, so reading its routes loads no client.
  */
 export function emitRouting(
   context: ContextModel,
@@ -39,7 +42,7 @@ export function emitRouting(
 ): void {
   const module = modules.module(`${context.directory}/manifest.ts`);
   const name = `${context.typeName}Manifest`;
-  module.imports.add(WOW_CLIENT, ['MANIFEST_FORMAT', 'RoutingManifest']);
+  module.imports.add(WOW_CLIENT, ['RoutingManifest']);
   const command = (item: RoutingCommandModel, indent: string) =>
     `${indent}{ name: ${quoteStringLiteral(item.name)}${item.aliases === undefined ? '' : `, aliases: [${item.aliases.map(quoteStringLiteral).join(', ')}]`}, routes: ${routesLiteral(item.routes)}${item.idProperty === undefined ? '' : `, idProperty: ${quoteStringLiteral(item.idProperty)}`} },`;
   const aggregates = context.aggregates.map(aggregate => {
@@ -64,7 +67,7 @@ export function emitRouting(
       routes.length === 0
         ? `The routes of \`${context.name}\`'s commands, as its Manifest lists them: what its command clients send by, with no Manifest fetched and no schema.`
         : `The routes of \`${context.name}\`'s commands and service routes, as its Manifest lists them: what its clients send by, with no Manifest fetched and no schema.`,
-    ])}export const ${name}: RoutingManifest = {\n  format: MANIFEST_FORMAT,\n${requiresMember(requires, '  ')}  contexts: [\n    {\n      name: ${quoteStringLiteral(context.name)},\n${requiresMember(context.requires, '      ')}      aggregates: [\n${aggregates.join('\n')}\n      ],\n${contextCommands}${routesMember}    },\n  ],\n};`,
+    ])}export const ${name}: RoutingManifest = {\n  format: ${MANIFEST_FORMAT},\n${requiresMember(requires, '  ')}  contexts: [\n    {\n      name: ${quoteStringLiteral(context.name)},\n${requiresMember(context.requires, '      ')}      aggregates: [\n${aggregates.join('\n')}\n      ],\n${contextCommands}${routesMember}    },\n  ],\n};`,
   );
 }
 

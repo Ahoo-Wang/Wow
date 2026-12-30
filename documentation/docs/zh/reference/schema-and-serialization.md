@@ -79,10 +79,12 @@ outline: deep
 
 - 任意类、接口、抽象类或枚举上（自身或超类型）标注了 `@JsonSerialize(using = …)` 或 `converter`；
 - 属性上标注了 `@JsonSerialize(using / converter / contentUsing / contentConverter)` 或 `@JsonRawValue`（典型场景：用 `ToStringSerializer` 将 `Long` 序列化为字符串）；
-- **值类型**：带 `@JsonValue` 成员的类（自身、父类、接口 getter 或值类函数；`@JsonValue(false)` 可恢复为普通 bean）、`@JsonValue` 返回非标量的枚举，或出现在集合/数组元素、Map 值、类型参数（`Page<Holder>`）、`Optional` 或 any-getter 值中的 Kotlin `value class`。本身就是集合的值类（`value class Lines(val all: List<Line>) : List<Line> by all`）在这些位置按它所持有的列表描述。
+- 不以构建能识别的标量写出的**值类型**：`@JsonValue` 成员（自身、父类、接口 getter 或值类函数）返回非标量的类或枚举、带有这种成员的抽象类（无论返回什么），或没有这种成员、却出现在集合/数组元素、Map 值、类型参数（`Page<Holder>`）、`Optional` 或 any-getter 值中的 Kotlin `value class`。本身就是集合的值类（`value class Lines(val all: List<Line>) : List<Line> by all`）在这些位置按它所持有的列表描述。
 
-直接作为属性持有的 Kotlin `value class`（可空或计算属性皆然）默认按其成员类型描述，但以下两种形态会被拒绝：
-1. `@JsonValue` 函数返回类型与属性成员类型不同的值类；
+仅有 `@JsonValue` 并不会中止构建。成员返回 [JSON 值](./json-values)所列标量的具体类按该标量描述（`class OrderNo(@get:JsonValue val value: String)` 即 `string`），枚举按其成员给出的各个值描述，`@JsonValue(false)` 可恢复为普通 bean。为这种类声明的 schema 仍然优先。
+
+直接作为属性持有的 Kotlin `value class`（可空或计算属性皆然）默认按其成员类型描述，有 `@JsonValue` 函数时按该函数给出的标量描述，但以下两种形态会被拒绝：
+1. `@JsonValue` 函数给出的类型与属性成员类型不同、又不是标量的值类；
 2. 持有无上界类型参数的泛型值类（`value class Box<T>(val value: T)`），且类型实参可能包含应用对象（`Box<Card>`、`Box<List<Card>>`），因为敏感字段可能隐藏在任意值之下。JSON 自己分得清的标量（`Box<String>`）与星投影（`Box<*>`）描述为任意值；有上界参数（`Box<T : Card>`）按上界描述。
 
 声明的 schema 只能说明写出的内容，即计算属性的值：读不回原值的值类，无论声明了什么都会被拒绝（[见下文](#a-value-class-that-does-not-read-back)）。

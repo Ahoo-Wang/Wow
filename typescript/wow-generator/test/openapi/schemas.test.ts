@@ -12,7 +12,7 @@
  */
 
 import { describe, expect, it } from 'vitest';
-import { Schema } from '@ahoo-wang/fetcher-openapi';
+import type { Schema } from '@ahoo-wang/fetcher-openapi';
 import {
   isArray,
   isEnum,

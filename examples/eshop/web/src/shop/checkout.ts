@@ -17,6 +17,7 @@ import {
   formatHop,
   type CommandResult,
   type Hop,
+  settlesCommand,
   WaitPlan,
 } from "@ahoo-wang/wow-client";
 import { EshopBasketContract } from "@/generated/basket/eshop-basket";
@@ -26,7 +27,9 @@ import {
   type OrderState,
 } from "@/generated/ordering/eshop-ordering";
 import { EshopPaymentContract } from "@/generated/payment/eshop-payment";
+import type { BasketState } from "@/generated/basket/eshop-basket";
 import type { ShopClients } from "./clients";
+import { CHECKOUT_SLOT, type SameRequests } from "./sameRequest";
 
 /** One hop of the checkout's wait, with what it means to the buyer. */
 export interface CheckoutStep {
@@ -312,6 +315,58 @@ export async function checkout(
   return progress;
 }
 // endregion
+
+/**
+ * Checks out the `basket` shown, as {@link checkout} does, and holds its
+ * request in `requests` until its outcome is known: the same basket checked
+ * out again meanwhile is the same request. Without a `basket` it is the open
+ * checkout again, whatever the basket holds by now: one that committed
+ * emptied it.
+ *
+ * A checkout is done with once one of its results settles it, the basket's
+ * commit among them. A stream lost on the way keeps the request though hops
+ * were reached, so that the buyer can ask what came of it.
+ */
+export async function checkoutOnce(
+  clients: ShopClients,
+  requests: SameRequests,
+  basket: BasketState | undefined,
+  onProgress: (progress: CheckoutProgress) => void,
+  signal?: AbortSignal,
+): Promise<CheckoutProgress> {
+  const attempt = requests.begin(CHECKOUT_SLOT, basket);
+  let results: readonly CommandResult[] = [];
+  /** Whether a result settled the checkout; one that succeeded emptied the basket. */
+  const settled = () => {
+    const settling = results.filter(settlesCommand);
+    if (settling.some((result) => result.status === CommandResultStatus.SUCCEEDED))
+      requests.basketCheckedOut(attempt.openedAt);
+    return settling.length > 0;
+  };
+  try {
+    const progress = await checkout(
+      clients,
+      (next) => {
+        results = next.results;
+        onProgress(next);
+      },
+      signal,
+      attempt.requestId,
+    );
+    if (settled()) attempt.settle();
+    // The first result is the basket's own, and names the request it answers.
+    // A stream that ends cleanly without a settling result or failure leaves
+    // the outcome unknown too: `failed(undefined, ...)` keeps the id while
+    // releasing this attempt's pending count.
+    else attempt.failed(progress.failure, results[0]?.requestId);
+    return progress;
+  } catch (error) {
+    settled();
+    if (results.length > 0) attempt.keep();
+    else attempt.failed(error);
+    throw error;
+  }
+}
 
 /** A hop as the `Wow-Wait` header writes it. */
 export function hopText(hop: Hop): string {

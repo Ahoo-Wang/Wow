@@ -65,10 +65,7 @@ internal abstract class GenerateSchemaOverrides @Inject constructor(
             clearOutput()
             return
         }
-        queue.submit(ManifestToolsWork.WriteSchemaOverrides::class.java) { parameters ->
-            parameters.schemaOverrides.set(declared)
-            parameters.output.set(outputDirectory)
-        }
+        ManifestToolsWork.submit(queue, "writeSchemaOverrides", declared, outputDirectory)
     }
 
     private fun clearOutput() {

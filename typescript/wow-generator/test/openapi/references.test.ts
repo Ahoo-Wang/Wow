@@ -17,7 +17,7 @@ import {
   isReference,
   resolveLocalPointer,
 } from '../../src/openapi/references';
-import { Reference } from '@ahoo-wang/fetcher-openapi';
+import type { Reference } from '@ahoo-wang/fetcher-openapi';
 
 describe('references', () => {
   describe('isReference', () => {

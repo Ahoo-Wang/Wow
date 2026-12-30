@@ -108,7 +108,7 @@ Error resolving plugin [id: 'com.google.devtools.ksp', version: '2.3.6']
 @CreateAggregate
 @Summary("Submit an order")
 data class SubmitOrder(
-    @field:NotEmpty @field:Valid val items: List<OrderItem>,
+    @field:NotEmpty val items: List<@Valid OrderItem>,
 )
 ```
 
@@ -182,7 +182,7 @@ fun onCommand(command: SubmitOrder): OrderSubmitted {
 ```
 
 - **结构化错误明细：** 将 9.x 的 `bindingErrors` 放入拒绝的 `extensions`（或 `message`），RFC 9457 problem 会将其作为顶层字段输出，客户端据此读取而无需解析文本。
-- **参数校验与领域拒绝分工：** 原 `CommandValidator` 以及仅校验命令自身字段的 `require`，一律改为命令类上的 Jakarta Bean Validation 约束（如上方 `SubmitOrder` 的 `@field:NotEmpty @field:Valid`），准入阶段统一拦截并返回 `wow.command.invalid`（400）。依赖聚合状态的业务规则保留为拒绝。
+- **参数校验与领域拒绝分工：** 原 `CommandValidator` 以及仅校验命令自身字段的 `require`，一律改为命令类上的 Jakarta Bean Validation 约束（如上方 `SubmitOrder` 的 `@field:NotEmpty` 与 `List<@Valid OrderItem>`；单个嵌套对象用 `@field:Valid`，集合元素用 `List<@Valid OrderItem>`，并在该 Kotlin 模块开启 `-Xemit-jvm-type-annotations`），准入阶段统一拦截并返回 `wow.command.invalid`（400）。依赖聚合状态的业务规则保留为拒绝。
 
 ## 事件与状态 {#events-and-state}
 

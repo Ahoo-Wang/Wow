@@ -151,6 +151,6 @@ internal object QueryIndexes {
         val property = schema.properties[segments.first()]
         if (property != null && holds(property, segments.drop(1), next)) return true
         if (holds(schema.items, segments, next)) return true
-        return (schema.prefixItems + schema.parts + schema.alternatives).any { holds(it, segments, next) }
+        return QueryAliasPlaces.atPath(schema).any { holds(it, segments, next) }
     }
 }

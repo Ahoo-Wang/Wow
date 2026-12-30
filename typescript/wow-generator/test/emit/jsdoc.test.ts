@@ -11,6 +11,7 @@
  * limitations under the License.
  */
 
+import type { Schema } from '@ahoo-wang/fetcher-openapi';
 import { describe, expect, it } from 'vitest';
 import {
   addJSDoc,
@@ -18,6 +19,9 @@ import {
   addSchemaJSDoc,
   jsDoc,
 } from '../../src/emit/jsdoc';
+
+/** What `jsDoc` takes, for values an untyped document can hold instead. */
+type Descriptions = Parameters<typeof jsDoc>[0];
 
 /** A declaration structure the doc comments are added to. */
 type Documented = { docs?: string[] };
@@ -47,17 +51,17 @@ describe('jsdoc', () => {
     });
 
     it('should return undefined for non-array input', () => {
-      expect(jsDoc('string' as any)).toBeUndefined();
-      expect(jsDoc(null as any)).toBeUndefined();
-      expect(jsDoc(123 as any)).toBeUndefined();
-      expect(jsDoc({} as any)).toBeUndefined();
+      expect(jsDoc('string' as unknown as Descriptions)).toBeUndefined();
+      expect(jsDoc(null as unknown as Descriptions)).toBeUndefined();
+      expect(jsDoc(123 as unknown as Descriptions)).toBeUndefined();
+      expect(jsDoc({} as unknown as Descriptions)).toBeUndefined();
     });
 
     it('should filter out non-string values', () => {
-      expect(jsDoc(['string', null as any, 123 as any, undefined])).toBe(
+      expect(jsDoc(['string', null, 123, undefined] as Descriptions)).toBe(
         'string',
       );
-      expect(jsDoc([null as any, 456 as any, 'valid'])).toBe('valid');
+      expect(jsDoc([null, 456, 'valid'] as Descriptions)).toBe('valid');
     });
   });
 
@@ -90,79 +94,79 @@ describe('jsdoc', () => {
   describe('addSchemaJSDoc', () => {
     it('should add JSDoc with schema title and description', () => {
       const mockNode: Documented = {};
-      const schema = {
+      const schema: Schema = {
         title: 'Test Title',
         description: 'Test Description',
       };
 
-      addSchemaJSDoc(mockNode, schema as any);
+      addSchemaJSDoc(mockNode, schema);
 
       expect(mockNode.docs).toEqual(['Test Title\nTest Description']);
     });
 
     it('should handle schema with only title', () => {
       const mockNode: Documented = {};
-      const schema = {
+      const schema: Schema = {
         title: 'Test Title',
       };
 
-      addSchemaJSDoc(mockNode, schema as any);
+      addSchemaJSDoc(mockNode, schema);
 
       expect(mockNode.docs).toEqual(['Test Title']);
     });
 
     it('should handle schema with only description', () => {
       const mockNode: Documented = {};
-      const schema = {
+      const schema: Schema = {
         description: 'Test Description',
       };
 
-      addSchemaJSDoc(mockNode, schema as any);
+      addSchemaJSDoc(mockNode, schema);
 
       expect(mockNode.docs).toEqual(['Test Description']);
     });
 
     it('should not add JSDoc if schema has no title or description', () => {
       const mockNode: Documented = {};
-      const schema = {};
+      const schema: Schema = {};
 
-      addSchemaJSDoc(mockNode, schema as any);
+      addSchemaJSDoc(mockNode, schema);
 
       expect(mockNode.docs).toBeUndefined();
     });
 
     it('should include format in JSDoc', () => {
       const mockNode: Documented = {};
-      const schema = {
+      const schema: Schema = {
         title: 'Test Title',
         format: 'date-time',
       };
 
-      addSchemaJSDoc(mockNode, schema as any);
+      addSchemaJSDoc(mockNode, schema);
 
       expect(mockNode.docs).toEqual(['Test Title\n- format: date-time']);
     });
 
     it('should include default value in JSDoc', () => {
       const mockNode: Documented = {};
-      const schema = {
+      const schema: Schema = {
         title: 'Test Title',
         default: 'default-value',
       };
 
-      addSchemaJSDoc(mockNode, schema as any);
+      addSchemaJSDoc(mockNode, schema);
 
       expect(mockNode.docs).toEqual(['Test Title\n- default: `default-value`']);
     });
 
     it('should include example as JSON in JSDoc', () => {
       const mockNode: Documented = {};
-      const schema = {
+      const schema: Schema = {
         title: 'Test Title',
         example: { key: 'value' },
       };
 
-      addSchemaJSDoc(mockNode, schema as any);
+      addSchemaJSDoc(mockNode, schema);
 
       expect(mockNode.docs).toEqual([
         'Test Title\n- example: \n```json\n{\n  "key": "value"\n}\n```',
@@ -171,14 +175,14 @@ describe('jsdoc', () => {
 
     it('should include numeric constraints in JSDoc', () => {
       const mockNode: Documented = {};
-      const schema = {
+      const schema: Schema = {
         title: 'Test Title',
         minimum: 0,
         maximum: 100,
         multipleOf: 5,
       };
 
-      addSchemaJSDoc(mockNode, schema as any);
+      addSchemaJSDoc(mockNode, schema);
 
       expect(mockNode.docs).toEqual([
         'Test Title\n- Numeric Constraints\n  - minimum: 0\n  - maximum: 100\n  - multipleOf: 5',
@@ -187,14 +191,14 @@ describe('jsdoc', () => {
 
     it('should include string constraints in JSDoc', () => {
       const mockNode: Documented = {};
-      const schema = {
+      const schema: Schema = {
         title: 'Test Title',
         minLength: 1,
         maxLength: 50,
         pattern: '^[a-zA-Z]+$',
       };
 
-      addSchemaJSDoc(mockNode, schema as any);
+      addSchemaJSDoc(mockNode, schema);
 
       expect(mockNode.docs).toEqual([
         'Test Title\n- String Constraints\n  - minLength: 1\n  - maxLength: 50\n  - pattern: ^[a-zA-Z]+$',
@@ -203,14 +207,14 @@ describe('jsdoc', () => {
 
     it('should include array constraints in JSDoc', () => {
       const mockNode: Documented = {};
-      const schema = {
+      const schema: Schema = {
         title: 'Test Title',
         minItems: 1,
         maxItems: 10,
         uniqueItems: true,
       };
 
-      addSchemaJSDoc(mockNode, schema as any);
+      addSchemaJSDoc(mockNode, schema);
 
       expect(mockNode.docs).toEqual([
         'Test Title\n- Array Constraints\n  - minItems: 1\n  - maxItems: 10\n  - uniqueItems: true',
@@ -219,25 +223,25 @@ describe('jsdoc', () => {
 
     it('should not include constraints sections when no constraints are present', () => {
       const mockNode: Documented = {};
-      const schema = {
+      const schema: Schema = {
         title: 'Test Title',
         type: 'string',
       };
 
-      addSchemaJSDoc(mockNode, schema as any);
+      addSchemaJSDoc(mockNode, schema);
 
       expect(mockNode.docs).toEqual(['Test Title']);
     });
 
     it('should handle exclusive minimum and maximum', () => {
       const mockNode: Documented = {};
-      const schema = {
+      const schema: Schema = {
         title: 'Test Title',
         exclusiveMinimum: 0,
         exclusiveMaximum: 100,
       };
 
-      addSchemaJSDoc(mockNode, schema as any);
+      addSchemaJSDoc(mockNode, schema);
 
       expect(mockNode.docs).toEqual([
         'Test Title\n- Numeric Constraints\n  - exclusiveMinimum: 0\n  - exclusiveMaximum: 100',

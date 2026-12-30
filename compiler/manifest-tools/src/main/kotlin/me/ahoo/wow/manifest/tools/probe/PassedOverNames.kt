@@ -69,10 +69,10 @@ internal object PassedOverNames {
         val found = (eventsOf(fragment, types) + commandsOf(fragment, types)).flatMap { (label, read) ->
             val model = models.of(read, StateJson.mapper, StateJson.mapper)
             val fromObjects = ReachedObjects.readBackIn(model)
-                .filter { it.readsProperties && !UnheldEventMembers.isPlatform(it.type.rawClass) }
+                .filter { it.readsProperties && !UnheldStateMembers.isPlatform(it.type.rawClass) }
                 .flatMap { of(it, model) }
             val fromMaps = MapWalk(model).maps
-                .filter { !UnheldEventMembers.isPlatform(it) && hasIncludedList(it) }
+                .filter { !UnheldStateMembers.isPlatform(it) && hasIncludedList(it) }
                 .map { "the map ${it.name}, which gets no name but those of an $LIST: drop the list" }
             (fromObjects + fromMaps).distinct().map { "$label: $it" }
         }

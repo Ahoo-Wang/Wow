@@ -18,7 +18,7 @@ import com.google.devtools.ksp.processing.Dependencies
 import com.google.devtools.ksp.symbol.KSClassDeclaration
 import me.ahoo.wow.compiler.model.KotlinNames
 import me.ahoo.wow.compiler.model.aggregate.AccessBinding
-import me.ahoo.wow.compiler.model.symbol.allSuperTypeDeclarations
+import me.ahoo.wow.compiler.model.symbol.hierarchyFiles
 import me.ahoo.wow.compiler.model.symbol.sourceName
 
 /**
@@ -58,11 +58,7 @@ internal object AccessSource {
         if (attributes.isEmpty() || !generated.add(state.qualifiedName!!.asString())) {
             return
         }
-        val origins = (
-            (sequenceOf(root, state) + root.allSuperTypeDeclarations() + state.allSuperTypeDeclarations())
-                .mapNotNull { it.containingFile }
-                .toList() + attributes.flatMap { it.originFiles }
-            ).distinct()
+        val origins = (root.hierarchyFiles() + state.hierarchyFiles() + attributes.flatMap { it.originFiles }).distinct()
         codeGenerator.createNewFile(
             Dependencies(
                 aggregating = false,

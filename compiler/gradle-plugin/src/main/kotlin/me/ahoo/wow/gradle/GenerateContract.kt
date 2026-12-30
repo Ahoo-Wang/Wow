@@ -137,15 +137,18 @@ internal abstract class GenerateContract @Inject constructor(private val workers
     }
 
     internal fun submit(queue: WorkQueue) {
-        queue.submit(ManifestToolsWork.GenerateContract::class.java) { parameters ->
-            parameters.fragments.from(fragments)
-            parameters.service.set(service)
-            parameters.contractPackage.set(contractPackage)
-            parameters.module.set(module)
-            parameters.unpaired.set(unpaired())
-            parameters.peerClasspath.from(peerClasspath)
-            parameters.output.set(outputFile)
-            parameters.packages.set(packagesFile)
-        }
+        ManifestToolsWork.submit(
+            queue,
+            "generateContract",
+            fragments,
+            service,
+            contractPackage,
+            module,
+            unpaired(),
+            outputFile,
+            packagesFile,
+            peerClasspath,
+            warn = true,
+        )
     }
 }

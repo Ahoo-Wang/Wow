@@ -25,7 +25,7 @@ A decide function refuses a command cleanly without writing anything (unless the
 
 | The rule needs | Where it goes | The caller gets |
 | --- | --- | --- |
-| The command alone | Jakarta constraints on the command (`@field:Positive`, `@field:NotBlank`, `@field:NotEmpty`, `@field:Valid`) | `wow.command.invalid` (`400`) with field `violations` |
+| The command alone | Jakarta constraints on the command (`@field:Positive`, `@field:NotBlank`, `@field:NotEmpty`; `@field:Valid` for a single nested object, `List<@Valid OrderItem>` with `-Xemit-jvm-type-annotations` for collection elements: [Check its shape](./aggregates#check-its-shape)) | `wow.command.invalid` (`400`) with field `violations` |
 | Aggregate state or caller | `Decision.reject` / `reject` with an `@ErrorCode` | The declared code with its status (default `422`) |
 
 ## Declare the codes

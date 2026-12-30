@@ -13,10 +13,10 @@
 
 package me.ahoo.wow.manifest.tools.probe
 
+import me.ahoo.wow.manifest.tools.model.DescribedClass
 import me.ahoo.wow.manifest.tools.model.WrittenModel
 import me.ahoo.wow.manifest.tools.model.WrittenModels
 import me.ahoo.wow.spi.json.StateJson
-import tools.jackson.databind.BeanDescription
 import tools.jackson.databind.introspect.BeanPropertyDefinition
 import java.util.Collections
 import java.util.IdentityHashMap
@@ -74,7 +74,7 @@ internal object DashNamedProperties {
             if (!seenObjects.add(owner)) return
             val type = owner.type.rawClass
             if (!type.isEnum && checkedTypes.add(type)) {
-                found.addAll(of(type, describedOf(type).findProperties()))
+                found.addAll(of(type, DescribedClass(type, StateJson.mapper).writtenProperties))
             }
             for (property in owner.properties) {
                 if (property.written) {
@@ -133,12 +133,4 @@ internal object DashNamedProperties {
         } else {
             emptyList()
         }
-
-    /** [type] as Jackson's description for writing has it. */
-    private fun describedOf(type: Class<*>): BeanDescription {
-        val config = StateJson.mapper.serializationConfig()
-        val introspector = config.classIntrospectorInstance()
-        val javaType = config.constructType(type)
-        return introspector.introspectForSerialization(javaType, introspector.introspectClassAnnotations(javaType))
-    }
 }

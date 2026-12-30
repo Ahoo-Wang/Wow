@@ -50,6 +50,7 @@ import {
 import { useStocks, type Stock } from "@/shop/catalog";
 import { readWholeList } from "@/shop/lists";
 import { ProblemAlert } from "@/shop/problems";
+import { basketItemSlot } from "@/shop/sameRequest";
 import { useSession } from "@/shop/session";
 import { money, useLoad, useTitle } from "@/shop/useLoad";
 
@@ -117,7 +118,7 @@ function StockNote({ stock, unread }: { stock: Stock | undefined; unread: boolea
 /** Browses and searches the catalog's products through their snapshot queries. */
 export function ShopPage() {
   useTitle("Shop");
-  const { user, clients, basketChanged } = useSession();
+  const { user, clients, requests, basketChanged } = useSession();
   const [params, setParams] = useSearchParams();
   const view = viewOf(params);
   const [added, setAdded] = useState<Record<string, Added>>({});
@@ -166,11 +167,10 @@ export function ShopPage() {
     const id = record.aggregateId;
     setAdded((current) => ({ ...current, [id]: { status: "adding" } }));
     try {
-      await clients.basket.basket.commands.addBasketItemOwn({
-        productId: id,
-        unitPrice: record.state.price,
-        quantity: 1,
-      });
+      const item = { productId: id, unitPrice: record.state.price, quantity: 1 };
+      await requests.send(basketItemSlot(id), item, (requestId) =>
+        clients.basket.basket.commands.addBasketItemOwn(item, { requestId }),
+      );
       setAdded((current) => ({ ...current, [id]: { status: "added" } }));
       basketChanged();
     } catch (error) {

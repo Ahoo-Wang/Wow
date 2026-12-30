@@ -157,6 +157,44 @@ export function holdReads(transport: typeof fetch, method: string, path: RegExp)
   };
 }
 
+/** How a command fails before `transport` sees it: the connection drops, a gateway answers 502 in the service's place, or a problem. */
+export type Loss = "network" | "gateway" | Answer;
+
+/**
+ * `transport` where the commands `path` matches fail as `losses` say, one
+ * each, and then reach it. `sent` holds each of them, lost or not: the
+ * request id it went out under, its user and its path.
+ */
+export function loseAnswers(
+  transport: typeof fetch,
+  path: RegExp,
+  losses: readonly Loss[] = ["gateway"],
+) {
+  const left = [...losses];
+  const sent: { id: string | null; user: string | null; path: string }[] = [];
+  const losing: typeof fetch = async (input, init = {}) => {
+    const url = new URL(String(input instanceof Request ? input.url : input), "http://shop");
+    if (init.method !== "POST" || !path.test(url.pathname)) return transport(input, init);
+    const headers = new Headers(init.headers);
+    sent.push({
+      id: headers.get("wow-request-id"),
+      user: headers.get("wow-user"),
+      path: url.pathname,
+    });
+    const loss = left.shift();
+    if (loss === undefined) return transport(input, init);
+    if (loss === "network") throw new TypeError("Failed to fetch");
+    const lost: Answer =
+      loss === "gateway" ? { status: 502, json: { title: "Bad Gateway", status: 502 } } : loss;
+    if (!("json" in lost)) throw fixtureError("loseAnswers answers problems only.");
+    return new Response(JSON.stringify(lost.json), {
+      status: lost.status,
+      headers: { "Content-Type": "application/problem+json" },
+    });
+  };
+  return { transport: losing, sent };
+}
+
 type Filter = { op: string; field?: string; value?: unknown; values?: unknown[]; operands?: Filter[] };
 
 /** A record's value at a dotted field path (`state.name`, `aggregateId`). */
