@@ -180,6 +180,7 @@ export class DashboardViewRuntime
       environment: options.environment,
       candidateSources: options.candidateSources,
       definitions: options.definitions,
+      hidesGroups: options.hidesGroups,
       labels: options.labels,
       applied: () => this.state.applied,
       current: () => this.state.filters,

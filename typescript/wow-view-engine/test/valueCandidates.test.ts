@@ -631,4 +631,124 @@ describe('a view runtime offers value candidates', () => {
     });
     runtime.dispose();
   });
+
+  /**
+   * What a Wow server says where small groups are hidden: no record may be
+   * read either (`DatasetMinimumGroupTest`). The orders declare a record
+   * view, so the definition is refused as a whole, and what it says of
+   * hidden groups holds all the same.
+   */
+  describe('over a descriptor that hides small groups and takes the records away', () => {
+    const HIDDEN = {
+      values: [{ value: 'CN', count: 9 }],
+      complete: false,
+      hidesGroups: true,
+    };
+
+    function described(version: string, hidesGroups: boolean) {
+      const base = ordersDescriptor();
+      return read(
+        ordersDescriptor({
+          version,
+          record: { ...base.record, paging: [] },
+          analysis: { ...base.analysis, hidesGroups },
+        }),
+      );
+    }
+
+    /** A view made before its source described itself. */
+    function undescribed() {
+      const late = deferred<DescriptorResult>();
+      const describe = vi.fn(() => late.promise);
+      const aggregate = vi
+        .fn<(query: AggregationQuery) => Promise<{ rows: RecordData[] }>>()
+        .mockResolvedValue({ rows: [{ value: 'CN', count: 9 }] });
+      const source = testSource({ aggregate, describe });
+      const engine = new ViewEngine({
+        resources: resourcesOf([ordersDefinition()], () => source),
+        store: new MemoryViewStore({ instances: [] }),
+        onIssue: vi.fn(),
+      });
+      const runtime = engine.create('orders', {
+        title: 'Scratch',
+        audience: 'personal',
+        config: recordConfig(),
+      });
+      return {
+        runtime,
+        aggregate,
+        /** The first descriptor lands. */
+        async lands(descriptor: DescriptorResult) {
+          late.resolve(descriptor);
+          await nextTask();
+          expect(
+            runtime.getSnapshot().issues.map(({ code }) => code),
+          ).toContain('view.definition.invalid');
+        },
+        /** A later one, read as the source is checked again. */
+        async redescribed(descriptor: DescriptorResult) {
+          describe.mockResolvedValue(descriptor);
+          const { capabilities } = engine as unknown as {
+            capabilities: {
+              recheck(sourceKey: string, code: string): Promise<boolean>;
+            };
+          };
+          await expect(capabilities.recheck('orders', 'refused')).resolves.toBe(
+            true,
+          );
+        },
+      };
+    }
+
+    it('marks what is asked from then on, and answers nothing from what was whole before', async () => {
+      const { runtime, aggregate, lands, redescribed } = undescribed();
+      const warehouse = runtime.valueCandidates('warehouse')!;
+      await expect(warehouse.search('')).resolves.toMatchObject({
+        complete: true,
+      });
+      await warehouse.search('U');
+      expect(aggregate).toHaveBeenCalledTimes(1);
+
+      await lands(described('v1', true));
+
+      expect(runtime.definition.analysis?.hidesGroups).toBe(true);
+      const now = runtime.valueCandidates('warehouse')!;
+      await expect(now.search('')).resolves.toEqual(HIDDEN);
+      await expect(now.search('U')).resolves.toEqual(HIDDEN);
+      expect(aggregate).toHaveBeenCalledTimes(3);
+      expect(aggregate.mock.calls[2][0].filter).toMatchObject({
+        op: FilterOperator.CONTAINS,
+        value: 'U',
+      });
+
+      // Refused still, but every group is told of again: so is the list.
+      await redescribed(described('v2', false));
+      expect(runtime.definition.analysis?.hidesGroups).not.toBe(true);
+      await expect(now.search('')).resolves.toEqual({
+        values: HIDDEN.values,
+        complete: true,
+      });
+      expect(aggregate).toHaveBeenCalledTimes(4);
+      runtime.dispose();
+    });
+
+    it('marks an answer that was on its way, and does not keep it', async () => {
+      const { runtime, aggregate, lands } = undescribed();
+      const rows = deferred<{ rows: RecordData[] }>();
+      aggregate.mockReturnValueOnce(rows.promise);
+      const warehouse = runtime.valueCandidates('warehouse')!;
+      const searching = warehouse.search('');
+
+      await lands(described('v1', true));
+      rows.resolve({ rows: [{ value: 'CN', count: 9 }] });
+
+      await expect(searching).resolves.toEqual(HIDDEN);
+      expect(aggregate).toHaveBeenCalledTimes(1);
+      await expect(warehouse.search('U')).resolves.toEqual(HIDDEN);
+      expect(aggregate).toHaveBeenCalledTimes(2);
+      await expect(warehouse.search('')).resolves.toEqual(HIDDEN);
+      expect(aggregate).toHaveBeenCalledTimes(3);
+      runtime.dispose();
+    });
+  });
 });

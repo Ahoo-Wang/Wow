@@ -20,6 +20,7 @@ import type {
   FieldOption,
 } from '@ahoo-wang/wow-view-engine';
 import {
+  definitionInForce,
   definitionOnceDescribed,
   type TextWords,
 } from '@ahoo-wang/wow-view-engine/spi';
@@ -412,6 +413,9 @@ export async function lookupFromDataField(
 
   const candidateSource = runtime?.valueCandidates(fieldName) ?? null;
   if (runtime && candidateSource) {
+    // An open view keeps the definition it ran on where a later descriptor
+    // contradicts it; whether groups are hidden is the source's word now.
+    const inForce = definitionInForce(engine, definition.id);
     return buildValueCandidatesResponse({
       meta,
       field: fieldName,
@@ -421,7 +425,9 @@ export async function lookupFromDataField(
         : { view: runtime },
       limit,
       signal,
-      hidesGroups: definition.analysis?.hidesGroups === true,
+      hidesGroups:
+        definition.analysis?.hidesGroups === true ||
+        (inForce?.kind === 'data' && inForce.analysis?.hidesGroups === true),
     });
   }
 

@@ -207,6 +207,7 @@ export class RuntimeFactory {
       environment: this.host.environment,
       resolve: this.resolvePanel,
       definitions: this.panelDefinition,
+      hidesGroups: this.hidesGroups,
       createPanelRuntime: this.createPanelRuntime,
       labels: this.host.labels,
       candidateSources: (panelDefinition, scope) =>
@@ -301,6 +302,20 @@ export class RuntimeFactory {
   };
 
   /**
+   * Whether the source of a definition leaves out the groups of few records
+   * now, also where `panelDefinition` is `null` because its descriptor
+   * contradicts it; `undefined` for one no longer declared.
+   */
+  private readonly hidesGroups = (
+    definitionId: string,
+  ): boolean | undefined => {
+    const declared = this.host.definitions.definitions.get(definitionId);
+    if (declared?.kind !== 'data') return undefined;
+    const { analysis } = this.host.capabilities.inForce(declared);
+    return analysis?.hidesGroups === true;
+  };
+
+  /**
    * A panel's definition as its source admits it, so the board judges a
    * panel against the same fields its child runtime runs on.
    */
@@ -353,6 +368,7 @@ export class RuntimeFactory {
     return {
       declared,
       effective: () => capabilities.effective(declared),
+      inForce: () => capabilities.inForce(declared),
       watch: listener => capabilities.watch(declared.source, listener),
       revalidate: () => capabilities.revalidate(declared.source),
       recheck: code => capabilities.recheck(declared.source, code),

@@ -293,6 +293,7 @@ async function harness(
     return found;
   };
   return {
+    engine,
     runtime,
     clock,
     sources,
@@ -936,11 +937,14 @@ describe('what a text filter offers', () => {
     version: number,
     hidesGroups: boolean,
     warehouse: FieldDescriptor = describedField('warehouse'),
+    /** Whether records may be read, which a server that hides groups denies. */
+    records = true,
   ): DescriptorResult {
     const base = ordersDescriptor();
     return read({
       ...base,
       version: `sha256:orders-${version}`,
+      record: records ? base.record : { ...base.record, paging: [] },
       fields: [
         ...base.fields.filter(({ path }) => path !== 'warehouse'),
         warehouse,
@@ -1038,6 +1042,67 @@ describe('what a text filter offers', () => {
     rows.resolve({ rows: WHOLE.values.map(row => ({ ...row })) });
 
     await expect(searching).resolves.toEqual(HIDDEN);
+  });
+
+  it('serves nothing from before a descriptor that hides small groups and takes the records away', async () => {
+    const { runtime, asked, redescribed } = await describedBoard(
+      Promise.resolve(said(1, false)),
+    );
+    const before = runtime.valueCandidates('region')!;
+    await expect(before.search('')).resolves.toEqual(WHOLE);
+    await before.search('U');
+    expect(asked()).toHaveLength(1);
+
+    // The orders declare a record view, so the definition is refused whole.
+    await redescribed(said(2, true, undefined, false));
+
+    const NOTHING = { values: [], complete: false, hidesGroups: true };
+    // An editor that still holds the source of before hears of no value.
+    await expect(before.search('U')).resolves.toEqual(NOTHING);
+    await expect(before.search('')).resolves.toEqual(NOTHING);
+    expect(runtime.valueCandidates('region')).toBeNull();
+
+    // Refused still, though it hides nothing: what was kept is gone for good.
+    await redescribed(said(3, false, undefined, false));
+    await expect(before.search('')).resolves.toEqual({
+      values: [],
+      complete: false,
+    });
+    expect(runtime.valueCandidates('region')).toBeNull();
+    expect(asked()).toHaveLength(1);
+
+    // Admitted again, the values are counted again.
+    await redescribed(said(4, false));
+    await expect(
+      runtime.valueCandidates('region')!.search(''),
+    ).resolves.toEqual(WHOLE);
+    expect(asked()).toHaveLength(2);
+  });
+
+  it('marks an answer that was on its way when the descriptor took the records away too', async () => {
+    const { runtime, sources, redescribed } = await describedBoard(
+      Promise.resolve(said(1, false)),
+    );
+    const rows = deferred<{ rows: RecordData[] }>();
+    vi.mocked(sources.orders.aggregate).mockReturnValueOnce(rows.promise);
+    const searching = runtime.valueCandidates('region')!.search('');
+
+    await redescribed(said(2, true, undefined, false));
+    rows.resolve({ rows: WHOLE.values.map(row => ({ ...row })) });
+
+    await expect(searching).resolves.toEqual(HIDDEN);
+  });
+
+  it('keeps the word the board read once the data is no longer registered', async () => {
+    const { engine, runtime } = await describedBoard(
+      Promise.resolve(said(1, true)),
+    );
+    const source = runtime.valueCandidates('region')!;
+    await expect(source.search('')).resolves.toEqual(HIDDEN);
+
+    engine.unregister('orders');
+
+    await expect(source.search('')).resolves.toEqual(HIDDEN);
   });
 
   it('asks by the names the board read where the descriptor renames the field since', async () => {

@@ -37,6 +37,7 @@ import {
   dashboardConfig,
   ordersDefinition,
   overviewDefinition,
+  recordConfig,
   testEnvironment,
   testSource,
 } from '../fixtures.js';
@@ -140,9 +141,25 @@ function toolsOver(
         .toBe('success');
       return runtime;
     },
+    /** Makes a view of records that is saved nowhere. */
+    create() {
+      const runtime = engine.create('orders', {
+        title: 'New',
+        audience: 'personal',
+        config: recordConfig(),
+      });
+      registry.registerSurface({
+        kind: 'record',
+        targetId: 'new',
+        surfaceRole: 'workbench',
+        engine,
+        runtime,
+      });
+      return runtime;
+    },
     /** The page comes back once the source says otherwise, and reads it. */
-    async redescribed(hides: boolean) {
-      Object.assign(source, describing(hides, 2));
+    async redescribed(hides: boolean, records = true) {
+      Object.assign(source, describing(hides, 2, records));
       clock.advance(5 * 60 * 1000);
       clock.setVisible(false);
       clock.setVisible(true);
@@ -329,6 +346,47 @@ it('is told by field_lookup_values of a board filter whose source says so once t
   const whole = await lookup();
   expect(whole).toMatchObject({ ok: true, complete: false, hidesGroups: true });
   expect(whole.warnings).toEqual([GROUPS_HIDDEN]);
+});
+
+it('is told by field_lookup_values of an open view whose source hides small groups and its records since', async () => {
+  const { call, create, redescribed } = toolsOver(false);
+  const runtime = create();
+  const declared = runtime.definition;
+  const lookup = () =>
+    call('field_lookup_values', {
+      targetId: 'new',
+      field: 'warehouse',
+      mode: 'value_candidates',
+    });
+  const before = await lookup();
+  expect(before).toMatchObject({ ok: true, complete: true });
+  expect(before).not.toHaveProperty('hidesGroups');
+
+  // The orders declare a record view, so the definition is refused whole.
+  await redescribed(true, false);
+  expect(runtime.getSnapshot().issues.map(({ code }) => code)).toContain(
+    'view.definition.invalid',
+  );
+
+  // The view itself says so, in its definition and in its answers, …
+  expect(runtime.definition.analysis?.hidesGroups).toBe(true);
+  await expect(
+    runtime.valueCandidates('warehouse')!.search(''),
+  ).resolves.toMatchObject({ complete: false, hidesGroups: true });
+  const after = await lookup();
+  expect(after).toMatchObject({ ok: true, complete: false, hidesGroups: true });
+  expect(after.warnings).toEqual([GROUPS_HIDDEN]);
+
+  // … and the definition in force does where neither would.
+  Object.defineProperty(runtime, 'definition', { value: declared });
+  runtime.valueCandidates = field => ({
+    field,
+    search: () =>
+      Promise.resolve({ values: [{ value: 'CN', count: 9 }], complete: true }),
+  });
+  const stale = await lookup();
+  expect(stale).toMatchObject({ ok: true, complete: false, hidesGroups: true });
+  expect(stale.warnings).toEqual([GROUPS_HIDDEN]);
 });
 
 it('is told by field_lookup_values where only the answer says that groups are hidden', async () => {

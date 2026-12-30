@@ -738,5 +738,41 @@ describe('a date column summarised', () => {
         ),
       ).toBeUndefined();
     });
+
+    it.each(['currency', 'amount'])(
+      'returns undefined when the nullable %s takes no condition of a metric (inMetricFilter: false)',
+      denied => {
+        const over = (inMetricFilter: boolean, nonNull: string[] = []) => {
+          const base = moneyDefinition().analysis!;
+          const [currency] = base.fields;
+          return moneyDefinition({
+            analysis: {
+              ...base,
+              fields: [
+                currency,
+                {
+                  field: 'amount',
+                  groups: [],
+                  functions: [AggregationFunction.SUM],
+                },
+              ].map(entry =>
+                entry.field === denied ? { ...entry, inMetricFilter } : entry,
+              ),
+            },
+            narrowing: { version: '1', findings: [], nonNull },
+          });
+        };
+        expect(summaryCurrency(over(false), sumAmount)).toBeUndefined();
+        // That entry alone decides it: admitted, or proven to hold a value
+        // and so in no condition, the total has its currency.
+        expect(summaryCurrency(over(true), sumAmount)).toMatchObject({
+          checkMissing: true,
+          nullableAmount: true,
+        });
+        expect(summaryCurrency(over(false, [denied]), sumAmount)).toMatchObject(
+          { checkMissing: denied !== 'currency', nullableAmount: false },
+        );
+      },
+    );
   });
 });

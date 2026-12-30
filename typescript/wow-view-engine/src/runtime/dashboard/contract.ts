@@ -321,6 +321,12 @@ export interface DashboardRuntimeOptions {
    * does not declare. Definitions are code, so this answers at once.
    */
   definitions(definitionId: string): PanelDefinition | null;
+  /**
+   * Whether the source of that definition leaves out the groups of few
+   * records now, also where `definitions` answers `null` for one its
+   * descriptor contradicts; `undefined` for one no longer declared.
+   */
+  hidesGroups?(definitionId: string): boolean | undefined;
   createPanelRuntime: PanelRuntimeFactory;
   /** See `ViewRuntime.optionSource` and `ViewRuntime.labels`. */
   labels: ReferenceLabels;

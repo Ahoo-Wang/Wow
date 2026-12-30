@@ -17,11 +17,14 @@ import { ordersDescriptor, read } from '../fixtures/descriptor.js';
 /**
  * What the source of `ordersDefinition` says of itself: that it leaves the
  * groups of few records out of its answers, or nothing of that (#10806).
- * What it says anew is another `version` of it.
+ * What it says anew is another `version` of it. Without `records` no record
+ * may be read either, as a Wow server says beside hidden groups: that
+ * contradicts a definition which declares a record view.
  */
 export function describing(
   hidesGroups: boolean,
   version = 1,
+  records = true,
 ): Pick<ViewSource, 'describe'> {
   const said = ordersDescriptor({ version: `sha256:orders-${version}` });
   return {
@@ -29,6 +32,7 @@ export function describing(
       Promise.resolve(
         read({
           ...said,
+          record: records ? said.record : { ...said.record, paging: [] },
           analysis: { ...said.analysis, ...(hidesGroups && { hidesGroups }) },
         }),
       ),

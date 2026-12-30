@@ -166,6 +166,8 @@ export class FilterCandidates {
       return sources;
     } catch (error) {
       if (!isViewCommandError(error)) throw error;
+      // What was answered before the refusal is not offered again after it.
+      this.panels.delete(at);
       return null;
     }
   }

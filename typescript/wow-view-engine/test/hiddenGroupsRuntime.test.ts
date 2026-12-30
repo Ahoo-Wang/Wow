@@ -38,7 +38,7 @@ import {
   type ViewInstance,
   type ViewRuntime,
 } from '../src/index.js';
-import { misreadGroups } from '../src/runtime/scopeHold.js';
+import { misreadGroups, syncHidesGroups } from '../src/runtime/scopeHold.js';
 import {
   analysisConfig,
   deferred,
@@ -94,12 +94,15 @@ function described(
   version = 1,
   /** Whether the creation time may still be grouped by. */
   grouped = true,
+  /** Whether records may be read, which a server that hides groups denies. */
+  records = true,
 ): DescriptorResult {
   const base = ordersDescriptor();
   const whole = describedField('createdAt').aggregate!;
   return read({
     ...base,
     version: `sha256:orders-${version}`,
+    record: records ? base.record : { ...base.record, paging: [] },
     fields: namedOrdersDefinition().fields.map(({ name }) =>
       name === 'createdAt' && !grouped
         ? describedField(name, { aggregate: { ...whole, groups: [] } })
@@ -270,6 +273,27 @@ describe('a policy that changes while the view is open', () => {
     expect(aggregate).toHaveBeenCalledTimes(2);
   });
 
+  it('drops the answer where the new version refuses the whole definition too', async () => {
+    const { engine, aggregate, redescribed } = harness(() =>
+      Promise.resolve(described(false)),
+    );
+    const runtime = (await engine.open(SAVED.id)) as Analysis;
+    await nextTask();
+    expect(july(runtime)).toBe(0);
+
+    // The orders declare a record view, and no record may be read.
+    await redescribed(described(true, 2, true, false));
+    const { issues, query, result } = runtime.getSnapshot();
+    expect(issues.map(({ code }) => code)).toContain('view.definition.invalid');
+    expect(query.status).toBe('idle');
+    expect(result).toBeNull();
+    expect(aggregate).toHaveBeenCalledTimes(1);
+
+    await redescribed(described(true, 3));
+    expect(july(runtime)).toBeNull();
+    expect(aggregate).toHaveBeenCalledTimes(2);
+  });
+
   it('asks nothing again where the word stands, nor for a view of records', async () => {
     const { engine, source, aggregate, redescribed } = harness(() =>
       Promise.resolve(described(true)),
@@ -286,6 +310,36 @@ describe('a policy that changes while the view is open', () => {
     await redescribed(described(false, 3));
     expect(records.getSnapshot().result).not.toBeNull();
     expect(source.paged).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('syncHidesGroups', () => {
+  const base = namedOrdersDefinition();
+  const over = (hidesGroups?: boolean) => ({
+    ...base,
+    analysis: { ...base.analysis!, hidesGroups },
+  });
+
+  it('takes the word of the definition in force, either way, and nothing else of it', () => {
+    const hiding = syncHidesGroups(base, { ...over(true), title: 'Other' });
+    expect(hiding).toEqual(over(true));
+    expect(syncHidesGroups(hiding, over()).analysis?.hidesGroups === true).toBe(
+      false,
+    );
+  });
+
+  it('hands back the same definition where there is nothing to take', () => {
+    for (const current of [over(), over(false)])
+      expect(syncHidesGroups(current, over(false))).toBe(current);
+    const hiding = over(true);
+    expect(syncHidesGroups(hiding, over(true))).toBe(hiding);
+    // Nobody says that the groups are told of again.
+    expect(syncHidesGroups(hiding, undefined)).toBe(hiding);
+    expect(syncHidesGroups(hiding, { ...base, analysis: undefined })).toBe(
+      hiding,
+    );
+    const records = { ...base, analysis: undefined };
+    expect(syncHidesGroups(records, over(true))).toBe(records);
   });
 });
 

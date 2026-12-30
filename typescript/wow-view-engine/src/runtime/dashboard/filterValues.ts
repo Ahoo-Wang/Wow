@@ -68,6 +68,8 @@ interface FilterValuesHost {
   candidateSources?: CandidateSourceFactory;
   /** Registered definitions, as each source narrows them now. */
   definitions: DashboardRuntimeOptions['definitions'];
+  /** Whether a definition's source hides small groups, refused or not. */
+  hidesGroups?: DashboardRuntimeOptions['hidesGroups'];
   /** The engine's cache, which the filters' ids are read as names by. */
   labels: ReferenceLabels;
   /** The board on screen, which the values are admitted against. */
@@ -490,7 +492,8 @@ export class FilterValues {
    * view's panel keeps from when it loaded. Where its source renames a field
    * since, the one read stays: the wires and the scope name the fields as it
    * does, and the source answers to those names too. Whether groups are
-   * hidden is the source's word now either way.
+   * hidden is the source's word now either way, also where its descriptor
+   * contradicts the definition, which leaves none to be found.
    */
   private inForce(read: DataViewDefinition): CandidateDefinition {
     const found = this.host.definitions(read.id)?.definition;
@@ -499,7 +502,11 @@ export class FilterValues {
       definition: dequal(now.narrowing?.renamed, read.narrowing?.renamed)
         ? now
         : read,
-      hidesGroups: now.analysis?.hidesGroups === true,
+      hidesGroups:
+        found?.kind === 'data'
+          ? found.analysis?.hidesGroups === true
+          : (this.host.hidesGroups?.(read.id) ??
+            read.analysis?.hidesGroups === true),
     };
   }
 
