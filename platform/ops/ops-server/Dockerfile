@@ -32,13 +32,14 @@ WORKDIR ${WORK_HOME}
 # The HTTP routes and the console; 9098 is the node's internal port (wow.internal.port), which only the platform's own
 # pods may reach (a NetworkPolicy, decision D300): it takes no token.
 EXPOSE 8088 9098
-# The process accepts connections; the server has no actuator. Plain bash, so the check needs no curl in the image.
+# The node's readiness, as Kubernetes' probe reads it. Plain bash, so the check needs no curl in the image.
 HEALTHCHECK --interval=30s --timeout=3s --start-period=60s --retries=3 \
-  CMD ["bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/8088"]
+  CMD ["bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/8088 && printf 'GET /actuator/health/readiness HTTP/1.1\\r\\nHost: 127.0.0.1\\r\\nConnection: close\\r\\n\\r\\n' >&3 && read -r -t 2 proto status _ <&3 && [[ \"$proto\" == HTTP/1.[01] && \"$status\" == 200 ]] || exit 1"]
 
-# An OutOfMemoryError ends the process, so its orchestrator starts it again and the other nodes take its partitions
-# over; a JAVA_OPTS of your own replaces this (the wow-service chart's javaOpts keeps it).
-ENV JAVA_OPTS="-XX:+ExitOnOutOfMemoryError"
+# The heap is three quarters of the container's memory limit. An OutOfMemoryError ends the process, so its orchestrator
+# starts it again and the other nodes take its partitions over; a JAVA_OPTS of your own replaces this (the wow-service
+# chart's javaOpts keeps it).
+ENV JAVA_OPTS="-XX:MaxRAMPercentage=75.0 -XX:+ExitOnOutOfMemoryError"
 
 USER 10001
 STOPSIGNAL SIGTERM

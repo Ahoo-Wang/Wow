@@ -40,7 +40,7 @@ import java.nio.file.Path
 /**
  * Parity of [FakePeer]'s malformed-request refusals against a real server's internal port (#9426), plus positive and
  * edge cases for `Content-Type`, `If-Match`, `Wow-Scope`, `Wow-Wait`, `Wow-Wait-Timeout`, `Wow-Request-Id` and
- * `Wow-Call`.
+ * `Wow-Call`. A request with two faults is refused for the one the port checks first (#10565).
  */
 class FakePeerMalformedRequestsTest {
     private data class RequestCase(
@@ -49,6 +49,8 @@ class FakePeerMalformedRequestsTest {
         val headers: Map<String, String> = emptyMap(),
         val body: String? = """{"amount":10}""",
         val method: String = "POST",
+        /** The base headers the request leaves out. */
+        val without: Set<String> = emptySet(),
     )
 
     @Test
@@ -134,8 +136,8 @@ class FakePeerMalformedRequestsTest {
 
     private fun assertCasesMatch(realBank: WowServer, fakeBank: FakePeer, baseHeaders: Map<String, String>) {
         WowHttp(fakeBank.url).use { fakeHttp ->
-            for (case in malformedCases()) {
-                val headers = baseHeaders + case.headers
+            for (case in malformedCases() + twoFaultCases()) {
+                val headers = baseHeaders - case.without + case.headers
                 val real = realBank.internal.request(case.method, case.path, case.body, headers)
                 val fake = fakeHttp.request(case.method, case.path, case.body, headers)
                 readOf(fake).assert().describedAs(case.name).isEqualTo(readOf(real))
@@ -183,6 +185,8 @@ class FakePeerMalformedRequestsTest {
     }
 
     private fun malformedCases(): List<RequestCase> = listOf(
+        RequestCase("no Wow-Service", without = setOf(WowHeaders.SERVICE)),
+        RequestCase("no Wow-Call", without = setOf(WowHeaders.CALL)),
         RequestCase("a malformed Wow-Call", headers = mapOf(WowHeaders.CALL to "not-a-call")),
         RequestCase("a blank Wow-Call", headers = mapOf(WowHeaders.CALL to "")),
         RequestCase("a query parameter on the command path", path = "$DEPOSIT?extra=1"),
@@ -208,6 +212,41 @@ class FakePeerMalformedRequestsTest {
         RequestCase("an overflowing float field (#11207)", body = """{"amount":1e2147483648}"""),
     )
 
+    /** Each fault with the next one the port checks for: the first of the two is the one answered. */
+    private fun twoFaultCases(): List<RequestCase> = listOf(
+        RequestCase(
+            "a query parameter, and a command the service may not call",
+            path = "$RESTORE?extra=1",
+            body = "{}",
+        ),
+        RequestCase(
+            "a command the service may not call, and a wrong Content-Type",
+            path = RESTORE,
+            headers = mapOf("Content-Type" to "text/plain"),
+            body = "{}",
+        ),
+        RequestCase(
+            "a wrong Content-Type, and a malformed If-Match",
+            headers = mapOf("Content-Type" to "text/plain", WowHeaders.IF_MATCH to "garbage"),
+        ),
+        RequestCase(
+            "a malformed If-Match, and a malformed Wow-Scope",
+            headers = mapOf(WowHeaders.IF_MATCH to "garbage", WowHeaders.SCOPE to "garbage"),
+        ),
+        RequestCase(
+            "a malformed Wow-Scope, and a malformed Wow-Wait",
+            headers = mapOf(WowHeaders.SCOPE to "garbage", WowHeaders.WAIT to "garbage"),
+        ),
+        RequestCase(
+            "a malformed Wow-Wait, and a blank Wow-Request-Id",
+            headers = mapOf(WowHeaders.WAIT to "garbage", WowHeaders.REQUEST_ID to "  "),
+        ),
+        RequestCase(
+            "a blank Wow-Request-Id, and a valid Wow-Scope on a call",
+            headers = mapOf(WowHeaders.REQUEST_ID to "  ", WowHeaders.SCOPE to "tenant=\"t1\""),
+        ),
+    )
+
     private fun rawSend(
         client: HttpClient,
         base: URI,
@@ -224,7 +263,10 @@ class FakePeerMalformedRequestsTest {
     }
 
     private fun readOf(answer: Answer): String = when {
-        answer.problem != null -> "${answer.status} ${answer.problem!!.code} :: ${answer.problem!!.detail}"
+        answer.problem != null -> answer.problem!!.let { problem ->
+            val violations = problem.violations.map { "${it.path} ${it.code} ${it.message}" }
+            "${answer.status} ${problem.code} ${problem.title} :: ${problem.detail} $violations"
+        }
         answer.status < 400 -> "${answer.status} ok"
         else -> "${answer.status} (${answer.text.take(120)})"
     }
@@ -273,6 +315,7 @@ class FakePeerMalformedRequestsTest {
         const val DEPOSIT = "/bank/account/acc-1/deposit"
         const val OPEN_ACCOUNT = "/bank/account/acc-1/open-account"
         const val DELETE = "/bank/account/acc-1"
+        const val RESTORE = "/bank/account/acc-1/wow.lifecycle.restore-aggregate"
         const val ENABLE_JOB = "/bank/schedule/daily/wow.schedule.enable-job"
     }
 }

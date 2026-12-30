@@ -131,10 +131,8 @@ internal class RequestHeaders(
 
     /**
      * The synchronous call of `Wow-Call`. On the public port ([internal] false) a request that carries
-     * it is answered 403 `wow.auth.forbidden` whatever its credential: a call is taken on the internal port alone.
-     * On the internal port every request is a call: one without it, or from a caller that is not a
-     * [service][Caller.service] identity, is answered 403 too. One that does not parse is a problem with
-     * [FrameworkCodes.COMMAND_MALFORMED]; null on the public port without it.
+     * it is answered 403 `wow.auth.forbidden` whatever its credential: a call is taken on the internal port alone;
+     * null there without it. On the internal port every request is a call ([parseInternalCall]).
      *
      * A call's wait context goes on only when its origin is a node of the calling service: the target
      * resolves that origin and sends the wait's signals to it, so a caller must not point them at another
@@ -143,19 +141,16 @@ internal class RequestHeaders(
      * waiter, if any, times out instead of seeing its signals.
      */
     fun call(request: ServerRequest, caller: Caller, internal: Boolean): CallContext? {
-        val value = request.header(WowHeaders.CALL)
-        val refusal = when {
-            !internal && value != null ->
-                "${WowHeaders.CALL} is taken on the internal port alone, never on the public one."
-
-            !internal -> return null
-            value == null || !caller.service ->
-                "The internal port takes only a service identity's call with ${WowHeaders.CALL}."
-
-            else -> null
+        if (!internal) {
+            if (request.header(WowHeaders.CALL) == null) {
+                return null
+            }
+            throw problem(
+                FrameworkCodes.AUTH_FORBIDDEN,
+                "${WowHeaders.CALL} is taken on the internal port alone, never on the public one.",
+            )
         }
-        refusal?.let { throw problem(FrameworkCodes.AUTH_FORBIDDEN, it) }
-        val call = parseCall(checkNotNull(value))
+        val call = parseInternalCall(request, caller)
         val wait = call.wait ?: return call
         val service = CallPermits.serviceOf(caller)
         if (wait.origin.service == service) {
@@ -168,10 +163,25 @@ internal class RequestHeaders(
         return call.withoutWait()
     }
 
-    private fun parseCall(value: String): CallContext = try {
-        CallHeaders.parse(value)
-    } catch (invalid: IllegalArgumentException) {
-        throw problem(FrameworkCodes.COMMAND_MALFORMED, invalid.message ?: "${WowHeaders.CALL} does not parse.")
+    /**
+     * The call `Wow-Call` asserts on the internal port, as it came: its wait is kept whatever its origin, which [call]
+     * drops and logs. A request without the header, or from a caller that is not a [service][Caller.service] identity,
+     * is answered 403 `wow.auth.forbidden`, and one that does not parse is a problem with
+     * [FrameworkCodes.COMMAND_MALFORMED].
+     */
+    fun parseInternalCall(request: ServerRequest, caller: Caller): CallContext {
+        val value = request.header(WowHeaders.CALL)
+        if (value == null || !caller.service) {
+            throw problem(
+                FrameworkCodes.AUTH_FORBIDDEN,
+                "The internal port takes only a service identity's call with ${WowHeaders.CALL}.",
+            )
+        }
+        return try {
+            CallHeaders.parse(value)
+        } catch (invalid: IllegalArgumentException) {
+            throw problem(FrameworkCodes.COMMAND_MALFORMED, invalid.message ?: "${WowHeaders.CALL} does not parse.")
+        }
     }
 
     /**

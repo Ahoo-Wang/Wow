@@ -13,13 +13,21 @@
 
 package me.ahoo.wow.http.ops
 
+import ch.qos.logback.classic.Level
+import ch.qos.logback.classic.Logger
+import ch.qos.logback.classic.spi.ILoggingEvent
+import ch.qos.logback.core.read.ListAppender
 import com.sun.net.httpserver.HttpServer
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.joinAll
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import me.ahoo.test.asserts.assert
 import me.ahoo.test.asserts.assertThrownBy
 import me.ahoo.wow.api.aggregate.AggregateType
@@ -36,6 +44,8 @@ import me.ahoo.wow.spi.subscription.SubscriptionId
 import me.ahoo.wow.spi.transport.EnvelopeCodec
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Test
+import org.slf4j.LoggerFactory
+import java.io.IOException
 import java.net.Authenticator
 import java.net.CookieHandler
 import java.net.InetAddress
@@ -43,6 +53,7 @@ import java.net.InetSocketAddress
 import java.net.ProxySelector
 import java.net.ServerSocket
 import java.net.Socket
+import java.net.SocketTimeoutException
 import java.net.URI
 import java.net.http.HttpClient
 import java.net.http.HttpHeaders
@@ -507,6 +518,104 @@ class WebhookNotifierTest {
         }
     }
 
+    @Test
+    fun `a burst to an unresponsive webhook bounds concurrency and queue and logs one WARN (#10656)`(): Unit =
+        runBlocking {
+            val logger = LoggerFactory.getLogger(WebhookNotifier::class.java) as Logger
+            val appender = ListAppender<ILoggingEvent>().apply { start() }
+            logger.addAppender(appender)
+            val inFlight = AtomicInteger(0)
+            val maxInFlight = AtomicInteger(0)
+            val started = AtomicInteger(0)
+            val gate = CompletableFuture<HttpResponse<String>>()
+            val client = StubHttpClient { _, _ ->
+                val current = inFlight.incrementAndGet()
+                maxInFlight.accumulateAndGet(current, ::maxOf)
+                started.incrementAndGet()
+                CompletableFuture<HttpResponse<String>>().apply {
+                    whenComplete { _, _ -> inFlight.decrementAndGet() }
+                }
+            }
+            val secretUri = URI.create("http://127.0.0.1:1/hook/$WEBHOOK_SECRET?key=$WEBHOOK_SECRET")
+            val notifier = WebhookNotifier(secretUri, timeout = 200.milliseconds, client = client)
+            try {
+                val jobs = (1..200).map { i ->
+                    val notice = parked.copyWith(
+                        entry = entry.copyWith(ref = AggregateType("shop", "cart").ref("t", "c-$i")),
+                    )
+                    async(Dispatchers.Default) {
+                        runCatching { notifier.notify(notice) }
+                    }
+                }
+                jobs.awaitAll()
+                // At most 4 concurrent posts in flight at any point, and excess notices dropped cleanly.
+                maxInFlight.get().assert().isLessThanOrEqualTo(4)
+                started.get().assert().isLessThan(200)
+                val warnings = appender.list.filter { it.level == Level.WARN }
+                warnings.assert().hasSize(1)
+                val message = warnings.single().formattedMessage
+                val dropped = 200 - started.get()
+                message.assert()
+                    .contains("Dropped $dropped")
+                    .contains("http://127.0.0.1:1")
+                    .doesNotContain(WEBHOOK_SECRET)
+            } finally {
+                gate.cancel(true)
+                logger.detachAppender(appender)
+            }
+        }
+
+    @Test
+    fun `a burst to a webhook that never answers should hold four connections and end (#10656)`(): Unit = runBlocking {
+        val webhook = StallingWebhook(sendPartialBody = false)
+        webhook.use {
+            WebhookNotifier(webhook.uri, timeout = 1.seconds).use { notifier ->
+                val outcomes = withTimeout(30.seconds) {
+                    List(40) { async(Dispatchers.Default) { runCatching { notifier.notify(parked) } } }.awaitAll()
+                }
+                // Four time out, then at most four more whose turn came just in time; the rest is dropped.
+                val failures = outcomes.mapNotNull { it.exceptionOrNull() }
+                failures.assert().hasSizeBetween(4, 8).hasOnlyElementsOfType(HttpTimeoutException::class.java)
+            }
+        }
+        webhook.mostOpen.get().assert().isEqualTo(4)
+    }
+
+    @Test
+    fun `a notice of a kind not asked for should return at once and be no drop, however full the queue (#10656)`():
+        Unit = runBlocking {
+        val logger = LoggerFactory.getLogger(WebhookNotifier::class.java) as Logger
+        val appender = ListAppender<ILoggingEvent>().apply { start() }
+        logger.addAppender(appender)
+        val started = AtomicInteger(0)
+        val client = StubHttpClient { _, _ ->
+            started.incrementAndGet()
+            CompletableFuture<HttpResponse<String>>()
+        }
+        val kinds = setOf(ParkedNotice.Kind.PARKED)
+        val notifier = WebhookNotifier(uri, kinds = kinds, timeout = 1.minutes, client = client)
+        try {
+            val jobs = List(PostTurns.POSTING + PostTurns.WAITING) {
+                launch(start = CoroutineStart.UNDISPATCHED) { notifier.notify(parked) }
+            }
+            withTimeout(5.seconds) {
+                notifier.notify(parked.copyWith(kind = ParkedNotice.Kind.EXHAUSTED))
+                // Every turn and place is taken: one more that is asked for is dropped, the only drop told.
+                notifier.notify(parked)
+            }
+            jobs.forEach { it.isActive.assert().isTrue() }
+            // All before any gives its turn back, so that none that waits takes it.
+            jobs.forEach { it.cancel() }
+            jobs.joinAll()
+            started.get().assert().isEqualTo(PostTurns.POSTING)
+            val warnings = appender.list.filter { it.level == Level.WARN }.map { it.formattedMessage }
+            warnings.assert().hasSize(1)
+            warnings.single().assert().startsWith("Dropped 1 notice of parked aggregates")
+        } finally {
+            logger.detachAppender(appender)
+        }
+    }
+
     private fun assertClosesPromptly(close: () -> Unit) {
         val closed = AtomicBoolean(false)
         val closer = thread(isDaemon = true, name = "webhook-close-check") {
@@ -519,13 +628,17 @@ class WebhookNotifierTest {
 
     /** A loopback webhook that reads the request, optionally sends 2xx headers plus 1 byte, and holds the socket. */
     private class StallingWebhook(private val sendPartialBody: Boolean) : AutoCloseable {
-        private val server = ServerSocket(0, 1, InetAddress.getLoopbackAddress())
+        private val server = ServerSocket(0, 16, InetAddress.getLoopbackAddress())
         private val sockets = CopyOnWriteArrayList<Socket>()
         val stalled = CountDownLatch(1)
+
+        /** The most connections that were open at once, asked as each came. */
+        val mostOpen = AtomicInteger(0)
         val uri: URI = URI.create("http://127.0.0.1:${server.localPort}/hook/$WEBHOOK_SECRET?key=$WEBHOOK_SECRET")
         private val thread = thread(isDaemon = true, name = "stalling-webhook") {
             while (!server.isClosed) {
                 val socket = runCatching { server.accept() }.getOrNull() ?: break
+                mostOpen.accumulateAndGet(1 + sockets.count { !closedByPeer(it) }, ::maxOf)
                 sockets += socket
                 runCatching {
                     val input = socket.getInputStream()
@@ -551,6 +664,20 @@ class WebhookNotifierTest {
                     stalled.countDown()
                 }
             }
+        }
+
+        /** Whether the client closed [socket], whose request was read: it reads to its end within a moment. */
+        private fun closedByPeer(socket: Socket): Boolean = try {
+            socket.soTimeout = 50
+            val rest = ByteArray(1024)
+            while (socket.getInputStream().read(rest) >= 0) {
+                // The rest of the request's body.
+            }
+            true
+        } catch (_: SocketTimeoutException) {
+            false
+        } catch (_: IOException) {
+            true
         }
 
         override fun close() {

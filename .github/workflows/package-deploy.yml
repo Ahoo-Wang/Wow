@@ -697,7 +697,7 @@ jobs:
       fail-fast: false
       matrix:
         # The engines floor of the published packages, and the current LTS.
-        node-version: [22.12.0, 24]
+        node-version: ['22.12.0', '24.24.0']
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

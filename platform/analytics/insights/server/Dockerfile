@@ -25,9 +25,9 @@ COPY --from=build --chown=10001:10001 ${WORK_HOME} ${WORK_HOME}
 WORKDIR ${WORK_HOME}
 EXPOSE 8088
 HEALTHCHECK --interval=30s --timeout=3s --start-period=30s --retries=3 \
-  CMD ["bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/8088"]
+  CMD ["bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/8088 && printf 'GET /actuator/health/readiness HTTP/1.1\\r\\nHost: 127.0.0.1\\r\\nConnection: close\\r\\n\\r\\n' >&3 && read -r -t 2 proto status _ <&3 && [[ \"$proto\" == HTTP/1.[01] && \"$status\" == 200 ]] || exit 1"]
 
-ENV JAVA_OPTS="-XX:+ExitOnOutOfMemoryError"
+ENV JAVA_OPTS="-XX:MaxRAMPercentage=75.0 -XX:+ExitOnOutOfMemoryError"
 
 USER 10001
 STOPSIGNAL SIGTERM
