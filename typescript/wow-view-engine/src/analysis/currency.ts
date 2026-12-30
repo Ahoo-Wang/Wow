@@ -41,27 +41,31 @@ import { analysisScope, relativeName } from './capability.js';
 import { derivedRefs } from './additive.js';
 import { measuresExactText } from './chartRows.js';
 import { currencyNames, metricsMoney } from './derivedMoney.js';
-import { isCrossed, PLAIN, rowMoneyOf } from './formulaMoney.js';
+import {
+  isCrossed,
+  missingCurrencyCheck,
+  PLAIN,
+  rowMoneyOf,
+  type MissingCurrencyCheck,
+} from './formulaMoney.js';
 
 /**
- * The three metrics asked beside a metric of money whose currency each record
+ * The metrics asked beside a metric of money whose currency each record
  * holds, so its answer can say whose money it is (capabilities.md 21, #10776):
  * how many currencies the records behind each row hold (`count`, a
  * `DISTINCT_COUNT` of the currency field), one of them (`code`, an `ANY`),
- * and how many records hold an amount without a currency (`missing`, a
- * `COUNT`). One currency with zero uncurrencied amounts is that currency;
- * more than one means the row's sum adds unlike amounts, and it is not shown
- * as a number at all; one currency alongside an uncurrencied amount leaves
- * the currency unknown.
+ * and, where a record may lack one (`checkMissing`), how many records hold
+ * an amount without a currency (`missing`, a `COUNT`). One currency with
+ * zero uncurrencied amounts is that currency; more than one means the row's
+ * sum adds unlike amounts, and it is not shown as a number at all; one
+ * currency alongside an uncurrencied amount leaves the currency unknown.
  *
  * They carry the metric's own condition, so a conditioned metric is told
  * about the records it counted, not the whole group.
  */
-interface CurrencyCompanion {
+interface CurrencyCompanion extends MissingCurrencyCheck {
   /** The metric it tells about. */
   metric: string;
-  /** The fields its amount is read from (`RowMoney.operands`). */
-  operands: readonly string[];
   /** The currency field, as the config spells a field. */
   field: string;
   /** How many times over it is in that currency (`RowMoney.power`). */
@@ -92,8 +96,9 @@ export function companionAliases(alias: string): {
  * formula over such a field (`rowMoneyOf`). A count or a distinct count is
  * in no one's currency, and neither is a ratio of two amounts in one.
  *
- * Companions are asked only where the source can answer all three: `COUNT`,
- * and on the currency field both `DISTINCT_COUNT` and `ANY` in this scope,
+ * Companions are asked only where the source can answer them all: on the
+ * currency field both `DISTINCT_COUNT` and `ANY` in this scope, and the
+ * `COUNT` a currency that may be empty asks for (`missingCurrencyCheck`),
  * and the metrics fit both the capability's `maxMetrics` and Wow's own
  * `MAX_METRICS` with them (after any per-group top-N rank metric). Where it
  * cannot, the metric is listed in `unchecked`: its currency cannot be told,
@@ -117,26 +122,30 @@ export function currencyCompanions(
   const room = ceiling - config.metrics.length - (config.top ? 1 : 0);
   const companions: CurrencyCompanion[] = [];
   const unchecked: string[] = [];
+  let used = 0;
   for (const metric of config.metrics) {
     const money = rowMoneyOf(metric, scope.fields);
     if (money?.crossed) unchecked.push(metric.alias);
     if (!money || money.crossed) continue;
     const [field] = money.currencies;
     const aggregation = scope.aggregations.get(field);
-    const answerable =
-      capability.count === true &&
+    const check = missingCurrencyCheck(definition, scope, money);
+    const slots = check?.checkMissing ? 3 : 2;
+    if (
+      check &&
       aggregation?.any === true &&
       aggregation.distinctCount === true &&
-      (companions.length + 1) * 3 <= room;
-    if (answerable)
+      used + slots <= room
+    ) {
+      used += slots;
       companions.push({
         metric: metric.alias,
-        operands: money.operands,
+        ...check,
         field,
         power: money.power,
         ...companionAliases(metric.alias),
       });
-    else unchecked.push(metric.alias);
+    } else unchecked.push(metric.alias);
   }
   return { companions, unchecked };
 }
@@ -160,9 +169,10 @@ export function checkedMoney(
 
 /**
  * The companions of a config, compiled as metrics the query asks beside its
- * own: the currency field's `DISTINCT_COUNT` and `ANY`, plus a `COUNT` of
- * records holding an amount and no currency (`missingCurrencyFilter`), each
- * carrying the metric's own condition.
+ * own: the currency field's `DISTINCT_COUNT` and `ANY`, plus, where it may
+ * be empty (`checkMissing`), a `COUNT` of records holding an amount and no
+ * currency (`missingCurrencyFilter`), each carrying the metric's own
+ * condition.
  */
 export function compileCompanionMetrics(
   config: Pick<AnalysisViewConfig, 'metrics'>,
@@ -178,18 +188,20 @@ export function compileCompanionMetrics(
     const predicate = tree ? compileTree(tree) : undefined;
     const options = predicate === undefined ? {} : { filter: predicate };
     const currency = relativeName(companion.field, prefix);
-    const operands = companion.operands.map(name => relativeName(name, prefix));
-    return [
+    const told: AggregationMetric[] = [
       aggregation.distinctCount(
         aggregation.field(currency),
         companion.count,
         options,
       ),
       aggregation.any(currency, companion.code, options),
-      aggregation.count(companion.missing, {
-        filter: missingCurrencyFilter(operands, currency, predicate),
-      }),
     ];
+    if (!companion.checkMissing) return told;
+    const held = companion.nullableOperands.map(name =>
+      relativeName(name, prefix),
+    );
+    const missing = missingCurrencyFilter(held, currency, predicate);
+    return [...told, aggregation.count(companion.missing, { filter: missing })];
   });
 }
 

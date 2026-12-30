@@ -11,18 +11,13 @@
  * limitations under the License.
  */
 
-import {
-  SensitivityLevel,
-  sensitivityLevelOf,
-  type AggregationMetricType,
-} from '@ahoo-wang/wow-client/dsl';
+import type { AggregationMetricType } from '@ahoo-wang/wow-client/dsl';
 import {
   DERIVED_FORMAT_STYLES,
   MAX_DERIVED_DECIMALS,
   dateDiffUnitsOf,
   isFieldlessKind,
   isValueMetric,
-  isWithheldField,
   type AnalysisMetric,
   type AnalysisViewConfig,
   type DataViewDefinition,
@@ -52,6 +47,7 @@ import {
   budgetedDerivedIssues,
   budgetedExpressionIssues,
 } from './expressions.js';
+import { allowsMetricFilterField } from './metricFilterField.js';
 import { queryFilterIssues } from './queryFilter.js';
 import { displayNameIssues } from './validateAliases.js';
 import {
@@ -70,46 +66,6 @@ const BUDGET_CODES: ReadonlySet<string> = new Set([
   'filter.tree.too-deep',
   'filter.tree.too-many-nodes',
 ]);
-
-/**
- * Whether a scalar, non-fieldless field in `scope.fields` may appear in a
- * metric's own condition.
- *
- * If the field has an entry in `scope.aggregations`, `inMetricFilter !== false`
- * decides. If `narrowDefinition` dropped the field's aggregation entry
- * (`capability.analysis.field-unavailable` in `definition.narrowing.findings`),
- * it is refused (#9910) so narrowing cannot accidentally widen a field whose
- * `inMetricFilter: false` entry was removed. Otherwise, any non-sensitive
- * filterable scalar field in `scope.fields` is admitted.
- */
-export function allowsMetricFilterField(
-  definition: Pick<DataViewDefinition, 'narrowing'> | undefined,
-  scope: Pick<AnalysisScope, 'aggregations' | 'fields'>,
-  field: string,
-): boolean {
-  const entry = scope.aggregations.get(field);
-  if (entry !== undefined) return entry.inMetricFilter !== false;
-  if (
-    definition?.narrowing?.findings.some(
-      finding =>
-        finding.code === 'capability.analysis.field-unavailable' &&
-        finding.params?.field === field,
-    )
-  )
-    return false;
-  const declared = scope.fields.get(field);
-  const sensitivity = declared?.sensitivity;
-  if (sensitivity === undefined) return true;
-  if (sensitivity.comparable !== true) return false;
-  if (isWithheldField(declared)) {
-    return (
-      sensitivityLevelOf(sensitivity.level) === SensitivityLevel.DISPLAY &&
-      (sensitivity.aggregationFilterable === true ||
-        sensitivity.aggregatable === true)
-    );
-  }
-  return sensitivity.aggregatable !== false;
-}
 
 export function validateMetrics(
   config: AnalysisViewConfig,

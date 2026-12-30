@@ -68,7 +68,7 @@ interface BesideCompile {
  * condition weighs as the sum's does, so the filter nodes the source admits
  * (`nodes`) are room too: a question it answers is not refused for the
  * currency companions or record counts asked beside it. A companion whose
- * three metrics would exceed either the remaining filter-node budget or
+ * metrics would exceed either the remaining filter-node budget or
  * `maxMetrics` is omitted, and `currencyIssues` flags its metric unchecked. A
  * source that hides the groups of few records (`hidesGroups`) answers for
  * none that way: it leaves the group out, and a count would only take the

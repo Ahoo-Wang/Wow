@@ -122,8 +122,9 @@ export function currencyCompanionAliases(alias: string): {
  * What an aggregate's companions say about its currency: `count`, the
  * distinct count of the currency field over the records it read, `code`,
  * one of those currencies, and `missing`, the count of records holding an
- * amount and no currency. Asked beside a sum of money whose currency each
- * record holds (the analysis's `currencyCompanions`, the record totals'
+ * amount and no currency — absent, so none, where the currency field is
+ * never empty. Asked beside a sum of money whose currency each record holds
+ * (the analysis's `currencyCompanions`, the record totals'
  * `summaryCurrency`).
  *
  * Follows `mixed > unknown > one` as `currencyOfRows` does: more than one

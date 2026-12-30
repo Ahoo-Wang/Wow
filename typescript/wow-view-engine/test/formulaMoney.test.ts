@@ -18,19 +18,28 @@ import {
   AggregationFunction,
   AggregationGroupType,
   AggregationMetricType,
+  FilterOperator,
+  aggregation,
+  filter,
 } from '@ahoo-wang/wow-client/dsl';
 import {
   builtinFieldKindRegistry,
+  compileAnalysis,
   projectAnalysis,
+  type AnalysisCapability,
+  type AnalysisExpression,
+  type AnalysisMetric,
   type AnalysisViewConfig,
   type DataViewDefinition,
 } from '../src/index.js';
+import { rowCurrency } from '../src/analysis/columns.js';
 import {
   companionAliases,
   currencyCompanions,
   currencyIssues,
 } from '../src/analysis/currency.js';
 import { analysisConfig, ordersDefinition } from './fixtures.js';
+import { analysisContext } from './fixtures/analysis.js';
 
 function multiCurrencyDefinition(): DataViewDefinition {
   const base = ordersDefinition();
@@ -262,4 +271,236 @@ describe('formula money expressions in currency checking (BI-02)', () => {
     expect(companions).toEqual([]);
     expect(unchecked).toEqual([]);
   });
+});
+
+/**
+ * What a source offers on the fields of money decides which companions it can
+ * be asked: PostgreSQL and ClickHouse refuse the whole query when a condition
+ * tests a `NOT NULL` column for null, and a source that hides the groups of
+ * few records drops each group a counted condition holds too few of.
+ */
+describe('the companions a source can answer', () => {
+  const NULLABLE = [
+    FilterOperator.EQ,
+    FilterOperator.IS_NULL,
+    FilterOperator.IS_NOT_NULL,
+  ];
+  const NOT_NULL = [FilterOperator.EQ, FilterOperator.GT, FilterOperator.LT];
+
+  /** The definition above, as a source with these offers narrows it. */
+  function offering({
+    operators = {},
+    outOfFilters = [],
+    ...policy
+  }: {
+    operators?: Record<string, FilterOperator[]>;
+    /** Fields that no metric's condition may name. */
+    outOfFilters?: string[];
+  } & Partial<AnalysisCapability>): DataViewDefinition {
+    const base = multiCurrencyDefinition();
+    return {
+      ...base,
+      fields: base.fields.map(entry =>
+        entry.name in operators
+          ? { ...entry, operators: operators[entry.name] }
+          : entry,
+      ),
+      analysis: {
+        ...base.analysis!,
+        ...policy,
+        fields: base.analysis!.fields.map(entry =>
+          outOfFilters.includes(entry.field)
+            ? { ...entry, inMetricFilter: false }
+            : entry,
+        ),
+      },
+    };
+  }
+
+  const field = (name: string): AnalysisExpression => ({
+    type: AggregationExpressionType.FIELD,
+    field: name,
+  });
+  const sum = (
+    alias: string,
+    expression: AnalysisExpression,
+  ): AnalysisMetric => ({
+    type: AggregationMetricType.NUMERIC,
+    alias,
+    function: AggregationFunction.SUM,
+    expression,
+  });
+  const PLAIN = sum('m', field('price'));
+  const FORMULA = sum('m', {
+    type: AggregationExpressionType.BINARY,
+    operator: AggregationExpressionOperator.MULTIPLY,
+    left: field('price'),
+    right: field('qty'),
+  });
+  const KINDS: [string, AnalysisMetric][] = [
+    ['a plain amount', PLAIN],
+    ['a formula', FORMULA],
+  ];
+
+  const over = (...metrics: AnalysisMetric[]): AnalysisViewConfig =>
+    analysisConfig({ metrics: metrics as AnalysisViewConfig['metrics'] });
+  const asked = (def: DataViewDefinition, config: AnalysisViewConfig) =>
+    compileAnalysis(def, config, {
+      kinds: builtinFieldKindRegistry,
+      context: analysisContext,
+    }).metrics;
+  const aliases = (def: DataViewDefinition, config: AnalysisViewConfig) =>
+    asked(def, config).map(metric => metric.alias);
+  const missingOf = (def: DataViewDefinition, metric: AnalysisMetric) =>
+    asked(def, over(metric)).find(
+      one => one.alias === companionAliases('m').missing,
+    );
+
+  /** Nothing is asked beside `m`, and a reader is told so. */
+  function expectUnchecked(def: DataViewDefinition, metric: AnalysisMetric) {
+    const config = over(metric);
+    expect(currencyCompanions(def, config)).toEqual({
+      companions: [],
+      unchecked: ['m'],
+    });
+    expect(aliases(def, config)).toEqual(['m']);
+    expect(currencyIssues(def, config, [{ m: 5 }])).toEqual([
+      expect.objectContaining({
+        code: 'analysis.metric.currency-unchecked',
+        severity: 'warning',
+        params: { metric: 'm', field: 'currency', currencyField: 'currency' },
+      }),
+    ]);
+  }
+
+  it('tests no operand for null that never is', () => {
+    const def = offering({
+      operators: { price: NULLABLE, currency: NULLABLE, qty: NOT_NULL },
+      // The condition does not name it, so whether it might is not asked.
+      outOfFilters: ['qty'],
+    });
+    expect(missingOf(def, FORMULA)).toEqual(
+      aggregation.count('m__currencyMissing', {
+        filter: filter.and([
+          filter.isNotNull('price'),
+          filter.isNull('currency'),
+        ]),
+      }),
+    );
+  });
+
+  it('tests the currency alone where no operand can be null', () => {
+    const def = offering({ operators: { price: NOT_NULL, qty: NOT_NULL } });
+    expect(missingOf(def, FORMULA)).toEqual(
+      aggregation.count('m__currencyMissing', {
+        filter: filter.isNull('currency'),
+      }),
+    );
+    const conditioned = {
+      ...FORMULA,
+      filter: {
+        op: 'and',
+        children: [
+          { field: 'warehouse', operator: FilterOperator.EQ, value: 'A' },
+        ],
+      },
+    } as AnalysisMetric;
+    expect(missingOf(def, conditioned)).toEqual(
+      aggregation.count('m__currencyMissing', {
+        filter: filter.and([
+          filter.isNull('currency'),
+          filter.eq('warehouse', 'A'),
+        ]),
+      }),
+    );
+  });
+
+  it.each(KINDS)(
+    'counts no missing currency beside %s whose currency is never null',
+    (_, metric) => {
+      // Nor does it need a count, or a condition on the currency.
+      const def = offering({
+        operators: { currency: NOT_NULL },
+        outOfFilters: ['currency'],
+        count: false,
+      });
+      const config = over(metric);
+      expect(aliases(def, config)).toEqual([
+        'm',
+        'm__currencies',
+        'm__currency',
+      ]);
+      const rows = [
+        { warehouse: 'A', m: 7, m__currencies: 2, m__currency: 'USD' },
+        { warehouse: 'B', m: 5, m__currencies: 1, m__currency: 'EUR' },
+      ];
+      const view = projectAnalysis(def, config, rows);
+      expect(view.rows.map(row => row.m)).toEqual([null, 5]);
+      const column = view.columns.find(one => one.alias === 'm')!;
+      expect(column.currency?.writes).toBe(true);
+      expect(rowCurrency(view.rows[1]!, column)).toEqual({
+        type: 'one',
+        code: 'EUR',
+      });
+      expect(currencyIssues(def, config, rows).map(one => one.code)).toEqual([
+        'analysis.result.mixed-currency',
+      ]);
+    },
+  );
+
+  it.each<[number, string[], string[]]>([
+    [7, ['m', 'cost'], []],
+    [6, ['m'], ['cost']],
+    [4, ['m'], ['cost']],
+    [3, [], ['m', 'cost']],
+  ])(
+    'of %i metrics, takes two for a currency that is never null and three for one that may be',
+    (maxMetrics, told, unchecked) => {
+      const def = offering({
+        operators: { currency: NOT_NULL },
+        limits: { maxMetrics },
+      });
+      const config = over(FORMULA, sum('cost', field('foreignCost')));
+      const found = currencyCompanions(def, config);
+      expect(found.companions.map(one => one.metric)).toEqual(told);
+      expect(found.unchecked).toEqual(unchecked);
+      const beside = told.reduce(
+        (slots, alias) => slots + (alias === 'm' ? 2 : 3),
+        0,
+      );
+      expect(asked(def, config)).toHaveLength(2 + beside);
+    },
+  );
+
+  it.each(KINDS)(
+    'leaves %s unchecked where no condition may name what may be null',
+    (_, metric) => {
+      expectUnchecked(offering({ outOfFilters: ['currency'] }), metric);
+      expectUnchecked(offering({ outOfFilters: ['price'] }), metric);
+      // No operator at all does not say that every record holds one.
+      expectUnchecked(offering({ operators: { currency: [] } }), metric);
+    },
+  );
+
+  it('leaves a formula unchecked over any one such operand', () => {
+    expectUnchecked(offering({ outOfFilters: ['qty'] }), FORMULA);
+  });
+
+  it.each(KINDS)(
+    'counts no missing currency beside %s over a source that hides small groups',
+    (_, metric) => {
+      const hiding = (currency?: FilterOperator[]) =>
+        offering({
+          hidesGroups: true,
+          operators: currency ? { currency } : {},
+        });
+      expectUnchecked(hiding(), metric);
+      expectUnchecked(hiding(NULLABLE), metric);
+      expect(aliases(hiding(NOT_NULL), over(metric))).toEqual([
+        'm',
+        'm__currencies',
+        'm__currency',
+      ]);
+    },
+  );
 });

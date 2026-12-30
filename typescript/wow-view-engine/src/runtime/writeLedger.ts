@@ -26,6 +26,7 @@ import {
   LedgerFeed,
   type SettledWriteOutcome,
 } from './ledgerFeed.js';
+import { readFor } from './lifetime.js';
 import { newRequestId } from './requestId.js';
 import type { ViewStore, WriteOptions } from '../store/ViewStore.js';
 import type { ManagedViewRuntime, ViewRuntime } from './viewRuntimeTypes.js';
@@ -355,10 +356,7 @@ export class WriteLedger {
     const { calls } = this;
 
     try {
-      if (before) {
-        await before();
-        this.requireCalling(calls);
-      }
+      if (before) await readFor(() => this.requireCalling(calls), before());
       if (resolves !== undefined) {
         if (!this.writes.has(resolves))
           throw new ViewCommandError(issue('view.write.not-pending', []));

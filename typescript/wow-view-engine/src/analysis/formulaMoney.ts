@@ -18,11 +18,16 @@ import {
   type AggregationExpressionOperatorName,
   type AnalysisExpression,
   type AnalysisMetric,
+  type DataViewDefinition,
   type FieldDefinition,
+  type FilterOperatorName,
   AggregationExpressionOperators,
   AggregationExpressionTypes,
   AggregationMetricTypes,
+  FilterOperators,
 } from '../model/index.js';
+import type { AnalysisScope } from './capability.js';
+import { allowsMetricFilterField } from './metricFilterField.js';
 
 /**
  * What a metric's number has to do with money whose currency each record
@@ -112,6 +117,52 @@ export function rowMoneyOf(
     power: crossed ? 0 : high === 1 ? low : high,
     crossed,
   };
+}
+
+/** How the records holding an amount and no currency are told of a metric. */
+export interface MissingCurrencyCheck {
+  /** Whether they are counted: not where every record holds a currency. */
+  readonly checkMissing: boolean;
+  /** The operands a record may lack, which that count asks to be held. */
+  readonly nullableOperands: readonly string[];
+}
+
+/**
+ * How to tell the records that hold an amount of `money` and no currency, or
+ * `null` where the source cannot: they are counted by a metric with a
+ * condition of its own, on the currency field and the operands.
+ *
+ * A source offers `IS_NULL` and `IS_NOT_NULL` only on a field that may be
+ * empty, and refuses a query that asks them of another, such as a `NOT NULL`
+ * column. So a currency that is never empty needs no count, and an operand
+ * that never is, no condition. A currency field that offers no operator at
+ * all takes no condition, which says nothing of whether it may be empty. A
+ * source that hides the groups of few records (`hidesGroups`) judges the
+ * records behind every metric's condition, and would hide each group whose
+ * amounts all have a currency.
+ */
+export function missingCurrencyCheck(
+  definition: DataViewDefinition,
+  scope: Pick<AnalysisScope, 'aggregations' | 'fields'>,
+  { operands, currencies: [currency] }: RowMoney,
+): MissingCurrencyCheck | null {
+  const operatorsOf = (name: string) => scope.fields.get(name)?.operators;
+  // Left out, a field takes its kind's operators, these two among them.
+  const offers = (name: string, operator: FilterOperatorName) =>
+    operatorsOf(name)?.includes(operator) ?? true;
+  if (operatorsOf(currency)?.length === 0) return null;
+  if (!offers(currency, FilterOperators.IS_NULL))
+    return { checkMissing: false, nullableOperands: [] };
+  const { analysis } = definition;
+  if (analysis?.count !== true || analysis.hidesGroups === true) return null;
+  const nullableOperands = operands.filter(name =>
+    offers(name, FilterOperators.IS_NOT_NULL),
+  );
+  return [currency, ...nullableOperands].every(name =>
+    allowsMetricFilterField(definition, scope, name),
+  )
+    ? { checkMissing: true, nullableOperands }
+    : null;
 }
 
 /**

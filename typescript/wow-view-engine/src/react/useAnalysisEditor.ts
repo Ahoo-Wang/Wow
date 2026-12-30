@@ -58,7 +58,7 @@ import {
   type AnalysisScope,
   type HavingRow,
 } from '../analysis/index.js';
-import { allowsMetricFilterField } from '../analysis/validateMetrics.js';
+import { allowsMetricFilterField } from '../analysis/metricFilterField.js';
 import { isFieldlessKind } from '../model/index.js';
 import {
   questionEditing,
