@@ -25,15 +25,6 @@ import kotlin.coroutines.cancellation.CancellationException
 private val logger = KotlinLogging.logger {}
 
 /**
- * Carries the underlying domain handler class across an internal kernel wrapper (such as [LifecycleOverride]), so
- * [ThrownRejections] still attributes a thrown `IllegalArgumentException` to the domain's own code rather than the
- * kernel's wrapper.
- */
-internal interface OriginCarrier {
-    val originClass: Class<*>
-}
-
-/**
  * Which exceptions a decide function or after hook throws are refusals of the command rather than failures of its
  * handling, each answered as the rejection it stands for, exactly as a returned one:
  *
@@ -163,9 +154,6 @@ internal object ThrownRejections {
 
     /** Synthetic stack-frame prefix inserted by `kotlinx.coroutines` stack-trace recovery (#8850). */
     private const val COROUTINE_FRAME_PREFIX = "_COROUTINE."
-
-    /** The underlying domain handler class of [handler], unwrapping any internal [OriginCarrier]. */
-    fun originClassOf(handler: Any): Class<*> = (handler as? OriginCarrier)?.originClass ?: handler.javaClass
 
     /**
      * The rejection [thrown] stands for when raised by a decide function or after hook whose [handlerClass],

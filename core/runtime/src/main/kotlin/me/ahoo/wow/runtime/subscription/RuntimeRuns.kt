@@ -57,7 +57,7 @@ internal class Running(
      */
     val restarting = ConcurrentHashMap<Int, PartitionRestart>()
 
-    /** Per partition, the subscriptions that had read it when the runtime started ([WorkerStarts.joinedSubscriptions]). */
+    /** Per partition, the subscriptions that had read it when the runtime started ([joinedIn]). */
     var joined: Map<Int, Set<String>> = emptyMap()
 
     /**

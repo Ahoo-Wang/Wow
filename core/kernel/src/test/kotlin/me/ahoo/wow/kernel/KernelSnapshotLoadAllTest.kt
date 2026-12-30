@@ -31,8 +31,10 @@ import org.junit.jupiter.api.Test
 import kotlin.time.Duration.Companion.seconds
 
 /**
- * The cache-miss loads of several snapshots ([TolerantSnapshots.loadAll], #8687): one call under the load's timeout; a
- * call that times out, fails or is skipped is no snapshot for each ref, counted for each as its own load would be.
+ * The cache-miss loads of several snapshots ([TolerantSnapshots.loadAll], #8687): the port's default over
+ * [TolerantSnapshots.load], so each distinct ref is loaded under the load's own timeout, and one that times out, fails
+ * or is skipped is no snapshot, counted as a load of that ref alone is. The store's own `loadAll` is never called, which
+ * would go past all of them.
  */
 class KernelSnapshotLoadAllTest {
     private val refs = listOf("a", "b", "a").map { cartModel.type.ref("tenant", it) }
@@ -52,41 +54,60 @@ class KernelSnapshotLoadAllTest {
             options = KernelOptions(snapshotLoadTimeout = 2.seconds),
         ).tolerant(store) { null }
 
-    private fun throwing(failure: Exception) = object : SnapshotStore by InMemorySnapshotStore() {
-        override suspend fun loadAll(refs: Collection<AggregateRef>): Map<AggregateRef, SnapshotRecord> = throw failure
+    /** A store whose single loads answer as [answer] does, and whose own `loadAll` no tolerant load may reach. */
+    private fun loading(
+        backing: SnapshotStore = InMemorySnapshotStore(),
+        answer: suspend (AggregateRef) -> SnapshotRecord?,
+    ) = object : SnapshotStore by backing {
+        override suspend fun load(ref: AggregateRef): SnapshotRecord? = answer(ref)
+
+        override suspend fun loadAll(refs: Collection<AggregateRef>): Map<AggregateRef, SnapshotRecord> =
+            throw AssertionError("The store's loadAll goes past the tolerant load.")
     }
 
     @Test
-    fun `a call with no answer within the timeout should be no snapshots, each ref counted as timed out`() = runTest {
-        val hanging = object : SnapshotStore by InMemorySnapshotStore() {
-            override suspend fun loadAll(refs: Collection<AggregateRef>): Map<AggregateRef, SnapshotRecord> =
-                awaitCancellation()
+    fun `loads with no answer within the timeout should be no snapshots, each distinct ref timed out on its own`() =
+        runTest {
+            tolerant(loading { awaitCancellation() }).loadAll(refs).assert().isEmpty()
+            currentTime.assert().isEqualTo(4_000L)
+            fallbacks.map { it.reason }.assert().containsExactly(TIMED_OUT, TIMED_OUT)
         }
-        tolerant(hanging).loadAll(refs).assert().isEmpty()
-        currentTime.assert().isEqualTo(2_000L)
-        fallbacks.map { it.reason }.assert().containsExactly(TIMED_OUT, TIMED_OUT)
-    }
 
     @Test
-    fun `a call that fails should be no snapshots, each ref counted as failed`() = runTest {
-        tolerant(throwing(IllegalStateException("store down"))).loadAll(refs).assert().isEmpty()
+    fun `loads that fail should be no snapshots, each distinct ref counted as failed`() = runTest {
+        tolerant(loading { throw IllegalStateException("store down") }).loadAll(refs).assert().isEmpty()
         fallbacks.map { it.reason }.assert().containsExactly(FAILED, FAILED)
     }
 
     @Test
-    fun `a call the store's gate skipped should be no snapshots at once, each ref counted as skipped`() = runTest {
-        tolerant(throwing(SnapshotLoadSkippedException("the store does not answer lately"))).loadAll(refs)
-            .assert().isEmpty()
-        currentTime.assert().isZero()
-        fallbacks.map { it.reason }.assert().containsExactly(SKIPPED, SKIPPED)
-    }
+    fun `loads the store's gate skipped should be no snapshots at once, each distinct ref counted as skipped`() =
+        runTest {
+            tolerant(loading { throw SnapshotLoadSkippedException("the store does not answer lately") }).loadAll(refs)
+                .assert().isEmpty()
+            currentTime.assert().isZero()
+            fallbacks.map { it.reason }.assert().containsExactly(SKIPPED, SKIPPED)
+        }
 
     @Test
-    fun `a call that answers should be the store's answer, nothing counted`() = runTest {
+    fun `loads that answer should be the store's answers, nothing counted, one that fails left out alone`() = runTest {
         val store = InMemorySnapshotStore()
         val snapshot = SnapshotRecord(refs[0], 1, "f", "{}", firstEventTime = 0, lastEventTime = 0)
         store.save(snapshot)
-        tolerant(store).loadAll(refs).assert().isEqualTo(mapOf(refs[0] to snapshot))
+        tolerant(loading(store, store::load)).loadAll(refs).assert().isEqualTo(mapOf(refs[0] to snapshot))
         fallbacks.assert().isEmpty()
+
+        val partly = loading(store) { ref -> if (ref == refs[1]) error("store down") else store.load(ref) }
+        tolerant(partly).loadAll(refs).assert().isEqualTo(mapOf(refs[0] to snapshot))
+        fallbacks.map { it.reason }.assert().containsExactly(FAILED)
+    }
+
+    @Test
+    fun `saves and rebuilds should be the store's own`() = runTest {
+        val store = InMemorySnapshotStore()
+        val tolerant = tolerant(store)
+        val snapshot = SnapshotRecord(refs[0], 1, "f", "{}", firstEventTime = 0, lastEventTime = 0)
+        tolerant.save(snapshot)
+        store.load(refs[0]).assert().isEqualTo(snapshot)
+        (tolerant.rebuilds === store.rebuilds).assert().isTrue()
     }
 }

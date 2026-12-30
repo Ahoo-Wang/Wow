@@ -14,12 +14,10 @@
 package me.ahoo.wow.runtime.subscription
 
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import me.ahoo.wow.spi.Fatals
-import java.util.concurrent.CopyOnWriteArrayList
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 
@@ -50,20 +48,6 @@ internal class PartitionOpening(
     /** Re-checks the stored checkpoints of the workers given, none of which reads yet, for those on their first read. */
     val syncFirstReads: (suspend (List<SubscriptionWorker>) -> Unit)? = null,
 )
-
-/**
- * The workers a partition [started] further behind the source's head, [target], than [SMALL_BACKLOG], and those added
- * as far behind meanwhile: all of them wait for one catch-up permit, until [begun], and [tracked] (the store-bound
- * among them, or sinks alone when no store-bound exists) hold the permit until each caught up (#7953).
- */
-internal class CatchUpCohort(
-    val target: Long,
-    val started: List<SubscriptionWorker>,
-    initialTracked: List<SubscriptionWorker>,
-) {
-    val tracked = CopyOnWriteArrayList(initialTracked)
-    val begun = CompletableDeferred<Unit>()
-}
 
 /**
  * Prepares [worker]'s [me.ahoo.wow.spi.sink.PreparableSink] before it places its first checkpoint or takes any entry:

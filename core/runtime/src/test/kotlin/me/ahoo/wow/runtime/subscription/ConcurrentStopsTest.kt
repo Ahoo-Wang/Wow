@@ -212,13 +212,15 @@ class ConcurrentStopsTest {
     }
 
     @Test
-    fun `a subscription added while a partition stops is attached to the partitions still read, not to it`(): Unit =
+    fun `a subscription added after a stop is started in the partitions read again, not in one stopped before`(): Unit =
         stopsTest { runtime ->
             runtime.startDraining(listOf(0, 1))
             val stopping = launch { runtime.stopPartition(0) }
             runCurrent()
-            runtime.add(subscription("late"))
+            runtime.stop()
             stopping.join()
+            runtime.add(subscription("late"))
+            runtime.start(setOf(1))
 
             runtime.positions().filter { it.subscription == "late" }.map { it.partition }.assert().containsExactly(1)
             checkpoints.savedOf("late", 0).assert().isNull()

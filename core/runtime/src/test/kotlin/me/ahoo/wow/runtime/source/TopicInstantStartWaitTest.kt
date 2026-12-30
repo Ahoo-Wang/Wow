@@ -602,7 +602,7 @@ class TopicInstantStartWaitTest {
         }
 
     @Test
-    fun `a subscription added at runtime starting at an instant moves with retention while waiting for a permit`():
+    fun `a subscription added later starting at an instant moves with retention while waiting for a permit`():
         Unit = runBlocking {
         val total = SMALL_BACKLOG + 20
         send(Read.STREAM, total)
@@ -617,7 +617,7 @@ class TopicInstantStartWaitTest {
             }
         }
 
-        // Start with an END subscription so the partition is already open without taking the permit.
+        // Beside a subscription at the end, which opens the partition without taking the permit.
         val runtime = start(
             Read.STREAM,
             subscriptions = listOf(subscription(NAME, StartFrom.END)),
@@ -627,8 +627,12 @@ class TopicInstantStartWaitTest {
         )
         eventually { checkpoint(NAME) == total.toLong() }
 
+        runtime.stop()
         runtime.add(subscription(ADDED, StartFrom.END))
-        eventually { checkpoint(ADDED) == 3L && headCalls.get() >= 2 }
+        val before = headCalls.get()
+        runtime.start(setOf(0))
+        // The partition's head as it opens, then the one its search waits for the permit behind.
+        eventually { checkpoint(ADDED) == 3L && headCalls.get() >= before + 2 }
 
         topics.retain(TOPIC, 0, 10)
         permits.release()

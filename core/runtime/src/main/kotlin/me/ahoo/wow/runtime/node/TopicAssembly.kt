@@ -127,6 +127,7 @@ internal class TopicAssembly(private val wiring: NodeWiring, private val manifes
                 startSearches = wiring.startSearches,
                 fatals = wiring.fatals,
                 timeSource = wiring.timeSource,
+                onResolved = wiring.onResolved,
             )
         }
     }
@@ -188,6 +189,7 @@ internal class TopicAssembly(private val wiring: NodeWiring, private val manifes
                 fatals = wiring.fatals,
                 requireValidPartitions = false,
                 timeSource = wiring.timeSource,
+                onResolved = wiring.onResolved,
             )
         }.toMap()
     }

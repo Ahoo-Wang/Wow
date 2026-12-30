@@ -30,9 +30,7 @@ import me.ahoo.wow.runtime.store.StoreLayout
 import me.ahoo.wow.runtime.wait.SubscriptionDirectory
 import me.ahoo.wow.spi.log.EventRecord
 import me.ahoo.wow.spi.log.EventStreamRecord
-import me.ahoo.wow.spi.snapshot.SnapshotFill.BACKFILL
 import me.ahoo.wow.spi.snapshot.SnapshotRecord
-import me.ahoo.wow.spi.snapshot.SnapshotTable
 import me.ahoo.wow.spi.store.Opened
 import me.ahoo.wow.spi.store.Store
 import me.ahoo.wow.spi.store.StoreConfig
@@ -111,27 +109,14 @@ class SnapshotTargetsTest {
     }
 
     @Test
-    fun `the router hands every operation to the store of the type`(): Unit = runBlocking {
+    fun `the router saves to and loads from the store of the type`(): Unit = runBlocking {
         val router = SnapshotStoreRouter(a, mapOf(order to b))
         SnapshotStoreRouter.of(a, mapOf(order to a)).assert().isSameAs(a)
         val saved = snapshot(order, "o", 2)
         router.save(saved).written.assert().isTrue()
         router.load(saved.ref).assert().isEqualTo(saved)
-        router.rebuilds.rewrite(saved.copyWith(state = """{"x":1}"""), saved.tag).assert().isTrue()
-        router.rebuilds.markStale(saved.ref).assert().isTrue()
-        router.rebuilds.pending(order, 1, limit = 10).map { it.ref }.assert().containsExactly(saved.ref)
-        router.rebuilds.prepare(order)
-        val initial = SnapshotTable.of(2, rebuilding = false, backfilled = false, fill = BACKFILL)
-        router.rebuilds.replace(order, null, initial).assert().isTrue()
-        router.rebuilds.table(order).assert().isEqualTo(b.table(order))
-        val filled = initial.filled()
-        router.rebuilds.replace(order, initial, filled).assert().isTrue()
-        val renewed = filled.renewed(3)
-        router.rebuilds.replace(order, filled, renewed).assert().isTrue()
-        val filledAgain = renewed.filled()
-        router.rebuilds.replace(order, renewed, filledAgain).assert().isTrue()
-        router.rebuilds.table(order).assert().isEqualTo(filledAgain)
-        a.table(order).assert().isNull()
+        b.load(saved.ref).assert().isEqualTo(saved)
+        a.load(saved.ref).assert().isNull()
         router.save(snapshot(cart, "c")).written.assert().isTrue()
         a.load(cart.ref("tenant", "c")).assert().isNotNull()
     }

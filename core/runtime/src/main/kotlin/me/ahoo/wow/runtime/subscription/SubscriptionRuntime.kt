@@ -117,6 +117,8 @@ class SubscriptionRuntime internal constructor(
      * only in the store's crash-life their partition started under. Null where they cover none.
      */
     private val covering: CoveringCheckpoints? = null,
+    /** Told of each entry a retry resolved, of which the [notifier] does not hear: the node's ledger publisher. */
+    private val onResolved: suspend (ParkedAggregate) -> Unit = {},
 ) : SubscriptionDirectory, SubscriptionPauses {
     /** The runtime of a context's own [log]; the internal constructor takes any source, a topic's among them. */
     constructor(
@@ -138,6 +140,7 @@ class SubscriptionRuntime internal constructor(
         fatals: NodeFatals = NodeFatals.NONE,
         covering: CoveringCheckpoints? = null,
         shown: CheckpointGroup = group,
+        onResolved: suspend (ParkedAggregate) -> Unit = {},
     ) : this(
         group,
         LogSource(log),
@@ -157,6 +160,7 @@ class SubscriptionRuntime internal constructor(
         startSearches = startSearches,
         fatals = fatals,
         covering = covering,
+        onResolved = onResolved,
     )
 
     private val lifecycle = Mutex()
@@ -312,10 +316,10 @@ class SubscriptionRuntime internal constructor(
                 if (current.partitions.containsKey(partition) || !wanted(current)) {
                     return@withLock
                 }
-                // A subscription added meanwhile, or a runtime started again, reads its start here.
-                val known = if (current === run) starts else emptyMap()
-                val missing = subscriptions.values.filter { it.name !in known }
-                open(current, partition, known + workerStarts.startsIn(current, missing, partition), life, reads)
+                // A runtime started again meanwhile, perhaps with other subscriptions, reads its starts here.
+                val known =
+                    if (current === run) starts else workerStarts.startsIn(current, subscriptions.values, partition)
+                open(current, partition, known, life, reads)
             }
         } finally {
             run.starting.remove(partition, begun)
@@ -384,25 +388,10 @@ class SubscriptionRuntime internal constructor(
         part.runner.start(workers, workerStarts.opening(run, part, workers, starts))
     }
 
-    /**
-     * Registers [subscription]. On a running runtime it starts at once in every partition: it catches up from its
-     * checkpoint (or as [Subscription.startFrom] says) on its own read, then joins the shared tail.
-     */
+    /** Registers [subscription], which the next [start] reads for; a running runtime refuses it. */
     suspend fun add(subscription: Subscription): Unit = lifecycle.withLock {
+        check(running == null) { "Subscription group ${shown().display} is already running." }
         register(subscription)
-        val run = running ?: return@withLock
-        val starts = try {
-            workerStarts.startsFor(subscription, run)
-        } catch (@Suppress("TooGenericExceptionCaught") failure: Throwable) {
-            subscriptions.remove(subscription.name)
-            directory.remove(subscription.name)
-            subscription.memberNames.forEach { memberToSubscription.remove(it, subscription.name) }
-            throw failure
-        }
-        run.partitions.values.forEach { part ->
-            val start = starts.getValue(part.partition)
-            workerStarts.attach(run, part, worker(run, part, start), start)
-        }
     }
 
     /**
@@ -614,6 +603,7 @@ class SubscriptionRuntime internal constructor(
             marks = marks,
             life = part.life,
             firstRead = start.firstRead,
+            onResolved = onResolved,
         ).also {
             part.take(it, start)
             run.workers[subscription.name to partition] = it

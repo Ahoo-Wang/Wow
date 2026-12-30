@@ -50,8 +50,8 @@ import kotlin.time.Duration.Companion.milliseconds
 /**
  * A subscription starts at the first checkpoint that stands once it was stored ([CheckpointStore.begin]), not at the
  * one its start asked for (#10764): another owner, or an earlier try whose answer was lost, may have stored it first,
- * and handled or parked entries since. Of each of the three ways a first checkpoint is stored: as a partition starts,
- * before it is read when the source could not tell the start earlier, and for a subscription added while it is read.
+ * and handled or parked entries since. Of both ways a first checkpoint is stored: as a partition starts, and before it
+ * is read when the source could not tell the start earlier.
  */
 class StandingFirstCheckpointTest {
     private val group = testGroup("topic:wow.shop.cart.state")
@@ -245,34 +245,37 @@ class StandingFirstCheckpointTest {
     }
 
     @Test
-    fun `an added subscription goes on from the checkpoint that stands, those of all its partitions stored at once`():
-        Unit = runBlocking {
-        feed += read + entry(4, "p", 2) + entry(5, "c", 1)
-        store.saveAll(group, PARTITIONS.map { Checkpoint.of("other", it, 0L) })
-        val runtime = runtime(Subscription("other", SubscriptionFilter("shop")) {})
-        runtime.start(PARTITIONS.toSet())
-        before = ::anotherOwnerRead
-        runtime.add(board())
+    fun `a subscription added before a restart goes on from the checkpoint that stands in each partition`(): Unit =
+        runBlocking {
+            feed += read + entry(4, "p", 2) + entry(5, "c", 1)
+            store.saveAll(group, PARTITIONS.map { Checkpoint.of("other", it, 0L) })
+            val runtime = runtime(Subscription("other", SubscriptionFilter("shop")) {})
+            runtime.start(PARTITIONS.toSet())
+            runtime.stop()
+            before = ::anotherOwnerRead
+            runtime.add(board())
+            runtime.start(PARTITIONS.toSet())
 
-        eventually { store.loadCheckpoint(group, BOARD, 0)?.position == 5L }
-        handled.assert().containsExactly(5L)
-        begun.single().assert().containsExactlyInAnyOrder(Checkpoint.of(BOARD, 0, 0L), Checkpoint.of(BOARD, 1, 0L))
-    }
+            eventually { store.loadCheckpoint(group, BOARD, 0)?.position == 5L }
+            handled.assert().containsExactly(5L)
+            begun.flatten().assert()
+                .containsExactlyInAnyOrder(Checkpoint.of(BOARD, 0, 0L), Checkpoint.of(BOARD, 1, 0L))
+        }
 
     @Test
-    fun `an added subscription whose first checkpoints cannot be stored is not attached, and can be added again`():
-        Unit = runBlocking {
+    fun `a start whose first checkpoints cannot be stored reads nothing, and can be made again`(): Unit = runBlocking {
         feed += read
         store.saveAll(group, PARTITIONS.map { Checkpoint.of("other", it, 0L) })
         val runtime = runtime(Subscription("other", SubscriptionFilter("shop")) {})
-        runtime.start(PARTITIONS.toSet())
+        runtime.add(board())
         before = { throw StorageUnavailableException("The checkpoint store is down.") }
 
-        assertThrownBy<StorageUnavailableException> { runBlocking { runtime.add(board()) } }
+        assertThrownBy<StorageUnavailableException> { runBlocking { runtime.start(PARTITIONS.toSet()) } }
         store.list(group, BOARD).assert().isEmpty()
-        runtime.positions().map { it.subscription }.assert().containsOnly("other")
+        runtime.isRunning.assert().isFalse()
+        handled.assert().isEmpty()
 
-        runtime.add(board())
+        runtime.start(PARTITIONS.toSet())
         eventually { store.loadCheckpoint(group, BOARD, 0)?.position == 3L }
         handled.assert().containsExactlyInAnyOrder(1L, 2L, 3L)
     }

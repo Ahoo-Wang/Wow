@@ -37,7 +37,6 @@ import me.ahoo.wow.runtime.cluster.LoopbackClusterChannel
 import me.ahoo.wow.runtime.sink.LostHistoryException
 import me.ahoo.wow.runtime.sink.PublishedSinks
 import me.ahoo.wow.runtime.snapshot.SnapshotPlacement
-import me.ahoo.wow.runtime.snapshot.SnapshotStoreRouter
 import me.ahoo.wow.runtime.snapshot.SnapshotTargets
 import me.ahoo.wow.runtime.subscription.eventually
 import me.ahoo.wow.spi.StorageUnavailableException
@@ -371,12 +370,10 @@ class RestoredSnapshotStoreTest {
             colocatedNode.start()
             colocatedNode.stop()
 
-            // 5) SnapshotStoreRouter delegates newest(type) to the matching store (lagging caught up o-2).
-            val otherStore = InMemorySnapshotStore()
-            val router = SnapshotStoreRouter.of(otherStore, mapOf(ORDER to snapshots))
-            (router.rebuilds.newest(ORDER) as SnapshotNewest.Found).snapshot.ref.assert()
+            // 5) The store's newest(type) is what lagging caught up, o-2, and none for a type it holds nothing of.
+            (snapshots.rebuilds.newest(ORDER) as SnapshotNewest.Found).snapshot.ref.assert()
                 .isEqualTo(ORDER.ref(TENANT, "o-2"))
-            router.rebuilds.newest(CART).assert().isEqualTo(SnapshotNewest.None)
+            snapshots.rebuilds.newest(CART).assert().isEqualTo(SnapshotNewest.None)
 
             // 6) InMemorySnapshotStore returns None once its table is marked removed.
             val table = SnapshotTable.of(revision = 1, fill = SnapshotFill.SUBSCRIPTION, removed = true)

@@ -347,7 +347,7 @@ class SnapshotShapeFreshnessTest {
         }
 
     @Test
-    fun `shape sampler options and router delegation hold`(): Unit = runBlocking {
+    fun `shape sampler options and the store's outdated shapes hold`(): Unit = runBlocking {
         val log = InMemoryEventLog(partitions = 1)
         val checkpoints = InMemoryCheckpointStore()
         val snapshots = InMemorySnapshotStore()
@@ -363,12 +363,8 @@ class SnapshotShapeFreshnessTest {
         me.ahoo.test.asserts.assertThrownBy<IllegalArgumentException> {
             ReadFreshnessSampler(node, shapeReadTimeout = 0.seconds)
         }
-        val router = me.ahoo.wow.runtime.snapshot.SnapshotStoreRouter(
-            default = InMemorySnapshotStore(),
-            stores = mapOf(itemType to snapshots),
-        )
-        router.rebuilds.outdated(itemType, v2Fp).assert().isTrue()
-        router.rebuilds.outdated(itemType, v1Fp).assert().isFalse()
+        snapshots.rebuilds.outdated(itemType, v2Fp).assert().isTrue()
+        snapshots.rebuilds.outdated(itemType, v1Fp).assert().isFalse()
     }
 
     @Test

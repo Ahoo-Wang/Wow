@@ -458,13 +458,6 @@ class KernelLogReadTimeoutTest {
                 "skip" -> throw SnapshotLoadSkippedException("skipped")
                 else -> throw IllegalStateException("down")
             }
-
-            override suspend fun loadAll(refs: Collection<AggregateRef>): Map<AggregateRef, SnapshotRecord> =
-                when (mode) {
-                    "timeout" -> awaitCancellation()
-                    "skip" -> throw SnapshotLoadSkippedException("skipped")
-                    else -> throw IllegalStateException("down")
-                }
         }
         val faultTolerant =
             kernel(backing, snapshots = failing, snapshotTimeout = 1.seconds).tolerant(failing) { cartModel }

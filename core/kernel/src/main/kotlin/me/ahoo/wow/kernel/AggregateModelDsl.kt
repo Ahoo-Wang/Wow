@@ -477,9 +477,9 @@ class AggregateModelBuilder<S : Any> internal constructor(
      * Adds the decide function of [commandType]. A decide function of a lifecycle command overrides the kernel's, to
      * add domain rules to it: it decides the command's own lifecycle event (`AggregateDeleted` for `DeleteAggregate`)
      * beside the aggregate's own events, `NoOp` or a rejection, and deciding another lifecycle event fails the command
-     * ([LifecycleOverride]). An override of `RestoreAggregate` is decided on a deleted aggregate as the kernel's is,
-     * so it takes no `onDeleted`. The schedule commands (`wow.schedule.*`) are the kernel's alone: a decide function
-     * schedules with `DecideScope.schedule`.
+     * ([UndeclaredEventException]). An override of `RestoreAggregate` is decided on a deleted aggregate as the kernel's
+     * is, so it takes no `onDeleted`. The schedule commands (`wow.schedule.*`) are the kernel's alone: a decide
+     * function schedules with `DecideScope.schedule`.
      */
     fun addDecider(commandType: Class<*>, name: String, decider: DecideFunction<S>) {
         requireAnnotatedName("command", commandType, name)
@@ -490,12 +490,7 @@ class AggregateModelBuilder<S : Any> internal constructor(
         require(commandType != RestoreAggregate::class.java || !decider.onDeleted) {
             "$type declares its RestoreAggregate onDeleted: it is decided on a deleted aggregate already."
         }
-        val guarded = if (commandType in KernelLifecycle.COMMANDS) {
-            LifecycleOverride.of(type, commandType, decider)
-        } else {
-            decider
-        }
-        require(deciders.putIfAbsent(commandType, guarded) == null) {
+        require(deciders.putIfAbsent(commandType, decider) == null) {
             "$type declares two decide functions for ${commandType.name}."
         }
         commandNames[commandType] = name

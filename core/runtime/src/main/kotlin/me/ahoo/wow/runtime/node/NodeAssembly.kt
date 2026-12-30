@@ -339,6 +339,7 @@ internal class NodeAssembly(
         queries,
         peerEvents,
         notifiers,
+        { ledgerPublisher?.resolvedAutomatic(it) },
         classification,
         inFlight,
         timerLoop,

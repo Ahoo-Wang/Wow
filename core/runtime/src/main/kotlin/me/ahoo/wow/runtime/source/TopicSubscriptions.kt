@@ -52,6 +52,7 @@ import me.ahoo.wow.runtime.subscription.retryForever
 import me.ahoo.wow.runtime.wait.SignalSender
 import me.ahoo.wow.runtime.withBoundedLock
 import me.ahoo.wow.spi.ledger.FailureLedger
+import me.ahoo.wow.spi.ledger.ParkedAggregate
 import me.ahoo.wow.spi.log.Partitioner
 import me.ahoo.wow.spi.observation.ObservedEvent.Fatal.Component
 import me.ahoo.wow.spi.observation.Observer
@@ -147,6 +148,8 @@ class TopicSubscriptions internal constructor(
     private val requireValidPartitions: Boolean = true,
     /** Measures partition ownership reconcile and fence durations; a test passes its virtual time (#8501). */
     private val timeSource: TimeSource = TimeSource.Monotonic,
+    /** Told of each entry a retry resolved, of which the [notifier] does not hear: the node's ledger publisher. */
+    private val onResolved: suspend (ParkedAggregate) -> Unit = {},
 ) : SubscriptionPauses {
     /**
      * The subscriptions of a topic of published state events, read as [TopicEntries]; the internal constructor takes
@@ -176,6 +179,7 @@ class TopicSubscriptions internal constructor(
         startSearches: Semaphore? = null,
         fatals: NodeFatals = NodeFatals.NONE,
         timeSource: TimeSource = TimeSource.Monotonic,
+        onResolved: suspend (ParkedAggregate) -> Unit = {},
     ) : this(
         service,
         topic,
@@ -201,6 +205,7 @@ class TopicSubscriptions internal constructor(
         startSearches,
         fatals,
         timeSource = timeSource,
+        onResolved = onResolved,
     )
 
     /** The lease group of the topic's partitions: `(service, "topic:<topic>")`. */
@@ -254,8 +259,14 @@ class TopicSubscriptions internal constructor(
 
     init {
         require(this.subscriptions.isNotEmpty()) { "Topic $topic has no subscription to read it." }
-        this.subscriptions.groupBy { it.name }.filterValues { it.size > 1 }.keys.forEach {
-            throw IllegalArgumentException("Topic $topic has two subscriptions named $it.")
+        this.subscriptions.groupBy { it.name }.forEach { (name, same) ->
+            require(same.size == 1) {
+                "Topic $topic has ${same.size} subscriptions named $name, of the contexts " +
+                    "${same.map { it.context }.distinct().sorted()}: a topic's checkpoints are kept by subscription " +
+                    "name, without the context, so they would share theirs. Put @Name on the newer handler function: " +
+                    "a renamed handler starts without its checkpoint. Do not put @Name on the class, which would " +
+                    "rename all its handlers."
+            }
         }
     }
 
@@ -403,6 +414,7 @@ class TopicSubscriptions internal constructor(
             startSearches = startSearches,
             fatals = fatals,
             earlierReaders = earlierReaders,
+            onResolved = onResolved,
         )
         val ownership = PartitionOwnership(
             group,

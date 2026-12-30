@@ -164,7 +164,7 @@ class SharedSagaTakeoverTest {
     }
 
     @Test
-    fun `dynamic add should take over former member checkpoints and refuse past-head checkpoints`(): Unit = runBlocking {
+    fun `an added shared saga should take former member checkpoints over unless past the head`(): Unit = runBlocking {
         val log = InMemoryEventLog(partitions = 1)
         val checkpoints = InMemoryCheckpointStore()
         val ledger = InMemoryFailureLedger()
@@ -175,6 +175,7 @@ class SharedSagaTakeoverTest {
         val runtime = SubscriptionRuntime(group, log, checkpoints, ledger, emptyList(), testOptions())
             .also { runtimes += it }
         runtime.start(setOf(0))
+        runtime.stop()
 
         val handledDynamic = CopyOnWriteArrayList<Long>()
         val dynamicShared = Subscription.saga(
@@ -187,8 +188,10 @@ class SharedSagaTakeoverTest {
             HandledEntry.NOTHING
         }
         runtime.add(dynamicShared)
+        runtime.start(setOf(0))
         eventually(3.seconds) { handledDynamic.size == 2 }
         handledDynamic.sorted().assert().containsExactly(2L, 3L)
+        runtime.stop()
 
         checkpoints.saveAll(group, listOf(Checkpoint.of("OrderSaga.futureA", 0, 99L)))
         val pastHeadShared = Subscription.saga(
@@ -197,7 +200,8 @@ class SharedSagaTakeoverTest {
             startFrom = StartFrom.END,
             memberNames = listOf("OrderSaga.futureA", "OrderSaga.futureB"),
         ) { HandledEntry.NOTHING }
-        assertThrownBy<CheckpointPastHeadException> { runBlocking { runtime.add(pastHeadShared) } }
-        runtime.stop()
+        runtime.add(pastHeadShared)
+        assertThrownBy<CheckpointPastHeadException> { runBlocking { runtime.start(setOf(0)) } }
+        runtime.isRunning.assert().isFalse()
     }
 }

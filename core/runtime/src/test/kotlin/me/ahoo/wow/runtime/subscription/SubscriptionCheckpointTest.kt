@@ -487,14 +487,16 @@ class SubscriptionCheckpointTest {
     }
 
     @Test
-    fun `a subscription added to a running runtime starts where the service joined the stream`(): Unit = runBlocking {
+    fun `a subscription added before a restart starts where the service joined the stream`(): Unit = runBlocking {
         repeat(3) { appender.append("old") }
         val first = Handled()
         val runtime = runtime(Subscription("first", SubscriptionFilter("shop"), StartFrom.JOIN) { first.record(it) })
         runtime.start(setOf(0))
         eventually { first.size == 3 }
+        runtime.stop()
         val later = Handled()
         runtime.add(Subscription("later", SubscriptionFilter("shop"), StartFrom.JOIN) { later.record(it) })
+        runtime.start(setOf(0))
         checkpoint("later").assert().isEqualTo(3L)
         appender.append("new")
         eventually { later.size == 1 && first.size == 4 }

@@ -72,7 +72,7 @@ class PartitionRestartsTest {
         covering = covering,
     )
 
-    private fun recording(name: String = "s") = Subscription(name, SubscriptionFilter("shop")) { handled.record(it) }
+    private fun recording() = Subscription("s", SubscriptionFilter("shop")) { handled.record(it) }
 
     /** Runs [body] on virtual time with [runtime], stopped whatever [body] came to. */
     private fun restartsTest(
@@ -208,24 +208,24 @@ class PartitionRestartsTest {
     fun `a partition stopped between its refusal and its restart is not told as one that starts again`(): Unit =
         restartsTest { runtime ->
             crashedPastCheckpoint(runtime)
-            // A subscription being added holds the lifecycle, the stop waits for it, and only then comes the refusal,
+            // A check of the checkpoints holds the lifecycle, the stop waits for it, and only then comes the refusal,
             // whose restart waits behind the stop: the mutex is fair.
-            val added = CompletableDeferred<Unit>()
-            covering.beforeCheckpoints = { added.await() }
-            val adding = launch { runtime.add(recording("late")) }
+            val listed = CompletableDeferred<Unit>()
+            covering.beforeCheckpoints = { listed.await() }
+            val checking = launch { runtime.checkCheckpoints() }
             runCurrent()
             val stopping = launch { runtime.stopPartition(0) }
             runCurrent()
             val lines = logged {
                 advanceTimeBy(TICK * 2)
                 covering.asked.last().assert().isEqualTo(Asked("life-1", setOf(0), saved = false))
-                adding.isCompleted.assert().isFalse()
+                checking.isCompleted.assert().isFalse()
                 covering.beforeCheckpoints = null
-                added.complete(Unit)
+                listed.complete(Unit)
                 stopping.join()
                 advanceTimeBy(TICK * 3)
             }
-            adding.isCompleted.assert().isTrue()
+            checking.isCompleted.assert().isTrue()
             lines.map { it.formattedMessage }.filter { RECOVERED in it }.assert().isEmpty()
             runtime.partitions.assert().isEmpty()
             covering.savedOf("s", 0).assert().isEqualTo(1)

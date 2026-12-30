@@ -53,6 +53,7 @@ import me.ahoo.wow.runtime.subscription.eventually
 import me.ahoo.wow.runtime.subscription.testGroup
 import me.ahoo.wow.runtime.subscription.testOptions
 import me.ahoo.wow.spi.StorageUnavailableException
+import me.ahoo.wow.spi.ledger.FailureLedger
 import me.ahoo.wow.spi.ledger.ParkedAggregate
 import me.ahoo.wow.spi.ledger.ParkedAggregates
 import me.ahoo.wow.spi.log.EventLog
@@ -65,6 +66,7 @@ import me.ahoo.wow.spi.transport.PartitionOffsets
 import org.junit.jupiter.api.Test
 import java.time.Clock
 import java.time.Instant
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
 import kotlin.time.Duration
@@ -583,6 +585,67 @@ class NodeSubscriptionHealthTest : NodeHealthFixtures() {
             } finally {
                 runtime.stop()
             }
+        }
+
+    @Test
+    fun `a subscription whose parked entries cannot be counted should be degraded with unread (#10656)`(): Unit =
+        runBlocking {
+            val failCount = AtomicBoolean(false)
+            val backingLedger = InMemoryFailureLedger()
+            val flakyLedger = object : FailureLedger by backingLedger {
+                override suspend fun count(subscription: SubscriptionId, max: Int): Int {
+                    if (failCount.get()) throw StorageUnavailableException("Ledger count failed.")
+                    return backingLedger.count(subscription, max)
+                }
+            }
+            val node = node(
+                subscriptions = {
+                    listOf(
+                        Subscription("Failing.onDeposit", SubscriptionFilter(BANK)) {
+                            error("broken")
+                        },
+                    )
+                },
+                backends = {
+                    ContextBackends(
+                        log = InMemoryEventLog(PARTITIONS),
+                        checkpoints = InMemoryCheckpointStore(),
+                        leases = leases,
+                        ledger = flakyLedger,
+                        snapshots = SnapshotTargets.single(InMemorySnapshotStore()),
+                    )
+                },
+            )
+            val options = HealthOptions(storeDownAfter = Duration.ZERO, parkedDegradedAt = 1)
+            val health = healthOf(node, options) { NodeHealth(node, it, options) }
+            node.start()
+            node.gateway.execute(deposit("a-1"))
+            eventually {
+                health.sample()
+                health.health().component(NodeHealth.SUBSCRIPTIONS)!!.components.single()
+                    .component("Failing.onDeposit")!!.details["parked"] == 1
+            }
+            health.health().component(NodeHealth.SUBSCRIPTIONS)!!.components.single()
+                .component("Failing.onDeposit")!!.status.assert().isEqualTo(HealthStatus.DEGRADED)
+
+            // When the ledger count fails, the subscription must stay DEGRADED with unread=true rather than turning UP.
+            failCount.set(true)
+            health.sample()
+            val unreadable = health.health().component(NodeHealth.SUBSCRIPTIONS)!!.components.single()
+                .component("Failing.onDeposit")!!
+            unreadable.status.assert().isEqualTo(HealthStatus.DEGRADED)
+            unreadable.details["unread"].assert().isEqualTo(true)
+            unreadable.details.containsKey("parked").assert().isFalse()
+            health.readiness().status.assert().isEqualTo(HealthStatus.UP)
+
+            // Once the ledger count answers again, unread clears.
+            failCount.set(false)
+            health.sample()
+            val recovered = health.health().component(NodeHealth.SUBSCRIPTIONS)!!.components.single()
+                .component("Failing.onDeposit")!!
+            recovered.status.assert().isEqualTo(HealthStatus.DEGRADED)
+            recovered.details["parked"].assert().isEqualTo(1)
+            recovered.details.containsKey("unread").assert().isFalse()
         }
 
     private fun waitNode(

@@ -277,37 +277,40 @@ class CheckpointPastHeadTest {
         }
 
     @Test
-    fun `add on a running runtime refuses checkpoints past head and leaves nothing registered`(): Unit = runBlocking {
+    fun `a restart checks the checkpoints of the subscriptions added since against the head`(): Unit = runBlocking {
         val log = InMemoryEventLog(partitions = 1)
         val appender = Appender(log)
         repeat(2) { appender.append("a-$it") }
         val checkpoints = InMemoryCheckpointStore()
         val runtime = logRuntime(log, checkpoints, listOf(Subscription("existing", SubscriptionFilter("shop")) {}))
         runtime.start(setOf(0))
+        runtime.stop()
         try {
-            // Checkpoint past head -> refused, unregistered, and error logged.
+            // Checkpoint past head -> refused, nothing started, and error logged.
             checkpoints.saveAll(GROUP, listOf(Checkpoint.of("late-bad", 0, 3L)))
+            runtime.add(Subscription("late-bad", SubscriptionFilter("shop")) {})
             val logs = LoggedEvents.of<SubscriptionRuntime>()
             try {
-                assertThrownBy<CheckpointPastHeadException> {
-                    runBlocking { runtime.add(Subscription("late-bad", SubscriptionFilter("shop")) {}) }
-                }.hasMessageContaining("late-bad partition 0 at 3 (head 2)")
-                runtime.subscriptionIds.map { it.name }.assert().doesNotContain("late-bad")
+                assertThrownBy<CheckpointPastHeadException> { runBlocking { runtime.start(setOf(0)) } }
+                    .hasMessageContaining("late-bad partition 0 at 3 (head 2)")
+                runtime.isRunning.assert().isFalse()
                 logs.events.filter { it.level == Level.ERROR }.assert().hasSize(1)
             } finally {
                 logs.close()
             }
 
             // Checkpoint at head -> allowed and receives new entries; checkpoint at 0 -> allowed and replays from 1.
-            checkpoints.saveAll(GROUP, listOf(Checkpoint.of("late-ok", 0, 2L), Checkpoint.of("late-zero", 0, 0L)))
+            appender.append("a-2")
+            checkpoints.saveAll(GROUP, listOf(Checkpoint.of("late-ok", 0, 3L), Checkpoint.of("late-zero", 0, 0L)))
             val handled = Handled()
             val replayed = Handled()
             runtime.add(Subscription("late-ok", SubscriptionFilter("shop")) { handled.record(it) })
             runtime.add(Subscription("late-zero", SubscriptionFilter("shop")) { replayed.record(it) })
+            runtime.start(setOf(0))
             appender.append("a-3")
-            eventually { handled.size == 1 && replayed.size == 3 }
-            handled.sequences().assert().containsExactly(3L)
-            replayed.sequences().sorted().assert().containsExactly(1L, 2L, 3L)
+            eventually { handled.size == 1 && replayed.size == 4 }
+            handled.sequences().assert().containsExactly(4L)
+            replayed.sequences().sorted().assert().containsExactly(1L, 2L, 3L, 4L)
         } finally {
             runtime.stop()
         }
@@ -386,9 +389,9 @@ class CheckpointPastHeadTest {
                     testOptions(),
                 )
                 try {
+                    runtime.add(Subscription("late", SubscriptionFilter("shop")) {})
                     runtime.start()
                     runtime.startPartition(0)
-                    runtime.add(Subscription("late", SubscriptionFilter("shop")) {})
                 } finally {
                     runtime.stop()
                 }

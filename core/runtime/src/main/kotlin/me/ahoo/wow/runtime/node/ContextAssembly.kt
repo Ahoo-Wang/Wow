@@ -143,6 +143,7 @@ internal class ContextAssembly(private val wiring: NodeWiring) {
                 catchUps = wiring.topicCatchUps,
                 startSearches = wiring.startSearches,
                 fatals = fatals,
+                onResolved = wiring.onResolved,
             ).also { runtime -> incarnation.reads = { runtime.subscriptionIds.isNotEmpty() } }
         }
 
@@ -384,6 +385,7 @@ internal class ContextAssembly(private val wiring: NodeWiring) {
             fatals = fatals,
             covering = part.covering,
             shown = shown,
+            onResolved = wiring.onResolved,
         )
         return LogGroupNode(part.store, part.types, part.log, runtime, timers)
     }

@@ -92,6 +92,27 @@ class SubscriptionPartitionTest {
     }
 
     @Test
+    fun `a running runtime refuses another subscription, which a stopped one takes for its next start`(): Unit =
+        runBlocking {
+            val late = Handled()
+            val added = Subscription("late", SubscriptionFilter("shop")) { late.record(it) }
+            runtime.start(setOf(0))
+            val refused = runCatching { runtime.add(added) }.exceptionOrNull()
+            refused.assert().isInstanceOf(IllegalStateException::class.java)
+            refused?.message.assert().contains("is already running")
+            runtime.subscriptionIds.map { it.name }.assert().containsExactly("s")
+            runtime.positions().map { it.subscription }.assert().containsExactly("s")
+
+            runtime.stop()
+            runtime.add(added)
+            runtime.start(setOf(0))
+            val entry = appender.append(idIn(0))
+            eventually { handled.size == 1 && late.size == 1 }
+            late.sequences().assert().containsExactly(entry)
+            runtime.stop()
+        }
+
+    @Test
     fun `reading partitions while removing the last partition never throws NoSuchElementException`(): Unit =
         runBlocking {
             runtime.start()

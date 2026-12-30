@@ -14,26 +14,25 @@
 package me.ahoo.wow.runtime.ledger
 
 import io.github.oshai.kotlinlogging.KotlinLogging
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withLock
 import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.annotation.InternalWowApi
-import me.ahoo.wow.api.annotation.Poko
 import me.ahoo.wow.api.caller.Caller
 import me.ahoo.wow.api.caller.Operator
 import me.ahoo.wow.api.ledger.Ledger
 import me.ahoo.wow.api.ledger.LedgerAggregate
 import me.ahoo.wow.api.ledger.LedgerEntry
 import me.ahoo.wow.api.ledger.LedgerResolution
-import me.ahoo.wow.api.ledger.LedgerRetrySpec
-import me.ahoo.wow.api.wire.WireNames
 import me.ahoo.wow.runtime.cluster.CommandWire
 import me.ahoo.wow.runtime.health.RoundFailure
 import me.ahoo.wow.runtime.health.launchLoop
@@ -46,6 +45,7 @@ import me.ahoo.wow.runtime.subscription.ParkedNotifier
 import me.ahoo.wow.spi.id.DerivedIds
 import me.ahoo.wow.spi.id.GlobalIdGenerator
 import me.ahoo.wow.spi.json.CommandBodyJson
+import me.ahoo.wow.spi.ledger.ParkedAggregate
 import me.ahoo.wow.spi.redacted
 import me.ahoo.wow.spi.subscription.SubscriptionId
 import java.security.MessageDigest
@@ -56,30 +56,6 @@ import kotlin.time.Duration
 import kotlin.time.Duration.Companion.hours
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.minutes
-import kotlin.time.Duration.Companion.seconds
-
-/**
- * Where and how often a service publishes its failure ledger: to the `parked` aggregate of [context],
- * through its command topic, scanning the ledger every [interval]. [automatic] publishes only while that command topic
- * exists on the broker: the ops service creates it, so it exists once ops is deployed.
- */
-@InternalWowApi
-@Poko
-class LedgerPublishing @InternalWowApi constructor(
-    val context: String = Ledger.OPS_CONTEXT,
-    val interval: Duration = DEFAULT_INTERVAL,
-    val automatic: Boolean = false,
-) {
-    init {
-        require(context.isNotBlank()) { "The ledger is published to a context." }
-        require(interval.isPositive()) { "The ledger is scanned at a positive interval." }
-    }
-
-    @InternalWowApi
-    companion object {
-        val DEFAULT_INTERVAL: Duration = 30.seconds
-    }
-}
 
 /**
  * Publishes a service's failure ledger to the ops context: each entry as a
@@ -89,15 +65,17 @@ class LedgerPublishing @InternalWowApi constructor(
  * - **Where**: the ops aggregate is in the platform's tenant ([Caller.PLATFORM_TENANT]), whatever the tenant of the
  *   aggregate that parked: the entries of every tenant are one place an operator of the platform reads (#7510), never
  *   a tenant's own.
- * - **When**: at once when an entry parks or spends its retries (the node's [ParkedNotifier]), and when an operator's
- *   ledger command acts on one ([parked], [resolved]); and on every [scan], every [LedgerPublishing.interval], the
- *   reconciliation loop: every new, changed, or unacknowledged entry whose partition this node runs ([ParkedOps.owns])
- *   is published, each newly observed or changed entry gets a one-shot confirmation re-send after [confirm] (healing
- *   short cross-node clock skew where ops ignored an older `recordedAt`), unchanged delivered entries are re-sent once
- *   per [reconcile] period (phase-spread by key so steady-state drift reconciles never burst in one tick; initial scan,
- *   restart, and gate reopen still publish all standing entries), and an entry this node published that has since left
- *   the ledger, not to another owner, is published as resolved. Entries of [LedgerPublishing.context] itself are never
- *   self-published by scans or notices (explicit operator answers still go out and remain tracked until resolved). A
+ * - **When**: at once when an entry parks or spends its retries (the node's [ParkedNotifier]), when a retry resolves
+ *   one ([resolvedAutomatic]), and when an operator's ledger command acts on one ([parked], [resolved]); of the first
+ *   two, what comes while [MAX_QUEUED_NOTICES] wait behind a send that stalls is left to the scans. And on every
+ *   [scan], every [LedgerPublishing.interval], the reconciliation loop: every new, changed, or unacknowledged entry
+ *   whose partition this node runs ([ParkedOps.owns]) is published, each newly observed or changed entry gets a
+ *   one-shot confirmation re-send after [confirm] (healing short cross-node clock skew where ops ignored an older
+ *   `recordedAt`), unchanged delivered entries are re-sent once per [reconcile] period (phase-spread by key so
+ *   steady-state drift reconciles never burst in one tick; initial scan, restart, and gate reopen still publish all
+ *   standing entries), and an entry this node published that has since left the ledger, not to another owner, is
+ *   published as resolved. Entries of [LedgerPublishing.context] itself are never self-published by scans, notices or
+ *   retries (explicit operator answers still go out and remain tracked until resolved). A
  *   record that is lost (the broker down, the node killed) is retried on the next scan or healed on drift
  *   reconciliation; one entry's failure does not stop the others. A resolution whose send failed is kept in memory as
  *   it was and sent again by each scan of this node, whether or not it still runs the partition, until it is delivered,
@@ -158,8 +136,8 @@ class LedgerPublisher internal constructor(
     private val published = HashMap<ParkedKey, Observed>()
 
     /**
-     * The entries an operator's action is acting on ([acting]), with how many actions: a scan leaves them to the
-     * action, which publishes what came of it.
+     * The entries an operator's action is acting on ([acting]), with how many actions: a scan and
+     * [resolvedAutomatic] leave them to the action, which publishes what came of it.
      */
     private val acting = ConcurrentHashMap<ParkedKey, Int>()
 
@@ -180,9 +158,9 @@ class LedgerPublisher internal constructor(
     )
 
     /**
-     * The resolutions whose send failed, by key, each as it was built: every scan sends them again, the same record
-     * under the same request id, until one is delivered or the aggregate is published parked again. In memory only: a
-     * restart forgets them (see the class).
+     * The resolutions not delivered, their send failed or cut short, by key, each as it was built: every scan sends
+     * them again, the same record under the same request id, until one is delivered or the aggregate is published
+     * parked again. In memory only: a restart forgets them (see the class).
      */
     private val unsent = HashMap<ParkedKey, Unsent>()
 
@@ -191,9 +169,22 @@ class LedgerPublisher internal constructor(
     /** What the records the [scan] under way could not send failed with; null between scans. Under [lock]. */
     private var undelivered: MutableList<Exception>? = null
 
+    /** The places of the notices and the retries' resolutions that wait for their turn to be sent ([queued]). */
+    private val queue = Semaphore(MAX_QUEUED_NOTICES)
+
     /** Hears when an entry parks or spends its retries, and publishes it as it now stands. */
     val notifier: ParkedNotifier = ParkedNotifier { notice: ParkedNotice ->
-        parked(ParkedView(notice.entry, notice.spec, notice.group))
+        queued { parked(ParkedView(notice.entry, notice.spec, notice.group)) }
+    }
+
+    /** Runs [publish], or drops it at once while the [queue] is full: the next [scan] tells what the ledger holds. */
+    private suspend inline fun queued(publish: () -> Unit) {
+        if (!queue.tryAcquire()) return
+        try {
+            publish()
+        } finally {
+            queue.release()
+        }
     }
 
     /**
@@ -230,9 +221,29 @@ class LedgerPublisher internal constructor(
     }
 
     /**
+     * Publishes that a retry resolved [entry], before that retry is answered, so a node that stops before its next
+     * [scan] has told of it (#10656). An operator's action that asked for the retry, or waits for it, still holds the
+     * entry then ([acting]) and publishes its own outcome: asked again under [lock], as one may begin while this waits.
+     */
+    internal suspend fun resolvedAutomatic(entry: ParkedAggregate) {
+        val key = ParkedKey(entry.subscription, entry.ref)
+        if (!open || acting.containsKey(key)) return
+        queued {
+            lock.withLock {
+                val own = entry.subscription.context == options.context
+                if (acting.containsKey(key) || own && key !in published) return
+                published.remove(key)
+                val parkingId = entry.parkingId.takeIf { it.isNotEmpty() }
+                publishResolved(key, entry.failedAt, parkingId, LedgerResolution.RESOLVED)
+            }
+        }
+    }
+
+    /**
      * Runs [action], an operator's action on [subscription]'s entry of [ref] that publishes what came of it, while
-     * the scans leave the entry alone: a scan between the action resolving the entry and publishing its outcome would
-     * otherwise publish it as [LedgerResolution.RESOLVED] first, and the ops view keeps the first resolution.
+     * the scans and [resolvedAutomatic] leave the entry alone: one between the action resolving the entry and
+     * publishing its outcome would otherwise publish it as [LedgerResolution.RESOLVED] first, and the ops view keeps
+     * the first resolution.
      */
     @InternalWowApi
     suspend fun <T> acting(subscription: SubscriptionId, ref: AggregateRef, action: suspend () -> T): T {
@@ -387,7 +398,7 @@ class LedgerPublisher internal constructor(
     private suspend fun publishParked(view: ParkedView, answering: String? = null) {
         val key = ParkedKey(view.id, view.entry.ref)
         val now = clock.millis()
-        val record = entryOf(view, now)
+        val record = view.toLedgerEntry(service, now)
         // A parking published after a resolution not sent yet is a later one, which supersedes it.
         unsent.remove(key)
         val content = record.copyWith(recordedAt = 0)
@@ -451,35 +462,6 @@ class LedgerPublisher internal constructor(
         return digest(key, payload, if (driftBucket != null) 0L else observed.salt)
     }
 
-    private fun entryOf(view: ParkedView, now: Long): LedgerEntry {
-        val entry = view.entry
-        return LedgerEntry(
-            service = service,
-            context = view.context,
-            subscription = entry.subscription.name,
-            aggregate = LedgerAggregate.of(entry.ref),
-            fromVersion = entry.fromVersion,
-            fromPosition = entry.fromPosition,
-            skipOnly = entry.skipOnly,
-            reason = entry.reason,
-            failedAt = entry.failedAt,
-            retries = entry.retries,
-            lastRetryAt = entry.lastRetryAt,
-            retrySpec = LedgerRetrySpec(
-                maxRetries = view.spec.maxRetries,
-                initialBackoff = view.spec.initialBackoff.toIsoString(),
-                claimTtl = view.spec.claimTtl.toIsoString(),
-                applied = entry.retrySpec != null,
-            ),
-            recoverable = WireNames.of(entry.recoverable),
-            request = entry.request?.let(WireNames::of) ?: entry.unknownRequest,
-            status = WireNames.of(view.status),
-            nextRetryAt = view.nextRetryAt,
-            recordedAt = now,
-            parkingId = entry.parkingId,
-        )
-    }
-
     private fun recordDelivery(observed: Observed, now: Long, effectiveAnswer: String?, sent: Boolean) {
         if (sent) {
             observed.sentAt = now
@@ -524,34 +506,36 @@ class LedgerPublisher internal constructor(
         )
         // A parking is resolved once; its parkingId (or failure time fallback) tells it from the next one.
         val requestId = digest(key, "resolved:${parkingId ?: failedAt ?: record.resolvedAt}", 0)
-        unsent.remove(key)
-        if (!trySend(key, Ledger.RECORD_RESOLVED, mapOf(Ledger.RESOLUTION to record), requestId)) {
-            // The entry is gone from the ledger and from [published]: only this keeps the resolution to send again.
-            unsent[key] = Unsent(record, requestId)
+        // The entry is gone from the ledger and from [published]: only this keeps the resolution to send again, kept
+        // before the send, which a stop may cut short.
+        unsent[key] = Unsent(record, requestId)
+        if (trySend(key, Ledger.RECORD_RESOLVED, mapOf(Ledger.RESOLUTION to record), requestId)) {
+            unsent.remove(key)
         }
     }
 
     /**
      * Sends [body], the record under its member, as the command [command] of [key]'s ops aggregate; false when it
-     * failed, which is logged: the next scan sends it again.
+     * failed, which is logged: the next scan sends it again. Only the caller's own cancellation passes: a send that
+     * ends with one of its own, a timeout in it say, failed as any other.
      */
     private suspend fun trySend(key: ParkedKey, command: String, body: Any, requestId: String): Boolean {
         val target = AggregateType(options.context, Ledger.PARKED)
             .ref(Caller.PLATFORM_TENANT, parkedIdOf(key))
-        val wire = CommandWire(
-            type = "${target.type}.$command",
-            id = ids.next(),
-            requestId = requestId,
-            ref = target,
-            body = CommandBodyJson.tree(body),
-            operator = OPERATOR,
-        )
         return try {
-            send(wire)
+            send(
+                CommandWire(
+                    type = "${target.type}.$command",
+                    id = ids.next(),
+                    requestId = requestId,
+                    ref = target,
+                    body = CommandBodyJson.tree(body),
+                    operator = OPERATOR,
+                ),
+            )
             true
-        } catch (cancelled: CancellationException) {
-            throw cancelled
         } catch (@Suppress("TooGenericExceptionCaught") failure: Exception) {
+            currentCoroutineContext().ensureActive()
             val what = { "Failed to publish $command of ${key.ref} by ${key.subscription} to $target." }
             // A scan's round tells of its records together, once while they keep failing.
             val scan = undelivered
@@ -589,6 +573,9 @@ class LedgerPublisher internal constructor(
 
         /** How many contents of one parking are remembered to tell one that comes back; past it, each may be one. */
         internal const val MAX_PRIOR: Int = 64
+
+        /** How many notices and retries' resolutions wait behind a send that stalls; past it, they are the scans'. */
+        internal const val MAX_QUEUED_NOTICES: Int = 64
 
         private val logger = KotlinLogging.logger {}
     }

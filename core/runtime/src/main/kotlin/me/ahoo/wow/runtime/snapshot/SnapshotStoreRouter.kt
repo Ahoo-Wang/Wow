@@ -16,18 +16,15 @@ package me.ahoo.wow.runtime.snapshot
 import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.annotation.InternalWowApi
-import me.ahoo.wow.spi.snapshot.PendingSnapshot
-import me.ahoo.wow.spi.snapshot.SnapshotNewest
 import me.ahoo.wow.spi.snapshot.SnapshotRebuildStore
 import me.ahoo.wow.spi.snapshot.SnapshotRecord
 import me.ahoo.wow.spi.snapshot.SnapshotSaveOutcome
 import me.ahoo.wow.spi.snapshot.SnapshotStore
-import me.ahoo.wow.spi.snapshot.SnapshotTable
-import me.ahoo.wow.spi.snapshot.SnapshotTag
 
 /**
  * The snapshots of a context whose aggregate types keep them on different stores: each
- * aggregate's snapshot is in the store [stores] names for its type, else in [default].
+ * aggregate's snapshot is in the store [stores] names for its type, else in [default]. It is what the commands and the
+ * state reads load one snapshot at a time from; the snapshot subscriptions and the maintenance hold each store itself.
  */
 @InternalWowApi
 class SnapshotStoreRouter(
@@ -40,64 +37,13 @@ class SnapshotStoreRouter(
     override suspend fun save(snapshot: SnapshotRecord): SnapshotSaveOutcome =
         storeOf(snapshot.ref.type).save(snapshot)
 
-    /** Each store's snapshots with one call of its own [SnapshotStore.saveAll]; the outcomes in the order given. */
-    override suspend fun saveAll(snapshots: List<SnapshotRecord>): List<SnapshotSaveOutcome> {
-        val outcomes = arrayOfNulls<SnapshotSaveOutcome>(snapshots.size)
-        snapshots.indices.groupBy { storeOf(snapshots[it].ref.type) }.forEach { (store, indexes) ->
-            store.saveAll(indexes.map(snapshots::get)).forEachIndexed { at, outcome -> outcomes[indexes[at]] = outcome }
-        }
-        return outcomes.map { checkNotNull(it) }
-    }
-
     override suspend fun load(ref: AggregateRef): SnapshotRecord? = storeOf(ref.type).load(ref)
 
-    /** Each store's refs with one call of its own [SnapshotStore.loadAll]. */
-    override suspend fun loadAll(refs: Collection<AggregateRef>): Map<AggregateRef, SnapshotRecord> {
-        val found = LinkedHashMap<AggregateRef, SnapshotRecord>()
-        LinkedHashSet(refs).groupBy { storeOf(it.type) }.forEach { (store, theirs) -> found += store.loadAll(theirs) }
-        return found
-    }
-
-    /** The rebuild control plane of each type's store. */
-    override val rebuilds: SnapshotRebuildStore = Rebuilds()
-
-    private inner class Rebuilds : SnapshotRebuildStore {
-        private fun of(type: AggregateType): SnapshotRebuildStore = storeOf(type).rebuilds
-
-        override suspend fun prepare(type: AggregateType) = of(type).prepare(type)
-
-        override suspend fun table(type: AggregateType): SnapshotTable? = of(type).table(type)
-
-        override suspend fun replace(type: AggregateType, before: SnapshotTable?, after: SnapshotTable): Boolean =
-            of(type).replace(type, before, after)
-
-        override suspend fun pending(
-            type: AggregateType,
-            epoch: Int,
-            after: AggregateRef?,
-            limit: Int,
-        ): List<PendingSnapshot> = of(type).pending(type, epoch, after, limit)
-
-        override suspend fun rewrite(snapshot: SnapshotRecord, before: SnapshotTag): Boolean =
-            of(snapshot.ref.type).rewrite(snapshot, before)
-
-        override suspend fun retract(ref: AggregateRef, before: SnapshotTag, snapshot: SnapshotRecord?): Boolean =
-            of(ref.type).retract(ref, before, snapshot)
-
-        override suspend fun markStale(ref: AggregateRef): Boolean = of(ref.type).markStale(ref)
-
-        override suspend fun newest(type: AggregateType): SnapshotNewest = of(type).newest(type)
-
-        override suspend fun outdated(type: AggregateType, fingerprint: String): Boolean =
-            of(type).outdated(type, fingerprint)
-
-        override suspend fun committedAfter(
-            type: AggregateType,
-            commitTime: Long,
-            after: AggregateRef?,
-            limit: Int,
-        ): List<AggregateRef> = of(type).committedAfter(type, commitTime, after, limit)
-    }
+    /** Refused: a rebuild works on one store's tables, so whoever runs one holds the type's own store. */
+    override val rebuilds: SnapshotRebuildStore
+        get() = throw UnsupportedOperationException(
+            "SnapshotStoreRouter does not route rebuilds; operate on each type's own SnapshotStore.",
+        )
 
     @InternalWowApi
     companion object {

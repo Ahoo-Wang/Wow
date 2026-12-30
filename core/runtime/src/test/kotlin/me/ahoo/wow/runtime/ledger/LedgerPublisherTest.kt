@@ -14,7 +14,10 @@
 package me.ahoo.wow.runtime.ledger
 
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
 import me.ahoo.test.asserts.assertThrownBy
@@ -28,13 +31,31 @@ import me.ahoo.wow.api.ledger.Recoverable
 import me.ahoo.wow.kernel.memory.InMemoryCheckpointStore
 import me.ahoo.wow.kernel.memory.InMemoryEventLog
 import me.ahoo.wow.kernel.memory.InMemoryFailureLedger
+import me.ahoo.wow.kernel.memory.InMemoryTopics
+import me.ahoo.wow.runtime.admission.CommandBody
+import me.ahoo.wow.runtime.admission.ServerCommandRequest
 import me.ahoo.wow.runtime.cluster.ClusterCodec
 import me.ahoo.wow.runtime.cluster.CommandWire
+import me.ahoo.wow.runtime.cluster.LoopbackClusterChannel
+import me.ahoo.wow.runtime.command.CommandMessages
+import me.ahoo.wow.runtime.command.ITEM
+import me.ahoo.wow.runtime.command.STOCK
+import me.ahoo.wow.runtime.command.STOCK_SERVICE
+import me.ahoo.wow.runtime.command.StockItems
+import me.ahoo.wow.runtime.command.TENANT
+import me.ahoo.wow.runtime.command.stockManifest
+import me.ahoo.wow.runtime.contract.ContractDirectory
 import me.ahoo.wow.runtime.health.NodeFatals
 import me.ahoo.wow.runtime.health.failingLoopNames
+import me.ahoo.wow.runtime.node.InMemoryBackends
 import me.ahoo.wow.runtime.node.ParkedOps
+import me.ahoo.wow.runtime.node.ServiceNode
+import me.ahoo.wow.runtime.node.SourceTopics
+import me.ahoo.wow.runtime.node.SubscriptionFactory
+import me.ahoo.wow.runtime.node.fastNodeOptions
 import me.ahoo.wow.runtime.subscription.Appender
 import me.ahoo.wow.runtime.subscription.ParkedNotice
+import me.ahoo.wow.runtime.subscription.ParkedNotifier
 import me.ahoo.wow.runtime.subscription.ParkedRetryOptions
 import me.ahoo.wow.runtime.subscription.Subscription
 import me.ahoo.wow.runtime.subscription.SubscriptionFilter
@@ -45,11 +66,14 @@ import me.ahoo.wow.runtime.subscription.testGroup
 import me.ahoo.wow.runtime.subscription.testOptions
 import me.ahoo.wow.spi.StorageUnavailableException
 import me.ahoo.wow.spi.json.WowJson
+import me.ahoo.wow.spi.ledger.ParkedAggregate
 import me.ahoo.wow.spi.ledger.ParkedAggregates
 import me.ahoo.wow.spi.ledger.ParkedRetrySpec
 import me.ahoo.wow.spi.ledger.token
+import me.ahoo.wow.spi.log.Partitioner
 import me.ahoo.wow.spi.observation.ObservedEvent.Fatal.Component
 import me.ahoo.wow.spi.subscription.SubscriptionId
+import me.ahoo.wow.spi.transport.EnvelopeCodec
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import java.time.Clock
@@ -58,6 +82,7 @@ import java.time.ZoneId
 import java.time.ZoneOffset
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.hours
@@ -563,6 +588,147 @@ class LedgerPublisherTest {
         LedgerPublishing().interval.assert().isEqualTo(LedgerPublishing.DEFAULT_INTERVAL)
         assertThrownBy<IllegalArgumentException> { LedgerPublishing(" ") }
         assertThrownBy<IllegalArgumentException> { LedgerPublishing(interval = Duration.ZERO) }
+    }
+
+    @Test
+    fun `an automatic retry resolution is published immediately even when the node stops before the next scan (#10656)`():
+        Unit = runBlocking {
+        val topics = InMemoryTopics(2).also {
+            it.create("wow.stock.commands", 2)
+            it.create("wow.ops.commands", 2)
+            it.create("wow.stock.receipts", 1)
+        }
+        val backends = InMemoryBackends(2)
+        val attempts = AtomicInteger(0)
+        val allowRetry = CompletableDeferred<Unit>()
+        val webhookNotices = CopyOnWriteArrayList<ParkedNotice>()
+        val node = autoRetryNode(topics, backends, webhookNotices) {
+            if (attempts.incrementAndGet() == 1) error("transient")
+            allowRetry.await()
+        }
+        node.start()
+        try {
+            val ref = ITEM.ref(TENANT, "i-1")
+            node.gateway.execute(
+                ServerCommandRequest(
+                    STOCK,
+                    "item",
+                    "Reserve",
+                    CommandBody.of("""{"quantity":1}"""),
+                    Caller(TENANT),
+                    aggregateId = "i-1"
+                ),
+            )
+            val subId = SubscriptionId(STOCK, "Mirror.onReserve")
+            val nodeLedger = backends.backends(STOCK).ledger
+            eventually { nodeLedger.parked(subId, ref) != null }
+            val parkedEntry = checkNotNull(nodeLedger.parked(subId, ref))
+            eventually { opsCommands(topics).any { it.type == "ops.parked.RecordParked" } }
+            val noticesBeforeRetry = webhookNotices.size
+            allowRetry.complete(Unit)
+            eventually { nodeLedger.parked(subId, ref) == null }
+            node.stop()
+
+            val resolved = opsCommands(topics)
+                .filter { it.type == "ops.parked.RecordResolved" }
+                .map { ClusterCodec.mapper.treeToValue(it.record, LedgerResolution::class.java) }
+            resolved.assert().hasSize(1)
+            resolved.single().outcome.assert().isEqualTo(LedgerResolution.RESOLVED)
+            resolved.single().aggregate.id.assert().isEqualTo("i-1")
+            resolved.single().failedAt.assert().isEqualTo(parkedEntry.failedAt)
+            resolved.single().parkingId.assert().isEqualTo(parkedEntry.parkingId)
+            webhookNotices.size.assert().isEqualTo(noticesBeforeRetry)
+        } finally {
+            allowRetry.complete(Unit)
+            node.stop()
+        }
+    }
+
+    private fun autoRetryNode(
+        topics: InMemoryTopics,
+        backends: InMemoryBackends,
+        webhookNotices: CopyOnWriteArrayList<ParkedNotice>,
+        handle: suspend () -> Unit,
+    ): ServiceNode {
+        val channel = LoopbackClusterChannel()
+        val manifest = stockManifest()
+        val retrySpec = ParkedRetrySpec(maxRetries = 3, initialBackoff = 10.milliseconds, claimTtl = 1.seconds)
+        val options = fastNodeOptions().copyWith(
+            ledger = LedgerPublishing(interval = 1.hours),
+            subscription = testOptions(maxAttempts = 1)
+                .copyWith(parked = ParkedRetryOptions(retrySpec, scanInterval = 20.milliseconds)),
+        )
+        return ServiceNode(
+            STOCK_SERVICE,
+            "stock-1",
+            "stock-1.internal:9090",
+            listOf(StockItems().model),
+            manifest,
+            backends,
+            channel,
+            options = options,
+            subscriptions = SubscriptionFactory {
+                listOf(Subscription("Mirror.onReserve", SubscriptionFilter(STOCK)) { handle() })
+            },
+            contracts = ContractDirectory(manifest),
+            topics = SourceTopics(topics, "", topics, intake = false),
+            parkedNotifier = ParkedNotifier { webhookNotices += it },
+        ).also { channel.bind(it.address, it.forwardHandler) }
+    }
+
+    private fun opsCommands(topics: InMemoryTopics): List<CommandWire> =
+        topics.messages("wow.ops.commands").map { CommandMessages.commandOf(EnvelopeCodec.decode(it.value)) }
+
+    @Test
+    fun `notifier bounds queued parked notices when the receiver stalls and the next scan publishes dropped entries (#10656)`():
+        Unit = runBlocking {
+        val total = 200
+        val ids = (1..total).map { "stall-$it" }
+        runtime.start(setOf(0, 1))
+        val entries = ids.map { id ->
+            val ref = cart(id)
+            val partition = Partitioner.partitionOf(ref, log.partitions)
+            val entry = ParkedAggregate.of(ID, ref, partition, 1, "broken", 1_000L)
+            ParkedAggregates(ledger).park(entry).afterOrNull!!
+        }
+        val firstEntered = CompletableDeferred<Unit>()
+        val release = CompletableDeferred<Unit>()
+        val stalling = LedgerPublisher(
+            SERVICE,
+            LedgerPublishing(),
+            ops,
+            { wire ->
+                firstEntered.complete(Unit)
+                release.await()
+                sent += wire
+            },
+            clock,
+        )
+        val completed = AtomicInteger(0)
+        coroutineScope {
+            val jobs = entries.map { entry ->
+                launch(Dispatchers.Default) {
+                    stalling.notifier.notify(ParkedNotice(ParkedNotice.Kind.PARKED, testGroup("group"), entry, spec, 0))
+                    completed.incrementAndGet()
+                }
+            }
+            try {
+                firstEntered.await()
+                // Excess notices beyond the queue bound must drop immediately instead of piling up behind the stalled send.
+                eventually(2.seconds) { completed.get() > total / 2 }
+                val droppedWhileStalled = completed.get()
+                droppedWhileStalled.assert().isGreaterThan(0).isLessThan(total)
+                val waitingWhileStalled = total - droppedWhileStalled
+                waitingWhileStalled.assert().isLessThan(total)
+            } finally {
+                release.complete(Unit)
+                jobs.forEach { it.join() }
+            }
+        }
+        // The next scan publishes every parked entry, including the ones dropped by the notifier.
+        stalling.scan()
+        sent.map { it.record["aggregate"]["id"].asString() }.toSet().assert().containsAll(ids)
+        runtime.stop()
     }
 
     /** A clock that moves a millisecond each time it is read, and can advance by [Duration]. */

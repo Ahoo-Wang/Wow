@@ -707,6 +707,14 @@ class ParkedAtStartTest {
     }
 }
 
+/** What [ParkedAtStart.parkedIn] answers for [subscription] alone, by partition. */
+private suspend fun ParkedAtStart.parkedIn(
+    subscription: Subscription,
+    partitions: Collection<Int>,
+    watermarkOf: (partition: Int) -> Long = { 0L },
+): Map<Int, Map<AggregateRef, ParkedAggregate>> =
+    parkedIn(listOf(subscription), partitions) { _, partition -> watermarkOf(partition) }[subscription.id].orEmpty()
+
 /** The ordinal each aggregate is parked from, by partition: of a log, its parked version. */
 private fun Map<Int, Map<AggregateRef, ParkedAggregate>>.ordinals(): Map<Int, Map<AggregateRef, Long>> =
     mapValues { (_, parked) -> parked.mapValues { it.value.fromVersion.toLong() } }

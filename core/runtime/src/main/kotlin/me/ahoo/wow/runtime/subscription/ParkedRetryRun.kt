@@ -52,6 +52,8 @@ internal class ParkedRetryRun(
     private val passesOver: (SourcedEntry) -> Boolean,
     /** Tells of where a replay parked its aggregate, as a live park's: the console may show the parking resolved. */
     private val tellParked: (ParkedAggregate) -> Unit,
+    /** Told of each parking a retry took off, before the retry is answered; what fails there is its own to handle. */
+    private val onResolved: suspend (ParkedAggregate) -> Unit,
     /** Waits for the stored checkpoint to pass an unrecorded entry before running the next (#8967). */
     private val awaitUnrecorded: suspend (AggregateRef, Lane<LaneItem>, Long, SourcedEntry) -> Unit,
     /** Completes live copies already queued in the lane up to an unrecorded entry before returning to hold (#8967). */
@@ -74,7 +76,7 @@ internal class ParkedRetryRun(
     @Suppress("TooGenericExceptionCaught") // The failure goes to the caller of retry; the aggregate stays parked.
     internal suspend fun runRetry(ref: AggregateRef, item: LaneItem.Retry, lane: Lane<LaneItem>): Long? {
         val pass = Pass(ref, item, lane)
-        try {
+        val handled = try {
             currentEntry(pass) ?: return null
             // At every version, the entries stream on from where they are expected, unless an operator accepts a gap.
             val walk = RetryWalk(pass.parked, source, gaps != null, item.acceptGaps, subscription.name, pass::passes)
@@ -103,7 +105,7 @@ internal class ParkedRetryRun(
                 handleStopped(pass, stopped, retried)
                 return null
             }
-            return finishResolved(pass, retried)
+            retried
         } catch (cancelled: CancellationException) {
             restoreParked(ref, item, pass.parked, unchanged = pass.parked === item.parked)
             // The lane was cancelled by a stop: the retry answers as stopped here, the aggregate still parked, so its
@@ -115,6 +117,8 @@ internal class ParkedRetryRun(
             item.result.completeExceptionally(failure)
             return null
         }
+        // Past the catches above: the ledger holds the parking no more, so nothing from here on parks it here again.
+        return finishResolved(pass, handled)
     }
 
     private suspend fun handleStopped(pass: Pass, stopped: RetryStopped, retried: RetryWalk.Retried?) {
@@ -352,8 +356,12 @@ internal class ParkedRetryRun(
      * Ends [pass], every entry handled and its parking [Pass.resolved]: restores a standing parking left by another
      * writer (#8834), or clears the park state and drains queued copies through the trailing unrecorded entry before
      * returning its sequence to hold the lane (#8967).
+     *
+     * [onResolved] hears of it before the retry is answered: an operator's action that waits for the retry still holds
+     * the entry then, so the action alone publishes it (#10656). The answer is given whatever comes of that, a stop
+     * that cancels it included.
      */
-    private fun finishResolved(pass: Pass, retried: RetryWalk.Retried?): Long? {
+    private suspend fun finishResolved(pass: Pass, retried: RetryWalk.Retried?): Long? {
         val ref = pass.ref
         // In the partition read, and the parking it ran from: an entry parked in another partition meanwhile stays
         // parked, its entries there unhandled here, and so does one another writer parked it by while it ran (#8834).
@@ -362,16 +370,21 @@ internal class ParkedRetryRun(
             pass.item.result.complete(RetryOutcome.PARKED)
             return null
         }
+        // As the ledger held it, for the marks ([ResolutionMarks]).
+        val resolved = pass.removed ?: pass.parked
         synchronized(lock) {
-            // As the ledger held it, for the marks ([ResolutionMarks]).
-            parking.resolved(ref, pass.removed ?: pass.parked)
+            parking.resolved(ref, resolved)
             retried?.let {
                 parking.retried(ref, it.ordinal, it.sequence)
                 rememberRetried(ref, it.ordinal)
             }
             pass.unrecorded?.let { drainRetried(pass.lane, Long.MIN_VALUE, source.ordinalOf(it)) }
         }
-        pass.item.result.complete(RetryOutcome.RESOLVED)
+        try {
+            onResolved(resolved)
+        } finally {
+            pass.item.result.complete(RetryOutcome.RESOLVED)
+        }
         return pass.unrecorded?.position?.sequence
     }
 

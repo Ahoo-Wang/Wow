@@ -126,6 +126,7 @@ internal class SubscriptionWorker(
     val life: String? = null,
     /** Whether [checkpoint] was freshly placed by this start and has not read any entry yet. */
     firstRead: Boolean = false,
+    onResolved: suspend (ParkedAggregate) -> Unit = {},
 ) {
     private val permits = Semaphore(options.maxInFlight)
 
@@ -253,6 +254,7 @@ internal class SubscriptionWorker(
         gaps,
         ::passesOver,
         parkCoordinator::tellParked,
+        onResolved,
         parkCoordinator::awaitUnrecordedInRetry,
         parkCoordinator::drainRetriedLocked,
         hops,
