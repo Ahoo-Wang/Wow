@@ -47,7 +47,7 @@ NODESOURCE_KEY_FINGERPRINT="6F71F525282841EEDAF851B42F59B5F99B1BE0B4"
 
 # Pinned backend images (kept aligned with test/tck-containers/ WowContainers.kt and Renovate-managed).
 # renovate: datasource=docker
-POSTGRES_IMAGE=postgres:17.12-alpine@sha256:69bacad2d537e24ac7f3e54cf875c3f0c2e8a985a40db3f63d27ab777748cd67
+POSTGRES_IMAGE=postgres:17.12-alpine@sha256:84962f84a57fd2e6333de040999ad81cb6497e10bbf428579955fec06c5db325
 # renovate: datasource=docker
 MONGO_IMAGE=mongo:8.0.38@sha256:9441accde1ef1963cd2c03f8b375d0e68fd0eec1ee087fb5735a4a688023e4f4
 # renovate: datasource=docker
