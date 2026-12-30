@@ -29,3 +29,10 @@ dependencies {
     // The test DSL classifies with the kernel's classification, the runtime's too, which takes this module's classifier.
     testImplementation(project(":test-dsl"))
 }
+
+tasks.named<Test>("test") {
+    // FrozenSystemCommandsTest reads the version: which minor's sample is the current one, and whether it is released.
+    inputs.file(rootProject.file("gradle.properties"))
+        .withPropertyName("projectVersion").withPathSensitivity(PathSensitivity.RELATIVE)
+    systemProperty("wow-test.repository.root", projectDir.toPath().relativize(rootDir.toPath()).toString())
+}

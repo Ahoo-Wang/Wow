@@ -13,6 +13,7 @@
 
 package me.ahoo.wow.http.ops
 
+import io.github.oshai.kotlinlogging.KotlinLogging
 import me.ahoo.wow.api.annotation.ExperimentalWowApi
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.api.wire.WireNames
@@ -45,6 +46,10 @@ import kotlin.time.toJavaDuration
  *
  * [headers] are added to each request (a token, say). Without a [client] of the caller's own, the notifier dials the
  * webhook itself and never the JVM's system proxy; one behind a proxy takes a [client] that names it.
+ *
+ * It posts 4 notices at once, and 128 more wait for their turn, each at most [timeout] (#10656). A notice beyond them,
+ * or whose turn does not come in time, is dropped with a warning in the log, one for a burst; its entry stays in the
+ * ledger, where the operator's routes list it.
  */
 @ExperimentalWowApi
 class WebhookNotifier(
@@ -57,6 +62,15 @@ class WebhookNotifier(
 ) : ParkedNotifier, AutoCloseable {
     private val ownsClient: Boolean = client == null
     private val httpClient: HttpClient
+
+    /** The turns of the posts, whose drops are logged by the webhook's scheme, host and port alone ([targetOf]). */
+    private val turns = PostTurns(patience = timeout) { dropped ->
+        logger.warn {
+            "Dropped $dropped ${if (dropped == 1L) "notice" else "notices"} of parked aggregates for the webhook " +
+                "${targetOf(uri)}: it posts ${PostTurns.POSTING} at once, and ${PostTurns.WAITING} more wait at most " +
+                "$timeout. The ledger still lists each entry."
+        }
+    }
 
     init {
         require((uri.scheme == "http" || uri.scheme == "https") && uri.host != null) {
@@ -75,27 +89,30 @@ class WebhookNotifier(
     }
 
     override suspend fun notify(notice: ParkedNotice) {
+        // First, so that a notice nobody asked for takes no turn of one that is posted.
         if (notice.kind !in kinds) {
             return
         }
-        val request = HttpRequest.newBuilder(uri)
-            .timeout(timeout.toJavaDuration())
-            .header("Content-Type", "application/json")
-            .apply { headers.forEach { (name, value) -> setHeader(name, value) } }
-            .POST(HttpRequest.BodyPublishers.ofByteArray(HttpJson.write(bodyOf(notice))))
-            .build()
-        val response = post(request)
-        check(response.statusCode() in SUCCESS) {
-            "The webhook answered ${response.statusCode()} with a body of ${response.body().length} characters."
-        }
-        if (format == Format.WECOM) {
-            val code = try {
-                HttpJson.peerMapper.readTree(response.body())[ERRCODE]?.asInt()
-            } catch (_: JacksonException) {
-                null
+        turns.run {
+            val request = HttpRequest.newBuilder(uri)
+                .timeout(timeout.toJavaDuration())
+                .header("Content-Type", "application/json")
+                .apply { headers.forEach { (name, value) -> setHeader(name, value) } }
+                .POST(HttpRequest.BodyPublishers.ofByteArray(HttpJson.write(bodyOf(notice))))
+                .build()
+            val response = post(request)
+            check(response.statusCode() in SUCCESS) {
+                "The webhook answered ${response.statusCode()} with a body of ${response.body().length} characters."
             }
-            check(code == null || code == 0) {
-                "The WeCom robot refused the message with errcode $code."
+            if (format == Format.WECOM) {
+                val code = try {
+                    HttpJson.peerMapper.readTree(response.body())[ERRCODE]?.asInt()
+                } catch (_: JacksonException) {
+                    null
+                }
+                check(code == null || code == 0) {
+                    "The WeCom robot refused the message with errcode $code."
+                }
             }
         }
     }
@@ -175,6 +192,7 @@ class WebhookNotifier(
 
     companion object {
         val DEFAULT_TIMEOUT: Duration = 5.seconds
+        private val logger = KotlinLogging.logger(WebhookNotifier::class.java.name)
         private val SUCCESS = 200..299
         private const val ERRCODE = "errcode"
         private const val MAX_REASON = 1_000

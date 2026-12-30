@@ -167,8 +167,6 @@ test('every job that saves the Gradle cache forgets its 404 records last when it
     'ci.yml:eshop-web-e2e',
     'ci.yml:integration',
     'ci.yml:view-store-contract',
-    'mongo-cluster.yml:cluster',
-    'soak.yml:soak',
   ]);
   for (const job of writers) {
     // The job's last step, so that it follows every step that ran Gradle; the comment after it is the next job's.

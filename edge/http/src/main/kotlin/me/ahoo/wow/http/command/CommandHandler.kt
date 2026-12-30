@@ -27,7 +27,6 @@ import me.ahoo.wow.api.aggregate.Creation
 import me.ahoo.wow.api.result.CommandResult
 import me.ahoo.wow.api.result.FrameworkCodes
 import me.ahoo.wow.api.result.Stage
-import me.ahoo.wow.api.result.Violation
 import me.ahoo.wow.api.schedule.ScheduleJobs
 import me.ahoo.wow.api.wire.WireNames
 import me.ahoo.wow.api.wire.WowHeaders
@@ -55,7 +54,6 @@ import me.ahoo.wow.runtime.cluster.RoutingHintSlot
 import me.ahoo.wow.runtime.wait.StreamedWait
 import me.ahoo.wow.spi.SystemCommandGroups
 import me.ahoo.wow.spi.snapshot.SnapshotRebuilds
-import org.springframework.http.HttpMethod
 import org.springframework.http.HttpStatus
 import org.springframework.http.MediaType
 import org.springframework.http.codec.ServerSentEvent
@@ -203,6 +201,8 @@ internal class CommandHandler(
     /** The commands each service may call on the internal port; every one without. */
     private val permits: CallPermits? = null,
 ) {
+    private val preconditions = CommandPreconditions(statuses, headers)
+
     /** Admits the internal caller and `Wow-Call` header without executing a command, for excluded catch-all paths. */
     suspend fun authenticateCall(request: ServerRequest) {
         val caller = authenticator.authenticate(request, AcceptPolicy.DEFERRED)
@@ -219,7 +219,7 @@ internal class CommandHandler(
         if (asThePublicPort) {
             refuseUnrouted(request, target)
         }
-        refuseQueryParameters(request)
+        preconditions.refuseQueryParameters(request)
         if (asThePublicPort) {
             refuseOperational(target)
             val job = target.id ?: if (target.byId) request.pathVariable(ID) else null
@@ -233,10 +233,7 @@ internal class CommandHandler(
             }
         }
         val eventStream = Negotiation.negotiateEventStream(request, allowEventStream = call == null)
-        // A POST takes its type with no body too, which a cross-site page cannot send without a preflight (#7331).
-        Negotiation.checkJsonBody(request, typeRequired = request.method() == HttpMethod.POST)
-        refuseIfMatch(request, target)
-        val expectedVersion = headers.expectedVersion(request, target.context, target.creates)
+        val expectedVersion = preconditions.beforeBody(request, target)
         val command = ServerCommandRequest(
             context = target.context,
             aggregate = target.aggregate,
@@ -283,40 +280,6 @@ internal class CommandHandler(
                 statuses.problemOf(FrameworkCodes.AUTH_FORBIDDEN, refusedWithoutAuthorizer(target, internal)),
             )
         }
-    }
-
-    /**
-     * A built-in aggregate's command, a job's or the snapshot rebuild ([CommandTarget.operational]), takes no `If-Match`,
-     * on either port: the version it would compare is the built-in instance's, which no state read shows, not that of an
-     * aggregate the caller sees (the rebuild names the user's aggregates in its body, a sharded job is an instance per
-     * partition). It is refused, naming the header, rather than taken as a condition the caller cannot mean.
-     */
-    private fun refuseIfMatch(request: ServerRequest, target: CommandTarget) {
-        if (!target.operational || request.headers().header(WowHeaders.IF_MATCH).isEmpty()) return
-        throw ProblemException(
-            statuses.problemOf(
-                FrameworkCodes.REQUEST_MALFORMED,
-                "${target.command} takes no ${WowHeaders.IF_MATCH}: it acts on Wow's built-in ${target.aggregate} " +
-                    "aggregate, whose version no state read shows.",
-            ),
-        )
-    }
-
-    /**
-     * A command route takes no query parameter, on either port (#7053): one is refused, naming it, so that nothing a
-     * client sends outside the body is dropped (a misspelled parameter, or one a proxy appends), and no parameter can
-     * later be given a meaning that changes what a request already does.
-     */
-    private fun refuseQueryParameters(request: ServerRequest) {
-        val params = request.queryParams()
-        if (params.isEmpty()) return
-        val name = params.keys.firstOrNull() ?: return
-        val detail = "'$name' is a query parameter, which no command route takes: a command reads its body and its " +
-            "headers alone."
-        throw ProblemException(
-            statuses.problemOf(FrameworkCodes.REQUEST_MALFORMED, detail)
-                .copyWith(violations = listOf(Violation(name, FrameworkCodes.REQUEST_MALFORMED, detail))),
-        )
     }
 
     private suspend fun execute(command: ServerCommandRequest, ifMatch: Boolean): ServerResponse {

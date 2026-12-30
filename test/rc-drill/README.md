@@ -41,7 +41,7 @@ The drill was written and checked against these versions. Install matching ones:
 
 | Tool | Version | Note |
 |---|---|---|
-| `helm` | **4.3.1** | The version CI installs the chart with (ci.yml's `helm-kind`, ga-e2e.yml). CI's `helm` job also renders, lints and unit-tests the chart under 3.22.1. The drill's values and the third-party charts were rendered under 4.3.1 only. |
+| `helm` | **4.3.3** | The version CI installs the chart with (ci.yml's `helm-kind`, ga-e2e.yml). CI's `helm` job renders, lints and unit-tests the chart under 3.22.1 and 4.3.1. The drill's values and the third-party charts were rendered under 4.3.1 only. |
 | `kind` | **v0.33.0** | As CI's kind clusters. |
 | Node image | `kindest/node:v1.37.0` | kind v0.33.0's own, pinned by digest in `kind.yaml`: Kubernetes 1.37.0. |
 | `kubectl` | **1.36 to 1.38** | kubectl supports one minor version of skew from the server, 1.37. On this machine: Homebrew's `kubernetes-cli` 1.37.2 at `/opt/homebrew/bin/kubectl`, and OrbStack's own v1.33.9 at `/usr/local/bin/kubectl`, which a shell started before the path changed still finds first. The drill resolves kubectl once (`DRILL_KUBECTL`, else the first on the path), and `drill.sh tools` refuses one outside 1.36 to 1.38: run it with `DRILL_KUBECTL=/opt/homebrew/bin/kubectl` to be sure. |

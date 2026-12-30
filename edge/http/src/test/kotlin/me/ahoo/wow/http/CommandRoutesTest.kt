@@ -368,6 +368,11 @@ class CommandRoutesTest {
         node.post(
             "/shop/cart/nobody/checkout"
         ).assertProblem(404, FrameworkCodes.AGGREGATE_NOT_FOUND, withResult = true)
+        // If-Match: * on a missing aggregate is answered as without the header, intentionally unlike RFC 9110 (#11548).
+        node.post(
+            "/shop/cart/nobody/checkout",
+            headers = mapOf(WowHeaders.IF_MATCH to "*"),
+        ).assertProblem(404, FrameworkCodes.AGGREGATE_NOT_FOUND, withResult = true)
         node.post("/shop/cart/c-1/unknown-command").assertProblem(404, code = null, withResult = false)
         node.post("/shop/basket/c-1/add-item").assertProblem(404, code = null, withResult = false)
         node.get("/shop/cart/c-1/add-item").assertProblem(404, code = null, withResult = false)

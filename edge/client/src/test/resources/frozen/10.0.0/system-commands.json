@@ -1,0 +1,169 @@
+{
+  "wow.ledger.ApplyParkedRetrySpec" : {
+    "given" : {
+      "aggregate" : "cart",
+      "claimTtl" : "2m",
+      "context" : "shop",
+      "failedAt" : 1700000000000,
+      "id" : "cart-1",
+      "initialBackoff" : "3m",
+      "maxRetries" : 5,
+      "subscription" : "CartSaga.onOrderCreated",
+      "tenantId" : "t1"
+    },
+    "omitted" : {
+      "aggregate" : "cart",
+      "claimTtl" : null,
+      "context" : "shop",
+      "failedAt" : null,
+      "id" : "cart-1",
+      "initialBackoff" : null,
+      "maxRetries" : null,
+      "subscription" : "CartSaga.onOrderCreated",
+      "tenantId" : "t1"
+    }
+  },
+  "wow.ledger.MarkParkedRecoverable" : {
+    "given" : {
+      "aggregate" : "cart",
+      "context" : "shop",
+      "failedAt" : 1700000000000,
+      "id" : "cart-1",
+      "recoverable" : "unrecoverable",
+      "subscription" : "CartSaga.onOrderCreated",
+      "tenantId" : "t1"
+    },
+    "omitted" : {
+      "aggregate" : "cart",
+      "context" : "shop",
+      "failedAt" : null,
+      "id" : "cart-1",
+      "recoverable" : "recoverable",
+      "subscription" : "CartSaga.onOrderCreated",
+      "tenantId" : "t1"
+    }
+  },
+  "wow.ledger.RetryParked" : {
+    "given" : {
+      "aggregate" : "cart",
+      "context" : "shop",
+      "failedAt" : 1700000000000,
+      "id" : "cart-1",
+      "subscription" : "CartSaga.onOrderCreated",
+      "tenantId" : "t1"
+    },
+    "omitted" : {
+      "aggregate" : "cart",
+      "context" : "shop",
+      "failedAt" : null,
+      "id" : "cart-1",
+      "subscription" : "CartSaga.onOrderCreated",
+      "tenantId" : "t1"
+    }
+  },
+  "wow.ledger.SkipParked" : {
+    "body" : {
+      "aggregate" : "cart",
+      "context" : "shop",
+      "failedAt" : 1700000000000,
+      "id" : "cart-1",
+      "subscription" : "CartSaga.onOrderCreated",
+      "tenantId" : "t1"
+    }
+  },
+  "wow.lifecycle.DeleteAggregate" : {
+    "body" : { }
+  },
+  "wow.lifecycle.RestoreAggregate" : {
+    "body" : { }
+  },
+  "wow.lifecycle.TransferOwner" : {
+    "body" : {
+      "ownerId" : "owner-2"
+    }
+  },
+  "wow.lifecycle.TransferSpace" : {
+    "body" : {
+      "spaceId" : "space-2"
+    }
+  },
+  "wow.schedule.CancelSchedule" : {
+    "body" : {
+      "key" : "expiry"
+    }
+  },
+  "wow.schedule.DisableJob" : {
+    "body" : { }
+  },
+  "wow.schedule.EnableJob" : {
+    "given" : {
+      "job" : "daily",
+      "rule" : {
+        "cron" : "0 0 2 * * *",
+        "misfire" : "catch-up",
+        "timeZone" : "Asia/Shanghai"
+      }
+    },
+    "omitted" : {
+      "job" : "daily",
+      "rule" : null
+    }
+  },
+  "wow.schedule.RescheduleJob" : {
+    "given" : {
+      "rule" : {
+        "cron" : "0 0 2 * * *",
+        "misfire" : "catch-up",
+        "timeZone" : "Asia/Shanghai"
+      }
+    },
+    "omitted" : {
+      "rule" : null
+    }
+  },
+  "wow.schedule.SetSchedule" : {
+    "after" : {
+      "command" : {
+        "reason" : "unpaid"
+      },
+      "commandType" : "shop.order.Cancel",
+      "key" : "expiry",
+      "rule" : {
+        "millis" : 1800000,
+        "type" : "after"
+      }
+    },
+    "at" : {
+      "command" : {
+        "reason" : "unpaid"
+      },
+      "commandType" : "shop.order.Cancel",
+      "key" : "expiry",
+      "rule" : {
+        "epochMillis" : 1800000000000,
+        "type" : "at"
+      }
+    },
+    "cron" : {
+      "command" : {
+        "reason" : "unpaid"
+      },
+      "commandType" : "shop.order.Cancel",
+      "key" : "expiry",
+      "rule" : {
+        "expression" : "0 0 2 * * *",
+        "misfire" : "catch-up",
+        "timeZone" : "Asia/Shanghai",
+        "type" : "cron"
+      }
+    }
+  },
+  "wow.schedule.TickJob" : {
+    "body" : { }
+  },
+  "wow.snapshot.RebuildSnapshot" : {
+    "body" : {
+      "ids" : [ "cart-1", "cart-2" ]
+    }
+  }
+}
