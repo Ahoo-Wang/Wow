@@ -408,6 +408,35 @@ describe('composeWowTools unified locale (4a)', () => {
       .parameters.properties as Record<string, { description?: string }>;
     expect(resolveLabels?.description).toContain('可选');
   });
+
+  it.each(['fr', 'toString'])(
+    'speaks English in wow_aggregate, its resolveLabels too, where a host of plain JavaScript asks for "%s"',
+    asked => {
+      const tools = composeWowTools({
+        locale: asked as 'en',
+        viewEngine: { registry: createViewToolRegistry(), profile: 'readonly' },
+        wowClient: {
+          services: {
+            shop: {
+              fetcher: new Fetcher({ baseURL: 'http://localhost' }),
+              manifest: SAMPLE_MANIFEST,
+              allowManifestFetch: false,
+            },
+          },
+          defaultService: 'shop',
+        },
+      });
+      const aggregate = tools.find(t => t.name === 'wow_aggregate')!;
+      expect(aggregate.title).toBe('Run Wow Aggregation');
+      const { resolveLabels } = aggregate.parameters.properties as Record<
+        string,
+        { description?: unknown }
+      >;
+      expect(resolveLabels?.description).toEqual(
+        expect.stringMatching(/^Optional: when true/),
+      );
+    },
+  );
 });
 
 describe('composeWowTools unified observer (4b)', () => {

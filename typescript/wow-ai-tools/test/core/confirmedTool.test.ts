@@ -17,6 +17,7 @@ import {
   defineConfirmedTool,
   type ConfirmedPlanOutcome,
   type ConfirmedToolSpec,
+  sameCaller,
 } from '../../src/core/confirmedTool.js';
 import type {
   ToolCallContext,
@@ -363,6 +364,115 @@ describe('defineConfirmedTool', () => {
       expect(executed).not.toHaveBeenCalled();
     },
   );
+
+  it.each([true, false])(
+    'keeps nothing to approve where the prompt throws, where the plan is made again on execute: %s',
+    async replans => {
+      let broken = false;
+      const executed = vi.fn(() => ({ ok: true }));
+      const tool = defineConfirmedTool<ToolJsonObject, string>({
+        name: 'write',
+        title: 'Write',
+        description: 'Writes.',
+        domain: 'view',
+        risk: 'confirm',
+        parameters: { type: 'object', properties: {} },
+        abortedMessage: 'aborted',
+        staleMissingMessage: 'not shown',
+        staleChangedMessage: 'changed',
+        staleHint: 'ask again',
+        plan: async () => ({ ok: true, plan: 'data' }),
+        freeze: plan => plan,
+        prompt: () => {
+          if (broken) throw new Error('no words for it');
+          return { title: 'Write?', lines: [] };
+        },
+        unavailablePrompt: reason => ({ title: reason, lines: [] }),
+        execute: executed,
+        ...(replans
+          ? { matches: (frozen, plan) => frozen === plan }
+          : { replanOnExecute: false }),
+      });
+      const confirm = async () => tool.confirmation!({}, ctx({ callId: 'p' }));
+      const run = () =>
+        tool.execute({}, ctx({ callId: 'p', confirmedAt: Date.now() }));
+
+      broken = true;
+      await expect(confirm()).rejects.toThrow('no words for it');
+      expect(await run()).toMatchObject({
+        ok: false,
+        code: 'stale_confirmation',
+        message: 'not shown',
+      });
+      expect(executed).not.toHaveBeenCalled();
+
+      broken = false;
+      expect((await confirm()).title).toBe('Write?');
+      expect(await run()).toEqual({ ok: true });
+    },
+  );
+
+  describe('sameCaller', () => {
+    const [ENGINE, HOST] = [{}, {}];
+    const mark = (host?: CallerMark['host']): CallerMark => ({
+      source: ENGINE,
+      epoch: 1,
+      ...(host === undefined ? {} : { host }),
+    });
+
+    it.each<[string, CallerMark, CallerMark, boolean]>([
+      [
+        'the same engine of the host',
+        mark({ source: HOST, epoch: 0 }),
+        mark({ source: HOST, epoch: 0 }),
+        true,
+      ],
+      [
+        'another engine of the host',
+        mark({ source: HOST, epoch: 0 }),
+        mark({ source: {}, epoch: 0 }),
+        false,
+      ],
+      [
+        'another caller of the host’s engine',
+        mark({ source: HOST, epoch: 0 }),
+        mark({ source: HOST, epoch: 1 }),
+        false,
+      ],
+      [
+        'a host whose engine is gone',
+        mark({ source: HOST, epoch: 0 }),
+        mark(null),
+        false,
+      ],
+      [
+        'a host whose engine is not read any more',
+        mark({ source: HOST, epoch: 0 }),
+        mark(),
+        false,
+      ],
+      [
+        'a host that gave its engine since',
+        mark(null),
+        mark({ source: HOST, epoch: 0 }),
+        true,
+      ],
+      [
+        'a host that was not read before',
+        mark(),
+        mark({ source: HOST, epoch: 0 }),
+        true,
+      ],
+      [
+        'another engine, whatever the host has',
+        mark({ source: HOST, epoch: 0 }),
+        { source: {}, epoch: 1, host: { source: HOST, epoch: 0 } },
+        false,
+      ],
+    ])('judges %s', (_what, before, after, same) => {
+      expect(sameCaller(before, after)).toBe(same);
+    });
+  });
 
   describe.each([true, false])(
     'whose call it is, where the plan is made again on execute: %s',

@@ -25,7 +25,12 @@ import type {
   ToolCallContext,
   ToolJsonObject,
 } from '../../src/core/contract.js';
-import type { FormSnapshot, FormToolHandle } from '../../src/view/index.js';
+import type {
+  FormSnapshot,
+  FormToolHandle,
+  SurfaceRole,
+  ViewToolRegistry,
+} from '../../src/view/index.js';
 import { defineConfirmedTool } from '../../src/core/confirmedTool.js';
 import { createViewExportTool } from '../../src/view/exportView.js';
 import { createViewExploreTool } from '../../src/view/exploreView.js';
@@ -153,51 +158,61 @@ describe('G1-H04 cross-caller TOCTOU protection', () => {
     expect(onExportCsv).not.toHaveBeenCalled();
   });
 
-  it('returns conflict from export_csv preview when caller changes mid-read', async () => {
-    const baseSource = memorySource([
-      { id: 'o1', warehouse: 'CN', status: 'NEW', amount: 100 },
-    ]);
-    let forgetDuringRead: (() => void) | undefined;
-    let firstReadDone = false;
-    const source: ViewSource = {
-      ...baseSource,
-      paged: (query, opts) => {
-        if (firstReadDone && forgetDuringRead) {
-          const fn = forgetDuringRead;
-          forgetDuringRead = undefined;
-          fn();
-        }
-        return baseSource.paged!(query, opts);
-      },
-    };
-    const engine = new ViewEngine({
-      resources: [{ definition: ordersDefinition(), source }],
-      store: new MemoryViewStore(),
-    });
-    const runtime = (await engine.open(
-      'system:orders:all',
-    )) as RecordViewRuntime;
-    await waitForRuntimeQueryOutcome(runtime, () => runtime.apply(), ctx());
-    firstReadDone = true;
+  it.each<[string, (engine: ViewEngine, registry: ViewToolRegistry) => void]>([
+    ['the caller is forgotten', engine => engine.forgetCaller()],
+    [
+      'the host takes another engine',
+      (_engine, registry) => registry.setHostContext({ engine: engineOf() }),
+    ],
+  ])(
+    'returns conflict from export_csv preview when %s mid-read',
+    async (_what, change) => {
+      const baseSource = memorySource([
+        { id: 'o1', warehouse: 'CN', status: 'NEW', amount: 100 },
+      ]);
+      let forgetDuringRead: (() => void) | undefined;
+      let firstReadDone = false;
+      const source: ViewSource = {
+        ...baseSource,
+        paged: (query, opts) => {
+          if (firstReadDone && forgetDuringRead) {
+            const fn = forgetDuringRead;
+            forgetDuringRead = undefined;
+            fn();
+          }
+          return baseSource.paged!(query, opts);
+        },
+      };
+      const engine = new ViewEngine({
+        resources: [{ definition: ordersDefinition(), source }],
+        store: new MemoryViewStore(),
+      });
+      const runtime = (await engine.open(
+        'system:orders:all',
+      )) as RecordViewRuntime;
+      await waitForRuntimeQueryOutcome(runtime, () => runtime.apply(), ctx());
+      firstReadDone = true;
 
-    const registry = createViewToolRegistry();
-    registry.registerSurface({
-      kind: 'record',
-      targetId: 'orders',
-      surfaceRole: 'workbench',
-      engine,
-      runtime,
-    });
-    const explore = createViewExploreTool({ registry, locale: 'en' });
+      const registry = createViewToolRegistry();
+      registry.registerSurface({
+        kind: 'record',
+        targetId: 'orders',
+        surfaceRole: 'workbench',
+        engine,
+        runtime,
+      });
+      registry.setHostContext({ engine });
+      const explore = createViewExploreTool({ registry, locale: 'en' });
 
-    forgetDuringRead = () => engine.forgetCaller();
-    const out = (await explore.execute(
-      { action: 'export_csv' },
-      ctx(),
-    )) as ToolJsonObject;
-    expect(out.ok).toBe(false);
-    expect(out.code).toBe('conflict');
-  });
+      forgetDuringRead = () => change(engine, registry);
+      const out = (await explore.execute(
+        { action: 'export_csv' },
+        ctx(),
+      )) as ToolJsonObject;
+      expect(out.ok).toBe(false);
+      expect(out.code).toBe('conflict');
+    },
+  );
 
   it('fails closed in defineConfirmedTool when the caller cannot be read at confirmation and can at execute', async () => {
     let epoch: number | undefined = undefined;
@@ -352,19 +367,35 @@ describe('G1-H04 cross-caller TOCTOU protection', () => {
       hint: expect.stringContaining('never again'),
     };
 
+    /** What a test does to the view, and to the engine of the host. */
+    interface RunSurface {
+      readonly engine: ViewEngine;
+      readonly swapEngine: () => void;
+      readonly close: () => void;
+      readonly openAs: (
+        targetId: string,
+        engine: ViewEngine,
+        surfaceRole?: SurfaceRole,
+      ) => void;
+      readonly setHostEngine: (engine: ViewEngine | undefined) => void;
+    }
+
     /**
      * What the run answers where `during` happens as the first record is run;
      * `hostHasEngine`: the host context holds the engine of the view as well.
+     * `confirmed` happens before the call is run, `planned` once it has read
+     * the view it runs over, and has not yet asked who is signed in.
      */
     async function bulkRun(
-      during: (surface: {
-        readonly engine: ViewEngine;
-        readonly swapEngine: () => void;
-        readonly close: () => void;
-        readonly openAs: (targetId: string, engine: ViewEngine) => void;
-        readonly setHostEngine: (engine: ViewEngine | undefined) => void;
-      }) => Promise<void> | void,
+      during: (surface: RunSurface) => Promise<void> | void,
       hostHasEngine = false,
+      {
+        confirmed,
+        planned,
+      }: {
+        readonly confirmed?: (surface: RunSurface) => void;
+        readonly planned?: (surface: RunSurface) => void;
+      } = {},
     ) {
       const source = memorySource(
         KEYS.map(id => ({ id, warehouse: 'CN', status: 'NEW', amount: 1 })),
@@ -391,26 +422,26 @@ describe('G1-H04 cross-caller TOCTOU protection', () => {
             on: ['row', 'bulk'],
             run: async row => {
               ran.push(row.key);
-              if (ran.length === 1)
-                await during({
-                  engine,
-                  swapEngine: () =>
-                    registry.updateSurface({ ...surface, engine: engineOf() }),
-                  close,
-                  openAs: (targetId, other) =>
-                    registry.registerSurface({
-                      ...surface,
-                      targetId,
-                      engine: other,
-                    }),
-                  setHostEngine: other =>
-                    registry.setHostContext({ engine: other }),
-                });
+              if (ran.length === 1) await during(handles);
             },
           },
         ]),
       };
       const close = registry.registerSurface({ ...surface, engine });
+      const handles: RunSurface = {
+        engine,
+        swapEngine: () =>
+          registry.updateSurface({ ...surface, engine: engineOf() }),
+        close,
+        openAs: (targetId, other, surfaceRole = 'workbench') =>
+          registry.registerSurface({
+            ...surface,
+            targetId,
+            surfaceRole,
+            engine: other,
+          }),
+        setHostEngine: other => registry.setHostContext({ engine: other }),
+      };
       if (hostHasEngine) registry.setHostContext({ engine });
       const tool = createViewRunActionTool({
         registry,
@@ -418,11 +449,13 @@ describe('G1-H04 cross-caller TOCTOU protection', () => {
       });
       const args = { actionId: 'ship', place: 'bulk', rowKeys: KEYS };
       await tool.confirmation!(args, ctx({ callId: 'b' }));
-      const out = (await tool.execute(
+      confirmed?.(handles);
+      const running = tool.execute(
         args,
         ctx({ callId: 'b', confirmedAt: Date.now() }),
-      )) as ToolJsonObject;
-      return { ran, out };
+      );
+      planned?.(handles);
+      return { ran, out: (await running) as ToolJsonObject };
     }
 
     it.each<[string, Parameters<typeof bulkRun>[0]]>([
@@ -487,6 +520,34 @@ describe('G1-H04 cross-caller TOCTOU protection', () => {
       },
     );
 
+    it('sends nothing more once the host has another engine than it gave after the confirmation', async () => {
+      const { ran, out } = await bulkRun(
+        ({ close, setHostEngine }) => {
+          close();
+          setHostEngine(engineOf());
+        },
+        false,
+        { confirmed: ({ engine, setHostEngine }) => setHostEngine(engine) },
+      );
+      expect(ran).toEqual(['o1']);
+      expect(out).toMatchObject(STOPPED);
+    });
+
+    it('sends nothing where the view it runs over is not the confirmed caller’s any more, whoever has the active one', async () => {
+      const { ran, out } = await bulkRun(() => {}, true, {
+        planned: ({ engine, swapEngine, openAs }) => {
+          openAs('dialog', engine, 'modal');
+          swapEngine();
+        },
+      });
+      expect(ran).toEqual([]);
+      expect(out).toMatchObject({
+        ...STOPPED,
+        succeededKeys: [],
+        notStarted: KEYS,
+      });
+    });
+
     it('keeps a record of unknown outcome told as unknown', async () => {
       const { ran, out } = await bulkRun(({ engine }) => {
         engine.forgetCaller();
@@ -519,6 +580,140 @@ describe('G1-H04 cross-caller TOCTOU protection', () => {
       expect(out).not.toHaveProperty('notStarted');
     });
   });
+
+  describe.each(['view_run_action', 'view_export', 'view_manage'] as const)(
+    'an approved %s, whose view is still open over its former engine',
+    name => {
+      /** The call over an open view; `done` is what it does once approved. */
+      async function approving() {
+        const store = new MemoryViewStore({
+          instances: [
+            {
+              id: 'mine',
+              definitionId: 'orders',
+              title: 'Orders of Alice',
+              scope: 'personal',
+              revision: '1',
+              config: recordConfig(),
+            },
+          ],
+        });
+        const source = memorySource([
+          { id: 'o1', warehouse: 'CN', status: 'NEW', amount: 1 },
+        ]);
+        const engine = new ViewEngine({
+          resources: [{ definition: ordersDefinition(), source }],
+          store,
+        });
+        const runtime = (await engine.open(
+          'system:orders:all',
+        )) as RecordViewRuntime;
+        await waitForRuntimeQueryOutcome(runtime, () => runtime.apply(), ctx());
+        const ship = vi.fn(() => Promise.resolve());
+        const onExportCsv = vi.fn(() => true);
+        const rename = vi.spyOn(store, 'rename');
+        const registry = createViewToolRegistry();
+        registry.registerSurface({
+          kind: 'record',
+          targetId: 'orders',
+          surfaceRole: 'workbench',
+          engine,
+          runtime,
+          declaredActions: actions([
+            { id: 'ship', label: 'Ship', on: ['row', 'bulk'], run: ship },
+          ]),
+        });
+        const { tool, args, done } = {
+          view_run_action: () => ({
+            tool: createViewRunActionTool({
+              registry,
+              policy: { enabled: true, allowedActions: ['ship'] },
+            }),
+            args: { actionId: 'ship', place: 'bulk', rowKeys: ['o1'] },
+            done: ship,
+          }),
+          view_export: () => ({
+            tool: createViewExportTool({ registry, onExportCsv }),
+            args: {},
+            done: onExportCsv,
+          }),
+          view_manage: () => ({
+            tool: createViewManageTool({ registry, policy: { enabled: true } }),
+            args: { action: 'rename', instanceId: 'mine', title: 'Mine' },
+            done: rename,
+          }),
+        }[name]();
+        return {
+          engine,
+          done,
+          setHostEngine: (other: ViewEngine | undefined) =>
+            registry.setHostContext({ engine: other }),
+          confirm: async () =>
+            tool.confirmation!(args, ctx({ callId: 'approved' })),
+          run: async () =>
+            tool.execute(
+              args,
+              ctx({ callId: 'approved', confirmedAt: Date.now() }),
+            ),
+        };
+      }
+
+      const unreadable = () =>
+        Object.defineProperty(engineOf(), 'callerEpoch', { value: undefined });
+
+      it.each<[string, () => ViewEngine | undefined]>([
+        ['has another engine', engineOf],
+        ['has no engine any more', () => undefined],
+        ['has one that does not tell its caller', unreadable],
+      ])('does nothing once the host %s', async (_what, next) => {
+        const { engine, done, setHostEngine, confirm, run } = await approving();
+        setHostEngine(engine);
+        expect((await confirm()).tone).not.toBe('danger');
+        setHostEngine(next());
+        expect(await run()).toMatchObject({
+          ok: false,
+          code: 'stale_confirmation',
+        });
+        expect(done).not.toHaveBeenCalled();
+      });
+
+      it('does nothing once an engine of the host’s own has another caller', async () => {
+        const { done, setHostEngine, confirm, run } = await approving();
+        const own = engineOf();
+        setHostEngine(own);
+        await confirm();
+        own.forgetCaller();
+        expect(await run()).toMatchObject({
+          ok: false,
+          code: 'stale_confirmation',
+        });
+        expect(done).not.toHaveBeenCalled();
+      });
+
+      it('asks for no approval where the engine of the host does not tell its caller', async () => {
+        const { done, setHostEngine, confirm, run } = await approving();
+        setHostEngine(unreadable());
+        const prompt = await confirm();
+        expect(prompt.tone).toBe('danger');
+        expect(JSON.stringify(prompt)).toContain('could not be read');
+        expect(await run()).toMatchObject({ code: 'stale_confirmation' });
+        expect(done).not.toHaveBeenCalled();
+      });
+
+      it.each<[string, (engine: ViewEngine) => ViewEngine | undefined]>([
+        ['keeps the engine it had', engine => engine],
+        ['had none as it was approved', () => undefined],
+      ])('runs where the host %s', async (_what, hostEngine) => {
+        const { engine, done, setHostEngine, confirm, run } = await approving();
+        const before = hostEngine(engine);
+        setHostEngine(before);
+        await confirm();
+        setHostEngine(before ?? engineOf());
+        expect(await run()).toMatchObject({ ok: true });
+        expect(done).toHaveBeenCalledTimes(1);
+      });
+    },
+  );
 
   it('still submits a form where the host gave no engine to tell callers by', async () => {
     const { submit, confirm, run } = submitting();

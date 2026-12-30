@@ -29,8 +29,27 @@ export function callerMarkOf(
 }
 
 /**
- * Whose data the surface `targetId` names, or the active one, shows now;
- * `undefined` where there is no such surface.
+ * {@link callerMarkOf} `engine`, with the engine the host gave read beside it:
+ * a host may take another one for the next user while a view of the former is
+ * still open, or close that view and leave its engine as it was, which then
+ * tells nothing. `undefined` where either does not tell its epoch. A surface
+ * without an engine is judged by the host's.
+ */
+export function engineCallerOf(
+  registry: ViewToolRegistry,
+  engine: Parameters<typeof callerMarkOf>[0],
+): CallerMark | null | undefined {
+  const own = callerMarkOf(engine);
+  const host = callerMarkOf(registry.getHostContext().engine);
+  if (own === undefined || host === undefined) return undefined;
+  const mark = own ?? host;
+  return mark && { ...mark, host };
+}
+
+/**
+ * Whose data the surface `targetId` names, or the active one, shows now, by
+ * its engine and the host's ({@link engineCallerOf}); `undefined` where there
+ * is no such surface.
  */
 export function surfaceCallerOf(
   registry: ViewToolRegistry,
@@ -42,5 +61,7 @@ export function surfaceCallerOf(
     typeof targetId === 'string' ? targetId : undefined,
     kinds,
   );
-  return resolved.ok ? callerMarkOf(resolved.entry.binding.engine) : undefined;
+  return resolved.ok
+    ? engineCallerOf(registry, resolved.entry.binding.engine)
+    : undefined;
 }

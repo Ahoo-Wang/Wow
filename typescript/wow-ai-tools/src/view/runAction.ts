@@ -46,7 +46,7 @@ import {
   toToolJsonObject,
 } from './text.js';
 import { collectLoadedRows } from './actionInput.js';
-import { callerMarkOf, surfaceCallerOf } from './caller.js';
+import { engineCallerOf, surfaceCallerOf } from './caller.js';
 import type { WorkbenchActionRunResult } from './types.js';
 import {
   buildActionUnavailableConfirmationPrompt,
@@ -131,7 +131,8 @@ const CALLER_CHANGED_HINT =
 
 /**
  * Whose records `plan` runs over now: by the engine its surface has at
- * present, or by the one it was planned on where the surface was closed.
+ * present, or by the one it was planned on where the surface was closed, with
+ * the host's beside it.
  */
 function callerOfRun(
   deps: RunActionDeps,
@@ -139,35 +140,37 @@ function callerOfRun(
 ): CallerMark | null | undefined {
   const found = deps.registry.resolveSurface(plan.targetId);
   const { engine } = found.status === 'ok' ? found.entry.binding : plan.binding;
-  return callerMarkOf(engine);
+  return engineCallerOf(deps.registry, engine);
 }
 
 /**
  * Asks, before each record of `plan`, whether who is signed in is still who
- * was as the run began. The host's engine is asked beside the one of the
- * records: a host that mounts its views anew for the next user closes the
- * surface and leaves its former engine as it was, which then tells nothing.
- * A host that gave no engine as the run began is judged by the records' alone.
+ * confirmed it. Who it was as the run began is held to as well: a host that
+ * gave no engine at the confirmation may have given one since.
  */
-function callerKept(deps: RunActionDeps, plan: ResolvedActionPlan) {
-  const callerOfHost = () =>
-    callerMarkOf(deps.registry.getHostContext().engine);
-  const caller = callerOfRun(deps, plan);
-  const hostCaller = callerOfHost();
-  return (): boolean =>
-    sameCaller(caller, callerOfRun(deps, plan)) &&
-    (hostCaller === null || sameCaller(hostCaller, callerOfHost()));
+function callerKept(
+  deps: RunActionDeps,
+  plan: ResolvedActionPlan,
+  confirmedBy: CallerMark | null | undefined,
+) {
+  const began = callerOfRun(deps, plan);
+  return (): boolean => {
+    const caller = callerOfRun(deps, plan);
+    return sameCaller(confirmedBy, caller) && sameCaller(began, caller);
+  };
 }
 
 /**
- * Runs `plan` over the records as they were confirmed (`confirmedRows`); what
- * the view has read of them since is asked as well, and never sent in their
- * place. A host's own runner is handed the keys.
+ * Runs `plan` over the records as they were confirmed (`confirmedRows`), for
+ * who confirmed them (`confirmedBy`); what the view has read of them since is
+ * asked as well, and never sent in their place. A host's own runner is handed
+ * the keys.
  */
 async function runResolvedActionPlan(
   deps: RunActionDeps,
   plan: ResolvedActionPlan,
   confirmedRows: ReadonlyMap<RecordKey, RecordRow>,
+  confirmedBy: CallerMark | null | undefined,
   nowDate: Date,
   ctx: ToolCallContext,
 ): Promise<ToolJsonObject> {
@@ -306,7 +309,7 @@ async function runResolvedActionPlan(
   const keys = plan.resolvedRowKeys;
   // The records are still those of whoever confirmed: `defineConfirmedTool`
   // has compared their caller right before.
-  const sameCallerStill = callerKept(deps, plan);
+  const sameCallerStill = callerKept(deps, plan, confirmedBy);
   let callerChanged = false;
   let started = 0;
   while (started < keys.length && !ctx.signal.aborted) {
@@ -473,7 +476,14 @@ export function createViewRunActionTool(deps: RunActionDeps): WowTool {
       frozen.choice === plan.choice?.value &&
       stableFingerprint(frozen.resolvedRowKeys) ===
         stableFingerprint(plan.resolvedRowKeys),
-    execute: (_args, ctx, plan, frozen) =>
-      runResolvedActionPlan(deps, plan, frozen.rowByKey, new Date(now()), ctx),
+    execute: (_args, ctx, plan, frozen, confirmedBy) =>
+      runResolvedActionPlan(
+        deps,
+        plan,
+        frozen.rowByKey,
+        confirmedBy,
+        new Date(now()),
+        ctx,
+      ),
   });
 }

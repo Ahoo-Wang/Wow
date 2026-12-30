@@ -46,20 +46,34 @@ export interface CallerMark {
   readonly source: object;
   /** How often `source` has changed callers (`ViewEngine.callerEpoch`). */
   readonly epoch: number;
+  /**
+   * The host's own engine, read beside `source`: a host may take another one
+   * for the next user while a view of the former is still open. `null`, or
+   * left out: the host gave none.
+   */
+  readonly host?: { readonly source: object; readonly epoch: number } | null;
 }
 
 /**
- * Whether `a` and `b` are one caller. `null`, a host that keeps nothing to
- * tell callers by, equals itself; `undefined`, a caller that could not be
- * read, equals nothing.
+ * Whether the caller read as `after` is still the one read as `before`.
+ * `null`, a host that keeps nothing to tell callers by, equals itself;
+ * `undefined`, a caller that could not be read, equals nothing. The host's
+ * engine must be the same where `before` has one; where it has none there is
+ * nothing to compare, and `source` alone decides.
  */
 export function sameCaller(
-  a: CallerMark | null | undefined,
-  b: CallerMark | null | undefined,
+  before: CallerMark | null | undefined,
+  after: CallerMark | null | undefined,
 ): boolean {
-  if (a === undefined || b === undefined) return false;
-  if (a === null || b === null) return a === b;
-  return a.source === b.source && a.epoch === b.epoch;
+  if (before === undefined || after === undefined) return false;
+  if (before === null || after === null) return before === after;
+  if (before.source !== after.source || before.epoch !== after.epoch)
+    return false;
+  const host = before.host ?? null;
+  return (
+    host === null ||
+    (host.source === after.host?.source && host.epoch === after.host.epoch)
+  );
 }
 
 const CALLER_CHANGED_REASON =
@@ -145,12 +159,16 @@ interface ConfirmedToolBaseSpec<Args extends ToolJsonObject, Plan, Frozen> {
     details?: Readonly<Record<string, unknown>>,
   ) => ToolConfirmationPrompt;
 
-  /** Executes the confirmed side effect. */
+  /**
+   * Executes the confirmed side effect. `confirmedBy` is what `callerOf` read
+   * as the prompt was shown, for a tool that asks again while it runs.
+   */
   readonly execute: (
     args: Args,
     ctx: ToolCallContext,
     plan: Plan,
     frozen: Frozen,
+    confirmedBy: CallerMark | null | undefined,
   ) => ToolJsonObject | Promise<ToolJsonObject>;
 }
 
@@ -288,6 +306,8 @@ export function defineConfirmedTool<
           snapshots.delete(key);
           return spec.unavailablePrompt(CALLER_CHANGED_REASON, args);
         }
+        // Before it is kept: a prompt that throws has shown nothing to approve.
+        const prompt = spec.prompt(outcome.plan, args);
         snapshots.put(
           key,
           {
@@ -297,7 +317,7 @@ export function defineConfirmedTool<
           },
           ctx.signal,
         );
-        return spec.prompt(outcome.plan, args);
+        return prompt;
       };
       const planned = spec.plan(args, ctx, 'confirmation');
       return isPromiseLike(planned) ? planned.then(finish) : finish(planned);
@@ -353,6 +373,7 @@ export function defineConfirmedTool<
           ctx,
           undefined as unknown as Plan,
           stored.frozen,
+          stored.caller,
         );
       }
 
@@ -376,7 +397,13 @@ export function defineConfirmedTool<
         callerChanged(stored.caller, args) ||
         !spec.matches(stored.frozen, outcome.plan);
       if (stale) return staleError(stored);
-      return spec.execute(args, ctx, outcome.plan, stored.frozen);
+      return spec.execute(
+        args,
+        ctx,
+        outcome.plan,
+        stored.frozen,
+        stored.caller,
+      );
     },
   };
 }

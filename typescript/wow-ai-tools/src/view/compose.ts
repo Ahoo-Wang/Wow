@@ -44,6 +44,7 @@ import { definitionOnceDescribed } from '@ahoo-wang/wow-view-engine/spi';
 import type { CreateViewEngineToolsOptions } from './types.js';
 import { applyOutputBudget, DEFAULT_MAX_OUTPUT_BYTES } from '../core/budget.js';
 import { innerElementScope } from '../core/elementScope.js';
+import { ownValue } from '../core/ownKeys.js';
 import { collectDefinitionFields, currentPath } from './definitionFields.js';
 import { findLookupEngine } from './lookupOptions.js';
 import {
@@ -313,7 +314,11 @@ function wrapAggregateWithResolveLabels(
       ...(tool.parameters.properties as ToolJsonObject),
       resolveLabels: {
         type: 'boolean',
-        description: RESOLVE_LABELS_DESCRIPTION[locale],
+        // As `toolTitleOf`: a host of plain JavaScript may ask for a language
+        // there is none in.
+        description:
+          ownValue(RESOLVE_LABELS_DESCRIPTION, locale) ??
+          RESOLVE_LABELS_DESCRIPTION.en,
       },
     },
   };

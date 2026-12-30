@@ -31,7 +31,7 @@ import {
   isViewWriteError,
   type ViewEngine,
 } from '@ahoo-wang/wow-view-engine';
-import { callerMarkOf } from './caller.js';
+import { engineCallerOf } from './caller.js';
 import type { ViewManagePolicy, ViewToolRegistry } from './types.js';
 import {
   allowedAudiencesOf,
@@ -510,7 +510,8 @@ export function createViewManageTool(deps: ManageViewDeps): WowTool {
     },
     freeze: plan => plan.fingerprint,
     callerOf: args =>
-      callerMarkOf(
+      engineCallerOf(
+        deps.registry,
         findEngineAndSurface(
           deps.registry,
           typeof args.targetId === 'string' ? args.targetId : undefined,
