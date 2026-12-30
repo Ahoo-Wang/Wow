@@ -97,7 +97,10 @@ import kotlin.io.path.writeText
  *   `POST /wow/internal/access/resolve`, `GET /wow/node/standby`, `POST /wow/node/activate`, plus the forward, parked
  *   and signals paths) and frozen `Wow-*` header names (`Wow-Call`, `Wow-Reveal`, etc.).
  *
- * Run with `-Dwow-test.snapshot.update=true` to intentionally rewrite the golden file after a deliberate route change.
+ * Only before `10.0.0` does `-Dwow-test.snapshot.update=true` rewrite `frozen/http-routes.json` after a deliberate
+ * route change. From `10.0.0` on that file stays as it is (`pr-rules.mjs`): for an additive change, copy it to
+ * `frozen/<x.Y.0>/http-routes.json` of the next minor, point [GOLDEN_DIR] there and rewrite the copy.
+ * `breaking-label.mjs` compares a new copy with the golden file before it.
  */
 class FrozenHttpRoutesGuardTest {
     @Test

@@ -864,18 +864,17 @@ test('an exception holds until the version it ends with, and excuses the issues 
       `${heading} ${version}`,
     );
   // The file as it is can be read at 10.0.0 and every exception names a tracking issue in its heading.
-  const real = readExceptions(
-    repositoryFile('documentation/designs/exceptions.md'),
-    '10.0.0',
-  );
-  assert.ok(
-    real.length >= 5,
-    `expected at least 5 exceptions, found ${real.length}`,
-  );
-  assert.deepEqual(
-    real.map(({ number }) => number),
-    real.map((_, i) => String(i + 1)),
-  );
+  const exceptionsText = repositoryFile('documentation/designs/exceptions.md');
+  const real = readExceptions(exceptionsText, '10.0.0');
+  const headingCount = (exceptionsText.match(/^## /gm) ?? []).length;
+  assert.equal(real.length, headingCount);
+  // A resolved exception is deleted, and the others keep the numbers by which the principles name them.
+  const numbers = real.map(({ number }) => Number(number));
+  for (const [at, number] of numbers.entries())
+    assert.ok(
+      Number.isInteger(number) && number > (numbers[at - 1] ?? 0),
+      `exception ${real[at].number} is not a number above the one before it`,
+    );
   for (const { number, issues, ended } of real) {
     assert.ok(
       issues.length > 0,

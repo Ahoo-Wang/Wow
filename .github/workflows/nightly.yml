@@ -20,15 +20,17 @@
 # also the import from 9.x with its default inputs, migration-rehearsal.yml.
 # GitHub runs a schedule from the default branch only, which main is.
 #
-# nightly-issues.mjs takes a night without one of these runs for a failure.
+# nightly-issues.mjs watches these runs, and those of this workflow itself: it
+# keeps an issue for each workflow that is red, and takes a night without a run
+# for a failure.
 #
 # On a night that dispatches them, this workflow also runs, in a job of its own
 # for each, the integration tests of the PostgreSQL and MongoDB backends on the
 # lowest versions Wow supports, PostgreSQL 15 and MongoDB 7.0: MIN_VERSION of
 # PostgresServerVersion and MongoServerVersion, to which ci-resilience.test.mjs
 # holds the images. ci.yml runs the same tests on the newer images of
-# WowContainers. nightly-issues.mjs does not watch these two: a red one shows
-# only in this workflow's own run.
+# WowContainers. When one of these two or the dispatch fails, the issue is
+# `Nightly: Nightly failed`; a green run that skipped them does not close it.
 name: Nightly
 on:
   schedule:

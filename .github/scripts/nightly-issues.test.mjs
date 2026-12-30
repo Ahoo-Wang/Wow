@@ -19,6 +19,8 @@ import {
   LABEL,
   lastNight,
   LATEST_START,
+  NIGHTLY_WORKFLOW,
+  NIGHTLY_WORKFLOW_NAME,
   sweep,
   TEST_LABEL,
   WORKFLOW_NAMES,
@@ -37,6 +39,7 @@ const BOT = { login: NIGHTLY_ACTOR };
 const url = id => `https://github.com/o/r/actions/runs/${id}`;
 const jobId = (run, attempt = 1, index = 0) => run * 100 + attempt * 10 + index;
 const jobUrl = (run, ...at) => `${url(run)}/job/${jobId(run, ...at)}`;
+const NAMES = { ...WORKFLOW_NAMES, [NIGHTLY_WORKFLOW]: NIGHTLY_WORKFLOW_NAME };
 const run = (overrides = {}) => {
   const it = {
     id: 1,
@@ -53,8 +56,16 @@ const run = (overrides = {}) => {
     updated_at: '2026-12-28T19:40:00Z',
     ...overrides,
   };
-  return { name: WORKFLOW_NAMES[it.workflow], html_url: url(it.id), ...it };
+  return { name: NAMES[it.workflow], html_url: url(it.id), ...it };
 };
+/** A run of nightly.yml itself. GitHub names who last changed the schedule as its actor. */
+const nightlyRun = (overrides = {}) =>
+  run({
+    workflow: NIGHTLY_WORKFLOW,
+    event: 'schedule',
+    actor: PERSON,
+    ...overrides,
+  });
 /** A job; `world` gives it the id and the address that its run, attempt and place make. */
 const job = (name, conclusion, overrides = {}) => ({
   name,
@@ -105,6 +116,8 @@ const reported = (run, at = FAILED_AT, overrides = {}) =>
 const CAUSE = comment('Cause: the pool closed first.');
 /** The same, but named before the job failed. */
 const OLD_CAUSE = { ...CAUSE, created_at: '2026-12-28T18:50:00Z' };
+/** The run of nightly.yml itself that was green last night, unless a world has another. */
+const OWN_NIGHT = 89;
 
 /**
  * GitHub as far as a sweep asks it. Each workflow that `runs` leaves out was
@@ -127,7 +140,10 @@ function world({
   const given = new Set([
     ...never,
     ...runs
-      .filter(({ event }) => event === 'workflow_dispatch')
+      .filter(
+        ({ event, workflow }) =>
+          event === 'workflow_dispatch' || workflow === NIGHTLY_WORKFLOW,
+      )
       .map(({ workflow }) => workflow),
   ]);
   const every = [
@@ -135,6 +151,9 @@ function world({
     ...WORKFLOWS.filter(workflow => !given.has(workflow)).map((workflow, at) =>
       run({ id: 90 + at, workflow, conclusion: 'success' }),
     ),
+    ...(given.has(NIGHTLY_WORKFLOW)
+      ? []
+      : [nightlyRun({ id: OWN_NIGHT, conclusion: 'success' })]),
   ];
   const jobsOf = (id, attempt) =>
     (jobs[id]?.[attempt - 1] ?? []).map((it, index) => ({
@@ -175,7 +194,7 @@ function world({
       workflow_runs: every.filter(
         it =>
           it.workflow === id &&
-          it.event === query.get('event') &&
+          it.event === (query.get('event') ?? it.event) &&
           it.head_branch === (query.get('branch') ?? it.head_branch) &&
           it.status === (query.get('status') ?? it.status) &&
           Date.parse(it.created_at) >= from,
@@ -727,6 +746,182 @@ test('a night that left no finished run though main had moved was red', async ()
       [],
       Date.parse('2026-12-26T06:30:00Z'),
     ],
+  ]);
+});
+
+const DISPATCH = 'Dispatch the nightly workflows on main';
+const POSTGRES = 'Minimum databases (PostgreSQL 15)';
+const MONGO = 'Minimum databases (MongoDB 7.0)';
+/** The jobs of a night of nightly.yml: what came of each. */
+const ownJobs = (postgres, mongo = 'success', dispatch = 'success') => [
+  job(DISPATCH, dispatch),
+  job(POSTGRES, postgres),
+  job(MONGO, mongo),
+];
+/** Those of a night that main had not moved in, of the weekly run, or of one whose dispatch failed. */
+const DISPATCH_ONLY = [
+  job(DISPATCH, 'success'),
+  job('Minimum databases', 'skipped'),
+];
+
+test('a job of nightly.yml itself that failed opens an issue of its own', async () => {
+  const [[verb, ...args], ...others] = await written({
+    runs: [nightlyRun()],
+    jobs: { 1: [ownJobs('failure')] },
+  });
+  assert.equal(verb, 'create');
+  assert.deepEqual(others, []);
+  assert.deepEqual(args.slice(0, 5), [
+    ...['--label', 'nightly-failure'],
+    ...['--title', 'Nightly: Nightly failed', '--body'],
+  ]);
+  assert.equal(
+    args[5].split('\n\n')[0],
+    `- [${POSTGRES}](${jobUrl(1, 1, 1)}), attempt 1 of [Nightly #9](${url(1)}), ${FAILED_AT}, ${SHA}`,
+  );
+
+  const opened = ['create Nightly: Nightly failed'];
+  await table({ runs: [nightlyRun()] }, [
+    [
+      'the other database',
+      { jobs: { 1: [ownJobs('success', 'failure')] } },
+      opened,
+    ],
+    [
+      'the dispatch',
+      { jobs: { 1: [[job(DISPATCH, 'failure'), DISPATCH_ONLY[1]]] } },
+      opened,
+    ],
+    [
+      'stopped at its time limit',
+      {
+        runs: [nightlyRun({ conclusion: 'cancelled' })],
+        jobs: { 1: [ownJobs('cancelled')] },
+        hung: [POSTGRES],
+      },
+      opened,
+    ],
+    [
+      'passed only on a re-run',
+      {
+        runs: [nightlyRun({ conclusion: 'success', run_attempt: 2 })],
+        jobs: { 1: [ownJobs('failure'), ownJobs('success')] },
+      },
+      opened,
+    ],
+    [
+      'when the bot dispatched it',
+      {
+        runs: [nightlyRun({ event: 'workflow_dispatch', actor: BOT })],
+        jobs: { 1: [ownJobs('failure')] },
+      },
+      opened,
+    ],
+    [
+      'an event that is no night',
+      {
+        runs: [
+          nightlyRun({ id: 2, event: 'push' }),
+          nightlyRun({ conclusion: 'success' }),
+        ],
+        jobs: { 2: [ownJobs('failure')] },
+      },
+      [],
+    ],
+    [
+      'beside another workflow',
+      {
+        runs: [nightlyRun(), run({ id: 2 })],
+        jobs: { 1: [ownJobs('failure')], 2: SOAK.jobs[1] },
+      },
+      ['create Nightly: Soak failed', ...opened],
+    ],
+    ['green', { runs: [], jobs: { [OWN_NIGHT]: [ownJobs('success')] } }, []],
+  ]);
+});
+
+test('the issue of nightly.yml closes on a green run that tested the databases, and on no other', async () => {
+  const red = nightlyRun({ created_at: '2026-12-27T18:34:00Z' });
+  const failedThen = { completed_at: '2026-12-27T19:00:00Z' };
+  const jobs = {
+    1: [[job(DISPATCH, 'success'), job(POSTGRES, 'failure', failedThen)]],
+    2: [ownJobs('success')],
+    3: [DISPATCH_ONLY],
+    4: [ownJobs('failure')],
+  };
+  const byHand = { event: 'workflow_dispatch' };
+  const green = nightlyRun({ id: 2, conclusion: 'success' });
+  const light = nightlyRun({ id: 3, conclusion: 'success' });
+  const explained = {
+    jobs,
+    issues: [
+      issue({ title: 'Nightly: Nightly failed', body: jobUrl(1, 1, 1) }),
+    ],
+    comments: [CAUSE],
+  };
+  await table(explained, [
+    ['a scheduled one', { runs: [green, red] }, ['close 5']],
+    [
+      'one that a person dispatched',
+      { runs: [{ ...green, ...byHand }, red] },
+      ['close 5'],
+    ],
+    ['without a cause', { runs: [green, red], comments: [] }, []],
+    // Neither the weekly run nor a night without a new commit tested them.
+    ['one that skipped them', { runs: [light, red] }, []],
+    [
+      'one that skipped them after one that did not',
+      { runs: [light, green, red] },
+      ['close 5'],
+    ],
+    [
+      'a red one that a person dispatched',
+      { runs: [nightlyRun({ id: 4, ...byHand }), red] },
+      [],
+    ],
+  ]);
+  await table({ jobs }, [
+    [
+      'a red one that a person dispatched opens none',
+      { runs: [nightlyRun({ id: 4, ...byHand }), green] },
+      [],
+    ],
+    [
+      'one that skipped them hides no failure',
+      { runs: [light, red] },
+      ['create Nightly: Nightly failed'],
+    ],
+  ]);
+});
+
+test('a night in which nightly.yml tested nothing though main had moved was red', async () => {
+  const before = nightlyRun({
+    id: 7,
+    conclusion: 'success',
+    created_at: '2026-12-27T18:34:00Z',
+  });
+  const light = nightlyRun({ id: 3, conclusion: 'success' });
+  const jobs = { 3: [DISPATCH_ONLY], 7: [ownJobs('success')] };
+  const opened = ['create Nightly: Nightly failed'];
+  const [create] = await written({ runs: [before], jobs, tip: 'newer' });
+  assert.match(
+    create[6],
+    /^- No run finished in the night of 2026-12-28, .*: `gh workflow run nightly\.yml --ref main`$/m,
+  );
+  await table({ jobs, tip: 'newer' }, [
+    ['no run', { runs: [before] }, opened],
+    ['no run at all', { never: [NIGHTLY_WORKFLOW] }, opened],
+    ['one that skipped the databases', { runs: [light, before] }, opened],
+    [
+      'stopped by hand',
+      {
+        runs: [nightlyRun({ conclusion: 'cancelled' }), before],
+        jobs: { ...jobs, 1: [ownJobs('cancelled', 'cancelled')] },
+      },
+      opened,
+    ],
+    ['main had not moved', { runs: [light, before], tip: SHA }, []],
+    ['at 01:30 it may still come', { runs: [before] }, [], NOW - 5 * 3_600_000],
   ]);
 });
 
@@ -1420,14 +1615,16 @@ test('a sweep asks GitHub each thing once, and no more than ten runs whether a j
       .map(path => Number(/runs\/(\d+)/.exec(path)[1]));
   const about = { ...RED, jobs, runs: [ci(), NEXT, ...pushes] };
   const given = await swept(about);
+  // Of nightly.yml's own green run it asks whether it skipped a job.
   assert.deepEqual(jobsAsked(given), [
+    OWN_NIGHT,
     ...[1, 31, 30, 29, 28, 27, 26, 25, 24, 23, 22],
   ]);
   assert.equal(given.writes.length, 1);
   // A dispatch runs every job, so it is asked first, and here it is enough.
   const full = { ...NEXT, event: 'workflow_dispatch' };
   const enough = await swept({ ...about, runs: [ci(), full, ...pushes] });
-  assert.deepEqual(jobsAsked(enough), [1, 2]);
+  assert.deepEqual(jobsAsked(enough), [OWN_NIGHT, 1, 2]);
   assert.deepEqual(enough.writes, []);
 });
 
@@ -1596,7 +1793,9 @@ esac
     );
     const questions = readFileSync(asked, 'utf8');
     for (const path of [
-      ...WORKFLOWS.map(workflow => `${workflow}/runs?branch=main`),
+      ...[...WORKFLOWS, NIGHTLY_WORKFLOW].map(
+        workflow => `${workflow}/runs?branch=main`,
+      ),
       'ci.yml/runs?event=pull_request',
       'issues?labels=nightly-failure&state=all',
       'issues?labels=failing-test&state=all',
@@ -1625,6 +1824,8 @@ test('nightly.yml dispatches the workflows the sweep watches, at the time it kno
     // A workflow with a schedule of its own would run where no sweep looks.
     assert.doesNotMatch(workflow, /^ {2}schedule:/m, file);
   }
+  // Its own runs are swept as well, under its name.
+  assert.equal(/^name: (.+)$/m.exec(nightly)[1], NIGHTLY_WORKFLOW_NAME);
 
   const night = new Date(FIRST_NIGHT);
   const crons = [...nightly.matchAll(/- cron: '(\d+) (\d+) \* \* (\S)'/g)];

@@ -51,9 +51,11 @@ jobs:
   # So does a diff that removes or changes a line of a Kotlin ABI dump
   # (`**/api/*.api`), an API report (`typescript/*/test/api/*.api.md`), a
   # surface list (`typescript/*/test/surface/*.txt`), a configuration key or a
-  # frozen route; additions, moves and a key's new type or default do not. The
-  # script reads the diff from the REST API with this job's token, so the PR's
-  # code is still never checked out.
+  # frozen route; additions, moves and a key's new type or default do not. So
+  # does a new `frozen/<x.Y.0>/http-routes.json` that lacks a line of the one
+  # before it, which the script reads from the base. The script reads the diff
+  # from the REST API with this job's token, so the PR's code is still never
+  # checked out.
   breaking:
     name: Label From Title and Diff
     # After the path labeler: actions/labeler writes the PR's label set, and
@@ -74,7 +76,9 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          sparse-checkout: .github/scripts
+          sparse-checkout: |
+            .github/scripts
+            edge/http/src/test/resources/frozen
 
       # The title and the description are untrusted input: they reach the
       # scripts only through env.

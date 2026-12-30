@@ -4,7 +4,10 @@
  * you may obtain a copy at http://www.apache.org/licenses/LICENSE-2.0
  */
 import { execFileSync } from 'node:child_process';
+import { existsSync, readFileSync, readdirSync } from 'node:fs';
+import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { compareVersions, parseVersion, ROOT } from './project-version.mjs';
 import { isBreaking } from './release-admission.mjs';
 
 // Labels a pull request `breaking-change` when its title is a breaking
@@ -28,7 +31,9 @@ import { isBreaking } from './release-admission.mjs';
 // These files are one declaration per line, but for the lists of the routes,
 // so a removed or renamed declaration is a `-` line and a changed signature is
 // a `-`/`+` pair; a pure addition is `+` lines only. See `removedSurfaceLines`
-// for the lines that do not count.
+// for the lines that do not count. A new `frozen/<x.Y.0>/http-routes.json` is
+// all `+`, whatever it leaves out, so it is compared with the one it takes the
+// place of, as the checked out base has it.
 //
 // And one whose diff takes out a configuration key or demotes a `Promised`
 // key to `Tuning` or `Experimental`: the host's from the page generated of
@@ -145,6 +150,12 @@ export function isBreakingBody(body) {
   );
 }
 
+/** Where edge/http keeps its frozen routes and headers: those of 10.0.0 right there. */
+const FROZEN_ROUTES = 'edge/http/src/test/resources/frozen';
+/** Those of a minor of their own, which take the place of the ones before. */
+const MINOR_ROUTES =
+  /^edge\/http\/src\/test\/resources\/frozen\/(\d+\.\d+\.0)\/http-routes\.json$/;
+
 // Public surface records, one declaration per line.
 const SURFACE_FILES = [
   /(?:^|\/)api\/[^/]+\.api$/,
@@ -178,6 +189,27 @@ function declarations(line, file) {
   return list
     ? list.split(', ').map(entry => name + entry)
     : [said.replace(/,$/, '')];
+}
+
+/**
+ * The frozen routes that those of `release` take the place of, as `root` has
+ * them: of the highest minor below it, else those right under `frozen/`;
+ * undefined when it has neither.
+ */
+function routesBefore(release, root) {
+  const frozen = join(root, FROZEN_ROUTES);
+  const fileOf = (...minor) => join(frozen, ...minor, 'http-routes.json');
+  const order = (a, b) => compareVersions(parseVersion(a), parseVersion(b));
+  const minors = (existsSync(frozen) ? readdirSync(frozen) : [])
+    .filter(
+      name =>
+        /^\d+\.\d+\.0$/.test(name) &&
+        order(name, release) < 0 &&
+        existsSync(fileOf(name)),
+    )
+    .sort(order);
+  const file = fileOf(...minors.slice(-1));
+  return existsSync(file) ? readFileSync(file, 'utf8') : undefined;
 }
 
 /** The configuration keys on the lines of a patch that start with `sign`. */
@@ -317,11 +349,28 @@ function demotedKeysOf(file, files) {
  * leaves out the patch (a very large diff), a file with any deletion counts
  * as one line, since nothing else can be read. Of the configuration keys only
  * the names count, and one that `files`, all of the pull request, bring in
- * another place has moved.
+ * another place has moved. An added `frozen/<x.Y.0>/http-routes.json` takes out
+ * what the one before it under `root` has and it has not; when either cannot be
+ * read, that counts as one line too.
  */
-export function removedSurfaceLines(file, files = [file]) {
+export function removedSurfaceLines(
+  file,
+  files = [file],
+  { root = ROOT } = {},
+) {
   if (!isSurfaceFile(file.filename) && !isSurfaceFile(file.previous_filename))
     return [];
+  const release =
+    file.status === 'added' ? MINOR_ROUTES.exec(file.filename)?.[1] : undefined;
+  if (release && typeof file.patch !== 'string')
+    return [
+      '(added versioned http-routes.json without patch to compare against predecessor)',
+    ];
+  const before = release && routesBefore(release, root);
+  if (release && before === undefined)
+    return [
+      '(added versioned http-routes.json without a predecessor to compare against)',
+    ];
   if (typeof file.patch !== 'string')
     return file.status === 'removed' || file.deletions > 0
       ? [`(${file.deletions ?? 'all'} deleted lines; no patch to read)`]
@@ -351,7 +400,9 @@ export function removedSurfaceLines(file, files = [file]) {
       );
     return [...removed, ...demotedKeysOf(file, files)];
   }
-  const removed = [];
+  const removed = (before?.split('\n') ?? []).flatMap(line =>
+    declarations(line, file.filename),
+  );
   const added = new Map();
   for (const line of file.patch.split('\n')) {
     if (line.startsWith('+')) {
@@ -376,12 +427,12 @@ export function removedSurfaceLines(file, files = [file]) {
   });
 }
 
-/** The surface records a pull request's files take lines out of. */
-export function breakingSurfaceFiles(files) {
+/** The surface records a pull request's files take lines out of; `options` as `removedSurfaceLines` has them. */
+export function breakingSurfaceFiles(files, options) {
   return files
     .map(file => ({
       file: file.filename,
-      lines: removedSurfaceLines(file, files),
+      lines: removedSurfaceLines(file, files, options),
     }))
     .filter(({ lines }) => lines.length > 0);
 }
