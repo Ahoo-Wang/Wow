@@ -272,12 +272,14 @@ data class DatasetColumn(
 
 /**
  * The protection a column is given: at [level], or none when [level] is null, its mask keeping [keepPrefix] and
- * [keepSuffix] characters.
+ * [keepSuffix] characters, or with [redact] showing nothing of the value, not even its length: a query returns null for
+ * it. A redacted column keeps no character.
  */
 data class DatasetSensitivity(
     val level: SensitivityLevel? = null,
     val keepPrefix: Int = 0,
     val keepSuffix: Int = 0,
+    val redact: Boolean = false,
 )
 
 /** Where a dataset is in its life. */

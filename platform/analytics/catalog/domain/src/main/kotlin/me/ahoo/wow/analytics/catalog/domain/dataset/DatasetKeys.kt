@@ -20,14 +20,16 @@ import me.ahoo.wow.api.decide.reject
 /**
  * Guards a dataset's key columns (scope columns and `identity`) so every published view is readable by query nodes
  * and keeps stable pagination: keys are single non-null values and `identity` never reads a `LEFT`-joined governed
- * source whose columns are masked for unauthorized callers.
+ * source whose columns are masked for unauthorized callers. It guards the publication as a whole too: one that no query
+ * node could read ([DatasetWarehouse.unreadable]) is refused before it is stored, not at its first query.
  */
 internal object DatasetKeys {
     private const val ARRAY_PREFIX = "Array("
 
     /**
      * Rejects [artifact] with [DatasetRejections.VIEW_FAILED] and the warehouse's reason if [warehouse] refuses its
-     * query, and with [DatasetRejections.DEFINITION_INVALID] if it describes an invalid key.
+     * query, and with [DatasetRejections.DEFINITION_INVALID] if it describes an invalid key or columns whose
+     * publication no query node could read.
      */
     suspend fun requireDescribedKeys(artifact: DatasetArtifact, warehouse: DatasetWarehouse) {
         val columns = when (val described = warehouse.describe(artifact.select)) {
@@ -36,11 +38,26 @@ internal object DatasetKeys {
         }
         val keyProblems = problems(artifact, columns)
         if (keyProblems.isNotEmpty()) reject(DatasetRejections.DEFINITION_INVALID, keyProblems.joinToString(" "))
+        requireReadable(artifact.copy(columns = columns), warehouse)
     }
 
     /**
-     * Validates [artifact]'s query and keys via `describe` before creating its view on a command path; if the created
-     * view has an invalid key all the same, drops it and rejects with [DatasetRejections.DEFINITION_INVALID]. A view
+     * Rejects [artifact], whose columns are known, with [DatasetRejections.DEFINITION_INVALID] if no query node could
+     * read its publication. Its view, if there is one, stays as it is.
+     */
+    fun requireReadable(artifact: DatasetArtifact, warehouse: DatasetWarehouse) {
+        val unreadable = unreadable(artifact, warehouse)
+        if (unreadable.isNotEmpty()) reject(DatasetRejections.DEFINITION_INVALID, unreadable.joinToString(" "))
+    }
+
+    /** Why no query node could read a publication of [artifact], whose columns are known; empty when one can. */
+    fun unreadable(artifact: DatasetArtifact, warehouse: DatasetWarehouse): List<String> =
+        warehouse.unreadable(artifact).map { "No query node could read ${artifact.context}.${artifact.name}: $it" }
+
+    /**
+     * Validates [artifact]'s query, keys and publication via `describe` before creating its view on a command path; if
+     * the created view has an invalid key all the same, drops it and rejects with
+     * [DatasetRejections.DEFINITION_INVALID], as it does, without dropping it, when no query node could read it. A view
      * the warehouse refuses is rejected with [DatasetRejections.VIEW_FAILED].
      */
     suspend fun createCommandView(artifact: DatasetArtifact, warehouse: DatasetWarehouse): List<SourceColumn> {
@@ -57,7 +74,7 @@ internal object DatasetKeys {
 
     /**
      * Creates [artifact]'s view where no command asked for that version by name (a recompilation, a pin kept), dropping
-     * it and throwing [DatasetWarehouseException] if a key is bad.
+     * it and throwing [DatasetWarehouseException] if a key is bad, and throwing one if no query node could read it.
      */
     suspend fun createRecompiledView(artifact: DatasetArtifact, warehouse: DatasetWarehouse): List<SourceColumn> =
         createChecked(artifact, warehouse) { throw DatasetWarehouseException(it) }
@@ -73,6 +90,9 @@ internal object DatasetKeys {
             warehouse.drop(artifact.database, listOf(artifact.view))
             onInvalid(keyProblems.joinToString(" "))
         }
+        // The view stays: it may have been there before this call, as that of a version already stored.
+        val unreadable = unreadable(artifact.copy(columns = columns), warehouse)
+        if (unreadable.isNotEmpty()) onInvalid(unreadable.joinToString(" "))
         return columns
     }
 

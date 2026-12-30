@@ -28,7 +28,7 @@ internal sealed interface Recompilation {
     /** What it decides of the dataset; null when nothing changes. */
     val event: Any?
 
-    /** The version served once this is decided. */
+    /** The published version served once this is decided; null when it is served no more, whatever a pin gives. */
     val serving: DatasetVersion?
 
     data class Unchanged(override val serving: DatasetVersion?) : Recompilation {
@@ -67,8 +67,11 @@ internal class DatasetRecompiler(
      * the view says nothing of the dataset: it is [Recompilation.Deferred], which leaves the dataset as it was unless
      * [published] protects less than its sources ask today. A failure of the catalog's own store, met before the
      * warehouse is asked, propagates. A version whose view is known to be gone is judged though it compiles the same.
+     * One that no query node could read is served no more, whatever it compiles to now: a new publication replaces it.
      */
     suspend fun recompile(published: DatasetVersion): Recompilation {
+        val unreadable = DatasetKeys.unreadable(published.artifact, warehouse)
+        if (unreadable.isNotEmpty()) return unserved(unreadable)
         val compiled = compilations.of(published.definition, title = published.artifact.title)
         val publishable = compiled.publishable
         if (publishable is DatasetCompilation.Compiled &&
@@ -102,6 +105,11 @@ internal class DatasetRecompiler(
         if (problems.isNotEmpty()) return needsRevision(problems, exposure)
         return createView(artifact, exposure)
     }
+
+    /** The dataset needs revision for [problems] and does not serve its published version until then. */
+    private fun unserved(problems: List<String>): Recompilation =
+        needsRevisionEvent(problems, serving = false)?.let { Recompilation.NeedsRevision(it, serving = null) }
+            ?: Recompilation.Unchanged(serving = null)
 
     private fun unchangedOrCleared(published: DatasetVersion): Recompilation =
         if (state.status == DatasetStatus.NEEDS_REVISION) {
@@ -146,7 +154,10 @@ internal class DatasetRecompiler(
         return ExposureContext(published, asBefore, exposed, exposing)
     }
 
-    /** Why [next] does not keep [current]'s contract: new approvals, or columns of other names or types. */
+    /**
+     * Why [next] does not keep [current]'s contract: new approvals, columns of other names or types, or a publication no
+     * query node could read.
+     */
     private suspend fun incompatibility(
         current: DatasetArtifact,
         next: DatasetArtifact,
@@ -164,7 +175,7 @@ internal class DatasetRecompiler(
                 return listOf("The warehouse cannot describe the recompiled view of $view.")
             }
         }
-        if (columns == current.columns) return emptyList()
+        if (columns == current.columns) return DatasetKeys.unreadable(next.copy(columns = columns), warehouse)
         val was = current.columns.map { "${it.name} ${it.type}" }
         val now = columns.map { "${it.name} ${it.type}" }
         return listOf("Its columns would change: ${was - now.toSet()} would become ${now - was.toSet()}.")

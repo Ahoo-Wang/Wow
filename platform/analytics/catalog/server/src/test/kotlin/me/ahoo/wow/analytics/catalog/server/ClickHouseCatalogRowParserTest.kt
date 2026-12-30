@@ -279,11 +279,34 @@ class ClickHouseCatalogRowParserTest {
                 strategy = "com.example.Mask",
                 revision = 1,
             ),
-            FieldSensitivity("state.redact", SensitivityLevel.CONFIDENTIAL),
+            FieldSensitivity("state.redact", SensitivityLevel.CONFIDENTIAL, redact = true),
         )
         row.references.map { it.aggregate }.assert().containsExactly("customer", "item")
         row.eventRevisions.assert().isEqualTo(mapOf("OrderCreated" to 1, "OrderPaid" to 2))
         row.accessAttributes.map { it.name to it.multiple }.assert().containsExactly("region" to true, "team" to false)
+    }
+
+    @Test
+    fun `a mask that names redact keeps it, whatever else is wrong with the mask`() {
+        listOf(
+            """{\"redact\":false}""",
+            """{\"redact\":\"yes\"}""",
+            """{\"redact\":true,\"keepPrefix\":3}""",
+            """{\"redact\":true,\"strategy\":\"contact\"}""",
+        ).forEach { mask ->
+            val row = ClickHouseWarehouseCatalog.catalogRowOf(
+                mapper.readTree(rowJson(sensitive = """[{"path":"state.pin","level":"display","mask":"$mask"}]""")),
+            )
+            row.parseProblems.assert().describedAs(mask).isNotEmpty()
+            row.sensitive.assert().describedAs(mask)
+                .containsExactly(FieldSensitivity("state.pin", SensitivityLevel.DISPLAY, redact = true))
+        }
+        // One that says nothing of it does not: null is left out.
+        ClickHouseWarehouseCatalog.catalogRowOf(
+            mapper.readTree(
+                rowJson(sensitive = """[{"path":"state.pin","level":"display","mask":"{\"redact\":null}"}]"""),
+            ),
+        ).sensitive.assert().containsExactly(FieldSensitivity("state.pin", SensitivityLevel.DISPLAY))
     }
 
     @Test

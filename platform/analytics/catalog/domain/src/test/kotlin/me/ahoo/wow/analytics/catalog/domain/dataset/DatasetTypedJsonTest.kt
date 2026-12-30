@@ -56,7 +56,7 @@ class DatasetTypedJsonTest {
             .contains("toInt256OrNull(JSONExtractString(`inv`.`state`, 'bigCounter')) AS `big_int`")
             .contains("JSONExtract(`inv`.`state`, 'exchangeRate', 'Nullable(Float64)') AS `rate`")
             .contains("JSONExtract(`inv`.`state`, 'active', 'Nullable(Bool)') AS `active`")
-            .contains("JSONExtractString(`inv`.`state`, 'status') AS `status`")
+            .contains("JSONExtract(`inv`.`state`, 'status', 'Nullable(String)') AS `status`")
             .contains("JSONExtract(`item`, 'qty', 'Nullable(Int64)') AS `qty`")
             .contains("toDecimal256OrNull(JSONExtractString(`item`, 'amount'), 38) AS `amount`")
             .contains("toDecimal64(toDecimal256OrNull(JSONExtractString(`item`, 'amount'), 38), 2) AS `amount_2dp`")
@@ -64,7 +64,7 @@ class DatasetTypedJsonTest {
                 "JSONExtractFloat(concat(toString(toDecimal256OrNull(JSONExtractString(`item`, 'amount'), 38)), 'e0'))) AS `extended`"
             )
             .contains("toString(toDecimal256OrNull(JSONExtractString(`item`, 'secretCost'), 38)) AS `secret_cost`")
-            .contains("JSONExtractString(`item`, 'secretNote') AS `secret_note`")
+            .contains("JSONExtract(`item`, 'secretNote', 'Nullable(String)') AS `secret_note`")
             .contains(
                 "toDecimal256OrNull(JSONExtractString(`inv`.`state`, 'wallets', 'usd', 'balance'), 38) AS `wallet_bal`"
             )
@@ -167,17 +167,17 @@ class DatasetTypedJsonTest {
         ) as DatasetCompilation.Compiled
 
         DatasetExposure.retyped(untyped.artifact, typed).joinToString()
-            .assert().contains("was String").contains("Nullable(Decimal(76, 38))")
+            .assert().contains("was Nullable(String)").contains("Nullable(Decimal(76, 38))")
         DatasetExposure.exposed(untyped.artifact, typed).assert().isTrue()
         DatasetExposure.retyped(typed.artifact, changed).single()
             .assert().contains("was Nullable(Decimal(76, 38))").contains("Nullable(Float64)")
         DatasetExposure.retyped(typed.artifact, untyped).joinToString()
-            .assert().contains("was Nullable(Decimal(76, 38))").contains("is String now")
+            .assert().contains("was Nullable(Decimal(76, 38))").contains("is Nullable(String) now")
 
         val invalidSame = partialCompileWithAbsent(definition)
         DatasetExposure.retyped(typed.artifact, invalidSame).assert().isEmpty()
         DatasetExposure.retyped(untyped.artifact, invalidSame).joinToString()
-            .assert().contains("was String").contains("Nullable(Decimal(76, 38))")
+            .assert().contains("was Nullable(String)").contains("Nullable(Decimal(76, 38))")
     }
 
     @Test
@@ -225,7 +225,7 @@ class DatasetTypedJsonTest {
         )
         fun chType(vararg path: String) =
             DatasetPathTypes.clickHouseTypeOf(wildcardSource, DatasetExpression.Ref("wc", "state", path.toList()))
-        chType("nested", "exact", "note").assert().isEqualTo("String")
+        chType("nested", "exact", "note").assert().isEqualTo("Nullable(String)")
         chType("nested", "exact", "other").assert().isEqualTo("Nullable(Int64)")
         chType("nested", "other", "x").assert().isEqualTo("Nullable(Decimal(76, 38))")
         val compiled = DatasetCompiler.compile(
@@ -252,7 +252,7 @@ class DatasetTypedJsonTest {
                 sourceColumns = DatasetTypedReads.allDeclaredPathColumnsOf(INVOICE_ID, wildcardSource),
             ),
         ).joinToString().assert()
-            .contains("state.nested.exact.note").contains("was Nullable(Int64)").contains("is String now")
+            .contains("state.nested.exact.note").contains("was Nullable(Int64)").contains("is Nullable(String) now")
             .contains("state.nested.exact.other").contains("was String").contains("is Nullable(Int64) now")
     }
 
@@ -283,9 +283,9 @@ class DatasetTypedJsonTest {
         ) as DatasetCompilation.Compiled
 
         DatasetExposure.retyped(untyped.artifact, typed).joinToString()
-            .assert().contains("state.items").contains("was String").contains("is Array now")
+            .assert().contains("state.items").contains("was Nullable(String)").contains("is Array now")
         DatasetExposure.retyped(typed.artifact, untyped).joinToString()
-            .assert().contains("state.items").contains("was Array").contains("is String now")
+            .assert().contains("state.items").contains("was Array").contains("is Nullable(String) now")
         val invalidLost = DatasetCompilation.Invalid(
             problems = listOf("enrichment lost"),
             absent = true,

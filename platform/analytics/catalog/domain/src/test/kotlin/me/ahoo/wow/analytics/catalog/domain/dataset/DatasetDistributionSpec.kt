@@ -22,11 +22,13 @@ import me.ahoo.wow.analytics.catalog.api.dataset.DatasetDistributionConfigured
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetDistributionTargets
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetDrafted
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetRetired
+import me.ahoo.wow.analytics.catalog.api.dataset.DatasetViewsDropped
 import me.ahoo.wow.analytics.catalog.api.dataset.DraftDataset
 import me.ahoo.wow.analytics.catalog.api.dataset.PromoteDatasetChannel
 import me.ahoo.wow.analytics.catalog.api.dataset.PublishDataset
 import me.ahoo.wow.analytics.catalog.api.dataset.RetireDataset
 import me.ahoo.wow.analytics.catalog.api.dataset.ReviseDataset
+import me.ahoo.wow.analytics.catalog.api.dataset.RollbackDataset
 import me.ahoo.wow.analytics.catalog.domain.DatasetFixtures.DEFINITION
 import me.ahoo.wow.analytics.catalog.domain.DatasetFixtures.SOURCES
 import me.ahoo.wow.analytics.catalog.domain.source.SourceRejections
@@ -197,7 +199,124 @@ class DatasetDistributionSpec {
         canaryOnly.resolveVersion("stable", app = "vip-app", fallbackCurrent = 2).assert().isEqualTo(2)
     }
 
+    @Test
+    fun `first canary promotion when channels are empty should preserve stable on current`() = spec {
+        givenCommands(DraftDataset("shop", "orders", DEFINITION, title = "Orders"), PublishDataset)
+        val v2Def = DEFINITION.copy(columns = DEFINITION.columns.dropLast(1), eventTime = null)
+        givenCommands(ReviseDataset(v2Def, title = "Orders v2"), PublishDataset)
+
+        whenCommand(PromoteDatasetChannel("canary", 2)) {
+            expectState {
+                distribution.channels[DatasetDistribution.CANARY_CHANNEL].assert().isEqualTo(2)
+                distribution.channels[DatasetDistribution.STABLE_CHANNEL].assert().isEqualTo(2)
+                resolvedVersion(DatasetDistribution.STABLE_CHANNEL)!!.artifact.version.assert().isEqualTo(2)
+                serving()!!.version.assert().isEqualTo(2)
+            }
+        }
+    }
+
+    private fun AggregateSpec<DatasetState>.twoVersions() {
+        givenCommands(DraftDataset("shop", "orders", DEFINITION, title = "Orders"), PublishDataset)
+        givenCommands(ReviseDataset(FEWER, title = "Orders v2"), PublishDataset)
+    }
+
+    @Test
+    fun `the first pin of another channel should pin stable to the current version, whichever it pins`() = spec {
+        twoVersions()
+        // No pin yet: every channel is given the current version.
+        whenCommand(PromoteDatasetChannel("canary", 1)) {
+            expectEvents(
+                DatasetChannelPromoted("stable", 2, previousVersion = null),
+                DatasetChannelPromoted("canary", 1, previousVersion = null),
+            )
+            expectState {
+                distribution.channels.assert().isEqualTo(mapOf("stable" to 2, "canary" to 1))
+                serving()!!.version.assert().isEqualTo(2)
+                resolvedVersion("canary")!!.artifact.version.assert().isEqualTo(1)
+                // A channel without a pin is given stable's, as it was given the current one.
+                resolvedVersion("beta")!!.artifact.version.assert().isEqualTo(2)
+            }
+        }
+        whenCommand(PromoteDatasetChannel("canary", 1)) { expectUnchanged() }
+        // Stable is pinned now: a later pin moves its own channel alone.
+        whenCommand(PromoteDatasetChannel("canary", 2)) {
+            expectEvents(DatasetChannelPromoted("canary", 2, previousVersion = 1))
+        }
+        whenCommand(PromoteDatasetChannel("beta", 1)) {
+            expectEvents(DatasetChannelPromoted("beta", 1, previousVersion = null))
+            expectState { serving()!!.version.assert().isEqualTo(2) }
+        }
+    }
+
+    @Test
+    fun `the first pin of another channel should pin stable to the version a rollback serves`() = spec {
+        twoVersions()
+        givenCommands(RollbackDataset(1))
+        whenCommand(PromoteDatasetChannel("canary", 2)) {
+            expectEvents(
+                DatasetChannelPromoted("stable", 1, previousVersion = null),
+                DatasetChannelPromoted("canary", 2, previousVersion = null),
+            )
+            expectState { serving()!!.version.assert().isEqualTo(1) }
+        }
+    }
+
+    @Test
+    fun `a first pin of stable should be the only one`() = spec {
+        twoVersions()
+        whenCommand(PromoteDatasetChannel("stable", 1)) {
+            expectEvents(DatasetChannelPromoted("stable", 1, previousVersion = null))
+            expectState { distribution.channels.assert().isEqualTo(mapOf("stable" to 1)) }
+        }
+    }
+
+    @Test
+    fun `a distribution that names other channels alone should give stable nothing, and a promotion after it too`() =
+        spec {
+            twoVersions()
+            val canaryOnly = DatasetDistribution(channels = mapOf("canary" to 2))
+            whenCommand(ConfigureDatasetDistribution(canaryOnly)) {
+                expectEvents(DatasetDistributionConfigured(canaryOnly))
+                expectState { resolvedVersion("stable").assert().isNull() }
+            }
+            whenCommand(PromoteDatasetChannel("canary", 1)) {
+                expectEvents(DatasetChannelPromoted("canary", 1, previousVersion = 2))
+                expectState { serving().assert().isNull() }
+            }
+        }
+
+    @Test
+    fun `a pin of an application alone is no channel's, so the first channel still pins stable`() = spec {
+        twoVersions()
+        givenCommands(ConfigureDatasetDistribution(DatasetDistribution(appOverrides = mapOf("web" to 1))))
+        whenCommand(PromoteDatasetChannel("canary", 1)) {
+            expectEvents(
+                DatasetChannelPromoted("stable", 2, previousVersion = null),
+                DatasetChannelPromoted("canary", 1, previousVersion = null),
+            )
+            expectState { distribution.appOverrides.assert().isEqualTo(mapOf("web" to 1)) }
+        }
+    }
+
+    @Test
+    fun `stable should be pinned to a current version whose view is made again when it was dropped`() = spec {
+        twoVersions()
+        // What a drop took while the current version was published, as the event of the drop says.
+        val current = warehouse.created.keys.last()
+        given(DatasetViewsDropped(listOf(current)))
+        warehouse.created.remove(current)
+        whenCommand(PromoteDatasetChannel("canary", 1)) {
+            expectEvents(
+                DatasetChannelPromoted("stable", 2, previousVersion = null),
+                DatasetChannelPromoted("canary", 1, previousVersion = null),
+            )
+            expectState { droppedVersions.assert().isEmpty() }
+        }
+        warehouse.created.keys.assert().contains(current)
+    }
+
     private companion object {
         val ID = AnalyticsCatalogContext.datasetIdOf("shop", "orders")
+        val FEWER = DEFINITION.copy(columns = DEFINITION.columns.dropLast(1), eventTime = null)
     }
 }

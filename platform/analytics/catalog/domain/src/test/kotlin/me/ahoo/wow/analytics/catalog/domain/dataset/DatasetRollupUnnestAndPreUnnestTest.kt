@@ -105,7 +105,10 @@ class DatasetRollupUnnestAndPreUnnestTest {
             .contains("ARRAY JOIN JSONExtractArrayRaw(`cr`.`state`, 'lines') AS `cl`")
             .doesNotContain("LEFT ARRAY JOIN JSONExtractArrayRaw(`cr`.`state`, 'lines')")
             .contains("sum(toDecimal256OrNull(JSONExtractString(`cl`, 'amount'), 38)) AS `raw_amount`")
-            .contains("sum(if((JSONExtractString(`cl`, 'kind') = 'CREDIT'), -(JSONExtractFloat(concat(toString(")
+            .contains(
+                "sum(if((JSONExtract(`cl`, 'kind', 'Nullable(String)') = 'CREDIT'), -(JSONExtractFloat(concat(toString(",
+            )
+            .contains("sum(toUInt128(if((JSONExtract(`cl`, 'secretTag', 'Nullable(String)') = 'VIP'), 1, 0)))")
         val secretField = compiled.artifact.fields.first { it.name == "secret_hits" }
         secretField.sensitivity?.level.assert().isEqualTo(SensitivityLevel.CONFIDENTIAL)
         secretField.inputs.assert().containsExactly("$CREDIT_ID/state.lines.secretTag")
@@ -325,16 +328,16 @@ class DatasetRollupUnnestAndPreUnnestTest {
         sql.assert()
             .contains(
                 "\nFROM (SELECT `inv`.`tenant_id` AS `tenant_id`, `inv`.`aggregate_id` AS `aggregate_id`, " +
-                    "JSONExtractString(`item`, 'id') AS `__unnest_v_0` " +
+                    "JSONExtract(`item`, 'id', 'Nullable(String)') AS `__unnest_v_0` " +
                     "FROM (SELECT `tenant_id`, `aggregate_id`, `state` FROM `analytics`.`billing__invoice__state` FINAL) AS `inv` " +
                     "LEFT ARRAY JOIN JSONExtractArrayRaw(`inv`.`state`, 'items') AS `item`) AS `inv`\n",
             )
             .contains(
                 "\nGLOBAL LEFT JOIN (SELECT $kept, `cr`.`__unnest_v_0` AS `__unnest_v_0`, " +
-                    "`cr`.`__unnest_v_2` AS `__unnest_v_2`, JSONExtractString(`btag`, 'code') AS `__unnest_v_1` " +
+                    "`cr`.`__unnest_v_2` AS `__unnest_v_2`, JSONExtract(`btag`, 'code', 'Nullable(String)') AS `__unnest_v_1` " +
                     "FROM (SELECT $kept, `bline` AS `__unnest_bline`, " +
                     "toDecimal256OrNull(JSONExtractString(`bline`, 'amount'), 38) AS `__unnest_v_0`, " +
-                    "JSONExtractString(`bline`, 'id') AS `__unnest_v_2` " +
+                    "JSONExtract(`bline`, 'id', 'Nullable(String)') AS `__unnest_v_2` " +
                     "FROM (SELECT $kept, `batch` AS `__unnest_batch` " +
                     "FROM (SELECT `tenant_id`, `state`, `access`, `access_region` FROM `analytics`.`billing__credit__state` FINAL) AS `cr` " +
                     "ARRAY JOIN JSONExtractArrayRaw(`cr`.`state`, 'batches') AS `batch`) AS `cr` " +
@@ -344,7 +347,7 @@ class DatasetRollupUnnestAndPreUnnestTest {
                     "nullIf(`inv`.`__unnest_v_0`, '') = nullIf(`cr`.`__unnest_v_2`, '')",
             )
             .contains("    `cr`.`__unnest_v_0` AS `line_amount`")
-            .contains("    ifNull(`cr`.`__unnest_v_1`, '') AS `tag_code`")
+            .contains("    `cr`.`__unnest_v_1` AS `tag_code`")
         maxArrayJoinsPerSelect(sql).assert().describedAs(sql).isEqualTo(1)
         sql.lines().count { it.startsWith("FROM ") }.assert().isEqualTo(1)
     }

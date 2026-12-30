@@ -1,10 +1,10 @@
-CREATE OR REPLACE VIEW `wow_datasets`.`ds_shop_orders_8a0f8068929ad405ae31aadfc06b52ab_v3` AS
+CREATE OR REPLACE VIEW `wow_datasets`.`{view}` AS
 SELECT
     `o`.`tenant` AS `tenant_id`,
     `o`.`owner` AS `owner_id`,
     `o`.`member_id` AS `order_id`,
     `o`.`phone` AS `phone`,
-    JSONExtractString(`m`.`state`, 'customer', 'phone') AS `member_phone`,
+    JSONExtract(`m`.`state`, 'customer', 'phone', 'Nullable(String)') AS `member_phone`,
     `r`.`name` AS `region`,
     `o`.`amount` AS `amount`,
     toStartOfMonth(`o`.`placed_at`) AS `month`,

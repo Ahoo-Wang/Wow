@@ -119,10 +119,10 @@ class DatasetNestedUnnestTest {
                 "\nFROM (SELECT `inv`.`tenant_id` AS `tenant_id`, `inv`.`aggregate_id` AS `aggregate_id`, " +
                     "`inv`.`__unnest_v_0` AS `__unnest_v_0`, `inv`.`__unnest_v_2` AS `__unnest_v_2`, " +
                     "toDecimal256OrNull(JSONExtractString(`adj`, 'delta'), 38) AS `__unnest_v_1`, " +
-                    "JSONExtractString(`adj`, 'itemId') AS `__unnest_v_3` " +
+                    "JSONExtract(`adj`, 'itemId', 'Nullable(String)') AS `__unnest_v_3` " +
                     "FROM (SELECT `inv`.`tenant_id` AS `tenant_id`, `inv`.`aggregate_id` AS `aggregate_id`, " +
-                    "`inv`.`state` AS `state`, JSONExtractString(`item`, 'sku') AS `__unnest_v_0`, " +
-                    "JSONExtractString(`item`, 'id') AS `__unnest_v_2` " +
+                    "`inv`.`state` AS `state`, JSONExtract(`item`, 'sku', 'Nullable(String)') AS `__unnest_v_0`, " +
+                    "JSONExtract(`item`, 'id', 'Nullable(String)') AS `__unnest_v_2` " +
                     "FROM (SELECT `tenant_id`, `aggregate_id`, `state` FROM `analytics`.`billing__invoice__state` FINAL) AS `inv` " +
                     "LEFT ARRAY JOIN JSONExtractArrayRaw(`inv`.`state`, 'items') AS `item`) AS `inv` " +
                     "LEFT ARRAY JOIN JSONExtractArrayRaw(`inv`.`state`, 'adjustments') AS `adj`) AS `inv`\n" +
@@ -149,11 +149,11 @@ class DatasetNestedUnnestTest {
                 "'Array(Tuple(`access` String, `access_region` String))') AS `__access_cr__records` " +
                 "FROM (SELECT `cr`.`tenant_id` AS `tenant_id`, $kept, `cr`.`__unnest_v_0` AS `__unnest_v_0`, " +
                 "`cr`.`__unnest_v_1` AS `__unnest_v_1`, `cr`.`__unnest_v_2` AS `__unnest_v_2`, " +
-                "JSONExtractString(`batch`, 'id') AS `__unnest_v_3` " +
+                "JSONExtract(`batch`, 'id', 'Nullable(String)') AS `__unnest_v_3` " +
                 "FROM (SELECT `cr`.`tenant_id` AS `tenant_id`, `cr`.`state` AS `state`, $kept, " +
-                "JSONExtractString(`cl`, 'originalItemId') AS `__unnest_v_0`, " +
+                "JSONExtract(`cl`, 'originalItemId', 'Nullable(String)') AS `__unnest_v_0`, " +
                 "toDecimal256OrNull(JSONExtractString(`cl`, 'amount'), 38) AS `__unnest_v_1`, " +
-                "JSONExtractString(`cl`, 'id') AS `__unnest_v_2` " +
+                "JSONExtract(`cl`, 'id', 'Nullable(String)') AS `__unnest_v_2` " +
                 "FROM (SELECT `tenant_id`, `state`, `access`, `access_region` FROM `analytics`.`billing__credit__state` FINAL) AS `cr` " +
                 "ARRAY JOIN JSONExtractArrayRaw(`cr`.`state`, 'lines') AS `cl`) AS `cr` " +
                 "ARRAY JOIN JSONExtractArrayRaw(`cr`.`state`, 'batches') AS `batch`) AS `cr` " +
@@ -167,21 +167,17 @@ class DatasetNestedUnnestTest {
     @Test
     fun `an unnest of a joined source beside one of the subject is expanded before the join and keeps empty arrays`() {
         val left = "(SELECT `inv`.`tenant_id` AS `tenant_id`, `inv`.`aggregate_id` AS `aggregate_id`, " +
-            "JSONExtractString(`item`, 'sku') AS `__unnest_v_0`, JSONExtractString(`item`, 'id') AS `__unnest_v_1` " +
+            "JSONExtract(`item`, 'sku', 'Nullable(String)') AS `__unnest_v_0`, JSONExtract(`item`, 'id', 'Nullable(String)') AS `__unnest_v_1` " +
             "FROM (SELECT `tenant_id`, `aggregate_id`, `state` FROM `analytics`.`billing__invoice__state` FINAL) AS `inv` " +
             "LEFT ARRAY JOIN JSONExtractArrayRaw(`inv`.`state`, 'items') AS `item`) AS `inv`"
         val right = "(SELECT `cr`.`tenant_id` AS `tenant_id`, `cr`.`aggregate_id` AS `aggregate_id`, " +
             "`cr`.`access` AS `access`, `cr`.`access_region` AS `access_region`, " +
-            "JSONExtractString(`cl`, 'id') AS `__unnest_v_0` " +
+            "JSONExtract(`cl`, 'id', 'Nullable(String)') AS `__unnest_v_0` " +
             "FROM (SELECT `tenant_id`, `aggregate_id`, `state`, `access`, `access_region` " +
             "FROM `analytics`.`billing__credit__state` FINAL) AS `cr` " +
             "LEFT ARRAY JOIN JSONExtractArrayRaw(`cr`.`state`, 'lines') AS `cl`) AS `cr` " +
             "ON `inv`.`tenant_id` = `cr`.`tenant_id` AND nullIf(`inv`.`__unnest_v_1`, '') = `cr`.`aggregate_id`"
-        val lineRead = mapOf(
-            DatasetJoinKind.INNER to "`cr`.`__unnest_v_0`",
-            DatasetJoinKind.LEFT to "ifNull(`cr`.`__unnest_v_0`, '')",
-        )
-        lineRead.forEach { (kind, read) ->
+        listOf(DatasetJoinKind.INNER, DatasetJoinKind.LEFT).forEach { kind ->
             val sql = sqlOf(
                 joined(
                     kind,
@@ -194,7 +190,8 @@ class DatasetNestedUnnestTest {
             sql.assert()
                 .contains("\nFROM $left\nGLOBAL $kind JOIN $right")
                 .contains("    `inv`.`__unnest_v_0` AS `sku`")
-                .contains("    $read AS `line_id`")
+                // A line without an id, or an invoice without a credit, has no id: not an empty one.
+                .contains("    `cr`.`__unnest_v_0` AS `line_id`")
             maxArrayJoinsPerSelect(sql).assert().describedAs(sql).isEqualTo(1)
         }
     }
@@ -218,11 +215,11 @@ class DatasetNestedUnnestTest {
         joinLine.assert()
             .doesNotContain("`cr`.`state` AS `state`")
             .doesNotContain("AS `__unnest_cl`")
-            .contains("JSONExtractString(`cr`.`state`, 'kind') AS `__unnest_v_1`")
+            .contains("JSONExtract(`cr`.`state`, 'kind', 'Nullable(String)') AS `__unnest_v_1`")
             .contains("JSONLength(`cr`.`state`, 'lines') AS `__unnest_v_2`")
-            .contains("JSONExtractString(`cl`, 'id') AS `__unnest_v_0`")
+            .contains("JSONExtract(`cl`, 'id', 'Nullable(String)') AS `__unnest_v_0`")
         sql.assert()
-            .contains("    ifNull(`cr`.`__unnest_v_0`, '') AS `line_id`")
+            .contains("    `cr`.`__unnest_v_0` AS `line_id`")
             .contains("    `cr`.`__unnest_v_1` AS `credit_kind`")
             .contains("    toString(`cr`.`__unnest_v_2`) AS `line_count`")
         maxArrayJoinsPerSelect(sql).assert().describedAs(sql).isEqualTo(1)
@@ -252,10 +249,10 @@ class DatasetNestedUnnestTest {
             .contains("`cr`.`__unnest_v_0` AS `__unnest_v_0`")
             .contains("`cr`.`__unnest_v_1` AS `__unnest_v_1`")
             .contains("toDecimal256OrNull(JSONExtractString(`bline`, 'amount'), 38) AS `__unnest_v_2`")
-            .contains("JSONExtractString(`bline`, 'id') AS `__unnest_v_3`")
+            .contains("JSONExtract(`bline`, 'id', 'Nullable(String)') AS `__unnest_v_3`")
         joinLine.assert()
-            .contains("JSONExtractString(`cr`.`state`, 'kind') AS `__unnest_v_0`")
-            .contains("JSONExtractString(`batch`, 'id') AS `__unnest_v_1`")
+            .contains("JSONExtract(`cr`.`state`, 'kind', 'Nullable(String)') AS `__unnest_v_0`")
+            .contains("JSONExtract(`batch`, 'id', 'Nullable(String)') AS `__unnest_v_1`")
         sql.assert()
             .contains("    `cr`.`__unnest_v_0` AS `credit_kind`")
             .contains("    `cr`.`__unnest_v_1` AS `batch_id`")
@@ -308,7 +305,7 @@ class DatasetNestedUnnestTest {
                     "`inv`.`aggregate_id` = nullIf(JSONExtractString(`cr`.`__unnest_batch`, 'id'), '')\n" +
                     "LEFT ARRAY JOIN JSONExtractArrayRaw(ifNull(`cr`.`__unnest_batch`, ''), 'lines') AS `bline`\n",
             )
-            .contains("    JSONExtractString(`bline`, 'id') AS `line_id`")
+            .contains("    JSONExtract(`bline`, 'id', 'Nullable(String)') AS `line_id`")
         maxArrayJoinsPerSelect(sql).assert().describedAs(sql).isEqualTo(1)
     }
 
@@ -324,7 +321,7 @@ class DatasetNestedUnnestTest {
             SELECT
                 `inv`.`tenant_id` AS `tenant_id`,
                 `inv`.`aggregate_id` AS `id`,
-                JSONExtractString(`item`, 'sku') AS `sku`
+                JSONExtract(`item`, 'sku', 'Nullable(String)') AS `sku`
             FROM (SELECT `tenant_id`, `aggregate_id`, `state` FROM `analytics`.`billing__invoice__state` FINAL) AS `inv`
             LEFT ARRAY JOIN JSONExtractArrayRaw(`inv`.`state`, 'items') AS `item`
             """.trimIndent(),
@@ -332,7 +329,7 @@ class DatasetNestedUnnestTest {
         sqlOf(rolledUp(DatasetUnnest("cl", "cr.state.lines"))).assert().contains(
             "FROM (SELECT `tenant_id`, `state`, `access`, `access_region` FROM `analytics`.`billing__credit__state` FINAL) AS `cr` " +
                 "ARRAY JOIN JSONExtractArrayRaw(`cr`.`state`, 'lines') AS `cl` " +
-                "GROUP BY `cr`.`tenant_id`, JSONExtractString(`cl`, 'originalItemId')) AS `cr` ON ",
+                "GROUP BY `cr`.`tenant_id`, JSONExtract(`cl`, 'originalItemId', 'Nullable(String)')) AS `cr` ON ",
         )
     }
 
@@ -362,9 +359,9 @@ class DatasetNestedUnnestTest {
                     "ON `inv`.`tenant_id` = `cr`.`tenant_id` AND " +
                     "nullIf(JSONExtractString(`item`, 'id'), '') = nullIf(JSONExtractString(`cr`.`__unnest_cl`, 'originalItemId'), '')",
             )
-            .contains("    JSONExtractString(`cr`.`__unnest_cl`, 'id') AS `line_id`")
+            .contains("    JSONExtract(`cr`.`__unnest_cl`, 'id', 'Nullable(String)') AS `line_id`")
             .contains("    toDecimal256OrNull(JSONExtractString(`cr`.`__unnest_cl`, 'amount'), 38) AS `amount`")
-            .contains("    JSONExtractString(`cr`.`state`, 'kind') AS `credit_kind`")
+            .contains("    JSONExtract(`cr`.`state`, 'kind', 'Nullable(String)') AS `credit_kind`")
             .doesNotContain("__unnest_v_")
     }
 
@@ -513,8 +510,8 @@ class DatasetNestedUnnestTest {
             .contains("JSONLength(`batch`, 'lines') AS `__unnest_v_")
             .contains("ifNull(`cr`.`__unnest_v_")
             .contains("toUInt64(0)) AS `batch_lines`")
-            .contains("-(`cr`.`__unnest_v_")
-            .contains("lower(ifNull(`cr`.`__unnest_v_")
+            .contains("-(toInt256(`cr`.`__unnest_v_")
+            .contains("lower(`cr`.`__unnest_v_")
             .contains(" IN ('A', 'B')")
             .contains(" BETWEEN 1 AND 10")
             .contains(" IS NULL")

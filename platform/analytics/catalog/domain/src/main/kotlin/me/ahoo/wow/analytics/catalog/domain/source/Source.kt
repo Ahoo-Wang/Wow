@@ -191,6 +191,7 @@ class Source(private val state: SourceState) {
         fields.firstOrNull { it.keepPrefix < 0 || it.keepSuffix < 0 }?.let {
             reject(SourceRejections.INVALID, "${it.keyOf()} keeps no negative number of characters.")
         }
+        fields.firstNotNullOfOrNull(::redactProblem)?.let { reject(SourceRejections.INVALID, it) }
         val problem = when (state.kind) {
             SourceKind.ANALYST -> fields.firstOrNull { field ->
                 field.event.isNotEmpty() || state.columns.none { it.name == field.path }
@@ -199,10 +200,11 @@ class Source(private val state: SourceState) {
             SourceKind.WOW -> fields.firstNotNullOfOrNull { field ->
                 state.sensitivityOf(field.keyOf())?.takeIf { SourceSensitivity.loosens(it, field) }
             }?.let { current ->
-                val mask = current.strategy ?: "${current.keepPrefix}/${current.keepSuffix}"
                 reject(
                     SourceRejections.LOOSENING,
-                    "${current.keyOf()} is ${current.level} ($mask): a Wow source's value is only tightened.",
+                    "${current.keyOf()} is ${current.level} (${maskOf(
+                        current
+                    )}): a Wow source's value is only tightened.",
                 )
             }
         }
@@ -213,6 +215,19 @@ class Source(private val state: SourceState) {
         }
         return SourceSensitivityReviewed(changed, reopened = state.status == SourceStatus.REVIEWED)
     }
+
+    /** Why [field] cannot be redacted as it says, or null: it is sensitive, and has no other mask. */
+    private fun redactProblem(field: FieldSensitivity): String? = when {
+        !field.redact -> null
+        field.level == null -> "${field.keyOf()} is redacted: name the level it is sensitive at."
+        field.keepPrefix > 0 || field.keepSuffix > 0 || field.strategy != null ->
+            "${field.keyOf()} is redacted: it keeps no characters and names no strategy."
+        else -> null
+    }
+
+    /** The mask of [field], as a refusal names it. */
+    private fun maskOf(field: FieldSensitivity): String =
+        if (field.redact) "redact" else field.strategy ?: "${field.keepPrefix}/${field.keepSuffix}"
 
     private fun reviewChanged(field: FieldSensitivity): Boolean =
         field != state.sensitivityOf(field.keyOf()) || (field.level != null && state.isSyntheticRollup(field))

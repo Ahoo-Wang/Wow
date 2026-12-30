@@ -99,12 +99,17 @@ private fun sensitiveReadText(approval: DatasetApproval.SensitiveRead): String {
     }
 }
 
-private fun protectionLoweredText(approval: DatasetApproval.ProtectionLowered): String =
-    if (SensitivityLevel.compare(approval.given.level, approval.lineage.level) < 0) {
+private fun protectionLoweredText(approval: DatasetApproval.ProtectionLowered): String = when {
+    SensitivityLevel.compare(approval.given.level, approval.lineage.level) < 0 ->
         "The column ${approval.column} is given ${approval.given.level ?: "no protection"}, " +
             "lower than its lineage's ${approval.lineage.level}."
-    } else {
+
+    approval.lineage.redact ->
+        "The column ${approval.column} keeps characters (${approval.given.keepPrefix}/${approval.given.keepSuffix}) " +
+            "of a value its lineage redacts."
+
+    else ->
         "The column ${approval.column} keeps more characters " +
             "(${approval.given.keepPrefix}/${approval.given.keepSuffix}) than its lineage's " +
             "(${approval.lineage.keepPrefix}/${approval.lineage.keepSuffix})."
-    }
+}

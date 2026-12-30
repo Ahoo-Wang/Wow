@@ -65,7 +65,8 @@ data class SourceColumn(val name: String, val type: String)
  * How one value of a source is protected: the value at [path] (a column, or a JSON path below one such as
  * `state.customer.phone`), of the event [event] at [revision] when it is an event's (empty and 0 otherwise), at
  * [level], or not sensitive when [level] is null, which is a decision too; its mask keeps [keepPrefix] and [keepSuffix]
- * characters, or is the custom [strategy] a Wow schema names.
+ * characters, or is the custom [strategy] a Wow schema names, or with [redact] shows nothing of the value, not even its
+ * length, and then keeps no character and names no strategy.
  */
 data class FieldSensitivity(
     val path: String,
@@ -75,6 +76,7 @@ data class FieldSensitivity(
     val strategy: String? = null,
     val event: String = "",
     val revision: Int = 0,
+    val redact: Boolean = false,
 )
 
 /**

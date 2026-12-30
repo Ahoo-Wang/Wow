@@ -186,16 +186,16 @@ class DatasetNestedUnnestIntegrationTest {
                 .assert().describedAs(analyzer).containsExactlyInAnyOrder(
                     "t1/cr-1/b1/inv-1/15/s1/east",
                     "t1/cr-1/b1/inv-1/15/s2/east",
-                    "t1/cr-1/b1/inv-2/22//east",
-                    "t1/cr-1/b2//-//east",
+                    "t1/cr-1/b1/inv-2/22/-/east",
+                    "t1/cr-1/b2/-/-/-/east",
                     "t1/cr-1/b3/inv-1/5/s3/east",
-                    "t1/cr-2///-//east",
+                    "t1/cr-2/-/-/-/-/east",
                     "t2/cr-3/b4/inv-1/90/s4/west",
                 )
         }
     }
 
-    /** The leaf alone reads empty in each row of an empty array: two of cr-1 share it, and the whole chain has none. */
+    /** The leaf alone reads NULL in each row of an empty array: two of cr-1 share it, and the whole chain has none. */
     @Test
     fun `an identity over every unnest of the chain names each row once and the leaf alone does not`() {
         val rowId = DatasetColumn(
@@ -303,12 +303,12 @@ class DatasetNestedUnnestIntegrationTest {
             "t1/inv-1/i1/REFUND/3/b1/2",
             "t1/inv-1/i1/REFUND/3/b2/0",
             "t1/inv-1/i1/REFUND/3/b3/1",
-            "t1/inv-2/i3/EMPTY/0//0",
+            "t1/inv-2/i3/EMPTY/0/-/0",
             "t2/inv-1/i4/REFUND/1/b4/1",
         )
         val expected = mapOf(
             DatasetJoinKind.INNER to matched,
-            DatasetJoinKind.LEFT to matched + listOf("t1/inv-1/i2/-/-//0", "t1/inv-3//-/-//0"),
+            DatasetJoinKind.LEFT to matched + listOf("t1/inv-1/i2/-/-/-/0", "t1/inv-3/-/-/-/-/0"),
         )
         expected.forEach { (kind, rows) ->
             val definition = invoices(

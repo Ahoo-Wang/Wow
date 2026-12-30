@@ -56,7 +56,10 @@ import me.ahoo.wow.manifest.ContextManifest
 import me.ahoo.wow.manifest.Manifest
 import me.ahoo.wow.manifest.StateManifest
 import me.ahoo.wow.platform.console.ConsoleProperties
+import me.ahoo.wow.query.dataset.DatasetVisibility
 import me.ahoo.wow.query.dataset.QueryDatasets
+import me.ahoo.wow.query.policy.DatasetPolicyResolver
+import me.ahoo.wow.query.policy.ReadAuthorizer
 import me.ahoo.wow.runtime.admission.CommandAuthorizer
 import me.ahoo.wow.runtime.node.ContextBackends
 import me.ahoo.wow.runtime.node.ServiceNode
@@ -695,7 +698,7 @@ class AnalyticsCatalogConfigurationTest {
                 database = "wow_datasets",
                 view = "ds_shop_invoices_v1",
                 ddl = "",
-                scope = DatasetScope(tenant = "tenant"),
+                scope = DatasetScope(tenant = "tenant", owner = "owner_id"),
                 fields = listOf(DatasetField("member", reference = DatasetReference("crm", "member"))),
                 sources = emptyList(),
                 sourceColumns = emptyList(),
@@ -721,10 +724,19 @@ class AnalyticsCatalogConfigurationTest {
                     if (event is NodeStepFailed) seen += event
                 }
             }
+            val served = QueryDatasets(
+                listOf(PublishedDatasetDescriptors.toQueryDataset(PublishedDatasetDescriptors.fromArtifact(artifact))),
+            )
             val actions = configuration.datasetReferenceActions(
                 mockk<ObjectProvider<NodeQueryApi>> { every { getObject() } returns queries },
                 mockk<ObjectProvider<WowClient>> { every { getObject() } returns client },
                 mockk<ObjectProvider<Observer>> { every { orderedStream() } returns java.util.stream.Stream.of(observer) },
+                served = served,
+                visibility = mockk<ObjectProvider<DatasetVisibility>> { every { ifAvailable } returns null },
+                readers = mockk<ObjectProvider<ReadAuthorizer>> { every { orderedStream() } returns java.util.stream.Stream.empty() },
+                policies = mockk<ObjectProvider<DatasetPolicyResolver>> {
+                    every { orderedStream() } returns java.util.stream.Stream.empty()
+                },
             )
             actions.actionsOf("shop.invoices", Caller.of(tenantId = "t1", subject = "mary"))!!
                 .fields.single().commands.assert().isEmpty()

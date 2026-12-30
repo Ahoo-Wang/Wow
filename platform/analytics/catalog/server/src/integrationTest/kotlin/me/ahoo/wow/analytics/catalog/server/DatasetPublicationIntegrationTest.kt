@@ -321,9 +321,9 @@ class DatasetPublicationIntegrationTest {
                 "Int64",
                 "Int256",
                 "'9223372036854775808'",
-                "n.value + 1",
-                former = "-9223372036854775807",
-                today = "9223372036854775809",
+                "n.value",
+                former = "-9223372036854775808",
+                today = "9223372036854775808",
             ),
             Retyped(
                 "moments",

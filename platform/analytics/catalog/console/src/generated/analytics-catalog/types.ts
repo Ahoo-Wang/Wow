@@ -402,6 +402,7 @@ export interface DatasetSensitivity {
   keepPrefix?: number;
   keepSuffix?: number;
   level?: null | SensitivityLevel;
+  redact?: boolean;
 }
 
 
@@ -504,6 +505,7 @@ export interface FieldSensitivity {
   keepSuffix?: number;
   level?: null | SensitivityLevel;
   path: string;
+  redact?: boolean;
   revision?: number;
   strategy?: string | null;
 }

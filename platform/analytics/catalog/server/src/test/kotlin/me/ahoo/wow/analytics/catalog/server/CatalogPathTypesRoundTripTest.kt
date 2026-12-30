@@ -74,7 +74,7 @@ class CatalogPathTypesRoundTripTest {
         ) as DatasetCompilation.Compiled
         compiled.artifact.ddl.assert()
             .contains("LEFT ARRAY JOIN JSONExtractArrayRaw(`inv`.`state`, 'items') AS `it`")
-            .contains("JSONExtractString(`it`, 'sku') AS `sku`")
+            .contains("JSONExtract(`it`, 'sku', 'Nullable(String)') AS `sku`")
             .contains("JSONExtract(`it`, 'qty', 'Nullable(Int64)') AS `qty`")
             .contains("toDecimal256OrNull(JSONExtractString(`it`, 'amount'), 38) AS `amount`")
             .contains("toInt256OrNull(JSONExtractString(`it`, 'bigCount')) AS `big_count`")

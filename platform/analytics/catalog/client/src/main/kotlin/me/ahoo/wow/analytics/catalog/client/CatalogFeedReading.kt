@@ -30,7 +30,9 @@ internal data class UnreadPublication(val name: DatasetName, val reason: String)
  * The catalog's publication feed, each publication read on its own (#10158): one that does not read as a [Publication]
  * (a value of another type, a `null` where the catalog writes none) is kept by the dataset it names, to be refused
  * under that name, and the rest of the feed goes on. One that names no dataset (a blank or missing context or dataset)
- * is logged and left out. What the feed says of itself (its channel and cursor) is read as a whole.
+ * is logged, left out and counted ([Read.unnamed]). What the feed says of itself (its channel, its cursor, whether it is
+ * incremental and its list of datasets) is read as a whole: an answer that leaves any of it out is not the catalog's,
+ * whatever its HTTP status, and says nothing of the datasets.
  */
 internal object CatalogFeedReading {
     private val logger = KotlinLogging.logger {}
@@ -46,10 +48,15 @@ internal object CatalogFeedReading {
     /** Parses raw JSON bytes into a [JsonNode] tree with `SafeNumberJsonFactory` protection (#11491). */
     internal fun readTree(body: ByteArray): JsonNode = treeMapper.readTree(body)
 
-    /** A feed of the publications that read, and those that did not. */
+    /**
+     * A feed of the publications that read, those that did not, and the number of those that name no dataset ([unnamed]):
+     * an answer, full or incremental, with one of them is no copy to save, and a full one does not say which datasets
+     * are gone.
+     */
     data class Read(
         val feed: PublicationFeed,
         val unread: List<UnreadPublication> = emptyList(),
+        val unnamed: Int = 0,
     )
 
     fun read(body: ByteArray): Read {
@@ -64,7 +71,7 @@ internal object CatalogFeedReading {
         val publications = root.get(DATASETS)
         // A feed whose list is no list says nothing of its datasets: the sync fails, and nothing is removed.
         check(
-            publications == null || publications.isArray
+            publications != null && publications.isArray
         ) { "The analytics catalog's feed holds no list of datasets." }
         val envelope = root.deepCopy().apply { remove(DATASETS) }
         val feed = try {
@@ -74,12 +81,15 @@ internal object CatalogFeedReading {
                 "The analytics catalog's feed envelope could not be read (${parseFailureReason(unreadable)}).",
             )
         }
+        requireEnvelope(root)
         val readable = ArrayList<Publication>()
         val unread = ArrayList<UnreadPublication>()
-        publications?.forEach { node ->
+        var unnamed = 0
+        publications.forEach { node ->
             val name = nameOf(node)
             if (name == null) {
                 logger.warn { "A publication of the analytics catalog's feed names no dataset; it is left out." }
+                unnamed++
                 return@forEach
             }
             when (val read = publicationOf(node)) {
@@ -97,7 +107,16 @@ internal object CatalogFeedReading {
                 }
             }
         }
-        return Read(feed.copy(datasets = readable), unread)
+        return Read(feed.copy(datasets = readable), unread, unnamed)
+    }
+
+    /** Refuses the feed [root] when it does not state what the catalog writes of every feed, each in its own type. */
+    private fun requireEnvelope(root: ObjectNode) {
+        check(!root.text(CHANNEL).isNullOrBlank()) { "The analytics catalog's feed names no channel." }
+        check(root.get(CURSOR)?.isIntegralNumber == true) { "The analytics catalog's feed holds no cursor." }
+        check(root.get(INCREMENTAL)?.isBoolean == true) {
+            "The analytics catalog's feed does not say whether it is incremental."
+        }
     }
 
     /** The dataset [node] names: its context and its dataset, each a valid [DatasetName] segment. */
@@ -127,7 +146,11 @@ internal object CatalogFeedReading {
     private fun holdsNullItem(node: JsonNode): Boolean =
         node.isArray && node.any { it.isNull } || node.isContainer && node.any(::holdsNullItem)
 
-    private const val DATASETS = "datasets"
+    /** The list of publications, of a feed and of the copy a node saves alike. */
+    internal const val DATASETS = "datasets"
+    private const val CHANNEL = "channel"
+    private const val CURSOR = "cursor"
+    private const val INCREMENTAL = "incremental"
     private const val STATUS = "status"
     private val VALID_STATUSES = setOf(STATUS_PUBLISHED, STATUS_NEEDS_REVISION, STATUS_RETIRED)
 }

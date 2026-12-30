@@ -240,6 +240,10 @@ function SensitivityForm({
                                 ? null
                                 : (event.target.value as
                                     "display" | "confidential"),
+                            // What is redacted has a level: none ends both.
+                            ...(event.target.value === "" && field.redact
+                              ? { redact: false }
+                              : {}),
                           })
                         }
                       >
@@ -250,7 +254,11 @@ function SensitivityForm({
                         ))}
                       </select>
                     </td>
-                    {field.level === "display" && field.strategy?.trim() ? (
+                    {field.level && field.redact ? (
+                      <td colSpan={2} className="pr-2 text-muted-foreground">
+                        {t("redacted")}
+                      </td>
+                    ) : field.level === "display" && field.strategy?.trim() ? (
                       <td colSpan={2} className="pr-2 text-muted-foreground">
                         {t("strategy", { strategy: field.strategy.trim() })}
                       </td>

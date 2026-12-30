@@ -130,7 +130,11 @@ internal data class DatasetProtection(
                 columns,
                 columns.mapNotNull { (name, ref) ->
                     scope.sensitivityOf(listOf(ref), keepMask = true)?.let {
-                        DatasetField(name = name, sensitivity = it, inputs = scope.inputsOf(ref))
+                        DatasetField(
+                            name = name,
+                            sensitivity = redactedUnlessText(it, ref, scope),
+                            inputs = scope.inputsOf(ref),
+                        )
                     }
                 },
             )
@@ -262,19 +266,21 @@ internal data class DatasetProtection(
         }
 
         /**
-         * Resolves the effective [DatasetSensitivity] for a dataset column from its known [refs] lineage and any
-         * explicit [given] sensitivity, recording publication approvals when computing from sensitive inputs or
-         * lowering protection.
+         * Resolves the effective [DatasetSensitivity] for a dataset column from the known lineage of what [expression]
+         * reads and any explicit [given] sensitivity, recording publication approvals when computing from sensitive
+         * inputs or lowering protection. A [given] that keeps no character redacts what its lineage redacts, at any
+         * level: at its lineage's or above it asks for no less, so it takes no approval; below it, it still takes one.
          */
         @Suppress("LongParameterList")
         fun columnSensitivity(
             column: String,
-            refs: List<DatasetExpression.Ref>,
+            expression: DatasetExpression,
             computed: Boolean,
             given: DatasetSensitivity?,
             scope: RelationScope,
             approvals: MutableList<DatasetApproval>,
         ): DatasetSensitivity? {
+            val refs = expression.refs()
             val lineage = DatasetLineage.sensitivityOf(scope.known(refs).flatMap { it.origins }, keepMask = !computed)
             val sensitive = scope.sensitive(refs)
             if (computed && sensitive.isNotEmpty()) {
@@ -284,18 +290,47 @@ internal data class DatasetProtection(
                     values = sensitive,
                 )
             }
-            if (given != null && lineage != null) {
-                val normalizedGiven = if (given.level == null) DatasetSensitivity() else given
-                if (normalizedGiven.showsMoreThan(lineage)) {
-                    approvals += DatasetApproval.ProtectionLowered(
-                        column = column,
-                        given = normalizedGiven,
-                        lineage = lineage,
-                    )
-                }
+            val declared = given?.let { if (it.level == null) DatasetSensitivity() else redactedAs(it, lineage) }
+            if (declared != null && lineage != null && declared.showsMoreThan(lineage)) {
+                approvals += DatasetApproval.ProtectionLowered(
+                    column = column,
+                    given = declared,
+                    lineage = lineage,
+                )
             }
-            return given?.takeUnless { it.level == null } ?: lineage.takeIf { given == null }
+            val effective = if (declared == null) lineage else declared.takeUnless { it.level == null }
+            return effective?.let { redactedUnlessText(it, expression, scope) }
         }
+
+        /**
+         * [given], a protection of some level, redacted as its [lineage] is when it keeps no character, whichever of the
+         * two levels is the higher: an approver who is told of a lower level alone lowers that alone, and no redact
+         * turns unsaid into a mask that shows how long the value is.
+         */
+        private fun redactedAs(given: DatasetSensitivity, lineage: DatasetSensitivity?): DatasetSensitivity {
+            val inherits = lineage != null && lineage.redact && given.keepsNothing()
+            return if (inherits) given.copy(redact = true) else given
+        }
+
+        /**
+         * [sensitivity] redacted when it keeps no character of an [expression] that is not a text column: the view shows
+         * such a value as text, and a mask as long as that text tells `true` from `false`, or a small number from a large
+         * one. What is computed counts as such whatever it gives, as it may be the text of one (`toString(o.vip)`). An
+         * [expression] that reads what is not there now is left as it is: its type is not known.
+         */
+        private fun redactedUnlessText(
+            sensitivity: DatasetSensitivity,
+            expression: DatasetExpression,
+            scope: RelationScope,
+        ): DatasetSensitivity {
+            val refs = expression.refs()
+            if (sensitivity.redact || !sensitivity.keepsNothing() || scope.known(refs).size < refs.size) {
+                return sensitivity
+            }
+            return if (DatasetValueTypes.isText(expression, scope)) sensitivity else sensitivity.copy(redact = true)
+        }
+
+        private fun DatasetSensitivity.keepsNothing(): Boolean = keepPrefix == 0 && keepSuffix == 0
 
         private fun readToken(source: BoundSource): String {
             val table = "${DatasetCompiler.quote(source.state.database)}.${DatasetCompiler.quote(source.state.table)}"

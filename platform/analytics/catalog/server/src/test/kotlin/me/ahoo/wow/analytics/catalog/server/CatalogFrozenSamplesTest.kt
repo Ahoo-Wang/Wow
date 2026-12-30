@@ -320,7 +320,7 @@ class CatalogFrozenSamplesTest {
                     FieldSensitivity("state.phone", SensitivityLevel.DISPLAY, keepPrefix = 3, keepSuffix = 4),
                     FieldSensitivity("state.card", SensitivityLevel.CONFIDENTIAL),
                     FieldSensitivity("state.contact", SensitivityLevel.DISPLAY, strategy = "contact"),
-                    FieldSensitivity("state.secret", SensitivityLevel.CONFIDENTIAL),
+                    FieldSensitivity("state.secret", SensitivityLevel.CONFIDENTIAL, redact = true),
                 ),
                 references = listOf(SourceReference("state.buyerId", "crm", "buyer")),
                 eventRevisions = mapOf("order_placed" to 1, "order_noted" to 2),

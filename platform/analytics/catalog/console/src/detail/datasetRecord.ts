@@ -141,6 +141,11 @@ export function approvalText(
           lineage: levelWord(approval.lineage.level, locale),
         });
       }
+      if (approval.lineage.redact && !approval.given.redact) {
+        return translate(locale, "approvalProtectionRedacted", {
+          column: approval.column,
+        });
+      }
       return translate(locale, "approvalProtectionMask", {
         column: approval.column,
         givenPrefix: approval.given.keepPrefix ?? 0,

@@ -96,11 +96,13 @@ const SHELL = {
     keepPrefix: "Keep first",
     keepSuffix: "Keep last",
     strategy: "Strategy: {strategy}",
+    redacted: "Redacted: nothing of it is shown",
     protectionNone: "none",
     protectionDisplay: "display",
     protectionConfidential: "confidential",
     protectionDisplayCounts: "display (keep first {prefix}, last {suffix})",
     protectionDisplayStrategy: "display (strategy {strategy})",
+    protectionRedacted: "{level} (redacted, nothing shown)",
     pending: "Lower protection awaiting an approver",
     notReviewed: "Not reviewed",
     refusals: "Refused catalog rows",
@@ -151,6 +153,8 @@ const SHELL = {
       "Column {column} is given {given}, lower than its lineage's {lineage}.",
     approvalProtectionMask:
       "Column {column} keeps more characters ({givenPrefix}/{givenSuffix}) than its lineage's ({lineagePrefix}/{lineageSuffix}).",
+    approvalProtectionRedacted:
+      "Column {column} shows a mask of a value its lineage redacts.",
     approvalPolicyExempted:
       "The join of {alias} exempts row-level access policy (REFERENCE_ONLY) on {aggregate}.",
     approvalRollupKeysOmitted:
@@ -278,11 +282,13 @@ const SHELL = {
     keepPrefix: "保留前",
     keepSuffix: "保留后",
     strategy: "策略：{strategy}",
+    redacted: "已隐去：不显示任何内容",
     protectionNone: "无",
     protectionDisplay: "脱敏显示",
     protectionConfidential: "机密",
     protectionDisplayCounts: "脱敏显示（保留前 {prefix} 位、后 {suffix} 位）",
     protectionDisplayStrategy: "脱敏显示（策略 {strategy}）",
+    protectionRedacted: "{level}（已隐去，不显示任何内容）",
     pending: "待审批的降低保护",
     notReviewed: "未审查",
     refusals: "被拒绝的目录行",
@@ -333,6 +339,8 @@ const SHELL = {
       "列 {column} 的保护级别为{given}，低于其血缘的{lineage}。",
     approvalProtectionMask:
       "列 {column} 保留的字符数（前 {givenPrefix}/后 {givenSuffix}）多于其血缘（前 {lineagePrefix}/后 {lineageSuffix}）。",
+    approvalProtectionRedacted:
+      "列 {column} 显示了其血缘要求隐去的值的掩码。",
     approvalPolicyExempted:
       "连接 {alias} 豁免了 {aggregate} 的行级访问策略（REFERENCE_ONLY）。",
     approvalRollupKeysOmitted:

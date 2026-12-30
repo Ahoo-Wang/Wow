@@ -26,7 +26,9 @@ internal object DatasetPathTypes {
     const val CH_DECIMAL: String = "Nullable(Decimal(76, 38))"
     const val CH_FLOAT64: String = "Nullable(Float64)"
     const val CH_BOOL: String = "Nullable(Bool)"
-    const val CH_STRING: String = "String"
+
+    /** `Nullable` as the other types are: a missing path and a JSON `null` are no empty text. */
+    const val CH_STRING: String = "Nullable(String)"
     const val CH_ARRAY: String = "Array"
 
     private const val KEY_SEGMENT = "{key}"

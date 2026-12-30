@@ -46,6 +46,10 @@ import java.time.Clock
  *   snapshot and surfaces `degraded = "catalog-unreachable"` so queries continue serving without interruption.
  * - Serves a dataset whose newest publication cannot be decoded as unavailable (withdrawn if a listener refuses that
  *   too) until a readable publication arrives; a listener refusal on a decoded dataset leaves what was served before.
+ * - Takes only an answer of the feed it asked for: one that is no feed ([CatalogFeedReading]), one of another channel, or
+ *   an incremental one where it asked for all fails the poll, and what is served and saved stays as it was. An answer,
+ *   full or incremental, with a publication that names no dataset removes nothing for being absent, saves nothing (the
+ *   LKG snapshot stays as it was), surfaces `degraded = "catalog-feed-incomplete"`, and makes the next poll a full one.
  * - Enforces [DatasetPrecedence] (`FILE_FIRST`, `CATALOG_FIRST`, `REJECT_CONFLICT`) against initial file datasets.
  */
 internal class DatasetCatalogSubscriber(
@@ -162,7 +166,10 @@ internal class DatasetCatalogSubscriber(
         }
     }
 
-    /** Polls the catalog feed (full on first sync or every `reconcileInterval`, incremental otherwise); returns changes applied. */
+    /**
+     * Polls the catalog feed: in full at first, every `reconcileInterval` and after an answer that did not name each of
+     * its datasets, and incrementally otherwise. Returns the changes applied.
+     */
     suspend fun sync(): Int = syncMutex.withLock {
         val now = clock.millis()
         val full = lastFullSync == 0L ||
@@ -170,18 +177,37 @@ internal class DatasetCatalogSubscriber(
             uncommitted.isNotEmpty()
         val since = if (full) null else cursor
         val read = client.fetch(since = since)
-        val changes = applyFeed(read.feed, read.unread, full = full)
+        requireAnswer(read.feed, full)
+        // Only an answer that names each of its datasets says which are gone, and is one to save: what another leaves
+        // out may be saved and, on a node that just started, not applied, so the copy saved stays.
+        val incomplete = read.unnamed > 0
+        val reconciled = full && !incomplete
+        val changes = applyFeed(read.feed, read.unread, full = reconciled)
         cursor = maxOf(cursor, read.feed.cursor)
-        if (full) lastFullSync = now
+        // 0 makes the next poll a full one, also after a poll in between that failed.
+        lastFullSync = when {
+            incomplete -> 0L
+            full -> now
+            else -> lastFullSync
+        }
         lastSuccess = now
         synced = true
         servingLkg = false
         lkgSavedAt = null
-        degraded = null
-        if (changes > 0 || full || unsaved) {
-            persistLkg(now)
-        }
+        degraded = DEGRADED_FEED_INCOMPLETE.takeIf { incomplete }
+        val shouldPersist = changes > 0 || reconciled || unsaved
+        if (!incomplete && shouldPersist) persistLkg(now)
         changes
+    }
+
+    /** Refuses [feed] when it answers for another channel than the node's, or in part when all was asked for ([full]). */
+    private fun requireAnswer(feed: PublicationFeed, full: Boolean) {
+        check(feed.channel == options.channel) {
+            "The analytics catalog's feed is of another channel than '${options.channel}'."
+        }
+        check(!full || !feed.incremental) {
+            "The analytics catalog's feed is incremental, where the node asked for every dataset."
+        }
     }
 
     private fun applySnapshot(snapshot: LkgSnapshot) {
@@ -514,6 +540,12 @@ internal class DatasetCatalogSubscriber(
     companion object {
         /** Degraded reason surfaced in status/health when serving LKG or unable to reach the catalog. */
         const val DEGRADED_CATALOG_UNREACHABLE: String = "catalog-unreachable"
+
+        /**
+         * Degraded reason surfaced in status/health when an answer, full or incremental, holds a publication that names
+         * no dataset: what it names is served, and nothing it leaves out is removed.
+         */
+        const val DEGRADED_FEED_INCOMPLETE: String = "catalog-feed-incomplete"
 
         /** Degraded reason surfaced in health when persisting the LKG snapshot to disk failed. */
         const val DEGRADED_LKG_PERSIST_FAILED: String = "lkg-persist-failed"

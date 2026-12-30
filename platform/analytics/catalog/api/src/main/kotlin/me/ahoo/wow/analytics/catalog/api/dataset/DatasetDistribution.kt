@@ -51,6 +51,12 @@ data class DatasetDistributionTargets(
  * - [targets]: OR-matched selectors (`apps`, `contexts`, `tags`) plus `catalogHosted`.
  * - [channels]: named rollout channels (such as `stable` and `canary`) mapped to compiled dataset version numbers.
  * - [appOverrides]: per-application pinned dataset version numbers taking precedence over [channels].
+ *
+ * With no channel pinned, every channel is given the dataset's current version. Once one is, a channel without a pin is
+ * given `stable`'s, and none without that either. [PromoteDatasetChannel] keeps `stable` served then: the first pin of
+ * another channel pins `stable` to the current version too. A distribution configured as a whole
+ * ([ConfigureDatasetDistribution]) says exactly what it pins, so one that names other channels alone gives `stable`
+ * nothing.
  */
 data class DatasetDistribution(
     val targets: DatasetDistributionTargets = DatasetDistributionTargets(),

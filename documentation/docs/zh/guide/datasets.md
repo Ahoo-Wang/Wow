@@ -224,8 +224,8 @@ wow:
 
 - **必须有查询面与数据集后端：** 开启订阅的节点在查询面关闭（`wow.query.enabled: false`）时会拒绝启动（需开启 `wow.query.enabled` 或关闭订阅）；查询面开启但没有数据集后端时同样拒绝启动，此时应关闭订阅并改为[向托管对端查询](#read-datasets-a-peer-hosts)。
 - **筛选条件（`channel`、`app`、`contexts`、`tags`）：** 作为查询参数传给 `GET /analytics-catalog/publications`。`channel` 默认为 `stable`。`app`、`contexts` 与 `tags` 均按逻辑或（OR）匹配各数据集的 `distribution.targets`（`app` 还会同时选定匹配的 `appOverrides` 固定版本）：三者均未配置时接收全部已发布数据集；一旦配置任一选择器，未命中该目标的数据集会被排除。目录发布流所需鉴权头通过 `headers` 发送（[分析目录控制台](../operate/analytics-catalog-console#who-may-do-what)）。
-- **轮询与全量对账（非 SSE）：** 订阅客户端按 `poll-interval`（默认 `30s`，单次请求受 `request-timeout` 约束，默认 `10s`）通过 HTTP 携带增量游标 `since` 轮询 `GET /analytics-catalog/publications`——增量轮询已对下线、改投或移出通道的数据集下发 `RETIRED` 撤回墓碑；每 `reconcile-interval`（默认 `5m`；设为 `0` 则每次轮询均全量拉取）不带 `since` 做一次全量对账。
-- **冷启动兜底（`lkg-path`）：** 配置后，每次同步成功的快照会原子落盘到 `<lkg-path>.<digest>`（`<digest>` 为选定订阅 URL 的 SHA-256 前 16 位十六进制，排除 `headers` 与 endpoint 用户信息）。节点冷启动时若目录不可达，会自动加载最近一次有效（LKG）快照继续提供查询。
+- **轮询与全量对账（非 SSE）：** 订阅客户端按 `poll-interval`（默认 `30s`，单次请求受 `request-timeout` 约束，默认 `10s`）通过 HTTP 携带增量游标 `since` 轮询 `GET /analytics-catalog/publications`——增量轮询已对下线、改投或移出通道的数据集下发 `RETIRED` 撤回墓碑；每 `reconcile-interval`（默认 `5m`；设为 `0` 则每次轮询均全量拉取）不带 `since` 做一次全量对账。响应缺少通道、游标或 `incremental` 标记，通道不符，或以增量回答全量请求时，本次轮询失败且不作任何改动。无论全量还是增量，只要响应中有未写明数据集名称的发布，节点就只应用能识别名称的部分，不会因缺席而移除任何数据集，并在下一次改为全量拉取。
+- **冷启动兜底（`lkg-path`）：** 配置后，每次同步成功的快照会原子落盘到 `<lkg-path>.<digest>`（`<digest>` 为选定订阅 URL 的 SHA-256 前 16 位十六进制，排除 `headers` 与 endpoint 用户信息）。节点冷启动时若目录不可达，会自动加载最近一次有效（LKG）快照继续提供查询。含有未写明数据集名称的发布的响应不会落盘。
 - **同名优先级（`wow.query.dataset.precedence`）：** 控制本地文件数据集（`META-INF/wow/dataset/` 或 `config-directory`）与目录发布同名 `<context>.<dataset>` 冲突时的裁决策略：`file-first`（默认，本地文件优先）、`catalog-first`（目录覆盖本地文件；目录撤回后自动恢复本地文件）或 `reject-conflict`（拒绝同名目录发布）。
 - **Actuator 健康检查（`wowDatasetCatalog`）：** 开启 `wow.health.enabled` 时与 `wow` 并列暴露：
   - `OUT_OF_SERVICE`（`reason: initial catalog sync pending`）：首次同步尚未完成；
@@ -233,6 +233,7 @@ wow:
   - `DEGRADED`（`commitFailures`、`failedCommits: {<数据集>: <异常类名>}`、`datasets` 及任何 `refused` 数据集名称）：已同步且 LKG 持久化健康，但一个或多个数据集在监听器提交阶段失败——可重试的写入、暂扣与 `catalog-first` 本地文件恢复会触发下一次轮询执行全量拉取重试，待后续变更提交成功后恢复 `UP`；
   - `DEGRADED`（`degraded: lkg-persist-failed`、`lkgPersistFailure: <异常类名>`、`datasets` 及任何 `refused` 数据集名称）：已同步但最近一次 LKG 快照写入失败——后续每次成功轮询都会重试落盘，写入成功后恢复 `UP`（请确认 `wow.query.dataset.catalog.lkg-path` 指向可写路径）；
   - `DEGRADED`（`degraded: catalog-unreachable`、`servingLkg`、`datasets`，加载 LKG 时附带 `savedAt`；若目录变得不可达之前快照尚未成功写入，同时附带 `lkgPersistFailure`）：轮询失败但节点仍持有已同步或 LKG 快照并继续提供查询；
+  - `DEGRADED`（`degraded: catalog-feed-incomplete`、`datasets`）：最近一次响应中有未写明数据集名称的发布；在响应写明全部名称之前，每次轮询都是全量；
   - `DOWN`（`degraded: catalog-unreachable`）：目录不可达且节点既无已同步数据集也无 LKG 快照可服务。
 
 ## 联邦数据集 BFF {#federated-dataset-bff}

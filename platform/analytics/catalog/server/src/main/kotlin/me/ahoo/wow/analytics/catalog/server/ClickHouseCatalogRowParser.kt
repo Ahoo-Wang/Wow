@@ -45,6 +45,7 @@ internal object ClickHouseCatalogRowParser {
         val keepPrefix: Int = 0,
         val keepSuffix: Int = 0,
         val strategy: String? = null,
+        val redact: Boolean = false,
     ) {
         companion object {
             val FULL = ParsedMask()
@@ -217,6 +218,7 @@ internal object ClickHouseCatalogRowParser {
                 strategy = mask.strategy,
                 event = event,
                 revision = revision,
+                redact = mask.redact,
             )
         }
 
@@ -272,7 +274,7 @@ internal object ClickHouseCatalogRowParser {
                     "entry [$index] mask field 'redact' cannot be combined with 'strategy', 'keepPrefix', or 'keepSuffix'",
                 )
             }
-            return ParsedMask.FULL
+            return ParsedMask(redact = true)
         }
 
         private fun parseStrategyMask(

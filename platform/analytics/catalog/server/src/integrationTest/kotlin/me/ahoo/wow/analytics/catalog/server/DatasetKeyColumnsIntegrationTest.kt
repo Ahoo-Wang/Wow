@@ -242,6 +242,15 @@ class DatasetKeyColumnsIntegrationTest {
         ParityCase(
             "left_post_unnest",
             parityDef(DatasetColumn("k", from = "note.code"), joinPayments = true, unnest = true),
+            false,
+        ),
+        ParityCase(
+            "left_post_unnest_ifnull",
+            parityDef(
+                DatasetColumn("k", expression = "concat(o.aggregate_id, '/', ifNull(note.code, ''))"),
+                joinPayments = true,
+                unnest = true,
+            ),
             true,
         ),
         ParityCase(

@@ -62,11 +62,15 @@ class DatasetCompilerTest {
     private fun golden(name: String): String =
         checkNotNull(javaClass.getResource("/dataset/$name.sql")) { "No golden file $name.sql." }.readText().trimEnd()
 
+    /** The golden wide table under [view]'s name, whose digest the scheme's own test holds to values. */
+    private fun goldenOrders(view: String): String = golden("orders").replace("{view}", view)
+
     @Test
     fun `a wide table should compile to one view of its version, reading merged sources through FINAL`() {
         val artifact = DatasetCompiler.compile(bound(DEFINITION), "shop", "orders", 3, title = "Orders")
-        artifact.ddl.assert().isEqualTo(golden("orders"))
-        artifact.view.assert().isEqualTo("ds_shop_orders_8a0f8068929ad405ae31aadfc06b52ab_v3")
+        artifact.ddl.assert().isEqualTo(goldenOrders(artifact.view))
+        artifact.view.assert().isEqualTo(DatasetCompiler.viewOf("shop", "orders", 3, artifact.select))
+            .startsWith("ds_shop_orders_").endsWith("_v3")
         artifact.database.assert().isEqualTo(DatasetCompiler.DEFAULT_DATABASE)
         artifact.version.assert().isEqualTo(3)
         artifact.title.assert().isEqualTo("Orders")
@@ -157,8 +161,8 @@ class DatasetCompilerTest {
 
     @Test
     fun `a definition should compile from the catalog's sources, or say why it does not`() {
-        (DatasetCompiler.compile(DEFINITION, SOURCES, "shop", "orders", 3) as DatasetCompilation.Compiled)
-            .artifact.ddl.assert().isEqualTo(golden("orders"))
+        val orders = DatasetCompiler.compile(DEFINITION, SOURCES, "shop", "orders", 3) as DatasetCompilation.Compiled
+        orders.artifact.ddl.assert().isEqualTo(goldenOrders(orders.artifact.view))
         (
             DatasetCompiler.compile(
                 DEFINITION.copy(subject = "x"),
@@ -241,19 +245,21 @@ class DatasetCompilerTest {
             "not n.note between 'x' and 'y'" to "(NOT ifNull((`n`.`note` BETWEEN 'x' AND 'y'), 0))",
             "not contains(n.note, 'x')" to "(NOT ifNull((position(`n`.`note`, 'x') > 0), 0))",
             // In parentheses, since ClickHouse would deny all that follows a bare NOT.
-            "(not (n.note = 'x')) * n.a = 1" to "(((NOT ifNull((`n`.`note` = 'x'), 0)) * `n`.`a`) = 1)",
+            "(not (n.note = 'x')) * 2 = 1" to "(((NOT ifNull((`n`.`note` = 'x'), 0)) * 2) = 1)",
+            "(not (n.note = 'x')) * n.a = 1" to
+                "((toInt256((NOT ifNull((`n`.`note` = 'x'), 0))) * toInt256(`n`.`a`)) = 1)",
             "(not (n.note = 'x')) != true" to "((NOT ifNull((`n`.`note` = 'x'), 0)) != true)",
             // What is computed, by a call, arithmetic or a comparison, can be null.
             "lower(n.note) not in ('x')" to "ifNull(lower(`n`.`note`) NOT IN ('x'), 1)",
             "lower(n.note) != 'x'" to "ifNull((lower(`n`.`note`) != 'x'), 1)",
             "'x' != lower(n.note)" to "ifNull(('x' != lower(`n`.`note`)), 1)",
-            "n.b + 1 != 2" to "ifNull(((`n`.`b` + 1) != 2), 1)",
+            "n.b + 1 != 2" to "ifNull(((toInt256(`n`.`b`) + toInt256(1)) != 2), 1)",
             "(n.b > 1) != true" to "ifNull(((`n`.`b` > 1) != true), 1)",
             // Written once at each level, not twice.
             "((n.b != 1) != 1) != 1" to
                 "ifNull((ifNull((((`n`.`b` != 1) OR isNull(`n`.`b`)) != 1), 1) != 1), 1)",
             "n.a != -1" to "(`n`.`a` != -(1))",
-            "-n.b != 1" to "ifNull((-(`n`.`b`) != 1), 1)",
+            "-n.b != 1" to "ifNull((-(toInt256(`n`.`b`)) != 1), 1)",
             "n.note != lower(n.note)" to
                 "ifNull((`n`.`note` != lower(`n`.`note`)), (isNull(`n`.`note`) != isNull(lower(`n`.`note`))))",
             "null not in ('x')" to "ifNull(NULL NOT IN ('x'), 1)",
@@ -292,7 +298,7 @@ class DatasetCompilerTest {
                 "(`n`.`a` BETWEEN (`n`.`note` IS NULL) AND (`n`.`a` NOT IN (2)))",
             // What keeps a null row has its own.
             "true = (n.b not in (1))" to "(true = (`n`.`b` NOT IN (1) OR isNull(`n`.`b`)))",
-            "n.a = n.b + 1" to "(`n`.`a` = (`n`.`b` + 1))",
+            "n.a = n.b + 1" to "(`n`.`a` = (toInt256(`n`.`b`) + toInt256(1)))",
             // The text of a definition that needs none stays, as a published version's is compared with it.
             "(n.note is not null) = n.a" to "(`n`.`note` IS NOT NULL = `n`.`a`)",
             "(n.a in (1)) in (0)" to "`n`.`a` IN (1) IN (0)",
@@ -420,8 +426,8 @@ class DatasetCompilerTest {
             filters = listOf("m.state.customer.name not in ('x')", "m.id != 'y'")
         )
         DatasetCompiler.compile(bound(definition), "shop", "orders", 1).ddl.assert().contains(
-            "WHERE ((JSONExtractString(`m`.`state`, 'customer', 'name') NOT IN ('x') OR " +
-                "isNull(JSONExtractString(`m`.`state`, 'customer', 'name')))) AND " +
+            "WHERE ((JSONExtract(`m`.`state`, 'customer', 'name', 'Nullable(String)') NOT IN ('x') OR " +
+                "isNull(JSONExtract(`m`.`state`, 'customer', 'name', 'Nullable(String)')))) AND " +
                 "(((`m`.`id` != 'y') OR isNull(`m`.`id`)))",
         )
     }
@@ -487,12 +493,15 @@ class DatasetCompilerTest {
                 "ifNull((`o`.`region` != `o`.`note`), (isNull(`o`.`region`) != isNull(`o`.`note`)))",
             "o.note != r.order_status" to
                 "ifNull((`o`.`note` != `r`.`order_status`), (isNull(`o`.`note`) != isNull(`r`.`order_status`)))",
-            // JSON subcolumn is nullable (Dynamic), while JSONExtractString on a String column is not.
+            // A value inside JSON is nullable, read as a JSON subcolumn (Dynamic) or out of a text: it may be missing.
             "o.doc.city != 'Paris'" to "((`o`.`doc`.`city` != 'Paris') OR isNull(`o`.`doc`.`city`))",
             "o.doc.city in ('Paris')" to "arrayExists(__wow_in -> ifNull((__wow_in = 'Paris'), 0), [`o`.`doc`.`city`])",
             "o.doc.city not in ('Paris')" to
                 "(NOT arrayExists(__wow_in -> ifNull((__wow_in = 'Paris'), 0), [`o`.`doc`.`city`]))",
-            "o.payload.city != 'Paris'" to "(JSONExtractString(`o`.`payload`, 'city') != 'Paris')",
+            "o.payload.city != 'Paris'" to
+                "((JSONExtract(`o`.`payload`, 'city', 'Nullable(String)') != 'Paris') OR " +
+                "isNull(JSONExtract(`o`.`payload`, 'city', 'Nullable(String)')))",
+            "o.payload.city = 'Paris'" to "(JSONExtract(`o`.`payload`, 'city', 'Nullable(String)') = 'Paris')",
             // Symmetric null literal comparisons on left or right (and both).
             "null = o.note" to "`o`.`note` IS NULL",
             "null != o.note" to "`o`.`note` IS NOT NULL",
@@ -524,7 +533,7 @@ class DatasetCompilerTest {
         )
         val ddl = DatasetCompiler.compile(bound(definition), "shop", "orders", 1).ddl
         ddl.assert().contains("`o`.`phone` AS `phone`")
-            .contains("JSONExtractString(`m`.`state`, 'customer', 'phone') AS `member_phone`")
+            .contains("JSONExtract(`m`.`state`, 'customer', 'phone', 'Nullable(String)') AS `member_phone`")
             .contains("toString(`o`.`amount`) AS `amount`")
             .contains("toString(concat(`o`.`phone`, 'x')) AS `masked`")
             .contains("`o`.`amount` AS `plain`")
@@ -568,7 +577,8 @@ class DatasetCompilerTest {
         )
         marked.fields.map { it.name to it.sensitivity }.assert().containsExactly(
             "tenant_id" to DatasetSensitivity(SensitivityLevel.DISPLAY, 2),
-            "owner_id" to DatasetSensitivity(SensitivityLevel.CONFIDENTIAL),
+            // Not text: a mask would tell how long it is.
+            "owner_id" to DatasetSensitivity(SensitivityLevel.CONFIDENTIAL, redact = true),
             "order_id" to null,
         )
         marked.fields.first().inputs.assert().containsExactly("orders/tenant")

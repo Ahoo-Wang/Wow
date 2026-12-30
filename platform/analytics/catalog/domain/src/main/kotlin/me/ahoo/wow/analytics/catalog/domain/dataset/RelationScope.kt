@@ -297,14 +297,12 @@ internal class RelationScope private constructor(
         val key = rollup.keyByName(ref.column)
         if (key != null) return inner[key.ref].type
         val metric = rollup.metricByName(ref.column) ?: return DatasetPathTypes.CH_STRING
-        return when {
-            metric.function == DatasetRollupFunction.COUNT -> "UInt64"
-            metric.expression != null ->
-                DatasetValueTypes.wideScale(metric.expression, inner)
-                    ?.let { "Nullable(Decimal(76, $it))" } ?: DatasetPathTypes.CH_FLOAT64
-            metric.ref != null -> inner[metric.ref].type
-            else -> "UInt64"
-        }
+        val value = metric.expression ?: metric.ref
+        if (metric.function == DatasetRollupFunction.COUNT || value == null) return "UInt64"
+        return DatasetSums.typeOf(metric.function, value, inner)
+            ?: metric.ref?.let { inner[it].type }
+            ?: DatasetValueTypes.wideScale(value, inner)?.let { "Nullable(Decimal(76, $it))" }
+            ?: DatasetPathTypes.CH_FLOAT64
     }
 
     private fun isNullable(ref: DatasetExpression.Ref, relation: Relation, type: String): Boolean {

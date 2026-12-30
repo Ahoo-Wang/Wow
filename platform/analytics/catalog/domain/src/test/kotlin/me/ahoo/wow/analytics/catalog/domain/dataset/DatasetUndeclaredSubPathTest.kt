@@ -255,8 +255,9 @@ class DatasetUndeclaredSubPathTest {
             subject = "e",
             columns = listOf(DatasetColumn("city", from = "e.doc.address.city")),
         )
+        // A value of a JSON column may be of any type, and one that is no text is shown as none.
         bound(definition, mapOf(analystId to analyst)).columns.single().sensitivity.assert()
-            .isEqualTo(DatasetSensitivity(SensitivityLevel.DISPLAY))
+            .isEqualTo(DatasetSensitivity(SensitivityLevel.DISPLAY, redact = true))
     }
 
     @Test

@@ -22,7 +22,10 @@ import me.ahoo.wow.api.annotation.InternalWowApi
  * The wire contract of the analytics catalog's publication feed (`GET /analytics-catalog/publications`): what the
  * catalog writes and a subscribing node reads. [PublicationCodec] is the one place that makes a dataset of it.
  *
- * A reader takes a member that is missing for its default, and passes over one it does not know that is `null`. One it
+ * A reader refuses an answer that leaves out one of the feed's own members (its channel, its cursor, whether it is
+ * incremental, its list of datasets) or holds another type there: it is not the catalog's, though its HTTP status is
+ * 200, and what the node serves stays as it was ([CatalogFeedReading]). Anywhere below, a reader takes a member that is
+ * missing for its default, and passes over one it does not know that is `null`. One it
  * does not know that holds a value withholds the dataset wherever it could protect something or change what a value
  * means (the publication itself, its schema, storage and scope, a field, its semantic and its sensitivity, an access
  * source), leaves the KPI out on a KPI, its semantic or its filter, and is ignored elsewhere: on the feed and on a value
@@ -33,7 +36,9 @@ import me.ahoo.wow.api.annotation.InternalWowApi
 /**
  * One answer of the feed: the publications of [channel], the [cursor] to poll from next, and whether the answer is
  * [incremental], the changes since the cursor given and those shortly before it. An incremental answer withdraws a
- * dataset with a publication whose status is `RETIRED`, which names it and holds nothing else.
+ * dataset with a publication whose status is `RETIRED`, which names it and holds nothing else. Every answer states all
+ * four, an empty catalog's with an empty list of [datasets]: the defaults here are the catalog's, and a node refuses an
+ * answer without one of them.
  */
 @InternalWowApi
 data class PublicationFeed(

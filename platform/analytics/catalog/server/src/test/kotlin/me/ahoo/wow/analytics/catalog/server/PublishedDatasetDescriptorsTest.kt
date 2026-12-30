@@ -13,6 +13,8 @@
 
 package me.ahoo.wow.analytics.catalog.server
 
+import com.clickhouse.client.api.Client
+import io.mockk.mockk
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetAccessRole
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetArtifact
@@ -24,6 +26,9 @@ import me.ahoo.wow.analytics.catalog.api.dataset.DatasetDistributionConfigured
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetDistributionTargets
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetDrafted
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetField
+import me.ahoo.wow.analytics.catalog.api.dataset.DatasetMetric
+import me.ahoo.wow.analytics.catalog.api.dataset.DatasetMetricFilter
+import me.ahoo.wow.analytics.catalog.api.dataset.DatasetMetricKind
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetNeedsRevision
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetPublished
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetReference
@@ -35,7 +40,9 @@ import me.ahoo.wow.analytics.catalog.api.dataset.JoinAccessMode
 import me.ahoo.wow.analytics.catalog.api.dataset.PublishedDatasetAccessSource
 import me.ahoo.wow.analytics.catalog.api.source.SourceAccessAttribute
 import me.ahoo.wow.analytics.catalog.api.source.SourceColumn
+import me.ahoo.wow.analytics.catalog.client.DecodedPublication
 import me.ahoo.wow.analytics.catalog.client.Publication
+import me.ahoo.wow.analytics.catalog.client.PublicationCodec
 import me.ahoo.wow.analytics.catalog.client.PublicationEnumValue
 import me.ahoo.wow.analytics.catalog.client.PublicationField
 import me.ahoo.wow.analytics.catalog.client.PublicationMetric
@@ -158,6 +165,60 @@ class PublishedDatasetDescriptorsTest {
     }
 
     @Test
+    fun `a redacted column should be published as one, and read by a query node`() {
+        val sample = sampleArtifact()
+        val redacted = sample.copy(
+            fields = sample.fields.map {
+                if (it.name != "phone") {
+                    it
+                } else {
+                    it.copy(sensitivity = DatasetSensitivity(SensitivityLevel.DISPLAY, redact = true))
+                }
+            },
+        )
+        PublishedDatasetDescriptors.fromArtifact(sample).schema.fields.getValue("phone").sensitive!!.redact.assert()
+            .isFalse()
+        val sensitive = PublishedDatasetDescriptors.fromArtifact(redacted).schema.fields.getValue("phone").sensitive!!
+        sensitive.redact.assert().isTrue()
+        sensitive.keepPrefix.assert().isEqualTo(0)
+        sensitive.keepSuffix.assert().isEqualTo(0)
+        PublishedDatasetDescriptors.unreadable(redacted).assert().isEmpty()
+    }
+
+    @Test
+    fun `an artifact should be unreadable where a query node withholds its publication, for the reason it gives`() {
+        val sample = sampleArtifact()
+        PublishedDatasetDescriptors.unreadable(sample).assert().isEmpty()
+
+        val label = DatasetField("label", semantic = DatasetColumnSemantic.money("USD", scale = 2))
+        val quantile = DatasetMetric("p", DatasetMetricKind.PERCENTILE, field = "amount", quantile = 1.5)
+        val withheld = mapOf(
+            "an amount that is text" to
+                sample.copy(fields = sample.fields + label, columns = sample.columns + SourceColumn("label", "String")),
+            "a key that is no column" to sample.copy(identity = "undeclared"),
+            "a key that is masked" to sample.copy(identity = "phone"),
+            "a KPI of no quantile there is" to sample.copy(metrics = listOf(quantile)),
+        )
+        val warehouse = ClickHouseDatasetWarehouse(mockk<Client>())
+        withheld.forEach { (name, artifact) ->
+            val decoded = PublicationCodec.decode(PublishedDatasetDescriptors.fromArtifact(artifact))
+            val reason = (decoded as DecodedPublication.Withheld).reason
+            PublishedDatasetDescriptors.unreadable(artifact).assert().describedAs(name).containsExactly(reason)
+            // What the catalog asks before it stores a version.
+            warehouse.unreadable(artifact).assert().describedAs(name).containsExactly(reason)
+        }
+
+        // A KPI the node leaves out does not keep the dataset from being served.
+        val valueless = DatasetMetric(
+            "paid",
+            DatasetMetricKind.SUM,
+            field = "amount",
+            filter = DatasetMetricFilter(field = "qty"),
+        )
+        PublishedDatasetDescriptors.unreadable(sample.copy(metrics = listOf(valueless))).assert().isEmpty()
+    }
+
+    @Test
     fun `fromState should handle DRAFT, NEEDS_REVISION unavailable, and unmapped channels cleanly`() {
         val definition = DatasetDefinition(
             sources = listOf(DatasetSource("o", "s")),
@@ -205,6 +266,72 @@ class PublishedDatasetDescriptorsTest {
         }
         PublishedDatasetDescriptors.fromState(canaryOnly, channel = "stable").assert().isNull()
         PublishedDatasetDescriptors.fromState(canaryOnly, channel = "canary")!!.catalogVersion.assert().isEqualTo(1)
+    }
+
+    /** Two versions of the sales, `stable` and `canary` pinned each to its own, and an application to the second. */
+    private fun twoVersions(second: DatasetArtifact, change: DatasetState.() -> Unit = {}): DatasetState {
+        val definition = DatasetDefinition(
+            sources = listOf(DatasetSource("o", "s")),
+            subject = "o",
+            columns = listOf(DatasetColumn("note", from = "o.note")),
+        )
+        return DatasetState().apply {
+            onSourcing(DatasetDrafted("shop", "sales", definition, listOf("s")))
+            onSourcing(DatasetPublished(sampleArtifact().copy(version = 1, view = "ds_shop_sales_abc_v1"), definition))
+            onSourcing(DatasetPublished(second, definition))
+            onSourcing(
+                DatasetDistributionConfigured(
+                    DatasetDistribution(
+                        channels = mapOf("stable" to 1, "canary" to 2),
+                        appOverrides = mapOf("web" to 2),
+                    ),
+                ),
+            )
+            change()
+        }
+    }
+
+    private fun DatasetState.unavailableOn(channel: String, app: String? = null): String? =
+        PublishedDatasetDescriptors.fromState(this, channel, app)!!.unavailable
+
+    @Test
+    fun `fromState should make each channel unavailable for the version it gives alone`() {
+        val sample = sampleArtifact()
+        // An amount that is text: a query node withholds the version.
+        val unreadable = sample.copy(
+            fields = sample.fields + DatasetField("label", semantic = DatasetColumnSemantic.money("USD", scale = 2)),
+            columns = sample.columns + SourceColumn("label", "String"),
+        )
+        val stopped = DatasetNeedsRevision(listOf("No query node could read shop.sales."), serving = false)
+
+        // The current version stopped, for what is wrong with it or with its sources.
+        for (second in listOf(unreadable, sample)) {
+            val state = twoVersions(second) { onSourcing(stopped) }
+            state.serving()!!.version.assert().isEqualTo(1)
+            val stable = PublishedDatasetDescriptors.fromState(state, "stable")!!
+            stable.catalogVersion.assert().isEqualTo(1)
+            stable.unavailable.assert().isNull()
+            PublishedDatasetDescriptors.toQueryDataset(stable).unavailable.assert().isNull()
+            state.unavailableOn("canary").assert().isEqualTo(DatasetPublicationWatcher.NEEDS_REVISION)
+            state.unavailableOn("stable", app = "web").assert().isEqualTo(DatasetPublicationWatcher.NEEDS_REVISION)
+        }
+
+        // `stable` moved to it: both stop.
+        val moved = twoVersions(sample) {
+            onSourcing(stopped)
+            onSourcing(
+                DatasetDistributionConfigured(DatasetDistribution(channels = mapOf("stable" to 2, "canary" to 2)))
+            )
+        }
+        moved.serving().assert().isNull()
+        listOf("stable", "canary").forEach {
+            moved.unavailableOn(it).assert().describedAs(it).isEqualTo(DatasetPublicationWatcher.NEEDS_REVISION)
+        }
+
+        // One no node can read is so before a recompilation says it, and one that needs revision and serves is not.
+        twoVersions(unreadable).unavailableOn("canary").assert().isEqualTo(DatasetPublicationWatcher.NEEDS_REVISION)
+        twoVersions(unreadable).unavailableOn("stable").assert().isNull()
+        twoVersions(sample) { onSourcing(stopped.copy(serving = true)) }.unavailableOn("canary").assert().isNull()
     }
 
     @Test

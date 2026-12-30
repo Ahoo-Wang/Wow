@@ -153,8 +153,9 @@ internal object DatasetLineage {
 
     /**
      * The protection of [origins], or null when none of what they read is sensitive: the highest level across every
-     * origin; with the mask of the one value read when [keepMask] and every highest mark is exact and on the whole
-     * value, and a full mask otherwise.
+     * origin; redacted when any mark is, whatever its level and whether or not [keepMask], as a mask of what holds a
+     * redacted value, or is computed from it, shows something of it; else with the mask of the one value read when
+     * [keepMask] and every highest mark is exact and on the whole value, and a full mask otherwise.
      */
     fun sensitivityOf(origins: List<Origin>, keepMask: Boolean): DatasetSensitivity? {
         val marks = origins.flatMap { origin ->
@@ -163,6 +164,7 @@ internal object DatasetLineage {
         val maxRank = marks.maxOfOrNull { SourceSensitivity.rank(it.second.level) } ?: return null
         val highest = marks.filter { SourceSensitivity.rank(it.second.level) == maxRank }
         val level = highest.first().second.level
+        if (marks.any { (_, mark) -> mark.redact }) return DatasetSensitivity(level, redact = true)
         val keep = keepMask && highest.all { (whole, mark) -> whole && mark.strategy == null }
         val masks = highest.map { (_, mark) -> mark.keepPrefix to mark.keepSuffix }.distinct()
         return if (keep && masks.size == 1) {

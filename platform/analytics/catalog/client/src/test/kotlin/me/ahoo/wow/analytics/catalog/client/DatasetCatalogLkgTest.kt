@@ -303,6 +303,11 @@ class DatasetCatalogLkgTest {
             "float" to """{"schemaVersion":1.5,"channel":"stable","cursor":7,"savedAt":$savedAt,"datasets":[]}""",
             "boolean" to """{"schemaVersion":true,"channel":"stable","cursor":7,"savedAt":$savedAt,"datasets":[]}""",
             "array_root" to """[{"schemaVersion":1,"secret":"$secret"}]""",
+            // A copy without a list of datasets is a broken one, not that of an empty catalog.
+            "no_datasets" to """{"schemaVersion":1,"channel":"stable","cursor":7,"savedAt":$savedAt,"note":"$secret"}""",
+            "null_datasets" to """{"schemaVersion":1,"channel":"stable","cursor":7,"savedAt":$savedAt,"datasets":null}""",
+            "object_datasets" to
+                """{"schemaVersion":1,"channel":"stable","cursor":7,"savedAt":$savedAt,"datasets":{"a":"$secret"}}""",
         )
         val logger = LoggerFactory.getLogger(DatasetCatalogLkgStore::class.java) as Logger
         val appender = ListAppender<ILoggingEvent>().apply { start() }

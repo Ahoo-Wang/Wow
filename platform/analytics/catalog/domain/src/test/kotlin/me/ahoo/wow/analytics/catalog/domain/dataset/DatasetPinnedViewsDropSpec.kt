@@ -406,12 +406,16 @@ class DatasetPinnedViewsDropSpec {
             }
             warehouse.created.keys.assert().containsExactlyInAnyOrder(view(1), view(2))
         }
-        // The next version's view is refused too: nothing serves a version without one.
+        // The next version's view is refused too: nothing serves a version without one, and a pin to one that has its
+        // view goes on.
         lost {
             warehouse.raising[view(3)] = refusal
             advanceTime(Duration.ZERO) {
                 expectEventTypes(DatasetNeedsRevision::class)
-                expectState { serves().assert().isFalse() }
+                expectState {
+                    serves(2).assert().isFalse()
+                    serving()!!.version.assert().isEqualTo(1)
+                }
             }
         }
     }

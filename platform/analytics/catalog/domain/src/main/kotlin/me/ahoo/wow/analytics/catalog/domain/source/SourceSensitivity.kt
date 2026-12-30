@@ -35,17 +35,22 @@ internal object SourceSensitivity {
         level?.let { l -> SensitivityLevel.entries.count { it.isLooserThan(l) } + 1 } ?: 0
 
     /**
-     * Whether replacing [was] with [now] weakens protection: lowering or removing the sensitivity level, clearing or
-     * changing a custom strategy, or keeping more prefix or suffix characters.
+     * Whether replacing [was] with [now] weakens protection: lowering or removing the sensitivity level, masking what was
+     * redacted, clearing or changing a custom strategy, or keeping more prefix or suffix characters. A redacted value
+     * shows nothing, so redacting one never weakens the mask it had.
      */
     fun loosens(was: FieldSensitivity, now: FieldSensitivity?): Boolean {
         if (was.level == null) return false
         if (now == null || SensitivityLevel.compare(now.level, was.level) < 0) return true
+        if (was.redact || now.redact) return !now.redact
         if (was.strategy != null && now.strategy != was.strategy) return true
         return now.keepPrefix > was.keepPrefix || now.keepSuffix > was.keepSuffix
     }
 
-    /** [sensitive] with each raw JSON column of [columns] above a value of it, at that value's highest level. */
+    /**
+     * [sensitive] with each raw JSON column of [columns] above a value of it, at the highest level of the values below
+     * it, and redacted when any of them is: a mask of the whole column would show how long that value is.
+     */
     fun claimed(sensitive: List<FieldSensitivity>, columns: List<SourceColumn>): List<FieldSensitivity> {
         val merged = mergeStrictest(sensitive).values.toList()
         val names = columns.mapTo(HashSet()) { it.name }
@@ -54,9 +59,22 @@ internal object SourceSensitivity {
             .groupBy { it.path.substringBefore('.') }
             .filterKeys { it in names && it !in listed }
             .map { (column, values) ->
-                FieldSensitivity(column, values.mapNotNull { it.level }.reduceOrNull(SensitivityLevel::stricterOf))
+                FieldSensitivity(
+                    column,
+                    values.mapNotNull { it.level }.reduceOrNull(SensitivityLevel::stricterOf),
+                    redact = values.any { it.redact },
+                )
             }
         return merged + raw
+    }
+
+    /**
+     * Whether [held], the claim a source took from a row, redacts all that [claimed], the same row as it is read now,
+     * redacts. A claim taken while a redact was read as a full mask does not, and its row is adopted again.
+     */
+    fun holdsRedacts(held: List<FieldSensitivity>, claimed: List<FieldSensitivity>): Boolean {
+        val redacted = held.filter { it.redact }.mapTo(HashSet()) { it.keyOf() }
+        return claimed.all { !it.redact || it.keyOf() in redacted }
     }
 
     /** What the source gives once it adopts [claimed], from [current] and the [previous] claim, and the keys pending. */
@@ -104,7 +122,8 @@ internal object SourceSensitivity {
     private fun combineStrictest(left: FieldSensitivity, right: FieldSensitivity): FieldSensitivity {
         val leftLevel = left.level ?: return right
         val rightLevel = right.level ?: return left
-        val level = SensitivityLevel.stricterOf(leftLevel, rightLevel)
+        val level = checkNotNull(SensitivityLevel.stricterOf(leftLevel, rightLevel))
+        if (left.redact || right.redact) return left.redactedAt(level)
         val leftStrategy = left.strategy
         val rightStrategy = right.strategy
         val strategy = when {
@@ -122,12 +141,14 @@ internal object SourceSensitivity {
 
     /**
      * Merges [claim] into [held] without loosening protection: takes the higher level and the stricter mask of both,
-     * preserving an existing custom strategy until an approver approves changing or removing it.
+     * preserving an existing custom strategy until an approver approves changing or removing it. What either redacts is
+     * redacted.
      */
     private fun tighten(held: FieldSensitivity, claim: FieldSensitivity): FieldSensitivity {
         val heldLevel = held.level ?: return claim
         val claimLevel = claim.level ?: return held
-        val level = SensitivityLevel.stricterOf(heldLevel, claimLevel)
+        val level = checkNotNull(SensitivityLevel.stricterOf(heldLevel, claimLevel))
+        if (held.redact || claim.redact) return held.redactedAt(level)
         val strategy = held.strategy ?: claim.strategy
         return held.copy(
             level = level,
@@ -136,6 +157,10 @@ internal object SourceSensitivity {
             strategy = strategy,
         )
     }
+
+    /** This value redacted at [level], which leaves it no other mask. */
+    private fun FieldSensitivity.redactedAt(level: SensitivityLevel): FieldSensitivity =
+        copy(level = level, keepPrefix = 0, keepSuffix = 0, strategy = null, redact = true)
 
     /** What the source gives once the [keys] pending take what [claimed] says of them; a value it names no more goes. */
     fun approve(

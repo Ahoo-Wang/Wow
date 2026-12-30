@@ -517,7 +517,9 @@ class DatasetRevisionServingTest {
                 expectEventTypes(DatasetPublished::class)
                 expectState { serving()!!.version.assert().isEqualTo(3) }
             }
-            whenCommand(PromoteDatasetChannel("canary", 3)) { expectEventTypes(DatasetChannelPromoted::class) }
+            whenCommand(PromoteDatasetChannel("canary", 3)) {
+                expectEventTypes(DatasetChannelPromoted::class, DatasetChannelPromoted::class)
+            }
         }
     }
 

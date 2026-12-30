@@ -101,6 +101,9 @@ class ClickHouseDatasetWarehouse(
         Described.Refused(refused.message ?: "Warehouse rejected dataset query")
     }
 
+    /** Reads the publication of [artifact] back as every query node does ([PublishedDatasetDescriptors.unreadable]). */
+    override fun unreadable(artifact: DatasetArtifact): List<String> = PublishedDatasetDescriptors.unreadable(artifact)
+
     /**
      * Queries [artifact]'s view for no row, as a query node will query it: the server stores a view without planning
      * every query of it. When [dropOnRefusal] is true (this call created the view), a view it refuses is dropped, as

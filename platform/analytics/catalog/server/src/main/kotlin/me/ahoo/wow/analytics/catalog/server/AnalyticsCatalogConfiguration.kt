@@ -40,7 +40,9 @@ import me.ahoo.wow.platform.console.ConsoleProperties
 import me.ahoo.wow.platform.console.ConsoleViewStoreRoutes
 import me.ahoo.wow.platform.console.relay.RelayHttpClients
 import me.ahoo.wow.platform.console.relay.RelayLifecycle
+import me.ahoo.wow.query.dataset.DatasetVisibility
 import me.ahoo.wow.query.dataset.QueryDatasets
+import me.ahoo.wow.query.policy.DatasetPolicyResolver
 import me.ahoo.wow.query.policy.ReadAuthorizer
 import me.ahoo.wow.runtime.admission.CommandAuthorizer
 import me.ahoo.wow.runtime.admission.ServiceRouteAuthorizer
@@ -238,23 +240,41 @@ class AnalyticsCatalogConfiguration {
      * The reference actions of the datasets' rows: the commands of the peers
      * `wow.peers` describes by their Manifest (`contract: manifest`), read with the service's [WowClient]
      * in `wow.peer.mode`, and sent as the caller through the node's [CommandClient], each context in its own mode:
-     * the context's service routes, the edge mounts them from the Manifest.
+     * the context's service routes, the edge mounts them from the Manifest. A caller is offered those of the datasets
+     * this node serves it, as every bean that guards their queries decides ([CatalogDatasetReads]).
      */
     @Bean
+    @OptIn(ExperimentalWowApi::class, WowSpi::class)
     fun datasetReferenceActions(
         queries: ObjectProvider<NodeQueryApi>,
         client: ObjectProvider<WowClient>,
         observers: ObjectProvider<Observer>,
-    ): DatasetReferenceActions = DatasetReferenceActions(
-        datasets = { id ->
-            queries.getObject().trusted().snapshots<DatasetState>().let {
-                it.state(it.type.ref(AnalyticsCatalogContext.TENANT_ID, id))?.state
-            }
-        },
-        manifests = { context, caller -> client.getObject().manifestOf(context, caller) },
-        described = { client.getObject().manifestPeers },
-        observer = Observer.of(observers.orderedStream().toList()),
-    )
+        served: QueryDatasets,
+        visibility: ObjectProvider<DatasetVisibility>,
+        readers: ObjectProvider<ReadAuthorizer>,
+        policies: ObjectProvider<DatasetPolicyResolver>,
+    ): DatasetReferenceActions {
+        // At the first call: a guard may read through the node, which mounts this bean's routes as it starts.
+        val reads = lazy {
+            CatalogDatasetReads(
+                served,
+                visibility.ifAvailable ?: DatasetVisibility.DEFAULT,
+                ReadAuthorizer.allOf(readers.orderedStream().toList()),
+                DatasetPolicyResolver.allOf(policies.orderedStream().toList()),
+            )
+        }
+        return DatasetReferenceActions(
+            datasets = { id ->
+                queries.getObject().trusted().snapshots<DatasetState>().let {
+                    it.state(it.type.ref(AnalyticsCatalogContext.TENANT_ID, id))?.state
+                }
+            },
+            reads = DatasetReads { dataset, acting, origin -> reads.value.of(dataset, acting, origin) },
+            manifests = { context, caller -> client.getObject().manifestOf(context, caller) },
+            described = { client.getObject().manifestPeers },
+            observer = Observer.of(observers.orderedStream().toList()),
+        )
+    }
 
     /**
      * `GET /analytics-catalog/settings`: what a console offers depends on (`CatalogSettings`), the roles deciding as

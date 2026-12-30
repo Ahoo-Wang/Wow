@@ -186,6 +186,12 @@ internal object DatasetBinder {
             }
             column.sensitivity?.let {
                 if (it.keepPrefix < 0 || it.keepSuffix < 0) problems += "$what keeps no negative number of characters."
+                if (it.redact && maxOf(it.keepPrefix, it.keepSuffix) > 0) {
+                    problems += "$what is redacted: it keeps no characters."
+                }
+                if (it.redact && it.level == null) {
+                    problems += "$what is redacted: name the level it is sensitive at."
+                }
             }
             DatasetAdvancedBinder.validateColumnMetadata(column, problems)
             val read = mutableListOf<DatasetExpression>()
@@ -225,7 +231,7 @@ internal object DatasetBinder {
             val sensitivity = parsedExpr?.let { parsed ->
                 DatasetProtection.columnSensitivity(
                     column = column.name,
-                    refs = parsed.refs(),
+                    expression = parsed,
                     computed = computed,
                     given = column.sensitivity,
                     scope = scope,

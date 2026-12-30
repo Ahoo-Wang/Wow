@@ -44,7 +44,8 @@ internal data class ExtractionKey(
  *
  * [stepIndex] is the step of [UnnestStep]s at which the extraction runs (`0` for a physical JSON column of the source,
  * or the index of the step that expands `ref.alias`); [keepsEmpty] is true when [ref] reads an unnest expanded with
- * `LEFT ARRAY JOIN`, so a `LEFT JOIN` without a match wraps non-nullable `String` / `UInt64` outputs in `ifNull`.
+ * `LEFT ARRAY JOIN`, so a `LEFT JOIN` without a match wraps the outputs that are not nullable, a key's text and an
+ * array's length, in `ifNull`.
  */
 internal data class ProjectedExtraction(
     val key: ExtractionKey,
@@ -52,7 +53,6 @@ internal data class ProjectedExtraction(
     val columnName: String,
     val stepIndex: Int,
     val keepsEmpty: Boolean,
-    val valueType: String,
 )
 
 /**
@@ -197,7 +197,6 @@ internal object DatasetUnnestPlan {
                 columnName = nextName(),
                 stepIndex = 0,
                 keepsEmpty = false,
-                valueType = scope[key.ref].type,
             )
         } else {
             null
@@ -211,7 +210,6 @@ internal object DatasetUnnestPlan {
                     columnName = nextName(),
                     stepIndex = stepIndex,
                     keepsEmpty = steps[stepIndex].keepsEmpty,
-                    valueType = scope[key.ref].type,
                 )
             } else {
                 null
@@ -242,6 +240,10 @@ internal object DatasetUnnestPlan {
         return raw.map { normalizeKey(it, scope) }.distinct()
     }
 
+    /**
+     * [key], or for the text of a value that is text the value itself, so that a key which is a column too is projected
+     * once: `nullIf(…, '')` compares a join key, and makes a `NULL` and an empty text one.
+     */
     internal fun normalizeKey(key: ExtractionKey, scope: RelationScope): ExtractionKey =
         if (key.mode == ExtractionMode.TEXT && scope[key.ref].type == DatasetPathTypes.CH_STRING) {
             ExtractionKey(key.ref, ExtractionMode.VALUE)
