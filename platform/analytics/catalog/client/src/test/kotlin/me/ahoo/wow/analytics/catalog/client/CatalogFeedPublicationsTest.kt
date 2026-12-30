@@ -52,7 +52,8 @@ class CatalogFeedPublicationsTest {
             subscriber.sync()
 
             subscriber.synced.assert().isTrue()
-            subscriber.degraded.assert().isNull()
+            // One of them names no dataset: the feed does not say which datasets are gone.
+            subscriber.degraded.assert().isEqualTo(DatasetCatalogSubscriber.DEGRADED_FEED_INCOMPLETE)
             datasets[DatasetName.of("shop", "orders")]!!.title.assert().isEqualTo("Orders v1")
             subscriber.refused.keys.assert().containsExactlyInAnyOrder(lines, totals)
             subscriber.refused.getValue(totals).assert().contains("holds null")
@@ -63,6 +64,7 @@ class CatalogFeedPublicationsTest {
             // One it reads serves the name again; one gone from a full feed leaves it.
             responseBody.set(feedJson(1001L, datasetsJson = descriptorJson("lines", 2)))
             subscriber.sync()
+            subscriber.degraded.assert().isNull()
             datasets[lines]!!.unavailable.assert().isNull()
             datasets[lines]!!.title.assert().isEqualTo("Orders v2")
             datasets[totals].assert().isNull()
@@ -96,7 +98,7 @@ class CatalogFeedPublicationsTest {
             subscriber.refused.keys.assert().containsExactly(orders)
 
             // A feed whose list of datasets is none fails the sync, and every dataset stays as it was.
-            responseBody.set("""{"channel":"stable","cursor":1002,"datasets":{}}""")
+            responseBody.set("""{"channel":"stable","cursor":1002,"incremental":false,"datasets":{}}""")
             runCatching { subscriber.sync() }.isFailure.assert().isTrue()
             datasets[lines].assert().isNotNull()
 
@@ -116,7 +118,7 @@ class CatalogFeedPublicationsTest {
     fun `the feed is read publication by publication, its own fields as a whole`() {
         fun read(json: String) = CatalogFeedReading.read(json.toByteArray())
         assertThrows<IllegalStateException> { read("[]") }
-        read("""{"channel":"stable","cursor":7}""").let { (feed, unread) ->
+        read("""{"channel":"stable","cursor":7,"incremental":false,"datasets":[]}""").let { (feed, unread) ->
             feed.cursor.assert().isEqualTo(7L)
             feed.datasets.assert().isEmpty()
             unread.assert().isEmpty()
@@ -127,9 +129,10 @@ class CatalogFeedPublicationsTest {
         val invalidName = """{"name":"shop.1bad","context":"shop","dataset":"1bad"}"""
         read(
             feedJson(1L, datasetsJson = listOf(nested, numbered, unnamed, invalidName).joinToString(","))
-        ).let { (feed, unread) ->
+        ).let { (feed, unread, leftOut) ->
             feed.datasets.assert().isEmpty()
             unread.map { it.name }.assert().containsExactly(DatasetName.of("shop", "totals"))
+            leftOut.assert().isEqualTo(3)
         }
     }
 

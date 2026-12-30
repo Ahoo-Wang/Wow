@@ -380,6 +380,27 @@ class DatasetApprovalAndGovernanceSpec {
         confidentialPrefix1.showsMoreThan(display).assert().isTrue()
         displayPrefix3.showsMoreThan(displayPrefix3).assert().isFalse()
 
+        // A redact shows nothing: at its level, less than any mask; a lower level shows more, whatever its mask.
+        val displayRedacted = display.copy(redact = true)
+        val confidentialRedacted = confidential.copy(redact = true)
+        listOf(display, displayPrefix3).forEach { masked ->
+            masked.showsMoreThan(displayRedacted).assert().isTrue()
+            displayRedacted.showsMoreThan(masked).assert().isFalse()
+        }
+        displayRedacted.showsMoreThan(displayRedacted).assert().isFalse()
+        displayRedacted.showsMoreThan(confidential).assert().isTrue()
+        confidentialRedacted.showsMoreThan(displayRedacted).assert().isFalse()
+        clear.showsMoreThan(displayRedacted).assert().isTrue()
+        displayRedacted.showsMoreThan(clear).assert().isFalse()
+        // An approval over a masked lineage says nothing of one that redacts since; the other way round it does.
+        val overMask = DatasetApproval.ProtectionLowered("phone", given = displayPrefix3, lineage = display)
+        val overRedact = DatasetApproval.ProtectionLowered("phone", given = displayPrefix3, lineage = displayRedacted)
+        overMask.covers(overRedact).assert().isFalse()
+        overRedact.covers(overMask).assert().isTrue()
+        textOf(overRedact).assert().isEqualTo("The column phone keeps characters (3/0) of a value its lineage redacts.")
+        textOf(overMask).assert()
+            .isEqualTo("The column phone keeps more characters (3/0) than its lineage's (0/0).")
+
         val phoneDisplay = DatasetSensitiveValue("o.phone", SensitivityLevel.DISPLAY)
         val phoneConf = DatasetSensitiveValue("o.phone", SensitivityLevel.CONFIDENTIAL)
         val cardDisplay = DatasetSensitiveValue("o.card", SensitivityLevel.DISPLAY)

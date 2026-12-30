@@ -287,7 +287,7 @@ class DatasetTypedJsonIntegrationTest {
     }
 
     @Test
-    fun `normal LEFT JOIN unnest under join_use_nulls executes cleanly with ifNull`() {
+    fun `normal LEFT JOIN unnest under join_use_nulls executes cleanly and keeps a missing text NULL`() {
         val leftUnnestDef = DatasetDefinition(
             sources = listOf(DatasetSource("inv", INVOICE_ID), DatasetSource("lk", LOOKUP_ID)),
             subject = "inv",
@@ -317,8 +317,8 @@ class DatasetTypedJsonIntegrationTest {
         ) as DatasetCompilation.Compiled
         execute(compiled.artifact.ddl)
         val leftRows = client.queryAll("SELECT * FROM $VIEW_OUT_DB.${compiled.artifact.view} ORDER BY inv_id")
-        leftRows.map { it.getString("inv_id") to it.getString("note_code") }
-            .assert().containsExactly("inv-1" to "N1", "inv-2" to "")
+        leftRows.associate { it.getString("inv_id") to it.getObject("note_code") }
+            .assert().isEqualTo(mapOf("inv-1" to "N1", "inv-2" to null))
     }
 
     @Test

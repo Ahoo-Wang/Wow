@@ -44,8 +44,10 @@ class CatalogRouteAuthorizer : ServiceRouteAuthorizer {
     companion object {
         /**
          * The routes any authenticated caller calls: what a console offers by (`settings`), and the actions on the rows
-         * of a served dataset (`referenceActions`, `sendReferenceAction`), sent as the caller, whom the owning service
-         * authorizes.
+         * of a served dataset (`referenceActions`, `sendReferenceAction`). Those two decide by the dataset instead of by
+         * the catalog's roles: each asks what a query of the dataset asks ([DatasetReads]: its visibility, the node's
+         * read authorizers and its dataset policies), and answers a caller that may not read it as if there were none.
+         * What is sent is sent as the caller, whom the owning service authorizes.
          */
         @JvmField
         val OPEN: Set<String> = setOf("settings", "referenceActions", "sendReferenceAction")

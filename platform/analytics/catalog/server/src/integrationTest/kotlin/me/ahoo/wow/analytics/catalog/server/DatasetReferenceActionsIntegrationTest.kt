@@ -214,7 +214,10 @@ class DatasetReferenceActionsIntegrationTest {
             fields["code"]["types"][0].asString().assert().isEqualTo("string")
             fields["status"]["types"][0].asString().assert().isEqualTo("string")
 
-            // 3. DatasetReferenceActions discovery & command relay + refusals
+            // 3. DatasetReferenceActions discovery & command relay + refusals, once the node serves the dataset
+            eventually("the wide invoices served by the node") {
+                node.get("/analytics-catalog/datasets/$datasetId/reference-actions", MEMBER).status == OK
+            }
             val actions = node.get("/analytics-catalog/datasets/$datasetId/reference-actions", MEMBER).assertOk().json
             actions["dataset"].asString().assert().isEqualTo(datasetId)
             val refField = actions["fields"].values().single()

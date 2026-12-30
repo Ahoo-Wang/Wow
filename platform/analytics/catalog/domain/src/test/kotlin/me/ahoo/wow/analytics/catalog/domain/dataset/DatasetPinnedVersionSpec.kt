@@ -156,7 +156,8 @@ class DatasetPinnedVersionSpec {
     @Test
     fun `a channel's pin that moves should change no other channel`() = spec {
         givenCommands(DraftDataset("shop", "orders", DEFINITION, title = "Orders"), PublishDataset)
-        givenCommands(ReviseDataset(fewer(members = false)), PublishDataset, PromoteDatasetChannel("canary", 1))
+        givenCommands(ReviseDataset(fewer(members = false)), PublishDataset)
+        givenCommands(ConfigureDatasetDistribution(DatasetDistribution(channels = mapOf("canary" to 1))))
         catalog[MEMBERS_ID] = DatasetFixtures.members(access = "policy")
         whenCommand(RecompileDataset) {
             expectState {
@@ -315,7 +316,11 @@ class DatasetPinnedVersionSpec {
             expectRejected(DatasetRejections.DEFINITION_INVALID)
         }
         whenCommand(PromoteDatasetChannel("canary", 2)) {
-            expectEvents(DatasetChannelPromoted("canary", 2, previousVersion = null))
+            // The first pin of all takes that of `stable` with it.
+            expectEvents(
+                DatasetChannelPromoted("stable", 2, previousVersion = null),
+                DatasetChannelPromoted("canary", 2, previousVersion = null),
+            )
         }
     }
 

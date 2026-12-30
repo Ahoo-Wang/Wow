@@ -91,6 +91,11 @@ class MemoryDatasetWarehouse : DatasetWarehouse {
     /** Why [describe] refuses a query. */
     var refusal: String = "Code: 47. Unknown identifier."
 
+    /** Why no query node could read a publication of an artifact: every one can be read unless a test says otherwise. */
+    var unreadable: (DatasetArtifact) -> List<String> = { emptyList() }
+
+    override fun unreadable(artifact: DatasetArtifact): List<String> = unreadable.invoke(artifact)
+
     override suspend fun create(artifact: DatasetArtifact): List<SourceColumn> {
         outage?.let { throw it }
         failing?.let { throw DatasetWarehouseException(it) }

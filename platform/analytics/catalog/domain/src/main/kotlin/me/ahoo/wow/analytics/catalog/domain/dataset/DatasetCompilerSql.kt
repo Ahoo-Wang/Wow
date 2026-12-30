@@ -239,7 +239,10 @@ internal object DatasetCompilerSql {
             DatasetRollupFunction.MAX -> "max"
         }
         val argExpr = metric.expression ?: metric.ref
-        val arg = argExpr?.let { exprSql(it, innerScope) }.orEmpty()
+        val arg = argExpr?.let { value ->
+            val sql = exprSql(value, innerScope)
+            if (metric.function == DatasetRollupFunction.SUM) DatasetSums.summed(value, sql, innerScope) else sql
+        }.orEmpty()
         return "$fn($arg)"
     }
 }

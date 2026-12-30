@@ -45,8 +45,9 @@ internal data class LkgSnapshot(
  * a truncated copy on disk.
  *
  * A copy whose `schemaVersion` is missing or not [LkgSnapshot.SCHEMA_VERSION] is not read: the node waits for the
- * catalog rather than guess what the copy protects. A copy's age is no reason to refuse it, however old: a catalog that
- * stays down must not take the datasets with it.
+ * catalog rather than guess what the copy protects. One without a list of datasets is not read either: a broken copy is
+ * no empty catalog. A copy's age is no reason to refuse it, however old: a catalog that stays down must not take the
+ * datasets with it.
  */
 internal class DatasetCatalogLkgStore(val path: Path) {
     fun save(snapshot: LkgSnapshot) {
@@ -100,6 +101,8 @@ internal class DatasetCatalogLkgStore(val path: Path) {
             !version.isIntegralNumber || !version.canConvertToInt() -> "its $SCHEMA_VERSION_MEMBER is not an integer"
             version.intValue() != LkgSnapshot.SCHEMA_VERSION ->
                 "its $SCHEMA_VERSION_MEMBER is ${version.intValue()}, where this node reads ${LkgSnapshot.SCHEMA_VERSION}"
+            tree.get(CatalogFeedReading.DATASETS)?.isArray != true ->
+                "it has no list of ${CatalogFeedReading.DATASETS}"
             else -> null
         }
     }

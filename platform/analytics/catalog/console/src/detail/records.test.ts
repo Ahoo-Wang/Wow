@@ -31,6 +31,8 @@ import {
   changedSensitivity,
   keyOf,
   parseReferences,
+  pendingLines,
+  protectionWords,
   referencesText,
   sensitivityRows,
   sourceOf,
@@ -142,6 +144,38 @@ describe("a source's record", () => {
       sensitivity: [{ path: "buyer", level: "display", keepPrefix: 1 }],
     } as SourceState);
     expect(changedSensitivity(reviewed, {})).toEqual([]);
+  });
+
+  it("says of a redacted value that nothing of it is shown, and takes redaction for a protection of its own", () => {
+    const secret: FieldSensitivity = {
+      path: "secret",
+      level: "confidential",
+      redact: true,
+    };
+    const masked: FieldSensitivity = { ...secret, redact: false };
+    expect(protectionWords(secret, "en")).toBe(
+      "confidential (redacted, nothing shown)",
+    );
+    expect(protectionWords({ ...secret, level: "display" }, "zh-CN")).toBe(
+      "脱敏显示（已隐去，不显示任何内容）",
+    );
+    // The level alone would read `confidential → confidential`.
+    expect(
+      pendingLines(
+        { pending: ["secret"], sensitivity: [secret], claimed: [masked] },
+        "en",
+      ),
+    ).toEqual(["secret: confidential (redacted, nothing shown) → confidential"]);
+    const rows = sensitivityRows({
+      kind: "WOW",
+      sensitivity: [masked],
+    } as SourceState);
+    expect(changedSensitivity(rows, { secret })).toEqual([secret]);
+    expect(
+      changedSensitivity(rows, {
+        secret: { path: "secret", level: "confidential" },
+      }),
+    ).toEqual([]);
   });
 
   it("is the record's state, or an empty one", () => {
@@ -347,6 +381,16 @@ describe("a dataset's definition", () => {
         },
         "Column phone keeps more characters (4/2) than its lineage's (3/0).",
         "列 phone 保留的字符数（前 4/后 2）多于其血缘（前 3/后 0）。",
+      ],
+      [
+        {
+          kind: "protection-lowered",
+          column: "phone",
+          given: { level: "display", keepPrefix: 3 },
+          lineage: { level: "display", redact: true },
+        },
+        "Column phone shows a mask of a value its lineage redacts.",
+        "列 phone 显示了其血缘要求隐去的值的掩码。",
       ],
       [
         { kind: "policy-exempted", alias: "m", aggregate: "shop.member" },

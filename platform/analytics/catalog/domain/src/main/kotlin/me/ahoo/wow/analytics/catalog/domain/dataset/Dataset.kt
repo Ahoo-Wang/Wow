@@ -23,6 +23,7 @@ import me.ahoo.wow.analytics.catalog.api.dataset.DatasetApproval
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetArtifact
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetChannelPromoted
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetDefinition
+import me.ahoo.wow.analytics.catalog.api.dataset.DatasetDistribution
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetDistributionConfigured
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetDrafted
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetNeedsRevision
@@ -158,6 +159,7 @@ class Dataset(private val state: DatasetState) {
         if (alreadyServed && published?.definition == definition &&
             DatasetCompilations.same(published.artifact, artifact)
         ) {
+            DatasetKeys.requireReadable(published.artifact, warehouse)
             return eventsOf(DatasetPins(state).held(published, compilations, warehouse))
         }
         val reasons = approvalReasons(artifact, policy)
@@ -271,14 +273,20 @@ class Dataset(private val state: DatasetState) {
      * warehouse views, enabling zero-conflict canary rollout and instant rollback. The version must be served as a
      * publication of it would be today ([DatasetPins.requireHeld]); its view is created again where the end of a
      * retirement dropped it ([DatasetPins.requireView]).
+     *
+     * While no channel is pinned, every channel is given the current version. The first pin of a channel other than
+     * `stable` ends that, so it pins `stable` to the current version with it, in the same decision: the applications on
+     * `stable` go on reading what they read. A distribution configured as a whole ([onConfigureDistribution]) pins what
+     * it names and nothing else.
      */
-    @OnCommand
+    // Decision: the channel's pin, and before it that of `stable` a first pin takes with it, or nothing.
+    @OnCommand(produces = [DatasetChannelPromoted::class])
     suspend fun onPromoteChannel(
         command: PromoteDatasetChannel,
         sources: DatasetSources,
         warehouse: DatasetWarehouse,
         policy: DatasetPolicy,
-    ): DatasetChannelPromoted? {
+    ): Decision {
         if (!NAME.matches(command.channel)) {
             reject(
                 SourceRejections.INVALID,
@@ -300,10 +308,30 @@ class Dataset(private val state: DatasetState) {
         val pins = DatasetPins(state)
         pins.requireCompiled(command.version)
         val previous = state.distribution.channels[command.channel]
-        if (previous == command.version) return null
+        if (previous == command.version) return Decision.NoOp
         pins.requireHeld(command.version, DatasetCompilations(state, sources, policy))
         pins.requireView(command.version, warehouse)
-        return DatasetChannelPromoted(command.channel, command.version, previous)
+        return eventsOf(
+            stableKept(command, pins, warehouse),
+            DatasetChannelPromoted(command.channel, command.version, previous),
+        )
+    }
+
+    /**
+     * The pin of `stable` to the current version that [command] takes with it when it is the first to pin a channel, and
+     * another one; null when it is not. A pinned version has its view, so the current one's is created again where it
+     * is known to be gone.
+     */
+    private suspend fun stableKept(
+        command: PromoteDatasetChannel,
+        pins: DatasetPins,
+        warehouse: DatasetWarehouse,
+    ): DatasetChannelPromoted? {
+        val stable = DatasetDistribution.STABLE_CHANNEL
+        val current = state.current
+        if (state.distribution.channels.isNotEmpty() || command.channel == stable || current <= 0) return null
+        if (current != command.version && current in state.droppedVersions) pins.requireView(current, warehouse)
+        return DatasetChannelPromoted(stable, current, previousVersion = null)
     }
 
     /** [published] decided, with the pins it moves and those whose views it creates again ([DatasetPins.held]). */
@@ -408,6 +436,7 @@ class Dataset(private val state: DatasetState) {
         if (state.status == DatasetStatus.PUBLISHED && state.current == command.version &&
             command.version !in state.droppedVersions
         ) {
+            DatasetKeys.requireReadable(version.artifact, warehouse)
             return eventsOf(DatasetPins(state).held(version, compilations, warehouse))
         }
         val artifact = compilePublishable(version.definition, version.artifact.title, compilations)

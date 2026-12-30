@@ -33,6 +33,12 @@ internal object DatasetJsonExtraction {
         return if (step.keepsEmpty && scope.isLeftJoined(unnest.rootSourceAlias)) "ifNull($projected, '')" else projected
     }
 
+    /**
+     * The type [extract] reads a join key's text at: `''` where the JSON has none, which `nullIf(…, '')` around it makes
+     * `NULL`. A value itself is read as [DatasetPathTypes.CH_STRING], `NULL` there already.
+     */
+    private const val JOIN_TEXT = "String"
+
     /** Renders a ClickHouse extraction expression for JSON keys [keys] inside [containerSql] at [effectiveType]. */
     fun extract(containerSql: String, keys: List<String>, effectiveType: String): String {
         val keyArgs = keys.joinToString(", ") { DatasetCompiler.literal(it) }
@@ -42,6 +48,7 @@ internal object DatasetJsonExtraction {
             DatasetPathTypes.CH_DECIMAL -> "toDecimal256OrNull(JSONExtractString($containerSql, $keyArgs), 38)"
             DatasetPathTypes.CH_FLOAT64 -> "JSONExtract($containerSql, $keyArgs, 'Nullable(Float64)')"
             DatasetPathTypes.CH_BOOL -> "JSONExtract($containerSql, $keyArgs, 'Nullable(Bool)')"
+            DatasetPathTypes.CH_STRING -> "JSONExtract($containerSql, $keyArgs, 'Nullable(String)')"
             else -> "JSONExtractString($containerSql, $keyArgs)"
         }
     }
@@ -54,7 +61,7 @@ internal object DatasetJsonExtraction {
         if (rel is Relation.Elements) {
             val container = unnestContainer(rel.unnest, scope)
             val keys = listOf(ref.column) + ref.path
-            val effectiveType = if (forceText) DatasetPathTypes.CH_STRING else scope[ref].type
+            val effectiveType = if (forceText) JOIN_TEXT else scope[ref].type
             return extract(container, keys, effectiveType)
         }
         val base = "${DatasetCompiler.quote(ref.alias)}.${DatasetCompiler.quote(ref.column)}"
@@ -63,7 +70,7 @@ internal object DatasetJsonExtraction {
         if (DatasetValueTypes.isJson(columnType)) {
             return (listOf(base) + ref.path.map(DatasetCompiler::quote)).joinToString(".")
         }
-        val effectiveType = if (forceText) DatasetPathTypes.CH_STRING else scope[ref].type
+        val effectiveType = if (forceText) JOIN_TEXT else scope[ref].type
         return extract(base, ref.path, effectiveType)
     }
 
@@ -98,8 +105,9 @@ internal object DatasetJsonExtraction {
     }
 
     /**
-     * Reads an extracted leaf column from an expanded source's subquery, preserving exact `LEFT JOIN` defaults for
-     * non-nullable `String` and `UInt64` outputs of `LEFT ARRAY JOIN` (`keepsEmpty`) unnests.
+     * Reads an extracted leaf column from an expanded source's subquery, preserving exact `LEFT JOIN` defaults for the
+     * outputs of `LEFT ARRAY JOIN` (`keepsEmpty`) unnests that are not nullable: a join key's text and an array's length.
+     * A value is `NULL` there, as one its element does not have.
      */
     private fun extractedSql(extraction: ProjectedExtraction, scope: RelationScope): String {
         val projected =
@@ -108,8 +116,7 @@ internal object DatasetJsonExtraction {
         return when (extraction.key.mode) {
             ExtractionMode.LENGTH -> "ifNull($projected, toUInt64(0))"
             ExtractionMode.TEXT -> "ifNull($projected, '')"
-            ExtractionMode.VALUE ->
-                if (extraction.valueType == DatasetPathTypes.CH_STRING) "ifNull($projected, '')" else projected
+            ExtractionMode.VALUE -> projected
         }
     }
 

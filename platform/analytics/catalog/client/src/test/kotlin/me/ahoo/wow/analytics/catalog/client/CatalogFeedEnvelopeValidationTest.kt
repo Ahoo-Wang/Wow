@@ -1,0 +1,222 @@
+/*
+ * Copyright [2021-present] [ahoo wang <ahoowang@qq.com> (https://github.com/Ahoo-Wang)].
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *      http://www.apache.org/licenses/LICENSE-2.0
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+@file:OptIn(WowSpi::class)
+
+package me.ahoo.wow.analytics.catalog.client
+
+import me.ahoo.test.asserts.assert
+import me.ahoo.wow.api.annotation.WowSpi
+import me.ahoo.wow.api.read.DatasetName
+import me.ahoo.wow.query.dataset.QueryDatasets
+import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.assertThrows
+import org.junit.jupiter.api.io.TempDir
+import org.springframework.boot.health.contributor.Status
+import java.io.IOException
+import java.nio.file.Files
+import java.nio.file.Path
+import java.time.Duration
+import java.util.concurrent.atomic.AtomicReference
+
+/**
+ * Verifies malformed HTTP 200 envelopes omitting `datasets` are refused without wiping live datasets or LKG, as is every
+ * answer that is not the feed asked for; and that a full feed with a publication without a name removes no dataset.
+ */
+class CatalogFeedEnvelopeValidationTest {
+    @Test
+    fun `an HTTP 200 JSON envelope omitting datasets is refused and preserves live datasets and LKG`(
+        @TempDir tempDir: Path,
+    ) {
+        assertThrows<IllegalStateException> {
+            CatalogFeedReading.read("""{"status":"ok","message":"upstream error"}""".toByteArray())
+        }
+
+        val orders = DatasetName.of("shop", "orders")
+        val lkgBase = tempDir.resolve("catalog-lkg.json")
+        val responseBody = AtomicReference(feedJson(1000L, datasetsJson = descriptorJson("orders", 1)))
+        withCatalogServer(responseBody) { port ->
+            val options = testOptions(port, lkgBase).copy(reconcileInterval = Duration.ZERO)
+            val datasets = QueryDatasets()
+            val subscriber = DatasetCatalogSubscriber(datasets, options, launch = testCatalogLaunch)
+            subscriber.sync()
+            datasets[orders].assert().isNotNull()
+            val lkgFile = DatasetCatalogLkgStore.pathFor(lkgBase, options)
+            val lkgBefore = Files.readAllBytes(lkgFile)
+
+            responseBody.set("""{"status":"ok","error":"proxy-maintenance"}""")
+            runCatching { subscriber.sync() }.isFailure.assert().isTrue()
+            datasets[orders].assert().isNotNull()
+            Files.readAllBytes(lkgFile).contentEquals(lkgBefore).assert().isTrue()
+        }
+    }
+
+    @Test
+    fun `an envelope that leaves out a field, or states it in another type, is no feed`() {
+        val fields = mapOf(
+            "channel" to """"stable"""",
+            "cursor" to "7",
+            "incremental" to "false",
+            "datasets" to "[]",
+        )
+
+        fun envelope(stated: Map<String, String>) =
+            stated.entries.joinToString(",", "{", "}") { (name, value) -> """"$name":$value""" }.toByteArray()
+
+        CatalogFeedReading.read(envelope(fields)).assert()
+            .isEqualTo(CatalogFeedReading.Read(PublicationFeed(channel = "stable", cursor = 7L)))
+        val others = mapOf(
+            "channel" to listOf("null", "\"\"", "\" \"", "1", "{}"),
+            "cursor" to listOf("null", """"7"""", "7.5", "true", "[]"),
+            "incremental" to listOf("null", """"false"""", "0", "[]"),
+            "datasets" to listOf("null", "{}", """"[]"""", "0", "false"),
+        )
+        others.forEach { (field, values) ->
+            assertThrows<IllegalStateException>(field) { CatalogFeedReading.read(envelope(fields - field)) }
+            values.forEach { value ->
+                assertThrows<IllegalStateException>("$field: $value") {
+                    CatalogFeedReading.read(envelope(fields + (field to value)))
+                }
+            }
+        }
+        listOf("null", "[]", "1", """"ok"""").forEach { root ->
+            assertThrows<IllegalStateException>(root) { CatalogFeedReading.read(root.toByteArray()) }
+        }
+    }
+
+    @Test
+    fun `an answer that is not the one asked for leaves the datasets, the saved copy and the last good sync as they were`(
+        @TempDir tempDir: Path,
+    ) {
+        val orders = DatasetName.of("shop", "orders")
+        val lkgBase = tempDir.resolve("catalog-lkg.json")
+        val responseBody = AtomicReference(feedJson(1000L, datasetsJson = descriptorJson("orders", 1)))
+        withCatalogServer(responseBody) { port ->
+            val options = testOptions(port, lkgBase).copy(reconcileInterval = Duration.ZERO)
+            val datasets = QueryDatasets()
+            val subscriber = DatasetCatalogSubscriber(datasets, options, launch = testCatalogLaunch)
+            subscriber.sync()
+            val lkgFile = DatasetCatalogLkgStore.pathFor(lkgBase, options)
+            val saved = Files.readString(lkgFile)
+            val lastSuccess = subscriber.lastSuccess
+
+            val next = feedJson(2000L, datasetsJson = descriptorJson("lines", 1))
+            listOf(
+                next.replaceFirst(""""channel":"stable"""", """"channel":"canary""""),
+                feedJson(2000L, incremental = true, datasetsJson = descriptorJson("lines", 1)),
+                """{"channel":"stable","cursor":2000,"incremental":false}""",
+                """{"channel":"stable","cursor":2000,"incremental":false,"datasets":null}""",
+                """{"channel":"stable","cursor":2000,"incremental":false,"datasets":{}}""",
+                """{"cursor":2000,"incremental":false,"datasets":[]}""",
+                """{"channel":"stable","incremental":false,"datasets":[]}""",
+                """{"channel":"stable","cursor":2000,"datasets":[]}""",
+            ).forEach { answer ->
+                responseBody.set(answer)
+                // The node goes on with what it has, and says that the catalog gave it no feed.
+                subscriber.initialSync()
+                subscriber.degraded.assert().describedAs(answer)
+                    .isEqualTo(DatasetCatalogSubscriber.DEGRADED_CATALOG_UNREACHABLE)
+                datasets.all.map { it.name }.assert().describedAs(answer).containsExactly(orders)
+                Files.readString(lkgFile).assert().describedAs(answer).isEqualTo(saved)
+                subscriber.lastSuccess.assert().describedAs(answer).isEqualTo(lastSuccess)
+            }
+
+            responseBody.set(next)
+            subscriber.sync()
+            subscriber.degraded.assert().isNull()
+            datasets.all.map { it.name }.assert().containsExactly(DatasetName.of("shop", "lines"))
+        }
+    }
+
+    @Test
+    fun `a full feed with a publication that names no dataset removes none, says so, and is asked for again`(
+        @TempDir tempDir: Path,
+    ) {
+        val orders = DatasetName.of("shop", "orders")
+        val lines = DatasetName.of("shop", "lines")
+        val totals = DatasetName.of("shop", "totals")
+        val nameless = """{"name":"shop.orders","context":"shop","catalogVersion":2}"""
+        val responseBody = AtomicReference(
+            feedJson(1000L, datasetsJson = listOf(nameless, descriptorJson("orders", 1)).joinToString(",")),
+        )
+        val requests = mutableListOf<SeenFeedRequest>()
+        withCatalogServer(responseBody, requests) { port ->
+            // The first full feed that names each of its datasets is what incremental polls go on from.
+            val options = testOptions(port, tempDir.resolve("catalog-lkg.json"))
+            val datasets = QueryDatasets()
+            val subscriber = DatasetCatalogSubscriber(datasets, options, launch = testCatalogLaunch)
+            subscriber.sync()
+            subscriber.synced.assert().isTrue()
+            datasets[orders].assert().isNotNull()
+
+            val retired = descriptorJson("totals", 1, status = "RETIRED")
+            responseBody.set(
+                feedJson(1001L, datasetsJson = listOf(nameless, descriptorJson("lines", 1), retired).joinToString(",")),
+            )
+            subscriber.sync()
+            subscriber.degraded.assert().isEqualTo(DatasetCatalogSubscriber.DEGRADED_FEED_INCOMPLETE)
+            val health = datasetCatalogHealth(subscriber)
+            health.status.assert().isEqualTo(Status("DEGRADED"))
+            health.details["degraded"].assert().isEqualTo("catalog-feed-incomplete")
+            // What reads is served, and what the feed no longer names stays: it may be the one without a name.
+            datasets[orders].assert().isNotNull()
+            datasets[lines].assert().isNotNull()
+            datasets[totals].assert().isNull()
+
+            // A node that starts without the catalog serves them all from the copy saved.
+            val cold = QueryDatasets()
+            val coldSubscriber = DatasetCatalogSubscriber(
+                cold,
+                options,
+                launch = testCatalogLaunch,
+                client = CatalogFeedClient { throw IOException("catalog down") },
+            )
+            coldSubscriber.initialSync()
+            cold.all.map { it.name }.assert().containsExactlyInAnyOrder(orders, lines)
+
+            responseBody.set(feedJson(1002L, datasetsJson = descriptorJson("lines", 1)))
+            subscriber.sync()
+            subscriber.degraded.assert().isNull()
+            datasets[orders].assert().isNull()
+            datasets[lines].assert().isNotNull()
+            requests.map { "since=" in it.query }.assert().containsExactly(false, false, false)
+
+            // Of an incremental feed nothing is missing: the publication without a name is left out, and that is all.
+            responseBody.set(feedJson(1003L, incremental = true, datasetsJson = nameless))
+            subscriber.sync().assert().isEqualTo(0)
+            requests.last().query.assert().contains("since=")
+            subscriber.degraded.assert().isNull()
+            datasets[lines].assert().isNotNull()
+        }
+    }
+
+    @Test
+    fun `an empty list of datasets is a feed, and takes every dataset away`(@TempDir tempDir: Path) {
+        val responseBody = AtomicReference(feedJson(1000L, datasetsJson = descriptorJson("orders", 1)))
+        withCatalogServer(responseBody) { port ->
+            val lkgBase = tempDir.resolve("catalog-lkg.json")
+            val options = testOptions(port, lkgBase).copy(reconcileInterval = Duration.ZERO)
+            val datasets = QueryDatasets()
+            val subscriber = DatasetCatalogSubscriber(datasets, options, launch = testCatalogLaunch)
+            subscriber.sync()
+            datasets.all.assert().hasSize(1)
+
+            responseBody.set(feedJson(1001L, datasetsJson = ""))
+            subscriber.sync().assert().isEqualTo(1)
+            datasets.all.assert().isEmpty()
+            subscriber.degraded.assert().isNull()
+            val saved = DatasetCatalogLkgStore(DatasetCatalogLkgStore.pathFor(lkgBase, options)).load()
+            saved!!.datasets.assert().isEmpty()
+        }
+    }
+}

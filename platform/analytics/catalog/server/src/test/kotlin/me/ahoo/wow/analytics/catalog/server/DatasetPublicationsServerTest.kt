@@ -438,7 +438,7 @@ class DatasetPublicationsServerTest {
         val datasetId = AnalyticsCatalogContext.datasetIdOf("shop", "kpi_orders")
         val definition = """{"sources":[{"alias":"o","sourceId":"$sourceId"}],"subject":"o","identity":"order_id",""" +
             """"description":"Orders with KPIs","columns":[""" +
-            """{"name":"order_id","from":"o.order_id","group":"order","semantic":{"type":"REFERENCE","contextName":"shop","aggregateName":"order","tenantField":"tenant"}},""" +
+            """{"name":"order_id","from":"o.order_id","group":"order","semantic":{"type":"REFERENCE","contextName":"shop","aggregateName":"order","tenantField":"tenant_id"}},""" +
             """{"name":"total","from":"o.total","description":"Order total","group":"finance","exactNumber":true,"semantic":{"type":"MONEY","currency":"CNY","scale":2}}],""" +
             """"metrics":[{"name":"gmv","kind":"SUM","field":"total","title":"GMV","semantic":{"type":"MONEY","currency":"CNY","scale":2},"group":"revenue"}]}"""
         node.datasetCommand(

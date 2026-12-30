@@ -88,7 +88,12 @@ internal object ClickHouseDatasetColumns {
                 ?: reference?.let(::referenceTo),
             enumValues = enumValues.map { PublicationEnumValue(it.value, it.description) },
             sensitive = sensitivity?.level?.let {
-                PublicationSensitivity(WireNames.of(it), sensitivity.keepPrefix, sensitivity.keepSuffix)
+                PublicationSensitivity(
+                    WireNames.of(it),
+                    sensitivity.keepPrefix,
+                    sensitivity.keepSuffix,
+                    redact = sensitivity.redact,
+                )
             },
         )
         if (type == null) return declared

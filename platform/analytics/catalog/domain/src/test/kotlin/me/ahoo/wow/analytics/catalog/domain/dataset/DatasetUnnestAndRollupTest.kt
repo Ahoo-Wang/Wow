@@ -202,7 +202,7 @@ class DatasetUnnestAndRollupTest {
             as DatasetCompilation.Compiled
         val sql = compiled.artifact.select
         sql.assert().contains("LEFT ARRAY JOIN JSONExtractArrayRaw(`o`.`state`, 'items') AS `item`")
-        sql.assert().contains("JSONExtractString(`item`, 'sku') AS `sku`")
+        sql.assert().contains("JSONExtract(`item`, 'sku', 'Nullable(String)') AS `sku`")
         sql.assert().contains("ON nullIf(JSONExtractString(`item`, 'sku'), '') = `p`.`sku`")
         // Inherited sensitivity & reference lineage from state.items.*
         val phoneField = compiled.artifact.fields.first { it.name == "recipient_phone" }

@@ -203,7 +203,9 @@ class DatasetProtectionTest {
         byName.getValue("flat_phone").sensitivity.assert()
             .isEqualTo(DatasetSensitivity(SensitivityLevel.DISPLAY, keepPrefix = 3, keepSuffix = 4))
         byName.getValue("flat_phone").sensitivity.assert().isEqualTo(byName.getValue("json_phone").sensitivity)
-        byName.getValue("numbers").sensitivity.assert().isEqualTo(DatasetSensitivity(SensitivityLevel.DISPLAY))
+        // A map is no text: a mask of its text would tell how much it holds.
+        byName.getValue("numbers").sensitivity.assert()
+            .isEqualTo(DatasetSensitivity(SensitivityLevel.DISPLAY, redact = true))
         byName.getValue("flat_ref").reference.assert().isEqualTo(DatasetReference("crm", "member"))
         // Map entry keeps the map values' level and mask; map container takes full mask; sibling field stays open.
         byName.getValue("visa_card").sensitivity.assert()
@@ -269,7 +271,7 @@ class DatasetProtectionTest {
         )
         val confidential = DatasetSensitivity(SensitivityLevel.CONFIDENTIAL)
         dataset.columns.associate { it.name to it.sensitivity }.assert()
-            .isEqualTo(mapOf("cvv" to confidential, "cvv_length" to confidential, "holder" to null))
+            .isEqualTo(mapOf("cvv" to confidential, "cvv_length" to confidential.copy(redact = true), "holder" to null))
         dataset.columns.last().reference.assert().isEqualTo(DatasetReference("crm", "member"))
         dataset.approvals.assert().containsExactly(
             DatasetApproval.SensitiveRead(
@@ -313,7 +315,34 @@ class DatasetProtectionTest {
         val phones = DatasetColumn("phones", from = "p.`items.phone`")
         val definition = DatasetDefinition(listOf(DatasetSource("p", id)), "p", listOf(phones))
         bound(definition, mapOf(id to source)).columns.single().sensitivity.assert()
-            .isEqualTo(DatasetSensitivity(SensitivityLevel.CONFIDENTIAL))
+            .isEqualTo(DatasetSensitivity(SensitivityLevel.CONFIDENTIAL, redact = true))
+    }
+
+    @Test
+    fun `a value that is not text should be redacted unless it keeps characters, and one inside a JSON text by its type`() {
+        val id = DatasetFixtures.id("accounts")
+        val types = mapOf(
+            "tenant" to "String",
+            "vip" to "Bool",
+            "level" to "Nullable(Int32)",
+            "balance" to "Decimal(18, 2)",
+            "born" to "Date",
+            "name" to "LowCardinality(Nullable(String))",
+            "code" to "FixedString(8)",
+        )
+        val source = DatasetFixtures.analyst(
+            "accounts",
+            types.map { (name, type) -> SourceColumn(name, type) },
+            tenant = "tenant",
+            sensitivity = (types.keys - "tenant").map { FieldSensitivity(it, SensitivityLevel.DISPLAY) },
+        )
+        val shown = (types.keys - "tenant").map { DatasetColumn(it, from = "a.$it") } +
+            DatasetColumn("balance_end", from = "a.balance", sensitivity = DatasetSensitivity(SensitivityLevel.DISPLAY, 0, 2)) +
+            DatasetColumn("vip_text", expression = "toString(a.vip)")
+        val columns = bound(DatasetDefinition(listOf(DatasetSource("a", id)), "a", shown), mapOf(id to source)).columns
+        columns.filter { it.sensitivity!!.redact }.map { it.name }.assert()
+            .containsExactly("vip", "level", "balance", "born", "vip_text")
+        columns.map { it.sensitivity!!.level }.distinct().assert().containsExactly(SensitivityLevel.DISPLAY)
     }
 
     @Test

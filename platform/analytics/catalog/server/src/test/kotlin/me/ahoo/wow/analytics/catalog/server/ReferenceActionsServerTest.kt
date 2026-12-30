@@ -11,6 +11,8 @@
  * limitations under the License.
  */
 
+@file:OptIn(ExperimentalWowApi::class, InternalWowApi::class, WowSpi::class)
+
 package me.ahoo.wow.analytics.catalog.server
 
 import com.sun.net.httpserver.HttpExchange
@@ -19,23 +21,40 @@ import me.ahoo.test.asserts.assert
 import me.ahoo.wow.analytics.catalog.api.AnalyticsCatalogContext
 import me.ahoo.wow.analytics.catalog.api.source.SourceColumn
 import me.ahoo.wow.analytics.catalog.api.source.TableReadMode
+import me.ahoo.wow.analytics.catalog.client.PublicationCodec
+import me.ahoo.wow.analytics.catalog.client.PublicationStorage
 import me.ahoo.wow.analytics.catalog.domain.warehouse.CatalogRow
 import me.ahoo.wow.analytics.catalog.domain.warehouse.CatalogTrust
 import me.ahoo.wow.analytics.catalog.domain.warehouse.WarehouseTable
 import me.ahoo.wow.analytics.catalog.testing.MemoryWarehouse
 import me.ahoo.wow.analytics.catalog.testing.MemoryWarehouseConfiguration
+import me.ahoo.wow.api.annotation.ExperimentalWowApi
+import me.ahoo.wow.api.annotation.InternalWowApi
+import me.ahoo.wow.api.annotation.WowSpi
+import me.ahoo.wow.api.read.DatasetName
+import me.ahoo.wow.api.result.FrameworkCodes
 import me.ahoo.wow.manifest.ManifestTree
+import me.ahoo.wow.query.dataset.QueryDatasets
+import me.ahoo.wow.query.policy.ColumnAction
+import me.ahoo.wow.query.policy.DatasetPolicyDecision
+import me.ahoo.wow.query.policy.DatasetPolicyResolver
+import me.ahoo.wow.query.policy.ReadAuthorizer
+import me.ahoo.wow.query.schema.QueryModelRef
+import me.ahoo.wow.spi.auth.Authorization
 import me.ahoo.wow.spi.json.WowJson
 import org.junit.jupiter.api.AfterAll
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.TestInstance
+import org.springframework.context.annotation.Bean
+import org.springframework.context.annotation.Configuration
 import java.net.InetSocketAddress
 import java.util.concurrent.CopyOnWriteArrayList
 
 /**
  * The reference actions of a dataset's rows (decisions D238 ⑤, D257) end to end: the catalog relays a row's command to
  * the owning service ([crm], a peer described by its Manifest alone, in user mode), as the caller, whom that service
- * authorizes; the relay offers only the commands the peer's Manifest declares with a flat body.
+ * authorizes; the relay offers only the commands the peer's Manifest declares with a flat body, and only on the datasets
+ * the node's guards let the caller read.
  */
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
 class ReferenceActionsServerTest {
@@ -56,7 +75,7 @@ class ReferenceActionsServerTest {
         "wow.peers.crm.mode" to "user",
         "wow.peer.mode" to "user",
         "wow.peer.forwarded-headers" to "Wow-User,Wow-Roles",
-        sources = listOf(MemoryWarehouseConfiguration::class.java),
+        sources = listOf(MemoryWarehouseConfiguration::class.java, Guards::class.java),
     )
     private val warehouse = node.context.getBean(MemoryWarehouse::class.java)
     private val dataset = AnalyticsCatalogContext.datasetIdOf("shop", "invoices")
@@ -126,6 +145,72 @@ class ReferenceActionsServerTest {
             Who.EDITOR,
         ).assertOk()
         node.datasetCommand(dataset, "publish-dataset", "{}", Who.EDITOR).assertOk()
+        // The actions are those of the datasets the node's queries serve, which follow a publication.
+        val served = node.context.getBean(QueryDatasets::class.java)
+        eventually("the invoices served by the node") { served[DatasetName.of("shop", "invoices")] != null }
+    }
+
+    /** Guards of the dataset queries that refuse the callers of these names alone. */
+    @Configuration(proxyBeanMethods = false)
+    class Guards {
+        @Bean
+        fun blockedReader(): ReadAuthorizer = ReadAuthorizer { caller, read ->
+            if (read.ref is QueryModelRef.Dataset && caller.subject == "blocked-reader") {
+                Authorization.Denied.of("blocked-reader reads no dataset.")
+            } else {
+                Authorization.Allowed
+            }
+        }
+
+        @Bean
+        fun blockedPolicy(): DatasetPolicyResolver = DatasetPolicyResolver { caller, _, _ ->
+            when (caller.subject) {
+                "blocked-policy" -> DatasetPolicyDecision.deny()
+                "groups-only" -> DatasetPolicyDecision.of(minGroupCount = 5)
+                else -> DatasetPolicyDecision.ALLOW
+            }
+        }
+
+        @Bean
+        fun maskedMember(): DatasetPolicyResolver = DatasetPolicyResolver { caller, _, _ ->
+            if (caller.subject == "masked") {
+                DatasetPolicyDecision.of(columnActions = mapOf("member" to ColumnAction.MASK))
+            } else {
+                DatasetPolicyDecision.ALLOW
+            }
+        }
+    }
+
+    @Test
+    fun `the guards of the dataset's queries should guard its rows' actions, which tell a refused caller nothing`() {
+        publish()
+        val actions = "/analytics-catalog/datasets/$dataset/reference-actions"
+        val row = "/analytics-catalog/datasets/$dataset/rows/member/m-1/SuspendMember"
+        val blocked = listOf("blocked-reader", "blocked-policy", "groups-only")
+        blocked.forEach { user ->
+            val refused = Who.of(user, "analytics.catalog.viewer,crm.admin")
+            listOf(node.get(actions, refused), node.post(row, """{"reason":"spam"}""", refused)).forEach { answer ->
+                answer.assertProblem(404, ReferenceActionErrors.DATASET_NOT_SERVED)
+                    .json["detail"].asString().assert().isEqualTo("No dataset $dataset is served.")
+            }
+        }
+        val masked = Who.of("masked", "analytics.catalog.viewer,crm.admin")
+        node.get(actions, masked).assertOk().json["fields"].size().assert().isEqualTo(0)
+        node.post(row, """{"reason":"spam"}""", masked).assertProblem(404, ReferenceActionErrors.NOT_A_REFERENCE)
+        // Nothing of theirs reached the owning service.
+        taken.map { it[2] }.assert().doesNotContainAnyElementsOf(blocked + "masked")
+    }
+
+    @Test
+    fun `an unavailable dataset should answer its rows' actions as it answers its queries`() {
+        publish()
+        val name = DatasetName.of("shop", "suspended")
+        val served = node.context.getBean(QueryDatasets::class.java)
+        // As the node holds a dataset whose publication it cannot read.
+        served.put(PublicationCodec.unavailable(name, PublicationStorage(backend = "clickhouse"), "needs revision"))
+        val problem = node.get("/analytics-catalog/datasets/$name/reference-actions", MEMBER)
+            .assertProblem(409, FrameworkCodes.QUERY_DATASET_UNAVAILABLE)
+        problem.json["detail"].asString().assert().isEqualTo("needs revision")
     }
 
     @Test

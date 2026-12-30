@@ -72,6 +72,7 @@ class DatasetExposureTest {
     private val text = "toString(`o`.`owner`)"
     private val display = DatasetSensitivity(DISPLAY)
     private val confidential = DatasetSensitivity(CONFIDENTIAL)
+    private val redacted = DatasetSensitivity(DISPLAY, redact = true)
     private val none = DatasetSensitivity()
     private val aDisplay = DatasetSensitiveValue("a", DISPLAY)
     private val aConfidential = DatasetSensitiveValue("a", CONFIDENTIAL)
@@ -177,6 +178,23 @@ class DatasetExposureTest {
         sensitivity("a shorter prefix", DatasetSensitivity(DISPLAY, 3, 4), DatasetSensitivity(DISPLAY, 1, 4), true),
         sensitivity("a shorter suffix", DatasetSensitivity(DISPLAY, 3, 4), DatasetSensitivity(DISPLAY, 3, 0), true),
         sensitivity("a longer suffix", DatasetSensitivity(DISPLAY, 3, 0), DatasetSensitivity(DISPLAY, 3, 4), false),
+        sensitivity("redacted since", DatasetSensitivity(DISPLAY, 3, 4), redacted, true),
+        sensitivity("redacted since, where nothing was kept", display, redacted, true),
+        sensitivity("redacted as before", redacted, redacted, false),
+        sensitivity("redacted no more", redacted, display, false),
+        sensitivity("a higher level, redacted no more", redacted, confidential, true),
+        Row(
+            "a lineage redacted since",
+            lowered(DatasetSensitivity(DISPLAY, 3, 4), display),
+            lowered(DatasetSensitivity(DISPLAY, 3, 4), redacted),
+            true,
+        ),
+        Row(
+            "a lineage redacted no more",
+            lowered(DatasetSensitivity(DISPLAY, 3, 4), redacted),
+            lowered(DatasetSensitivity(DISPLAY, 3, 4), display),
+            false,
+        ),
     )
 
     @TestFactory

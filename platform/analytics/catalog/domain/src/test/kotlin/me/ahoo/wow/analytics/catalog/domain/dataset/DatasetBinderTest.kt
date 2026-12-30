@@ -94,7 +94,8 @@ class DatasetBinderTest {
     @Test
     fun `a computed column of sensitive values, or a lower protection than the lineage's, should take an approver`() {
         val computed = bound(column("masked", expression = "concat(substring(o.phone, 1, 3), '****')"))
-        computed.columns.last().sensitivity.assert().isEqualTo(DatasetSensitivity(SensitivityLevel.DISPLAY))
+        computed.columns.last().sensitivity.assert()
+            .isEqualTo(DatasetSensitivity(SensitivityLevel.DISPLAY, redact = true))
         computed.approvals.single().assert().isEqualTo(
             DatasetApproval.SensitiveRead(
                 use = DatasetReadUse.COLUMN,
@@ -145,7 +146,71 @@ class DatasetBinderTest {
         )
         val confidential =
             bound(column("amount_level", from = "o.amount", sensitivity = DatasetSensitivity(SensitivityLevel.DISPLAY)))
-        confidential.columns.last().sensitivity.assert().isEqualTo(DatasetSensitivity(SensitivityLevel.DISPLAY))
+        // A number's mask would be as long as its text: it is redacted, which takes no approver.
+        confidential.columns.last().sensitivity.assert()
+            .isEqualTo(DatasetSensitivity(SensitivityLevel.DISPLAY, redact = true))
+        confidential.approvals.assert().isEmpty()
+    }
+
+    @Test
+    fun `a value its source redacts should stay redacted, whatever reads it, unless an approver lowers it`() {
+        fun orders(vararg marks: FieldSensitivity) = SOURCES + (
+            ORDERS_ID to DatasetFixtures.analyst(
+                "orders",
+                DatasetFixtures.ORDERS.columns,
+                tenant = "tenant",
+                sensitivity = marks.toList(),
+            )
+            )
+        val redacted = FieldSensitivity("phone", SensitivityLevel.DISPLAY, redact = true)
+        val sources = orders(redacted)
+        val lineage = DatasetSensitivity(SensitivityLevel.DISPLAY, redact = true)
+        fun read(given: DatasetSensitivity?) = bound(
+            DEFINITION.copy(
+                columns = listOf(DatasetColumn("phone_again", from = "o.phone", sensitivity = given)),
+                identity = null,
+                eventTime = null,
+            ),
+            sources,
+        )
+
+        read(given = null).columns.single().sensitivity.assert().isEqualTo(lineage)
+        // As protected or more, and keeping nothing: it says no less than its source, so it is redacted too.
+        listOf(SensitivityLevel.DISPLAY, SensitivityLevel.CONFIDENTIAL).forEach { level ->
+            val kept = read(DatasetSensitivity(level))
+            kept.columns.single().sensitivity.assert().isEqualTo(DatasetSensitivity(level, redact = true))
+            kept.approvals.assert().isEmpty()
+        }
+        // Characters of it are another matter, at any level.
+        listOf(SensitivityLevel.DISPLAY, SensitivityLevel.CONFIDENTIAL).forEach { level ->
+            val given = DatasetSensitivity(level, keepSuffix = 4)
+            read(given).approvals.assert()
+                .containsExactly(DatasetApproval.ProtectionLowered("phone_again", given = given, lineage = lineage))
+        }
+
+        // Computed from it and a more sensitive value that is only masked: redacted, at the higher level.
+        val computed = bound(
+            column("both", expression = "concat(o.phone, toString(o.amount))"),
+            orders(redacted, FieldSensitivity("amount", SensitivityLevel.CONFIDENTIAL, keepPrefix = 1)),
+        )
+        val both = DatasetSensitivity(SensitivityLevel.CONFIDENTIAL, redact = true)
+        computed.columns.last().sensitivity.assert().isEqualTo(both)
+        val refs = listOf(DatasetExpression.Ref("o", "phone"), DatasetExpression.Ref("o", "amount"))
+        listOf(true, false).forEach { computed.scope.sensitivityOf(refs, keepMask = it).assert().isEqualTo(both) }
+    }
+
+    @Test
+    fun `a redacted column should keep no character, and name its level`() {
+        problems(column("x", from = "o.phone", sensitivity = DatasetSensitivity(redact = true))).assert()
+            .containsExactly("The column x is redacted: name the level it is sensitive at.")
+        val both = DatasetSensitivity(SensitivityLevel.DISPLAY, keepPrefix = 3, redact = true)
+        problems(column("x", from = "o.phone", sensitivity = both)).assert()
+            .containsExactly("The column x is redacted: it keeps no characters.")
+        problems(column("x", from = "o.phone", sensitivity = both.copy(keepPrefix = 0, keepSuffix = 1))).assert()
+            .containsExactly("The column x is redacted: it keeps no characters.")
+        val redacted = both.copy(keepPrefix = 0)
+        bound(column("x", from = "o.phone", sensitivity = redacted)).columns.last().sensitivity.assert()
+            .isEqualTo(redacted)
     }
 
     @Test

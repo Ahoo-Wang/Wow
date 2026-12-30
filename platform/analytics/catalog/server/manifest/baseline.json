@@ -13,7 +13,7 @@
       "description" : "A wide table over the catalog's sources: its definition, its versions and where each is published",
       "state" : {
         "schema" : "#/$defs/analytics-catalog.dataset",
-        "fingerprint" : "24b06c8e45142ed4"
+        "fingerprint" : "b4cdb6a8cf980ced"
       },
       "snapshot" : {
         "enabled" : true
@@ -254,7 +254,7 @@
       "description" : "A data source of the warehouse: a Wow table or an analyst's table, its scope and its sensitivity",
       "state" : {
         "schema" : "#/$defs/analytics-catalog.source",
-        "fingerprint" : "9c2a2b477256a75b"
+        "fingerprint" : "d9b4a605626a125a"
       },
       "snapshot" : {
         "enabled" : true
@@ -609,7 +609,7 @@
       "response" : {
         "$ref" : "#/$defs/analytics-catalog.ReferenceActions"
       },
-      "errors" : [ "analytics-catalog.dataset.not-served" ],
+      "errors" : [ "analytics-catalog.dataset.not-served", "wow.query.dataset-unavailable" ],
       "description" : "The commands each REFERENCE field of the served dataset offers on its rows, as the caller may see them."
     }, {
       "name" : "sendReferenceAction",
@@ -652,7 +652,7 @@
       "response" : {
         "$ref" : "#/$defs/wow.result.CommandResult"
       },
-      "errors" : [ "analytics-catalog.dataset.not-a-reference", "analytics-catalog.dataset.not-served" ],
+      "errors" : [ "analytics-catalog.dataset.not-a-reference", "analytics-catalog.dataset.not-served", "wow.query.dataset-unavailable" ],
       "description" : "One of the commands the row's field offers, sent with body to the aggregate id it refers to, as the caller: the owning service's result, or its refusal as it answered it."
     }, {
       "name" : "settings",
@@ -1679,6 +1679,9 @@
           }, {
             "$ref" : "#/$defs/wow.query.annotation.SensitivityLevel"
           } ]
+        },
+        "redact" : {
+          "type" : "boolean"
         }
       },
       "x-wow-class" : "me.ahoo.wow.analytics.catalog.api.dataset.DatasetSensitivity"
@@ -1750,6 +1753,9 @@
         },
         "path" : {
           "type" : "string"
+        },
+        "redact" : {
+          "type" : "boolean"
         },
         "revision" : {
           "type" : "integer",

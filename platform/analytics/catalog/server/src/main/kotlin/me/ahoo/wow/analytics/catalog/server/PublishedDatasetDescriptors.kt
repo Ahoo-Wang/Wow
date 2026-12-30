@@ -143,6 +143,16 @@ internal object PublishedDatasetDescriptors {
             is DecodedPublication.Withheld -> throw decoded.cause
         }
 
+    /**
+     * Why a query node withholds the publication of [artifact], whose columns are known; empty when it serves it. A KPI
+     * the node leaves out does not keep it from serving the rest.
+     */
+    fun unreadable(artifact: DatasetArtifact): List<String> =
+        when (val decoded = PublicationCodec.decode(fromArtifact(artifact))) {
+            is DecodedPublication.Servable -> emptyList()
+            is DecodedPublication.Withheld -> listOf(decoded.reason)
+        }
+
     /** What [semantic] says of a value, as a publication states it. */
     fun toPublication(semantic: DatasetColumnSemantic): PublicationSemantic = PublicationSemantic(
         type = semantic.type,

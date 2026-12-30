@@ -540,7 +540,7 @@ class DatasetShardedJoinTest {
         queryRows(published, "order_id", "customer_name", "region", "note_code").assert().containsExactly(
             listOf("o1", "Alice", "East", "N1"),
             listOf("o2", "Bob", "West", "N2"),
-            listOf("o_unmatched", null, null, ""),
+            listOf("o_unmatched", null, null, null),
         )
     }
 

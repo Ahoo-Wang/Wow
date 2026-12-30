@@ -57,9 +57,9 @@ sealed interface DatasetCompilation {
  * others that collapse, aggregate or sum), or a `Distributed` table over a merging local engine whose sharding key
  * names columns of the local sorting key only, through `FINAL`, selecting the columns the dataset reads of it by name,
  * so that a column the table computes (`MATERIALIZED`, which `SELECT *` leaves out) is read as any other; a left join
- * keeps empty right sides `NULL` (`join_use_nulls`); a value inside a JSON text column through `JSONExtractString`,
- * inside a `JSON` column through its subcolumn; and no `SELECT` with two `ARRAY JOIN`s ([DatasetUnnestPlan]). Every
- * name is quoted and every text literal escaped, so nothing of a definition is spliced in.
+ * keeps empty right sides `NULL` (`join_use_nulls`); a value inside a JSON text column through `JSONExtract`, `NULL`
+ * where the text has none, inside a `JSON` column through its subcolumn; and no `SELECT` with two `ARRAY JOIN`s
+ * ([DatasetUnnestPlan]). Every name is quoted and every text literal escaped, so nothing of a definition is spliced in.
  */
 object DatasetCompiler {
     /** The database the views are created in unless the service names another. */
@@ -316,8 +316,9 @@ object DatasetCompiler {
         }
     }
 
+    /** The text of [expression], a whole one of the definition, its integers as wide as they need ([DatasetSums]). */
     private fun expression(expression: DatasetExpression, scope: RelationScope): String =
-        render(expression, scope, 0)
+        render(DatasetSums.widened(expression, scope), scope, 0)
 
     @Suppress("CyclomaticComplexMethod") // One branch per kind of expression.
     private fun render(expression: DatasetExpression, scope: RelationScope, lambdaDepth: Int): String =

@@ -109,7 +109,9 @@ data class ConfigureDatasetDistribution(val distribution: DatasetDistribution)
 /**
  * Points distribution [channel] (such as `stable` or `canary`) to compiled dataset [version] without recompiling its
  * warehouse view, enabling zero-conflict canary rollout and instant rollback. Another version than the current one
- * must be as a publication of its definition would be today, its values and its rows no less protected.
+ * must be as a publication of its definition would be today, its values and its rows no less protected. While no channel
+ * is pinned, promoting one other than `stable` pins `stable` to the current version first, so that the applications on
+ * `stable` go on reading what they read.
  */
 @Summary("Promote a compiled dataset version to a distribution channel")
 data class PromoteDatasetChannel(val channel: String, val version: Int)

@@ -194,8 +194,8 @@ class DatasetDynamicInCompilerTest {
             "(e.a between 1 and 2) in (1)" to "(`e`.`a` BETWEEN 1 AND 2) IN (1)",
             "(e.doc.city is null) in (1)" to "`e`.`doc`.`city` IS NULL IN (1)",
             "(not (e.doc.city = 'Paris')) in (1)" to "(NOT ifNull((`e`.`doc`.`city` = 'Paris'), 0)) IN (1)",
-            "-e.a in (-1)" to "-(`e`.`a`) IN (-(1))",
-            "e.a + 1 in (2)" to "(`e`.`a` + 1) IN (2)",
+            "-e.a in (-1)" to "-(toInt256(`e`.`a`)) IN (-(1))",
+            "e.a + 1 in (2)" to "(toInt256(`e`.`a`) + toInt256(1)) IN (2)",
             "1 in (1, 2)" to "1 IN (1, 2)",
             "1 + (e.doc.city in ('Paris')) = 2" to "((1 + ${arrayExistsSql("`e`.`doc`.`city`", "'Paris'")}) = 2)",
             "e.a = (e.doc.city not in ('Paris', 'Lyon'))" to

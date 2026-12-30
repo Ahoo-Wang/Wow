@@ -229,7 +229,7 @@ class RelationScopeTest {
 
         val unnestProduct = scope[DatasetExpression.Ref("item", "product_id")]
         unnestProduct.type.assert().isEqualTo(DatasetPathTypes.CH_STRING)
-        unnestProduct.nullable.assert().isFalse()
+        unnestProduct.nullable.assert().isTrue()
         unnestProduct.reference.assert().isEqualTo(DatasetReference("catalog", "product"))
         scope.inputsOf(unnestProduct.ref).assert().containsExactly("$orderId/state.items.product_id")
 

@@ -34,13 +34,23 @@ export function keyOf({ path, event, revision }: FieldSensitivity): string {
 
 /**
  * A sensitivity's protection in words: none, confidential, display with the
- * characters kept, or the service's own strategy name in place of the counts.
+ * characters kept, or the service's own strategy name in place of the counts;
+ * of a redacted value, that nothing of it is shown.
  */
 export function protectionWords(
   field: FieldSensitivity | undefined,
   locale: Locale,
 ): string {
   if (!field?.level) return translate(locale, "protectionNone");
+  if (field.redact)
+    return translate(locale, "protectionRedacted", {
+      level: translate(
+        locale,
+        field.level === "confidential"
+          ? "protectionConfidential"
+          : "protectionDisplay",
+      ),
+    });
   if (field.level === "confidential")
     return translate(locale, "protectionConfidential");
   const strategy = field.strategy?.trim();
@@ -139,7 +149,8 @@ function sameProtection(a: FieldSensitivity, b: FieldSensitivity): boolean {
   return (
     (a.level ?? null) === (b.level ?? null) &&
     (a.keepPrefix ?? 0) === (b.keepPrefix ?? 0) &&
-    (a.keepSuffix ?? 0) === (b.keepSuffix ?? 0)
+    (a.keepSuffix ?? 0) === (b.keepSuffix ?? 0) &&
+    (a.redact ?? false) === (b.redact ?? false)
   );
 }
 

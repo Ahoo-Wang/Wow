@@ -103,26 +103,26 @@ object ReferenceActionErrors {
  *   where it is served, while a direct call of it is 404 on the public port. The owning service's refusal passes
  *   through, in its code, status and words.
  *
+ * Before either reads anything of the dataset or of a peer it asks what the caller may know of the dataset ([reads],
+ * which decides as the dataset's queries do): one the caller may not read is 404, as an unknown one is; one whose
+ * queries are refused now is 409 `wow.query.dataset-unavailable`; and a field whose value the caller may not see is no
+ * reference field to it. Which rows the caller reads is not asked: the id is the caller's own word, and the owning
+ * service authorizes the command on it.
+ *
  * Both are service routes of the context: [referenceActions] and [sendReferenceAction].
  */
 class DatasetReferenceActions(
     private val datasets: suspend (String) -> DatasetState?,
+    private val reads: DatasetReads,
     private val manifests: suspend (context: String, caller: Caller) -> Manifest,
     private val described: () -> Set<String>,
     private val observer: Observer = Observer.NONE,
 ) {
-    constructor(
-        datasets: suspend (String) -> DatasetState?,
-        manifests: suspend (context: String, caller: Caller) -> Manifest,
-        described: Set<String>,
-        observer: Observer = Observer.NONE,
-    ) : this(datasets, manifests, { described }, observer)
-
     /** The commands each REFERENCE field of the served [dataset] offers on its rows, as the caller may see them. */
     @ServiceRoute(
         method = RouteMethod.GET,
         path = "datasets/{dataset}/reference-actions",
-        errors = [ReferenceActionErrors.DATASET_NOT_SERVED],
+        errors = [ReferenceActionErrors.DATASET_NOT_SERVED, FrameworkCodes.QUERY_DATASET_UNAVAILABLE],
     )
     suspend fun referenceActions(call: RouteCall, dataset: String): ReferenceActions =
         actionsOf(dataset, call.caller)
@@ -136,7 +136,11 @@ class DatasetReferenceActions(
         method = RouteMethod.POST,
         path = "datasets/{dataset}/rows/{field}/{id}/{command}",
         name = "sendReferenceAction",
-        errors = [ReferenceActionErrors.DATASET_NOT_SERVED, ReferenceActionErrors.NOT_A_REFERENCE],
+        errors = [
+            ReferenceActionErrors.DATASET_NOT_SERVED,
+            ReferenceActionErrors.NOT_A_REFERENCE,
+            FrameworkCodes.QUERY_DATASET_UNAVAILABLE,
+        ],
     )
     suspend fun sendReferenceAction(
         call: RouteCall,
@@ -147,9 +151,9 @@ class DatasetReferenceActions(
         body: ObjectNode,
     ): CommandResult = send(dataset, field, id, command, body, call.caller, call.commands)
 
-    /** The reference actions of [dataset] for [caller], or null when no dataset of that id is served. */
+    /** The reference actions of [dataset] for [caller], or null when no dataset of that id is served to it. */
     suspend fun actionsOf(dataset: String, caller: Caller): ReferenceActions? {
-        val fields = referencesOf(dataset) ?: return null
+        val fields = referencesOf(dataset, caller) ?: return null
         val read = fields.values.map { it.context }.distinct().associateWith { manifestOf(it, caller) }
         return ReferenceActions(
             dataset,
@@ -210,8 +214,8 @@ class DatasetReferenceActions(
 
     /**
      * The aggregate [field] of [dataset] refers to and its context's Manifest, once that Manifest declares [command]
-     * among those a row offers; else the refusal: 404 for an unknown dataset or field, 400 for an undescribed context
-     * or a command not offered, or the peer's own failure when its Manifest cannot be read.
+     * among those a row offers; else the refusal: 404 for a dataset or field unknown to [caller], 400 for an undescribed
+     * context or a command not offered, or the peer's own failure when its Manifest cannot be read.
      */
     private suspend fun offeredOf(
         dataset: String,
@@ -219,16 +223,16 @@ class DatasetReferenceActions(
         command: String,
         caller: Caller,
     ): Pair<DatasetReference, Manifest> {
-        val reference = referenceOf(dataset, field)
+        val reference = referenceOf(dataset, field, caller)
         if (reference.context !in described()) throw unhandled(reference, command)
         val manifest = manifests(reference.context, caller)
         refusalOf(manifest, reference, command)?.let { throw it }
         return reference to manifest
     }
 
-    /** The aggregate [field] of [dataset] refers to; else 404, for an unknown dataset or field. */
-    private suspend fun referenceOf(dataset: String, field: String): DatasetReference {
-        val fields = referencesOf(dataset)
+    /** The aggregate [field] of [dataset] refers to; else 404, for a dataset or field unknown to [caller]. */
+    private suspend fun referenceOf(dataset: String, field: String, caller: Caller): DatasetReference {
+        val fields = referencesOf(dataset, caller)
         return fields?.get(field) ?: throw if (fields == null) {
             RouteRefusal(ReferenceActionErrors.DATASET_NOT_SERVED, "No dataset $dataset is served.")
         } else {
@@ -236,10 +240,26 @@ class DatasetReferenceActions(
         }
     }
 
-    /** The REFERENCE fields of the version [dataset] serves, by name; null when it serves none. */
-    private suspend fun referencesOf(dataset: String): Map<String, DatasetReference>? {
+    /**
+     * The REFERENCE fields of the version [dataset] serves whose values [caller] may see, by name; null when it serves
+     * none to [caller]. What the caller may know is asked first: until then the dataset is not read.
+     */
+    private suspend fun referencesOf(dataset: String, caller: Caller): Map<String, DatasetReference>? {
+        val denied = when (val read = reads.of(dataset, caller)) {
+            DatasetRead.Refused -> return null
+            is DatasetRead.Unavailable -> throw WowProblemException(
+                FrameworkCodes.QUERY_DATASET_UNAVAILABLE,
+                UNAVAILABLE_STATUS,
+                RetryAdvice.NONE,
+                null,
+                read.reason,
+            )
+            is DatasetRead.Readable -> read.denied
+        }
         val artifact = datasets(dataset)?.takeIf { it.exists }?.serving() ?: return null
-        return artifact.fields.mapNotNull { field -> field.reference?.let { field.name to it } }.toMap()
+        return artifact.fields.filter { it.name !in denied }
+            .mapNotNull { field -> field.reference?.let { field.name to it } }
+            .toMap()
     }
 
     @OptIn(InternalWowApi::class)
@@ -283,6 +303,9 @@ class DatasetReferenceActions(
 
     companion object {
         private val logger = KotlinLogging.logger {}
+
+        /** What a query of an unavailable dataset is answered with. */
+        private const val UNAVAILABLE_STATUS = 409
 
         /**
          * The commands of [reference]'s aggregate in [manifest] a row offers, with their inputs: those that create

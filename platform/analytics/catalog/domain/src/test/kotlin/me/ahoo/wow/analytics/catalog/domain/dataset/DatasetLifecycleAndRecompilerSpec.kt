@@ -92,6 +92,8 @@ class DatasetLifecycleAndRecompilerSpec {
             return delegate.describe(select)
         }
 
+        override fun unreadable(artifact: DatasetArtifact): List<String> = delegate.unreadable(artifact)
+
         override suspend fun drop(database: String, views: List<String>) {
             views.firstOrNull(unavailableOnDropView)?.let { view ->
                 throw StorageUnavailableException("ClickHouse unavailable dropping $database.$view.")
@@ -370,7 +372,7 @@ class DatasetLifecycleAndRecompilerSpec {
         }
         warehouse.unavailableOnCreate = true
         whenCommand(PromoteDatasetChannel("canary", 1)) {
-            expectState { distribution.channels.assert().isEqualTo(mapOf("canary" to 1)) }
+            expectState { distribution.channels.assert().isEqualTo(mapOf("stable" to 3, "canary" to 1)) }
         }
     }
 

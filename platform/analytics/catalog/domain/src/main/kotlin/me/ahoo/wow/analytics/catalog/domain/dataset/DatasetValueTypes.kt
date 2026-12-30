@@ -30,7 +30,7 @@ internal object DatasetValueTypes {
     private val TEXT = Regex("^(LowCardinality\\()?(Nullable\\()?(String|FixedString\\(\\d+\\))\\)*$")
 
     /** Integer ClickHouse types (signed or unsigned, any width), maybe wrapped in `Nullable`/`LowCardinality`. */
-    private val INTEGER = Regex("$STATE(?:LowCardinality\\()?(?:Nullable\\()?U?Int(?:8|16|32|64|128|256)\\)*$")
+    private val INTEGER = Regex("$STATE(?:LowCardinality\\()?(?:Nullable\\()?U?Int(8|16|32|64|128|256)\\)*$")
 
     /** Numeric ClickHouse types (integers, floats, decimals), maybe wrapped in `Nullable`/`LowCardinality`. */
     private val NUMERIC = Regex(
@@ -180,6 +180,9 @@ internal object DatasetValueTypes {
 
     /** Whether [type] is an integer type (`Int*` / `UInt*`). */
     fun isIntegerType(type: String): Boolean = INTEGER.matches(type)
+
+    /** The bits of the integer type [type], signed or not; null when it is no integer type. */
+    fun integerBits(type: String): Int? = INTEGER.matchEntire(type)?.groupValues?.get(1)?.toInt()
 
     /** Whether [type] is a numeric type (integer, float, or decimal). */
     fun isNumericType(type: String): Boolean = NUMERIC.matches(type)

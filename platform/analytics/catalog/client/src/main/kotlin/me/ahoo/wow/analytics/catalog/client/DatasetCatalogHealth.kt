@@ -21,8 +21,9 @@ private val DEGRADED = Status("DEGRADED")
 
 /**
  * The health of a node's subscription: `DEGRADED` with `degraded=catalog-unreachable` while polls fail and the node
- * still serves what it had, `DEGRADED` with `degraded=lkg-persist-failed` when the last LKG snapshot write failed,
- * `DOWN` when it has nothing to serve, `OUT_OF_SERVICE` before the first sync.
+ * still serves what it had, `DEGRADED` with `degraded=catalog-feed-incomplete` while a full feed holds a publication that
+ * names no dataset, `DEGRADED` with `degraded=lkg-persist-failed` when the last LKG snapshot write failed, `DOWN` when it
+ * has nothing to serve, `OUT_OF_SERVICE` before the first sync.
  */
 internal fun datasetCatalogHealth(subscriber: DatasetCatalogSubscriber): Health {
     val degraded = subscriber.degraded

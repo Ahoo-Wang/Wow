@@ -89,11 +89,13 @@ data class DatasetSensitiveValue(val ref: String, val level: SensitivityLevel) {
 
 /**
  * Whether this protection shows more of a value than [other] does: a lower sensitivity level (none < `DISPLAY` <
- * `CONFIDENTIAL`), or more leading or trailing characters kept in its mask.
+ * `CONFIDENTIAL`), a mask where [other] redacts, or more leading or trailing characters kept in its mask. A redacted
+ * value shows nothing, so it never shows more than a masked one.
  */
 fun DatasetSensitivity.showsMoreThan(other: DatasetSensitivity): Boolean {
     if (other.level == null) return false
     if (level == null || SensitivityLevel.compare(level, other.level) < 0) return true
+    if (redact || other.redact) return !redact
     return keepPrefix > other.keepPrefix || keepSuffix > other.keepSuffix
 }
 

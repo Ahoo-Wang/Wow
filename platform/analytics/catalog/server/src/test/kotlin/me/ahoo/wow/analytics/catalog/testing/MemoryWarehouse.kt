@@ -23,6 +23,7 @@ import me.ahoo.wow.analytics.catalog.domain.warehouse.WarehouseCatalog
 import me.ahoo.wow.analytics.catalog.domain.warehouse.WarehouseTable
 import me.ahoo.wow.analytics.catalog.domain.warehouse.WarehouseTableInfo
 import me.ahoo.wow.analytics.catalog.domain.warehouse.WarehouseTableName
+import me.ahoo.wow.analytics.catalog.server.PublishedDatasetDescriptors
 import me.ahoo.wow.api.annotation.WowSpi
 import me.ahoo.wow.spi.StorageUnavailableException
 import org.springframework.context.annotation.Bean
@@ -122,6 +123,9 @@ class MemoryDatasetWarehouse : DatasetWarehouse {
             else -> Described.Columns(emptyList())
         }
     }
+
+    /** What a query node says of the publication: the one part of a warehouse that needs none. */
+    override fun unreadable(artifact: DatasetArtifact): List<String> = PublishedDatasetDescriptors.unreadable(artifact)
 
     override suspend fun drop(database: String, views: List<String>) {
         views.forEach {

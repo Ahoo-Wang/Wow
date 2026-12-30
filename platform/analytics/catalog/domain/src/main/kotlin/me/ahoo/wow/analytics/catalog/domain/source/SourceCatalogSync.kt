@@ -380,7 +380,11 @@ internal object SourceCatalogSync {
         val table = context.table
         val row = context.row
         val extraClaimed = SourceSensitivity.claimed(context.extraRows.flatMap { it.sensitive }, table.columns)
-        if (follows(state, table, row, context.pathTypes, context.superseded)) {
+        val claimed = SourceSensitivity.claimed(row.sensitive, table.columns)
+        if (
+            follows(state, table, row, context.pathTypes, context.superseded) &&
+            SourceSensitivity.holdsRedacts(state.claimed, claimed)
+        ) {
             val tightened = tightenedDelta(state.sensitivity, extraClaimed)
             val unchanged = context.refusals == state.refusals &&
                 context.governedBy == state.governedBy &&
@@ -391,7 +395,6 @@ internal object SourceCatalogSync {
                 Decision.events(WowEnrichmentRefused(context.refusals, context.governedBy, tightened))
             }
         }
-        val claimed = SourceSensitivity.claimed(row.sensitive, table.columns)
         val (sensitivity, pending) = SourceSensitivity.adopt(state.sensitivity, state.claimed, claimed, state.pending)
         val tightened = tightenedDelta(sensitivity, extraClaimed)
         val adopted = WowEnrichmentAdopted(

@@ -53,7 +53,7 @@ class DatasetOperatorsTest {
         execute("DROP DATABASE IF EXISTS $DATABASE")
         execute("CREATE DATABASE $DATABASE")
         execute(
-            "CREATE TABLE $DATABASE.payments (tenant String, id String, a Int64, n Nullable(Int64), s String) " +
+            "CREATE TABLE $DATABASE.payments (tenant String, id String, a Int16, n Nullable(Int64), s String) " +
                 "ENGINE = MergeTree ORDER BY (tenant, id)",
         )
         execute(
@@ -216,7 +216,7 @@ class DatasetOperatorsTest {
             val columns = listOf(
                 SourceColumn("tenant", "String"),
                 SourceColumn("id", "String"),
-                SourceColumn("a", "Int64"),
+                SourceColumn("a", "Int16"),
                 SourceColumn("n", "Nullable(Int64)"),
                 SourceColumn("s", "String"),
             )

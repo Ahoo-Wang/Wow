@@ -116,7 +116,84 @@ class DatasetReferenceActionsTest {
         manifest: suspend () -> Manifest = { MANIFEST },
         described: Set<String> = setOf("crm"),
         observer: Observer = Observer.NONE,
-    ) = DatasetReferenceActions({ dataset }, { _, _ -> manifest() }, described, observer)
+        read: DatasetRead = DatasetRead.Readable(),
+    ) = DatasetReferenceActions(
+        datasets = { dataset },
+        reads = DatasetReads { _, _ -> read },
+        manifests = { _, _ -> manifest() },
+        described = { described },
+        observer = observer,
+    )
+
+    /** The relay of a caller that is told [read] of the dataset: it fails if it reads the dataset or asks a peer. */
+    private fun unread(read: suspend (String, Caller) -> DatasetRead) = DatasetReferenceActions(
+        datasets = { error("The dataset is read.") },
+        reads = DatasetReads { dataset, caller -> read(dataset, caller) },
+        manifests = { _, _ -> error("A peer is asked for its Manifest.") },
+        described = { error("The peers are asked for.") },
+    )
+
+    private suspend fun DatasetReferenceActions.sendTo(field: String): CommandResult =
+        sendReferenceAction(call, "shop.invoices", field, "m-1", "Bare", WowJson.mapper.createObjectNode())
+
+    @Test
+    fun `a caller that may not read the dataset is told what it is told of one that does not exist`() {
+        val asked = mutableListOf<Pair<String, String?>>()
+        val refused = unread { dataset, caller ->
+            asked += dataset to caller.subject
+            DatasetRead.Refused
+        }
+        runBlocking { refused.actionsOf("shop.invoices", caller) }.assert().isNull()
+        val unknown = actions(dataset = null)
+        val listed = listOf(refused, unknown).map { relay ->
+            assertThrownBy<RouteRefusal> {
+                runBlocking { relay.referenceActions(call, "shop.invoices") }
+            }.actual()
+        }
+        val sent = listOf(refused, unknown).map { relay ->
+            assertThrownBy<RouteRefusal> { runBlocking { relay.sendTo("member") } }.actual()
+        }
+        (listed + sent).map { it.code to it.message }.distinct().assert().containsExactly(
+            ReferenceActionErrors.DATASET_NOT_SERVED to "No dataset shop.invoices is served.",
+        )
+        asked.distinct().assert().containsExactly("shop.invoices" to "mary")
+    }
+
+    @Test
+    fun `a dataset whose queries are refused now answers the reason, and relays nothing`() {
+        val unavailable = unread { _, _ -> DatasetRead.Unavailable("Its definition needs revision.") }
+        val listed = assertThrownBy<WowProblemException> {
+            runBlocking { unavailable.referenceActions(call, "shop.invoices") }
+        }.actual()
+        val sent = assertThrownBy<WowProblemException> { runBlocking { unavailable.sendTo("member") } }.actual()
+        listOf(listed, sent).forEach { problem ->
+            problem.code.assert().isEqualTo(FrameworkCodes.QUERY_DATASET_UNAVAILABLE)
+            problem.status.assert().isEqualTo(409)
+            problem.message.assert().isEqualTo("Its definition needs revision.")
+        }
+    }
+
+    @Test
+    fun `a field whose value the caller may not see is no reference field to it`() {
+        val denied = actions(read = DatasetRead.Readable(setOf("member")))
+        runBlocking { denied.actionsOf("shop.invoices", caller) }!!.fields.assert().isEmpty()
+        val hidden = assertThrownBy<RouteRefusal> { runBlocking { denied.sendTo("member") } }.actual()
+        hidden.code.assert().isEqualTo(ReferenceActionErrors.NOT_A_REFERENCE)
+        hidden.message.assert().isEqualTo("member is no reference field of shop.invoices.")
+        // A field that is there for no one is refused in the same words.
+        assertThrownBy<RouteRefusal> { runBlocking { denied.sendTo("nothing") } }.actual()
+            .message.assert().isEqualTo("nothing is no reference field of shop.invoices.")
+        // Another field denied takes nothing from this one.
+        runBlocking { actions(read = DatasetRead.Readable(setOf("total"))).actionsOf("shop.invoices", caller) }!!
+            .fields.single().commands.assert().isNotEmpty()
+    }
+
+    @Test
+    fun `a check that fails is no answer - the relay fails with it`() {
+        val failing = unread { _, _ -> throw IOException("The policy does not answer.") }
+        assertThrownBy<IOException> { runBlocking { failing.referenceActions(call, "shop.invoices") } }
+        assertThrownBy<IOException> { runBlocking { failing.sendTo("member") } }
+    }
 
     @Test
     fun `a dataset not served, or retired, offers nothing`(): Unit = runBlocking {

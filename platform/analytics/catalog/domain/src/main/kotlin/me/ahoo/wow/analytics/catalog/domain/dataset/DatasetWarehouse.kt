@@ -43,6 +43,13 @@ interface DatasetWarehouse {
     suspend fun describe(select: String): Described
 
     /**
+     * Why no query node could read a publication of [artifact], whose columns are known; empty when one can. A node
+     * withholds what it cannot read, and answers every query of it with an error, so no version is published or pinned
+     * with one, and a stored one is served no more. It asks the warehouse nothing.
+     */
+    fun unreadable(artifact: DatasetArtifact): List<String>
+
+    /**
      * Drops the [views] of [database] that are there; throws [me.ahoo.wow.spi.StorageUnavailableException] when the
      * warehouse cannot be reached or gives no verdict now.
      */
@@ -57,6 +64,9 @@ interface DatasetWarehouse {
 
             override suspend fun describe(select: String): Described =
                 Described.Refused("The catalog has no warehouse to describe a query in.")
+
+            override fun unreadable(artifact: DatasetArtifact): List<String> =
+                listOf("The catalog has no warehouse to read ${artifact.view} from.")
 
             override suspend fun drop(database: String, views: List<String>) = Unit
         }

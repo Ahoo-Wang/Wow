@@ -377,7 +377,6 @@ class DatasetCatalogSubscriberTest {
                     PublicationFeed(
                         channel = "stable",
                         cursor = 11L,
-                        incremental = true,
                         datasets = listOf(simpleDescriptor("orders", status = "RETIRED")),
                     ),
                     published,
