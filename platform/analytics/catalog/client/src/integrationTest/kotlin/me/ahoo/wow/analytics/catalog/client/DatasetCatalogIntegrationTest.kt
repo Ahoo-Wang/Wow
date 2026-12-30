@@ -39,7 +39,8 @@ import java.time.Duration
 import java.util.UUID
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.TimeUnit
-import java.util.concurrent.atomic.AtomicReference
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * A node with this module against a real ClickHouse and a catalog's feed over HTTP: it serves what is published,
@@ -130,20 +131,10 @@ class DatasetCatalogIntegrationTest {
         @TempDir tempDir: Path,
     ) {
         val lkgPath = tempDir.resolve("catalog-lkg.json")
-        val feedBody = AtomicReference(feedPayload(version = 1))
+        val feedVersion = AtomicInteger(1)
         val requestedPaths = CopyOnWriteArrayList<String>()
-        val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0).apply {
-            createContext("/analytics-catalog/publications") { exchange ->
-                exchange.use {
-                    requestedPaths += it.requestURI.rawPath
-                    val bytes = feedBody.get().toByteArray(StandardCharsets.UTF_8)
-                    it.responseHeaders.add("Content-Type", "application/json")
-                    it.sendResponseHeaders(OK, bytes.size.toLong())
-                    it.responseBody.write(bytes)
-                }
-            }
-            start()
-        }
+        val sawPollAfterV2Full = AtomicBoolean(false)
+        val server = startCatalogServer(feedVersion, requestedPaths, sawPollAfterV2Full)
         val endpoint = "http://127.0.0.1:${server.address.port}"
         try {
             startHost(
@@ -160,8 +151,9 @@ class DatasetCatalogIntegrationTest {
                 row["order_id"].asString().assert().isEqualTo("o1")
                 row["phone"].asString().assert().startsWith("138").endsWith("5678").isNotEqualTo("13812345678")
 
-                feedBody.set(feedPayload(version = 2, incremental = true))
+                feedVersion.set(2)
                 eventually { host.titles("t1") == listOf("Orders v2") }
+                eventually { sawPollAfterV2Full.get() }
                 requestedPaths.toSet().assert().containsExactly("/analytics-catalog/publications")
 
                 host.catalogHealth()["status"].asString().assert().isEqualTo("UP")
@@ -206,6 +198,39 @@ class DatasetCatalogIntegrationTest {
         check(response.statusCode() == OK) { "${response.statusCode()}: ${response.body()}" }
         return WowJson.mapper.readTree(response.body())
     }
+
+    private fun startCatalogServer(
+        feedVersion: AtomicInteger,
+        requestedPaths: MutableList<String>,
+        sawPollAfterV2Full: AtomicBoolean,
+    ): HttpServer {
+        val sawV2FullPoll = AtomicBoolean(false)
+        return HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0).apply {
+            createContext("/analytics-catalog/publications") { exchange ->
+                exchange.use {
+                    requestedPaths += it.requestURI.rawPath
+                    val version = feedVersion.get()
+                    val incremental = hasSinceParameter(it.requestURI.rawQuery)
+                    if (version >= 2) {
+                        if (sawV2FullPoll.get()) {
+                            sawPollAfterV2Full.set(true)
+                        } else if (!incremental) {
+                            sawV2FullPoll.set(true)
+                        }
+                    }
+                    val bytes = feedPayload(version = version, incremental = incremental)
+                        .toByteArray(StandardCharsets.UTF_8)
+                    it.responseHeaders.add("Content-Type", "application/json")
+                    it.sendResponseHeaders(OK, bytes.size.toLong())
+                    it.responseBody.write(bytes)
+                }
+            }
+            start()
+        }
+    }
+
+    private fun hasSinceParameter(rawQuery: String?): Boolean =
+        rawQuery?.split('&')?.any { it.startsWith("since=") && it.length > "since=".length } == true
 
     private fun eventually(condition: () -> Boolean) {
         val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(15)
