@@ -310,7 +310,7 @@ class DatasetSumsTest {
             "c.u256 + 1" to "(`c`.`u256` + toUInt256(1))",
             // ClickHouse reads a literal past 64 bits as a double, and its text as it is.
             "c.i64 + 18446744073709551616" to "($i64 + toInt256('18446744073709551616'))",
-            "18446744073709551617 % c.i64" to "(toInt256('18446744073709551617') % `c`.`i64`)",
+            "18446744073709551617 % c.i64" to "(toUInt256('18446744073709551617') % abs(`c`.`i64`))",
             "intDiv(18446744073709551617, 2)" to "intDiv(toInt256('18446744073709551617'), 2)",
             "abs(18446744073709551617)" to "abs(toInt256('18446744073709551617'))",
             "18446744073709551617 / c.i64" to "(18446744073709551617 / `c`.`i64`)",
@@ -440,7 +440,7 @@ class DatasetSumsTest {
                 "c.flag or c.i64 * 2" to "(`c`.`flag` OR $twice)",
                 "not (c.i64 * 2)" to "(NOT ifNull($twice, 0))",
                 "if((c.u64 * 2) % 2, 1, 0) = 1" to
-                    "(if(notEquals(((toInt256(`c`.`u64`) * toInt256(2)) % 2), 0), 1, 0) = 1)",
+                    "(if(notEquals((toUInt256((toInt256(`c`.`u64`) * toInt256(2))) % 2), 0), 1, 0) = 1)",
                 "multiIf(c.i64 * 2 and c.flag, 1, 0) = 1" to "(multiIf(($twice AND `c`.`flag`), 1, 0) = 1)",
                 // 64 bits it takes as they are.
                 "c.i64" to "`c`.`i64`",
@@ -532,7 +532,7 @@ class DatasetSumsTest {
             "if(c.i8 = 1, c.u256, c.u64 + 1)" to
                 "if($first, `c`.`u256`, toUInt256((toInt256(`c`.`u64`) + toInt256(1))))",
             "greatest(c.u64, abs(c.i64 - 1))" to
-                "greatest(`c`.`u64`, toUInt256(abs((toInt256(`c`.`i64`) - toInt256(1)))))",
+                "greatest(`c`.`u64`, abs((toInt256(`c`.`i64`) - toInt256(1))))",
             "if(c.i8 = 1, c.u64 + 1, 0)" to "if($first, (toInt256(`c`.`u64`) + toInt256(1)), 0)",
             "if(c.i8 = 1, c.u64 + 1, c.i64)" to "if($first, (toInt256(`c`.`u64`) + toInt256(1)), `c`.`i64`)",
         )
@@ -609,30 +609,30 @@ class DatasetSumsTest {
         val totals = listOf(
             Total(SUM, "r.i8", "sum(toInt128(`r`.`i8`))", "Int128"),
             Total(SUM, "r.i64", "sum(toInt128(`r`.`i64`))", "Int128"),
-            Total(SUM, "r.u64", "sum(toInt128(`r`.`u64`))", "Int128"),
+            Total(SUM, "r.u64", "sum(toUInt128(`r`.`u64`))", "UInt128"),
             Total(SUM, "r.n64", "sum(toInt128(`r`.`n64`))", "Nullable(Int128)"),
-            Total(SUM, "r.lc", "sum(toInt128(`r`.`lc`))", "Int128"),
+            Total(SUM, "r.lc", "sum(toUInt128(`r`.`lc`))", "UInt128"),
             Total(SUM, "r.i128", "sum(toInt256(`r`.`i128`))", "Int256"),
             Total(SUM, "r.i256", "sum(`r`.`i256`)", "Int256"),
             Total(SUM, "r.d", "sum(`r`.`d`)", "Decimal(18, 2)"),
             Total(SUM, "r.f", "sum(`r`.`f`)", "Float64"),
             Total(SUM, "r.i32 * r.i32", "sum(toInt128((`r`.`i32` * `r`.`i32`)))", "Nullable(Int128)"),
-            Total(SUM, "r.i64 * r.i32", "sum(toInt256(($i64 * toInt256(`r`.`i32`))))", "Nullable(Int256)"),
+            Total(SUM, "r.i64 * r.i32", "sum(($i64 * toInt256(`r`.`i32`)))", "Nullable(Int256)"),
             Total(SUM, "r.i64 * r.i64 * r.i64", "sum((($i64 * $i64) * $i64))", "Nullable(Int256)"),
-            Total(SUM, "-r.i64", "sum(toInt256(-($i64)))", "Int256"),
-            Total(SUM, "-r.n64", "sum(toInt256(-(toInt256(`r`.`n64`))))", "Nullable(Int256)"),
+            Total(SUM, "-r.i64", "sum(-($i64))", "Int256"),
+            Total(SUM, "-r.n64", "sum(-(toInt256(`r`.`n64`)))", "Nullable(Int256)"),
             Total(
                 SUM,
                 "if(r.i32 = 1, r.i64, 0)",
                 "sum(toInt128(if((`r`.`i32` = 1), `r`.`i64`, 0)))",
                 "Nullable(Int128)",
             ),
-            Total(SUM, "abs(r.i256)", "sum(abs(`r`.`i256`))", "Nullable(Int256)"),
+            Total(SUM, "abs(r.i256)", "sum(abs(`r`.`i256`))", "Nullable(UInt256)"),
             Total(
                 SUM,
                 "abs(r.i64 * r.i64 * r.i64)",
                 "sum(abs((($i64 * $i64) * $i64)))",
-                "Nullable(Int256)",
+                "Nullable(UInt256)",
             ),
             Total(SUM, "r.i256 + 1", "sum((`r`.`i256` + toInt256(1)))", "Nullable(Int256)"),
             Total(MAX, "r.i256 + 1", "max((`r`.`i256` + toInt256(1)))", "Nullable(Int256)"),
@@ -641,9 +641,9 @@ class DatasetSumsTest {
             Total(SUM, "intDiv(r.d, 2)", "sum(toInt128(intDiv(`r`.`d`, 2)))", "Nullable(Int128)"),
             Total(MIN, "r.i64", "min(`r`.`i64`)", "Int64"),
             Total(MAX, "r.i32 + 1", "max((`r`.`i32` + 1))", "Nullable(Int64)"),
-            Total(MAX, "r.i64 + 1", "max(($i64 + toInt256(1)))", "Nullable(Int128)"),
+            Total(MAX, "r.i64 + 1", "max(($i64 + toInt256(1)))", "Nullable(Int256)"),
             Total(MAX, "r.i64 * r.i64 * 3", "max((($i64 * $i64) * toInt256(3)))", "Nullable(Int256)"),
-            Total(MAX, "(r.i32 = 1) * r.i64", "max((toInt256((`r`.`i32` = 1)) * $i64))", "Nullable(Int128)"),
+            Total(MAX, "(r.i32 = 1) * r.i64", "max((toInt256((`r`.`i32` = 1)) * $i64))", "Nullable(Int256)"),
         )
         val definition = rolledUp(totals.mapIndexed { index, total -> total.metric("m$index") })
         val select = selectOf(definition)

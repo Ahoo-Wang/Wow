@@ -101,7 +101,7 @@ internal class ExprTypes(private val scope: RelationScope) {
     }
 
     private fun ofCall(call: DatasetExpression.Call): ExprType = RESULTS[call.function] ?: when (call.function) {
-        "toDecimal64" -> ExprType.Decimal(digitsOf(call) ?: DECIMAL64_SCALE)
+        "toDecimal64", "toDecimal256" -> toDecimal(call)
         "toDateTime64" -> ExprType.Temporal(digitsOf(call) ?: TIME64_SCALE)
         INT_DIV -> quotient(call)
         in CHOOSING -> wideDecimal(call) ?: common(given(call).map(::taken))
@@ -109,6 +109,12 @@ internal class ExprTypes(private val scope: RelationScope) {
         "nullIf" -> wideDecimal(call) ?: ofFirst(call)
         in DatasetValueTypes.ROUNDING -> rounded(call)
         else -> kept(call)
+    }
+
+    /** The decimal a definition's `toDecimal64` gives, or the `toDecimal256` that only [DatasetSums] writes. */
+    private fun toDecimal(call: DatasetExpression.Call): ExprType {
+        val bits = if (call.function == "toDecimal256") ExprType.WIDEST_BITS else ExprType.NATIVE_BITS
+        return ExprType.Decimal(digitsOf(call) ?: DECIMAL64_SCALE, bits)
     }
 
     private fun quotient(call: DatasetExpression.Call): ExprType = if (call.arguments.size == 2) {
@@ -177,6 +183,10 @@ internal class ExprTypes(private val scope: RelationScope) {
             "dateDiff" to INT64, "length" to UINT64, "position" to UINT64,
             "toDate" to ExprType.Temporal(), "toDateTime" to ExprType.Temporal(),
             "today" to ExprType.Temporal(), "now" to ExprType.Temporal(),
+            // What only [DatasetSums] writes.
+            "toInt256" to ExprType.Whole(ExprType.WIDEST_BITS, signed = true),
+            "toUInt256" to ExprType.Whole(ExprType.WIDEST_BITS, signed = false),
+            "notEquals" to ExprType.Flag,
         ) + FLAGS.associateWith { ExprType.Flag }
 
         /** The type of [left] [operator] [right], each as arithmetic takes it. */
@@ -193,7 +203,10 @@ internal class ExprTypes(private val scope: RelationScope) {
             }
         }
 
-        /** Of `+` and `-` one bit more than the wider operand has, of `*` the bits of both, of a rest the wider's. */
+        /**
+         * Of `+` and `-` one bit more than the wider operand has, of `*` the bits of both, of a rest and a quotient the
+         * wider's. A rest has the sign of what is divided.
+         */
         private fun ofWholes(operator: String, operands: List<ExprType.Whole>): ExprType {
             val widest = operands.maxOf { it.bits }
             val signed = operands.any { it.signed }
@@ -202,6 +215,7 @@ internal class ExprTypes(private val scope: RelationScope) {
                 "-" -> ExprType.Whole(widest + 1, signed = true)
                 "*" -> ExprType.Whole(operands.sumOf { it.bits }, signed)
                 "/" -> ExprType.Float
+                "%" -> ExprType.Whole(widest, operands.first().signed)
                 else -> ExprType.Whole(widest, signed)
             }
         }
@@ -283,8 +297,7 @@ internal class ExprTypes(private val scope: RelationScope) {
         /** The type of a rollup's [function] over values of [type]: a `SUM` adds up in more bits than each has. */
         fun totalOf(function: DatasetRollupFunction, type: ExprType): ExprType = when {
             function != DatasetRollupFunction.SUM -> type
-            type is ExprType.Whole ->
-                DatasetSums.totalBits(type.bits)?.let { ExprType.Whole(it, signed = true) } ?: type
+            type is ExprType.Whole -> type.total
             type is ExprType.Decimal -> type.copy(bits = maxOf(type.bits, ExprType.WIDE_BITS))
             else -> type
         }
@@ -300,6 +313,9 @@ internal object DatasetValueTypes {
 
     /** The types a null can stand in, a state of an aggregating table's by its `T`. */
     private val NULLABLE = Regex("$STATE(?:LowCardinality\\()?(?:Nullable\\(|Dynamic|Variant\\()")
+
+    /** The types ClickHouse has no `Nullable` of: a `LEFT JOIN` without a match gives an empty one. */
+    private val CONTAINER = Regex("$STATE(?:Array|Map|Tuple)\\(")
     private val JSON = Regex("$STATE(?:Nullable\\()?(?:JSON|Object\\()")
     private val JSON_WITH_PARAMS = Regex("$STATE(?:Nullable\\()?JSON\\(")
     private val DYNAMIC = Regex("$STATE(?:Nullable\\()?Dynamic(?:\\([^)]*\\))?\\)*$")
@@ -321,7 +337,6 @@ internal object DatasetValueTypes {
     /** What may stand before the name of a number's type, or of a time's. */
     private const val WRAPPED = "$STATE(?:LowCardinality\\()?(?:Nullable\\()?"
     private val FLOAT = Regex("${WRAPPED}Float(?:32|64)\\)*$")
-    private val WIDEST_INTEGER = Regex("${WRAPPED}U?Int256\\)*$")
     private val BOOL = Regex("${WRAPPED}Bool\\)*$")
 
     /** A `Decimal`, by its digits or by its bits, and its fraction digits. */
@@ -503,14 +518,14 @@ internal object DatasetValueTypes {
         else -> ExprType.WIDEST_BITS
     }
 
-    /** Whether [type] is an integer type of 256 bits, the widest: `Int256` or `UInt256`. */
-    fun isWidestInteger(type: String): Boolean = WIDEST_INTEGER.matches(type)
-
     /** Whether [type] is a numeric type (integer, float, or decimal). */
     fun isNumericType(type: String): Boolean = NUMERIC.matches(type)
 
     /** Whether [type] may hold null (`Nullable`, `LowCardinality(Nullable)`, `Dynamic`, or `Variant`). */
     fun isNullableType(type: String): Boolean = NULLABLE.containsMatchIn(type)
+
+    /** Whether [type] is an `Array`, a `Map` or a `Tuple`, which no join makes `Nullable`. */
+    fun isContainer(type: String): Boolean = CONTAINER.containsMatchIn(type)
 
     /**
      * Effective ClickHouse type if [ref] is a typed numeric JSON text sub-path or unnest field; null for physical

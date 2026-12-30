@@ -310,30 +310,24 @@ class Dataset(private val state: DatasetState) {
         val previous = state.distribution.channels[command.channel]
         if (previous == command.version) return Decision.NoOp
         pins.requireHeld(command.version, DatasetCompilations(state, sources, policy))
+        val kept = stableKept(command)
+        // Before any view is created again: a refusal leaves none behind.
+        if (kept != null) DatasetKeys.requireReadable(checkNotNull(state.published()).artifact, warehouse)
         pins.requireView(command.version, warehouse)
+        // A pin gives a version that has its view: the current one's is created again where it is known to be gone.
+        if (kept != null && kept != command.version && kept in state.droppedVersions) pins.requireView(kept, warehouse)
         return eventsOf(
-            stableKept(command, pins, warehouse),
+            kept?.let { DatasetChannelPromoted(DatasetDistribution.STABLE_CHANNEL, it, previousVersion = null) },
             DatasetChannelPromoted(command.channel, command.version, previous),
         )
     }
 
     /**
-     * The pin of `stable` to the current version that [command] takes with it when it is the first to pin a channel, and
-     * another one; null when it is not. A pin gives a version a query node can read, so a current one that none can
-     * refuses the promotion; and one that has its view, so the current one's is created again where it is known to be
-     * gone.
+     * The current version, when [command] is the first to pin a channel, and another one than `stable`: it pins
+     * `stable` to that version with it. Null when it does not.
      */
-    private suspend fun stableKept(
-        command: PromoteDatasetChannel,
-        pins: DatasetPins,
-        warehouse: DatasetWarehouse,
-    ): DatasetChannelPromoted? {
-        val stable = DatasetDistribution.STABLE_CHANNEL
-        val current = state.current
-        if (state.distribution.channels.isNotEmpty() || command.channel == stable || current <= 0) return null
-        DatasetKeys.requireReadable(checkNotNull(state.published()).artifact, warehouse)
-        if (current != command.version && current in state.droppedVersions) pins.requireView(current, warehouse)
-        return DatasetChannelPromoted(stable, current, previousVersion = null)
+    private fun stableKept(command: PromoteDatasetChannel): Int? = state.current.takeIf {
+        it > 0 && state.distribution.channels.isEmpty() && command.channel != DatasetDistribution.STABLE_CHANNEL
     }
 
     /** [published] decided, with the pins it moves and those whose views it creates again ([DatasetPins.held]). */

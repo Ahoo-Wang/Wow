@@ -29,7 +29,7 @@ internal class DatasetNullTypes(private val scope: RelationScope) {
         is DatasetExpression.Ref -> ofRef(expression)
         is DatasetExpression.Literal -> !expression.isNull
         is DatasetExpression.IsNull -> true
-        is DatasetExpression.Unary -> expression.operator == "NOT" || neverNull(expression.operand)
+        is DatasetExpression.Unary -> ofUnary(expression)
         is DatasetExpression.Binary -> ofBinary(expression)
         is DatasetExpression.In -> ofIn(expression)
         is DatasetExpression.Between ->
@@ -37,9 +37,17 @@ internal class DatasetNullTypes(private val scope: RelationScope) {
         is DatasetExpression.Call -> ofCall(expression)
     }
 
-    /** A rollup's total of an expression holds a null where the expression does, or where a `LEFT JOIN` finds no group. */
+    /** `NOT` asks an `ifNull` of its operand. Of a `Dynamic` that is one still, and its negation `Nullable(UInt8)`. */
+    private fun ofUnary(unary: DatasetExpression.Unary): Boolean =
+        if (unary.operator == "NOT") !DatasetValueTypes.isDynamic(unary.operand, scope) else neverNull(unary.operand)
+
+    /**
+     * A rollup's total of an expression holds a null where the expression does, or where a `LEFT JOIN` finds no group.
+     * A container holds none even there: ClickHouse has no `Nullable` of one, and gives an empty one.
+     */
     private fun ofRef(ref: DatasetExpression.Ref): Boolean {
         val resolved = scope[ref]
+        if (DatasetValueTypes.isContainer(resolved.type)) return true
         val totals = resolved.relation as? Relation.Totals ?: return !resolved.nullable
         val metric = totals.rollup.metricByName(ref.column)?.takeIf { it.function != DatasetRollupFunction.COUNT }
         val value = metric?.expression ?: return !resolved.nullable
@@ -52,10 +60,13 @@ internal class DatasetNullTypes(private val scope: RelationScope) {
             neverNull(binary.left) && neverNull(binary.right) ||
             binary.operator == "!=" && keepsNull(listOf(binary.left, binary.right))
 
-    /** A `Dynamic` is looked for by `arrayExists`, and `not in` keeps the rows of a null ([keepsNull]). */
+    /**
+     * A `Dynamic` is looked for by `arrayExists`, and `not in` keeps the rows of a null ([keepsNull]). The values make
+     * a set, and the flag takes no null from their types: `tag IN (nullIf('a', 'b'))` is a `UInt8`.
+     */
     private fun ofIn(expression: DatasetExpression.In): Boolean =
         DatasetValueTypes.isDynamic(expression.operand, scope) ||
-            neverNull(expression.operand) && expression.values.all(::neverNull) ||
+            neverNull(expression.operand) ||
             expression.negated && keepsNull(listOf(expression.operand))
 
     /**
@@ -74,6 +85,7 @@ internal class DatasetNullTypes(private val scope: RelationScope) {
         "ifNull", "coalesce" -> call.arguments.any(::neverNull)
         // A condition that is null does not hold: it chooses, and gives the choice no null.
         "if", "multiIf" -> call.choices.all(::neverNull)
+        "length" -> DatasetJsonExtraction.jsonLengthNeverNull(call, scope) ?: call.arguments.all(::neverNull)
         else -> call.arguments.all(::neverNull)
     }
 }

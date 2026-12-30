@@ -47,9 +47,9 @@ import java.time.Clock
  * - Serves a dataset whose newest publication cannot be decoded as unavailable (withdrawn if a listener refuses that
  *   too) until a readable publication arrives; a listener refusal on a decoded dataset leaves what was served before.
  * - Takes only an answer of the feed it asked for: one that is no feed ([CatalogFeedReading]), one of another channel, or
- *   an incremental one where it asked for all fails the poll, and what is served and saved stays as it was. A full
- *   answer with a publication that names no dataset removes nothing, saves nothing (the LKG snapshot stays as it was),
- *   surfaces `degraded = "catalog-feed-incomplete"`, and is asked for again at the next poll.
+ *   an incremental one where it asked for all fails the poll, and what is served and saved stays as it was. An answer,
+ *   full or incremental, with a publication that names no dataset removes nothing for being absent, saves nothing (the
+ *   LKG snapshot stays as it was), surfaces `degraded = "catalog-feed-incomplete"`, and makes the next poll a full one.
  * - Enforces [DatasetPrecedence] (`FILE_FIRST`, `CATALOG_FIRST`, `REJECT_CONFLICT`) against initial file datasets.
  */
 internal class DatasetCatalogSubscriber(
@@ -166,7 +166,10 @@ internal class DatasetCatalogSubscriber(
         }
     }
 
-    /** Polls the catalog feed (full on first sync or every `reconcileInterval`, incremental otherwise); returns changes applied. */
+    /**
+     * Polls the catalog feed: in full at first, every `reconcileInterval` and after an answer that did not name each of
+     * its datasets, and incrementally otherwise. Returns the changes applied.
+     */
     suspend fun sync(): Int = syncMutex.withLock {
         val now = clock.millis()
         val full = lastFullSync == 0L ||
@@ -175,23 +178,25 @@ internal class DatasetCatalogSubscriber(
         val since = if (full) null else cursor
         val read = client.fetch(since = since)
         requireAnswer(read.feed, full)
-        // Only a full answer that names each of its datasets says which are gone.
-        val reconciled = full && read.unnamed == 0
+        // Only an answer that names each of its datasets says which are gone, and is one to save: what another leaves
+        // out may be saved and, on a node that just started, not applied, so the copy saved stays.
+        val incomplete = read.unnamed > 0
+        val reconciled = full && !incomplete
         val changes = applyFeed(read.feed, read.unread, full = reconciled)
         cursor = maxOf(cursor, read.feed.cursor)
-        if (reconciled) lastFullSync = now
+        // 0 makes the next poll a full one, also after a poll in between that failed.
+        lastFullSync = when {
+            incomplete -> 0L
+            full -> now
+            else -> lastFullSync
+        }
         lastSuccess = now
         synced = true
         servingLkg = false
         lkgSavedAt = null
-        val incomplete = full && !reconciled
         degraded = DEGRADED_FEED_INCOMPLETE.takeIf { incomplete }
-        // What an incomplete answer leaves out may be saved and, on a node that just started, not applied: the copy
-        // saved stays until an answer names each dataset, which the next poll asks for.
         val shouldPersist = changes > 0 || reconciled || unsaved
-        if (!incomplete && shouldPersist) {
-            persistLkg(now)
-        }
+        if (!incomplete && shouldPersist) persistLkg(now)
         changes
     }
 
@@ -537,8 +542,8 @@ internal class DatasetCatalogSubscriber(
         const val DEGRADED_CATALOG_UNREACHABLE: String = "catalog-unreachable"
 
         /**
-         * Degraded reason surfaced in status/health when a full feed holds a publication that names no dataset: what it
-         * names is served, and nothing it leaves out is removed.
+         * Degraded reason surfaced in status/health when an answer, full or incremental, holds a publication that names
+         * no dataset: what it names is served, and nothing it leaves out is removed.
          */
         const val DEGRADED_FEED_INCOMPLETE: String = "catalog-feed-incomplete"
 

@@ -30,7 +30,7 @@ flowchart LR
 ```
 
 - **来源**：一物理表一来源，列取数仓元数据。Wow 表由 Sink 写进 `wow_catalog`（[08](08-clickhouse-tables.md)）；目录采纳可信账号、uuid 相符且所列列同类型存在（不限序，空清单拒；同结构滚动升级空 `path_types` 沿用旧类型）的行，数据集只读所列列。可信方更新但被拒的行仍收紧敏感、记原因；活跃行规则分歧答 409，当前版活跃时旧行不取代。声称有策略者谁写都听，须含 `access_attributes` 与 `access`/`access_*` 列。敏感只升不降（同级 `redact` 严于掩码，写坏的也算），降级需批；访问规则、作用域列、角色、聚合或来源种类变化重置审批；企业表由分析师起草复核。
-- **定义**：选主表定作用域；写关联、`unnests`、`rollups`（含内部 `unnests` 与指标 `expression`）、选列、过滤与指标。右表键引展开数组时预展开；平行未关联展开、穿越未展开数组、非数值 `SUM`、`identity` 未覆盖汇总遗漏 `groupBy` 键或未覆盖全部顶层 `unnests`，或 `identity`/`eventTime` 读遮列来源（含经关联）均绑定拒。`_state` 子路径按 `path_types` 强类型提取，缺失或 JSON `null` 的文本读作 `NULL`，文本关联键用 `nullIf` 防空串误配。整数 `SUM` 与可能超 64 位的整数算式（布尔算 1 位）精确加宽到 `Int128`/`Int256` 再算（`ExprTypes` 单一判型）：仅与浮点同算或同选转 `Float64`，与小数同算时小数转 `Decimal256`，时间与天数算完转 `Int64`，作条件判非 0；超过 256 位或与 `Dynamic` 同算/同选照原文算，会回绕。
+- **定义**：选主表定作用域；写关联、`unnests`、`rollups`（含内部 `unnests` 与指标 `expression`）、选列、过滤与指标。右表键引展开数组时预展开；平行未关联展开、穿越未展开数组、非数值 `SUM`、`identity` 未覆盖汇总遗漏 `groupBy` 键或未覆盖全部顶层 `unnests`，或 `identity`/`eventTime` 读遮列来源（含经关联）均绑定拒。`_state` 子路径按 `path_types` 强类型提取，缺失或 JSON `null` 的文本读作 `NULL`，文本关联键用 `nullIf` 防空串误配。整数 `SUM` 与可能超 64 位的整数算式（布尔算 1 位）精确加宽到 128/256 位再算（无符号仍无符号）（`ExprTypes` 单一判型）：仅与浮点同算或同选转 `Float64`，与小数同算时小数转 `Decimal256`，时间与天数算完转 `Int64`，作条件判非 0；超过 256 位或与 `Dynamic` 同算/同选照原文算，会回绕。
 - **发布**：编下一版视图 `ds_<上下文>_<名字>_<摘要>_v<N>`，旧视图留存；一层 `SELECT` 至多一个 `ARRAY JOIN`（ClickHouse 旧分析器拒两个），多出的由来源子查询逐层展开；请批前先零行查询，建后再查一次，数仓拒绝即答 `view-failed` 不发布；作用域/`identity` 为 `Nullable` 或数组拒发，节点会扣留的版本（用 `PublicationCodec` 试解）不发布、不固定。敏感计算/过滤/关联、降级、免策略或汇总漏 `groupBy` 键须先批（按覆盖比对）；五项审批均须带 `If-Match`（缺或 `*` 答 428），降级审批须列名非空 `keys`；下线清待批，后可再请。
 - **来源变了**：重编读它的集。视图列与源列类型不变且不增批则自动发新版；数仓无裁决时已暴露停服、未暴露照旧，均 5 分钟重试；没配数仓时，编出不变者照旧；余标 `NEEDS_REVISION`，旧版列在、[源列未换类型](#来源列换了类型旧版停止服务)、可编（缺/待审外照比）、不缺新批、保护不弱且节点读得懂才续服，否则 409；只停当前版，固定着的别版各自判。
 - **分发**：写目标（应用/上下文/标签，合其一即可）及通道/应用固定版，不重编；筛选非权限（须平台角色）。无固定用当前版；有固定时未固定跟 `stable`。尚无通道时推别的通道，先把 `stable` 固定在当前版（节点读不懂它则拒推），原订阅者不掉线；直接配置分发仍可只列特定通道。固定版视图已删则重建；发版/回滚/重编把守不住现行保护、节点读不懂或重建被拒的固定挪到当前版（它已停则一同 409），其余不动。
@@ -52,7 +52,7 @@ flowchart LR
 
 ### 查询不经过分析目录，目录停了照常查
 
-管定义的服务停了，看板不该跟着停。本地订阅节点存着已发布定义，拉不到更新继续用（经 `wow.peers.<context>.datasets` 远程查托管方的节点则在查询时依赖托管方）。配了 `lkg-path`，按筛选写 `<lkg-path>.<摘要>` 供冷启动续服。拉不到时 `wowDatasetCatalog` 报 `catalog-unreachable`：有定义或 LKG 为 `DEGRADED`，余 `DOWN`，不影响就绪。信封缺字段、通道不符或以增量答全量也算拉不到，不动 LKG；全量里有无名条目则不删定义，报 `catalog-feed-incomplete`。代码策略查询时仍依赖属主服务。
+管定义的服务停了，看板不该跟着停。本地订阅节点存着已发布定义，拉不到更新继续用（经 `wow.peers.<context>.datasets` 远程查托管方的节点则在查询时依赖托管方）。配了 `lkg-path`，按筛选写 `<lkg-path>.<摘要>` 供冷启动续服。拉不到时 `wowDatasetCatalog` 报 `catalog-unreachable`：有定义或 LKG 为 `DEGRADED`，余 `DOWN`，不影响就绪。信封缺字段、通道不符或以增量答全量也算拉不到，不动 LKG；有无名条目则不删不存、下次取全量，报 `catalog-feed-incomplete`。代码策略查询时仍依赖属主服务。
 
 - 没取：查询时向目录要定义，目录停全查不了；Wow 自做跨引擎关联（跨引擎由联邦引擎接入）
 - 守住：`DatasetCatalogSubscriberTest` `CatalogFeedEnvelopeValidationTest` `DatasetCatalogIntegrationTest` `DatasetSubscriberIntegrationTest` `DatasetBinderTest`

@@ -108,7 +108,7 @@ class DatasetIntegerWideningIntegrationTest {
         execute(
             "INSERT INTO $DATABASE.kinds VALUES " +
                 "('t1', 'k1', 7, 9, 5, 11, true, 2.5, 1.5, '2026-01-30', '2026-02-01', " +
-                "'2026-01-30 10:00:00.000', '2026-01-30 10:00:01.500', 4, 1.5, 'paid', $INT64_MAX)",
+                "'2026-01-30 10:00:00.000', '2026-01-30 10:00:01.500', 4, 1.5, 'paid', $INT64_MAX, 13, 17, 19, 23)",
         )
         execute(
             "INSERT INTO $DATABASE.wides VALUES " +
@@ -116,7 +116,8 @@ class DatasetIntegerWideningIntegrationTest {
         )
         execute(
             "INSERT INTO $DATABASE.shop__counter__state VALUES " +
-                "('t1', 'c1', 1, '{\"count\":$INT64_MAX}'), ('t1', 'c2', 1, '{\"count\":$INT64_MAX}')",
+                "('t1', 'c1', 1, '{\"count\":$INT64_MAX,\"items\":[1]}'), " +
+                "('t1', 'c2', 1, '{\"count\":$INT64_MAX,\"items\":[1]}')",
         )
     }
 
@@ -162,6 +163,8 @@ class DatasetIntegerWideningIntegrationTest {
                         DatasetRollupMetric("total", DatasetRollupFunction.SUM, "r.amount"),
                         DatasetRollupMetric("total_days", DatasetRollupFunction.SUM, "r.days"),
                         DatasetRollupMetric("net", DatasetRollupFunction.SUM, expression = "r.i64 * r.days"),
+                        // As it is: its type has the 64 bits of what is divided, and its value may need more.
+                        DatasetRollupMetric("kept", DatasetRollupFunction.SUM, expression = KEPT),
                     ),
                 ),
             ),
@@ -199,6 +202,7 @@ class DatasetIntegerWideningIntegrationTest {
             mapOf(
                 "signed_total" to ("r.i64_total" to "18446744073709551614"),
                 "unsigned_total" to ("r.u64_total" to "36893488147419103230"),
+                "kept_total" to ("r.kept" to "18446744073709551614"),
             ),
         )
         val counters = DatasetDefinition(
@@ -376,6 +380,7 @@ class DatasetIntegerWideningIntegrationTest {
                 "inner_total" to ("coalesce(r.net, 0.0)" to "46116860184273879035"),
                 "listed_choice" to ("ifNull(if(f.tag in ('paid'), f.most * 1, 0), 0.0)" to INT64_MAX),
                 "listed" to ("ifNull((f.tag in ('paid')) * f.most, 0.0)" to INT64_MAX),
+                "listed_nullable" to ("ifNull((f.tag in (nullIf('paid', 'open'))) * f.most, 0.0)" to INT64_MAX),
                 "between" to ("ifNull((f.whole between 1 and 10) * f.most, 0.0)" to INT64_MAX),
                 "nullable_condition" to ("ifNull(if(f.n_tag = 'paid', f.most * 1, 0), 0.0)" to INT64_MAX),
                 "not_null" to ("ifNull((f.n_tag != null) * f.most, 0.0)" to INT64_MAX),
@@ -386,6 +391,29 @@ class DatasetIntegerWideningIntegrationTest {
             kind = DatasetJoinKind.INNER,
         )
         types.forEach { (column, type) -> type.assert().describedAs(column).contains("Int256") }
+    }
+
+    /** 2^53 + 1 for each element: a double holds only its even neighbours. */
+    @Test
+    fun `what a JSON array's length computes should keep every digit before a double`() {
+        val product = "length(c.state.items) * 9007199254740993"
+        val artifact = publish(
+            "json_lengths",
+            DatasetDefinition(
+                sources = listOf(DatasetSource("c", COUNTERS_ID)),
+                subject = "c",
+                columns = listOf(
+                    DatasetColumn("if_null", expression = "ifNull($product, 0.0)"),
+                    DatasetColumn("first", expression = "coalesce($product, 0.0)"),
+                ),
+            ),
+        )
+        listOf("if_null", "first").forEach { column ->
+            client.queryAll("SELECT toString(`$column`) AS text FROM ${artifact.database}.${artifact.view}")
+                .map { it.getString("text") }
+                .assert().describedAs(column).containsExactly("9007199254740993", "9007199254740993")
+            artifact.columns.single { it.name == column }.type.assert().describedAs(column).contains("Int256")
+        }
     }
 
     /** Of a nullable type ClickHouse takes an integer past 64 bits before a double as a double alone, a null or not. */
@@ -408,10 +436,34 @@ class DatasetIntegerWideningIntegrationTest {
             "(n_tag NOT IN ('paid') OR isNull(n_tag))" to "Nullable(UInt8)",
             "ifNull((lower(n_tag) != 'paid'), 1)" to "UInt8",
             "if(n_tag = 'paid', most, 0)" to "Int64",
+            "multiIf(n_tag = 'paid', most, 0)" to "Int64",
+            "tag IN (nullIf('a', 'b'))" to "UInt8",
+            "greatest(CAST(most AS Nullable(Int64)), most)" to "Nullable(Int64)",
+            "NOT ifNull(CAST(1 AS Dynamic), 0)" to "Nullable(UInt8)",
+            "JSONLength(tag, 'items')" to "UInt64",
+            "JSONLength(n_tag, 'items')" to "Nullable(UInt64)",
         )
         typed.keys.associateWith { text ->
             client.queryAll("SELECT toTypeName($text) AS type FROM $DATABASE.wides").single().getString("type")
         }.assert().isEqualTo(typed)
+    }
+
+    /** Why a length of an array that a `LEFT JOIN` may not find is never null (`DatasetValueTypes.isContainer`). */
+    @Test
+    fun `a left join should make no container nullable, as it does the text beside it`() {
+        val typed = mapOf(
+            "bytes" to "Array(UInt8)",
+            "counts" to "Map(String, UInt8)",
+            "pair" to "Tuple(UInt8)",
+            "tag" to "Nullable(String)",
+        )
+        val row = client.queryAll(
+            "SELECT ${typed.keys.joinToString(", ") { "toTypeName(r.$it) AS ${it}_type" }} " +
+                "FROM (SELECT 1 AS k) AS l LEFT JOIN (SELECT 2 AS k, [toUInt8(1)] AS bytes, " +
+                "map('a', toUInt8(1)) AS counts, tuple(toUInt8(1)) AS pair, 'a' AS tag) AS r ON l.k = r.k " +
+                "SETTINGS join_use_nulls = 1",
+        ).single()
+        typed.keys.associateWith { row.getString("${it}_type") }.assert().isEqualTo(typed)
     }
 
     /** `toInt256(toUInt256(…))` of 2^255 is -2^255 to ClickHouse, without an error. */
@@ -436,6 +488,31 @@ class DatasetIntegerWideningIntegrationTest {
         // Only what may be less than 0 has a sign.
         (types - "before").forEach { (column, type) -> type.assert().describedAs(column).contains("UInt256") }
         types.getValue("before").assert().isEqualTo("Int256")
+    }
+
+    /** What is computed in 256 bits has the sign that the definition's own text has, whatever it is chosen beside. */
+    @Test
+    fun `an integer past 64 bits should have its sign as written, in a choice, a rest, a quotient and a total`() {
+        val u256 = BigInteger(PAST_INT256)
+        val most = BigInteger(INT64_MAX)
+        val total = "36893488147419103230"
+        val table = mapOf(
+            "signed_choice" to Triple("if(f.whole > 0, abs(-f.most - 2), f.whole)", "9223372036854775809", "Int256"),
+            "quotient" to Triple("intDiv(f.u64, f.u64 * 0 + 1)", UINT64_MAX, "UInt64"),
+            "rest" to Triple("(f.u64 * 2 + 9223372036854775809) % f.u64", "9223372036854775809", "UInt64"),
+            "wide_rest" to
+                Triple("f.u256 % (f.most * 3)", "${u256.mod(most * BigInteger.valueOf(3))}", "UInt256"),
+            "total" to Triple("r.u64_total", total, "UInt128"),
+            "unsigned_choice" to Triple("if(f.whole > 0, r.u64_total, f.u256)", total, "UInt256"),
+            "signed_square" to
+                Triple("if(f.whole > 0, r.u64_total * r.u64_total, -1)", "${BigInteger(total).pow(2)}", "Int256"),
+        )
+        answers(
+            "signs",
+            table.mapValues { (_, case) -> case.first to case.second },
+            facts = WIDES_ID,
+            kind = DatasetJoinKind.INNER,
+        ).assert().isEqualTo(table.mapValues { (_, case) -> case.third })
     }
 
     /**
@@ -564,6 +641,36 @@ class DatasetIntegerWideningIntegrationTest {
         }.assert().isEmpty()
     }
 
+    /** Whatever makes an integer of either sign, in every choice with every other. */
+    @Test
+    fun `integers of either sign and any width should be chosen among as ClickHouse does as written`() {
+        val pairs = CHOICES.flatMap { form -> WHOLES.flatMap { a -> WHOLES.map { b -> form.format(a, b) } } }
+        val triples = SIGNS.flatMap { a ->
+            SIGNS.flatMap { b -> SIGNS.map { c -> "multiIf(k.flag, $a, k.flag, $b, $c)" } }
+        }
+        val taken = (pairs + triples).associateWith(::asWritten).filterValues { it.refused == null }
+        taken.keys.assert().contains(
+            "if(k.flag, abs(k.i64 - 1), k.i256)",
+            "ifNull(k.n256, abs(k.i64 - 1))",
+            "if(k.flag, k.u64 % (k.i64 + 1), k.i256)",
+            "if(k.flag, (k.u64 * 2) % 5, k.u64)",
+            "if(k.flag, intDiv(k.u64, k.u64 * 2), k.u64)",
+            "if(k.flag, greatest(k.i64 + 1, k.u64), k.u256)",
+            "if(k.flag, k.u128 * k.u128, -1)",
+        ).doesNotContain("if(k.flag, k.u256, k.i256)")
+        taken.mapNotNull { (text, written) ->
+            asCompiled(text).takeIf { it != written }?.let { "$text: $written as written, $it as compiled" }
+        }.assert().isEmpty()
+    }
+
+    /** What the widening takes ClickHouse to hold each in (`HeldTypes`), as its own test has it (`HeldTypesTest`). */
+    @Test
+    fun `an integer should be of the type that the widening takes what a definition writes for`() {
+        HELD.keys.associateWith { text ->
+            client.queryAll("SELECT toTypeName($text) AS type FROM $DATABASE.kinds AS k").single().getString("type")
+        }.assert().isEqualTo(HELD)
+    }
+
     @Test
     fun `a redacted flag and a redacted number should answer a query with null, whatever they are`(): Unit = runBlocking {
         val artifact = publish(
@@ -626,6 +733,9 @@ class DatasetIntegerWideningIntegrationTest {
         /** What is kept of ClickHouse's reason to refuse an expression. */
         const val MAX_REFUSAL = 200
 
+        /** An event's `i64`, divided by 1. */
+        const val KEPT = "intDiv(r.i64, r.u64 * r.u64 * r.u64 * 0 + 1)"
+
         /** Fewer than ClickHouse takes of [FORMS] over the numbers of [KIND_VALUES] alone. */
         const val MANY = 300
 
@@ -645,6 +755,72 @@ class DatasetIntegerWideningIntegrationTest {
             "intDiv(%s, %s)",
             "if(k.flag, %s, %s)",
             "greatest(%s, %s)",
+            "least(%s, %s)",
+            "ifNull(%s, %s)",
+            "coalesce(%s, %s)",
+            "nullIf(%s, %s)",
+            "if((%s) < (%s), 1, 0)",
+            "if((%s) = (%s), 1, 0)",
+            "if((%s) != (%s), 1, 0)",
+        )
+
+        /** Integers of either sign, of 64 bits, 128 and 256, and what computes in more bits than it has as written. */
+        val WHOLES = listOf(
+            "-1", "k.i64", "k.u64", "k.i128", "k.u128", "k.i256", "k.n256", "k.u256", "k.u64 + 1", "k.u256 + 1",
+            "abs(k.i64 - 1)", "abs(k.i128 + 1)", "k.u64 % (k.i64 + 1)", "(k.u64 * 2) % 5", "intDiv(k.u64, k.u64 * 2)",
+            "greatest(k.i64 + 1, k.u64)", "k.u64 * k.u64 * k.u64 * k.u64", "k.u128 * k.u128",
+        )
+
+        /** Those of [WHOLES] that differ in how they come to a sign, or to none, for each three of them. */
+        val SIGNS = listOf(
+            "-1",
+            "k.u64",
+            "k.i128",
+            "k.u256",
+            "k.n256",
+            "abs(k.i64 - 1)",
+            "(k.u64 * 2) % 5",
+            "greatest(k.i64 + 1, k.u64)",
+        )
+
+        /**
+         * Whatever takes two integers in one type. A rest is left out: as written, ClickHouse may read a divisor less
+         * than 0 as one without a sign.
+         */
+        val CHOICES = listOf(
+            "if(k.flag, %s, %s)",
+            "greatest(%s, %s)",
+            "least(%s, %s)",
+            "ifNull(%s, %s)",
+            "coalesce(%s, %s)",
+            "if((%s) < (%s), 1, 0)",
+            "if((%s) = (%s), 1, 0)",
+        )
+
+        /** What a definition writes, and the type ClickHouse gives it. */
+        val HELD = mapOf(
+            "k.i64 + 1" to "Int64",
+            "k.u64 * 2" to "UInt64",
+            "k.u64 - 1" to "Int64",
+            "k.flag + 1" to "UInt16",
+            "k.u64 % (k.i64 + 1)" to "UInt64",
+            "k.i64 % k.u64" to "Int64",
+            "k.i128 % 10" to "Int16",
+            "k.u256 % k.u64" to "UInt64",
+            "intDiv(k.i64, k.i256)" to "Int64",
+            "intDiv(k.u256, k.i64)" to "Int256",
+            "-(k.u64)" to "Int64",
+            "-(k.u128)" to "Int128",
+            "abs(k.i128)" to "UInt128",
+            "abs(k.i256)" to "UInt256",
+            "round(k.u64)" to "UInt64",
+            "if(k.flag, k.u128, k.i64)" to "Int256",
+            "if(k.flag, k.u64, k.i128)" to "Int128",
+            "greatest(k.i64, k.u64)" to "UInt64",
+            "least(k.i64, k.u64)" to "Int64",
+            "greatest(k.u128, k.i256)" to "Int256",
+            "k.due - k.day" to "Int32",
+            "length(k.tag)" to "UInt64",
         )
 
         /** Whatever else a definition takes an integer in, or what is computed with one. */
@@ -673,6 +849,17 @@ class DatasetIntegerWideningIntegrationTest {
             "if(k.i64 * 2 in (14, 15), 1, 0)",
             "if(k.i64 * 2 between k.money and k.u64 * 2, 1, 0)",
             "if(k.price < k.i64 * 2, 1, 0)",
+            "abs(k.i64 * 2) * k.money",
+            "round(abs(k.i64 - 1))",
+            "floor(abs(k.i64 - 1))",
+            "ceil(abs(k.i64 - 1))",
+            "toString(k.i64 * 2)",
+            "toBool(k.i64 * 2)",
+            "toInt32(k.i64 * 2)",
+            "toUInt64(k.i64 * 2)",
+            "toFloat64(k.i64 * 2)",
+            "toDecimal64(k.i64 * 2, 2)",
+            "concat(k.i64 * 2, 'x')",
         )
 
         /** The access columns of a Sink's table, of rows no owner or space holds; an `INSERT` by position skips them. */
@@ -740,6 +927,10 @@ class DatasetIntegerWideningIntegrationTest {
             "dyn_price" to "Dynamic",
             "tag" to "String",
             "most" to "Int64",
+            "i128" to "Int128",
+            "u128" to "UInt128",
+            "u256" to "UInt256",
+            "n256" to "Nullable(Int256)",
         )
 
         /** One row whose numbers are the greatest of 64 bits and [PAST_INT256], beside a text that may be null and is not. */
@@ -763,7 +954,10 @@ class DatasetIntegerWideningIntegrationTest {
                 SourceColumn("access_owner", "Nullable(String)"),
                 SourceColumn("access_space", "Nullable(String)"),
             )
-            val paths = listOf(SourcePathType("state.count", SourcePathType.SCALAR, "integer", "int64", 0))
+            val paths = listOf(
+                SourcePathType("state.count", SourcePathType.SCALAR, "integer", "int64", 0),
+                SourcePathType("state.items", SourcePathType.ARRAY, arrayDepth = 0),
+            )
             onSourcing(
                 WowEnrichmentAdopted(
                     connection = "warehouse",

@@ -31,7 +31,8 @@ import java.util.concurrent.atomic.AtomicReference
 
 /**
  * Verifies malformed HTTP 200 envelopes omitting `datasets` are refused without wiping live datasets or LKG, as is every
- * answer that is not the feed asked for; and that a full feed with a publication without a name removes no dataset.
+ * answer that is not the feed asked for; and that an answer with a publication without a name, full or incremental,
+ * removes no dataset, is not saved, and has every dataset asked for next.
  */
 class CatalogFeedEnvelopeValidationTest {
     @Test
@@ -186,13 +187,48 @@ class CatalogFeedEnvelopeValidationTest {
             datasets[lines].assert().isNotNull()
             store.load()!!.datasets.map { it.name }.assert().containsExactly("shop.lines")
             requests.map { "since=" in it.query }.assert().containsExactly(false, false, false)
+        }
+    }
 
-            // Of an incremental feed nothing is missing: the publication without a name is left out, and that is all.
-            responseBody.set(feedJson(1003L, incremental = true, datasetsJson = nameless))
-            subscriber.sync().assert().isEqualTo(0)
-            requests.last().query.assert().contains("since=")
+    @Test
+    fun `an incremental feed with a publication that names no dataset is not saved, and a full one is asked for next`(
+        @TempDir tempDir: Path,
+    ) {
+        val nameless = """{"name":"shop.orders","context":"shop","catalogVersion":2}"""
+        val responseBody = AtomicReference(feedJson(1000L, datasetsJson = descriptorJson("lines", 1)))
+        val requests = mutableListOf<SeenFeedRequest>()
+        withCatalogServer(responseBody, requests) { port ->
+            val lkgBase = tempDir.resolve("catalog-lkg.json")
+            val options = testOptions(port, lkgBase)
+            val store = DatasetCatalogLkgStore(DatasetCatalogLkgStore.pathFor(lkgBase, options))
+            val datasets = QueryDatasets()
+            val subscriber = DatasetCatalogSubscriber(datasets, options, launch = testCatalogLaunch)
+            fun served() = datasets.all.map { it.name.name }
+            subscriber.sync()
+            val saved = Files.readString(store.path)
+
+            // What it names is served. Its cursor is past the change it does not name, which no `since` gives again.
+            val changed = "$nameless,${descriptorJson("totals", 1)}"
+            responseBody.set(feedJson(1001L, incremental = true, datasetsJson = changed))
+            subscriber.sync().assert().isEqualTo(1)
+            subscriber.degraded.assert().isEqualTo(DatasetCatalogSubscriber.DEGRADED_FEED_INCOMPLETE)
+            served().assert().containsExactlyInAnyOrder("lines", "totals")
+            Files.readString(store.path).assert().isEqualTo(saved)
+
+            // A poll that fails in between does not make the next one incremental again.
+            responseBody.set("""{"status":"ok","error":"proxy-maintenance"}""")
+            runCatching { subscriber.sync() }.isFailure.assert().isTrue()
+            val all = listOf("orders", "totals").joinToString(",") { descriptorJson(it, 1) }
+            responseBody.set(feedJson(1002L, datasetsJson = all))
+            subscriber.sync()
             subscriber.degraded.assert().isNull()
-            datasets[lines].assert().isNotNull()
+            served().assert().containsExactlyInAnyOrder("orders", "totals")
+            store.load()!!.datasets.map { it.name }.assert().containsExactlyInAnyOrder("shop.orders", "shop.totals")
+
+            // Nothing is left to ask for: the polls go on from the cursor.
+            responseBody.set(feedJson(1003L, incremental = true, datasetsJson = ""))
+            subscriber.sync().assert().isEqualTo(0)
+            requests.map { "since=" in it.query }.assert().containsExactly(false, true, false, false, true)
         }
     }
 

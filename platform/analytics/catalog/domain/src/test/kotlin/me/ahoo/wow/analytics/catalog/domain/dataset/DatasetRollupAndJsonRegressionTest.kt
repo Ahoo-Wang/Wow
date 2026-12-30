@@ -26,6 +26,7 @@ import me.ahoo.wow.analytics.catalog.api.dataset.DatasetRollupKey
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetRollupMetric
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetSensitivity
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetSource
+import me.ahoo.wow.analytics.catalog.api.dataset.DatasetUnnest
 import me.ahoo.wow.analytics.catalog.api.source.FieldSensitivity
 import me.ahoo.wow.analytics.catalog.api.source.SourceColumn
 import me.ahoo.wow.analytics.catalog.api.source.SourcePathType
@@ -95,7 +96,7 @@ class DatasetRollupAndJsonRegressionTest {
     }
 
     @Test
-    fun `rollup SUM over Int64, UInt64 and JSON int64 paths widens with toInt128`() {
+    fun `rollup SUM over Int64 and JSON int64 paths widens with toInt128, and over UInt64 with toUInt128`() {
         val ledgerId = DatasetFixtures.id("ledger")
         val jsonOrdersId = DatasetFixtures.id("shop__json_order__state")
         val definition = rollupSumDefinition(ledgerId, jsonOrdersId)
@@ -111,7 +112,7 @@ class DatasetRollupAndJsonRegressionTest {
         compiled.assert().describedAs(compiled.toString()).isInstanceOf(DatasetCompilation.Compiled::class.java)
         (compiled as DatasetCompilation.Compiled).artifact.select.assert()
             .contains("sum(toInt128(`l`.`cents`))")
-            .contains("sum(toInt128(`l`.`units`))")
+            .contains("sum(toUInt128(`l`.`units`))")
             .contains("sum(toInt128(JSONExtract(`j`.`state`, 'amount', 'Nullable(Int64)')))")
     }
 
@@ -252,7 +253,7 @@ class DatasetRollupAndJsonRegressionTest {
             .contains("ifNull((toInt256(ifNull(`c`.`n64`, 0)) + toInt256(1)), `c`.`f`) AS `nested_non_null`")
             .contains("ifNull(toFloat64((toInt256(`c`.`n64`) * $i64)), `c`.`f`) AS `nullable_mul`")
             .contains("ifNull(toFloat64(nullIf($next, 0)), `c`.`f`) AS `null_if_wide`")
-            .contains("sum(toInt256(ifNull((toInt256(`r`.`i64`) * toInt256(`r`.`i64`)), 0.0))) AS `exact_total`")
+            .contains("sum(ifNull((toInt256(`r`.`i64`) * toInt256(`r`.`i64`)), 0.0)) AS `exact_total`")
     }
 
     /** Numbers of 64 and 256 bits, and what may be null beside what may not. */
@@ -270,6 +271,7 @@ class DatasetRollupAndJsonRegressionTest {
             SourceColumn("n64", "Nullable(Int64)"),
             SourceColumn("u64", "UInt64"),
             SourceColumn("u256", "UInt256"),
+            SourceColumn("bytes", "Array(UInt8)"),
         ),
         tenant = "tenant",
     )
@@ -288,8 +290,8 @@ class DatasetRollupAndJsonRegressionTest {
     )
 
     /**
-     * The select of a column for each of [expressions], `v0` first, over the measures `c` and their totals: `r` of an
-     * `INNER JOIN`, `l` of a `LEFT JOIN`.
+     * The select of a column for each of [expressions], `v0` first, over the measures `c`, the measures `t` of a
+     * `LEFT JOIN`, and their totals: `r` of an `INNER JOIN`, `l` of a `LEFT JOIN`.
      */
     private fun selectOf(expressions: List<String>): String {
         val compiled = DatasetCompiler.compile(
@@ -298,12 +300,13 @@ class DatasetRollupAndJsonRegressionTest {
             version = 1,
             database = "bi",
             definition = DatasetDefinition(
-                sources = listOf(DatasetSource("c", measuresId)),
+                sources = listOf(DatasetSource("c", measuresId), DatasetSource("t", measuresId)),
                 subject = "c",
                 rollups = listOf(totals("r"), totals("l")),
                 joins = listOf(
                     DatasetJoin("r", listOf(DatasetJoinKey("c.tenant", "r.tenant")), DatasetJoinKind.INNER),
                     DatasetJoin("l", listOf(DatasetJoinKey("c.tenant", "l.tenant")), DatasetJoinKind.LEFT),
+                    DatasetJoin("t", listOf(DatasetJoinKey("c.tenant", "t.tenant")), DatasetJoinKind.LEFT),
                 ),
                 columns = expressions.mapIndexed { index, value -> DatasetColumn("v$index", expression = value) },
             ),
@@ -326,7 +329,7 @@ class DatasetRollupAndJsonRegressionTest {
         columnsAs(
             listOf(
                 "coalesce(r.total, 0.0)" to "coalesce(`r`.`total`, 0.0)",
-                "ifNull(r.total + 1, 0.0)" to "ifNull((toInt256(`r`.`total`) + toInt256(1)), 0.0)",
+                "ifNull(r.total + 1, 0.0)" to "ifNull((`r`.`total` + toInt256(1)), 0.0)",
                 "coalesce(l.total, 0.0)" to "coalesce(toFloat64(`l`.`total`), 0.0)",
                 "coalesce(r.open_total, 0.0)" to "coalesce(toFloat64(`r`.`open_total`), 0.0)",
             ),
@@ -341,6 +344,9 @@ class DatasetRollupAndJsonRegressionTest {
         val flags = listOf(
             "(c.tag in ('paid'))" to "`c`.`tag` IN ('paid')",
             "(c.tag not in ('paid'))" to "`c`.`tag` NOT IN ('paid')",
+            // The values of an `IN` make a set: a null among their types is none of the flag's.
+            "(c.tag in (nullIf('a', 'b')))" to "`c`.`tag` IN (nullIf('a', 'b'))",
+            "(not c.n64)" to "(NOT ifNull(`c`.`n64`, 0))",
             "(c.i64 between 1 and 10)" to "(`c`.`i64` BETWEEN 1 AND 10)",
             "empty(c.tag)" to "empty(`c`.`tag`)",
             "(c.nullable_tag = null)" to "`c`.`nullable_tag` IS NULL",
@@ -384,6 +390,8 @@ class DatasetRollupAndJsonRegressionTest {
                 "notEmpty(c.nullable_tag)" to "notEmpty($tag)",
                 "(c.nullable_tag in ('paid'))" to "$tag IN ('paid')",
                 "(c.n64 between 1 and 10)" to "(`c`.`n64` BETWEEN 1 AND 10)",
+                // The `ifNull` of a `Dynamic` is one still, and may hold a null to what negates it.
+                "(not c.any)" to "(NOT ifNull(`c`.`any`, 0))",
                 // Of a reference alone these ask an `OR`, which has the type of its operands.
                 "(c.nullable_tag != 'paid')" to "(($tag != 'paid') OR isNull($tag))",
                 "(c.nullable_tag not in ('paid'))" to "($tag NOT IN ('paid') OR isNull($tag))",
@@ -391,6 +399,90 @@ class DatasetRollupAndJsonRegressionTest {
                 "ifNull($flag * c.i64 * c.i64, 0.0)" to "ifNull(toFloat64(((toInt256($sql) * $i64) * $i64)), 0.0)"
             },
         )
+    }
+
+    /** ClickHouse 25.3 has no `Nullable(Array(…))`: a `LEFT JOIN` without a match gives an empty array. */
+    @Test
+    fun `an integer computed with an array a join may not find should stay exact before a double`() {
+        val i64 = "toInt256(`c`.`i64`)"
+        columnsAs(
+            listOf(
+                "ifNull(length(t.bytes) * c.i64, 0.0)" to "ifNull((toInt256(length(`t`.`bytes`)) * $i64), 0.0)",
+                "ifNull(length(t.tag) * c.i64, 0.0)" to "ifNull(toFloat64((toInt256(length(`t`.`tag`)) * $i64)), 0.0)",
+            ),
+        )
+        listOf("Array(String)", "Array(Nullable(Int64))", "Map(String, Int64)", "Tuple(a Int64, b String)")
+            .filterNot(DatasetValueTypes::isContainer).assert().isEmpty()
+        listOf("String", "Nullable(Int64)", "LowCardinality(String)", "Dynamic", "JSON")
+            .filter(DatasetValueTypes::isContainer).assert().isEmpty()
+    }
+
+    /** The select of the squared length of each of [arrays] before a double, over an invoice `inv` and a credit `cr`. */
+    private fun squaresOf(arrays: List<String>, creditKey: DatasetJoinKey, vararg unnests: DatasetUnnest): String {
+        val invoice = DatasetTypedJsonTest.typedSource(
+            table = "billing__invoice__state",
+            aggregate = "invoice",
+            declaredPaths = DatasetTypedJsonTest.INVOICE_DECLARED_PATHS + "doc.items",
+            pathTypes = DatasetTypedJsonTest.INVOICE_PATH_TYPES +
+                SourcePathType("doc.items", SourcePathType.ARRAY, arrayDepth = 0),
+            extraCols = listOf(SourceColumn("doc", "Nullable(String)")),
+        )
+        val compiled = DatasetCompiler.compile(
+            context = "billing",
+            name = "lengths",
+            version = 1,
+            database = "bi",
+            definition = DatasetDefinition(
+                sources = listOf(
+                    DatasetSource("inv", DatasetTypedJsonTest.INVOICE_ID),
+                    DatasetSource("cr", DatasetTypedJsonTest.CREDIT_ID),
+                ),
+                subject = "inv",
+                unnests = unnests.toList(),
+                joins = listOf(
+                    DatasetJoin(
+                        "cr",
+                        listOf(DatasetJoinKey("inv.tenant_id", "cr.tenant_id"), creditKey),
+                        DatasetJoinKind.LEFT,
+                    ),
+                ),
+                columns = arrays.mapIndexed { index, array ->
+                    DatasetColumn("v$index", expression = "ifNull(length($array) * length($array), 0.0)")
+                },
+            ),
+            sources = mapOf(
+                DatasetTypedJsonTest.INVOICE_ID to invoice,
+                DatasetTypedJsonTest.CREDIT_ID to DatasetTypedJsonTest.creditSource(),
+            ),
+        )
+        compiled.assert().describedAs(compiled.toString()).isInstanceOf(DatasetCompilation.Compiled::class.java)
+        return (compiled as DatasetCompilation.Compiled).artifact.select
+    }
+
+    /** ClickHouse 25.3 types the `JSONLength` of a text `UInt64`, and of a `Nullable` one `Nullable(UInt64)`. */
+    @Test
+    fun `a length of a JSON array should stay exact before a double, but where its container may be null`() {
+        fun exact(length: String) = "ifNull((toInt256($length) * toInt256($length)), 0.0)"
+        fun rounded(length: String) = "ifNull(toFloat64((toInt256($length) * toInt256($length))), 0.0)"
+        val item = DatasetUnnest("item", "inv.state.items")
+        val batch = DatasetUnnest("batch", "cr.state.batches")
+        val itemKey = DatasetJoinKey("item.id", "cr.aggregate_id")
+
+        squaresOf(listOf("inv.state.items", "item.tags", "inv.doc.items", "cr.state.lines"), itemKey, item).assert()
+            .contains(exact("JSONLength(`inv`.`state`, 'items')"))
+            .contains(exact("JSONLength(`item`, 'tags')"))
+            .contains(rounded("JSONLength(`inv`.`doc`, 'items')"))
+            .contains(rounded("JSONLength(`cr`.`state`, 'lines')"))
+
+        // Of an element that a subquery expands and keeps empty arrays for, an `ifNull` reads the length.
+        squaresOf(listOf("item.tags", "batch.lines", "cr.state.lines"), itemKey, item, batch).assert()
+            .contains(exact("`inv`.`__unnest_v_0`"))
+            .contains(exact("ifNull(`cr`.`__unnest_v_0`, toUInt64(0))"))
+            .contains(rounded("`cr`.`__unnest_v_1`"))
+
+        // The element a join keys on is null where the join finds none.
+        squaresOf(listOf("batch.lines"), DatasetJoinKey("inv.aggregate_id", "batch.id"), batch).assert()
+            .contains(rounded("JSONLength(`cr`.`__unnest_batch`, 'lines')"))
     }
 
     /** ClickHouse 25.3 gives `toInt256(toUInt256(…))` of 2^255 and more a sign, without an error. */
@@ -414,11 +506,11 @@ class DatasetRollupAndJsonRegressionTest {
             // Beside an `Int256` ClickHouse would take the other for one too.
             "intDiv(c.u256, c.u64 * c.u64)" to "intDiv($u256, (toUInt256($u64) * toUInt256($u64)))",
             "c.u256 % $past" to "($u256 % toUInt256('$past'))",
-            "if(c.i8 = 1, c.u256, c.u256 + 1)" to "if((`c`.`i8` = 1), $u256, toUInt256($next))",
+            "if(c.i8 = 1, c.u256, c.u256 + 1)" to "if((`c`.`i8` = 1), $u256, $next)",
             "if(c.i8 = 1, c.u256 + 1, $past)" to "if((`c`.`i8` = 1), $next, toUInt256('$past'))",
             // So is a total, of the column or of an expression.
             "r.u256_total + 1" to "(`r`.`u256_total` + toUInt256(1))",
-            "r.u256_next + 1" to "(toUInt256(`r`.`u256_next`) + toUInt256(1))",
+            "r.u256_next + 1" to "(`r`.`u256_next` + toUInt256(1))",
         )
         columnsAs(table)
         selectOf(table.map { it.first }).assert()

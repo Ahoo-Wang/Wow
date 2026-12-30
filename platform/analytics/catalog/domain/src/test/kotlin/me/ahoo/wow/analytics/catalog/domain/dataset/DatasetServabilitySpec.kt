@@ -28,6 +28,7 @@ import me.ahoo.wow.analytics.catalog.api.dataset.DatasetPublished
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetRevisionCleared
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetRolledBack
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetStatus
+import me.ahoo.wow.analytics.catalog.api.dataset.DatasetViewsDropped
 import me.ahoo.wow.analytics.catalog.api.dataset.DraftDataset
 import me.ahoo.wow.analytics.catalog.api.dataset.PromoteDatasetChannel
 import me.ahoo.wow.analytics.catalog.api.dataset.PublishDataset
@@ -317,6 +318,24 @@ class DatasetServabilitySpec {
         whenCommand(PromoteDatasetChannel("canary", 1)) {
             expectEvents(DatasetChannelPromoted("canary", 1, previousVersion = null))
         }
+    }
+
+    @Test
+    fun `a promotion refused for the stable version it takes with it should create no view again`() = spec {
+        publishedTwice()
+        val first = warehouse.created.keys.first()
+        given(DatasetViewsDropped(listOf(first)))
+        warehouse.created.remove(first)
+        unreadable { it.version == 2 }
+        refused(PromoteDatasetChannel("canary", 1))
+        warehouse.created.assert().hasSize(1).doesNotContainKey(first)
+        // Once `stable` can be pinned, so is the version, whose view is there again.
+        warehouse.unreadable = { emptyList() }
+        whenCommand(PromoteDatasetChannel("canary", 1)) {
+            expectEventTypes(DatasetChannelPromoted::class, DatasetChannelPromoted::class)
+            expectState { droppedVersions.assert().isEmpty() }
+        }
+        warehouse.created.assert().hasSize(2).containsKey(first)
     }
 
     @Test

@@ -50,7 +50,8 @@ internal object CatalogFeedReading {
 
     /**
      * A feed of the publications that read, those that did not, and the number of those that name no dataset ([unnamed]):
-     * a full feed with one of them does not say which datasets are gone.
+     * an answer, full or incremental, with one of them is no copy to save, and a full one does not say which datasets
+     * are gone.
      */
     data class Read(
         val feed: PublicationFeed,

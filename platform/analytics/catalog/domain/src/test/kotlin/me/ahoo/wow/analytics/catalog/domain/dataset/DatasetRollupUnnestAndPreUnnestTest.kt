@@ -108,7 +108,7 @@ class DatasetRollupUnnestAndPreUnnestTest {
             .contains(
                 "sum(if((JSONExtract(`cl`, 'kind', 'Nullable(String)') = 'CREDIT'), -(JSONExtractFloat(concat(toString(",
             )
-            .contains("sum(toInt128(if((JSONExtract(`cl`, 'secretTag', 'Nullable(String)') = 'VIP'), 1, 0)))")
+            .contains("sum(toUInt128(if((JSONExtract(`cl`, 'secretTag', 'Nullable(String)') = 'VIP'), 1, 0)))")
         val secretField = compiled.artifact.fields.first { it.name == "secret_hits" }
         secretField.sensitivity?.level.assert().isEqualTo(SensitivityLevel.CONFIDENTIAL)
         secretField.inputs.assert().containsExactly("$CREDIT_ID/state.lines.secretTag")

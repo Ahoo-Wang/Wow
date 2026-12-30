@@ -19,20 +19,20 @@ import me.ahoo.wow.analytics.catalog.api.dataset.DatasetRollupFunction
  * How wide the whole numbers of a definition are computed. ClickHouse adds up an `Int64` in 64 bits, and adds, subtracts
  * and multiplies two in 64 bits, and wraps around without an error where the result needs more: a total of large amounts
  * turns negative. So what may need more than 64 bits is computed in 256 ([widened]), and a rollup's `SUM` adds up in 128
- * or 256 ([summed]). Integers stay exact: 256 bits are ClickHouse's widest, a value past them wraps around, and none is
- * computed as a double, which would round every one past 2^53. One without a sign that may need all 256 is computed
- * without one too: an `Int256` would make a negative number of what is past its half, without an error.
+ * or 256 ([summed]), without a sign where its values have none. Integers stay exact: 256 bits are ClickHouse's widest,
+ * a value past them wraps around, and none is computed as a double, which would round every one past 2^53. One without
+ * a sign that may need all 256 is computed without one too: an `Int256` would make a negative number of what is past
+ * its half, without an error.
  *
  * Whatever ClickHouse takes as a definition writes it, it takes as widened, with the same value where that did not wrap
  * around. So an integer of more than 64 bits is converted where ClickHouse takes none: beside a double and in a choice
  * with one to a double, in a choice with a decimal to a decimal, where a time or a number of days goes to 64 bits, and
- * as a condition to whether it is other than 0. Beside a decimal it is the decimal that is converted, to 256 bits. What
- * each value is, [ExprTypes] tells.
+ * as a condition to whether it is other than 0. Beside a decimal it is the decimal that is converted, to 256 bits. The
+ * branches of a choice among integers have one sign: computed in 256 bits, one may have a sign that it has not as the
+ * definition writes it, or have none where the others do. What each value is, [ExprTypes] tells, and what holds it,
+ * [HeldTypes].
  */
 internal object DatasetSums {
-    /** The most bits a value may need for an `Int256` to hold a sum of 2^64 of them. */
-    private const val EXACT_BITS = 191
-
     /**
      * The bits the value of [expression] may need: of a column its type's, of a literal its own, of `+` and `-` one
      * more than the wider operand's, of `*` both operands' together, of a choice (`if`, `coalesce`) its widest
@@ -54,42 +54,39 @@ internal object DatasetSums {
         Widening(scope).condition(expression)
 
     /**
-     * The bits a rollup's `SUM` adds up integers in that may need [bits]: 64 more at least, so no number of rows a
-     * warehouse holds overflows its total. Null for those that have 256 already, which it adds up as they are.
-     */
-    fun totalBits(bits: Int): Int? = when {
-        bits <= ExprType.NATIVE_BITS -> ExprType.WIDE_BITS
-        bits <= EXACT_BITS -> ExprType.WIDEST_BITS
-        else -> null
-    }
-
-    /**
-     * What a rollup's `SUM` of [expression] adds up, [sql] being its text: an integer converted to one of [totalBits],
-     * and what is no integer as it is.
+     * What a rollup's `SUM` of [expression] adds up, [sql] being its text: an integer converted to the type of its
+     * total ([totalOf]) unless it is held in that already, and what is no integer as it is.
      */
     fun summed(expression: DatasetExpression, sql: String, scope: RelationScope): String {
-        val bits = integerBits(expression, scope)?.let(::totalBits) ?: return sql
-        return "toInt$bits($sql)"
+        val total = totalOf(expression, scope) ?: return sql
+        return if (made(expression, scope) == total) sql else "to${total.sql}($sql)"
     }
 
     /**
      * The ClickHouse type of [function] over [expression], an integer, `Nullable` when the integer is: of a `SUM` the
-     * type it adds up in ([summed]), of `MIN` and `MAX` the narrowest that holds the integer. Null when [expression] is
-     * no integer, or a column whose own type it is.
+     * type it adds up in ([totalOf]), of `MIN` and `MAX` the one that holds the integer. Null when [expression] is no
+     * integer, or a column whose own type it is.
      */
     fun typeOf(function: DatasetRollupFunction, expression: DatasetExpression, scope: RelationScope): String? {
-        val bits = integerBits(expression, scope) ?: return null
-        val sum = function == DatasetRollupFunction.SUM
-        val total = if (sum) totalBits(bits) else null
+        val total = totalOf(expression, scope) ?: return null
         val type = when {
-            total != null -> "Int$total"
-            expression is DatasetExpression.Ref -> return null
-            sum || bits > ExprType.WIDE_BITS -> "Int256"
-            bits > ExprType.NATIVE_BITS -> "Int128"
-            else -> "Int64"
-        }
-        return if (DatasetValueTypes.isNullable(expression, scope)) "Nullable($type)" else type
+            function == DatasetRollupFunction.SUM -> total
+            expression is DatasetExpression.Ref -> null
+            else -> made(expression, scope)
+        } ?: return null
+        return if (DatasetValueTypes.isNullable(expression, scope)) "Nullable(${type.sql})" else type.sql
     }
+
+    /**
+     * The type a rollup's `SUM` of [expression] adds up in, null when that is no integer. No number of rows a warehouse
+     * holds overflows it, but where the values need more than 191 bits themselves.
+     */
+    fun totalOf(expression: DatasetExpression, scope: RelationScope): ExprType.Whole? =
+        (ExprTypes(scope).taken(expression) as? ExprType.Whole)?.total
+
+    /** The type ClickHouse holds [expression] in once [widened]. */
+    private fun made(expression: DatasetExpression, scope: RelationScope): ExprType.Whole? =
+        HeldTypes(scope, written = false).of(widened(expression, scope))
 }
 
 /**
@@ -99,11 +96,18 @@ internal object DatasetSums {
 internal sealed interface ExprType {
     /**
      * An integer that may need [bits]: a column or a function those of its type, a literal its own, what is computed
-     * those its operands make. [signed] when its type has a sign, as the definition writes it.
+     * those its operands make. [signed] when its type has a sign, as the definition writes it. The type that holds it,
+     * of fewer bits or of more, [HeldTypes] tells.
      */
     data class Whole(val bits: Int, val signed: Boolean) : ExprType {
         /** Whether it may need more bits than ClickHouse computes integers in by itself. */
         val wide: Boolean get() = bits > NATIVE_BITS
+
+        /** Its ClickHouse name, where [bits] are those of a type. */
+        val sql: String get() = "${if (signed) "" else "U"}Int$bits"
+
+        /** What a `SUM` adds it up in: 128 bits, or 256 where it may need more than 64, with a sign if it has one. */
+        val total: Whole get() = Whole(if (wide) WIDEST_BITS else WIDE_BITS, signed)
     }
 
     /** A decimal of at most [scale] fraction digits, which ClickHouse holds in at most [bits]. */
@@ -147,6 +151,10 @@ internal sealed interface ExprType {
 private class Widening(private val scope: RelationScope) {
     private val types = ExprTypes(scope)
 
+    /** What holds an expression of the definition as it writes it, and one that this has made. */
+    private val written = HeldTypes(scope, written = true)
+    private val made = HeldTypes(scope, written = false)
+
     fun widened(expression: DatasetExpression): DatasetExpression = when (expression) {
         is DatasetExpression.Ref, is DatasetExpression.Literal -> expression
         is DatasetExpression.Unary -> when {
@@ -183,18 +191,53 @@ private class Widening(private val scope: RelationScope) {
         binary.operator !in DatasetValueTypes.ARITHMETIC ->
             binary.copy(left = widened(binary.left), right = widened(binary.right))
         binary.operator in GROWING && types.isWide(binary) -> exact(binary)
-        else -> binary.copy(
-            left = beside(binary.left, binary.right, binary.operator),
-            right = beside(binary.right, binary.left, binary.operator),
+        else -> {
+            val left = beside(binary.left, binary.right, binary.operator)
+            val right = beside(binary.right, binary.left, binary.operator)
+            if (binary.operator == "%") rest(binary, left, right) else binary.copy(left = left, right = right)
+        }
+    }
+
+    /**
+     * The rest that [binary] computes, of [left] and [right], made of its operands. ClickHouse gives a rest the sign of
+     * its dividend and the bits of its divisor. A dividend without a sign as written keeps none once widened, and its
+     * divisor counts by its magnitude, which gives a rest no sign.
+     */
+    private fun rest(
+        binary: DatasetExpression.Binary,
+        left: DatasetExpression,
+        right: DatasetExpression,
+    ): DatasetExpression.Binary {
+        val rest = binary.copy(left = left, right = right)
+        val dividend = made.of(left) ?: return rest
+        val divisor = made.of(right) ?: return rest
+        val wide = types.isWide(binary.left) || types.isWide(binary.right)
+        if (!wide || written.of(binary.left)?.signed != false) return rest
+        return rest.copy(
+            left = if (dividend.signed) unsigned(binary.left, left) else left,
+            right = if (divisor.signed) callOf("abs", right) else right,
         )
     }
 
+    /**
+     * The `intDiv` of [left] and [right]. ClickHouse gives a quotient the bits of its dividend, and a sign where either
+     * has one: a sign that only the widened divisor has would halve what those bits hold.
+     */
+    private fun quotient(left: DatasetExpression, right: DatasetExpression): DatasetExpression {
+        val dividend = beside(left, right, ExprTypes.INT_DIV)
+        val divisor = beside(right, left, ExprTypes.INT_DIV)
+        val halved = made.of(dividend)?.signed == false &&
+            written.of(right)?.signed == false && made.of(divisor)?.signed == true
+        return callOf(ExprTypes.INT_DIV, dividend, if (halved) unsigned(right, divisor) else divisor)
+    }
+
+    /** [value], made of [own], which is never less than 0: converted to a type without a sign. */
+    private fun unsigned(own: DatasetExpression, value: DatasetExpression): DatasetExpression =
+        callOf(UNSIGNED, if (own is DatasetExpression.Literal) digits(own) else value)
+
     private fun called(call: DatasetExpression.Call): DatasetExpression {
         val arguments = call.arguments
-        if (call.function == ExprTypes.INT_DIV && arguments.size == 2) {
-            val (left, right) = arguments
-            return callOf(call.function, beside(left, right, call.function), beside(right, left, call.function))
-        }
+        if (call.function == ExprTypes.INT_DIV && arguments.size == 2) return quotient(arguments[0], arguments[1])
         return when (call.function) {
             in ExprTypes.CHOOSING -> alike(call)
             in NATIVE_ARGUMENTS -> call.copy(arguments = arguments.map(::native))
@@ -234,12 +277,8 @@ private class Widening(private val scope: RelationScope) {
         else -> false
     }
 
-    /** Whether [ref] has 256 bits to ClickHouse: of an expression's total the scope only tells how wide it may be. */
-    private fun isWidest(ref: DatasetExpression.Ref): Boolean {
-        val resolved = scope[ref]
-        val total = (resolved.relation as? Relation.Totals)?.rollup?.metricByName(ref.column)
-        return DatasetValueTypes.isWidestInteger(resolved.type) && total?.expression == null
-    }
+    /** Whether [ref], a column or a rollup's total, has 256 bits to ClickHouse. */
+    private fun isWidest(ref: DatasetExpression.Ref): Boolean = made.of(ref)?.bits == ExprType.WIDEST_BITS
 
     /**
      * [operand] of [operator] with [other] on its other side. Beside an integer of more than 64 bits a decimal has 256:
@@ -302,27 +341,45 @@ private class Widening(private val scope: RelationScope) {
     private fun alike(call: DatasetExpression.Call): DatasetExpression {
         val given = types.given(call)
         val common = ExprTypes.common(given.map(types::taken))
-        // ClickHouse has no common type of an unsigned integer and a signed one as wide either. What is computed in an
-        // `Int256` has a sign that it may not have as the definition writes it: beside another unsigned value it loses it.
-        val others = given.count { it !is DatasetExpression.Literal } > 1
-        val unsigned = others && (common as? ExprType.Whole)?.signed == false
-        return call.copy(
-            arguments = call.arguments.map { argument ->
-                when {
-                    isCondition(call, argument) -> condition(argument)
-                    given.none { it === argument } || !types.isWide(argument) -> widened(argument)
-                    common == ExprType.Dynamic && call.function in COMPARING -> asWritten(argument)
-                    unsigned && argument !is DatasetExpression.Ref -> callOf(UNSIGNED, digits(widened(argument)))
-                    else -> chosen(argument, common)
-                }
-            },
-        )
+        // Each argument is made once: choices nest, and making them twice a level would take exponential time.
+        val values = call.arguments.map { argument ->
+            when {
+                isCondition(call, argument) -> condition(argument)
+                given.none { it === argument } || !types.isWide(argument) -> widened(argument)
+                common == ExprType.Dynamic && call.function in COMPARING -> asWritten(argument)
+                else -> chosen(argument, common)
+            }
+        }
+        return call.copy(arguments = if (common is ExprType.Whole) ofOneSign(call.arguments, values, given) else values)
+    }
+
+    /**
+     * [values], made of [arguments], where ClickHouse has one type for those [given]: it has none of an `Int256` and a
+     * `UInt256`. All have a sign where one has it as written, and none otherwise. One that is a `UInt256` as written
+     * stays one: ClickHouse refuses it beside a sign, where a conversion would silently make it negative.
+     */
+    private fun ofOneSign(
+        arguments: List<DatasetExpression>,
+        values: List<DatasetExpression>,
+        given: List<DatasetExpression>,
+    ): List<DatasetExpression> {
+        val held = arguments.zip(values) { own, value -> if (given.any { it === own }) made.of(value) else null }
+        val signed = given.any { written.of(it)?.signed == true }
+        if (!signed && WIDEST_UNSIGNED !in held) return values
+        return values.mapIndexed { index, value ->
+            val own = arguments[index]
+            when {
+                signed && held[index] == WIDEST_UNSIGNED && written.of(own) != WIDEST_UNSIGNED -> callOf(EXACT, value)
+                !signed && held[index]?.signed == true -> unsigned(own, value)
+                else -> value
+            }
+        }
     }
 
     /** [branch], an integer of more than 64 bits, as one of a choice among values of the type [common]. */
     private fun chosen(branch: DatasetExpression, common: ExprType): DatasetExpression = when (common) {
         is ExprType.Decimal -> decimal(branch, common.scale)
-        is ExprType.Whole -> integer(branch, common)
+        is ExprType.Whole -> integer(branch)
         ExprType.Float -> double(branch)
         else -> widened(branch)
     }
@@ -375,6 +432,9 @@ private class Widening(private val scope: RelationScope) {
         const val UNSIGNED = "toUInt256"
         const val DOUBLE = "toFloat64"
         const val DECIMAL = "toDecimal256"
+
+        /** The integer that has no common type with an `Int256`, which holds only half of its values. */
+        val WIDEST_UNSIGNED = ExprType.Whole(ExprType.WIDEST_BITS, signed = false)
 
         /** The function: a definition's `!=` holds for a null. */
         const val NOT_EQUALS = "notEquals"

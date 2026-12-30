@@ -105,6 +105,24 @@ internal object DatasetJsonExtraction {
     }
 
     /**
+     * Whether the `JSONLength` that [jsonLengthSql] renders [call] as has a type that holds no null: it holds one only
+     * where its container's type does, whatever the path. Null when [call] is no length of a JSON array.
+     */
+    fun jsonLengthNeverNull(call: DatasetExpression.Call, scope: RelationScope): Boolean? {
+        if (jsonLengthSql(call, scope) == null) return null
+        val ref = call.arguments[0] as DatasetExpression.Ref
+        val rel = checkNotNull(scope.relationOf(ref.alias))
+        val leftJoined = scope.isLeftJoined(rel.source.alias)
+        return if (rel is Relation.Elements) {
+            // An element is a text; one a subquery projects is read by an `ifNull` where its unnest keeps empty arrays.
+            val step = scope.expandedStep(ref.alias)
+            !leftJoined || step == null || step.keepsEmpty
+        } else {
+            !leftJoined && !DatasetValueTypes.isNullableType(scope.physicalType(rel.source, ref.column))
+        }
+    }
+
+    /**
      * Reads an extracted leaf column from an expanded source's subquery, preserving exact `LEFT JOIN` defaults for the
      * outputs of `LEFT ARRAY JOIN` (`keepsEmpty`) unnests that are not nullable: a join key's text and an array's length.
      * A value is `NULL` there, as one its element does not have.
