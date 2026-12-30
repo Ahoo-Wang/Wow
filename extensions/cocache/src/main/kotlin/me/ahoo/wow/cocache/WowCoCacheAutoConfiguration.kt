@@ -29,17 +29,18 @@ import me.ahoo.wow.spi.read.StateMasks
 import me.ahoo.wow.spi.sink.Sink
 import org.springframework.beans.factory.ObjectProvider
 import org.springframework.beans.factory.config.ConfigurableListableBeanFactory
+import org.springframework.boot.autoconfigure.condition.ConditionalOnBean
+import org.springframework.boot.autoconfigure.condition.SearchStrategy
+import org.springframework.boot.context.properties.bind.Bindable
+import org.springframework.boot.context.properties.bind.Binder
 import org.springframework.context.annotation.Bean
+import org.springframework.context.annotation.Condition
 import org.springframework.context.annotation.ConditionContext
 import org.springframework.context.annotation.Conditional
 import org.springframework.context.annotation.Configuration
-import org.springframework.context.annotation.ConfigurationCondition
 import org.springframework.context.annotation.Lazy
-import org.springframework.core.env.CompositePropertySource
 import org.springframework.core.env.ConfigurableEnvironment
 import org.springframework.core.env.Environment
-import org.springframework.core.env.PropertySource
-import org.springframework.core.env.SystemEnvironmentPropertySource
 import org.springframework.core.type.AnnotatedTypeMetadata
 import org.springframework.format.datetime.standard.DurationFormatterUtils
 import java.time.Clock
@@ -49,8 +50,7 @@ import java.time.Duration
  * Shares the services' aggregate states through CoCache when the application runs CoCache (it has CoCache's
  * [CacheRuntime] bean, which CoCache's starter gives with `cocache.backend` set). This module lists it in
  * `META-INF/spring/org.springframework.boot.autoconfigure.AutoConfiguration.imports`; its ordering (after CoCache's
- * auto-configuration) is in `META-INF/spring-autoconfigure-metadata.properties`, so that it imports no Spring Boot
- * type.
+ * auto-configuration, whose beans its condition reads) is in `META-INF/spring-autoconfigure-metadata.properties`.
  *
  * - **The readers**: a lazy `StateViewCache<V>` bean of each state view the peer contracts on the class path name
  *   ([StateViewCacheRegistrar]), from the service's [StateViewCaches], whose misses read through the node's
@@ -68,7 +68,7 @@ import java.time.Duration
  *   no [StateMasks] bean does not start ([masksOf]).
  */
 @Configuration(proxyBeanMethods = false)
-@Conditional(WowCoCacheAutoConfiguration.RunsCoCache::class)
+@ConditionalOnBean(CacheRuntime::class, search = SearchStrategy.CURRENT)
 class WowCoCacheAutoConfiguration {
     @Bean
     @Lazy(false)
@@ -119,24 +119,10 @@ class WowCoCacheAutoConfiguration {
         nodeQueries: ObjectProvider<NodeQueryApi>,
     ): QueryApi = nodeQueries.ifAvailable ?: queries.getObject()
 
-    /**
-     * The application runs CoCache: it has CoCache's runtime. Read once the beans are registered, CoCache's
-     * auto-configuration before this one.
-     */
-    internal class RunsCoCache : ConfigurationCondition {
-        override fun getConfigurationPhase(): ConfigurationCondition.ConfigurationPhase =
-            ConfigurationCondition.ConfigurationPhase.REGISTER_BEAN
-
-        override fun matches(context: ConditionContext, metadata: AnnotatedTypeMetadata): Boolean = runsCoCache(context)
-    }
-
-    /** The application runs CoCache, and lists the aggregate types whose states it writes. */
-    internal class Publishes : ConfigurationCondition {
-        override fun getConfigurationPhase(): ConfigurationCondition.ConfigurationPhase =
-            ConfigurationCondition.ConfigurationPhase.REGISTER_BEAN
-
+    /** The application lists the aggregate types whose states it writes. */
+    internal class Publishes : Condition {
         override fun matches(context: ConditionContext, metadata: AnnotatedTypeMetadata): Boolean =
-            runsCoCache(context) && publishOf(context.environment).isNotEmpty()
+            publishOf(context.environment).isNotEmpty()
     }
 
     companion object {
@@ -150,83 +136,29 @@ class WowCoCacheAutoConfiguration {
         fun wowStateViewCacheRegistrar(): StateViewCacheRegistrar = StateViewCacheRegistrar()
 
         /**
-         * The aggregate types whose states the service writes: `wow.cocache.publish`, read from the environment since
-         * the module imports no Spring Boot, from the highest-precedence property source that defines it (as a YAML
-         * list `publish[0]`, ... or a comma-separated value), else [WowCoCacheProperties]' default, its one default.
+         * The aggregate types whose states the service writes: `wow.cocache.publish`, from the highest-precedence
+         * property source that defines it (as a YAML list `publish[0]`, ... or a comma-separated value), else
+         * [WowCoCacheProperties]' default, its one default.
          */
         internal fun publishOf(environment: Environment): List<String> {
-            val configured = if (environment is ConfigurableEnvironment) {
-                leafSourcesOf(environment.propertySources).firstNotNullOfOrNull { source ->
-                    publishFrom(source, environment)
-                }
+            val listed = if (environment is ConfigurableEnvironment) {
+                // Any, not String: Binder passes an ArrayList's elements through unconverted, preserves nulls,
+                // and leaves placeholders inside collection elements unresolved.
+                Binder.get(environment)
+                    .bind(WowCoCacheProperties.PUBLISH, Bindable.listOf(Any::class.java))
+                    .orElse(null)
+                    ?.mapNotNull { element: Any? -> element?.let { environment.resolvePlaceholders(it.toString()) } }
             } else {
-                publishFromEnvironment(environment)
+                environment.getProperty(WowCoCacheProperties.PUBLISH)?.split(',')
+                    ?: generateSequence(0) { it + 1 }
+                        .map { environment.getProperty("${WowCoCacheProperties.PUBLISH}[$it]") }
+                        .takeWhile { it != null }
+                        .filterNotNull()
+                        .toList()
+                        .ifEmpty { null }
             }
-            return configured ?: WowCoCacheProperties().publish
+            return (listed ?: WowCoCacheProperties().publish).map(String::trim).filter(String::isNotEmpty).distinct()
         }
-
-        private fun leafSourcesOf(sources: Iterable<PropertySource<*>>): Sequence<PropertySource<*>> =
-            sources.asSequence().flatMap { source ->
-                when {
-                    // Spring Boot attaches a facade source named `configurationProperties` that aggregates all
-                    // underlying sources; skip it so each real source is inspected in precedence order.
-                    source.javaClass.simpleName == CONFIGURATION_PROPERTIES_SOURCE -> emptySequence()
-                    source is CompositePropertySource -> leafSourcesOf(source.propertySources)
-                    else -> sequenceOf(source)
-                }
-            }
-
-        private fun publishFrom(source: PropertySource<*>, environment: Environment): List<String>? {
-            val raw = source.getProperty(WowCoCacheProperties.PUBLISH)
-            if (raw != null) {
-                return normalizePublish(splitRawValue(environment, raw))
-            }
-            val listed = generateSequence(0) { it + 1 }
-                .map { index -> indexedPublishFrom(source, index) }
-                .takeWhile { it != null }
-                .mapNotNull { it?.let { value -> resolveValue(environment, value) } }
-                .toList()
-            return if (listed.isNotEmpty()) normalizePublish(listed) else null
-        }
-
-        private fun indexedPublishFrom(source: PropertySource<*>, index: Int): Any? =
-            source.getProperty("${WowCoCacheProperties.PUBLISH}[$index]")
-                ?: if (source is SystemEnvironmentPropertySource) {
-                    source.getProperty("${WowCoCacheProperties.PUBLISH}_$index")
-                } else {
-                    null
-                }
-
-        private fun publishFromEnvironment(environment: Environment): List<String>? {
-            val joined = environment.getProperty(WowCoCacheProperties.PUBLISH)
-            if (joined != null) {
-                return normalizePublish(joined.split(','))
-            }
-            val listed = generateSequence(0) { it + 1 }
-                .map { environment.getProperty("${WowCoCacheProperties.PUBLISH}[$it]") }
-                .takeWhile { it != null }
-                .filterNotNull()
-                .toList()
-            return if (listed.isNotEmpty()) normalizePublish(listed) else null
-        }
-
-        private fun splitRawValue(environment: Environment, raw: Any): List<String> =
-            when (raw) {
-                is Collection<*> -> raw.mapNotNull { it?.let { item -> resolveValue(environment, item) } }
-                is Array<*> -> raw.mapNotNull { it?.let { item -> resolveValue(environment, item) } }
-                else -> resolveValue(environment, raw).split(',')
-            }
-
-        private fun resolveValue(environment: Environment, raw: Any): String =
-            when (raw) {
-                is String -> environment.resolvePlaceholders(raw)
-                else -> raw.toString()
-            }
-
-        private fun normalizePublish(values: List<String>): List<String> =
-            values.map(String::trim).filter(String::isNotEmpty).distinct()
-
-        private const val CONFIGURATION_PROPERTIES_SOURCE = "ConfigurationPropertySourcesPropertySource"
 
         /**
          * How long the written states live: `wow.cocache.ttl`, as Spring reads a duration (`10m`, `PT10M`), else
@@ -376,8 +308,5 @@ class WowCoCacheAutoConfiguration {
 
         private fun classLoaderOf(beans: ConfigurableListableBeanFactory): ClassLoader =
             beans.beanClassLoader ?: WowCoCacheAutoConfiguration::class.java.classLoader
-
-        private fun runsCoCache(context: ConditionContext): Boolean =
-            context.beanFactory?.getBeanNamesForType(CacheRuntime::class.java, true, false).orEmpty().isNotEmpty()
     }
 }

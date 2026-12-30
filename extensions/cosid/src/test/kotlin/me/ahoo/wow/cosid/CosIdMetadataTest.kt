@@ -197,14 +197,15 @@ class CosIdMetadataTest {
         }
         WowCosIdAutoConfiguration.aggregateGeneratorOf(canonicalOverLegacy).assert().isEqualTo("canonical")
 
-        // Property names containing characters outside letters, digits, '-' and '_' do not match.
-        val invalidCharEnv = StandardEnvironment().apply {
+        // Binder compares names by their letters and digits alone, so any other character is ignored as a dash is.
+        val punctuatedEnv = StandardEnvironment().apply {
             propertySources.addFirst(
-                MapPropertySource("invalid", mapOf("wow.cosid.aggregate!generator" to "wrong")),
+                MapPropertySource("punctuated", mapOf("wow.cosid.aggregate!generator" to "punctuated")),
             )
         }
-        WowCosIdAutoConfiguration.aggregateGeneratorOf(invalidCharEnv).assert()
-            .isEqualTo(WowCosIdProperties().aggregateGenerator)
+        Binder.get(punctuatedEnv).bindOrCreate(WowCosIdProperties.PREFIX, WowCosIdProperties::class.java)
+            .aggregateGenerator.assert().isEqualTo("punctuated")
+        WowCosIdAutoConfiguration.aggregateGeneratorOf(punctuatedEnv).assert().isEqualTo("punctuated")
     }
 
     /** A class loader without wow-cosid's configuration metadata, as a host without the module has none. */

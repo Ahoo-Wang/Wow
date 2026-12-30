@@ -104,10 +104,10 @@ flowchart BT
 - 契约模块不带框架与驱动；`query-api` 与 `manifest` 的源码连 JSON 库也不用，不过 `manifest` 经 `api` 仍带着 Jackson 与协程。`kernel`、`runtime` 与 `query` 除了 Wow 自己的，只有协程、Jackson 与日志门面；`kernel` 也不认识 Manifest，节点由运行时按它搭起来。
 - 后端互不依赖。宿主不碰后端自己的查询包，索引经存储的查询端口管，宿主里才没有每种后端一条的分支。
 - 各入口读状态只经 `query` 的 `ReadFacade`；宿主能用 `query` 的哪些类型，有一张名单。少了这两条，早晚有一个入口绕过可见性或遮罩。
-- 只有 `spring-boot`、`test-spring-boot` 与分析目录的订阅端依赖 Spring Boot。扩展自己接上，宿主不导入它：配置只用 Spring 的类型，列在自己的 `AutoConfiguration.imports` 里；先后与类条件的注解属于 Spring Boot，所以改写在 `spring-autoconfigure-metadata.properties`。
+- 把 Spring Boot 带给用户的只有 `spring-boot`、`test-spring-boot` 与分析目录的订阅端。扩展自己接上，宿主不导入它：列在自己的 `AutoConfiguration.imports` 里的，可以 `compileOnly` 它，只用绑定器与条件注解，发布的 POM 里没有它；先后仍写在 `spring-autoconfigure-metadata.properties`。别的模块不用它。
 - OpenTelemetry 与 Micrometer 只在 `observability` 与 `spring-boot`。核心只留接缝（`Observer`）：观测的人只看，不改变处理的结果。
 
-Reactor 只在 `reactor`、`http`、`cosec`、`spring-boot` 与 Spring Cloud 的两个扩展里。契约、核心、查询与 `client` 有测试守着；后端与别的扩展由审查的人看。
+Reactor 只在 `reactor`、`http`、`cosec`、`spring-boot` 与 Spring Cloud 的两个扩展里。契约、核心、查询、`client`、后端与别的扩展有测试守着，后端连 Spring 也不用。
 
 ## 4. 命名与目录
 

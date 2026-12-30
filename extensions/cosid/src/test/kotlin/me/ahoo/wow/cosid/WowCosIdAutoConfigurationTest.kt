@@ -13,6 +13,7 @@
 
 package me.ahoo.wow.cosid
 
+import me.ahoo.cosid.runtime.CosIdRuntime
 import me.ahoo.cosid.spring.autoconfigure.CosIdAutoConfiguration
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.aggregate.AggregateType
@@ -24,6 +25,7 @@ import org.junit.jupiter.api.Test
 import org.springframework.boot.autoconfigure.AutoConfiguration
 import org.springframework.boot.autoconfigure.AutoConfigurations
 import org.springframework.boot.context.annotation.ImportCandidates
+import org.springframework.boot.test.context.runner.ApplicationContextRunner
 import org.springframework.context.annotation.Bean
 import org.springframework.context.annotation.Configuration
 import java.util.Properties
@@ -102,6 +104,19 @@ class WowCosIdAutoConfigurationTest {
         }
         runner("cosid.enabled=false").run { context ->
             context.getBeansOfType(AggregateIdGenerator::class.java).assert().isEmpty()
+        }
+    }
+
+    @Test
+    fun `CosId in the parent context alone should give the child context no generator`() {
+        cosIdRunner().run { parent ->
+            parent.getBeansOfType(CosIdRuntime::class.java).assert().hasSize(1)
+            ApplicationContextRunner().withParent(parent)
+                .withConfiguration(AutoConfigurations.of(WowCosIdAutoConfiguration::class.java))
+                .run { child ->
+                    child.startupFailure.assert().isNull()
+                    child.containsBean(WowCosIdAutoConfiguration.AGGREGATE_ID_GENERATOR).assert().isFalse()
+                }
         }
     }
 

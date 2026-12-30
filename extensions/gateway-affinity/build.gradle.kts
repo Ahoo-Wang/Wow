@@ -11,6 +11,8 @@ dependencies {
     compileOnly("org.springframework.cloud:spring-cloud-commons")
     compileOnly("org.springframework:spring-context")
     compileOnly("org.springframework:spring-webflux")
+    // The conditions of the auto-configuration, as the gateway that loads it runs Spring Boot (06-modules.md §3).
+    compileOnly("org.springframework.boot:spring-boot-autoconfigure")
     compileOnly(libs.cosec.webflux)
     implementation("io.github.oshai:kotlin-logging-jvm")
 

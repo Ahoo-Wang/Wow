@@ -105,6 +105,20 @@ class WowGatewayAffinityAutoConfigurationTest {
     }
 
     @Test
+    fun `a LoadBalancer in the gateway's own context does not suppress the affinity one of a service's context`() {
+        runner
+            .withBean("ownLoadBalancer", ReactorServiceInstanceLoadBalancer::class.java, { CustomTestLoadBalancer() })
+            .run { context ->
+                context.startupFailure.assert().isNull()
+                context.getBean(ReactorServiceInstanceLoadBalancer::class.java)
+                    .assert().isInstanceOf(CustomTestLoadBalancer::class.java)
+                context.getBean(LoadBalancerClientFactory::class.java)
+                    .getInstance("eshop-ordering-service", ReactorServiceInstanceLoadBalancer::class.java)
+                    .assert().isInstanceOf(WowPartitionAffinityLoadBalancer::class.java)
+            }
+    }
+
+    @Test
     fun `user-supplied beans override defaults and conditions back off when gateway or CoSec classes are absent`() {
         val customTenant = GatewayTenantResolver { _, _ -> "custom-tenant" }
         val customRegistry = PassiveRouteTableRegistry()

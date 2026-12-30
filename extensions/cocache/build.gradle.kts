@@ -11,10 +11,12 @@ dependencies {
     api("me.ahoo.cocache:cocache-core")
     // A cache that cannot serve says so once per outage.
     implementation("io.github.oshai:kotlin-logging-jvm")
-    // The configuration the host imports (AutoConfiguration.imports) is plain Spring: only the host imports Spring
-    // Boot (decision D118's module rules). CoCache's starter, when the application has it, gives the runtime and the
-    // CoCacheFactory that applies `cocache.*` to the caches this module creates.
+    // The auto-configuration (AutoConfiguration.imports) runs only in an application that has Spring Boot: the module
+    // compiles against its binder and conditions, and the published POM brings none of it (06-modules.md §3).
+    // CoCache's starter, when the application has it, gives the runtime and the CoCacheFactory that applies `cocache.*`
+    // to the caches this module creates.
     compileOnly("org.springframework:spring-context")
+    compileOnly("org.springframework.boot:spring-boot-autoconfigure")
     testImplementation("org.springframework:spring-context")
     testImplementation("me.ahoo.cocache:cocache-spring-boot-starter")
     // CoCache's backend with faults to inject (HookedBackend): a Redis whose reads fail.
