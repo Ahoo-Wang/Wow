@@ -17,15 +17,18 @@ import {
   without,
   isMaskedColumn,
   isWithheldField,
+  FilterOperators,
   QueryConstraintTypes,
   VIEW_DEFINITION_FEATURES,
   type DataViewDefinition,
+  type DefinitionNarrowing,
   type FieldDefinition,
   type Issue,
 } from '../model/index.js';
 import { validateRequires, type FieldKindRegistry } from '../filter/index.js';
 import { narrowAnalysis } from './analysis.js';
 import { narrowFields } from './fields.js';
+import { describedField } from './match.js';
 import { narrowRecord } from './record.js';
 import { reopened } from './open.js';
 import {
@@ -203,6 +206,56 @@ function withheldBeside(
   });
 }
 
+/** Each field's full path and the element it is in, an array's own after it. */
+function pathsIn(
+  fields: readonly FieldDefinition[],
+  scope?: string,
+): { path: string; scope?: string }[] {
+  return fields.flatMap(field => {
+    const path = scope === undefined ? field.name : `${scope}.${field.name}`;
+    return [{ path, scope }, ...pathsIn(field.elements ?? [], path)];
+  });
+}
+
+/**
+ * What the source says of the paths that hold no `null` and of those that
+ * take no check for one: every path it lists, and each field of the
+ * definition it knows by a pattern alone. It is read off the descriptor and
+ * never off a field's `operators`, which a host cuts as it likes. A path
+ * listed both at the root and in an element holds no `null` only where
+ * neither does, and takes the check only where both do.
+ */
+function presenceIn(
+  descriptor: QueryModelDescriptor,
+  fields: readonly FieldDefinition[],
+): Pick<DefinitionNarrowing, 'nonNull' | 'presenceDenied'> {
+  const listed = new Set(descriptor.fields.map(field => field.path));
+  const nullable = new Map<string, boolean>();
+  const denied = new Set<string>();
+  for (const { path, scope } of [
+    ...descriptor.fields,
+    ...pathsIn(fields).filter(field => !listed.has(field.path)),
+  ]) {
+    const described = describedField(descriptor, path, scope);
+    if (!described) continue;
+    nullable.set(path, nullable.get(path) === true || described.nullable);
+    if (
+      !described.operators.has(FilterOperators.IS_NULL) ||
+      !described.operators.has(FilterOperators.IS_NOT_NULL)
+    )
+      denied.add(path);
+  }
+  const paths = [...nullable.keys()];
+  const nonNull = paths.filter(path => nullable.get(path) === false);
+  const presenceDenied = paths.filter(
+    path => nullable.get(path) === true && denied.has(path),
+  );
+  return {
+    ...(nonNull.length > 0 ? { nonNull } : {}),
+    ...(presenceDenied.length > 0 ? { presenceDenied } : {}),
+  };
+}
+
 /** A definition as one deployment admits it, and what was taken away. */
 export interface NarrowedDefinition {
   definition: DataViewDefinition;
@@ -283,6 +336,7 @@ export function narrowDefinition(
     findings,
     ...(Object.keys(renamed).length > 0 ? { renamed } : {}),
     ...(withheld.length > 0 ? { withheld } : {}),
+    ...presenceIn(descriptor, fields),
   };
   return { definition: next, findings };
 }

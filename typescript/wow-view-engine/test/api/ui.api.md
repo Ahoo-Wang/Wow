@@ -753,6 +753,7 @@ interface CartesianData {
         value?: unknown;
         other?: true;
     }[];
+    splitOverlapping?: true;
     timeline?: true;
     // (undocumented)
     type: 'cartesian';
@@ -1767,6 +1768,8 @@ type DefinitionFor<C extends ViewConfig> = C extends DashboardViewConfig ? Dashb
 interface DefinitionNarrowing {
     // (undocumented)
     findings: readonly Issue[];
+    nonNull?: readonly string[];
+    presenceDenied?: readonly string[];
     renamed?: Readonly<Record<string, string>>;
     version: string;
     withheld?: readonly string[];
@@ -2921,6 +2924,8 @@ const enCatalogue: {
     'label.chart.sentence-one': string;
     'label.chart.sentence.time': string;
     'label.chart.sentence.time-one': string;
+    'label.chart.sentence.time-no-trend': string;
+    'label.chart.sentence.time-no-trend-one': string;
     'label.chart.sentence.up': string;
     'label.chart.sentence.down': string;
     'label.chart.sentence.flat': string;

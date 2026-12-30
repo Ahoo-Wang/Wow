@@ -132,12 +132,13 @@ const numeric = (
 const moneyIn = (expression: AnalysisExpression) =>
   rowMoneyOf(numeric(expression), BY_NAME);
 
-/** The parts of a `RowMoney` a case is about. */
+/** The parts of a `RowMoney` a case is about, in its currency `low` to `high` times. */
 const amount = (
   currencies: string[],
   operands: string[],
-  power = 1,
-): RowMoney => ({ currencies, operands, fixed: [], power, crossed: false });
+  low = 1,
+  high = low,
+): RowMoney => ({ currencies, operands, fixed: [], low, high, crossed: false });
 
 describe('rowMoneyOf: the currency of a metric’s number', () => {
   it.each<[string, AnalysisExpression, RowMoney]>([
@@ -201,12 +202,12 @@ describe('rowMoneyOf: the currency of a metric’s number', () => {
       // No unit at all, so it must not cancel later or be written as one.
       'an amount plus its square',
       plus('price', times('price', 'fee')),
-      amount(['currency'], ['price', 'fee'], 2),
+      amount(['currency'], ['price', 'fee'], 1, 2),
     ],
     [
       'an amount per amount squared, plus the amount',
       plus(over('price', times('price', 'fee')), 'price'),
-      amount(['currency'], ['price', 'fee'], -1),
+      amount(['currency'], ['price', 'fee'], -1, 1),
     ],
   ])('%s', (_, expression, expected) => {
     expect(moneyIn(expression)).toEqual(expected);
@@ -246,7 +247,8 @@ describe('rowMoneyOf: the currency of a metric’s number', () => {
   ])('is crossed for two currencies %s', (_, expression, currencies, fixed) => {
     expect(moneyIn(expression)).toMatchObject({
       crossed: true,
-      power: 0,
+      low: 0,
+      high: 0,
       currencies: expect.arrayContaining(currencies),
       fixed,
     });

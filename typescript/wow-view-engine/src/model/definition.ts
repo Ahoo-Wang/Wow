@@ -223,6 +223,24 @@ export interface DefinitionNarrowing {
    * @experimental
    */
   withheld?: readonly string[];
+  /**
+   * The paths the source never holds `null` at
+   * (`FieldDescriptor.nullable: false`), an element's field by its full path.
+   * Any other may be empty: `FieldDefinition.operators` lacking `IS_NULL` does
+   * not say that it is not. Absent where the source says it of none.
+   *
+   * @experimental
+   */
+  nonNull?: readonly string[];
+  /**
+   * The paths that may hold `null` and that the source takes no `IS_NULL` or
+   * no `IS_NOT_NULL` at, as one that turns its expensive operators off does at
+   * every path: nothing can be asked of the records that lack a value there.
+   * Named as `nonNull` names them; absent where there is none.
+   *
+   * @experimental
+   */
+  presenceDenied?: readonly string[];
 }
 
 /** One group of a field picker: a stable id, a label, and its fields in order. */

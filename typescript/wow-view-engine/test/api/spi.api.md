@@ -686,6 +686,7 @@ interface CartesianData {
         value?: unknown;
         other?: true;
     }[];
+    splitOverlapping?: true;
     timeline?: true;
     // (undocumented)
     type: 'cartesian';
@@ -1148,6 +1149,8 @@ export function definitionInForce(engine: {
 interface DefinitionNarrowing {
     // (undocumented)
     findings: readonly Issue[];
+    nonNull?: readonly string[];
+    presenceDenied?: readonly string[];
     renamed?: Readonly<Record<string, string>>;
     version: string;
     withheld?: readonly string[];

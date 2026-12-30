@@ -40,12 +40,16 @@ import { issue, missingCurrencyFilter } from '../filter/index.js';
 import { analysisScope, relativeName } from './capability.js';
 import { derivedRefs } from './additive.js';
 import { measuresExactText } from './chartRows.js';
-import { currencyNames, metricsMoney } from './derivedMoney.js';
+import { currencyNames, metricsMoney, powerOn } from './derivedMoney.js';
 import {
+  isAmount,
   isCrossed,
   missingCurrencyCheck,
+  NEVER,
   PLAIN,
+  powerAfter,
   rowMoneyOf,
+  type CurrencyPower,
   type MissingCurrencyCheck,
 } from './formulaMoney.js';
 
@@ -61,15 +65,14 @@ import {
  * currency alongside an uncurrencied amount leaves the currency unknown.
  *
  * They carry the metric's own condition, so a conditioned metric is told
- * about the records it counted, not the whole group.
+ * about the records it counted, not the whole group. How many times over the
+ * metric is in that currency (`CurrencyPower`) is said beside them.
  */
-interface CurrencyCompanion extends MissingCurrencyCheck {
+interface CurrencyCompanion extends MissingCurrencyCheck, CurrencyPower {
   /** The metric it tells about. */
   metric: string;
   /** The currency field, as the config spells a field. */
   field: string;
-  /** How many times over it is in that currency (`RowMoney.power`). */
-  power: number;
   /** Alias of the `ANY` of the currency field. */
   code: string;
   /** Alias of the `DISTINCT_COUNT` of the currency field. */
@@ -142,7 +145,8 @@ export function currencyCompanions(
         metric: metric.alias,
         ...check,
         field,
-        power: money.power,
+        low: money.low,
+        high: money.high,
         ...companionAliases(metric.alias),
       });
     } else unchecked.push(metric.alias);
@@ -250,13 +254,14 @@ export function currencyUnseen(
   );
 }
 
+/** A plain number, or one in a currency as many times over as its powers say. */
 type ExpressionUnit =
   | { kind: 'pure' }
-  | {
+  | ({
       kind: 'amount';
       reading: CurrencyReading | undefined;
       readings: readonly CurrencyReading[];
-    };
+    } & CurrencyPower);
 
 /**
  * The currency readings of `metric` on `row`, following its expression
@@ -301,6 +306,7 @@ function metricUnit(
     const reading = companionReading(row, companion);
     return {
       kind: 'amount',
+      ...powerOn(row, metric),
       reading,
       readings: reading === undefined ? [] : [reading],
     };
@@ -325,61 +331,19 @@ function expressionUnit(
   if (node.type !== DerivedExpressionTypes.BINARY) return { kind: 'pure' };
   const left = expressionUnit(node.left, byAlias, row, seen);
   const right = expressionUnit(node.right, byAlias, row, seen);
-  if (left.kind === 'pure' && right.kind === 'pure') return { kind: 'pure' };
-  if (left.kind === 'pure') return right;
   if (right.kind === 'pure') return left;
-  if (
-    node.operator === AggregationExpressionOperators.DIVIDE &&
-    left.reading?.type === 'one' &&
-    right.reading?.type === 'one' &&
-    left.reading.code === right.reading.code
-  )
+  if (left.kind === 'pure')
+    return node.operator === AggregationExpressionOperators.DIVIDE
+      ? { ...right, ...powerAfter(node.operator, NEVER, right) }
+      : right;
+  const power = powerAfter(node.operator, left, right);
+  const reading = joinCurrencies([left.reading, right.reading]);
+  // Only a currency known to be the same one cancels, and only all of it: an
+  // amount squared over an amount is an amount still.
+  if (reading?.type === 'one' && power.low === 0 && power.high === 0)
     return { kind: 'pure' };
-  return {
-    kind: 'amount',
-    reading: joinCurrencies([left.reading, right.reading]),
-    readings: [...left.readings, ...right.readings],
-  };
-}
-
-/**
- * Whether `metric`'s expression yields an amount in its operands' currency
- * (D532 ③, #8024), given the set of non-derived metrics that carry row money:
- * a ratio of two amounts is a pure number, while amounts added or subtracted,
- * scaled by a pure number, or combined in a way the engine cannot tell stay
- * amounts.
- */
-export function isMoneyExpression(
-  metric: AnalysisMetric,
-  byAlias: ReadonlyMap<string, AnalysisMetric>,
-  moneyMetrics: ReadonlySet<string>,
-  seen: ReadonlySet<string> = new Set(),
-): boolean {
-  if (metric.type !== AggregationMetricTypes.DERIVED)
-    return moneyMetrics.has(metric.alias);
-  const inside = new Set(seen).add(metric.alias);
-  return expressionIsMoney(metric.expression, byAlias, moneyMetrics, inside);
-}
-
-function expressionIsMoney(
-  node: AnalysisDerivedExpression | undefined,
-  byAlias: ReadonlyMap<string, AnalysisMetric>,
-  moneyMetrics: ReadonlySet<string>,
-  seen: ReadonlySet<string>,
-): boolean {
-  if (!node || typeof node !== 'object') return false;
-  if (node.type === DerivedExpressionTypes.METRIC_REF) {
-    const operand = byAlias.get(node.metric);
-    if (!operand || seen.has(node.metric)) return false;
-    return isMoneyExpression(operand, byAlias, moneyMetrics, seen);
-  }
-  if (node.type !== DerivedExpressionTypes.BINARY) return false;
-  const left = expressionIsMoney(node.left, byAlias, moneyMetrics, seen);
-  const right = expressionIsMoney(node.right, byAlias, moneyMetrics, seen);
-  if (!left && !right) return false;
-  if (node.operator === AggregationExpressionOperators.DIVIDE && left && right)
-    return false;
-  return true;
+  const readings = [...left.readings, ...right.readings];
+  return { kind: 'amount', ...power, reading, readings };
 }
 
 /**
@@ -413,21 +377,45 @@ export function currenciesAcross(
 }
 
 /**
- * The one currency `metric`'s amount on `row` is in — following its
- * expression for a derived metric (D532 ③) — or none: a pure number, several
- * currencies, or none anybody could read. What compares two amounts read off
- * different rows or metrics (a funnel's stages, a card's delta) asks it of
- * each.
+ * The one currency `metric`'s number on `row` is in, however many times over
+ * — following its expression for a derived metric (D532 ③) — or none: a pure
+ * number, several currencies, or none anybody could read. What compares two
+ * numbers read off different rows or metrics (a funnel's stages, a card's
+ * delta, marks on one scale) asks it of each: a variance of dollars and one
+ * of yen are no more alike than the amounts are.
+ */
+export function heldCurrency(
+  metric: string,
+  config: Pick<AnalysisViewConfig, 'metrics'>,
+  row: RecordData | undefined,
+): string | undefined {
+  return codeOn(metric, config, row, () => true);
+}
+
+/**
+ * The currency `metric`'s number on `row` is an amount in, so that it may be
+ * written in it: `heldCurrency`, and once over (`isAmount`).
  */
 export function amountCurrency(
   metric: string,
   config: Pick<AnalysisViewConfig, 'metrics'>,
   row: RecordData | undefined,
 ): string | undefined {
+  return codeOn(metric, config, row, isAmount);
+}
+
+function codeOn(
+  metric: string,
+  config: Pick<AnalysisViewConfig, 'metrics'>,
+  row: RecordData | undefined,
+  admits: (power: CurrencyPower) => boolean,
+): string | undefined {
   const byAlias = new Map(config.metrics.map(entry => [entry.alias, entry]));
   const entry = byAlias.get(metric);
-  const reading = entry && metricCurrencyReading(entry, byAlias, row);
-  return reading?.type === 'one' ? reading.code : undefined;
+  const unit = entry && metricUnit(entry, byAlias, row, new Set());
+  return unit?.kind === 'amount' && unit.reading?.type === 'one' && admits(unit)
+    ? unit.reading.code
+    : undefined;
 }
 
 /**

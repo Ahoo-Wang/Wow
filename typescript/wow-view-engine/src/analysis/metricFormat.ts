@@ -29,10 +29,19 @@ import {
   AggregationFunctions,
   AggregationMetricTypes,
   DateDiffUnits,
-  DerivedExpressionTypes,
 } from '../model/index.js';
-import { metricsMoney } from './derivedMoney.js';
-import { isCrossed, PLAIN } from './formulaMoney.js';
+import {
+  inFixedCurrency,
+  metricsMoney,
+  usesOfDerived,
+} from './derivedMoney.js';
+import {
+  amountIn,
+  currenciesIn,
+  isCrossed,
+  PLAIN,
+  type Uses,
+} from './formulaMoney.js';
 
 /**
  * Which summary a metric is, in one token.
@@ -141,44 +150,31 @@ function derivedNumberFormat(
   }
 }
 
-type FormatUnit =
-  { kind: 'pure' } | { kind: 'currency'; code: string } | { kind: 'mixed' };
-
 /**
- * The currency a derived expression's value is in (D532 ③, #8024): amounts
- * in one currency added or subtracted, or scaled by a pure number, keep that
- * currency; two amounts in one currency divided yield a pure number (no
- * currency); differing currencies or none yield nothing. `formatOf` answers an
- * operand metric's own format by alias.
+ * The fixed currency a derived expression's value is an amount in (D532 ③,
+ * #8024), by the arithmetic every metric's currency follows (`usesOfDerived`):
+ * amounts in one currency added or subtracted, or scaled by a pure number,
+ * keep that currency; two of them divided yield a pure number and two
+ * multiplied a square, neither in any currency; differing currencies or none
+ * yield nothing. An operand is in the currency its own format says
+ * (`formatOf`, by alias), else in the one it is computed in (`moneyOf`), which
+ * also says how many times over it is in it.
  */
 export function derivedOperandFormat(
   expression: AnalysisDerivedExpression | undefined,
   formatOf: (alias: string) => NumberFormat | undefined,
+  moneyOf: (alias: string) => Uses | undefined = () => undefined,
 ): NumberFormat | undefined {
-  const walk = (node: AnalysisDerivedExpression | undefined): FormatUnit => {
-    if (!node || typeof node !== 'object') return { kind: 'pure' };
-    if (node.type === DerivedExpressionTypes.METRIC_REF) {
-      const format = formatOf(node.metric);
-      return format?.style === 'currency' && format.currency
-        ? { kind: 'currency', code: format.currency.toUpperCase() }
-        : { kind: 'pure' };
-    }
-    if (node.type !== DerivedExpressionTypes.BINARY) return { kind: 'pure' };
-    const left = walk(node.left);
-    const right = walk(node.right);
-    if (left.kind === 'mixed' || right.kind === 'mixed')
-      return { kind: 'mixed' };
-    if (left.kind === 'pure') return right;
-    if (right.kind === 'pure') return left;
-    if (left.code !== right.code) return { kind: 'mixed' };
-    return node.operator === AggregationExpressionOperators.DIVIDE
-      ? { kind: 'pure' }
-      : left;
-  };
-  const unit = walk(expression);
-  return unit.kind === 'currency'
-    ? { style: 'currency', currency: unit.code }
-    : undefined;
+  const currency = inFixedCurrency(
+    usesOfDerived(expression, alias => {
+      const known = moneyOf(alias) ?? PLAIN;
+      const format = formatOf(alias);
+      if (format?.style !== 'currency' || !format.currency) return known;
+      const [power] = currenciesIn(known);
+      return amountIn(format.currency.toUpperCase(), true, power);
+    }),
+  );
+  return currency === undefined ? undefined : { style: 'currency', currency };
 }
 
 /**
@@ -207,8 +203,10 @@ export function metricFormats(
           ? {
               numberFormat: isCrossed(money.get(metric.alias) ?? PLAIN)
                 ? undefined
-                : derivedOperandFormat(metric.expression, alias =>
-                    formats.get(alias),
+                : derivedOperandFormat(
+                    metric.expression,
+                    alias => formats.get(alias),
+                    alias => money.get(alias),
                   ),
             }
           : metric.type === AggregationMetricTypes.NUMERIC ||

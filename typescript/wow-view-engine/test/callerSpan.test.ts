@@ -278,6 +278,40 @@ describe.each([
     engine.dispose();
   });
 
+  it.each([
+    ['a signal of the reader’s own', new AbortController().signal],
+    ['none', undefined],
+  ])(
+    'leaves a file at once though the source ignores its signal, given %s',
+    async (_what, signal) => {
+      const { engine, view, late, onError } = await opened();
+      const onProgress = vi.fn();
+      const exporting = view
+        .exportRows({ onProgress, signal })
+        .catch((error: unknown) => error);
+      await nextTask();
+      end(engine, view);
+      // The source has not answered, and may never.
+      expect(isExportCancelledError(await exporting)).toBe(true);
+      late.resolve(ONE);
+      await nextTask();
+      expect(onProgress).not.toHaveBeenCalled();
+      expect(onError).not.toHaveBeenCalled();
+      engine.dispose();
+    },
+  );
+
+  it('reports no failure of a source that goes down after a file was left', async () => {
+    const { engine, view, late, onError } = await opened();
+    const exporting = view.exportRows().catch((error: unknown) => error);
+    end(engine, view);
+    expect(isExportCancelledError(await exporting)).toBe(true);
+    late.reject(new Error('down'));
+    await nextTask();
+    expect(onError).not.toHaveBeenCalled();
+    engine.dispose();
+  });
+
   it('gives no record, says nothing of it, and reports no failure', async () => {
     const { engine, view, late, onError } = await opened();
     const onFreshness = vi.fn();

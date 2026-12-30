@@ -293,15 +293,15 @@ export function analysisCellValue(row: RecordData, alias: string): unknown {
 /**
  * `row` without `aliases`, with the nulls the projection wrote in it still
  * marked (`PROJECTED_NULLS`): a copy that loses the marks reads a sum out
- * of the question's dates as a bucket the source answered empty.
+ * of the question's dates as a bucket the source answered empty. What a row
+ * carries under no alias (`powerOn`) is copied with it.
  */
 export function withoutAliases(
   row: RecordData,
   aliases: readonly string[],
 ): RecordData {
-  const kept = Object.fromEntries(
-    Object.entries(row).filter(([alias]) => !aliases.includes(alias)),
-  );
+  const kept: RecordData = { ...row };
+  for (const alias of aliases) delete kept[alias];
   const marked = PROJECTED_NULLS.get(row);
   if (marked) PROJECTED_NULLS.set(kept, marked);
   return kept;

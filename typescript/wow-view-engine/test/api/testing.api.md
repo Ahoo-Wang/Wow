@@ -795,6 +795,8 @@ interface DefinitionDescribed {
 interface DefinitionNarrowing {
     // (undocumented)
     findings: readonly Issue[];
+    nonNull?: readonly string[];
+    presenceDenied?: readonly string[];
     renamed?: Readonly<Record<string, string>>;
     version: string;
     withheld?: readonly string[];

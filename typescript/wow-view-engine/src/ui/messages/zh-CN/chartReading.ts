@@ -94,6 +94,10 @@ export const chartReadingZhCN = {
     '共 {count} 期，从 {first} 到 {last}，{trend}；最高 {high} {highValue}，最低 {low} {lowValue}。',
   'label.chart.sentence.time-one':
     '共 1 期，从 {first} 到 {last}，{trend}；最高 {high} {highValue}，最低 {low} {lowValue}。',
+  'label.chart.sentence.time-no-trend':
+    '共 {count} 期，从 {first} 到 {last}；最高 {high} {highValue}，最低 {low} {lowValue}。',
+  'label.chart.sentence.time-no-trend-one':
+    '共 1 期，从 {first} 到 {last}；最高 {high} {highValue}，最低 {low} {lowValue}。',
   'label.chart.sentence.up': '总体上升',
   'label.chart.sentence.down': '总体下降',
   'label.chart.sentence.flat': '总体持平',

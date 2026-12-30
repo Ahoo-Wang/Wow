@@ -28,12 +28,20 @@ export interface ScatterPointCurrency {
   size?: string;
 }
 
-/** Per-datum currency tables kept beside shaped `ChartData` (#8019). */
+/**
+ * Per-datum currency tables kept beside shaped `ChartData` (#8019). A datum's
+ * code is the currency it is written in (`amountCurrency`); whether marks on
+ * one scale are `mixed` is asked of the currencies their numbers are in,
+ * however many times over (`heldCurrency`): a square of dollars beside one of
+ * yen has no code and is no more alike.
+ */
 export type ChartCurrencyMap =
   | {
       type: 'cartesian';
       /** Keyed by `series.key`, aligned with `CartesianData.points`. */
       bySeries: ReadonlyMap<string, readonly (string | undefined)[]>;
+      /** As `bySeries`, what each number is in: `mixed` of the series drawn. */
+      heldBySeries: ReadonlyMap<string, readonly (string | undefined)[]>;
     }
   | {
       type: 'heatmap';
@@ -202,7 +210,7 @@ export function hasMixedChartCurrencies(data: ChartData): boolean {
   if (data.type !== 'cartesian') return false;
   const byMetric = new Map<string, Set<string>>();
   for (const entry of data.series) {
-    const codes = map.bySeries.get(entry.key);
+    const codes = map.heldBySeries.get(entry.key);
     if (!codes) continue;
     let seen = byMetric.get(entry.metric);
     if (!seen) {

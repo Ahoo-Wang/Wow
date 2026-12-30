@@ -20,14 +20,100 @@ import {
   type AnalysisMetric,
   type DataViewDefinition,
   type FieldDefinition,
-  type FilterOperatorName,
   AggregationExpressionOperators,
   AggregationExpressionTypes,
+  AggregationFunctions,
   AggregationMetricTypes,
-  FilterOperators,
 } from '../model/index.js';
 import type { AnalysisScope } from './capability.js';
 import { allowsMetricFilterField } from './metricFilterField.js';
+
+/**
+ * How many times over a number is in a currency: 1 for an amount, 2 for an
+ * amount times an amount or a variance of amounts, −1 for a count per amount.
+ * The lowest and the highest of its terms, which differ in a sum of unlike
+ * ones, such as an amount plus its square. Only a number whose every term is
+ * at 1 (`isAmount`) is written in the currency; at any other power it still
+ * adds and compares with its like in one currency alone.
+ */
+export interface CurrencyPower {
+  readonly low: number;
+  readonly high: number;
+}
+
+/** An amount: once over, every term alike. */
+export const ONCE: CurrencyPower = { low: 1, high: 1 };
+
+/** In no currency, or in no one of them. */
+export const NEVER: CurrencyPower = { low: 0, high: 0 };
+
+/** Whether a number is an amount: once over in its currency, and no more. */
+export function isAmount({ low, high }: CurrencyPower): boolean {
+  return low === 1 && high === 1;
+}
+
+/**
+ * The power of a currency on both sides once `operator` puts them together:
+ * a product adds them, a quotient takes them away, a sum has the terms of both.
+ */
+export function powerAfter(
+  operator: AggregationExpressionOperatorName,
+  left: CurrencyPower,
+  right: CurrencyPower,
+): CurrencyPower {
+  switch (operator) {
+    case AggregationExpressionOperators.MULTIPLY:
+      return { low: left.low + right.low, high: left.high + right.high };
+    case AggregationExpressionOperators.DIVIDE:
+      return { low: left.low - right.high, high: left.high - right.low };
+    default:
+      return {
+        low: Math.min(left.low, right.low),
+        high: Math.max(left.high, right.high),
+      };
+  }
+}
+
+/** Whether a metric's number is in the square of the unit it reads. */
+function isSquared(metric: AnalysisMetric): boolean {
+  return (
+    metric.type === AggregationMetricTypes.NUMERIC &&
+    metric.function === AggregationFunctions.VARIANCE
+  );
+}
+
+/**
+ * How many times over a metric that is in a currency is in it, as far as it
+ * says without its fields: once, a variance twice. A product or a quotient of
+ * two fields is not to be told, since either may be a plain quantity: it has
+ * every power it may be in, so it is neither written as an amount nor
+ * cancelled by one.
+ */
+export function powerAlone(metric: AnalysisMetric): CurrencyPower {
+  const { low, high } = powersOf(measuredBy(metric));
+  // Being in a currency at all, it is in it no zero times.
+  const power =
+    low === 0 && high === 0
+      ? ONCE
+      : { low: low === 0 ? 1 : low, high: high === 0 ? -1 : high };
+  return isSquared(metric)
+    ? powerAfter(AggregationExpressionOperators.MULTIPLY, power, power)
+    : power;
+}
+
+/** The powers a formula may be in, each of its fields being money or not. */
+function powersOf(expression: AnalysisExpression | undefined): CurrencyPower {
+  if (!expression || typeof expression !== 'object') return NEVER;
+  if (expression.type === AggregationExpressionTypes.FIELD)
+    return { low: 0, high: 1 };
+  return expression.type === AggregationExpressionTypes.BINARY
+    ? powerAfter(
+        expression.operator,
+        powersOf(expression.left),
+        powersOf(expression.right),
+      )
+    : NEVER;
+}
 
 /**
  * What a metric's number has to do with money whose currency each record
@@ -35,7 +121,7 @@ import { allowsMetricFilterField } from './metricFilterField.js';
  * 「单价」 is, and adding it up over records in several currencies adds
  * unlike amounts just the same.
  */
-export interface RowMoney {
+export interface RowMoney extends CurrencyPower {
   /**
    * Every field the number is computed from, as the config spells a field:
    * a record that lacks one of them adds nothing to the metric.
@@ -46,27 +132,19 @@ export interface RowMoney {
   /** The fixed currencies it is computed with beside them, by ISO 4217 code. */
   readonly fixed: readonly string[];
   /**
-   * How many times over it is in its one currency: 1 for an amount, 2 for
-   * an amount times an amount, −1 for a count per amount. Only at 1 is it
-   * written in that currency. A sum of terms that differ in it (an amount
-   * plus its square) is never at 1, and `crossed` money is in none: 0.
-   */
-  readonly power: number;
-  /**
    * Whether one record's own number already combines different currencies —
    * two currency fields, one and a fixed currency, or two fixed ones (then
-   * `currencies` is empty) — so no grouping separates them.
+   * `currencies` is empty) — so no grouping separates them. It is in no one
+   * of them, so its power is 0.
    */
   readonly crossed: boolean;
 }
 
 /** One currency in a value, with the powers its terms hold it in. */
-export interface CurrencyUse {
+export interface CurrencyUse extends CurrencyPower {
   /** The currency field, or the code of a fixed currency. */
   readonly name: string;
   readonly fixed: boolean;
-  readonly low: number;
-  readonly high: number;
 }
 
 /** The currencies an expression's value is in, by currency. */
@@ -97,7 +175,7 @@ export type MoneyFieldOf = (
  * powers of a currency and a quotient takes them away; a sum keeps the
  * currency of its terms, a plain number beside an amount counting as an
  * amount in the same one. Terms in different currencies are `crossed`, and
- * so is whatever ends up in two.
+ * so is whatever ends up in two. A variance is in the square of its formula.
  */
 export function rowMoneyOf(
   metric: AnalysisMetric,
@@ -109,12 +187,13 @@ export function rowMoneyOf(
   const currencies = all.filter(one => !one.fixed).map(one => one.name);
   const crossed = isCrossed(uses);
   if (currencies.length === 0 && !crossed) return null;
-  const [{ low, high }] = all;
+  const { low, high } = crossed ? NEVER : all[0];
   return {
     operands: [...operands],
     currencies,
     fixed: all.filter(one => one.fixed).map(one => one.name),
-    power: crossed ? 0 : high === 1 ? low : high,
+    low,
+    high,
     crossed,
   };
 }
@@ -132,34 +211,39 @@ export interface MissingCurrencyCheck {
  * `null` where the source cannot: they are counted by a metric with a
  * condition of its own, on the currency field and the operands.
  *
- * A source offers `IS_NULL` and `IS_NOT_NULL` only on a field that may be
- * empty, and refuses a query that asks them of another, such as a `NOT NULL`
- * column. So a currency that is never empty needs no count, and an operand
- * that never is, no condition. A currency field that offers no operator at
- * all takes no condition, which says nothing of whether it may be empty. A
- * source that hides the groups of few records (`hidesGroups`) judges the
- * records behind every metric's condition, and would hide each group whose
- * amounts all have a currency.
+ * Whether a field may be empty is the source's to say, and it says it of the
+ * path (`DefinitionNarrowing.nonNull`), not by the operators it offers there.
+ * A field without `IS_NULL` may well be empty: a host cuts `operators` to
+ * keep a filter menu short, and a source that turns its expensive operators
+ * off drops the check from every field. So only a currency the source holds
+ * in every record needs no count, and only such an operand no condition,
+ * which a `NOT NULL` column would refuse the whole query for. Any other may
+ * be empty, every field of a source that describes nothing included.
+ *
+ * The count cannot be asked where one of those fields takes no check for null
+ * (`DefinitionNarrowing.presenceDenied`) or no condition of a metric's own.
+ * Nor can it of a source that hides the groups of few records
+ * (`hidesGroups`): that one judges the records behind every metric's
+ * condition, and would hide each group whose amounts all have a currency.
+ *
+ * `money` names each field by its full path, an element's as well, which is
+ * how `scope` and the narrowing's lists name it too.
  */
 export function missingCurrencyCheck(
   definition: DataViewDefinition,
   scope: Pick<AnalysisScope, 'aggregations' | 'fields'>,
   { operands, currencies: [currency] }: RowMoney,
 ): MissingCurrencyCheck | null {
-  const operatorsOf = (name: string) => scope.fields.get(name)?.operators;
-  // Left out, a field takes its kind's operators, these two among them.
-  const offers = (name: string, operator: FilterOperatorName) =>
-    operatorsOf(name)?.includes(operator) ?? true;
-  if (operatorsOf(currency)?.length === 0) return null;
-  if (!offers(currency, FilterOperators.IS_NULL))
+  const { analysis, narrowing } = definition;
+  const nonNull = new Set(narrowing?.nonNull);
+  if (nonNull.has(currency))
     return { checkMissing: false, nullableOperands: [] };
-  const { analysis } = definition;
   if (analysis?.count !== true || analysis.hidesGroups === true) return null;
-  const nullableOperands = operands.filter(name =>
-    offers(name, FilterOperators.IS_NOT_NULL),
-  );
-  return [currency, ...nullableOperands].every(name =>
-    allowsMetricFilterField(definition, scope, name),
+  const denied = new Set(narrowing?.presenceDenied);
+  const nullableOperands = operands.filter(name => !nonNull.has(name));
+  return [currency, ...nullableOperands].every(
+    name =>
+      !denied.has(name) && allowsMetricFilterField(definition, scope, name),
   )
     ? { checkMissing: true, nullableOperands }
     : null;
@@ -176,7 +260,10 @@ export function usesOfMetric(
   fieldOf: MoneyFieldOf,
   operands: Set<string> = new Set(),
 ): Uses {
-  return usesOf(measuredBy(metric), fieldOf, operands);
+  const uses = usesOf(measuredBy(metric), fieldOf, operands);
+  return isSquared(metric)
+    ? combined(AggregationExpressionOperators.MULTIPLY, uses, uses)
+    : uses;
 }
 
 /** The currencies of a value, each once, those a sum mixed first. */
@@ -189,7 +276,10 @@ export function isCrossed({ held, mixed }: Uses): boolean {
   return mixed.size > 0 || held.size > 1;
 }
 
-/** What a metric reads per record, where its value is in that number's unit. */
+/**
+ * What a metric reads per record, where its value is in that number's unit or
+ * in its square (`isSquared`).
+ */
 function measuredBy(metric: AnalysisMetric): AnalysisExpression | undefined {
   if (isValueMetric(metric))
     return { type: AggregationExpressionTypes.FIELD, field: metric.field };
@@ -234,14 +324,10 @@ export function combined(
   left: Uses,
   right: Uses,
 ): Uses {
-  switch (operator) {
-    case AggregationExpressionOperators.MULTIPLY:
-      return scaled(left, right, 1);
-    case AggregationExpressionOperators.DIVIDE:
-      return scaled(left, right, -1);
-    default:
-      return summed(left, right);
-  }
+  return operator === AggregationExpressionOperators.MULTIPLY ||
+    operator === AggregationExpressionOperators.DIVIDE
+    ? scaled(operator, left, right)
+    : summed(operator, left, right);
 }
 
 function usesOfField(name: string, field: ReturnType<MoneyFieldOf>): Uses {
@@ -258,20 +344,22 @@ function usesOfField(name: string, field: ReturnType<MoneyFieldOf>): Uses {
 export function amountIn(
   name: string,
   fixed: boolean,
-  { low, high }: Pick<CurrencyUse, 'low' | 'high'> = { low: 1, high: 1 },
+  { low, high }: CurrencyPower = ONCE,
 ): Uses {
   const use: CurrencyUse = { name, fixed, low, high };
   // A field may be named as a code is, so the two are told apart.
   return { held: new Map([[`${fixed ? '=' : ''}${name}`, use]]), mixed: NONE };
 }
 
-/** `left × right` (`sign` 1) or `left ÷ right` (−1): powers add up, or cancel. */
-function scaled(left: Uses, right: Uses, sign: 1 | -1): Uses {
+/** `left × right` or `left ÷ right`: powers add up, or cancel. */
+function scaled(
+  operator: AggregationExpressionOperatorName,
+  left: Uses,
+  right: Uses,
+): Uses {
   const held = new Map(left.held);
   for (const [key, use] of right.held) {
-    const at = held.get(key);
-    const low = (at?.low ?? 0) + (sign === 1 ? use.low : -use.high);
-    const high = (at?.high ?? 0) + (sign === 1 ? use.high : -use.low);
+    const { low, high } = powerAfter(operator, held.get(key) ?? NEVER, use);
     if (low === 0 && high === 0) held.delete(key);
     else held.set(key, { ...use, low, high });
   }
@@ -279,19 +367,20 @@ function scaled(left: Uses, right: Uses, sign: 1 | -1): Uses {
 }
 
 /** `left + right` or `left − right`: one currency stays, two are mixed. */
-function summed(left: Uses, right: Uses): Uses {
+function summed(
+  operator: AggregationExpressionOperatorName,
+  left: Uses,
+  right: Uses,
+): Uses {
   const mixed = new Map([...left.mixed, ...right.mixed]);
   if (left.held.size === 0) return { held: right.held, mixed };
   if (right.held.size === 0) return { held: left.held, mixed };
   const held = new Map(left.held);
-  for (const [key, use] of right.held) {
-    const at = held.get(key) ?? use;
+  for (const [key, use] of right.held)
     held.set(key, {
       ...use,
-      low: Math.min(at.low, use.low),
-      high: Math.max(at.high, use.high),
+      ...powerAfter(operator, held.get(key) ?? use, use),
     });
-  }
   const alike = held.size === left.held.size && held.size === right.held.size;
   if (!alike) for (const [key, use] of held) mixed.set(key, use);
   return { held, mixed };

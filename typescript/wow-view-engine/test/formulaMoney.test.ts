@@ -21,6 +21,7 @@ import {
   FilterOperator,
   aggregation,
   filter,
+  type FieldDescriptor,
 } from '@ahoo-wang/wow-client/dsl';
 import {
   builtinFieldKindRegistry,
@@ -38,8 +39,10 @@ import {
   currencyCompanions,
   currencyIssues,
 } from '../src/analysis/currency.js';
+import { narrowDefinition } from '../src/capabilities/index.js';
 import { analysisConfig, ordersDefinition } from './fixtures.js';
 import { analysisContext } from './fixtures/analysis.js';
+import { describedField, ordersDescriptor } from './fixtures/descriptor.js';
 
 function multiCurrencyDefinition(): DataViewDefinition {
   const base = ordersDefinition();
@@ -274,32 +277,33 @@ describe('formula money expressions in currency checking (BI-02)', () => {
 });
 
 /**
- * What a source offers on the fields of money decides which companions it can
+ * What a source says of the fields of money decides which companions it can
  * be asked: PostgreSQL and ClickHouse refuse the whole query when a condition
  * tests a `NOT NULL` column for null, and a source that hides the groups of
- * few records drops each group a counted condition holds too few of.
+ * few records drops each group a counted condition holds too few of. What a
+ * field's `operators` offer a reader decides none of it.
  */
 describe('the companions a source can answer', () => {
-  const NULLABLE = [
-    FilterOperator.EQ,
-    FilterOperator.IS_NULL,
-    FilterOperator.IS_NOT_NULL,
-  ];
-  const NOT_NULL = [FilterOperator.EQ, FilterOperator.GT, FilterOperator.LT];
-
-  /** The definition above, as a source with these offers narrows it. */
+  /** The definition above, as a source that says this of it narrows it. */
   function offering({
     operators = {},
+    nonNull = [],
+    presenceDenied = [],
     outOfFilters = [],
     ...policy
   }: {
     operators?: Record<string, FilterOperator[]>;
+    /** Fields that hold a value in every record. */
+    nonNull?: string[];
+    /** Fields that may be empty and take no check for it. */
+    presenceDenied?: string[];
     /** Fields that no metric's condition may name. */
     outOfFilters?: string[];
   } & Partial<AnalysisCapability>): DataViewDefinition {
     const base = multiCurrencyDefinition();
     return {
       ...base,
+      narrowing: { version: 'v1', findings: [], nonNull, presenceDenied },
       fields: base.fields.map(entry =>
         entry.name in operators
           ? { ...entry, operators: operators[entry.name] }
@@ -375,7 +379,7 @@ describe('the companions a source can answer', () => {
 
   it('tests no operand for null that never is', () => {
     const def = offering({
-      operators: { price: NULLABLE, currency: NULLABLE, qty: NOT_NULL },
+      nonNull: ['qty'],
       // The condition does not name it, so whether it might is not asked.
       outOfFilters: ['qty'],
     });
@@ -390,7 +394,7 @@ describe('the companions a source can answer', () => {
   });
 
   it('tests the currency alone where no operand can be null', () => {
-    const def = offering({ operators: { price: NOT_NULL, qty: NOT_NULL } });
+    const def = offering({ nonNull: ['price', 'qty'] });
     expect(missingOf(def, FORMULA)).toEqual(
       aggregation.count('m__currencyMissing', {
         filter: filter.isNull('currency'),
@@ -420,7 +424,7 @@ describe('the companions a source can answer', () => {
     (_, metric) => {
       // Nor does it need a count, or a condition on the currency.
       const def = offering({
-        operators: { currency: NOT_NULL },
+        nonNull: ['currency'],
         outOfFilters: ['currency'],
         count: false,
       });
@@ -457,7 +461,7 @@ describe('the companions a source can answer', () => {
     'of %i metrics, takes two for a currency that is never null and three for one that may be',
     (maxMetrics, told, unchecked) => {
       const def = offering({
-        operators: { currency: NOT_NULL },
+        nonNull: ['currency'],
         limits: { maxMetrics },
       });
       const config = over(FORMULA, sum('cost', field('foreignCost')));
@@ -477,30 +481,118 @@ describe('the companions a source can answer', () => {
     (_, metric) => {
       expectUnchecked(offering({ outOfFilters: ['currency'] }), metric);
       expectUnchecked(offering({ outOfFilters: ['price'] }), metric);
-      // No operator at all does not say that every record holds one.
-      expectUnchecked(offering({ operators: { currency: [] } }), metric);
+      expectUnchecked(offering({ presenceDenied: ['currency'] }), metric);
+      expectUnchecked(offering({ presenceDenied: ['price'] }), metric);
     },
   );
 
   it('leaves a formula unchecked over any one such operand', () => {
     expectUnchecked(offering({ outOfFilters: ['qty'] }), FORMULA);
+    expectUnchecked(offering({ presenceDenied: ['qty'] }), FORMULA);
   });
 
   it.each(KINDS)(
     'counts no missing currency beside %s over a source that hides small groups',
     (_, metric) => {
-      const hiding = (currency?: FilterOperator[]) =>
-        offering({
-          hidesGroups: true,
-          operators: currency ? { currency } : {},
-        });
+      const hiding = (...nonNull: string[]) =>
+        offering({ hidesGroups: true, nonNull });
       expectUnchecked(hiding(), metric);
-      expectUnchecked(hiding(NULLABLE), metric);
-      expect(aliases(hiding(NOT_NULL), over(metric))).toEqual([
+      expectUnchecked(hiding('price', 'qty'), metric);
+      expect(aliases(hiding('currency'), over(metric))).toEqual([
         'm',
         'm__currencies',
         'm__currency',
       ]);
+    },
+  );
+
+  /** The definition as a host writes it, `currency` offering `operators`. */
+  const hosted = (operators?: FilterOperator[]) =>
+    offering({ operators: operators ? { currency: operators } : {} });
+  /** It over a source that takes `operators`, but as `fields` say. */
+  function narrowed(
+    def: DataViewDefinition,
+    operators: FilterOperator[],
+    fields: Record<string, Partial<FieldDescriptor>> = {},
+  ): DataViewDefinition {
+    const descriptor = ordersDescriptor({
+      fields: def.fields.map(({ name }) =>
+        describedField(name, { filter: { operators }, ...fields[name] }),
+      ),
+    });
+    return narrowDefinition(def, descriptor, builtinFieldKindRegistry)
+      .definition;
+  }
+  const CHEAP = [FilterOperator.EQ, FilterOperator.IN];
+  const EVERY = [...CHEAP, FilterOperator.IS_NULL, FilterOperator.IS_NOT_NULL];
+  const NOT_NULL = { nullable: false, filter: { operators: CHEAP } };
+  const TWO = ['m', 'm__currencies', 'm__currency'];
+
+  it.each(KINDS)(
+    'leaves %s unchecked over a source with its expensive operators off',
+    (_, metric) => {
+      const def = narrowed(hosted(), CHEAP);
+      expectUnchecked(def, metric);
+      // 100 dollars and 50 in no currency are not 「$150.00」.
+      const view = projectAnalysis(def, over(metric), [{ m: 150 }]);
+      const column = view.columns.find(one => one.alias === 'm')!;
+      expect(column.numberFormat?.currency).toBeUndefined();
+      expect(rowCurrency(view.rows[0]!, column)).toBeUndefined();
+    },
+  );
+
+  it.each(
+    [CHEAP, []].flatMap(menu =>
+      KINDS.flatMap(([kind, metric]) => [
+        { kind, menu, by: 'nothing', def: hosted(menu), metric },
+        { kind, menu, by: 'all', def: narrowed(hosted(menu), EVERY), metric },
+      ]),
+    ),
+  )(
+    'checks $kind whose currency the host offers $menu on, narrowed to $by',
+    ({ def, metric }) => {
+      expect(aliases(def, over(metric))).toEqual([
+        ...TWO,
+        'm__currencyMissing',
+      ]);
+      const row = (m: number, count: number, missing: number) => ({
+        m,
+        m__currencies: count,
+        m__currency: 'USD',
+        m__currencyMissing: missing,
+      });
+      // Dollars and 50 in no currency, dollars and yen, dollars alone.
+      const rows = [row(150, 1, 1), row(1100, 2, 0), row(100, 1, 0)];
+      const view = projectAnalysis(def, over(metric), rows);
+      const column = view.columns.find(one => one.alias === 'm')!;
+      expect(
+        view.rows.map(one => [one.m, rowCurrency(one, column)?.type]),
+      ).toEqual([
+        [150, undefined],
+        [null, 'mixed'],
+        [100, 'one'],
+      ]);
+      expect(column.numberFormat?.currency).toBeUndefined();
+    },
+  );
+
+  it('names in the count only what a NOT NULL column lets it', () => {
+    const def = narrowed(hosted(), EVERY, { qty: NOT_NULL });
+    expect(missingOf(def, FORMULA)).toEqual(
+      aggregation.count('m__currencyMissing', {
+        filter: filter.and([
+          filter.isNotNull('price'),
+          filter.isNull('currency'),
+        ]),
+      }),
+    );
+  });
+
+  it.each(KINDS)(
+    'counts none beside %s where the source holds one in every record',
+    (_, metric) => {
+      const def = narrowed(hosted(), CHEAP, { currency: NOT_NULL });
+      expect(aliases(def, over(metric))).toEqual(TWO);
     },
   );
 });

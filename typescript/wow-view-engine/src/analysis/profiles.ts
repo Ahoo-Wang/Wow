@@ -24,7 +24,7 @@ import {
   registerChartCurrencies,
 } from './chartCurrencies.js';
 import { measuredRows, rowReader } from './chartRows.js';
-import { amountCurrency } from './currency.js';
+import { amountCurrency, heldCurrency } from './currency.js';
 import { forwardInTime, timeGroup } from './timeAxis.js';
 
 /**
@@ -98,6 +98,12 @@ export function profileAxes(
   return named;
 }
 
+/** Per profile and metric: the code it is written in, and what it is in. */
+interface ProfileCurrencies {
+  written: (string | undefined)[][];
+  held: (string | undefined)[][];
+}
+
 /**
  * The profiles of the rows: each group's numbers on the spec's metrics,
  * a group over time earliest first as every time axis runs, any other in
@@ -113,7 +119,7 @@ function profilesOf(
   limit?: number,
 ): {
   profiles: ChartProfile[];
-  currencies: (string | undefined)[][];
+  currencies: ProfileCurrencies;
   omitted: number;
 } {
   const { drawn, omitted } = measuredRows(
@@ -125,29 +131,31 @@ function profilesOf(
   const ordered = timeGroup(config, spec.category)
     ? forwardInTime(kept, entry => entry.row[spec.category])
     : kept;
+  const codes = (codeOf: typeof heldCurrency) =>
+    ordered.map(({ row }) =>
+      spec.metrics.map(metric => codeOf(metric, config, row)),
+    );
   return {
     profiles: ordered.map(({ row, values }) => ({
       group: row[spec.category],
       values,
     })),
-    currencies: ordered.map(({ row }) =>
-      spec.metrics.map(metric => amountCurrency(metric, config, row)),
-    ),
+    currencies: { written: codes(amountCurrency), held: codes(heldCurrency) },
     omitted: omitted + (drawn.length - kept.length),
   };
 }
 
 function registerProfileCurrencies(
   data: RadarData | ParallelData,
-  currencies: readonly (readonly (string | undefined)[])[],
+  { written, held }: ProfileCurrencies,
 ): void {
-  if (!hasAnyCurrency(currencies.flat())) return;
+  if (!hasAnyCurrency(held.flat())) return;
   const mixed = data.metrics.some((_, at) =>
-    hasDistinctCurrencies(currencies.map(row => row[at])),
+    hasDistinctCurrencies(held.map(row => row[at])),
   );
   registerChartCurrencies(data, {
     type: 'profiles',
-    profiles: currencies,
+    profiles: written,
     mixed,
   });
 }

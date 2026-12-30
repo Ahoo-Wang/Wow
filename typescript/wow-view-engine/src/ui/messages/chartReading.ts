@@ -125,6 +125,12 @@ export const chartReadingMessages = {
     '{count} periods from {first} to {last}, {trend}; highest {high}, {highValue}; lowest {low}, {lowValue}.',
   'label.chart.sentence.time-one':
     '1 period from {first} to {last}, {trend}; highest {high}, {highValue}; lowest {low}, {lowValue}.',
+  // Split by values that overlap (a record of two tags is in two series):
+  // the series add up to no whole, so no way it went is said.
+  'label.chart.sentence.time-no-trend':
+    '{count} periods from {first} to {last}; highest {high}, {highValue}; lowest {low}, {lowValue}.',
+  'label.chart.sentence.time-no-trend-one':
+    '1 period from {first} to {last}; highest {high}, {highValue}; lowest {low}, {lowValue}.',
   'label.chart.sentence.up': 'rising overall',
   'label.chart.sentence.down': 'falling overall',
   'label.chart.sentence.flat': 'about level overall',

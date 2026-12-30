@@ -356,7 +356,7 @@ D20 屏 G。展开一个数组就是换掉计数单位：`订单 → 明细项` 
   - **总在相加的图不提供**：饼图、矩形树图、旭日图、树图、桑基图、瀑布图、河流图与带走势的指标卡（`addsUpItsGroups`）在图型网格里置灰，写 `chart.fit.overlapping-groups`；存着这种图的视图照跑，画成表格，旁边一条 `chart.as-table` 说原因，与别的「画不了这个形态」同一条路（`chartUnfit`）；
   - **看设置才相加的图，照跨币种的做法**（`overlapRefusals`，与 `shareRefusals` 合成 `viewRefusals`）：按这种维度拆分又堆叠（普通或百分比）的可加指标、按它分阶段的累计漏斗，画成表格并报 `chart.group.overlapping`。这里的可加也算派生指标（`isAdditiveSeries`）：由可加指标相加减，或乘、除一个固定的数得来的（利润 = 收入 − 成本），各组之和同样把一条记录数了几次；两个指标之比（客单价）与平均不算，照旧画。这是 **warning 而不是 error**：error 会让今天能打开的已存视图不再查询，而它的行都是对的。百分比堆叠与累计漏斗光看配置就知道，准入时也说；
   - **不并「其他」，不累计**：拆分超过八条时照画全部（`splitFoldable`）——整体减去最大的七条不是任何一组的数；两种累计线以 `not-additive` 说原因；直接调用 `shapeChart` 画饼图时也不并片、不写占比与合计（`PieData.overlapping`）；
-  - **照画的**：不堆叠的柱、线、点，热力图、雷达，以及沿着这种维度排、按别的维度堆叠的柱——每一摞只在一组之内。追问里的「按…拆分」选到列表字段时，直接换成比较各组的图（`splitBy`）。
+  - **照画的**：不堆叠的柱、线、点，热力图、雷达，以及沿着这种维度排、按别的维度堆叠的柱——每一摞只在一组之内。按这种维度拆分的时间图，读屏摘要句不说走向（`CartesianData.splitOverlapping`）：100 单各一个标签、下一期 90 单各两个标签，各条相加是 100 到 180，单数却在降。追问里的「按…拆分」选到列表字段时，直接换成比较各组的图（`splitBy`）。
   - 哪些维度重叠由定义答（`overlappingOf`：展开元素时元素里的列表与根上的列表都算，展开的那个元素本身不算），投影把它记在列上（`AnalysisColumnView.overlapping`），只有结果在手的读者照列读。（见 test/overlapCharts.test.tsx、test/overlappingGroups.test.ts、test/chartFamilies.test.ts「one rule, over groups that overlap」）
 - **瀑布图的整形**（`analysis/waterfall.ts` 的 `shapeWaterfall`）：从 0 起，每一行一步，记下这一步前后的累计；时间维度按时间升序，其余按结果行的顺序（即视图的排序——步骤的读序是分析师的）；**行里没有的那一期不补 0**，它不是一步，补一个 0 等于替查询说话。每一步都量到时，最后一根合计一律是画出来各步之和，所以图总是闭合的——行被「前 N 组」截断且合计行量到了整体时同样闭合在显示各步之和上，并由图上方说一句（`label.chart.waterfall.total-basis`）；只有某一步本身没量到时才改用合计行的整体（`totalWhole`，#7951）。**行里有、数没量到的一步**另有规矩，见下「没有量到的数不是一个数」。
 - **矩形树图的整形**（`analysis/treemap.ts` 的 `shapeTreemap`）：一行一块，每层按大到小排；两个维度时按外层取值（`seriesKey`，数字 1 与文本「1」分开）聚成块，块的数是里面各块之和。数不大于 0 的行没有面积，不画、记在 `omitted` 里，图上方说出个数，读屏表也只列画出来的块，表格布局照有全部行。
@@ -398,12 +398,13 @@ D20 屏 G。展开一个数组就是换掉计数单位：`订单 → 明细项` 
 | 聚合                                               | 读法                                           |
 | -------------------------------------------------- | ---------------------------------------------- |
 | `COUNT`、`DISTINCT_COUNT`                          | 整数，不带任何货币（数的是记录）               |
-| `AVG`、`STDDEV`、`VARIANCE`                        | 字段格式 + 两位小数（金额的平均仍是金额）      |
+| `AVG`、`STDDEV`                                    | 字段格式 + 两位小数（金额的平均仍是金额）      |
+| `VARIANCE`                                         | 两位小数的普通数（单位是平方，不带货币）       |
 | `SUM`                                              | 字段格式（金额的总和仍是金额）                 |
 | `MIN`、`MAX`、`PERCENTILE`、`FIRST`、`LAST`、`ANY` | 字段格式与字段自己的 `cell`／`options`         |
 | `DERIVED`                                          | 自己的 `format`（D38）；没写时两位小数的普通数 |
 
-**派生指标的读法**（D38，`DerivedFormat`）：`number`、`percent`、`currency` 三种，外加固定的小数位（0～`MAX_DERIVED_DECIMALS`，没写时百分比 1 位、其余 2 位）。百分比读的是**比值本身**——0.259 读「25.9%」，不先乘 100。金额没写币种时取操作数共有的那一个（GMV ÷ 订单数的币种是 GMV 的，订单数不带币种；`derivedOperandFormat`），操作数没有币种或有两种时准入报 `analysis.derived.currency-unknown`：猜出来的币种是错的数；按记录的币种旁边再加一个固定币种也是两种（`metricsMoney`，见 [capabilities.md 第 21 节](capabilities.md#21-数值语义的落地记录2026-09-25d50)）。形状不对报 `analysis.derived.format-invalid`，小数位越界报 `analysis.derived.decimals`，不是币种代码报 `analysis.derived.currency-invalid`。`format` 只是视图的，从不发给 Wow。声明了单位的派生指标按这个单位量（`metricMeasure` 写成 `value:<单位>`），所以两个百分比率在组合图里同一根轴。（见 test/derivedFormat.test.tsx）
+**派生指标的读法**（D38，`DerivedFormat`）：`number`、`percent`、`currency` 三种，外加固定的小数位（0～`MAX_DERIVED_DECIMALS`，没写时百分比 1 位、其余 2 位）。百分比读的是**比值本身**——0.259 读「25.9%」，不先乘 100。金额没写币种时取操作数共有的那一个（GMV ÷ 订单数的币种是 GMV 的，订单数不带币种；`derivedOperandFormat`），操作数没有币种、有两种，或算出来不是一次方的金额（「金额 × 金额」「100 ÷ 金额」）时准入报 `analysis.derived.currency-unknown`：猜出来的币种是错的数；按记录的币种旁边再加一个固定币种也是两种（`metricsMoney`，见 [capabilities.md 第 21 节](capabilities.md#21-数值语义的落地记录2026-09-25d50)）。形状不对报 `analysis.derived.format-invalid`，小数位越界报 `analysis.derived.decimals`，不是币种代码报 `analysis.derived.currency-invalid`。`format` 只是视图的，从不发给 Wow。声明了单位的派生指标按这个单位量（`metricMeasure` 写成 `value:<单位>`），所以两个百分比率在组合图里同一根轴。（见 test/derivedFormat.test.tsx）
 
 `projectAnalysis` 把结果写进 `AnalysisColumnView.numberFormat`，表格、合计行、坐标轴、提示与指标卡因此都按同一份格式打印；列另带 `fn`（这一列是哪一种汇总），供界面把表头拼成「〈字段〉的〈汇总方式〉」，同一字段的两个汇总方式于是是两个不同的表头。（见 test/analysisProject.test.ts「metricFormat」）
 

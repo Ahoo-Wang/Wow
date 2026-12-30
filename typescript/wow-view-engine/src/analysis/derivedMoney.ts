@@ -24,7 +24,9 @@
  * 人民币手续费」 is dollars. The projection knows the fields: it works such a
  * metric's currency out and writes it beside the metric, under the aliases a
  * companion has, for every table, chart, card and file to read as they read
- * the source's.
+ * the source's. Nor do the rows tell how many times over a number is in its
+ * currency, which only the fields do: the projection carries that on each row
+ * too (`powerOn`).
  */
 
 import {
@@ -44,9 +46,13 @@ import {
   amountIn,
   combined,
   currenciesIn,
+  isAmount,
   isCrossed,
+  ONCE,
   PLAIN,
+  powerAlone,
   usesOfMetric,
+  type CurrencyPower,
   type MoneyFieldOf,
   type Uses,
 } from './formulaMoney.js';
@@ -70,24 +76,25 @@ export function metricsMoney(
     money.set(
       metric.alias,
       metric.type === AggregationMetricTypes.DERIVED
-        ? usesOfDerived(metric.expression, money)
+        ? usesOfDerived(metric.expression, alias => money.get(alias))
         : usesOfMetric(metric, fieldOf),
     );
   return money;
 }
 
-function usesOfDerived(
+/** The currencies a derived number is in, from those of each metric it reads. */
+export function usesOfDerived(
   node: AnalysisDerivedExpression | undefined,
-  money: MetricsMoney,
+  usesOf: (alias: string) => Uses | undefined,
 ): Uses {
   if (!node || typeof node !== 'object') return PLAIN;
   if (node.type === DerivedExpressionTypes.METRIC_REF)
-    return asOperand(money.get(node.metric) ?? PLAIN);
+    return asOperand(usesOf(node.metric) ?? PLAIN);
   if (node.type !== DerivedExpressionTypes.BINARY) return PLAIN;
   return combined(
     node.operator,
-    usesOfDerived(node.left, money),
-    usesOfDerived(node.right, money),
+    usesOfDerived(node.left, usesOf),
+    usesOfDerived(node.right, usesOf),
   );
 }
 
@@ -113,9 +120,27 @@ export function currencyNames(uses: Uses): string[] {
   ].map(one => one.name);
 }
 
-/** Whether a metric's one currency is the one each row's records hold. */
-export function inRowCurrency(uses: Uses): boolean {
+/**
+ * Whether a metric's one currency is the one each row's records hold, however
+ * many times over it is in it.
+ */
+function heldPerRow(uses: Uses): boolean {
   return !isCrossed(uses) && currenciesIn(uses).some(one => !one.fixed);
+}
+
+/**
+ * Whether a metric's number is an amount in the one currency each row's
+ * records hold, so it may be written in it: not a square or an inverse of
+ * amounts, which is in no currency anybody writes (`CurrencyPower`).
+ */
+export function inRowCurrency(uses: Uses): boolean {
+  return heldPerRow(uses) && currenciesIn(uses).every(isAmount);
+}
+
+/** The one fixed currency a number is an amount in, by code, or none. */
+export function inFixedCurrency(uses: Uses): string | undefined {
+  const [one] = currenciesIn(uses);
+  return !isCrossed(uses) && one?.fixed && isAmount(one) ? one.name : undefined;
 }
 
 /**
@@ -136,7 +161,7 @@ export function untoldByCompanions(
     const { alias } = metric;
     const uses = money.get(alias) ?? PLAIN;
     if (metric.type !== AggregationMetricTypes.DERIVED) {
-      if (inRowCurrency(uses)) perRow.add(alias);
+      if (heldPerRow(uses)) perRow.add(alias);
       else if (currenciesIn(uses).length > 0) silent.add(alias);
       continue;
     }
@@ -150,20 +175,59 @@ export function untoldByCompanions(
 }
 
 /**
+ * How many times over the metrics of a row are in the currency told beside
+ * them, by alias, where that is not what the metric alone says
+ * (`powerAlone`). Under a symbol, so it is no column of the row: it goes with
+ * every copy of it and into no file or message.
+ */
+const POWERS = Symbol('currencyPowers');
+
+interface PoweredRow extends RecordData {
+  [POWERS]?: ReadonlyMap<string, CurrencyPower>;
+}
+
+/**
+ * How many times over `metric` is in the currency told beside it on `row`:
+ * as the projection found (`tellCurrencies`), or, on a row it told nothing
+ * of, as the metric says by itself (`powerAlone`).
+ */
+export function powerOn(
+  row: RecordData,
+  metric: AnalysisMetric,
+): CurrencyPower {
+  return (row as PoweredRow)[POWERS]?.get(metric.alias) ?? powerAlone(metric);
+}
+
+/** An empty row whose metrics will be in the powers of `like`'s (`powerOn`). */
+export function rowLike(like: RecordData | undefined): RecordData {
+  const from: PoweredRow = like ?? {};
+  const powers = from[POWERS];
+  const row: PoweredRow = powers ? { [POWERS]: powers } : {};
+  return row;
+}
+
+/**
  * `rows` with the currency of each metric of `untold` written beside it: how
  * many currencies its number combines on that row — 0 where it is in none,
- * or an operand's could not be read — and the one it is in. The rows
- * themselves where there is nothing to tell.
+ * or an operand's could not be read — and the one it is in. Each row carries
+ * how many times over a metric is in it as well, where the metric alone says
+ * otherwise (`powerOn`): `powers` holds those the source was asked about.
+ * The rows themselves where there is nothing to tell.
  */
 export function tellCurrencies(
   rows: readonly RecordData[],
   metrics: readonly AnalysisMetric[],
   money: MetricsMoney,
   untold: ReadonlySet<string>,
+  powers: ReadonlyMap<string, CurrencyPower>,
 ): readonly RecordData[] {
-  if (untold.size === 0) return rows;
+  if (untold.size === 0)
+    return powers.size === 0
+      ? rows
+      : rows.map(row => ({ ...row, [POWERS]: powers }));
   return rows.map(row => {
-    const told: RecordData = { ...row };
+    const at = new Map(powers);
+    const told: PoweredRow = { ...row };
     const here = new Map<string, Uses>();
     // How many currencies an operand's own records are in, by metric: no
     // code says which, and nothing it is computed into is an amount again.
@@ -176,15 +240,19 @@ export function tellCurrencies(
         several.set(alias, read.several);
         continue;
       }
-      const uses = usesOfDerived(metric.expression, here);
+      const uses = usesOfDerived(metric.expression, ref => here.get(ref));
       const most = derivedRefs(metric.expression).reduce(
         (count, ref) => Math.max(count, several.get(ref) ?? 0),
         0,
       );
       here.set(alias, uses);
       several.set(alias, most);
-      if (untold.has(alias)) writeReading(told, alias, readingOf(uses, most));
+      if (!untold.has(alias)) continue;
+      writeReading(told, alias, readingOf(uses, most));
+      const [one = ONCE] = currenciesIn(uses);
+      if (!isAmount(one)) at.set(alias, one);
     }
+    if (at.size > 0) told[POWERS] = at;
     return told;
   });
 }

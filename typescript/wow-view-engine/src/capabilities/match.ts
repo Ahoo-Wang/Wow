@@ -40,6 +40,8 @@ export interface DescribedField {
    * descriptor names none, as a hand-written descriptor may.
    */
   types: readonly string[];
+  /** Whether it may hold `null`; one a hand-written descriptor leaves out may. */
+  nullable: boolean;
   /** Every operator the path admits on its own. */
   operators: ReadonlySet<string>;
   sort: FieldSortDescriptor;
@@ -96,6 +98,7 @@ export function describedField(
     ...(field.path === path ? {} : { canonical: field.path }),
     ...(field.kind === undefined ? {} : { kind: field.kind }),
     types: field.types ?? [],
+    nullable: field.nullable !== false,
     operators: held ? new Set() : new Set(field.filter.operators),
     sort: held ? { paged: false, cursor: false } : field.sort,
     ...(field.project === undefined ? {} : { project: field.project }),

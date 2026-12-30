@@ -182,12 +182,17 @@ export class RecordDataViewRuntime
     if (refused) return Promise.reject(new ViewCommandError(refused));
     const config = withScopeFilter(this.state.applied, this.scopeFilter);
     // Called off by whoever asked for the file, by the view closing or by the
-    // caller changing: rows read for one caller are no file of the next.
+    // caller changing: rows read for one caller are no file of the next. The
+    // last two end the wait at once, whatever the source does with a signal.
     const ended = this.ended();
     const signal = options.signal
       ? AbortSignal.any([options.signal, ended])
       : ended;
-    return fetchExportRows(this.context, config, { ...options, signal })
+    const reading = fetchExportRows(this.context, config, {
+      ...options,
+      signal,
+    });
+    return waitedBy(reading, ended)
       .then(async exported => {
         await wantExportLabels(
           this.labels,
@@ -201,8 +206,11 @@ export class RecordDataViewRuntime
       })
       .catch((error: unknown) => {
         // A cancel is the user's answer, not a failure: every read the
-        // export makes says one as `ExportCancelledError`.
-        if (!isExportCancelledError(error)) this.exportFailed('fetch', error);
+        // export makes says one as `ExportCancelledError`, and so is the wait
+        // for them left.
+        if (isExportCancelledError(error)) throw error;
+        if (ended.aborted) throw new ExportCancelledError();
+        this.exportFailed('fetch', error);
         throw error;
       });
   }

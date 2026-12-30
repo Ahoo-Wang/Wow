@@ -37,9 +37,11 @@ import {
   amountCurrency,
   currenciesAcross,
   currencyIssues,
-  isMoneyExpression,
+  heldCurrency,
   metricCurrencyReading,
 } from '../src/analysis/currency.js';
+import { inRowCurrency, metricsMoney } from '../src/analysis/derivedMoney.js';
+import { PLAIN } from '../src/analysis/formulaMoney.js';
 import { derivedOperandFormat } from '../src/analysis/metricFormat.js';
 import { projectAnalysis } from '../src/analysis/project.js';
 import { shareRefusals } from '../src/analysis/shareCurrency.js';
@@ -406,20 +408,24 @@ describe('derived metric currency unit follows its expression (D532 ③, #8024)'
   });
 
   it('keeps amounts added/subtracted, scaled by pure numbers, and unknown units as money', () => {
-    for (const moneyAlias of [
-      'net',
-      'tax',
-      'scaledLeft',
-      'aov',
-      'product',
-      'inverse',
-      'mixedAdd',
-    ]) {
+    for (const moneyAlias of ['net', 'tax', 'scaledLeft', 'aov', 'mixedAdd']) {
       expect(currenciesAcross(moneyAlias, CONFIG, [USD_DAY, JPY_DAY])).toBe(
         true,
       );
       expect(amountCurrency(moneyAlias, CONFIG, USD_DAY)).toBe('USD');
       expect(amountCurrency(moneyAlias, CONFIG, JPY_DAY)).toBe('JPY');
+    }
+    // A square or an inverse of dollars is no amount of them, and is as much
+    // apart from one of yen.
+    for (const alias of ['product', 'inverse']) {
+      expect(currenciesAcross(alias, CONFIG, [USD_DAY, JPY_DAY])).toBe(true);
+      for (const [day, code] of [
+        [USD_DAY, 'USD'],
+        [JPY_DAY, 'JPY'],
+      ] as const) {
+        expect(amountCurrency(alias, CONFIG, day)).toBeUndefined();
+        expect(heldCurrency(alias, CONFIG, day)).toBe(code);
+      }
     }
 
     // Average reference line over `net` across USD and JPY days stays withheld.
@@ -469,12 +475,16 @@ describe('derived metric currency unit follows its expression (D532 ③, #8024)'
         cycleB,
       ].map(m => [m.alias, m]),
     );
-    const money = new Set(['total', 'refund']);
-    expect(isMoneyExpression(pureConst, byAlias, money)).toBe(false);
-    expect(isMoneyExpression(missingOperand, byAlias, money)).toBe(false);
-    expect(isMoneyExpression(cycleA, byAlias, money)).toBe(false);
-    expect(isMoneyExpression(RATE, byAlias, money)).toBe(false);
-    expect(isMoneyExpression(NET, byAlias, money)).toBe(true);
+    const fields = new Map(
+      rowMoneyDefinition().fields.map(field => [field.name, field] as const),
+    );
+    const money = metricsMoney([...byAlias.values(), NET], name =>
+      fields.get(name),
+    );
+    const written = (alias: string) => inRowCurrency(money.get(alias) ?? PLAIN);
+    for (const alias of ['half', 'broken', 'cycleA', 'cycleB', 'rate'])
+      expect(written(alias)).toBe(false);
+    expect(written('net')).toBe(true);
     expect(metricCurrencyReading(pureConst, byAlias, USD_DAY)).toBeUndefined();
     expect(
       metricCurrencyReading(missingOperand, byAlias, USD_DAY),
