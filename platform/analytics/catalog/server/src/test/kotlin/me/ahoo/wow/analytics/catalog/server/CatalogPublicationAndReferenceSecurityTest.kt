@@ -15,11 +15,24 @@
 
 package me.ahoo.wow.analytics.catalog.server
 
+import io.mockk.every
+import io.mockk.mockk
+import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
+import me.ahoo.test.asserts.assertThrownBy
 import me.ahoo.wow.analytics.catalog.api.AnalyticsCatalogContext
+import me.ahoo.wow.analytics.catalog.api.dataset.DatasetArtifact
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetColumn
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetColumnSemantic
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetDefinition
+import me.ahoo.wow.analytics.catalog.api.dataset.DatasetDistribution
+import me.ahoo.wow.analytics.catalog.api.dataset.DatasetDistributionConfigured
+import me.ahoo.wow.analytics.catalog.api.dataset.DatasetDistributionTargets
+import me.ahoo.wow.analytics.catalog.api.dataset.DatasetDrafted
+import me.ahoo.wow.analytics.catalog.api.dataset.DatasetField
+import me.ahoo.wow.analytics.catalog.api.dataset.DatasetPublished
+import me.ahoo.wow.analytics.catalog.api.dataset.DatasetReference
+import me.ahoo.wow.analytics.catalog.api.dataset.DatasetScope
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetSource
 import me.ahoo.wow.analytics.catalog.api.source.SourceColumn
 import me.ahoo.wow.analytics.catalog.api.source.TableReadMode
@@ -28,22 +41,36 @@ import me.ahoo.wow.analytics.catalog.api.source.WowEnrichmentAdopted
 import me.ahoo.wow.analytics.catalog.domain.dataset.DatasetCompilation
 import me.ahoo.wow.analytics.catalog.domain.dataset.DatasetCompiler
 import me.ahoo.wow.analytics.catalog.domain.dataset.DatasetRejections
+import me.ahoo.wow.analytics.catalog.domain.dataset.DatasetState
 import me.ahoo.wow.analytics.catalog.domain.source.SourceState
 import me.ahoo.wow.analytics.catalog.domain.warehouse.CatalogRow
 import me.ahoo.wow.analytics.catalog.domain.warehouse.CatalogTrust
 import me.ahoo.wow.analytics.catalog.domain.warehouse.WarehouseTable
 import me.ahoo.wow.analytics.catalog.testing.MemoryWarehouse
 import me.ahoo.wow.analytics.catalog.testing.MemoryWarehouseConfiguration
+import me.ahoo.wow.api.aggregate.Scope
 import me.ahoo.wow.api.annotation.ExperimentalWowApi
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.api.annotation.WowSpi
+import me.ahoo.wow.api.caller.Caller
+import me.ahoo.wow.api.caller.TargetScope
 import me.ahoo.wow.api.read.DatasetName
+import me.ahoo.wow.api.result.CommandResult
+import me.ahoo.wow.api.route.RouteCall
+import me.ahoo.wow.api.route.RouteRefusal
+import me.ahoo.wow.manifest.Manifest
+import me.ahoo.wow.query.dataset.DatasetVisibility
+import me.ahoo.wow.query.dataset.QueryDataset
+import me.ahoo.wow.query.dataset.QueryDatasetLineage
 import me.ahoo.wow.query.dataset.QueryDatasets
 import me.ahoo.wow.query.policy.DatasetPolicyDecision
 import me.ahoo.wow.query.policy.DatasetPolicyResolver
 import me.ahoo.wow.query.policy.ReadAuthorizer
 import me.ahoo.wow.query.schema.QueryModelRef
 import me.ahoo.wow.spi.auth.Authorization
+import me.ahoo.wow.spi.json.WowJson
+import me.ahoo.wow.test.answeringCommandClient
+import me.ahoo.wow.test.routeCall
 import org.junit.jupiter.api.Test
 import org.springframework.context.annotation.Bean
 import org.springframework.context.annotation.Configuration
@@ -53,7 +80,8 @@ import tools.jackson.databind.json.JsonMapper
  * Red-Before-Fix verification for server-side catalog defects:
  * - S3b1-01: `redact: true` preserved through row parser -> source -> compiler -> publication sensitivity.
  * - S3b1-02: invalid column semantics rejected at publish time rather than withheld with 409 on subscribers.
- * - G6-H1: reference action routes enforce dataset visibility, ReadAuthorizer, and DatasetPolicyResolver.
+ * - G6-H1: reference action routes enforce dataset visibility, ReadAuthorizer, and DatasetPolicyResolver; they are asked
+ *   of the publication the node serves and no other dataset of its name, and of the caller where its call acts.
  */
 class CatalogPublicationAndReferenceSecurityTest {
     private val mapper = JsonMapper.builder().build()
@@ -223,6 +251,211 @@ class CatalogPublicationAndReferenceSecurityTest {
         }
     }
 
+    /** Version [version] of the invoices, each of [references] the id of a member of crm. */
+    private fun invoices(version: Int, vararg references: String, tenantless: Boolean = false): DatasetArtifact {
+        val scope = if (tenantless) {
+            DatasetScope(tenantless = true)
+        } else {
+            DatasetScope(tenant = "tenant", owner = "owner")
+        }
+        return DatasetArtifact(
+            context = "shop",
+            name = "invoices",
+            version = version,
+            database = "wow_datasets",
+            view = "ds_shop_invoices_v$version",
+            ddl = "",
+            scope = scope,
+            fields = references.map { DatasetField(it, reference = DatasetReference("crm", "member")) },
+            sources = emptyList(),
+            columns = (listOfNotNull(scope.tenant, scope.owner) + references).map { SourceColumn(it, "String") },
+            sourceColumns = emptyList(),
+        )
+    }
+
+    /** The invoices as the catalog holds them now, [versions] published one after another. */
+    private fun published(vararg versions: DatasetArtifact): DatasetState {
+        val definition = DatasetDefinition(emptyList(), "i", emptyList())
+        return DatasetState().apply {
+            onSourcing(DatasetDrafted("shop", "invoices", definition, emptyList()))
+            versions.forEach { onSourcing(DatasetPublished(it, definition)) }
+        }
+    }
+
+    /** The dataset a node that has followed the catalog up to [artifact] serves. */
+    private fun followed(artifact: DatasetArtifact): QueryDataset =
+        PublishedDatasetDescriptors.toQueryDataset(PublishedDatasetDescriptors.fromArtifact(artifact))
+
+    /** The callers the owning service was asked for its Manifest as. */
+    private val askedAs = mutableListOf<Caller>()
+    private val commands = answeringCommandClient { it.committed() }
+
+    /** The reference actions of a node that serves [served] while the catalog holds [state], behind its real guards. */
+    private fun relayOf(
+        served: QueryDataset,
+        state: DatasetState,
+        authorizer: ReadAuthorizer = ReadAuthorizer.ALLOW_ALL,
+        policies: DatasetPolicyResolver = DatasetPolicyResolver { _, _, _ -> DatasetPolicyDecision.ALLOW },
+    ) = DatasetReferenceActions(
+        datasets = { state },
+        reads = CatalogDatasetReads(QueryDatasets(listOf(served)), DatasetVisibility.DEFAULT, authorizer, policies),
+        manifests = { _, caller -> CRM.also { askedAs += caller } },
+        described = { setOf("crm") },
+    )
+
+    /** A member of staff of t1, who reaches the whole tenant and no other. */
+    private val staff = Caller.of(tenantId = "t1", subject = "mary", tenantLevel = true)
+
+    private fun callOf(caller: Caller, target: TargetScope? = null): RouteCall =
+        routeCall(caller = caller, target = target, commands = commands)
+
+    private fun DatasetReferenceActions.fieldsFor(call: RouteCall): List<String> =
+        runBlocking { referenceActions(call, INVOICES) }.fields.map { it.field }
+
+    private suspend fun DatasetReferenceActions.suspendMember(call: RouteCall, field: String): CommandResult =
+        sendReferenceAction(call, INVOICES, field, "m-1", "Suspend", WowJson.mapper.createObjectNode())
+
+    /** The code each of the two routes refuses [call] with, the listing's first. */
+    private fun DatasetReferenceActions.refusalsOf(call: RouteCall): List<String> = listOf(
+        assertThrownBy<RouteRefusal> { runBlocking { referenceActions(call, INVOICES) } }.actual().code,
+        assertThrownBy<RouteRefusal> { runBlocking { suspendMember(call, "customerId") } }.actual().code,
+    )
+
+    @Test
+    fun `a dataset file that takes the place of the catalog's dataset opens its rows' actions on neither route`() {
+        val artifact = invoices(1, "customerId")
+        fun file(protectedBy: QueryDatasetLineage) = QueryDataset.of(DatasetName.of("shop", "invoices")) {
+            tenant("tenant")
+            field("tenant") {}
+            field("customerId") {}
+            storage(WowJson.mapper.createObjectNode().put("table", "crm.invoices"))
+            lineage(protectedBy)
+        }
+        // Control: the publication itself is served, to the same caller.
+        relayOf(followed(artifact), published(artifact)).fieldsFor(callOf(staff)).assert().containsExactly("customerId")
+        // The last says of itself what only a publication does, and its table is the view of no version.
+        listOf(QueryDatasetLineage.SOURCE, QueryDatasetLineage.NONE, QueryDatasetLineage.DECLARED).forEach { lineage ->
+            relayOf(file(lineage), published(artifact)).refusalsOf(callOf(staff))
+                .assert().describedAs(lineage.name).isEqualTo(NOT_SERVED)
+        }
+        commands.calls.assert().isEmpty()
+    }
+
+    @Test
+    fun `a dataset the catalog hosts no more has no reference actions, though the node still serves it`() {
+        val artifact = invoices(1, "customerId")
+        val withdrawn = published(artifact).apply {
+            onSourcing(
+                DatasetDistributionConfigured(
+                    DatasetDistribution(targets = DatasetDistributionTargets(catalogHosted = false)),
+                ),
+            )
+        }
+        relayOf(followed(artifact), withdrawn).refusalsOf(callOf(staff)).assert().isEqualTo(NOT_SERVED)
+        commands.calls.assert().isEmpty()
+    }
+
+    @Test
+    fun `a node that still serves the version before offers the fields of that version alone`() {
+        val first = invoices(1, "customerId")
+        val second = invoices(2, "customerId", "orderId")
+        val state = published(first, second)
+        state.serving().assert().isEqualTo(second)
+        val reads = CatalogDatasetReads(
+            QueryDatasets(listOf(followed(first))),
+            DatasetVisibility.DEFAULT,
+            ReadAuthorizer.ALLOW_ALL,
+            DatasetPolicyResolver { _, _, _ -> DatasetPolicyDecision.ALLOW },
+        )
+        runBlocking { reads.of(INVOICES, staff) }.assert()
+            .isEqualTo(DatasetRead.Readable(table = "${first.database}.${first.view}"))
+
+        val behind = relayOf(followed(first), state)
+        behind.fieldsFor(callOf(staff)).assert().containsExactly("customerId")
+        assertThrownBy<RouteRefusal> { runBlocking { behind.suspendMember(callOf(staff), "orderId") } }.actual()
+            .code.assert().isEqualTo(ReferenceActionErrors.NOT_A_REFERENCE)
+        commands.calls.assert().isEmpty()
+        // What the first version offers is sent, and once the node follows, so is what the second adds.
+        runBlocking { behind.suspendMember(callOf(staff), "customerId") }
+        val level = relayOf(followed(second), state)
+        level.fieldsFor(callOf(staff)).assert().containsExactly("customerId", "orderId")
+        runBlocking { level.suspendMember(callOf(staff), "orderId") }
+        commands.calls.assert().hasSize(2)
+    }
+
+    @Test
+    fun `a call that acts elsewhere is authorized where it acts, not where its caller is at home`() {
+        val artifact = invoices(1, "customerId")
+        val root = Caller.of(tenantId = "t1", subject = "root", crossScope = true)
+        val bob = Scope(ownerId = "bob")
+        val acting = mutableListOf<Caller>()
+        fun atHome(reader: Caller): Boolean {
+            acting += reader
+            return reader.tenantId == "t1" && reader.scope.ownerId == null
+        }
+        listOf(
+            relayOf(
+                followed(artifact),
+                published(artifact),
+                authorizer = { reader, _ ->
+                    if (atHome(reader)) Authorization.Allowed else Authorization.Denied.of("Not there.")
+                },
+            ),
+            relayOf(
+                followed(artifact),
+                published(artifact),
+                policies = { reader, _, _ ->
+                    if (atHome(reader)) DatasetPolicyDecision.ALLOW else DatasetPolicyDecision.deny()
+                },
+            ),
+        ).forEach { relay ->
+            relay.fieldsFor(callOf(root)).assert().containsExactly("customerId")
+            listOf(TargetScope.of(tenantId = "t2"), TargetScope.of(scope = bob)).forEach { target ->
+                relay.refusalsOf(callOf(root, target)).assert().describedAs(target.toString()).isEqualTo(NOT_SERVED)
+            }
+        }
+        acting.distinct().assert()
+            .containsExactly(root, root.copyWith(tenantId = "t2"), root.copyWith(scope = bob))
+        commands.calls.assert().isEmpty()
+    }
+
+    @Test
+    fun `a platform caller that acts in the default tenant reaches its shared dataset, and sends as itself`() {
+        val artifact = invoices(1, "customerId", tenantless = true)
+        val platform = Caller.of(tenantId = Caller.PLATFORM_TENANT, subject = "ops", crossScope = true)
+        val relay = relayOf(followed(artifact), published(artifact))
+        // In its own tenant it reads none of a dataset that is the default tenant's.
+        relay.refusalsOf(callOf(platform)).assert().isEqualTo(NOT_SERVED)
+
+        val call = callOf(platform, TargetScope.of(tenantId = Caller.DEFAULT_TENANT))
+        relay.fieldsFor(call).assert().containsExactly("customerId")
+        runBlocking { relay.suspendMember(call, "customerId") }
+        val sent = commands.calls.single()
+        sent.caller.assert().isEqualTo(platform)
+        sent.request.targetScope?.tenantId.assert().isEqualTo(Caller.DEFAULT_TENANT)
+        askedAs.distinct().assert().containsExactly(platform)
+    }
+
+    @Test
+    fun `a caller that may not act across scopes reads nothing in another tenant, unless as the owner it names`() {
+        val artifact = invoices(1, "customerId")
+        val relay = relayOf(followed(artifact), published(artifact))
+
+        // As a route admits a target the service reserves, which any caller may name.
+        fun callInT2(by: Caller, where: Scope): RouteCall = mockk {
+            every { caller } returns by
+            every { tenantId } returns "t2"
+            every { scope } returns where
+        }
+        relay.refusalsOf(callInT2(staff, Scope.NONE)).assert().isEqualTo(NOT_SERVED)
+        askedAs.assert().isEmpty()
+
+        // Controls: the owner it names, or the right to act across scopes, is what it lacked.
+        relay.fieldsFor(callInT2(staff, Scope(ownerId = "(shared)"))).assert().containsExactly("customerId")
+        val root = Caller.of(tenantId = "t1", subject = "root", crossScope = true)
+        relay.fieldsFor(callInT2(root, Scope.NONE)).assert().containsExactly("customerId")
+    }
+
     private fun publishInvoicesDataset(node: CatalogNode): String {
         val warehouse = node.context.getBean(MemoryWarehouse::class.java)
         adoptMemberSource(node, warehouse)
@@ -308,6 +541,28 @@ class CatalogPublicationAndReferenceSecurityTest {
     }
 
     private companion object {
+        const val INVOICES = "shop.invoices"
+
+        /** Both routes refuse, in the words for a dataset no one serves. */
+        val NOT_SERVED = List(2) { ReferenceActionErrors.DATASET_NOT_SERVED }
+
+        /** The owning service's Manifest: a member with one command a row offers. */
+        val CRM: Manifest = manifest(
+            contexts = listOf(
+                context(
+                    name = "crm",
+                    aggregates = listOf(
+                        aggregate(
+                            name = "member",
+                            state = "#/\$defs/crm.State",
+                            commands = listOf(command(name = "Suspend", schema = "#/\$defs/crm.Suspend")),
+                        ),
+                    ),
+                ),
+            ),
+            defs = mapOf("crm.Suspend" to mapOf("type" to "object")),
+        )
+
         const val REDACTED_ACCOUNT_ROW_JSON = """{
             "format":1,"database":"db","table":"shop__account__state",
             "table_uuid":"00000000-0000-0000-0000-000000000002",

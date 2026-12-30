@@ -15,6 +15,7 @@ package me.ahoo.wow.analytics.catalog.server
 
 import io.github.oshai.kotlinlogging.KotlinLogging
 import kotlinx.coroutines.CancellationException
+import me.ahoo.wow.analytics.catalog.api.dataset.DatasetArtifact
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetReference
 import me.ahoo.wow.analytics.catalog.domain.dataset.DatasetState
 import me.ahoo.wow.api.aggregate.AggregateType
@@ -114,6 +115,11 @@ object ReferenceActionErrors {
  * the caller may not see is no reference field to it. Which rows the caller reads is not asked: the id is the caller's
  * own word, and the owning service authorizes the command on it.
  *
+ * It is asked of the caller where the call acts, in the tenant and scope its `Wow-Scope` names, as a query under that
+ * header is; the peers are asked and sent to as the call's own caller, whose commands carry that target themselves. And
+ * it is answered of one published version ([DatasetRead.Readable.table]), whose fields alone are offered: a node may
+ * serve an earlier version for a moment after another is published, or a dataset file of the same name.
+ *
  * Both are service routes of the context: [referenceActions] and [sendReferenceAction].
  */
 class DatasetReferenceActions(
@@ -129,9 +135,10 @@ class DatasetReferenceActions(
         path = "datasets/{dataset}/reference-actions",
         errors = [ReferenceActionErrors.DATASET_NOT_SERVED, FrameworkCodes.QUERY_DATASET_UNAVAILABLE],
     )
-    suspend fun referenceActions(call: RouteCall, dataset: String): ReferenceActions =
-        actionsOf(dataset, call.caller)
-            ?: throw RouteRefusal(ReferenceActionErrors.DATASET_NOT_SERVED, "No dataset $dataset is served.")
+    suspend fun referenceActions(call: RouteCall, dataset: String): ReferenceActions {
+        val acting = actingOf(call) ?: throw notServed(dataset)
+        return actionsOf(dataset, call.caller, acting) ?: throw notServed(dataset)
+    }
 
     /**
      * One of the commands the row's [field] offers, sent with [body] to the aggregate [id] it refers to, as the
@@ -154,11 +161,41 @@ class DatasetReferenceActions(
         id: String,
         command: String,
         body: ObjectNode,
-    ): CommandResult = send(dataset, field, id, command, body, call.caller, call.commands)
+    ): CommandResult {
+        val acting = actingOf(call) ?: throw notServed(dataset)
+        val offered = offeredOf(dataset, field, command, call.caller, acting)
+        return send(offered, id, command, body, call.caller, call.commands)
+    }
+
+    /**
+     * The caller of [call] in the tenant and scope the call acts in, as its queries of a dataset read there. Null when
+     * they read none: under a target the service reserves, which a caller that may not act across scopes names too,
+     * only the owner it names opens another tenant to that caller, and this one names none.
+     */
+    private fun actingOf(call: RouteCall): Caller? {
+        val caller = call.caller
+        val owner = call.scope.ownerId
+        if (!caller.crossScope && call.tenantId != caller.tenantId && owner == null) return null
+        return Caller.of(
+            tenantId = call.tenantId,
+            scope = call.scope,
+            subject = caller.subject,
+            crossScope = caller.crossScope,
+            attributes = caller.attributes,
+            service = caller.service,
+            // A caller that acts for an owner reaches that owner's alone.
+            tenantLevel = caller.tenantLevel && owner == null,
+            rolesKnown = caller.rolesKnown,
+        )
+    }
 
     /** The reference actions of [dataset] for [caller], or null when no dataset of that id is served to it. */
-    suspend fun actionsOf(dataset: String, caller: Caller): ReferenceActions? {
-        val fields = referencesOf(dataset, caller) ?: return null
+    suspend fun actionsOf(dataset: String, caller: Caller): ReferenceActions? =
+        actionsOf(dataset, caller, acting = caller)
+
+    /** [actionsOf] of what [acting] may read, [caller] where its call acts, the peers asked as [caller]. */
+    private suspend fun actionsOf(dataset: String, caller: Caller, acting: Caller): ReferenceActions? {
+        val fields = referencesOf(dataset, acting) ?: return null
         val read = fields.values.map { it.context }.distinct().associateWith { manifestOf(it, caller) }
         return ReferenceActions(
             dataset,
@@ -176,9 +213,6 @@ class DatasetReferenceActions(
     }
 
     /** Sends [command] with [body] through [commands] to the aggregate [id] of [field] of [dataset] refers to, as [caller]. */
-    @Suppress(
-        "TooGenericExceptionCaught", // The owning service's answers pass through; any other failure as it is.
-    )
     suspend fun send(
         dataset: String,
         field: String,
@@ -188,7 +222,23 @@ class DatasetReferenceActions(
         caller: Caller,
         commands: CommandClient,
     ): CommandResult {
-        val (reference, manifest) = offeredOf(dataset, field, command, caller)
+        val offered = offeredOf(dataset, field, command, caller, acting = caller)
+        return send(offered, id, command, body, caller, commands)
+    }
+
+    /** Sends [command] as [caller] to the aggregate [id] of the reference it is [offered] on, by that Manifest. */
+    @Suppress(
+        "TooGenericExceptionCaught", // The owning service's answers pass through; any other failure as it is.
+    )
+    private suspend fun send(
+        offered: Pair<DatasetReference, Manifest>,
+        id: String,
+        command: String,
+        body: ObjectNode,
+        caller: Caller,
+        commands: CommandClient,
+    ): CommandResult {
+        val (reference, manifest) = offered
         val type = AggregateType(reference.context, reference.aggregate)
         return try {
             commands.of(caller).wait(NamedCommand("$type.$command", body), id) {
@@ -219,38 +269,41 @@ class DatasetReferenceActions(
 
     /**
      * The aggregate [field] of [dataset] refers to and its context's Manifest, once that Manifest declares [command]
-     * among those a row offers; else the refusal: 404 for a dataset or field unknown to [caller], 400 for an undescribed
-     * context or a command not offered, or the peer's own failure when its Manifest cannot be read.
+     * among those a row offers; else the refusal: 404 for a dataset or field unknown to [acting], 400 for an undescribed
+     * context or a command not offered, or the peer's own failure when its Manifest cannot be read, which [caller] asks.
      */
     private suspend fun offeredOf(
         dataset: String,
         field: String,
         command: String,
         caller: Caller,
+        acting: Caller,
     ): Pair<DatasetReference, Manifest> {
-        val reference = referenceOf(dataset, field, caller)
+        val reference = referenceOf(dataset, field, acting)
         if (reference.context !in described()) throw unhandled(reference, command)
         val manifest = manifests(reference.context, caller)
         refusalOf(manifest, reference, command)?.let { throw it }
         return reference to manifest
     }
 
-    /** The aggregate [field] of [dataset] refers to; else 404, for a dataset or field unknown to [caller]. */
-    private suspend fun referenceOf(dataset: String, field: String, caller: Caller): DatasetReference {
-        val fields = referencesOf(dataset, caller)
-        return fields?.get(field) ?: throw if (fields == null) {
-            RouteRefusal(ReferenceActionErrors.DATASET_NOT_SERVED, "No dataset $dataset is served.")
-        } else {
-            RouteRefusal(ReferenceActionErrors.NOT_A_REFERENCE, "$field is no reference field of $dataset.")
-        }
+    /** The aggregate [field] of [dataset] refers to; else 404, for a dataset or field unknown to [acting]. */
+    private suspend fun referenceOf(dataset: String, field: String, acting: Caller): DatasetReference {
+        val fields = referencesOf(dataset, acting) ?: throw notServed(dataset)
+        return fields[field] ?: throw RouteRefusal(
+            ReferenceActionErrors.NOT_A_REFERENCE,
+            "$field is no reference field of $dataset.",
+        )
     }
 
+    private fun notServed(dataset: String) =
+        RouteRefusal(ReferenceActionErrors.DATASET_NOT_SERVED, "No dataset $dataset is served.")
+
     /**
-     * The REFERENCE fields of the version [dataset] serves whose values [caller] may see, by name; null when it serves
-     * none to [caller]. What the caller may know is asked first: until then the dataset is not read.
+     * The REFERENCE fields of the version [dataset] serves whose values [acting] may see, by name; null when it serves
+     * none to [acting]. What the caller may know is asked first: until then the dataset is not read.
      */
-    private suspend fun referencesOf(dataset: String, caller: Caller): Map<String, DatasetReference>? {
-        val denied = when (val read = reads.of(dataset, caller)) {
+    private suspend fun referencesOf(dataset: String, acting: Caller): Map<String, DatasetReference>? {
+        val readable = when (val read = reads.of(dataset, acting)) {
             DatasetRead.Refused -> return null
             is DatasetRead.Unavailable -> throw WowProblemException(
                 FrameworkCodes.QUERY_DATASET_UNAVAILABLE,
@@ -259,12 +312,25 @@ class DatasetReferenceActions(
                 null,
                 read.reason,
             )
-            is DatasetRead.Readable -> read.denied
+            is DatasetRead.Readable -> read
         }
-        val artifact = datasets(dataset)?.takeIf { it.exists }?.serving() ?: return null
-        return artifact.fields.filter { it.name !in denied }
+        val artifact = datasets(dataset)?.let { artifactOf(it, readable.table) } ?: return null
+        return artifact.fields.filter { it.name !in readable.denied }
             .mapNotNull { field -> field.reference?.let { field.name to it } }
             .toMap()
+    }
+
+    /**
+     * The version of [state] whose view is [table], the one the caller was let read, or the one it serves when [table]
+     * is null. Null when this node is to serve none of [state] now, whatever it has not yet followed: the catalog does
+     * not host it, it is retired or stopped, or [table] is the view of no version it still serves.
+     */
+    private fun artifactOf(state: DatasetState, table: String?): DatasetArtifact? {
+        if (!state.exists || !state.distribution.targets.catalogHosted) return null
+        val serving = state.serving() ?: return null
+        if (table == null) return serving
+        return state.versions.firstOrNull { "${it.artifact.database}.${it.artifact.view}" == table }
+            ?.artifact?.takeIf { state.serves(it.version) }
     }
 
     @OptIn(InternalWowApi::class)

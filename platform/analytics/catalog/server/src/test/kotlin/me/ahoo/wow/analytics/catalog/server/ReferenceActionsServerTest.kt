@@ -206,8 +206,9 @@ class ReferenceActionsServerTest {
         publish()
         val name = DatasetName.of("shop", "suspended")
         val served = node.context.getBean(QueryDatasets::class.java)
-        // As the node holds a dataset whose publication it cannot read.
-        served.put(PublicationCodec.unavailable(name, PublicationStorage(backend = "clickhouse"), "needs revision"))
+        // As the node holds a dataset whose publication, of the view it names, it cannot read.
+        val storage = PublicationStorage(backend = "clickhouse", table = "wow_datasets.ds_shop_suspended_v1")
+        served.put(PublicationCodec.unavailable(name, storage, "needs revision"))
         val problem = node.get("/analytics-catalog/datasets/$name/reference-actions", MEMBER)
             .assertProblem(409, FrameworkCodes.QUERY_DATASET_UNAVAILABLE)
         problem.json["detail"].asString().assert().isEqualTo("needs revision")

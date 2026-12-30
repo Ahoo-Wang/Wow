@@ -347,6 +347,20 @@ class DatasetIntegerWideningIntegrationTest {
         }
     }
 
+    /** ClickHouse gives a choice whose first value is never null that value's type, and the double after it is not read. */
+    @Test
+    fun `an integer past 64 bits that is never null should keep every digit before a double that would stand for it`() {
+        val types = answers(
+            "never_null_numbers",
+            mapOf(
+                "if_null" to ("ifNull(f.most * 1, 0.0)" to INT64_MAX),
+                "first" to ("coalesce(f.most + 1, 0.0)" to "9223372036854775808"),
+            ),
+            facts = KINDS_ID,
+        )
+        types.forEach { (column, type) -> type.assert().describedAs(column).contains("Int256") }
+    }
+
     /**
      * BI-11: beside an integer past 64 bits ClickHouse computes a decimal in its own 64, and cuts the integer to them
      * with no error; and what a flag, two times or `intDiv` make of decimals has a type of its own.
@@ -561,6 +575,9 @@ class DatasetIntegerWideningIntegrationTest {
             "nullIf(k.i64 * 2, 5) * k.price",
             "ifNull(k.n64 * 2, 0) * k.price",
             "coalesce(k.n64 * 2, k.money)",
+            "ifNull(k.i64 * 2, k.price)",
+            "coalesce(k.i64 * 2, k.price)",
+            "coalesce(k.n64, k.i64 * 2, k.price)",
             "multiIf(k.flag, k.i64 * 2, k.flag, k.money, 0)",
             "if(k.flag, abs(k.i64 * 2), k.u64)",
             "k.flag * k.i64 * 2 * k.money",

@@ -173,22 +173,18 @@ class CatalogFeedEnvelopeValidationTest {
             datasets[lines].assert().isNotNull()
             datasets[totals].assert().isNull()
 
-            // A node that starts without the catalog serves them all from the copy saved.
-            val cold = QueryDatasets()
-            val coldSubscriber = DatasetCatalogSubscriber(
-                cold,
-                options,
-                launch = testCatalogLaunch,
-                client = CatalogFeedClient { throw IOException("catalog down") },
+            // Nothing of it is saved: a copy is what a feed that names each of its datasets left.
+            val store = DatasetCatalogLkgStore(
+                DatasetCatalogLkgStore.pathFor(tempDir.resolve("catalog-lkg.json"), options),
             )
-            coldSubscriber.initialSync()
-            cold.all.map { it.name }.assert().containsExactlyInAnyOrder(orders, lines)
+            store.load().assert().isNull()
 
             responseBody.set(feedJson(1002L, datasetsJson = descriptorJson("lines", 1)))
             subscriber.sync()
             subscriber.degraded.assert().isNull()
             datasets[orders].assert().isNull()
             datasets[lines].assert().isNotNull()
+            store.load()!!.datasets.map { it.name }.assert().containsExactly("shop.lines")
             requests.map { "since=" in it.query }.assert().containsExactly(false, false, false)
 
             // Of an incremental feed nothing is missing: the publication without a name is left out, and that is all.
@@ -197,6 +193,55 @@ class CatalogFeedEnvelopeValidationTest {
             requests.last().query.assert().contains("since=")
             subscriber.degraded.assert().isNull()
             datasets[lines].assert().isNotNull()
+        }
+    }
+
+    @Test
+    fun `a node that starts on a full feed with a publication that names no dataset keeps the copy saved before`(
+        @TempDir tempDir: Path,
+    ) {
+        val orders = DatasetName.of("shop", "orders")
+        val lines = DatasetName.of("shop", "lines")
+        val nameless = """{"name":"shop.orders","context":"shop","catalogVersion":2}"""
+        val both = listOf(descriptorJson("orders", 1), descriptorJson("lines", 1)).joinToString(",")
+        val responseBody = AtomicReference(feedJson(1000L, datasetsJson = both))
+        withCatalogServer(responseBody) { port ->
+            val lkgBase = tempDir.resolve("catalog-lkg.json")
+            val options = testOptions(port, lkgBase)
+            val store = DatasetCatalogLkgStore(DatasetCatalogLkgStore.pathFor(lkgBase, options))
+            fun saved() = store.load()!!.datasets.map { it.name }
+            DatasetCatalogSubscriber(QueryDatasets(), options, launch = testCatalogLaunch).sync()
+            saved().assert().containsExactlyInAnyOrder("shop.orders", "shop.lines")
+            val before = Files.readString(store.path)
+
+            // Started again, the node has not applied what the feed leaves out: only the copy still has it.
+            responseBody.set(feedJson(1001L, datasetsJson = "$nameless,${descriptorJson("lines", 1)}"))
+            val datasets = QueryDatasets()
+            val subscriber = DatasetCatalogSubscriber(datasets, options, launch = testCatalogLaunch)
+            subscriber.sync()
+            datasets.all.map { it.name }.assert().containsExactly(lines)
+            val health = datasetCatalogHealth(subscriber)
+            health.status.assert().isEqualTo(Status("DEGRADED"))
+            health.details["degraded"].assert().isEqualTo("catalog-feed-incomplete")
+            Files.readString(store.path).assert().isEqualTo(before)
+
+            // So a node that starts while the catalog is down serves both.
+            val cold = QueryDatasets()
+            DatasetCatalogSubscriber(
+                cold,
+                options,
+                launch = testCatalogLaunch,
+                client = CatalogFeedClient { throw IOException("catalog down") },
+            ).initialSync()
+            cold.all.map { it.name }.assert().containsExactlyInAnyOrder(orders, lines)
+
+            // The first full feed that names each of its datasets says which are gone, and is saved.
+            responseBody.set(feedJson(1002L, datasetsJson = descriptorJson("lines", 2)))
+            subscriber.sync()
+            subscriber.degraded.assert().isNull()
+            datasets.all.map { it.name }.assert().containsExactly(lines)
+            saved().assert().containsExactly("shop.lines")
+            store.load()!!.cursor.assert().isEqualTo(1002L)
         }
     }
 

@@ -26,7 +26,6 @@ import me.ahoo.wow.analytics.catalog.api.dataset.JoinAccessMode
 import me.ahoo.wow.analytics.catalog.api.dataset.PublishedDatasetAccessSource
 import me.ahoo.wow.analytics.catalog.api.dataset.showsMoreThan
 import me.ahoo.wow.analytics.catalog.api.source.TableReadMode
-import me.ahoo.wow.api.query.annotation.SensitivityLevel
 
 /** Compiled subject scope columns and any sensitive scope fields protected like regular dataset fields. */
 internal class CompiledScope(
@@ -269,8 +268,8 @@ internal data class DatasetProtection(
         /**
          * Resolves the effective [DatasetSensitivity] for a dataset column from the known lineage of what [expression]
          * reads and any explicit [given] sensitivity, recording publication approvals when computing from sensitive
-         * inputs or lowering protection. A [given] that keeps no character, at its lineage's level or above, redacts
-         * what its lineage redacts: it asks for no less, so it takes no approval.
+         * inputs or lowering protection. A [given] that keeps no character redacts what its lineage redacts, at any
+         * level: at its lineage's or above it asks for no less, so it takes no approval; below it, it still takes one.
          */
         @Suppress("LongParameterList")
         fun columnSensitivity(
@@ -303,10 +302,13 @@ internal data class DatasetProtection(
             return effective?.let { redactedUnlessText(it, expression, scope) }
         }
 
-        /** [given] redacted as its [lineage] is, when it keeps no character, at the lineage's level or above. */
+        /**
+         * [given], a protection of some level, redacted as its [lineage] is when it keeps no character, whichever of the
+         * two levels is the higher: an approver who is told of a lower level alone lowers that alone, and no redact
+         * turns unsaid into a mask that shows how long the value is.
+         */
         private fun redactedAs(given: DatasetSensitivity, lineage: DatasetSensitivity?): DatasetSensitivity {
-            val inherits = lineage != null && lineage.redact && given.keepsNothing() &&
-                SensitivityLevel.compare(given.level, lineage.level) >= 0
+            val inherits = lineage != null && lineage.redact && given.keepsNothing()
             return if (inherits) given.copy(redact = true) else given
         }
 

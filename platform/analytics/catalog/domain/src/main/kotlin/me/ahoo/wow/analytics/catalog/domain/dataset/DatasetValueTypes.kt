@@ -58,8 +58,30 @@ internal class ExprTypes(private val scope: RelationScope) {
      */
     fun given(call: DatasetExpression.Call): List<DatasetExpression> {
         if (call.function != "coalesce" && call.function != "ifNull") return call.choices
-        val last = call.arguments.indexOfFirst { !DatasetValueTypes.isNullable(it, scope) }
+        val last = call.arguments.indexOfFirst(::neverNull)
         return if (last < 0) call.arguments else call.arguments.take(last + 1)
+    }
+
+    /**
+     * Whether ClickHouse gives [expression] a type that holds no null, as it does what is computed from such values
+     * alone. [DatasetValueTypes.isNullable] takes whatever is computed for one that may be null, so that a predicate
+     * keeps its rows; asked here, it would have an exact integer converted to a double no row is given.
+     */
+    private fun neverNull(expression: DatasetExpression): Boolean = when (expression) {
+        is DatasetExpression.Ref -> !scope[expression].nullable
+        is DatasetExpression.Literal -> !expression.isNull
+        is DatasetExpression.IsNull -> true
+        is DatasetExpression.Unary -> expression.operator == "NOT" || neverNull(expression.operand)
+        is DatasetExpression.Binary -> neverNull(expression.left) && neverNull(expression.right)
+        is DatasetExpression.Call -> givesNoNull(expression)
+        is DatasetExpression.In, is DatasetExpression.Between -> false
+    }
+
+    private fun givesNoNull(call: DatasetExpression.Call): Boolean = when (call.function) {
+        "nullIf" -> false
+        "ifNull", "coalesce" -> call.arguments.any(::neverNull)
+        "isNull", "isNotNull", "empty", "notEmpty" -> true
+        else -> call.arguments.all(::neverNull)
     }
 
     private fun readAsDouble(operand: DatasetExpression, type: ExprType, other: ExprType): Boolean =

@@ -24,6 +24,7 @@ import me.ahoo.wow.query.QueryCaller
 import me.ahoo.wow.query.QueryEntry
 import me.ahoo.wow.query.dataset.DatasetVisibility
 import me.ahoo.wow.query.dataset.QueryDataset
+import me.ahoo.wow.query.dataset.QueryDatasetLineage
 import me.ahoo.wow.query.dataset.QueryDatasets
 import me.ahoo.wow.query.filter.QueryType
 import me.ahoo.wow.query.policy.ColumnAction
@@ -45,8 +46,11 @@ sealed interface DatasetRead {
     /** The caller may read the dataset, whose queries are refused now for [reason]. */
     data class Unavailable(val reason: String) : DatasetRead
 
-    /** The caller reads the dataset's rows, all but the values of the [denied] columns. */
-    data class Readable(val denied: Set<String> = emptySet()) : DatasetRead
+    /**
+     * The caller reads the dataset's rows, all but the values of the [denied] columns. [table] is the view those rows
+     * are of (`<database>.<view>`), so the one published version this says anything of; null when it is not said.
+     */
+    data class Readable(val denied: Set<String> = emptySet(), val table: String? = null) : DatasetRead
 }
 
 /** Decides what a caller may know of a dataset, by its id (`<context>.<name>`), as the dataset's queries decide it. */
@@ -57,9 +61,13 @@ fun interface DatasetReads {
 
 /**
  * [DatasetReads] by what guards this node's dataset queries, asked in the order a query asks them: that the node serves
- * the dataset ([datasets]), that the caller sees it ([visibility]), that no read authorizer refuses its descriptor
+ * the dataset ([datasets]), that the caller sees it ([visibility]), that the read authorizer allows its descriptor
  * ([readAuthorizer], [QueryType.DESCRIBE]), and what the enterprise's policy leaves of it ([policyResolver]), which is
  * not asked of a [service][Caller.service], as its queries do not ask it.
+ *
+ * It answers for the catalog's publications alone, each by the view it reads ([DatasetRead.Readable.table]). Any other
+ * dataset the node serves, such as a file's, which takes the place of the publication of its name, is refused before a
+ * guard is asked: what the guards say of it is said of other rows than the publication's.
  *
  * It answers for a row's actions, which show that a row holds the id of something, and act on it. So it refuses where
  * the policy lets no row be read: one whose row filter holds for none, however it is put together ([deniesAll]), one
@@ -75,16 +83,26 @@ internal class CatalogDatasetReads(
 ) : DatasetReads {
     override suspend fun of(dataset: String, caller: Caller): DatasetRead {
         val served = nameOf(dataset)?.let { datasets[it] } ?: return DatasetRead.Refused
+        val table = publishedTableOf(served) ?: return DatasetRead.Refused
         if (!visibility.visible(served, QueryCaller.of(caller, QueryEntry.HTTP))) return DatasetRead.Refused
         val read = ReadAction.of(QueryModelRef.Dataset(served.name), QueryType.DESCRIBE, QueryEntry.HTTP)
-        if (readAuthorizer.authorize(caller, read) is Authorization.Denied) return DatasetRead.Refused
+        if (readAuthorizer.authorize(caller, read) != Authorization.Allowed) return DatasetRead.Refused
         val denied = if (caller.service) {
             emptySet()
         } else {
             deniedOf(policyResolver.resolve(caller, served, read), served) ?: return DatasetRead.Refused
         }
         // Said last: a caller that may not read the dataset is not told that there is one.
-        return served.unavailable?.let(DatasetRead::Unavailable) ?: DatasetRead.Readable(denied)
+        return served.unavailable?.let(DatasetRead::Unavailable) ?: DatasetRead.Readable(denied, table)
+    }
+
+    /**
+     * The view [served] reads as a publication of the catalog, whose protection its declaration already holds
+     * ([QueryDatasetLineage.DECLARED], which no dataset file can state); null for any other dataset.
+     */
+    private fun publishedTableOf(served: QueryDataset): String? {
+        if (served.lineage != QueryDatasetLineage.DECLARED) return null
+        return served.storage.get(TABLE)?.takeIf { it.isString }?.stringValue()?.takeIf(String::isNotBlank)
     }
 
     /** The columns of [served] whose values [decision] hides; null when it lets the caller read no row. */
@@ -131,5 +149,10 @@ internal class CatalogDatasetReads(
         DatasetName.parse(dataset)
     } catch (_: IllegalArgumentException) {
         null
+    }
+
+    private companion object {
+        /** The key of a publication's storage that names the view it reads. */
+        const val TABLE = "table"
     }
 }

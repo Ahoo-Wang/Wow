@@ -48,8 +48,8 @@ import java.time.Clock
  *   too) until a readable publication arrives; a listener refusal on a decoded dataset leaves what was served before.
  * - Takes only an answer of the feed it asked for: one that is no feed ([CatalogFeedReading]), one of another channel, or
  *   an incremental one where it asked for all fails the poll, and what is served and saved stays as it was. A full
- *   answer with a publication that names no dataset removes nothing, surfaces `degraded = "catalog-feed-incomplete"`,
- *   and is asked for again at the next poll.
+ *   answer with a publication that names no dataset removes nothing, saves nothing (the LKG snapshot stays as it was),
+ *   surfaces `degraded = "catalog-feed-incomplete"`, and is asked for again at the next poll.
  * - Enforces [DatasetPrecedence] (`FILE_FIRST`, `CATALOG_FIRST`, `REJECT_CONFLICT`) against initial file datasets.
  */
 internal class DatasetCatalogSubscriber(
@@ -184,8 +184,12 @@ internal class DatasetCatalogSubscriber(
         synced = true
         servingLkg = false
         lkgSavedAt = null
-        degraded = DEGRADED_FEED_INCOMPLETE.takeIf { full && !reconciled }
-        if (changes > 0 || reconciled || unsaved) {
+        val incomplete = full && !reconciled
+        degraded = DEGRADED_FEED_INCOMPLETE.takeIf { incomplete }
+        // What an incomplete answer leaves out may be saved and, on a node that just started, not applied: the copy
+        // saved stays until an answer names each dataset, which the next poll asks for.
+        val shouldPersist = changes > 0 || reconciled || unsaved
+        if (!incomplete && shouldPersist) {
             persistLkg(now)
         }
         changes
