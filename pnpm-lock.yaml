@@ -7,8 +7,8 @@ settings:
 catalogs:
   default:
     '@ahoo-wang/cosec-fetcher':
-      specifier: 8.0.1
-      version: 8.0.1
+      specifier: 8.1.2
+      version: 8.1.2
     '@ahoo-wang/fetcher':
       specifier: ^8.0.0
       version: 8.0.0
@@ -347,7 +347,7 @@ importers:
     devDependencies:
       '@ahoo-wang/cosec-fetcher':
         specifier: 'catalog:'
-        version: 8.0.1(@ahoo-wang/fetcher-eventbus@8.0.0)(@ahoo-wang/fetcher-storage@8.0.0(@ahoo-wang/fetcher-eventbus@8.0.0))(@ahoo-wang/fetcher@8.0.0)
+        version: 8.1.2(@ahoo-wang/fetcher-eventbus@8.0.0)(@ahoo-wang/fetcher-storage@8.0.0(@ahoo-wang/fetcher-eventbus@8.0.0))(@ahoo-wang/fetcher@8.0.0)
       '@ahoo-wang/fetcher':
         specifier: 'catalog:'
         version: 8.0.0
@@ -543,7 +543,7 @@ importers:
     dependencies:
       '@ahoo-wang/cosec-fetcher':
         specifier: 'catalog:'
-        version: 8.0.1(@ahoo-wang/fetcher-eventbus@8.0.0)(@ahoo-wang/fetcher-storage@8.0.0(@ahoo-wang/fetcher-eventbus@8.0.0))(@ahoo-wang/fetcher@8.0.0)
+        version: 8.1.2(@ahoo-wang/fetcher-eventbus@8.0.0)(@ahoo-wang/fetcher-storage@8.0.0(@ahoo-wang/fetcher-eventbus@8.0.0))(@ahoo-wang/fetcher@8.0.0)
       '@ahoo-wang/fetcher':
         specifier: 'catalog:'
         version: 8.0.0
@@ -676,7 +676,7 @@ importers:
     dependencies:
       '@ahoo-wang/cosec-fetcher':
         specifier: 'catalog:'
-        version: 8.0.1(@ahoo-wang/fetcher-eventbus@8.0.0)(@ahoo-wang/fetcher-storage@8.0.0(@ahoo-wang/fetcher-eventbus@8.0.0))(@ahoo-wang/fetcher@8.0.0)
+        version: 8.1.2(@ahoo-wang/fetcher-eventbus@8.0.0)(@ahoo-wang/fetcher-storage@8.0.0(@ahoo-wang/fetcher-eventbus@8.0.0))(@ahoo-wang/fetcher@8.0.0)
       '@ahoo-wang/fetcher':
         specifier: 'catalog:'
         version: 8.0.0
@@ -794,7 +794,7 @@ importers:
     dependencies:
       '@ahoo-wang/cosec-fetcher':
         specifier: 'catalog:'
-        version: 8.0.1(@ahoo-wang/fetcher-eventbus@8.0.0)(@ahoo-wang/fetcher-storage@8.0.0(@ahoo-wang/fetcher-eventbus@8.0.0))(@ahoo-wang/fetcher@8.0.0)
+        version: 8.1.2(@ahoo-wang/fetcher-eventbus@8.0.0)(@ahoo-wang/fetcher-storage@8.0.0(@ahoo-wang/fetcher-eventbus@8.0.0))(@ahoo-wang/fetcher@8.0.0)
       '@ahoo-wang/fetcher':
         specifier: 'catalog:'
         version: 8.0.0
@@ -855,7 +855,7 @@ importers:
     dependencies:
       '@ahoo-wang/cosec-fetcher':
         specifier: 'catalog:'
-        version: 8.0.1(@ahoo-wang/fetcher-eventbus@8.0.0)(@ahoo-wang/fetcher-storage@8.0.0(@ahoo-wang/fetcher-eventbus@8.0.0))(@ahoo-wang/fetcher@8.0.0)
+        version: 8.1.2(@ahoo-wang/fetcher-eventbus@8.0.0)(@ahoo-wang/fetcher-storage@8.0.0(@ahoo-wang/fetcher-eventbus@8.0.0))(@ahoo-wang/fetcher@8.0.0)
       '@ahoo-wang/fetcher':
         specifier: 'catalog:'
         version: 8.0.0
@@ -1652,8 +1652,8 @@ packages:
   '@adobe/css-tools@4.5.0':
     resolution: {integrity: sha512-6OzddxPio9UiWTCemp4N8cYLV2ZN1ncRnV1cVGtve7dhPOtRkleRyx32GQCYSwDYgaHU3USMm84tNsvKzRCa1Q==}
 
-  '@ahoo-wang/cosec-fetcher@8.0.1':
-    resolution: {integrity: sha512-6vp1TosarRTrF7NABC603uDxoOk47W48K70sB/zt9Jit0KgdurihvGLPdOcbuLyF0G42KrZYcbTTXuOn4EQ1pg==}
+  '@ahoo-wang/cosec-fetcher@8.1.2':
+    resolution: {integrity: sha512-ndT8AtPqvuUOMah7EJBdvpYxrEUqFx6tszq7dQdTw6ras9JYpfOLKPm1ybLmqrPxv1l5jHL/u5nqpuJvVTDXaA==}
     engines: {node: ^22.12.0 || ^24.0.0 || >=26.0.0}
     peerDependencies:
       '@ahoo-wang/fetcher': ^6.1.1 || ^8.0.0-rc.1
@@ -6785,7 +6785,7 @@ snapshots:
 
   '@adobe/css-tools@4.5.0': {}
 
-  '@ahoo-wang/cosec-fetcher@8.0.1(@ahoo-wang/fetcher-eventbus@8.0.0)(@ahoo-wang/fetcher-storage@8.0.0(@ahoo-wang/fetcher-eventbus@8.0.0))(@ahoo-wang/fetcher@8.0.0)':
+  '@ahoo-wang/cosec-fetcher@8.1.2(@ahoo-wang/fetcher-eventbus@8.0.0)(@ahoo-wang/fetcher-storage@8.0.0(@ahoo-wang/fetcher-eventbus@8.0.0))(@ahoo-wang/fetcher@8.0.0)':
     dependencies:
       '@ahoo-wang/fetcher': 8.0.0
       '@ahoo-wang/fetcher-eventbus': 8.0.0
