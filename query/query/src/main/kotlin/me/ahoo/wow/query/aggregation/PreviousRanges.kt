@@ -15,13 +15,19 @@ package me.ahoo.wow.query.aggregation
 
 import me.ahoo.wow.api.query.AndFilter
 import me.ahoo.wow.api.query.BetweenFilter
+import me.ahoo.wow.api.query.EqualFilter
 import me.ahoo.wow.api.query.FieldPredicate
 import me.ahoo.wow.api.query.FilterExpression
 import me.ahoo.wow.api.query.GreaterThanFilter
 import me.ahoo.wow.api.query.GreaterThanOrEqualFilter
+import me.ahoo.wow.api.query.InFilter
+import me.ahoo.wow.api.query.IsNullFilter
 import me.ahoo.wow.api.query.LessThanFilter
 import me.ahoo.wow.api.query.LessThanOrEqualFilter
 import me.ahoo.wow.api.query.NorFilter
+import me.ahoo.wow.api.query.NotEqualFilter
+import me.ahoo.wow.api.query.NotExistsFilter
+import me.ahoo.wow.api.query.NotInFilter
 import me.ahoo.wow.api.query.OrFilter
 import me.ahoo.wow.api.query.QueryField
 import me.ahoo.wow.api.query.childFilters
@@ -29,6 +35,7 @@ import me.ahoo.wow.query.backend.parseInstant
 import me.ahoo.wow.query.resolve.DateOperands
 import me.ahoo.wow.query.resolve.TimeWindow
 import me.ahoo.wow.query.resolve.integralLong
+import me.ahoo.wow.query.resolve.leaves
 import me.ahoo.wow.query.schema.EPOCH_MILLIS
 import me.ahoo.wow.query.schema.Temporal
 import me.ahoo.wow.query.schema.epochAtOrAfter
@@ -54,8 +61,8 @@ internal fun FilterExpression.isSetOn(field: QueryField<*>): Boolean {
 
 /**
  * The ranges this filter asks of [field], which it conditions only where a PREVIOUS step moves it, each condition by
- * its own in [moved], the filter the step made of this one: the range its AND joins, a `nor`'s conditions among them,
- * and, for each `or`, the range the `or` leaves out and that of each of its conditions.
+ * its own in [moved], the filter the step made of this one: for each `or`, the range the `or` leaves out and that of
+ * each of its conditions, and, last, the range its AND joins, a `nor`'s conditions among them.
  */
 internal fun FilterExpression.rangesOn(field: QueryField<*>, moved: FilterExpression): List<FieldRange> {
     val joined = mutableListOf<RangeCondition>()
@@ -85,34 +92,88 @@ private fun FilterExpression.conditionsBeside(moved: FilterExpression, holds: Bo
     }
 
 /**
- * Which ranges a PREVIOUS step may move, on a field that keeps time as [temporal], judged by the bounds they moved to:
- * two bounds that had counts between them may meet, and what a bucket compares with may lie past one of them. The
- * earlier period would silently be empty, all of it or for that bucket.
+ * A set of a field's counts, as the [ranges] that hold them: in order, none of them empty, and between any two of them
+ * a count the set does not hold.
+ */
+internal class Counts private constructor(val ranges: List<LongRange>) {
+    /** The counts this set does not hold. */
+    operator fun not(): Counts {
+        val left = mutableListOf<LongRange>()
+        var from = Long.MIN_VALUE
+        for (range in ranges) {
+            if (range.first > from) left += from until range.first
+            if (range.last == Long.MAX_VALUE) return Counts(left)
+            from = range.last + 1
+        }
+        left += from..Long.MAX_VALUE
+        return Counts(left)
+    }
+
+    /** The first count of [range] this set holds; `null` when it holds none. */
+    fun firstIn(range: LongRange): Long? {
+        // Where the first of the ranges that does not end before [range] begins would be, as none compares as equal.
+        val index = ranges.binarySearch { held -> if (held.last < range.first) -1 else 1 }.inv()
+        val held = ranges.getOrNull(index) ?: return null
+        return maxOf(held.first, range.first).takeIf { it <= range.last }
+    }
+
+    operator fun contains(count: Long): Boolean = firstIn(count..count) != null
+
+    companion object {
+        val NONE: Counts = Counts(emptyList())
+        val EVERY: Counts = !NONE
+
+        /** The counts of [ranges], given in any order. */
+        fun of(ranges: List<LongRange>): Counts {
+            val held = mutableListOf<LongRange>()
+            for (range in ranges.filterNot { it.isEmpty() }.sortedBy { it.first }) {
+                val last = held.lastOrNull()
+                if (last == null || (last.last < Long.MAX_VALUE && last.last + 1 < range.first)) {
+                    held += range
+                } else {
+                    held[held.lastIndex] = last.first..maxOf(last.last, range.last)
+                }
+            }
+            return Counts(held)
+        }
+
+        /** The counts any of [sets] holds. */
+        fun any(sets: List<Counts>): Counts = of(sets.flatMap { it.ranges })
+
+        /** The counts every one of [sets] holds. */
+        fun all(sets: List<Counts>): Counts = !any(sets.map { !it })
+    }
+}
+
+/**
+ * Which filters a PREVIOUS [step] may move, on its date group's [field], as the filter names it, which keeps time as
+ * `temporal`. A filter, and the one it moved to, is judged as the set of the counts it holds a record to ([Counts]),
+ * whatever conditions write it. A bucket may compare with one that the moved filter leaves out or ends before, and two
+ * bounds that had counts between them may meet: the earlier period would silently be empty, all of it or for a bucket.
  */
 internal class PreviousRanges(
+    private val step: PreviousStep,
+    private val field: QueryField<*>,
     temporal: Temporal?,
     /** The window of the relative-time filter a condition was lowered from, by the node of its field. */
     private val windowOf: (QueryField<*>) -> TimeWindow?,
-    /** An instant moved back by the step, or null when that leaves the instants a date-time holds. */
-    private val movedBack: (Instant) -> Instant?,
-    /** Whether an instant is the first of its day that the field may hold. */
-    private val startsDay: (Instant) -> Boolean,
-    /** An instant and the moments beside it about which the step does not keep the order of time. */
-    private val turnsBeside: (Instant) -> List<Instant>,
-    /** The start of the bucket the step reaches from an instant's own, and the next one's; null where any will do. */
-    private val bucketReached: (Instant) -> Pair<Instant, Instant>?,
 ) {
     private val unit: Temporal.Epoch = temporal as? Temporal.Epoch ?: EPOCH_MILLIS
 
     /**
-     * Whether the bounds of [range] stay apart moved back, where they were ([stayApart]), and each bucket it holds a
-     * count of reaches one the moved range reads ([readsWhatItReaches]). A `BETWEEN` that an `or` or a `nor` holds is
-     * refused by the step where its moments cross, whether counts or text.
+     * Whether [filter], which the step moved to [moved], reads its earlier period: the bounds of what it asks for stay
+     * apart ([staysApart], [boundsStayApart]), and each bucket it holds a count of reaches one that [moved] reads a
+     * count of ([readsWhatItReaches]). A `BETWEEN` that an `or` or a `nor` holds is refused by the step where its
+     * moments cross, whether counts or text.
      */
-    fun kept(range: FieldRange): Boolean {
-        val (ends, starts) = range.conditions.flatMap(::cutsOf).partition { it.upper }
-        return starts.all { start -> ends.all { end -> stayApart(start, end, range.leftOut) } } &&
-            (range.leftOut || readsWhatItReaches(starts, ends))
+    fun kept(filter: FilterExpression, moved: FilterExpression): Boolean {
+        val ranges = filter.rangesOn(field, moved)
+        if (!ranges.all { staysApart(it) }) return false
+        // The last range is the one the AND joins, so a window that asks for no count a period before leaves it none.
+        if (losesItsWindow(ranges.last())) return true
+        val asked = countsOf(filter)
+        val bounds = ranges.filterNot { it.leftOut }.flatMap { cutsOf(it) }
+        return boundsStayApart(asked, bounds) && readsWhatItReaches(filter, asked, countsOf(moved))
     }
 
     /**
@@ -121,6 +182,28 @@ internal class PreviousRanges(
      * past the range, not the last in it. [window] is that of the relative-time filter it bounds, if any.
      */
     private class Cut(val at: Long, val moved: Long, val upper: Boolean, val open: Boolean, val window: TimeWindow?)
+
+    /** Whether the bounds of [range] stay apart moved back, where they were ([stayApart]). */
+    private fun staysApart(range: FieldRange): Boolean {
+        val (ends, starts) = cutsOf(range).partition { it.upper }
+        return starts.all { start -> ends.all { end -> stayApart(start, end, range.leftOut) } }
+    }
+
+    /**
+     * Whether those of [bounds] that one range of [asked] lies between stay apart, though an `or` holds one of them and
+     * the AND beside it the other. Until March 28th or from noon of the 29th, and before 06:00 on the 30th, asks for a
+     * range from the 29th to the 30th whose ends cross a month back.
+     */
+    private fun boundsStayApart(asked: Counts, bounds: List<Cut>): Boolean {
+        val (ends, starts) = bounds.partition { it.upper }
+        val startsAt = starts.groupBy { it.at }
+        // By the last count before the end, as a range names it.
+        val endsAt = ends.groupBy { it.at - 1 }
+        return asked.ranges.all { range ->
+            val until = endsAt[range.last].orEmpty()
+            startsAt[range.first].orEmpty().all { start -> until.all { end -> stayApart(start, end, leftOut = false) } }
+        }
+    }
 
     /**
      * Whether [start] and [end] do not meet moved back, unless they did before. Noon of March 29th and noon of the 30th
@@ -134,48 +217,100 @@ internal class PreviousRanges(
         if (start.at >= end.at) return true
         if (start.window != null && start.window === end.window) return true
         if (start.moved >= end.moved) return false
-        val wholeDays = unit.instantOf(start.at)?.let(startsDay) != false
+        val wholeDays = unit.instantOf(start.at)?.let { step.startsDay(it, unit) } != false
         if (leftOut || !end.open || wholeDays) return true
-        val earlierEnd = unit.instantOf(end.at)?.let(movedBack) ?: return false
+        val earlierEnd = unit.instantOf(end.at)?.let { step.movedBack(it) } ?: return false
         return unit.instantOf(start.moved)?.isBefore(earlierEnd) == true
     }
 
+    /** Whether a relative window bounds [range] and holds no count moved back, as a day may hold none of the unit. */
+    private fun losesItsWindow(range: FieldRange): Boolean {
+        val (ends, starts) = cutsOf(range).filter { it.window != null }.partition { it.upper }
+        return starts.any { start -> ends.any { end -> start.window === end.window && start.moved >= end.moved } }
+    }
+
     /**
-     * Whether each bucket the range from [starts] to [ends] holds a count of reaches one that the moved range reads a
-     * count of. A step does not keep the order of time everywhere. By the hour, a range to 06:00 on March 30th moves a
-     * month back to one to 06:00 on February 28th, whose later hours those of March 28th and 29th compare with. It
-     * strays about the [turnsBeside] a bound, so the counts there tell of all the others.
+     * Whether each bucket that [asked], the counts of [filter], holds a count of reaches one that [read], those of the
+     * moved filter, holds a count of. A step does not keep the order of time everywhere. By the hour, a range to 06:00
+     * on March 30th moves a month back to one to 06:00 on February 28th, whose later hours those of March 28th and 29th
+     * compare with; and all but March 28th moves to all but February 28th, which the 29th, 30th and 31st compare with.
+     *
+     * A bucket strays only about the [turns][PreviousStep.turnsBeside] beside a count at which a condition begins or
+     * ends to hold, so those there tell of all the others. Each is judged by a count it holds, not by its start: where
+     * clocks go back within an hour, that hour's bucket goes on after the next one's.
      */
-    private fun readsWhatItReaches(starts: List<Cut>, ends: List<Cut>): Boolean {
-        val first = starts.maxOfOrNull { it.at }
-        val past = ends.minOfOrNull { it.at }
-        val held = (first ?: Long.MIN_VALUE) until (past ?: Long.MAX_VALUE)
-        val movedFirst = starts.maxOfOrNull { it.moved } ?: Long.MIN_VALUE
-        val movedPast = ends.minOfOrNull { it.moved } ?: Long.MAX_VALUE
-        // Only the bounds of one relative window meet here, about a day that holds no count of the field's unit.
-        if (movedFirst >= movedPast) return true
-        // A range of one count, as each value of a date's `in` is, holds no other for it to stray from.
-        val counts = if (held.first == held.last) {
-            listOf(held.first)
-        } else {
-            listOfNotNull(first, past).flatMap(::countsBeside)
+    private fun readsWhatItReaches(filter: FilterExpression, asked: Counts, read: Counts): Boolean {
+        val turns = hashSetOf<Instant>()
+        for (edge in edgesOf(filter)) unit.instantOf(edge)?.let { turns += step.turnsBeside(it) }
+        val counts = hashSetOf<Long>()
+        for (count in turns.mapNotNull { unit.epochAtOrAfter(it) }) {
+            counts += listOf(count - 1, count).filter { it in asked }
         }
-        return counts.all { it !in held || reads(movedFirst until movedPast, it) }
+        for (bucket in turns.flatMap { step.bucketsBeside(it) }.distinct()) {
+            countsIn(bucket)?.let { asked.firstIn(it) }?.let { counts += it }
+        }
+        return counts.all { count -> readsWhatReaches(count, read) }
     }
 
-    /** The counts on either side of [cut], and of each moment beside it about which the step turns. */
-    private fun countsBeside(cut: Long): List<Long> {
-        val moments = unit.instantOf(cut)?.let(turnsBeside).orEmpty()
-        return moments.mapNotNull { unit.epochAtOrAfter(it) }.flatMap { listOf(it - 1, it) }
+    /** Whether [read] holds a count of the bucket the step reaches from that of [count], or that bucket has none. */
+    private fun readsWhatReaches(count: Long, read: Counts): Boolean {
+        val reached = unit.instantOf(count)?.let { step.bucketReached(it) }?.let { countsIn(it) } ?: return true
+        return reached.isEmpty() || read.firstIn(reached) != null
     }
 
-    /** Whether [range] holds a count of the bucket the step reaches from that of [count], or that bucket has none. */
-    private fun reads(range: LongRange, count: Long): Boolean {
-        val (start, next) = unit.instantOf(count)?.let(bucketReached) ?: return true
-        val first = unit.epochAtOrAfter(start) ?: return true
-        val past = unit.epochAtOrAfter(next) ?: return true
-        return first >= past || (first <= range.last && past > range.first)
+    /** The counts of [bucket], from its start until the next one's; `null` where a Long does not hold them. */
+    private fun countsIn(bucket: Pair<Instant, Instant>): LongRange? {
+        val first = unit.epochAtOrAfter(bucket.first) ?: return null
+        val past = unit.epochAtOrAfter(bucket.second) ?: return null
+        return first until past
     }
+
+    /** The counts [filter] holds a record's field to. A condition on another field leaves none of them out. */
+    private fun countsOf(filter: FilterExpression): Counts = when {
+        filter is AndFilter -> Counts.all(filter.operands.map { countsOf(it) })
+        filter.isSetOn(field) -> {
+            val held = Counts.any(filter.childFilters().map { countsOf(it) })
+            if (filter is NorFilter) !held else held
+        }
+        filter is FieldPredicate && filter.field == field -> countsMeeting(filter)
+        else -> Counts.EVERY
+    }
+
+    /** The counts that meet [predicate]. A record without a value is in no bucket: none of them meets its absence. */
+    private fun countsMeeting(predicate: FieldPredicate): Counts = when (predicate) {
+        is EqualFilter, is InFilter -> countsAt(predicate.comparedValues())
+        is NotEqualFilter, is NotInFilter -> !countsAt(predicate.comparedValues())
+        is GreaterThanFilter, is GreaterThanOrEqualFilter -> countsFrom(cutOf(predicate))
+        is LessThanFilter, is LessThanOrEqualFilter -> !countsFrom(cutOf(predicate))
+        is BetweenFilter -> Counts.all(
+            listOf(countsFrom(countFrom(predicate.lowerBound)), !countsFrom(countPast(predicate.upperBound))),
+        )
+        is IsNullFilter, is NotExistsFilter -> Counts.NONE
+        else -> Counts.EVERY
+    }
+
+    private fun countsAt(values: List<Any?>): Counts =
+        Counts.of(values.mapNotNull { countAt(it) }.map { it..it })
+
+    private fun countsFrom(first: Long?): Counts =
+        if (first == null) Counts.NONE else Counts.of(listOf(first..Long.MAX_VALUE))
+
+    /** The counts at which a condition of [filter] on the field begins or ends to hold. */
+    private fun edgesOf(filter: FilterExpression): Set<Long> {
+        val edges = hashSetOf<Long>()
+        for (predicate in filter.leaves()) {
+            if (predicate !is FieldPredicate || predicate.field != field) continue
+            if (predicate is BetweenFilter) {
+                edges += listOfNotNull(countFrom(predicate.lowerBound), countPast(predicate.upperBound))
+            } else {
+                edges += listOfNotNull(cutOf(predicate))
+                edges += predicate.comparedValues().flatMap { listOfNotNull(countAt(it), countPast(it)) }
+            }
+        }
+        return edges
+    }
+
+    private fun cutsOf(range: FieldRange): List<Cut> = range.conditions.flatMap { cutsOf(it) }
 
     /** The bounds [condition] sets its range; none where it is no range, or leaves one out between two bounds. */
     private fun cutsOf(condition: RangeCondition): List<Cut> {
@@ -203,12 +338,23 @@ internal class PreviousRanges(
         else -> null
     }
 
+    /** The count [value] compares at. */
+    private fun countAt(value: Any?): Long? = momentOf(value, unit)?.let { unit.epochOf(it) }
+
     /** The first count at [value] or after it. */
     private fun countFrom(value: Any?): Long? = momentOf(value, unit)?.let { unit.epochAtOrAfter(it) }
 
     /** The first count after [value]. */
-    private fun countPast(value: Any?): Long? =
-        momentOf(value, unit)?.let { unit.epochOf(it) }?.takeIf { it < Long.MAX_VALUE }?.inc()
+    private fun countPast(value: Any?): Long? = countAt(value)?.takeIf { it < Long.MAX_VALUE }?.inc()
+}
+
+/** The values this predicate compares a field with for equality; none where it asks for a range, or for presence. */
+private fun FieldPredicate.comparedValues(): List<Any?> = when (this) {
+    is EqualFilter -> listOf(value)
+    is NotEqualFilter -> listOf(value)
+    is InFilter -> values
+    is NotInFilter -> values
+    else -> emptyList()
 }
 
 /** The moment [value], a count of [unit] or a date's text, stands for; null when it is none. */

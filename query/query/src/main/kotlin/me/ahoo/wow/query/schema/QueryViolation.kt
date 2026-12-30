@@ -351,17 +351,15 @@ sealed interface QueryViolation {
             /** A [StorageUnsupported] of the given values. */
             @JvmStatic
             @JvmOverloads
-            fun of(
-                feature: String,
-                field: QueryField<*>? = null
-            ): StorageUnsupported = StorageUnsupported(feature, field)
+            fun of(feature: String, field: QueryField<*>? = null): StorageUnsupported =
+                StorageUnsupported(feature, field)
         }
     }
 
     /**
      * A PREVIOUS window steps along the date group on [field], but a filter it shifts, the root's or that of a metric it
-     * reads, conditions the field outside its top-level AND, by no instant, or by a bound or a range the earlier period
-     * has no counterpart of: moved back, the bound lands between two counts of the field's unit, or the range's ends meet.
+     * reads, conditions the field outside its top-level AND, by no instant, or so that the earlier period lacks a part:
+     * moved back, a bound lands between two counts, a range's ends meet, or all a group compares with is left out.
      */
     @Poko
     class PreviousUnshiftable @InternalWowApi constructor(override val field: QueryField<*>) : QueryViolation {
@@ -371,8 +369,10 @@ sealed interface QueryViolation {
         override val message: String
             get() = "PREVIOUS shifts the range of [${this.field}] in the filter and in that of each metric it reads: " +
                 "condition it only in their top-level AND, by instants, not in an element's filter or element match. " +
-                "Each bound and range needs a counterpart in the earlier period: where a bound falls between two counts " +
-                "of the field's unit, use a relative-time filter in the group's zone, or a zone without offset changes, such as UTC."
+                "Each bound and range needs a counterpart in the earlier period, and together the conditions may not " +
+                "leave out there all that a group compares with: widen them, or drop what they exclude. Where a " +
+                "bound falls between two counts of the field's unit, use a relative-time filter in the group's zone, " +
+                "or a zone without offset changes, such as UTC."
     }
 
     /*

@@ -27,8 +27,11 @@ import me.ahoo.wow.api.query.GreaterThanOrEqualFilter
 import me.ahoo.wow.api.query.LessThanFilter
 import me.ahoo.wow.api.query.LessThanOrEqualFilter
 import me.ahoo.wow.api.query.NorFilter
+import me.ahoo.wow.api.query.NotEqualFilter
+import me.ahoo.wow.api.query.NotInFilter
 import me.ahoo.wow.api.query.OrFilter
 import me.ahoo.wow.api.query.QueryField
+import me.ahoo.wow.query.resolve.DateOperands
 import me.ahoo.wow.query.schema.EPOCH_MILLIS
 import me.ahoo.wow.query.schema.Temporal
 import me.ahoo.wow.query.schema.epochAtOrAfter
@@ -44,17 +47,38 @@ import java.util.concurrent.TimeUnit
 /**
  * What a PREVIOUS step promises of a range it moves, over the units a field counts in, zones, ends of months and
  * transitions: the range is refused, or each bucket it holds a count of reaches one the moved range reads a count of,
- * so no earlier period is silently empty; and what an `or` leaves out stays left out.
+ * so no earlier period is silently empty; and what an `or` leaves out stays left out. So it is of a filter that leaves
+ * counts out, by a `ne`, a `not-in`, a `nor` or an `or`, alone or beside a bound.
  */
 class PreviousRangePropertyTest {
     private val dayByMonth = step(AggregationDateUnit.DAY, AggregationDateUnit.MONTH)
 
     @Test
     fun `each bucket a range holds reads its earlier one, or the range is refused`() {
+        val (moved, refused) = sweep { it.cases() }
+        // Neither answer is given for want of the other: each comparison, on each field, was moved and was refused.
+        moved.assert().hasSize(COMPARISONS * FIELDS.size)
+        refused.assert().isEqualTo(moved)
+    }
+
+    @Test
+    fun `each bucket a filter that leaves some out holds reads its earlier one, or the filter is refused`() {
+        val (moved, refused) = sweep { it.casesLeftOut() }
+        moved.assert().hasSize(COMPARISONS_LEFT_OUT * FIELDS.size)
+        // One count or two are all that a bucket holds only in a unit as long as a bucket: in a shorter one the bucket
+        // that compares with them has others to read.
+        val neverAll = listOf("NE", "NOT_IN").flatMap { name ->
+            FIELDS.filter { it.unit.timeUnit < TimeUnit.HOURS }.map { "$name on $it" }
+        }
+        refused.assert().isEqualTo(moved - neverAll.toSet())
+    }
+
+    /** Moves each of [cases] in every cell, none of which may fail, and names those moved and those refused. */
+    private fun sweep(cases: (Cell) -> List<Case>): Pair<Set<String>, Set<String>> {
         val failures = mutableListOf<String>()
         val moved = hashSetOf<String>()
         val refused = hashSetOf<String>()
-        for (cell in cells(STEPS)) for (case in cell.cases()) {
+        for (cell in cells(STEPS)) for (case in cases(cell)) {
             val field = cell.field
             val shifted = cell.step.shift(case.filter, field.temporal)
             val failure = when {
@@ -71,9 +95,7 @@ class PreviousRangePropertyTest {
             outcome.add("${case.name} on $field")
         }
         failures.take(REPORTED).assert().describedAs("${failures.size} ranges").isEmpty()
-        // Neither answer is given for want of the other: each comparison, on each field, was moved and was refused.
-        moved.assert().hasSize(COMPARISONS * FIELDS.size)
-        refused.assert().isEqualTo(moved)
+        return moved to refused
     }
 
     @Test
@@ -224,6 +246,14 @@ class PreviousRangePropertyTest {
 
         fun between(first: Long, last: Long): FilterExpression = BetweenFilter(at, value(first), value(last))
 
+        fun ne(count: Long): FilterExpression = admitted(NotEqualFilter(at, value(count)))
+
+        fun notIn(vararg counts: Long): FilterExpression = admitted(NotInFilter(at, counts.map { value(it) }))
+
+        /** [filter] as a step is given it: admission makes the milliseconds a date's comparison names its ranges. */
+        private fun admitted(filter: FilterExpression): FilterExpression =
+            if (temporal is Temporal.Epoch) filter else DateOperands.lower(filter)
+
         /** The counts [filter] keeps. */
         fun kept(filter: FilterExpression): List<LongRange> = when (filter) {
             is AndFilter -> filter.operands.map { kept(it) }.reduce { one, other -> meet(one, other) }
@@ -234,6 +264,8 @@ class PreviousRangePropertyTest {
             is LessThanFilter -> listOf(Long.MIN_VALUE until countOf(filter.value))
             is LessThanOrEqualFilter -> listOf(Long.MIN_VALUE..countOf(filter.value))
             is BetweenFilter -> listOf(countOf(filter.lowerBound)..countOf(filter.upperBound))
+            is NotEqualFilter -> outside(listOf(countOf(filter.value)..countOf(filter.value)))
+            is NotInFilter -> outside(filter.values.map { countOf(it)..countOf(it) })
             else -> error("No range: $filter")
         }
 
@@ -284,6 +316,23 @@ class PreviousRangePropertyTest {
         /** Each comparison a caller may write a range with: open at a cut, between two, or all but what is between. */
         fun cases(): List<Case> =
             cuts.flatMap { openAt(it) } + ranges().flatMap { (from, until) -> between(from, until) }
+
+        /** Each way a caller may leave counts out: one, two, all between two, and all between two beside a bound. */
+        fun casesLeftOut(): List<Case> = cuts.map { Case("NE", field.ne(it)) } + ranges().flatMap { (from, until) ->
+            val either = or(field.gte(until), field.lt(from))
+            val single = listOf(
+                Case("NOT_IN", field.notIn(from, until)),
+                Case("NOR(BETWEEN)", nor(field.between(from, until - 1))),
+            )
+            val begun = cuts.filter { it < from }.map { Case("AND(OR,GTE)", and(either, field.gte(it))) }
+            val ended = cuts.filter { it > until }.flatMap {
+                listOf(
+                    Case("AND(OR,LT)", and(either, field.lt(it))),
+                    Case("AND(LTE,OR)", and(field.lte(it - 1), either)),
+                )
+            }
+            single + begun + ended
+        }
 
         private fun openAt(cut: Long): List<Case> = listOf(
             Case("GT", field.gt(cut - 1), same = field.gte(cut)),
@@ -346,6 +395,9 @@ class PreviousRangePropertyTest {
         /** The names of [Cell.cases]. */
         const val COMPARISONS = 17
 
+        /** The names of [Cell.casesLeftOut]. */
+        const val COMPARISONS_LEFT_OUT = 6
+
         val FIELDS: List<DateField> = listOf(
             TimeUnit.DAYS,
             TimeUnit.HOURS,
@@ -388,6 +440,8 @@ class PreviousRangePropertyTest {
             "Europe/Berlin" to listOf("2026-10-24" to "2026-10-26", "2026-04-28" to "2026-04-30"),
             "Asia/Kolkata" to emptyList(),
             "Pacific/Chatham" to listOf("2026-04-04" to "2026-04-06", "2026-09-26" to "2026-09-28"),
+            // Its clocks go forward at midnight on 2026-03-29, among the ends of months: that day begins at 01:00.
+            "Asia/Beirut" to listOf("2026-04-28" to "2026-04-30"),
         )
 
         fun and(vararg operands: FilterExpression): FilterExpression = AndFilter(operands.toList())

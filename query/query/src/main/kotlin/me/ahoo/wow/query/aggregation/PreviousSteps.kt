@@ -34,6 +34,7 @@ import me.ahoo.wow.api.query.IsNotNullFilter
 import me.ahoo.wow.api.query.IsNullFilter
 import me.ahoo.wow.api.query.LessThanFilter
 import me.ahoo.wow.api.query.LessThanOrEqualFilter
+import me.ahoo.wow.api.query.MatchAllFilter
 import me.ahoo.wow.api.query.NorFilter
 import me.ahoo.wow.api.query.NotEqualFilter
 import me.ahoo.wow.api.query.NotExistsFilter
@@ -117,38 +118,59 @@ internal data class PreviousStep(
     private fun walkBack(start: Instant): Instant = (1..shift).fold(start) { at, _ -> buckets.previous(at) }
 
     /** [instant] moved back by this step; `null` when that leaves the instants a date-time holds. */
-    private fun movedBack(instant: Instant): Instant? = heldOrNull { back(instant) }
+    fun movedBack(instant: Instant): Instant? = heldOrNull { back(instant) }
 
     /**
      * The start of the bucket this step reaches from the one that holds [moment], and that of the next one; `null`
-     * where that leaves the instants a date-time holds, or where a bound may pass that bucket ([passesShorterBuckets]).
+     * where that leaves the instants a date-time holds.
      */
-    private fun bucketReached(moment: Instant): Pair<Instant, Instant>? {
-        if (passesShorterBuckets) return null
-        return heldOrNull {
-            val start = bucketBefore(buckets.start(moment))
-            start to buckets.next(start)
-        }
+    fun bucketReached(moment: Instant): Pair<Instant, Instant>? =
+        heldOrNull { bucketFrom(bucketBefore(buckets.start(moment))) }
+
+    /** The bucket that holds [moment], the one before it and the one after it, each as [bucketReached] gives one. */
+    fun bucketsBeside(moment: Instant): List<Pair<Instant, Instant>> = heldOrNull {
+        val own = buckets.start(moment)
+        listOf(buckets.previous(own), own, buckets.next(own)).map { bucketFrom(it) }
+    }.orEmpty()
+
+    private fun bucketFrom(start: Instant): Pair<Instant, Instant> = start to buckets.next(start)
+
+    /**
+     * [at], and the moments about which this step may move a later moment before an earlier one, or both to one: those
+     * beside it and beside its local time on each other day that reaches the same day, as noon of March 28th to 31st
+     * reaches noon of February 28th. None where a bound may pass the bucket its own compares with
+     * ([passesShorterBuckets]).
+     */
+    fun turnsBeside(at: Instant): Set<Instant> {
+        if (passesShorterBuckets) return emptySet()
+        return heldOrNull { daysAlike(at).flatMapTo(hashSetOf<Instant>()) { turnsOfDay(it) } }.orEmpty()
+    }
+
+    /** [at], and its local time on each other day that this step moves to the day it moves [at]'s to. */
+    private fun daysAlike(at: Instant): List<Instant> {
+        if (period == null) return listOf(at)
+        val own = at.atZone(zone).toLocalDateTime()
+        val reached = dayBefore(own.toLocalDate())
+        // The longest month has three days more than the shortest.
+        return listOf(-3L, -2L, -1L, 1L, 2L, 3L).map { own.plusDays(it) }
+            .filter { dayBefore(it.toLocalDate()) == reached }
+            .map { it.atZone(zone).toInstant() } + at
     }
 
     /**
-     * [at], and the moments beside it about which this step may move a later moment before an earlier one: the
-     * midnights around it, as March 29th starts over on the February 28th that the 28th reaches; the zone's own
-     * transitions, one of which repeats an hour; and those of the day it reaches, where a skipped hour moves on into
-     * the next.
+     * [at], and the moments beside it: the midnights around it, as March 29th starts over on the February 28th that the
+     * 28th reaches; the zone's own transitions, one of which repeats an hour; and those of the day it reaches, where a
+     * skipped hour moves on into the next.
      */
-    private fun turnsBeside(at: Instant): List<Instant> {
-        if (passesShorterBuckets) return emptyList()
-        return heldOrNull {
-            val own = at.atZone(zone).toLocalDateTime()
-            val moved = back(at)
-            val reached = moved.atZone(zone).toLocalDateTime()
-            val midnights = listOf(own.toLocalDate(), own.toLocalDate().plusDays(1))
-                .map { it.atStartOfDay(zone).toInstant() }
-            val skips = transitionsBeside(moved).filter { it.isGap }
-                .map { own.plus(Duration.between(reached, it.dateTimeAfter)).atZone(zone).toInstant() }
-            midnights + skips + transitionsBeside(at).map { it.instant } + at
-        }.orEmpty()
+    private fun turnsOfDay(at: Instant): List<Instant> {
+        val own = at.atZone(zone).toLocalDateTime()
+        val moved = back(at)
+        val reached = moved.atZone(zone).toLocalDateTime()
+        val midnights = listOf(own.toLocalDate(), own.toLocalDate().plusDays(1))
+            .map { it.atStartOfDay(zone).toInstant() }
+        val skips = transitionsBeside(moved).filter { it.isGap }
+            .map { own.plus(Duration.between(reached, it.dateTimeAfter)).atZone(zone).toInstant() }
+        return midnights + skips + transitionsBeside(at).map { it.instant } + at
     }
 
     /** The last transition of the zone until [moment], and the first after it, where there are any. */
@@ -219,7 +241,7 @@ internal data class PreviousStep(
     private fun dayBefore(day: LocalDate): LocalDate = day.atStartOfDay().minus(shift.toLong(), unit).toLocalDate()
 
     /** Whether [at] is the first moment of its day that a field of [counts] may hold. */
-    private fun startsDay(at: Instant, counts: Temporal.Epoch): Boolean {
+    fun startsDay(at: Instant, counts: Temporal.Epoch): Boolean {
         val start = at.atZone(zone).toLocalDate().atStartOfDay(zone).toInstant()
         return counts.epochAtOrAfter(start) == counts.epochAtOrAfter(at)
     }
@@ -236,9 +258,9 @@ internal data class PreviousStep(
      * [filter], the query's own or a metric's, with every condition on the date group's field moved back by this step, or `null` when
      * it cannot be: the field is conditioned outside the top-level AND (inside an `ELEMENT_MATCH` too), or by a value
      * that is not an instant [temporal] encodes or that moved back is none it can encode, as one is that lands between
-     * two counts of its unit, or by a range whose two bounds meet once moved back, or that holds a bucket whose earlier
-     * one it then reads nothing of ([PreviousRanges]). Admission refuses such a query
-     * ([QueryViolation.PreviousUnshiftable]).
+     * two counts of its unit, or by a range whose two bounds meet once moved back, or so that it holds a bucket whose
+     * earlier one it then reads nothing of, past a bound or left out by a `ne`, a `not-in`, an `or` or a `nor`
+     * ([PreviousRanges]). Admission refuses such a query ([QueryViolation.PreviousUnshiftable]).
      * [field] is the group's field as [filter] names it, from the root: of a group inside an expanded element its
      * absolute path, not the relative one the group names it by. [windowOf] answers the window of the relative-time
      * filter a condition was lowered from, by the node of its field: that window moves, not the bound rounded from it,
@@ -250,19 +272,17 @@ internal data class PreviousStep(
         field: QueryField<*> = this.field,
         windowOf: (QueryField<*>) -> TimeWindow? = { null },
     ): FilterExpression? {
-        val counts = temporal.counts()
-        val moving = { bound: QueryField<*> -> windowOf(bound)?.takeIf { movesByMoments(it, counts) } }
+        val moving = movingWindow(temporal, windowOf)
         val shifted = moved(filter, temporal, field, moving) ?: return null
-        val ranges = PreviousRanges(
-            temporal = temporal,
-            windowOf = moving,
-            movedBack = { movedBack(it) },
-            startsDay = { startsDay(it, counts) },
-            turnsBeside = { turnsBeside(it) },
-            bucketReached = { bucketReached(it) },
-        )
-        return shifted.takeIf { filter.rangesOn(field, shifted).all(ranges::kept) }
+        return shifted.takeIf { PreviousRanges(this, field, temporal, moving).kept(filter, it) }
     }
+
+    /** The windows of [windowOf] that move by their moments ([movesByMoments]), on a field that is [temporal]. */
+    private fun movingWindow(
+        temporal: Temporal?,
+        windowOf: (QueryField<*>) -> TimeWindow?,
+    ): (QueryField<*>) -> TimeWindow? =
+        { bound -> windowOf(bound)?.takeIf { movesByMoments(it, temporal.counts()) } }
 
     private fun moved(
         filter: FilterExpression,
@@ -303,17 +323,29 @@ internal data class PreviousStep(
      * on the date group's field moved back as [shift] moves the query's; `null` when one cannot be. A metric names its
      * fields as the group does, in the innermost element, or at the root without one; a group of the root beside
      * elements has a field no metric's filter reaches. Another metric's filter is no concern of the earlier period's.
+     *
+     * A metric counts what meets its own filter and [root], the query's as the caller wrote it, so the two are judged
+     * together as well, as one AND of them would be: each may move alone where nothing meets both a period before. Not
+     * beside elements, of which [root] holds a record to any one, and the metric's filter counts each by its own.
      */
     fun shiftMetrics(
         query: AggregationQuery,
         temporal: Temporal?,
         windowOf: (QueryField<*>) -> TimeWindow? = { null },
+        root: FilterExpression = MatchAllFilter,
     ): Map<String, FilterExpression>? {
         if (along.scope == AggregationGroupScope.ROOT && query.elements.isNotEmpty()) return emptyMap()
         val read = query.windows.filterIsInstance<DerivedExpression.Previous>().filter { of(query, it) == this }
             .mapTo(hashSetOf()) { it.metric }
-        return query.metrics.filter { it.alias in read }
-            .associate { it.alias to (shift(it.filter, temporal, windowOf = windowOf) ?: return null) }
+        val joins = query.elements.isEmpty() && root.conditions(field)
+        return query.metrics.filter { it.alias in read }.associate { metric ->
+            val shifted = shift(metric.filter, temporal, windowOf = windowOf) ?: return null
+            if (joins && metric.filter.conditions(field)) {
+                val both = AndFilter(listOf(root, metric.filter))
+                if (shift(both, temporal, windowOf = windowOf) == null) return null
+            }
+            metric.alias to shifted
+        }
     }
 
     /**

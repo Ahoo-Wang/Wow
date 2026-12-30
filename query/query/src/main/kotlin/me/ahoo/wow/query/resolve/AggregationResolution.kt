@@ -171,7 +171,7 @@ internal class AggregationResolution(private val resolver: QueryResolver, privat
             }
             val movable = !inElement &&
                 step.shift(resolver.clientFilter, resolved.temporal, field, windowOf) != null &&
-                step.shiftMetrics(query, resolved.temporal, windowOf) != null
+                step.shiftMetrics(query, resolved.temporal, windowOf, resolver.clientFilter) != null
             requireValid(movable) {
                 QueryViolation.PreviousUnshiftable(field)
             }

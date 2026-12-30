@@ -125,8 +125,10 @@ class QueryViolationTest {
             QueryErrorCodes.PREVIOUS_UNSHIFTABLE,
             "PREVIOUS shifts the range of [state.name] in the filter and in that of each metric it reads: condition it " +
                 "only in their top-level AND, by instants, not in an element's filter or element match. Each bound and " +
-                "range needs a counterpart in the earlier period: where a bound falls between two counts of the field's " +
-                "unit, use a relative-time filter in the group's zone, or a zone without offset changes, such as UTC.",
+                "range needs a counterpart in the earlier period, and together the conditions may not leave out " +
+                "there all that a group compares with: widen them, or drop what they exclude. Where a bound falls " +
+                "between two counts of the field's unit, use a relative-time filter in the group's zone, or a zone " +
+                "without offset changes, such as UTC.",
         ),
     )
 
