@@ -1006,9 +1006,14 @@ describe("the basket after an answer was lost", () => {
       await waitFor(() => expect(sent).toHaveLength(count + 1));
     };
     await press("One mug more");
-    expect(await screen.findByRole("alert")).toHaveTextContent(/trying again sends the same request/i);
+    // The change was lost before the service, so the row still shows 2 and the next press says the same.
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      /if it did not change, pressing again sends the same request/i,
+    );
     await press("One mug more");
     await press("Remove mug");
+    // A removal says the same whatever the row shows.
+    expect(await screen.findByRole("alert")).toHaveTextContent(/no need to check before sending it again/i);
     await press("One mug more");
     await press("One mug more");
     await press("One mug more");
@@ -1018,6 +1023,34 @@ describe("the basket after an answer was lost", () => {
     expect(new Set([ids[0], ids[2], ids[3]]).size).toBe(3);
     expect(ids[4]).toBe(ids[3]);
     expect(ids[5]).not.toBe(ids[4]);
+  });
+
+  it.each([
+    ["One mug more", 2, 3, 4],
+    ["One mug less", 3, 2, 1],
+  ])("asks to check the row before pressing %s again, as the lost change may show in it", async (name, from, to, next) => {
+    const CHANGE = /change-basket-item-quantity$/;
+    const items = [{ productId: "mug", unitPrice: 8.5, quantity: from }];
+    const { transport, sent } = loseAnswers(basket(() => ({ events: [] }), items).transport, CHANGE);
+    // The service carries each change out; the gateway loses the first one's answer.
+    renderShop("/basket", ALICE, async (input, init = {}) => {
+      if (CHANGE.test(String(input))) items[0].quantity = JSON.parse(String(init.body)).quantity;
+      return transport(input, init);
+    });
+    await userEvent.click(await screen.findByRole("button", { name }));
+    const alert = await screen.findByRole("alert");
+    await waitFor(() => expect(screen.getByTestId("quantity")).toHaveTextContent(String(to)));
+    expect(alert).toHaveTextContent(
+      "Check the current state before pressing again: if it did not change, pressing again sends the same request.",
+    );
+    expect(alert).not.toHaveTextContent(/no need to check|trying again sends the same request|never carried out twice/i);
+    // Why it asks: from the row as it is now, the same press is another request and changes the quantity again.
+    const button = screen.getByRole("button", { name });
+    await waitFor(() => expect(button).toHaveAttribute("aria-disabled", "false"));
+    await userEvent.click(button);
+    await waitFor(() => expect(screen.getByTestId("quantity")).toHaveTextContent(String(next)));
+    expect(sent).toHaveLength(2);
+    expect(sent[1].id).not.toBe(sent[0].id);
   });
 
   it.each([

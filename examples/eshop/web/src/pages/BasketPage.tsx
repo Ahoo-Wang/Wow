@@ -70,7 +70,7 @@ export function BasketPage() {
   const { names, read: namesRead, retry: retryNames } = useProductNames(
     items.map((item) => item.productId),
   );
-  const [problem, setProblem] = useState<unknown>();
+  const [problem, setProblem] = useState<{ error: unknown; checkFirst?: boolean }>();
   const [progress, setProgress] = useState<CheckoutProgress>();
   const [sending, setSending] = useState(false);
   const checkingOut = sending && progress !== undefined && !progress.done;
@@ -163,13 +163,16 @@ export function BasketPage() {
     };
   }, [clients, endedOrderId]);
 
-  async function act(action: () => Promise<unknown>, signal?: AbortSignal) {
+  async function act(
+    action: () => Promise<unknown>,
+    { signal, checkFirst }: { signal?: AbortSignal; checkFirst?: boolean } = {},
+  ) {
     setProblem(undefined);
     setSending(true);
     try {
       await action();
     } catch (error) {
-      if (!signal?.aborted) setProblem(error);
+      if (!signal?.aborted) setProblem({ error, checkFirst });
     } finally {
       if (!signal?.aborted) {
         setSending(false);
@@ -183,19 +186,27 @@ export function BasketPage() {
    * Changes an item's quantity, or removes it at 0. A control pressed while
    * another change is sent, or before the basket read after it shows it,
    * does nothing, and stays focused: it is marked `aria-disabled`, not
-   * disabled, so the keyboard keeps its place.
+   * disabled, so the keyboard keeps its place. `checkFirst` is for a quantity
+   * computed from the row: once a change whose answer was lost shows there,
+   * the same press asks for another quantity.
    */
-  function changeQuantity(item: BasketItem, quantity: number) {
+  function changeQuantity(
+    item: BasketItem,
+    quantity: number,
+    options?: { checkFirst?: boolean },
+  ) {
     if (busy) return;
     if (quantity === 0) basketTitle.current?.focus();
     const { productId } = item;
     const commands = clients.basket.basket.commands;
-    return act(() =>
-      requests.send(basketItemSlot(productId), { productId, quantity }, (requestId) =>
-        quantity === 0
-          ? commands.removeBasketItemOwn({ productId }, { requestId })
-          : commands.changeBasketItemQuantityOwn({ productId, quantity }, { requestId }),
-      ),
+    return act(
+      () =>
+        requests.send(basketItemSlot(productId), { productId, quantity }, (requestId) =>
+          quantity === 0
+            ? commands.removeBasketItemOwn({ productId }, { requestId })
+            : commands.changeBasketItemQuantityOwn({ productId, quantity }, { requestId }),
+        ),
+      options,
     );
   }
 
@@ -235,7 +246,7 @@ export function BasketPage() {
           checkoutController.current = null;
         }
       }
-    }, signal);
+    }, { signal });
   }
 
   if (user.role !== "buyer")
@@ -250,7 +261,13 @@ export function BasketPage() {
 
   return (
     <div className="flex flex-col gap-4">
-      {problem !== undefined && <ProblemAlert error={problem} service="basket" />}
+      {problem && (
+        <ProblemAlert
+          error={problem.error}
+          service="basket"
+          checkFirst={problem.checkFirst}
+        />
+      )}
       {basket.status === "loading" && <Skeleton className="h-32 w-full" />}
       {basket.status === "failed" && (
         <ProblemAlert
@@ -313,7 +330,7 @@ export function BasketPage() {
                               aria-label={`One ${name} less`}
                               aria-disabled={busy}
                               onClick={() =>
-                                changeQuantity(item, item.quantity - 1)
+                                changeQuantity(item, item.quantity - 1, { checkFirst: true })
                               }
                             >
                               <MinusIcon />
@@ -325,7 +342,7 @@ export function BasketPage() {
                               aria-label={`One ${name} more`}
                               aria-disabled={busy}
                               onClick={() =>
-                                changeQuantity(item, item.quantity + 1)
+                                changeQuantity(item, item.quantity + 1, { checkFirst: true })
                               }
                             >
                               <PlusIcon />

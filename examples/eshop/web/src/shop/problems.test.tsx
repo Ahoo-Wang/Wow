@@ -186,6 +186,24 @@ describe("a problem", () => {
       expect(problemOf(error, "basket").detail).toMatch(/unknown.*trying again sends the same request/);
   });
 
+  it("asks to check first when pressing again may say something else", () => {
+    const error = new WowProblemError({
+      type: "urn:wow:error:wow.command.unknown",
+      title: "Not known",
+      status: 503,
+      code: "wow.command.unknown",
+      detail: "Not answered in time.",
+    });
+    const detail =
+      "Not answered in time. Whether it was carried out is unknown. " +
+      "Check the current state before pressing again: " +
+      "if it did not change, pressing again sends the same request.";
+    expect(problemOf(error, "basket", { checkFirst: true }).detail).toBe(detail);
+    render(<ProblemAlert error={error} service="basket" checkFirst />);
+    expect(screen.getByRole("alert")).toHaveTextContent(detail);
+    expect(screen.getByRole("alert")).not.toHaveTextContent(/no need to check|never carried out twice/i);
+  });
+
   it("says nothing of an outcome for a refusal, or a read a gateway answered", () => {
     const refused = new CommandRejectedError(
       result({
@@ -195,7 +213,9 @@ describe("a problem", () => {
       }),
     );
     const read = new WowProblemError({ type: "about:blank", title: "Bad Gateway", status: 502 });
-    for (const error of [refused, read]) expect(problemOf(error).detail).not.toMatch(/unknown|same request/);
+    for (const error of [refused, read])
+      for (const checkFirst of [false, true])
+        expect(problemOf(error, "basket", { checkFirst }).detail).not.toMatch(/unknown|same request/);
   });
 
   it("is anything else's message", () => {
