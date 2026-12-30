@@ -16,6 +16,7 @@ import {
   type AggregationQuery,
   FilterOperator,
   AggregationMetricType,
+  type DescriptorResult,
   SortDirection,
   StringComparison,
 } from '@ahoo-wang/wow-client/dsl';
@@ -41,6 +42,8 @@ import {
   valueCandidatesConfig,
 } from '../src/analysis/candidates.js';
 import {
+  deferred,
+  nextTask,
   NOW,
   ordersDefinition,
   recordConfig,
@@ -48,6 +51,7 @@ import {
   testSource,
   resourcesOf,
 } from './fixtures.js';
+import { ordersDescriptor, read } from './fixtures/descriptor.js';
 
 const kinds = builtinFieldKindRegistry;
 const CONTEXT = { now: NOW, timeZone: 'UTC' };
@@ -491,5 +495,260 @@ describe('a view runtime offers value candidates', () => {
     await warehouse.search('q1');
     expect(aggregate).toHaveBeenCalledTimes(130);
     runtime.dispose();
+  });
+
+  it('never marks candidates complete or narrows from a cached unnarrowed list when hidesGroups is true', async () => {
+    const base = ordersDefinition();
+    const hidingDef: DataViewDefinition = {
+      ...base,
+      analysis: { ...base.analysis!, hidesGroups: true },
+    };
+    const cfg = valueCandidatesConfig(
+      hidingDef,
+      fieldOf(hidingDef, 'warehouse'),
+      kinds,
+    );
+    const read = readValueCandidates(hidingDef, cfg, [
+      { value: 'CN', count: 10 },
+    ]);
+    expect(read).toEqual({
+      values: [{ value: 'CN', count: 10 }],
+      complete: false,
+      hidesGroups: true,
+    });
+
+    const { source, aggregate } = answering(() => [{ value: 'CN', count: 10 }]);
+    const engine = new ViewEngine({
+      resources: resourcesOf([hidingDef], () => source),
+      store: new MemoryViewStore({ instances: [] }),
+    });
+    const runtime = engine.create('orders', {
+      title: 'Scratch',
+      audience: 'personal',
+      config: recordConfig(),
+    });
+    const warehouse = runtime.valueCandidates('warehouse')!;
+    const initial = await warehouse.search('');
+    expect(initial.complete).toBe(false);
+    expect(initial.hidesGroups).toBe(true);
+    // Because the unnarrowed list may omit hidden groups, a narrowed query must
+    // still ask the source instead of short-circuiting to client-side filtering.
+    const narrowed = await warehouse.search('US');
+    expect(narrowed.complete).toBe(false);
+    expect(narrowed.hidesGroups).toBe(true);
+    expect(aggregate).toHaveBeenCalledTimes(2);
+    runtime.dispose();
+  });
+
+  it.each([false, true])(
+    'reads an answer by the descriptor that came while it was on its way: hidesGroups %s',
+    async hidesGroups => {
+      const rows = deferred<{ rows: RecordData[] }>();
+      const described = deferred<DescriptorResult>();
+      const source = testSource({
+        aggregate: () => rows.promise,
+        describe: () => described.promise,
+      });
+      const engine = new ViewEngine({
+        resources: resourcesOf([ordersDefinition()], () => source),
+        store: new MemoryViewStore({ instances: [] }),
+      });
+      const runtime = engine.create('orders', {
+        title: 'Scratch',
+        audience: 'personal',
+        config: recordConfig(),
+      });
+      const searching = runtime.valueCandidates('warehouse')!.search('');
+
+      const { analysis } = ordersDescriptor();
+      described.resolve(
+        read(ordersDescriptor({ analysis: { ...analysis, hidesGroups } })),
+      );
+      await nextTask();
+      rows.resolve({ rows: [{ value: 'CN', count: 9 }] });
+
+      await expect(searching).resolves.toEqual({
+        values: [{ value: 'CN', count: 9 }],
+        complete: !hidesGroups,
+        ...(hidesGroups ? { hidesGroups } : {}),
+      });
+      runtime.dispose();
+    },
+  );
+
+  it('keeps hidesGroups on an in-flight answer asked while groups were hidden even if a non-hiding descriptor arrives first', async () => {
+    const rows = deferred<{ rows: RecordData[] }>();
+    const { analysis } = ordersDescriptor();
+    const described = vi
+      .fn<() => Promise<DescriptorResult>>()
+      .mockResolvedValueOnce(
+        read(
+          ordersDescriptor({
+            version: 'v1',
+            analysis: { ...analysis, hidesGroups: true },
+          }),
+        ),
+      )
+      .mockResolvedValueOnce(
+        read(
+          ordersDescriptor({
+            version: 'v2',
+            analysis: { ...analysis, hidesGroups: false },
+          }),
+        ),
+      );
+    const source = testSource({
+      aggregate: () => rows.promise,
+      describe: described,
+    });
+    const engine = new ViewEngine({
+      resources: resourcesOf([ordersDefinition()], () => source),
+      store: new MemoryViewStore({ instances: [] }),
+    });
+    const runtime = engine.create('orders', {
+      title: 'Scratch',
+      audience: 'personal',
+      config: recordConfig(),
+    });
+    await nextTask();
+    const searching = runtime.valueCandidates('warehouse')!.search('');
+
+    // Revalidate descriptor to hidesGroups: false while the query is in flight.
+    const { capabilities } = engine as unknown as {
+      capabilities: {
+        recheck(sourceKey: string, code: string): Promise<boolean>;
+      };
+    };
+    await capabilities.recheck('orders', 'refused');
+    rows.resolve({ rows: [{ value: 'CN', count: 9 }] });
+
+    // The rows were counted while small groups were hidden, so this answer
+    // must still carry hidesGroups: true and complete: false (and not be cached).
+    await expect(searching).resolves.toEqual({
+      values: [{ value: 'CN', count: 9 }],
+      complete: false,
+      hidesGroups: true,
+    });
+    runtime.dispose();
+  });
+
+  /**
+   * What a Wow server says where small groups are hidden: no record may be
+   * read either (`DatasetMinimumGroupTest`). The orders declare a record
+   * view, so the definition is refused as a whole, and what it says of
+   * hidden groups holds all the same.
+   */
+  describe('over a descriptor that hides small groups and takes the records away', () => {
+    const HIDDEN = {
+      values: [{ value: 'CN', count: 9 }],
+      complete: false,
+      hidesGroups: true,
+    };
+
+    function described(version: string, hidesGroups: boolean) {
+      const base = ordersDescriptor();
+      return read(
+        ordersDescriptor({
+          version,
+          record: { ...base.record, paging: [] },
+          analysis: { ...base.analysis, hidesGroups },
+        }),
+      );
+    }
+
+    /** A view made before its source described itself. */
+    function undescribed() {
+      const late = deferred<DescriptorResult>();
+      const describe = vi.fn(() => late.promise);
+      const aggregate = vi
+        .fn<(query: AggregationQuery) => Promise<{ rows: RecordData[] }>>()
+        .mockResolvedValue({ rows: [{ value: 'CN', count: 9 }] });
+      const source = testSource({ aggregate, describe });
+      const engine = new ViewEngine({
+        resources: resourcesOf([ordersDefinition()], () => source),
+        store: new MemoryViewStore({ instances: [] }),
+        onIssue: vi.fn(),
+      });
+      const runtime = engine.create('orders', {
+        title: 'Scratch',
+        audience: 'personal',
+        config: recordConfig(),
+      });
+      return {
+        runtime,
+        aggregate,
+        /** The first descriptor lands. */
+        async lands(descriptor: DescriptorResult) {
+          late.resolve(descriptor);
+          await nextTask();
+          expect(
+            runtime.getSnapshot().issues.map(({ code }) => code),
+          ).toContain('view.definition.invalid');
+        },
+        /** A later one, read as the source is checked again. */
+        async redescribed(descriptor: DescriptorResult) {
+          describe.mockResolvedValue(descriptor);
+          const { capabilities } = engine as unknown as {
+            capabilities: {
+              recheck(sourceKey: string, code: string): Promise<boolean>;
+            };
+          };
+          await expect(capabilities.recheck('orders', 'refused')).resolves.toBe(
+            true,
+          );
+        },
+      };
+    }
+
+    it('marks what is asked from then on, and answers nothing from what was whole before', async () => {
+      const { runtime, aggregate, lands, redescribed } = undescribed();
+      const warehouse = runtime.valueCandidates('warehouse')!;
+      await expect(warehouse.search('')).resolves.toMatchObject({
+        complete: true,
+      });
+      await warehouse.search('U');
+      expect(aggregate).toHaveBeenCalledTimes(1);
+
+      await lands(described('v1', true));
+
+      expect(runtime.definition.analysis?.hidesGroups).toBe(true);
+      const now = runtime.valueCandidates('warehouse')!;
+      await expect(now.search('')).resolves.toEqual(HIDDEN);
+      await expect(now.search('U')).resolves.toEqual(HIDDEN);
+      expect(aggregate).toHaveBeenCalledTimes(3);
+      expect(aggregate.mock.calls[2][0].filter).toMatchObject({
+        op: FilterOperator.CONTAINS,
+        value: 'U',
+      });
+
+      // Refused still, but every group is told of again: so is the list.
+      await redescribed(described('v2', false));
+      expect(runtime.definition.analysis?.hidesGroups).not.toBe(true);
+      await expect(now.search('')).resolves.toEqual({
+        values: HIDDEN.values,
+        complete: true,
+      });
+      expect(aggregate).toHaveBeenCalledTimes(4);
+      runtime.dispose();
+    });
+
+    it('marks an answer that was on its way, and does not keep it', async () => {
+      const { runtime, aggregate, lands } = undescribed();
+      const rows = deferred<{ rows: RecordData[] }>();
+      aggregate.mockReturnValueOnce(rows.promise);
+      const warehouse = runtime.valueCandidates('warehouse')!;
+      const searching = warehouse.search('');
+
+      await lands(described('v1', true));
+      rows.resolve({ rows: [{ value: 'CN', count: 9 }] });
+
+      await expect(searching).resolves.toEqual(HIDDEN);
+      expect(aggregate).toHaveBeenCalledTimes(1);
+      await expect(warehouse.search('U')).resolves.toEqual(HIDDEN);
+      expect(aggregate).toHaveBeenCalledTimes(2);
+      await expect(warehouse.search('')).resolves.toEqual(HIDDEN);
+      expect(aggregate).toHaveBeenCalledTimes(3);
+      runtime.dispose();
+    });
   });
 });

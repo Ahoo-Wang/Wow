@@ -49,9 +49,14 @@ import { RefreshTimer } from '../refreshTimer.js';
 import { storedShapeIssues } from '../storedConfig.js';
 import type { ValueCandidateSource } from '../valueCandidates.js';
 import type { PanelView } from './children.js';
-import type { DashboardRuntime, HeldFilters } from './contract.js';
+import type {
+  DashboardRuntime,
+  DashboardRuntimeOptions,
+  HeldFilters,
+} from './contract.js';
 import {
   FilterCandidates,
+  type CandidateDefinition,
   type CandidateSourceFactory,
 } from './filterCandidates.js';
 import { panelScope } from './panelRun.js';
@@ -61,6 +66,10 @@ interface FilterValuesHost {
   kinds: FieldKindRegistry;
   environment: RuntimeEnvironment;
   candidateSources?: CandidateSourceFactory;
+  /** Registered definitions, as each source narrows them now. */
+  definitions: DashboardRuntimeOptions['definitions'];
+  /** Whether a definition's source hides small groups, refused or not. */
+  hidesGroups?: DashboardRuntimeOptions['hidesGroups'];
   /** The engine's cache, which the filters' ids are read as names by. */
   labels: ReferenceLabels;
   /** The board on screen, which the values are admitted against. */
@@ -469,13 +478,42 @@ export class FilterValues {
       return [
         {
           panelId: panel.id,
-          definition: view.definition,
+          inForce: () => this.inForce(view.definition),
           field: binding.panelField,
           scope,
         },
       ];
     });
     return this.candidates.of(name, targets);
+  }
+
+  /**
+   * The definition in force of the one a panel was `read` by, which a saved
+   * view's panel keeps from when it loaded. Where its source renames a field
+   * since, the one read stays: the wires and the scope name the fields as it
+   * does, and the source answers to those names too. Whether groups are
+   * hidden is the source's word now either way, also where its descriptor
+   * contradicts the definition, which leaves none to be found (`refused`).
+   * A source that has not described itself yet, as one registered in place
+   * of another, takes off no mark the panel was `read` with: that is never
+   * done unsaid (`syncHidesGroups`). A definition no longer registered is
+   * not refused: the board keeps what it read.
+   */
+  private inForce(read: DataViewDefinition): CandidateDefinition {
+    const found = this.host.definitions(read.id)?.definition;
+    const data = found?.kind === 'data' ? found : undefined;
+    const now = data ?? read;
+    const currentHides = this.host.hidesGroups?.(read.id);
+    return {
+      definition: dequal(now.narrowing?.renamed, read.narrowing?.renamed)
+        ? now
+        : read,
+      hidesGroups: data
+        ? data.analysis?.hidesGroups === true ||
+          (data.narrowing === undefined && read.analysis?.hidesGroups === true)
+        : (currentHides ?? read.analysis?.hidesGroups === true),
+      refused: data === undefined && currentHides !== undefined,
+    };
   }
 
   /**

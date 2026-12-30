@@ -366,16 +366,41 @@ export function atNow<Q>(
   return lower(query) as Q;
 }
 
-/** How many of each of Wow's time units one millisecond is. */
-const PER_MILLISECOND: Record<TimeUnit, number> = {
-  [TimeUnit.NANOSECONDS]: 1_000_000,
-  [TimeUnit.MICROSECONDS]: 1_000,
-  [TimeUnit.MILLISECONDS]: 1,
-  [TimeUnit.SECONDS]: 1 / 1_000,
-  [TimeUnit.MINUTES]: 1 / 60_000,
-  [TimeUnit.HOURS]: 1 / 3_600_000,
-  [TimeUnit.DAYS]: 1 / 86_400_000,
-};
+const NANOS_PER_SECOND = 1_000_000_000n;
+
+/**
+ * The instant `nanos` nanoseconds after the epoch as a count of `unit`, as
+ * `FilterNormalizer.epoch` counts it: a unit of a second or finer floors, as
+ * an instant counts its nanoseconds up from a floored second (1.5 ms before
+ * the epoch is millisecond −2), and a coarser one truncates those seconds
+ * toward zero (30 s before the epoch is minute 0). Counted in integers, since
+ * seven hours times one 3,600,000th is six in doubles, and answered as a
+ * `number`: exact for realistic timestamps but in `NANOSECONDS`, whose counts
+ * pass `Number.MAX_SAFE_INTEGER` some hundred days from the epoch and are
+ * rounded. A moment whose count is out of a `Long`'s range, which the service
+ * refuses, is not refused here.
+ */
+function epochIn(unit: TimeUnit, nanos: bigint): number {
+  const rest = nanos % NANOS_PER_SECOND;
+  const nano = rest < 0n ? rest + NANOS_PER_SECOND : rest;
+  const second = (nanos - nano) / NANOS_PER_SECOND;
+  switch (unit) {
+    case TimeUnit.NANOSECONDS:
+      return Number(nanos);
+    case TimeUnit.MICROSECONDS:
+      return Number(second * 1_000_000n + nano / 1_000n);
+    case TimeUnit.MILLISECONDS:
+      return Number(second * 1_000n + nano / 1_000_000n);
+    case TimeUnit.SECONDS:
+      return Number(second);
+    case TimeUnit.MINUTES:
+      return Number(second / 60n);
+    case TimeUnit.HOURS:
+      return Number(second / 3_600n);
+    case TimeUnit.DAYS:
+      return Number(second / 86_400n);
+  }
+}
 
 /**
  * The unit each time field a document holds as an epoch number counts in, by
@@ -386,15 +411,16 @@ type FieldTimeUnits = Readonly<Record<string, TimeUnit>>;
 
 /**
  * `field < now + offset` or `field > now + offset`, strictly, the moment
- * counted in the field's unit and truncated as `TimeUnit.convert` truncates
- * it. A record without the field matches neither.
+ * counted in the field's unit (`epochIn`). A record without the field matches
+ * neither.
  */
 function nowComparison(
   filter: NowFilter,
   now: number,
   timeUnits: FieldTimeUnits,
 ): FilterExpression {
-  const moment = now + durationMs(filter.offset ?? 'PT0S');
+  const moment =
+    BigInt(now) * 1_000_000n + durationNanos(filter.offset ?? 'PT0S');
   const unit = timeUnits[filter.field] ?? TimeUnit.MILLISECONDS;
   return {
     op:
@@ -402,7 +428,7 @@ function nowComparison(
         ? FilterOperator.LT
         : FilterOperator.GT,
     field: filter.field,
-    value: Math.trunc(moment * PER_MILLISECOND[unit]),
+    value: epochIn(unit, moment),
   };
 }
 
@@ -412,22 +438,21 @@ const DURATION =
 
 /**
  * An ISO-8601 duration as `java.time.Duration.parse` reads it — each part
- * optionally signed, the whole optionally negated — in milliseconds.
+ * optionally signed, the whole optionally negated — in nanoseconds, exactly.
  */
-function durationMs(text: string): number {
+function durationNanos(text: string): bigint {
   const match = DURATION.exec(text);
   if (!match || match.slice(2, 6).every(part => part === undefined))
     throw new Error(`The memory source does not read the duration ${text}.`);
   const [, sign, days, hours, minutes, seconds, fraction] = match;
-  const fractionMs =
-    Number(`0.${fraction ?? '0'}`) *
-    1_000 *
-    (seconds?.startsWith('-') ? -1 : 1);
-  const ms =
-    Number(days ?? 0) * 86_400_000 +
-    Number(hours ?? 0) * 3_600_000 +
-    Number(minutes ?? 0) * 60_000 +
-    Number(seconds ?? 0) * 1_000 +
-    fractionMs;
-  return sign === '-' ? -ms : ms;
+  const fractionNanos =
+    BigInt((fraction ?? '').padEnd(9, '0')) *
+    (seconds?.startsWith('-') ? -1n : 1n);
+  const wholeSeconds =
+    BigInt(days ?? 0) * 86_400n +
+    BigInt(hours ?? 0) * 3_600n +
+    BigInt(minutes ?? 0) * 60n +
+    BigInt(seconds ?? 0);
+  const nanos = wholeSeconds * NANOS_PER_SECOND + fractionNanos;
+  return sign === '-' ? -nanos : nanos;
 }

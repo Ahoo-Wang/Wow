@@ -20,6 +20,7 @@ import type {
   FieldOption,
 } from '@ahoo-wang/wow-view-engine';
 import {
+  definitionInForce,
   definitionOnceDescribed,
   type TextWords,
 } from '@ahoo-wang/wow-view-engine/spi';
@@ -30,6 +31,7 @@ import type {
 } from '@ahoo-wang/wow-view-engine';
 import type { ViewToolRegistry } from './types.js';
 import { currentPath } from './definitionFields.js';
+import { buildValueCandidatesResponse } from './lookupCandidates.js';
 import {
   buildMissingRemoteOptionSourceHint,
   buildUnsupportedCandidatesHint,
@@ -46,7 +48,6 @@ import {
   toToolJsonObject,
 } from './text.js';
 import { unknownDefinition } from './unknownDefinition.js';
-import { withheldSafeError } from './withheldConditions.js';
 
 const PAGE_CURSOR_PREFIX = '__fve_page__:';
 const MAX_AVAILABLE_DEFINITIONS = 20;
@@ -267,49 +268,6 @@ export function buildStaticOptionsResponse<
   });
 }
 
-/** Searches a `valueCandidates` source and formats its `mode: "value_candidates"` response. */
-export async function buildValueCandidatesResponse(params: {
-  readonly meta: Readonly<Record<string, unknown>>;
-  readonly field: string;
-  readonly search: () => Promise<{
-    readonly complete: boolean;
-    readonly values: readonly {
-      readonly value: unknown;
-      readonly count: number;
-    }[];
-  }>;
-  readonly scope: Parameters<typeof withheldSafeError>[1];
-  readonly limit: number;
-  readonly signal: AbortSignal;
-}): Promise<ToolJsonObject> {
-  const read = await withheldSafeError(
-    params.search,
-    params.scope,
-    params.signal,
-  );
-  if ('error' in read) return read.error;
-  const found = read.value;
-  const complete = found.complete && found.values.length <= params.limit;
-  return toToolJsonObject({
-    ok: true,
-    ...params.meta,
-    field: params.field,
-    mode: 'value_candidates',
-    complete,
-    values: found.values.slice(0, params.limit).map(item => ({
-      value: item.value,
-      count: item.count,
-    })),
-    ...(!complete
-      ? {
-          warnings: [
-            'Value candidates are incomplete (complete: false); pass a narrower query string to search for specific values.',
-          ],
-        }
-      : {}),
-  });
-}
-
 function buildStaticOptionsPayload(
   target: DataFieldLookupTarget,
   fieldDef: FieldDefinition,
@@ -455,6 +413,9 @@ export async function lookupFromDataField(
 
   const candidateSource = runtime?.valueCandidates(fieldName) ?? null;
   if (runtime && candidateSource) {
+    // An open view keeps the definition it ran on where a later descriptor
+    // contradicts it; whether groups are hidden is the source's word now.
+    const inForce = definitionInForce(engine, definition.id);
     return buildValueCandidatesResponse({
       meta,
       field: fieldName,
@@ -464,6 +425,9 @@ export async function lookupFromDataField(
         : { view: runtime },
       limit,
       signal,
+      hidesGroups:
+        definition.analysis?.hidesGroups === true ||
+        (inForce?.kind === 'data' && inForce.analysis?.hidesGroups === true),
     });
   }
 

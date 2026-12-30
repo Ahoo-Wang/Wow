@@ -12,6 +12,7 @@
  */
 
 import { useState, type ReactNode } from 'react';
+import { cn } from 'cn';
 import type { FilterValue } from '../../../model/index.js';
 import type { ValueCandidateSource } from '../../../runtime/index.js';
 import { useValueCandidates } from '../../../react/useValueCandidates.js';
@@ -126,6 +127,7 @@ function useSuggestions(
   };
 
   const loading = candidates.status === 'loading';
+  const hidden = candidates.hidesGroups;
   const footer = (
     <>
       {loading && (
@@ -161,19 +163,26 @@ function useSuggestions(
         </div>
       )}
       {candidates.status === 'success' &&
-        !candidates.complete &&
-        values.length > 0 && (
+        (hidden || (!candidates.complete && values.length > 0)) && (
           <div
+            // Alone in the popup it is the answer, said as «No match» is.
+            role={hidden ? 'status' : undefined}
             data-slot="candidate-status"
-            className="fve:text-muted-foreground fve:border-t fve:px-2 fve:py-1.5 fve:text-xs"
+            className={cn(
+              'fve:text-muted-foreground fve:px-2 fve:py-1.5 fve:text-xs',
+              values.length > 0 && 'fve:border-t',
+            )}
           >
-            {messages.label('label.filter.values-top')}
+            {messages.label(
+              hidden ? 'label.filter.values-hidden' : 'label.filter.values-top',
+            )}
           </div>
         )}
     </>
   );
-  // «No match» is an answer, not a pause: said once one came back empty.
-  const empty = candidates.status === 'success' && (
+  // «No match» is an answer, not a pause: said once one came back empty, and
+  // not where the source may have left out the value that matches.
+  const empty = candidates.status === 'success' && !hidden && (
     <ComboboxEmpty>{messages.label('label.filter.no-candidate')}</ComboboxEmpty>
   );
   return { values: values.map(({ value }) => value), item, footer, empty };

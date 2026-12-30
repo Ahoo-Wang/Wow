@@ -159,7 +159,10 @@ rejected.violations.single().path.assert().isEqualTo("items")
 决定函数在乐观锁版本冲突或未提交命令重试时会重新执行，因此其中的远程调用必须要么**幂等**，要么在 `onAppendFailure` 中**撤销**（[撤销外部动作](./aggregates#undo-an-outside-act)）。实践中通常更建议在决定之前获取外部事实——通过 `CommandTransformer` 补全命令，或交由 Saga 调用后再发送结果。
 
 - **Wow 客户端自动派生幂等请求 ID：** Wow 客户端会根据当前决定命令的聚合类型、租户、`requestId` 及顺序调用序号自动推导发出命令的 `requestId`，使重试自动去重。请保持外部调用按稳定的顺序串行执行（若目标、命令体、并发方式或协程调度器在重试间会改变，则显式传入 `CommandRequest.requestId`）。在 `onAppendFailure` 中撤销的调用应将 `scope.attemptKey()` 设为幂等键，避免下一次尝试命中已撤销调用的缓存结果。完整推导规则见[重试与幂等性](../reference/retry-and-idempotency#derived-request-ids-in-decide-functions-and-service-routes)。
-- **错误映射：** Wow 客户端抛出的 `CommandRejectedException` 若为领域错误码、`wow.command.invalid` 或 `wow.command.refused`，会直接作为当前命令的拒绝透传；其他框架错误码转为 `wow.command.failed`（`500`，目标错误码记入 `rejectedCode` 扩展）。目标故障、超时、未知结果、I/O 错误以及第三方异常一律导致当前命令失败。
+- **错误映射：** 远程调用失败对当前命令的影响，取决于这次调用是否可能已经生效：
+  - **确证未提交：** Wow 客户端抛出的 `CommandRejectedException` 只有在证明被调用命令的任何一次尝试都没有提交（被调用命令自身在 `COMMITTED` 阶段被拒绝，或在 `ACCEPTED` 阶段返回 `wow.command.request-voided`），且错误码为领域错误码、`wow.command.invalid` 或 `wow.command.refused` 时，才作为当前命令的拒绝透传；同样能证明未提交的其他框架错误码转为 `wow.command.failed`（`500`，目标错误码记入 `rejectedCode` 扩展）。
+  - **可能已提交：** `ACCEPTED` 阶段的其他拒绝、被调用命令提交之后的拒绝（`HANDLED` 阶段，或由它派生的 Saga 命令被拒绝），以及超时或以未知结果结束的 Wow 客户端调用，均返回 `wow.command.unknown`（`503`，`retry: same-request`），使沿用同一请求 ID 的重试不会把这次调用执行两遍。
+  - **非 Wow 调用：** 其他客户端的 I/O 错误与第三方异常使当前命令以 `wow.command.failed`（`500`）失败。
 
 ## 框架用来拒绝的错误码 {#codes-the-framework-rejects-with}
 

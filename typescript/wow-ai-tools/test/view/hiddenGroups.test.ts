@@ -24,6 +24,7 @@ import {
   type DataViewDefinition,
   type FieldDefinition,
 } from '@ahoo-wang/wow-view-engine';
+import { definitionInForce } from '@ahoo-wang/wow-view-engine/spi';
 import { describe, expect, it } from 'vitest';
 import type { ToolJsonObject } from '../../src/core/contract.js';
 import { GROUPS_HIDDEN } from '../../src/core/groupsHidden.js';
@@ -33,7 +34,10 @@ import {
 } from '../../src/view/index.js';
 import {
   analysisConfig,
+  dashboardConfig,
   ordersDefinition,
+  overviewDefinition,
+  recordConfig,
   testEnvironment,
   testSource,
 } from '../fixtures.js';
@@ -56,17 +60,35 @@ function definition(warehouse: Partial<FieldDefinition>): DataViewDefinition {
   };
 }
 
+/** A board of that view, with a filter wired to its warehouse. */
+const BOARD = dashboardConfig({
+  fields: [{ name: 'where', label: 'Where', kind: 'string' }],
+  panels: [
+    {
+      id: 'p1',
+      kind: 'view',
+      instanceId: 'system:orders:by-warehouse',
+      bindings: [{ dashboardField: 'where', panelField: 'warehouse' }],
+      layout: { x: 0, y: 0, w: 8, h: 4 },
+    },
+  ],
+});
+
 /** The tools over the orders of a source that hides small groups, or not. */
 function toolsOver(
   hidesGroups: boolean,
   warehouse: Partial<FieldDefinition> = {},
 ) {
+  const clock = testEnvironment();
+  const source = testSource(describing(hidesGroups));
   const engine = new ViewEngine({
-    environment: testEnvironment().environment,
+    environment: clock.environment,
     resources: [
+      { definition: definition(warehouse), source },
       {
-        definition: definition(warehouse),
-        source: testSource(describing(hidesGroups)),
+        definition: overviewDefinition({
+          views: [{ id: 'main', title: 'Main', config: BOARD }],
+        }),
       },
     ],
     store: new MemoryViewStore(),
@@ -101,6 +123,52 @@ function toolsOver(
       await expect
         .poll(() => runtime.getSnapshot().query.status)
         .toBe('success');
+      return runtime;
+    },
+    /** Opens the board and waits for the answer of its panel. */
+    async openBoard() {
+      const runtime = await engine.open('system:overview:main');
+      if (runtime.kind !== 'dashboard') throw new Error('expected a board');
+      registry.registerSurface({
+        kind: 'dashboard',
+        targetId: 'board',
+        surfaceRole: 'workbench',
+        engine,
+        runtime,
+      });
+      await expect
+        .poll(() => runtime.panelRuntime('p1')?.getSnapshot().query.status)
+        .toBe('success');
+      return runtime;
+    },
+    /** Makes a view of records that is saved nowhere. */
+    create() {
+      const runtime = engine.create('orders', {
+        title: 'New',
+        audience: 'personal',
+        config: recordConfig(),
+      });
+      registry.registerSurface({
+        kind: 'record',
+        targetId: 'new',
+        surfaceRole: 'workbench',
+        engine,
+        runtime,
+      });
+      return runtime;
+    },
+    /** The page comes back once the source says otherwise, and reads it. */
+    async redescribed(hides: boolean, records = true) {
+      Object.assign(source, describing(hides, 2, records));
+      clock.advance(5 * 60 * 1000);
+      clock.setVisible(false);
+      clock.setVisible(true);
+      await expect
+        .poll(() => {
+          const now = definitionInForce(engine, 'orders');
+          return now?.kind === 'data' && now.analysis?.hidesGroups === true;
+        })
+        .toBe(hides);
     },
   };
 }
@@ -175,4 +243,168 @@ describe.each([
       expect.stringContaining('names are down'),
     ]);
   });
+
+  it('is told as such by field_lookup_values value candidates', async () => {
+    const { call, open } = toolsOver(hides);
+    await open();
+    const out = await call('field_lookup_values', {
+      field: 'warehouse',
+      mode: 'value_candidates',
+    });
+    expect(out).toMatchObject({
+      ok: true,
+      mode: 'value_candidates',
+      complete: !hides,
+    });
+    expect(out.hidesGroups).toBe(hides ? true : undefined);
+    expect(warned(out)).toBe(hides);
+  });
+
+  it('is told as such by field_lookup_values of a board filter', async () => {
+    const { call, openBoard } = toolsOver(hides);
+    await openBoard();
+    const out = await call('field_lookup_values', {
+      source: 'dashboard_filter',
+      field: 'where',
+      mode: 'value_candidates',
+    });
+    expect(out).toMatchObject({
+      ok: true,
+      source: 'dashboard_filter',
+      mode: 'value_candidates',
+      complete: !hides,
+    });
+    expect(out.hidesGroups).toBe(hides ? true : undefined);
+    expect(warned(out)).toBe(hides);
+  });
+
+  it('is told as such where a source of values the host wrote calls its list whole', async () => {
+    const { call, open, openBoard } = toolsOver(hides);
+    for (const [runtime, asked] of [
+      [await open(), { targetId: 'it', field: 'warehouse' }],
+      [
+        await openBoard(),
+        { targetId: 'board', source: 'dashboard_filter', field: 'where' },
+      ],
+    ] as const) {
+      runtime.valueCandidates = field => ({
+        field,
+        search: () =>
+          Promise.resolve({
+            values: [
+              { value: 'CN', count: 9 },
+              { value: 'EU', count: 7 },
+            ],
+            complete: true,
+          }),
+      });
+      const lookup = (limit: number) =>
+        call('field_lookup_values', {
+          ...asked,
+          mode: 'value_candidates',
+          limit,
+        });
+      const whole = await lookup(20);
+      expect(whole).toMatchObject({ ok: true, complete: !hides });
+      expect(whole.hidesGroups).toBe(hides ? true : undefined);
+      expect(whole.warnings).toEqual(hides ? [GROUPS_HIDDEN] : undefined);
+      // A list cut at the limit is narrowed all the same.
+      const cut = await lookup(1);
+      expect(cut).toMatchObject({ ok: true, complete: false });
+      expect(cut.warnings).toEqual([
+        ...(hides ? [GROUPS_HIDDEN] : []),
+        expect.stringContaining('narrower query'),
+      ]);
+    }
+  });
+});
+
+it('is told by field_lookup_values of a board filter whose source says so once the board is open', async () => {
+  const { call, openBoard, redescribed } = toolsOver(false);
+  const runtime = await openBoard();
+  const lookup = () =>
+    call('field_lookup_values', {
+      source: 'dashboard_filter',
+      field: 'where',
+      mode: 'value_candidates',
+    });
+  const before = await lookup();
+  expect(before).toMatchObject({ ok: true, complete: true });
+  expect(before).not.toHaveProperty('hidesGroups');
+
+  await redescribed(true);
+
+  const after = await lookup();
+  expect(after).toMatchObject({ ok: true, complete: false, hidesGroups: true });
+  expect(after.warnings).toEqual([GROUPS_HIDDEN]);
+  // Also where the board's own list would not say so.
+  runtime.valueCandidates = field => ({
+    field,
+    search: () =>
+      Promise.resolve({ values: [{ value: 'CN', count: 9 }], complete: true }),
+  });
+  const whole = await lookup();
+  expect(whole).toMatchObject({ ok: true, complete: false, hidesGroups: true });
+  expect(whole.warnings).toEqual([GROUPS_HIDDEN]);
+});
+
+it('is told by field_lookup_values of an open view whose source hides small groups and its records since', async () => {
+  const { call, create, redescribed } = toolsOver(false);
+  const runtime = create();
+  const declared = runtime.definition;
+  const lookup = () =>
+    call('field_lookup_values', {
+      targetId: 'new',
+      field: 'warehouse',
+      mode: 'value_candidates',
+    });
+  const before = await lookup();
+  expect(before).toMatchObject({ ok: true, complete: true });
+  expect(before).not.toHaveProperty('hidesGroups');
+
+  // The orders declare a record view, so the definition is refused whole.
+  await redescribed(true, false);
+  expect(runtime.getSnapshot().issues.map(({ code }) => code)).toContain(
+    'view.definition.invalid',
+  );
+
+  // The view itself says so, in its definition and in its answers, …
+  expect(runtime.definition.analysis?.hidesGroups).toBe(true);
+  await expect(
+    runtime.valueCandidates('warehouse')!.search(''),
+  ).resolves.toMatchObject({ complete: false, hidesGroups: true });
+  const after = await lookup();
+  expect(after).toMatchObject({ ok: true, complete: false, hidesGroups: true });
+  expect(after.warnings).toEqual([GROUPS_HIDDEN]);
+
+  // … and the definition in force does where neither would.
+  Object.defineProperty(runtime, 'definition', { value: declared });
+  runtime.valueCandidates = field => ({
+    field,
+    search: () =>
+      Promise.resolve({ values: [{ value: 'CN', count: 9 }], complete: true }),
+  });
+  const stale = await lookup();
+  expect(stale).toMatchObject({ ok: true, complete: false, hidesGroups: true });
+  expect(stale.warnings).toEqual([GROUPS_HIDDEN]);
+});
+
+it('is told by field_lookup_values where only the answer says that groups are hidden', async () => {
+  const { call, open } = toolsOver(false);
+  const runtime = await open();
+  runtime.valueCandidates = field => ({
+    field,
+    search: () =>
+      Promise.resolve({
+        values: [{ value: 'CN', count: 9 }],
+        complete: false,
+        hidesGroups: true,
+      }),
+  });
+  const out = await call('field_lookup_values', {
+    field: 'warehouse',
+    mode: 'value_candidates',
+  });
+  expect(out).toMatchObject({ ok: true, complete: false, hidesGroups: true });
+  expect(out.warnings).toEqual([GROUPS_HIDDEN]);
 });

@@ -20,14 +20,24 @@ import type {
 } from '../valueCandidates.js';
 import { isViewCommandError } from '../write.js';
 
+/** The definition a panel's values are asked by, and its source's word now. */
+export interface CandidateDefinition {
+  definition: DataViewDefinition;
+  /** Whether the source leaves out the groups of few records. */
+  hidesGroups: boolean;
+  /** The definition as it stands now is refused whole: it offers no values. */
+  refused?: boolean;
+}
+
 /**
  * One field a filter is wired to, as a candidate source is asked about it:
- * the panel it is on, the definition it belongs to, and the condition its
- * values are counted under — the host's scope, in that panel's names.
+ * the panel it is on, the definition it belongs to — read as it is asked,
+ * since its descriptor may land while the board is open — and the condition
+ * its values are counted under: the host's scope, in that panel's names.
  */
 interface CandidateTarget {
   panelId: string;
-  definition: DataViewDefinition;
+  inForce: () => CandidateDefinition;
   field: string;
   scope: () => FilterTree | null;
 }
@@ -50,17 +60,24 @@ export type CandidateSourceFactory = (
  * board. Within one definition and field, each distinct scope is asked once
  * (an unscoped panel alone when present), keeping the larger count and
  * `complete: false` when scopes are combined; across different definitions,
- * counts add — the records the filter would find across the board.
+ * counts add — the records the filter would find across the board. Where one
+ * of the sources hides the groups of few records, the merged list may lack
+ * values too, and says so (`ValueCandidates.hidesGroups`).
  *
  * A source is handed out once per filter for as long as it asks the same
- * fields, so an editor may key an effect on it; the answers belong to the
- * scope they were asked under and are forgotten with it (`reset`).
+ * fields of the same definitions in force, so an editor may key an effect on
+ * it, and one handed out before follows the definition all the same; the
+ * answers belong to the scope they were asked under and are forgotten with
+ * it (`reset`).
  */
 export class FilterCandidates {
-  private readonly panels = new Map<string, ValueCandidateSources>();
+  private readonly panels = new Map<
+    string,
+    CandidateDefinition & { sources: ValueCandidateSources }
+  >();
   private readonly merged = new Map<
     string,
-    { key: string; source: ValueCandidateSource | null }
+    { asks: readonly unknown[]; source: ValueCandidateSource | null }
   >();
 
   constructor(private readonly make: CandidateSourceFactory | undefined) {}
@@ -74,7 +91,7 @@ export class FilterCandidates {
     if (!make) return null;
     const byField = new Map<string, CandidateTarget[]>();
     for (const target of targets) {
-      const fieldKey = `${target.definition.id}\u0000${target.field}`;
+      const fieldKey = `${target.inForce().definition.id}\u0000${target.field}`;
       const list = byField.get(fieldKey);
       if (list) list.push(target);
       else byField.set(fieldKey, [target]);
@@ -85,49 +102,87 @@ export class FilterCandidates {
           `${fieldKey}\u0000${group.map(target => target.panelId).join('\u0002')}`,
       )
       .join('\u0001');
+    const asks = [key, ...targets.map(target => this.sourcesOf(make, target))];
     const held = this.merged.get(name);
-    if (held?.key === key) return held.source;
+    if (held?.asks.every((each, at) => each === asks[at])) return held.source;
 
-    const groups: ScopedCandidateSource[][] = [];
-    for (const group of byField.values()) {
-      const offered = group.flatMap(target => {
-        const at = `${target.panelId}\u0000${target.definition.id}`;
-        let sources = this.panels.get(at);
-        if (!sources) {
-          try {
-            sources = make(target.definition, target.scope);
-          } catch (error) {
-            // A definition the engine will not build a source for offers no
-            // values; the panel itself says why (#9890).
-            if (!isViewCommandError(error)) throw error;
-            return [];
-          }
-          this.panels.set(at, sources);
-        }
-        const source = sources.of(target.field);
+    const offered = (group: readonly CandidateTarget[]) =>
+      group.flatMap((target): ScopedCandidateSource[] => {
+        const source = this.sourcesOf(make, target)?.of(target.field);
         return source ? [{ scope: target.scope, source }] : [];
       });
-      if (offered.length > 0) groups.push(offered);
-    }
+    const groups = [...byField.values()].filter(
+      group => offered(group).length > 0,
+    );
     const source: ValueCandidateSource | null =
       groups.length === 0
         ? null
         : {
             field: name,
-            search: async (query, signal) =>
-              mergeAnswers(
+            search: async (query, signal) => {
+              const answer = mergeAnswers(
                 await Promise.all(
-                  groups.map(group => searchFieldGroup(group, query, signal)),
+                  groups.map(group =>
+                    searchFieldGroup(offered(group), query, signal),
+                  ),
                 ),
-              ),
+              );
+              // Read after the answer: the word may have come meanwhile.
+              return groups.flat().some(target => target.inForce().hidesGroups)
+                ? { ...answer, complete: false, hidesGroups: true }
+                : answer;
+            },
           };
-    this.merged.set(name, { key, source });
+    this.merged.set(name, { asks, source });
     return source;
+  }
+
+  /**
+   * One panel's sources, made again once its definition in force has changed;
+   * `null` for one refused whole since, or one the engine will not build a
+   * source for, which offers no values: the panel itself says why (#9890).
+   */
+  private sourcesOf(
+    make: CandidateSourceFactory,
+    { panelId, inForce, scope }: CandidateTarget,
+  ): ValueCandidateSources | null {
+    const { definition, hidesGroups, refused } = inForce();
+    const at = `${panelId}\u0000${definition.id}`;
+    // Asked before what is held: a refusal may leave the definition read and
+    // its word on hidden groups as they were, and nothing else would tell.
+    if (refused) {
+      this.panels.delete(at);
+      return null;
+    }
+    const held = this.panels.get(at);
+    if (held?.definition === definition && held.hidesGroups === hidesGroups)
+      return held.sources;
+    try {
+      // When a field rename kept the read definition for wire compatibility,
+      // sync the current hidesGroups flag onto it so ValueCandidateSources
+      // never caches a suppressed list as complete or keeps a cleared mark.
+      const effective =
+        definition.analysis &&
+        (definition.analysis.hidesGroups === true) !== hidesGroups
+          ? {
+              ...definition,
+              analysis: { ...definition.analysis, hidesGroups },
+            }
+          : definition;
+      const sources = make(effective, scope);
+      this.panels.set(at, { definition, hidesGroups, sources });
+      return sources;
+    } catch (error) {
+      if (!isViewCommandError(error)) throw error;
+      // What was answered before the refusal is not offered again after it.
+      this.panels.delete(at);
+      return null;
+    }
   }
 
   /** Forgets every answer: the scope they were asked under changed. */
   reset(): void {
-    for (const sources of this.panels.values()) sources.reset();
+    for (const { sources } of this.panels.values()) sources.reset();
   }
 }
 
@@ -169,7 +224,11 @@ function mergeScopeAnswers(
   for (const answer of answers)
     for (const { value, count } of answer.values)
       counts.set(value, Math.max(counts.get(value) ?? 0, count));
-  return { values: sortCounts(counts), complete: false };
+  return {
+    values: sortCounts(counts),
+    complete: false,
+    ...hiddenGroupsOf(answers),
+  };
 }
 
 /** Several answers across distinct fields as one: the same value once, its counts added. */
@@ -179,10 +238,21 @@ function mergeAnswers(answers: readonly ValueCandidates[]): ValueCandidates {
   for (const answer of answers)
     for (const { value, count } of answer.values)
       counts.set(value, (counts.get(value) ?? 0) + count);
+  const hidden = hiddenGroupsOf(answers);
   return {
     values: sortCounts(counts),
-    complete: answers.every(answer => answer.complete),
+    complete: !hidden.hidesGroups && answers.every(answer => answer.complete),
+    ...hidden,
   };
+}
+
+/** The mark of a merged list, one of whose sources may have left values out. */
+function hiddenGroupsOf(
+  answers: readonly ValueCandidates[],
+): Pick<ValueCandidates, 'hidesGroups'> {
+  return answers.some(answer => answer.hidesGroups)
+    ? { hidesGroups: true }
+    : {};
 }
 
 function sortCounts(counts: ReadonlyMap<string, number>) {

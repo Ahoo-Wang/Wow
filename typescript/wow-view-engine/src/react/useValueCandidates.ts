@@ -44,6 +44,8 @@ export interface ValueCandidatesController {
   values: readonly ValueCandidate[];
   /** See `ValueCandidates.complete`; false until an answer says otherwise. */
   complete: boolean;
+  /** See `ValueCandidates.hidesGroups`; false until an answer says so. */
+  hidesGroups: boolean;
   /**
    * Why the last answer failed: `filter.values.failed`, with what the
    * source said in its own words (`sourceReason`) as its `reason`.
@@ -59,6 +61,7 @@ interface Answered {
   query: string;
   values: readonly ValueCandidate[];
   complete: boolean;
+  hidesGroups: boolean;
   error: Issue | null;
 }
 
@@ -107,6 +110,7 @@ export function useValueCandidates(
               query: text,
               values: answer.values,
               complete: answer.complete,
+              hidesGroups: answer.hidesGroups === true,
             }),
           async (caught: unknown) => {
             const error = await sourceIssue(caught, 'filter.values.failed');
@@ -129,6 +133,7 @@ export function useValueCandidates(
     query: current.query,
     values: current.values,
     complete: current.complete,
+    hidesGroups: current.hidesGroups,
     error: current.error,
     retry,
   };
@@ -141,6 +146,7 @@ function blank(source: ValueCandidateSource | null | undefined): Answered {
     query: '',
     values: NONE,
     complete: false,
+    hidesGroups: false,
     error: null,
   };
 }

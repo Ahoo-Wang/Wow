@@ -20,15 +20,16 @@ import type { TextWords } from '@ahoo-wang/wow-view-engine/spi';
 import type { DashboardRuntime, ViewEngine } from '@ahoo-wang/wow-view-engine';
 import type { FormRegistrationEntry } from './types.js';
 import { currentPath } from './definitionFields.js';
+import { buildValueCandidatesResponse } from './lookupCandidates.js';
 import {
   dataDefinitionsOf,
+  filterHidesGroups,
   resolveDashboardFilterLookupModes,
   safeResolveOptionSource,
   withheldFilterReason,
 } from './lookupModes.js';
 import {
   buildStaticOptionsResponse,
-  buildValueCandidatesResponse,
   searchOptionSourcePage,
 } from './lookupOptions.js';
 import { isFormPathDeclaredSensitive, isSensitiveFormField } from './redact.js';
@@ -294,6 +295,7 @@ export async function lookupFromDashboardFilter(
       scope: { boardOf: engine, board: runtime },
       limit,
       signal,
+      hidesGroups: filterHidesGroups(filterName, runtime, engine),
     });
   };
 

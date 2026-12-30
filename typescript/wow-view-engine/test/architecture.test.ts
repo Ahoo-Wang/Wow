@@ -901,49 +901,6 @@ describe('architecture', () => {
     // The root composes the folders; a folder that imported it back would
     // be the two-way dependency the three tiers took apart.
     it('lets nobody but the entry and the shells import the ui root', () => {
-      const violations = at('ui')
-        .filter(file => folderOf(describePath(file)) !== null)
-        .flatMap(file =>
-          file.imports
-            .filter(({ specifier }) => {
-              const target = targetOf(file, specifier);
-              return target !== null && atUiRoot(target);
-            })
-            .map(({ specifier }) => `${describePath(file)} -> ${specifier}`),
-        );
-      expect(violations).toEqual([]);
-    });
-
-    it('places every folder under src/ui in the table', () => {
-      const folders = readdirSync(join(src, 'ui'), { withFileTypes: true })
-        .filter(entry => entry.isDirectory())
-        .map(entry => entry.name);
-      expect(folders.filter(folder => !(folder in UI_FOLDERS))).toEqual([]);
-    });
-
-    it('imports another folder only down the table', () => {
-      const violations = imports
-        .filter(
-          ({ from, to }) =>
-            !UI_BELOW_ALL.includes(to) &&
-            !(to === UI_KIT && !UI_BELOW_ALL.includes(from)) &&
-            !UI_FOLDERS[from]?.includes(to),
-        )
-        .map(({ entry }) => entry);
-      expect(violations).toEqual([]);
-    });
-
-    it('keeps only the entry and the shells at the ui root', () => {
-      const found = readdirSync(join(src, 'ui'), { withFileTypes: true })
-        .filter(entry => entry.isFile())
-        .map(entry => entry.name)
-        .sort();
-      expect(found).toEqual([...UI_ROOT].sort());
-    });
-
-    // The root composes the folders; a folder that imported it back would
-    // be the two-way dependency the three tiers took apart.
-    it('lets nobody but the entry and the shells import the ui root', () => {
       const violations = LAYERS.filter(layer => layer !== 'ui')
         .flatMap(layer => at(layer))
         .concat(at('ui').filter(file => folderOf(describePath(file)) !== null))
@@ -951,11 +908,7 @@ describe('architecture', () => {
           file.imports
             .filter(({ specifier }) => {
               const target = targetOf(file, specifier);
-              return (
-                target !== null &&
-                atUiRoot(target) &&
-                !target.startsWith(join('ui', 'index'))
-              );
+              return target !== null && atUiRoot(target);
             })
             .map(({ specifier }) => `${describePath(file)} -> ${specifier}`),
         );

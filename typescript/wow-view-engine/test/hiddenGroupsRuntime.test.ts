@@ -16,7 +16,9 @@
  * the descriptor may land after the query did: a view made on a cold cache,
  * one opened past the deadline, a policy that starts while the view is open.
  * The answer on screen then read a hidden month as 0, and kept saying so
- * (#10806). It is dropped, and asked again under the new word.
+ * (#10806). It is dropped, and asked again under the new word. What a board's
+ * filter offers follows the same word: it serves no list its source refuses
+ * since, and drops no mark before the source says so.
  */
 
 import {
@@ -38,13 +40,18 @@ import {
   type ViewInstance,
   type ViewRuntime,
 } from '../src/index.js';
-import { misreadGroups } from '../src/runtime/scopeHold.js';
+import { DashboardViewRuntime } from '../src/runtime/dashboardRuntime.js';
+import { misreadGroups, syncHidesGroups } from '../src/runtime/scopeHold.js';
 import {
   analysisConfig,
+  dashboardConfig,
   deferred,
   namedOrdersDefinition,
   nextTask,
+  ordersDefinition,
+  overviewDefinition,
   resourcesOf,
+  savedInstance,
   testEnvironment,
   testSource,
 } from './fixtures.js';
@@ -94,12 +101,15 @@ function described(
   version = 1,
   /** Whether the creation time may still be grouped by. */
   grouped = true,
+  /** Whether records may be read, which a server that hides groups denies. */
+  records = true,
 ): DescriptorResult {
   const base = ordersDescriptor();
   const whole = describedField('createdAt').aggregate!;
   return read({
     ...base,
     version: `sha256:orders-${version}`,
+    record: records ? base.record : { ...base.record, paging: [] },
     fields: namedOrdersDefinition().fields.map(({ name }) =>
       name === 'createdAt' && !grouped
         ? describedField(name, { aggregate: { ...whole, groups: [] } })
@@ -270,6 +280,27 @@ describe('a policy that changes while the view is open', () => {
     expect(aggregate).toHaveBeenCalledTimes(2);
   });
 
+  it('drops the answer where the new version refuses the whole definition too', async () => {
+    const { engine, aggregate, redescribed } = harness(() =>
+      Promise.resolve(described(false)),
+    );
+    const runtime = (await engine.open(SAVED.id)) as Analysis;
+    await nextTask();
+    expect(july(runtime)).toBe(0);
+
+    // The orders declare a record view, and no record may be read.
+    await redescribed(described(true, 2, true, false));
+    const { issues, query, result } = runtime.getSnapshot();
+    expect(issues.map(({ code }) => code)).toContain('view.definition.invalid');
+    expect(query.status).toBe('idle');
+    expect(result).toBeNull();
+    expect(aggregate).toHaveBeenCalledTimes(1);
+
+    await redescribed(described(true, 3));
+    expect(july(runtime)).toBeNull();
+    expect(aggregate).toHaveBeenCalledTimes(2);
+  });
+
   it('asks nothing again where the word stands, nor for a view of records', async () => {
     const { engine, source, aggregate, redescribed } = harness(() =>
       Promise.resolve(described(true)),
@@ -286,6 +317,178 @@ describe('a policy that changes while the view is open', () => {
     await redescribed(described(false, 3));
     expect(records.getSnapshot().result).not.toBeNull();
     expect(source.paged).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('what a board filter offers over a source that says of hidden groups', () => {
+  const VALUES = [
+    { value: 'CN', count: 3 },
+    { value: 'EU', count: 1 },
+  ];
+  /** The answer that lists `values`, as a source that hides groups says it. */
+  const listed = (hidesGroups: boolean, values = VALUES) =>
+    hidesGroups
+      ? { values, complete: false, hidesGroups: true }
+      : { values, complete: true };
+
+  /** The orders' source, whose descriptor `said` answers. */
+  const ordersSource = (said: () => Promise<DescriptorResult>) => {
+    const aggregate = vi.fn(() =>
+      Promise.resolve({ rows: VALUES.map(row => ({ ...row })) }),
+    );
+    return testSource({ aggregate, describe: said });
+  };
+
+  /** What the orders say; `records` is whether records may be read. */
+  function says(version: number, hidesGroups: boolean, records = true) {
+    const base = ordersDescriptor();
+    return read({
+      ...base,
+      version: `sha256:orders-${version}`,
+      record: records ? base.record : { ...base.record, paging: [] },
+      analysis: { ...base.analysis, ...(hidesGroups ? { hidesGroups } : {}) },
+    });
+  }
+
+  /** A board whose `region` filter is wired to the orders' warehouse. */
+  async function board(hidesGroups: boolean) {
+    const describing = vi.fn(() => Promise.resolve(says(1, hidesGroups)));
+    const source = ordersSource(describing);
+    const clock = testEnvironment();
+    const engine = new ViewEngine({
+      resources: resourcesOf(
+        [ordersDefinition(), overviewDefinition()],
+        () => source,
+      ),
+      store: new MemoryViewStore({
+        instances: [
+          savedInstance({ id: 'list' }),
+          savedInstance({
+            id: 'board',
+            definitionId: 'overview',
+            config: dashboardConfig({
+              fields: [{ name: 'region', label: 'Region', kind: 'string' }],
+              panels: [
+                {
+                  id: 'a',
+                  kind: 'view',
+                  instanceId: 'list',
+                  bindings: [
+                    { dashboardField: 'region', panelField: 'warehouse' },
+                  ],
+                  layout: { x: 0, y: 0, w: 8, h: 4 },
+                },
+              ],
+            }),
+          }),
+        ],
+      }),
+      environment: clock.environment,
+      onIssue: vi.fn(),
+    });
+    const runtime = await engine.open('board');
+    await nextTask();
+    if (!(runtime instanceof DashboardViewRuntime))
+      throw new Error('expected a dashboard');
+    return {
+      engine,
+      runtime,
+      source,
+      /** The page comes back when the descriptor is due, and finds `next`. */
+      async redescribed(next: DescriptorResult) {
+        describing.mockResolvedValue(next);
+        clock.advance(DESCRIPTOR_MAX_AGE_MS);
+        clock.setVisible(false);
+        clock.setVisible(true);
+        await nextTask();
+      },
+    };
+  }
+
+  it.each([
+    ['hides no groups, before or after', false],
+    ['hides small groups, before and after', true],
+  ])(
+    'serves nothing from before a descriptor that refuses the definition whole and %s',
+    async (_, hidesGroups) => {
+      const { runtime, source, redescribed } = await board(hidesGroups);
+      const before = runtime.valueCandidates('region')!;
+      await expect(before.search('')).resolves.toEqual(listed(hidesGroups));
+      await before.search('U');
+      const asked = vi.mocked(source.aggregate).mock.calls.length;
+
+      // The orders declare a record view, and no record may be read. The word
+      // on hidden groups stands, so the refusal is all there is to tell.
+      await redescribed(says(2, hidesGroups, false));
+
+      const nothing = { ...listed(hidesGroups, []), complete: false };
+      expect(runtime.valueCandidates('region')).toBeNull();
+      // An editor that still holds the source of before hears of no value.
+      await expect(before.search('U')).resolves.toEqual(nothing);
+      await expect(before.search('')).resolves.toEqual(nothing);
+      expect(source.aggregate).toHaveBeenCalledTimes(asked);
+
+      // Admitted again, the values are counted again.
+      await redescribed(says(3, hidesGroups));
+      await expect(
+        runtime.valueCandidates('region')!.search(''),
+      ).resolves.toEqual(listed(hidesGroups));
+      expect(source.aggregate).toHaveBeenCalledTimes(asked + 1);
+    },
+  );
+
+  it('keeps the mark over a source registered in its place until that one describes itself', async () => {
+    const { engine, runtime, source } = await board(true);
+    await expect(
+      runtime.valueCandidates('region')!.search(''),
+    ).resolves.toEqual(listed(true));
+    expect(source.aggregate).toHaveBeenCalledTimes(1);
+
+    const next = ordersSource(() => Promise.resolve(says(2, false)));
+    engine.register({ definition: ordersDefinition(), source: next });
+
+    // The new source is the one asked, and has said nothing of itself yet.
+    await expect(
+      runtime.valueCandidates('region')!.search(''),
+    ).resolves.toEqual(listed(true));
+    expect(next.aggregate).toHaveBeenCalledTimes(1);
+    expect(source.aggregate).toHaveBeenCalledTimes(1);
+
+    // Another view over it has it described: it hides nothing.
+    await engine.open('list');
+    await expect(
+      runtime.valueCandidates('region')!.search(''),
+    ).resolves.toEqual(listed(false));
+  });
+});
+
+describe('syncHidesGroups', () => {
+  const base = namedOrdersDefinition();
+  const over = (hidesGroups?: boolean) => ({
+    ...base,
+    analysis: { ...base.analysis!, hidesGroups },
+  });
+
+  it('takes the word of the definition in force, either way, and nothing else of it', () => {
+    const hiding = syncHidesGroups(base, { ...over(true), title: 'Other' });
+    expect(hiding).toEqual(over(true));
+    expect(syncHidesGroups(hiding, over()).analysis?.hidesGroups === true).toBe(
+      false,
+    );
+  });
+
+  it('hands back the same definition where there is nothing to take', () => {
+    for (const current of [over(), over(false)])
+      expect(syncHidesGroups(current, over(false))).toBe(current);
+    const hiding = over(true);
+    expect(syncHidesGroups(hiding, over(true))).toBe(hiding);
+    // Nobody says that the groups are told of again.
+    expect(syncHidesGroups(hiding, undefined)).toBe(hiding);
+    expect(syncHidesGroups(hiding, { ...base, analysis: undefined })).toBe(
+      hiding,
+    );
+    const records = { ...base, analysis: undefined };
+    expect(syncHidesGroups(records, over(true))).toBe(records);
   });
 });
 

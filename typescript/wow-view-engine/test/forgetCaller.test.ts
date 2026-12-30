@@ -973,4 +973,55 @@ describe('what the last caller leaves on its way', () => {
     // Subsequent open for the next caller succeeds.
     await expect(engine.open(mine.id)).resolves.toBeDefined();
   });
+
+  it('refuses preference commands with view.write.caller-changed when the store aborts getPreferences on forgetCaller', async () => {
+    for (const run of [
+      (engine: ViewEngine) => engine.reorder('orders', ['system:orders:all']),
+      (engine: ViewEngine) => engine.setDefault('orders', 'orders-1'),
+      (engine: ViewEngine) => engine.setAutoRun('orders', false),
+    ]) {
+      const { engine, stores } = twoCallers();
+      const read = deferred<ViewPreferences>();
+      vi.spyOn(stores.alice, 'getPreferences').mockReturnValueOnce(
+        read.promise,
+      );
+      const pending = expect(run(engine)).rejects.toMatchObject({
+        issue: { code: 'view.write.caller-changed' },
+      });
+      await nextTask();
+      engine.forgetCaller();
+      read.reject(new DOMException('The caller changed.', 'AbortError'));
+      await pending;
+    }
+  });
+
+  it.each<[name: string, run: (engine: ViewEngine) => Promise<unknown>]>([
+    ['reorder', engine => engine.reorder('orders', ['system:orders:all'])],
+    ['setDefault', engine => engine.setDefault('orders', 'orders-1')],
+    ['setAutoRun', engine => engine.setAutoRun('orders', false)],
+  ])(
+    'reads no preferences of the next caller’s for a %s that waited for a tab’s write',
+    async (_, run) => {
+      const { engine, stores, as } = twoCallers();
+      const written = deferred<ViewPreferences>();
+      const write = vi
+        .spyOn(stores.alice, 'setPreferences')
+        .mockReturnValue(written.promise);
+      const remembering = engine.rememberTab('orders', 'board', 'one');
+      await vi.waitFor(() => expect(write).toHaveBeenCalled());
+      const pending = expect(run(engine)).rejects.toMatchObject({
+        issue: { code: 'view.write.caller-changed' },
+      });
+      await nextTask();
+
+      as('bob');
+      engine.forgetCaller();
+      const read = vi.spyOn(stores.bob, 'getPreferences');
+      written.reject(new ViewStoreError('UNAVAILABLE', 'gone'));
+
+      await pending;
+      await remembering;
+      expect(read).not.toHaveBeenCalled();
+    },
+  );
 });

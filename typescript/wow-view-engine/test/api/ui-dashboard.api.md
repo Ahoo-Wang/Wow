@@ -3447,6 +3447,7 @@ const enCatalogue: {
     'label.filter.values-loading': string;
     'filter.values.failed': string;
     'label.filter.values-top': string;
+    'label.filter.values-hidden': string;
     'label.filter.type-to-add': string;
     'label.filter.already-listed': string;
     'label.filter.not-a-number': string;
@@ -7046,6 +7047,7 @@ interface ValueCandidate {
 // @public
 interface ValueCandidates {
     complete: boolean;
+    hidesGroups?: true;
     values: ValueCandidate[];
 }
 

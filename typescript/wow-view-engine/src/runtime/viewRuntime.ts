@@ -54,6 +54,7 @@ import {
   ScopeHold,
   scopeQueryPatch,
   shouldRunAfterRenarrow,
+  syncHidesGroups,
 } from './scopeHold.js';
 import {
   isRequestSuperseded,
@@ -527,7 +528,7 @@ export class DataViewRuntime<
    * moves, but for an analysis whose missing groups now read otherwise
    * (`misreadGroups`), which is asked again; one that is not waits to be
    * fixed like any error, and nothing more is sent for it (capabilities.md
-   * 6「版本变了」, Q2).
+   * 6「版本变了」, Q2). Refused whole, it still says which groups are hidden.
    */
   private renarrow(): void {
     if (this.disposed || !this.capabilities) return;
@@ -542,6 +543,8 @@ export class DataViewRuntime<
       if (patch) this.store.setState(patch);
     } catch (error) {
       this.refusal = toIssue(error, 'view.definition.invalid');
+      const now = this.capabilities.inForce?.();
+      this.context.definition = syncHidesGroups(this.context.definition, now);
     }
     this.candidates.reset();
     const misread = misreadGroups(before, this.context.definition, this.state);
@@ -677,10 +680,7 @@ export class DataViewRuntime<
     if (!this.isCurrent(requestId)) return;
     const landed = this.landOn({ config, own, data });
     const settled = this.settle(landed.data);
-    if (settled === null) {
-      this.execute({ askedAt });
-      return;
-    }
+    if (settled === null) return this.execute({ askedAt });
     const receivedAt = this.environment.now().getTime();
     const elapsedMs = Math.max(0, receivedAt - askedAt);
     const result = { ...landed, receivedAt, elapsedMs };

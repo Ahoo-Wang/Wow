@@ -116,6 +116,7 @@ export const filterZhCN = {
   'label.filter.values-loading': '正在读取字段的值…',
   'filter.values.failed': '字段的值读取失败：{reason}',
   'label.filter.values-top': '只列出了最常见的值，输入以缩小范围',
+  'label.filter.values-hidden': '记录太少的值不会列出，可直接输入任意值。',
   'label.filter.type-to-add': '输入后按 Enter',
   'label.filter.already-listed': '已在列表中',
   'label.filter.not-a-number': '不是数字',

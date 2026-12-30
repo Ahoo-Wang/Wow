@@ -143,6 +143,30 @@ describe('useValueCandidates', () => {
     await waitFor(() => expect(calls).toHaveLength(2));
   });
 
+  it('says whether the source hides values few records hold, as each answer does', async () => {
+    const { source } = fakeSource({
+      '': { ...WHOLE, complete: false, hidesGroups: true },
+      j: WHOLE,
+    });
+    const { result, rerender } = renderHook(
+      ({ query }) => useValueCandidates(source, { query, active: true }),
+      { initialProps: { query: '' } },
+    );
+    expect(result.current.hidesGroups).toBe(false);
+    await waitFor(() => expect(result.current.status).toBe('success'));
+    expect(result.current).toMatchObject({
+      complete: false,
+      hidesGroups: true,
+    });
+
+    rerender({ query: 'j' });
+    await waitFor(() => expect(result.current.query).toBe('j'));
+    expect(result.current).toMatchObject({
+      complete: true,
+      hidesGroups: false,
+    });
+  });
+
   it("does not show one field's values under another", async () => {
     const first = fakeSource({ '': WHOLE });
     const second = fakeSource({ '': new Error('x') }, 'status');

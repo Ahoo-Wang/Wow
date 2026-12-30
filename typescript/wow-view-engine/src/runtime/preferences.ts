@@ -28,6 +28,7 @@ import type {
   ViewStore,
 } from '../store/ViewStore.js';
 import { Generations } from './generations.js';
+import { readFor } from './lifetime.js';
 import type { PermissionGuard } from './permissions.js';
 import type { WritePayload } from './write.js';
 
@@ -135,7 +136,10 @@ export function pruneLastTabs(
 }
 
 /** Hands one write to the ledger, for the caller its command began under. */
-type Dispatch = (payload: WritePayload) => Promise<unknown>;
+type Dispatch = ((payload: WritePayload) => Promise<unknown>) & {
+  /** Refuses the command once another caller is asking (`readFor`). */
+  readonly stillCalling: () => void;
+};
 
 /** What `PreferenceCommands` writes with: the engine's own parts. */
 export interface PreferenceCommandsParts {
@@ -191,7 +195,10 @@ export class PreferenceCommands {
       'view.preferences.reorder-forbidden',
     );
     const write = this.begin();
-    const current = await this.current(definitionId);
+    const current = await readFor(
+      write.stillCalling,
+      this.current(definitionId, write.stillCalling),
+    );
     return write(definitionId, { ...current, order });
   }
 
@@ -205,7 +212,10 @@ export class PreferenceCommands {
       'view.preferences.default-forbidden',
     );
     const write = this.begin();
-    const current = await this.current(definitionId);
+    const current = await readFor(
+      write.stillCalling,
+      this.current(definitionId, write.stillCalling),
+    );
     return write(definitionId, {
       ...current,
       defaultInstanceId: instanceId,
@@ -218,15 +228,19 @@ export class PreferenceCommands {
     autoRun: boolean,
   ): Promise<ViewPreferences> {
     const write = this.begin();
-    const current = await this.current(definitionId);
+    const current = await readFor(
+      write.stillCalling,
+      this.current(definitionId, write.stillCalling),
+    );
     return write(definitionId, { ...current, autoRun });
   }
 
   /**
    * A change no reader made, written once whatever is out for the
    * definition has settled, over the preferences as they are then. `change`
-   * answers `null` when there is nothing to write by then. Its outcome is the
-   * caller's to let go of (`TabMemory`).
+   * answers `null` when there is nothing to write by then, and is never asked
+   * for a caller who is gone. Its outcome is the caller's to let go of
+   * (`TabMemory`).
    */
   quietly(
     definitionId: string,
@@ -234,9 +248,14 @@ export class PreferenceCommands {
   ): Promise<void> {
     const before = [this.own.get(definitionId), this.quiet.get(definitionId)];
     const dispatch = this.parts.begin();
+    const { stillCalling } = dispatch;
     const run = (async () => {
-      await Promise.all(before.map(settled));
-      const next = change(await this.parts.cache.current(definitionId));
+      await readFor(stillCalling, Promise.all(before.map(settled)));
+      const current = await readFor(
+        stillCalling,
+        this.parts.cache.current(definitionId),
+      );
+      const next = change(current);
       if (next) await dispatch(preferencesOf(definitionId, next));
     })();
     hold(this.quiet, definitionId, run);
@@ -245,10 +264,15 @@ export class PreferenceCommands {
 
   /**
    * The preferences a reader's command starts from, once no quiet change is
-   * out: without the tabs of views known to be gone.
+   * out: without the tabs of views known to be gone. Nothing is read for a
+   * caller who left during that wait: the store would answer the next one's.
    */
-  private async current(definitionId: string): Promise<ViewPreferences> {
+  private async current(
+    definitionId: string,
+    stillCalling: () => void,
+  ): Promise<ViewPreferences> {
     await settled(this.quiet.get(definitionId));
+    stillCalling();
     const { lastTabs, ...rest } = await this.parts.cache.current(definitionId);
     const kept = pruneLastTabs(lastTabs, this.parts.goneViewIds(definitionId));
     return kept === undefined ? rest : { ...rest, lastTabs: kept };
@@ -261,7 +285,7 @@ export class PreferenceCommands {
   private begin() {
     const { own } = this;
     const dispatch = this.parts.begin();
-    return (
+    const write = (
       definitionId: string,
       next: ViewPreferences,
     ): Promise<ViewPreferences> => {
@@ -269,6 +293,7 @@ export class PreferenceCommands {
       hold(own, definitionId, written);
       return written as Promise<ViewPreferences>;
     };
+    return Object.assign(write, { stillCalling: dispatch.stillCalling });
   }
 }
 

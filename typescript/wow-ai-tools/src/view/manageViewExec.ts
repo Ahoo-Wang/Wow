@@ -273,7 +273,20 @@ export async function executeManageAction(
       }
       const handle: WriteHandle = { id: effect.write.id };
       if (effect.resolution === 'retry') {
-        await engine.retryWrite(handle);
+        const retried = await engine.retryWrite(handle);
+        // A retried create answers with no view where the one it had created
+        // was deleted meanwhile: the write is settled, and nothing is saved.
+        if (effect.write.action === 'create' && retried === undefined) {
+          return toToolJsonObject({
+            ok: true,
+            action: effect.action,
+            resolution: effect.resolution,
+            saved: false,
+            warnings: [
+              'The created view was deleted after the original attempt, so nothing is saved; run save or save_as to create a new view.',
+            ],
+          });
+        }
       } else if (effect.resolution === 'abandon') {
         engine.abandonWrite(handle);
       } else {

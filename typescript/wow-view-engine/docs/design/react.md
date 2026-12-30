@@ -81,7 +81,7 @@ useFilterEditor(runtime): FilterController
 
 ```ts
 useValueCandidates(source, { query, active }): ValueCandidatesController
-// { status: QueryStatus, query, values, complete, error, retry() }
+// { status: QueryStatus, query, values, complete, hidesGroups, error, retry() }
 ```
 
 一个文本条件的值从数据里挑：`FilterTreeController.valueCandidates(path)` 交出那一格的 `ValueCandidateSource`（由 `useFilterEditor` 从 `runtime.valueCandidates(field)` 接来），**只在操作符比的是整个值**（`EQ`／`NE`／`IN`／`NOT_IN`）、kind 为它画的是文本框时才给——子串、区间、不要值的操作符都是 `null`；嵌套谓词与指标条件的控制器不带它，它们的字段是元素的，视图的数据数不出来。

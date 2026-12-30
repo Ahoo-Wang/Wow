@@ -15,6 +15,7 @@ import { parseJson } from '@ahoo-wang/wow-client';
 import {
   AggregationMetricType,
   AggregationFunction,
+  FilterOperator,
 } from '@ahoo-wang/wow-client/dsl';
 import { describe, expect, it } from 'vitest';
 import {
@@ -25,6 +26,8 @@ import {
   type RecordViewConfig,
 } from '../src/index.js';
 import { pageSummaries, projectSummaries } from '../src/record/summaries.js';
+import { summaryMetrics } from '../src/record/compile.js';
+import { summaryCurrency } from '../src/record/summaryCurrency.js';
 import { formatNumber } from '../src/runtime/reading/numbers.js';
 
 function definition(
@@ -619,5 +622,157 @@ describe('a date column summarised', () => {
         ),
       ),
     ).toEqual(['record.summary.unsupported']);
+  });
+
+  describe('summaryCurrency narrowing and hidesGroups parity', () => {
+    const moneyDefinition = (
+      overrides: Partial<DataViewDefinition> = {},
+    ): DataViewDefinition =>
+      definition({
+        fields: [
+          { name: 'id', label: 'Order', kind: 'string' },
+          {
+            name: 'amount',
+            label: 'Amount',
+            kind: 'number',
+            numeric: { type: 'money', scale: 2, currencyField: 'currency' },
+            summary: [AggregationFunction.SUM],
+          },
+          { name: 'currency', label: 'Currency', kind: 'string' },
+        ],
+        analysis: {
+          count: true,
+          fields: [
+            {
+              field: 'currency',
+              groups: [],
+              functions: [],
+              any: true,
+              distinctCount: true,
+            },
+          ],
+        },
+        ...overrides,
+      });
+
+    const sumAmount = {
+      field: 'amount',
+      function: AggregationFunction.SUM,
+    } as const;
+    const sumConfig = config({ summaries: [sumAmount] });
+
+    it('omits missing-currency count when currency is nonNull, even without count or with hidesGroups', () => {
+      const def = moneyDefinition({
+        analysis: {
+          count: false,
+          hidesGroups: true,
+          fields: [
+            {
+              field: 'currency',
+              groups: [],
+              functions: [],
+              any: true,
+              distinctCount: true,
+            },
+          ],
+        },
+        narrowing: { version: '1', findings: [], nonNull: ['currency'] },
+      });
+      const companion = summaryCurrency(def, sumAmount);
+      expect(companion).toBeDefined();
+      expect(companion?.checkMissing).toBe(false);
+      const metrics = summaryMetrics(def, sumConfig);
+      expect(metrics.map(metric => metric.alias)).toEqual([
+        'amount_sum',
+        companion!.count,
+        companion!.code,
+      ]);
+    });
+
+    it('omits IS_NOT_NULL on a nonNull amount field in the missing-currency filter', () => {
+      const def = moneyDefinition({
+        narrowing: { version: '1', findings: [], nonNull: ['amount'] },
+      });
+      const metrics = summaryMetrics(def, sumConfig);
+      const missing = metrics.find(
+        metric => metric.alias === 'amount_sum__currencyMissing',
+      );
+      expect(missing).toMatchObject({
+        type: AggregationMetricType.COUNT,
+        filter: { op: FilterOperator.IS_NULL, field: 'currency' },
+      });
+    });
+
+    it('returns undefined when currency is nullable and presenceDenied or hidesGroups blocks the missing check', () => {
+      expect(
+        summaryCurrency(
+          moneyDefinition({
+            narrowing: {
+              version: '1',
+              findings: [],
+              presenceDenied: ['currency'],
+            },
+          }),
+          sumAmount,
+        ),
+      ).toBeUndefined();
+      expect(
+        summaryCurrency(
+          moneyDefinition({
+            narrowing: {
+              version: '1',
+              findings: [],
+              presenceDenied: ['amount'],
+            },
+          }),
+          sumAmount,
+        ),
+      ).toBeUndefined();
+      const base = moneyDefinition();
+      expect(
+        summaryCurrency(
+          moneyDefinition({
+            analysis: { ...base.analysis!, hidesGroups: true },
+          }),
+          sumAmount,
+        ),
+      ).toBeUndefined();
+    });
+
+    it.each(['currency', 'amount'])(
+      'returns undefined when the nullable %s takes no condition of a metric (inMetricFilter: false)',
+      denied => {
+        const over = (inMetricFilter: boolean, nonNull: string[] = []) => {
+          const base = moneyDefinition().analysis!;
+          const [currency] = base.fields;
+          return moneyDefinition({
+            analysis: {
+              ...base,
+              fields: [
+                currency,
+                {
+                  field: 'amount',
+                  groups: [],
+                  functions: [AggregationFunction.SUM],
+                },
+              ].map(entry =>
+                entry.field === denied ? { ...entry, inMetricFilter } : entry,
+              ),
+            },
+            narrowing: { version: '1', findings: [], nonNull },
+          });
+        };
+        expect(summaryCurrency(over(false), sumAmount)).toBeUndefined();
+        // That entry alone decides it: admitted, or proven to hold a value
+        // and so in no condition, the total has its currency.
+        expect(summaryCurrency(over(true), sumAmount)).toMatchObject({
+          checkMissing: true,
+          nullableAmount: true,
+        });
+        expect(summaryCurrency(over(false, [denied]), sumAmount)).toMatchObject(
+          { checkMissing: denied !== 'currency', nullableAmount: false },
+        );
+      },
+    );
   });
 });

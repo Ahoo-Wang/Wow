@@ -343,10 +343,16 @@ export function summaryMetrics(
         currency.count,
       ),
       aggregation.any(currency.field, currency.code),
-      aggregation.count(currency.missing, {
-        filter: missingCurrencyFilter(summary.field, currency.field),
-      }),
     );
+    if (currency.checkMissing)
+      metrics.push(
+        aggregation.count(currency.missing, {
+          filter: missingCurrencyFilter(
+            currency.nullableAmount ? [summary.field] : [],
+            currency.field,
+          ),
+        }),
+      );
   }
   return metrics;
 }

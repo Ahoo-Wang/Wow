@@ -102,6 +102,25 @@ export function misreadGroups(
 }
 
 /**
+ * `current`, saying of hidden groups what `inForce` says
+ * (`AnalysisCapability.hidesGroups`), for a definition kept because the
+ * source's descriptor contradicts the declared one: what it says of its
+ * answers holds all the same. `current` itself where they agree, and where
+ * `inForce` has no analysis to say it: a mark is never taken off unsaid.
+ */
+export function syncHidesGroups(
+  current: DataViewDefinition,
+  inForce: DataViewDefinition | undefined,
+): DataViewDefinition {
+  const { analysis } = current;
+  if (!analysis || !inForce?.analysis) return current;
+  const hidesGroups = inForce.analysis.hidesGroups === true;
+  return (analysis.hidesGroups === true) === hidesGroups
+    ? current
+    : { ...current, analysis: { ...analysis, hidesGroups } };
+}
+
+/**
  * State patch applied when a new scope filter takes effect: drops any stale
  * result and request while the applied config is unadmitted (#10671).
  */

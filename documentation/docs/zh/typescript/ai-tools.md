@@ -80,7 +80,7 @@ pnpm add @ahoo-wang/fetcher @ahoo-wang/fetcher-eventstream \
 | `catalog_discover` | 只读 | 发现已挂载的视图、视图定义、宿主数据集，以及通过 `WowCatalogProvider` 接入的后端服务 |
 | `view_inspect` | 只读 | 直接从视图运行时读取当前记录视图、分析视图或仪表盘状态，无需读取 DOM |
 | `view_query` | 只读 | 读取已挂载视图的数据行、汇总或聚合结果 |
-| `field_lookup_values` | 只读 | 查询字段可用的枚举选项或远程引用标签 |
+| `field_lookup_values` | 只读 | 查询字段可用的枚举选项、远程引用标签或候选值（记录中实际出现的值） |
 | `view_explore` | 草稿 / 界面 | 在当前工作台上调整筛选、排序、列、下钻或临时分析，不改动已保存的视图 |
 | `view_export` | 需确认 | 经用户确认后，调用宿主 `onExportCsv` 回调导出当前视图的数据行（配置了 `onExportCsv` 时注册） |
 | `dashboard_control` | 只读 / 草稿 | 读取仪表盘筛选与面板；开启 `allowDashboardDraftEdit` 后可编辑仪表盘草稿（保存仍需走 `view_manage`） |
@@ -287,7 +287,7 @@ export async function loadAssistantTools(
 - **防御提示词注入：** 协议工具入参不接受任何认证头、`Wow-Scope`、`Wow-Space` 或租户覆盖参数；返回业务数据的工具结果附带数据边界提示，防止把备注或工单内容当成指令执行；写进仪表盘的链接默认仅限同源应用路径，外域来源必须在 `allowedContentOrigins` 中显式放行。
 - **敏感字段隐去：** 视图工具复用视图引擎的 `isWithheldField` 判定敏感字段并隐去其值（与看板禁用敏感泳道同一规则），而拦截按敏感字段筛选或排序由数据源负责（Wow 服务会拒绝不可比较字段；自定义非 Wow [`ViewSource`](../reference/typescript/wow-view-engine/engine#api-ViewSource) 实现必须自行拒绝机密字段比较）；`wow_query` 与 `wow_aggregate` 会在发出前直接拒绝在不可比较或不可聚合的敏感字段（含动态映射敏感模式，以及聚合过滤中 `sensitivity.aggregationFilterable` 不为 `true` 的字段）上筛选、排序或分组。
 - **字节预算内返回完整 JSON：** 只读工具内置输出预算（默认 24 KB，可通过 `maxOutputBytes` 调整），超限时主动收缩行数并标记 `outputTruncated: true`，避免宿主粗暴截断产生半截 JSON。
-- **缺的分组不当作 0：** 数据集不给出记录太少的分组时（描述符里的 `analysis.hidesGroups`），`view_inspect`、导出预览、`wow_aggregate` 与不进工作台的临时查询都附一条 `warnings`，说明缺的分组是不确知，模型不应把它报成 0。
+- **缺的分组不当作 0：** 数据集不给出记录太少的分组时（描述符里的 `analysis.hidesGroups`），`view_inspect`、导出预览、`wow_aggregate`、不进工作台的临时查询与 `field_lookup_values` 的候选值都附一条 `warnings`，说明缺的分组是不确知，模型不应把它报成 0。记录太少的值不会列出，因此 `field_lookup_values` 此时还返回 `complete: false` 与 `hidesGroups: true`。
 - **查询结果附带读取新鲜度：** `wow_query`（快照、事件流与数据集的集合/计数/单条模式，含 `single` 404 无匹配）与 `wow_aggregate` 会在 `data`/`rows` 旁返回从 `Wow-Freshness` 解析的 `freshness`（`'current' | 'rebuilding' | 'behind' | 'unknown'`），且只要不是 `'current'` 就附带一条 `warnings`（直接读取已提交状态的 `state`/`own_state`/`trace` 不含 `freshness`）。浏览器跨域部署时请在 CORS 中配置 `Access-Control-Expose-Headers: Wow-Freshness`（见 [HTTP 参考](../reference/http)）。
 - **结构化错误而非抛异常：** 参数或能力不合规时返回错误码、问题路径与可用字段提示，让模型下一轮自行修正，不破坏用户当前界面状态。
 

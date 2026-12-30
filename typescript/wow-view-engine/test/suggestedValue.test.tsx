@@ -192,6 +192,31 @@ describe('a text value offered from the data', () => {
     );
   });
 
+  it.each([
+    ['none is listed', [], false],
+    ['some are listed', PROCESSORS.values, false],
+    ['none is listed, of several picked', [], true],
+    ['some are listed, of several picked', PROCESSORS.values, true],
+  ])(
+    'says that values held by few records are not listed where the source hides them: %s',
+    async (_, values, multiple) => {
+      const user = userEvent.setup();
+      const { source } = fakeSource({
+        '': { values, complete: false, hidesGroups: true },
+      });
+      editor(source, { multiple });
+      await user.click(screen.getByRole('combobox', { name: 'processor' }));
+
+      const said = await screen.findByText(
+        'Values held by too few records are not listed; type any value directly.',
+      );
+      expect(said.getAttribute('data-slot')).toBe('candidate-status');
+      expect(screen.queryAllByRole('option')).toHaveLength(values.length);
+      expect(screen.queryByText('No match')).toBeNull();
+      expect(screen.queryByText(/type to narrow/)).toBeNull();
+    },
+  );
+
   it("says why the values could not be read in the source's words, and asks again", async () => {
     const user = userEvent.setup();
     const { source, calls } = fakeSource({ '': new Error('HTTP 503') });

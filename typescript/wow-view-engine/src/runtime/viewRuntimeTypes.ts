@@ -498,10 +498,7 @@ export interface ViewRuntimeOptions<C extends DataViewConfig> {
   labels: ReferenceLabels;
   /** An outer condition in force from the first execution on. */
   scopeFilter?: FilterTree | null;
-  /**
-   * False inside a dashboard, which times the refresh of every panel itself
-   * rather than letting each one run a timer of its own.
-   */
+  /** False in a dashboard, which times the refresh of every panel itself. */
   autoRefresh?: boolean;
   /**
    * What the source admits, followed while the view is open
@@ -519,6 +516,8 @@ export interface RuntimeCapabilities {
    * the descriptor contradicts the definition.
    */
   effective(): { definition: DataViewDefinition; limits: RuntimeLimits };
+  /** The definition in force, also where `effective` refuses it. */
+  inForce?(): DataViewDefinition;
   /** Tells `listener` when the descriptor changes; returns the way to stop. */
   watch(listener: () => void): () => void;
   /** Checks the descriptor again when it is stale; a refresh is one moment to. */
