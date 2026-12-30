@@ -355,7 +355,10 @@ export async function checkoutOnce(
     );
     if (settled()) attempt.settle();
     // The first result is the basket's own, and names the request it answers.
-    else if (progress.failure) attempt.failed(progress.failure, results[0]?.requestId);
+    // A stream that ends cleanly without a settling result or failure leaves
+    // the outcome unknown too: `failed(undefined, ...)` keeps the id while
+    // releasing this attempt's pending count.
+    else attempt.failed(progress.failure, results[0]?.requestId);
     return progress;
   } catch (error) {
     settled();

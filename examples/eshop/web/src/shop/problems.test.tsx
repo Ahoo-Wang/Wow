@@ -145,7 +145,9 @@ describe("a problem", () => {
         status,
       });
       expect(shown.detail).toContain("unknown");
-      expect(shown.detail).toMatch(/check before sending it again/i);
+      expect(shown.detail).toMatch(
+        /no need to check before sending it again.*trying again sends the same request/i,
+      );
       expect(shown.detail).not.toContain("Try again in a moment");
     }
   });

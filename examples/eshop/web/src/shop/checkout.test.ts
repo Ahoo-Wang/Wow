@@ -15,6 +15,7 @@ import {
   CommandResultStatus,
   formatWaitPlan,
   FunctionKind,
+  Stage,
   WaitPlan,
   WowProblemError,
 } from "@ahoo-wang/wow-client";
@@ -23,6 +24,7 @@ import { ALICE, fakeServices, problemAnswer, result } from "@/test/fakeShop";
 import { shopClients } from "./clients";
 import {
   checkout,
+  checkoutOnce,
   CHECKOUT_TO_PAID,
   isPaid,
   orderIdOf,
@@ -30,6 +32,7 @@ import {
   stepsReached,
   type CheckoutProgress,
 } from "./checkout";
+import { CHECKOUT_SLOT, SameRequests } from "./sameRequest";
 
 /** The README's checkout wait, "Waiting for the order", hop for hop. */
 const README_CHAIN =
@@ -271,4 +274,51 @@ describe("the checkout", () => {
     expect(seen).toHaveLength(1);
     expect(seen[0].done).toBe(false);
   });
+
+  it.each([
+    ["no results", false],
+    ["only an accepted result", true],
+  ])(
+    "releases pending count on a cleanly ended unsettled stream (%s) so a settled retry closes the slot",
+    async (_label, withAccepted) => {
+      let attempt = 0;
+      const { transport, received } = fakeServices([
+        [
+          "POST",
+          /checkout-basket$/,
+          (request) => {
+            attempt += 1;
+            if (attempt > 1) return { events: hops(15) };
+            return {
+              events: withAccepted
+                ? [
+                    result({
+                      context: "eshop-basket",
+                      aggregate: "basket",
+                      id: "alice",
+                      requestId: request.headers["wow-request-id"],
+                      hop: { stage: Stage.ACCEPTED, context: "eshop-basket" },
+                    }),
+                  ]
+                : [],
+            };
+          },
+        ],
+      ]);
+      const clients = shopClients(ALICE, transport);
+      const requests = new SameRequests();
+      const basket = { items: [], checkouts: 0 };
+
+      await checkoutOnce(clients, requests, basket, () => {});
+      expect(requests.isOpen(CHECKOUT_SLOT)).toBe(true);
+
+      const retried = await checkoutOnce(clients, requests, basket, () => {});
+      expect(isPaid(retried)).toBe(true);
+      expect(requests.isOpen(CHECKOUT_SLOT)).toBe(false);
+      expect(received).toHaveLength(2);
+      expect(received[1].headers["wow-request-id"]).toBe(
+        received[0].headers["wow-request-id"],
+      );
+    },
+  );
 });
