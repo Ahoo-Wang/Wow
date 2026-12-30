@@ -57,6 +57,8 @@ import me.ahoo.wow.query.backend.aggregate
 import me.ahoo.wow.query.dataset.QueryDataset
 import me.ahoo.wow.query.dataset.QueryDatasets
 import me.ahoo.wow.query.memory.InMemoryDatasetStorage
+import me.ahoo.wow.query.resolve.DateOperands
+import me.ahoo.wow.query.resolve.TimeWindow
 import me.ahoo.wow.query.resolve.leaves
 import me.ahoo.wow.query.schema.QueryModelCompiler
 import me.ahoo.wow.query.schema.QueryModelRef
@@ -457,10 +459,89 @@ class PreviousAcrossTransitionsTest {
         step.shift(AndFilter(listOf(until(next), from(next))), null).assert().isNotNull()
     }
 
+    @Test
+    fun `a BETWEEN of an or or a nor whose ends cross moved back is refused, whether it holds text or counts`() {
+        val kept = BetweenFilter(at, "2026-03-10T00:00:00Z", "2026-03-11T00:00:00Z")
+        // Noon of March 29th and the morning of the 30th: noon of February 28th and the morning before it.
+        val crossing = BetweenFilter(at, "2026-03-29T12:00:00Z", "2026-03-30T06:00:00Z")
+        for (filter in listOf(OrFilter(listOf(crossing, kept)), NorFilter(listOf(kept, crossing)))) {
+            refuse(previousAlong(utcDay, filter, AggregationDateUnit.MONTH), records = dateRecords)
+        }
+        val step = PreviousStep(utcDay, 1, AggregationDateUnit.MONTH)
+        val london = PreviousStep(
+            AggregationGroup.DateHistogram(at, "day", AggregationDateUnit.DAY, "Europe/London"),
+            1,
+            AggregationDateUnit.MONTH,
+        )
+        fun assertRefused(range: BetweenFilter, temporal: Temporal, previous: PreviousStep = step) {
+            for (filter in listOf(OrFilter(listOf(range)), NorFilter(listOf(range)))) {
+                previous.shift(filter, temporal).assert()
+                    .describedAs("${filter.operator} of ${range.lowerBound} to ${range.upperBound}").isNull()
+            }
+        }
+        // In each form a date is written in, and in counts.
+        assertRefused(BetweenFilter(at, "2026-03-29T14:00:00+02:00", "2026-03-30T08:00:00+02:00"), Temporal.Date)
+        assertRefused(BetweenFilter(at, "2026-03-29T12:00:00", "2026-03-30T06:00:00"), Temporal.Date)
+        assertRefused(BetweenFilter(at, "2026-03-29t12:00:00z", "2026-03-30T06:00:00Z"), Temporal.Date)
+        assertRefused(
+            BetweenFilter(at, epoch("2026-03-29T12:00:00Z"), epoch("2026-03-30T06:00:00Z")),
+            Temporal.Epoch(TimeUnit.MILLISECONDS),
+        )
+        // A date alone is midnight at UTC: 01:00 in London on October 30th, whose clocks then go back, 00:00 on the 31st.
+        assertRefused(BetweenFilter(at, "2022-10-30", "2022-10-31"), Temporal.Date, london)
+        // From the morning until noon, the same two days stay a range.
+        val untilNoon = BetweenFilter(at, "2026-03-29T06:00:00Z", "2026-03-30T12:00:00Z")
+        val movedKept = BetweenFilter(at, "2026-02-10T00:00:00Z", "2026-02-11T00:00:00Z")
+        val movedUntilNoon = BetweenFilter(at, "2026-02-28T06:00:00Z", "2026-02-28T12:00:00Z")
+        step.shift(OrFilter(listOf(kept, untilNoon)), Temporal.Date).assert()
+            .isEqualTo(OrFilter(listOf(movedKept, movedUntilNoon)))
+        step.shift(NorFilter(listOf(kept, untilNoon)), Temporal.Date).assert()
+            .isEqualTo(NorFilter(listOf(movedKept, movedUntilNoon)))
+    }
+
+    @Test
+    fun `a relative window as a BETWEEN moves whole in an or, and is refused in a nor where its ends meet`() {
+        val step = PreviousStep(utcDay, 1, AggregationDateUnit.MONTH)
+        // March 30th: February 28th whole. A `nor` holds what lies past the window, so its end moves to the 28th too.
+        val window = TimeWindow.of(TodayFilter(at), noonOf("2026-03-30"))
+        val lastDay = listOf<Pair<Temporal, BetweenFilter>>(
+            epochDays to BetweenFilter(at, 20512L, 20512L),
+            Temporal.Date to BetweenFilter(at, epoch("2026-02-28T00:00:00Z"), "2026-02-28T23:59:59.999999999Z"),
+        )
+        for ((temporal, moved) in lastDay) {
+            val today = window.on(at, temporal, arrayValued = true)
+            step.shift(OrFilter(listOf(today)), temporal) { window }.assert().isEqualTo(OrFilter(listOf(moved)))
+            step.shift(NorFilter(listOf(today)), temporal) { window }.assert().describedAs("$temporal").isNull()
+        }
+    }
+
+    @Test
+    fun `the millisecond a date's IN, NE and NOT_IN compare at moves whole to the last day of the earlier month`() {
+        val lastDay = "2026-03-30T12:00:00Z"
+        val other = "2026-03-10T12:00:00Z"
+        val movedLastDay = BetweenFilter(at, "2026-02-28T12:00:00Z", "2026-02-28T12:00:00.000999999Z")
+        val movedOther = BetweenFilter(at, "2026-02-10T12:00:00Z", "2026-02-10T12:00:00.000999999Z")
+        val step = PreviousStep(utcDay, 1, AggregationDateUnit.MONTH)
+        val expected = listOf<Pair<FilterExpression, FilterExpression>>(
+            InFilter(at, listOf(lastDay, other)) to OrFilter(listOf(movedLastDay, movedOther)),
+            // One value is its range alone.
+            InFilter(at, listOf(lastDay)) to movedLastDay,
+            NotEqualFilter(at, lastDay) to NorFilter(listOf(movedLastDay)),
+            NotInFilter(at, listOf(lastDay, other)) to NorFilter(listOf(movedLastDay, movedOther)),
+        )
+        for ((filter, moved) in expected) {
+            step.shift(DateOperands.lower(filter), Temporal.Date).assert().isEqualTo(moved)
+            // Admitted, and sent so for the earlier period.
+            val query = previousAlong(utcDay, filter, AggregationDateUnit.MONTH)
+            dateRecords.answer(query, noonOf("2026-03-31")).sent.last().filter.leaves().assert()
+                .isEqualTo(moved.leaves())
+        }
+    }
+
     private fun noonOf(date: String): Instant = Instant.parse("${date}T12:00:00Z")
 
-    private fun refuse(query: AggregationQuery, now: Instant = Instant.now()) {
-        assertThrows<QuerySchemaValidationException> { epochDayRecords.answer(query, now) }
+    private fun refuse(query: AggregationQuery, now: Instant = Instant.now(), records: Records = epochDayRecords) {
+        assertThrows<QuerySchemaValidationException> { records.answer(query, now) }
             .violation.assert().isEqualTo(QueryViolation.PreviousUnshiftable(at))
     }
 
@@ -510,7 +591,7 @@ class PreviousAcrossTransitionsTest {
         }
     }
 
-    /** A dataset whose `at` counts a unit since the epoch. */
+    /** A dataset whose `at` counts a unit since the epoch, or is a date's text. */
     private class Records(private val backend: QueryBackend, private val schema: QueryModelSchema) {
         fun answer(query: AggregationQuery, now: Instant): Answer {
             val admitted = QueryAdmission.Trusted.aggregate(query, schema, now = now)
@@ -525,12 +606,25 @@ class PreviousAcrossTransitionsTest {
 
         companion object {
             /** A record of each of [amounts], at its count of [unit]. */
-            fun of(unit: TimeUnit, amounts: List<Pair<Long, Int>>): Records {
+            fun of(unit: TimeUnit, amounts: List<Pair<Long, Int>>): Records = of(
+                amounts.map { (count, amount) -> record(amount).put("at", count) },
+                QueryValueType.INTEGER,
+                Temporal.Epoch(unit),
+            )
+
+            /** A record of each of [amounts], at its date-time. */
+            fun ofDates(amounts: List<Pair<String, Int>>): Records = of(
+                amounts.map { (date, amount) -> record(amount).put("at", date) },
+                QueryValueType.STRING,
+                Temporal.Date,
+            )
+
+            private fun record(amount: Int): ObjectNode =
+                WowJson.mapper.createObjectNode().put("tenant", "t").put("amount", amount)
+
+            private fun of(records: List<ObjectNode>, type: QueryValueType, temporal: Temporal): Records {
                 val storage = InMemoryDatasetStorage()
-                val rows = amounts.mapIndexed { index, (count, amount) ->
-                    WowJson.mapper.createObjectNode().put("id", "r$index").put("tenant", "t")
-                        .put("at", count).put("amount", amount) as ObjectNode
-                }
+                val rows = records.mapIndexed { index, record -> record.put("id", "r$index") }
                 val dataset = QueryDataset.of(DatasetName.of("dst", "previous")) {
                     tenant("tenant")
                     identity("id")
@@ -538,8 +632,8 @@ class PreviousAcrossTransitionsTest {
                     field("id") { types(QueryValueType.STRING) }
                     field("tenant") { types(QueryValueType.STRING) }
                     field("at") {
-                        types(QueryValueType.INTEGER)
-                        temporalEpoch(unit)
+                        types(type)
+                        semantic(temporal)
                     }
                     field("amount") { types(QueryValueType.INTEGER) }
                 }
@@ -562,5 +656,8 @@ class PreviousAcrossTransitionsTest {
 
         /** A record on each day from 2026-02-01 to 2026-05-31, whose amount is the day's count. */
         val epochDayRecords: Records = Records.of(TimeUnit.DAYS, (20485..20604).map { it.toLong() to it })
+
+        /** A record on the last day of February 2026, and on the 29th of March. */
+        val dateRecords: Records = Records.ofDates(listOf("2026-02-28T09:00:00Z" to 1, "2026-03-29T18:00:00Z" to 2))
     }
 }

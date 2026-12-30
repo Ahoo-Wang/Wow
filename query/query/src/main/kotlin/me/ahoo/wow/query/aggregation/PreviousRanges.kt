@@ -87,7 +87,7 @@ internal class PreviousRanges(
     /**
      * Whether the two bounds of the range of [conditions] stay apart moved back, where they were: noon of March 29th and
      * noon of the 30th do not a month back, both at noon of February 28th. A range with one bound is always kept, and a
-     * `BETWEEN` that an `or` or a `nor` holds is refused by the step where it would come to hold no count.
+     * `BETWEEN` that an `or` or a `nor` holds is refused by the step where its moments cross, whether counts or text.
      */
     fun kept(conditions: List<RangeCondition>): Boolean {
         val (ends, starts) = conditions.flatMap(::boundsOf).partition { it.upper }
@@ -118,7 +118,7 @@ internal class PreviousRanges(
         val holds = condition.holds
         val window = windowOf(condition.predicate.field)
         fun bound(moment: ZonedDateTime?, value: Any?, upper: Boolean, open: Boolean): List<Bound> =
-            listOfNotNull((moment?.toInstant() ?: momentOf(value))?.let { Bound(it, upper, open) })
+            listOfNotNull((moment?.toInstant() ?: momentOf(value, unit))?.let { Bound(it, upper, open) })
         return when (val predicate = condition.predicate) {
             is GreaterThanFilter -> bound(window?.start, predicate.value, upper = !holds, open = holds)
             is GreaterThanOrEqualFilter -> bound(window?.start, predicate.value, upper = !holds, open = !holds)
@@ -133,11 +133,18 @@ internal class PreviousRanges(
             else -> emptyList()
         }
     }
+}
 
-    /** The moment [value] stands for; null when it is none. */
-    private fun momentOf(value: Any?): Instant? {
-        val count = value.integralLong() ?: return value?.let(DateOperands::textOf)
-            ?.let { parseInstant(it) ?: DateOperands.instantOf(it) }
-        return unit.instantOf(count)
-    }
+/** The moment [value], a count of [unit] or a date's text, stands for; null when it is none. */
+private fun momentOf(value: Any?, unit: Temporal.Epoch): Instant? {
+    val count = value.integralLong() ?: return value?.let(DateOperands::textOf)
+        ?.let { parseInstant(it) ?: DateOperands.instantOf(it) }
+    return unit.instantOf(count)
+}
+
+/** Whether this range, its bounds counts of [unit] or a date's text, begins past its end, so that it holds no moment. */
+internal fun BetweenFilter.holdsNoMoment(unit: Temporal.Epoch): Boolean {
+    val lower = momentOf(lowerBound, unit) ?: return false
+    val upper = momentOf(upperBound, unit) ?: return false
+    return lower > upper
 }

@@ -272,21 +272,28 @@ internal data class PreviousStep(
             .associate { it.alias to (shift(it.filter, temporal, windowOf = windowOf) ?: return null) }
     }
 
-    /** [predicate], a bound of [window], as that of the window moved back: rounded where it lands, not before. */
+    /**
+     * [predicate], a bound of [window], as that of the window moved back: rounded where it lands, not before. `null` when
+     * the window's ends meet there, as those of March 30th do a month back in a `nor`.
+     */
     private fun movedBound(
         predicate: FieldPredicate,
         temporal: Temporal,
         window: TimeWindow,
         holds: Boolean,
     ): FilterExpression? = try {
+        val start = window.start?.let { back(it) }
         val end = window.end?.let { at ->
             // A `nor` holds what lies past the window: its end is where that range begins.
             val past = if (holds) pastMonth(at.toInstant(), temporal.counts()) else null
             past?.atZone(at.zone) ?: back(at)
         }
-        TimeWindow(window.start?.let { back(it) }, end)
-            .on(predicate.field, temporal, arrayValued = predicate is BetweenFilter).leaves()
-            .single { it.operator == predicate.operator }
+        if (start != null && end != null && !start.isBefore(end)) {
+            null
+        } else {
+            TimeWindow(start, end).on(predicate.field, temporal, arrayValued = predicate is BetweenFilter).leaves()
+                .single { it.operator == predicate.operator }
+        }
     } catch (_: DateTimeException) {
         null
     } catch (_: ArithmeticException) {
@@ -319,23 +326,15 @@ internal data class PreviousStep(
             is BetweenFilter -> {
                 val lower = predicate.lowerBound.earlier() ?: return null
                 val upper = predicate.upperBound.earlier() ?: return null
+                val counts = temporal.counts()
+                // Its ends may cross on the way, as noon of March 29th and the morning of the 30th do a month back.
                 predicate.copy(lowerBound = lower, upperBound = upper)
-                    .takeUnless { it.holdsNoCount() && !predicate.holdsNoCount() }
+                    .takeUnless { it.holdsNoMoment(counts) && !predicate.holdsNoMoment(counts) }
             }
             // Presence holds in every period alike.
             is IsNullFilter, is IsNotNullFilter, is ExistsFilter, is NotExistsFilter -> predicate
             else -> null
         }
-    }
-
-    /**
-     * Whether this is a range of counts from one past its upper. One that was not, and is once moved back, had its ends
-     * cross, as noon of March 29th and the morning of the 30th do a month back: it cannot be moved.
-     */
-    private fun BetweenFilter.holdsNoCount(): Boolean {
-        val lower = lowerBound.integralLong() ?: return false
-        val upper = upperBound.integralLong() ?: return false
-        return lower > upper
     }
 
     /**
