@@ -193,6 +193,10 @@ export const filterMessages = {
   'filter.values.failed': 'The values could not be read: {reason}',
   'label.filter.values-top':
     'Only the most frequent values are listed; type to narrow',
+  // Of a source that hides the groups of few records, where none is listed
+  // too: no match in its answer does not say that no record holds the value.
+  'label.filter.values-hidden':
+    'Values held by too few records are not listed; type any value directly.',
   // What an empty list's entry box says: the whole gesture, because this is
   // the one control on the panel where a key commits the value and Enter is
   // written nowhere else on screen.

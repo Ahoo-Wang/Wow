@@ -511,44 +511,56 @@ describe('view_manage', () => {
     });
   });
 
-  it('surfaces saved: false when retrying an unknown create whose view was deleted since', async () => {
-    const f = await fixture();
-    const ask = async (asked: ToolJsonObject) => {
-      await f.manage.confirmation!(asked, ctx({ callId: 'c' }));
-      return (await f.manage.execute(
-        asked,
-        ctx({ callId: 'c', confirmedAt: f.tick() }),
-      )) as ToolJsonObject;
-    };
-    const origCreate = f.store.create.bind(f.store);
-    let created: ViewInstance | undefined;
-    vi.spyOn(f.store, 'create').mockImplementationOnce(async (input, opts) => {
-      created = await origCreate(input, opts);
-      throw new ViewStoreError('UNAVAILABLE', 'lost response');
-    });
-    const lost = await ask({
-      action: 'save_as',
-      targetId: 'screen',
-      title: 'Ephemeral Copy',
-      audience: 'personal',
-    });
-    expect(lost).toMatchObject({ ok: false, code: 'outcome_unknown' });
-    expect(created).toBeDefined();
-    // Delete the view that had actually been created on the server before retrying.
-    await f.store.delete(created!.id, created!.revision, {
-      requestId: 'del-ephemeral',
-    });
+  it.each([
+    ['never listed here', false],
+    ['listed here first', true],
+  ])(
+    'surfaces saved: false when retrying an unknown create whose view was deleted since, %s',
+    async (_, listed) => {
+      const f = await fixture();
+      const ask = async (asked: ToolJsonObject) => {
+        await f.manage.confirmation!(asked, ctx({ callId: 'c' }));
+        return (await f.manage.execute(
+          asked,
+          ctx({ callId: 'c', confirmedAt: f.tick() }),
+        )) as ToolJsonObject;
+      };
+      const origCreate = f.store.create.bind(f.store);
+      let created: ViewInstance | undefined;
+      vi.spyOn(f.store, 'create').mockImplementationOnce(
+        async (input, opts) => {
+          created = await origCreate(input, opts);
+          throw new ViewStoreError('UNAVAILABLE', 'lost response');
+        },
+      );
+      const lost = await ask({
+        action: 'save_as',
+        targetId: 'screen',
+        title: 'Ephemeral Copy',
+        audience: 'personal',
+      });
+      expect(lost).toMatchObject({ ok: false, code: 'outcome_unknown' });
+      expect(created).toBeDefined();
+      if (listed) {
+        const { items } = await f.engine.list('orders');
+        expect(items.map(item => item.id)).toContain(created!.id);
+      }
+      // Delete the view that had actually been created on the server before retrying.
+      await f.store.delete(created!.id, created!.revision, {
+        requestId: 'del-ephemeral',
+      });
 
-    const retried = await ask({
-      action: 'resolve_conflict',
-      conflictResolution: 'retry',
-      writeId: String(lost.requestId),
-    });
-    expect(retried).toMatchObject({
-      ok: true,
-      action: 'resolve_conflict',
-      resolution: 'retry',
-      saved: false,
-    });
-  });
+      const retried = await ask({
+        action: 'resolve_conflict',
+        conflictResolution: 'retry',
+        writeId: String(lost.requestId),
+      });
+      expect(retried).toMatchObject({
+        ok: true,
+        action: 'resolve_conflict',
+        resolution: 'retry',
+        saved: false,
+      });
+    },
+  );
 });

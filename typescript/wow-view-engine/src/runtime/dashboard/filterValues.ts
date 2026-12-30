@@ -49,9 +49,14 @@ import { RefreshTimer } from '../refreshTimer.js';
 import { storedShapeIssues } from '../storedConfig.js';
 import type { ValueCandidateSource } from '../valueCandidates.js';
 import type { PanelView } from './children.js';
-import type { DashboardRuntime, HeldFilters } from './contract.js';
+import type {
+  DashboardRuntime,
+  DashboardRuntimeOptions,
+  HeldFilters,
+} from './contract.js';
 import {
   FilterCandidates,
+  type CandidateDefinition,
   type CandidateSourceFactory,
 } from './filterCandidates.js';
 import { panelScope } from './panelRun.js';
@@ -61,6 +66,8 @@ interface FilterValuesHost {
   kinds: FieldKindRegistry;
   environment: RuntimeEnvironment;
   candidateSources?: CandidateSourceFactory;
+  /** Registered definitions, as each source narrows them now. */
+  definitions: DashboardRuntimeOptions['definitions'];
   /** The engine's cache, which the filters' ids are read as names by. */
   labels: ReferenceLabels;
   /** The board on screen, which the values are admitted against. */
@@ -469,13 +476,31 @@ export class FilterValues {
       return [
         {
           panelId: panel.id,
-          definition: view.definition,
+          inForce: () => this.inForce(view.definition),
           field: binding.panelField,
           scope,
         },
       ];
     });
     return this.candidates.of(name, targets);
+  }
+
+  /**
+   * The definition in force of the one a panel was `read` by, which a saved
+   * view's panel keeps from when it loaded. Where its source renames a field
+   * since, the one read stays: the wires and the scope name the fields as it
+   * does, and the source answers to those names too. Whether groups are
+   * hidden is the source's word now either way.
+   */
+  private inForce(read: DataViewDefinition): CandidateDefinition {
+    const found = this.host.definitions(read.id)?.definition;
+    const now = found?.kind === 'data' ? found : read;
+    return {
+      definition: dequal(now.narrowing?.renamed, read.narrowing?.renamed)
+        ? now
+        : read,
+      hidesGroups: now.analysis?.hidesGroups === true,
+    };
   }
 
   /**

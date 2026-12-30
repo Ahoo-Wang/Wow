@@ -197,7 +197,7 @@ export class PreferenceCommands {
     const write = this.begin();
     const current = await readFor(
       write.stillCalling,
-      this.current(definitionId),
+      this.current(definitionId, write.stillCalling),
     );
     return write(definitionId, { ...current, order });
   }
@@ -214,7 +214,7 @@ export class PreferenceCommands {
     const write = this.begin();
     const current = await readFor(
       write.stillCalling,
-      this.current(definitionId),
+      this.current(definitionId, write.stillCalling),
     );
     return write(definitionId, {
       ...current,
@@ -230,7 +230,7 @@ export class PreferenceCommands {
     const write = this.begin();
     const current = await readFor(
       write.stillCalling,
-      this.current(definitionId),
+      this.current(definitionId, write.stillCalling),
     );
     return write(definitionId, { ...current, autoRun });
   }
@@ -264,10 +264,15 @@ export class PreferenceCommands {
 
   /**
    * The preferences a reader's command starts from, once no quiet change is
-   * out: without the tabs of views known to be gone.
+   * out: without the tabs of views known to be gone. Nothing is read for a
+   * caller who left during that wait: the store would answer the next one's.
    */
-  private async current(definitionId: string): Promise<ViewPreferences> {
+  private async current(
+    definitionId: string,
+    stillCalling: () => void,
+  ): Promise<ViewPreferences> {
     await settled(this.quiet.get(definitionId));
+    stillCalling();
     const { lastTabs, ...rest } = await this.parts.cache.current(definitionId);
     const kept = pruneLastTabs(lastTabs, this.parts.goneViewIds(definitionId));
     return kept === undefined ? rest : { ...rest, lastTabs: kept };

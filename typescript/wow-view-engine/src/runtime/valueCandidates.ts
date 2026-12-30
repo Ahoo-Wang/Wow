@@ -195,7 +195,10 @@ export class ValueCandidateSources {
         throw error;
       });
     signal?.throwIfAborted();
-    const answer = readValueCandidates(definition, config, rows, limits);
+    // By the definition in force now, not the one it was asked by: a descriptor
+    // that landed while it was on its way may say that groups are hidden.
+    const now = this.context.definition;
+    const answer = readValueCandidates(now, config, rows, limits);
     if (generation === this.generation) this.rememberAnswer(key, answer);
     return answer;
   }

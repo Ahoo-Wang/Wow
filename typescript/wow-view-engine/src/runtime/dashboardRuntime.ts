@@ -179,6 +179,7 @@ export class DashboardViewRuntime
       kinds: options.kinds,
       environment: options.environment,
       candidateSources: options.candidateSources,
+      definitions: options.definitions,
       labels: options.labels,
       applied: () => this.state.applied,
       current: () => this.state.filters,

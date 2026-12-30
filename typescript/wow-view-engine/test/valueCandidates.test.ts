@@ -16,6 +16,7 @@ import {
   type AggregationQuery,
   FilterOperator,
   AggregationMetricType,
+  type DescriptorResult,
   SortDirection,
   StringComparison,
 } from '@ahoo-wang/wow-client/dsl';
@@ -41,6 +42,8 @@ import {
   valueCandidatesConfig,
 } from '../src/analysis/candidates.js';
 import {
+  deferred,
+  nextTask,
   NOW,
   ordersDefinition,
   recordConfig,
@@ -48,6 +51,7 @@ import {
   testSource,
   resourcesOf,
 } from './fixtures.js';
+import { ordersDescriptor, read } from './fixtures/descriptor.js';
 
 const kinds = builtinFieldKindRegistry;
 const CONTEXT = { now: NOW, timeZone: 'UTC' };
@@ -535,4 +539,40 @@ describe('a view runtime offers value candidates', () => {
     expect(aggregate).toHaveBeenCalledTimes(2);
     runtime.dispose();
   });
+
+  it.each([false, true])(
+    'reads an answer by the descriptor that came while it was on its way: hidesGroups %s',
+    async hidesGroups => {
+      const rows = deferred<{ rows: RecordData[] }>();
+      const described = deferred<DescriptorResult>();
+      const source = testSource({
+        aggregate: () => rows.promise,
+        describe: () => described.promise,
+      });
+      const engine = new ViewEngine({
+        resources: resourcesOf([ordersDefinition()], () => source),
+        store: new MemoryViewStore({ instances: [] }),
+      });
+      const runtime = engine.create('orders', {
+        title: 'Scratch',
+        audience: 'personal',
+        config: recordConfig(),
+      });
+      const searching = runtime.valueCandidates('warehouse')!.search('');
+
+      const { analysis } = ordersDescriptor();
+      described.resolve(
+        read(ordersDescriptor({ analysis: { ...analysis, hidesGroups } })),
+      );
+      await nextTask();
+      rows.resolve({ rows: [{ value: 'CN', count: 9 }] });
+
+      await expect(searching).resolves.toEqual({
+        values: [{ value: 'CN', count: 9 }],
+        complete: !hidesGroups,
+        ...(hidesGroups ? { hidesGroups } : {}),
+      });
+      runtime.dispose();
+    },
+  );
 });

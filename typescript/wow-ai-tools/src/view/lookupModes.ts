@@ -395,7 +395,8 @@ function wiresShown(
 /**
  * Whether dashboard filter `name` is wired to a panel whose source leaves the
  * groups of few records out of its answers (`AnalysisCapability.hidesGroups`),
- * so that a list of the values it offers may lack some.
+ * so that a list of the values it offers may lack some: by the definition the
+ * board read, or by the one in force, whose descriptor may have come since.
  */
 export function filterHidesGroups(
   name: string,
@@ -404,11 +405,13 @@ export function filterHidesGroups(
 ): boolean {
   return wiresShown(name, runtime, engine)
     .flat()
-    .some(
-      ({ panel }) =>
-        resolvePanelDefinition(panel, runtime, engine)?.analysis
-          ?.hidesGroups === true,
-    );
+    .some(({ panel }) => {
+      const read = resolvePanelDefinition(panel, runtime, engine);
+      const now = read && definitionInForce(engine, read.id);
+      return [read, now].some(
+        each => each?.kind === 'data' && each.analysis?.hidesGroups === true,
+      );
+    });
 }
 
 const UNREAD_WIRE = 'is wired to a panel field that cannot be read';

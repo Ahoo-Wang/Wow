@@ -373,8 +373,12 @@ const NANOS_PER_SECOND = 1_000_000_000n;
  * `FilterNormalizer.epoch` counts it: a unit of a second or finer floors, as
  * an instant counts its nanoseconds up from a floored second (1.5 ms before
  * the epoch is millisecond −2), and a coarser one truncates those seconds
- * toward zero (30 s before the epoch is minute 0). Exact throughout, since
- * seven hours times one 3,600,000th is six in doubles.
+ * toward zero (30 s before the epoch is minute 0). Counted in integers, since
+ * seven hours times one 3,600,000th is six in doubles, and answered as a
+ * `number`: exact for realistic timestamps but in `NANOSECONDS`, whose counts
+ * pass `Number.MAX_SAFE_INTEGER` some hundred days from the epoch and are
+ * rounded. A moment whose count is out of a `Long`'s range, which the service
+ * refuses, is not refused here.
  */
 function epochIn(unit: TimeUnit, nanos: bigint): number {
   const rest = nanos % NANOS_PER_SECOND;

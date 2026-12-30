@@ -24,6 +24,7 @@ import {
   type DataViewDefinition,
   type FieldDefinition,
 } from '@ahoo-wang/wow-view-engine';
+import { definitionInForce } from '@ahoo-wang/wow-view-engine/spi';
 import { describe, expect, it } from 'vitest';
 import type { ToolJsonObject } from '../../src/core/contract.js';
 import { GROUPS_HIDDEN } from '../../src/core/groupsHidden.js';
@@ -77,13 +78,12 @@ function toolsOver(
   hidesGroups: boolean,
   warehouse: Partial<FieldDefinition> = {},
 ) {
+  const clock = testEnvironment();
+  const source = testSource(describing(hidesGroups));
   const engine = new ViewEngine({
-    environment: testEnvironment().environment,
+    environment: clock.environment,
     resources: [
-      {
-        definition: definition(warehouse),
-        source: testSource(describing(hidesGroups)),
-      },
+      { definition: definition(warehouse), source },
       {
         definition: overviewDefinition({
           views: [{ id: 'main', title: 'Main', config: BOARD }],
@@ -139,6 +139,19 @@ function toolsOver(
         .poll(() => runtime.panelRuntime('p1')?.getSnapshot().query.status)
         .toBe('success');
       return runtime;
+    },
+    /** The page comes back once the source says otherwise, and reads it. */
+    async redescribed(hides: boolean) {
+      Object.assign(source, describing(hides, 2));
+      clock.advance(5 * 60 * 1000);
+      clock.setVisible(false);
+      clock.setVisible(true);
+      await expect
+        .poll(() => {
+          const now = definitionInForce(engine, 'orders');
+          return now?.kind === 'data' && now.analysis?.hidesGroups === true;
+        })
+        .toBe(hides);
     },
   };
 }
@@ -287,6 +300,35 @@ describe.each([
       ]);
     }
   });
+});
+
+it('is told by field_lookup_values of a board filter whose source says so once the board is open', async () => {
+  const { call, openBoard, redescribed } = toolsOver(false);
+  const runtime = await openBoard();
+  const lookup = () =>
+    call('field_lookup_values', {
+      source: 'dashboard_filter',
+      field: 'where',
+      mode: 'value_candidates',
+    });
+  const before = await lookup();
+  expect(before).toMatchObject({ ok: true, complete: true });
+  expect(before).not.toHaveProperty('hidesGroups');
+
+  await redescribed(true);
+
+  const after = await lookup();
+  expect(after).toMatchObject({ ok: true, complete: false, hidesGroups: true });
+  expect(after.warnings).toEqual([GROUPS_HIDDEN]);
+  // Also where the board's own list would not say so.
+  runtime.valueCandidates = field => ({
+    field,
+    search: () =>
+      Promise.resolve({ values: [{ value: 'CN', count: 9 }], complete: true }),
+  });
+  const whole = await lookup();
+  expect(whole).toMatchObject({ ok: true, complete: false, hidesGroups: true });
+  expect(whole.warnings).toEqual([GROUPS_HIDDEN]);
 });
 
 it('is told by field_lookup_values where only the answer says that groups are hidden', async () => {

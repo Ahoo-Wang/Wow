@@ -504,17 +504,23 @@ describe('an answer older than what was met since', () => {
     });
   });
 
-  it('is saved as nothing by a retried create whose view another tab deleted before any list here showed it', async () => {
-    const at = setUp();
-    const { engine, store } = at;
-    const { view, id } = await createdUnheard(at, false);
-    await store.delete(id, '1', { requestId: 'other-delete' });
+  it.each([
+    ['before any list here showed it', false],
+    ['after a list here showed it', true],
+  ])(
+    'is saved as nothing by a retried create whose view another tab deleted %s',
+    async (_, shown) => {
+      const at = setUp();
+      const { engine, store } = at;
+      const { view, id } = await createdUnheard(at, shown);
+      await store.delete(id, '1', { requestId: 'other-delete' });
 
-    await expect(engine.retryWrite(view)).resolves.toBeUndefined();
+      await expect(engine.retryWrite(view)).resolves.toBeUndefined();
 
-    expect(view.getSnapshot()).toMatchObject({ saved: null, write: null });
-    expect(engine.pendingWrites().size).toBe(0);
-  });
+      expect(view.getSnapshot()).toMatchObject({ saved: null, write: null });
+      expect(engine.pendingWrites().size).toBe(0);
+    },
+  );
 
   it('says so of a view deleted before its first save was answered', async () => {
     const { engine, store } = setUp();
@@ -725,14 +731,21 @@ describe('an answer older than what was met since', () => {
     });
   });
 
-  it('asks nothing more of a create nobody touched since', async () => {
+  it('reads a create nobody touched since again only where it was retried', async () => {
     const at = setUp();
-    const { view, id } = await createdUnheard(at);
     const read = vi.spyOn(at.store, 'get');
+    const first = at.engine.create('orders', {
+      title: 'Answered',
+      audience: 'personal',
+      config: recordConfig(),
+    });
+    await at.engine.save(first);
+    expect(read).not.toHaveBeenCalled();
 
+    const { view, id } = await createdUnheard(at);
     await at.engine.retryWrite(view);
 
     expect(view.getSnapshot().saved).toMatchObject({ id, revision: '1' });
-    expect(read).not.toHaveBeenCalled();
+    expect(read.mock.calls.map(([asked]) => asked)).toEqual([id]);
   });
 });

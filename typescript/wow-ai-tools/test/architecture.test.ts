@@ -45,6 +45,19 @@ function filesIn(subdir: string): string[] {
     .map(name => join(dir, name));
 }
 
+/** The file each entry is loaded by, at the root of `src`. */
+const ENTRIES = {
+  core: 'index.ts',
+  client: 'client.ts',
+  registry: 'registry.ts',
+  view: 'view.ts',
+} as const;
+
+/** Every source file of an entry: the one it is loaded by, and its folder's. */
+function filesOf(entry: keyof typeof ENTRIES): string[] {
+  return [join(SRC, ENTRIES[entry]), ...filesIn(entry)];
+}
+
 function textOf(node: ts.Node | undefined): string | null {
   return node && ts.isStringLiteralLike(node) ? node.text : null;
 }
@@ -57,7 +70,7 @@ function isTypeOnlyImport(clause: ts.ImportClause | undefined): boolean {
     !clause.name &&
     bindings !== undefined &&
     ts.isNamedImports(bindings) &&
-    bindings.elements.every(element => element.isTypeOnly)
+    namesTypesAlone(bindings.elements)
   );
 }
 
@@ -66,8 +79,15 @@ function isTypeOnlyExport(node: ts.ExportDeclaration): boolean {
     node.isTypeOnly ||
     (node.exportClause !== undefined &&
       ts.isNamedExports(node.exportClause) &&
-      node.exportClause.elements.every(element => element.isTypeOnly))
+      namesTypesAlone(node.exportClause.elements))
   );
+}
+
+/** Whether braces hold types alone; empty ones still load the module. */
+function namesTypesAlone(
+  elements: readonly (ts.ImportSpecifier | ts.ExportSpecifier)[],
+): boolean {
+  return elements.length > 0 && elements.every(element => element.isTypeOnly);
 }
 
 function referenceOf(node: ts.Node): ModuleReference | null {
@@ -125,11 +145,18 @@ function runtimeImportsOf(file: string): string[] {
   );
 }
 
-/** Whether `specifier`, named in `file`, is `src/client.ts` or under `src/client/`. */
-function isClientModule(file: string, specifier: string | null): boolean {
+/**
+ * Whether `specifier`, named in `file`, is of `entry`: `src/client.ts` or
+ * under `src/client/`, for one.
+ */
+function isModuleOf(
+  entry: 'client' | 'registry' | 'view',
+  file: string,
+  specifier: string | null,
+): boolean {
   if (!specifier?.startsWith('.')) return false;
   const [top] = relative(SRC, resolve(dirname(file), specifier)).split(sep);
-  return /^client(\.[jt]sx?)?$/.test(top);
+  return top.replace(/\.[jt]sx?$/, '') === entry;
 }
 
 /** Whether `src` may name the module: one of its own, or a package listed above. */
@@ -144,25 +171,31 @@ function isAllowed({ specifier, typeOnly }: ModuleReference): boolean {
 }
 
 describe('@ahoo-wang/wow-ai-tools entry isolation', () => {
-  it('keeps src/core free of all external runtime imports', () => {
-    const violations = filesIn('core').flatMap(file =>
+  it('keeps src/core free of all external runtime imports, and of every other entry', () => {
+    const violations = filesOf('core').flatMap(file =>
       runtimeImportsOf(file)
-        .filter(spec => !spec.startsWith('.'))
+        .filter(
+          spec =>
+            !spec.startsWith('.') ||
+            isModuleOf('client', file, spec) ||
+            isModuleOf('registry', file, spec) ||
+            isModuleOf('view', file, spec),
+        )
         .map(spec => `${file} -> ${spec}`),
     );
     expect(violations).toEqual([]);
   });
 
   it('keeps src/client free of react, wow-view-engine, and mdast-util-from-markdown', () => {
-    const violations = filesIn('client').flatMap(file =>
+    const violations = filesOf('client').flatMap(file =>
       runtimeImportsOf(file)
         .filter(
           spec =>
             spec === 'react' ||
             spec.startsWith('@ahoo-wang/wow-view-engine') ||
             spec === 'mdast-util-from-markdown' ||
-            spec.startsWith('../registry/') ||
-            spec.startsWith('../view/'),
+            isModuleOf('registry', file, spec) ||
+            isModuleOf('view', file, spec),
         )
         .map(spec => `${file} -> ${spec}`),
     );
@@ -170,7 +203,7 @@ describe('@ahoo-wang/wow-ai-tools entry isolation', () => {
   });
 
   it('keeps src/registry free of wow-client, mdast-util-from-markdown, view tool builders, and all of wow-view-engine but its surface host', () => {
-    const violations = filesIn('registry').flatMap(file =>
+    const violations = filesOf('registry').flatMap(file =>
       runtimeImportsOf(file)
         .filter(
           spec =>
@@ -178,8 +211,8 @@ describe('@ahoo-wang/wow-ai-tools entry isolation', () => {
             (spec.startsWith('@ahoo-wang/wow-view-engine') &&
               spec !== '@ahoo-wang/wow-view-engine/react/surface-host') ||
             spec === 'mdast-util-from-markdown' ||
-            spec.startsWith('../client/') ||
-            spec.startsWith('../view/'),
+            isModuleOf('client', file, spec) ||
+            isModuleOf('view', file, spec),
         )
         .map(spec => `${file} -> ${spec}`),
     );
@@ -187,7 +220,7 @@ describe('@ahoo-wang/wow-ai-tools entry isolation', () => {
   });
 
   it('keeps src/view free of react and @ahoo-wang/wow-view-engine/ui', () => {
-    const violations = filesIn('view').flatMap(file =>
+    const violations = filesOf('view').flatMap(file =>
       runtimeImportsOf(file)
         .filter(
           spec =>
@@ -204,6 +237,8 @@ describe('@ahoo-wang/wow-ai-tools entry isolation', () => {
     ["import a, { type B } from 'pkg';", 'pkg', false],
     ["import { type A } from 'pkg';", 'pkg', true],
     ["import type { A } from 'pkg';", 'pkg', true],
+    ["import {} from 'pkg';", 'pkg', false],
+    ["export {} from 'pkg';", 'pkg', false],
     ["export * from 'pkg';", 'pkg', false],
     ["export { a, type B } from 'pkg';", 'pkg', false],
     ["export type { A } from 'pkg';", 'pkg', true],
@@ -222,22 +257,29 @@ describe('@ahoo-wang/wow-ai-tools entry isolation', () => {
   it('loads src/client from src/view in compose.ts alone, for its types too', () => {
     const compose = join(SRC, 'view', 'compose.ts');
     const nested = join(SRC, 'view', 'nested', 'deeper.ts');
+    const entry = join(SRC, ENTRIES.view);
+    const isClient = (file: string, specifier: string | null) =>
+      isModuleOf('client', file, specifier);
     for (const specifier of ['../client', '../client.js', '../client/types.js'])
-      expect(isClientModule(compose, specifier), specifier).toBe(true);
-    expect(isClientModule(nested, '../../client/index.js')).toBe(true);
+      expect(isClient(compose, specifier), specifier).toBe(true);
+    expect(isClient(nested, '../../client/index.js')).toBe(true);
+    for (const specifier of ['./client.js', './client/index.js'])
+      expect(isClient(entry, specifier), specifier).toBe(true);
     for (const specifier of ['./client.js', '../core/client.js', '../clients'])
-      expect(isClientModule(compose, specifier), specifier).toBe(false);
+      expect(isClient(compose, specifier), specifier).toBe(false);
 
-    const loading = filesIn('view').filter(file =>
+    const files = filesOf('view');
+    expect(files).toContain(entry);
+    const loading = files.filter(file =>
       moduleReferencesOf(file).some(({ specifier }) =>
-        isClientModule(file, specifier),
+        isClient(file, specifier),
       ),
     );
     expect(loading).toEqual([compose]);
   });
 
   it('imports nothing in src/view by a name known only as it runs', () => {
-    const violations = filesIn('view').filter(file =>
+    const violations = filesOf('view').filter(file =>
       moduleReferencesOf(file).some(({ specifier }) => specifier === null),
     );
     expect(violations).toEqual([]);

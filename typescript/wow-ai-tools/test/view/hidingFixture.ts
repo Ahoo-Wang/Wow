@@ -17,9 +17,13 @@ import { ordersDescriptor, read } from '../fixtures/descriptor.js';
 /**
  * What the source of `ordersDefinition` says of itself: that it leaves the
  * groups of few records out of its answers, or nothing of that (#10806).
+ * What it says anew is another `version` of it.
  */
-export function describing(hidesGroups: boolean): Pick<ViewSource, 'describe'> {
-  const said = ordersDescriptor();
+export function describing(
+  hidesGroups: boolean,
+  version = 1,
+): Pick<ViewSource, 'describe'> {
+  const said = ordersDescriptor({ version: `sha256:orders-${version}` });
   return {
     describe: () =>
       Promise.resolve(

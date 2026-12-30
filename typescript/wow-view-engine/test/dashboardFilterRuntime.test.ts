@@ -26,9 +26,12 @@ import {
   AggregationDateUnit,
   AggregationGroupType,
   FilterOperator,
+  type DescriptorResult,
+  type FieldDescriptor,
 } from '@ahoo-wang/wow-client/dsl';
 import { act, renderHook } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
+import { DESCRIPTOR_MAX_AGE_MS } from '../src/capabilities/index.js';
 import {
   MemoryViewStore,
   ViewEngine,
@@ -37,6 +40,7 @@ import {
   type DashboardPanel,
   type DashboardViewConfig,
   type DataViewDefinition,
+  type RecordData,
   type ViewInstance,
   type ViewSource,
 } from '../src/index.js';
@@ -46,6 +50,7 @@ import { useDashboard } from '../src/react/index.js';
 import {
   analysisConfig,
   dashboardConfig,
+  deferred,
   nextTask,
   ordersDefinition,
   overviewDefinition,
@@ -54,6 +59,11 @@ import {
   testSource,
   resourcesOf,
 } from './fixtures.js';
+import {
+  describedField,
+  ordersDescriptor,
+  read,
+} from './fixtures/descriptor.js';
 
 const LAST_WEEK = { type: 'relative', amount: 7, unit: 'day' };
 const LAST_MONTH = { type: 'relative', amount: 1, unit: 'month' };
@@ -253,10 +263,11 @@ async function harness(
   config: DashboardViewConfig = board(),
   filters?: DashboardFilters,
   data: readonly DataViewDefinition[] = [orders(), shipments()],
+  ordersSource: Partial<ViewSource> = {},
 ) {
   const clock = testEnvironment();
   const sources: Record<string, ViewSource> = {
-    orders: sourceAnswering({ CN: 3, EU: 1 }),
+    orders: { ...sourceAnswering({ CN: 3, EU: 1 }), ...ordersSource },
     shipments: sourceAnswering({ CN: 2, US: 5 }),
   };
   const store = new MemoryViewStore({ instances: views });
@@ -918,6 +929,133 @@ describe('what a text filter offers', () => {
     await expect(
       runtime.valueCandidates('region')?.search(''),
     ).resolves.toEqual(merged);
+  });
+
+  /** What the source of the orders says of itself, a new version each time. */
+  function said(
+    version: number,
+    hidesGroups: boolean,
+    warehouse: FieldDescriptor = describedField('warehouse'),
+  ): DescriptorResult {
+    const base = ordersDescriptor();
+    return read({
+      ...base,
+      version: `sha256:orders-${version}`,
+      fields: [
+        ...base.fields.filter(({ path }) => path !== 'warehouse'),
+        warehouse,
+        describedField('createdAt'),
+      ],
+      analysis: { ...base.analysis, ...(hidesGroups ? { hidesGroups } : {}) },
+    });
+  }
+
+  /** A board wired to the orders' warehouse, whose source describes itself. */
+  async function describedBoard(first: Promise<DescriptorResult>) {
+    const describe = vi.fn(() => first);
+    const at = await harness(
+      dashboardConfig({
+        fields: [
+          { name: 'region', label: 'Region', kind: 'string' },
+          { name: 'phase', label: 'Phase', kind: 'string' },
+        ],
+        panels: [
+          view('c', 'orders-list', [
+            { dashboardField: 'region', panelField: 'warehouse' },
+            { dashboardField: 'phase', panelField: 'status' },
+          ]),
+        ],
+      }),
+      undefined,
+      undefined,
+      { describe },
+    );
+    return {
+      ...at,
+      /** The candidate questions the source was asked, as text. */
+      asked: () =>
+        vi
+          .mocked(at.sources.orders.aggregate)
+          .mock.calls.map(([query]) => JSON.stringify(query)),
+      /** The page comes back when the descriptor is due, and finds `next`. */
+      async redescribed(next: DescriptorResult) {
+        describe.mockResolvedValue(next);
+        at.clock.advance(DESCRIPTOR_MAX_AGE_MS);
+        at.clock.setVisible(false);
+        at.clock.setVisible(true);
+        await nextTask();
+      },
+    };
+  }
+  const WHOLE = {
+    values: [
+      { value: 'CN', count: 3 },
+      { value: 'EU', count: 1 },
+    ],
+    complete: true,
+  };
+  const HIDDEN = { ...WHOLE, complete: false, hidesGroups: true };
+
+  it.each([
+    ['changes', () => Promise.resolve(said(1, false))],
+    ['arrives', () => Promise.reject(new Error('503'))],
+  ])(
+    'follows a descriptor that says so once the board is open: one that %s',
+    async (_, first) => {
+      const { runtime, asked, redescribed } = await describedBoard(first());
+      const before = runtime.valueCandidates('region')!;
+      await expect(before.search('')).resolves.toEqual(WHOLE);
+      // The whole list is in hand, so what is typed asks nothing.
+      await before.search('US');
+      expect(asked()).toHaveLength(1);
+
+      await redescribed(said(2, true));
+
+      const after = runtime.valueCandidates('region')!;
+      expect(after).not.toBe(before);
+      expect(runtime.valueCandidates('region')).toBe(after);
+      await expect(after.search('')).resolves.toEqual(HIDDEN);
+      await expect(after.search('US')).resolves.toMatchObject({
+        complete: false,
+        hidesGroups: true,
+      });
+      expect(asked()).toHaveLength(3);
+      expect(asked()[2]).toContain('"US"');
+      // An editor that still holds the source of before is told the same.
+      await expect(before.search('')).resolves.toEqual(HIDDEN);
+    },
+  );
+
+  it('marks an answer that was on its way when the descriptor said so', async () => {
+    const { runtime, sources, redescribed } = await describedBoard(
+      Promise.resolve(said(1, false)),
+    );
+    const rows = deferred<{ rows: RecordData[] }>();
+    vi.mocked(sources.orders.aggregate).mockReturnValueOnce(rows.promise);
+    const searching = runtime.valueCandidates('region')!.search('');
+
+    await redescribed(said(2, true));
+    rows.resolve({ rows: WHOLE.values.map(row => ({ ...row })) });
+
+    await expect(searching).resolves.toEqual(HIDDEN);
+  });
+
+  it('asks by the names the board read where the descriptor renames the field since', async () => {
+    const { runtime, asked, redescribed } = await describedBoard(
+      Promise.resolve(said(1, false)),
+    );
+    runtime.holdFilters({ values: { phase: ['PENDING'] } });
+    await runtime.valueCandidates('region')?.search('');
+
+    await redescribed(
+      said(2, true, { ...describedField('site'), aliases: ['warehouse'] }),
+    );
+
+    await expect(
+      runtime.valueCandidates('region')?.search(''),
+    ).resolves.toEqual(HIDDEN);
+    expect(asked()).toHaveLength(2);
+    expect(asked()[1]).toBe(asked()[0]);
   });
 });
 
