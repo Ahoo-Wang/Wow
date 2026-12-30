@@ -674,11 +674,6 @@ class AcceptedCommandsTest {
         runBlocking {
             val ledger = InMemoryFailureLedger()
             val sub = SubscriptionId("vault", AcceptedCommands.SUBSCRIPTION)
-            val accepted = AcceptedCommands(
-                "vault",
-                { SkipLedger(ledger, 2) },
-                options = fastOptions(retryWindow = 40.milliseconds),
-            )
 
             fun unprovenSettlement(cmd: Command<*>, hop: Hop, code: String, message: String) = Settlement(
                 CommandResult(
@@ -694,10 +689,12 @@ class AcceptedCommandsTest {
                 ),
             )
 
-            // Transient unproven ACCEPTED refusal twice, then succeeds on 3rd attempt.
+            // Transient unproven ACCEPTED refusal twice, then succeeds on 3rd attempt: a wide window, which a slow
+            // machine does not use up before that attempt.
+            val recovering = AcceptedCommands("vault", { SkipLedger(ledger, 2) }, options = fastOptions(5.seconds))
             val recovered = command("unproven-ok", ref = ref("v-unproven-ok"))
             val recoveredAttempts = AtomicInteger()
-            accepted.run(model, recovered) {
+            recovering.run(model, recovered) {
                 if (recoveredAttempts.incrementAndGet() <= 2) {
                     unprovenSettlement(
                         recovered,
@@ -713,9 +710,14 @@ class AcceptedCommandsTest {
             ledger.parked(sub, recovered.ref).assert().isNull()
 
             // Persistent unproven ACCEPTED refusal exhausts retries and parks skipOnly without leaking message/body.
+            val parking = AcceptedCommands(
+                "vault",
+                { SkipLedger(ledger, 2) },
+                options = fastOptions(retryWindow = 40.milliseconds),
+            )
             val persistent = command("unproven-park", ref = ref("v-unproven-park"), secret = "SECRET-PAYLOAD-7711")
             val persistentAttempts = AtomicInteger()
-            accepted.run(model, persistent) {
+            parking.run(model, persistent) {
                 persistentAttempts.incrementAndGet()
                 unprovenSettlement(
                     persistent,
@@ -733,7 +735,7 @@ class AcceptedCommandsTest {
 
             // Persistent UNKNOWN-stage refusal also retries and parks skipOnly.
             val unknownStage = command("unproven-unknown", ref = ref("v-unproven-unknown"))
-            accepted.run(model, unknownStage) {
+            parking.run(model, unknownStage) {
                 unprovenSettlement(
                     unknownStage,
                     Hop(Stage.UNKNOWN, "vault", null),

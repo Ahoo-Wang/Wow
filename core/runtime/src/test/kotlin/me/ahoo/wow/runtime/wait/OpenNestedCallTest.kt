@@ -49,10 +49,10 @@ import java.util.concurrent.CopyOnWriteArrayList
 
 /**
  * A decide function, or an after hook, charges a payment of another service, whose answer does not say that nothing
- * was charged: it is lost after the payment committed, or tells what failed or was refused past that commit. The
- * command is told as UNKNOWN, neither as one that failed for good nor as rejected: its caller sends it again with the
- * same request id, which makes the same call, and the payment is charged once. A refusal of the charge itself is the
- * command's own.
+ * was charged: it is lost after the payment committed, tells what failed or was refused past that commit, or speaks of
+ * a later attempt alone. The command is told as UNKNOWN, neither as one that failed for good nor as rejected: its
+ * caller sends it again with the same request id, which makes the same call, and the payment is charged once. A
+ * refusal of the charge by its own aggregate is the command's own.
  */
 class OpenNestedCallTest {
     data class PlaceOrder(val amount: Int)
@@ -71,8 +71,11 @@ class OpenNestedCallTest {
     }
     private val payment = payments.type.ref("t", "p-1")
 
-    /** The payment service: its first call ends with [firstAnswer], once it committed when it [commits]. */
-    private inner class PaymentService(private val firstAnswer: Exception, private val commits: Boolean) {
+    /**
+     * The payment service: its first calls end with [answers], one each, the first once it committed when it
+     * [commits]. The charge of any call after them is carried out, or answered as the repeat it is.
+     */
+    private inner class PaymentService(private vararg val answers: Exception, private val commits: Boolean) {
         private val log = InMemoryEventLog()
         private val kernel = Kernel(log)
 
@@ -89,10 +92,12 @@ class OpenNestedCallTest {
                 "It is called while deciding."
             }
             sent += requestId
-            if (commits) {
+            val answer = answers.getOrNull(sent.size - 1)
+            // An answer after the first is of an attempt that never reached the payment.
+            if (answer == null || commits && sent.size == 1) {
                 kernel.execute(payments, Command<Any>("charge-${sent.size}", requestId, payment, Charge(amount)))
             }
-            if (sent.size == 1) throw firstAnswer
+            answer?.let { throw it }
         }
     }
 
@@ -152,6 +157,21 @@ class OpenNestedCallTest {
     private fun problem(code: String, status: Int, retry: RetryAdvice, result: CommandResult? = null) =
         WowProblemException(code, status, retry, null, "The payment did not answer for good.", result)
 
+    /** What a charge sent over HTTP ends with when its answer has no result the client reads: it names the request. */
+    private fun unread(code: String, status: Int, retry: RetryAdvice = RetryAdvice.NONE) = WowProblemException(
+        code,
+        status,
+        retry,
+        null,
+        "The payment did not answer for good.",
+        result = null,
+        cause = null,
+        violations = emptyList(),
+        relayed = true,
+        challenges = emptyList(),
+        requestId = "wow:derived-1",
+    )
+
     private fun failure(code: String, commandId: String = CHARGE) = problem(
         code,
         500,
@@ -180,6 +200,8 @@ class OpenNestedCallTest {
             "a derived command that failed" to failure("payment.down", "derived-1"),
             "a failure by a newer release's code" to failure("wow.command.later"),
             "a newer release's code without a result" to problem("wow.command.later", 500, RetryAdvice.NONE),
+            "a rejection the client could not read" to unread("shop.full", 422),
+            "a refusal at admission" to refusal(Hop.accepted("payment")),
             "a handler's refusal" to refusal(handled),
             "a refusal at a newer release's stage" to refusal(Hop(Stage.UNKNOWN, "payment")),
             "a derived command's refusal" to refusal(Hop.committed("payment"), commandId = "derived-1"),
@@ -187,44 +209,68 @@ class OpenNestedCallTest {
             "a derived command's voided request" to refusal(Hop.committed("payment"), voided, "derived-1"),
             "a voided request told at a handler's hop" to refusal(handled, voided),
             "a wrapped refusal past the commit" to RuntimeException("Not charged.", refusal(handled)),
-        ).flatMap { (name, firstAnswer) -> eachWay(name) { assertChargedOnce(firstAnswer, it) } }
+        ).flatMap { (name, firstAnswer) -> eachWay(name) { assertChargedOnce(it, firstAnswer) } }
     }
 
-    private suspend fun assertChargedOnce(firstAnswer: Exception, model: (PaymentService) -> AggregateModel<Total>) {
-        val service = PaymentService(firstAnswer, commits = true)
+    /** The first answer is lost once the payment committed; the second attempt's says nothing of the first. */
+    @TestFactory
+    fun `a retry whose answer speaks of itself alone does not settle the attempt before it`(): List<DynamicTest> =
+        mapOf(
+            "refused at admission" to refusal(Hop.accepted("payment")),
+            "refused by a validator" to refusal(Hop.accepted("payment"), FrameworkCodes.COMMAND_INVALID),
+            "a rejection the client could not read" to unread("payment.payment.declined", 422),
+            "refused before admission" to unread(FrameworkCodes.AUTH_FORBIDDEN, 403),
+            "a gateway's 404" to unread("http.404", 404),
+            "no node reached" to unread(FrameworkCodes.PEER_UNAVAILABLE, 503, RetryAdvice.NEW_REQUEST),
+            "no node reached, told without the request" to
+                problem(FrameworkCodes.PEER_UNAVAILABLE, 503, RetryAdvice.NEW_REQUEST),
+            "a rate limit" to unread(FrameworkCodes.REQUEST_RATE_LIMITED, 429, RetryAdvice.NEW_REQUEST),
+        ).flatMap { (name, second) ->
+            eachWay(name) { model ->
+                val lost = problem(FrameworkCodes.WAIT_TIMEOUT, 504, RetryAdvice.SAME_REQUEST)
+                assertChargedOnce(model, lost, second)
+            }
+        }
+
+    /**
+     * Asserts that each attempt of the order whose charge ends with one of [answers] is UNKNOWN, and that the next one
+     * is placed, all of them making the same call: the payment, which the first charged, is charged once.
+     */
+    private suspend fun assertChargedOnce(
+        model: (PaymentService) -> AggregateModel<Total>,
+        vararg answers: Exception,
+    ) {
+        val service = PaymentService(*answers, commits = true)
         val orders = OrderService(model(service))
 
-        val open = orders.place("c-1")
+        answers.forEachIndexed { index, answer ->
+            // The caller's retry arrives under another command id, and keeps its request id.
+            val open = orders.place("c-${index + 1}")
 
-        open.committed.status.assert().isEqualTo(CommandResult.Status.FAILED)
-        open.committed.error!!.code.assert().isEqualTo(ResultCodes.UNKNOWN)
-        open.outcome.assert().isNull()
-        causesOf(open.cause!!).any { it === firstAnswer }.assert().isTrue()
-        // It says that the command committed nothing, and it did not: the payment alone is charged.
-        orders.placed().assert().isEqualTo(0)
-        service.charged().assert().isEqualTo(1)
+            open.committed.status.assert().isEqualTo(CommandResult.Status.FAILED)
+            open.committed.error!!.code.assert().isEqualTo(ResultCodes.UNKNOWN)
+            open.outcome.assert().isNull()
+            causesOf(open.cause!!).any { it === answer }.assert().isTrue()
+            // It says that the command committed nothing, and it did not: the payment alone is charged.
+            orders.placed().assert().isEqualTo(0)
+            service.charged().assert().isEqualTo(1)
+        }
 
-        // The caller's retry arrives under another command id, and keeps its request id.
-        val retried = orders.place("c-2")
+        val retried = orders.place("c-${answers.size + 1}")
 
         retried.committed.status.assert().isEqualTo(CommandResult.Status.SUCCEEDED)
         orders.placed().assert().isEqualTo(1)
         val derived = DecidingCommand.requestIdOf(orders.order.type, orders.order.tenantId, "r-1", 0)
-        service.sent.assert().containsExactly(derived, derived)
+        service.sent.assert().isEqualTo(List(answers.size + 1) { derived })
         service.charged().assert().isEqualTo(1)
     }
 
     @TestFactory
-    fun `a call that committed nothing for good rejects the command as it was refused itself`(): List<DynamicTest> =
-        mapOf(
-            "refused at admission" to refusal(Hop.accepted("payment")),
-            "refused by its aggregate" to refusal(Hop.committed("payment")),
-        ).flatMap { (name, refused) ->
-            eachWay(name) { model ->
-                val rejected = assertRejected(refused, model)
-                rejected.code.assert().isEqualTo(DECLINED)
-                rejected.message.assert().isEqualTo("The payment said so.")
-            }
+    fun `a call its aggregate refused rejects the command as it was refused itself`(): List<DynamicTest> =
+        eachWay("refused by its aggregate") { model ->
+            val rejected = assertRejected(refusal(Hop.committed("payment")), model)
+            rejected.code.assert().isEqualTo(DECLINED)
+            rejected.message.assert().isEqualTo("The payment said so.")
         }
 
     @TestFactory
@@ -258,9 +304,10 @@ class OpenNestedCallTest {
 
     @TestFactory
     fun `a call answered for good without a rejection leaves the command FAILED`(): List<DynamicTest> = mapOf(
-        "a peer's 404 passed on" to problem("http.404", 404, RetryAdvice.NONE),
-        "a newer release's refusal without a result" to problem("wow.command.later", 400, RetryAdvice.NONE),
+        "a query's 404 passed on" to problem("http.404", 404, RetryAdvice.NONE),
+        "a newer release's refusal of a query" to problem("wow.query.later", 400, RetryAdvice.NONE),
         "a decision that threw" to failure(FrameworkCodes.COMMAND_FAILED),
+        "a voided request with a result it could not read" to unread(FrameworkCodes.COMMAND_REQUEST_VOIDED, 409),
     ).flatMap { (name, answered) ->
         eachWay(name) { model ->
             val service = PaymentService(answered, commits = false)

@@ -175,6 +175,8 @@ class ThrownRejectionsTest {
             FrameworkCodes.COMMAND_INVALID,
         ),
         Triple("remote rejection", { throw remote }, "stock.item.out-of-stock"),
+        // Refused at admission, it does not say what an earlier attempt of the same request did.
+        Triple("remote rejection at admission", { throw refusedAt(Hop.accepted("stock")) }, null),
         // The called command has committed: its rejection would invite a new request, which takes the stock twice.
         Triple("remote rejection past its commit", { throw refusedAt(Hop.handled("order.saga", "stock")) }, null),
         // IllegalStateException (check, checkNotNull, error, direct throw, library) is always a failure (#8442).
@@ -463,10 +465,9 @@ class ThrownRejectionsTest {
     }
 
     @Test
-    fun `a call's refusal of the called command itself, up to its commit, should be relayed as it is`() {
+    fun `a call's refusal in the called command's lane, or of its voided request, should be relayed as it is`() {
         val voided = FrameworkCodes.COMMAND_REQUEST_VOIDED
         listOf(
-            refusedAt(Hop.accepted("stock")),
             refusedAt(Hop.committed("stock")),
             refusedAt(Hop.accepted("stock"), voided),
             refusedAt(Hop.committed("stock"), voided),
@@ -480,10 +481,13 @@ class ThrownRejectionsTest {
     }
 
     @Test
-    fun `a call's refusal past the called command's commit should be a failure, never relayed`() {
+    fun `a call's refusal at admission, or past the called command's commit, should be a failure, never relayed`() {
         val handled = Hop.handled("order.saga", "stock")
         val later = Hop(Stage.UNKNOWN, "stock")
         listOf(
+            // It speaks of this attempt alone: an earlier one under the same request id may have committed.
+            refusedAt(Hop.accepted("stock")),
+            refusedAt(Hop.accepted("stock"), FrameworkCodes.COMMAND_INVALID),
             refusedAt(handled),
             refusedAt(later),
             // A command a saga derived from the called one's commit: refused in its own lane, or by its topic's intake.

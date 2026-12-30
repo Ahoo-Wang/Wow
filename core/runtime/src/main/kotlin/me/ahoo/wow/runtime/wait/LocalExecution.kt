@@ -33,8 +33,8 @@ import me.ahoo.wow.kernel.NonContiguousHistoryException
 import me.ahoo.wow.kernel.ScheduleNotDueException
 import me.ahoo.wow.kernel.UndeclaredEventException
 import me.ahoo.wow.kernel.UnreadableEventException
-import me.ahoo.wow.kernel.endsBeforeCommit
 import me.ahoo.wow.kernel.schedule.UnknownScheduleJobException
+import me.ahoo.wow.kernel.settlesBeforeCommit
 import me.ahoo.wow.manifest.FrameworkErrors
 import me.ahoo.wow.runtime.CommandWithdrawnException
 import me.ahoo.wow.runtime.Executor
@@ -46,6 +46,7 @@ import me.ahoo.wow.spi.log.EventStreamRecord
 import me.ahoo.wow.spi.observation.ObservedEvent
 import me.ahoo.wow.spi.observation.Observer
 import me.ahoo.wow.spi.redacted
+import me.ahoo.wow.spi.truncateUtf16
 import me.ahoo.wow.spi.wait.Origin
 import me.ahoo.wow.spi.wait.WaitContext
 import java.time.Clock
@@ -89,9 +90,9 @@ internal class LocalExecution(
      * version (#10352). A tick of a non-sharded job this node does not declare ([UnknownScheduleJobException]) is
      * FAILED with [FrameworkCodes.SCHEDULE_JOB_INVALID] (carrying the exception as [Settlement.cause]), logged at
      * DEBUG, so the firing runner keeps the slot pending without parking it (#10420). A call its handling made that
-     * did not end with a final answer ([openCall]: its wait ran out, or it was refused past its commit, say) is
-     * [ResultCodes.UNKNOWN]: the command committed nothing, and the same request id makes the same call again, which
-     * its target answers as a repeat. Any other
+     * did not end with a final answer ([openCall]: its wait ran out, or it was refused at admission or past its commit,
+     * say) is [ResultCodes.UNKNOWN]: the command committed nothing, and the same request id makes the same call again,
+     * which its target answers as a repeat. Any other
      * failure of its handling (a decide function or an after hook that throws, a missing
      * dependency), which the kernel compensated, is [ResultCodes.FAILED], logged with its cause and answered without
      * it: the owner of a forwarded command answers it so, not with an error the sender could not tell from a lost
@@ -226,10 +227,10 @@ internal class LocalExecution(
             )
         }
         openCall(failure)?.let { code ->
-            // The code alone: the answer's message and result are the target's, about its own command.
+            // The code alone, on one line: the answer's message and result are the target's, about its own command.
             logger.warn(failure.redacted()) {
-                "Command ${command.id} on ${command.ref} failed: a call its handling made ended with $code, " +
-                    "without a final answer."
+                "Command ${command.id} on ${command.ref} failed: a call its handling made ended with " +
+                    "${loggable(code)}, without a final answer."
             }
             return Settlement(
                 result.failed(
@@ -254,49 +255,57 @@ internal class LocalExecution(
     }
 
     /**
-     * The code of the answer [failure] says a call ended with, when that answer is not final: the call may have taken
-     * effect, or the same request is to be sent again. Null for a failure of no call, and for a final answer. The
-     * outermost answer in its causes decides, as what the call ended with: one below it is what that answer came from.
+     * The code of the answer [failure] says a call ended with, when that answer is not final: an attempt of the call,
+     * this one or an earlier one under the same request id, may have taken effect. Null for a failure of no call, and
+     * for a final answer. The outermost answer in its causes decides, as what the call ended with: one below it is
+     * what that answer came from.
      *
-     * A rejection is final only when it says that the called command itself committed nothing ([endsBeforeCommit]);
-     * for a problem, see [leavesOpen].
+     * A rejection is final only when it proves that no attempt committed ([settlesBeforeCommit]); for a problem, see
+     * [leavesOpen].
      */
     private fun openCall(failure: Throwable): String? {
         val answer = causesOf(failure).firstOrNull { it is WowProblemException || it is CommandRejectedException }
         return when (answer) {
             is WowProblemException -> answer.code.takeIf { leavesOpen(answer) }
-            is CommandRejectedException -> answer.code.takeUnless { answer.result.endsBeforeCommit() }
+            is CommandRejectedException -> answer.code.takeUnless { answer.result.settlesBeforeCommit() }
             else -> null
         }
     }
 
     /**
-     * Whether the call that ended with [problem] is to be made again under its request id, or may have taken effect:
-     * the latter as the HTTP client reads an answer (its `PeerProblem.mayHaveCommitted`, held by
-     * `settled-commands.json`). It is so when
+     * Whether the call that ended with [problem] leaves open what came of it, by this attempt or by an earlier one
+     * under its request id. An earlier attempt of this command may have made the same call, so an answer that speaks
+     * of the last attempt alone (a validator's refusal, a node out of reach) settles nothing. The HTTP client reads an
+     * answer so too: a command's is final here only where `settled-commands.json` has its `earlier` as `settled`.
      *
-     * - the same request is to be sent again ([RetryAdvice.SAME_REQUEST]: a wait that ran out, an unknown outcome, a
-     *   busy or closing target), which the same decision does, its calls deriving the same request ids;
-     * - its code says so whatever its retry ([LEFT_OPEN]): a parked subscription's entry, say, is written;
-     * - its result is past the called command's commit ([endsBeforeCommit]);
-     * - its result has a status that is no end this node knows, or failed by a code of a newer target ([isLater]); or
-     * - it has no result, and is a 5xx without a code of the service's (`http.500`: a route that threw, or a gateway)
-     *   or by a code of a newer target.
-     *
-     * A voided request ([FrameworkCodes.COMMAND_REQUEST_VOIDED]) never commits, so it is final, unless its result is
-     * past the called command's commit: then a request derived from that commit was voided, and the commit stands.
+     * - With a result, it is a command's answer, open unless the result [settles] the command, and its retry
+     *   ([RetryAdvice.SAME_REQUEST]) and its code ([LEFT_OPEN]) say nothing else.
+     * - Without one, but naming the request id the command was sent with, it is open unless that request was voided
+     *   ([FrameworkCodes.COMMAND_REQUEST_VOIDED]), which no attempt then commits. A result the client could not read,
+     *   of a later format, is told so too.
+     * - With neither, it is a query's answer, or a failure of this process. It is open when a retry may get past it,
+     *   by its retry or by its code ([LEFT_OPEN]), and when it is a 5xx without a code of the service's (`http.500`: a
+     *   route that threw, or a gateway) or by a code of a newer target ([isLater]). Any other a retry meets again.
      */
     private fun leavesOpen(problem: WowProblemException): Boolean {
         val result = problem.result
         return when {
-            problem.retry == RetryAdvice.SAME_REQUEST || problem.code in LEFT_OPEN -> true
-            result != null && !result.endsBeforeCommit() -> true
-            problem.code == FrameworkCodes.COMMAND_REQUEST_VOIDED -> false
             result != null ->
-                result.status !in ENDED || result.status == CommandResult.Status.FAILED && isLater(problem.code)
+                problem.retry == RetryAdvice.SAME_REQUEST || problem.code in LEFT_OPEN || !settles(result, problem.code)
+            problem.requestId != null -> problem.code != FrameworkCodes.COMMAND_REQUEST_VOIDED
+            problem.retry != RetryAdvice.NONE || problem.code in LEFT_OPEN -> true
             else -> problem.status >= SERVER_ERROR && (RELAYED_STATUS.matches(problem.code) || isLater(problem.code))
         }
     }
+
+    /**
+     * Whether [result], of a command that failed by [code], proves that no attempt of it committed
+     * ([settlesBeforeCommit]), in words this node knows: its status is one a command ends with ([ENDED]), and it did
+     * not fail by a code of a newer target ([isLater]).
+     */
+    private fun settles(result: CommandResult, code: String): Boolean =
+        result.settlesBeforeCommit() && result.status in ENDED &&
+            !(result.status == CommandResult.Status.FAILED && isLater(code))
 
     /** Whether [code] is a framework one this node does not know: a newer target's. */
     private fun isLater(code: String): Boolean =
@@ -423,6 +432,13 @@ internal class LocalExecution(
 
         /** The code of a problem whose service gave none: its HTTP status alone. */
         val RELAYED_STATUS = Regex("""http\.\d{3}""")
+
+        /** The most characters of a target's code a line of the log takes. */
+        const val MAX_LOGGED_CODE = 200
+
+        /** [code], a target's own word, as a line of the log takes it: bounded, and without a control character. */
+        fun loggable(code: String): String =
+            AcceptedCommands.sanitizeControlChars(code.truncateUtf16(MAX_LOGGED_CODE))
 
         // The lines moved from the coordinator keep its logger's name.
         val logger = KotlinLogging.logger(WaitCoordinator::class.java.name)
