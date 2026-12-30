@@ -350,6 +350,29 @@ class ElasticsearchEventSinkRefusalTest {
     }
 
     @Test
+    fun `an index swapped while its preparation was refused with a 403 is compared with the log again`() {
+        newest = 1
+        val sink = sink(Ddl.NONE, restoredLog)
+        runBlocking { sink.startupRefusal() }.assert().isNull()
+        // The account may not read the index: refused by the cluster, not for what the index is.
+        refusal = answer(403, "security_exception")
+        val forbidden = assertThrows<SinkRefusedException> { runBlocking { sink.prepare() } }
+        forbidden.cause.assert().isInstanceOf(ElasticsearchException::class.java)
+        // Granted again, on an index ahead of the log: the pause still answers with the refusal.
+        refusal = null
+        newest = 7
+        refused(sink, version = 2).message.assert().isEqualTo(forbidden.message)
+        clock += 1.seconds
+        assertThrows<ElasticsearchEventsIndexAheadException> { runBlocking { sink.prepare() } }
+        assertThrows<ElasticsearchEventsIndexAheadException> { runBlocking { sink.write(listOf(record(2))) } }
+        written.assert().isEqualTo(0)
+        // The one that agrees with the log is written to.
+        newest = 1
+        runBlocking { sink.write(listOf(record(2))) }
+        written.assert().isEqualTo(1)
+    }
+
+    @Test
     fun `writes in flight that meet one missing index back off once`() {
         val sink = sink(Ddl.NONE)
         runBlocking { sink.write(listOf(record(1))) }

@@ -465,18 +465,16 @@ class ElasticsearchEventSink internal constructor(
     }
 
     /**
-     * The failure of a request that met no alias (deleted under a running node, or never created under `none`). Forgets
-     * that the events index was made sure of and aligned with the log, and what its documents held ([memory]), since the
-     * one that comes back may be another. Under a host checkpoint above `0` (in every DDL mode, `none` included), fails as
-     * [SinkDestinationRemovedException] (systemic) so the partition pauses instead of recreating the index empty or
+     * The failure of a request that met no alias (deleted under a running node, or never created under `none`), whose
+     * index it forgets ([forgetIndex]). Under a host checkpoint above `0` (in every DDL mode, `none` included), fails
+     * as [SinkDestinationRemovedException] (systemic) so the partition pauses instead of recreating the index empty or
      * parking aggregates; else as [SinkRefusedException], which `none` backs off after, as only an operator makes the
      * index there. Under `auto` the next write creates the pair again, with a warning; under `validate` its preparation
      * refuses the missing alias itself.
      */
     private suspend fun missingAlias(cause: Throwable? = null): IllegalStateException = preparation.withLock {
         ensured = false
-        restoreCheck.forget()
-        memory.forgetAll()
+        forgetIndex()
         if (hasAdvanced()) {
             refusals.clear()
             return@withLock destinationRemoved(cause)
@@ -509,8 +507,8 @@ class ElasticsearchEventSink internal constructor(
     /**
      * Makes sure of the events index, once, as the DDL mode says; under `none` again while it does not exist, as a
      * later version of Wow may make it in another layout; refuses recreating or writing to one removed under an
-     * advanced checkpoint in every DDL mode. A refused index is not asked for again until its backoff is over
-     * ([ElasticsearchRefusalBackoff]); one still missing under `none` does not end one, so its pauses keep growing.
+     * advanced checkpoint in every DDL mode. A refused index, by a `403` too, is forgotten and not asked for until its
+     * backoff is over ([ElasticsearchRefusalBackoff]); one missing under `none` ends none, so its pauses keep growing.
      */
     override suspend fun prepare() {
         checkServerVersion()
@@ -518,26 +516,28 @@ class ElasticsearchEventSink internal constructor(
         preparation.withLock {
             if (ensured) return
             refusals.active()?.let { throw it }
-            ensured = refusals.run(
-                { "The Elasticsearch events index [$index] of $type could not be prepared." },
-            ) { ensure() }
+            ensured = try {
+                refusals.run({ "The Elasticsearch events index [$index] of $type could not be prepared." }) { ensure() }
+            } catch (refused: SinkRefusedException) {
+                forgetIndex()
+                throw refused
+            }
             if (ensured) refusals.clear()
         }
     }
 
-    /** Whether the index is there, compared with the log. One missing or refused is forgotten: another may return. */
+    /** Forgets that the index agrees with the log, and what its documents held: the next one may be another. */
+    private fun forgetIndex() {
+        restoreCheck.forget()
+        memory.forgetAll()
+    }
+
+    /** Whether the index is there, compared with the log. One missing is forgotten: another may return. */
     private suspend fun ensure(): Boolean {
         val (kind, format) = ElasticsearchEventIndex.KIND to ElasticsearchEventIndex.FORMAT
-        val result = try {
-            indices.ensure(index, kind, format, ElasticsearchEventIndex.DEFINITION, ddl, ::hasAdvanced)
-        } catch (refused: ElasticsearchIndexRefusedException) {
-            restoreCheck.forget()
-            memory.forgetAll()
-            throw refused
-        }
+        val result = indices.ensure(index, kind, format, ElasticsearchEventIndex.DEFINITION, ddl, ::hasAdvanced)
         if (result != ElasticsearchIndices.Ensured.PRESENT) {
-            restoreCheck.forget()
-            memory.forgetAll()
+            forgetIndex()
             if (result == ElasticsearchIndices.Ensured.REMOVED || hasAdvanced()) throw destinationRemoved()
             return false
         }

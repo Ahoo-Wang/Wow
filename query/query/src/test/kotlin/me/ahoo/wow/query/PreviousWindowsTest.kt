@@ -308,7 +308,7 @@ class PreviousWindowsTest {
         listOf(
             EqualFilter(createdAt, JAN_2026) to EqualFilter(createdAt, JAN_2025),
             NotEqualFilter(createdAt, JAN_2026) to NotEqualFilter(createdAt, JAN_2025),
-            GreaterThanFilter(createdAt, JAN_2026) to GreaterThanFilter(createdAt, JAN_2025),
+            GreaterThanFilter(createdAt, JAN_2026) to GreaterThanOrEqualFilter(createdAt, JAN_2025 + 1),
             GreaterThanOrEqualFilter(createdAt, JAN_2026) to GreaterThanOrEqualFilter(createdAt, JAN_2025),
             LessThanFilter(createdAt, JAN_2026) to LessThanFilter(createdAt, JAN_2025),
             LessThanOrEqualFilter(createdAt, JAN_2026) to LessThanOrEqualFilter(createdAt, JAN_2025),

@@ -93,11 +93,10 @@ class PreviousAcrossTransitionsTest {
     private val month = AggregationGroup.DateHistogram(at, "month", AggregationDateUnit.MONTH, NEW_YORK)
     private val utcDay = AggregationGroup.DateHistogram(at, "day", AggregationDateUnit.DAY)
 
-    /** Every comparison a caller may write with one count. */
+    /** Every comparison a caller may write with one count that moves by it. `>` moves by the next one, as `>=` that. */
     private val comparisons: List<(Long) -> FilterExpression> = listOf(
         { EqualFilter(at, it) },
         { NotEqualFilter(at, it) },
-        { GreaterThanFilter(at, it) },
         { GreaterThanOrEqualFilter(at, it) },
         { LessThanFilter(at, it) },
         { LessThanOrEqualFilter(at, it) },
@@ -179,6 +178,9 @@ class PreviousAcrossTransitionsTest {
         for (compared in comparisons) {
             step.shift(compared(20680L), epochDays).assert().isEqualTo(compared(20649L))
         }
+        // `>` moves as `>=` the next day: 20788 lands between two counts as well, and 20681 on 2026-07-16.
+        step.shift(GreaterThanFilter(at, 20787L), epochDays).assert().isNull()
+        step.shift(GreaterThanFilter(at, 20680L), epochDays).assert().isEqualTo(from(20650L))
         // A range the caller wrote empty stays so.
         step.shift(BetweenFilter(at, 20680L, 20679L), epochDays).assert().isEqualTo(BetweenFilter(at, 20649L, 20648L))
     }
@@ -197,14 +199,18 @@ class PreviousAcrossTransitionsTest {
                 1,
                 AggregationDateUnit.MONTH,
             )
-            for (bound in checkNotNull(epoch.epochOf(Instant.parse(moment))).let { it - 1..it + 1 }) {
+            fun monthBefore(bound: Long): Long? {
                 val moved = checkNotNull(epoch.instantOf(bound)).atZone(ZoneId.of(zone)).toLocalDateTime()
                     .minusMonths(1).atZone(ZoneId.of(zone)).toInstant()
-                val count = epoch.epochOf(moved)?.takeIf { epoch.instantOf(it) == moved }
+                return epoch.epochOf(moved)?.takeIf { epoch.instantOf(it) == moved }
+            }
+            for (bound in checkNotNull(epoch.epochOf(Instant.parse(moment))).let { it - 1..it + 1 }) {
                 for (compared in comparisons) {
                     step.shift(compared(bound), epoch).assert().describedAs("${compared(bound)} in $unit, $zone")
-                        .isEqualTo(count?.let(compared))
+                        .isEqualTo(monthBefore(bound)?.let(compared))
                 }
+                step.shift(GreaterThanFilter(at, bound), epoch).assert().describedAs("past $bound in $unit, $zone")
+                    .isEqualTo(monthBefore(bound + 1)?.let { from(it) })
             }
         }
     }
@@ -315,6 +321,11 @@ class PreviousAcrossTransitionsTest {
         for (compared in comparisons) for (bound in listOf(20520L, 20522L, 20560L, 20758L, 20760L)) {
             step.shift(compared(bound), epochDays).assert().isEqualTo(compared(bound - 1))
         }
+        // `>` moves as `>=` the next day, so it is refused a day earlier: past 20520 and 20758.
+        for (bound in listOf(20520L, 20758L)) step.shift(GreaterThanFilter(at, bound), epochDays).assert().isNull()
+        for (bound in listOf(20521L, 20522L, 20560L, 20759L, 20760L)) {
+            step.shift(GreaterThanFilter(at, bound), epochDays).assert().isEqualTo(from(bound))
+        }
         val between = listOf(20520L to 20521L, 20521L to 20522L, 20758L to 20759L, 20759L to 20760L)
             .map { (lower, upper) -> BetweenFilter(at, lower, upper) }
             .flatMap { listOf<FilterExpression>(it, OrFilter(listOf(it)), NorFilter(listOf(it))) }
@@ -373,6 +384,17 @@ class PreviousAcrossTransitionsTest {
                 previousOn(date, TodayFilter(at)).assert().describedAs("TODAY on $date in $unit")
                     .isEqualTo(listOf(20512.0))
             }
+        }
+    }
+
+    @Test
+    fun `a range past a day reads by PREVIOUS what the one from the next day does`() {
+        // March 29th to 31st in epoch days: each compares with February 28th.
+        val past = LessThanOrEqualFilter(at, 20540L)
+        for (begins in listOf(GreaterThanFilter(at, 20540L), NorFilter(listOf(past)), from(20541L))) {
+            val query = previousAlong(utcDay, AndFilter(listOf(begins, until(20544L))), AggregationDateUnit.MONTH)
+            epochDayRecords.answer(query, noonOf("2026-04-15")).previous.values.toList().assert()
+                .describedAs("${begins.operator}").isEqualTo(listOf(20512.0, 20512.0, 20512.0))
         }
     }
 
