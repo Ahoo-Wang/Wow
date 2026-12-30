@@ -168,7 +168,7 @@ export class SummaryCache {
    * read or a write this landing knows nothing of: a retry may answer what
    * its first attempt left, long after others wrote. Which of the two is
    * newer cannot be told, so neither is kept, and the next command by id reads
-   * the store. What a conflict told (`late`) is kept over a held one alone.
+   * the store. One that may be old (`late`) is kept over a held one alone.
    */
   note(instance: ViewInstance, from?: string | null, late = false): void {
     const held = this.cache.get(instance.id)?.revision;
@@ -208,6 +208,16 @@ export class SummaryCache {
   /** The last summary seen for `id`, or nothing when none ever was. */
   get(id: string): ViewInstanceSummary | undefined {
     return this.cache.get(id);
+  }
+
+  /**
+   * The revision `id` was last met at; `null` where it was met and is not
+   * known now (`drop`, or left open by `note`), `undefined` where never met.
+   */
+  knownRevision(id: string): string | null | undefined {
+    const gone = [...this.goneIds.values()].some(ids => ids.has(id));
+    const lost = gone || this.unsure.has(id) ? null : undefined;
+    return this.cache.get(id)?.revision ?? lost;
   }
 
   /**

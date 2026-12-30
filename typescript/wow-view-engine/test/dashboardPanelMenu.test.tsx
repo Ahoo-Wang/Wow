@@ -393,6 +393,30 @@ describe('导出数据… on an analysis panel (D25 Q28)', () => {
     await waitFor(() => expect(document.activeElement).toBe(trigger));
   });
 
+  it('says of the file that the panel’s data was behind', async () => {
+    const createObjectURL = stubObjectUrls();
+    const { user } = open({
+      panels: [chart('table')],
+      source: testSource({
+        aggregate: vi.fn((_query, options) => {
+          options?.onFreshness?.('behind');
+          return Promise.resolve({ rows: [{ warehouse: 'CN', orders: 2 }] });
+        }),
+      }),
+    });
+    await screen.findByRole('table');
+    expect(await items(user, 'Chart')).toContain('Export data…');
+    await user.click(screen.getByRole('menuitem', { name: 'Export data…' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Export' });
+    await user.click(within(dialog).getByRole('button', { name: 'Export' }));
+    await waitFor(() => expect(createObjectURL).toHaveBeenCalledTimes(1));
+
+    expect(
+      dialog.querySelector<HTMLElement>('[data-slot="export-freshness"]')
+        ?.dataset.code,
+    ).toBe('runtime.freshness.behind');
+  });
+
   it('is not offered over a panel with no group on screen', async () => {
     const { user } = open({
       panels: [chart('table')],

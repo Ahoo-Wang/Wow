@@ -245,6 +245,24 @@ describe('SummaryCache', () => {
     );
   });
 
+  it('tells a revision not known now from a view never met', async () => {
+    const at = (revision: string) => savedInstance({ id: 'one', revision });
+    const cache = new SummaryCache();
+    expect(cache.knownRevision('one')).toBeUndefined();
+    await listed(cache, [toSummary(at('3'))]);
+    expect(cache.knownRevision('one')).toBe('3');
+    // Left open by a write that landed on a view read since.
+    cache.note(at('2'), '1');
+    expect(cache.knownRevision('one')).toBeNull();
+    cache.note(at('4'), '3');
+    expect(cache.knownRevision('one')).toBe('4');
+    cache.drop('one', 'orders');
+    expect(cache.knownRevision('one')).toBeNull();
+    expect(cache.knownRevision('two')).toBeUndefined();
+    cache.forget();
+    expect(cache.knownRevision('one')).toBeUndefined();
+  });
+
   /** What a preferences write may leave out: only a view deleted through this engine. */
   describe('the views it knows are gone', () => {
     const one = toSummary(savedInstance({ id: 'one' }));

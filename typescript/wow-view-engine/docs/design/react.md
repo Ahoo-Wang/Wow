@@ -174,7 +174,7 @@ useRecordExport(runtime, { table, deliver }): {
 - **`deliver` 由 `/ui` 注入**：值怎么读、文件怎么交给浏览器都是那一层的答案，钩子只负责把行凑齐。它抛出来的错与拉取失败同样处理——从用户那边看"导出没成功"是一件事而不是两件；
 - **文件名由窗口定、钩子原样捎带**：`run(scope, fileName)` 收的就是窗口打开时已经承诺出去的那个名字，`deliver(rows, scope, fileName)` 拿到的是同一个。钩子自己不算名字——名字里带着一个日子，而一次导出可能跨过午夜，答应的与交出去的那一刻各算一次，就是两个文件名（D14，见 [ui/record.md#导出](ui/record.md#导出)）；
 - **它不问任何问题**。从前那一句「超过上限了，还导吗」现在是窗口的第一步：条数与上限在按下按钮之前就摆在眼前，按下去**就是**那句同意，钩子再问一遍等于问两次（D14）。因此没有 `overLimit`，也没有 `run(scope, { force })`。条数不知道时本来就没有可问的，跑完由 `outcome.capped` 说明文件被截断；
-- **`outcome` 是这次导出交出了什么**：口径、文件里几行、有没有被上限截断、以及总共匹配多少（源报得出时）。窗口的「已导出 N 条」「文件只含前 {max} 条（共 {total} 条匹配）」都是从它来的——截断不是失败，是被同意过的那份文件，所以它不走 `error`。`freshness` 说文件有多新：「所有」取 `ExportedRows.freshness`，「选中」取这些行所在那一页自己的（`shownFreshness`；看板取结果的告警），汇总行的不算，它不在文件里；
+- **`outcome` 是这次导出交出了什么**：口径、文件里几行、有没有被上限截断、以及总共匹配多少（源报得出时）。窗口的「已导出 N 条」「文件只含前 {max} 条（共 {total} 条匹配）」都是从它来的——截断不是失败，是被同意过的那份文件，所以它不走 `error`。`freshness` 说文件有多新：「所有」取 `ExportedRows.freshness`，「选中」取这些行所在那一页自己的（`shownFreshness`；看板与分析取结果的告警），汇总行的不算，它不在文件里；
 - **一次只跑一个**：在途时 `run` 不接第二个（以一个 ref 把关，因为选中那一路不发请求、没有可当闸门的 controller），`cancel` 停掉在途的那个，`reset` 只是忘掉上一次的结果或失败、不动在途的那个——关窗时用它，好让下次打开是重新问一遍而不是把读过的结果再报一次。取消不报错——它是用户自己的答复。失败经 `react/issues.ts` 成为一条 `export.failed`，由导出窗口自己说出来（[ui/record.md#导出](ui/record.md#导出)），结果区上方的状态行里不再有导出的事。（见 test/useRecordExport.test.tsx）
 
 ## useSaveCommands
@@ -187,7 +187,7 @@ useSaveCommands(engine, runtime): { save; saveAs; rename; delete; revert; retry;
 - state 增 blocked（pending／含 error／write 为 unknown——冲突与拒绝是确定的答复，其可选解法里含"另存一份"这类新意图，不应被禁用；需要在冲突时拦住盲目 Save 的 UI 自行查 state.write）与 lastSavedAt（最近一次真正写入成功的时间戳，按 environment.now()，新写入开始即清空）；
 - retry 与 resolveConflict 兑现 `RecoveredWrite { landed; written; instance }`，landed 说"该结局已结清"，written 说"确实把这个视图存下来了"——只有正文 action 为 create／save 的恢复才算（取调用当时 state.write.payload.action）：冲突选 reload 是取服务端状态并丢弃草稿，什么也没写；
 - 改名与删除的重试或覆盖确实写了 store，但写的不是屏幕上这份配置，报"View saved"等于告诉用户未保存的编辑已经安全。两者都 landed 为 true 而 written 为 false，因此都不计入 lastSavedAt；
-- 只有 create／save 的重试与覆盖两者皆真；
+- 只有 create／save 的重试与覆盖两者皆真；例外是创建的视图此后已被删除，那次重试以空兑现，什么也没存下，`written` 为 false（[management.md#冲突与未知结果](management.md#冲突与未知结果)）；
 - state 另有 hasErrors（只说草稿自身有没有 error，不说任何结局，因此调用方可以自行决定拦住哪一种未结清的写入）；
 - abandon(write?) 可按传入的 WriteState 以 handle 寻址——冲突里"另存一份"之后该写入已不再由 runtime 报告，engine 却仍在其 map 里记着它；
 - 结局词汇取自 `src/react/writes.ts`（见下），`blocked` 里"结局挡不挡新意图"这一项即 `blocksNewIntent`；命令走 `manager/queue.ts` 的队列、以 runtime 打标，因此同一视图至多一个写入在途，换视图即另起一条队列。（见 test/useSaveCommands.test.tsx「useSaveCommands」）

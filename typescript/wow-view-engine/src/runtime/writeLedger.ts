@@ -13,10 +13,8 @@
 
 import {
   isViewStoreError,
-  sameJson,
   type Issue,
   type ViewInstance,
-  type ViewScope,
   type ViewStoreError,
   type ViewPreferences,
 } from '../model/index.js';
@@ -36,10 +34,12 @@ import { overwritePayload } from './commandChecks.js';
 import { requireSystemPanels, type ReferenceOf } from './publish.js';
 import {
   applyWriteEffect,
-  heldNow,
+  baselineOf,
+  createdNow,
   meet,
   reload,
   writeKeys,
+  type DispatchOptions,
 } from './writeEffects.js';
 import {
   ViewCommandError,
@@ -76,8 +76,8 @@ export interface WriteLedgerHost {
   newRequestId?(): string;
   /** Remembers an instance the store told (`SummaryCache.note`). */
   noteInstance(instance: ViewInstance, from?: string | null, late?: true): void;
-  /** The revision an instance was last listed or written at, if remembered. */
-  knownRevision?(id: string): string | undefined;
+  /** The revision an instance was last met at (`SummaryCache.knownRevision`). */
+  knownRevision?(id: string): string | null | undefined;
   /** Forgets a deleted instance and closes every open view of it, `owner` first. */
   dropInstance(
     id: string,
@@ -215,7 +215,7 @@ export class WriteLedger {
       payload,
       undefined,
       runtime,
-      { target, scope: saving?.scope },
+      { target, scope: saving?.scope, ownerBaseline: baselineOf(runtime) },
       into
         ? () =>
             requireSystemPanels(into.config, this.host.referenceOf, into.scope)
@@ -367,7 +367,10 @@ export class WriteLedger {
         // the summary the user confirms against is the one the store now
         // holds rather than the title and revision they asked to delete.
         if (payload.action === 'delete' && state.kind === 'conflict')
-          this.host.noteInstance(state.remote as ViewInstance);
+          this.host.noteInstance(
+            state.remote as ViewInstance,
+            payload.revision,
+          );
         this.writes.set(requestId, state);
         const undecided = isViewStoreError(error) ? error.undecided : undefined;
         if (state.kind !== 'unknown' || undecided === false)
@@ -379,16 +382,20 @@ export class WriteLedger {
         throw new ViewWriteError(state);
       }
       if (this.calls === calls && payload.action === 'create') {
-        // A retry answers a view as created. Where another config was saved
-        // since, that stands: the draft's next save conflicts, not overwrites.
         const told = result as ViewInstance;
-        const now = await heldNow(this.host, null, told).catch(() => told);
-        if (sameJson(now.config, told.config)) result = now;
+        const now = await createdNow(this.host, payload.input, told);
+        if (!now && this.calls === calls) {
+          // Deleted since: nothing is saved, and the next save creates again.
+          this.settle(requestId, 'abandoned');
+          if (retryId) return;
+          throw new ViewCommandError(issue('view.write.not-found', []));
+        }
+        result = now ?? told;
       }
       if (this.calls !== calls) return result;
       // Once the store has confirmed the write, its landing never answers for
       // the write (#8208): only `send` failures enter the store-error catch.
-      applyWriteEffect(this.host, payload, result, runtime, options.target);
+      applyWriteEffect(this.host, payload, result, runtime, options);
       this.settle(requestId, 'landed');
       return result;
     } finally {
@@ -617,14 +624,6 @@ export class WriteLedger {
     }
     this.settled.set(requestId, outcome);
   }
-}
-
-/** What a write carries besides its body and the runtime it goes out through. */
-export interface DispatchOptions {
-  /** A runtime the write's effect acts on that it does not go out through. */
-  target?: ManagedViewRuntime;
-  /** The scope of the instance a save writes. */
-  scope?: ViewScope;
 }
 
 /**

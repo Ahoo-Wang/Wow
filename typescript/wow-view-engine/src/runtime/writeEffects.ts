@@ -12,14 +12,27 @@
  */
 
 import { isOwnedPanel, isViewPanel, panelsOf } from '../dashboard/index.js';
-import type {
-  DashboardViewConfig,
-  ViewInstance,
-  ViewPreferences,
+import {
+  isViewStoreError,
+  sameJson,
+  type DashboardViewConfig,
+  type ViewInstance,
+  type ViewPreferences,
+  type ViewScope,
 } from '../model/index.js';
 import { isManagedBoard, type ManagedViewRuntime } from './viewRuntimeTypes.js';
 import type { WritePayload, WriteState } from './write.js';
 import type { WriteLedgerHost, WriteResult } from './writeLedger.js';
+
+/** What a write carries besides its body and the runtime it goes out through. */
+export interface DispatchOptions {
+  /** A runtime the write's effect acts on that it does not go out through. */
+  target?: ManagedViewRuntime;
+  /** The scope of the instance a save writes. */
+  scope?: ViewScope;
+  /** Where the runtime it goes out through stood when it was first sent. */
+  ownerBaseline?: string;
+}
 
 /**
  * What a confirmed write changes. It hangs off the payload rather than the
@@ -37,12 +50,14 @@ export function applyWriteEffect(
   payload: WritePayload,
   result: WriteResult,
   runtime: ManagedViewRuntime | undefined,
-  target: ManagedViewRuntime | undefined,
+  { target, ownerBaseline }: DispatchOptions,
 ): void {
   switch (payload.action) {
     case 'create': {
       const instance = result as ViewInstance;
-      host.noteInstance(instance, null);
+      // Met since, and what it is now is not known: this may be older.
+      const late = host.knownRevision?.(instance.id) === null || undefined;
+      host.noteInstance(instance, null, late);
       if (payload.intent === 'first-save') runtime?.markSaved(instance);
       if (payload.panel) promotePanel(target, payload.panel, instance);
       announce(host, 'create', instance);
@@ -60,18 +75,23 @@ export function applyWriteEffect(
       // stands on neither the revision written from nor the one landed
       // (`follows`) is left where it is: a retry answers what its first
       // attempt left, which may be older than what that view has read
-      // since. Only a save is the view's own write, and only it is marked
-      // saved — which settles the view's outcome and, on a board, starts
-      // its history again. A rename or a change of audience carries no
-      // config: it moves the baseline and leaves the draft, the board's
-      // undo and any write of the view's own still waiting as they were.
-      if (payload.action === 'save') runtime?.markSaved(instance);
+      // since. The view it was sent through may also stand where it did then
+      // (an overwrite is written from what the conflict told). Only a save is
+      // the view's own write, and only it is marked saved — which settles the
+      // view's outcome and, on a board, starts its history again. A rename or
+      // a change of audience carries no config: it moves the baseline and
+      // leaves the draft, the board's undo and any write of the view's own
+      // still waiting as they were.
+      const advances = (it: ManagedViewRuntime) =>
+        follows(it, from, instance) ||
+        (it === runtime && baselineOf(it) === ownerBaseline);
+      if (payload.action === 'save' && runtime && advances(runtime))
+        runtime.markSaved(instance);
       const added = payload.action === 'save' ? payload.addedPanel : undefined;
       for (const holder of host.holders(instance.id)) {
-        const own = holder === runtime;
-        if (!own && !follows(holder, from, instance)) continue;
+        if (!advances(holder)) continue;
         if (added !== undefined) addedToBoard(holder, instance, added);
-        else if (payload.action !== 'save' || !own)
+        else if (payload.action !== 'save' || holder !== runtime)
           holder.moveBaseline(instance);
       }
       announce(host, payload.action, instance);
@@ -105,24 +125,48 @@ export function follows(
   from: string | null,
   landed: ViewInstance,
 ): boolean {
-  const revision = holder.getSnapshot().saved?.revision;
+  const revision = baselineOf(holder);
   return revision === from || revision === landed.revision;
 }
 
+/** The revision an open view stands on, if it is saved at all. */
+export const baselineOf = (runtime: ManagedViewRuntime | undefined) =>
+  runtime?.getSnapshot().saved?.revision;
+
 /**
  * The instance an answer `told`, read again where a list or an open view met
- * it at neither that revision nor the one written `from`: it may be older.
+ * it at neither that revision nor the one written `from`, or it was met and
+ * is not known now: it may be older.
  */
 export async function heldNow(
   host: WriteLedgerHost,
   from: string | null,
   told: ViewInstance,
 ): Promise<ViewInstance> {
-  const known = host.knownRevision?.(told.id) ?? told.revision;
-  const related = known === from || known === told.revision;
+  const known = host.knownRevision?.(told.id);
+  const related =
+    known !== null && [undefined, from, told.revision].includes(known);
   return related && host.holders(told.id).every(it => follows(it, from, told))
     ? told
     : host.store.get(told.id);
+}
+
+/**
+ * What a create `told`, as the store holds it now (`heldNow`); `null` once
+ * the view was deleted. Where that cannot be read, or its config is not the
+ * one created, `told` stands: the next save conflicts, and overwrites nothing.
+ */
+export async function createdNow(
+  host: WriteLedgerHost,
+  { config }: Pick<ViewInstance, 'config'>,
+  told: ViewInstance,
+): Promise<ViewInstance | null> {
+  try {
+    const now = await heldNow(host, null, told);
+    return sameJson(now.config, config) ? now : told;
+  } catch (error) {
+    return isViewStoreError(error) && error.code === 'NOT_FOUND' ? null : told;
+  }
 }
 
 /**

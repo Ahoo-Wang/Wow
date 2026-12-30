@@ -447,6 +447,240 @@ describe('an answer older than what was met since', () => {
     expect((await store.get(id)).config).toMatchObject({ pageSize: 30 });
   });
 
+  it('takes no other writer’s config for the one it created, under whichever revision it is answered', async () => {
+    const at = setUp();
+    const { engine, store } = at;
+    const { view, id } = await createdUnheard(at);
+    const theirs = recordConfig({ pageSize: 30 });
+    await store.save(id, theirs, '1', { requestId: 'other-save' });
+    await engine.list('orders');
+    // What a store answers that can no longer read the version the create
+    // left (`ViewWrites.landed`, #10689): the view now, at that revision.
+    vi.spyOn(store, 'create').mockResolvedValueOnce({
+      ...(await store.get(id)),
+      revision: '1',
+    });
+
+    await engine.retryWrite(view);
+
+    expect(view.getSnapshot()).toMatchObject({
+      saved: { id, revision: '1' },
+      dirty: true,
+    });
+    expect((await failed(engine.save(view))).state).toMatchObject({
+      kind: 'conflict',
+      remote: { revision: '2' },
+    });
+    expect((await store.get(id)).config).toMatchObject({ pageSize: 30 });
+  });
+
+  it('is saved as nothing by a create whose view was deleted since', async () => {
+    const at = setUp();
+    const { engine, store } = at;
+    const { view, id } = await createdUnheard(at);
+    await engine.delete(id);
+
+    await expect(engine.retryWrite(view)).resolves.toBeUndefined();
+
+    expect(view.getSnapshot()).toMatchObject({
+      saved: null,
+      dirty: true,
+      write: null,
+    });
+    expect(engine.pendingWrites().size).toBe(0);
+    await expect(engine.instance(id)).rejects.toMatchObject({
+      code: 'NOT_FOUND',
+    });
+    // The next save is a create of its own.
+    const saved = await engine.save(view);
+    expect(saved.id).not.toBe(id);
+    expect(await store.get(saved.id)).toMatchObject({ title: 'New' });
+    expect(view.getSnapshot()).toMatchObject({
+      saved: { id: saved.id },
+      dirty: false,
+    });
+  });
+
+  it('says so of a view deleted before its first save was answered', async () => {
+    const { engine, store } = setUp();
+    const view = engine.create('orders', {
+      title: 'New',
+      audience: 'personal',
+      config: recordConfig(),
+    });
+    const create = store.create.bind(store);
+    vi.spyOn(store, 'create').mockImplementationOnce(async (...sent) => {
+      const made = await create(...sent);
+      await engine.list('orders');
+      await engine.delete(made.id);
+      return made;
+    });
+
+    await expect(engine.save(view)).rejects.toMatchObject({
+      issue: { code: 'view.write.not-found' },
+    });
+
+    expect(view.getSnapshot()).toMatchObject({ saved: null, write: null });
+    expect(engine.pendingWrites().size).toBe(0);
+    await expect(engine.save(view)).resolves.toMatchObject({ title: 'New' });
+  });
+
+  /**
+   * A create answered while the engine knows it does not know the view: it
+   * was listed at rev 3 just before a rename of its own landed as rev 2.
+   */
+  async function createdInDoubt(at: ReturnType<typeof setUp>) {
+    const { engine, store, remembered } = at;
+    const created = await createdUnheard(at);
+    const { id } = created;
+    const rename = store.rename.bind(store);
+    vi.spyOn(store, 'rename').mockImplementationOnce(async (...sent) => {
+      const landed = await rename(...sent);
+      await rename(id, 'Theirs', '2', { requestId: 'other-rename' });
+      await engine.list('orders');
+      return landed;
+    });
+    await engine.rename(id, 'Renamed');
+    expect(await remembered(id)).toBe('asks the store');
+    return created;
+  }
+
+  it('reads again a create answered while what the view is now is in doubt', async () => {
+    const at = setUp();
+    const { engine } = at;
+    const { view, id } = await createdInDoubt(at);
+    const now = { id, revision: '3', title: 'Theirs' };
+
+    await expect(engine.retryWrite(view)).resolves.toMatchObject(now);
+
+    expect(view.getSnapshot()).toMatchObject({ saved: now, dirty: false });
+    engine.close(view);
+    expect(await engine.instance(id)).toMatchObject(now);
+  });
+
+  it('stays in doubt where that read fails', async () => {
+    const at = setUp();
+    const { engine, store, remembered } = at;
+    const { view, id } = await createdInDoubt(at);
+    const down = new ViewStoreError('UNAVAILABLE', 'down');
+    vi.spyOn(store, 'get').mockRejectedValueOnce(down);
+
+    await engine.retryWrite(view);
+
+    expect(view.getSnapshot().saved).toMatchObject({ id, revision: '1' });
+    engine.close(view);
+    expect(await remembered(id)).toBe('asks the store');
+  });
+
+  /**
+   * A view at rev 1 whose save and whose rename both conflicted with rev 2:
+   * `retried` was overwritten and landed as rev 3 with its answer lost,
+   * another writer made rev 4, and `reloaded` then took the view there.
+   */
+  async function movedPast(retried: 'save' | 'rename') {
+    const at = setUp();
+    const { engine, store, renamedElsewhere } = at;
+    const view = await engine.open(mine.id);
+    await renamedElsewhere('Theirs', '1');
+    const rename = await failed(engine.rename(mine.id, 'Renamed'));
+    view.edit({ pageSize: 40 });
+    const save = await failed(engine.save(view));
+    const [late, other] = retried === 'save' ? [save, rename] : [rename, save];
+
+    const send = store[retried].bind(store) as (
+      ...sent: unknown[]
+    ) => Promise<ViewInstance>;
+    vi.spyOn(store, retried).mockImplementationOnce(
+      async (...sent: unknown[]) => {
+        await send(...sent);
+        throw new ViewStoreError('UNAVAILABLE', 'timeout');
+      },
+    );
+    const lost = await failed(engine.resolveConflict(late.handle, 'overwrite'));
+    expect(lost.state.kind).toBe('unknown');
+    await renamedElsewhere('Theirs again', '3');
+    await engine.list('orders');
+    await engine.resolveConflict(other.handle, 'reload');
+    expect(view.getSnapshot().saved?.revision).toBe('4');
+    return { ...at, view, lost };
+  }
+
+  it.each(['save', 'rename'] as const)(
+    'leaves the view a %s was sent through where a reload took it since',
+    async retried => {
+      const { engine, view, lost } = await movedPast(retried);
+      const before = view.getSnapshot();
+
+      await expect(engine.retryWrite(lost.handle)).resolves.toMatchObject({
+        revision: '3',
+      });
+
+      expect(view.getSnapshot()).toMatchObject({
+        saved: { revision: '4', title: 'Theirs again' },
+        title: 'Theirs again',
+        dirty: before.dirty,
+        write: null,
+      });
+      expect(view.getSnapshot().draft).toEqual(before.draft);
+      expect(engine.pendingWrites().size).toBe(0);
+      // It stands on what the store holds, so its next save lands.
+      view.edit({ pageSize: 50 });
+      await expect(engine.save(view)).resolves.toMatchObject({ revision: '5' });
+    },
+  );
+
+  it('takes the view an overwrite was sent through along, a retried one too', async () => {
+    const { engine, store, renamedElsewhere } = setUp();
+    const view = await engine.open(mine.id);
+    await renamedElsewhere('Theirs', '1');
+    view.edit({ pageSize: 40 });
+    const { handle } = await failed(engine.save(view));
+    const save = store.save.bind(store);
+    vi.spyOn(store, 'save').mockImplementationOnce(async (...sent) => {
+      await save(...sent);
+      throw new ViewStoreError('UNAVAILABLE', 'timeout');
+    });
+    await failed(engine.resolveConflict(handle, 'overwrite'));
+    expect(view.getSnapshot().saved?.revision).toBe('1');
+
+    await engine.retryWrite(view);
+
+    expect(view.getSnapshot()).toMatchObject({
+      saved: { revision: '3' },
+      dirty: false,
+      write: null,
+    });
+  });
+
+  it('remembers no older revision for a delete refused after a list said a newer one', async () => {
+    const { engine, store, renamedElsewhere, remembered } = setUp();
+    await engine.list('orders');
+    await renamedElsewhere('Theirs', '1');
+    const remote = await store.get(mine.id);
+    const answer = deferred<void>();
+    vi.spyOn(store, 'delete').mockReturnValueOnce(answer.promise);
+    const deleting = failed(engine.delete(mine.id));
+    await vi.waitFor(() => expect(store.delete).toHaveBeenCalled());
+    await renamedElsewhere('Theirs again', '2');
+    await engine.list('orders');
+    expect(await remembered()).toBe('3');
+    answer.reject(
+      new ViewStoreError('CONFLICT', 'moved', { instance: remote }),
+    );
+
+    expect((await deleting).state).toMatchObject({
+      kind: 'conflict',
+      remote: { revision: '2' },
+    });
+
+    expect(await remembered()).toBe('asks the store');
+    // So the delete asked for again is of the view as it is now.
+    await engine.delete(mine.id);
+    await expect(store.get(mine.id)).rejects.toMatchObject({
+      code: 'NOT_FOUND',
+    });
+  });
+
   it('asks nothing more of a create nobody touched since', async () => {
     const at = setUp();
     const { view, id } = await createdUnheard(at);

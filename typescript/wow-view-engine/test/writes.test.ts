@@ -161,6 +161,14 @@ describe('recovered', () => {
     },
   );
 
+  it('says nothing was saved by a create whose view is gone', () => {
+    expect(recovered(undefined, true)).toEqual({
+      landed: true,
+      written: false,
+      instance: null,
+    });
+  });
+
   it('answers nothing replayed when there was no target', () => {
     expect(UNRECOVERED).toEqual({
       landed: false,

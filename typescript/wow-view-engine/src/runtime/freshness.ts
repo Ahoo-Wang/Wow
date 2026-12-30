@@ -107,14 +107,15 @@ export function freshnessFromIssues(issues: readonly Issue[]): ReadFreshness {
 }
 
 /**
- * How fresh the records on screen are, for what is made out of them (an
- * export of the picked rows): the page query's own level where it is kept,
- * or what the result's findings say, as a kanban's lanes do. `undefined`
- * where no records are shown.
+ * How fresh the result on screen is, for what is made out of it (an export of
+ * the picked rows, or of an analysis): the page query's own level where it is
+ * kept, or what the result's findings say, as a kanban's lanes and an
+ * analysis do. `undefined` where neither is shown.
  */
 export function shownFreshness(
   data: ProjectedView | undefined,
 ): ReadFreshness | undefined {
+  if (data?.kind === 'analysis') return freshnessFromIssues(data.issues);
   if (data?.kind !== 'record') return undefined;
   return pageFreshnessOf(data.view) ?? freshnessFromIssues(data.issues);
 }

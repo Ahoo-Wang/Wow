@@ -61,9 +61,11 @@ export function HeldWrite({
       return onAnswered('again');
     setBusy(true);
     engine.retryWrite({ id }).then(
-      () => {
+      made => {
         setBusy(false);
-        onAnswered('landed');
+        // A create answers nothing once its view was deleted: none is saved.
+        const gone = state.payload.action === 'create' && !made;
+        onAnswered(gone ? 'abandoned' : 'landed');
       },
       () => {
         setBusy(false);

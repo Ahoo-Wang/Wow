@@ -87,7 +87,7 @@ export function assembleEngine(
     store,
     newRequestId: options.newRequestId,
     noteInstance: (...told) => summaries.note(...told),
-    knownRevision: id => summaries.get(id)?.revision,
+    knownRevision: id => summaries.knownRevision(id),
     dropInstance: (id, definitionId, owner) => {
       summaries.drop(id, definitionId);
       for (const holder of runtimes.holders(id, owner)) runtimes.forget(holder);

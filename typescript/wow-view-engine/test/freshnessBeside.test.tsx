@@ -124,7 +124,7 @@ function engineOver(
   });
 }
 
-describe('how fresh the records on screen are', () => {
+describe('how fresh the result on screen is', () => {
   const record = (issues: ProjectedView['issues'] = []) =>
     ({
       kind: 'record',
@@ -145,12 +145,19 @@ describe('how fresh the records on screen are', () => {
     expect(shownFreshness(record())).toBe('current');
   });
 
-  it('is nobody’s to say where no records are shown', () => {
+  const of = (kind: string, issues: ProjectedView['issues'] = []) =>
+    ({ ...record(issues), kind }) as unknown as ProjectedView;
+
+  it('is what an analysis says of itself', () => {
+    expect(shownFreshness(of('analysis', [freshnessIssue('behind')!]))).toBe(
+      'behind',
+    );
+    expect(shownFreshness(of('analysis'))).toBe('current');
+  });
+
+  it('is nobody’s to say where neither is shown', () => {
     expect(shownFreshness(undefined)).toBeUndefined();
-    expect(
-      shownFreshness({ ...record(), kind: 'analysis' } as unknown as
-        ProjectedView | undefined),
-    ).toBeUndefined();
+    expect(shownFreshness(of('dashboard'))).toBeUndefined();
   });
 });
 
