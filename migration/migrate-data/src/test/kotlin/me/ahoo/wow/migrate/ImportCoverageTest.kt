@@ -208,6 +208,18 @@ class ImportCoverageTest {
     }
 
     @Test
+    fun `excluding the empty id leaves the instance whose id is its name checked`() = runTest {
+        tailed()
+        listOf("", RefusedIds.EMPTY).forEachIndexed { index, id ->
+            val named = NineXAggregateId(id, "(0)")
+            source.add(fifth.copy(id = "named-$index", aggregateId = named, version = 1, createTime = START + 1))
+        }
+        coverage(plan = NineXExample.planExcluding(RefusedIds.EMPTY)).check(order).missing.assert().isEqualTo(1)
+        printed.single { it.startsWith("MISSING ") }.assert()
+            .startsWith("MISSING example-service.order (0)/(empty) v1: 9.x stream named-1 ")
+    }
+
+    @Test
     fun `an instance spanning pages is checked only at its true latest version (#7986)`() = runTest {
         tailed()
         val id = streams.first().aggregateId
@@ -322,7 +334,11 @@ class ImportCoverageTest {
 
     @Test
     fun `options refuse impossible values`() {
-        assertThrows<IllegalArgumentException> { CoverageOptions(pageSize = 0) }
+        listOf(0, ImportOptions.MAX_PAGE_SIZE + 1).forEach { pageSize ->
+            assertThrows<IllegalArgumentException> { CoverageOptions(pageSize = pageSize) }.message.assert()
+                .isEqualTo("A page holds 1 to 100000 streams, not $pageSize.")
+        }
+        CoverageOptions(pageSize = ImportOptions.MAX_PAGE_SIZE).pageSize.assert().isEqualTo(100_000)
         assertThrows<IllegalArgumentException> { CoverageOptions(concurrency = 0) }
         assertThrows<IllegalArgumentException> { CoverageOptions(lookbackMillis = -1) }
         assertThrows<IllegalArgumentException> { CoverageOptions(marginMillis = -1) }

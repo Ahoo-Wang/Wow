@@ -80,11 +80,25 @@ internal object RefusedIds {
         }
     }
 
-    /** [id] as the map's `stream` names it: the empty id as [EMPTY], any other as it is. */
-    fun nameOf(id: String): String = id.ifEmpty { EMPTY }
+    /** Whether [text] is [EMPTY], or that text escaped with one or more leading backslashes. */
+    private fun readsAsEmpty(text: String): Boolean = text.trimStart('\\') == EMPTY
 
-    /** The 9.x aggregate id the map's `stream` [name] names: [EMPTY] the empty one, any other itself. */
-    fun idOf(name: String): String = if (name == EMPTY) "" else name
+    /**
+     * [id] as the map's `stream` names it: the empty id as [EMPTY], any id reading as [EMPTY] escaped with `\`, any other
+     * as it is. V10 takes the id `(empty)`, so it has a name of its own: [idOf] reads each name back as its one id.
+     */
+    fun nameOf(id: String): String = when {
+        id.isEmpty() -> EMPTY
+        readsAsEmpty(id) -> "\\$id"
+        else -> id
+    }
+
+    /** The 9.x aggregate id the map's `stream` [name] names: [EMPTY] the empty one, an escaped one less a `\`, any other itself. */
+    fun idOf(name: String): String = when {
+        name == EMPTY -> ""
+        readsAsEmpty(name) -> name.drop(1)
+        else -> name
+    }
 
     /**
      * [name], a map's `stream`, as the JSON string a person copies into the map: every control character and every

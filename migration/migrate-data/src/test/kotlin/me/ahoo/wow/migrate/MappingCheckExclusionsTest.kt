@@ -148,6 +148,27 @@ internal class MappingCheckExclusionsTest : MappingCheckFixtures() {
     }
 
     @Test
+    fun `an instance whose id is the empty one's name should be listed, and excluded, by that name escaped`() {
+        val inventories = example.map {
+            if (it.aggregate == order) it.copy(tenantless = mapOf("" to 1L, RefusedIds.EMPTY to 2L)) else it
+        }
+        fun problems(vararg excluded: String) = check(
+            NineXExample.map.copy(
+                excluded = excluded.map {
+                    Exclusion(aggregate = "example-service.order", reason = "A 9.x defect", stream = it)
+                },
+            ),
+            inventories,
+        ).problems.map { it.substringAfter("\"reason\": \"…\"}: ") }
+
+        problems().assert().containsExactly("\"(empty)\" (1 streams), \"\\\\(empty)\" (2 streams)")
+        // Each entry leaves out the one it names, and the other is still a problem.
+        problems("\\(empty)").assert().containsExactly("\"(empty)\" (1 streams)")
+        problems(RefusedIds.EMPTY).assert().containsExactly("\"\\\\(empty)\" (2 streams)")
+        problems(RefusedIds.EMPTY, "\\(empty)").assert().isEmpty()
+    }
+
+    @Test
     fun `an excluded stream should warn, whether the store holds it or not`() {
         val map = NineXExample.map.copy(
             excluded = listOf(

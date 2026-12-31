@@ -148,9 +148,7 @@ internal interface NineXEventSource {
             ids += page.map { it.id }
             after = page.last()
         }
-        val distinct = ids.distinct()
-        return (1 until ranges).mapNotNull { distinct.getOrNull(it * distinct.size / ranges) }.distinct()
-            .filter { it != distinct.firstOrNull() }
+        return boundariesOf(ids.distinct(), ranges)
     }
 
     /**
@@ -278,6 +276,9 @@ internal interface NineXEventSource {
     fun tenantsOf(aggregate: NineXAggregate, ids: Collection<String>): Map<String, List<String>> =
         ids.distinct().associateWith { tenantsOf(aggregate, it) }
 
+    /** The tenants of [aggregate]'s streams at each of [keys]; a key no stream is at is left out. It reads no body. */
+    fun tenantsAt(aggregate: NineXAggregate, keys: Collection<NineXStreamKey>): Map<NineXStreamKey, Set<String>>
+
     /**
      * How many instances of [aggregate] the 9.x store holds (version-1 streams), for progress percentages and ETA
      * (#7955); null when the source does not report a total.
@@ -323,6 +324,16 @@ internal fun NineXEventSource.page(
 } else {
     instances(aggregate, range, after, options.pageSize, options.pageStreams)
 }
+
+/**
+ * Up to [ranges] - 1 of [ids], sorted in the store's order, that split them into about even ranges
+ * ([NineXEventSource.idBoundaries]): each once, and never the first id, before which there is no range. A place among them
+ * is computed as a `Long`: a range's number times the ids can overflow an `Int`.
+ */
+internal fun boundariesOf(ids: List<String>, ranges: Int): List<String> =
+    (1 until ranges).mapNotNull { ids.getOrNull((it.toLong() * ids.size / ranges).toInt()) }
+        .distinct()
+        .filter { it != ids.firstOrNull() }
 
 /**
  * A 9.x store whose scan by commit time needs an index 9.x did not create. The tool never writes to a 9.x store unless

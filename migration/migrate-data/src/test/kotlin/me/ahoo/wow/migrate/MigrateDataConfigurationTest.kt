@@ -114,6 +114,47 @@ internal class MigrateDataConfigurationTest : MigrateDataFixtures() {
     }
 
     @Test
+    fun `a page size no import runs with ends every command as the configuration is read, before it opens a store`() {
+        var opened = 0
+        val opening = MigrateData(PrintStream(output, true), { _, _ -> connections.also { opened++ } })
+        listOf(0, 100_001, 214_748_365).forEach { pageSize ->
+            val path = config(pageSize = pageSize)
+            val refusal = "$path is not valid: pageSize is from 1 to 100000, whose streams an Int still counts, not $pageSize."
+            assertThrows<MigrationException> { MigrationConfig.read(path) }.also {
+                it.message.assert().isEqualTo(refusal)
+                it.cause.assert().isInstanceOf(IllegalArgumentException::class.java)
+            }
+            listOf("check", "import", "tail", "compare", "snapshot", "export").forEach { command ->
+                output.reset()
+                opening.run(listOf(command, "--config", path.toString())).assert().describedAs(command)
+                    .isEqualTo(MigrateData.FAILED)
+                printed.lines().filter { it.isNotEmpty() }.assert().describedAs(command)
+                    .containsExactly("FAILED $refusal")
+            }
+        }
+        opened.assert().isEqualTo(0)
+        MigrationConfig.read(config(pageSize = ImportOptions.MAX_PAGE_SIZE)).pageSize.assert().isEqualTo(100_000)
+    }
+
+    @Test
+    fun `more ranges read at once than an Int counts the samples of are refused as the configuration is read`() {
+        val path = config()
+        val text = Files.readString(path)
+        fun reading(ranges: Int): MigrationConfig {
+            Files.writeString(
+                path,
+                text.replace("\"pageSize\": 500", "\"pageSize\": 500, \"readParallelism\": $ranges")
+            )
+            return MigrationConfig.read(path)
+        }
+        reading(ImportOptions.MAX_READ_PARALLELISM).readParallelism.assert().isEqualTo(21_474_836)
+        listOf(ImportOptions.MAX_READ_PARALLELISM + 1, Int.MAX_VALUE).forEach { ranges ->
+            assertThrows<MigrationException> { reading(ranges) }.message.assert()
+                .isEqualTo("$path is not valid: readParallelism is from 1 to 21474836, not $ranges.")
+        }
+    }
+
+    @Test
     fun `usage errors print the usage`() {
         run("--help").assert().isEqualTo(MigrateData.OK)
         printed.assert().startsWith("Usage: migrate-data <command> --config <file>").contains("--help    prints this")

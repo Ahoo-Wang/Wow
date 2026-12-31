@@ -47,7 +47,7 @@ internal data class CompareOptions(
     val lookbackMillis: Long = 60_000,
 ) {
     init {
-        require(pageSize >= 1) { "A page holds at least one snapshot." }
+        require(pageSize in 1..ImportOptions.MAX_PAGE_SIZE) { "pageSize is 1..${ImportOptions.MAX_PAGE_SIZE}." }
         require(concurrency >= 1) { "At least one snapshot at a time." }
         require(sample in 1..ALL) { "A sample is 1 to 100 percent of the instances, not $sample." }
         require(lookbackMillis >= 0) { "The look-back window is never negative." }

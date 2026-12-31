@@ -178,10 +178,10 @@ internal data class MigrationConfig(
          * Reads the configuration file at [path], resolving its relative paths against the file's directory. A value or
          * key read as written, not a connection string ([resolved]), that is written `env:NAME` is refused, each named:
          * it would name a file, a tenant or a context of that literal name. So is a compensation service no node can be
-         * named.
+         * named, and a value [ImportOptions] does not take ([checked]).
          */
         fun read(path: Path): MigrationConfig {
-            val config = parse(path)
+            val config = parse(path).checked(path)
             val fromEnvironment = config.asWritten().filter { (_, value) -> value.startsWith(ENV_PREFIX) }
             if (fromEnvironment.isNotEmpty()) {
                 val named = fromEnvironment.joinToString { (property, value) -> "\"$property\" is \"$value\"" }

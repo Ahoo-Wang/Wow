@@ -40,7 +40,9 @@ internal data class ExportOptions(
     val restart: Boolean = false,
 ) {
     init {
-        require(pageSize >= 1) { "A page holds at least one entry." }
+        require(pageSize in 1..ImportOptions.MAX_PAGE_SIZE) {
+            "A page holds 1 to ${ImportOptions.MAX_PAGE_SIZE} entries, not $pageSize."
+        }
         require(concurrency >= 1) { "At least one partition at a time." }
     }
 }

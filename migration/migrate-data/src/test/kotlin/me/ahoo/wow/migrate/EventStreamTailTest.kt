@@ -226,6 +226,45 @@ internal class EventStreamTailTest : EventStreamImporterFixtures() {
     }
 
     @Test
+    fun `a stream the tail brings in whose request id and first rewrite are taken is imported once`(): Unit = runTest {
+        val first = NineXExample.stream("order-stream-v1.json")
+        val source = InMemoryNineXEventSource(
+            listOf(
+                copyOf(first, "order-a").copy(id = "s1", requestId = "r"),
+                copyOf(first, "order-b").copy(id = "s2", requestId = "r#s3"),
+            ),
+        )
+        now = first.createTime
+        importer(source).importAll(order).rewritten.assert().isEqualTo(0)
+        now += 1
+        source.add(copyOf(first, "order-c", createTime = now).copy(id = "s3", requestId = "r"))
+        importer(source).tailOnce(order).also {
+            it.imported.assert().isEqualTo(1)
+            it.rewritten.assert().isEqualTo(1)
+            it.skipped.assert().describedAs("the two the look-back reads again").isEqualTo(2)
+        }
+        importer(source).tailOnce(order).also {
+            it.imported.assert().isEqualTo(0)
+            it.skipped.assert().isEqualTo(3)
+        }
+        log.read(NineXExample.orderModel.type.ref("(0)", "order-c")).toList().single().requestId.assert()
+            .isEqualTo("r#s3#2")
+    }
+
+    @Test
+    fun `a tail that excludes the empty id brings in the instance whose id is its name`(): Unit = runTest {
+        val first = NineXExample.stream("order-stream-v1.json")
+        val source = InMemoryNineXEventSource(listOf(first))
+        val excluding = NineXExample.planExcluding(RefusedIds.EMPTY)
+        now = first.createTime
+        importer(source, plan = excluding).importAll(order)
+        now += 1
+        listOf("", RefusedIds.EMPTY).forEach { source.add(copyOf(first, it, createTime = now)) }
+        importer(source, plan = excluding).tailOnce(order).imported.assert().isEqualTo(1)
+        log.read(NineXExample.orderModel.type.ref("(0)", RefusedIds.EMPTY)).toList().size.assert().isEqualTo(1)
+    }
+
+    @Test
     fun `the final pass is the tail only when the tail followed 9x until it stopped`(): Unit = runTest {
         val source = InMemoryNineXEventSource(NineXExample.streams().filter { it.aggregate == order })
         suspend fun problem(startedAt: Long = now) = importer(source).finalProblem(order, MAX_TAIL_AGE, startedAt)

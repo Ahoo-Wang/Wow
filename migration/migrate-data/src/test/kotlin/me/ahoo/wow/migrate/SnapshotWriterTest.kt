@@ -492,6 +492,20 @@ class SnapshotWriterTest {
     }
 
     @Test
+    fun `excluding the empty id leaves the instance whose id is its name a snapshot`() = runTest {
+        val named = listOf("", RefusedIds.EMPTY).mapIndexed { index, id ->
+            streams.first { it.aggregate == order && it.version == 1 }.let {
+                it.copy(id = "s-$index", aggregateId = it.aggregateId.copy(id = id), requestId = "r-$index")
+            }
+        }
+        val source = InMemoryNineXEventSource(streams + named)
+        val excluding = NineXExample.planExcluding(RefusedIds.EMPTY)
+        imported(source, excluding)
+        writer(source, plan = excluding).writeAll(order).written.assert().isEqualTo(2)
+        store.load(NineXExample.orderModel.type.ref("(0)", RefusedIds.EMPTY))!!.version.assert().isEqualTo(1)
+    }
+
+    @Test
     fun `snapshots need the full import, and every instance whose snapshot is not written is reported`() = runTest {
         assertThrows<MigrationException> { writer().writeAll(order) }.message!!.assert()
             .contains("run the import before writing snapshots")

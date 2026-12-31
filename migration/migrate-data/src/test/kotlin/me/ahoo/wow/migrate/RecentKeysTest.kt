@@ -17,6 +17,7 @@ import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.spi.reservation.ReservationScope
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.assertThrows
 
 /** The window of recorded keys the reservation import, its convergence and its comparison hold (#9851). */
 class RecentKeysTest {
@@ -44,5 +45,23 @@ class RecentKeysTest {
         window.add(key(1)).assert().isFalse()
         window.add(key(2)).assert().isTrue()
         window.add(key(4)).assert().isFalse()
+    }
+
+    /** A page size a checkpoint recorded before it had a bound: three pages of it are more than an Int counts. */
+    @Test
+    fun `a window whose pages overflow an Int holds the keys added`() {
+        val window = RecentKeys.ofPages(pageSize = 1_300_000_000)
+        (1..100).forEach { window.add(key(it)).assert().isTrue() }
+        window.size.assert().isEqualTo(100)
+        (1..100).forEach { window.add(key(it)).assert().isFalse() }
+    }
+
+    @Test
+    fun `a window that holds no key is refused`() {
+        assertThrows<IllegalArgumentException> { RecentKeys.ofPages(0) }.message.assert()
+            .isEqualTo("A page holds at least one key.")
+        assertThrows<IllegalArgumentException> { RecentKeys(capacity = 0) }.message.assert()
+            .isEqualTo("A window holds at least one key.")
+        RecentKeys(capacity = 1).add(key(1)).assert().isTrue()
     }
 }

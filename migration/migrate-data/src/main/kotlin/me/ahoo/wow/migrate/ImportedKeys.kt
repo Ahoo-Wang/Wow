@@ -75,10 +75,15 @@ internal data class ImportedKey(
  * key (#9851): the record repeats a key only where a run walked a page again after it stopped, the last page or two it
  * recorded, so a window of a few pages finds every repeat a run makes, and memory follows the page, not the estate.
  */
-internal class RecentKeys(private val capacity: Int) {
+internal class RecentKeys(private val capacity: Long) {
+    init {
+        require(capacity >= 1L) { "A window holds at least one key." }
+    }
+
     // In access order: a key added again is the newest.
     private val keys = object : LinkedHashMap<ImportedKey, Unit>(INITIAL_CAPACITY, LOAD_FACTOR, true) {
-        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<ImportedKey, Unit>?): Boolean = size > capacity
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<ImportedKey, Unit>?): Boolean =
+            size.toLong() > capacity
     }
 
     /** How many keys the window holds: never more than its capacity. */
@@ -94,8 +99,14 @@ internal class RecentKeys(private val capacity: Int) {
         /** The pages a run may walk again after it stopped, and some to spare. */
         private const val PAGES = 3
 
-        /** A window of [PAGES] pages of [pageSize] keys. */
-        fun ofPages(pageSize: Int): RecentKeys = RecentKeys(pageSize * PAGES)
+        /**
+         * A window of [PAGES] pages of [pageSize] keys, counted as a `Long`: a checkpoint of an earlier version may hold
+         * a page size whose pages overflow an `Int`.
+         */
+        fun ofPages(pageSize: Int): RecentKeys {
+            require(pageSize >= 1) { "A page holds at least one key." }
+            return RecentKeys(pageSize.toLong() * PAGES)
+        }
     }
 }
 

@@ -31,6 +31,7 @@ import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.ValueSource
 import java.io.PrintStream
 import java.nio.file.Files
+import java.nio.file.Path
 import java.time.Instant
 import kotlin.io.path.listDirectoryEntries
 import kotlin.io.path.name
@@ -159,7 +160,10 @@ internal class MigrateDataCheckTest : MigrateDataFixtures() {
         prepare("NO-7", """{"orderId":"$orderId"}""")
         val leftOut = NineXCompensationExample.execution(2)
             .let { it.copy(aggregateId = it.aggregateId.copy(id = "left-out")) }
-        nineXCompensation = InMemoryNineXCompensationSource(listOf(NineXCompensationExample.execution(1), leftOut))
+        val missingVersion = NineXCompensationExample.execution(1).copy(id = "exec-missing-v", version = 8)
+        nineXCompensation = InMemoryNineXCompensationSource(
+            listOf(NineXCompensationExample.execution(1), leftOut, missingVersion),
+        )
         val map = excluding("left-out", reserving(NineXCompensationExample.mapText()))
         val config = config(map).let { if (intoMongo) mongo(it) else it.toString() }
         Files.writeString(directory.resolve("manifest.json"), NineXCompensationExample.MANIFEST_TEXT)
@@ -176,8 +180,171 @@ internal class MigrateDataCheckTest : MigrateDataFixtures() {
                 "WARNING the PrepareKey order_no/NO-5 will not be imported: its owner, $excluded",
                 "WARNING the 9.x execution $leftOut will not be imported: its instance, $excluded; retry or skip it " +
                     "in 9.x before the cut-over",
+                "WARNING the 9.x execution $missingVersion will not be imported: the 9.x store holds no version 8 of " +
+                    "example-service.order/(0)/$orderId; retry or skip it in 9.x before the cut-over",
             ),
         )
+    }
+
+    /** The example's first execution as the one [id], on the version [version] of the order [orderId] of [tenant]. */
+    private fun failed(
+        id: String,
+        orderId: String = NineXCompensationExample.ORDER_ID,
+        version: Int = 1,
+        tenant: String = NineXCompensationExample.TENANT,
+    ): NineXExecutionFailed = NineXCompensationExample.execution(1)
+        .copy(id = id, version = version, aggregateId = NineXAggregateId(orderId, tenant))
+
+    /** A configuration whose [map] has the example's subscriptions, for a 9.x compensation holding [executions]. */
+    private fun compensating(
+        executions: List<NineXExecutionFailed>,
+        map: String = NineXCompensationExample.mapText(),
+        pageSize: Int = 500,
+    ): Path {
+        nineXCompensation = InMemoryNineXCompensationSource(executions)
+        return config(map, pageSize = pageSize).also {
+            Files.writeString(directory.resolve("manifest.json"), NineXCompensationExample.MANIFEST_TEXT)
+        }
+    }
+
+    @ParameterizedTest(name = "into MongoDB: {0}")
+    @ValueSource(booleans = [true, false])
+    fun `check names the executions import then leaves out, those whose version 9x lacks among them`(
+        intoMongo: Boolean,
+    ) {
+        source.add(order("elsewhere") { copy(aggregateId = aggregateId.copy(tenantId = "tenant-a")) })
+        source.add(order("left-out"))
+        val lacks = "the 9.x store holds no version"
+        val leftOut = mapOf(
+            failed("2-version", version = 5) to "$lacks 5 of example-service.order/(0)/${NineXCompensationExample.ORDER_ID}",
+            failed("3-instance", "nowhere") to "$lacks 1 of example-service.order/(0)/nowhere",
+            failed("4-tenant", "elsewhere") to "$lacks 1 of example-service.order/(0)/elsewhere",
+            failed("6-control", "a\nb") to "$lacks 1 of example-service.order/(0)/a\\u000ab",
+            // 9.x lacks this version too: the exclusion is the one reason given.
+            failed("7-excluded", "left-out", version = 2) to
+                "its instance, the 9.x stream example-service.order \"left-out\", is excluded: A 9.x defect",
+        )
+        val imported = listOf(failed("1-held", version = 4), failed("5-in-tenant", "elsewhere", tenant = "tenant-a"))
+        val map = excluding("left-out", NineXCompensationExample.mapText())
+        val config = compensating(imported + leftOut.keys, map).let { if (intoMongo) mongo(it) else it.toString() }
+
+        run("check", "--config", config).assert().describedAs(printed).isEqualTo(MigrateData.OK)
+        printed.lines().filter { it.startsWith("WARNING the 9.x execution ") }.assert().isEqualTo(
+            leftOut.map { (execution, reason) ->
+                "WARNING the 9.x execution ${RefusedIds.shown("$execution")} will not be imported: $reason; retry or " +
+                    "skip it in 9.x before the cut-over"
+            },
+        )
+
+        output.reset()
+        run("import", "--config", config).assert().describedAs(printed).isEqualTo(MigrateData.OK)
+        val unresolved = "UNRESOLVED 9.x execution "
+        printed.lines().filter { it.startsWith(unresolved) }.map { it.removePrefix(unresolved).substringBefore(' ') }
+            .assert().isEqualTo(leftOut.keys.map { it.id })
+    }
+
+    @Test
+    fun `check asks 9x for the versions of a page's executions once an aggregate, and for none the map does not import`() {
+        val orders = NineXAggregate("example-service", "order")
+        val carts = NineXAggregate("example-service", "cart")
+        val payments = NineXAggregate("example-service", "payment")
+        val asked = mutableListOf<Pair<NineXAggregate, List<NineXStreamKey>>>()
+        nineX = object : NineXEventSource by source {
+            override fun tenantsAt(aggregate: NineXAggregate, keys: Collection<NineXStreamKey>) =
+                source.tenantsAt(aggregate, keys).also { asked += aggregate to keys.toList() }
+        }
+        val config = compensating(
+            listOf(
+                failed("1"),
+                failed("2", version = 2),
+                failed("3", NineXExample.CART_ID).copy(aggregate = carts),
+                failed("4", "p-1").copy(aggregate = payments),
+                failed("5", version = 3),
+                failed("6", "p-2").copy(aggregate = payments),
+            ),
+            pageSize = 4,
+        )
+        run("check", "--config", config.toString()).assert().describedAs(printed).isEqualTo(MigrateData.OK)
+        val order = NineXCompensationExample.ORDER_ID
+        asked.assert().containsExactly(
+            orders to listOf(NineXStreamKey(order, 1), NineXStreamKey(order, 2)),
+            carts to listOf(NineXStreamKey(NineXExample.CART_ID, 1)),
+            orders to listOf(NineXStreamKey(order, 3)),
+        )
+        printed.lines().filter { it.startsWith("WARNING the 9.x execution ") }.assert().hasSize(3)
+            .noneMatch { "holds no version" in it }
+        printed.lines().count { "will not be imported: this map does not import the 9.x aggregate $payments;" in it }
+            .assert().isEqualTo(2)
+    }
+
+    @ParameterizedTest(name = "into MongoDB: {0}")
+    @ValueSource(booleans = [true, false])
+    fun `check asks 9x for the version of no excluded instance, nor of an id V10 refuses, however long`(
+        intoMongo: Boolean,
+    ) {
+        source.add(order("left-out"))
+        val asked = mutableListOf<NineXStreamKey>()
+        nineX = object : NineXEventSource by source {
+            override fun tenantsAt(aggregate: NineXAggregate, keys: Collection<NineXStreamKey>) =
+                source.tenantsAt(aggregate, keys).also { asked += keys }
+        }
+        val missing = failed("1-missing", version = 8)
+        // A page of ids this long is more than one query of MongoDB may hold.
+        val overlong = failed("2-overlong", "x".repeat(110_000))
+        val excluded = failed("3-excluded", "left-out")
+        val map = excluding("left-out", NineXCompensationExample.mapText())
+        val config = compensating(
+            listOf(missing, overlong, excluded),
+            map
+        ).let { if (intoMongo) mongo(it) else it.toString() }
+
+        run("check", "--config", config).assert().isEqualTo(MigrateData.OK)
+        asked.assert().containsExactly(NineXStreamKey(NineXCompensationExample.ORDER_ID, 8))
+        val overlongReason = if (intoMongo) {
+            "the 9.x store holds no version 1 of example-service.order/"
+        } else {
+            "its failure ledger index row is "
+        }
+        val reasons = listOf(
+            missing to "the 9.x store holds no version 8 of example-service.order/(0)/${NineXCompensationExample.ORDER_ID}; ",
+            overlong to overlongReason,
+            excluded to "its instance, the 9.x stream example-service.order \"left-out\", is excluded: A 9.x defect; ",
+        )
+        val warnings = printed.lines().filter { it.startsWith("WARNING the 9.x execution ") }
+        warnings.size.assert().isEqualTo(reasons.size)
+        warnings.zip(reasons).forEach { (warning, reason) ->
+            warning.assert().startsWith(
+                "WARNING the 9.x execution ${reason.first} will not be imported: ${reason.second}"
+            )
+                .endsWith("; retry or skip it in 9.x before the cut-over")
+        }
+    }
+
+    @Test
+    fun `check names a key of the empty id by the exclusion of its owner, and passes one of the id (empty)`() {
+        listOf("", RefusedIds.EMPTY).forEach { source.add(order(it)) }
+        prepare("NO-1", """{"orderId":""}""")
+        prepare("NO-2", """{"orderId":"${RefusedIds.EMPTY}"}""")
+        val config = config(excluding(RefusedIds.EMPTY, reserving())).toString()
+        run("check", "--config", config).assert().describedAs(printed).isEqualTo(MigrateData.OK)
+        printed.lines().filter { "will not be imported" in it }.assert().containsExactly(
+            "WARNING the PrepareKey order_no/NO-1 will not be imported: its owner, the 9.x stream " +
+                "example-service.order \"(empty)\", is excluded: A 9.x defect",
+        )
+    }
+
+    @ParameterizedTest(name = "{0} executions a page")
+    @ValueSource(ints = [1, 500])
+    fun `check warns of an execution whose version 9x lacks before a later one V10 cannot park ends it`(pageSize: Int) {
+        val missing = failed("1-missing", version = 8)
+        val config = compensating(listOf(missing, failed("2-refused").copy(maxRetries = -1)), pageSize = pageSize)
+        run("check", "--config", config.toString()).assert().describedAs(printed).isEqualTo(MigrateData.FAILED)
+        val (warned, ended) = printed.lines()
+            .filter { it.startsWith("WARNING the 9.x execution ") || it.startsWith("FAILED ") }
+        warned.assert().startsWith(
+            "WARNING the 9.x execution $missing will not be imported: the 9.x store holds no version 8 of "
+        )
+        ended.assert().startsWith("FAILED 9.x execution 2-refused holds what V10 cannot park: ")
     }
 
     @Test

@@ -14,6 +14,8 @@
 package me.ahoo.wow.migrate
 
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.firstOrNull
+import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.spi.access.AccessWalk
 import me.ahoo.wow.spi.access.AccessWalk.Companion.IMPORTING
@@ -33,10 +35,12 @@ import java.util.concurrent.ConcurrentHashMap
  * (step 3), and nothing is written twice:
  * - the request is already committed for the same instance and version: the stream is there, skipped;
  * - the request is committed for another instance of the type: 9.x keys requests by instance, V10 by tenant within the
- *   type, so the stream is imported under the request id `<requestId>#<9.x stream id>`, which is the
- *   same on every run;
- * - the version is taken: the log's stream at its version must be the 9.x stream there, by command id, and the
- *   instance resumes after it; a different stream means V10 has been written beyond 9.x, and the import stops;
+ *   type, so the stream is imported under the request id `<requestId>#<9.x stream id>`, or, where a stream holds that
+ *   one too, under the first of `<requestId>#<9.x stream id>#2`, `#3` and so on that none holds. A run again over the
+ *   same log meets the same ones taken, and so finds the stream under the id it has there;
+ * - the version is taken: the log's streams at it and at the instance's last version there must be the 9.x streams, by
+ *   command id, and the instance resumes after the last; a different stream means V10 has been written beyond 9.x, and
+ *   the import stops;
  * - the log is behind (the tail met a stream whose predecessors it has not read yet): the missing streams are read
  *   from 9.x first.
  *
@@ -223,6 +227,8 @@ internal class InstanceAppends(
     ): Appended {
         val log = logOf(record.ref.type.context)
         var attempt = record
+        // The streams that hold the request ids tried, once one does.
+        var seenHolders: MutableSet<Pair<AggregateRef, Int>>? = null
         var unknowns = 0
         while (true) {
             when (val outcome = log.append(attempt)) {
@@ -237,11 +243,14 @@ internal class InstanceAppends(
                     return Appended.Committed
                 }
 
-                is AppendOutcome.AlreadyCommitted ->
-                    attempt = rewritten(record, attempt, outcome.existing, stream) ?: run {
+                is AppendOutcome.AlreadyCommitted -> {
+                    if (holds(outcome.existing, attempt, stream)) {
                         stats.skipped.incrementAndGet()
                         return Appended.Held
                     }
+                    val holders = seenHolders ?: HashSet<Pair<AggregateRef, Int>>().also { seenHolders = it }
+                    attempt = rewritten(record, attempt, outcome.existing, stream, holders)
+                }
 
                 is AppendOutcome.Conflict -> {
                     val current = outcome.currentVersion
@@ -281,39 +290,51 @@ internal class InstanceAppends(
         }
 
     /**
-     * The log holds [attempt]'s request id, for [existing]: null when that is [attempt]'s version of its instance, by
-     * the same command, so the stream is already imported; else the attempt under a request id of its own, once.
+     * Whether [existing], for which the log holds [attempt]'s request id, is [attempt]'s version of its instance, by the
+     * same command: [stream] is then already imported. Another command there stops the import.
+     */
+    private fun holds(existing: EventStreamRecord, attempt: EventStreamRecord, stream: NineXStream): Boolean {
+        if (existing.ref != attempt.ref || existing.version != attempt.version) {
+            return false
+        }
+        // The request id is a retry key, not the stream's identity: the version is this 9.x stream's only when its
+        // command is, as verified() requires of a version the log already holds.
+        if (existing.commandId != attempt.commandId) {
+            throw MigrationException(
+                "${attempt.ref} v${attempt.version} in the V10 log is command ${existing.commandId}, not the 9.x " +
+                    "stream ${stream.id}'s ${attempt.commandId}: V10 has been written to since the import began, " +
+                    "so the import stops.",
+            )
+        }
+        return true
+    }
+
+    /**
+     * [record] under the next request id of its own, as the log holds [attempt]'s for [existing], another stream;
+     * [holders] are the streams that hold the ids tried before. A stream holds one id, so each one tried is another
+     * stream's of the log, and one of them is free in the end. A log that answers with a stream that does not hold the
+     * id it was asked for, or with one it gave for another id already, could do so for ever: it stops the import.
      */
     private fun rewritten(
         record: EventStreamRecord,
         attempt: EventStreamRecord,
         existing: EventStreamRecord,
         stream: NineXStream,
-    ): EventStreamRecord? {
-        if (existing.ref == attempt.ref && existing.version == attempt.version) {
-            // The request id is a retry key, not the stream's identity: the version is this 9.x stream's only when its
-            // command is, as verified() requires of a version the log already holds.
-            if (existing.commandId != attempt.commandId) {
-                throw MigrationException(
-                    "${attempt.ref} v${attempt.version} in the V10 log is command ${existing.commandId}, not the 9.x " +
-                        "stream ${stream.id}'s ${attempt.commandId}: V10 has been written to since the import began, " +
-                        "so the import stops.",
-                )
-            }
-            return null
-        }
-        if (attempt !== record) {
+        holders: MutableSet<Pair<AggregateRef, Int>>,
+    ): EventStreamRecord {
+        if (existing.requestId != attempt.requestId || !holders.add(existing.ref to existing.version)) {
             throw MigrationException(
                 "9.x stream ${stream.id}: the request id ${attempt.requestId} is committed for ${existing.ref} " +
                     "v${existing.version}.",
             )
         }
-        return record.copyWith(requestId = "${record.requestId}#${stream.id}")
+        val own = "${record.requestId}#${stream.id}"
+        return record.copyWith(requestId = if (holders.size == 1) own else "$own#${holders.size}")
     }
 
     /**
-     * The log already holds [record]'s instance up to [current]: checks that its stream at [current] is the 9.x one,
-     * and returns the version after it.
+     * The log already holds [record]'s instance up to [current]: checks that its streams at [current] and at [record]'s
+     * own version are the 9.x ones, and returns the version after [current].
      */
     private suspend fun verified(
         plan: AggregatePlan,
@@ -331,6 +352,15 @@ internal class InstanceAppends(
                 "${record.ref} v$current in the V10 log is not the 9.x stream there (${inNineX?.id ?: "none"}): V10 " +
                     "has been written to since the import began, so the import stops.",
             )
+        }
+        if (current > record.version) {
+            val atVersion = log.readEntries(record.ref, record.version, record.version).firstOrNull()
+            if (atVersion == null || atVersion.stream.commandId != record.commandId) {
+                throw MigrationException(
+                    "${record.ref} v${record.version} in the V10 log is not the 9.x stream ${stream.id}: V10 has been " +
+                        "written to since the import began, so the import stops.",
+                )
+            }
         }
         imported(plan, inLog.position)
         stats.skipped.addAndGet((current - record.version + 1).toLong())
