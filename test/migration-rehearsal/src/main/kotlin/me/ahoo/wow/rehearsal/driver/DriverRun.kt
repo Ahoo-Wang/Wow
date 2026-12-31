@@ -15,6 +15,7 @@ package me.ahoo.wow.rehearsal.driver
 
 import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.ExecutionException
 import java.util.concurrent.Executors
 import java.util.concurrent.Semaphore
 import java.util.concurrent.atomic.AtomicLong
@@ -27,34 +28,41 @@ internal const val NANOS_PER_SECOND = 1_000_000_000L
 private const val ERROR_KEY = 120
 
 /**
- * Runs [task] for each of [range], at most [limit] at once, and gives back how many threw: each of those is told to
- * [onFailure] and printed, and stops no other.
+ * Runs [task] for each of [range], at most [limit] at once, and gives back how many threw, an exception or an error
+ * alike: once all are submitted, each of those is told to [onFailure] and printed, in the order of [range], and stops
+ * no other. A task's own thread keeps what it threw in its future, which is read here for each.
  */
 internal fun parallel(
     range: Iterable<Int>,
     limit: Int,
-    onFailure: (Exception) -> Unit = {},
+    onFailure: (Throwable) -> Unit = {},
     task: (Int) -> Unit,
 ): Long {
     val permits = Semaphore(limit)
-    val failures = AtomicLong()
+    var failures = 0L
     Executors.newVirtualThreadPerTaskExecutor().use { executor ->
-        range.forEach { index ->
+        val running = range.map { index ->
             permits.acquire()
-            executor.submit {
+            index to executor.submit {
                 try {
                     task(index)
-                } catch (failure: Exception) {
-                    failures.incrementAndGet()
-                    onFailure(failure)
-                    System.err.println("task $index failed: $failure")
                 } finally {
                     permits.release()
                 }
             }
         }
+        running.forEach { (index, done) ->
+            try {
+                done.get()
+            } catch (failed: ExecutionException) {
+                val failure = failed.cause ?: failed
+                failures++
+                System.err.println("task $index failed: $failure")
+                onFailure(failure)
+            }
+        }
     }
-    return failures.get()
+    return failures
 }
 
 /**
@@ -100,7 +108,8 @@ internal class Stats(private val allowConflicts: Boolean = true) {
         countError(error)
     }
 
-    fun countFailure(failure: Exception) {
+    /** Counts [failure], what a worker threw ([parallel]), as failed and unexpected. */
+    fun countFailure(failure: Throwable) {
         sent.incrementAndGet()
         fail(failure.toString(), expected = false)
     }

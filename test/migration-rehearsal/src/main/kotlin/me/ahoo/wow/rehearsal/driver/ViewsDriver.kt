@@ -72,6 +72,8 @@ data class BookedSetting(
  *   answered of another view (`unexpected`): one worker at a time renames a view, so no refusal is a lost race.
  * - `await` waits until V10 holds every touched view at its version; `states` reads every N-th view that is not
  *   deleted, its version and its state without what one version derives (`id`, V10's `kind`), for `driver compare`.
+ *   Both fail on a view the host does not show, and print what it answered: absent, deleted, or a read that failed
+ *   (`unread`), which says nothing of the view ([ViewState]).
  *   9.x is read from its snapshots, the only state its view store serves. 9.x saves one after each command and
  *   acknowledges the command's state event whether the save succeeds or not, so a save that fails (a MongoDB
  *   connection reset, say) is dropped, and the view's snapshot stays at the version before until its next command:
@@ -286,14 +288,20 @@ class ViewsDriver(private val args: List<String>, private val concurrency: Int) 
         val started = System.nanoTime()
         val deadline = started + (options["timeout"]?.toLong() ?: DEFAULT_AWAIT_SECONDS) * NANOS_PER_SECOND
         var waiting = touched
+        var read = emptyMap<String, ViewState>()
         while (waiting.isNotEmpty() && System.nanoTime() < deadline) {
-            val states = endpoints.states(waiting.map { it.ref })
-            waiting = waiting.filter { (states[it.ref.id]?.first ?: 0) < it.version }
+            read = endpoints.readStates(waiting.map { it.ref })
+            waiting = waiting.filterNot { view -> read[view.ref.id].let { it is ViewState.Present && it.version >= view.version } }
             if (waiting.isNotEmpty()) Thread.sleep(POLL_MILLIS)
         }
         val millis = (System.nanoTime() - started) / NANOS_PER_MILLI
+        waiting.take(MAX_PRINTED).forEach { view ->
+            System.err.println("BEHIND view ${view.ref.id}, booked at v${view.version}: ${read[view.ref.id]}")
+        }
+        val unread = waiting.count { read[it.ref.id] is ViewState.ReadFailure }
         println(
-            """{"command":"views-await","views":${touched.size},"behind":${waiting.size},"caughtUpMillis":$millis}"""
+            """{"command":"views-await","views":${touched.size},"behind":${waiting.size},"unread":$unread,""" +
+                """"caughtUpMillis":$millis}"""
         )
         return if (waiting.isEmpty()) OK else FAILED
     }
@@ -302,47 +310,58 @@ class ViewsDriver(private val args: List<String>, private val concurrency: Int) 
         val endpoints = ViewEndpoints.of(required("version"), required("base"))
         val every = options["sample"]?.toInt() ?: 1
         val views = book().filter { !it.deleted }.filterIndexed { index, _ -> index % every == 0 }
-        val states = endpoints.states(views.map { it.ref }).toMutableMap()
-        val stale = if (endpoints is ViewEndpoints.NineX) landed(endpoints, views, states) else emptyList()
-        stale.forEach { view ->
+        val read = endpoints.readStates(views.map { it.ref }).toMutableMap()
+        val stale = if (endpoints is ViewEndpoints.NineX) landed(endpoints, views, read) else emptyList()
+        stale.forEach { (view, held) ->
             println(
-                "STALE view ${view.ref.id}: 9.x's snapshot is at v${states.getValue(view.ref.id).first}, below its " +
+                "STALE view ${view.ref.id}: 9.x's snapshot is at v${held.version}, below its " +
                     "booked v${view.version}: 9.x dropped that snapshot save, and compare leaves the view out.",
             )
         }
-        val staleIds = stale.mapTo(HashSet()) { it.ref.id }
+        val staleIds = stale.mapTo(HashSet()) { (view, _) -> view.ref.id }
         val out = Endpoints.MAPPER.createObjectNode()
-        states.toSortedMap().filterKeys { it !in staleIds }.forEach { (id, versioned) ->
-            out.set(id, normalized(versioned.second).put("version", versioned.first))
+        val missing = sortedMapOf<String, ViewState>()
+        read.toSortedMap().filterKeys { it !in staleIds }.forEach { (id, held) ->
+            if (held is ViewState.Present) {
+                out.set(id, normalized(held.state).put("version", held.version))
+            } else {
+                missing[id] = held
+            }
         }
         if (stale.isNotEmpty()) {
             val listed = out.putObject(Endpoints.STALE)
-            stale.forEach { view ->
-                listed.putObject(
-                    view.ref.id
-                ).put("snapshot", states.getValue(view.ref.id).first).put("booked", view.version)
+            stale.forEach { (view, held) ->
+                listed.putObject(view.ref.id).put("snapshot", held.version).put("booked", view.version)
             }
         }
         File(required("out")).writeText(Endpoints.MAPPER.writeValueAsString(out))
-        println("""{"command":"views-states","sampled":${views.size},"read":${states.size},"stale":${stale.size}}""")
-        return if (states.size == views.size) OK else FAILED
+        // The book says that each is there: one that is absent or deleted is lost, one not read is not known.
+        missing.entries.take(MAX_PRINTED).forEach { (id, held) -> System.err.println("MISSING view $id: $held") }
+        val unread = missing.values.count { it is ViewState.ReadFailure }
+        println(
+            """{"command":"views-states","sampled":${views.size},"read":${views.size - missing.size},""" +
+                """"unread":$unread,"stale":${stale.size}}"""
+        )
+        return if (missing.isEmpty()) OK else FAILED
     }
 
     /**
-     * Reads again, for up to [STALE_WAIT_SECONDS], each of [views] whose 9.x snapshot in [states] is older than its
-     * booked version, putting what it reads into [states]; the views whose snapshot is still older.
+     * Reads again, for up to [STALE_WAIT_SECONDS], each of [views] whose 9.x snapshot in [read] is older than its
+     * booked version, putting what it reads into [read]; the views whose snapshot is still older, each with it.
      */
     private fun landed(
         endpoints: ViewEndpoints,
         views: List<BookedView>,
-        states: MutableMap<String, Pair<Int, JsonNode>>,
-    ): List<BookedView> {
-        fun behind() = views.filter { view -> states[view.ref.id]?.let { it.first < view.version } == true }
+        read: MutableMap<String, ViewState>,
+    ): List<Pair<BookedView, ViewState.Present>> {
+        fun behind() = views.mapNotNull { view ->
+            (read[view.ref.id] as? ViewState.Present)?.takeIf { it.version < view.version }?.let { view to it }
+        }
         val deadline = System.nanoTime() + STALE_WAIT_SECONDS * NANOS_PER_SECOND
         var stale = behind()
         while (stale.isNotEmpty() && System.nanoTime() < deadline) {
             Thread.sleep(STALE_POLL_MILLIS)
-            states += endpoints.states(stale.map { it.ref })
+            read += endpoints.readStates(stale.map { (view, _) -> view.ref })
             stale = behind()
         }
         return stale

@@ -53,29 +53,88 @@ npm_packages() {
   done
 }
 
+# The server images a release publishes, read from its tag's release-published.mjs (IMAGES), so an upgrade drill checks
+# the images that release actually published; PLATFORM_IMAGES for a release from before that script.
+platform_images() {
+  local version=$1 tag script=.github/scripts/release-published.mjs images
+  tag=$(ref "$version")
+  git -C "$root" rev-parse --verify --quiet "refs/tags/$tag^{commit}" >/dev/null 2>&1 || fetch "$version" ||
+    fail "no tag $tag to read the images of $version from" || exit 1
+  if ! git -C "$root" cat-file -e "$tag:$script" 2>/dev/null; then
+    printf '%s\n' "${PLATFORM_IMAGES[@]}"
+    return
+  fi
+  images=$(git -C "$root" show "$tag:$script" | tr '\n' ' ' |
+    sed -n 's/.*export const IMAGES = \[\([^]]*\)\].*/\1/p' |
+    tr ',' '\n' | tr -d " '\"" | grep .) || true
+  [ -n "$images" ] || fail "no IMAGES in $tag:$script" || exit 1
+  printf '%s\n' "$images"
+}
+
+# A header of the last manifest read, without the parameters a media type may have; nothing when it has none.
+manifest_header() {
+  [ -f "$evidence/artifacts/headers.tmp" ] || return 0
+  tr -d '\r' <"$evidence/artifacts/headers.tmp" |
+    awk -v name="$1:" 'tolower($1) == name { value = $2 } END { sub(/;.*/, "", value); print value }'
+}
+
+# Whether the manifest read into the file [json] is an index of linux/amd64 and linux/arm64, and of no other platform
+# of linux; else why not, in one line. The registry's content type and the manifest's own mediaType each have to name
+# an index, but for a content type that says only that it is JSON or bytes. A manifest neither names a type of is taken
+# by what it holds: a single platform's holds no manifests.
+index_problem() {
+  local json=$1 type platforms
+  for type in "$(manifest_header content-type)" "$(jq -r '.mediaType? // empty' "$json" 2>/dev/null)"; do
+    case "$type" in
+      application/vnd.oci.image.index.v1+json | application/vnd.docker.distribution.manifest.list.v2+json) ;;
+      "" | application/json | application/octet-stream | text/plain) ;;
+      *) echo "no index of several platforms, but $type" && return ;;
+    esac
+  done
+  platforms=$(jq -r '.manifests | if type == "array" then . else error("no manifests") end
+    | [.[] | select(.platform.os == "linux") | .platform.architecture] | unique | join(",")' "$json" 2>/dev/null) ||
+    { echo "no index: it lists no manifests" && return; }
+  [ "$platforms" = "amd64,arm64" ] || echo "not of linux/amd64 and linux/arm64, but of [$platforms]"
+}
+
+# A top-level field of a Chart.yaml as it is written, less the quotes around it; fails unless the file has it once.
+chart_field() {
+  local file=$1 field=$2 value
+  value=$(tr -d '\r' <"$file" | awk -v key="$field:" '
+    index($0, key) == 1 { count++; value = substr($0, length(key) + 1) }
+    END { gsub(/^[ \t]+|[ \t]+$/, "", value); print value; exit count != 1 }') || return 1
+  case "$value" in
+    \"*\") value=${value#\"}; value=${value%\"} ;;
+    \'*\') value=${value#\'}; value=${value%\'} ;;
+  esac
+  printf '%s\n' "$value"
+}
+
 artifacts() {
-  local version=$1 entry image registries charts digest digests platforms chart pom package encoded ok=0
-  local packages=()
+  local version=$1 entry image registries charts digest digests problem chart field value pom package encoded ok=0
+  local packages=() images=()
   is_local "$version" && fail "nothing is published for $version: build builds its images and packages its chart"
   mkdir -p "$evidence/artifacts"
-  for image in "${PLATFORM_IMAGES[@]}"; do
+  lines images platform_images "$version" || return 1
+  for image in "${images[@]}"; do
     digests=()
     for entry in "${REGISTRIES[@]}"; do
       registries=${entry%%|*}
+      # The headers are this read's, not the one's before.
+      rm -f "$evidence/artifacts/headers.tmp"
       if ! manifest "$registries" "$image" "$version" >"$evidence/artifacts/$image.json"; then
         log "missing: $registries/$image:$version"
         ok=1
         continue
       fi
-      digest=$(grep -i '^docker-content-digest:' "$evidence/artifacts/headers.tmp" | tr -d '\r' | awk '{print $2}')
-      platforms=$(jq -r '[.manifests[]? | select(.platform.os == "linux") | .platform.architecture] | sort | join(",")' \
-        "$evidence/artifacts/$image.json")
-      log "$registries/$image:$version $digest [$platforms]"
-      [ "$platforms" = "amd64,arm64" ] || { log "not amd64 and arm64: $registries/$image"; ok=1; }
-      digests+=("$digest")
+      digest=$(manifest_header docker-content-digest)
+      problem=$(index_problem "$evidence/artifacts/$image.json")
+      log "$registries/$image:$version ${digest:-without a digest}${problem:+: $problem}"
+      [ -z "$problem" ] || ok=1
+      if [ -n "$digest" ]; then digests+=("$digest"); else ok=1; fi
     done
     # Bash 3.2 (macOS's) takes an empty array for an unset one: ${a[@]+...} expands it only when it has elements.
-    [ "$(printf '%s\n' ${digests[@]+"${digests[@]}"} | sort -u | wc -l | tr -d ' ')" = 1 ] ||
+    [ "$(printf '%s\n' ${digests[@]+"${digests[@]}"} | sort -u | grep -c .)" = 1 ] ||
       { log "the registries differ for $image: ${digests[*]-none}"; ok=1; }
   done
   mkdir -p "$evidence/artifacts/charts"
@@ -88,10 +147,11 @@ artifacts() {
     rm -rf "$chart"
     mkdir -p "$chart"
     if helm pull "$charts/wow-service" --version "$version" --untar --untardir "$chart" >/dev/null; then
-      log "chart $charts/wow-service $version: $(grep -E '^(version|appVersion):' "$chart/wow-service/Chart.yaml" | tr '\n' ' ')"
-      grep -qx "version: $version" "$chart/wow-service/Chart.yaml" &&
-        grep -Eqx "appVersion: \"?$version\"?" "$chart/wow-service/Chart.yaml" ||
-        { log "the chart's version is not $version"; ok=1; }
+      for field in version appVersion; do
+        value=$(chart_field "$chart/wow-service/Chart.yaml" "$field") || value="given not once"
+        log "chart $charts/wow-service $version: $field $value"
+        [ "$value" = "$version" ] || { log "the chart's $field is not $version"; ok=1; }
+      done
     else
       log "missing: $charts/wow-service $version"
       ok=1
@@ -105,7 +165,7 @@ artifacts() {
       ok=1
     fi
   done
-  lines packages npm_packages "$version"
+  lines packages npm_packages "$version" || return 1
   for package in "${packages[@]}"; do
     encoded=${package/\//%2f}
     if curl -fsS --retry 5 --retry-delay 2 -o /dev/null "https://registry.npmjs.org/$encoded/$version"; then
@@ -211,7 +271,7 @@ build() {
   done
   "$src/gradlew" -p "$src" --quiet "${tasks[@]}"
   if is_local "$version"; then
-    platform_images "$version" "$src"
+    local_images "$version" "$src"
     local_chart "$version" "$src"
   fi
   load "$version"
@@ -219,7 +279,7 @@ build() {
 
 # A commit's images of the platform's three, as image-deploy.yml builds a release's: the console a server serves from
 # its distribution's ui/, the server's installDist, then the image from its folder, for this machine's platform alone.
-platform_images() {
+local_images() {
   local version=$1 src=$2 tag name entry project module
   tag=$(label "$version")
   (cd "$src" && pnpm install --frozen-lockfile --silent &&
@@ -260,11 +320,11 @@ service() {
 
 # The lines a command prints, into the array named [into], one element each (Bash 3.2 has no mapfile). The command runs
 # in a command substitution, where errexit is off: it stops the caller only by exiting non-zero (a fail there is
-# followed by `|| exit 1`), and then the assignment's status does.
+# followed by `|| exit 1`), and then this one's status does.
 lines() {
   local into=$1 out line
   shift
-  out=$("$@")
+  out=$("$@") || return
   eval "$into=()"
   while IFS= read -r line; do eval "$into+=(\"\$line\")"; done <<<"$out"
 }
@@ -399,52 +459,122 @@ quiesce() {
 
 # Every subscription of every service caught up, as Operate › Upgrades' step 2 reads it: for each partition
 # wow.subscription.backlog 0 and wow.subscription.progress 1, and wow.subscription.parked.aggregates 0, over the last
-# minute, from Prometheus. Waits at most [bound] seconds; each read is logged.
+# minute, from Prometheus. What is not reported has not caught up (not_caught_up). Waits at most [bound] seconds; each
+# read is logged. Its settings:
+#   CAUGHT_UP_SERVICES       the services that must report, by service_name: every one of SERVICES
+#   CAUGHT_UP_SUBSCRIPTIONS  the subscriptions that must, as <service>/<subscription>: those any metric names
+#   CAUGHT_UP_PARTITIONS     the partitions each must report, from 0 on: 64, the log's and the topics'
+#   CAUGHT_UP_CONNECT_WAIT, CAUGHT_UP_POLL_INTERVAL  the seconds before the first read (3) and between two (15)
 caught_up() {
-  local bound=$1 forward deadline backlog progress parked series status=1
+  local bound=$1 forward deadline services=${CAUGHT_UP_SERVICES:-} entry behind="nothing was read" status=1
+  if [ -z "$services" ]; then
+    for entry in "${SERVICES[@]}"; do services="$services ${entry%%|*}-service"; done
+  fi
   "$kubectl" --context "kind-$cluster" -n "$namespace" port-forward service/prometheus 19090:9090 >/dev/null 2>&1 &
   forward=$!
-  sleep 3
+  sleep "${CAUGHT_UP_CONNECT_WAIT:-3}"
   deadline=$(($(date +%s) + bound))
   while [ "$(date +%s)" -lt "$deadline" ]; do
-    series=$(prom 'count({__name__=~"wow_subscription_backlog(_ratio)?"})')
-    backlog=$(prom 'max(max_over_time({__name__=~"wow_subscription_backlog(_ratio)?"}[1m]))')
-    progress=$(prom 'min(min_over_time({__name__=~"wow_subscription_progress(_ratio)?"}[1m]))')
-    parked=$(prom 'max(max_over_time({__name__=~"wow_subscription_parked_aggregates(_ratio)?"}[1m]))')
-    log "caught up? partitions $series, backlog at most $backlog, progress at least $progress, parked at most $parked"
-    if [ "${series:-0}" -gt 0 ] && [ "$backlog" = 0 ] && [ "$progress" = 1 ] && [ "$parked" = 0 ]; then
+    behind=$(not_caught_up "$services" 2>&1) || behind="Prometheus gave no answer to go by: $behind"
+    if [ -z "$behind" ]; then
       status=0
       break
     fi
-    sleep 15
+    log "not caught up, $(grep -c . <<<"$behind") missing or behind: $(head -5 <<<"$behind" | paste -s -d ';' -)"
+    sleep "${CAUGHT_UP_POLL_INTERVAL:-15}"
   done
   kill "$forward" 2>/dev/null || true
-  [ "$status" = 0 ] || fail "the subscriptions did not catch up within ${bound}s"
-  # Each subscription's last read, for the evidence: the services' own view of the same.
-  log "caught up: every partition's backlog 0 and progress 1, nothing parked"
+  [ "$status" = 0 ] || fail "the subscriptions did not catch up within ${bound}s:"$'\n'"$behind" || return 1
+  log "caught up: every partition of every subscription at backlog 0 and progress 1, nothing parked, of ${services# }"
 }
 
-# One value of a Prometheus instant query, through caught_up's port-forward; empty when it answers none.
-prom() {
-  curl -fsS "http://127.0.0.1:19090/api/v1/query" --data-urlencode "query=$1" |
-    jq -r '.data.result[0].value[1] // empty'
+# What is missing or behind, a line each; nothing once all has caught up. Fails when an answer of Prometheus is not one.
+# A series counts when it was there in the last minute, with its worst value in it. The collector Prometheus reads
+# every node's meters from must have been up; each of [services] and of CAUGHT_UP_SUBSCRIPTIONS must report all three
+# metrics, as must every subscription that reports one of them; and each group (a context's log, a topic) in which a
+# subscription runs must report all its partitions' backlog and progress.
+not_caught_up() {
+  local services=$1 up backlog progress parked
+  up=$(prom_query 'min_over_time(up{job="otel-collector"}[1m])') || return 1
+  backlog=$(prom_query 'max_over_time({__name__=~"wow_subscription_backlog(_ratio)?"}[1m])') || return 1
+  progress=$(prom_query 'min_over_time({__name__=~"wow_subscription_progress(_ratio)?"}[1m])') || return 1
+  parked=$(prom_query 'max_over_time({__name__=~"wow_subscription_parked_aggregates(_ratio)?"}[1m])') || return 1
+  printf '%s\n' "$up" "$backlog" "$progress" "$parked" |
+    jq -rs --arg services "$services" --arg subscriptions "${CAUGHT_UP_SUBSCRIPTIONS:-}" \
+      --argjson partitions "${CAUGHT_UP_PARTITIONS:-64}" '
+      ["backlog", "progress", "parked"] as $metrics
+      | {backlog: 0, progress: 1, parked: 0} as $wanted
+      | def words: [splits("\\s+") | select(. != "")];
+        def series: if .status == "success" and (.data.result | type) == "array" then .data.result[]
+          else error("no result in \(tojson[:200])") end
+          | .value[1] = (.value[1] | tonumber);
+        def subscription: "\(.metric.service_name)/\(.metric.wow_subscription)";
+      if length != 4 then error("\(length) answers to 4 queries") else . end
+      | [.[0] | series] as $up
+      | [range(3) as $n | .[$n + 1] | series + {of: $metrics[$n]}] as $all
+      | ($all | map("\(.of) of \(.metric.service_name)") | unique) as $services_reported
+      | ($all | map("\(.of) of \(subscription)") | unique) as $reported
+      | ($all | map(subscription) + ($subscriptions | words) | unique) as $expected
+      | if $up == [] then "up of the otel-collector target is missing" else empty end,
+        ($up[] | select(.value[1] != 1) | "the otel-collector target \(.metric.instance // "") was down"),
+        ($all[] | select(.metric.service_name == null or .metric.wow_subscription == null)
+          | "a series of \(.of) names no service or no subscription: \(.metric | tojson)"),
+        (([$services | words[] as $service | $metrics[] | "\(.) of \($service)"] - $services_reported)[]
+          | "\(.) is missing"),
+        (([$expected[] as $subscription | $metrics[] | "\(.) of \($subscription)"] - $reported)[]
+          | "\(.) is missing"),
+        ($all | map(select(.of != "parked")) | group_by([subscription, .metric.wow_group])[] | . as $of
+          | $metrics[:2][] as $metric
+          | [range($partitions) | tostring] - [$of[] | select(.of == $metric) | .metric.wow_partition]
+          | select(. != [])
+          | "\($metric) of \($of[0] | subscription) (\($of[0].metric.wow_group // "its group")) is missing in "
+            + "\(length) of \($partitions) partitions, \(.[:5] | join(", "))"),
+        ($all | map(select(.value[1] != $wanted[.of])) | group_by([.of, subscription])[]
+          | "\(.[0].of) of \(.[0] | subscription) is not \($wanted[.[0].of]) in \(length) series, "
+            + "\([.[].value[1]] | "\(min) to \(max)")")'
+}
+
+# The answer of Prometheus to an instant query, through caught_up's port-forward, as it gives it.
+prom_query() {
+  curl -fsS "http://127.0.0.1:19090/api/v1/query" --data-urlencode "query=$1"
 }
 
 # Operate › Upgrades' step 3: every state and receipts topic with fewer partitions than the log's (WOW_LOG_PARTITIONS, 64
-# in deploy/) given that many, nothing being published. Each topic's count is logged before.
+# in deploy/) given that many, nothing being published. Each topic's count is logged as Kafka describes it, after an
+# alter once more: a topic nobody could list, count or alter stops the upgrade.
 topics() {
-  local partitions=64 topic count
-  for topic in $(k exec kafka-0 -- /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:9092 --list | grep -E '^wow\..*\.(state|receipts)$'); do
-    count=$(k exec kafka-0 -- /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:9092 --describe --topic "$topic" |
-      sed -n 's/.*PartitionCount: *\([0-9]*\).*/\1/p' | head -1)
-    if [ "$count" -lt "$partitions" ]; then
-      log "topic $topic: $count partitions, altered to $partitions"
-      k exec kafka-0 -- /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:9092 --alter --topic "$topic" \
-        --partitions "$partitions"
-    else
-      log "topic $topic: $count partitions"
-    fi
+  local partitions=64 listed owned topic count
+  listed=$(kafka_topics --list) || fail "Kafka did not list its topics" || return 1
+  owned=$(grep -E '^wow\..*\.(state|receipts)$' <<<"$listed") ||
+    fail "no state or receipts topic among Kafka's: $(paste -s -d ' ' - <<<"$listed")" || return 1
+  for topic in $owned; do
+    count=$(topic_partitions "$topic") || return 1
+    log "topic $topic: $count partitions"
+    [ "$count" -lt "$partitions" ] || continue
+    kafka_topics --alter --topic "$topic" --partitions "$partitions" ||
+      fail "topic $topic was not altered to $partitions partitions" || return 1
+    count=$(topic_partitions "$topic") || return 1
+    [ "$count" -ge "$partitions" ] ||
+      fail "topic $topic was altered to $partitions partitions, and has $count" || return 1
+    log "topic $topic: altered to $count partitions"
   done
+}
+
+# How many partitions Kafka describes [topic] with; fails when it does not say so exactly once.
+topic_partitions() {
+  local topic=$1 described count
+  described=$(kafka_topics --describe --topic "$topic") || fail "Kafka did not describe the topic $topic" || return 1
+  # The topic's own line: --topic takes a pattern, whose dots match any character.
+  count=$(awk -v topic="$topic" '$1 == "Topic:" && $2 == topic {
+    for (field = 3; field < NF; field++) if ($field == "PartitionCount:") print $(field + 1) }' <<<"$described")
+  [[ $count =~ ^[1-9][0-9]*$ ]] ||
+    fail "Kafka describes the topic $topic without one partition count: $described" || return 1
+  echo "$count"
+}
+
+# kafka-topics.sh on the first broker.
+kafka_topics() {
+  k exec kafka-0 -- /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:9092 "$@"
 }
 
 # CoSec's own step before an upgrade onto 8.0.0-beta.9 ("Check the stored patterns first"): the new version's

@@ -1,0 +1,558 @@
+#!/usr/bin/env bash
+#
+# Copyright [2021-present] [ahoo wang <ahoowang@qq.com> (https://github.com/Ahoo-Wang)].
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#      http://www.apache.org/licenses/LICENSE-2.0
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+#
+# What the drill's own checks refuse and what they pass, without a cluster and without a network: common.sh, release.sh
+# and verdict.sh sourced as drill.sh sources them, with the tools they call replaced. Run by the scripts' tests
+# (.github/scripts/release-published.test.mjs), or by hand: test/rc-drill/lib/rc-drill.test.sh
+set -uo pipefail
+
+lib=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+# macOS's mktemp takes TMPDIR only from a template.
+tmp=$(mktemp -d "${TMPDIR:-/tmp}/rc-drill.XXXXXX") || exit 1
+trap 'rm -rf "$tmp"' EXIT
+
+# Runs each case in a process of its own, whose stubs and files no other sees, all at once; `wrong` ends a case.
+run_cases() {
+  local name pid pids=() failed=0
+  for name in "$@"; do
+    ("$name") >"$tmp/$name.log" 2>&1 &
+    pids+=("$!")
+  done
+  for name in "$@"; do
+    pid=${pids[0]}
+    pids=(${pids[@]+"${pids[@]:1}"})
+    if wait "$pid"; then echo "PASS: $name"; else echo "FAIL: $name" && cat "$tmp/$name.log" && failed=$((failed + 1)); fi
+  done
+  [ "$failed" = 0 ] || wrong "$failed of the drill's cases failed"
+}
+
+wrong() {
+  echo "$*" >&2
+  exit 1
+}
+
+# The drill's settings and functions, with evidence of this case's own.
+drill() {
+  here=$(cd "$lib/.." && pwd)
+  root=$(cd "$here/../.." && pwd)
+  DRILL_EVIDENCE="$tmp/${FUNCNAME[1]}"
+  local part
+  for part in "$here/versions.env" "$lib/common.sh" "$lib/release.sh" "$lib/verdict.sh"; do
+    # shellcheck source=/dev/null
+    source "$part"
+  done
+  # common.sh's is for the background jobs of a whole drill.
+  trap - EXIT
+  mkdir -p "$evidence/artifacts"
+}
+
+# Runs a function as drill.sh runs its commands, errexit on: what it printed in $said, how it ended in $status.
+attempt() {
+  said=$( (
+    set -euo pipefail
+    "$@"
+  ) 2>&1)
+  status=$?
+}
+
+passes() {
+  attempt "$@"
+  [ "$status" = 0 ] || wrong "$what: $* did not pass ($status): $said"
+}
+
+# refused WHY COMMAND…: the command fails, and says WHY.
+refused() {
+  local why=$1
+  shift
+  attempt "$@"
+  [ "$status" != 0 ] || wrong "$what: $* passed: $said"
+  [[ $said == *"$why"* ]] || wrong "$what: $* did not say '$why': $said"
+}
+
+# The load of a case, in place of the cluster test: its first answered order after a moment, its end at the stop file.
+load_until_stopped() {
+  sleep 0.3
+  mkdir -p "$evidence/e2e/$2"
+  echo fresh >"$evidence/e2e/$2/load.new"
+  mv "$evidence/e2e/$2/load.new" "$evidence/e2e/$2/load.started"
+  while [ ! -f "$evidence/e2e/$2.stop" ]; do sleep 0.05; done
+}
+
+under_load_waits_for_its_own_load() {
+  drill
+  e2e() { load_until_stopped "$@"; }
+  checked() { cat "$evidence/e2e/fault/load.started" >>"$evidence/operation" && return "$1"; }
+
+  what="a first run"
+  passes under_load fault PT60S 0
+  what="a run after it, whose marker and stop file are still there"
+  echo stale >"$evidence/e2e/fault/load.started"
+  [ -f "$evidence/e2e/fault.stop" ] || wrong "the run before left no stop file"
+  passes under_load fault PT60S 0
+  [ "$(paste -s -d ' ' - <"$evidence/operation")" = "fresh fresh" ] ||
+    wrong "an operation started before its load's first order: $(cat "$evidence/operation")"
+
+  what="an operation that fails"
+  attempt under_load fault PT60S 7
+  [ "$status" = 7 ] || wrong "$what: ended $status, not 7"
+}
+
+under_load_refuses_a_load_that_ends_early() {
+  drill
+  checked() { touch "$evidence/operation"; }
+  local ended started
+  mkdir -p "$evidence/e2e/fault"
+  for ended in 0 7; do
+    what="a load that ends with $ended before its first order"
+    echo stale >"$evidence/e2e/fault/load.started"
+    e2e() { return "$ended"; }
+    started=$SECONDS
+    refused "the load of fault ended ($ended) before its first answered order" under_load fault PT60S
+    [ $((SECONDS - started)) -lt 30 ] || wrong "$what: refused only after $((SECONDS - started)) s"
+  done
+  [ ! -f "$evidence/operation" ] || wrong "an operation ran without a load"
+}
+
+# The answers of Prometheus when each subscription of <service>|<group>|<subscription> on the standard input has caught
+# up in [partitions] partitions: an object of the four, by what each is.
+all_caught_up() {
+  jq -Rnc --argjson partitions "$1" '
+    [inputs | split("|") | {service_name: .[0], wow_group: .[1], wow_subscription: .[2]}] as $subscriptions
+    | def answer($value): {status: "success", data: {resultType: "vector",
+        result: map({metric: ., value: [1767139200, $value]})}};
+      def each_partition: $subscriptions | map(. + {wow_partition: (range($partitions) | tostring)});
+    {up: ([{job: "otel-collector", instance: "otel-collector:8889"}] | answer("1")),
+      backlog: (each_partition | answer("0")), progress: (each_partition | answer("1")),
+      parked: ($subscriptions | answer("0"))}'
+}
+
+# Prometheus answers with what $answers holds, each query with its own.
+prometheus_answers() {
+  prom_query() {
+    case "$1" in
+      *'up{job="otel-collector"}'*) jq -c .up "$answers" ;;
+      *wow_subscription_backlog*) jq -c .backlog "$answers" ;;
+      *wow_subscription_progress*) jq -c .progress "$answers" ;;
+      *wow_subscription_parked_aggregates*) jq -c .parked "$answers" ;;
+      *) return 1 ;;
+    esac
+  }
+}
+
+SUBSCRIPTIONS='eshop-ordering-service|eshop-ordering|snapshot
+eshop-ordering-service|topic:wow.eshop-basket.basket.state|checkout
+eshop-basket-service|eshop-basket|snapshot'
+
+caught_up_needs_every_report() {
+  drill
+  prometheus_answers
+  local answers="$evidence/answers.json" mode why
+  local services="eshop-ordering-service eshop-basket-service"
+  CAUGHT_UP_PARTITIONS=3
+
+  what="all caught up"
+  all_caught_up 3 <<<"$SUBSCRIPTIONS" >"$answers"
+  passes not_caught_up "$services"
+  [ -z "$said" ] || wrong "$what: $said"
+
+  # What Prometheus answers instead (a jq update of the four answers), and what is then said to be missing or behind.
+  while IFS='~' read -r what mode why; do
+    all_caught_up 3 <<<"$SUBSCRIPTIONS" | jq -c "$mode" >"$answers" || wrong "$what: no such change: $mode"
+    passes not_caught_up "$services"
+    [ "$said" = "$why" ] || wrong "$what: said '$said', not '$why'"
+  done <<'MODES'
+no collector~.up.data.result = []~up of the otel-collector target is missing
+a collector down~.up.data.result[0].value[1] = "0"~the otel-collector target otel-collector:8889 was down
+one of two collectors down~.up.data.result += [{metric: {instance: "b"}, value: [1, "0"]}]~the otel-collector target b was down
+a partition without a backlog~del(.backlog.data.result[1])~backlog of eshop-ordering-service/snapshot (eshop-ordering) is missing in 1 of 3 partitions, 1
+a partition without a progress~del(.progress.data.result[5])~progress of eshop-ordering-service/checkout (topic:wow.eshop-basket.basket.state) is missing in 1 of 3 partitions, 2
+a partition that is reported twice, and another not~.backlog.data.result[2].metric.wow_partition = "0"~backlog of eshop-ordering-service/snapshot (eshop-ordering) is missing in 1 of 3 partitions, 2
+a subscription without parked aggregates~del(.parked.data.result[1])~parked of eshop-ordering-service/checkout is missing
+a backlog~.backlog.data.result[8].value[1] = "12"~backlog of eshop-basket-service/snapshot is not 0 in 1 series, 12 to 12
+a backlog another node reports of the same partition~.backlog.data.result += [.backlog.data.result[0] | .metric.k8s_pod_name = "b" | .value[1] = "1"]~backlog of eshop-ordering-service/snapshot is not 0 in 1 series, 1 to 1
+a progress below 1~.progress.data.result[0].value[1] = "0.99999"~progress of eshop-ordering-service/snapshot is not 1 in 1 series, 0.99999 to 0.99999
+parked aggregates~.parked.data.result[2].value[1] = "1"~parked of eshop-basket-service/snapshot is not 0 in 1 series, 1 to 1
+MODES
+
+  # A subscription or a service no longer in one of the metrics, or in none.
+  local metric
+  for metric in backlog progress parked; do
+    what="a subscription without $metric"
+    all_caught_up 3 <<<"$SUBSCRIPTIONS" |
+      jq -c ".$metric.data.result |= map(select(.metric.wow_subscription != \"checkout\"))" >"$answers"
+    passes not_caught_up "$services"
+    [[ $said == "$metric of eshop-ordering-service/checkout is missing"* ]] || wrong "$what: $said"
+    what="a service without $metric"
+    all_caught_up 3 <<<"$SUBSCRIPTIONS" |
+      jq -c ".$metric.data.result |= map(select(.metric.service_name != \"eshop-basket-service\"))" >"$answers"
+    passes not_caught_up "$services"
+    [[ $said == "$metric of eshop-basket-service is missing"* ]] || wrong "$what: $said"
+  done
+  what="a service without any metric"
+  grep ordering-service <<<"$SUBSCRIPTIONS" | all_caught_up 3 >"$answers"
+  passes not_caught_up "$services"
+  [ "$(grep -c '^[a-z]* of eshop-basket-service is missing$' <<<"$said")" = 3 ] || wrong "$what: $said"
+  what="a subscription without any metric, which only its name in CAUGHT_UP_SUBSCRIPTIONS misses"
+  grep snapshot <<<"$SUBSCRIPTIONS" | all_caught_up 3 >"$answers"
+  passes not_caught_up "$services"
+  [ -z "$said" ] || wrong "$what: $said"
+  CAUGHT_UP_SUBSCRIPTIONS="eshop-ordering-service/snapshot eshop-ordering-service/checkout"
+  passes not_caught_up "$services"
+  [ "$(grep -c '^[a-z]* of eshop-ordering-service/checkout is missing$' <<<"$said")" = 3 ] || wrong "$what: $said"
+}
+
+caught_up_refuses_an_answer_that_is_none() {
+  drill
+  local answers="$evidence/answers.json" mode why
+  CAUGHT_UP_PARTITIONS=3
+  prometheus_answers
+  while IFS='~' read -r what mode why; do
+    all_caught_up 3 <<<"$SUBSCRIPTIONS" | jq -c "$mode" >"$answers" || wrong "$what: no such change: $mode"
+    refused "$why" not_caught_up "eshop-ordering-service"
+  done <<'MODES'
+an error~.backlog = {status: "error", error: "bad_data"}~bad_data
+no result~.progress = {status: "success"}~no result in
+a result that is no list~.parked.data.result = {}~no result in
+an answer of another kind~.up = []~jq: error
+a series without a value~del(.backlog.data.result[0].value)~jq: error
+a value that is no number~.progress.data.result[0].value[1] = "one"~jq: error
+MODES
+  all_caught_up 3 <<<"$SUBSCRIPTIONS" >"$answers"
+  what="no answer"
+  prom_query() { echo "curl: (7) Failed to connect" >&2 && return 7; }
+  refused "Failed to connect" not_caught_up "eshop-ordering-service"
+  what="an empty answer"
+  prom_query() { :; }
+  refused "0 answers to 4 queries" not_caught_up "eshop-ordering-service"
+  what="an answer that is no JSON"
+  prom_query() { echo '<html>'; }
+  refused "error" not_caught_up "eshop-ordering-service"
+}
+
+caught_up_waits_within_its_bound() {
+  drill
+  local answers="$evidence/answers.json" entry
+  prometheus_answers
+  kubectl="$evidence/kubectl"
+  printf '#!/bin/sh\nexec sleep 30\n' >"$kubectl"
+  chmod +x "$kubectl"
+  CAUGHT_UP_CONNECT_WAIT=0
+  CAUGHT_UP_POLL_INTERVAL=0
+
+  what="every service of the drill, in the log's 64 partitions"
+  for entry in "${SERVICES[@]}"; do echo "${entry%%|*}-service|log|snapshot"; done >"$evidence/subscriptions"
+  all_caught_up 64 <"$evidence/subscriptions" >"$answers"
+  passes caught_up 60
+
+  what="a subscription that catches up while it waits"
+  jq -c '.backlog.data.result[0].value[1] = "3"' "$answers" >"$evidence/behind.json"
+  local caught="$answers"
+  sleep() {
+    # The pause between two reads: by the next one it has caught up.
+    [ "$1" != 0 ] || answers="$caught"
+  }
+  CAUGHT_UP_CONNECT_WAIT=1
+  answers="$evidence/behind.json"
+  passes caught_up 60
+  [[ $said == *"1 missing or behind: backlog of eshop-catalog-service/snapshot is not 0"*"caught up: "* ]] ||
+    wrong "$what: $said"
+  unset -f sleep
+  CAUGHT_UP_CONNECT_WAIT=0
+
+  what="a service of the drill that never reports"
+  grep -v '^ops-' "$evidence/subscriptions" | all_caught_up 64 >"$answers"
+  refused $'did not catch up within 1s:\nbacklog of ops-service is missing' caught_up 1
+  what="one partition of 64"
+  all_caught_up 63 <"$evidence/subscriptions" >"$answers"
+  refused "is missing in 1 of 64 partitions, 63" caught_up 1
+  what="a Prometheus that does not answer"
+  prom_query() { return 7; }
+  refused "Prometheus gave no answer to go by" caught_up 1
+}
+
+# Kafka's topics as the case has them in $evidence/topics, <topic> <partitions> a line, and as kafka-topics.sh answers
+# of them; each --alter is written to $evidence/altered.
+kafka_answers() {
+  k() {
+    local topic partitions
+    topic=$(sed -n 's/.*--topic \([^ ]*\).*/\1/p' <<<"$*")
+    case "$*" in
+      *--list*) cut -d' ' -f1 "$evidence/topics" ;;
+      *--describe*)
+        # --topic is a pattern of whole names.
+        grep -E "^$topic " "$evidence/topics" | while read -r topic partitions; do
+          printf 'Topic: %s\tTopicId: Zm9v\tPartitionCount: %s\tReplicationFactor: 3\tConfigs: min.insync.replicas=2\n' \
+            "$topic" "$partitions"
+          printf '\tTopic: %s\tPartition: 0\tLeader: 1\tReplicas: 1,2,3\tIsr: 1,2,3\n' "$topic"
+        done
+        ;;
+      *--alter*)
+        partitions=$(sed -n 's/.*--partitions \([0-9]*\).*/\1/p' <<<"$*")
+        echo "$topic $partitions" >>"$evidence/altered"
+        awk -v topic="$topic" -v partitions="$partitions" '{ print $1, ($1 == topic ? partitions : $2) }' \
+          "$evidence/topics" >"$evidence/topics.new"
+        mv "$evidence/topics.new" "$evidence/topics"
+        ;;
+    esac
+  }
+}
+
+topics_are_expanded_and_read_back() {
+  drill
+  kafka_answers
+  what="topics of fewer, as many and more partitions"
+  cat >"$evidence/topics" <<'TOPICS'
+wow.eshop-ordering.commands 16
+wow-eshop-ordering.order.state 8
+wow.eshop-ordering.order.state 16
+wow.eshop-ordering.receipts 64
+wow.eshop-basket.basket.state 128
+other.state 1
+TOPICS
+  passes topics
+  [ "$(cat "$evidence/altered")" = "wow.eshop-ordering.order.state 64" ] || wrong "altered $(cat "$evidence/altered")"
+  [[ $said == *"topic wow.eshop-ordering.order.state: 16 partitions"*"altered to 64 partitions"* ]] || wrong "$said"
+}
+
+topics_stop_at_what_kafka_does_not_do() {
+  drill
+  kafka_answers
+  local ordering="wow.eshop-ordering.order.state" answer
+  answer=$(declare -f k)
+  eval "${answer/#k /kafka }"
+
+  # instead OPTION COMMANDS: one topic of 16 partitions, and COMMANDS in place of what kafka-topics.sh does with OPTION.
+  instead() {
+    eval "k() { case \"\$*\" in *$1*) $2 ;; *) kafka \"\$@\" ;; esac; }"
+    echo "$ordering 16" >"$evidence/topics"
+    rm -f "$evidence/altered"
+  }
+
+  what="topics that cannot be listed"
+  instead --list 'return 1'
+  refused "Kafka did not list its topics" topics
+  what="no topic"
+  instead --list ':'
+  refused "no state or receipts topic" topics
+  what="no state or receipts topic"
+  instead --list 'echo other.topic'
+  refused "no state or receipts topic among Kafka's: other.topic" topics
+  what="a topic that cannot be described"
+  instead --describe 'return 1'
+  refused "Kafka did not describe the topic $ordering" topics
+  local described
+  for described in "" "garbage" "Topic: $ordering PartitionCount: ReplicationFactor: 3" \
+    "Topic: $ordering PartitionCount: 0" "Topic: $ordering PartitionCount: many" "Topic: other.state PartitionCount: 64"; do
+    what="a topic described as '$described'"
+    instead --describe "echo '$described'"
+    refused "without one partition count" topics
+    [ ! -f "$evidence/altered" ] || wrong "$what: altered"
+  done
+  what="an alter that fails"
+  instead --alter 'return 1'
+  refused "$ordering was not altered to 64 partitions" topics
+  what="an alter that changes nothing"
+  instead --alter ':'
+  refused "$ordering was altered to 64 partitions, and has 16" topics
+  what="an alter after which the topic cannot be described"
+  # shellcheck disable=SC2016 # expanded as Kafka answers
+  instead --describe '[ ! -f "$evidence/altered" ] && kafka "$@"'
+  refused "Kafka did not describe the topic $ordering" topics
+  [ -f "$evidence/altered" ] || wrong "$what: not altered"
+}
+
+INDEX=application/vnd.oci.image.index.v1+json
+SINGLE=application/vnd.oci.image.manifest.v1+json
+
+# The body of a manifest: of the media type $1 (none when empty), with the platforms that follow.
+manifest_of() {
+  local type=$1
+  shift
+  jq -nc --arg type "$type" '{schemaVersion: 2, manifests: [$ARGS.positional[] | split("/") | {platform: {os: .[0], architecture: .[1]}}]}
+    + if $type == "" then {} else {mediaType: $type} end' --args "$@"
+}
+
+# A registry's answer: the content type and the digest it names, neither when empty, and the body.
+registry_answers() {
+  {
+    printf 'HTTP/2 200 \r\n'
+    [ -z "$1" ] || printf 'Content-Type: %s\r\n' "$1"
+    [ -z "$2" ] || printf 'Docker-Content-Digest: %s\r\n' "$2"
+    printf '\r\n'
+  } >"$evidence/artifacts/headers.tmp"
+  printf '%s\n' "$3"
+}
+
+# The Chart.yaml of a release, as `helm package` writes it.
+published_chart() { chart_yaml=$'name: wow-service\nversion: '"$1"$'\nappVersion: '"$1"$'\n'; }
+
+# A release whose chart, POMs and packages are there: its images are what the case has the registries answer.
+published_release() {
+  curl() { :; }
+  npm_packages() { echo "@ahoo-wang/wow-client"; }
+  published_chart "$1"
+  # Pulls into the folder its last argument names.
+  helm() {
+    mkdir -p "${!#}/wow-service"
+    printf '%s' "$chart_yaml" >"${!#}/wow-service/Chart.yaml"
+  }
+  whole=$(manifest_of "$INDEX" linux/amd64 linux/arm64 unknown/unknown)
+  manifest() { registry_answers "$INDEX" sha256:aaa "$whole"; }
+}
+
+artifacts_need_an_index_of_both_platforms() {
+  drill
+  published_release 10.0.0
+  platform_images() { echo wow-analytics-insights-server; }
+  what="one index on every registry"
+  passes artifacts 10.0.0
+
+  # One registry's answer in place of the others': $odd, evaluated.
+  local odd
+  manifest() {
+    if [[ $1 == ghcr.io/* ]]; then eval "$odd"; else registry_answers "$INDEX" sha256:aaa "$whole"; fi
+  }
+  local list=application/vnd.docker.distribution.manifest.list.v2+json
+  while IFS='~' read -r what odd; do
+    passes artifacts 10.0.0
+  done <<MODES
+a Docker manifest list~registry_answers $list sha256:aaa "\$(manifest_of $list linux/arm64 linux/amd64)"
+a content type with a parameter~registry_answers "$INDEX; charset=utf-8" sha256:aaa "\$whole"
+a content type of any JSON, the body naming the index~registry_answers application/json sha256:aaa "\$whole"
+no content type, the body naming the index~registry_answers "" sha256:aaa "\$whole"
+no type anywhere, the body being an index~registry_answers "" sha256:aaa "\$(manifest_of "" linux/amd64 linux/arm64)"
+MODES
+  local why
+  while IFS='~' read -r what odd why; do
+    refused "$why" artifacts 10.0.0
+  done <<MODES
+an image one registry lacks~return 22~missing: ghcr.io/ahoo-wang/wow-analytics-insights-server:10.0.0
+a single platform's manifest by its content type~registry_answers $SINGLE sha256:aaa "\$(manifest_of "" linux/amd64 linux/arm64)"~no index of several platforms, but $SINGLE
+a single platform's manifest by its own type~registry_answers application/json sha256:aaa "\$(manifest_of $SINGLE linux/amd64 linux/arm64)"~no index of several platforms, but $SINGLE
+a single platform's manifest called an index~registry_answers $INDEX sha256:aaa "\$(manifest_of $SINGLE linux/amd64 linux/arm64)"~no index of several platforms, but $SINGLE
+a Docker manifest of one platform~registry_answers application/vnd.docker.distribution.manifest.v2+json sha256:aaa "\$whole"~but application/vnd.docker.distribution.manifest.v2+json
+an index without arm64~registry_answers $INDEX sha256:aaa "\$(manifest_of $INDEX linux/amd64 unknown/unknown)"~not of linux/amd64 and linux/arm64, but of [amd64]
+an index without amd64~registry_answers $INDEX sha256:aaa "\$(manifest_of $INDEX linux/arm64)"~but of [arm64]
+an index of nothing~registry_answers $INDEX sha256:aaa "\$(manifest_of $INDEX)"~but of []
+no manifests~registry_answers $INDEX sha256:aaa '{}'~no index: it lists no manifests
+manifests that are no list~registry_answers $INDEX sha256:aaa '{"manifests":{"a":{"platform":{"os":"linux","architecture":"amd64"}}}}'~no index: it lists no manifests
+a body that is no JSON~registry_answers $INDEX sha256:aaa '<html>'~no index: it lists no manifests
+no digest~registry_answers $INDEX "" "\$whole"~wow-analytics-insights-server:10.0.0 without a digest
+no headers, the ones of the read before being another's~echo "\$whole"~wow-analytics-insights-server:10.0.0 without a digest
+another digest~registry_answers $INDEX sha256:bbb "\$whole"~the registries differ for wow-analytics-insights-server: sha256:aaa sha256:bbb sha256:aaa
+MODES
+  what="no digest on any registry"
+  manifest() { registry_answers "$INDEX" "" "$whole"; }
+  refused "the registries differ for wow-analytics-insights-server: none" artifacts 10.0.0
+}
+
+artifacts_check_the_images_of_the_release() {
+  drill
+  local source=$root script=.github/scripts/release-published.mjs
+  # A repository with a release from before the script that lists the images, one that published four, one that
+  # publishes what this source does, and one whose list cannot be read.
+  root="$evidence/repository"
+  release() {
+    git -C "$root" add -A &&
+      git -C "$root" -c user.name=drill -c user.email=drill@example.com -c commit.gpgsign=false commit -q --allow-empty -m "$1" &&
+      git -C "$root" tag --no-sign "v$1"
+  }
+  mkdir -p "$root/.github/scripts"
+  git -C "$root" init -q && release 10.0.0-rc.1 || wrong "no repository"
+  grep -v "^  'wow-analytics-insights-server',$" "$source/$script" >"$root/$script"
+  release 10.0.0-rc.2 || wrong "no second release"
+  cp "$source/$script" "$root/$script"
+  release 10.0.0-rc.3 || wrong "no third release"
+  echo "export const IMAGES = images();" >"$root/$script"
+  release 10.0.0-rc.4 || wrong "no fourth release"
+
+  local five="wow-ops-server wow-view-store-server wow-analytics-catalog-server wow-analytics-insights-server wow-migrate-data"
+  local version images
+  while IFS='|' read -r what version images; do
+    passes platform_images "$version"
+    [ "$(paste -s -d ' ' - <<<"$said")" = "$images" ] || wrong "$what: $said"
+  done <<IMAGES
+a release from before the list|10.0.0-rc.1|$five
+a release of four images|10.0.0-rc.2|${five/wow-analytics-insights-server /}
+a release of all five|10.0.0-rc.3|$five
+IMAGES
+  what="a release whose list cannot be read"
+  refused "no IMAGES in v10.0.0-rc.4:$script" platform_images 10.0.0-rc.4
+  published_release 10.0.0-rc.4
+  refused "no IMAGES in v10.0.0-rc.4:$script" artifacts 10.0.0-rc.4
+  what="a release without a tag"
+  refused "no tag v10.0.0-rc.9" platform_images 10.0.0-rc.9
+
+  # The registries hold every image but the insights server's.
+  manifest() {
+    [ "$2" != wow-analytics-insights-server ] || return 22
+    registry_answers "$INDEX" sha256:aaa "$whole"
+  }
+  for version in 10.0.0-rc.1 10.0.0-rc.3; do
+    what="$version without the fifth image"
+    published_chart "$version"
+    refused "missing: docker.io/ahoowang/wow-analytics-insights-server:$version" artifacts "$version"
+  done
+  what="the four images of a release that published four"
+  published_chart 10.0.0-rc.2
+  passes artifacts 10.0.0-rc.2
+}
+
+artifacts_compare_the_charts_versions_as_text() {
+  drill
+  published_release 10.0.0
+  platform_images() { echo wow-ops-server; }
+  local version why
+  # The version asked for, and the Chart.yaml pulled for it.
+  while IFS='~' read -r what version chart_yaml; do
+    chart_yaml=$(printf '%b_' "$chart_yaml")
+    chart_yaml=${chart_yaml%_}
+    passes artifacts "$version"
+  done <<'CHARTS'
+a stable version~10.0.0~version: 10.0.0\nappVersion: 10.0.0\n
+a pre-release~10.0.0-rc.38~version: 10.0.0-rc.38\nappVersion: "10.0.0-rc.38"\n
+single quotes~10.0.0~version: '10.0.0'\nappVersion: '10.0.0'\n
+double quotes, carriage returns and no last line end~10.0.0~appVersion: "10.0.0"\r\nversion:  "10.0.0" \r
+a dependency's version besides~10.0.0~version: 10.0.0\ndependencies:\n  - name: a\n    version: 1.0.0\nappVersion: 10.0.0\n
+CHARTS
+  while IFS='~' read -r what version chart_yaml why; do
+    chart_yaml=$(printf '%b_' "$chart_yaml")
+    chart_yaml=${chart_yaml%_}
+    refused "the chart's $why is not $version" artifacts "$version"
+  done <<'CHARTS'
+other characters where the version has dots~10.0.0~version: 10x0y0\nappVersion: 10.0.0\n~version
+the same in the appVersion~10.0.0~version: 10.0.0\nappVersion: "10x0y0"\n~appVersion
+another character in a pre-release~10.0.0-rc.38~version: 10.0.0-rcX38\nappVersion: 10.0.0-rc.38\n~version
+the same in the pre-release's appVersion~10.0.0-rc.38~version: 10.0.0-rc.38\nappVersion: 10.0.0-rcX38\n~appVersion
+a longer version~10.0.0-rc.3~version: 10.0.0-rc.38\nappVersion: 10.0.0-rc.3\n~version
+quotes that do not match~10.0.0~version: "10.0.0'\nappVersion: 10.0.0\n~version
+no version but a dependency's~10.0.0~dependencies:\n  - name: a\n    version: 10.0.0\nappVersion: 10.0.0\n~version
+no appVersion~10.0.0~version: 10.0.0\n~appVersion
+two versions~10.0.0~version: 9.0.0\nversion: 10.0.0\nappVersion: 10.0.0\n~version
+the same appVersion twice~10.0.0~version: 10.0.0\nappVersion: 10.0.0\nappVersion: 10.0.0\n~appVersion
+CHARTS
+}
+
+CASES=(
+  under_load_waits_for_its_own_load
+  under_load_refuses_a_load_that_ends_early
+  caught_up_needs_every_report
+  caught_up_refuses_an_answer_that_is_none
+  caught_up_waits_within_its_bound
+  topics_are_expanded_and_read_back
+  topics_stop_at_what_kafka_does_not_do
+  artifacts_need_an_index_of_both_platforms
+  artifacts_check_the_images_of_the_release
+  artifacts_compare_the_charts_versions_as_text
+)
+run_cases "${CASES[@]}"

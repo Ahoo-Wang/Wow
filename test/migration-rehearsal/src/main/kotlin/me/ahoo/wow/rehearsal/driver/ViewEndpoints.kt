@@ -13,6 +13,7 @@
 
 package me.ahoo.wow.rehearsal.driver
 
+import tools.jackson.core.JacksonException
 import tools.jackson.databind.JsonNode
 import tools.jackson.databind.node.ObjectNode
 import java.net.URI
@@ -25,6 +26,21 @@ import java.time.Duration
 
 /** A view of the rehearsal: its id, its tenant and its owner (`(shared)` for a shared one), as both versions address it. */
 data class ViewRef(val id: String, val tenant: String, val owner: String)
+
+/** What one read of a view's state says of it. Only [Absent] says that the view is not there. */
+sealed interface ViewState {
+    /** The view is at [version], with [state]. */
+    data class Present(val version: Int, val state: JsonNode) : ViewState
+
+    /** The view was deleted: its history is there, up to [version]. */
+    data class Deleted(val version: Int) : ViewState
+
+    /** The host answered that it has no such view. */
+    data object Absent : ViewState
+
+    /** The read failed with [status], or answered a body that holds no state: whether the view is there is not known. */
+    data class ReadFailure(val status: Int, val detail: String) : ViewState
+}
 
 /**
  * One version's routes for the view store: the 9.x view store the example-server embeds (`/view-store/tenant/{tenant}
@@ -59,8 +75,8 @@ sealed class ViewEndpoints(val base: URI) {
 
     abstract fun clearWording(tenant: String, dataset: String): Outcome
 
-    /** The views' versions and states, by id; a view that is not there (or deleted) is missing. */
-    abstract fun states(views: List<ViewRef>): Map<String, Pair<Int, JsonNode>>
+    /** What the host says of each of [views], by id. */
+    abstract fun readStates(views: List<ViewRef>): Map<String, ViewState>
 
     protected fun send(request: HttpRequest.Builder, body: String?, method: String): HttpResponse<String> = client.send(
         request.timeout(Endpoints.REQUEST_TIMEOUT)
@@ -110,28 +126,29 @@ sealed class ViewEndpoints(val base: URI) {
         override fun clearWording(tenant: String, dataset: String): Outcome =
             command("${scope(tenant, SHARED)}/datasets/$dataset/wording", null, "DELETE")
 
-        override fun states(views: List<ViewRef>): Map<String, Pair<Int, JsonNode>> =
-            views.groupBy { it.tenant to it.owner }.flatMap { (owner, group) ->
+        /** 9.x lists the snapshots it has: a view it leaves out is absent. */
+        override fun readStates(views: List<ViewRef>): Map<String, ViewState> {
+            val listed = views.groupBy { it.tenant to it.owner }.flatMap { (owner, group) ->
                 group.chunked(QUERY_PAGE).flatMap { page -> snapshots(owner.first, owner.second, page) }
             }.toMap()
+            return views.associate { it.id to (listed[it.id] ?: ViewState.Absent) }
+        }
 
         /** The snapshots of [page], views of one tenant and owner, by id. */
-        private fun snapshots(
-            tenant: String,
-            owner: String,
-            page: List<ViewRef>
-        ): List<Pair<String, Pair<Int, JsonNode>>> {
+        private fun snapshots(tenant: String, owner: String, page: List<ViewRef>): List<Pair<String, ViewState>> {
             val ids = page.joinToString(",") { "\"${it.id}\"" }
             val response = send(
                 HttpRequest.newBuilder(base.resolve("${scope(tenant, owner)}/view/snapshot/list")),
                 """{"condition":{"field":"aggregateId","operator":"IN","value":[$ids]},"limit":${page.size}}""",
                 "POST",
             )
-            check(response.statusCode() == Endpoints.OK) {
-                "9.x snapshot list: http-${response.statusCode()} ${response.body().take(ERROR_BODY)}"
+            if (response.statusCode() != Endpoints.OK) {
+                val failure = unread(response.statusCode(), response.body())
+                return page.map { it.id to failure }
             }
             return Endpoints.MAPPER.readTree(response.body()).iterator().asSequence().map { snapshot ->
-                snapshot.get("aggregateId").asString() to (snapshot.get("version").asInt() to snapshot.get("state"))
+                snapshot.get("aggregateId").asString() to
+                    ViewState.Present(snapshot.get("version").asInt(), snapshot.get("state"))
             }.toList()
         }
 
@@ -183,7 +200,7 @@ sealed class ViewEndpoints(val base: URI) {
         override fun clearWording(tenant: String, dataset: String): Outcome =
             throw UnsupportedOperationException("The V10 view store clears no wording in the rehearsal.")
 
-        override fun states(views: List<ViewRef>): Map<String, Pair<Int, JsonNode>> = views.mapNotNull { view ->
+        override fun readStates(views: List<ViewRef>): Map<String, ViewState> = views.associate { view ->
             val response = send(
                 caller(
                     HttpRequest.newBuilder(base.resolve("/view-store/view/${view.id}/state")),
@@ -193,12 +210,30 @@ sealed class ViewEndpoints(val base: URI) {
                 null,
                 "GET",
             )
-            if (response.statusCode() != Endpoints.OK) {
-                return@mapNotNull null
+            view.id to when (response.statusCode()) {
+                Endpoints.OK -> stateOf(response.body())
+                Endpoints.NOT_FOUND -> ViewState.Absent
+                else -> unread(response.statusCode(), response.body())
             }
-            val node = Endpoints.MAPPER.readTree(response.body())
-            if (node.get("deleted")?.asBoolean() == true) null else view.id to (node.get("version").asInt() to node.get("state"))
-        }.toMap()
+        }
+
+        /** What the state route's [body] says: a view's version with its state, or that it is deleted at that version. */
+        private fun stateOf(body: String): ViewState {
+            val node = try {
+                Endpoints.MAPPER.readTree(body)
+            } catch (unreadable: JacksonException) {
+                return unread(Endpoints.OK, "${unreadable.originalMessage}: $body")
+            }
+            val version = node.get("version")?.takeIf { it.isInt }?.intValue()
+            val deleted = node.get("deleted")?.takeUnless { it.isNull }
+            val state = node.get("state")?.takeIf { it.isObject }
+            return when {
+                version == null || deleted?.isBoolean == false -> unread(Endpoints.OK, body)
+                deleted?.booleanValue() == true -> ViewState.Deleted(version)
+                state == null -> unread(Endpoints.OK, body)
+                else -> ViewState.Present(version, state)
+            }
+        }
 
         private fun command(tenant: String, owner: String, path: String, body: String): Outcome {
             val request = caller(HttpRequest.newBuilder(base.resolve("/view-store/$path")), tenant, owner)
@@ -242,6 +277,8 @@ sealed class ViewEndpoints(val base: URI) {
         private const val JSON = "application/json"
         private const val QUERY_PAGE = 200
         private const val ERROR_BODY = 200
+
+        private fun unread(status: Int, detail: String) = ViewState.ReadFailure(status, detail.take(ERROR_BODY))
 
         private fun segment(value: String): String = URLEncoder.encode(
             value,

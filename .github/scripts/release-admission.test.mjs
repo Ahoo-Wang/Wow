@@ -17,6 +17,7 @@ import {
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, test } from 'node:test';
+import { patrol } from './patrol.mjs';
 import { ROOT } from './project-version.mjs';
 import { PUBLISHED } from './publish-npm.mjs';
 import { workflowJobs } from './test-support/workflow-jobs.mjs';
@@ -29,6 +30,7 @@ import {
   fetchPages,
   fetchReleaseNotes,
   fetchSecurityAdvisoriesForState,
+  isAnswered,
   isBreaking,
   isBreakingCommit,
   isTransientServerError,
@@ -822,6 +824,64 @@ test('stable releases require non-empty, non-placeholder GitHub release notes', 
 });
 
 const repositoryFile = path => readFileSync(join(ROOT, path), 'utf8');
+
+test('stable release notes hold nothing their template leaves to be filled in', () => {
+  const template = repositoryFile('typescript/RELEASE_NOTES_TEMPLATE.md');
+  assert.throws(
+    () => requireStableReleaseNotes('10.0.0', template),
+    /still contain \d+ placeholder\(s\) of typescript\/RELEASE_NOTES_TEMPLATE\.md: <what a user can do now, in one sentence>, <page>, /,
+  );
+
+  // Each placeholder of the template, and the template with all of them filled
+  // in: the innermost first, since one may hold another.
+  const placeholders = new Set();
+  let filled = template.replace(/<!--[\s\S]*?-->/g, '');
+  while (/<[^<>]+>/.test(filled))
+    filled = filled.replace(/<[^<>]+>/g, placeholder => {
+      placeholders.add(placeholder);
+      return 'a real text';
+    });
+  for (const known of ['<version>', '<package>', '<PR>', '<#PR, #PR, …>'])
+    assert.ok(placeholders.has(known), known);
+  assert.doesNotThrow(() => requireStableReleaseNotes('10.0.0', filled));
+  for (const placeholder of placeholders)
+    assert.throws(
+      () => requireStableReleaseNotes('10.0.0', `${filled}\n- ${placeholder}`),
+      error => error.message.includes(`: ${placeholder}; fill in or delete`),
+      placeholder,
+    );
+
+  // One whose hint was edited, and one inside a link, are left over as well.
+  for (const [left, named] of [
+    ['**Migrate:** <step, or a script>.', '<step, or a script>'],
+    [
+      'https://github.com/Ahoo-Wang/Wow/compare/v<previous>...v10.0.0',
+      '<previous>',
+    ],
+    ['Install a `~<major>.<minor>` range', '<major>, <minor>'],
+  ])
+    assert.throws(
+      () => requireStableReleaseNotes('10.0.0', `## Highlights\n\n${left}\n`),
+      error => error.message.includes(`: ${named}; fill in or delete`),
+      left,
+    );
+
+  // What a page shows in angle brackets otherwise is the notes' own.
+  for (const own of [
+    '`List<String>`, `Map<K, V>`, `Page<Step>` and `Optional<Change>` (#123)',
+    '`Promise<void>` and `Record<string, unknown>`',
+    '<https://wow.ahoo.me/typescript/compatibility#version-ranges>',
+    '<details><summary>Steps</summary><a href="https://wow.ahoo.me">docs</a><br></details>',
+    '`helm install <release> oci://ghcr.io/ahoo-wang/wow-service`',
+    'a < b, c > d, `x -> y`',
+    '<!-- v<previous>...v<version> -->',
+  ])
+    assert.doesNotThrow(
+      () => requireStableReleaseNotes('10.0.0', `${filled}\n- ${own}\n`),
+      own,
+    );
+});
+
 const DAY = 24 * 3_600_000;
 const NOW = Date.parse('2027-03-01T12:00:00Z');
 const daysAgo = days => new Date(NOW - days * DAY).toISOString();
@@ -956,6 +1016,17 @@ test('the patrol refuses a week after 7 days and 100 merged fixes, whichever cam
       true,
     ],
     [
+      'nor is one whose marks were only taken out',
+      [
+        patrolled(2, {
+          body: openedPatrol().replaceAll(PATROL.unanswered, ''),
+        }),
+        patrolled(20),
+      ],
+      merged(500, 19),
+      true,
+    ],
+    [
       'only fixes count, and no update of a dependency',
       [patrolled(34)],
       [
@@ -1012,6 +1083,106 @@ test('the patrol refuses a week after 7 days and 100 merged fixes, whichever cam
   });
   assert.doesNotThrow(() => requirePatrol([], fixes, start + 13.9 * DAY));
   assert.throws(() => requirePatrol([], fixes, start + 14 * DAY));
+});
+
+/** The body patrol.mjs writes for the patrol after `before`, the ones already done. */
+function openedPatrol(before = []) {
+  const printed = [];
+  patrol({
+    gh: (...args) => {
+      const question = args.join(' ');
+      if (question.startsWith('issue list --label'))
+        return JSON.stringify(before);
+      return question.includes('/runs?') ? '' : '[]';
+    },
+    now: NOW,
+    version: '10.0.0',
+    dryRun: true,
+    log: line => printed.push(line),
+  });
+  const [title, body] = printed.at(-1).split(/\n\n(.*)/s);
+  assert.ok(title.startsWith(PATROL.title), title);
+  return body;
+}
+
+test('a patrol answers each question in its own words, not by taking the marks out', () => {
+  const first = openedPatrol();
+  const later = openedPatrol(
+    [8, 9].map(number => ({
+      number,
+      title: 'Patrol since x',
+      state: 'CLOSED',
+      stateReason: 'COMPLETED',
+      createdAt: daysAgo(60 - number),
+      closedAt: daysAgo(59 - number),
+      body: ANSWERED,
+    })),
+  );
+  assert.match(first, /before this one \(there is none yet\): /);
+  assert.match(later, /before this one #8 #9: /);
+
+  const counts = body => isAnswered({ title: 'Patrol since x', body });
+  const marks = new RegExp(`^${PATROL.unanswered}$`, 'gm');
+  const { questions } = PATROL;
+  const each = under =>
+    questions.map((q, n) => `## ${q}\n\n${under(n)}\n`).join('\n');
+  for (const opened of [first, later]) {
+    const guidance = questions.map(
+      question =>
+        opened
+          .split(`## ${question}\n\n`)[1]
+          .split(`\n\n${PATROL.unanswered}`)[0],
+    );
+    let mark = 0;
+    for (const [what, body, answered] of [
+      ['as it was opened', opened, false],
+      ['every mark taken out', opened.replace(marks, ''), false],
+      ['its guidance alone', each(n => guidance[n]), false],
+      ['every answer under its guidance', opened.replace(marks, 'Yes.'), true],
+      ['every answer alone', each(() => 'Yes.'), true],
+      [
+        'with the line ends of the web editor',
+        opened.replace(marks, 'Yes.').replaceAll('\n', '\r\n'),
+        true,
+      ],
+      [
+        'one mark left',
+        opened.replace(marks, m => (mark++ ? 'Yes.' : m)),
+        false,
+      ],
+      [
+        'an answer that names the mark',
+        each(() => `None was \`${PATROL.unanswered}\`.`),
+        true,
+      ],
+      ...questions.flatMap((question, blank) => {
+        const but = other => each(n => (n === blank ? other : 'Yes.'));
+        return [
+          [`nothing under "${question}"`, but(''), false],
+          [`a comment under "${question}"`, but('<!-- Yes. -->'), false],
+          [`an empty list under "${question}"`, but('- \n\n---'), false],
+          [`the guidance under "${question}"`, but(guidance[blank]), false],
+          [
+            `an answer after the guidance of "${question}"`,
+            but(`${guidance[blank]}\n\nNo.`),
+            true,
+          ],
+          [`a list under "${question}"`, but('### Found\n\n- #12'), true],
+          [
+            `no heading "${question}"`,
+            but('Yes.').replace(`## ${question}`, question),
+            false,
+          ],
+          [
+            `more in the heading "${question}"`,
+            but('Yes.').replace(`## ${question}`, `## ${question} (later)`),
+            false,
+          ],
+        ];
+      }),
+    ])
+      assert.equal(counts(body), answered, what);
+  }
 });
 
 test('the nightly refuses when a commit of main has waited two days for one to finish', () => {

@@ -16,8 +16,9 @@ package me.ahoo.wow.simulation
 /**
  * I3: every raw tail ([TailOpen]), started from the beginning, the end or a checkpoint, delivers every entry committed
  * after its start once, in sequence order, each aggregate's versions in order, each entry the one the log committed at
- * its sequence; and it never starts past a sequence that commits after it opened. The log's commits ([Commit], with their partition and sequence) are the truth, and a run
- * ends quiesced, so every commit a tail should deliver had the time to reach it.
+ * its sequence, once it was committed and the tail had opened, and none at or before the tail's start; and it never
+ * starts past a sequence that commits after it opened. The log's commits ([Commit], with their partition and sequence)
+ * are the truth, and a run ends quiesced, so every commit a tail should deliver had the time to reach it.
  */
 internal object TailChecks {
     fun check(events: List<Event>): List<Violation> {
@@ -29,7 +30,29 @@ internal object TailChecks {
         val deliveries = events.filterIsInstance<TailDelivered>().groupBy { it.tail }
         return events.filterIsInstance<TailOpen>().flatMap { open ->
             val delivered = deliveries[open.tail].orEmpty()
-            checked(open, commits[open.partition].orEmpty(), delivered) + mismatched(open, delivered, at)
+            checked(open, commits[open.partition].orEmpty(), delivered) + mismatched(open, delivered, at) +
+                misplaced(open, delivered, at)
+        }
+    }
+
+    /** The deliveries of [open]'s tail before their commit, before the tail opened, or not after its start. */
+    private fun misplaced(
+        open: TailOpen,
+        delivered: List<TailDelivered>,
+        at: Map<Pair<Int, Long>, Commit>,
+    ): List<Violation> = delivered.flatMap { delivery ->
+        val commit = at[delivery.partition to delivery.sequence]
+        listOfNotNull(
+            "before its commit at step ${commit?.step}".takeIf { commit != null && delivery.step <= commit.step },
+            "before the tail opened at step ${open.step}".takeIf { delivery.step <= open.step },
+            "at or before its start".takeIf { delivery.sequence <= open.after },
+        ).map { misplaced ->
+            Violation(
+                "I3",
+                "tail ${open.tail} (${open.start}, after ${open.after}) delivered ${delivery.sequence} at step " +
+                    "${delivery.step}, $misplaced",
+                listOfNotNull(open, commit, delivery),
+            )
         }
     }
 

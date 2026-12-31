@@ -108,10 +108,21 @@ class AcmeSnapshotsStore(config: StoreConfig, val region: String) : Store(config
 }
 
 /**
- * The snapshots of one context: the version guard of [SnapshotStore.save] as one atomic compute per ref, each snapshot
- * written copied to [queries], together with the in-place rebuild control plane ([SnapshotRebuildStore]).
+ * The snapshots of one context: the version guard of [SnapshotStore.save] as one atomic compute per ref, together with
+ * the in-place rebuild control plane ([SnapshotRebuildStore]).
+ *
+ * Each snapshot written, rewritten or retracted is copied to [queries] inside that compute, so the queries change with
+ * the snapshot and in its order, whatever else writes the ref. That holds the ref's lock for a write of memory alone:
+ * the query storage suspends nowhere, and never calls back into this store, so the two locks are always taken in one
+ * order.
  */
-class AcmeSnapshotStore(private val queries: InMemoryQueryStorage) : SnapshotStore, SnapshotRebuildStore {
+class AcmeSnapshotStore internal constructor(
+    private val queries: InMemoryQueryStorage,
+    /** Runs right before each copy to [queries]: where a test holds one write of a ref while another comes. */
+    private val beforeCopy: () -> Unit,
+) : SnapshotStore, SnapshotRebuildStore {
+    constructor(queries: InMemoryQueryStorage) : this(queries, {})
+
     override val rebuilds: SnapshotRebuildStore get() = this
 
     private val snapshots = ConcurrentHashMap<AggregateRef, Stored>()
@@ -135,10 +146,11 @@ class AcmeSnapshotStore(private val queries: InMemoryQueryStorage) : SnapshotSto
         snapshots.compute(clean.ref) { _, stored ->
             val (result, next) = applySave(stored, clean)
             outcome = result
+            if (result.written) {
+                beforeCopy()
+                queries.save(clean)
+            }
             next
-        }
-        if (outcome.written) {
-            queries.save(clean)
         }
         return outcome
     }
@@ -204,13 +216,12 @@ class AcmeSnapshotStore(private val queries: InMemoryQueryStorage) : SnapshotSto
         snapshots.computeIfPresent(clean.ref) { _, stored ->
             if (stored.tag == before) {
                 written = true
+                beforeCopy()
+                queries.rewrite(clean)
                 stored.replacedBy(clean)
             } else {
                 stored
             }
-        }
-        if (written) {
-            queries.rewrite(clean)
         }
         return written
     }
@@ -226,16 +237,13 @@ class AcmeSnapshotStore(private val queries: InMemoryQueryStorage) : SnapshotSto
         snapshots.computeIfPresent(ref) { _, stored ->
             if (stored.tag == before) {
                 retracted = true
+                beforeCopy()
+                queries.retract(ref, clean)
                 // Null deletes the row.
                 clean?.let { Stored(it, it.version) }
             } else {
                 stored
             }
-        }
-        if (retracted) {
-            queries.retract(ref, clean)
-            // A save that landed between the two is out of the queries again: what is stored now goes back in.
-            snapshots[ref]?.snapshot?.let(queries::save)
         }
         return retracted
     }

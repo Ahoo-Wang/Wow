@@ -21,12 +21,15 @@ import org.junit.jupiter.api.io.TempDir
 import java.io.Closeable
 import java.io.File
 import java.net.InetSocketAddress
+import java.nio.file.Files
 import java.nio.file.Path
 
 /**
- * Verifies `standby_refuses`, `activate_hosts` and `exports_nothing` extracted verbatim from `rehearsal/rehearse.sh`
- * (#9070): no step may exit 0 when a host fails to refuse on standby or fails to activate cleanly, or when the rollback
- * before V10 writes finds a stream to export.
+ * Verifies `standby_refuses`, `activate_hosts`, `exports_nothing`, `export_refused`, `compared` and `start_hosts`,
+ * extracted verbatim from `rehearsal/rehearse.sh` (#9070): no step may exit 0 when a host fails to start, to refuse on
+ * standby or to activate cleanly, when the rollback before V10 writes finds a stream to export, when the one after them
+ * is refused for another reason than the types V10 wrote, or when a comparison's log does not show that every
+ * difference is explained.
  */
 class RehearsalScriptCheckTest {
     @TempDir
@@ -278,6 +281,279 @@ class RehearsalScriptCheckTest {
             .containsExactly("step rollback-before-dry-run 0 exports_nothing")
     }
 
+    /**
+     * Runs [command] as `rehearse.sh` runs its steps, errexit on, with the functions [names] of it and [stubs] in place
+     * of what they call; its steps are in `$STEPS`, which are printed last.
+     */
+    private fun rehearse(names: List<String>, stubs: String, command: String): Pair<Int, String> {
+        val functions = names.joinToString("\n") { name ->
+            // A function of one line, or up to the brace that closes it.
+            """eval "$(awk '/^$name\(\) \{.*\}$/ { print; exit } /^$name\(\) \{/,/^\}/' "${'$'}REHEARSAL")""""
+        }
+        val script = """
+            |set -euo pipefail
+            |REHEARSAL='${rehearseScript.absolutePath}'
+            |WORK='${Files.createTempDirectory(tempDir, "work")}'
+            |STEPS="${'$'}WORK/steps.jsonl"
+            |: >"${'$'}STEPS"
+            |trap 'cat "${'$'}STEPS"' EXIT
+            |eval "$(awk '/^EXPLAINED_KINDS=/,/\}"$/' "${'$'}REHEARSAL")"
+            |$functions
+            |$stubs
+            |$command
+        """.trimMargin()
+        return bash(script)
+    }
+
+    /** `compared` over a comparison that prints [log] and exits with [code]. */
+    private fun compared(log: String, code: Int = 4): Pair<Int, String> {
+        val printed = Files.writeString(Files.createTempFile(tempDir, "compare", ".log"), log)
+        return rehearse(
+            listOf("log", "now_ms", "record", "step", "compared"),
+            "compare() { cat '$printed'; return $code; }",
+            "compared compare compare",
+        )
+    }
+
+    private fun differ(instances: Int) = "Comparison done: $instances instances of [example-service.order] differ. " +
+        "Explain each kind of difference (a known 9.x defect or an intended change) before the cut-over."
+
+    /** Holds that `compared` fails on [log], and that it says [why]. */
+    private fun unexplained(what: String, vararg log: String, why: String) {
+        val (exit, out) = compared(log.joinToString("") { "$it\n" })
+        exit.assert().describedAs("$what:\n$out").isEqualTo(1)
+        out.assert().describedAs(what).contains(why, "compare: its log does not explain every difference")
+    }
+
+    @Test
+    fun `compared passes a comparison without a difference, and one whose every difference is explained`() {
+        val (equal, said) = compared("Comparison done: every state compared equals its 9.x snapshot\n", code = 0)
+        equal.assert().describedAs(said).isEqualTo(0)
+
+        val (exit, out) = compared(
+            """
+            example-service.order compared: 9 instances, 9 compared, 2 differ
+            DIFFERS example-service.order o-1 v2: ${'$'}access.province: 9.x "P1", V10 "P2"
+            DIFFERS example-service.order o-2 v3: ${'$'}access.province: 9.x "P1", V10 (none)
+            DIFFERS view-store.dataset_wording w-1 v2: title: 9.x "a; b", V10 (none); ${'$'}deleted: 9.x true, V10 false
+            DIFFERS view-store.view v-1 v1: config.decimals[0]: 9.x NaN, V10 "NaN"; config.doubles[12]: 9.x NaN, V10 "NaN"
+            ${differ(4)}
+            """.trimIndent() + "\n",
+        )
+        exit.assert().describedAs(out).isEqualTo(0)
+        out.assert().contains("compare: every difference is an explained kind")
+    }
+
+    @Test
+    fun `compared fails when the comparison ends with neither equal nor differing states`() {
+        for (code in listOf(1, 2, 130)) {
+            val (exit, out) = compared("$PROVINCE\n${differ(1)}\n", code)
+            exit.assert().describedAs(out).isEqualTo(1)
+            out.assert().contains("compare exited with $code")
+        }
+    }
+
+    @Test
+    fun `compared fails unless the summary counts the instances the log names`() {
+        fun counts(summary: String, lines: Int) =
+            "the summary counts $summary instances that differ, and the DIFFERS lines name $lines"
+        unexplained("an empty log", why = counts("no", 0))
+        unexplained("a log of nothing compared", "Comparing in the time zone UTC", why = counts("no", 0))
+        unexplained("a log cut short before its summary", PROVINCE, why = counts("no", 1))
+        unexplained("a summary alone", differ(1), why = counts("1", 0))
+        unexplained("a summary of none", differ(0), why = counts("0", 0))
+        unexplained("fewer lines than counted", PROVINCE, differ(2), why = counts("2", 1))
+        unexplained("more lines than counted", PROVINCE, "$ORDER_2 $ACCESS", differ(1), why = counts("1", 2))
+        unexplained("one instance named twice", PROVINCE, PROVINCE, differ(2), why = counts("2", 1))
+        unexplained("two summaries", PROVINCE, differ(1), differ(1), why = counts("1 and 1", 1))
+    }
+
+    @Test
+    fun `compared fails on a line whose every part does not read as a difference`() {
+        fun unread(part: String) = "no difference to read in '$part'"
+        unexplained("no part", "$ORDER_2 ", differ(1), why = ORDER_2)
+        unexplained("a part of no field", "$ORDER_2 the state", differ(1), why = unread("the state"))
+        unexplained("a last part of no field", "$PROVINCE; items[0", differ(1), why = unread("items[0"))
+        unexplained("a first part of no field", "$ORDER_2 items[0; $ACCESS", differ(1), why = unread("items[0"))
+        unexplained("a part cut short", "$PROVINCE; status: 9.x \"PA", differ(1), why = unread("status: 9.x \"PA"))
+        val key = "DIFFERS PrepareKey order-no/1: 9.x o-1, V10 o-2"
+        unexplained("a line of another shape", key, PROVINCE, differ(1), why = key)
+    }
+
+    @Test
+    fun `compared fails on a difference no explained kind covers, for its aggregate`() {
+        val price = "items[3].price: 9.x 1, V10 2"
+        val wording = "DIFFERS view-store.dataset_wording w-1 v2:"
+        unexplained("a field", "$PROVINCE; $price", differ(1), why = "example-service.order:items[].price")
+        unexplained(
+            "a field explained of another aggregate",
+            "DIFFERS view-store.view v-1 v2: $ACCESS",
+            differ(1),
+            why = "view-store.view:\$access.province",
+        )
+        unexplained(
+            "a deletion explained of another aggregate",
+            "$ORDER_2 \$deleted: 9.x true, V10 false",
+            differ(1),
+            why = "example-service.order:\$deleted",
+        )
+        unexplained(
+            "a deletion by V10 alone",
+            "$wording \$deleted: 9.x false, V10 true",
+            differ(1),
+            why = "view-store.dataset_wording:\$deleted",
+        )
+        unexplained(
+            "a deletion only a value tells of",
+            "$wording title: 9.x \"\$deleted: 9.x true, \", V10 \"\"",
+            differ(1),
+            why = "view-store.dataset_wording:title",
+        )
+    }
+
+    @Test
+    fun `compared fails on what no kind explains, a line of it or its summary alone`() {
+        listOf(
+            "MISSING example-service.order o-3 v3: 9.x committed it",
+            "FAILED the 9.x snapshot o-3 of order: unreadable",
+            "Comparison done: 1 instances of [example-service.order] miss the latest stream 9.x committed to them",
+            "Comparison done: 1 confirmed keys of the PrepareKeys [order-no] are not reserved for their owners in V10",
+            "Comparison done: 1 unresolved 9.x executions are not parked in V10",
+        ).forEach { never ->
+            unexplained("before the summary: $never", PROVINCE, never, differ(1), why = never)
+            unexplained("after the summary: $never", PROVINCE, differ(1), never, why = never)
+        }
+    }
+
+    /** What `export_refused` says of a `migrate` that prints [printed] and exits with [code]. */
+    private fun exportRefused(vararg printed: String, code: Int = 1): Pair<Int, String> {
+        val output = Files.createTempFile(tempDir, "export", ".out")
+        Files.write(output, printed.toList())
+        return rehearse(
+            listOf("log", "now_ms", "record", "step", "export_refused"),
+            """
+            |KIND_JOBS=0
+            |migrate() { KIND_JOBS=$((KIND_JOBS + 1)); cat '$output'; echo '{"containerMillis":1000}'; return $code; }
+            """.trimMargin(),
+            """
+            |step export-refused 0 export_refused
+            |echo "KIND_JOBS=${'$'}KIND_JOBS"
+            """.trimMargin(),
+        )
+    }
+
+    /** What `export_refused` verified of a dry run, as its last line says it. */
+    private fun verified(
+        code: Int = 1,
+        refused: Boolean = true,
+        orders: Boolean = true,
+        views: Boolean = true,
+        conflicts: Int = 0,
+    ) = """"data":{"exit":$code,"refused":$refused,"orders":$orders,"views":$views,"conflicts":$conflicts}"""
+
+    @Test
+    fun `export_refused passes when the orders and the views are each refused for their new event`() {
+        val (exit, out) = exportRefused(ORDER, ORDERS, VIEW, VIEWS, REFUSED)
+        exit.assert().describedAs(out).isEqualTo(0)
+        // The step's data is what it verified, not the last line of the kind arm's Job, which it counted.
+        out.assert().contains(verified(), "KIND_JOBS=1")
+    }
+
+    @Test
+    fun `export_refused fails on an export refused for the orders or the views alone, or for another reason`() {
+        fun refused(what: String, vararg printed: String, code: Int = 1, why: String) {
+            val (exit, out) = exportRefused(*printed, code = code)
+            exit.assert().describedAs("$what:\n$out").isEqualTo(1)
+            out.assert().describedAs(what).contains(why)
+        }
+
+        val nothing = verified(refused = false, orders = false, views = false)
+        refused("a configuration it cannot read", "FAILED migrate-data.json: no such file", why = nothing)
+        refused("nothing printed", why = nothing)
+        val switchBack = "VERDICT view-store: roll back by switching back: 9.x holds every stream V10 holds"
+        refused("the orders alone", ORDER, ORDERS, switchBack, REFUSED, why = verified(views = false))
+        refused("the views alone", VIEW, VIEWS, REFUSED, why = verified(orders = false))
+        refused("the views' verdict alone", ORDER, ORDERS, VIEWS, REFUSED, why = verified(views = false))
+        refused("the orders' event alone", ORDER, VIEW, VIEWS, REFUSED, why = verified(orders = false))
+        val paid = ORDER.replace("OrderCreated@2", "OrderPaid@2")
+        refused("another event of the order", paid, ORDERS, VIEW, VIEWS, REFUSED, why = verified(orders = false))
+        refused("no refusal of the whole", ORDER, ORDERS, VIEW, VIEWS, why = verified(refused = false))
+        val conflict = "  CONFLICT example.order o-1 v3: 9.x holds another stream"
+        refused("a stream of 9.x", ORDER, conflict, ORDERS, VIEW, VIEWS, REFUSED, why = verified(conflicts = 1))
+        for (code in listOf(0, 137)) {
+            refused("exit $code", ORDER, ORDERS, VIEW, VIEWS, REFUSED, code = code, why = verified(code = code))
+        }
+    }
+
+    @Test
+    fun `the rollback after V10 wrote its own types is refused for a reason, not by an exit code`() {
+        rehearseScript.readLines().filter { "step export-refused " in it }.assert()
+            .containsExactly("step export-refused 0 export_refused")
+    }
+
+    /** [command] over hosts that launch and come up, but for the calls of [failing], such as `launch_v10` or `await v10`. */
+    private fun hosts(command: String, vararg failing: String): Pair<Int, String> {
+        fun code(call: String) = if (call in failing) 1 else 0
+        return rehearse(
+            listOf("log", "now_ms", "record", "step", "start_hosts"),
+            """
+            |V10_URL=http://v10 VIEWS_URL=http://views
+            |launch_v10() { echo "launch_v10 ${'$'}1"; return ${code("launch_v10")}; }
+            |launch_views() { echo "launch_views ${'$'}1"; return ${code("launch_views")}; }
+            |await_http() {
+            |  echo "await ${'$'}2 ${'$'}1"
+            |  case "${'$'}2" in v10) return ${code("await v10")} ;; views) return ${code("await views")} ;; esac
+            |}
+            """.trimMargin(),
+            command,
+        )
+    }
+
+    @Test
+    fun `start_hosts fails when either host fails to launch or to come up, whatever the other does`() {
+        // In a step, which turns errexit off, and on its own, as the dual run starts them.
+        for (command in listOf("step start 0 start_hosts", "start_hosts")) {
+            val (passed, log) = hosts(command)
+            passed.assert().describedAs("$command:\n$log").isEqualTo(0)
+            for (failing in listOf("launch_v10", "launch_views", "await v10", "await views")) {
+                val (exit, out) = hosts(command, failing)
+                exit.assert().describedAs("$command, $failing fails:\n$out").isEqualTo(1)
+            }
+            val (neither, out) = hosts(command, "await v10", "await views")
+            neither.assert().describedAs("$command, neither comes up:\n$out").isEqualTo(1)
+        }
+    }
+
+    @Test
+    fun `start_hosts launches both hosts as it is asked, and waits for each`() {
+        hosts("start_hosts standby").second.lines().assert().containsExactly(
+            "launch_v10 standby",
+            "launch_views standby",
+            "await v10 http://v10",
+            "await views http://views",
+        )
+    }
+
     private fun dryRunDone(streams: Int): String =
         "Dry run done: $streams streams would be exported; nothing was written."
+
+    private companion object {
+        /** A line of `compare` up to its differences, a difference EXPLAINED_KINDS explains, and a line of it. */
+        const val ORDER_2 = "DIFFERS example-service.order o-2 v2:"
+        const val ACCESS = "\$access.province: 9.x \"P1\", V10 \"P2\""
+        const val PROVINCE = "DIFFERS example-service.order o-1 v2: $ACCESS"
+
+        /** The lines of an export refused for the orders and the views V10 created. */
+        const val CLOSED = "no rollback by export: the window closed at 2026-01-01T00:00:00Z, when V10 first " +
+            "committed a type 9.x cannot read"
+        const val FIRST = "(5 streams, the first committed at 2026-01-01T00:00:00Z)"
+        const val ORDER = "  REFUSED the V10 event example.order.OrderCreated@2 of example.order has no 9.x event in " +
+            "the map $FIRST"
+        const val ORDERS = "VERDICT example: $CLOSED"
+        const val VIEW = "  REFUSED the V10 event view-store.view.ViewCreated@2 of view-store.view has no 9.x event " +
+            "in the map $FIRST"
+        const val VIEWS = "VERDICT view-store: $CLOSED"
+        const val REFUSED = "Export refused: 9.x cannot read the V10-only types above, or holds other streams where " +
+            "V10 wrote; nothing was written. An export covers only the event types 9.x already had."
+    }
 }

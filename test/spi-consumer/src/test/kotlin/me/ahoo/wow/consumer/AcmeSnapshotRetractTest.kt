@@ -18,10 +18,13 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
+import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.query.memory.InMemoryQueryStorage
 import me.ahoo.wow.spi.snapshot.SnapshotRecord
 import org.junit.jupiter.api.Test
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicReference
 
 /** Verifies [AcmeSnapshotStore] mirrors `retract` to its [InMemoryQueryStorage] and serves `committedAfter`. */
 class AcmeSnapshotRetractTest {
@@ -84,7 +87,109 @@ class AcmeSnapshotRetractTest {
         }
     }
 
+    /** A store whose writes run [beforeCopy] right before they copy their snapshot to [queries]. */
+    private val queries = InMemoryQueryStorage()
+    private var beforeCopy: () -> Unit = {}
+    private val held = AcmeSnapshotStore(queries) { beforeCopy() }
+
+    private fun copiedVersions(ref: AggregateRef): List<Int> =
+        queries.records(type).filter { it.path("aggregateId").stringValue() == ref.id }
+            .map { it.path("version").intValue() }
+
+    /**
+     * Runs [first] and, when it is about to copy its snapshot, [second] on a thread of its own; [first] goes on once
+     * [second] has ended or waits for the ref [first] writes. So the two always meet at the copy, however they run.
+     */
+    private fun meetAtTheCopy(first: suspend () -> Unit, second: suspend () -> Unit) {
+        val failed = AtomicReference<Throwable>()
+        val other = Thread { runBlocking { second() } }
+        other.setUncaughtExceptionHandler { _, failure -> failed.set(failure) }
+        beforeCopy = {
+            // Only the first write is held: the other copies as it comes.
+            beforeCopy = {}
+            other.start()
+            while (other.state != Thread.State.TERMINATED && !other.waitsForARef()) {
+                Thread.onSpinWait()
+            }
+        }
+        runBlocking { first() }
+        other.join()
+        other.state.assert().describedAs("the first write copies its snapshot").isEqualTo(Thread.State.TERMINATED)
+        failed.get().assert().isNull()
+    }
+
+    /** Whether this thread is blocked in a write of a map's entry, which another thread is writing. */
+    private fun Thread.waitsForARef(): Boolean =
+        state == Thread.State.BLOCKED && stackTrace.any { it.className == ConcurrentHashMap::class.java.name }
+
+    @Test
+    fun `a retract that deletes a snapshot whose save is about to copy it leaves no row in the queries`() {
+        val saved = snapshot("held", 6)
+        meetAtTheCopy(
+            first = { held.save(saved).written.assert().isTrue() },
+            second = {
+                held.rebuilds.markStale(saved.ref).assert().isTrue()
+                val stale = checkNotNull(held.load(saved.ref)).tag
+                held.rebuilds.retract(saved.ref, stale, null).assert().isTrue()
+            },
+        )
+        runBlocking { held.load(saved.ref) }.assert().isNull()
+        queries.records(type).assert().isEmpty()
+    }
+
+    @Test
+    fun `the queries end with what is stored, whichever two writes meet where the first copies its snapshot`() {
+        val writes = mapOf<String, suspend (AggregateRef) -> Unit>(
+            "save" to { held.save(snapshot(it.id, 7)) },
+            "rewrite" to { ref -> stale(ref)?.let { held.rebuilds.rewrite(it, it.tag) } },
+            "retract" to { ref -> stale(ref)?.let { held.rebuilds.retract(ref, it.tag, snapshot(ref.id, 3)) } },
+            "delete" to { ref -> stale(ref)?.let { held.rebuilds.retract(ref, it.tag, null) } },
+        )
+        for ((firstName, first) in writes) {
+            for ((secondName, second) in writes) {
+                val stored = snapshot("$firstName-$secondName", 6)
+                runBlocking { held.save(stored) }
+                meetAtTheCopy({ first(stored.ref) }, { second(stored.ref) })
+                copiedVersions(stored.ref).assert().describedAs(stored.ref.id)
+                    .isEqualTo(listOfNotNull(runBlocking { held.load(stored.ref) }?.version))
+            }
+        }
+    }
+
+    /** The snapshot of [ref] marked stale, as a rebuild reads it right before it writes; null when it is gone. */
+    private suspend fun stale(ref: AggregateRef): SnapshotRecord? {
+        held.rebuilds.markStale(ref)
+        return held.load(ref)
+    }
+
+    @Test
+    fun `a save racing a retract that deletes the snapshot leaves no ghost row in queries`(): Unit = runBlocking {
+        val queries = InMemoryQueryStorage()
+        val store = AcmeSnapshotStore(queries)
+        repeat(DELETE_RACES) { race ->
+            val id = "delete-raced-$race"
+            val saved = snapshot(id, 6)
+            val saveJob = async(Dispatchers.Default) { store.save(saved) }
+            val retractJob = async(Dispatchers.Default) {
+                while (store.load(saved.ref) == null) {
+                    Thread.onSpinWait()
+                }
+                if (store.rebuilds.markStale(saved.ref)) {
+                    val stale = store.load(saved.ref)?.tag
+                    if (stale != null) {
+                        store.rebuilds.retract(saved.ref, stale, null)
+                    }
+                }
+            }
+            listOf(saveJob, retractJob).awaitAll()
+            queries.records(type).filter { it.path("aggregateId").stringValue() == id }
+                .map { it.path("version").intValue() }
+                .assert().describedAs(id).isEqualTo(listOfNotNull(store.load(saved.ref)?.version))
+        }
+    }
+
     private companion object {
         const val RACES = 200
+        const val DELETE_RACES = 2000
     }
 }

@@ -615,13 +615,16 @@ export function requireBreakingChangesInMinor(
   return breaking;
 }
 
+/** Markdown as its page shows it: without its HTML comments. */
+const withoutComments = text => text.replace(/<!--[\s\S]*?(?:-->|$)/g, '');
+
 /**
  * The breaking commits the release notes do not name: a commit's pull request
  * number (`#123`), or its short SHA when it has none, must appear in `notes`
  * outside an HTML comment, which the release page does not show.
  */
 export function missingFromNotes(breaking, rawNotes) {
-  const notes = rawNotes.replace(/<!--[\s\S]*?(?:-->|$)/g, '');
+  const notes = withoutComments(rawNotes);
   return breaking.filter(commit => {
     const pr = pullRequestOf(commit.message);
     return pr === undefined
@@ -631,16 +634,25 @@ export function missingFromNotes(breaking, rawNotes) {
 }
 
 /**
+ * What typescript/RELEASE_NOTES_TEMPLATE.md leaves to be filled in, by how each
+ * begins, so that one whose hint was edited counts as well. All are in lower
+ * case but `<PR>`, which a type's parameters (`List<String>`, `Map<K, V>`) are
+ * not; a test holds that the template has no other.
+ */
+const NOTES_PLACEHOLDER =
+  /<(?:(?:what|who|step|feat\/fix|#PR)\b[^<>]*|(?:old|new) usage|package|PR|version|previous|major|minor|page|change)>/g;
+
+/**
  * Every stable release (`x.y.z`, no pre-release suffix) must already have
- * non-empty, non-placeholder release notes on GitHub (draft or published)
- * before publishing.
+ * non-empty release notes on GitHub (draft or published), with nothing of their
+ * templates left to fill in, before publishing.
  */
 export function requireStableReleaseNotes(version, rawNotes) {
   assert.ok(
     rawNotes !== undefined,
     `${version}: stable releases require a GitHub release (draft or published) with release notes before publishing; create a draft release from typescript/RELEASE_NOTES_TEMPLATE.md first`,
   );
-  const visible = rawNotes.replace(/<!--[\s\S]*?(?:-->|$)/g, '').trim();
+  const visible = withoutComments(rawNotes).trim();
   assert.ok(
     visible.length > 0,
     `${version}: the GitHub release notes are empty (only comments or whitespace); fill in the release notes before publishing`,
@@ -649,6 +661,11 @@ export function requireStableReleaseNotes(version, rawNotes) {
   assert.ok(
     !placeholderHeading.test(visible),
     `${version}: the GitHub release notes still contain the unedited placeholder section "## What is in it"; replace it with actual release notes before publishing`,
+  );
+  const left = [...new Set(visible.match(NOTES_PLACEHOLDER))];
+  assert.ok(
+    left.length === 0,
+    `${version}: the GitHub release notes still contain ${left.length} placeholder(s) of typescript/RELEASE_NOTES_TEMPLATE.md: ${left.join(', ')}; fill in or delete each before publishing`,
   );
 }
 
@@ -720,11 +737,56 @@ export const PATROL = {
   ],
 };
 
-/** Whether an issue with the patrol's label is the patrol's own, and answers every question. */
-export const isAnswered = ({ title, body }) =>
-  title.startsWith(PATROL.title) &&
-  PATROL.questions.every(question => body?.includes(`## ${question}`)) &&
-  !body.split(/\r?\n/).some(line => line.trim() === PATROL.unanswered);
+/**
+ * How patrol.mjs says each question is answered, a line of its own under it: no
+ * answer to it. `…` stands for what differs from one patrol to the next. A test
+ * holds them to what patrol.mjs writes.
+ */
+const PATROL_GUIDANCE = [
+  'Say why the rule or the Skill failed: missing, wrong, not worth its cost, never read, or read and broken. Each asks for another repair. When nobody raised a `Rule: ` issue since the last patrol, ask the owner what had to be said twice.',
+  'Run the search that was written down for each.',
+  'Count the fixes and the reviews below by kind. Open a `Rule: <kind>` issue for each of the two, with the search that finds it. What a text scan can hold, and what concerns stored formats, isolation, permissions or contracts of several backends, has had its check the first time.',
+  'Look at the two patrols before this one…: what each change listed there promised, and whether the table shows it; for a Skill, its evals and the `[Skill]` issues. For a rule that went: did its mistake come back?',
+  "What users report: `gh issue list --state all --search 'created:>=… -author:Ahoo-Wang -author:app/github-actions'`. The copies of the real services on `main`, never their own checkouts, their tests with the outside network closed: built, failed, or not measured (ask the owner for access before you write that), and how much of their code is not business. If our own main code or pages grew: by what, and what can go?",
+  'Was each level below right, and does the largest `deep` have its report? Was a limit loosened, and why? Is a decision missing?',
+].map(
+  line =>
+    new RegExp(
+      `^${line.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace('…', '.*?')}$`,
+    ),
+);
+
+/** What an answer has at least one of: a letter, a number or an emoji. */
+const ANSWER = /[\p{L}\p{N}\p{So}]/u;
+
+/** What somebody wrote under `heading` of a patrol's issue, up to the next `## `, its guidance left out. */
+function answerUnder(heading, lines) {
+  const at = lines.indexOf(heading);
+  if (at < 0) return '';
+  const under = lines.slice(at + 1);
+  const next = under.findIndex(line => line.startsWith('## '));
+  return under
+    .slice(0, next < 0 ? undefined : next)
+    .filter(line => !PATROL_GUIDANCE.some(guidance => guidance.test(line)))
+    .join('\n');
+}
+
+/**
+ * Whether an issue with the patrol's label is the patrol's own, and answers
+ * every question: each has its heading, and text under it that patrol.mjs did
+ * not write there. Taking the marks out answers nothing.
+ */
+export const isAnswered = ({ title, body }) => {
+  const trimmed = text => text.split(/\r?\n/).map(line => line.trim());
+  const lines = trimmed(withoutComments(body ?? ''));
+  return (
+    title.startsWith(PATROL.title) &&
+    !trimmed(body ?? '').includes(PATROL.unanswered) &&
+    PATROL.questions.every(question =>
+      ANSWER.test(answerUnder(`## ${question}`, lines)),
+    )
+  );
+};
 
 /** A merged fix, by its title; an update of a dependency (`fix(deps)`) mends nothing of ours. */
 export const isFix = subject => /^fix(?:\((?!deps\))[^)]*\))?!?:/.test(subject);

@@ -32,16 +32,29 @@ e2e() {
 # An operation run while the cluster test's load runs: the load starts, the operation runs, the load is told to stop
 # (its stop file), and the test judges what the load saw: every fault window within <bound>, and the verdict.
 under_load() {
-  local label=$1 bound=$2 stop
+  local label=$1 bound=$2 stop started load status=0
   shift 2
   stop="$evidence/e2e/$label.stop"
-  rm -f "$stop"
+  started="$evidence/e2e/$label/load.started"
+  # A run of the same label before left both: its stop file would end this load, and its marker start the operation
+  # before this load is there.
+  rm -f "$stop" "$started"
   e2e load "$label" "-Pga.load.stop-file=$stop" "-Pga.load.bound=$bound" &
-  local load=$!
-  # The load's first answered order, before the operation.
-  for _ in $(seq 1 120); do [ -f "$evidence/e2e/$label/load.started" ] && break; sleep 1; done
-  [ -f "$evidence/e2e/$label/load.started" ] || { kill "$load"; fail "the load of $label did not start"; }
-  local status=0
+  load=$!
+  # The load's first answered order, before the operation. A load that has ended answers none.
+  for _ in $(seq 1 120); do
+    if [ -f "$started" ] || ! kill -0 "$load" 2>/dev/null; then break; fi
+    sleep 1
+  done
+  if [ ! -f "$started" ]; then
+    if kill "$load" 2>/dev/null; then
+      fail "the load of $label did not start"
+    else
+      wait "$load" || status=$?
+      fail "the load of $label ended ($status) before its first answered order"
+    fi
+    return 1
+  fi
   checked "$@" || status=$?
   touch "$stop"
   wait "$load" || status=$?

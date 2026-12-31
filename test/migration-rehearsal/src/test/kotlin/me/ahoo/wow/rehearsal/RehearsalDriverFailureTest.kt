@@ -17,6 +17,7 @@ import com.sun.net.httpserver.HttpExchange
 import com.sun.net.httpserver.HttpServer
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.rehearsal.driver.RehearsalDriver
+import me.ahoo.wow.rehearsal.driver.parallel
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import org.junit.jupiter.api.io.TempDir
@@ -34,6 +35,50 @@ import java.util.Locale
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicInteger
+import kotlin.random.Random
+
+/** A host that gives [answer] to every request, one at a time unless [concurrent]. */
+private class Stub(concurrent: Boolean = false, private val answer: (HttpExchange) -> Unit) : Closeable {
+    private val server: HttpServer = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+    private val executor = if (concurrent) Executors.newVirtualThreadPerTaskExecutor() else null
+    val base: URI = URI.create("http://127.0.0.1:${server.address.port}")
+
+    init {
+        if (executor != null) {
+            server.executor = executor
+        }
+        server.createContext("/") { exchange -> answer(exchange) }
+        server.start()
+    }
+
+    override fun close() {
+        server.stop(0)
+        executor?.close()
+    }
+}
+
+private fun HttpExchange.reply(status: Int, body: String) {
+    val bytes = body.toByteArray()
+    sendResponseHeaders(status, bytes.size.toLong())
+    responseBody.use { it.write(bytes) }
+}
+
+private fun HttpExchange.drop() = close()
+
+/** What [run] gives back, and what it printed on either stream. */
+private fun <T> printed(run: () -> T): Pair<T, String> {
+    val out = ByteArrayOutputStream()
+    val printed = PrintStream(out, true)
+    val before = System.out to System.err
+    System.setOut(printed)
+    System.setErr(printed)
+    try {
+        return run() to out.toString().trim()
+    } finally {
+        System.setOut(before.first)
+        System.setErr(before.second)
+    }
+}
 
 /**
  * Unit tests for [RehearsalDriver] and [me.ahoo.wow.rehearsal.driver.ViewsDriver] failure handling (#9071): a task
@@ -44,49 +89,11 @@ class RehearsalDriverFailureTest {
     @TempDir
     lateinit var tempDir: Path
 
-    private class Stub(concurrent: Boolean = false, private val answer: (HttpExchange) -> Unit) : Closeable {
-        private val server: HttpServer = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
-        private val executor = if (concurrent) Executors.newVirtualThreadPerTaskExecutor() else null
-        val base: URI = URI.create("http://127.0.0.1:${server.address.port}")
-
-        init {
-            if (executor != null) {
-                server.executor = executor
-            }
-            server.createContext("/") { exchange -> answer(exchange) }
-            server.start()
-        }
-
-        override fun close() {
-            server.stop(0)
-            executor?.close()
-        }
-    }
-
-    private fun HttpExchange.reply(status: Int, body: String) {
-        val bytes = body.toByteArray()
-        sendResponseHeaders(status, bytes.size.toLong())
-        responseBody.use { it.write(bytes) }
-    }
-
-    private fun HttpExchange.drop() = close()
-
     private fun lines(name: String, vararg lines: String): File =
         tempDir.resolve(name).toFile().apply { writeText(lines.joinToString("\n", postfix = "\n")) }
 
-    private fun step(vararg args: String): Pair<Int, String> {
-        val out = ByteArrayOutputStream()
-        val printed = PrintStream(out, true)
-        val before = System.out to System.err
-        System.setOut(printed)
-        System.setErr(printed)
-        try {
-            return RehearsalDriver(args.toList()).run() to out.toString().trim()
-        } finally {
-            System.setOut(before.first)
-            System.setErr(before.second)
-        }
-    }
+    /** The exit code of the driver's command [args], and what it printed. */
+    private fun step(vararg args: String): Pair<Int, String> = printed { RehearsalDriver(args.toList()).run() }
 
     @Test
     fun `access fails when the events query of one order answers 500`() {
@@ -692,5 +699,66 @@ class RehearsalDriverFailureTest {
         /** What a list query of the events answers. */
         const val LISTED =
             """{"list":[{"aggregateId":"o-00000000"},{"aggregateId":"o-00000001"}],"limited":false}"""
+    }
+}
+
+/** What `parallel` does of a task that throws, and what a command that runs it then does. */
+class ParallelFailureTest {
+    @TempDir
+    lateinit var tempDir: Path
+
+    @Test
+    fun `parallel counts and tells of each task that threw, an error or an exception, and runs the others`() {
+        val told = CopyOnWriteArrayList<String?>()
+        val done = CopyOnWriteArrayList<Int>()
+        // One at a time: a task that threw and kept its permit would hold back the next for good.
+        val (failures, log) = printed {
+            parallel(0 until 5, limit = 1, onFailure = { told += it.message }) { index ->
+                when (index) {
+                    0 -> throw AssertionError("an assertion")
+                    1 -> error("an exception")
+                    3 -> throw StackOverflowError("another error")
+                    else -> done += index
+                }
+            }
+        }
+        failures.assert().isEqualTo(3L)
+        told.assert().containsExactly("an assertion", "an exception", "another error")
+        done.assert().containsExactly(2, 4)
+        log.lines().assert().containsExactly(
+            "task 0 failed: java.lang.AssertionError: an assertion",
+            "task 1 failed: java.lang.IllegalStateException: an exception",
+            "task 3 failed: java.lang.StackOverflowError: another error",
+        )
+        parallel(0 until 2, limit = 2) {}.assert().isEqualTo(0L)
+    }
+
+    @ParameterizedTest
+    @ValueSource(classes = [AssertionError::class, IllegalStateException::class])
+    fun `traffic fails when one of its workers throws, whatever the others confirm`(thrown: Class<Throwable>) {
+        val book = tempDir.resolve("book.tsv").toFile()
+        book.writeText("o-00000000\tt0\tc-000000\tCREATED\t1\t20\n")
+        Stub { exchange ->
+            exchange.reply(200, """{"result":{"status":"succeeded","version":1}}""")
+        }.use { stub ->
+            val arguments = listOf(
+                "traffic",
+                "--version=v10",
+                "--base=${stub.base}",
+                "--book=$book",
+                "--seconds=60",
+                "--create=1",
+                "--concurrency=2",
+            )
+            val (exit, log) = printed {
+                RehearsalDriver(arguments) { worker ->
+                    if (worker == 0) throw thrown.getConstructor().newInstance()
+                    Random(worker)
+                }.run()
+            }
+            exit.assert().describedAs("the step's log:\n$log").isEqualTo(1)
+            log.assert().contains("task 0 failed: ${thrown.name}")
+                .contains("\"created\":1", "\"unexpected\":1", "\"errors\":{\"${thrown.name}\":1}")
+        }
     }
 }
