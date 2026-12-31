@@ -151,7 +151,7 @@ class LeftOutPrimitivesTest {
             Refused("a Kotlin var of a class body", """{"count":null}""", Body::class.java, "count"),
             Refused("an int array's element", """{"values":[1,null]}""", Numbers::class.java, "values[1]"),
             Refused("a List<Int>'s element", """{"list":[1,null]}""", Numbers::class.java, "list[1]"),
-            Refused("a Map<String, Int>'s value", """{"map":{"a":null}}""", Numbers::class.java, "map.a"),
+            Refused("a Map<String, Int>'s value", """{"map":{"a":null}}""", Numbers::class.java, "map.{key}"),
         )
 
         @JvmStatic

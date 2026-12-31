@@ -251,7 +251,7 @@ class UnknownNullBodiesTest {
 
         // Duplicate unknown null in Bytes is still refused as duplicate-property.
         undecodable("""{"name":"n","street":"s","city":"c","future":null,"future":null}""").assert()
-            .containsExactly(Violation.of("future", "duplicate-property", "Given more than once in its object."))
+            .containsExactly(Violation.of("{key}", "duplicate-property", "Given more than once in its object."))
     }
 
     @Test

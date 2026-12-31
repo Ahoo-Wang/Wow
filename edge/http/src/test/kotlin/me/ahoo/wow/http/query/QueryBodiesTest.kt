@@ -86,6 +86,38 @@ class QueryBodiesTest {
             .isEqualTo(QueryErrors.MALFORMED)
     }
 
+    /** [body] refused for the property at [path], which its message names alike, and never the key that is data. */
+    private fun assertDuplicate(body: String, path: String, name: String = path) {
+        assertRefused(body, QueryErrorCodes.DUPLICATE_PROPERTY, path)
+        val error = refused(body)
+        error.message.assert().isEqualTo("Duplicate property [$name] at [$path].")
+        error.violations.toString().assert().doesNotContain(SECRET)
+    }
+
+    @Test
+    fun `a property given twice should be named where a query declares it, whatever kind the body names`() {
+        assertDuplicate("""{"kind":"list","filter":{"op":"match-all"},"limit":1,"limit":2}""", "limit")
+        assertDuplicate("""{"limit":1,"limit":2}""", "limit")
+        assertDuplicate("""{"kind":"count","filter":{},"filter":{}}""", "filter")
+        assertDuplicate("""{"kind":"list","filter":{"op":"eq","value":1,"value":2}}""", "filter.value", "value")
+        assertDuplicate("""{"filter":{"op":"and","operands":[{"op":1,"op":2}]}}""", "filter.operands[0].op", "op")
+        assertDuplicate("""{"kind":"list","kind":"count"}""", "kind")
+        assertDuplicate("""{"kind":"$SECRET","kind":"$SECRET"}""", "kind")
+    }
+
+    @Test
+    fun `a name given twice that no query declares should never be named, in an operand or beside the query's own`() {
+        val twice = """{"$SECRET":1,"$SECRET":2}"""
+        fun list(value: String) = """{"kind":"list","filter":{"op":"eq","field":"state.a","value":$value}}"""
+        assertDuplicate(list(twice), "filter.value.{key}", "{key}")
+        assertDuplicate(list("""[{"a":$twice}]"""), "filter.value[0].{key}.{key}", "{key}")
+        assertDuplicate(twice, "{key}")
+        assertDuplicate("[$twice]", "[0].{key}", "{key}")
+        assertDuplicate("""{"filter":$twice}""", "filter.{key}", "{key}")
+        assertDuplicate("""{"others":1,"others":2}""", "{key}")
+        assertDuplicate("""{"others":$twice}""", "{key}.{key}", "{key}")
+    }
+
     private fun operand(number: String): Any? {
         val body = """{"kind":"list","filter":{"op":"eq","field":"state.amount","value":$number}}"""
         return ((QueryBodies.read(body.toByteArray()).query as ListQuery).filter as EqualFilter).value
@@ -128,5 +160,10 @@ class QueryBodiesTest {
         val values = (query.filter as InFilter).values
         values.size.assert().isEqualTo(count)
         values.forEach { (it as BigDecimal).unscaledValue().assert().isEqualTo(BigInteger.ONE) }
+    }
+
+    private companion object {
+        /** A key of a request's data, which no refusal may hold. */
+        const val SECRET = "secret-key-9f8e"
     }
 }

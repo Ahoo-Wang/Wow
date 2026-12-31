@@ -222,7 +222,7 @@ hop  := "accepted" ["(" context ")"]
 | `status` | HTTP 状态 |
 | `title` | 给人看的错误码简短摘要，每次出现都相同：框架错误码的标题（[错误码](./error-codes)），领域错误码在上下文中声明的 `@ErrorCode(description)`，在每个路由上都一样；服务路由列出的错误码取它在上下文错误中的声明的描述。没有任何声明给出描述的错误码，以 HTTP 原因短语为标题；两个上下文以不同描述声明的错误码也是如此，但在其中一个上下文的路由上，取该上下文自己的描述 |
 | `detail` | 给人看的、这次请求发生了什么：拒绝或失败的消息 |
-| `violations` | 字段级的违规：`path`、`code`、`message`。命令约束的 `code` 是约束名的小写 kebab 形式：`NotBlank` 是 `not-blank`。命令体不能读作其命令时（`wow.command.malformed`），给出一条违规：属性的路径，以及 `wrong-kind`、`out-of-range`、`invalid-format`、`not-in-enumeration`、`duplicate-property` 或 `unknown-property`（[JSON 中的值](./json-values)）。 |
+| `violations` | 字段级的违规：`path`、`code`、`message`。命令约束的 `code` 是约束名的小写 kebab 形式：`NotBlank` 是 `not-blank`。命令体不能读作其命令时（`wow.command.malformed`），给出一条违规：属性的路径，以及 `wrong-kind`、`out-of-range`、`invalid-format`、`not-in-enumeration`、`duplicate-property` 或 `unknown-property`（[JSON 中的值](./json-values)）。这种请求体的路径只显示所读取的类型声明过的名称，以及未知属性本身的名称；其余名称一律写作 `{key}`（`tags.{key}`）。 |
 | `retry` | 每个 problem 都有：重试能做什么，`none`、`same-request`（用同一个 `Wow-Request-Id` 重发）或 `new-request`；不是 `none` 时带 `Retry-After`，`wow.auth.unavailable` 除外，它的响应头是 CoSec 的（见下） |
 | `result` | 命令产生了结果时，命令完整的结果 |
 | `version` | problem 所回答的聚合版本：拒绝的版本，或低于 `minVersion` 的状态读取时的当前版本 |
@@ -242,7 +242,7 @@ CoSec 拒绝的请求在任何路由之前回答，用 CoSec 的状态、响应�
 | 用了路由不提供的方法 | 405 `about:blank`，带 `Allow` |
 | 请求体的媒体类型路由不接受 | 415 `about:blank`，带 `Accept` |
 | 路由给出的类型都不在 `Accept` 里 | 406 `about:blank` |
-| 读不出：编解码器读不出的请求体，缺少或类型不对的参数、请求头、路径变量 | 400 `wow.request.malformed`，detail 是 Spring 给的原因，并带一条 violation 指出读不出的是什么：参数用它的名字；请求体在 Jackson 数据绑定失败时用成员路径（如 `orderItems[0].deliveryTime.deliveryCycle.end`，Map 条目用 `{key}`），没有可用成员路径时（例如 JSON 语法损坏）回退为 `body`，code 为 `wow.request.malformed` |
+| 读不出：编解码器读不出的请求体，缺少或类型不对的参数、请求头、路径变量 | 400 `wow.request.malformed`，detail 是 Spring 给的原因，并带一条 violation 指出读不出的是什么：参数用它的名字；请求体在 Jackson 数据绑定失败时用成员路径（如 `orderItems[0].deliveryTime.deliveryCycle.end`，类型没有声明的名称写作 `{key}`），没有可用成员路径时（例如 JSON 语法损坏）回退为 `body`，code 为 `wow.request.malformed` |
 | `@Valid` 请求体或方法的约束不满足 | 400 `wow.request.invalid`，每条被违反的约束一条 violation，形状与命令的相同：路径（请求体的字段 `items[0].quantity`；参数名，约束在元素上时带上下标或键 `ids[1]`；请求体本身或跨参数的约束为空），约束名的线上写法（`not-blank`；错误没有约束名时为 `invalid`），以及消息 |
 | 它调用的服务抛出 `ConstraintViolationException` | 什么也不说的 500：服务方法的约束是它自己的契约，不是请求的。`ProblemMapper` 可以认领它 |
 | 应用自己抛出 `ResponseStatusException` | 只有它的状态，`about:blank`，4xx 时以它的原因作 detail |
