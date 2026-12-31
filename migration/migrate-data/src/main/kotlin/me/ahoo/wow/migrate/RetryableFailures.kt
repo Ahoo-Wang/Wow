@@ -38,7 +38,8 @@ import java.sql.SQLTransientException
  *   included), [StorageTimeoutException], [TransportUnavailableException].
  * - **The network's:** a socket that failed or closed ([SocketException], a refused connection included), one that
  *   timed out ([InterruptedIOException]), a host the resolver did not find ([UnknownHostException]). A local file the
- *   tool cannot read or write is not among them: a missing one is the configuration's, a full disk the machine's.
+ *   tool cannot read or write is not among them: a missing one is the configuration's, a full disk the machine's. The
+ *   causes of a [NonRetryableMigrationException] are not read, as such a file may fail with a network's exception.
  * - **JDBC's:** a transient failure ([SQLTransientException], a pool that timed out waiting for a connection included),
  *   a recoverable one ([SQLRecoverableException]), or the SQL state class `08`, a connection exception.
  * - **MongoDB's:** a socket that failed ([MongoSocketException]), a server not selected in time
@@ -48,7 +49,8 @@ import java.sql.SQLTransientException
  * `backoffLimit` bounds the retries.
  */
 internal fun retryable(failure: Throwable): Boolean =
-    generateSequence(failure, Throwable::cause).take(MAX_CAUSES).any(::unavailable)
+    generateSequence(failure, Throwable::cause).take(MAX_CAUSES)
+        .takeWhile { it !is NonRetryableMigrationException }.any(::unavailable)
 
 private fun unavailable(failure: Throwable): Boolean = when (failure) {
     // A PostgreSQL connection refused for synchronous_commit = off extends StorageUnavailableException for running

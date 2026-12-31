@@ -14,6 +14,7 @@
 package me.ahoo.wow.migrate
 
 import io.mockk.every
+import io.mockk.mockk
 import io.mockk.mockkObject
 import io.mockk.spyk
 import io.mockk.unmockkAll
@@ -22,6 +23,7 @@ import me.ahoo.test.asserts.assert
 import me.ahoo.wow.migrate.example.NineXCompensationExample
 import me.ahoo.wow.migrate.example.NineXExample
 import me.ahoo.wow.spi.log.EventRecord
+import me.ahoo.wow.spi.log.LogPosition
 import me.ahoo.wow.spi.reservation.ReservationScope
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assumptions.assumeTrue
@@ -32,10 +34,12 @@ import java.io.BufferedReader
 import java.io.FileInputStream
 import java.io.FilterWriter
 import java.io.PrintStream
+import java.nio.ByteBuffer
 import java.nio.channels.FileChannel
 import java.nio.channels.FileLock
 import java.nio.file.Files
 import java.nio.file.Path
+import java.nio.file.StandardOpenOption
 import java.util.concurrent.CopyOnWriteArrayList
 import kotlin.concurrent.thread
 
@@ -150,6 +154,32 @@ internal class BlockingDriversTest : MigrateDataFixtures() {
                     events = listOf(EventRecord("example.order.OrderReceived", 1, "{}")),
                 ),
             )
+        }
+    }
+
+    /** The keys of pending streams that hold two in memory, each use of the files of the others recorded. */
+    private fun spillingKeys(): PendingStreamKeys = PendingStreamKeys(2, directory) { path ->
+        record()
+        val file = FileChannel.open(
+            path,
+            StandardOpenOption.CREATE_NEW,
+            StandardOpenOption.READ,
+            StandardOpenOption.WRITE,
+            StandardOpenOption.DELETE_ON_CLOSE,
+        )
+        mockk<FileChannel>(relaxed = true).also { channel ->
+            every { channel.write(any<ByteBuffer>(), any<Long>()) } answers {
+                record()
+                file.write(firstArg<ByteBuffer>(), secondArg<Long>())
+            }
+            every { channel.read(any<ByteBuffer>(), any<Long>()) } answers {
+                record()
+                file.read(firstArg<ByteBuffer>(), secondArg<Long>())
+            }
+            every { channel.close() } answers {
+                record()
+                file.close()
+            }
         }
     }
 
@@ -326,6 +356,25 @@ internal class BlockingDriversTest : MigrateDataFixtures() {
                 exportTarget.revising = { record() }
                 run("export", "--config", config).assert().describedAs(printed).isEqualTo(MigrateData.OK)
                 printed.assert().contains("1 streams exported to 9.x")
+            },
+            "export --dry-run: a scanned stream's 9.x revisions, read for an event the map names none of" to {
+                val config = imported()
+                appendV10Stream()
+                exportTarget.revising = { record() }
+                run("export", "--config", config, "--dry-run").assert().describedAs(printed).isEqualTo(MigrateData.OK)
+                printed.assert().contains("Dry run done: 1 streams would be exported")
+            },
+            "export: the keys of the streams 9.x lacks, their file opened, written, read and closed" to {
+                blockingUse({ spillingKeys() }) { keys ->
+                    (1L..3L).forEach { sequence ->
+                        val stream = PendingStream(0, LogPosition(0, sequence))
+                        keys.add("cart", listOf(NineXStreamKey("cart-1", 1) to stream))
+                    }
+                    keys.shared(MappingCheck.LISTED) { record() }.getValue(0).streams.assert().isEqualTo(3)
+                }
+                // A run of two keys and one of one, merged into a second file and read back: two files opened and closed,
+                // the three keys written twice and read twice, one at a time, asked of at each merge.
+                blockedOn.size.assert().isEqualTo(2 + 2 + 3 + 3 + 3 + 3 + 2)
             },
             "a run's holder of its file checkpoint: the host's name looked up (#7983)" to {
                 mockkObject(CheckpointHolder.Companion)

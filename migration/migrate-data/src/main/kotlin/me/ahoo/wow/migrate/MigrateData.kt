@@ -88,9 +88,9 @@ import kotlin.system.exitProcess
  *   It writes a snapshot that lacks a field no class reads all the same, and warns of those ([IncompleteSnapshots]).
  *
  * - `export` writes back to the 9.x store what V10 wrote after the cut-over, for a rollback after V10 has written
- *   ([EventStreamExporter]): it scans each V10 context's log first and refuses, writing nothing, when a
- *   stream 9.x lacks holds a V10-only type (each named) or 9.x holds another stream at its version; then writes the
- *   streams 9.x lacks, resuming from its checkpoint, and checks that each 9.x aggregate holds as many streams as V10
+ *   ([EventStreamExporter]): it scans every V10 context's log first and refuses, writing nothing, when a stream 9.x
+ *   lacks holds what 9.x cannot read (each named) or shares its id and version with another, in 9.x or in V10; then writes
+ *   the streams 9.x lacks, resuming from its checkpoint, and checks that each 9.x aggregate holds as many streams as V10
  *   holds of its type. `--dry-run` only scans; `--restart` walks every partition from its first entry again.
  *
  * `compare` and `snapshot` rebuild states with the services' V10 models, found on the configuration's `classpath`
@@ -497,11 +497,11 @@ internal class MigrateData(
             progress = { out.println(it.render()) },
             running = running,
         )
-        val scans = plan.contexts.map { exporter.scan(it).also { scan -> out.println(scan.render()) } }
+        val scans = exporter.scan(plan.contexts).onEach { out.println(it.render()) }
         if (scans.any { !it.passed }) {
             out.println(
-                "Export refused: 9.x cannot read the V10-only types above, or holds other streams where V10 wrote; " +
-                    "nothing was written. An export covers only the event types 9.x already had.",
+                "Export refused: 9.x cannot read what is REFUSED above, or keep both streams of a CONFLICT; nothing " +
+                    "was written. An export covers only the event types 9.x already had.",
             )
             return FAILED
         }

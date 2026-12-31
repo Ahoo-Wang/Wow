@@ -87,15 +87,17 @@ internal object NineXBson {
     /**
      * Field paths in [node] holding a JSON number (neither `Int` nor `Long`) that BSON `Decimal128` cannot hold
      * exactly (more than 34 significant digits, or an exponent outside Decimal128's range), paired with the reason
-     * (#8160).
+     * (#8160), which never names the number: it is the domain's data.
      */
     fun unrepresentableDecimals(node: JsonNode): List<Pair<String, String>> = buildList {
         values(node, "") { path, value ->
             if (value.isNumber && !value.isInt && !value.isLong) {
                 try {
                     Decimal128(value.decimalValue())
-                } catch (invalid: NumberFormatException) {
-                    add(path to (invalid.message ?: "not representable as Decimal128"))
+                } catch (_: NumberFormatException) {
+                    val wide = value.decimalValue().precision() > DECIMAL128_PRECISION
+                    val digits = "more than $DECIMAL128_PRECISION significant digits"
+                    add(path to if (wide) digits else "exponent outside Decimal128 range")
                 }
             }
         }
@@ -162,6 +164,9 @@ internal object NineXBson {
     }
 
     private fun childPath(path: String, name: String): String = if (path.isEmpty()) name else "$path.$name"
+
+    /** The most significant digits a `Decimal128` holds. */
+    private const val DECIMAL128_PRECISION = 34
 
     /** U+0000, which PostgreSQL's `text` and `jsonb` refuse and MongoDB keeps. */
     const val NUL: Char = '\u0000'

@@ -13,18 +13,24 @@
 
 package me.ahoo.wow.migrate
 
-/** A 9.x stream as its store keys it: by instance id and version (9.x's unique `(aggregateId, version)`). */
+/**
+ * A 9.x stream as its store keys it: by instance id and version (9.x's unique `(aggregateId, version)`), among the
+ * streams of every aggregate of its name, whatever their tenant or context.
+ */
 internal data class NineXStreamKey(val aggregateId: String, val version: Int)
 
-/** What a 9.x store holds at a [NineXStreamKey]: the stream's tenant and command. */
-internal data class NineXStoredStream(val tenantId: String, val commandId: String)
+/** What a 9.x store holds at a [NineXStreamKey]: the stream's tenant, command and [context], null when it records none. */
+internal data class NineXStoredStream(val tenantId: String, val commandId: String, val context: String? = null)
 
 /**
  * A 9.x event store written by the rollback export, by its storage format (no 9.x
  * module): the only writes the tool makes to a 9.x store besides the tail's index. The calls block.
  */
 internal interface NineXEventTarget {
-    /** What the store holds of [aggregate] at each of [keys]; a key it holds nothing at is left out. */
+    /**
+     * What the store holds at each of [keys] where it keeps [aggregate]'s streams, those of another context's aggregate
+     * of the same name included; a key it holds nothing at is left out.
+     */
     fun stored(aggregate: NineXAggregate, keys: Collection<NineXStreamKey>): Map<NineXStreamKey, NineXStoredStream>
 
     /**

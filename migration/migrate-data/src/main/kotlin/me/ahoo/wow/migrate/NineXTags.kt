@@ -153,10 +153,11 @@ internal data class NineXTags(
                 }
             }
         }
-
-        private fun JsonNode.tagText(): String = if (isValueNode) asString() else toString()
     }
 }
+
+/** A tag value's text; its JSON when it is no single value. */
+private fun JsonNode.tagText(): String = if (isValueNode) asString() else toString()
 
 /**
  * A 9.x tag's values as the V10 access attribute they become holds them, by its Manifest entry ([AccessAttributeManifest]):
@@ -211,8 +212,8 @@ internal object TagValues {
      */
     fun stringsOf(node: JsonNode?): List<String> = when {
         node == null || node.isNull -> emptyList()
-        node.isArray -> node.filterNot { it.isNull }.map { it.asString() }
-        else -> listOf(node.asString())
+        node.isArray -> node.filterNot { it.isNull }.map { it.tagText() }
+        else -> listOf(node.tagText())
     }
 
     /** The problems [stats] counts that [attribute] cannot hold, with their counts. */
