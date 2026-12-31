@@ -12,7 +12,10 @@
  */
 
 import type { FetchExchange } from "@ahoo-wang/fetcher";
-import { TokenStorage } from "@ahoo-wang/cosec-fetcher";
+import {
+  AUTHORIZATION_REQUEST_INTERCEPTOR_NAME,
+  TokenStorage,
+} from "@ahoo-wang/cosec-fetcher";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   callerHeaders,
@@ -356,6 +359,145 @@ describe("a single sign-on pair shared with other CoSec front ends", () => {
     expect(tokens.get()?.token).toEqual(pair);
     expect(store.get()?.user).toBe("alice");
     expect(listener).not.toHaveBeenCalled();
+    tokens.destroy();
+  });
+
+  /** A 401 to a request that carried the CoSec token `access`. */
+  function refusalOf(access: string): FetchExchange {
+    return {
+      attributes: new Map([
+        [AUTHORIZATION_REQUEST_INTERCEPTOR_NAME, `Bearer ${access}`],
+      ]),
+      response: {},
+    } as unknown as FetchExchange;
+  }
+
+  it.each([
+    ["a 401", (access: string) => refusalOf(access)],
+    ["no exchange", () => undefined],
+  ])(
+    "is not dropped by the refusal, with %s, whose subscriber stored it",
+    async (_what, exchangeOf) => {
+      const tokens = new TokenStorage();
+      const store = new CallerStore(null, tokens);
+      const pasted = accessToken(
+        { sub: "alice" },
+        Math.floor(Date.now() / 1000) + 60,
+      );
+      store.signIn(pasted);
+      vi.useFakeTimers({ now: Date.now() + 120_000, toFake: ["Date"] });
+      const sibling = new TokenStorage();
+      const pair = pairOf("bob", 600);
+      const told: (string | undefined)[] = [];
+      store.subscribe(() => {
+        // Signed out: the subscriber has a sibling sign in, whose broadcast
+        // is still on its way when the refusal goes on.
+        if (told.length === 0) sibling.signIn(pair);
+        told.push(store.get()?.user);
+      });
+      store.refused(exchangeOf(pasted));
+      expect(told).toEqual([undefined, "bob"]);
+      expect(sibling.reload()?.token).toEqual(pair);
+      expect(store.get()?.user).toBe("bob");
+      expect(store.signedOut()).toBeNull();
+      sibling.destroy();
+      tokens.destroy();
+    },
+  );
+
+  it.each([
+    ["a CoSec token", "alice"],
+    ["headers", "victor"],
+  ])(
+    "is not dropped when it is stored right before the token of a refused caller of %s would be",
+    (_way, user) => {
+      const tokens = new TokenStorage();
+      const now = Math.floor(Date.now() / 1000);
+      const cosec = user === "alice";
+      const refusedToken = accessToken({ sub: "alice" }, now + (cosec ? 600 : -60));
+      if (!cosec)
+        localStorage.setItem(
+          "wow-ops-console.caller",
+          JSON.stringify({ user, tenant: "(0)", roles: [] }),
+        );
+      tokens.signIn({ accessToken: refusedToken, refreshToken: refusedToken });
+      const store = new CallerStore(localStorage, tokens);
+      expect(store.get()?.user).toBe(user);
+      const sibling = new TokenStorage();
+      const pair = pairOf("bob", 600);
+      const signOut = vi.spyOn(tokens, "signOut");
+      const reload = tokens.reload.bind(tokens);
+      // Another tab writes between the last judgement and the drop.
+      vi.spyOn(tokens, "reload")
+        .mockImplementationOnce(reload)
+        .mockImplementationOnce(reload)
+        .mockImplementationOnce(() => {
+          sibling.signIn(pair);
+          return reload();
+        });
+      store.refused(cosec ? refusalOf(refusedToken) : undefined);
+      expect(signOut).not.toHaveBeenCalled();
+      expect(sibling.reload()?.token).toEqual(pair);
+      expect(store.get()?.user).toBe("bob");
+      expect(store.signedOut()).toBeNull();
+      sibling.destroy();
+      tokens.destroy();
+    },
+  );
+
+  it("tells why its caller is gone though nobody was told of the caller", async () => {
+    const tokens = new TokenStorage();
+    const store = new CallerStore(null, tokens);
+    const said: unknown[] = [];
+    store.subscribe(() => said.push([store.get(), store.signedOut()]));
+    // Signed in and expired again before the notification of either is due.
+    tokens.signIn(pairOf("alice", 60));
+    expect(store.get()?.user).toBe("alice");
+    vi.useFakeTimers({ now: Date.now() + 120_000, toFake: ["Date"] });
+    expect(store.get()).toBeNull();
+    expect(said).toEqual([]);
+    await vi.waitFor(() => expect(said).toEqual([[null, "expired"]]));
+    tokens.destroy();
+  });
+
+  /** Has the clock pass `ms` as soon as `tokens` stored what is signed in with. */
+  function expiresOnceStored(tokens: TokenStorage, ms: number) {
+    const signIn = tokens.signIn.bind(tokens);
+    vi.spyOn(tokens, "signIn").mockImplementationOnce((pair) => {
+      signIn(pair);
+      vi.useFakeTimers({ now: Date.now() + ms, toFake: ["Date"] });
+    });
+  }
+
+  it("is put back when a pasted token expires while it is signed in with", async () => {
+    const tokens = new TokenStorage();
+    const pair = pairOf("alice", 600);
+    tokens.signIn(pair);
+    const store = new CallerStore(null, tokens);
+    const listener = vi.fn();
+    store.subscribe(listener);
+    const pasted = accessToken({ sub: "bob" }, Math.floor(Date.now() / 1000) + 5);
+    expiresOnceStored(tokens, 10_000);
+    expect(store.signIn(pasted)).toBe(false);
+    expect(tokens.reload()?.token).toEqual(pair);
+    expect(store.get()?.user).toBe("alice");
+    // Nor once the events of what was stored in between are delivered.
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(tokens.get()?.token).toEqual(pair);
+    expect(listener).not.toHaveBeenCalled();
+    tokens.destroy();
+  });
+
+  it("leaves no token, and a caller of headers in force, when a pasted one expires while it is signed in with", () => {
+    const tokens = new TokenStorage();
+    const store = new CallerStore(localStorage, tokens);
+    store.set(ALICE);
+    const pasted = accessToken({ sub: "bob" }, Math.floor(Date.now() / 1000) + 5);
+    expiresOnceStored(tokens, 10_000);
+    expect(store.signIn(pasted)).toBe(false);
+    expect(tokens.reload()).toBeNull();
+    expect(store.get()).toEqual(ALICE);
+    expect(new CallerStore(localStorage).get()).toEqual(ALICE);
     tokens.destroy();
   });
 });

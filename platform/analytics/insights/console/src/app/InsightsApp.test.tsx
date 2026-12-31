@@ -31,7 +31,7 @@ import {
 } from "@ahoo-wang/wow-client/dsl";
 import { DevelopmentCallerHeaders } from "@ahoo-wang/wow-client";
 import { accessToken } from "@ahoo-wang/wow-console-kit/testing";
-import { cleanup, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { createMemoryRouter, RouterProvider } from "react-router";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -748,7 +748,9 @@ describe("Wow Insights Portal", () => {
       expect(screen.getByText("订单销售宽表")).toBeTruthy();
 
       // Switch to another user in the same tenant: must not see Analyst's favorites.
-      services.callers.signIn(accessToken({ sub: "other", tenantId: "t1" }));
+      act(() => {
+        services.callers.signIn(accessToken({ sub: "other", tenantId: "t1" }));
+      });
       await waitFor(() => {
         expect(screen.getByText("订单销售宽表")).toBeTruthy();
         expect(screen.getByText("库存健康视图")).toBeTruthy();

@@ -176,6 +176,40 @@ describe("useFavoriteDatasets", () => {
     expect(window.localStorage.length).toBe(0);
   });
 
+  it("writes each mark once, and nothing on reading or a change of caller", () => {
+    const write = vi.spyOn(window.localStorage, "setItem");
+    // Drawn under StrictMode, which runs a state updater twice.
+    const { result, toggle, rerender } = drawn(ALICE);
+    expect(write).not.toHaveBeenCalled();
+    toggle("orders.sales");
+    expect(write).toHaveBeenCalledTimes(1);
+    expect(kept(ALICE)).toEqual(["orders.sales"]);
+
+    rerender({ caller: { ...ALICE, roles: ["r2"] } });
+    rerender({ caller: BOB });
+    rerender({ caller: null });
+    rerender({ caller: ALICE });
+    expect(write).toHaveBeenCalledTimes(1);
+
+    // Marks made at once are drawn once.
+    act(() => {
+      result.current.toggleFavorite("inventory.stock");
+      result.current.toggleFavorite("orders.sales");
+    });
+    expect(write).toHaveBeenCalledTimes(2);
+    expect(kept(ALICE)).toEqual(["inventory.stock"]);
+  });
+
+  it("writes nothing by a toggle kept after the page is gone", () => {
+    // Nothing marked before: React then runs a state updater at once, even
+    // that of a page that is gone.
+    const { result, unmount } = drawn(ALICE);
+    const { toggleFavorite } = result.current;
+    unmount();
+    act(() => toggleFavorite("orders.sales"));
+    expect(kept(ALICE)).toBeNull();
+  });
+
   it("reads anything but a list of ids as none", () => {
     const key = `wow-insights-favorites:${JSON.stringify(["t1", "alice"])}`;
     for (const [stored, read] of [

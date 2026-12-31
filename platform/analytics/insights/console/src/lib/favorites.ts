@@ -55,6 +55,17 @@ function removeSharedFavorites(): void {
   }
 }
 
+/** The favorites kept under `key`, and whether they were marked since read. */
+interface HeldFavorites {
+  readonly key: string | null;
+  readonly favorites: ReadonlySet<string>;
+  readonly dirty: boolean;
+}
+
+function heldFor(key: string | null): HeldFavorites {
+  return { key, favorites: readFavorites(key), dirty: false };
+}
+
 /**
  * Browser-persisted favorite dataset ids of `caller` for Data Plaza quick
  * access. Nobody signed in has none, and marks none.
@@ -66,18 +77,21 @@ export function useFavoriteDatasets(
   toggleFavorite(id: string): void;
 } {
   const key = caller && favoritesKey(caller);
-  const [held, setHeld] = useState(() => ({
-    key,
-    favorites: readFavorites(key),
-  }));
+  const [held, setHeld] = useState(() => heldFor(key));
   // Read while rendering, not in an effect: no frame shows another caller's.
   let current = held;
   if (held.key !== key) {
-    current = { key, favorites: readFavorites(key) };
+    current = heldFor(key);
     setHeld(current);
   }
 
   useEffect(removeSharedFavorites, []);
+  // Written once drawn: React may run the state updater twice, or for a
+  // render it then drops.
+  useEffect(() => {
+    if (held.dirty && held.key !== null)
+      writeFavorites(held.key, held.favorites);
+  }, [held]);
 
   const toggleFavorite = useCallback(
     (id: string) => {
@@ -91,8 +105,7 @@ export function useFavoriteDatasets(
         } else {
           next.add(id);
         }
-        writeFavorites(key, next);
-        return { key, favorites: next };
+        return { key, favorites: next, dirty: true };
       });
     },
     [key],

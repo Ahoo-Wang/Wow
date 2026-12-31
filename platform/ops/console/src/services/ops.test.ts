@@ -11,11 +11,19 @@
  * limitations under the License.
  */
 
-import { TokenStorage } from "@ahoo-wang/cosec-fetcher";
+import {
+  AUTHORIZATION_REQUEST_INTERCEPTOR_ORDER,
+  TokenStorage,
+} from "@ahoo-wang/cosec-fetcher";
 import { Fetcher } from "@ahoo-wang/fetcher";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { CallerStore, type OpsCaller } from "./caller.ts";
-import { noRefresh, REQUEST_TIMEOUT } from "@ahoo-wang/wow-console-kit";
+import {
+  isUnknownOutcome,
+  noRefresh,
+  REQUEST_TIMEOUT,
+} from "@ahoo-wang/wow-console-kit";
+import { CallerChangedError } from "@/views/parkedCommands.ts";
 import { createOpsServices } from "./ops.ts";
 import { accessToken } from "@ahoo-wang/wow-console-kit/testing";
 import { DevelopmentCallerHeaders, WowHeaders } from "@ahoo-wang/wow-client";
@@ -315,6 +323,9 @@ describe("the ops services", () => {
     otherTab.signIn({ accessToken: bobToken, refreshToken: bobToken });
     await vi.waitFor(() => expect(requestDuringGap).not.toBeNull());
     await requestDuringGap;
+    // Else the probe asks again on a sign-in of a later test.
+    otherTab.destroy();
+    tokens.destroy();
     expect(callerDuringGap).toMatchObject({ user: "bob", via: "cosec" });
     expect(sent(fetch)).toMatchObject({ Authorization: `Bearer ${bobToken}` });
     expect(sent(fetch)).not.toHaveProperty(DevelopmentCallerHeaders.USER);
@@ -475,8 +486,202 @@ describe("the ops services", () => {
       await expect(services.history("p-1")).rejects.toThrow();
       expect(callers.get()).toBeNull();
       expect(callers.signedOut()).toBe("headers-refused");
-      expect(tokens.get()?.access.token).toBe(pasted);
+      // Nothing renews it, so nobody has a use for it.
+      expect(tokens.get()).toBeNull();
+      expect(localStorage.getItem(tokens.key)).toBeNull();
     } finally {
+      tokens.destroy();
+    }
+  });
+
+  it("keeps an expired pair a sibling stored while a request of a refused caller of headers was on its way", async () => {
+    let answer!: (response: Response) => void;
+    const fetch = vi.fn(
+      () => new Promise<Response>((resolve) => { answer = resolve; }),
+    );
+    vi.stubGlobal("fetch", fetch);
+    const tokens = new TokenStorage();
+    const callers = new CallerStore(null, tokens);
+    const services = createOpsServices(tokens, callers);
+    callers.set(VIEWER);
+    const pending = services.history("p-1");
+    await vi.waitFor(() => expect(fetch).toHaveBeenCalledTimes(1));
+    const sibling = new TokenStorage();
+    const pair = expiredPair();
+    sibling.signIn(pair);
+    try {
+      answer(new Response("{}", { status: 401 }));
+      await expect(pending).rejects.toThrow();
+      expect(callers.get()).toBeNull();
+      expect(callers.signedOut()).toBe("headers-refused");
+      expect(tokens.reload()?.token).toEqual(pair);
+    } finally {
+      sibling.destroy();
+      tokens.destroy();
+    }
+  });
+
+  it("says why at a cold start on an expired pair, once its first request is stopped", async () => {
+    const fetch = service(200);
+    const tokens = new TokenStorage();
+    const pair = expiredPair();
+    tokens.signIn(pair);
+    const callers = new CallerStore(null, tokens);
+    const services = createOpsServices(tokens, callers);
+    const said: unknown[] = [];
+    callers.subscribe(() => said.push(callers.signedOut()));
+    try {
+      expect(callers.get()).toBeNull();
+      expect(callers.signedOut()).toBeNull();
+      await expect(services.history("p-1")).rejects.toThrow("expired");
+      await expect(services.history("p-2")).rejects.toThrow("expired");
+      expect(fetch).not.toHaveBeenCalled();
+      expect(said).toEqual(["expired"]);
+      expect(tokens.get()?.token).toEqual(pair);
+    } finally {
+      tokens.destroy();
+    }
+  });
+
+  it("says why at a cold start on an expired pasted token, once the service refuses it", async () => {
+    service(401);
+    const tokens = new TokenStorage();
+    const pasted = expiredPair().accessToken;
+    tokens.signIn({ accessToken: pasted, refreshToken: pasted });
+    const callers = new CallerStore(null, tokens);
+    const services = createOpsServices(tokens, callers);
+    const said: unknown[] = [];
+    callers.subscribe(() => said.push(callers.signedOut()));
+    try {
+      await expect(services.history("p-1")).rejects.toThrow();
+      expect(said).toEqual(["expired"]);
+      expect(tokens.get()).toBeNull();
+    } finally {
+      tokens.destroy();
+    }
+  });
+
+  it("sends a request with the pair a sibling renewed, ahead of its broadcast", async () => {
+    const fetch = service(200);
+    const now = Math.floor(Date.now() / 1000);
+    const tokens = new TokenStorage();
+    tokens.signIn(expiredPair());
+    const callers = new CallerStore(null, tokens);
+    const services = createOpsServices(tokens, callers);
+    const sibling = new TokenStorage();
+    const renewed = accessToken({ sub: "sso-user" }, now + 600);
+    try {
+      sibling.signIn({
+        accessToken: renewed,
+        refreshToken: accessToken({ sub: "sso-user" }, now + 3600),
+      });
+      // The broadcast is still on its way.
+      expect(tokens.get()?.access.token).not.toBe(renewed);
+      await services.history("p-1");
+      expect(sent(fetch)).toMatchObject({ Authorization: `Bearer ${renewed}` });
+      expect(callers.get()?.user).toBe("sso-user");
+      expect(callers.signedOut()).toBeNull();
+    } finally {
+      sibling.destroy();
+      tokens.destroy();
+    }
+  });
+
+  describe("where the refresh token is live by the clock, but inside earlyPeriod", () => {
+    afterEach(() => vi.useRealTimers());
+
+    /** A pair whose access token has 70 s left, and whose refresh token has 130. */
+    function shortPair() {
+      const now = Math.floor(Date.now() / 1000);
+      return {
+        accessToken: accessToken({ sub: "alice" }, now + 70),
+        refreshToken: accessToken({ sub: "alice" }, now + 130),
+      };
+    }
+
+    it("stops a request, and keeps the pair a sibling can still renew", async () => {
+      const fetch = service(401);
+      const tokens = new TokenStorage({ earlyPeriod: 60 });
+      const pair = shortPair();
+      tokens.signIn(pair);
+      const callers = new CallerStore(null, tokens);
+      const services = createOpsServices(tokens, callers);
+      expect(callers.get()?.user).toBe("alice");
+      // The access token expired 10 s ago; the refresh token has 50 s left.
+      vi.useFakeTimers({ now: Date.now() + 80_000, toFake: ["Date"] });
+      try {
+        expect(tokens.get()?.isRefreshable).toBe(false);
+        await expect(services.history("p-1")).rejects.toThrow("expired");
+        expect(fetch).not.toHaveBeenCalled();
+        expect(callers.signedOut()).toBe("expired");
+        expect(tokens.get()?.token).toEqual(pair);
+      } finally {
+        tokens.destroy();
+      }
+    });
+
+    it("keeps the pair on a 401, until the refresh token is dead too", async () => {
+      let answer!: (response: Response) => void;
+      const fetch = vi.fn(
+        () => new Promise<Response>((resolve) => { answer = resolve; }),
+      );
+      vi.stubGlobal("fetch", fetch);
+      const start = Date.now();
+      const tokens = new TokenStorage({ earlyPeriod: 60 });
+      const pair = shortPair();
+      tokens.signIn(pair);
+      const callers = new CallerStore(null, tokens);
+      const services = createOpsServices(tokens, callers);
+      const pending = services.history("p-1");
+      await vi.waitFor(() => expect(fetch).toHaveBeenCalledTimes(1));
+      vi.useFakeTimers({ now: start + 80_000, toFake: ["Date"] });
+      try {
+        answer(new Response(cosecProblem("token-expired"), { status: 401 }));
+        await expect(pending).rejects.toThrow();
+        expect(callers.signedOut()).toBe("expired");
+        expect(tokens.get()?.token).toEqual(pair);
+
+        // Once nothing can renew the pair, a refusal drops it.
+        vi.setSystemTime(start + 140_000);
+        const last = services.history("p-2");
+        await vi.waitFor(() => expect(fetch).toHaveBeenCalledTimes(2));
+        answer(new Response(cosecProblem("token-expired"), { status: 401 }));
+        await expect(last).rejects.toThrow();
+        expect(tokens.get()).toBeNull();
+      } finally {
+        tokens.destroy();
+      }
+    });
+  });
+
+  it("stops a request whose pair expires right before the CoSec client puts it on, without a refresh", async () => {
+    const fetch = service(200);
+    const refresh = vi.spyOn(noRefresh, "refresh");
+    const now = Date.now();
+    const pair = {
+      accessToken: accessToken({ sub: "alice" }, Math.floor(now / 1000) + 60),
+      refreshToken: accessToken({ sub: "alice" }, Math.floor(now / 1000) + 3600),
+    };
+    const tokens = new TokenStorage();
+    tokens.signIn(pair);
+    const callers = new CallerStore(null, tokens);
+    const services = createOpsServices(tokens, callers);
+    vi.useFakeTimers({ now, toFake: ["Date"] });
+    // Runs after the console's own check, which has the same order.
+    services.fetcher.interceptors.request.use({
+      name: "clock-crosses-exp",
+      order: AUTHORIZATION_REQUEST_INTERCEPTOR_ORDER - 1,
+      intercept: () => void vi.setSystemTime(now + 120_000),
+    });
+    try {
+      await expect(services.history("p-1")).rejects.toThrow("expired");
+      expect(fetch).not.toHaveBeenCalled();
+      expect(refresh).not.toHaveBeenCalled();
+      expect(callers.get()).toBeNull();
+      expect(callers.signedOut()).toBe("expired");
+      expect(tokens.get()?.token).toEqual(pair);
+    } finally {
+      vi.useRealTimers();
       tokens.destroy();
     }
   });
@@ -563,7 +768,10 @@ describe("the ops services", () => {
     );
 
     callers.set({ user: "alice", tenant: "(0)", roles: ["ops.operator"] });
-    await services.commands.retry(entryId, undefined, "1").catch(() => {});
+    const lost = await services.commands
+      .retry(entryId, undefined, "1")
+      .catch((thrown: unknown) => thrown);
+    expect(isUnknownOutcome(lost)).toBe(true);
 
     // Bob issues the exact same command: must get a new request id, not Alice's.
     callers.set({ user: "bob", tenant: "(0)", roles: ["ops.operator"] });
@@ -577,7 +785,150 @@ describe("the ops services", () => {
     expect(sentIds[0].user).toBe("alice");
     expect(sentIds[1].user).toBe("bob");
     expect(sentIds[2].user).toBe("alice");
+    for (const { requestId } of sentIds) expect(requestId).toMatch(/\S/);
     expect(sentIds[1].requestId).not.toBe(sentIds[0].requestId);
     expect(sentIds[2].requestId).toBe(sentIds[0].requestId);
+  });
+
+  describe("a command whose presser is no longer in force when it is sent", () => {
+    const ENTRY = "payment-service:Saga.onEvent:eshop-payment.payment:(0):p-1";
+    const DONE = JSON.stringify(
+      commandResultOf({
+        type: { context: "ops", name: "parked" },
+        tenantId: "(0)",
+        id: ENTRY,
+      }),
+    );
+
+    /** The ops service: the first answer is lost, and each after it is `DONE`. */
+    function losesTheFirst() {
+      const answers = ["{"];
+      const fetch = vi.fn<(url: string, init: RequestInit) => Promise<Response>>(
+        async () =>
+          new Response(answers.shift() ?? DONE, {
+            status: 200,
+            headers: { "Content-Type": "application/json" },
+          }),
+      );
+      vi.stubGlobal("fetch", fetch);
+      return {
+        fetch,
+        ids: () =>
+          fetch.mock.calls.map(([, init]) =>
+            new Headers(init.headers).get(WowHeaders.REQUEST_ID),
+          ),
+      };
+    }
+
+    const failure = (press: Promise<unknown>) =>
+      press.then(
+        () => undefined,
+        (thrown: unknown) => thrown,
+      );
+
+    const by = (user: string): OpsCaller => ({ user, tenant: "(0)", roles: [] });
+
+    /** Names `user` as the caller, by a CoSec token or by headers. */
+    const SIGN_IN = {
+      "a CoSec token": (callers: CallerStore, user: string) =>
+        void callers.signIn(accessToken({ sub: user })),
+      headers: (callers: CallerStore, user: string) => callers.set(by(user)),
+    };
+    type Way = keyof typeof SIGN_IN;
+    const WAYS: [Way, Way][] = [
+      ["a CoSec token", "a CoSec token"],
+      ["headers", "headers"],
+      ["a CoSec token", "headers"],
+      ["headers", "a CoSec token"],
+    ];
+
+    it.each(WAYS)(
+      "is not sent, and keeps its request id: alice by %s, bob by %s",
+      async (alices, bobs) => {
+        const { fetch, ids } = losesTheFirst();
+        const tokens = new TokenStorage();
+        const callers = new CallerStore(null, tokens);
+        const { commands } = createOpsServices(tokens, callers);
+        try {
+          SIGN_IN[alices](callers, "alice");
+          expect(
+            isUnknownOutcome(await failure(commands.retry(ENTRY, undefined, "1"))),
+          ).toBe(true);
+
+          const pending = failure(commands.retry(ENTRY, undefined, "1"));
+          SIGN_IN[bobs](callers, "bob");
+          const stopped = await pending;
+          expect(stopped).toBeInstanceOf(CallerChangedError);
+          expect(isUnknownOutcome(stopped)).toBe(false);
+          expect(fetch).toHaveBeenCalledTimes(1);
+
+          await commands.retry(ENTRY, undefined, "1");
+          SIGN_IN[alices](callers, "alice");
+          await commands.retry(ENTRY, undefined, "1");
+          const [lost, bob, alice] = ids();
+          expect(bob).not.toBe(lost);
+          expect(alice).toBe(lost);
+        } finally {
+          tokens.destroy();
+        }
+      },
+    );
+
+    it.each(WAYS)(
+      "is not sent with the credentials of a caller in force only while they were put on: alice by %s, bob by %s",
+      async (alices, bobs) => {
+        const { fetch, ids } = losesTheFirst();
+        const tokens = new TokenStorage();
+        const callers = new CallerStore(null, tokens);
+        const { commands, fetcher } = createOpsServices(tokens, callers);
+        SIGN_IN[alices](callers, "alice");
+        await failure(commands.retry(ENTRY, undefined, "1"));
+        // Bob is in force while the token, or the headers, are put on.
+        const at =
+          bobs === "headers" ? 0 : AUTHORIZATION_REQUEST_INTERCEPTOR_ORDER;
+        fetcher.interceptors.request.use({
+          name: "bob-signs-in",
+          order: at - 1,
+          intercept: () => SIGN_IN[bobs](callers, "bob"),
+        });
+        fetcher.interceptors.request.use({
+          name: "alice-signs-in-again",
+          order: at + 1,
+          intercept: () => SIGN_IN[alices](callers, "alice"),
+        });
+        try {
+          expect(
+            await failure(commands.retry(ENTRY, undefined, "1")),
+          ).toBeInstanceOf(CallerChangedError);
+          expect(callers.get()?.user).toBe("alice");
+          expect(fetch).toHaveBeenCalledTimes(1);
+
+          fetcher.interceptors.request.eject("bob-signs-in");
+          fetcher.interceptors.request.eject("alice-signs-in-again");
+          await commands.retry(ENTRY, undefined, "1");
+          expect(ids()[1]).toBe(ids()[0]);
+        } finally {
+          tokens.destroy();
+        }
+      },
+    );
+
+    it("is sent for a caller of headers beside a pasted token that has expired", async () => {
+      const { fetch } = losesTheFirst();
+      const tokens = new TokenStorage();
+      const pasted = expiredPair().accessToken;
+      tokens.signIn({ accessToken: pasted, refreshToken: pasted });
+      localStorage.setItem("wow-ops-console.caller", JSON.stringify(VIEWER));
+      const callers = new CallerStore(localStorage, tokens);
+      const { commands } = createOpsServices(tokens, callers);
+      try {
+        await failure(commands.retry(ENTRY, undefined, "1"));
+        expect(sent(fetch)).toMatchObject({
+          [DevelopmentCallerHeaders.USER]: "victor",
+        });
+      } finally {
+        tokens.destroy();
+      }
+    });
   });
 });

@@ -19,12 +19,15 @@ import {
   type ResponseInterceptor,
 } from "@ahoo-wang/fetcher";
 import {
+  AUTHORIZATION_REQUEST_INTERCEPTOR_NAME,
   AUTHORIZATION_REQUEST_INTERCEPTOR_ORDER,
   AUTHORIZATION_RESPONSE_INTERCEPTOR_ORDER,
   CoSecConfigurer,
   CoSecHeaders,
   IGNORE_REFRESH_TOKEN_ATTRIBUTE_KEY,
+  isTokenExpired,
   isTrustedRequest,
+  type JwtCompositeToken,
   type TokenRefresher,
   type TokenStorage,
 } from "@ahoo-wang/cosec-fetcher";
@@ -42,6 +45,17 @@ export const noRefresh: TokenRefresher = {
       new Error("The console cannot refresh a token; sign in again."),
     ),
 };
+
+/**
+ * Whether `token` comes with a refresh token that a sibling CoSec front end
+ * can still use, by the clock alone: this console's `earlyPeriod` says when
+ * the console stops using a pair, not when the pair is dead to the others. A
+ * token pasted here stands in for its own refresh token, and nothing renews it.
+ */
+export function hasLiveRefreshToken(token: JwtCompositeToken | null): boolean {
+  if (!token || token.refresh.token === token.access.token) return false;
+  return !isTokenExpired(token.refresh.token, 0);
+}
 
 const UNAUTHORIZED = 401;
 
@@ -73,13 +87,29 @@ export class SignOutOnUnauthorized implements ResponseInterceptor {
 }
 
 /**
- * Stops a console request whose shared CoSec SSO pair has an expired access
- * token and a live refresh token: the console has no refresh endpoint, so it
- * must neither stall on `noRefresh` retries nor delete the refresh token that
+ * Stops `exchange` where `token` is a shared CoSec SSO pair with an expired
+ * access token and a live refresh token: the console has no refresh endpoint,
+ * so it must neither send the expired token nor delete the refresh token that
  * a sibling CoSec front end on the same origin can still use. `onUnauthorized`
- * is given an exchange without a response, which tells it from a 401. A
- * request that brings an `Authorization` of its own does not carry the pair,
- * and goes on.
+ * is given an exchange without a response, which tells it from a 401.
+ */
+function stopExpiredRefreshable(
+  exchange: FetchExchange,
+  token: JwtCompositeToken | null,
+  onUnauthorized: (exchange: FetchExchange) => void,
+): void {
+  if (!token?.isRefreshNeeded || !hasLiveRefreshToken(token)) return;
+  onUnauthorized(exchange);
+  throw new Error("The CoSec access token has expired; sign in again.");
+}
+
+/**
+ * Stops a request before the CoSec client puts an expired pair on it
+ * ({@link stopExpiredRefreshable}), judged by what is stored now: a sibling
+ * may have renewed the pair, its broadcast still on the way. The client is
+ * told never to refresh, which could only fail here (`noRefresh`), even where
+ * the token expires right after. A request that brings an `Authorization` of
+ * its own does not carry the pair, and goes on.
  */
 class RejectExpiredRefreshableToken implements RequestInterceptor {
   readonly name = "ConsoleRejectExpiredRefreshableToken";
@@ -97,11 +127,28 @@ class RejectExpiredRefreshableToken implements RequestInterceptor {
       undefined
     )
       return;
-    const token = this.tokens.get();
-    if (!token?.isRefreshNeeded || !token.isRefreshable) return;
     exchange.attributes?.set(IGNORE_REFRESH_TOKEN_ATTRIBUTE_KEY, true);
-    this.onUnauthorized(exchange);
-    throw new Error("The CoSec access token has expired; sign in again.");
+    stopExpiredRefreshable(exchange, this.tokens.reload(), this.onUnauthorized);
+  }
+}
+
+/**
+ * Stops a request whose pair expired after {@link RejectExpiredRefreshableToken}
+ * let it pass and before the CoSec client put the pair on it.
+ */
+class RejectTokenExpiredMeanwhile implements RequestInterceptor {
+  readonly name = "ConsoleRejectTokenExpiredMeanwhile";
+  readonly order = AUTHORIZATION_REQUEST_INTERCEPTOR_ORDER + 1;
+
+  constructor(
+    private readonly tokens: TokenStorage,
+    private readonly onUnauthorized: (exchange: FetchExchange) => void,
+  ) {}
+
+  intercept(exchange: FetchExchange): void {
+    if (!exchange.attributes?.has(AUTHORIZATION_REQUEST_INTERCEPTOR_NAME))
+      return;
+    stopExpiredRefreshable(exchange, this.tokens.get(), this.onUnauthorized);
   }
 }
 
@@ -120,9 +167,13 @@ export function withCoSec(
   new CoSecConfigurer({
     tokenStorage: tokens,
     tokenRefresher: noRefresh,
+    refreshRetryDelays: [],
   }).applyTo(fetcher);
   fetcher.interceptors.request.use(
     new RejectExpiredRefreshableToken(tokens, onUnauthorized),
+  );
+  fetcher.interceptors.request.use(
+    new RejectTokenExpiredMeanwhile(tokens, onUnauthorized),
   );
   fetcher.interceptors.response.use(
     new SignOutOnUnauthorized(onUnauthorized, interceptorName),

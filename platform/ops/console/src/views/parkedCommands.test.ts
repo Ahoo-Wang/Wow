@@ -20,9 +20,11 @@ import {
 } from "@ahoo-wang/wow-client";
 import { commandResultOf } from "@ahoo-wang/wow-client/testing";
 import { isUnknownOutcome, problemText } from "@ahoo-wang/wow-console-kit";
+import { accessToken } from "@ahoo-wang/wow-console-kit/testing";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { OpsCaller } from "@/services/caller.ts";
 import {
+  CallerChangedError,
   EarlierPressTakenError,
   parkedCommands,
   refusedInput,
@@ -608,6 +610,235 @@ describe("a command whose outcome is unknown (#9964)", () => {
     await parked.retry(ID, undefined, "1");
     const ids = sent.map(({ headers }) => headers.get(WowHeaders.REQUEST_ID));
     expect(new Set(ids).size).toBe(3);
+  });
+
+  /** The service, each of whose answers the test gives when it likes, by the order of the presses. */
+  function heldService() {
+    const answers: ((response: Response) => void)[] = [];
+    const ids: (string | null)[] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+        ids.push(new Request(input, init).headers.get(WowHeaders.REQUEST_ID));
+        return new Promise<Response>((resolve) => answers.push(resolve));
+      }),
+    );
+    const sentAre = (count: number) =>
+      vi.waitFor(() => expect(ids).toHaveLength(count));
+    return { answers, ids, sentAre };
+  }
+
+  const settled = (press: Promise<unknown>) =>
+    press.catch((thrown: unknown) => thrown);
+
+  it.each([
+    ["succeeds", OK],
+    ["is refused by the entry", REFUSED(409, "ops.parked.resolved", "committed")],
+    ["loses its answer too", LOST],
+    ["meets a busy node", ANSWERED(429, { code: "wow.command.busy", retry: "same-request" })],
+  ])(
+    "keeps its request id when a press before it, still on its way, %s",
+    async (_what, answer) => {
+      const { answers, ids, sentAre } = heldService();
+      const parked = commands();
+      const earlier = settled(parked.retry(ID, undefined, "1"));
+      await sentAre(1);
+      const later = settled(parked.retry(ID, undefined, "1"));
+      await sentAre(2);
+      answers[1](LOST());
+      expect(isUnknownOutcome(await later)).toBe(true);
+      answers[0](answer());
+      await earlier;
+
+      const next = settled(parked.retry(ID, undefined, "1"));
+      await sentAre(3);
+      answers[2](OK());
+      await next;
+      expect(ids[1]).not.toBe(ids[0]);
+      expect(ids[2]).toBe(ids[1]);
+    },
+  );
+
+  it("keeps a later press's request id when an earlier one, sent under the id before it, is answered", async () => {
+    const { answers, ids, sentAre } = heldService();
+    const parked = commands();
+    const press = async (count: number) => {
+      const pressed = settled(parked.retry(ID, undefined, "1"));
+      await sentAre(count);
+      return pressed;
+    };
+    const first = press(1);
+    await sentAre(1);
+    answers[0](LOST());
+    await first;
+    // Two presses under the id that the lost one left; the second settles it.
+    const slow = press(2);
+    await sentAre(2);
+    const quick = press(3);
+    await sentAre(3);
+    answers[2](OK());
+    await quick;
+    // Another request, whose answer is lost as well.
+    const another = press(4);
+    await sentAre(4);
+    answers[3](LOST());
+    await another;
+    answers[1](OK());
+    await slow;
+    const next = press(5);
+    await sentAre(5);
+    answers[4](OK());
+    await next;
+    expect(new Set(ids.slice(0, 3)).size).toBe(1);
+    expect(ids[3]).not.toBe(ids[0]);
+    expect(ids[4]).toBe(ids[3]);
+  });
+
+  it("is still unknown after a press under its request id that a busy node did not take", async () => {
+    const BUSY = ANSWERED(429, { code: "wow.command.busy", retry: "same-request" });
+    const { answers, ids, sentAre } = heldService();
+    const parked = commands();
+    const first = settled(parked.retry(ID, undefined, "1"));
+    await sentAre(1);
+    // Nothing took it, and its id is kept.
+    answers[0](BUSY());
+    await first;
+    const lost = settled(parked.retry(ID, undefined, "1"));
+    await sentAre(2);
+    const busy = settled(parked.retry(ID, undefined, "1"));
+    await sentAre(3);
+    answers[1](LOST());
+    await lost;
+    answers[2](BUSY());
+    expect(await busy).toMatchObject({ code: "wow.command.unknown" });
+    const refused = settled(parked.retry(ID, undefined, "1"));
+    await sentAre(4);
+    answers[3](REFUSED(400, "wow.command.invalid", "accepted")());
+    expect(await refused).toMatchObject({ code: "wow.command.unknown" });
+    expect(new Set(ids).size).toBe(1);
+  });
+
+  describe("pressed by a caller who is not in force when it would be sent", () => {
+    const alice: OpsCaller = { tenant: "t1", user: "alice", roles: [] };
+    const bob: OpsCaller = { tenant: "t1", user: "bob", roles: [] };
+
+    it.each([
+      ["another user", bob],
+      ["the same user of another tenant", { ...alice, tenant: "t2" }],
+      ["nobody", null],
+    ])(
+      "is not sent once %s is, and leaves the id open for its caller",
+      async (_who, next) => {
+        const answers = [LOST, REFUSED(403, "wow.auth.forbidden", "accepted")];
+        const sent = service(() => answers.shift()!());
+        let current: OpsCaller | null = alice;
+        const parked = commands(() => current);
+        await pressed(parked);
+        const pending = settled(parked.retry(ID, undefined, "1"));
+        current = next;
+        expect(await pending).toBeInstanceOf(CallerChangedError);
+        expect(sent).toHaveLength(1);
+        // Not sent, so the earlier press is as unknown as it was.
+        current = alice;
+        expect(await pressed(parked)).toMatchObject({
+          code: "wow.command.unknown",
+        });
+        const ids = sent.map(({ headers }) => headers.get(WowHeaders.REQUEST_ID));
+        expect(ids).toHaveLength(2);
+        expect(ids[1]).toBe(ids[0]);
+      },
+    );
+
+    it("is not sent for whoever signs in after nobody pressed", async () => {
+      const sent = service(OK);
+      let current: OpsCaller | null = null;
+      const parked = commands(() => current);
+      const pending = settled(parked.retry(ID, undefined, "1"));
+      current = bob;
+      expect(await pending).toBeInstanceOf(CallerChangedError);
+      expect(sent).toHaveLength(0);
+    });
+
+    it("is said to have failed, not as unknown", async () => {
+      service(OK);
+      let current: OpsCaller | null = alice;
+      const pending = pressed(commands(() => current));
+      current = bob;
+      const error = await pending;
+      expect(isUnknownOutcome(error)).toBe(false);
+      expect((error as Error).message).toContain("nothing was sent");
+    });
+
+    it("is judged by the caller of its own commands where several share a fetcher", async () => {
+      const sent = service(OK);
+      const fetcher = new Fetcher({ baseURL: "http://ops.test" });
+      let first: OpsCaller | null = alice;
+      const firsts = parkedCommands(fetcher, () => first);
+      const seconds = parkedCommands(fetcher, () => bob);
+      const anyones = parkedCommands(fetcher);
+      const pending = settled(firsts.retry(ID, undefined, "1"));
+      first = null;
+      expect(await pending).toBeInstanceOf(CallerChangedError);
+      await seconds.retry(ID, undefined, "1");
+      await anyones.retry(ID, undefined, "1");
+      expect(sent).toHaveLength(2);
+    });
+
+    /** Alice's press, by headers or a token, where an interceptor put `headers` on it. */
+    const carrying = async (
+      headers: Record<string, string>,
+      by: OpsCaller = alice,
+    ) => {
+      const sent = service(OK);
+      const fetcher = new Fetcher({ baseURL: "http://ops.test" });
+      fetcher.interceptors.request.use({
+        name: "credentials",
+        order: 0,
+        intercept: (exchange) =>
+          void Object.assign(exchange.ensureRequestHeaders(), headers),
+      });
+      const outcome = await settled(
+        parkedCommands(fetcher, () => by).retry(ID, undefined, "1"),
+      );
+      expect(outcome instanceof CallerChangedError).toBe(sent.length === 0);
+      return sent.length === 1;
+    };
+    const bearer = (claims: Record<string, unknown>, exp?: number) => ({
+      Authorization: `Bearer ${accessToken(claims, exp)}`,
+    });
+    const viaCosec: OpsCaller = { ...alice, via: "cosec" };
+    const past = Math.floor(Date.now() / 1000) - 60;
+
+    it("is not sent with a credential that is another's", async () => {
+      for (const headers of [
+        { "Wow-User": "bob", "Wow-Tenant": "t1" },
+        { "Wow-User": "alice", "Wow-Tenant": "t2" },
+        bearer({ sub: "bob", tenantId: "t1" }),
+        bearer({ sub: "alice", tenantId: "t2" }),
+        // Of CoSec's default tenant.
+        bearer({ sub: "alice" }),
+      ])
+        expect(await carrying(headers)).toBe(false);
+      // Where a token is the caller's credential, an expired one is no less another's.
+      const expired = bearer({ sub: "bob", tenantId: "t1" }, past);
+      expect(await carrying(expired, viaCosec)).toBe(false);
+    });
+
+    it("is sent with its caller's credentials, or with what names nobody", async () => {
+      const own: Record<string, string>[] = [
+        {},
+        { "Wow-User": "alice", "Wow-Tenant": "t1" },
+        bearer({ sub: "alice", tenantId: "t1" }),
+        bearer({}),
+        { Authorization: "Bearer opaque" },
+        { Authorization: "Basic Ym9i" },
+        { "Wow-User": "alice", ...bearer({ sub: "bob" }, past) },
+      ];
+      for (const headers of own) expect(await carrying(headers)).toBe(true);
+      expect(
+        await carrying(bearer({ sub: "alice" }), { ...viaCosec, tenant: "(0)" }),
+      ).toBe(true);
+    });
   });
 });
 
