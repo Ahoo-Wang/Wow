@@ -868,6 +868,10 @@ test('stable release notes hold nothing their template leaves to be filled in', 
       '**Affects:** <who: users of Map<String, List<PR>> before <version>>.',
       '<who: users of Map<String, List<PR>> before <version>>',
     ],
+    // One whose types nest deeper than that, or that does not end, by its beginning.
+    ['**Affects:** <who: users of List<List<List<String>>>>.', '<who'],
+    ['**Affects:** <who: users of X', '<who'],
+    ['1. <step', '<step'],
     // No type's parameter: nothing it could be of stands right before it.
     ['- A fix (#<PR>)', '<PR>'],
     ['- A fix (<PR>), List <PR>', '<PR>'],
@@ -882,6 +886,7 @@ test('stable release notes hold nothing their template leaves to be filled in', 
   for (const own of [
     '`List<String>`, `Map<K, V>`, `Page<Step>` and `Optional<Change>` (#123)',
     '`List<PR>`, `Page2<PR>`, `Of_<PR>` and `Map<String, List<PR>>`',
+    '`List<List<List<String>>>`, `Set<whatever>` and `Map<steps, whoever>`',
     '`Promise<void>` and `Record<string, unknown>`',
     '<https://wow.ahoo.me/typescript/compatibility#version-ranges>',
     '<details><summary>Steps</summary><a href="https://wow.ahoo.me">docs</a><br></details>',
@@ -1053,6 +1058,23 @@ test('the patrol refuses a week after 7 days and 100 merged fixes, whichever cam
       true,
     ],
     [
+      'nor when each line of it was quoted, wrapped or with its marks',
+      [
+        patrolled(2, {
+          body: openedPatrol()
+            .replaceAll(PATROL.unanswered, '')
+            .replace(/^(?!## ).+$/gm, line => line.replaceAll(' ', '\n'))
+            .replace(/^(?!## )(?=.)/gm, '> '),
+        }),
+        patrolled(2, {
+          body: openedPatrol().replace(/^(?!## )(?=.)/gm, '> '),
+        }),
+        patrolled(20),
+      ],
+      merged(500, 19),
+      true,
+    ],
+    [
       'only fixes count, and no update of a dependency',
       [patrolled(34)],
       [
@@ -1164,12 +1186,30 @@ test('a patrol answers each question in its own words, not by taking the marks o
       text.replace(/(.{1,30})(?: |$)/g, '$1\n').trimEnd(),
     );
     const apart = guidance.map(text => text.replaceAll(' ', '\r\n  '));
+    const quoted = wrapped.map(text => text.replace(/^/gm, '> '));
     assert.ok(wrapped.every(text => text.includes('\n')));
     let mark = 0;
     for (const [what, body, answered] of [
       ['its guidance alone, wrapped', each(n => wrapped[n]), false],
       ['its guidance alone, a word a line', each(n => apart[n]), false],
       ['its guidance alone, quoted', each(n => `> ${guidance[n]}`), false],
+      [
+        'its guidance alone, wrapped and each line quoted',
+        each(n => quoted[n]),
+        false,
+      ],
+      [
+        'as it was opened, each line but the headings quoted',
+        opened.replace(/^(?!## )(?=.)/gm, '> '),
+        false,
+      ],
+      ['its marks alone, quoted', each(() => `> ${PATROL.unanswered}`), false],
+      [
+        'every answer under its guidance, wrapped and each line quoted',
+        each(n => `${quoted[n]}\n\nYes.`),
+        true,
+      ],
+      ['every answer an emoji', each(n => `${quoted[n]}\n\n👍`), true],
       [
         'its guidance in two paragraphs',
         each(n => guidance[n].replace(' ', '\n\n')),

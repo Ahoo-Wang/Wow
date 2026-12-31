@@ -636,13 +636,15 @@ export function missingFromNotes(breaking, rawNotes) {
 /**
  * What typescript/RELEASE_NOTES_TEMPLATE.md leaves to be filled in, by how each
  * begins, so that one whose hint was edited counts as well, a type or another
- * placeholder in it included (`<who: users of List<String>>`). All are in lower
- * case but `<PR>`, which a type's parameters (`List<String>`, `Map<K, V>`) are
- * not, and which right after a name (`List<PR>`) is one; a test holds that the
+ * placeholder in it included (`<who: users of List<String>>`). Its end only
+ * tells how much of it to name: one that has none, or whose types nest deeper
+ * than is read here, is named by its beginning (`<who`). All are in lower case
+ * but `<PR>`, which a type's parameters (`List<String>`, `Map<K, V>`) are not,
+ * and which right after a name (`List<PR>`) is one; a test holds that the
  * template has no other.
  */
 const NOTES_PLACEHOLDER =
-  /<(?:(?:what|who|step|feat\/fix|#PR)\b(?:[^<>]|<(?:[^<>]|<[^<>]*>)*>)*|(?:old|new) usage|package|(?<!\w<)PR|version|previous|major|minor|page|change)>/g;
+  /<(?:(?:what|who|step|feat\/fix|#PR)\b(?:(?:[^<>]|<(?:[^<>]|<[^<>]*>)*>)*>)?|(?:(?:old|new) usage|package|(?<!\w<)PR|version|previous|major|minor|page|change)>)/g;
 
 /**
  * Every stable release (`x.y.z`, no pre-release suffix) must already have
@@ -740,12 +742,19 @@ export const PATROL = {
 };
 
 /**
- * How patrol.mjs says each question is answered, a line of its own under it: no
- * answer to it, however its lines are broken, so it is looked for in a text
- * whose every whitespace is one space. `…` stands for what differs from one
- * patrol to the next. A test holds them to what patrol.mjs writes.
+ * The letters, numbers and emoji of a text, all that can answer; whatever
+ * stands between them, a quote's `>` included, is one space.
+ */
+const words = text => text.replace(/[^\p{L}\p{N}\p{So}]+/gu, ' ');
+
+/**
+ * What patrol.mjs writes under a question: the mark that nobody has answered
+ * it, and how it is answered. Neither answers it, however its lines are broken
+ * or quoted, so each is looked for by its words. `…` stands for what differs
+ * from one patrol to the next. A test holds them to what patrol.mjs writes.
  */
 const PATROL_GUIDANCE = [
+  PATROL.unanswered,
   'Say why the rule or the Skill failed: missing, wrong, not worth its cost, never read, or read and broken. Each asks for another repair. When nobody raised a `Rule: ` issue since the last patrol, ask the owner what had to be said twice.',
   'Run the search that was written down for each.',
   'Count the fixes and the reviews below by kind. Open a `Rule: <kind>` issue for each of the two, with the search that finds it. What a text scan can hold, and what concerns stored formats, isolation, permissions or contracts of several backends, has had its check the first time.',
@@ -755,28 +764,24 @@ const PATROL_GUIDANCE = [
 ].map(
   line =>
     new RegExp(
-      line.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace('…', '.*?'),
+      line
+        .split('…')
+        .map(part => words(part).trim())
+        .join('.*?'),
       'g',
     ),
 );
 
-/** What an answer has at least one of: a letter, a number or an emoji. */
-const ANSWER = /[\p{L}\p{N}\p{So}]/u;
-
-/** What somebody wrote under `heading` of a patrol's issue, up to the next `## `, its guidance left out. */
+/** The words somebody wrote under `heading` of a patrol's issue, up to the next `## `, its guidance left out. */
 function answerUnder(heading, lines) {
   const at = lines.indexOf(heading);
   if (at < 0) return '';
   const under = lines.slice(at + 1);
   const next = under.findIndex(line => line.startsWith('## '));
-  const text = under
-    .slice(0, next < 0 ? undefined : next)
-    .join(' ')
-    .replace(/\s+/g, ' ');
   return PATROL_GUIDANCE.reduce(
     (left, guidance) => left.replace(guidance, ' '),
-    text,
-  );
+    words(under.slice(0, next < 0 ? undefined : next).join(' ')),
+  ).trim();
 }
 
 /**
@@ -790,8 +795,8 @@ export const isAnswered = ({ title, body }) => {
   return (
     title.startsWith(PATROL.title) &&
     !trimmed(body ?? '').includes(PATROL.unanswered) &&
-    PATROL.questions.every(question =>
-      ANSWER.test(answerUnder(`## ${question}`, lines)),
+    PATROL.questions.every(
+      question => answerUnder(`## ${question}`, lines) !== '',
     )
   );
 };

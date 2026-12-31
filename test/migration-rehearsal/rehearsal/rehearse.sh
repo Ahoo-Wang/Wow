@@ -188,8 +188,8 @@ view-store.view:config.decimals[] view-store.view:config.doubles[]}"
 # EXPLAINED_KINDS explains for its aggregate: a field (aggregate:field, an element's index left out, as compare's summary
 # writes a kind), or anything of an instance 9.x deleted (aggregate:@deleted). A stream the log lacks (MISSING), and a
 # reserved key or an execution that differs, is never explained. Nor is what the log does not show: every part of a
-# DIFFERS line has to read as a whole difference, both its values included, and the summary has to count as many
-# instances as the lines name, of the same aggregates, so a log cut short or empty explains nothing.
+# DIFFERS line has to read as a whole difference, both its values included, and the one summary has to count as many
+# instances as the lines name, of the same aggregates in their order, so a log cut short or empty explains nothing.
 compared() {
   local name="$1"
   shift
@@ -206,74 +206,43 @@ compared() {
 import json, re, sys
 explained = set(sys.argv[2].split())
 unexplained = set()
-differing = set()
+differing = {}
 summaries = []
-json_value = json.JSONDecoder().raw_decode
-
-
-def value_at(text, at):
-    """The value compare rendered at [at], "(none)" or JSON, and where it ends; a ValueError when none is whole."""
-    if text.startswith("(none)", at):
-        return None, at + len("(none)")
-    return json_value(text, at)
-
-
-def differences_of(rendered):
-    """The path and the 9.x value of each difference of a line, "<path>: 9.x <value>, V10 <value>" joined by "; "."""
-    differences = []
-    at = 0
-    while True:
-        part = rendered[at:].split("; ", 1)[0]
-        path = re.match(r"(\S.*?): 9\.x ", part)
-        try:
-            if not path:
-                raise ValueError
-            nine_x, end = value_at(rendered, at + path.end())
-            if not rendered.startswith(", V10 ", end):
-                raise ValueError
-            _, end = value_at(rendered, end + len(", V10 "))
-            if end != len(rendered) and not rendered.startswith("; ", end):
-                raise ValueError
-        except ValueError:
-            raise ValueError(f"no difference to read in {part!r}") from None
-        differences.append((path.group(1), nine_x))
-        if end == len(rendered):
-            return differences
-        at = end + len("; ")
-
-
 for line in open(sys.argv[1], encoding="utf-8", errors="replace"):
     line = line.rstrip("\n")
-    summary = re.match(r"^Comparison done: (\d+) instances of \[(.*)\] differ\.", line)
-    if summary:
-        summaries.append((int(summary.group(1)), sorted(summary.group(2).split(", "))))
+    if line.startswith("Comparison done: "):
+        summaries.append(line)
         continue
-    if not line.startswith(("DIFFERS ", "MISSING ", "FAILED ", "Comparison done: ")):
+    if not line.startswith(("DIFFERS ", "MISSING ", "FAILED ")):
         continue
     match = re.match(r"^DIFFERS (\S+) (\S+) v\d+: (.+)$", line)
     if not match:
         unexplained.add(line)
         continue
     aggregate, instance, rendered = match.groups()
-    differing.add((aggregate, instance))
+    differing.setdefault(aggregate, set()).add(instance)
+    # With no space left inside its texts, a line has only those compare puts
+    # between two differences and between their sides.
+    parts = re.sub(r'"(?:[^"\\]|\\.)*"', lambda text: text[0].replace(" ", "_"), rendered).split("; ")
+    kinds = set()
     try:
-        differences = differences_of(rendered)
-    except ValueError as unread:
-        unexplained.add(f"{unread} of {line}")
+        for part in parts:
+            path, *values = re.fullmatch(r'([^ "]+): 9\.x ([^ ]+), V10 ([^ ]+)', part).groups()
+            for value in values:
+                if value != "(none)":
+                    json.loads(value, parse_constant=int)  # int refuses NaN and the infinities, no JSON
+            kinds.add(f"{aggregate}:" + re.sub(r"\[\d+\]", "[]", path))
+    except (AttributeError, ValueError):
+        unexplained.add(f"no difference to read in {part!r} of {line}")
         continue
-    if f"{aggregate}:@deleted" in explained and any(path == "$deleted" and nine_x is True for path, nine_x in differences):
+    # compare writes the deleted mark first, before anything the instance holds.
+    if parts[0] == "$deleted: 9.x true, V10 false" and f"{aggregate}:@deleted" in explained:
         continue
-    for path, _ in differences:
-        kind = re.sub(r"\[\d+\]", "[]", path)
-        if f"{aggregate}:{kind}" not in explained:
-            unexplained.add(f"{aggregate}:{kind}")
-if not differing or [count for count, _ in summaries] != [len(differing)]:
-    counted = " and ".join(str(count) for count, _ in summaries) or "no"
-    unexplained.add(f"the summary counts {counted} instances that differ, and the DIFFERS lines name {len(differing)}")
-aggregates = sorted({aggregate for aggregate, _ in differing})
-for _, named in summaries:
-    if named != aggregates:
-        unexplained.add(f"the summary names [{', '.join(named)}], and the DIFFERS lines [{', '.join(aggregates)}]")
+    unexplained |= kinds - explained
+count = sum(map(len, differing.values()))
+summary = f"Comparison done: {count} instances of [{', '.join(differing)}] differ."
+if not differing or len(summaries) != 1 or not summaries[0].startswith(summary):
+    unexplained.add(f"the DIFFERS lines ask for the one summary {summary!r}, and the log has {summaries}")
 if unexplained:
     print("\n".join(sorted(unexplained)[:40]))
     sys.exit(1)

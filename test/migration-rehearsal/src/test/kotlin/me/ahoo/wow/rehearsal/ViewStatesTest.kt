@@ -122,18 +122,21 @@ class ViewStatesTest {
         return views("states", "--version=9x", "--book=${booked("a", "b")}", "--out=$out") { 200 to body }
     }
 
+    /** Holds that `states` reads neither a nor b of a snapshot list that answers [body], and fails. */
+    private fun readsNoneOf(body: String) {
+        val (exit, log) = listed(body)
+        exit.assert().describedAs("$body:\n$log").isEqualTo(1)
+        log.lines().assert().containsExactly(
+            "MISSING view a: ReadFailure(status=200, detail=$body)",
+            "MISSING view b: ReadFailure(status=200, detail=$body)",
+            """{"command":"views-states","sampled":2,"read":0,"unread":2,"stale":0}""",
+        )
+    }
+
     @Test
     fun `states reads no view of a 9x answer that is no list`() {
         val cutShort = """[{"aggregateId":"a","version":2,"state":{}}"""
-        for (body in listOf("{}", "", "null", "\"a\"", "[", cutShort, "<html>")) {
-            val (exit, log) = listed(body)
-            exit.assert().describedAs("$body:\n$log").isEqualTo(1)
-            log.lines().assert().containsExactly(
-                "MISSING view a: ReadFailure(status=200, detail=$body)",
-                "MISSING view b: ReadFailure(status=200, detail=$body)",
-                """{"command":"views-states","sampled":2,"read":0,"unread":2,"stale":0}""",
-            )
-        }
+        listOf("{}", "", "null", "\"a\"", "[", cutShort, "<html>").forEach(::readsNoneOf)
     }
 
     @Test
@@ -167,19 +170,21 @@ class ViewStatesTest {
     }
 
     @Test
-    fun `states takes no view for absent that an element of the 9x list may stand for`() {
+    fun `states reads no view of a 9x list that holds anything but a snapshot of one it asked for`() {
+        val a = """{"aggregateId":"a","version":2,"state":{}}"""
         val b = """{"aggregateId":"b","version":2,"deleted":null,"state":{}}"""
         val unnamed = """{"aggregateId":1,"version":2,"state":{}}"""
-        val unasked = b.replace("\"b\"", "\"c\"")
-        for (a in listOf("1", "null", "[]", "{}", unnamed, unasked)) {
-            val (exit, log) = listed("[$a,$b]")
-            exit.assert().describedAs("$a:\n$log").isEqualTo(1)
-            log.lines().assert().containsExactly(
-                "MISSING view a: ReadFailure(status=200, detail=[$a,$b])",
-                """{"command":"views-states","sampled":2,"read":1,"unread":1,"stale":0}""",
-            )
+        val unasked = a.replace("\"a\"", "\"c\"")
+        for (stranger in listOf("1", "null", "[]", "{}", unnamed, unasked)) {
+            // In place of a view it leaves out, and beside every view asked for.
+            readsNoneOf("[$stranger,$b]")
+            readsNoneOf("[$a,$b,$stranger]")
         }
+    }
 
+    @Test
+    fun `states tells a view the 9x list holds twice from one it leaves out`() {
+        val b = """{"aggregateId":"b","version":2,"deleted":null,"state":{}}"""
         val (twice, log) = listed("[$b,$b]")
         twice.assert().describedAs(log).isEqualTo(1)
         log.assert().contains(
@@ -203,6 +208,25 @@ class ViewStatesTest {
             log.assert().isEqualTo("DUPLICATE view a: the book names it 2 times")
             out.exists().assert().isFalse()
         }
+        reads.get().assert().isEqualTo(0)
+    }
+
+    @Test
+    fun `states refuses a view the book names twice where the sample or a deletion leaves one of the two out`() {
+        val reads = AtomicInteger()
+        fun refused(book: File, vararg sample: String) {
+            val out = tempDir.resolve("states.json").toFile()
+            val (exit, log) = views("states", "--version=9x", "--book=$book", "--out=$out", *sample) {
+                reads.incrementAndGet()
+                200 to "[]"
+            }
+            exit.assert().describedAs(log).isEqualTo(1)
+            log.assert().isEqualTo("DUPLICATE view a: the book names it 2 times")
+            out.exists().assert().isFalse()
+        }
+
+        refused(booked("a", "a", "b"), "--sample=10")
+        refused(booked("a", "b").apply { appendText("a\tt0\tu-0001\tView a\t3\t1\n") })
         reads.get().assert().isEqualTo(0)
     }
 

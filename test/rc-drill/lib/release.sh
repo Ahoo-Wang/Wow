@@ -14,6 +14,10 @@
 # drill.sh's release: the artifacts a release published (step 0), the comparison of two (step 4's decision), their
 # build, install and upgrade (steps 2 and 4), sourced by drill.sh: its settings and helpers are in scope.
 
+# The partitions of every log the drill installs (WOW_LOG_PARTITIONS in deploy/), which topics gives every topic too. No
+# setting: a variable of this name in the environment is overwritten here.
+LOG_PARTITIONS=64
+
 # A registry's manifest of an image, anonymously: the token each registry hands for a public pull, then the index.
 manifest() {
   local registry=$1 repository=$2 tag=$3 token="" host auth
@@ -71,20 +75,22 @@ platform_images() {
   printf '%s\n' "$images"
 }
 
-# A header of the last manifest read, without the parameters a media type may have; nothing when it has none.
+# A header of the last manifest read, its whole value as the registry gave it; nothing when it has none.
 manifest_header() {
   [ -f "$evidence/artifacts/headers.tmp" ] || return 0
   tr -d '\r' <"$evidence/artifacts/headers.tmp" |
-    awk -v name="$1:" 'tolower($1) == name { value = $2 } END { sub(/;.*/, "", value); print value }'
+    awk -v name="$1:" 'tolower($1) == name { value = $0; sub(/^[^:]*:[ \t]*/, "", value) } END { print value }'
 }
 
 # Whether the manifest read into the file [json] is an index of linux/amd64 and linux/arm64, and of no other platform
-# of linux, each an image's manifest named by its digest; else why not, in one line. The registry's content type and the
-# manifest's own mediaType each have to name an index, but for a content type that says only that it is JSON or bytes.
-# A manifest neither names a type of is taken by what it holds: a single platform's holds no manifests.
+# of linux, each an image's manifest named by its digest; else why not, in one line. The registry's content type, less
+# the parameters only a header may have, and the manifest's own mediaType each have to name an index, but for a content
+# type that says only that it is JSON or bytes. A manifest neither names a type of is taken by what it holds: a single
+# platform's holds no manifests.
 index_problem() {
   local json=$1 type
-  for type in "$(manifest_header content-type)" "$(jq -r '.mediaType? // empty' "$json" 2>/dev/null)"; do
+  type=$(manifest_header content-type)
+  for type in "${type%%[; ]*}" "$(jq -r '.mediaType? // empty' "$json" 2>/dev/null)"; do
     case "$type" in
       application/vnd.oci.image.index.v1+json | application/vnd.docker.distribution.manifest.list.v2+json) ;;
       "" | application/json | application/octet-stream | text/plain) ;;
@@ -140,7 +146,12 @@ artifacts() {
       problem=$(index_problem "$evidence/artifacts/$image.json")
       log "$registries/$image:$version ${digest:-without a digest}${problem:+: $problem}"
       [ -z "$problem" ] || ok=1
-      if [ -n "$digest" ]; then digests+=("$digest"); else ok=1; fi
+      if [[ $digest =~ ^sha256:[0-9a-f]{64}$ ]]; then
+        digests+=("$digest")
+      else
+        log "no digest to compare: '$digest'"
+        ok=1
+      fi
     done
     # Bash 3.2 (macOS's) takes an empty array for an unset one: ${a[@]+...} expands it only when it has elements.
     [ "$(printf '%s\n' ${digests[@]+"${digests[@]}"} | sort -u | grep -c .)" = 1 ] ||
@@ -436,7 +447,7 @@ quiesce() {
   k scale deployment/cosec-gateway --replicas=0
   k wait --for=delete pod -l app.kubernetes.io/name=cosec-gateway --timeout=300s
   log "quiesce: 2. every subscription caught up, nothing parked"
-  caught_up 900 "${CAUGHT_UP_TOPIC_PARTITIONS:-${CAUGHT_UP_PARTITIONS:-64}}"
+  caught_up 900 "${CAUGHT_UP_TOPIC_PARTITIONS:-$LOG_PARTITIONS}"
   log "quiesce: 3. the state topics given the log's partitions"
   topics
   log "quiesce: 4. CoSec's stored patterns checked with $to's cosec-migrate"
@@ -467,24 +478,21 @@ quiesce() {
   log "quiesce done: $from -> $to; the commands may come again"
 }
 
-# Every subscription of every service caught up, as Operate › Upgrades' step 2 reads it: for each partition
+# Every subscription of every service (SERVICES) caught up, as Operate › Upgrades' step 2 reads it: for each partition
 # wow.subscription.backlog 0 and wow.subscription.progress 1, and wow.subscription.parked.aggregates 0, over the last
 # minute, from Prometheus. What is not reported has not caught up (not_caught_up). Waits at most [bound] seconds; each
 # read is logged. A subscription of another context's topic must report [topic_partitions] partitions, the log's number
-# unless given: only quiesce's step 2, before topics gives every topic the log's, asks for fewer. Its settings:
-#   CAUGHT_UP_SERVICES       the services that must report, by service_name: every one of SERVICES
-#   CAUGHT_UP_SUBSCRIPTIONS  the subscriptions that must, as <service>/<subscription>, besides each service's own
+# (LOG_PARTITIONS) unless given: only quiesce's step 2, before topics gives every topic the log's, asks for fewer. Its
+# settings:
+#   CAUGHT_UP_SUBSCRIPTIONS  the subscriptions that must report, as <service>/<subscription>, besides each service's own
 #                            wow.snapshot and those any metric names
-#   CAUGHT_UP_PARTITIONS     the partitions each must report, from 0 on: 64, the log's
-#   CAUGHT_UP_TOPIC_PARTITIONS  the partitions of the topics before quiesce's step 3: CAUGHT_UP_PARTITIONS
+#   CAUGHT_UP_TOPIC_PARTITIONS  the partitions of the topics before quiesce's step 3: LOG_PARTITIONS
 #   CAUGHT_UP_COLLECTOR_INSTANCE  the collector's target in Prometheus: otel-collector:8889
 #   CAUGHT_UP_CONNECT_WAIT, CAUGHT_UP_POLL_INTERVAL  the seconds before the first read (3) and between two (15)
 caught_up() {
-  local bound=$1 topic_partitions=${2:-${CAUGHT_UP_PARTITIONS:-64}}
-  local forward deadline services=${CAUGHT_UP_SERVICES:-} entry behind="nothing was read" status=1
-  if [ -z "$services" ]; then
-    for entry in "${SERVICES[@]}"; do services="$services ${entry%%|*}-service"; done
-  fi
+  local bound=$1 topic_partitions=${2:-$LOG_PARTITIONS}
+  local forward deadline services="" entry behind="nothing was read" status=1
+  for entry in "${SERVICES[@]}"; do services="$services ${entry%%|*}-service"; done
   "$kubectl" --context "kind-$cluster" -n "$namespace" port-forward service/prometheus 19090:9090 >/dev/null 2>&1 &
   forward=$!
   sleep "${CAUGHT_UP_CONNECT_WAIT:-3}"
@@ -513,7 +521,7 @@ caught_up() {
 # sends, the skips of the access walk and of the snapshots' rewrites) runs in no partition, so it reports parked alone,
 # which must be 0 all the same. A topic's group must report [topic_partitions] partitions, any other the log's.
 not_caught_up() {
-  local services=$1 topic_partitions=${2:-${CAUGHT_UP_PARTITIONS:-64}} up backlog progress parked
+  local services=$1 topic_partitions=${2:-$LOG_PARTITIONS} up backlog progress parked
   up=$(prom_query 'min_over_time(up{job="otel-collector"}[1m])') || return 1
   backlog=$(prom_query 'max_over_time({__name__=~"wow_subscription_backlog(_ratio)?"}[1m])') || return 1
   progress=$(prom_query 'min_over_time({__name__=~"wow_subscription_progress(_ratio)?"}[1m])') || return 1
@@ -521,7 +529,7 @@ not_caught_up() {
   printf '%s\n' "$up" "$backlog" "$progress" "$parked" |
     jq -rs --arg services "$services" --arg subscriptions "${CAUGHT_UP_SUBSCRIPTIONS:-}" \
       --arg collector "${CAUGHT_UP_COLLECTOR_INSTANCE:-otel-collector:8889}" \
-      --argjson partitions "${CAUGHT_UP_PARTITIONS:-64}" --argjson topic_partitions "$topic_partitions" '
+      --argjson partitions "$LOG_PARTITIONS" --argjson topic_partitions "$topic_partitions" '
       ["backlog", "progress", "parked"] as $metrics
       | {backlog: 0, progress: 1, parked: 0} as $wanted
       | def words: [splits("\\s+") | select(. != "")];
@@ -567,23 +575,23 @@ prom_query() {
   curl -fsS "http://127.0.0.1:19090/api/v1/query" --data-urlencode "query=$1"
 }
 
-# Operate › Upgrades' step 3: every state and receipts topic with fewer partitions than the log's (WOW_LOG_PARTITIONS, 64
-# in deploy/) given that many, nothing being published. Each topic's count is logged as Kafka describes it, after an
-# alter once more: a topic nobody could list, count or alter stops the upgrade.
+# Operate › Upgrades' step 3: every state and receipts topic with fewer partitions than the log's (LOG_PARTITIONS) given
+# that many, nothing being published. Each topic's count is logged as Kafka describes it, after an alter once more: a
+# topic nobody could list, count or alter stops the upgrade.
 topics() {
-  local partitions=64 listed owned topic count
+  local listed owned topic count
   listed=$(kafka_topics --list) || fail "Kafka did not list its topics" || return 1
   owned=$(grep -E '^wow\..*\.(state|receipts)$' <<<"$listed") ||
     fail "no state or receipts topic among Kafka's: $(paste -s -d ' ' - <<<"$listed")" || return 1
   for topic in $owned; do
     count=$(topic_partitions "$topic") || return 1
     log "topic $topic: $count partitions"
-    [ "$count" -lt "$partitions" ] || continue
-    kafka_topics --alter --topic "$topic" --partitions "$partitions" ||
-      fail "topic $topic was not altered to $partitions partitions" || return 1
+    [ "$count" -lt "$LOG_PARTITIONS" ] || continue
+    kafka_topics --alter --topic "$topic" --partitions "$LOG_PARTITIONS" ||
+      fail "topic $topic was not altered to $LOG_PARTITIONS partitions" || return 1
     count=$(topic_partitions "$topic") || return 1
-    [ "$count" -ge "$partitions" ] ||
-      fail "topic $topic was altered to $partitions partitions, and has $count" || return 1
+    [ "$count" -ge "$LOG_PARTITIONS" ] ||
+      fail "topic $topic was altered to $LOG_PARTITIONS partitions, and has $count" || return 1
     log "topic $topic: altered to $count partitions"
   done
 }

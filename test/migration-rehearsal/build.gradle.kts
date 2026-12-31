@@ -48,7 +48,10 @@ dependencies {
     testImplementation("me.ahoo.wow:wow-test")
 }
 
-// The tests run the functions of the rehearsal's scripts and read its files.
+// The tests run the functions of the rehearsal's scripts and read its files, and the sentence migrate-data refuses an
+// export with, which one of those functions looks for.
 tasks.test {
     inputs.dir("rehearsal").withPathSensitivity(PathSensitivity.RELATIVE).withPropertyName("rehearsal")
+    inputs.file(rootProject.file("migration/migrate-data/src/main/kotlin/me/ahoo/wow/migrate/MigrateData.kt"))
+        .withPathSensitivity(PathSensitivity.RELATIVE).withPropertyName("migrateDataSource")
 }

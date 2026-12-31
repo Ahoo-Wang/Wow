@@ -199,7 +199,7 @@ caught_up_needs_every_report() {
   prometheus_answers
   local answers="$evidence/answers.json" mode why
   local services="eshop-ordering-service eshop-basket-service"
-  CAUGHT_UP_PARTITIONS=3
+  LOG_PARTITIONS=3
 
   what="all caught up"
   all_caught_up 3 <<<"$SUBSCRIPTIONS" >"$answers"
@@ -245,7 +245,7 @@ caught_up_needs_every_subscription() {
   local answers="$evidence/answers.json" metric label
   local services="eshop-ordering-service eshop-basket-service"
   local basket="topic:wow.eshop-basket.basket.state" payment="topic:wow.eshop-payment.payment.state"
-  CAUGHT_UP_PARTITIONS=3
+  LOG_PARTITIONS=3
 
   # said_of LINES: not_caught_up says these lines and no other.
   said_of() {
@@ -313,7 +313,7 @@ parked of eshop-ordering-service/wow.timers.sends is missing"
 caught_up_refuses_an_answer_that_is_none() {
   drill
   local answers="$evidence/answers.json" mode why
-  CAUGHT_UP_PARTITIONS=3
+  LOG_PARTITIONS=3
   prometheus_answers
   while IFS='~' read -r what mode why; do
     all_caught_up 3 <<<"$SUBSCRIPTIONS" | jq -c "$mode" >"$answers" || wrong "$what: no such change: $mode"
@@ -375,37 +375,64 @@ caught_up_waits_within_its_bound() {
 
   what="a service of the drill that never reports"
   grep -v '^ops-' "$evidence/subscriptions" | all_caught_up 64 >"$answers"
-  refused $'did not catch up within 1s:\nbacklog of ops-service/wow.snapshot is missing' caught_up 1
+  refused $'did not catch up within 2s:\nbacklog of ops-service/wow.snapshot is missing' caught_up 2
   what="one partition of 64"
   all_caught_up 63 <"$evidence/subscriptions" >"$answers"
-  refused "is missing in 1 of 64 partitions, 63" caught_up 1
+  refused "is missing in 1 of 64 partitions, 63" caught_up 2
   what="a Prometheus that does not answer"
   prom_query() { return 7; }
-  refused "Prometheus gave no answer to go by" caught_up 1
+  refused "Prometheus gave no answer to go by" caught_up 2
+}
+
+# quiesce with everything but its two waits left out, and the topics' step, after which Prometheus answers with [added].
+# Each wait is of two seconds at most: a bound of one can be over before the first read, as it counts whole seconds.
+quiesce_waits_alone() {
+  local step waits
+  for step in k service patterns search_indices documents_upgrade gateway search_layout; do eval "$step() { :; }"; done
+  waits=$(declare -f caught_up)
+  eval "${waits/#caught_up /waits_for }"
+  caught_up() { waits_for 2 "${@:2}"; }
+  topics() {
+    touch "$evidence/topics-added"
+    answers=$added
+  }
+}
+
+quiesce_takes_no_number_and_no_service_from_the_environment() {
+  export CAUGHT_UP_PARTITIONS=1 LOG_PARTITIONS=1 CAUGHT_UP_SERVICES=eshop-ordering-service
+  drill
+  prometheus_answers
+  port_forwards_nothing
+  quiesce_waits_alone
+  local answers="$evidence/answers.json" added="$evidence/all.json" entry
+  for entry in "${SERVICES[@]}"; do echo "${entry%%|*}-service|log|wow.snapshot"; done >"$evidence/subscriptions"
+  all_caught_up 64 <"$evidence/subscriptions" >"$added"
+
+  what="every service, in the log's 64 partitions"
+  cp "$added" "$answers"
+  passes quiesce 10.0.0-rc.1 10.0.0
+  rm "$evidence/topics-added"
+  what="one partition, as the environment asks"
+  all_caught_up 1 <"$evidence/subscriptions" >"$answers"
+  refused "is missing in 63 of 64 partitions" quiesce 10.0.0-rc.1 10.0.0
+  what="a service the environment does not name"
+  grep -v '^eshop-basket-' "$evidence/subscriptions" | all_caught_up 64 >"$answers"
+  refused "backlog of eshop-basket-service/wow.snapshot is missing" quiesce 10.0.0-rc.1 10.0.0
+  [ ! -f "$evidence/topics-added" ] || wrong "$what: the topics' step ran before every subscription had caught up"
 }
 
 quiesce_takes_fewer_partitions_of_topics_alone_and_before_it_adds_them_alone() {
   drill
   prometheus_answers
   port_forwards_nothing
-  local answers waits few="$evidence/few.json" many="$evidence/many.json" step added
+  quiesce_waits_alone
+  local answers few="$evidence/few.json" many="$evidence/many.json" added
   local lacking="is missing in 48 of 64 partitions, 16, 17, 18, 19, 20"
   local ordering="backlog of eshop-ordering-service/wow.snapshot (eshop-ordering) $lacking"
   local checkout="backlog of eshop-ordering-service/checkout (topic:wow.eshop-basket.basket.state#T1) $lacking"
-  CAUGHT_UP_SERVICES="eshop-ordering-service eshop-basket-service"
+  SERVICES=("eshop-ordering|" "eshop-basket|")
   all_caught_up 64 16 <<<"$SUBSCRIPTIONS" >"$few"
   all_caught_up 64 <<<"$SUBSCRIPTIONS" >"$many"
-
-  # quiesce with everything but its two waits left out, each of a second at most, and the topics' step, after which
-  # Prometheus answers with [added].
-  for step in k service patterns search_indices documents_upgrade gateway search_layout; do eval "$step() { :; }"; done
-  waits=$(declare -f caught_up)
-  eval "${waits/#caught_up /waits_for }"
-  caught_up() { waits_for 1 "${@:2}"; }
-  topics() {
-    touch "$evidence/topics-added"
-    answers=$added
-  }
 
   what="topics of 16 partitions, which their step gives the log's"
   answers=$few added=$many
@@ -523,6 +550,9 @@ topics_stop_at_what_kafka_does_not_do() {
 
 INDEX=application/vnd.oci.image.index.v1+json
 SINGLE=application/vnd.oci.image.manifest.v1+json
+# Two digests a registry may give.
+A=sha256:$(printf 'a%.0s' {1..64})
+B=sha256:$(printf 'b%.0s' {1..64})
 
 # The body of a manifest: of the media type $1 (none when empty), with an image's manifest for each platform that follows.
 manifest_of() {
@@ -558,7 +588,7 @@ published_release() {
     printf '%s' "$chart_yaml" >"${!#}/wow-service/Chart.yaml"
   }
   whole=$(manifest_of "$INDEX" linux/amd64 linux/arm64 unknown/unknown)
-  manifest() { registry_answers "$INDEX" sha256:aaa "$whole"; }
+  manifest() { registry_answers "$INDEX" "$A" "$whole"; }
 }
 
 artifacts_need_an_index_of_both_platforms() {
@@ -571,32 +601,33 @@ artifacts_need_an_index_of_both_platforms() {
   # One registry's answer in place of the others': $odd, evaluated.
   local odd
   manifest() {
-    if [[ $1 == ghcr.io/* ]]; then eval "$odd"; else registry_answers "$INDEX" sha256:aaa "$whole"; fi
+    if [[ $1 == ghcr.io/* ]]; then eval "$odd"; else registry_answers "$INDEX" "$A" "$whole"; fi
   }
   local list=application/vnd.docker.distribution.manifest.list.v2+json
   while IFS='~' read -r what odd; do
     passes artifacts 10.0.0
   done <<MODES
-a Docker manifest list~registry_answers $list sha256:aaa "\$(manifest_of $list linux/arm64 linux/amd64)"
-a content type with a parameter~registry_answers "$INDEX; charset=utf-8" sha256:aaa "\$whole"
-a content type of any JSON, the body naming the index~registry_answers application/json sha256:aaa "\$whole"
-no content type, the body naming the index~registry_answers "" sha256:aaa "\$whole"
-no type anywhere, the body being an index~registry_answers "" sha256:aaa "\$(manifest_of "" linux/amd64 linux/arm64)"
+a Docker manifest list~registry_answers $list $A "\$(manifest_of $list linux/arm64 linux/amd64)"
+a content type with a parameter~registry_answers "$INDEX; charset=utf-8" $A "\$whole"
+a content type of any JSON, the body naming the index~registry_answers application/json $A "\$whole"
+no content type, the body naming the index~registry_answers "" $A "\$whole"
+no type anywhere, the body being an index~registry_answers "" $A "\$(manifest_of "" linux/amd64 linux/arm64)"
 MODES
   # The index of the others, a jq update made of it.
-  changed() { registry_answers "$INDEX" sha256:aaa "$(jq -c "$1" <<<"$whole")"; }
+  changed() { registry_answers "$INDEX" "$A" "$(jq -c "$1" <<<"$whole")"; }
   local why
   while IFS='~' read -r what odd why; do
     refused "$why" artifacts 10.0.0
   done <<MODES
 an image one registry lacks~return 22~missing: ghcr.io/ahoo-wang/wow-analytics-insights-server:10.0.0
-a single platform's manifest by its content type~registry_answers $SINGLE sha256:aaa "\$(manifest_of "" linux/amd64 linux/arm64)"~no index of several platforms, but $SINGLE
-a single platform's manifest by its own type~registry_answers application/json sha256:aaa "\$(manifest_of $SINGLE linux/amd64 linux/arm64)"~no index of several platforms, but $SINGLE
-a single platform's manifest called an index~registry_answers $INDEX sha256:aaa "\$(manifest_of $SINGLE linux/amd64 linux/arm64)"~no index of several platforms, but $SINGLE
-a Docker manifest of one platform~registry_answers application/vnd.docker.distribution.manifest.v2+json sha256:aaa "\$whole"~but application/vnd.docker.distribution.manifest.v2+json
-an index without arm64~registry_answers $INDEX sha256:aaa "\$(manifest_of $INDEX linux/amd64 unknown/unknown)"~not of linux/amd64 and linux/arm64, but of [amd64]
-an index without amd64~registry_answers $INDEX sha256:aaa "\$(manifest_of $INDEX linux/arm64)"~but of [arm64]
-an index of nothing~registry_answers $INDEX sha256:aaa "\$(manifest_of $INDEX)"~but of []
+a single platform's manifest by its content type~registry_answers $SINGLE $A "\$(manifest_of "" linux/amd64 linux/arm64)"~no index of several platforms, but $SINGLE
+a single platform's manifest by its own type~registry_answers application/json $A "\$(manifest_of $SINGLE linux/amd64 linux/arm64)"~no index of several platforms, but $SINGLE
+a single platform's manifest called an index~registry_answers $INDEX $A "\$(manifest_of $SINGLE linux/amd64 linux/arm64)"~no index of several platforms, but $SINGLE
+a type with more behind it in the body, which has no parameters~registry_answers $INDEX $A "\$(manifest_of "$INDEX;junk" linux/amd64 linux/arm64)"~no index of several platforms, but $INDEX;junk
+a Docker manifest of one platform~registry_answers application/vnd.docker.distribution.manifest.v2+json $A "\$whole"~but application/vnd.docker.distribution.manifest.v2+json
+an index without arm64~registry_answers $INDEX $A "\$(manifest_of $INDEX linux/amd64 unknown/unknown)"~not of linux/amd64 and linux/arm64, but of [amd64]
+an index without amd64~registry_answers $INDEX $A "\$(manifest_of $INDEX linux/arm64)"~but of [arm64]
+an index of nothing~registry_answers $INDEX $A "\$(manifest_of $INDEX)"~but of []
 one manifest that calls itself of both~changed '.manifests |= (.[:1] | map(.platform.architecture = "amd64,arm64"))'~but of [amd64,arm64]
 a platform without a digest~changed 'del(.manifests[1].digest)'~its linux/arm64 is no image manifest with a digest: {"mediaType":"$SINGLE"}
 a platform with a digest cut short~changed '.manifests[0].digest |= .[:-1]'~its linux/amd64 is no image manifest with a digest
@@ -604,14 +635,26 @@ a platform with a digest and more~changed '.manifests[0].digest += "\n"'~its lin
 a platform whose digest is no text~changed '.manifests[0].digest = 1'~its linux/amd64 is no image manifest with a digest
 a platform without a type~changed 'del(.manifests[1].mediaType)'~its linux/arm64 is no image manifest with a digest
 a platform that is an index~changed '.manifests[1].mediaType = "$INDEX"'~its linux/arm64 is no image manifest with a digest
-an empty body~registry_answers $INDEX sha256:aaa ""~no index: it lists no manifests
-no manifests~registry_answers $INDEX sha256:aaa '{}'~no index: it lists no manifests
-manifests that are no list~registry_answers $INDEX sha256:aaa '{"manifests":{"a":{"platform":{"os":"linux","architecture":"amd64"}}}}'~no index: it lists no manifests
-a body that is no JSON~registry_answers $INDEX sha256:aaa '<html>'~no index: it lists no manifests
+an empty body~registry_answers $INDEX $A ""~no index: it lists no manifests
+no manifests~registry_answers $INDEX $A '{}'~no index: it lists no manifests
+manifests that are no list~registry_answers $INDEX $A '{"manifests":{"a":{"platform":{"os":"linux","architecture":"amd64"}}}}'~no index: it lists no manifests
+a body that is no JSON~registry_answers $INDEX $A '<html>'~no index: it lists no manifests
 no digest~registry_answers $INDEX "" "\$whole"~wow-analytics-insights-server:10.0.0 without a digest
 no headers, the ones of the read before being another's~echo "\$whole"~wow-analytics-insights-server:10.0.0 without a digest
-another digest~registry_answers $INDEX sha256:bbb "\$whole"~the registries differ for wow-analytics-insights-server: sha256:aaa sha256:bbb sha256:aaa
+another digest~registry_answers $INDEX $B "\$whole"~the registries differ for wow-analytics-insights-server: $A $B $A
 MODES
+  for odd in "$A;junk" "$A junk" sha256:abc; do
+    what="the digest '$odd' on one registry"
+    manifest() {
+      local digest=$A
+      [[ $1 != ghcr.io/* ]] || digest=$odd
+      registry_answers "$INDEX" "$digest" "$whole"
+    }
+    refused "no digest to compare: '$odd'" artifacts 10.0.0
+    what="the digest '$odd' on every registry"
+    manifest() { registry_answers "$INDEX" "$odd" "$whole"; }
+    refused "no digest to compare: '$odd'" artifacts 10.0.0
+  done
   what="no digest on any registry"
   manifest() { registry_answers "$INDEX" "" "$whole"; }
   refused "the registries differ for wow-analytics-insights-server: none" artifacts 10.0.0
@@ -657,7 +700,7 @@ IMAGES
   # The registries hold every image but the insights server's.
   manifest() {
     [ "$2" != wow-analytics-insights-server ] || return 22
-    registry_answers "$INDEX" sha256:aaa "$whole"
+    registry_answers "$INDEX" "$A" "$whole"
   }
   for version in 10.0.0-rc.1 10.0.0-rc.3; do
     what="$version without the fifth image"
@@ -712,6 +755,7 @@ CASES=(
   caught_up_needs_every_subscription
   caught_up_refuses_an_answer_that_is_none
   caught_up_waits_within_its_bound
+  quiesce_takes_no_number_and_no_service_from_the_environment
   quiesce_takes_fewer_partitions_of_topics_alone_and_before_it_adds_them_alone
   topics_are_expanded_and_read_back
   topics_stop_at_what_kafka_does_not_do

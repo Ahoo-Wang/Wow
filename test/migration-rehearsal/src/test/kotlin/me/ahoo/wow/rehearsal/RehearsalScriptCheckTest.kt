@@ -320,6 +320,11 @@ class RehearsalScriptCheckTest {
         "Comparison done: $instances instances of ${aggregates.toList().ifEmpty { listOf("example-service.order") }} " +
             "differ. Explain each kind of difference (a known 9.x defect or an intended change) before the cut-over."
 
+    /** What `compared` says of a log without the one summary its lines ask for, of [instances] of [aggregates]. */
+    private fun asksFor(instances: Int, vararg aggregates: String) =
+        "the DIFFERS lines ask for the one summary " +
+            "'Comparison done: $instances instances of ${aggregates.toList()} differ.', and the log has ["
+
     /** Holds that `compared` fails on [log], and that it says [why]. */
     private fun unexplained(what: String, vararg log: String, why: String) {
         val (exit, out) = compared(log.joinToString("") { "$it\n" })
@@ -337,9 +342,10 @@ class RehearsalScriptCheckTest {
             example-service.order compared: 9 instances, 9 compared, 2 differ
             DIFFERS example-service.order o-1 v2: ${'$'}access.province: 9.x "P1", V10 "P2"
             DIFFERS example-service.order o-2 v3: ${'$'}access.province: 9.x "P1", V10 (none)
-            DIFFERS view-store.dataset_wording w-1 v2: title: 9.x "a; b", V10 (none); ${'$'}deleted: 9.x true, V10 false
-            DIFFERS view-store.view v-1 v1: config.decimals[0]: 9.x NaN, V10 "NaN"; config.doubles[12]: 9.x NaN, V10 "NaN"
-            ${differ(4, "example-service.order", "view-store.view", "view-store.dataset_wording")}
+            DIFFERS view-store.dataset_wording w-1 v2: ${'$'}deleted: 9.x true, V10 false; title: 9.x "a; b", V10 (none)
+            DIFFERS view-store.view v-1 v1: config.decimals[0]: 9.x "NaN", V10 "NaN"
+            DIFFERS view-store.view v-2 v1: config.decimals[1]: 9.x "NaN", V10 "NaN"; config.doubles[12]: 9.x 1, V10 2
+            ${differ(5, "example-service.order", "view-store.dataset_wording", "view-store.view")}
             """.trimIndent() + "\n",
         )
         exit.assert().describedAs(out).isEqualTo(0)
@@ -372,17 +378,18 @@ class RehearsalScriptCheckTest {
 
     @Test
     fun `compared fails unless the summary counts the instances the log names`() {
-        fun counts(summary: String, lines: Int) =
-            "the summary counts $summary instances that differ, and the DIFFERS lines name $lines"
-        unexplained("an empty log", why = counts("no", 0))
-        unexplained("a log of nothing compared", "Comparing in the time zone UTC", why = counts("no", 0))
-        unexplained("a log cut short before its summary", PROVINCE, why = counts("no", 1))
-        unexplained("a summary alone", differ(1), why = counts("1", 0))
-        unexplained("a summary of none", differ(0), why = counts("0", 0))
-        unexplained("fewer lines than counted", PROVINCE, differ(2), why = counts("2", 1))
-        unexplained("more lines than counted", PROVINCE, "$ORDER_2 $ACCESS", differ(1), why = counts("1", 2))
-        unexplained("one instance named twice", PROVINCE, PROVINCE, differ(2), why = counts("2", 1))
-        unexplained("two summaries", PROVINCE, differ(1), differ(1), why = counts("1 and 1", 1))
+        fun counts(lines: Int) = if (lines == 0) asksFor(0) else asksFor(lines, "example-service.order")
+        unexplained("an empty log", why = counts(0))
+        unexplained("a log of nothing compared", "Comparing in the time zone UTC", why = counts(0))
+        unexplained("a log cut short before its summary", PROVINCE, why = counts(1))
+        unexplained("a summary alone", differ(1), why = counts(0))
+        unexplained("a summary of none", differ(0), why = counts(0))
+        unexplained("a summary of no aggregate", "Comparison done: 0 instances of [] differ.", why = counts(0))
+        unexplained("fewer lines than counted", PROVINCE, differ(2), why = counts(1))
+        unexplained("more lines than counted", PROVINCE, "$ORDER_2 $ACCESS", differ(1), why = counts(2))
+        unexplained("a count that only begins as the lines'", PROVINCE, differ(10), why = counts(1))
+        unexplained("one instance named twice", PROVINCE, PROVINCE, differ(2), why = counts(1))
+        unexplained("two summaries", PROVINCE, differ(1), differ(1), why = counts(1))
     }
 
     @Test
@@ -433,39 +440,69 @@ class RehearsalScriptCheckTest {
 
     @Test
     fun `compared fails unless the summary names the aggregates the log names`() {
-        fun names(summary: String, lines: String) =
-            "the summary names [$summary], and the DIFFERS lines [$lines]"
-
         val order = "example-service.order"
         val wording = "view-store.dataset_wording"
         val deleted = "DIFFERS $wording w-1 v2: \$deleted: 9.x true, V10 false"
-        unexplained("another aggregate", PROVINCE, differ(1, wording), why = names(wording, order))
-        unexplained(
-            "an aggregate no line names",
-            PROVINCE,
-            differ(1, order, wording),
-            why = names("$order, $wording", order),
-        )
+        fun names(vararg lines: String) = asksFor(lines.size, *lines)
+        unexplained("another aggregate", PROVINCE, differ(1, wording), why = names(order))
+        unexplained("an aggregate no line names", PROVINCE, differ(1, order, wording), why = names(order))
         unexplained(
             "an aggregate the summary does not name",
             PROVINCE,
             deleted,
             differ(2, order),
-            why = names(order, "$order, $wording"),
+            why = names(order, wording),
         )
         unexplained(
             "an aggregate named twice",
             PROVINCE,
             deleted,
             differ(2, order, order),
-            why = names("$order, $order", "$order, $wording"),
+            why = names(order, wording),
         )
+        // compare compares one aggregate after another, and its summary names them as it went.
         unexplained(
-            "no aggregate",
+            "the aggregates in another order",
             PROVINCE,
-            differ(1).replace("[$order]", "[]"),
-            why = names("", order),
+            deleted,
+            differ(2, wording, order),
+            why = names(order, wording),
         )
+        unexplained("no aggregate", PROVINCE, differ(1).replace("[$order]", "[]"), why = names(order))
+    }
+
+    @Test
+    fun `compared fails on a number JSON has not, an explained kind's and a deletion's too`() {
+        val deleted = "DIFFERS view-store.dataset_wording w-1 v2: \$deleted: 9.x true, V10 false"
+        for (value in listOf("NaN", "Infinity", "-Infinity")) {
+            for (part in listOf(
+                "\$access.province: 9.x $value, V10 \"$value\"",
+                "\$access.province: 9.x \"$value\", V10 $value",
+                "\$access.province: 9.x [1,$value], V10 (none)",
+            )) {
+                unexplained(part, "$ORDER_2 $part", differ(1), why = "no difference to read in '$part'")
+            }
+            val part = "x: 9.x 1, V10 {\"a\":$value}"
+            unexplained(
+                "a deletion, then $part",
+                "$deleted; $part",
+                differ(1, "view-store.dataset_wording"),
+                why = "no difference to read in '$part'",
+            )
+        }
+    }
+
+    @Test
+    fun `compared takes a deletion for one only where compare writes it, as the first difference`() {
+        val wording = "DIFFERS view-store.dataset_wording w-1 v2:"
+        val deleted = "\$deleted: 9.x true, V10 false"
+        val title = "title: 9.x \"a\", V10 (none)"
+        val summary = differ(1, "view-store.dataset_wording")
+        for (line in listOf("$wording $deleted", "$wording $deleted; $title")) {
+            val (exit, out) = compared("$line\n$summary\n")
+            exit.assert().describedAs("$line:\n$out").isEqualTo(0)
+        }
+        unexplained("a deletion after", "$wording $title; $deleted", summary, why = "view-store.dataset_wording:title")
     }
 
     @Test

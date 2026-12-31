@@ -309,8 +309,9 @@ class ViewsDriver(private val args: List<String>, private val concurrency: Int) 
     private fun states(): Int {
         val endpoints = ViewEndpoints.of(required("version"), required("base"))
         val every = options["sample"]?.toInt() ?: 1
-        val views = book().filter { !it.deleted }.filterIndexed { index, _ -> index % every == 0 }
-        if (anyTwice(views)) return FAILED
+        val booked = book()
+        if (anyTwice(booked)) return FAILED
+        val views = booked.filter { !it.deleted }.filterIndexed { index, _ -> index % every == 0 }
         val read = endpoints.readStates(views.map { it.ref }).toMutableMap()
         val stale = if (endpoints is ViewEndpoints.NineX) landed(endpoints, views, read) else emptyList()
         stale.forEach { (view, held) ->
@@ -350,7 +351,10 @@ class ViewsDriver(private val args: List<String>, private val concurrency: Int) 
         return if (present.size == views.size && unread == 0 && missing.isEmpty()) OK else FAILED
     }
 
-    /** Whether [views] name a view twice, each such view printed: read by id, one of the two would be missing unsaid. */
+    /**
+     * Whether [views], the whole book, name a view twice, each such view printed: read by id, one of the two would be
+     * missing unsaid, and a sample, or a line that says it is deleted, would hide that there are two.
+     */
     private fun anyTwice(views: List<BookedView>): Boolean {
         val twice = views.groupingBy { it.ref.id }.eachCount().filterValues { it > 1 }
         twice.entries.take(MAX_PRINTED).forEach { (id, times) ->

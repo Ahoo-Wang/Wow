@@ -134,8 +134,8 @@ sealed class ViewEndpoints(val base: URI) {
 
         /**
          * What 9.x says of each of [page], views of one tenant and owner, by id. It lists the snapshots it has, so a
-         * view it leaves out is absent, but only where all it lists is a snapshot of one asked for: anything else may
-         * stand for the view it leaves out.
+         * view it leaves out is absent, but only where all it lists is a snapshot of one asked for: an answer that
+         * holds anything else says nothing of any of them.
          */
         private fun snapshots(tenant: String, owner: String, page: List<ViewRef>): List<Pair<String, ViewState>> {
             val ids = page.joinToString(",") { "\"${it.id}\"" }
@@ -146,19 +146,16 @@ sealed class ViewEndpoints(val base: URI) {
             )
             val body = response.body()
             val listed = if (response.statusCode() == Endpoints.OK) snapshotsIn(body) else null
-            if (listed == null) {
+            val byId = listed?.groupBy { it.get("aggregateId")?.takeIf { id -> id.isString }?.stringValue() }
+            // What nobody asked for, or what names no id, may stand for any view of the page.
+            if (byId == null || !page.mapTo(HashSet<String?>()) { it.id }.containsAll(byId.keys)) {
                 val failure = unread(response.statusCode(), body)
                 return page.map { it.id to failure }
             }
-            val byId = listed.groupBy { snapshot ->
-                snapshot.get("aggregateId")?.takeIf { it.isString }?.stringValue()
-            }
-            val asked = page.mapTo(HashSet<String?>()) { it.id }
-            val unlisted = if (asked.containsAll(byId.keys)) ViewState.Absent else unread(Endpoints.OK, body)
             return page.map { view ->
                 val held = byId[view.id].orEmpty()
                 view.id to when (held.size) {
-                    0 -> unlisted
+                    0 -> ViewState.Absent
                     1 -> stateOf(held.single(), held.single().toString())
                     else -> unread(Endpoints.OK, held.toString())
                 }
