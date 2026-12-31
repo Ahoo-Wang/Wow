@@ -15,7 +15,6 @@ package me.ahoo.wow.postgres.snapshot
 
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
-import kotlinx.coroutines.currentCoroutineContext
 import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.aggregate.Scope
@@ -28,7 +27,6 @@ import me.ahoo.wow.postgres.PostgresFailures
 import me.ahoo.wow.postgres.PostgresFormat
 import me.ahoo.wow.postgres.PostgresLogCatalog.Companion.UNDEFINED_TABLE
 import me.ahoo.wow.postgres.PostgresStoreProvider
-import me.ahoo.wow.postgres.UnknownStoredValues
 import me.ahoo.wow.postgres.autoCommitted
 import me.ahoo.wow.postgres.inTransaction
 import me.ahoo.wow.postgres.jdbc
@@ -39,6 +37,7 @@ import me.ahoo.wow.spi.Ddl
 import me.ahoo.wow.spi.StorageUnavailableException
 import me.ahoo.wow.spi.VirtualThreads
 import me.ahoo.wow.spi.access.AccessValues
+import me.ahoo.wow.spi.json.UnreadableJson
 import me.ahoo.wow.spi.json.WowJson
 import me.ahoo.wow.spi.snapshot.PendingSnapshot
 import me.ahoo.wow.spi.snapshot.PendingSnapshots
@@ -49,11 +48,9 @@ import me.ahoo.wow.spi.snapshot.SnapshotSaveOutcome
 import me.ahoo.wow.spi.snapshot.SnapshotStore
 import me.ahoo.wow.spi.snapshot.SnapshotTable
 import me.ahoo.wow.spi.snapshot.SnapshotTag
-import me.ahoo.wow.spi.store.StoreCallMarks
+import me.ahoo.wow.spi.store.UnknownStoredValues
 import org.slf4j.LoggerFactory
 import tools.jackson.core.JacksonException
-import tools.jackson.databind.exc.InvalidFormatException
-import tools.jackson.databind.exc.InvalidTypeIdException
 import tools.jackson.databind.json.JsonMapper
 import java.sql.Connection
 import java.sql.ResultSet
@@ -265,16 +262,11 @@ class PostgresSnapshotStore(
      * empty batch takes no connection. PostgreSQL unavailable is thrown for the whole call.
      */
     @Suppress("TooGenericExceptionCaught") // Whatever making sure of one type's schema throws is that type's (typeOwn).
-    override suspend fun saveAll(snapshots: List<SnapshotRecord>): List<SnapshotSaveOutcome> {
-        // A write the snapshot subscription clocks: marked from its entry to its connection given back, the commit's
-        // round trip and a refusal's mark among the release.
-        val marks = currentCoroutineContext()[StoreCallMarks]?.apply { entered() }
-        return dispatcher.jdbc {
-            marks?.onThread()
+    override suspend fun saveAll(snapshots: List<SnapshotRecord>): List<SnapshotSaveOutcome> =
+        dispatcher.jdbc {
             snapshots.forEach { require(it.ref.type.context == context) { "${it.ref} is not in context $context." } }
             if (snapshots.isEmpty()) return@jdbc emptyList()
             dataSource.autoCommitted { connection ->
-                marks?.acquired()
                 val tablesOf = HashMap<String, PostgresSnapshotTables>()
                 val refused = HashMap<String, Exception>()
                 resolveSaveTables(connection, snapshots, tablesOf, refused)
@@ -283,7 +275,7 @@ class PostgresSnapshotStore(
                 } else {
                     try {
                         inTransaction(connection, asynchronous = covered) { bound ->
-                            saveRounds(bound, tablesOf, refused, snapshots, alone = false, marks)
+                            saveRounds(bound, tablesOf, refused, snapshots, alone = false)
                         }
                     } catch (failure: SQLException) {
                         // A table dropped under a running node, its record kept, was removed: the rounds run again,
@@ -291,12 +283,11 @@ class PostgresSnapshotStore(
                         val missed = failure.sqlState == UNDEFINED_TABLE &&
                             tablesOf.keys.count { removed.missed(connection, it) } > 0
                         if (!missed) PostgresFailures.refusedOrThrow(failure)
-                        saveRounds(connection, tablesOf, refused, snapshots, alone = true, marks)
+                        saveRounds(connection, tablesOf, refused, snapshots, alone = true)
                     }
                 }
-            }.also { marks?.released() }
+            }
         }
-    }
 
     @Suppress("TooGenericExceptionCaught")
     private fun resolveSaveTables(
@@ -340,16 +331,15 @@ class PostgresSnapshotStore(
         refused: Map<String, Exception>,
         snapshots: List<SnapshotRecord>,
         alone: Boolean,
-        marks: StoreCallMarks?,
     ): List<SnapshotSaveOutcome> {
         val outcomes = arrayOfNulls<SnapshotSaveOutcome>(snapshots.size)
         val singleAggregate = if (tablesOf.size == 1 && refused.isEmpty()) tablesOf.keys.first() else null
         SnapshotSaveOutcome.rounds(snapshots).forEach { round ->
             if (singleAggregate != null) {
-                saveRoundGroup(connection, singleAggregate, round, tablesOf, refused, snapshots, alone, marks, outcomes)
+                saveRoundGroup(connection, singleAggregate, round, tablesOf, refused, snapshots, alone, outcomes)
             } else {
                 round.groupBy { snapshots[it].ref.type.name }.toSortedMap().forEach { (aggregate, indexes) ->
-                    saveRoundGroup(connection, aggregate, indexes, tablesOf, refused, snapshots, alone, marks, outcomes)
+                    saveRoundGroup(connection, aggregate, indexes, tablesOf, refused, snapshots, alone, outcomes)
                 }
             }
         }
@@ -364,7 +354,6 @@ class PostgresSnapshotStore(
         refused: Map<String, Exception>,
         snapshots: List<SnapshotRecord>,
         alone: Boolean,
-        marks: StoreCallMarks?,
         outcomes: Array<SnapshotSaveOutcome?>,
     ) {
         refused[aggregate]?.let { failure ->
@@ -384,7 +373,7 @@ class PostgresSnapshotStore(
             val rows = ArrayList<SnapshotRecord>(end - start).apply {
                 for (i in start until end) add(snapshots[ordered[i]])
             }
-            val saved = saveRows(connection, table, rows, alone, marks)
+            val saved = saveRows(connection, table, rows, alone)
             for (at in saved.indices) {
                 outcomes[ordered[start + at]] = saved[at]
             }
@@ -437,7 +426,6 @@ class PostgresSnapshotStore(
         tables: PostgresSnapshotTables,
         snapshots: List<SnapshotRecord>,
         alone: Boolean,
-        marks: StoreCallMarks?,
     ): List<SnapshotSaveOutcome> {
         val arrays = snapshots.size > arraysAbove
         val statement = if (arrays) tables.saveRowsArrays else tables.saveRows(snapshots.size)
@@ -451,8 +439,7 @@ class PostgresSnapshotStore(
                         PostgresSnapshotBindings.bind(save, row * width, snapshots[row])
                     }
                 }
-                marks?.sent()
-                save.executeQuery().use { rows -> readWritten(rows, snapshots) }.also { marks?.read() }
+                save.executeQuery().use { rows -> readWritten(rows, snapshots) }
             }
         } catch (failure: SQLException) {
             if (arrays && failure.sqlState == PostgresBatches.INVALID_PARAMETER_VALUE) {
@@ -688,7 +675,7 @@ class PostgresSnapshotStore(
             try {
                 decodeSchedules(text)
             } catch (failure: JacksonException) {
-                val (field, value) = unreadableSchedule(failure)
+                val (field, value) = UnreadableJson.forWarning(failure, "schedules")
                 unknown.warn(field, value)
                 return null
             }
@@ -742,23 +729,10 @@ class PostgresSnapshotStore(
         val reader: JsonMapper = WowJson.readerBuilder().build()
 
         /** The schedule values of a later version this JVM's snapshot stores read, each warned of once. */
-        internal val unknown = UnknownStoredValues("the snapshots")
-
-        /**
-         * The field and value of a stored snapshot's schedules that [failure] says this version cannot read, without
-         * quoting raw rule text: a later version's rule type (`schedules.type`), an unknown enumeration value
-         * (`schedules.misfire`), or the exception's simple name.
-         */
-        fun unreadableSchedule(failure: JacksonException): Pair<String, String> = when (failure) {
-            is InvalidTypeIdException -> "schedules.type" to failure.typeId.toString()
-            is InvalidFormatException -> {
-                val path = failure.path.joinToString(".") { it.propertyName ?: "${it.index}" }
-                val field = if (path.isEmpty()) "schedules" else "schedules.$path"
-                val value = if (failure.targetType?.isEnum == true) "${failure.value}" else failure.javaClass.simpleName
-                field to value
-            }
-            else -> "schedules" to failure.javaClass.simpleName
-        }
+        internal val unknown = UnknownStoredValues(
+            "the snapshots",
+            LoggerFactory.getLogger(UnknownStoredValues::class.java)::warn,
+        )
 
         fun encodeOperator(operator: Operator): String = PostgresOperators.encode(operator)
 

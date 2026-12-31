@@ -299,7 +299,6 @@ internal data class ElasticsearchIndexMapping private constructor(
                     physicalPath = path,
                     kind = property._kind(),
                     indexed = enabled && property.isIndexed(),
-                    sortable = enabled && property.isSortable(),
                     aggregatable = enabled && property.isAggregatable(),
                     enabled = enabled,
                     multiFields = multiFields,
@@ -370,7 +369,7 @@ internal data class ElasticsearchMappedField(
     val physicalPath: String,
     val kind: Property.Kind,
     val indexed: Boolean,
-    val sortable: Boolean,
+    /** Whether a document's value can be read of it, by doc values or a text's fielddata: for a sort and a group. */
     val aggregatable: Boolean,
     val multiFields: Set<String>,
     val projectionPath: String?,
@@ -402,7 +401,6 @@ private fun RuntimeFieldType.toMappedField(physicalPath: String): ElasticsearchM
         physicalPath = physicalPath,
         kind = kind,
         indexed = true,
-        sortable = true,
         aggregatable = true,
         multiFields = emptySet(),
         projectionPath = null,
@@ -448,15 +446,6 @@ private fun Property.isAggregatable(): Boolean = when (_kind()) {
 
 // doc_values is `false`, `true` or an object of options (which keeps it on); absent means on.
 private fun DocValues?.isOn(): Boolean = this?.takeIf { it.isEnabled }?.enabled() != false
-
-private fun Property.isSortable(): Boolean = when (_kind()) {
-    Property.Kind.ConstantKeyword,
-    Property.Kind.CountedKeyword,
-    -> true
-    Property.Kind.Flattened -> flattened().docValues() != false
-    Property.Kind.Text -> text().fielddata() == true
-    else -> (_get() as? DocValuesPropertyBase)?.let { it.docValues().isOn() } == true
-}
 
 @Suppress("CyclomaticComplexMethod")
 private fun Property.isIndexed(): Boolean = when (val property = _get()) {

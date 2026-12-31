@@ -31,6 +31,7 @@ import me.ahoo.wow.postgres.query.PostgresDatasetNullability.NULLABLE
 import me.ahoo.wow.query.admission.QueryAdmission
 import me.ahoo.wow.query.backend.CursorPosition
 import me.ahoo.wow.query.backend.PageWindow
+import me.ahoo.wow.query.dataset.ExpiringSingleFlight
 import me.ahoo.wow.query.dataset.QueryDataset
 import me.ahoo.wow.query.dataset.QueryDatasetBuilder
 import me.ahoo.wow.query.dataset.QueryDatasets
@@ -82,7 +83,7 @@ class PostgresDatasetSchemaAndBackendTest {
     private suspend fun compile(ds: QueryDataset, table: PostgresDatasetTable) =
         QueryModelCompiler.of(datasets = QueryDatasets(listOf(ds))).compile(
             QuerySchemaContext(QueryModelRef.Dataset(ds.name)),
-            PostgresDatasetSchemaAdapter(ds, PostgresDatasetTableMetadata(Duration.ofMinutes(1)) { table }),
+            PostgresDatasetSchemaAdapter(ds, ExpiringSingleFlight(Duration.ofMinutes(1)) { table }),
         ).schema()
 
     @Test
@@ -233,7 +234,7 @@ class PostgresDatasetSchemaAndBackendTest {
             val ds = dataset {}
             val cancellingAdapter = PostgresDatasetSchemaAdapter(
                 ds,
-                PostgresDatasetTableMetadata(Duration.ofMinutes(1)) { throw CancellationException("cancelled") },
+                ExpiringSingleFlight(Duration.ofMinutes(1)) { throw CancellationException("cancelled") },
             )
             assertThrows<CancellationException> {
                 QueryModelCompiler.of(datasets = QueryDatasets(listOf(ds)))
@@ -241,7 +242,7 @@ class PostgresDatasetSchemaAndBackendTest {
             }
             val failingAdapter = PostgresDatasetSchemaAdapter(
                 ds,
-                PostgresDatasetTableMetadata(Duration.ofMinutes(1)) { throw IllegalStateException("db down") },
+                ExpiringSingleFlight(Duration.ofMinutes(1)) { throw IllegalStateException("db down") },
             )
             assertThrows<QuerySchemaUnavailableException> {
                 QueryModelCompiler.of(datasets = QueryDatasets(listOf(ds)))
@@ -341,7 +342,7 @@ class PostgresDatasetSchemaAndBackendTest {
                 PostgresDatasetStorage("public", "all_types"),
                 dataSource,
                 PostgresDatasetOptions(),
-                PostgresDatasetTableMetadata(Duration.ofMinutes(1)) { table },
+                ExpiringSingleFlight(Duration.ofMinutes(1)) { table },
                 Dispatchers.Unconfined,
             )
             backend.toString().assert().contains("shop.all_types")
@@ -422,7 +423,7 @@ class PostgresDatasetSchemaAndBackendTest {
                 PostgresDatasetStorage("public", "temporal_key"),
                 dataSource,
                 PostgresDatasetOptions(),
-                PostgresDatasetTableMetadata(Duration.ofMinutes(1)) { temporalTable },
+                ExpiringSingleFlight(Duration.ofMinutes(1)) { temporalTable },
                 Dispatchers.Unconfined,
             )
             val temporalCursor = QueryAdmission.Trusted.cursor(
@@ -602,7 +603,7 @@ class PostgresDatasetSchemaAndBackendTest {
             PostgresDatasetStorage("public", "temporal_inf"),
             mockk<DataSource> { every { this@mockk.connection } returns connection },
             PostgresDatasetOptions(),
-            PostgresDatasetTableMetadata(Duration.ofMinutes(1)) { table },
+            ExpiringSingleFlight(Duration.ofMinutes(1)) { table },
             Dispatchers.Unconfined,
         )
         val sort = listOf(me.ahoo.wow.api.query.Sort(QueryField("utc_ts"), me.ahoo.wow.api.query.Sort.Direction.ASC))

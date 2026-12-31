@@ -16,10 +16,6 @@ package me.ahoo.wow.postgres.query
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.verify
-import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.CompletableDeferred
-import kotlinx.coroutines.async
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.query.AggregationDateUnit
@@ -70,6 +66,7 @@ import me.ahoo.wow.postgres.query.PostgresDatasetNullability.NULLABLE
 import me.ahoo.wow.query.admission.AdmittedQuery
 import me.ahoo.wow.query.admission.QueryAdmission
 import me.ahoo.wow.query.backend.GroupWindow
+import me.ahoo.wow.query.dataset.ExpiringSingleFlight
 import me.ahoo.wow.query.dataset.QueryDataset
 import me.ahoo.wow.query.dataset.QueryDatasets
 import me.ahoo.wow.query.error.QueryExecutionException
@@ -91,7 +88,6 @@ import java.time.Instant
 import java.time.OffsetDateTime
 import java.time.ZoneOffset
 import java.util.concurrent.TimeUnit
-import java.util.concurrent.atomic.AtomicInteger
 
 class PostgresDatasetSqlCompilerTest {
     private val table = PostgresDatasetTable(
@@ -180,7 +176,7 @@ class PostgresDatasetSqlCompilerTest {
     private val schema: QueryModelSchema = runBlocking {
         val adapter = PostgresDatasetSchemaAdapter(
             dataset,
-            PostgresDatasetTableMetadata(Duration.ofMinutes(1)) { table },
+            ExpiringSingleFlight(Duration.ofMinutes(1)) { table },
         )
         val compiler = QueryModelCompiler.of(datasets = QueryDatasets(listOf(dataset)))
         compiler.compile(QuerySchemaContext(QueryModelRef.Dataset(dataset.name)), adapter).schema()
@@ -382,69 +378,33 @@ class PostgresDatasetSqlCompilerTest {
     }
 
     @Test
-    fun `table metadata caches within ttl, coalesces waiters, handles leader cancellation and rejects invalid identifiers`() {
-        runBlocking {
-            assertThrows<IllegalArgumentException> { quotePostgresIdentifier("") }
-            assertThrows<IllegalArgumentException> { quotePostgresIdentifier("bad\u0000name") }
-            quotePostgresIdentifier("a\"b").assert().isEqualTo("\"a\"\"b\"")
-            assertThrows<QueryExecutionException> { table.column("nonexistent") }
-            table.ownName("id").assert().isEqualTo("_id")
-            table.toString().assert().contains("analytics.events")
+    fun `invalid identifiers, unknown columns and timestamps out of range are refused`() {
+        assertThrows<IllegalArgumentException> { quotePostgresIdentifier("") }
+        assertThrows<IllegalArgumentException> { quotePostgresIdentifier("bad\u0000name") }
+        quotePostgresIdentifier("a\"b").assert().isEqualTo("\"a\"\"b\"")
+        assertThrows<QueryExecutionException> { table.column("nonexistent") }
+        table.ownName("id").assert().isEqualTo("_id")
+        table.toString().assert().contains("analytics.events")
 
-            // TimestampTz binds finite instants in range (truncated to microseconds) and +/-infinity cleanly.
-            val ps = mockk<PreparedStatement>(relaxed = true)
-            val now = OffsetDateTime.ofInstant(Instant.EPOCH, ZoneOffset.UTC)
-            checkNotNull(SqlParameter.TimestampTz.ofOrNull(Instant.EPOCH)).bind(ps, 1)
-            SqlParameter.TimestampTz.INFINITY.bind(ps, 2)
-            SqlParameter.TimestampTz.NEGATIVE_INFINITY.bind(ps, 3)
-            verify { ps.setObject(1, now) }
-            verify { ps.setObject(2, OffsetDateTime.MAX) }
-            verify { ps.setObject(3, OffsetDateTime.MIN) }
-            SqlParameter.TimestampTz.ofOrNull(SqlParameter.TimestampTz.EARLIEST)
-                .assert().isNotNull()
-            SqlParameter.TimestampTz.ofOrNull(SqlParameter.TimestampTz.EARLIEST.minusNanos(1))
-                .assert().isNull()
-            SqlParameter.TimestampTz.ofOrNull(SqlParameter.TimestampTz.LATEST)
-                .assert().isNotNull()
-            SqlParameter.TimestampTz.ofOrNull(SqlParameter.TimestampTz.LATEST.plusNanos(999))?.value?.toInstant()
-                .assert().isEqualTo(SqlParameter.TimestampTz.LATEST)
-            SqlParameter.TimestampTz.ofOrNull(SqlParameter.TimestampTz.LATEST.plusNanos(1_000))
-                .assert().isNull()
-
-            // TTL cache + reload after expiry + failed load not cached.
-            var clockNanos = 0L
-            val loads = AtomicInteger(0)
-            val meta = PostgresDatasetTableMetadata(Duration.ofSeconds(10), clock = { clockNanos }) {
-                val n = loads.incrementAndGet()
-                if (n == 2) error("transient failure")
-                table
-            }
-            meta.table().assert().isSameAs(table)
-            meta.table().assert().isSameAs(table)
-            loads.get().assert().isEqualTo(1)
-            clockNanos = Duration.ofSeconds(11).toNanos()
-            assertThrows<IllegalStateException> { meta.table() }
-            meta.table().assert().isSameAs(table)
-            loads.get().assert().isEqualTo(3)
-
-            // Coalescing & leader cancellation handoff.
-            val gate = CompletableDeferred<Unit>()
-            val leaderEntered = CompletableDeferred<Unit>()
-            val attempts = AtomicInteger(0)
-            val handoff = PostgresDatasetTableMetadata(Duration.ofMinutes(1)) {
-                if (attempts.incrementAndGet() == 1) {
-                    leaderEntered.complete(Unit)
-                    gate.await()
-                }
-                table
-            }
-            val leader = launch { handoff.table() }
-            leaderEntered.await()
-            val waiter = async { handoff.table() }
-            leader.cancel(CancellationException("leader cancelled"))
-            waiter.await().assert().isSameAs(table)
-            attempts.get().assert().isEqualTo(2)
-        }
+        // TimestampTz binds finite instants in range (truncated to microseconds) and +/-infinity cleanly.
+        val ps = mockk<PreparedStatement>(relaxed = true)
+        val now = OffsetDateTime.ofInstant(Instant.EPOCH, ZoneOffset.UTC)
+        checkNotNull(SqlParameter.TimestampTz.ofOrNull(Instant.EPOCH)).bind(ps, 1)
+        SqlParameter.TimestampTz.INFINITY.bind(ps, 2)
+        SqlParameter.TimestampTz.NEGATIVE_INFINITY.bind(ps, 3)
+        verify { ps.setObject(1, now) }
+        verify { ps.setObject(2, OffsetDateTime.MAX) }
+        verify { ps.setObject(3, OffsetDateTime.MIN) }
+        SqlParameter.TimestampTz.ofOrNull(SqlParameter.TimestampTz.EARLIEST)
+            .assert().isNotNull()
+        SqlParameter.TimestampTz.ofOrNull(SqlParameter.TimestampTz.EARLIEST.minusNanos(1))
+            .assert().isNull()
+        SqlParameter.TimestampTz.ofOrNull(SqlParameter.TimestampTz.LATEST)
+            .assert().isNotNull()
+        SqlParameter.TimestampTz.ofOrNull(SqlParameter.TimestampTz.LATEST.plusNanos(999))?.value?.toInstant()
+            .assert().isEqualTo(SqlParameter.TimestampTz.LATEST)
+        SqlParameter.TimestampTz.ofOrNull(SqlParameter.TimestampTz.LATEST.plusNanos(1_000))
+            .assert().isNull()
     }
 
     @Test

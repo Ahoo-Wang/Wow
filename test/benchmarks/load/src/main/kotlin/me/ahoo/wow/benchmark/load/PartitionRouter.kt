@@ -73,12 +73,6 @@ class PartitionRouter(
     /** The positional index in [nodeIds] (matching `--targets`) of the HRW owner of [aggregateId]. */
     fun ownerIndex(aggregateId: String): Int = ownerByPartition[partitionOf(aggregateId)]
 
-    /** The node id owning [aggregateId]. */
-    fun ownerNodeId(aggregateId: String): String = nodeIds[ownerIndex(aggregateId)]
-
-    /** The positional index in [nodeIds] of the HRW owner of [partition]. */
-    fun ownerIndexOfPartition(partition: Int): Int = ownerByPartition[partition]
-
     companion object {
         /** Fixed hash slots (`Partitioner.SLOTS`). */
         const val SLOTS: Int = 4096
@@ -105,24 +99,6 @@ class PartitionRouter(
                 "Invalid --partitions=$partitions: must be a power of two dividing $SLOTS (1, 2, 4, …, $SLOTS)."
             }
             return partitions
-        }
-
-        /** Matches `Partitioner.partitionOf(AggregateRef, partitions)` for raw key parts. */
-        fun partitionOf(
-            context: String,
-            aggregate: String,
-            tenantId: String,
-            id: String,
-            partitions: Int = DEFAULT_PARTITIONS,
-        ): Int {
-            requirePartitions(partitions)
-            var h = hashUtf8(OFFSET_BASIS, context)
-            h = hashByte(h, '.'.code)
-            h = hashUtf8(h, aggregate)
-            h = hashByte(h, '/'.code)
-            h = hashUtf8(h, tenantId)
-            h = hashByte(h, '/'.code)
-            return Math.floorMod(mix(hashUtf8(h, id)), SLOTS) % partitions
         }
 
         /** Matches `Hrw.weight(node, partition)`. */
@@ -167,12 +143,6 @@ class PartitionRouter(
                 }
             }
             return owners
-        }
-
-        /** Positional index in [nodes] matching `Hrw.owner(partition, nodes, partitions)`. */
-        fun hrwOwnerIndex(partition: Int, nodes: List<String>, partitions: Int): Int {
-            require(partition in 0 until partitions) { "Partition $partition out of range 0 until $partitions." }
-            return hrwAssignment(nodes, partitions)[partition]
         }
 
         private fun hrwCaps(sorted: List<String>, partitions: Int): IntArray {

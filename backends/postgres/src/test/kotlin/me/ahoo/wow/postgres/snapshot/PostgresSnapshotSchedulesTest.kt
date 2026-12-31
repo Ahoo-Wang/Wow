@@ -22,17 +22,15 @@ import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.aggregate.Scope
-import me.ahoo.wow.api.schedule.Misfire
 import me.ahoo.wow.api.schedule.ScheduleRule
-import me.ahoo.wow.postgres.UnknownStoredValues
 import me.ahoo.wow.postgres.answersSession
 import me.ahoo.wow.postgres.readSnapshotTail
 import me.ahoo.wow.spi.Ddl
 import me.ahoo.wow.spi.log.EventRecord
 import me.ahoo.wow.spi.log.EventStreamRecord
+import me.ahoo.wow.spi.store.UnknownStoredValues
 import org.junit.jupiter.api.Test
 import org.slf4j.LoggerFactory
-import tools.jackson.databind.exc.InvalidFormatException
 import java.sql.Connection
 import java.sql.PreparedStatement
 import java.sql.ResultSet
@@ -177,24 +175,6 @@ class PostgresSnapshotSchedulesTest {
             loaded.getValue(order.ref("t", "o-2")).access.assert().isEmpty()
             PostgresSnapshotStore.unknown.seen.assert().contains("schedules.type=pg_batch_future_101")
         }
-
-    @Test
-    fun `unreadableSchedule handles empty, named, and indexed paths for enum, non-enum, and null targets`() {
-        val emptyPathEnum = InvalidFormatException.from(null, "bad enum", "FUTURE_POLICY", Misfire::class.java)
-        PostgresSnapshotStore.unreadableSchedule(emptyPathEnum).assert().isEqualTo("schedules" to "FUTURE_POLICY")
-
-        val namedPathNonEnum = InvalidFormatException.from(null, "bad long", "secret-val", Long::class.java).apply {
-            prependPath(Any(), "epochMillis")
-        }
-        PostgresSnapshotStore.unreadableSchedule(namedPathNonEnum).assert()
-            .isEqualTo("schedules.epochMillis" to "InvalidFormatException")
-
-        val indexedPathNullTarget = InvalidFormatException.from(null, "bad item", "secret-item", null).apply {
-            prependPath(listOf<Any>(), 0)
-        }
-        PostgresSnapshotStore.unreadableSchedule(indexedPathNullTarget).assert()
-            .isEqualTo("schedules.0" to "InvalidFormatException")
-    }
 
     @Test
     fun `readSnapshotTail returns null when the joined snapshot row has an unreadable schedule so caller replays from v1`() {

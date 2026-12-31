@@ -30,9 +30,6 @@ class Mix(val parts: List<Pair<Scenario, Int>>) {
     /** Whether more than one scenario runs. */
     val mixed: Boolean get() = parts.size > 1
 
-    /** Whether any of the scenarios moves an amount between two accounts. */
-    val transfers: Boolean get() = parts.any { it.first.transfers }
-
     /** The scenario of operation [index]. */
     fun pick(index: Long): Scenario = cycle[(index % cycle.size).toInt()]
 

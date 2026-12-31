@@ -99,7 +99,7 @@ fun main(args: Array<String>) {
             )
     }
     val result = run.run(backend, node)
-    val json = toJson(result + ("backend" to backend))
+    val json = jsonOf(result + ("backend" to backend))
     File(out, "measure.json").writeText(json + "\n")
     println(json)
     exitProcess(0)

@@ -21,7 +21,6 @@ import me.ahoo.wow.api.ledger.LedgerRequest
 import me.ahoo.wow.api.ledger.Recoverable
 import me.ahoo.wow.api.wire.WireNames
 import me.ahoo.wow.postgres.PostgresFormat
-import me.ahoo.wow.postgres.UnknownStoredValues
 import me.ahoo.wow.postgres.autoCommitted
 import me.ahoo.wow.postgres.jdbc
 import me.ahoo.wow.spi.Ddl
@@ -31,7 +30,9 @@ import me.ahoo.wow.spi.ledger.FailureLedger
 import me.ahoo.wow.spi.ledger.ParkedAggregate
 import me.ahoo.wow.spi.ledger.ParkedRetrySpec
 import me.ahoo.wow.spi.ledger.SkippedRange
+import me.ahoo.wow.spi.store.UnknownStoredValues
 import me.ahoo.wow.spi.subscription.SubscriptionId
+import org.slf4j.LoggerFactory
 import java.sql.Connection
 import java.sql.PreparedStatement
 import java.sql.ResultSet
@@ -469,7 +470,10 @@ class PostgresFailureLedger(
         const val RETRY_STATE_COLUMNS = 5 + SPEC_COLUMNS
 
         /** The values of a later version this JVM's ledgers read, each warned of once. */
-        internal val unknown = UnknownStoredValues("the failure ledger")
+        internal val unknown = UnknownStoredValues(
+            "the failure ledger",
+            LoggerFactory.getLogger(UnknownStoredValues::class.java)::warn,
+        )
 
         /** Binds [service]'s key of [subscription] and [ref] to the [KEY_COLUMNS] parameters from [first]. */
         fun PreparedStatement.bindKey(service: String, subscription: SubscriptionId, ref: AggregateRef, first: Int) {

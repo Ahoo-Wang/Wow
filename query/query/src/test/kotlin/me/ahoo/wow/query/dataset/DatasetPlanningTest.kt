@@ -41,9 +41,7 @@ import me.ahoo.wow.api.query.TenantIdFilter
 import me.ahoo.wow.api.read.DatasetName
 import me.ahoo.wow.query.QueryEntry
 import me.ahoo.wow.query.admission.QueryAdmission
-import me.ahoo.wow.query.backend.PageWindow
 import me.ahoo.wow.query.error.QueryExecutionException
-import me.ahoo.wow.query.error.QueryRequestException
 import me.ahoo.wow.query.schema.LogicalQuerySchema
 import me.ahoo.wow.query.schema.QueryCapability
 import me.ahoo.wow.query.schema.QueryModelCompiler
@@ -244,7 +242,7 @@ class DatasetPlanningTest {
     }
 
     @Test
-    fun `DatasetFloatPlan coerces Float32 and validates offset window`() {
+    fun `DatasetFloatPlan coerces Float32`() {
         val score = QueryField("score")
 
         // Float32 coercion: exact rounding, zero, subnormal Float.MIN_VALUE, out-of-range and underflow refusals.
@@ -257,13 +255,6 @@ class DatasetPlanningTest {
         assertThrows<QuerySchemaValidationException> { DatasetFloatPlan.coerceFloat32(-1e39, score) }
         assertThrows<QuerySchemaValidationException> { DatasetFloatPlan.coerceFloat32(BigDecimal("1e-50"), score) }
         assertThrows<QuerySchemaValidationException> { DatasetFloatPlan.coerceFloat32(Double.NaN, score) }
-
-        // Offset window validation without Long overflow.
-        DatasetFloatPlan.requireOffsetWindow(PageWindow.Offset(0, 10, false), 10)
-        DatasetFloatPlan.requireOffsetWindow(PageWindow.Offset(100, 10, false), null)
-        assertThrows<QueryRequestException> {
-            DatasetFloatPlan.requireOffsetWindow(PageWindow.Offset(Long.MAX_VALUE, 10, false), 100)
-        }
     }
 
     @Test

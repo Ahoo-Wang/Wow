@@ -15,17 +15,17 @@ package me.ahoo.wow.elasticsearch
 
 import me.ahoo.wow.api.aggregate.AggregateIdLimits
 import me.ahoo.wow.api.aggregate.AggregateRef
-import me.ahoo.wow.api.naming.NameRules
+import me.ahoo.wow.spi.store.StorageNames
 import java.nio.ByteBuffer
 import java.security.MessageDigest
 
 /**
- * The names of the indices a context's storage takes: the rule PostgreSQL's tables and MongoDB's
- * collections follow, so one context's storage has the same names on every backend, behind a store's index [prefix]
- * when it has one (`wow.stores.<name>.index-prefix`, for a cluster several services or environments share).
+ * The names of the indices a context's storage takes, as [StorageNames] makes them for every backend, behind a store's
+ * index [prefix] when it has one (`wow.stores.<name>.index-prefix`, for a cluster several services or environments
+ * share).
  */
 internal class ElasticsearchNames(prefix: String = "") {
-    private val prefix: String = part(prefix).let { if (it.isEmpty()) "" else "${it}_" }
+    private val prefix: String = StorageNames.part(prefix).let { if (it.isEmpty()) "" else "${it}_" }
 
     /** The index of [aggregate]'s snapshots in [context]: `[<prefix>_]wow_snapshot__<context>__<aggregate>`. */
     fun snapshots(context: String, aggregate: String): String = prefix + of(SNAPSHOT, context, aggregate)
@@ -44,27 +44,11 @@ internal class ElasticsearchNames(prefix: String = "") {
         const val EVENTS = "wow_events"
         const val SNAPSHOT_TABLE = "wow_snapshot_table"
 
-        /** The longest name, PostgreSQL's identifier limit, kept for names alike on every backend. */
-        const val MAX_LENGTH = 63
-        private const val HASH_LENGTH = 8
+        /** The longest name before a store's index prefix, PostgreSQL's identifier limit, kept for names alike. */
+        const val MAX_LENGTH = StorageNames.MAX_LENGTH
 
-        /** [name] as a part of a storage name: the one fold of every store, [NameRules.storagePart]. */
-        fun part(name: String): String = NameRules.storagePart(name)
-
-        /** `<kind>__<context>__<aggregate>`, each part as [part] makes it, within [MAX_LENGTH] as [limited] makes it. */
-        fun of(kind: String, context: String, aggregate: String): String =
-            limited(kind + "__" + part(context) + "__" + part(aggregate))
-
-        /**
-         * [name] within [MAX_LENGTH]: a longer one is cut and gets `_` and the first 8 hex digits of the SHA-256 of the
-         * whole name, so two long names that share a prefix stay distinct.
-         */
-        fun limited(name: String): String {
-            if (name.length <= MAX_LENGTH) return name
-            val digest = MessageDigest.getInstance("SHA-256").digest(name.toByteArray())
-            val hash = digest.joinToString("") { "%02x".format(it) }.take(HASH_LENGTH)
-            return name.take(MAX_LENGTH - HASH_LENGTH - 1).trimEnd('_') + "_" + hash
-        }
+        /** The index of [aggregate] in [context] of [kind], without a store's index prefix: [StorageNames.of]. */
+        fun of(kind: String, context: String, aggregate: String): String = StorageNames.of(kind, context, aggregate)
 
         /**
          * The document id of [ref]'s snapshot in its index: the tenant's length, the tenant and the id

@@ -123,17 +123,6 @@ class ElasticsearchSnapshotStore internal constructor(
         unlessRemoved = { aggregate, write -> unlessRemoved(aggregate, false) { write() } },
     )
 
-    /**
-     * Nothing to create up front: each aggregate type's index is created on its first use, since the store does not
-     * know the context's aggregate types. Kept for the host, which calls it at startup.
-     */
-    fun createSchema() = Unit
-
-    /** Makes sure of [aggregate]'s snapshot index, as the store's DDL mode says. */
-    suspend fun createIndex(aggregate: String) {
-        indexes.of(aggregate)
-    }
-
     /** The refusal of a write to [index], whose alias does not exist. */
     private fun missingAlias(index: String) = MissingAliasException(index)
 

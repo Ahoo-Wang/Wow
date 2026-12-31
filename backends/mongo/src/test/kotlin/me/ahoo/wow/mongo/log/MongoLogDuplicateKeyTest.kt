@@ -113,7 +113,6 @@ class MongoLogDuplicateKeyTest {
 
         val outcomes = harness.group.appendGroup(
             listOf(Append.of(stream)),
-            marks = null,
             exact = false,
             deadline = AppendDeadline(5_000L),
         )
@@ -148,7 +147,6 @@ class MongoLogDuplicateKeyTest {
             .assert().isEqualTo(AppendOutcome.AlreadyCommitted(stream))
         harness.group.appendGroup(
             listOf(Append.of(stream)),
-            marks = null,
             exact = false,
             deadline = AppendDeadline(5_000L),
         ).assert().containsExactly(AppendOutcome.AlreadyCommitted(stream))

@@ -15,8 +15,9 @@ description = "Wow end-to-end benchmark (D224): the account and transfer saga do
 
 // The benchmark's account and transfer saga domain and its server (test/benchmarks/README.md). Its log and snapshots
 // are on MongoDB (the `mongo` profile) or PostgreSQL (`postgres`), its state stream published to Kafka. It depends on
-// V10 modules only (decision D85). Never published; outside the coverage reports and the ABI checks. The plugin
-// `me.ahoo.wow` builds its models; it has no Manifest gate, being no service a client depends on.
+// V10 modules (decision D85) and on the load generator, which depends on none. Never published; outside the coverage
+// reports and the ABI checks. The plugin `me.ahoo.wow` builds its models; it has no Manifest gate, being no service a
+// client depends on.
 plugins {
     application
     id("me.ahoo.wow")
@@ -47,6 +48,8 @@ dependencies {
     implementation("me.ahoo.wow:wow-kafka")
     // The dataset queries of the access scale check (bench.sh measure): served only with wow.clickhouse.endpoint set.
     implementation("me.ahoo.wow:wow-clickhouse")
+    // The bounded commands of the raw run and the access walk's check (`execute`: the store container's CPU).
+    implementation(project(":benchmark-load"))
     // The pool the host makes of `spring.datasource.*` in the postgres profile (decision D310); BenchPipeline reads its
     // public pool MXBean.
     implementation("com.zaxxer:HikariCP")

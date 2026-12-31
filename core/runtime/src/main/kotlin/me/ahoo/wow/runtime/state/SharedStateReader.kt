@@ -61,8 +61,7 @@ import tools.jackson.core.JacksonException
  * needs can be evicted.
  *
  * [rejected] is told of each stored snapshot a rebuild gives up, and why, in place of the kernel's `discarded`: a reader
- * whose [snapshots] are not those the kernel loads names their store. [logRead] is told of each read of the log a
- * rebuild makes, for a diagnostic count.
+ * whose [snapshots] are not those the kernel loads names their store.
  *
  * [codec] must be the kernel's, so a view decodes as it was encoded. It runs inside the subscription's retries: a
  * state that cannot be read is retried, then parks the aggregate like a failing handler.
@@ -76,7 +75,6 @@ class SharedStateReader(
     private val views: SharedStates,
     private val snapshots: SnapshotStore? = null,
     private val rejected: ((AggregateRef, SnapshotRejected.Reason?) -> Unit)? = null,
-    private val logRead: () -> Unit = {},
 ) {
     private val models: Map<AggregateType, AggregateModel<*>> = models.associateBy { it.type }
 
@@ -164,18 +162,15 @@ class SharedStateReader(
             is Base.Verified -> if (base.version == version) {
                 base.state
             } else {
-                logRead()
                 kernel.stateAt(model, ref, version, base.state)
             }
             is Base.Unverified -> {
-                logRead()
                 // Proves the already-decoded snapshot against its log stream without a second JSON decode; if stale,
                 // returns StaleSnapshot so rebuild retries against any earlier trusted view under the true ReplayGate count.
                 kernel.fromSnapshot(model, base.snapshot, base.restored, version, rejected)
                     ?: return RebuildResult.StaleSnapshot
             }
             null -> {
-                logRead()
                 // A subscription sees the state of every commit it handles, however long the history: no replay limit,
                 // and the log's timeout bounds each of its answers, as from any other base (#10416).
                 kernel.stateAt(model, ref, version, CachedState(model.initialState(ref), 0))

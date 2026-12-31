@@ -48,8 +48,7 @@ class ElasticsearchAccessFilterTest : AccessFilterSpec() {
     private val queries = ElasticsearchSnapshotQueries(ElasticsearchFixture.client, ElasticsearchFixture.names)
 
     override suspend fun store(type: AggregateType, records: List<AccessRecord>) {
-        val store = ElasticsearchFixture.store().snapshots(type.context) as ElasticsearchSnapshotStore
-        store.createIndex(type.name)
+        val store = ElasticsearchFixture.snapshots(type)
         schemaOf(type)
         records.forEach { store.save(snapshotOf(type, it)) }
     }

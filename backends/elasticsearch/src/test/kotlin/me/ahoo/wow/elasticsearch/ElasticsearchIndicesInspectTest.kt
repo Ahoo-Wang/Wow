@@ -26,6 +26,7 @@ import co.elastic.clients.elasticsearch.indices.GetIndexRequest
 import co.elastic.clients.elasticsearch.indices.GetIndexResponse
 import co.elastic.clients.elasticsearch.indices.GetMappingRequest
 import co.elastic.clients.elasticsearch.indices.GetMappingResponse
+import co.elastic.clients.elasticsearch.indices.IndexSettings
 import co.elastic.clients.elasticsearch.indices.IndexState
 import co.elastic.clients.elasticsearch.indices.PutMappingRequest
 import co.elastic.clients.elasticsearch.indices.PutMappingResponse
@@ -320,10 +321,10 @@ class ElasticsearchIndicesInspectTest {
         }
     }
 
-    /** The pair whose index has the mapping and the settings of the two definitions; gone since, with no [mapping]. */
+    /** The pair whose index has the mapping of a definition and [settings]; gone since, with no [mapping]. */
     private fun existing(
         mapping: String? = ElasticsearchEventIndex.DEFINITION,
-        settings: String = ElasticsearchEventIndex.DEFINITION,
+        settings: IndexSettings = ignoringMalformed(),
         concrete: String = "$INDEX--1",
     ): ElasticsearchIndicesAsyncClient =
         named(mapOf(concrete to aliased(true, settings))).also { indices ->
@@ -350,10 +351,8 @@ class ElasticsearchIndicesInspectTest {
             CompletableFuture.completedFuture(GetIndexResponse.of { it.indices(states) })
     }
 
-    private fun aliased(write: Boolean, settings: String = ElasticsearchEventIndex.DEFINITION): IndexState =
-        IndexState.of { state ->
-            state.aliases(INDEX) { it.isWriteIndex(write) }.settings(read(settings).settings())
-        }
+    private fun aliased(write: Boolean, settings: IndexSettings = ignoringMalformed()): IndexState =
+        IndexState.of { state -> state.aliases(INDEX) { it.isWriteIndex(write) }.settings(settings) }
 
     /** Read as the client reads an answer: with a mapper that knows the types of `_meta`'s values. */
     private fun read(definition: String): CreateIndexRequest {
@@ -381,8 +380,7 @@ class ElasticsearchIndicesInspectTest {
             changed("\"tenant_id\": { \"type\": \"keyword\" },", "\"tenant_id\": { \"type\": \"text\" },")
         val GAINED_KEYWORD = changed(PROPERTIES, """$PROPERTIES "$GAINED": { "type": "keyword" },""")
         val GAINED_TEXT = changed(PROPERTIES, """$PROPERTIES "$GAINED": { "type": "text" },""")
-        val OTHER_SETTINGS =
-            changed("\"index.mapping.ignore_malformed\": true", "\"index.mapping.ignore_malformed\": false")
+        val OTHER_SETTINGS = ignoringMalformed(false)
 
         /** The definition with its first [declared] as [other]. */
         fun changed(declared: String, other: String): String {

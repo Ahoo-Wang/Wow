@@ -72,7 +72,7 @@ import kotlin.io.path.writeText
  *   `dynamic`/`date_detection`/`numeric_detection`, the access attributes' dynamic template, `ignore_above`, and every
  *   system property type and parameter, the fixed `nested` schedules among them).
  * - Concrete index `--1` suffix and `is_write_index: true` alias creation captured from [ElasticsearchIndices.ensure].
- * - Index naming, cut-name SHA-256 hash (`ElasticsearchNames.limited`), document `_id`, stream `_id`, bounded `_id`
+ * - Index naming, cut-name SHA-256 hash (`StorageNames.limited`), document `_id`, stream `_id`, bounded `_id`
  *   over 512 UTF-8 bytes, and snapshot registry `_id`.
  * - Built-in fields of snapshot, event-stream, and snapshot-table registry documents.
  *
@@ -190,7 +190,6 @@ class ElasticsearchFrozenShapeGuardTest {
         val indicesClient = mockIndicesClient(
             alias = alias,
             concrete = concrete,
-            definition = definition,
             mapper = mapper,
             wasCreated = { createdRequest != null },
             onCreate = { createdRequest = it },
@@ -222,12 +221,10 @@ class ElasticsearchFrozenShapeGuardTest {
     private fun mockIndicesClient(
         alias: String,
         concrete: String,
-        definition: String,
         mapper: JacksonJsonpMapper,
         wasCreated: () -> Boolean,
         onCreate: (CreateIndexRequest) -> Unit,
     ): ElasticsearchIndicesAsyncClient {
-        val createdTemplate = CreateIndexRequest.of { it.index(concrete).withJson(StringReader(definition)) }
         val createdMapping = deserializeMapping(ElasticsearchSnapshotIndex.MAPPINGS, mapper)
         return mockk {
             every {
@@ -238,7 +235,7 @@ class ElasticsearchFrozenShapeGuardTest {
                 } else {
                     val state = IndexState.of {
                         it.aliases(alias, Alias.of { a -> a.isWriteIndex(true) })
-                            .settings(createdTemplate.settings())
+                            .settings(ignoringMalformed())
                     }
                     CompletableFuture.completedFuture(
                         mockk<GetIndexResponse> { every { indices() } returns mapOf(concrete to state) },

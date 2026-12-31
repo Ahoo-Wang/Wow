@@ -43,9 +43,9 @@ internal fun ElasticsearchMappedField.supports(
         QueryCapability.RANGE -> queryable && kind in RANGE_KINDS
         QueryCapability.FULL_TEXT_TERMS -> indexed && kind in SEARCH_KINDS
         QueryCapability.FULL_TEXT_PHRASE -> indexed && ignoreAbove == null && kind in PHRASE_SEARCH_KINDS
-        QueryCapability.SORT -> sortable && (kind in EXACT_KINDS || (indexed && kind == Property.Kind.Text))
+        QueryCapability.SORT -> aggregatable && (kind in EXACT_KINDS || (indexed && kind == Property.Kind.Text))
         QueryCapability.CURSOR_SORT -> {
-            sortable && (kind in CURSOR_SORT_KINDS || (indexed && kind == Property.Kind.Text))
+            aggregatable && (kind in CURSOR_SORT_KINDS || (indexed && kind == Property.Kind.Text))
         }
         QueryCapability.ELEMENT_SCOPE -> kind == Property.Kind.Nested
         QueryCapability.AGGREGATE_TERMS -> aggregatable && (kind in EXACT_KINDS || kind == Property.Kind.Text)
@@ -149,7 +149,7 @@ internal val QueryStorageFamily.kinds: Set<Property.Kind>
     }
 
 private val ElasticsearchMappedField.queryable: Boolean
-    get() = indexed || (sortable && kind in DOC_VALUE_QUERY_KINDS)
+    get() = indexed || (aggregatable && kind in DOC_VALUE_QUERY_KINDS)
 
 /** The capabilities of a search by words, which only a value its schema marks as prose is granted. */
 internal val FULL_TEXT_CAPABILITIES: Set<QueryCapability> =

@@ -297,23 +297,20 @@ internal class ElasticsearchStore(
 
     override val holdsLogs: Boolean get() = false
 
+    /** Creates nothing up front: the store does not know the context's types, whose indices their first use makes. */
     override fun openSnapshots(context: String): Opened<SnapshotStore> =
-        ElasticsearchSnapshotStore(
-            client,
-            names,
-            context,
-            ddl = config.ddl,
-            refresh = refresh,
-            store = name,
-            operationTimeout = operationTimeout,
-            outdatedClient = outdatedClient,
-        )
-            .let {
-                Opened.of(it) {
-                    runBlocking { checkServerVersionOnce() }
-                    it.createSchema()
-                }
-            }
+        Opened.of(
+            ElasticsearchSnapshotStore(
+                client,
+                names,
+                context,
+                ddl = config.ddl,
+                refresh = refresh,
+                store = name,
+                operationTimeout = operationTimeout,
+                outdatedClient = outdatedClient,
+            ),
+        ) { runBlocking { checkServerVersionOnce() } }
 
     override fun openCheckpoints(): Opened<CheckpointStore> = throw noLog()
 

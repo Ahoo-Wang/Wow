@@ -79,32 +79,6 @@ class ClickHouseServerVersionTest {
     }
 
     @Test
-    fun `parse handles standard, 4-part, rc, alpine, and invalid strings`() {
-        ClickHouseServerVersion.parse("25.3.14.14").assert().isEqualTo(ClickHouseServerVersion.Parsed(25, 3))
-        ClickHouseServerVersion.parse("25.3.0").assert().isEqualTo(ClickHouseServerVersion.Parsed(25, 3))
-        ClickHouseServerVersion.parse("25.2.9").assert().isEqualTo(ClickHouseServerVersion.Parsed(25, 2))
-        ClickHouseServerVersion.parse("25.3.0-rc1").assert().isEqualTo(ClickHouseServerVersion.Parsed(25, 3))
-        ClickHouseServerVersion.parse("24.8.1.1-alpine").assert().isEqualTo(ClickHouseServerVersion.Parsed(24, 8))
-
-        ClickHouseServerVersion.parse(null).assert().isNull()
-        ClickHouseServerVersion.parse("").assert().isNull()
-        ClickHouseServerVersion.parse("   ").assert().isNull()
-        ClickHouseServerVersion.parse("25").assert().isNull()
-        ClickHouseServerVersion.parse("unknown").assert().isNull()
-        ClickHouseServerVersion.parse("99999999999999999999.3").assert().isNull()
-        ClickHouseServerVersion.parse("25.99999999999999999999").assert().isNull()
-    }
-
-    @Test
-    fun `isSupported checks documented minimum ClickHouse 25_3`() {
-        ClickHouseServerVersion.isSupported(ClickHouseServerVersion.Parsed(24, 12)).assert().isFalse()
-        ClickHouseServerVersion.isSupported(ClickHouseServerVersion.Parsed(25, 2)).assert().isFalse()
-        ClickHouseServerVersion.isSupported(ClickHouseServerVersion.Parsed(25, 3)).assert().isTrue()
-        ClickHouseServerVersion.isSupported(ClickHouseServerVersion.Parsed(25, 4)).assert().isTrue()
-        ClickHouseServerVersion.isSupported(ClickHouseServerVersion.Parsed(26, 1)).assert().isTrue()
-    }
-
-    @Test
     fun `check warns below minimum, logs debug at or above minimum, degrades on errors, and rethrows cancellation`() {
         val belowEvents = captureLogs {
             ClickHouseServerVersion.check { "25.2.9.42" }

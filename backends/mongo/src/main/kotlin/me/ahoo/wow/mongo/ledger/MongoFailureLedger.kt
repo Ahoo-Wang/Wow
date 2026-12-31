@@ -35,7 +35,6 @@ import me.ahoo.wow.mongo.MongoFormat
 import me.ahoo.wow.mongo.MongoIndexDefinition
 import me.ahoo.wow.mongo.MongoTimeouts
 import me.ahoo.wow.mongo.MongoUniqueKeys
-import me.ahoo.wow.mongo.UnknownStoredValues
 import me.ahoo.wow.mongo.isDuplicateKey
 import me.ahoo.wow.mongo.mapClosing
 import me.ahoo.wow.mongo.mongo
@@ -45,9 +44,11 @@ import me.ahoo.wow.spi.ledger.DueCursor
 import me.ahoo.wow.spi.ledger.FailureLedger
 import me.ahoo.wow.spi.ledger.ParkedAggregate
 import me.ahoo.wow.spi.ledger.ParkedRetrySpec
+import me.ahoo.wow.spi.store.UnknownStoredValues
 import me.ahoo.wow.spi.subscription.SubscriptionId
 import org.bson.Document
 import org.bson.conversions.Bson
+import org.slf4j.LoggerFactory
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
 
@@ -399,7 +400,10 @@ class MongoFailureLedger(
         const val DEFAULT_COLLECTION = "wow_failure_ledger"
 
         /** The values of a later version this JVM's ledgers read, each warned of once. */
-        internal val unknown = UnknownStoredValues("the failure ledger")
+        internal val unknown = UnknownStoredValues(
+            "the failure ledger",
+            LoggerFactory.getLogger(UnknownStoredValues::class.java)::warn,
+        )
 
         /** The service of a ledger built without one: a database of one service. */
         const val DEFAULT_SERVICE = ""

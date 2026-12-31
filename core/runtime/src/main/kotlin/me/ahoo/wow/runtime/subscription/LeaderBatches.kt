@@ -101,16 +101,13 @@ internal abstract class LeaderBatches<R, W : LeaderBatches.Request<R>>(
     val waiting: Int get() = synchronized(this) { queue.size }
 
     /** How many may lead now. */
-    protected val leadersAllowed: Int get() = synchronized(this) { limit }
+    internal val leadersAllowed: Int get() = synchronized(this) { limit }
 
     /** Writes [batch], and ends each of its requests ([Request.result]). */
     protected abstract suspend fun writeBatch(batch: List<W>)
 
     /** Called under the monitor: why [request] may not wait in the queue, or null. Refused, it is withdrawn. */
     protected open fun refusal(request: W): Throwable? = null
-
-    /** Called under the monitor when a take changed the limit to [leaders]. */
-    protected open fun limited(leaders: Int) = Unit
 
     /** Writes [request] with the requests waiting with it; its result. A refused request fails at once. */
     protected suspend fun submit(request: W): R {
@@ -311,7 +308,6 @@ internal abstract class LeaderBatches<R, W : LeaderBatches.Request<R>>(
         } else if (size < retireBelow) {
             limit = committers
         }
-        limited(limit)
     }
 
     /**

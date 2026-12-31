@@ -31,7 +31,6 @@ import me.ahoo.wow.elasticsearch.ElasticsearchStore
 import me.ahoo.wow.elasticsearch.ElasticsearchStoreProvider
 import me.ahoo.wow.elasticsearch.awaitElasticsearch
 import me.ahoo.wow.elasticsearch.snapshot.ElasticsearchSnapshotDocuments
-import me.ahoo.wow.elasticsearch.snapshot.ElasticsearchSnapshotStore
 import me.ahoo.wow.query.admission.QueryAdmission
 import me.ahoo.wow.query.backend.list
 import me.ahoo.wow.query.schema.BeanQuerySchemaSource
@@ -86,8 +85,7 @@ class ElasticsearchPointInTimeRenewalIntegrationTest {
             resources = StoreResources.of(mapOf("elasticsearch" to restClient)),
         )
         store = ElasticsearchStoreProvider().open(config) as ElasticsearchStore
-        val snapshots = store.snapshots(type.context) as ElasticsearchSnapshotStore
-        snapshots.createIndex(type.name)
+        val snapshots = ElasticsearchFixture.snapshots(type, store)
         val queries = ElasticsearchSnapshotQueries(client, names)
         val context = QuerySchemaContext(QueryModelRef.Snapshot(type))
         schema = DefaultQueryModelSchemaProvider(

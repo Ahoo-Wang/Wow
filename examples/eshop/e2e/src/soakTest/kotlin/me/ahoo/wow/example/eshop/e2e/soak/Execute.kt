@@ -32,9 +32,8 @@ private const val END_GRACE_MILLIS = 1_000L
  * A process whose parent had already exited is no longer below the command, so it is not ended, though the answer still
  * comes by the bound. Its standard error is discarded, so it never fills a pipe and holds the command.
  *
- * Keep it textually parallel with its copies (#9119): the load generator's (`test/benchmarks/load`), the benchmark
- * server's (`test/benchmarks/server`, `raw`) and the soak's (`examples/eshop/e2e`, `soakTest`), each in `Execute.kt`.
- * No module is shared by the three without a new dependency.
+ * Keep it textually parallel with its one other copy (#9119), the load generator's `Execute.kt`
+ * (`test/benchmarks/load`), which the benchmark server (`test/benchmarks/server`) uses too.
  */
 fun execute(vararg command: String, timeoutSeconds: Long = 30): String? {
     val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(timeoutSeconds)

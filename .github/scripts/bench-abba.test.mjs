@@ -65,7 +65,7 @@ function sweep(root, name, throughput, errors = {}, calls = 100) {
   );
   const lines = [0, 10, 20, 30].map(offset =>
     pipeline(END - 30 + offset, {
-      appendDepth: { handedGroups: 4 },
+      appendDepth: { handedStreams: 4 },
       appendCalls: {
         calls: (calls * offset) / 10,
         streams: (calls * offset * 15) / 10,
@@ -73,7 +73,6 @@ function sweep(root, name, throughput, errors = {}, calls = 100) {
       appendClock: {
         calls: (calls * offset) / 10,
         call: (calls * offset * 3000) / 10,
-        statement: (calls * offset * 2500) / 10,
       },
       windowMax: { 'wow.snapshot': offset * 100 },
     }),
@@ -99,29 +98,19 @@ test("a sweep's steps end at their lines' stamps, and a node's pipeline lines ar
   assert.equal(lines[0].sections.appendCalls.calls, 3);
 });
 
-test("the pipeline over a step is its window's calls, streams a call, clock, groups waiting and widest window", () => {
+test("the pipeline over a step is its window's calls, streams a call, clocks, streams waiting and widest window", () => {
   const lines = [0, 30].map(
     offset =>
       pipelineLines(
         pipeline(END - 30 + offset, {
-          appendDepth: { handedGroups: offset ? 6 : 2 },
+          appendDepth: { handedStreams: offset ? 6 : 2 },
           appendCalls: { calls: offset * 10, streams: offset * 150 },
-          appendClock: {
-            calls: offset * 10,
-            call: offset * 30_000,
-            statement: offset * 25_000,
-            commanded: offset * 10,
-            command: offset * 20_000,
-          },
+          appendClock: { calls: offset * 10, call: offset * 30_000 },
           snapshotClock: {
-            saves: offset * 40,
-            snapshots: offset * 40,
-            writing: offset ? 2 : 1,
             calls: offset * 4,
             call: offset * 8_000,
-            statement: offset * 6_000,
-            commanded: offset * 4,
-            command: offset * 5_000,
+            snapshots: offset * 40,
+            writing: offset ? 2 : 1,
           },
           windowMax: { a: offset, b: 7 },
         }),
@@ -131,15 +120,10 @@ test("the pipeline over a step is its window's calls, streams a call, clock, gro
   assert.equal(of.callsPerSecond, 10);
   assert.equal(of.streamsPerCall, 15);
   assert.equal(of.callMs, 3);
-  assert.equal(of.statementMs, 2.5);
-  // On MongoDB a clock's statement less the driver's commands: 2.5 ms less 2 ms an append, 1.5 less 1.25 a write.
-  assert.equal(of.appendDriverMs, 0.5);
   assert.equal(of.snapshotsPerWrite, 10);
   assert.equal(of.writeCallMs, 2);
-  assert.equal(of.writeStatementMs, 1.5);
-  assert.equal(of.writeDriverMs, 0.25);
   assert.equal(of.leadersWriting, 1.5);
-  assert.equal(of.groupsWaiting, 4);
+  assert.equal(of.streamsWaiting, 4);
   assert.equal(of.windowMax, 30);
   assert.deepEqual(pipelineOf(lines.slice(1), END, 30), {});
   assert.deepEqual(pipelineOf(lines, undefined, 30), {});
@@ -177,7 +161,7 @@ test('an ABBA root gives each step its arms a sweep, the ratio to the first, eac
   assert.equal(main.refused, 0);
   assert.equal(main.streamsPerCall, 15);
   assert.equal(main.callMs, 3);
-  assert.equal(main.statementMs, 2.5);
+  assert.equal(main.streamsWaiting, 4);
   assert.equal(main.windowMax, 3_000);
   const table = tableOf(rows);
   assert.match(table, /^## postgres/m);
@@ -187,7 +171,7 @@ test('an ABBA root gives each step its arms a sweep, the ratio to the first, eac
   );
   assert.match(
     table,
-    /\| 1,024 \| main \| 10,000, 10,200 \| - \| 2\.0% \| 0\.00% \| 40\.0 \| 120\.0 \| 10 \| 15\.0 \| 3\.00 \| 2\.50 \| - \| - \| - \| - \| - \| - \| 4\.0 \| 3,000 \| - \|/,
+    /\| 1,024 \| main \| 10,000, 10,200 \| - \| 2\.0% \| 0\.00% \| 40\.0 \| 120\.0 \| 10 \| 15\.0 \| 3\.00 \| - \| - \| - \| 4\.0 \| 3,000 \| - \|/,
   );
 });
 
@@ -209,7 +193,7 @@ test('the base is the arm the command named first: without its sweeps, it says s
   // Never against the next arm.
   assert.ok(rows.every(row => !Number.isFinite(row.ratio)));
   const table = tableOf(rows);
-  assert.match(table, /\| 1,024 \| main \| no sweep \|( - \|){20}\n/);
+  assert.match(table, /\| 1,024 \| main \| no sweep \|( - \|){16}\n/);
   assert.match(table, /\| 1,024 \| other \| 12,000, 12,400 \| - \|/);
 });
 

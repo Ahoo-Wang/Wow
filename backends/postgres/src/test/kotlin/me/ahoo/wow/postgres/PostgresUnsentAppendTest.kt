@@ -91,8 +91,8 @@ class PostgresUnsentAppendTest {
         val typeRefusals = PostgresTypeRefusals(tables, catalog)
         val single = PostgresLogAppender(dataSource, logRows, mockk(relaxed = true), catalog, typeRefusals)
         val group = PostgresLogGroupAppender(single, dataSource, tables, logRows, catalog, typeRefusals)
-        return listOf(single.append(0, stream("a"), null, null, unreachedDeadline())) +
-            group.appendAll(IntArray(2), listOf("b", "c").map { Append.of(stream(it)) }, null, unreachedDeadline())
+        return listOf(single.append(0, stream("a"), null, unreachedDeadline())) +
+            group.appendAll(IntArray(2), listOf("b", "c").map { Append.of(stream(it)) }, unreachedDeadline())
     }
 
     private fun List<AppendOutcome>.unwritten(): List<Throwable> {

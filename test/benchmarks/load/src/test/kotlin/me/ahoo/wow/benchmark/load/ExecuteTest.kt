@@ -25,8 +25,8 @@ import kotlin.concurrent.thread
 /**
  * [execute]'s bound holds the whole of a command (#9119). Each row has a short bound of its own, and no row leaves a
  * process it started running: the processes below this JVM are the same after it as before, and a process no longer
- * below it (the orphan's row) the row ends itself, by its pid. Keep it textually parallel with its copies, beside each
- * copy of [execute].
+ * below it (the orphan's row) the row ends itself, by its pid. Keep it textually parallel with its copy, beside the
+ * soak's copy of [execute].
  */
 @Suppress("FunctionNaming") // detekt names test functions so only under src/test; its soak copy is under src/soakTest.
 class ExecuteTest {

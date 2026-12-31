@@ -22,16 +22,14 @@ import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
 import me.ahoo.test.asserts.assertThrownBy
 import me.ahoo.wow.api.aggregate.AggregateType
-import me.ahoo.wow.api.schedule.Misfire
 import me.ahoo.wow.api.schedule.ScheduleRule
-import me.ahoo.wow.postgres.UnknownStoredValues
 import me.ahoo.wow.postgres.answersSession
 import me.ahoo.wow.spi.Ddl
+import me.ahoo.wow.spi.store.UnknownStoredValues
 import me.ahoo.wow.spi.timer.Timer
 import org.junit.jupiter.api.Test
 import org.slf4j.LoggerFactory
 import tools.jackson.core.JacksonException
-import tools.jackson.databind.exc.InvalidFormatException
 import java.sql.Connection
 import java.sql.PreparedStatement
 import java.sql.ResultSet
@@ -64,44 +62,6 @@ class PostgresTimerRulesTest {
     fun `any other failure should name the rule itself`() {
         val text = """{"type":"at","""
         PostgresTimerStore.unreadable(failureOf(text), text).assert().isEqualTo("rule" to text)
-    }
-
-    @Test
-    fun `unreadableForWarning never leaks raw rule JSON or secret text on malformed rules`() {
-        val secret = "pg-timer-secret-881"
-        val badType = """{"type":"pg_timer_future_101","secret":"$secret"}"""
-        PostgresTimerStore.unreadableForWarning(failureOf(badType)).assert()
-            .isEqualTo("rule.type" to "pg_timer_future_101")
-
-        val badMisfire = """{"type":"cron","expression":"0 0 * * * *","timeZone":"UTC","misfire":"pg_timer_misfire_101"}"""
-        PostgresTimerStore.unreadableForWarning(failureOf(badMisfire)).assert()
-            .isEqualTo("rule.misfire" to "pg_timer_misfire_101")
-
-        val badValue = """{"type":"at","epochMillis":"$secret"}"""
-        val (field, value) = PostgresTimerStore.unreadableForWarning(failureOf(badValue))
-        field.assert().startsWith("rule")
-        value.assert().isNotBlank()
-        value.contains(secret).assert().isFalse()
-
-        val truncated = """{"type":"at","$secret":"""
-        val (malformedField, malformedValue) = PostgresTimerStore.unreadableForWarning(failureOf(truncated))
-        malformedField.assert().isEqualTo("rule")
-        malformedValue.contains(secret).assert().isFalse()
-
-        val emptyPathEnum = InvalidFormatException.from(null, "bad enum", "FUTURE_POLICY", Misfire::class.java)
-        PostgresTimerStore.unreadableForWarning(emptyPathEnum).assert().isEqualTo("rule" to "FUTURE_POLICY")
-
-        val namedPathNonEnum = InvalidFormatException.from(null, "bad long", secret, Long::class.java).apply {
-            prependPath(Any(), "epochMillis")
-        }
-        PostgresTimerStore.unreadableForWarning(namedPathNonEnum).assert()
-            .isEqualTo("rule.epochMillis" to "InvalidFormatException")
-
-        val indexedPathNullTarget = InvalidFormatException.from(null, "bad item", secret, null).apply {
-            prependPath(listOf<Any>(), 0)
-        }
-        PostgresTimerStore.unreadableForWarning(indexedPathNullTarget).assert()
-            .isEqualTo("rule.0" to "InvalidFormatException")
     }
 
     private data class DueRowFixture(val id: String, val rule: String, val status: String, val dueAt: Long)

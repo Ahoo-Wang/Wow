@@ -44,7 +44,6 @@ class SnapshotWritesCatchUpTest {
         runBlocking {
             val store = HeldStore()
             val writes = SnapshotWrites(store, maxBatch = 2, committers = 1, catchUp = 3, retireBelow = 1)
-            val counts = writes.counts()
             val first = async(Dispatchers.Default) { writes.save(snapshot("a")) }
             eventually(5.seconds) { store.inFlight.get() == 1 }
             // Ten saves wait behind the one write the committer runs: every take of two is now full with more waiting.
@@ -53,7 +52,7 @@ class SnapshotWritesCatchUpTest {
             store.first.complete(Unit)
             // The calls after the first are held: each full take starts one more leader, whose call waits, up to three.
             eventually(5.seconds) { store.inFlight.get() == 3 }
-            counts.allowed.assert().isEqualTo(3)
+            writes.leadersAllowed.assert().isEqualTo(3)
             store.rest.complete(Unit)
             (listOf(first) + waiting).awaitAll()
             // Certain: the limit is three, so never more calls at once than three, whatever the interleaving.
@@ -64,7 +63,6 @@ class SnapshotWritesCatchUpTest {
     fun `takes that are never full should keep the committers' count`(): Unit = runBlocking {
         val store = HeldStore()
         val writes = SnapshotWrites(store, maxBatch = 8, committers = 1, catchUp = 3)
-        val counts = writes.counts()
         val first = async(Dispatchers.Default) { writes.save(snapshot("a")) }
         eventually(5.seconds) { store.inFlight.get() == 1 }
         val waiting = (0 until 6).map { async(Dispatchers.Default) { writes.save(snapshot("w$it")) } }
@@ -76,7 +74,7 @@ class SnapshotWritesCatchUpTest {
         (listOf(first) + waiting).awaitAll()
         // Certain: six saves fit one take of eight, which is not full, so the limit never left one.
         store.most.get().assert().isEqualTo(1)
-        counts.allowed.assert().isEqualTo(1)
+        writes.leadersAllowed.assert().isEqualTo(1)
     }
 
     @Test
@@ -84,7 +82,6 @@ class SnapshotWritesCatchUpTest {
         runBlocking {
             val store = HeldStore()
             val writes = SnapshotWrites(store, maxBatch = 2, committers = 1, catchUp = 3, retireBelow = 2)
-            val counts = writes.counts()
             val first = async(Dispatchers.Default) { writes.save(snapshot("a")) }
             eventually(5.seconds) { store.inFlight.get() == 1 }
             val waiting = (0 until 10).map { async(Dispatchers.Default) { writes.save(snapshot("w$it")) } }
@@ -96,7 +93,7 @@ class SnapshotWritesCatchUpTest {
 
             // One save alone: its take of one is under two, so the writes are caught up.
             writes.save(snapshot("alone")).assert().isTrue()
-            counts.allowed.assert().isEqualTo(1)
+            writes.leadersAllowed.assert().isEqualTo(1)
             // Held again: one write runs, and a save behind it waits rather than leading a second.
             store.most.set(0)
             store.rest = CompletableDeferred()
@@ -130,7 +127,6 @@ class SnapshotWritesCatchUpTest {
     fun `a full take with nothing waiting behind it should leave the limit where it is`(): Unit = runBlocking {
         val store = HeldStore()
         val writes = SnapshotWrites(store, maxBatch = 2, committers = 1, catchUp = 3)
-        val counts = writes.counts()
         val first = async(Dispatchers.Default) { writes.save(snapshot("a")) }
         eventually(5.seconds) { store.inFlight.get() == 1 }
         val waiting = (0 until 2).map { async(Dispatchers.Default) { writes.save(snapshot("w$it")) } }
@@ -138,7 +134,7 @@ class SnapshotWritesCatchUpTest {
         store.first.complete(Unit)
         // The two are taken together, a full take with nothing behind it, into a held call.
         eventually(5.seconds) { writes.waiting == 0 && store.inFlight.get() == 1 }
-        counts.allowed.assert().isEqualTo(1)
+        writes.leadersAllowed.assert().isEqualTo(1)
         store.rest.complete(Unit)
         (listOf(first) + waiting).awaitAll()
         store.most.get().assert().isEqualTo(1)
@@ -149,7 +145,6 @@ class SnapshotWritesCatchUpTest {
         runBlocking {
             val store = HeldStore()
             val writes = SnapshotWrites(store, maxBatch = 4, committers = 1, catchUp = 2, retireBelow = 2)
-            val counts = writes.counts()
             val first = async(Dispatchers.Default) { writes.save(snapshot("a")) }
             eventually(5.seconds) { store.inFlight.get() == 1 }
             val waiting = (0 until 5).map { async(Dispatchers.Default) { writes.save(snapshot("w$it")) } }
@@ -158,7 +153,7 @@ class SnapshotWritesCatchUpTest {
             // Certain: the next leader takes four (full, one waiting), which raises the limit to two and starts the one
             // left, whose take of one is under two and lowers it again; both calls are held.
             eventually(5.seconds) { store.inFlight.get() == 2 }
-            counts.allowed.assert().isEqualTo(1)
+            writes.leadersAllowed.assert().isEqualTo(1)
             // A save behind them: whichever write ends first finds it waiting with two leading over a limit of one, so
             // gives its place up; the other hands its place to it.
             val behind = async(Dispatchers.Default) { writes.save(snapshot("behind")) }

@@ -68,13 +68,13 @@ class ElasticsearchFieldKindsTest {
     @Test
     fun `presence needs an index or doc values, an uncapped flattened field, or an object`() {
         field(Property.Kind.Keyword, indexed = false).supports(QueryCapability.PRESENCE, string).assert().isTrue()
-        field(Property.Kind.Keyword, indexed = false, sortable = false)
+        field(Property.Kind.Keyword, indexed = false, aggregatable = false)
             .supports(QueryCapability.PRESENCE, string).assert().isFalse()
         field(Property.Kind.Text, indexed = false).supports(QueryCapability.PRESENCE, string).assert().isFalse()
         field(Property.Kind.Flattened).supports(QueryCapability.PRESENCE, string).assert().isTrue()
         field(Property.Kind.Flattened, ignoreAbove = UNCAPPED_IGNORE_ABOVE)
             .supports(QueryCapability.PRESENCE, string).assert().isFalse()
-        field(Property.Kind.Object, indexed = false, sortable = false)
+        field(Property.Kind.Object, indexed = false, aggregatable = false)
             .supports(QueryCapability.PRESENCE, objectValue).assert().isTrue()
         val normalized = field(Property.Kind.Keyword, normalizer = "lowercase")
         normalized.supports(QueryCapability.PRESENCE, string).assert().isTrue()
@@ -84,13 +84,14 @@ class ElasticsearchFieldKindsTest {
     @Test
     fun `a sort needs doc values on an exact kind, or an indexed text field`() {
         field(Property.Kind.Keyword).supports(QueryCapability.SORT, string).assert().isTrue()
-        field(Property.Kind.Keyword, sortable = false).supports(QueryCapability.SORT, string).assert().isFalse()
+        field(Property.Kind.Keyword, aggregatable = false).supports(QueryCapability.SORT, string).assert().isFalse()
         field(Property.Kind.Text).supports(QueryCapability.SORT, string).assert().isTrue()
         field(Property.Kind.Text, indexed = false).supports(QueryCapability.SORT, string).assert().isFalse()
         field(Property.Kind.Nested).supports(QueryCapability.SORT, objectValue).assert().isFalse()
 
         field(Property.Kind.Keyword).supports(QueryCapability.CURSOR_SORT, string).assert().isTrue()
-        field(Property.Kind.Keyword, sortable = false).supports(QueryCapability.CURSOR_SORT, string).assert().isFalse()
+        field(Property.Kind.Keyword, aggregatable = false)
+            .supports(QueryCapability.CURSOR_SORT, string).assert().isFalse()
         field(Property.Kind.Text).supports(QueryCapability.CURSOR_SORT, string).assert().isTrue()
         field(Property.Kind.Text, indexed = false).supports(QueryCapability.CURSOR_SORT, string).assert().isFalse()
         field(Property.Kind.UnsignedLong).supports(QueryCapability.SORT, integer).assert().isTrue()
@@ -183,7 +184,6 @@ class ElasticsearchFieldKindsTest {
     private fun field(
         kind: Property.Kind,
         indexed: Boolean = true,
-        sortable: Boolean = true,
         aggregatable: Boolean = true,
         ignoreAbove: Int? = null,
         nullValue: JsonData? = null,
@@ -193,7 +193,6 @@ class ElasticsearchFieldKindsTest {
         physicalPath = "value",
         kind = kind,
         indexed = indexed,
-        sortable = sortable,
         aggregatable = aggregatable,
         multiFields = emptySet(),
         projectionPath = "value",

@@ -158,18 +158,7 @@ class SnapshotSubscription(
      * The loads of the entries without a view, read together ([SnapshotLoads]): at most a write batch a call, at most the
      * steady writes' count of calls at once.
      */
-    private val loads = SnapshotLoads(
-        store,
-        writeBatch,
-        inFlight = writesInFlight ?: store.writesInFlight,
-        counts = { writes.countsIfRead },
-    )
-
-    /**
-     * What the subscription's writes took, wrote and spent, and the loads and log reads of its entries without a view
-     * ([SnapshotWriteCounts]), counted from the first call of this on: a diagnostic, which it keeps only once read.
-     */
-    fun writeCounts(): SnapshotWriteCounts = writes.counts()
+    private val loads = SnapshotLoads(store, writeBatch, inFlight = writesInFlight ?: store.writesInFlight)
 
     init {
         require(models.isNotEmpty()) { "A snapshot subscription needs the aggregate types it snapshots." }
@@ -184,8 +173,7 @@ class SnapshotSubscription(
         gate = gate,
     )
 
-    private val reader =
-        SharedStateReader(name, models, kernel, codec, this.views, store, told) { writes.countsIfRead?.logRead() }
+    private val reader = SharedStateReader(name, models, kernel, codec, this.views, store, told)
 
     /** The subscription to register: [name]d, of the snapshotted aggregate types only. */
     val subscription: Subscription = Subscription.coalescing(
@@ -479,7 +467,6 @@ class SnapshotSubscription(
 
     /** What the snapshot keeps of [ref]'s first stream, read from the log. */
     private suspend fun firstOf(ref: AggregateRef): FirstCommit {
-        writes.countsIfRead?.logRead()
         val stream = checkNotNull(log.read(ref, 1, 1).firstOrNull()) { "The log does not hold $ref@1." }
         return FirstCommit.of(stream)
     }

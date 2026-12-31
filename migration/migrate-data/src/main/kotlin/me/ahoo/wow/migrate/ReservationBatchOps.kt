@@ -21,16 +21,14 @@ import com.mongodb.client.model.Filters
 import com.mongodb.client.model.InsertOneModel
 import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.aggregate.AggregateType
-import me.ahoo.wow.api.naming.NameRules
 import me.ahoo.wow.mongo.MongoDatabases
 import me.ahoo.wow.postgres.PostgresConnections
 import me.ahoo.wow.spi.reservation.ReservationRow
 import me.ahoo.wow.spi.reservation.ReservationRows
 import me.ahoo.wow.spi.reservation.ReservationScope
 import me.ahoo.wow.spi.reservation.ReservationStore
+import me.ahoo.wow.spi.store.StorageNames
 import org.bson.Document
-import java.security.MessageDigest
-import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
 import javax.sql.DataSource
 
@@ -208,19 +206,8 @@ internal class PostgresReservationBatchOps(private val dataSource: DataSource, s
 }
 
 /**
- * The MongoDB collection name and PostgreSQL table name of [type]'s reservations, matching `MongoNames.of` and
- * `PostgresIdentifiers.of` (`wow_reservation__<context>__<aggregate>`, cut and SHA-256 hashed at 63 chars).
+ * The MongoDB collection and the PostgreSQL table of [type]'s reservations, `wow_reservation__<context>__<aggregate>` as
+ * [StorageNames] makes it for every backend.
  */
-internal fun reservationStorageName(type: AggregateType): String {
-    val raw = "$RESERVATION_PREFIX${NameRules.storagePart(type.context)}__${NameRules.storagePart(type.name)}"
-    if (raw.length <= MAX_STORAGE_NAME_LENGTH) {
-        return raw
-    }
-    val digest = MessageDigest.getInstance("SHA-256").digest(raw.toByteArray())
-    val hash = digest.joinToString("") { "%02x".format(Locale.ROOT, it) }.take(HASH_LENGTH)
-    return raw.take(MAX_STORAGE_NAME_LENGTH - HASH_LENGTH - 1).trimEnd('_') + "_" + hash
-}
-
-private const val RESERVATION_PREFIX = "wow_reservation__"
-private const val MAX_STORAGE_NAME_LENGTH = 63
-private const val HASH_LENGTH = 8
+internal fun reservationStorageName(type: AggregateType): String =
+    StorageNames.of("wow_reservation", type.context, type.name)

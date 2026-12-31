@@ -61,7 +61,7 @@ internal class ElasticsearchIndices(
      * Makes sure of the alias [index], of [kind] in [format], as [ddl] says:
      * - under `auto`, a missing pair is created from [definition], the index and its alias in one request;
      * - under `auto` and `validate`, the index behind an existing alias must record the layout, the alias must
-     *   point at that one index as its write index, the index must hold every setting [definition] declares
+     *   point at that one index as its write index, the index must hold the setting its [kind] relies on
      *   ([checkSettings]), and it must map every parameter [definition]'s mappings declare as they do ([checkShape]);
      * - a property its layout gained within its format ([ADDED], #7370) that the index lacks, created by an earlier
      *   version, is added to its mapping under `auto`, and refuses the store under `validate`, naming the request that
@@ -104,7 +104,7 @@ internal class ElasticsearchIndices(
         val alias = writable(index, found)
         val mapping = mapping(alias.index) ?: throw ElasticsearchIndexRefusedException(missingAlias(index))
         checkLayout(index, mapping, kind, format, alias.index)
-        checkSettings(index, definition, alias.settings, alias.index)
+        checkSettings(index, kind, alias.settings, alias.index)
         val lacking = lacking(alias.index, kind, mapping, ddl)
         val current = if (lacking.isEmpty()) {
             mapping
@@ -146,7 +146,7 @@ internal class ElasticsearchIndices(
             }
         }
         checkLayout(index, mapping, kind, format, alias.index)
-        checkSettings(index, definition, alias.settings, alias.index)
+        checkSettings(index, kind, alias.settings, alias.index)
         checkShape(index, definition, mapping.with(lacking(alias.index, kind, mapping, ddl)), alias.index)
         return Ensured.PRESENT
     }
@@ -351,6 +351,9 @@ internal class ElasticsearchIndices(
             ElasticsearchSnapshotIndex.KIND to ElasticsearchSnapshotIndex.ADDED,
         )
 
+        /** The layouts, by their kind, whose definition declares `index.mapping.ignore_malformed` ([checkSettings]). */
+        private val IGNORING_MALFORMED = setOf(ElasticsearchEventIndex.KIND, ElasticsearchSnapshotIndex.KIND)
+
         const val META_INDEX = "wow_index"
         const val META_FORMAT = "wow_format"
 
@@ -408,20 +411,25 @@ internal class ElasticsearchIndices(
         private val ACTIVE_MAX_PAUSE: Duration = 1.seconds
 
         /**
-         * Refuses [settings] of [index] unless they hold every setting [definition] declares as it does
-         * ([ElasticsearchSettingsShape]), naming each difference and the remedy, [concrete] the index to delete.
+         * Refuses [settings] of [index], of [kind], unless they hold the one setting a layout declares and relies on:
+         * `index.mapping.ignore_malformed` of the events and the snapshots ([IGNORING_MALFORMED]), naming what they
+         * hold and the remedy, [concrete] the index to delete. What Elasticsearch fills in or an operator tunes
+         * beside it is not compared.
          */
         fun checkSettings(
             index: String,
-            definition: String,
+            kind: String,
             settings: IndexSettings?,
             concrete: String = concreteOf(index),
         ) {
-            val differences = ElasticsearchSettingsShape.differences(definition, settings)
-            refuseUnless(differences.isEmpty()) {
+            if (kind !in IGNORING_MALFORMED) return
+            val held = settings?.index()?.mapping()?.ignoreMalformed() ?: settings?.mapping()?.ignoreMalformed()
+            refuseUnless(held == true) {
+                val found = if (held == null) "not set" else "\"$held\""
                 "The Elasticsearch index behind [$index] has settings other than this version of Wow declares and " +
-                    "relies on: ${differences.joinToString("; ")}. It holds nothing the log does not: delete " +
-                    "[$concrete] and $REBUILD; ddl auto then creates it as declared."
+                    "relies on: index.mapping.ignore_malformed is $found, where this version declares \"true\". It " +
+                    "holds nothing the log does not: delete [$concrete] and $REBUILD; ddl auto then creates it as " +
+                    "declared."
             }
         }
 

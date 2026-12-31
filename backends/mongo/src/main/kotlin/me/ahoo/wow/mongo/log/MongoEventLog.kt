@@ -53,8 +53,6 @@ import me.ahoo.wow.spi.log.TailPacer
 import me.ahoo.wow.spi.log.TailSignal
 import me.ahoo.wow.spi.log.requireChains
 import me.ahoo.wow.spi.observation.Observer
-import me.ahoo.wow.spi.store.HeldStoreCallMarks
-import me.ahoo.wow.spi.store.StoreCallMarks
 import org.bson.Document
 import org.bson.conversions.Bson
 import java.util.UUID
@@ -361,10 +359,6 @@ class MongoEventLog(
      * aggregates that insert did not reach take at most two more (each aggregate's next stream unordered, then its
      * later ones ordered), so at most three inserts of streams, and each refusal in a later ordered insert two more;
      * the placeholders then take one write more.
-     *
-     * A group the append queue clocks ([StoreCallMarks] in its context) is marked from its entry to its work done
-     * ([MongoLogGroupAppender.appendGroup]); the store's connection is the driver's, checked out within each command,
-     * so the call has none of its own: it is marked acquired once on its thread. A call of one stream is not marked.
      */
     override suspend fun appendAll(streams: List<Append>): List<AppendOutcome> {
         if (streams.size <= 1) {
@@ -374,18 +368,9 @@ class MongoEventLog(
             "A group commit appends streams of $context."
         }
         requireChains(streams)
-        val marks = currentCoroutineContext()[StoreCallMarks]?.apply { entered() }
         val exact = withoutLease()
         return dispatcher.mongo {
-            marks?.onThread()
-            marks?.acquired()
-            HeldStoreCallMarks.hold(marks)
-            try {
-                writable(streams) { groups.appendGroup(it, marks, exact, AppendDeadline(appendMillis)) }
-                    .also { marks?.released() }
-            } finally {
-                HeldStoreCallMarks.release(marks)
-            }
+            writable(streams) { groups.appendGroup(it, exact, AppendDeadline(appendMillis)) }
         }.also { outcomes ->
             outcomes.filterIsInstance<AppendOutcome.Committed>().map { it.position.partition }.distinct()
                 .forEach { pacer.committed(it) }

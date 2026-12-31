@@ -25,6 +25,7 @@ import me.ahoo.wow.spi.Ddl
 import me.ahoo.wow.spi.observation.NodeStepFailed
 import me.ahoo.wow.spi.observation.ObservedEvent
 import me.ahoo.wow.spi.observation.Observer
+import me.ahoo.wow.spi.store.ServerVersionCheck
 import me.ahoo.wow.spi.store.StoreConfig
 import org.junit.jupiter.api.Test
 import org.slf4j.LoggerFactory
@@ -70,33 +71,15 @@ class PostgresServerVersionTest {
     }
 
     @Test
-    fun `parse handles standard, Debian, prerelease, PostgreSQL prefix, and invalid strings`() {
-        PostgresServerVersion.parse("17.0 (Debian 17.0-1.pgdg120+1)")
-            .assert().isEqualTo(PostgresServerVersion.Parsed(17, 0))
-        PostgresServerVersion.parse("12.0").assert().isEqualTo(PostgresServerVersion.Parsed(12, 0))
-        PostgresServerVersion.parse("12beta1").assert().isEqualTo(PostgresServerVersion.Parsed(12, 0))
-        PostgresServerVersion.parse("12rc1").assert().isEqualTo(PostgresServerVersion.Parsed(12, 0))
-        PostgresServerVersion.parse("11.22 (Ubuntu 11.22-1.pgdg22.04+1)")
-            .assert().isEqualTo(PostgresServerVersion.Parsed(11, 22))
-        PostgresServerVersion.parse("9.6.24").assert().isEqualTo(PostgresServerVersion.Parsed(9, 6))
-        PostgresServerVersion.parse("PostgreSQL 16.4 on x86_64-pc-linux-gnu")
-            .assert().isEqualTo(PostgresServerVersion.Parsed(16, 4))
-
-        PostgresServerVersion.parse(null).assert().isNull()
-        PostgresServerVersion.parse("").assert().isNull()
-        PostgresServerVersion.parse("   ").assert().isNull()
-        PostgresServerVersion.parse("unknown").assert().isNull()
-        PostgresServerVersion.parse("99999999999999999999.0").assert().isNull()
-        PostgresServerVersion.parse("12.99999999999999999999").assert().isNull()
-    }
-
-    @Test
-    fun `isSupported checks documented minimum PostgreSQL 15`() {
-        PostgresServerVersion.isSupported(PostgresServerVersion.Parsed(14, 13)).assert().isFalse()
-        PostgresServerVersion.isSupported(PostgresServerVersion.Parsed(12, 0)).assert().isFalse()
-        PostgresServerVersion.isSupported(PostgresServerVersion.Parsed(15, 0)).assert().isTrue()
-        PostgresServerVersion.isSupported(PostgresServerVersion.Parsed(15, 1)).assert().isTrue()
-        PostgresServerVersion.isSupported(PostgresServerVersion.Parsed(17, 0)).assert().isTrue()
+    fun `the version pattern takes a version without a minor number and one after the product's name`() {
+        fun parsed(raw: String) = ServerVersionCheck.parse(raw, PostgresServerVersion.VERSION_PATTERN)
+        parsed("17.0 (Debian 17.0-1.pgdg120+1)").assert().isEqualTo(ServerVersionCheck.Parsed(17, 0))
+        parsed("11.22 (Ubuntu 11.22-1.pgdg22.04+1)").assert().isEqualTo(ServerVersionCheck.Parsed(11, 22))
+        parsed("9.6.24").assert().isEqualTo(ServerVersionCheck.Parsed(9, 6))
+        parsed("12beta1").assert().isEqualTo(ServerVersionCheck.Parsed(12, 0))
+        parsed("12rc1").assert().isEqualTo(ServerVersionCheck.Parsed(12, 0))
+        parsed("PostgreSQL 16.4 on x86_64-pc-linux-gnu").assert().isEqualTo(ServerVersionCheck.Parsed(16, 4))
+        parsed("unknown").assert().isNull()
     }
 
     @Test

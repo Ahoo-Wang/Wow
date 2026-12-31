@@ -32,6 +32,7 @@ import me.ahoo.wow.postgres.query.PostgresDatasetNullability.UNPROVEN
 import me.ahoo.wow.query.admission.QueryAdmission
 import me.ahoo.wow.query.backend.CursorPosition
 import me.ahoo.wow.query.backend.PageWindow
+import me.ahoo.wow.query.dataset.ExpiringSingleFlight
 import me.ahoo.wow.query.dataset.QueryDataset
 import me.ahoo.wow.query.dataset.QueryDatasets
 import me.ahoo.wow.query.error.QueryExecutionException
@@ -92,7 +93,7 @@ class PostgresDatasetNullabilityTest {
     private fun compile(dataset: QueryDataset, table: PostgresDatasetTable): QueryModelSchema = runBlocking {
         QueryModelCompiler.of(datasets = QueryDatasets(listOf(dataset))).compile(
             QuerySchemaContext(QueryModelRef.Dataset(dataset.name)),
-            PostgresDatasetSchemaAdapter(dataset, PostgresDatasetTableMetadata(Duration.ofMinutes(1)) { table }),
+            PostgresDatasetSchemaAdapter(dataset, ExpiringSingleFlight(Duration.ofMinutes(1)) { table }),
         ).schema()
     }
 
@@ -216,7 +217,7 @@ class PostgresDatasetNullabilityTest {
             PostgresDatasetStorage("public", "sample"),
             dataSource,
             PostgresDatasetOptions(),
-            PostgresDatasetTableMetadata(Duration.ofMinutes(1)) { table },
+            ExpiringSingleFlight(Duration.ofMinutes(1)) { table },
             Dispatchers.Unconfined,
         )
         backend.read(schema)

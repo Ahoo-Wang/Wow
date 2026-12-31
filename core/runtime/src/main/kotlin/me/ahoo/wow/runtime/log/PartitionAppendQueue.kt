@@ -39,9 +39,7 @@ import me.ahoo.wow.spi.log.EventLog
 import me.ahoo.wow.spi.log.EventStreamRecord
 import me.ahoo.wow.spi.log.ExecutionLease
 import me.ahoo.wow.spi.log.Partitioner
-import me.ahoo.wow.spi.store.StoreCallMarks
 import java.util.concurrent.atomic.AtomicInteger
-import java.util.concurrent.atomic.AtomicReference
 import kotlin.coroutines.CoroutineContext
 
 /**
@@ -196,8 +194,13 @@ class PartitionAppendQueue(
 
     private val handed = Channel<Handed>(Channel.UNLIMITED)
 
-    /** The streams of the batches [handed] that no committer took yet. */
-    private val handedStreams = AtomicInteger()
+    private val handedCount = AtomicInteger()
+
+    /**
+     * The streams of the lanes' batches handed to the committers and not yet taken into a call, at most the node's
+     * in-flight bound; zero when the queue does not merge ([merging]), as its lanes then call the log themselves.
+     */
+    val handedStreams: Int get() = handedCount.get()
 
     /** The mergers currently active (steady base mergers plus any woken burst mergers). */
     private val activeMergers = AtomicInteger(if (merging) options.mergers else 0)
@@ -229,23 +232,11 @@ class PartitionAppendQueue(
         scope.launchWorker("append lane $partition") { drain(lane, queued) }
     }
 
-    /**
-     * A lane's group, handed to the mergers: done once committed. [counted] by the counts that saw it handed, when
-     * there were any, so that only those count it taken.
-     */
-    private class Handed(val batch: List<Pending>, val counted: AppendQueueCounts?) {
+    /** A lane's group, handed to the mergers: done once committed. */
+    private class Handed(val batch: List<Pending>) {
         val done = CompletableDeferred<Unit>()
         val streams: Int = batch.sumOf { it.streams.size }
     }
-
-    private val counting = AtomicReference<AppendQueueCounts?>()
-
-    /**
-     * What the queue's calls carried and the groups waiting for a committer ([AppendQueueCounts]), counted from the
-     * first call of this on. Until then the queue counts nothing: its only cost is reading that no one asked.
-     */
-    fun counts(): AppendQueueCounts =
-        counting.get() ?: AppendQueueCounts().let { fresh -> counting.compareAndExchange(null, fresh) ?: fresh }
 
     /** Steady-state merger round: blocks on [handed] until closed. */
     private suspend fun mergeBase(): Boolean {
@@ -264,7 +255,7 @@ class PartitionAppendQueue(
             var first = handed.tryReceive().getOrNull()
             while (first != null) {
                 val streams = mergeGroup(first)
-                first = if (streams < retireBelow && handedStreams.get() < wakeFloor) {
+                first = if (streams < retireBelow && handedCount.get() < wakeFloor) {
                     null
                 } else {
                     handed.tryReceive().getOrNull()
@@ -282,7 +273,7 @@ class PartitionAppendQueue(
      * Returns the total streams committed by this call.
      */
     private suspend fun mergeGroup(first: Handed): Int {
-        val afterFirst = handedStreams.addAndGet(-first.streams)
+        val afterFirst = handedCount.addAndGet(-first.streams)
         val active = activeMergers.get()
         val limit = shareLimit(first.streams + afterFirst, active)
         var extra: ArrayList<Handed>? = null
@@ -290,7 +281,7 @@ class PartitionAppendQueue(
         var remaining = afterFirst
         while (streams < limit) {
             val next = handed.tryReceive().getOrNull() ?: break
-            remaining = handedStreams.addAndGet(-next.streams)
+            remaining = handedCount.addAndGet(-next.streams)
             val list = extra ?: ArrayList<Handed>().also {
                 it.add(first)
                 extra = it
@@ -302,11 +293,8 @@ class PartitionAppendQueue(
         if (wake != null && active < maxMergers && remaining >= wakeFloor) {
             wakeBurst(wake)
         }
-        val batch = prepareBatch(first, extra)
-        val call = counting.get()?.let { it.clock.start() }
-        val called = commit(batch, call?.marks)
+        commit(prepareBatch(first, extra))
         completeGroup(first, extra)
-        if (called) call?.done()
         return streams
     }
 
@@ -317,15 +305,10 @@ class PartitionAppendQueue(
     }
 
     private fun prepareBatch(first: Handed, group: ArrayList<Handed>?): List<Pending> {
-        if (group == null) {
-            first.counted?.taken(first.streams)
-            return first.batch
-        }
+        if (group == null) return first.batch
         var units = 0
         for (i in group.indices) {
-            val item = group[i]
-            item.counted?.taken(item.streams)
-            units += item.batch.size
+            units += group[i].batch.size
         }
         return ArrayList<Pending>(units).apply {
             for (i in group.indices) {
@@ -439,16 +422,13 @@ class PartitionAppendQueue(
         if (batch.isNotEmpty()) {
             if (merging) {
                 // One group of the partition in flight: its next waits, so the partition's order holds.
-                val handing = Handed(batch, counting.get())
-                handing.counted?.handed(handing.streams)
-                val queuedStreams = handedStreams.addAndGet(handing.streams)
+                val handing = Handed(batch)
+                val queuedStreams = handedCount.addAndGet(handing.streams)
                 handed.send(handing)
                 maybeWakeBurst(queuedStreams)
                 handing.done.await()
             } else {
-                val call = counting.get()?.let { it.clock.start() }
-                val called = commit(batch, call?.marks)
-                if (called) call?.done()
+                commit(batch)
             }
         }
         return true
@@ -488,25 +468,21 @@ class PartitionAppendQueue(
      * aggregates are in their own partition each), and a unit is one caller's, under one mark. So an aggregate's later
      * unit, whatever its mark, waits for the next batch.
      */
-    private suspend fun commit(batch: List<Pending>, marks: StoreCallMarks?): Boolean {
-        if (batch.none { it.degraded }) return commitAll(batch, marks)
+    private suspend fun commit(batch: List<Pending>) {
+        if (batch.none { it.degraded }) return commitAll(batch)
         val (degraded, leased) = batch.partition { it.degraded }
-        val leasedCalled = leased.isNotEmpty() && commitAll(leased, marks)
-        val degradedCalled = withContext(ExecutionLease.NOT_HELD) {
-            commitAll(degraded, marks.takeIf { !leasedCalled })
-        }
-        return leasedCalled || degradedCalled
+        commitAll(leased)
+        withContext(ExecutionLease.NOT_HELD) { commitAll(degraded) }
     }
 
     /**
      * Not cancellable once the log call starts: units withdrawn before it starts are skipped, and the rest complete
-     * whatever their callers do. [marks], when clocked, go in the log call's context. Returns whether any live unit
-     * remained and the log was called.
+     * whatever their callers do. The log is not called when no live unit remains.
      */
-    private suspend fun commitAll(batch: List<Pending>, marks: StoreCallMarks?): Boolean {
+    private suspend fun commitAll(batch: List<Pending>) {
         val live = batch.filter { it.startCommit() }
-        if (live.isEmpty()) return false
-        withContext(if (marks == null) NonCancellable else NonCancellable + marks) {
+        if (live.isEmpty()) return
+        withContext(NonCancellable) {
             val streams = if (live.size == 1) {
                 live[0].streams
             } else {
@@ -520,10 +496,8 @@ class PartitionAppendQueue(
                     }
                 }
             }
-            counting.get()?.called(streams.size, if (merging) options.mergeMax else options.maxBatch)
             val outcomes = try {
                 log.appendAll(streams).also {
-                    marks?.returned()
                     check(
                         it.size == streams.size
                     ) { "The log returned ${it.size} outcomes for ${streams.size} appends." }
@@ -532,7 +506,6 @@ class PartitionAppendQueue(
                 @Suppress("TooGenericExceptionCaught") // Whatever the log throws, each caller of the batch gets it.
                 failure: Throwable,
             ) {
-                marks?.returned()
                 if (logger.isDebugEnabled()) {
                     logger.debug(FailureReasons.DEFAULT.forLog(failure)) {
                         "A batch of ${live.size} appends failed: ${FailureReasons.DEFAULT.reasonOf(failure)}."
@@ -547,7 +520,6 @@ class PartitionAppendQueue(
                 at += pending.streams.size
             }
         }
-        return true
     }
 
     /**

@@ -23,7 +23,6 @@ import me.ahoo.wow.api.aggregate.Scope
 import me.ahoo.wow.mongo.ExactBson
 import me.ahoo.wow.mongo.MongoOperators
 import me.ahoo.wow.mongo.MongoRules
-import me.ahoo.wow.mongo.UnknownStoredValues
 import me.ahoo.wow.mongo.snapshot.MongoSnapshotStore.Companion.ACCESS
 import me.ahoo.wow.mongo.snapshot.MongoSnapshotStore.Companion.AGGREGATE_ID
 import me.ahoo.wow.mongo.snapshot.MongoSnapshotStore.Companion.CLAIM_EPOCH
@@ -46,14 +45,17 @@ import me.ahoo.wow.mongo.snapshot.MongoSnapshotStore.Companion.TENANT_ID
 import me.ahoo.wow.mongo.snapshot.MongoSnapshotStore.Companion.VERSION
 import me.ahoo.wow.mongo.snapshot.MongoSnapshotStore.Companion.keyOf
 import me.ahoo.wow.spi.access.AccessValues
+import me.ahoo.wow.spi.json.UnreadableJson
 import me.ahoo.wow.spi.snapshot.SnapshotRecord
 import me.ahoo.wow.spi.snapshot.StoredHead
+import me.ahoo.wow.spi.store.UnknownStoredValues
 import org.bson.BsonDocument
 import org.bson.BsonMaxKey
 import org.bson.BsonMinKey
 import org.bson.BsonString
 import org.bson.Document
 import org.bson.conversions.Bson
+import org.slf4j.LoggerFactory
 import tools.jackson.core.JacksonException
 
 /**
@@ -61,7 +63,7 @@ import tools.jackson.core.JacksonException
  */
 internal object MongoSnapshotReads {
     /** The schedule values of a later version this JVM's snapshot stores read, each warned of once. */
-    val unknown = UnknownStoredValues("the snapshots")
+    val unknown = UnknownStoredValues("the snapshots", LoggerFactory.getLogger(UnknownStoredValues::class.java)::warn)
 
     /** What a rebuild scan reads of each snapshot: its key and the four tag fields without the redundant `_id`. */
     val PENDING_PROJECTION: Bson = Projections.fields(
@@ -159,7 +161,7 @@ internal object MongoSnapshotReads {
                     MongoRules.of(rule)
                 }
             } catch (failure: JacksonException) {
-                val (field, value) = MongoRules.unreadableForWarning(failure, SCHEDULES)
+                val (field, value) = UnreadableJson.forWarning(failure, SCHEDULES)
                 unknown.warn(field, value)
                 return null
             }

@@ -215,7 +215,6 @@ class MongoSequencerSimulationTest {
             val batch = List(random.nextInt(1, 4)) { Append.of(nextStream(type)) }
             val outcomes = group.appendGroup(
                 batch,
-                marks = null,
                 exact = false,
                 deadline = AppendDeadline(5_000L),
             )

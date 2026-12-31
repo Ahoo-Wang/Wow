@@ -24,7 +24,6 @@ import me.ahoo.wow.spi.log.EventLog
 import me.ahoo.wow.spi.log.EventStreamRecord
 import me.ahoo.wow.spi.log.LogPosition
 import me.ahoo.wow.spi.log.notAppendedAfter
-import me.ahoo.wow.spi.store.StoreCallMarks
 import org.postgresql.util.PSQLException
 import org.slf4j.LoggerFactory
 import java.sql.Connection
@@ -92,14 +91,10 @@ internal class PostgresLogGroupAppender(
      * or a missing table once a statement of the group may have committed ([appendByPartition]), though the re-check
      * after a `42P01` ([PostgresTypeRefusals.refuseIn]) runs as before, a privilege it lacks thrown as before. A
      * statement that fails keeps each refused stream's answer.
-     *
-     * [marks], when the call is clocked: its first connection acquired, its first statement sent and its last
-     * statement's result read, a definite abort's appends again among them.
      */
     fun appendAll(
         parts: IntArray,
         streams: List<Append>,
-        marks: StoreCallMarks?,
         deadline: PostgresAppendDeadline,
     ): List<AppendOutcome> {
         var sent = false
@@ -107,10 +102,9 @@ internal class PostgresLogGroupAppender(
         val refusals = HashMap<AggregateType, IllegalStateException>()
         val outcome = try {
             return dataSource.autoCommitted { connection ->
-                marks?.acquired()
                 deadline.within(connection) {
                     typeRefusals.refuseIn(connection, streams, refusals)
-                    appendRefusing(connection, parts, streams, refusals, marks, deadline) { sent = it }
+                    appendRefusing(connection, parts, streams, refusals, deadline) { sent = it }
                 }
             }
         } catch (failure: SQLException) {
@@ -155,7 +149,6 @@ internal class PostgresLogGroupAppender(
         parts: IntArray,
         group: List<Append>,
         refusals: MutableMap<AggregateType, IllegalStateException>,
-        marks: StoreCallMarks?,
         deadline: PostgresAppendDeadline,
         sending: (Boolean) -> Unit,
     ): List<AppendOutcome> {
@@ -164,7 +157,7 @@ internal class PostgresLogGroupAppender(
         while (true) {
             try {
                 // Once a partition ran, a stream sent again may be one it committed: no privilege is read as refused.
-                return appendTaken(connection, parts, group, refusals, marks, deadline, grants = !rounds.ran) {
+                return appendTaken(connection, parts, group, refusals, deadline, grants = !rounds.ran) {
                     sent = true
                     sending(true)
                 }
@@ -192,13 +185,12 @@ internal class PostgresLogGroupAppender(
         parts: IntArray,
         group: List<Append>,
         refusals: Map<AggregateType, IllegalStateException>,
-        marks: StoreCallMarks?,
         deadline: PostgresAppendDeadline,
         grants: Boolean,
         sending: () -> Unit,
     ): List<AppendOutcome> {
         if (refusals.isEmpty()) {
-            return appendGroupsIn(connection, parts, group, marks, deadline, grants, sending)
+            return appendGroupsIn(connection, parts, group, deadline, grants, sending)
         }
         val outcomes = arrayOfNulls<AppendOutcome>(group.size)
         val takenIndices = IntArray(group.size)
@@ -216,7 +208,7 @@ internal class PostgresLogGroupAppender(
             val takenGroup = ArrayList<Append>(takenCount).apply {
                 for (i in 0 until takenCount) add(group[takenIndices[i]])
             }
-            val results = appendGroupsIn(connection, takenParts, takenGroup, marks, deadline, grants, sending)
+            val results = appendGroupsIn(connection, takenParts, takenGroup, deadline, grants, sending)
             for (i in 0 until takenCount) {
                 outcomes[takenIndices[i]] = results[i]
             }
@@ -272,7 +264,6 @@ internal class PostgresLogGroupAppender(
         connection: Connection,
         parts: IntArray,
         group: List<Append>,
-        marks: StoreCallMarks?,
         deadline: PostgresAppendDeadline,
         grants: Boolean,
         sending: () -> Unit,
@@ -281,7 +272,7 @@ internal class PostgresLogGroupAppender(
         val shape = resolveGroupShape(connection, group)
         val arrays = group.size > arraysAbove
         val rows = try {
-            executeGroup(connection, shape, across, arrays, parts, group, marks, deadline, sending)
+            executeGroup(connection, shape, across, arrays, parts, group, deadline, sending)
         } catch (failure: PSQLException) {
             if (arrays) unbound(failure, group.size)
             // PostgreSQL rolls back the statement it picks to end a deadlock: that is a definite abort too.
@@ -291,9 +282,9 @@ internal class PostgresLogGroupAppender(
             // Its streams are appended again by statements of their own, sent at once.
             sending()
             return if (across) {
-                appendByPartition(connection, parts, group, marks, deadline, grants)
+                appendByPartition(connection, parts, group, deadline, grants)
             } else {
-                appendAlone(connection, parts[0], group, shape, marks, deadline, grants)
+                appendAlone(connection, parts[0], group, shape, deadline, grants)
             }
         }
         return buildGroupOutcomes(connection, shape, parts, group, rows)
@@ -307,7 +298,6 @@ internal class PostgresLogGroupAppender(
         arrays: Boolean,
         parts: IntArray,
         group: List<Append>,
-        marks: StoreCallMarks?,
         deadline: PostgresAppendDeadline,
         sending: () -> Unit,
     ): GroupRows {
@@ -325,7 +315,6 @@ internal class PostgresLogGroupAppender(
                 shape.branches,
                 parts,
                 group,
-                marks,
                 sending,
             )
         }
@@ -335,7 +324,7 @@ internal class PostgresLogGroupAppender(
             across -> this.tables.appendGroupAcross(shape.tables, shape.branches!!)
             else -> this.tables.appendGroup(parts[0], shape.tables, shape.branches!!)
         }
-        return runGroup(connection, deadline, sql, across, parts, group, marks, sending)
+        return runGroup(connection, deadline, sql, across, parts, group, sending)
     }
 
     private fun buildGroupOutcomes(
@@ -434,7 +423,6 @@ internal class PostgresLogGroupAppender(
         across: Boolean,
         parts: IntArray,
         group: List<Append>,
-        marks: StoreCallMarks?,
         sending: () -> Unit,
     ): GroupRows = connection.prepareStatement(deadline.prefixed(sql)).use { statement ->
         for (index in group.indices) {
@@ -453,8 +441,7 @@ internal class PostgresLogGroupAppender(
             }
         }
         sending()
-        marks?.sent()
-        deadline.query(statement).use { rows -> readGroupRows(rows, group.size) }.also { marks?.read() }
+        deadline.query(statement).use { rows -> readGroupRows(rows, group.size) }
     }
 
     /**
@@ -482,7 +469,6 @@ internal class PostgresLogGroupAppender(
         branches: IntArray?,
         parts: IntArray,
         group: List<Append>,
-        marks: StoreCallMarks?,
         sending: () -> Unit,
     ): GroupRows = connection.prepareStatement(deadline.prefixed(sql)).use { statement ->
         val size = group.size
@@ -497,8 +483,7 @@ internal class PostgresLogGroupAppender(
             statement.setInt(PostgresEventLogTables.GROUP_ARRAYS, parts[0])
         }
         sending()
-        marks?.sent()
-        deadline.query(statement).use { rows -> readGroupRows(rows, size) }.also { marks?.read() }
+        deadline.query(statement).use { rows -> readGroupRows(rows, size) }
     }
 
     /**
@@ -511,7 +496,6 @@ internal class PostgresLogGroupAppender(
         connection: Connection,
         parts: IntArray,
         group: List<Append>,
-        marks: StoreCallMarks?,
         deadline: PostgresAppendDeadline,
         grants: Boolean,
     ): List<AppendOutcome> {
@@ -522,7 +506,7 @@ internal class PostgresLogGroupAppender(
             val partitionParts = IntArray(indexes.size) { parts[indexes[it]] }
             // Told sent already, before the group's statements a partition at a time.
             val appended = try {
-                appendGroupsIn(connection, partitionParts, partition, marks, deadline, grants) {}
+                appendGroupsIn(connection, partitionParts, partition, deadline, grants) {}
             } catch (failure: PSQLException) {
                 val refusal = failure.sqlState == INSUFFICIENT_PRIVILEGE || failure.sqlState == UNDEFINED_TABLE
                 if (ranTypes.isNotEmpty() && refusal) throw AfterCommits(failure, ranTypes)
@@ -556,7 +540,6 @@ internal class PostgresLogGroupAppender(
         partition: Int,
         group: List<Append>,
         shape: GroupShape,
-        marks: StoreCallMarks?,
         deadline: PostgresAppendDeadline,
         grants: Boolean,
     ): List<AppendOutcome> {
@@ -574,7 +557,6 @@ internal class PostgresLogGroupAppender(
                     partition,
                     stream,
                     transport,
-                    marks,
                     deadline,
                 ) { sent = true }
             } catch (alone: SQLException) {

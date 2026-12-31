@@ -51,7 +51,7 @@ internal fun ElasticsearchSortCompiler.compileCursor(sort: List<Sort>, schema: Q
     QueryAdmission.Trusted.cursor(
         CursorQuery(MatchAllFilter, sort = sort),
         schema
-    ).let { compileCursor(it.query.sort, it) }
+    ).let { compile(it.query.sort, it) }
 
 internal fun ElasticsearchProjectionCompiler.compile(
     projection: Projection,

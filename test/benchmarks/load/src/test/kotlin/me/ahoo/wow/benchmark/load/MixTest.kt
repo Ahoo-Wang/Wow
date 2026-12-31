@@ -35,7 +35,6 @@ class MixTest {
     fun `one scenario should be a mix of one`() {
         val mix = Mix.of(Scenario.E3)
         mix.mixed.assert().isFalse()
-        mix.transfers.assert().isTrue()
         mix.label.assert().isEqualTo("E3")
         mix.pick(7).assert().isEqualTo(Scenario.E3)
         Mix.parse("E2").pick(0).assert().isEqualTo(Scenario.E2)

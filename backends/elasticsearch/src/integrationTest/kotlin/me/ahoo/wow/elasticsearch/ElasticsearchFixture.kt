@@ -20,6 +20,8 @@ import ch.qos.logback.core.read.ListAppender
 import co.elastic.clients.elasticsearch.ElasticsearchAsyncClient
 import co.elastic.clients.elasticsearch._types.Refresh
 import co.elastic.clients.transport.rest5_client.low_level.Rest5Client
+import me.ahoo.wow.api.aggregate.AggregateType
+import me.ahoo.wow.elasticsearch.snapshot.ElasticsearchSnapshotStore
 import me.ahoo.wow.spi.Ddl
 import me.ahoo.wow.spi.store.StoreConfig
 import me.ahoo.wow.spi.store.StoreResources
@@ -30,6 +32,8 @@ import java.util.UUID
 
 /** The shared Elasticsearch container of the integration tests, a client over it, and fresh names for each test. */
 internal object ElasticsearchFixture {
+    private val IMMEDIATE = mapOf(ElasticsearchStoreProvider.REFRESH.key to "immediate")
+
     val restClient: Rest5Client by lazy {
         Rest5Client.builder(HttpHost.create("http://" + WowContainers.elasticsearch.httpHostAddress)).build()
     }
@@ -42,7 +46,7 @@ internal object ElasticsearchFixture {
     /** The configuration of a store over the container, refreshing on every write so a search sees it at once. */
     fun config(
         ddl: Ddl = Ddl.AUTO,
-        options: Map<String, String> = mapOf(ElasticsearchStoreProvider.REFRESH.key to "immediate"),
+        options: Map<String, String> = IMMEDIATE,
     ): StoreConfig = StoreConfig.of(
         name = "search",
         type = ElasticsearchStoreProvider.TYPE,
@@ -51,8 +55,12 @@ internal object ElasticsearchFixture {
         resources = StoreResources.of(mapOf("elasticsearch" to restClient)),
     )
 
-    fun store(ddl: Ddl = Ddl.AUTO): ElasticsearchStore =
-        ElasticsearchStoreProvider().open(config(ddl)) as ElasticsearchStore
+    fun store(ddl: Ddl = Ddl.AUTO, options: Map<String, String> = IMMEDIATE): ElasticsearchStore =
+        ElasticsearchStoreProvider().open(config(ddl, options)) as ElasticsearchStore
+
+    /** The snapshots of [type]'s context in [store], with [type]'s index created. */
+    suspend fun snapshots(type: AggregateType, store: ElasticsearchStore = store()): ElasticsearchSnapshotStore =
+        (store.snapshots(type.context) as ElasticsearchSnapshotStore).also { it.prepare(type) }
 
     val names: ElasticsearchNames = ElasticsearchNames()
 

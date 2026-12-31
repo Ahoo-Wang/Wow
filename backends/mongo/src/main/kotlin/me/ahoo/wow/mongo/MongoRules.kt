@@ -15,13 +15,12 @@ package me.ahoo.wow.mongo
 
 import me.ahoo.wow.api.schedule.ScheduleRule
 import me.ahoo.wow.spi.json.WowJson
+import me.ahoo.wow.spi.store.UnknownStoredValues
 import org.bson.BsonDocument
 import org.bson.BsonDocumentWrapper
 import org.bson.Document
 import org.bson.codecs.DocumentCodec
-import tools.jackson.core.JacksonException
-import tools.jackson.databind.exc.InvalidFormatException
-import tools.jackson.databind.exc.InvalidTypeIdException
+import org.slf4j.LoggerFactory
 
 /**
  * A schedule's rule as the MongoDB stores keep it: the sub-document Wow's JSON writes it as, `{type,...
@@ -37,21 +36,9 @@ internal object MongoRules {
     /** The rule [document] holds. */
     fun of(document: Document): ScheduleRule = reader.convertValue(document, ScheduleRule::class.java)
 
-    /**
-     * The field and value of a stored rule that [failure] says this version cannot read, for WARN logs without quoting
-     * raw rule text: a later version's rule type (`<prefix>.type`), an unknown enumeration value (`<prefix>.misfire`),
-     * or the exception's simple name.
-     */
-    fun unreadableForWarning(failure: JacksonException, prefix: String): Pair<String, String> = when (failure) {
-        is InvalidTypeIdException -> "$prefix.type" to failure.typeId.toString()
-        is InvalidFormatException -> {
-            val path = failure.path.joinToString(".") { it.propertyName ?: "${it.index}" }
-            val field = if (path.isEmpty()) prefix else "$prefix.$path"
-            val value = if (failure.targetType?.isEnum == true) "${failure.value}" else failure.javaClass.simpleName
-            field to value
-        }
-        else -> prefix to failure.javaClass.simpleName
-    }
+    /** A store's [UnknownStoredValues] backed by the shared SLF4J logger of [UnknownStoredValues]. */
+    fun unknownValues(where: String): UnknownStoredValues =
+        UnknownStoredValues(where, LoggerFactory.getLogger(UnknownStoredValues::class.java)::warn)
 
     private val reader = WowJson.readerBuilder().build()
 

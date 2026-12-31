@@ -21,7 +21,6 @@ import me.ahoo.wow.spi.log.AppendOutcome
 import me.ahoo.wow.spi.log.EventStreamRecord
 import me.ahoo.wow.spi.log.LogPosition
 import me.ahoo.wow.spi.log.RequestLookup
-import me.ahoo.wow.spi.store.StoreCallMarks
 import org.postgresql.util.PSQLException
 import java.sql.Connection
 import java.sql.SQLException
@@ -39,7 +38,7 @@ internal class PostgresLogAppender(
     private val typeRefusals: PostgresTypeRefusals,
 ) {
     /**
-     * [stream], of [partition], in one autocommitted statement; [marks] when the call is clocked. It is
+     * [stream], of [partition], in one autocommitted statement. It is
      * [AppendOutcome.Unwritable], with what says so, when nothing of it was written:
      * - its table is one the store, as it now stands, cannot make sure of ([PostgresLogCatalog.tableOf]'s or
      *   [PostgresLogCatalog.requireKeys]'s [IllegalStateException]), one gone under the statement (`42P01`) that the
@@ -57,23 +56,21 @@ internal class PostgresLogAppender(
         partition: Int,
         stream: EventStreamRecord,
         transport: ByteArray?,
-        marks: StoreCallMarks?,
         deadline: PostgresAppendDeadline,
     ): AppendOutcome {
         var sent = false
         return try {
             dataSource.autoCommitted { connection ->
-                marks?.acquired()
                 deadline.within(connection) {
                     val type = stream.ref.type
                     typeRefusals.refusalOf(connection, type)?.let { return@autoCommitted AppendOutcome.Unwritable(it) }
                     val table = catalog.tableOf(connection, type)
                     try {
-                        appendIn(connection, table, partition, stream, transport, marks, deadline) { sent = true }
+                        appendIn(connection, table, partition, stream, transport, deadline) { sent = true }
                     } catch (failure: PSQLException) {
                         // It ran nothing: until it is sent again, nothing of the stream was.
                         if (isRefusedUnrun(failure)) sent = false
-                        val one = AppendOne(partition, stream, transport, marks, deadline)
+                        val one = AppendOne(partition, stream, transport, deadline)
                         appendAgain(connection, table, one, failure) { sent = true }
                     }
                 }
@@ -92,12 +89,11 @@ internal class PostgresLogAppender(
         }
     }
 
-    /** One stream's [append]: its partition, transport, clock and bound. */
+    /** One stream's [append]: its partition, transport and bound. */
     private class AppendOne(
         val partition: Int,
         val stream: EventStreamRecord,
         val transport: ByteArray?,
-        val marks: StoreCallMarks?,
         val deadline: PostgresAppendDeadline,
     )
 
@@ -129,16 +125,7 @@ internal class PostgresLogAppender(
                     ?.let { AppendOutcome.Unwritable(it) }
                     ?: try {
                         val again = catalog.tableOf(connection, type)
-                        appendIn(
-                            connection,
-                            again,
-                            one.partition,
-                            one.stream,
-                            one.transport,
-                            one.marks,
-                            one.deadline,
-                            sending,
-                        )
+                        appendIn(connection, again, one.partition, one.stream, one.transport, one.deadline, sending)
                     } catch (denied: PSQLException) {
                         if (denied.sqlState != INSUFFICIENT_PRIVILEGE) throw denied
                         ungrantedOrUnknown(connection, type, denied)
@@ -165,7 +152,6 @@ internal class PostgresLogAppender(
         partition: Int,
         stream: EventStreamRecord,
         transport: ByteArray?,
-        marks: StoreCallMarks?,
         deadline: PostgresAppendDeadline,
         sending: () -> Unit = {},
     ): AppendOutcome {
@@ -180,9 +166,7 @@ internal class PostgresLogAppender(
                 logRows.bindStream(append, 6, stream, transport)
                 sent = true
                 sending()
-                marks?.sent()
                 deadline.query(append).use { rows -> if (rows.next()) rows.getLong(1) else null }
-                    .also { marks?.read() }
             }
         } catch (failure: PSQLException) {
             if (ranNothing(failure, sent)) throw failure

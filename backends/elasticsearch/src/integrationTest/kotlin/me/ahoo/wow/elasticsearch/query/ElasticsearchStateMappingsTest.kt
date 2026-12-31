@@ -115,7 +115,7 @@ class ElasticsearchStateMappingsTest {
 
     @Test
     fun `each logical value maps to its kind, and a field mapped otherwise is kept`(): Unit = runBlocking {
-        store.createIndex(type.name)
+        store.prepare(type)
         // Mapped before as a nested field and a keyword: kept as they are and reported.
         ElasticsearchFixture.client.indices().putMapping(
             PutMappingRequest.of {
@@ -163,7 +163,7 @@ class ElasticsearchStateMappingsTest {
     @Test
     fun `a value that became an object is reported and left alone, and a new field is mapped beside it`(): Unit =
         runBlocking {
-            store.createIndex(type.name)
+            store.prepare(type)
             // Mapped before as values, by the state of an earlier release (#10644).
             putStateMapping(
                 """{"address":{"type":"keyword"},"amount":{"type":"long"},"labels":{"type":"flattened"},""" +
@@ -219,7 +219,7 @@ class ElasticsearchStateMappingsTest {
     @Test
     fun `an object that became a list of objects, or the other way round, is reported and gains its new fields`(): Unit =
         runBlocking {
-            store.createIndex(type.name)
+            store.prepare(type)
             putStateMapping(
                 """{"single":{"properties":{"old":{"type":"keyword"}}},""" +
                     """"many":{"type":"nested","properties":{"old":{"type":"keyword"}}}}""",
@@ -265,7 +265,7 @@ class ElasticsearchStateMappingsTest {
     @Test
     @Suppress("LongMethod") // One schema of every kind of string, then each field's mapping checked: a list, not steps.
     fun `a string is a keyword, with a text field only where its schema marks it as prose`(): Unit = runBlocking {
-        store.createIndex(type.name)
+        store.prepare(type)
         // Mapped before: a keyword without the text field, one whose text field is a keyword, one with a text field.
         ElasticsearchFixture.client.indices().putMapping(
             PutMappingRequest.of {

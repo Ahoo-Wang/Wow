@@ -130,9 +130,6 @@ class Client(val clients: List<HttpClient>) : AutoCloseable {
 
     constructor(http: HttpClient) : this(listOf(http))
 
-    /** The first client in the pool (for callers expecting a single [HttpClient]). */
-    val http: HttpClient get() = clients.first()
-
     private val next = AtomicLong()
 
     private val pinnedViews: List<Client> by lazy(LazyThreadSafetyMode.PUBLICATION) {

@@ -74,46 +74,24 @@ class KafkaServerVersionTest {
     }
 
     @Test
-    fun `parse and fromMetadataVersionLevel handle IBP strings, feature levels, and invalid inputs`() {
-        KafkaServerVersion.parse("3.4").assert().isEqualTo(KafkaServerVersion.Parsed(3, 4))
-        KafkaServerVersion.parse("3.4-IV0").assert().isEqualTo(KafkaServerVersion.Parsed(3, 4))
-        KafkaServerVersion.parse("2.8").assert().isEqualTo(KafkaServerVersion.Parsed(2, 8))
-        KafkaServerVersion.parse("2.8-IV1").assert().isEqualTo(KafkaServerVersion.Parsed(2, 8))
-        KafkaServerVersion.parse("2.7-IV2").assert().isEqualTo(KafkaServerVersion.Parsed(2, 7))
-        KafkaServerVersion.parse("2.8.2-rc1").assert().isEqualTo(KafkaServerVersion.Parsed(2, 8))
-        KafkaServerVersion.parse("4.0+").assert().isEqualTo(KafkaServerVersion.Parsed(4, 0))
-
-        KafkaServerVersion.parse(null).assert().isNull()
-        KafkaServerVersion.parse("").assert().isNull()
-        KafkaServerVersion.parse("   ").assert().isNull()
-        KafkaServerVersion.parse("3").assert().isNull()
-        KafkaServerVersion.parse("unknown").assert().isNull()
-        KafkaServerVersion.parse("99999999999999999999.0").assert().isNull()
-        KafkaServerVersion.parse("2.99999999999999999999").assert().isNull()
-
+    fun `a metadata version level should name only whether it is of Kafka 3_4 or later`() {
+        KafkaServerVersion.fromMetadataVersionLevel(Short.MIN_VALUE).assert().isNull()
         KafkaServerVersion.fromMetadataVersionLevel(0).assert().isNull()
-        KafkaServerVersion.fromMetadataVersionLevel(-1).assert().isNull()
-        KafkaServerVersion.fromMetadataVersionLevel(1).assert().isEqualTo("3.0")
-        KafkaServerVersion.fromMetadataVersionLevel(2).assert().isEqualTo("3.1")
-        KafkaServerVersion.fromMetadataVersionLevel(4).assert().isEqualTo("3.2")
-        KafkaServerVersion.fromMetadataVersionLevel(7).assert().isEqualTo("3.3")
-        KafkaServerVersion.fromMetadataVersionLevel(8).assert().isEqualTo("3.4")
-        KafkaServerVersion.fromMetadataVersionLevel(10).assert().isEqualTo("3.5")
-        KafkaServerVersion.fromMetadataVersionLevel(14).assert().isEqualTo("3.6")
-        KafkaServerVersion.fromMetadataVersionLevel(19).assert().isEqualTo("3.7")
-        KafkaServerVersion.fromMetadataVersionLevel(20).assert().isEqualTo("3.8")
-        KafkaServerVersion.fromMetadataVersionLevel(21).assert().isEqualTo("3.9")
-        KafkaServerVersion.fromMetadataVersionLevel(22).assert().isEqualTo("4.0+")
+        KafkaServerVersion.fromMetadataVersionLevel(1).assert().isEqualTo("3.0 to 3.3 (metadata.version 1)")
+        KafkaServerVersion.fromMetadataVersionLevel(7).assert().isEqualTo("3.0 to 3.3 (metadata.version 7)")
+        KafkaServerVersion.fromMetadataVersionLevel(8).assert().isEqualTo("3.4 or later (metadata.version 8)")
+        KafkaServerVersion.fromMetadataVersionLevel(Short.MAX_VALUE).assert()
+            .isEqualTo("3.4 or later (metadata.version 32767)")
     }
 
     @Test
-    fun `isSupported checks documented minimum Kafka 3_4`() {
-        KafkaServerVersion.isSupported(KafkaServerVersion.Parsed(2, 8)).assert().isFalse()
-        KafkaServerVersion.isSupported(KafkaServerVersion.Parsed(3, 0)).assert().isFalse()
-        KafkaServerVersion.isSupported(KafkaServerVersion.Parsed(3, 3)).assert().isFalse()
-        KafkaServerVersion.isSupported(KafkaServerVersion.Parsed(3, 4)).assert().isTrue()
-        KafkaServerVersion.isSupported(KafkaServerVersion.Parsed(3, 5)).assert().isTrue()
-        KafkaServerVersion.isSupported(KafkaServerVersion.Parsed(4, 0)).assert().isTrue()
+    fun `check warns of a metadata version level below 3_4 and of none from it on`(): Unit = runBlocking {
+        suspend fun warning(level: Short) =
+            KafkaServerVersion.check { KafkaServerVersion.fromMetadataVersionLevel(level) }
+        checkNotNull(warning(7)).assert()
+            .contains("reports version 3.0 to 3.3 (metadata.version 7), which is below the minimum")
+        warning(8).assert().isNull()
+        warning(25).assert().isNull()
     }
 
     @Test
@@ -128,7 +106,7 @@ class KafkaServerVersionTest {
         val supportedEvents = captureLogs {
             KafkaServerVersion.check { "3.4" }.assert().isNull()
             KafkaServerVersion.check { "3.4-IV0" }.assert().isNull()
-            KafkaServerVersion.check { "4.0+" }.assert().isNull()
+            KafkaServerVersion.check { "4.0" }.assert().isNull()
         }
         supportedEvents.count { it.level == Level.DEBUG && "supported version" in it.formattedMessage }
             .assert().isEqualTo(3)
@@ -159,7 +137,8 @@ class KafkaServerVersionTest {
         val kraftAdmin = mockk<Admin> {
             every { describeFeatures() } returns finalizedFeaturesResult
         }
-        KafkaTopicAdmin(kraftAdmin, dispatcher = Dispatchers.Unconfined).brokerVersion().assert().isEqualTo("3.4")
+        KafkaTopicAdmin(kraftAdmin, dispatcher = Dispatchers.Unconfined).brokerVersion()
+            .assert().isEqualTo("3.4 or later (metadata.version 8)")
 
         val supportedMeta = mockk<FeatureMetadata> {
             every { finalizedFeatures() } returns emptyMap()
@@ -174,7 +153,7 @@ class KafkaServerVersionTest {
             every { describeFeatures() } returns supportedFeaturesResult
         }
         KafkaTopicAdmin(supportedAdmin, dispatcher = Dispatchers.Unconfined).brokerVersion()
-            .assert().isEqualTo("3.7")
+            .assert().isEqualTo("3.4 or later (metadata.version 19)")
     }
 
     @Test

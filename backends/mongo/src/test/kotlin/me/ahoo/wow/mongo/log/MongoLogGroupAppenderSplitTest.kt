@@ -158,7 +158,6 @@ class MongoLogGroupAppenderSplitTest {
         lastSequences[order.ref("t", CHAIN)] = LastSequence(0, 0)
         return group.appendGroup(
             streams.map { Append.of(it) },
-            marks = null,
             exact = false,
             deadline = AppendDeadline(60_000L),
         ).also { this.rounds.assert().describedAs("inserts not sent").isEmpty() }

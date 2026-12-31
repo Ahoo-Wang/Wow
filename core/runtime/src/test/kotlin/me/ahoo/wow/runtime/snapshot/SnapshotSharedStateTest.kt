@@ -89,10 +89,10 @@ class SnapshotSharedStateTest : SnapshotSubscriptionFixtures() {
             elsewhere.execute(counter, add("a", WaitPlan.COMMITTED))
             val third = log.read(ref("a"), 3, 3).toList().single()
             log.reads.clear()
+            val loads = store.loads.get()
 
             // The stored snapshot is at 2, the entry at 3: the log is read from 2 to prove the snapshot and fold 3.
             val next = SnapshotSubscription("shop", listOf(counter), store, kernel, log, codec)
-            val counts = next.writeCounts()
             val resumed = runtime(
                 InMemoryCheckpointStore().also {
                     it.saveAll(
@@ -106,15 +106,15 @@ class SnapshotSharedStateTest : SnapshotSubscriptionFixtures() {
             eventually { resumed.hasHandled(SystemSubscriptions.SNAPSHOT, third) }
             resumed.stop()
             log.reads.assert().containsExactly(2)
-            listOf(counts.loads, counts.loadCalls, counts.tails).assert().containsExactly(1L, 1L, 1L)
+            (store.loads.get() - loads).assert().isEqualTo(1)
             store.load(ref("a"))!!.state.assert().isEqualTo("""{"total":3}""")
 
             // The stored snapshot is at 3, the one entry past the checkpoint at 5: the log's tail is read from 3.
             repeat(2) { elsewhere.execute(counter, add("a", WaitPlan.COMMITTED)) }
             val fifth = log.read(ref("a"), 5, 5).toList().single()
             log.reads.clear()
+            val gapLoads = store.loads.get()
             val behind = SnapshotSubscription("shop", listOf(counter), store, kernel, log, codec)
-            val gapCounts = behind.writeCounts()
             val gapped = runtime(
                 InMemoryCheckpointStore().also {
                     it.saveAll(
@@ -127,7 +127,7 @@ class SnapshotSharedStateTest : SnapshotSubscriptionFixtures() {
             gapped.start(setOf(0))
             eventually { gapped.hasHandled(SystemSubscriptions.SNAPSHOT, fifth) }
             log.reads.assert().containsExactly(3)
-            listOf(gapCounts.loads, gapCounts.loadCalls, gapCounts.tails).assert().containsExactly(1L, 1L, 1L)
+            (store.loads.get() - gapLoads).assert().isEqualTo(1)
             store.load(ref("a"))!!.state.assert().isEqualTo("""{"total":5}""")
         }
 

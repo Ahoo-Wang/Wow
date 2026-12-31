@@ -72,7 +72,6 @@ class PartitionAppendQueueDeadlineTest {
             val inner = InMemoryEventLog(PARTITIONS)
             val log = HeldLog(inner)
             val queue = PartitionAppendQueue(log, AppendQueueOptions(mergers = 1))
-            val counts = queue.counts()
             val (blocker, cancelledRef, liveRef) = (0..2).map { refs(1, it).single() }
 
             coroutineScope {
@@ -82,7 +81,7 @@ class PartitionAppendQueueDeadlineTest {
                 val cancelled = launch(Dispatchers.Default) { queue.append(stream(cancelledRef)) }
                 val live = async(Dispatchers.Default) { queue.append(stream(liveRef)) }
                 // Both lanes take their units and hand them to the single busy merger.
-                eventually { counts.handedStreams == 2 }
+                eventually { queue.handedStreams == 2 }
 
                 cancelled.cancelAndJoin()
                 log.release.complete(Unit)
@@ -102,7 +101,6 @@ class PartitionAppendQueueDeadlineTest {
         runBlocking {
             val log = HeldLog(InMemoryEventLog(PARTITIONS))
             val queue = PartitionAppendQueue(log, AppendQueueOptions(mergers = 1))
-            val counts = queue.counts()
             val (blocker, leasedRef, degradedRef) = (0..2).map { refs(1, it).single() }
 
             coroutineScope {
@@ -113,7 +111,7 @@ class PartitionAppendQueueDeadlineTest {
                 val degraded = launch(Dispatchers.Default + ExecutionLease.NOT_HELD) {
                     queue.append(stream(degradedRef))
                 }
-                eventually { counts.handedStreams == 2 }
+                eventually { queue.handedStreams == 2 }
 
                 leased.cancelAndJoin()
                 degraded.cancelAndJoin()
@@ -123,8 +121,6 @@ class PartitionAppendQueueDeadlineTest {
 
             queue.close()
             log.calls.assert().containsExactly(listOf(blocker))
-            counts.calls.assert().isEqualTo(1L)
-            counts.clock.calls.assert().isEqualTo(1L)
         }
 
     @Test
@@ -171,7 +167,6 @@ class PartitionAppendQueueDeadlineTest {
     fun `when the leased half of a batch is cancelled, only its degraded half calls the log`(): Unit = runBlocking {
         val log = HeldLog(InMemoryEventLog(PARTITIONS))
         val queue = PartitionAppendQueue(log, AppendQueueOptions(mergers = 1))
-        val counts = queue.counts()
         val (blocker, leasedRef, degradedRef) = (0..2).map { refs(1, it).single() }
 
         coroutineScope {
@@ -180,7 +175,7 @@ class PartitionAppendQueueDeadlineTest {
 
             val leased = launch(Dispatchers.Default) { queue.append(stream(leasedRef)) }
             val degraded = async(Dispatchers.Default + ExecutionLease.NOT_HELD) { queue.append(stream(degradedRef)) }
-            eventually { counts.handedStreams == 2 }
+            eventually { queue.handedStreams == 2 }
 
             leased.cancelAndJoin()
             log.release.complete(Unit)

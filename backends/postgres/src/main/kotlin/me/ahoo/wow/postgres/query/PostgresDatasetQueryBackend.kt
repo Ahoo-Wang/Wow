@@ -41,10 +41,10 @@ import me.ahoo.wow.query.backend.CursorPositionCodec
 import me.ahoo.wow.query.backend.GroupWindow
 import me.ahoo.wow.query.backend.KeysetPlan
 import me.ahoo.wow.query.backend.PageWindow
-import me.ahoo.wow.query.backend.PageWindows
 import me.ahoo.wow.query.backend.QueryBackend
 import me.ahoo.wow.query.backend.QueryBackendBinding
 import me.ahoo.wow.query.dataset.DatasetFloatPlan
+import me.ahoo.wow.query.dataset.ExpiringSingleFlight
 import me.ahoo.wow.query.dataset.QueryDataset
 import me.ahoo.wow.query.dataset.QueryDatasetSources
 import me.ahoo.wow.query.error.QueryExecutionException
@@ -99,7 +99,7 @@ class PostgresDatasetBindings @JvmOverloads constructor(
 
     override fun createBinding(key: QueryDataset): QueryBackendBinding<QueryBackend> {
         val storage = PostgresDatasetStorage.of(key, options.schema)
-        val metadata = PostgresDatasetTableMetadata(options.metadataTtl) {
+        val metadata = ExpiringSingleFlight(options.metadataTtl) {
             withTimeoutOrNull(operationTimeout) {
                 dispatcher.jdbcRead {
                     // Load metadata first: checkServerVersionOnce swallows errors, so running it first would wait twice on a dead server.
@@ -180,7 +180,7 @@ internal class PostgresDatasetQueryBackend(
     private val storage: PostgresDatasetStorage,
     private val dataSource: DataSource,
     private val options: PostgresDatasetOptions,
-    private val metadata: PostgresDatasetTableMetadata,
+    private val metadata: ExpiringSingleFlight<PostgresDatasetTable>,
     private val dispatcher: CoroutineDispatcher,
 ) : QueryBackend {
     override val ref: QueryModelRef = QueryModelRef.Dataset(dataset.name)
@@ -188,7 +188,7 @@ internal class PostgresDatasetQueryBackend(
     private val fields: List<String> = dataset.declaration.fields.keys.map(QueryField<*>::path)
 
     private suspend fun table(): PostgresDatasetTable = try {
-        metadata.table()
+        metadata.get()
     } catch (missing: PostgresTableMissingException) {
         throw missing.unavailable()
     }
@@ -204,7 +204,6 @@ internal class PostgresDatasetQueryBackend(
     }
 
     override suspend fun page(query: AdmittedQuery<Queryable<*>>, window: PageWindow): BackendPage {
-        if (window is PageWindow.Offset) PageWindows.requireOffsetWindow(window, options.maxOffsetWindow)
         val table = table()
         val select = Select(query, table)
         return when (window) {

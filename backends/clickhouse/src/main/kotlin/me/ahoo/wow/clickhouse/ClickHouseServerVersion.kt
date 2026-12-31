@@ -13,6 +13,8 @@
 
 package me.ahoo.wow.clickhouse
 
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import me.ahoo.wow.spi.observation.Observer
 import me.ahoo.wow.spi.redacted
 import me.ahoo.wow.spi.store.ServerVersionCheck
@@ -28,13 +30,7 @@ import java.util.concurrent.atomic.AtomicBoolean
  * does not recognize logged at `DEBUG`.
  */
 internal object ClickHouseServerVersion {
-    /** Documented minimum ClickHouse major version (`documentation/docs/en/operate/clickhouse.md`). */
-    const val MIN_MAJOR: Int = 25
-
-    /** Documented minimum ClickHouse minor version (`documentation/docs/en/operate/clickhouse.md`). */
-    const val MIN_MINOR: Int = 3
-
-    /** Human-readable minimum version string shown in startup warnings. */
+    /** The documented minimum version, as startup warnings show it. */
     const val MIN_VERSION: String = "25.3"
 
     /** Read-only query returning ClickHouse's server version string (e.g. `25.3.14.14`). */
@@ -43,23 +39,7 @@ internal object ClickHouseServerVersion {
     /** The target a failed probe is reported under when its caller names none. */
     private const val DEFAULT_TARGET: String = "clickhouse"
 
-    private val VERSION_PATTERN = Regex("^(\\d+)\\.(\\d+)(?:\\.(\\d+))?(?:\\.(\\d+))?")
     private val log = LoggerFactory.getLogger(ClickHouseServerVersion::class.java)
-
-    internal data class Parsed(val major: Int, val minor: Int)
-
-    /** Parses the leading `major.minor` numbers from a ClickHouse version string (e.g. `25.3.14.14`, `25.2.9-rc1`); null if unrecognized. */
-    fun parse(raw: String?): Parsed? {
-        val text = raw?.trim().takeUnless { it.isNullOrEmpty() } ?: return null
-        val match = VERSION_PATTERN.find(text) ?: return null
-        val major = match.groupValues[1].toIntOrNull() ?: return null
-        val minor = match.groupValues[2].toIntOrNull() ?: return null
-        return Parsed(major, minor)
-    }
-
-    /** Whether [version] meets or exceeds the documented minimum ClickHouse version ([MIN_MAJOR].[MIN_MINOR]). */
-    fun isSupported(version: Parsed): Boolean =
-        version.major > MIN_MAJOR || (version.major == MIN_MAJOR && version.minor >= MIN_MINOR)
 
     /** Formats the startup warning for an unsupported ClickHouse version. */
     fun warningMessage(detected: String): String =
@@ -89,22 +69,13 @@ internal object ClickHouseServerVersion {
         observer: Observer = Observer.NONE,
         read: suspend () -> String?,
     ) {
-        val raw = ServerVersionCheck.probeSuspend(
+        ServerVersionCheck.check(
+            subject = "ClickHouse server",
             target = target,
             observer = observer,
-            onFailure = { failure -> log.debug("Unable to probe ClickHouse server version.", failure.redacted()) },
-            read = read,
-        ) ?: return
-        val parsed = parse(raw)
-        if (parsed == null) {
-            log.debug("Unrecognized ClickHouse server version [{}].", raw)
-            return
-        }
-        val detected = raw.trim()
-        if (!isSupported(parsed)) {
-            log.warn(warningMessage(detected))
-        } else {
-            log.debug("ClickHouse server reports supported version {}.", detected)
-        }
+            minimum = MIN_VERSION,
+            ensureActive = { currentCoroutineContext().ensureActive() },
+            debug = { msg, err -> if (err != null) log.debug(msg, err.redacted()) else log.debug(msg) },
+        ) { read() }?.let { detected -> log.warn(warningMessage(detected)) }
     }
 }

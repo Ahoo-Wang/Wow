@@ -39,6 +39,7 @@ import me.ahoo.wow.postgres.query.PostgresDatasetNullability.NOT_NULL
 import me.ahoo.wow.postgres.query.PostgresDatasetNullability.NULLABLE
 import me.ahoo.wow.query.admission.QueryAdmission
 import me.ahoo.wow.query.backend.GroupWindow
+import me.ahoo.wow.query.dataset.ExpiringSingleFlight
 import me.ahoo.wow.query.dataset.QueryDataset
 import me.ahoo.wow.query.dataset.QueryDatasets
 import me.ahoo.wow.query.schema.QueryModelCompiler
@@ -107,7 +108,7 @@ class PostgresFloatGuardTest {
     private fun schema(): QueryModelSchema = runBlocking {
         val adapter = PostgresDatasetSchemaAdapter(
             dataset,
-            PostgresDatasetTableMetadata(Duration.ZERO) { table },
+            ExpiringSingleFlight(Duration.ZERO) { table },
         )
         val compiler = QueryModelCompiler.of(datasets = QueryDatasets(listOf(dataset)))
         compiler.compile(QuerySchemaContext(QueryModelRef.Dataset(dataset.name)), adapter).schema()

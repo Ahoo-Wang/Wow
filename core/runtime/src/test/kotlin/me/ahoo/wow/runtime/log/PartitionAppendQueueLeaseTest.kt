@@ -79,12 +79,11 @@ class PartitionAppendQueueLeaseTest {
     fun `a merged call splits the same way, whichever partitions its batches are of`(): Unit = runBlocking {
         val log = LeaseLog(InMemoryEventLog(PARTITIONS), acrossPartitions = true)
         val queue = PartitionAppendQueue(log, AppendQueueOptions(mergers = 1))
-        val counts = queue.counts()
         val first = refs(1, 0).single()
         val leased = refs(1, 1)
         val degraded = refs(1, 2) + refs(1, 3)
         // Each lane hands its batch to the one committer, which holds the first.
-        calls(queue, log, first, leased, degraded) { counts.handedStreams == leased.size + degraded.size }
+        calls(queue, log, first, leased, degraded) { queue.handedStreams == leased.size + degraded.size }
         // Three calls: the first held until the three lanes handed theirs, which the lone committer takes at once.
         log.calls.map { it.first.toSet() }.assert().containsExactly(setOf(first), leased.toSet(), degraded.toSet())
         log.calls.map { it.second }.assert().containsExactly(null, null, ExecutionLease.NOT_HELD)

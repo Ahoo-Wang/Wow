@@ -198,7 +198,6 @@ internal class ElasticsearchQuerySchemaAdapter(
             physical: QueryPathTemplate,
             arrays: Set<String>,
         ): QueryPathTemplate? = when {
-            source in METADATA_FIELDS -> null
             source != null && source in fields -> fields.getValue(source).projectionPath?.let { target ->
                 if (target == source) physical else target.sourceTemplate(arrays)
             }
@@ -219,8 +218,7 @@ internal class ElasticsearchQuerySchemaAdapter(
             source == null -> flattenedKeyBindings(path, value, invalidNested, nestedPaths)
             else -> BUILT_IN_CAPABILITIES.mapNotNull { capability ->
                 (
-                    documentIdBinding(model, source, capability)
-                        ?: presenceMarkerBinding(model, source, capability)
+                    presenceMarkerBinding(model, source, capability)
                         ?: binding(source, value, capability, invalidNested, nestedPaths, arrayPaths)
                     )?.let { capability to it }
             }.toMap()
@@ -260,11 +258,9 @@ internal class ElasticsearchQuerySchemaAdapter(
             }
         }
 
-        private val METADATA_FIELDS = setOf(DOCUMENT_ID, "_score", "_doc", "_shard_doc")
-
-        /** A path the mapping holds no field for: no metadata field, and no field at or below a flattened one. */
+        /** A path the mapping holds no field for, and no field at or below a flattened one. */
         private fun ElasticsearchIndexMapping.unmapped(source: String?): Boolean =
-            source == null || source !in METADATA_FIELDS && find(source) == null
+            source == null || find(source) == null
 
         /**
          * Before the first write, a path the templates do not map yet (one that dynamic mapping will add, or a map key)
@@ -388,7 +384,6 @@ internal class ElasticsearchQuerySchemaAdapter(
             arrayPaths: Set<String>,
         ): QueryFieldBindingTemplate? {
             if (invalidNestedParents.any { source.startsWith("$it.") }) return null
-            metadataBinding(source, logical, capability)?.let { return it }
             val mapped = find(source) ?: return null
             val selected = if (mapped.supports(
                     capability,
@@ -409,37 +404,6 @@ internal class ElasticsearchQuerySchemaAdapter(
                 physicalScope = nestedPaths.innermostAbove(selected.first),
             )
         }
-
-        private fun metadataBinding(
-            source: String,
-            logical: QueryValueSchema,
-            capability: QueryCapability,
-        ): QueryFieldBindingTemplate? {
-            val expected = when (source) {
-                DOCUMENT_ID -> QueryValueType.STRING to QueryCapability.EXACT_MATCH
-                "_score" -> QueryValueType.DECIMAL to QueryCapability.SORT
-                "_doc", "_shard_doc" -> QueryValueType.INTEGER to QueryCapability.SORT
-                else -> return null
-            }
-            if (logical.valueTypes != setOf(expected.first) || capability != expected.second) return null
-            return QueryFieldBindingTemplate(source.template(), null)
-        }
-
-        /**
-         * An exact match on the field a built-in store writes as the document `_id` addresses `_id` itself, so
-         * identity filters compile to an `ids` query. `_id` has no doc values, so sorting and aggregating keep the
-         * indexed field.
-         */
-        private fun documentIdBinding(
-            model: QueryModel,
-            source: String,
-            capability: QueryCapability,
-        ): QueryFieldBindingTemplate? {
-            if (capability != QueryCapability.EXACT_MATCH || DOCUMENT_ID_SOURCES[model] != source) return null
-            return QueryFieldBindingTemplate(DOCUMENT_ID.template(), null)
-        }
-
-        private const val DOCUMENT_ID = "_id"
 
         /**
          * The presence of a field a built-in store marks with a field of its own, as Elasticsearch indexes nothing for a
@@ -472,12 +436,6 @@ internal class ElasticsearchQuerySchemaAdapter(
         private val PRESENCE_MARKERS: Map<Pair<QueryModel, String>, String> = mapOf(
             (QueryModel.EVENTS to EventStreamFields.ACCESS) to ElasticsearchEventIndex.ACCESS_VERSION,
         )
-
-        /**
-         * The field each built-in store writes as the document `_id`: none. A snapshot's `_id` is its tenant and
-         * aggregate id together, an event stream's its ref and version, which no queryable field holds alone.
-         */
-        private val DOCUMENT_ID_SOURCES: Map<QueryModel, String> = emptyMap()
 
         /**
          * Whether the physical field a cursor sorts by holds one value per document: not inside an array or a nested

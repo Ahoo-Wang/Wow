@@ -55,17 +55,14 @@ internal fun spreadOf(wow: Map<String, Double>): Double? {
 }
 
 /**
- * Wow's append calls over its window (WowWindow): a call's mean time and its statement's from the node's own clock
- * (the `bench-pipeline` line's `appendClock`), none on a build without it; a group's mean wait, by Little's law, the
- * groups waiting over the groups handed a second (the calls a second times the partitions an append, one group a
- * partition).
+ * Wow's append calls over its window (WowWindow): a log call's mean time (the `bench-pipeline` line's `appendClock`),
+ * none on a line without it; and a stream's mean wait from handed to taken, by Little's law, the streams waiting over
+ * the streams taken a second.
  */
-private fun wowCalls(wow: Map<String, Double>): Map<String, Double> = buildMap {
+internal fun wowCalls(wow: Map<String, Double>): Map<String, Double> = buildMap {
     wow[WowWindow.CLOCK_CALL]?.let { put("${WowShape.APPEND_CALL}Ms", it) }
-    wow[WowWindow.CLOCK_STATEMENT]?.let { put("${RawPostgres.APPEND_ROUND_TRIP}Ms", it) }
-    val calls = wow[WowWindow.APPEND_CALLS_PER_SECOND_ALL]?.takeIf { it > 0 } ?: return@buildMap
-    val waiting = wow[WowWindow.HANDED_GROUPS] ?: return@buildMap
-    spreadOf(wow)?.let { put("${WowShape.APPEND_GAP}Ms", waiting / (calls * it) * MILLIS) }
+    val streams = wow[WowWindow.APPEND_STREAMS_PER_SECOND_ALL]?.takeIf { it > 0 } ?: return@buildMap
+    wow[WowWindow.HANDED_STREAMS]?.let { put("${WowShape.APPEND_GAP}Ms", it / streams * MILLIS) }
 }
 
 /** The calls' times reported apart on both sides (CallTimes, Wow's from wowTimes and wowCalls). */

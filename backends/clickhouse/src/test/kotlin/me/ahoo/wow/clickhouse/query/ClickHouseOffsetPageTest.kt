@@ -56,7 +56,6 @@ import java.util.concurrent.CompletableFuture
 /**
  * Verifies ClickHouse offset pagination guardrails and single-scan totals (CH-8, #9283):
  * - the schema adapter advertises `maxOffsetWindow` so admission rejects deep offset windows cleanly;
- * - the backend enforces `maxOffsetWindow` directly as defense-in-depth;
  * - counted offset pages fetch rows and `count() OVER ()` in a single query, avoiding a second table scan, while
  *   stripping the internal total alias (and avoiding column name collisions);
  * - empty pages at offset 0 answer total 0 in one query, and empty pages past a positive offset or zero-limit windows
@@ -81,7 +80,6 @@ internal class ClickHouseOffsetPageTest {
         executedSql: MutableList<String>,
         table: ClickHouseTable = TABLE,
         dataset: QueryDataset = DATASET,
-        maxOffsetWindow: Int? = ClickHouseDatasetOptions.DEFAULT_MAX_OFFSET_WINDOW,
     ): ClickHouseDatasetQueryBackend = ClickHouseDatasetQueryBackend(
         dataset = dataset,
         storage = ClickHouseDatasetStorage(table.database, table.name),
@@ -89,7 +87,6 @@ internal class ClickHouseOffsetPageTest {
         relations = ClickHouseQueryFixtures.relations(dataset, Duration.ofMinutes(1)) {
             ClickHouseDatasetRelation(table)
         },
-        maxOffsetWindow = maxOffsetWindow,
     )
 
     @Test
@@ -129,32 +126,6 @@ internal class ClickHouseOffsetPageTest {
         )
         unboundedSchema.storage.paging.maxOffsetWindow.assert().isNull()
         QueryAdmission.Trusted.paged(PagedQuery(MatchAllFilter, pagination = Pagination(10_000, 100)), unboundedSchema)
-    }
-
-    @Test
-    fun `backend enforces maxOffsetWindow directly before touching ClickHouse`(): Unit = runBlocking {
-        val executed = mutableListOf<String>()
-        val store = backend(emptyList(), executed, maxOffsetWindow = 20)
-        val admitted = QueryAdmission.Trusted.paged(
-            PagedQuery(MatchAllFilter, pagination = Pagination(1, 5), total = TotalMode.NONE),
-            SCHEMA,
-        )
-
-        val exceeded = assertThrows<QueryRequestException> {
-            store.page(admitted, PageWindow.Offset(offset = 16, limit = 5, withTotal = false))
-        }
-        exceeded.violation.assert().isEqualTo(
-            QueryViolation.SizeOutOfRange("Storage", "page window", 21, null, 20, "pagination"),
-        )
-
-        // Overflow-safe check when offset + limit would overflow Long.
-        val overflowed = assertThrows<QueryRequestException> {
-            store.page(admitted, PageWindow.Offset(offset = Long.MAX_VALUE, limit = 5, withTotal = false))
-        }
-        overflowed.violation.assert().isEqualTo(
-            QueryViolation.SizeOutOfRange("Storage", "page window", Long.MAX_VALUE, null, 20, "pagination"),
-        )
-        executed.assert().isEmpty()
     }
 
     @Test
@@ -275,7 +246,7 @@ internal class ClickHouseOffsetPageTest {
     @Test
     fun `zero-limit offset window skips the records query and answers count only when asked`(): Unit = runBlocking {
         val executed = mutableListOf<String>()
-        val store = backend(listOf("""{"total":4}""" + "\n"), executed, maxOffsetWindow = null)
+        val store = backend(listOf("""{"total":4}""" + "\n"), executed)
         val admitted = QueryAdmission.Trusted.paged(PagedQuery(MatchAllFilter), SCHEMA)
 
         val counted = store.page(admitted, PageWindow.Offset(offset = 0, limit = 0, withTotal = true))

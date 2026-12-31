@@ -18,14 +18,14 @@ import org.junit.jupiter.api.Test
 import java.io.File
 
 /**
- * The module's SQL runs on its stated minimum, PostgreSQL [PostgresServerVersion.MIN_MAJOR] (15), while the default
+ * The module's SQL runs on its stated minimum, PostgreSQL [PostgresServerVersion.MIN_VERSION] (15), while the default
  * container image runs a later server: no source line outside a comment names a function or a clause PostgreSQL added
  * after 15 (#9795, #10341).
  */
 class PostgresMinimumServerSqlTest {
     @Test
     fun `no source line names SQL newer than PostgreSQL 15`() {
-        PostgresServerVersion.MIN_MAJOR.assert().isEqualTo(15)
+        PostgresServerVersion.MIN_VERSION.assert().isEqualTo("15")
         val sources = File("src/main/kotlin").walkTopDown().filter { it.isFile && it.extension == "kt" }.toList()
         sources.assert().isNotEmpty
         val found = sources.flatMap { file ->

@@ -124,7 +124,6 @@ class ClickHouseDatasetBindings @InternalWowApi constructor(
                 executor,
                 relations,
                 access,
-                options.maxOffsetWindow,
                 coldStart,
             ),
             ClickHouseQuerySchemaAdapter(

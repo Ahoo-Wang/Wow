@@ -203,6 +203,7 @@ object ArchitectureRules {
         WowProject("architecture", "test/architecture"),
         WowProject("routing-spike", "test/routing-spike"),
         WowProject("lease-spike", "test/lease-spike"),
+        WowProject("benchmark-load", "test/benchmarks/load"),
         WowProject("benchmark-server", "test/benchmarks/server"),
         WowProject("benchmark-search-server", "test/benchmarks/search-server"),
         WowProject("benchmark-subscriptions-server", "test/benchmarks/subscriptions-server"),

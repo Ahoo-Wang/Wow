@@ -28,7 +28,6 @@ import me.ahoo.wow.api.query.Projection
 import me.ahoo.wow.api.query.QueryField
 import me.ahoo.wow.api.query.Sort
 import me.ahoo.wow.elasticsearch.ElasticsearchFixture
-import me.ahoo.wow.elasticsearch.snapshot.ElasticsearchSnapshotStore
 import me.ahoo.wow.query.admission.QueryAdmission
 import me.ahoo.wow.query.backend.QueryBackend
 import me.ahoo.wow.query.backend.cursor
@@ -109,8 +108,7 @@ class ElasticsearchLargeAnswerTest {
     }
 
     private fun withSnapshots(test: suspend (QueryBackend, QueryModelSchema) -> Unit) = runBlocking {
-        val store = ElasticsearchFixture.store().snapshots(type.context) as ElasticsearchSnapshotStore
-        store.createIndex(type.name)
+        val store = ElasticsearchFixture.snapshots(type)
         val queries = ElasticsearchSnapshotQueries(ElasticsearchFixture.client, ElasticsearchFixture.names)
         val context = QuerySchemaContext(QueryModelRef.Snapshot(type))
         val schema = DefaultQueryModelSchemaProvider(

@@ -130,7 +130,6 @@ class MongoAppendTakenPositionTest {
         )
         return group.appendGroup(
             ids.map { Append.of(stream(it)) },
-            marks = null,
             exact = false,
             deadline = AppendDeadline(5_000L),
         )

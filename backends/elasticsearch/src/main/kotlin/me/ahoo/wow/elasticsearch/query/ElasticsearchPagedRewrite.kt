@@ -97,10 +97,10 @@ internal class ElasticsearchPagedRewrite(
      * so that a search finds what it indexed. [onPage] is called before each page, before each retry, and at least once
      * each [MAX_PAUSE_MILLIS] while the rate holds the next page back, so its caller can renew a claim on the rewrite;
      * once it returns `false` (another node took the rewrite over, say), this one stops early with
-     * [PagedRewriteResult.completed] = `false`. A transient failure of a page or of the last refresh is retried in place
-     * ([retrying]), so that it does not cost the pages before it. One that outlasts the retries, any other bulk failure
-     * (status other than 400 or 409) and an incomplete search throw so the caller backs off and runs the rewrite again,
-     * and so does the first request or page that finds the index or its alias deleted
+     * [PagedRewriteResult.completed] = `false`. A transient failure of a page, a search that ended incomplete among them
+     * (#10646), or of the last refresh is retried in place ([retrying]), so that it does not cost the pages before it.
+     * One that outlasts the retries and any other bulk failure (status other than 400 or 409) throw so the caller backs
+     * off and runs the rewrite again, and so does the first request or page that finds the index or its alias deleted
      * ([ElasticsearchFailures.isIndexNotFound]).
      */
     suspend fun rewrite(index: String, onPage: suspend () -> Boolean = { true }): PagedRewriteResult {
@@ -176,9 +176,11 @@ internal class ElasticsearchPagedRewrite(
         val response = client.search(request, ObjectNode::class.java).awaitElasticsearch()
         session.update(response.pitId())
         val failedShards = response.shards().failed().toInt()
-        check(!response.timedOut() && failedShards == 0) {
-            "Paged rewrite search of [$index] was incomplete " +
-                "(timedOut=${response.timedOut()}, failedShards=$failedShards)."
+        if (response.timedOut() || failedShards > 0) {
+            throw StorageUnavailableException(
+                "Paged rewrite search of [$index] was incomplete " +
+                    "(timedOut=${response.timedOut()}, failedShards=$failedShards).",
+            )
         }
         return response.hits().hits()
     }

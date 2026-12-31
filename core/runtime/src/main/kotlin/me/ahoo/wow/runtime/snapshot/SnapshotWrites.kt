@@ -16,7 +16,6 @@ package me.ahoo.wow.runtime.snapshot
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
-import kotlinx.coroutines.withContext
 import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.runtime.subscription.LeaderBatches
@@ -25,7 +24,6 @@ import me.ahoo.wow.spi.StorageUnavailableException
 import me.ahoo.wow.spi.snapshot.SnapshotRecord
 import me.ahoo.wow.spi.snapshot.SnapshotSaveOutcome
 import me.ahoo.wow.spi.snapshot.SnapshotStore
-import me.ahoo.wow.spi.store.StoreCallMarks
 import java.util.IdentityHashMap
 import java.util.concurrent.ConcurrentHashMap
 
@@ -92,29 +90,6 @@ internal class SnapshotWrites(
     /** The marks of the tables for what the writes leave to a rebuild, each made before its writes end. */
     val tableMarks = SnapshotTableMarks(store)
 
-    private val counted = SnapshotWriteCounts()
-
-    /** Whether something read the [counts]: until then the writes count nothing. */
-    @Volatile
-    private var counting = false
-
-    /**
-     * What the writes took, wrote and spent ([SnapshotWriteCounts]), counted from the first call of this on. Until then
-     * the writes count nothing: their only cost is reading that no one asked.
-     */
-    fun counts(): SnapshotWriteCounts {
-        counted.limited(leadersAllowed)
-        counting = true
-        return counted
-    }
-
-    /** The [counts], once something read them; null until then, when nothing is counted. */
-    internal val countsIfRead: SnapshotWriteCounts? get() = if (counting) counted else null
-
-    override fun limited(leaders: Int) {
-        if (counting) counted.limited(leaders)
-    }
-
     /**
      * The partitions stopping ([abandon]): a save of one fails at once. Read under the writes' monitor, and changed
      * before [refuseWaiting] takes it, so a save either sees its partition stopping or is queued before the refusal.
@@ -168,21 +143,12 @@ internal class SnapshotWrites(
         val stamped = epochOf?.let { epochs ->
             writes.map { write -> write.withEpoch(epochs(write.snapshot.ref.type)) }
         } ?: writes
-        val counts = if (counting) counted else null
-        val call = counts?.start(batch.size, stamped.size)
-        try {
-            val savedOutcomes = savedEach(stamped, call?.marks)
-            call?.marks?.returned()
-            val outcomes = tableMarks.after(stamped, savedOutcomes)
-            if (!membershipHeld()) {
-                failBatch(batch, "Model membership lapsed during snapshot save; refusing checkpoint advancement.")
-                return
-            }
-            settleBatch(batch, writes, latest, outcomes)
-            call?.done()
-        } finally {
-            counts?.ended()
+        val outcomes = tableMarks.after(stamped, savedEach(stamped))
+        if (!membershipHeld()) {
+            failBatch(batch, "Model membership lapsed during snapshot save; refusing checkpoint advancement.")
+            return
         }
+        settleBatch(batch, writes, latest, outcomes)
     }
 
     private fun failBatch(batch: List<Write>, message: String) {
@@ -230,10 +196,10 @@ internal class SnapshotWrites(
      * The outcomes of [writes]: those to be saved [Write.alone] each with a [SnapshotStore.save] of its own, after the
      * others together ([saved]).
      */
-    private suspend fun savedEach(writes: List<Write>, marks: StoreCallMarks?): List<SnapshotSaveOutcome> {
-        if (writes.none { it.alone }) return saved(writes, marks)
+    private suspend fun savedEach(writes: List<Write>): List<SnapshotSaveOutcome> {
+        if (writes.none { it.alone }) return saved(writes)
         val (single, together) = writes.partition { it.alone }
-        val batched = if (together.isEmpty()) emptyList() else saved(together, marks)
+        val batched = if (together.isEmpty()) emptyList() else saved(together)
         val outcomes = IdentityHashMap<Write, SnapshotSaveOutcome>(writes.size)
         together.forEachIndexed { index, write -> outcomes[write] = batched[index] }
         alone(single).forEachIndexed { index, outcome -> outcomes[single[index]] = outcome }
@@ -241,13 +207,12 @@ internal class SnapshotWrites(
     }
 
     /**
-     * [writes] saved with one [SnapshotStore.saveAll], their outcomes; [marks], when the write is clocked, in the call's
-     * context. A failure of the call is each save's, or, but for the store unavailable, each saved alone.
+     * [writes] saved with one [SnapshotStore.saveAll], their outcomes. A failure of the call is each save's, or, but
+     * for the store unavailable, each saved alone.
      */
     @Suppress("TooGenericExceptionCaught") // Whatever the store throws ends the saves of the batch, never the leader.
-    private suspend fun saved(writes: List<Write>, marks: StoreCallMarks?): List<SnapshotSaveOutcome> = try {
-        val snapshots = writes.map { it.snapshot }
-        if (marks == null) store.saveAll(snapshots) else withContext(marks) { store.saveAll(snapshots) }
+    private suspend fun saved(writes: List<Write>): List<SnapshotSaveOutcome> = try {
+        store.saveAll(writes.map { it.snapshot })
     } catch (failure: Throwable) {
         Fatals.fatalIn(failure)?.let { throw it }
         // The leader's own cancellation puts the batch back (ensureActive); anything else is the store's failure.
