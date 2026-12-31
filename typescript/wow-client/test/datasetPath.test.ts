@@ -13,6 +13,7 @@
 
 /** A dataset entry's path is sent on the service's own address, or not at all. */
 
+import { readFileSync } from 'node:fs';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { DatasetClient } from '../src/index.js';
 import { jsonResponse, stubFetch, testFetcher } from './fixtures/fetchStub.js';
@@ -68,6 +69,42 @@ it.each([
 
 it('keeps a path of the service as it is, a gateway’s prefix included', () => {
   const datasets = new DatasetClient({ fetcher: testFetcher() });
-  for (const path of ['/wow/dataset/a/b/query', '/gw/up 1/a//b?x=//y'])
+  for (const path of ['/wow/dataset/a/b/query', '/gw/up-1/a//b'])
     expect(datasets.fromEntry({ path }).path).toBe(path);
+});
+
+it('matches the shared cross-language same-origin paths fixture', async () => {
+  const table = JSON.parse(
+    readFileSync(
+      new URL(
+        '../../../edge/client/src/test/resources/same-origin-paths.json',
+        import.meta.url,
+      ),
+      'utf8',
+    ),
+  ) as {
+    readonly cases: readonly {
+      readonly what: string;
+      readonly value: string;
+      readonly allowed: boolean;
+    }[];
+  };
+  expect(table.cases.length).toBeGreaterThan(0);
+  const { requests } = stubFetch(() => jsonResponse({}));
+  const datasets = new DatasetClient({ fetcher: testFetcher() });
+  for (const row of table.cases) {
+    const entry = {
+      name: 'shop.orders',
+      context: 'shop',
+      dataset: 'orders',
+      path: row.value,
+    };
+    if (row.allowed) {
+      expect(datasets.fromEntry(entry).path, row.what).toBe(row.value);
+    } else {
+      expect(() => datasets.fromEntry(entry), row.what).toThrow(TypeError);
+      await expect(datasets.open(entry), row.what).rejects.toThrow(TypeError);
+    }
+  }
+  expect(requests).toEqual([]);
 });

@@ -25,7 +25,10 @@ import org.springframework.test.web.reactive.server.WebTestClient
 import org.springframework.web.reactive.function.server.RequestPredicates
 import org.springframework.web.reactive.function.server.RouterFunctions
 import org.springframework.web.reactive.function.server.ServerResponse
+import reactor.core.publisher.Mono
 import java.net.URI
+import java.nio.file.Files
+import java.nio.file.Path
 import java.time.Duration
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicInteger
@@ -238,7 +241,7 @@ class DatasetBffListingTest {
     }
 
     @Test
-    fun `BFF tolerates optional unreadable members, relative path, stale ETag, and empty upstreams`() {
+    fun `BFF tolerates optional unreadable members, stale ETag, and empty upstreams`() {
         val mixedPayload = WowJson.mapper.writeValueAsBytes(
             mapOf(
                 "datasets" to listOf(
@@ -250,7 +253,7 @@ class DatasetBffListingTest {
                         "description" to 456,
                         "version" to 789,
                         "tags" to listOf("good", 99),
-                        "path" to "wow/dataset/shop/ok/query",
+                        "path" to "/wow/dataset/shop/ok/query",
                     ),
                 ),
             ),
@@ -346,6 +349,114 @@ class DatasetBffListingTest {
         listOf(Duration.ZERO, Duration.ofSeconds(-1)).forEach { bad ->
             assertThrows<IllegalArgumentException> { DatasetBffOptions(mapOf("svc" to uri), timeout = bad) }
             assertThrows<IllegalArgumentException> { DatasetBffOptions(mapOf("svc" to uri), connectTimeout = bad) }
+        }
+    }
+
+    /** A BFF whose upstreams, in this order, list one entry `shop.<upstream><index>` for each of their paths. */
+    private fun bffListing(vararg pathsByUpstream: Pair<String, List<String>>): WebTestClient {
+        val paths = pathsByUpstream.toMap()
+        val options = DatasetBffOptions(paths.mapValues { URI.create("http://127.0.0.1:8081") })
+        val fetcher = DatasetDirectoryFetcher { upstream, _, _, _ ->
+            val entries = paths.getValue(upstream).mapIndexed { index, path ->
+                val dataset = "$upstream$index"
+                DatasetEntry(name = "shop.$dataset", context = "shop", dataset = dataset, title = null, path = path)
+            }
+            Mono.just(UpstreamListing.Listed(entries))
+        }
+        return WebTestClient.bindToRouterFunction(datasetBffRoutes(options, fetcher)).build()
+    }
+
+    @Test
+    fun `a sole upstream listing an unsafe entry path answers 503 peer unavailable`() {
+        val answer = bffListing("sole" to listOf("/wow/dataset/shop/ok/query", "//elsewhere.example/q"))
+            .get().uri("/wow/dataset")
+            .exchange()
+            .expectStatus().isEqualTo(HttpStatus.SERVICE_UNAVAILABLE)
+            .expectHeader().doesNotExist(HttpHeaders.ETAG)
+            .expectBody()
+            .returnResult()
+        val body = String(answer.responseBody!!)
+        WowJson.mapper.readTree(body)["code"].asString().assert().isEqualTo(FrameworkCodes.PEER_UNAVAILABLE)
+        body.assert().doesNotContain("elsewhere.example")
+    }
+
+    @Test
+    fun `one unsafe entry path degrades its whole upstream beside one that lists`() {
+        val answer = bffListing(
+            "mixed" to listOf("/wow/dataset/shop/ok/query", "/api/../admin"),
+            "healthy" to listOf("/wow/dataset/shop/healthy/query"),
+        )
+            .get().uri("/wow/dataset")
+            .exchange()
+            .expectStatus().isOk
+            .expectHeader().doesNotExist(HttpHeaders.ETAG)
+            .expectBody()
+            .returnResult()
+        val json = WowJson.mapper.readTree(answer.responseBody!!)
+        json["datasets"].toList().map { it["path"].asString() }.assert()
+            .containsExactly("/api/datasets/healthy/wow/dataset/shop/healthy/query")
+        json["missing"].toList().map { it.asString() }.assert().containsExactly("mixed")
+    }
+
+    @Test
+    fun `BFF dataset entry path acceptance should match the shared same-origin paths fixture`() {
+        val fixture = Path.of("..", "..", "..", "..", "edge", "client", "src", "test", "resources", "same-origin-paths.json")
+        val cases = WowJson.mapper.readTree(Files.readString(fixture))["cases"].values()
+        cases.assert().isNotEmpty()
+        val options = DatasetBffOptions(
+            upstreams = linkedMapOf(
+                "candidate" to URI.create("http://127.0.0.1:8081"),
+                "healthy" to URI.create("http://127.0.0.1:8082"),
+            ),
+        )
+        val healthyEntry = DatasetEntry("shop.healthy", "shop", "healthy", "Healthy", "/wow/dataset/shop/healthy/query")
+        cases.forEach { row ->
+            verifyEntryPathCase(
+                options = options,
+                healthyEntry = healthyEntry,
+                what = row["what"].asString(),
+                value = row["value"].asString(),
+                allowed = row["allowed"].asBoolean(),
+            )
+        }
+    }
+
+    private fun verifyEntryPathCase(
+        options: DatasetBffOptions,
+        healthyEntry: DatasetEntry,
+        what: String,
+        value: String,
+        allowed: Boolean,
+    ) {
+        val candidateEntry = DatasetEntry("shop.candidate", "shop", "candidate", "Candidate", value)
+        val bff = WebTestClient.bindToRouterFunction(
+            datasetBffRoutes(
+                options = options,
+                fetcher = DatasetDirectoryFetcher { upstream, _, _, _ ->
+                    val entries = if (upstream == "candidate") listOf(candidateEntry) else listOf(healthyEntry)
+                    Mono.just(UpstreamListing.Listed(entries))
+                },
+            ),
+        ).build()
+        val res = bff.get().uri("/wow/dataset")
+            .accept(MediaType.APPLICATION_JSON)
+            .exchange()
+            .expectStatus().isOk
+            .expectBody()
+            .returnResult()
+        val json = WowJson.mapper.readTree(res.responseBody!!)
+        val byName = json["datasets"].toList().associateBy { it["name"].asString() }
+        if (allowed) {
+            json["missing"].assert().describedAs(what).isNull()
+            byName["shop.candidate"]?.get("path")?.asString()
+                .assert().describedAs(what)
+                .isEqualTo("/api/datasets/candidate$value")
+        } else {
+            byName["shop.candidate"].assert().describedAs(what).isNull()
+            json["missing"]?.toList()?.map { it.asString() }
+                .assert().describedAs(what)
+                .containsExactly("candidate")
+            res.responseHeaders.eTag.assert().describedAs(what).isNull()
         }
     }
 }

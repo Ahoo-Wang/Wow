@@ -34,23 +34,32 @@ export const DEFAULT_CONSOLE_CONFIG: ConsoleConfig = {
 
 export const CONSOLE_CONFIG_PATH = "/console-config.json";
 
+/**
+ * Whether a path stays on the console's own origin: it starts with a single `/`
+ * and holds no `.` or `..` segment (percent-encoded or with `;` matrix
+ * parameters included), `://`, `?`, `#`, `\`, white space or control character.
+ * The console servers hold the same rule; the shared table
+ * `same-origin-paths.json` keeps them equal.
+ */
+function isSameOriginPath(path: string): boolean {
+  return (
+    path.startsWith("/") &&
+    !path.startsWith("//") &&
+    !path.includes("://") &&
+    // Not `\s`, which adds U+FEFF: the servers' rule does not.
+    !/[?#\\\p{White_Space}\p{Cc}]/u.test(path) &&
+    !/\/(?:\.|%2e){1,2}(?:[/;]|$)/i.test(path)
+  );
+}
+
 function normalizeBasePath(value: unknown): string | null {
   if (value === undefined || value === null) return "";
-  if (typeof value !== "string") return null;
-  const trimmed = value.trim();
+  // Before trimming, which could drop a control character at either end.
+  if (typeof value !== "string" || /\p{Cc}/u.test(value)) return null;
+  // Not `trim()`, which drops U+FEFF too: the servers' trimming does not.
+  const trimmed = value.replace(/^\p{White_Space}+|\p{White_Space}+$/gu, "");
   if (trimmed === "") return "";
-  if (
-    !trimmed.startsWith("/") ||
-    trimmed.startsWith("//") ||
-    trimmed.includes("://") ||
-    trimmed.includes("\\") ||
-    trimmed.includes("?") ||
-    trimmed.includes("#") ||
-    /\s/.test(trimmed)
-  ) {
-    return null;
-  }
-  return trimmed.replace(/\/+$/, "");
+  return isSameOriginPath(trimmed) ? trimmed.replace(/\/+$/, "") : null;
 }
 
 /**

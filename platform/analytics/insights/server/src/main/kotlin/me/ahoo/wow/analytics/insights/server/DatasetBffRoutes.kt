@@ -15,9 +15,11 @@
 
 package me.ahoo.wow.analytics.insights.server
 
+import io.github.oshai.kotlinlogging.KotlinLogging
 import me.ahoo.wow.api.annotation.WowSpi
 import me.ahoo.wow.api.result.FrameworkCodes
 import me.ahoo.wow.api.result.Violation
+import me.ahoo.wow.platform.console.ConsoleProperties
 import me.ahoo.wow.platform.console.relay.HttpRelay
 import me.ahoo.wow.platform.console.relay.RelayGuard
 import me.ahoo.wow.platform.console.relay.RelayLifecycle
@@ -45,8 +47,9 @@ import java.util.HexFormat
  * Builds the Wow Insights Federated Dataset BFF WebFlux routes on top of `:console-relay`:
  * - `GET /wow/dataset?tag=<tag>` aggregates all configured upstreams concurrently (or returns an empty list with a
  *   digest ETag when no upstreams are configured), deduplicates first-win by `name`, rewrites each entry's `path`
- *   under `{prefix}/{upstream}`, and surfaces partial failures in `missing` (omitting `ETag`). When no upstream listed,
- *   it relays a 403 when every upstream refused the caller, else a 401 when one answered it, and otherwise answers 503
+ *   under `{prefix}/{upstream}`, and surfaces partial failures in `missing` (omitting `ETag`). An upstream that lists a
+ *   path [ConsoleProperties.isSameOriginPath] refuses counts as failed, all its entries. When no upstream listed, it
+ *   relays a 403 when every upstream refused the caller, else a 401 when one answered it, and otherwise answers 503
  *   `wow.peer.unavailable`: a 403 beside an upstream that failed says nothing of what that one would list.
  * - `{prefix}/{upstream}/wow/dataset` and every path below it forward requests through [HttpRelay], streaming
  *   `POST`/`PUT`/`PATCH` request bodies and upstream responses while bounding declared `DELETE` request bodies to
@@ -138,8 +141,9 @@ private class DatasetBffHandler(
 
     private fun answerListing(
         request: ServerRequest,
-        perUpstream: List<Pair<String, UpstreamListing>>,
+        fetched: List<Pair<String, UpstreamListing>>,
     ): Mono<ServerResponse> {
+        val perUpstream = fetched.map { (name, listing) -> name to degradeUnsafePaths(name, listing) }
         val refusals = perUpstream.mapNotNull { (_, listing) -> listing as? UpstreamListing.Refused }
         val missing = perUpstream.mapNotNull { (name, listing) -> name.takeIf { listing is UpstreamListing.Degraded } }
         if (perUpstream.any { it.second is UpstreamListing.Listed }) {
@@ -151,6 +155,18 @@ private class DatasetBffHandler(
                 "A dataset upstream is unavailable, so the datasets cannot be listed.",
             )
         return refusalResponse(refusals, status)
+    }
+
+    /**
+     * [listing], or [UpstreamListing.Degraded] when any path in it is not a same-origin path: clients send the caller's
+     * credentials to a listed path, and leaving out that entry alone would pass the rest off as the whole listing.
+     */
+    private fun degradeUnsafePaths(upstream: String, listing: UpstreamListing): UpstreamListing {
+        if (listing !is UpstreamListing.Listed || listing.entries.all { ConsoleProperties.isSameOriginPath(it.path) }) {
+            return listing
+        }
+        logger.warn { "Dataset BFF degraded: upstream '$upstream' lists an entry whose path is not a same-origin path." }
+        return UpstreamListing.Degraded
     }
 
     /**
@@ -180,8 +196,7 @@ private class DatasetBffHandler(
         entry.description?.let { put("description", it) }
         entry.version?.let { put("version", it) }
         if (entry.tags.isNotEmpty()) put("tags", entry.tags)
-        val normalized = if (entry.path.startsWith("/")) entry.path else "/${entry.path}"
-        put("path", "${options.prefix}/$upstream$normalized")
+        put("path", "${options.prefix}/$upstream${entry.path}")
     }
 
     private fun listingResponse(
@@ -355,6 +370,8 @@ private fun String.skipSpaces(from: Int): Int {
     while (i < length && (this[i] == ' ' || this[i] == '\t')) i++
     return i
 }
+
+private val logger = KotlinLogging.logger {}
 
 private const val TAG_SEPARATORS = " \t,"
 
