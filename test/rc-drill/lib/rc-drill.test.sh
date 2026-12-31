@@ -682,7 +682,69 @@ MODES
       registry_answers "$INDEX" "$A" "$whole"
     fi
   }
-  refused "no digest to compare:" artifacts 10.0.0
+  refused "no digest to compare: '<ambiguous 2 docker-content-digest headers>'" artifacts 10.0.0
+  what="two digest headers where the second has no space after the colon"
+  manifest() {
+    if [[ $1 == ghcr.io/* ]]; then
+      printf 'HTTP/2 200 \r\nContent-Type: %s\r\nDocker-Content-Digest: %s\r\nDocker-Content-Digest:%s\r\n\r\n' \
+        "$INDEX" "$A" "$B" >"$evidence/artifacts/headers.tmp"
+      printf '%s\n' "$whole"
+    else
+      registry_answers "$INDEX" "$A" "$whole"
+    fi
+  }
+  refused "no digest to compare: '<ambiguous 2 docker-content-digest headers>'" artifacts 10.0.0
+  what="two digest headers where the second is empty"
+  manifest() {
+    if [[ $1 == ghcr.io/* ]]; then
+      printf 'HTTP/2 200 \r\nContent-Type: %s\r\nDocker-Content-Digest: %s\r\nDocker-Content-Digest:\r\n\r\n' \
+        "$INDEX" "$A" >"$evidence/artifacts/headers.tmp"
+      printf '%s\n' "$whole"
+    else
+      registry_answers "$INDEX" "$A" "$whole"
+    fi
+  }
+  refused "no digest to compare: '<ambiguous 2 docker-content-digest headers>'" artifacts 10.0.0
+  what="a single-platform Content-Type with no space after the colon"
+  manifest() {
+    if [[ $1 == ghcr.io/* ]]; then
+      printf 'HTTP/2 200 \r\nContent-Type:%s\r\nDocker-Content-Digest: %s\r\n\r\n' \
+        "$SINGLE" "$A" >"$evidence/artifacts/headers.tmp"
+      printf '%s\n' "$whole"
+    else
+      registry_answers "$INDEX" "$A" "$whole"
+    fi
+  }
+  refused "no index of several platforms, but $SINGLE" artifacts 10.0.0
+  what="a Content-Type with trailing non-parameter tokens"
+  manifest() {
+    if [[ $1 == ghcr.io/* ]]; then
+      registry_answers "$INDEX junk" "$A" "$whole"
+    else
+      registry_answers "$INDEX" "$A" "$whole"
+    fi
+  }
+  refused "no index of several platforms, but $INDEX junk" artifacts 10.0.0
+  what="two Content-Type headers where the first carries a parameter and the second names a single platform"
+  manifest() {
+    if [[ $1 == ghcr.io/* ]]; then
+      printf 'HTTP/2 200 \r\nContent-Type: %s; charset=utf-8\r\nContent-Type: %s\r\nDocker-Content-Digest: %s\r\n\r\n' \
+        "$INDEX" "$SINGLE" "$A" >"$evidence/artifacts/headers.tmp"
+      printf '%s\n' "$whole"
+    else
+      registry_answers "$INDEX" "$A" "$whole"
+    fi
+  }
+  refused "no index of several platforms, but <ambiguous 2 content-type headers>" artifacts 10.0.0
+  what="a Content-Type carrying only a parameter with no media type"
+  manifest() {
+    if [[ $1 == ghcr.io/* ]]; then
+      registry_answers "; charset=utf-8" "$A" "$whole"
+    else
+      registry_answers "$INDEX" "$A" "$whole"
+    fi
+  }
+  refused "no index of several platforms, but ; charset=utf-8" artifacts 10.0.0
   what="a redirect followed by a single valid digest in the final response"
   manifest() {
     if [[ $1 == ghcr.io/* ]]; then

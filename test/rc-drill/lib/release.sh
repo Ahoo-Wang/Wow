@@ -75,18 +75,26 @@ platform_images() {
   printf '%s\n' "$images"
 }
 
-# A header of the last manifest read, every value of the final response as the registry gave it; nothing when it has none.
+# A header of the last manifest read, its single value in the final response; nothing when absent, and an explicit
+# marker when repeated so duplicate headers never hide behind one value or get trimmed by command substitution.
 manifest_header() {
   [ -f "$evidence/artifacts/headers.tmp" ] || return 0
   tr -d '\r' <"$evidence/artifacts/headers.tmp" |
-    awk -v name="$1:" '
-      /^HTTP\// { count = 0; out = ""; next }
-      tolower($1) == name {
-        value = $0
-        sub(/^[^:]*:[ \t]*/, "", value)
-        out = (count++ ? out "\n" value : value)
+    awk -v name="$1" '
+      /^HTTP\// { count = 0; value = ""; next }
+      {
+        colon = index($0, ":")
+        if (colon > 1 && tolower(substr($0, 1, colon - 1)) == name) {
+          value = substr($0, colon + 1)
+          sub(/^[ \t]+/, "", value)
+          sub(/[ \t]+$/, "", value)
+          count++
+        }
       }
-      END { if (count) print out }'
+      END {
+        if (count == 1) print value
+        else if (count > 1) print "<ambiguous " count " " name " headers>"
+      }'
 }
 
 # Whether the manifest read into the file [json] is an index of linux/amd64 and linux/arm64, and of no other platform
@@ -95,13 +103,17 @@ manifest_header() {
 # manifest body itself declares has to name an index verbatim. A manifest neither names a type of is taken by what it
 # holds: a single platform's holds no manifests.
 index_problem() {
-  local json=$1 type
+  local json=$1 type media_type
   type=$(manifest_header content-type)
-  case "${type%%[; ]*}" in
-    application/vnd.oci.image.index.v1+json | application/vnd.docker.distribution.manifest.list.v2+json) ;;
-    "" | application/json | application/octet-stream | text/plain) ;;
-    *) echo "no index of several platforms, but $type" && return ;;
-  esac
+  if [ -n "$type" ]; then
+    media_type=${type%%;*}
+    while [[ $media_type == *[[:blank:]] ]]; do media_type=${media_type%?}; done
+    case "$media_type" in
+      application/vnd.oci.image.index.v1+json | application/vnd.docker.distribution.manifest.list.v2+json) ;;
+      application/json | application/octet-stream | text/plain) ;;
+      *) echo "no index of several platforms, but $type" && return ;;
+    esac
+  fi
   # Slurped, so that an empty body, of which jq says nothing, is refused as well.
   jq -rs 'if length == 1 and (.[0] | type) == "object" then .[0] else error("no index") end
     | if has("mediaType")
