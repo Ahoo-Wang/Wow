@@ -61,11 +61,12 @@ description: Wow 服务必须备份什么、改为重建什么，以及怎样恢
 2. **恢复主数据库最近一份一致性备份。**
 3. **启动节点前，先清空该服务在 Redis 中的 `wow-cocache` 键：** 对 `wow.cocache.publish` 列出的每个聚合类型，**以及**读方通过 `StateViewCache` 缓存的本服务其他聚合类型（仅读方缓存的类型，本服务的配置中不会列出），删除 `<keyPrefix>wow.<context>.<aggregate>:*`（默认为 `cocache:wow.<context>.<aggregate>:*`）。
    - *原因：* `StateViewWriter`（`putIfNewer` / `invalidateIfNewer`）与 `StateViewLoader` 仅覆盖更旧的聚合版本。备份后已丢失历史留下的缓存条目或删除墓碑会成为版本屏障，在 TTL 过期前静默忽略恢复后产生的同版本或低版本提交，甚至隐藏存活聚合。
-   - 在节点全停时清理 Redis，可确保属主 Sink 与本地 L2 缓存干净启动（[恢复之后](../guide/extensions/cocache#after-a-restore)）。直接删除 Redis 中的键不会影响运行中读方的本地 L2 副本，这些副本由第 7 步清理。
+   - 在节点全停时清理 Redis，可确保属主 Sink 与本地 L2 缓存干净启动（[恢复之后](../guide/extensions/cocache#after-a-restore)）。
+   - **删除 Redis 键之后，立即在每个运行中的读方节点上清空本地 L2 缓存**，上面清理过的每个类型都要清，无论是已发布的还是仅读方缓存的。直接删除 Redis 中的键不会影响这些副本，读方会在第 4–6 步期间继续返回已丢失的状态。重启每个运行中的读方节点，或在其上调用 `DELETE /actuator/cocache/wow.<context>.<aggregate>`。该接口只清空该节点的本地副本，不操作 Redis；仅当 `management.endpoints.web.exposure.include` 包含 `cocache` 时才会暴露，未暴露时请重启节点。
    - **不要指望启动检查找出漏清的类型。** 只有已发布类型仍保存着标记、且标记所指的提交不在恢复后的日志中时，节点才会拒绝启动。没有标记或标记读不到时，节点照常启动；仅读方缓存的类型从不检查（[已知边界](#when-external-read-stores-are-ahead-of-the-log)）。
-4. **启动节点前重建已发布的 `*.state` Kafka 主题**（默认名为 `wow.<context>.<aggregate>.state`；当本次恢复可能丢失了已提交事件，且有其他服务消费本服务的发布流时）。
-   - 先排空下游消费者。等到所有读取这些已发布 `*.state` 主题的服务都读到末尾，且没有源自这些主题的停放条目：被删除主题的停放条目只能跳过。
-   - **仅删除**这些已发布的 `*.state` 主题并按相同分区数重新创建——**切勿删除其他主题**。绝不要删除 `*.commands` 或 `*.receipts` 主题：命令主题中仍保存着命令摄入需要重新读取的命令，回执主题中保存着本上下文的 Saga 可能尚未处理的回执。读取方服务会自动跟上重建后的主题（[读取其他上下文的事件流](./kafka#reading-other-contexts-streams)，*重新创建的主题与代*）。
+4. **启动节点前，重建本服务在 Kafka 中的每个发布流主题**（当本次恢复可能丢失了已提交事件，且有其他服务消费本服务的发布流时）。本服务的 Manifest 在 `published[].topic` 中列出这些主题：默认为 `*.state`（`wow.<context>.<aggregate>.state`），也包括聚合声明的自定义主题名。若配置了 `wow.kafka.topics.prefix`，每个主题名前都要加上该前缀。
+   - 先排空下游消费者。等到所有读取这些发布流主题的服务都读到末尾，且没有源自这些主题的停放条目：被删除主题的停放条目只能跳过。
+   - **仅删除**这些发布流主题并按相同分区数重新创建——**切勿删除其他主题**。绝不要删除 `*.commands` 或 `*.receipts` 主题：命令主题中仍保存着命令摄入需要重新读取的命令，回执主题中保存着本上下文的 Saga 可能尚未处理的回执。读取方服务会自动跟上重建后的主题（[读取其他上下文的事件流](./kafka#reading-other-contexts-streams)，*重新创建的主题与代*）。
    - *留给下游负责人的事项：* 请告知消费这些发布流的下游上下文负责人：已保存丢失版本的下游读模型在重建前会拒绝同版本或更低版本的新提交；Saga 针对被复用的聚合版本向同一目标发送同一命令时，携带的是已丢失提交的请求 ID，会被当作重复请求应答。
    - *代价：* 在发布者的检查点保持完整的前提下，系统不会重新发布恢复点之前的记录，因此从主题重建的读模型只能包含恢复点之后的记录。
 5. **启动节点前，先清空外部派生存储并调高其代数**（当本次恢复可能丢失了已提交事件，且快照、事件索引或数仓表存放在已恢复主库之外时）。因 Wow 会自动将快照表代数抬高到 `1` 以上，调高 `snapshot.generation` 或 `query.snapshot.generation` 时必须**高于表记录当前的代数**（[重新填充：提高它的代数](./replay#fill-it-again-raise-its-generation)）。**这一步必须做。** Wow 启动时的检查只是漏做这一步时的安全网，并不能找出每一条丢失的行（[已知边界](#when-external-read-stores-are-ahead-of-the-log)）。
@@ -73,7 +74,7 @@ description: Wow 服务必须备份什么、改为重建什么，以及怎样恢
    - **独立的 PostgreSQL 或 MongoDB 快照存储**（与日志不在同一库中）：删除对应的快照表或集合**并**将 `snapshot.generation`（查询副本为 `query.snapshot.generation`）调高到高于表记录当前的代数。若漏做了这一步，安全网是：恢复后的日志为空时，节点直接拒绝启动；日志非空时，每个节点启动后在后台运行一次 `SnapshotAudit`，把超前行退回到日志并停放无流的行，审计完成前查询响应 `Wow-Freshness: unknown`，修复期间响应 `rebuilding`。
    - **ClickHouse 数仓：** 清空其表并调高 Sink 代数（[ClickHouse](./clickhouse#rebuild-the-warehouse)）。
 6. **启动节点。** 订阅将从恢复后的检查点继续消费，定时器按期触发，停放聚合保留在台账中，已续代的快照存储、事件索引与数仓会从恢复后的日志自动回填（已续代的快照存储响应 `Wow-Freshness: rebuilding`，事件索引或数仓响应 `behind` 或 `rebuilding`，追平后恢复为 `current`）。
-7. **重建其余外部投影读模型并清空本地 L2 缓存。** 独立存储中保留了备份后提交的投影视图都会领先于恢复后的日志，请按[恢复读模型](#recover-a-read-model)逐一重建。对第 3 步清理过的每个类型（无论是已发布的还是仅读方缓存的），在每个运行中的读方节点（以及删除 Redis 键时仍在运行的已恢复服务节点）上清空本地 L2 缓存：重启节点，或在其上调用 `DELETE /actuator/cocache/wow.<context>.<aggregate>`，该接口只清空该节点的本地副本，不操作 Redis（[恢复之后](../guide/extensions/cocache#after-a-restore)）。
+7. **重建其余外部投影读模型，并清空第 3 步漏清的本地 L2 缓存。** 独立存储中保留了备份后提交的投影视图都会领先于恢复后的日志，请按[恢复读模型](#recover-a-read-model)逐一重建。若某个读方节点或已恢复服务的节点在删除 Redis 键时已在运行，而第 3 步没有清空它的本地 L2 缓存，请现在用同样的方式清空：重启该节点，或在其上调用该接口（[恢复之后](../guide/extensions/cocache#after-a-restore)）。
 
 > [!WARNING]
 > **回档丢失提交的跨服务影响：** 备份时间点之后的提交会随之丢失，但调用方当时已收到成功应答，下游上下文也可能已从发布流消费了这些事件。请务必结合数据库持续归档（WAL / oplog PITR）恢复到最新可用时间点，并及时通知订阅该服务事件流的下游负责人。
@@ -98,7 +99,7 @@ description: Wow 服务必须备份什么、改为重建什么，以及怎样恢
 - **Redis 状态视图缓存（`wow-cocache`）：** 启动检查不能代替第 3 步。对 `wow.cocache.publish` 中每个类型的每个日志分区，节点会读取已保存的 `commit:<partition>` 标记（记录写入该分区的最后一次提交），并在恢复后的日志中查找该提交：
   - **标记所指的提交不在日志中：** 节点拒绝启动，并打印 `ERROR` 日志列出待删键名。
   - **没有标记**（Redis 内存紧张时被淘汰，或尚未写入过）：节点照常启动，丢失历史留下的状态或墓碑可能仍在 Redis 中。只有整个类型没有任何标记时，才会有一条 `INFO` 日志说明：`whether it holds a history the log no longer has is not known`。
-  - **标记读不到**（例如 Redis 不可达）：节点打印 `WARN` 日志列出这些分区并照常启动，除非另一个分区已证实历史丢失。在标记读到并与日志一致之前，Sink 不写入这些分区的任何内容，`subscriptions` 健康检查会在 `failing` 下列出它们。
+  - **标记读不到**（例如 Redis 不可达）：节点打印 `WARN` 日志列出这些分区并照常启动，除非另一个分区已证实历史丢失。对这样的分区，Sink 不写入任何内容，`subscriptions` 健康检查会在 `failing` 下列出它，直到读取标记成功，且标记与日志一致或并不存在（该分区没有标记）。
   - **仅读方缓存的 `StateViewCache` 类型：** 没有 Sink 为它们写入标记，启动时从不检查。
 
 ### 当检查点领先于日志时 {#when-checkpoints-are-ahead-of-the-log}

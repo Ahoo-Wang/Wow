@@ -54,7 +54,7 @@ Then ask a node for the cluster's live members, on the internal port. Run this i
 ```bash
 kubectl run eshop-ordering-check --rm -i --restart=Never --image=curlimages/curl \
   --labels=wow.ahoo.me/platform=eshop --command -- \
-  curl -s -H "Wow-Service: eshop-ordering-service" http://eshop-ordering-service-cluster:9093/wow/internal/members
+  curl -fsS -H "Wow-Service: eshop-ordering-service" http://eshop-ordering-service-cluster:9093/wow/internal/members
 ```
 
 It answers `200` with each live node, two here: `{"format":1,"service":"eshop-ordering-service","members":[{"node":"…","address":"…:9093"},…]}`. The route needs only `Wow-Service`, and answers `401` without it. `kubectl port-forward` does not reach the internal port: the node binds it to the pod's address alone (`WOW_INTERNAL_HOST=$(POD_IP)`), and a forward connects to the pod's loopback interface.

@@ -53,8 +53,16 @@ FAILED The checkpoint target:order-service is in use: tail on migrate-data-tail-
 ```bash
 kubectl apply -k deploy/migrate-data
 kubectl create -k deploy/migrate-data/check
+```
+
+Every Job first runs the init container `service`, which copies the service's classes (`job/job.yaml`). Right after `kubectl create`, before `migrate-data` starts, `kubectl logs -f` can therefore exit with an error that names `PodInitializing`. Wait for the initialization, then follow the log:
+
+```bash
+kubectl wait --for=condition=Initialized pod -l job-name=migrate-data-check --timeout=5m
 kubectl logs -f job/migrate-data-check
 ```
+
+The wait fails with `no matching resources found` while the Job has no Pod yet, and the container may take a moment more to start after it: run the command that failed again.
 
 `kubectl logs -f` only streams a log. It follows one Pod, so not the Pod of a retry, and it exits `0` once the stream ends, even when the container failed: never take its exit code for the Job's outcome. Wait for the Job, then read how the `migrate-data` container of each of its Pods ended:
 
@@ -88,26 +96,33 @@ kubectl create -k deploy/migrate-data/check
 
 The offline path runs `import`, `compare` and `snapshot` one after the other, once 9.x has stopped writing. Check how each Job ended, as above, before you create the next.
 
-The online path runs `import` while 9.x serves, then the tail until the cut-over, then the final pass:
+The online path runs `import` while 9.x serves, then the tail until the cut-over, then the final pass. Run its three blocks one at a time. Within a block, `&&` stops at the first command that fails. Follow a Job's log from another terminal, as above.
 
-```bash
-kubectl create -k deploy/migrate-data/import
-kubectl logs -f job/migrate-data-import
-kubectl wait --for=condition=complete job/migrate-data-import --timeout=10m
-# Only once the import's Job is complete:
-kubectl apply -k deploy/migrate-data/tail
-# ... the dual run; at the cut-over, once 9.x has stopped writing:
-kubectl delete -k deploy/migrate-data/tail
-kubectl wait --for=delete pod -l app.kubernetes.io/name=migrate-data,app.kubernetes.io/component=tail --timeout=180s
-# Only once the tail's Pod is gone:
-kubectl create -k deploy/migrate-data/import-final
-kubectl logs -f job/migrate-data-import-final
-kubectl wait --for=condition=complete job/migrate-data-import-final --timeout=10m
-```
+1. The first import, while 9.x serves:
+
+   ```bash
+   kubectl create -k deploy/migrate-data/import &&
+     kubectl wait --for=condition=complete job/migrate-data-import --timeout=10m
+   ```
+
+2. The dual run, only once the import's Job is complete:
+
+   ```bash
+   kubectl apply -k deploy/migrate-data/tail
+   ```
+
+3. The cut-over, only once 9.x has stopped writing. The final pass is created only once the tail's Pod is gone:
+
+   ```bash
+   kubectl delete -k deploy/migrate-data/tail &&
+     kubectl wait --for=delete pod -l app.kubernetes.io/name=migrate-data,app.kubernetes.io/component=tail --timeout=180s &&
+     kubectl create -k deploy/migrate-data/import-final &&
+     kubectl wait --for=condition=complete job/migrate-data-import-final --timeout=10m
+   ```
 
 Go on after `import`, and after `import-final`, only when the Job is complete and its container's exit code is `0`: check both as `check` above, under their own Job names, never by the exit code of `kubectl logs -f`.
 
-Deleting the tail stops it after its current pass: the Pod receives `SIGTERM`, has two minutes to end the pass (`terminationGracePeriodSeconds: 120`), and releases the checkpoint's import lease as it ends. `kubectl delete` returns before that, once the Deployment is gone, so wait for the Pod too. An `import --final` that finds the tail still renewing the lease fails with exit code `1`, and its Job is not retried: wait for the tail's Pod to go, delete the Job, and create it again.
+Deleting the tail stops it after its current pass: the Pod receives `SIGTERM`, has two minutes to end the pass (`terminationGracePeriodSeconds: 120`), and releases the checkpoint's import lease as it ends. `kubectl delete` returns before that, once the Deployment is gone, so the block waits for the Pod too. When that wait fails, no final pass was created: run the block again from the wait, as the Deployment is already deleted. An `import --final` that finds the tail still renewing the lease fails with exit code `1`, and its Job is not retried: wait for the tail's Pod to go, delete the Job, and create it again.
 
 Another command, such as `export` for a rollback, is a directory like `check/`, with its arguments in the patch.
 

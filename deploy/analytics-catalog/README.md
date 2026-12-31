@@ -17,12 +17,13 @@ The build writes the values it knows from the service's contract (`generateWowHe
 1. Build the image, from the repository root, with the console in it:
 
    ```bash
+   pnpm install --frozen-lockfile --filter wow-analytics-catalog-console...
    pnpm --filter wow-analytics-catalog-console... build
    ./gradlew :analytics-catalog-server:installDist :analytics-catalog-server:generateWowHelmValues
    docker build -t wow-analytics-catalog-server:local platform/analytics/catalog/server
    ```
 
-   `installDist` copies the built console into the distribution's `ui/`, which the server serves. Without the first command that folder is empty, and the image has no console.
+   `installDist` copies the built console into the distribution's `ui/`, which the server serves. Without the two `pnpm` commands that folder is empty, and the image has no console.
 
    For a local cluster, load the image into it (`kind load docker-image wow-analytics-catalog-server:local`). Otherwise use the released image, which `values.yaml` names, or push yours and set `image` in a values file of your own.
 
