@@ -79,6 +79,10 @@ fun `a withdrawal the balance does not cover is rejected`() = aggregateSpec(mode
 1. **HTTP 命令路由、RFC 9457 业务拒绝响应与内置快照查询：**
 
 ```bash
+curl -X POST localhost:8080/bank/account/alice/open-account \
+  -H 'Content-Type: application/json' -d '{"owner":"Alice"}'
+curl -X POST localhost:8080/bank/account/alice/deposit \
+  -H 'Content-Type: application/json' -d '{"amount":100}'
 curl -X POST localhost:8080/bank/account/alice/withdraw \
   -H 'Content-Type: application/json' -d '{"amount":150}'
 # → 409 Conflict (application/problem+json): "code":"bank.account.insufficient-balance"
