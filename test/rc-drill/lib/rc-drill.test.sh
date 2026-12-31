@@ -454,6 +454,15 @@ quiesce_takes_fewer_partitions_of_topics_alone_and_before_it_adds_them_alone() {
   answers=$evidence/log.json added=$many
   refused "$ordering" quiesce 10.0.0-rc.1 10.0.0
   [ ! -f "$evidence/topics-added" ] || wrong "$what: the topics' step ran before every subscription had caught up"
+
+  local invalid
+  for invalid in 0 -1 abc; do
+    what="CAUGHT_UP_TOPIC_PARTITIONS=$invalid"
+    CAUGHT_UP_TOPIC_PARTITIONS=$invalid
+    answers=$few added=$many
+    refused "CAUGHT_UP_TOPIC_PARTITIONS must be a positive integer, got '$invalid'" quiesce 10.0.0-rc.1 10.0.0
+    refused "invalid topic_partitions: '$invalid'" not_caught_up "eshop-ordering-service eshop-basket-service" "$invalid"
+  done
 }
 
 # Kafka's topics as the case has them in $evidence/topics, <topic> <partitions> a line, and as kafka-topics.sh answers
@@ -624,7 +633,12 @@ a single platform's manifest by its content type~registry_answers $SINGLE $A "\$
 a single platform's manifest by its own type~registry_answers application/json $A "\$(manifest_of $SINGLE linux/amd64 linux/arm64)"~no index of several platforms, but $SINGLE
 a single platform's manifest called an index~registry_answers $INDEX $A "\$(manifest_of $SINGLE linux/amd64 linux/arm64)"~no index of several platforms, but $SINGLE
 a type with more behind it in the body, which has no parameters~registry_answers $INDEX $A "\$(manifest_of "$INDEX;junk" linux/amd64 linux/arm64)"~no index of several platforms, but $INDEX;junk
+a body mediaType of text/plain~changed '.mediaType = "text/plain"'~no index of several platforms, but text/plain
+a body mediaType of false~changed '.mediaType = false'~no index of several platforms, but false
+a body mediaType of null~changed '.mediaType = null'~no index of several platforms, but null
+a body mediaType with a trailing newline~changed '.mediaType += "\n"'~no index of several platforms, but
 a Docker manifest of one platform~registry_answers application/vnd.docker.distribution.manifest.v2+json $A "\$whole"~but application/vnd.docker.distribution.manifest.v2+json
+an index with duplicate amd64 manifests~registry_answers $INDEX $A "\$(manifest_of $INDEX linux/amd64 linux/amd64 linux/arm64)"~not of linux/amd64 and linux/arm64, but of [amd64, amd64, arm64]
 an index without arm64~registry_answers $INDEX $A "\$(manifest_of $INDEX linux/amd64 unknown/unknown)"~not of linux/amd64 and linux/arm64, but of [amd64]
 an index without amd64~registry_answers $INDEX $A "\$(manifest_of $INDEX linux/arm64)"~but of [arm64]
 an index of nothing~registry_answers $INDEX $A "\$(manifest_of $INDEX)"~but of []
@@ -658,6 +672,28 @@ MODES
   what="no digest on any registry"
   manifest() { registry_answers "$INDEX" "" "$whole"; }
   refused "the registries differ for wow-analytics-insights-server: none" artifacts 10.0.0
+  what="two distinct digest headers in the same response, the second matching the others"
+  manifest() {
+    if [[ $1 == ghcr.io/* ]]; then
+      printf 'HTTP/2 200 \r\nContent-Type: %s\r\nDocker-Content-Digest: %s\r\nDocker-Content-Digest: %s\r\n\r\n' \
+        "$INDEX" "$B" "$A" >"$evidence/artifacts/headers.tmp"
+      printf '%s\n' "$whole"
+    else
+      registry_answers "$INDEX" "$A" "$whole"
+    fi
+  }
+  refused "no digest to compare:" artifacts 10.0.0
+  what="a redirect followed by a single valid digest in the final response"
+  manifest() {
+    if [[ $1 == ghcr.io/* ]]; then
+      printf 'HTTP/1.1 302 Found\r\nDocker-Content-Digest: %s\r\n\r\nHTTP/2 200 \r\nContent-Type: %s\r\nDocker-Content-Digest: %s\r\n\r\n' \
+        "$B" "$INDEX" "$A" >"$evidence/artifacts/headers.tmp"
+      printf '%s\n' "$whole"
+    else
+      registry_answers "$INDEX" "$A" "$whole"
+    fi
+  }
+  passes artifacts 10.0.0
 }
 
 artifacts_check_the_images_of_the_release() {

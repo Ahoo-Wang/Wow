@@ -291,7 +291,7 @@ sealed class ViewEndpoints(val base: URI) {
          * is deleted at that version; a read that failed with [detail] when it says neither.
          */
         private fun stateOf(node: JsonNode, detail: String): ViewState {
-            val version = node.get("version")?.takeIf { it.isInt }?.intValue()
+            val version = node.get("version")?.takeIf { it.isInt }?.intValue()?.takeIf { it >= 1 }
             val deleted = node.get("deleted")?.takeUnless { it.isNull }
             val state = node.get("state")?.takeIf { it.isObject }
             return when {

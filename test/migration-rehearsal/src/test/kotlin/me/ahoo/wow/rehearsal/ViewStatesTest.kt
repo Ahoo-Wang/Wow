@@ -147,6 +147,9 @@ class ViewStatesTest {
             """{"aggregateId":"a","version":3,"deleted":true}""",
         )
         val malformed = listOf(
+            """{"aggregateId":"a","version":0,"state":{}}""",
+            """{"aggregateId":"a","version":-1,"state":{}}""",
+            """{"aggregateId":"a","version":0,"deleted":true}""",
             """{"aggregateId":"a","version":"2","state":{}}""",
             """{"aggregateId":"a","version":2.5,"state":{}}""",
             """{"aggregateId":"a","version":null,"state":{}}""",

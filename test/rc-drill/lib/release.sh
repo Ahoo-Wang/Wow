@@ -75,40 +75,54 @@ platform_images() {
   printf '%s\n' "$images"
 }
 
-# A header of the last manifest read, its whole value as the registry gave it; nothing when it has none.
+# A header of the last manifest read, every value of the final response as the registry gave it; nothing when it has none.
 manifest_header() {
   [ -f "$evidence/artifacts/headers.tmp" ] || return 0
   tr -d '\r' <"$evidence/artifacts/headers.tmp" |
-    awk -v name="$1:" 'tolower($1) == name { value = $0; sub(/^[^:]*:[ \t]*/, "", value) } END { print value }'
+    awk -v name="$1:" '
+      /^HTTP\// { count = 0; out = ""; next }
+      tolower($1) == name {
+        value = $0
+        sub(/^[^:]*:[ \t]*/, "", value)
+        out = (count++ ? out "\n" value : value)
+      }
+      END { if (count) print out }'
 }
 
 # Whether the manifest read into the file [json] is an index of linux/amd64 and linux/arm64, and of no other platform
 # of linux, each an image's manifest named by its digest; else why not, in one line. The registry's content type, less
-# the parameters only a header may have, and the manifest's own mediaType each have to name an index, but for a content
-# type that says only that it is JSON or bytes. A manifest neither names a type of is taken by what it holds: a single
-# platform's holds no manifests.
+# the parameters only a header may have, has to name an index, or only say that it is JSON or bytes; a mediaType the
+# manifest body itself declares has to name an index verbatim. A manifest neither names a type of is taken by what it
+# holds: a single platform's holds no manifests.
 index_problem() {
   local json=$1 type
   type=$(manifest_header content-type)
-  for type in "${type%%[; ]*}" "$(jq -r '.mediaType? // empty' "$json" 2>/dev/null)"; do
-    case "$type" in
-      application/vnd.oci.image.index.v1+json | application/vnd.docker.distribution.manifest.list.v2+json) ;;
-      "" | application/json | application/octet-stream | text/plain) ;;
-      *) echo "no index of several platforms, but $type" && return ;;
-    esac
-  done
+  case "${type%%[; ]*}" in
+    application/vnd.oci.image.index.v1+json | application/vnd.docker.distribution.manifest.list.v2+json) ;;
+    "" | application/json | application/octet-stream | text/plain) ;;
+    *) echo "no index of several platforms, but $type" && return ;;
+  esac
   # Slurped, so that an empty body, of which jq says nothing, is refused as well.
-  jq -rs 'if length == 1 then .[0].manifests else null end
-    | if type == "array" then . else error("no manifests") end
-    | map(select(.platform.os == "linux"))
-    | (map(.platform.architecture) | unique) as $architectures
-    | if $architectures != ["amd64", "arm64"]
-      then "not of linux/amd64 and linux/arm64, but of [\($architectures | join(", "))]"
-      else map(select(
-        ((.digest | type) == "string" and (.digest | test("\\Asha256:[0-9a-f]{64}\\z"))
-          and (.mediaType == "application/vnd.oci.image.manifest.v1+json"
-            or .mediaType == "application/vnd.docker.distribution.manifest.v2+json")) | not))
-        | .[:1][] | "its linux/\(.platform.architecture) is no image manifest with a digest: \(del(.platform) | tojson)"
+  jq -rs 'if length == 1 and (.[0] | type) == "object" then .[0] else error("no index") end
+    | if has("mediaType")
+        and (.mediaType != "application/vnd.oci.image.index.v1+json")
+        and (.mediaType != "application/vnd.docker.distribution.manifest.list.v2+json")
+      then "no index of several platforms, but "
+        + (if (.mediaType | type) == "string" and (.mediaType | contains("\n") | not)
+           then .mediaType else (.mediaType | tojson) end)
+      elif (.manifests | type) != "array"
+      then error("no manifests")
+      else .manifests
+        | map(select(.platform.os == "linux"))
+        | (map(.platform.architecture) | sort) as $architectures
+        | if $architectures != ["amd64", "arm64"]
+          then "not of linux/amd64 and linux/arm64, but of [\($architectures | join(", "))]"
+          else map(select(
+            ((.digest | type) == "string" and (.digest | test("\\Asha256:[0-9a-f]{64}\\z"))
+              and (.mediaType == "application/vnd.oci.image.manifest.v1+json"
+                or .mediaType == "application/vnd.docker.distribution.manifest.v2+json")) | not))
+            | .[:1][] | "its linux/\(.platform.architecture) is no image manifest with a digest: \(del(.platform) | tojson)"
+          end
       end' "$json" 2>/dev/null || echo "no index: it lists no manifests"
 }
 
@@ -492,6 +506,10 @@ quiesce() {
 caught_up() {
   local bound=$1 topic_partitions=${2:-$LOG_PARTITIONS}
   local forward deadline services="" entry behind="nothing was read" status=1
+  [[ $topic_partitions =~ ^[1-9][0-9]{0,8}$ ]] ||
+    fail "CAUGHT_UP_TOPIC_PARTITIONS must be a positive integer, got '$topic_partitions'" || return 1
+  [[ $LOG_PARTITIONS =~ ^[1-9][0-9]{0,8}$ ]] ||
+    fail "LOG_PARTITIONS must be a positive integer, got '$LOG_PARTITIONS'" || return 1
   for entry in "${SERVICES[@]}"; do services="$services ${entry%%|*}-service"; done
   "$kubectl" --context "kind-$cluster" -n "$namespace" port-forward service/prometheus 19090:9090 >/dev/null 2>&1 &
   forward=$!
@@ -522,6 +540,8 @@ caught_up() {
 # which must be 0 all the same. A topic's group must report [topic_partitions] partitions, any other the log's.
 not_caught_up() {
   local services=$1 topic_partitions=${2:-$LOG_PARTITIONS} up backlog progress parked
+  [[ $topic_partitions =~ ^[1-9][0-9]{0,8}$ ]] || { echo "invalid topic_partitions: '$topic_partitions'" >&2; return 1; }
+  [[ $LOG_PARTITIONS =~ ^[1-9][0-9]{0,8}$ ]] || { echo "invalid LOG_PARTITIONS: '$LOG_PARTITIONS'" >&2; return 1; }
   up=$(prom_query 'min_over_time(up{job="otel-collector"}[1m])') || return 1
   backlog=$(prom_query 'max_over_time({__name__=~"wow_subscription_backlog(_ratio)?"}[1m])') || return 1
   progress=$(prom_query 'min_over_time({__name__=~"wow_subscription_progress(_ratio)?"}[1m])') || return 1
