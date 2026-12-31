@@ -17,7 +17,9 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.asFlow
 import kotlinx.coroutines.flow.filter
+import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.testTimeSource
@@ -41,6 +43,7 @@ import me.ahoo.wow.spi.log.EventStreamRecord
 import me.ahoo.wow.spi.snapshot.SnapshotRecord
 import me.ahoo.wow.spi.snapshot.SnapshotStore
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.assertThrows
 import java.math.BigDecimal
 import java.time.Instant
 import java.util.concurrent.atomic.AtomicInteger
@@ -470,6 +473,90 @@ class KernelStateReadsTest {
         runCatching { KernelStateReads(registry, emptyMap(), maxReplay = 0) }.exceptionOrNull()
             .assert().isInstanceOf(IllegalArgumentException::class.java)
         KernelStateReads.DEFAULT_MAX_REPLAY.assert().isEqualTo(10_000)
+    }
+
+    @Test
+    fun `waiting for a minimum version fails when the log goes on past a lost version`(): Unit = runBlocking {
+        addItems(3)
+        val v1 = log.read(cart, 1, 1).toList().single()
+        val v3 = log.read(cart, 3, 3).toList().single()
+        for (minVersion in listOf(3, 2)) {
+            var polls = 0
+            val gapped = object : EventLog by log {
+                override fun read(ref: AggregateRef, fromVersion: Int, toVersion: Int): Flow<EventStreamRecord> {
+                    if (ref != cart) return log.read(ref, fromVersion, toVersion)
+                    val visible = if (polls++ == 0) listOf(v1) else listOf(v1, v3)
+                    return visible.filter { it.version in fromVersion..toVersion }.asFlow()
+                }
+            }
+            val reads = KernelStateReads(
+                registry,
+                mapOf(CONTEXT to KernelStateReads.ContextReads(Kernel(gapped), snapshots)),
+                minVersionWait = 500.milliseconds,
+            )
+            val failure = assertThrows<StateHistoryIncompleteException> {
+                reads.latest(cart, minVersion)
+            }
+            failure.message.assert().describedAs("minVersion=$minVersion").contains("version 2 is missing")
+            failure.cause.assert().describedAs("minVersion=$minVersion")
+                .isInstanceOf(NonContiguousHistoryException::class.java)
+        }
+    }
+
+    /**
+     * The version a read that asks for version 2 answers, of a log that holds [first] at the first poll and [later]
+     * from then on, and how often each poll read the log.
+     */
+    private suspend fun polled(
+        first: List<EventStreamRecord>,
+        later: List<EventStreamRecord>,
+        timeSource: TimeSource,
+    ): Pair<Int, List<Int>> {
+        val asked = AtomicInteger()
+        val perPoll = mutableListOf<Int>()
+        val growing = object : EventLog by log {
+            override fun read(ref: AggregateRef, fromVersion: Int, toVersion: Int): Flow<EventStreamRecord> {
+                asked.incrementAndGet()
+                val held = if (perPoll.isEmpty()) first else later
+                return held.filter { it.version in fromVersion..toVersion }.asFlow()
+            }
+        }
+        val counting = object : ReplayGate {
+            override suspend fun <T> replay(ref: AggregateRef, read: suspend () -> T): T {
+                val before = asked.get()
+                return read().also { perPoll += asked.get() - before }
+            }
+        }
+        val reads = KernelStateReads(
+            registry,
+            mapOf(CONTEXT to KernelStateReads.ContextReads(Kernel(growing), snapshots)),
+            counting,
+            minVersionWait = 180.milliseconds,
+            timeSource = timeSource,
+        )
+        return reads.latest(cart, 2)!!.version to perPoll
+    }
+
+    @Test
+    @OptIn(ExperimentalCoroutinesApi::class)
+    fun `waiting for a minimum version answers it once it comes, with one read of the log`(): Unit = runTest {
+        addItems(2)
+        val (v1, v2) = log.read(cart).toList()
+        val (version, perPoll) = polled(listOf(v1), listOf(v1, v2), testTimeSource)
+        version.assert().isEqualTo(2)
+        perPoll.drop(1).assert().containsExactly(1)
+    }
+
+    @Test
+    @OptIn(ExperimentalCoroutinesApi::class)
+    fun `waiting for a minimum version that never comes answers the last state, with one read of the log a poll`():
+        Unit = runTest {
+        addItems(1)
+        val held = log.read(cart).toList()
+        val (version, perPoll) = polled(held, held, testTimeSource)
+        version.assert().isEqualTo(1)
+        // Polled after 50, 100 and 150 ms, and at the end of the wait.
+        perPoll.drop(1).assert().containsExactly(1, 1, 1, 1)
     }
 
     private suspend fun addItems(count: Int, from: Int = 1) {

@@ -13,68 +13,39 @@
 
 package me.ahoo.wow.spi.log
 
-import io.mockk.coEvery
-import io.mockk.every
-import io.mockk.mockk
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.asFlow
+import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
+import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.aggregate.Scope
 import org.junit.jupiter.api.Test
-import org.junit.jupiter.api.assertThrows
 
 class AggregateTailTest {
     private val ref = AggregateType("ctx", "agg").ref("tenant", "a")
-    private val event = EventRecord.of("ctx.agg.Acted", 1, "{}")
-    private val streams = (1..5).map { version ->
-        EventStreamRecord.of(
-            ref,
-            version,
-            "command-$version",
-            "request-$version",
-            "ctx.agg.Act",
-            0L,
-            listOf(event),
-            Scope.NONE
-        )
-    }
-
-    /** A log whose [EventLog.readTail] is the default, over [streams]. */
-    private fun log(streams: List<EventStreamRecord> = this.streams): EventLog = mockk<EventLog>().also { log ->
-        every { log.read(ref, any(), any()) } answers {
-            streams.filter { it.version in secondArg<Int>()..thirdArg<Int>() }.asFlow()
-        }
-        coEvery { log.readTail(any(), any(), any()) } coAnswers { callOriginal() }
-    }
+    private val stream = EventStreamRecord.of(
+        ref,
+        1,
+        "command-1",
+        "request-1",
+        "ctx.agg.Act",
+        0L,
+        listOf(EventRecord.of("ctx.agg.Acted", 1, "{}")),
+        Scope.NONE
+    )
 
     @Test
-    fun `by default the tail and the earlier request keys are two reads, the keys newest first`(): Unit = runBlocking {
-        val tail = log().readTail(ref, 4, 2)
-        tail.streams.assert().isEqualTo(streams.drop(3))
-        tail.earlier.assert().containsExactly(CommittedRequest.of(streams[2]), CommittedRequest.of(streams[1]))
-        log().readTail(ref, 3, 10).earlier.map { it.version }.assert().containsExactly(2, 1)
-        log().readTail(ref, 3, 0).earlier.assert().isEmpty()
-        log().readTail(ref, 1, 3).earlier.assert().isEmpty()
-        assertThrows<IllegalArgumentException> { log().readTail(ref, 0, 1) }
-        assertThrows<IllegalArgumentException> { log().readTail(ref, 1, -1) }
-    }
-
-    @Test
-    fun `by default a tail is a page of streams, full past a version the log lost`(): Unit = runBlocking {
+    fun `a read without a snapshot is a page of streams, full past a version the log lost`(): Unit = runBlocking {
         val lost = 7
         val long = (1..VersionPages.SIZE + 5).filter { it != lost }
-            .map { streams.first().copyWith(version = it, requestId = "request-$it") }
+            .map { stream.copyWith(version = it, requestId = "request-$it") }
         // Cut at a range of versions, the page would be short: the end of the tail, to who reads it.
         val page = long.take(VersionPages.SIZE)
         page.last().version.assert().isEqualTo(VersionPages.SIZE + 1)
-        log(long).readTail(ref, 1, 1).assert().isEqualTo(AggregateTail.of(page, emptyList()))
-        log(long).readWithoutSnapshot(ref)
+        StreamsLog(long).readWithoutSnapshot(ref)
             .assert().isEqualTo(SnapshotTail.of(null, AggregateTail.of(page, emptyList())))
-        log(long).readTail(ref, 6, 1).let { tail ->
-            tail.streams.assert().isEqualTo(long.drop(5))
-            tail.earlier.map { it.version }.assert().containsExactly(5)
-        }
     }
 
     @Test
@@ -84,11 +55,55 @@ class AggregateTailTest {
         key.assert().isNotEqualTo(CommittedRequest.of(3, "request", "ctx.agg.Act"))
         key.hashCode().assert().isEqualTo(CommittedRequest.of(2, "request", "ctx.agg.Act").hashCode())
         key.toString().assert().isEqualTo("CommittedRequest(version=2, requestId=request, commandType=ctx.agg.Act)")
-        val tail = AggregateTail.of(streams.take(1), listOf(key))
-        tail.assert().isEqualTo(AggregateTail.of(streams.take(1), listOf(key)))
-        tail.assert().isNotEqualTo(AggregateTail.of(streams.take(1), emptyList()))
+        val tail = AggregateTail.of(listOf(stream), listOf(key))
+        tail.assert().isEqualTo(AggregateTail.of(listOf(stream), listOf(key)))
+        tail.assert().isNotEqualTo(AggregateTail.of(listOf(stream), emptyList()))
         tail.assert().isNotEqualTo(AggregateTail.of(emptyList(), listOf(key)))
-        tail.hashCode().assert().isEqualTo(AggregateTail.of(streams.take(1), listOf(key)).hashCode())
+        tail.hashCode().assert().isEqualTo(AggregateTail.of(listOf(stream), listOf(key)).hashCode())
         tail.toString().assert().startsWith("AggregateTail(streams=")
+    }
+
+    /** A log that reads [streams], and writes and tails nothing. */
+    private class StreamsLog(private val streams: List<EventStreamRecord>) : EventLog {
+        override val partitions: Int = 1
+
+        override suspend fun append(stream: EventStreamRecord, transport: ByteArray?): AppendOutcome = error("unused")
+
+        override fun read(ref: AggregateRef, fromVersion: Int, toVersion: Int): Flow<EventStreamRecord> =
+            streams.filter { it.ref == ref && it.version in fromVersion..toVersion }.asFlow()
+
+        override suspend fun readTail(ref: AggregateRef, fromVersion: Int, earlier: Int): AggregateTail =
+            error("unused")
+
+        override fun readEntries(ref: AggregateRef, fromVersion: Int, toVersion: Int): Flow<LogEntry> = emptyFlow()
+
+        override suspend fun positionOf(ref: AggregateRef, version: Int): LogPosition? = null
+
+        override suspend fun findByRequestId(
+            type: AggregateType,
+            tenantId: String,
+            requestId: String,
+        ): RequestLookup? = null
+
+        override suspend fun claimCreation(
+            type: AggregateType,
+            tenantId: String,
+            requestId: String,
+            claim: CreationClaim,
+        ): CreationClaim = claim
+
+        override suspend fun voidRequest(ref: AggregateRef, requestId: String): RequestLookup = RequestLookup.Voided
+
+        override fun sharesRequestKey(one: AggregateRef, other: AggregateRef): Boolean = false
+
+        override fun tail(partition: Int, after: Long?): Flow<LogEntry> = emptyFlow()
+
+        override suspend fun head(partition: Int): Long? = null
+
+        override suspend fun frontier(partition: Int): Long = 0L
+
+        override suspend fun appendedElsewhere(cursors: Map<Int, Long>): Set<Int> = emptySet()
+
+        override suspend fun handedOff(partition: Int) = Unit
     }
 }

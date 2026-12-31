@@ -17,8 +17,6 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.take
-import kotlinx.coroutines.flow.toList
 import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.annotation.InternalWowApi
@@ -30,7 +28,7 @@ import me.ahoo.wow.spi.access.AccessWalks
 /**
  * The log of one bounded context: the only place a fact is written.
  *
- * What a backend must implement are the abstract members; [readTail] and [appendAll] are optional optimizations whose
+ * What a backend must implement are the abstract members; [appendAll] and [heads] are optional optimizations whose
  * defaults are correct. It keeps the rules every port of a [Store][me.ahoo.wow.spi.store.Store] keeps, and this
  * contract, checked by the TCK:
  * - unique keys are (`ref`, `version`) and (`tenantId`, `requestId`) within each aggregate type; `ref` includes the
@@ -178,19 +176,12 @@ interface EventLog {
      * with the next one, so the caller finds the gap; cut at a version, it would be short and read as the end.
      *
      * The keys are taken by version alone, whenever they committed; fewer than [earlier] means none is left before
-     * them. By default, two [read]s.
+     * them. They are counted as the streams are, never by a range of versions: past a version the log lost, the next
+     * one before it is taken.
+     *
+     * Every backend implements it, and a log that wraps another forwards the call: it has no default.
      */
-    suspend fun readTail(ref: AggregateRef, fromVersion: Int, earlier: Int): AggregateTail {
-        require(fromVersion >= 1) { "A stream has a version from 1." }
-        require(earlier >= 0) { "At most a non-negative number of earlier requests." }
-        val streams = read(ref, fromVersion).take(VersionPages.SIZE).toList()
-        val keys = if (earlier == 0 || fromVersion == 1) {
-            emptyList()
-        } else {
-            read(ref, maxOf(1, fromVersion - earlier), fromVersion - 1).toList().asReversed().map(CommittedRequest::of)
-        }
-        return AggregateTail(streams, keys)
-    }
+    suspend fun readTail(ref: AggregateRef, fromVersion: Int, earlier: Int): AggregateTail
 
     /**
      * The entries of [ref] with versions in [fromVersion]..[toVersion], in version order, each with its position and

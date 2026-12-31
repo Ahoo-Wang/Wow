@@ -61,10 +61,10 @@ import kotlin.coroutines.CoroutineContext
  *    fresh state with the events, **append** once.
  * 3. A version conflict decides again on the newer state, up to [KernelOptions.maxAttempts]; an unknown append outcome
  *    is settled by reading the version slot, and so is one the log threw from: a throw does not say what was written.
- * 4. A rejection or an unchanged outcome decided on a cached state stands only once the log holds nothing after the
- *    state's version: one read of the next version slot, else the state is reloaded and the command decided again
- *    (not counted as an attempt). Another node of the service may have appended, and only an
- *    append meets the version-unique key.
+ * 4. A rejection or an unchanged outcome decided on a cached state stands only once one read of the log, from the next
+ *    version on, finds nothing. If it finds the next version, the state is reloaded and the command decided again (not
+ *    counted as an attempt); if it finds a later one, the command fails, its aggregate's history being incomplete.
+ *    Another node of the service may have appended, and only an append meets the version-unique key.
  *
  * An attempt whose events are surely not appended (rejected, conflicting, failing before its append, or one the log
  * said it did not append) runs the compensations its decide functions registered ([DecideScope.onAppendFailure]); a

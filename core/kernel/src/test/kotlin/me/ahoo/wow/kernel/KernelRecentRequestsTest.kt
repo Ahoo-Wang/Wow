@@ -355,7 +355,7 @@ class KernelRecentRequestsTest {
         log.reset()
         kernel.execute(cartModel, command(ClearCart("x"))).assert().isEqualTo(CommandOutcome.Unchanged(1))
         log.lookups.assert().isEqualTo(1)
-        log.reads.assert().containsExactly(2..2)
+        log.reads.assert().containsExactly(2..Int.MAX_VALUE)
         kernel.execute(
             cartModel,
             command(CreateCart("ahoo"))
