@@ -13,7 +13,10 @@
 
 package me.ahoo.wow.migrate
 
-/** The 9.x store of [source] written in memory, keyed as 9.x keys streams: by instance id and version. */
+/**
+ * The 9.x store of [source] written in memory, keyed as 9.x keys streams: by instance id and version, in the collection
+ * of the aggregate's name, which the aggregates of that name in every context share.
+ */
 internal class InMemoryNineXEventTarget(private val source: InMemoryNineXEventSource) : NineXEventTarget {
     /** The streams written, in order. */
     val written = mutableListOf<NineXStream>()
@@ -33,22 +36,31 @@ internal class InMemoryNineXEventTarget(private val source: InMemoryNineXEventSo
             ).flatMap { source.streams(aggregate, it, 1, Int.MAX_VALUE) }
         }.orEmpty()
 
+    /** The streams of the collection [aggregate]'s are in: those of every context's aggregate of its name. */
+    private fun collectionOf(aggregate: NineXAggregate): List<NineXStream> =
+        source.inventory().map { it.aggregate }.filter { it.name == aggregate.name }.flatMap(::held)
+
+    private fun keyOf(stream: NineXStream) = NineXStreamKey(stream.aggregateId.id, stream.version)
+
     override fun stored(
         aggregate: NineXAggregate,
         keys: Collection<NineXStreamKey>,
-    ): Map<NineXStreamKey, NineXStoredStream> = held(aggregate)
-        .associateBy { NineXStreamKey(it.aggregateId.id, it.version) }
+    ): Map<NineXStreamKey, NineXStoredStream> = collectionOf(aggregate)
+        .associateBy(::keyOf)
         .filterKeys { it in keys }
-        .mapValues { NineXStoredStream(it.value.aggregateId.tenantId, it.value.commandId) }
+        .mapValues { (_, stream) ->
+            NineXStoredStream(stream.aggregateId.tenantId, stream.commandId, stream.aggregate.context)
+        }
 
+    /** Writes each of [streams] whose key is free, one after another: of two of one key, the first alone. */
     override fun insert(aggregate: NineXAggregate, streams: List<NineXStream>): Set<NineXStreamKey> {
-        val keys = held(aggregate).map { NineXStreamKey(it.aggregateId.id, it.version) }.toSet()
-        val (duplicates, fresh) = streams.partition { NineXStreamKey(it.aggregateId.id, it.version) in keys }
+        val taken = collectionOf(aggregate).mapTo(HashSet(), ::keyOf)
+        val (fresh, duplicates) = streams.partition { taken.add(keyOf(it)) }
         fresh.forEach {
             source.add(it)
             written += it
         }
-        return duplicates.map { NineXStreamKey(it.aggregateId.id, it.version) }.toSet()
+        return duplicates.map(::keyOf).toSet()
     }
 
     override fun revisionsOf(aggregate: NineXAggregate, name: String): List<String> {

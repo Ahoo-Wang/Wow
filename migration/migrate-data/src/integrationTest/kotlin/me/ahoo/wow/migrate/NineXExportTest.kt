@@ -22,6 +22,7 @@ import me.ahoo.test.asserts.assert
 import me.ahoo.wow.migrate.example.NineXExample
 import me.ahoo.wow.mongo.log.MongoEventLog
 import me.ahoo.wow.spi.json.WowJson
+import me.ahoo.wow.spi.log.AppendOutcome
 import me.ahoo.wow.spi.log.EventRecord
 import me.ahoo.wow.spi.log.EventStreamRecord
 import me.ahoo.wow.tck.containers.WowContainers
@@ -134,6 +135,37 @@ class NineXExportTest {
     }
 
     @Test
+    fun `two tenants V10 gave one id refuse the export before anything is written to the 9x store`(): Unit = runBlocking {
+        val config = config().toString()
+        run("import", "--config", config).assert().describedAs(printed).isEqualTo(MigrateData.OK)
+        val cart = NineXExample.stream("cart-stream-v1.json")
+        val first = converter.convert(cart)
+        listOf("tenant-a", "tenant-b", "tenant-c").forEach { tenant ->
+            log.append(
+                first.copyWith(ref = first.ref.type.ref(tenant, "shared-cart"), commandId = tenant, requestId = tenant),
+            ).assert().isInstanceOf(AppendOutcome.Committed::class.java)
+        }
+        // A stream that could go back alone stays too: the export writes all of them or none.
+        log.append(
+            converter.convert(NineXExample.stream("order-stream-v4.json")).copyWith(
+                version = 5,
+                commandId = "v10-receive",
+                requestId = "v10-receive",
+                events = listOf(EventRecord("example.order.OrderReceived", 1, "{}")),
+            ),
+        )
+        val target = MongoNineXEventTarget(nineX)
+        listOf(arrayOf("--dry-run"), emptyArray<String>()).forEach { options ->
+            output.reset()
+            run("export", "--config", config, *options).assert().describedAs(printed).isEqualTo(MigrateData.FAILED)
+            printed.assert().contains("/shared-cart v1 are both V10's", "CONFLICT 3 streams in all", "Export refused")
+            target.stored(cart.aggregate, listOf(NineXStreamKey("shared-cart", 1))).assert().isEmpty()
+            target.count(cart.aggregate, emptySet()).assert().isEqualTo(4)
+            target.count(NineXAggregate("example-service", "order"), emptySet()).assert().isEqualTo(4)
+        }
+    }
+
+    @Test
     fun `the 9x target reports the streams it already holds and leaves them`() {
         // A store 9.x never started on: its schema initializer creates the index.
         val bare = NineXMongoStore.example().also {
@@ -155,7 +187,9 @@ class NineXExportTest {
         val key = NineXStreamKey(order.aggregateId.id, order.version)
         target.insert(order.aggregate, listOf(order.copy(id = "another"))).assert().containsExactly(key)
         target.stored(order.aggregate, listOf(key, NineXStreamKey("none", 1)))
-            .assert().isEqualTo(mapOf(key to NineXStoredStream(order.aggregateId.tenantId, order.commandId)))
+            .assert().isEqualTo(
+                mapOf(key to NineXStoredStream(order.aggregateId.tenantId, order.commandId, order.aggregate.context)),
+            )
         target.stored(order.aggregate, emptyList()).assert().isEmpty()
         target.insert(order.aggregate, emptyList()).assert().isEmpty()
         target.revisionsOf(order.aggregate, "order_created").assert().containsExactly(NineXStream.DEFAULT_REVISION)
@@ -223,16 +257,25 @@ class NineXExportTest {
             Document(base).append("_id", "s-oid-cmd").append("aggregateId", "oid-cmd").append("commandId", oid),
         )
         target.stored(order, listOf(NineXStreamKey("oid-cmd", 1)))
-            .assert().isEqualTo(mapOf(NineXStreamKey("oid-cmd", 1) to NineXStoredStream("(0)", oid.toHexString())))
+            .assert().isEqualTo(
+                mapOf(NineXStreamKey("oid-cmd", 1) to NineXStoredStream("(0)", oid.toHexString(), order.context)),
+            )
 
         collection.insertOne(
             Document(base).append("_id", "s-absent").append("aggregateId", "absent-fields").apply {
                 remove("tenantId")
                 remove("commandId")
+                remove("contextName")
             },
         )
         target.stored(order, listOf(NineXStreamKey("absent-fields", 1)))
-            .assert().isEqualTo(mapOf(NineXStreamKey("absent-fields", 1) to NineXStoredStream("", "")))
+            .assert().isEqualTo(mapOf(NineXStreamKey("absent-fields", 1) to NineXStoredStream("", "", context = null)))
+
+        // One of another context's aggregate of the name is in the way of this one's, and says so.
+        collection.insertOne(
+            Document(base).append("_id", "s-context").append("aggregateId", "context").append("contextName", "other"),
+        )
+        target.stored(order, listOf(NineXStreamKey("context", 1))).values.single().context.assert().isEqualTo("other")
 
         collection.insertOne(
             Document(base).append("_id", "s-bad-tenant").append("aggregateId", "bad-tenant").append("tenantId", 7),

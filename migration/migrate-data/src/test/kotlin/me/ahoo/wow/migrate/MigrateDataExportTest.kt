@@ -66,6 +66,65 @@ internal class MigrateDataExportTest : MigrateDataFixtures() {
         run("export", "--config", config, "--snapshots").assert().isEqualTo(MigrateData.USAGE_ERROR)
     }
 
+    /** Runs the export of [config], dry and then for real: each fails for good, printing [says], and writes nothing. */
+    private suspend fun refused(config: String, vararg says: String) {
+        listOf(arrayOf("--dry-run"), emptyArray<String>()).forEach { options ->
+            output.reset()
+            run("export", "--config", config, *options).assert().describedAs(printed).isEqualTo(MigrateData.FAILED)
+            printed.assert().contains(
+                *says
+            ).contains("Export refused").doesNotContain("Dry run done", "exported to 9.x")
+            exportTarget.written.assert().isEmpty()
+            FileCheckpointRepository(directory.resolve("migrate-data.checkpoint.json")).load()
+                .exportOf(NineXExample.CONTEXT).assert().isNull()
+        }
+    }
+
+    @Test
+    fun `an event with a field of a renamed 9x field's name refuses the export, dry or not`(): Unit = runBlocking {
+        val renaming = NineXExample.MAP_TEXT.replace(
+            "{ \"from\": \"order_paid\", \"to\": \"OrderPaid\" }",
+            "{ \"from\": \"order_paid\", \"to\": \"OrderPaid\", \"fields\": { \"oldAmount\": \"amount\" } }",
+        )
+        renaming.assert().contains("oldAmount")
+        val config = config(renaming).toString()
+        run("import", "--config", config).assert().describedAs(printed).isEqualTo(MigrateData.OK)
+        val paid = EventRecord("example.order.OrderPaid", 1, """{"amount":100,"oldAmount":"private-text"}""")
+        log.append(
+            StreamConverter(NineXExample.plan).convert(NineXExample.stream("order-stream-v4.json")).copyWith(
+                version = 5,
+                commandId = "v10-pay",
+                requestId = "v10-pay",
+                events = listOf(paid),
+            ),
+        )
+        refused(
+            config,
+            "REFUSED the V10 event example.order.OrderPaid@1 of example.order holds the field oldAmount, but 9.x's " +
+                "oldAmount is its field amount in the map (1 streams",
+            "VERDICT example: no rollback by export: the window closed at",
+        )
+        printed.assert().doesNotContain("private-text")
+    }
+
+    @Test
+    fun `an id V10 gave an instance in each of two tenants refuses the export, dry or not`(): Unit = runBlocking {
+        val config = config().toString()
+        run("import", "--config", config).assert().describedAs(printed).isEqualTo(MigrateData.OK)
+        val first = StreamConverter(NineXExample.plan).convert(NineXExample.stream("cart-stream-v1.json"))
+        listOf("tenant-a", "tenant-b").forEach { tenant ->
+            val ref = first.ref.type.ref(tenant, "shared-cart")
+            log.append(first.copyWith(ref = ref, commandId = tenant, requestId = tenant))
+        }
+        refused(
+            config,
+            "CONFLICT example.cart/tenant-",
+            "/shared-cart v1 are both V10's",
+            "CONFLICT 2 streams in all",
+            "VERDICT example: no rollback by export: 9.x keeps one instance of an aggregate name and id",
+        )
+    }
+
     @Test
     fun `a dry-run export reads the checkpoints kept in the target, and takes no lease`(): Unit = runBlocking {
         val config = config(checkpoint = "target:example").toString()

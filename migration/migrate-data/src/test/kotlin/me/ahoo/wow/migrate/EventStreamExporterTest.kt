@@ -414,4 +414,232 @@ class EventStreamExporterTest {
         scanning.isCompleted.assert().isFalse()
         scanning.cancelAndJoin()
     }
+
+    @Test
+    fun `a scan should refuse two tenants that share an aggregate id across different partitions`(): Unit = runTest {
+        val first = converter.convert(NineXExample.stream("cart-stream-v1.json"))
+        val tenantA = "tenant-a"
+        val refA = cartType.ref(tenantA, "shared-cart")
+        val committedA = log.append(first.copyWith(ref = refA, commandId = "cmd-a", requestId = "req-a"))
+            as AppendOutcome.Committed
+        val probe = InMemoryEventLog(log.partitions)
+        val tenantB = (1..100).map { "tenant-b-$it" }.first { candidate ->
+            val probeCommitted = probe.append(
+                first.copyWith(
+                    ref = cartType.ref(candidate, "shared-cart"),
+                    commandId = "p-$candidate",
+                    requestId = "p-$candidate"
+                ),
+            ) as AppendOutcome.Committed
+            probeCommitted.position.partition != committedA.position.partition
+        }
+        val refB = cartType.ref(tenantB, "shared-cart")
+        val committedB = log.append(first.copyWith(ref = refB, commandId = "cmd-b", requestId = "req-b"))
+            as AppendOutcome.Committed
+        committedA.position.partition.assert().isNotEqualTo(committedB.position.partition)
+
+        val scan = exporter().scan(NineXExample.CONTEXT)
+        scan.passed.assert().isFalse()
+        scan.conflicts.single().assert().contains("shared-cart")
+    }
+
+    /** Appends to [log] the stream [template] made V10's own at the order [id] of [tenant], at [version]. */
+    private suspend fun wrote(
+        id: String,
+        tenant: String,
+        version: Int = 1,
+        template: EventStreamRecord = received,
+        log: EventLog = this.log,
+    ) {
+        val request = "$tenant-$id-$version"
+        val ref = template.ref.type.ref(tenant, id)
+        log.append(template.copyWith(ref = ref, version = version, commandId = request, requestId = request))
+            .assert().isInstanceOf(AppendOutcome.Committed::class.java)
+    }
+
+    private val sharedIdsVerdict = "VERDICT example: no rollback by export: 9.x keeps one instance of an aggregate name " +
+        "and id, whatever its tenant or context, and V10 wrote others"
+
+    @Test
+    fun `streams of two tenants at one id should refuse the export, both counted and named once`(): Unit = runTest {
+        wrote("shared-order", "tenant-a")
+        wrote("shared-order", "tenant-b")
+        wrote("shared-order", "tenant-b", version = 2)
+        val scan = exporter().scan(NineXExample.CONTEXT)
+        scan.missing.assert().isEqualTo(3)
+        scan.problems.assert().isEmpty()
+        scan.conflicted.assert().isEqualTo(2)
+        scan.conflicts.single().assert().contains(
+            "example.order/tenant-a/shared-order v1",
+            "example.order/tenant-b/shared-order v1",
+            "9.x keeps one stream of an aggregate name, id and version",
+        )
+        scan.verdict.assert().isEqualTo(sharedIdsVerdict)
+        scan.render().assert().contains("CONFLICT 2 streams in all")
+        assertThrows<IllegalStateException> { exporter().export(scan) }
+        target.written.assert().isEmpty()
+        checkpoints.load().exportOf(NineXExample.CONTEXT).assert().isNull()
+    }
+
+    @Test
+    fun `aggregates of one name in two contexts should refuse the export of each at an id they share`(): Unit = runTest {
+        val otherOrder = AggregateType("other", "order")
+        val map = NineXExample.map.let { map ->
+            val mapping = map.aggregates.first { it.source() == order }
+            map.copy(aggregates = map.aggregates + mapping.copy(from = "other-service.order", to = "$otherOrder"))
+        }
+        val otherLog = InMemoryEventLog(4)
+        val template = received.copyWith(
+            ref = otherOrder.ref("(0)", "template"),
+            events = listOf(EventRecord("other.order.OrderReceived", 1, "{}")),
+        )
+        wrote("shared-order", "(0)")
+        wrote("shared-order", "(0)", template = template, log = otherLog)
+        wrote("other-order", "(0)", template = template, log = otherLog)
+        val exporter = EventStreamExporter(
+            MigrationPlan(map, NineXExample.manifest),
+            { context -> if (context == "other") otherLog else log },
+            target,
+            checkpoints,
+        )
+        val scans = exporter.scan(listOf(NineXExample.CONTEXT, "other"))
+        scans.map { it.context }.assert().containsExactly(NineXExample.CONTEXT, "other")
+        scans.map { it.missing }.assert().containsExactly(1L, 2L)
+        scans.forEach { scan ->
+            scan.passed.assert().isFalse()
+            scan.sharedIds.assert().isTrue()
+            scan.conflicted.assert().isEqualTo(1)
+            scan.conflicts.single().assert()
+                .contains("example.order/(0)/shared-order v1", "other.order/(0)/shared-order v1")
+            scan.render().assert().doesNotContain("streams in all")
+        }
+        // Each line begins with the context's own stream; one context alone shares its id with none.
+        scans.map {
+            it.conflicts.single().substringBefore(
+                "/"
+            )
+        }.assert().containsExactly("example.order", "other.order")
+        exporter.scan("other").passed.assert().isTrue()
+    }
+
+    @Test
+    fun `an id 9x holds in another tenant or context, or that the map excludes, should be a shared one`(): Unit = runTest {
+        val cartId = NineXExample.CART_ID
+        val firstCart = converter.convert(NineXExample.stream("cart-stream-v1.json"))
+        wrote(cartId, "tenant-b", template = firstCart)
+        exporter().scan(NineXExample.CONTEXT).also { scan ->
+            scan.missing.assert().isEqualTo(0)
+            scan.conflicts.single().assert()
+                .contains(
+                    "example.cart/tenant-b/$cartId v1 is command tenant-b-$cartId-1 in V10",
+                    "of tenant (0) in 9.x"
+                )
+            scan.passed.assert().isFalse()
+            scan.verdict.assert().isEqualTo(sharedIdsVerdict)
+        }
+
+        // Another context's stream at the key is never V10's own, even one of the same tenant and command.
+        val inContext = InMemoryNineXEventSource(NineXExample.streams())
+        inContext.add(
+            NineXExample.stream("order-stream-v1.json").let {
+                it.copy(
+                    id = "other",
+                    aggregate = NineXAggregate("other-service", "order"),
+                    aggregateId = it.aggregateId.copy(id = "context-order"),
+                    commandId = "(0)-context-order-1",
+                )
+            },
+        )
+        val v10 = InMemoryEventLog(4)
+        wrote("context-order", "(0)", log = v10)
+        EventStreamExporter(NineXExample.plan, { v10 }, InMemoryNineXEventTarget(inContext), checkpoints)
+            .scan(NineXExample.CONTEXT).also { scan ->
+                scan.conflicts.single().assert().contains("of tenant (0), of the context other-service in 9.x")
+                scan.verdict.assert().isEqualTo(sharedIdsVerdict)
+            }
+
+        // 9.x kept an excluded instance from before the cut-over, so nothing says it was written after it.
+        val orderId = NineXExample.stream("order-stream-v1.json").aggregateId.id
+        val fresh = InMemoryEventLog(4)
+        wrote(orderId, "(0)", log = fresh)
+        EventStreamExporter(NineXExample.planExcluding(orderId), { fresh }, target, checkpoints)
+            .scan(NineXExample.CONTEXT).also { scan ->
+                scan.conflicts.single().assert().contains("of tenant (0), of an instance the map excludes in 9.x")
+                scan.verdict.assert().isEqualTo(sharedIdsVerdict)
+            }
+    }
+
+    @Test
+    fun `many shared ids should be counted whole and named up to a limit, the same in memory and spilled`(): Unit = runTest {
+        val template = received
+        val v10 = InMemoryEventLog(4)
+        listOf("tenant-a", "tenant-b").forEach { tenant ->
+            (1..50).forEach { id -> (1..30).forEach { wrote("order-$id", tenant, it, template, v10) } }
+        }
+        val scans = listOf(
+            ExportOptions(concurrency = 1) to { PendingStreamKeys() },
+            ExportOptions(pageSize = 7) to { PendingStreamKeys(maxInMemory = 4) },
+        ).map { (options, keys) ->
+            EventStreamExporter(NineXExample.plan, { v10 }, target, checkpoints, options, keys = keys)
+                .scan(NineXExample.CONTEXT)
+        }
+        scans.forEach { scan ->
+            scan.conflicted.assert().isEqualTo(3_000)
+            scan.conflicts.size.assert().isEqualTo(MappingCheck.LISTED)
+            // One line an id, not one a version.
+            scan.conflicts.map { it.substringBefore(" ").substringAfterLast("/") }.distinct().size.assert()
+                .isEqualTo(MappingCheck.LISTED)
+            scan.render().assert().contains("CONFLICT 3000 streams in all")
+        }
+        scans.first().assert().isEqualTo(scans.last())
+    }
+
+    @Test
+    fun `many streams 9x holds otherwise should be counted whole and named up to a limit`(): Unit = runTest {
+        val template = received
+        val first = NineXExample.stream("order-stream-v1.json")
+        (10..34).forEach { number ->
+            wrote("order-$number", "(0)", template = template)
+            nineX.add(
+                first.copy(
+                    id = "9x-$number",
+                    aggregateId = first.aggregateId.copy(id = "order-$number"),
+                    commandId = "9x-$number",
+                ),
+            )
+        }
+        val scans = listOf(ExportOptions(concurrency = 1), ExportOptions(pageSize = 1)).map { options ->
+            exporter(options).scan(NineXExample.CONTEXT)
+        }
+        scans.forEach { scan ->
+            scan.conflicted.assert().isEqualTo(25)
+            scan.conflicts.map { it.substringBefore(" ") }.assert()
+                .isEqualTo((10..29).map { "example.order/(0)/order-$it" })
+            scan.render().assert().contains("CONFLICT 25 streams in all")
+            scan.verdict.assert().isEqualTo(
+                "VERDICT example: no rollback by export: 9.x was written after the cut-over"
+            )
+        }
+    }
+
+    @Test
+    fun `an id of two aggregate names, and the versions of one instance, should go back, scanned again or not`(): Unit = runTest {
+        val firstCart = converter.convert(NineXExample.stream("cart-stream-v1.json"))
+        wrote("same-id", "tenant-a")
+        wrote("same-id", "tenant-a", version = 2)
+        wrote("same-id", "tenant-b", template = firstCart)
+        val exporter = EventStreamExporter(
+            NineXExample.plan,
+            { log },
+            target,
+            checkpoints,
+            keys = { PendingStreamKeys(maxInMemory = 1) },
+        )
+        val scan = exporter.scan(NineXExample.CONTEXT)
+        scan.passed.assert().isTrue()
+        scan.missing.assert().isEqualTo(3)
+        exporter.scan(NineXExample.CONTEXT).assert().isEqualTo(scan)
+        exporter.export(scan).exported.assert().isEqualTo(3)
+        exporter.verify(scan).all { it.passed }.assert().isTrue()
+    }
 }

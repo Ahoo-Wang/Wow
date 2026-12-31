@@ -150,6 +150,9 @@ V10 产生写入后若想通过 `export` 回退，V10 写下的每条流都必�
 - **超出 BSON `Decimal128` 精确范围的小数**（超过 34 位有效数字或指数超出 `[-6176, 6111]`）：V10 JSON / PostgreSQL 可无损保存，而 9.x MongoDB `Decimal128` 无法精确表示。
 - **聚合流中写入的 `wow.schedule.ScheduleSet` / `ScheduleCancelled`**（检查 Manifest 中该聚合的 `schedules`；`@OnSchedule` 任务的 `<context>.schedule` 留在 V10，不阻断 `export`）。
 - **未映射的删除或恢复事件：** 若 9.x 历史上从未产生过删除/恢复，`draft-map` 不会自动生成映射，务必在导入前手动映射 `default_aggregate_deleted` 与 `default_aggregate_recovered`（`check` 对此仅报警告）。
+- **与映射中已改名的 9.x 字段同名的字段：** 映射写了 `"fields": { "oldAmount": "amount" }`，V10 事件又自带一个 `oldAmount` 字段，写回时就会覆盖由 `amount` 还原出来的那个。标了 `"tags": true` 的事件上，会还原成 `tags` 的字段也是如此。
+- **缺少映射所组合的生命周期事件的领域事件**（`"lifecycle"`）：9.x 会读出 V10 并未提交的删除、恢复或转移。
+- **两个租户或上下文的实例用了同一个 ID：** 9.x 对每个聚合名、ID 与版本只存一条流，不分租户与上下文，而 V10 分开存。9.x 里已被别处占用的 ID、映射排除掉的 ID 也算在内。重点核查以用户 ID 或其他固定名称作 ID 的聚合。
 
 要么接受从首条此类写入起切换即不可逆，要么将这些升版或新类型延后至回退窗口关闭后的下一版本发布。同时核查所有预留键命名空间：V10 仅存储键的[摘要](../guide/unique-keys#what-is-stored-of-a-key)，务必确认哪个事件或状态字段保存了键原文——无处取回原文的键在回退时无法还给 9.x。
 

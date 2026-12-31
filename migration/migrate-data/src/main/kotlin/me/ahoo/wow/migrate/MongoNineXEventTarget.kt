@@ -62,8 +62,12 @@ internal class MongoNineXEventTarget(database: MongoDatabase) : NineXEventTarget
             keys.map { Filters.and(Filters.eq(AGGREGATE_ID, it.aggregateId), Filters.eq(VERSION, it.version)) }
         )
         return collectionOf(aggregate).find(filter)
-            .projection(Document(AGGREGATE_ID, 1).append(VERSION, 1).append(TENANT_ID, 1).append(COMMAND_ID, 1))
-            .associate(::storedOf)
+            .projection(
+                Document(AGGREGATE_ID, 1).append(VERSION, 1).append(TENANT_ID, 1).append(COMMAND_ID, 1)
+                    .append(CONTEXT_NAME, 1),
+            )
+            .cursor()
+            .use { cursor -> cursor.asSequence().associate(::storedOf) }
     }
 
     private fun storedOf(document: Document): Pair<NineXStreamKey, NineXStoredStream> {
@@ -75,7 +79,8 @@ internal class MongoNineXEventTarget(database: MongoDatabase) : NineXEventTarget
         val version = node.requiredInt(VERSION, subject)
         val tenantId = node.optionalText(TENANT_ID, subject).orEmpty()
         val commandId = node.optionalText(COMMAND_ID, subject).orEmpty()
-        return NineXStreamKey(aggregateId, version) to NineXStoredStream(tenantId, commandId)
+        val context = node.optionalText(CONTEXT_NAME, subject)
+        return NineXStreamKey(aggregateId, version) to NineXStoredStream(tenantId, commandId, context)
     }
 
     override fun insert(aggregate: NineXAggregate, streams: List<NineXStream>): Set<NineXStreamKey> {

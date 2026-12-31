@@ -150,6 +150,9 @@ Rolling back via `export` after V10 writes requires every V10-written stream to 
 - **Decimals exceeding BSON `Decimal128` precision** (>34 significant digits or exponent outside `[-6176, 6111]`), which V10 JSON / PostgreSQL stores losslessly while 9.x MongoDB `Decimal128` cannot.
 - **`wow.schedule.ScheduleSet` / `ScheduleCancelled` in an aggregate's stream** (check Manifest `schedules`; `<context>.schedule` for `@OnSchedule` jobs stays in V10 and does not block `export`).
 - **Unmapped deletions or restores** omitted by `draft-map` because 9.x never stored them (map `default_aggregate_deleted` and `default_aggregate_recovered` before import; `check` only warns).
+- **A field named as a 9.x field the map renames:** with `"fields": { "oldAmount": "amount" }`, a V10 event that has a field `oldAmount` of its own would overwrite the one `amount` goes back to. On the event mapped with `"tags": true`, so would a field that goes back as `tags`.
+- **A domain event without the lifecycle event its mapping composes with it** (`"lifecycle"`): 9.x would read the deletion, restore, or transfer V10 did not commit.
+- **One id for instances in two tenants or contexts:** 9.x keeps one stream per aggregate name, id, and version, whatever the tenant or context, while V10 keeps them apart. This includes an id 9.x already holds elsewhere, or one the map excludes. Aggregates whose id is a user's or another fixed name are the ones to check.
 
 Either accept a one-way cut-over from the first such write, or defer those schema upgrades/types until after the rollback window closes. Also check every reserved key namespace: because V10 stores only key [digests](../guide/unique-keys#what-is-stored-of-a-key), verify which event or state field carries the raw key text—keys without recoverable text cannot be restored to 9.x on rollback.
 

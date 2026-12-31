@@ -344,4 +344,187 @@ class StreamReverterTest {
             NineXBson.bsonOf(WowJson.mapper.readTree(outOfRange))
         }.message.assert().contains("Cannot write value as BSON Decimal128")
     }
+
+    @Test
+    fun `a V10 event carrying a renamed 9x field name should be refused on rollback`() {
+        val renamedMap = NineXExample.map.order {
+            copy(
+                events = events.map { event ->
+                    if (event.from == "order_paid") {
+                        event.copy(fields = mapOf("oldAmount" to "amount"))
+                    } else {
+                        event
+                    }
+                },
+            )
+        }
+        val colliding = paid.copyWith(
+            events = listOf(
+                EventRecord("example.order.OrderPaid", 1, """{"amount":100,"oldAmount":20}"""),
+            ),
+        )
+        reverter(renamedMap).problemsOf(colliding).single().assert().contains("oldAmount", "amount")
+        assertThrows<MigrationException> { reverter(renamedMap).revert(colliding) }
+            .message.assert().contains("oldAmount", "amount")
+    }
+
+    /** The example's map, its `order_paid` renaming [fields]. */
+    private fun renaming(vararg fields: Pair<String, String>): MigrationMap = NineXExample.map.order {
+        copy(events = events.map { if (it.from == "order_paid") it.copy(fields = mapOf(*fields)) else it })
+    }
+
+    /** The example's map with 9.x's tags event, its tag key `region` written as [attribute] and its [fields] renamed. */
+    private fun tagging(vararg fields: Pair<String, String>, attribute: String = "region"): MigrationMap =
+        NineXExample.map.order {
+            copy(
+                tags = listOf(TagMapping("region", attribute)),
+                events = events +
+                    EventMapping(MapDrafter.TAGS_EVENT, to = "OrderTagged", tags = true, fields = mapOf(*fields)),
+            )
+        }
+
+    /** A stream of one V10 event [name] holding [body]. */
+    private fun holding(name: String, body: String) =
+        paid.copyWith(events = listOf(EventRecord("example.order.$name", 1, body)))
+
+    /** The refusal of the field [field] of the event [name], as 9.x's field of that name is its field [renamed]. */
+    private fun renamedProblem(name: String, field: String, renamed: String): String =
+        "the V10 event example.order.$name@1 of example.order holds the field $field, but 9.x's $field is its field " +
+            "$renamed in the map"
+
+    @Test
+    fun `a field that bears the 9x name of a renamed one should be refused in any order, and its value never named`() {
+        val rename = renaming("oldAmount" to "amount")
+        val chain = renaming("a" to "b", "b" to "c")
+        val cases = listOf(
+            Triple(rename, """{"amount":100,"oldAmount":"private-text"}""", "oldAmount" to "amount"),
+            Triple(rename, """{"oldAmount":"private-text","amount":100}""", "oldAmount" to "amount"),
+            Triple(rename, """{"oldAmount":"private-text"}""", "oldAmount" to "amount"),
+            Triple(rename, """{"oldAmount":null}""", "oldAmount" to "amount"),
+            Triple(chain, """{"a":1,"b":2}""", "a" to "b"),
+            Triple(chain, """{"c":3,"b":2,"a":"private-text"}""", "a" to "b"),
+        )
+        cases.forEach { (map, body, refused) ->
+            val record = holding("OrderPaid", body)
+            val (field, renamed) = refused
+            reverter(map).problemsOf(record).assert().describedAs(body)
+                .containsExactly(renamedProblem("OrderPaid", field, renamed))
+            assertThrows<MigrationException> { reverter(map).revert(record) }
+                .message.assert().contains(field).doesNotContain("private-text")
+        }
+    }
+
+    @Test
+    fun `chained, swapped and unchanged names should go back one to one and convert into the same event`() {
+        val cases = listOf(
+            Triple(renaming("oldAmount" to "amount"), """{"amount":1,"note":"n"}""", """{"oldAmount":1,"note":"n"}"""),
+            Triple(renaming("a" to "b", "b" to "c"), """{"b":1,"c":2}""", """{"a":1,"b":2}"""),
+            Triple(renaming("a" to "b", "b" to "a"), """{"a":1,"b":2}""", """{"b":1,"a":2}"""),
+            Triple(renaming("x" to "x"), """{"x":1,"y":2}""", """{"x":1,"y":2}"""),
+        )
+        cases.forEach { (map, body, nineX) ->
+            val record = holding("OrderPaid", body)
+            reverter(map).problemsOf(record).assert().describedAs(body).isEmpty()
+            val back = reverter(map).revert(record)
+            back.events.single().body.toString().assert().isEqualTo(nineX)
+            StreamConverter(
+                plan(map)
+            ) { NineXExample.IMPORTED_AT }.convert(back).events.assert().isEqualTo(record.events)
+        }
+    }
+
+    @Test
+    fun `a field of the tags event that would go back as its tags should be refused in any order`() {
+        val goesBackAsTags = "which would go back as 9.x's tags, where the event's tags go"
+        val cases = listOf(
+            Triple(tagging(), """{"region":"east","tags":"private-text"}""", "holds the field tags, $goesBackAsTags"),
+            Triple(tagging(), """{"tags":"private-text","region":"east"}""", "holds the field tags, $goesBackAsTags"),
+            Triple(
+                tagging("tags" to "labels"),
+                """{"region":"east","labels":"private-text"}""",
+                "holds the field labels, $goesBackAsTags",
+            ),
+            Triple(
+                tagging("tags" to "labels"),
+                """{"labels":"private-text","region":"east"}""",
+                "holds the field labels, $goesBackAsTags",
+            ),
+        )
+        cases.forEach { (map, body, refused) ->
+            val record = holding("OrderTagged", body)
+            reverter(map).problemsOf(record).assert().describedAs(body)
+                .containsExactly("the V10 event example.order.OrderTagged@1 of example.order $refused")
+            assertThrows<MigrationException> { reverter(map).revert(record) }
+                .message.assert().doesNotContain("private-text")
+        }
+        // Its other fields are refused as any event's are.
+        reverter(tagging("dept" to "division")).problemsOf(holding("OrderTagged", """{"region":"east","dept":"d"}"""))
+            .assert().containsExactly(renamedProblem("OrderTagged", "dept", "division"))
+    }
+
+    @Test
+    fun `an access attribute should go back into the tags, whatever field of the event has its name`() {
+        val cases = listOf(
+            // The attribute has the 9.x name of a renamed field, then the name of the tags themselves.
+            Triple(
+                tagging("region" to "area"),
+                """{"region":"east","area":"north"}""",
+                """{"region":"north","tags":{"region":["east"]}}""",
+            ),
+            Triple(
+                tagging(attribute = "tags"),
+                """{"tags":"east","note":"n"}""",
+                """{"note":"n","tags":{"region":["east"]}}""",
+            ),
+            // A payload that is no object goes back as stored, as any other event's does.
+            Triple(tagging(), "[1]", "[1]"),
+        )
+        cases.forEach { (map, body, nineX) ->
+            val record = holding("OrderTagged", body)
+            reverter(map).problemsOf(record).assert().describedAs(body).isEmpty()
+            reverter(map).revert(record).events.single().body.assert().describedAs(body)
+                .isEqualTo(WowJson.mapper.readTree(nineX))
+        }
+    }
+
+    @Test
+    fun `a refused field should not decide whether the lifecycle event after it is the composed one`() {
+        val reverter = reverter(lifecycleMap)
+        listOf(
+            """{"newOwner":"customer-2","toOwnerId":"customer-3"}""",
+            """{"toOwnerId":"customer-3","newOwner":"customer-2"}""",
+        ).forEach { body ->
+            val record = paid.copyWith(
+                events = listOf(
+                    EventRecord("example.order.OrderReassigned", 1, body),
+                    EventRecord(Lifecycle.OWNER_TRANSFERRED, 1, """{"ownerId":"customer-2"}"""),
+                ),
+            )
+            reverter.problemsOf(record).assert().describedAs(body)
+                .containsExactly(renamedProblem("OrderReassigned", "toOwnerId", "newOwner"))
+            assertThrows<MigrationException> { reverter.revert(record) }
+        }
+    }
+
+    @Test
+    fun `an event without the lifecycle event its mapping composes should be refused, as 9x would read one`() {
+        val reverter = reverter(lifecycleMap)
+        val cancelled = EventRecord("example.order.OrderCancelled", 1, """{"reason":"private-text"}""")
+        val problem = "the V10 event example.order.OrderCancelled@1 of example.order has no " +
+            "${Lifecycle.AGGREGATE_DELETED} right after it, which the map composes with its 9.x event order_cancelled"
+        listOf(
+            listOf(cancelled),
+            listOf(cancelled, EventRecord("example.order.OrderPaid", 1, """{"amount":5,"paid":true}""")),
+        ).forEach { events ->
+            val record = paid.copyWith(events = events)
+            reverter.problemsOf(record).assert().containsExactly(problem)
+            assertThrows<MigrationException> { reverter.revert(record) }
+                .message.assert().contains(problem).doesNotContain("private-text")
+        }
+
+        // Beside another problem, which may be why it is lacking, that one alone is named.
+        val noted = listOf(cancelled, EventRecord("example.order.OrderNoted", 1, "{}"))
+        reverter.problemsOf(paid.copyWith(events = noted)).assert()
+            .containsExactly("the V10 event example.order.OrderNoted@1 of example.order has no 9.x event in the map")
+    }
 }

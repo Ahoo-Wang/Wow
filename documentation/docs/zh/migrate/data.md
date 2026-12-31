@@ -273,10 +273,10 @@ MISSING view-store.view t0/0VZwlu3X00016xF v4: 9.x stream 0VZwlu3X00016xG (comma
 
 V10 产生任何提交之前，直接把流量切回 9.x 即可。一旦 V10 有写入，`export` 可把具备 9.x 映射的新增事件流反向写回 9.x 存储。
 
-**不可回头边界：** 只要 V10 写出了超出映射 `toRevision` 的升级事件、V10 新增的事件或聚合类型、由多个 9.x 聚合合并而成的 V10 聚合、超出 BSON `Decimal128` 精确范围的小数（超过 34 位有效数字或指数超出 `[-6176, 6111]`）、聚合流中的 `wow.schedule.ScheduleSet`/`ScheduleCancelled`，或未映射的删除/恢复事件（`default_aggregate_deleted` / `default_aggregate_recovered`），`export` 回滚窗口即刻关闭（[不再轻易回头的那一刻](./cutover#the-point-of-no-easy-return)）。
+**不可回头边界：** 只要 V10 写出了超出映射 `toRevision` 的升级事件、V10 新增的事件或聚合类型、由多个 9.x 聚合合并而成的 V10 聚合、超出 BSON `Decimal128` 精确范围的小数（超过 34 位有效数字或指数超出 `[-6176, 6111]`）、聚合流中的 `wow.schedule.ScheduleSet`/`ScheduleCancelled`、未映射的删除/恢复事件（`default_aggregate_deleted` / `default_aggregate_recovered`）、与映射中已改名的 9.x 字段同名的字段、缺少映射所组合的生命周期事件的领域事件，或把同一个 ID 用在两个租户或上下文的实例上，`export` 回滚窗口即刻关闭（[不再轻易回头的那一刻](./cutover#the-point-of-no-easy-return)）。
 
 1. **停止 V10 写入**（保持 9.x 停止）。
-2. **运行 `export --dry-run`。** 输出各聚合 9.x 缺少的流数量及每个上下文的 `VERDICT`（直接切回、导出 N 条流，或窗口已关闭及关闭时刻）。出现 `REFUSED`（V10 独有类型）或 `CONFLICT`（9.x 同版本内容冲突）会直接中止且不写数据。
+2. **运行 `export --dry-run`。** 输出各聚合 9.x 缺少的流数量及每个上下文的 `VERDICT`（直接切回、导出 N 条流，或窗口已关闭及关闭时刻）。出现 `REFUSED`（V10 独有类型，或 9.x 会读成别的意思的字段、缺失的生命周期事件）或 `CONFLICT`（9.x 或 V10 中另有一条聚合名、ID 与版本都相同的流）会直接中止且不写数据；每个上下文每类冲突最多列出 20 条，再给出冲突流的总数。待写回的流超过 262,144 条时，扫描会用临时文件排序它们的键（每条流 52 字节）：若因空间不足失败，用 `-Djava.io.tmpdir=<目录>` 换一个目录。
 3. **运行 `export`。** 可断点续跑、幂等地将缺失流写回 9.x，并核对两端流数量一致（不一致时退出码 `4`）。
 4. **启动 9.x 前手工对账非事件流状态：** 按[切换 → 回退](./cutover#roll-back)还原 V10 预留/释放的键，并结清已解决的 Saga/处理器补偿条目（仅事件流可导出，9.x 不会把导出流发往总线；非有限数按字符串写回，负零写回为零）。
 5. **重启 9.x**（9.x 快照会在聚合下次写入或手工重建时刷新）。

@@ -20,15 +20,19 @@ import com.mongodb.bulk.BulkWriteError
 import com.mongodb.bulk.BulkWriteResult
 import com.mongodb.bulk.WriteConcernError
 import com.mongodb.client.AggregateIterable
+import com.mongodb.client.FindIterable
 import com.mongodb.client.ListIndexesIterable
 import com.mongodb.client.MongoCollection
+import com.mongodb.client.MongoCursor
 import com.mongodb.client.MongoDatabase
 import com.mongodb.client.model.InsertManyOptions
 import io.mockk.every
 import io.mockk.mockk
+import io.mockk.slot
 import me.ahoo.test.asserts.assert
 import org.bson.BsonDocument
 import org.bson.Document
+import org.bson.conversions.Bson
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import tools.jackson.databind.node.JsonNodeFactory
@@ -80,6 +84,40 @@ class MongoNineXEventTargetTest {
         ServerAddress("localhost", 27017),
         emptySet(),
     )
+
+    @Test
+    fun `stored reads the context of each stream, whichever it is of, and none where none is recorded`() {
+        val documents = listOf(
+            Document("_id", "s-1").append("aggregateId", "order-1").append("version", 1).append("tenantId", "(0)")
+                .append("commandId", "c-1").append("contextName", "another"),
+            Document("_id", "s-2").append("aggregateId", "order-2").append("version", 1),
+        )
+        val projected = slot<Bson>()
+        val iterator = documents.iterator()
+        val cursor = mockk<MongoCursor<Document>>(relaxed = true) {
+            every { hasNext() } answers { iterator.hasNext() }
+            every { next() } answers { iterator.next() }
+        }
+        val found = mockk<FindIterable<Document>>(relaxed = true)
+        every { found.projection(capture(projected)) } returns found
+        every { found.cursor() } returns cursor
+        val collection = mockk<MongoCollection<Document>>()
+        every { collection.find(any<Bson>()) } returns found
+        val database = mockk<MongoDatabase>()
+        every { database.codecRegistry } returns MongoClientSettings.getDefaultCodecRegistry()
+        every { database.withCodecRegistry(any()) } returns database
+        every { database.getCollection("order_event_stream") } returns collection
+
+        val keys = listOf(NineXStreamKey("order-1", 1), NineXStreamKey("order-2", 1))
+        MongoNineXEventTarget(database).stored(aggregate, keys).assert().isEqualTo(
+            mapOf(
+                keys.first() to NineXStoredStream("(0)", "c-1", "another"),
+                keys.last() to NineXStoredStream("", "", null),
+            ),
+        )
+        (projected.captured as Document).keys.assert()
+            .containsExactlyInAnyOrder("aggregateId", "version", "tenantId", "commandId", "contextName")
+    }
 
     @Test
     fun `insert rethrows writeConcernError even when writeErrors is empty`() {

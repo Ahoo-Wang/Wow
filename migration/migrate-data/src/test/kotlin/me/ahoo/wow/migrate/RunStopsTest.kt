@@ -483,6 +483,19 @@ internal class RunStopsTest : MigrateDataFixtures() {
                 done = "Dry run done: 1 streams would be exported; nothing was written.",
             ),
             Case(
+                name = "export: the scan comparing the ids of the streams 9.x lacks",
+                prepare = { it.importedThenWritten() },
+                args = listOf("export"),
+                stopIn = StopIn("PendingStreamKeys"),
+                stopped = "comparing the ids of the streams 9.x lacks in [example]: a scan records no checkpoint, so " +
+                    "the next export scans from the first again",
+                atStop = { test ->
+                    test.exportTarget.written.assert().isEmpty()
+                    test.checkpoints().exportOf(NineXExample.CONTEXT).assert().isNull()
+                },
+                done = "Export done: 9.x holds every stream V10 holds",
+            ),
+            Case(
                 name = "export: a partition's page",
                 prepare = { it.importedThenWritten() },
                 args = listOf("export"),
