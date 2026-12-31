@@ -12,7 +12,7 @@
  */
 
 import { composeStory } from 'storybook/preview-api';
-import { afterAll } from 'vitest';
+import { afterAll, inject } from 'vitest';
 import { commands } from 'vitest/browser';
 // The globals the stories read the real mouse and the media from are
 // declared there.
@@ -86,15 +86,19 @@ globalThis.storybookMedia = {
  * The emulation is the browser page's, and every story file runs in a frame
  * of that one page: a file that asked for less motion
  * (`StrictCsp.test.stories.tsx`) hands it back as each next story begins,
- * which its last story never sees. So each file begins with motion as a
- * reader who asked for nothing has it, whatever the file before it left —
- * said outright rather than left to the browser: WebKit in Playwright's
- * Linux image (`scripts/linux-browser.mjs`) reports reduced motion on its
- * own, and its 0.01ms transitions then stood at their first frame, so a
- * focus mark read 3px and a highlight transparent there and nowhere else
- * (2026-09-30).
+ * which its last story never sees. So each file begins with the motion its
+ * project declares (`reducedMotion` in `vitest.config.ts`), whatever the
+ * file before it left: `no-preference` for `storybook`, motion as a reader
+ * who asked for nothing has it, and `reduce` for `visual`, so that no
+ * picture is taken mid-animation.
+ *
+ * `no-preference` is said outright rather than left to the browser: WebKit
+ * in Playwright's Linux image (`scripts/linux-browser.mjs`) reports reduced
+ * motion on its own, and its 0.01ms transitions then stood at their first
+ * frame, so a focus mark read 3px and a highlight transparent there and
+ * nowhere else (2026-09-30).
  */
-await commands.emulateMedia({ reducedMotion: 'no-preference' });
+await commands.emulateMedia({ reducedMotion: inject('reducedMotion') });
 
 /**
  * A file's last story is unmounted before its frame goes, and the file
@@ -136,6 +140,12 @@ afterAll(async () => {
         'the parent page and never stops (.storybook/vitest.setup.ts).',
     );
 });
+
+declare module 'vitest' {
+  export interface ProvidedContext {
+    reducedMotion: 'reduce' | 'no-preference';
+  }
+}
 
 declare module 'vitest/browser' {
   interface BrowserCommands {
