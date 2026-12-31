@@ -25,7 +25,6 @@ import me.ahoo.wow.analytics.catalog.api.source.TableReadMode
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import java.io.ByteArrayInputStream
-import java.time.Duration
 import java.util.concurrent.CompletableFuture
 
 /**
@@ -44,7 +43,7 @@ class ClickHouseCatalogVisibilityTest {
     )
 
     @Test
-    fun `hidden wow_catalog is refused on catalogRows and watchSnapshot and never cached`(): Unit = runBlocking {
+    fun `hidden wow_catalog is refused on catalogRows and watchSnapshot each time`(): Unit = runBlocking {
         var existsCalls = 0
         val client = mockk<Client>()
         every { client.query(any<String>(), any<Map<String, Any>>(), any<QuerySettings>()) } answers {
@@ -57,13 +56,7 @@ class ClickHouseCatalogVisibilityTest {
                 else -> responseOf("")
             }
         }
-        val catalog = ClickHouseWarehouseCatalog(
-            client = client,
-            connection = "ch",
-            databases = listOf("hidden_db"),
-            metadataTtl = Duration.ofMinutes(5),
-            clock = { 0L },
-        )
+        val catalog = ClickHouseWarehouseCatalog(client, "ch", listOf("hidden_db"))
 
         val rowsErr1 = assertThrows<ClickHouseCatalogHiddenException> {
             runBlocking { catalog.catalogRows("hidden_db", "t1") }
@@ -77,7 +70,7 @@ class ClickHouseCatalogVisibilityTest {
         val watchErr = checkNotNull(catalog.watchSnapshot().getValue("hidden_db").failure)
         watchErr.assert().isInstanceOf(ClickHouseCatalogHiddenException::class.java)
         watchErr.message.assert().contains("hidden_db.wow_catalog", "SELECT")
-        // Never cached: all three calls probed EXISTS TABLE.
+        // All three calls probed EXISTS TABLE.
         existsCalls.assert().isEqualTo(3)
     }
 
@@ -110,13 +103,7 @@ class ClickHouseCatalogVisibilityTest {
                     else -> responseOf("")
                 }
             }
-            val catalog = ClickHouseWarehouseCatalog(
-                client = client,
-                connection = "ch",
-                databases = listOf("good_db", "hidden_db", "absent_db"),
-                metadataTtl = Duration.ofMinutes(5),
-                clock = { 0L },
-            )
+            val catalog = ClickHouseWarehouseCatalog(client, "ch", listOf("good_db", "hidden_db", "absent_db"))
 
             val first = catalog.watchSnapshot()
             first.getValue("good_db").failure.assert().isNull()
@@ -128,13 +115,13 @@ class ClickHouseCatalogVisibilityTest {
             hiddenFailure.assert().isInstanceOf(ClickHouseCatalogHiddenException::class.java)
             hiddenFailure.message.assert().contains("hidden_db.wow_catalog", "SELECT")
 
-            // Second watch within TTL: absent_db stays cached (0 more EXISTS), hidden_db is NEVER cached (re-probed).
+            // The second watch asks about both the absent and the hidden one again.
             val second = catalog.watchSnapshot()
             second.getValue("hidden_db").failure.assert().isNotNull()
             second.getValue("good_db").failure.assert().isNull()
             second.getValue("absent_db").failure.assert().isNull()
             hiddenExistsCalls.assert().isEqualTo(2)
-            absentExistsCalls.assert().isEqualTo(1)
+            absentExistsCalls.assert().isEqualTo(2)
         }
 
     @Test
@@ -271,7 +258,7 @@ class ClickHouseCatalogVisibilityTest {
                 else -> responseOf("")
             }
         }
-        val catalog = ClickHouseWarehouseCatalog(client, "ch", listOf("db"), Duration.ZERO)
+        val catalog = ClickHouseWarehouseCatalog(client, "ch", listOf("db"))
         val created = checkNotNull(catalog.table("db", "shop__race__state_flat"))
         created.readMode.assert().isEqualTo(TableReadMode.UNSUPPORTED)
         created.readProblem.assert().contains("[MergeTree]", "does not support FINAL")
@@ -281,9 +268,8 @@ class ClickHouseCatalogVisibilityTest {
     }
 
     @Test
-    fun `sink _state_flat with hidden backing _state stays DIRECT with hiddenBackingState and caches Hidden for metadataTtl`(): Unit =
+    fun `sink _state_flat with hidden backing _state stays DIRECT with hiddenBackingState at every lookup`(): Unit =
         runBlocking {
-            var nowNanos = 0L
             var existsCalls = 0
             val client = mockk<Client>()
             every { client.query(any<String>(), any<Map<String, Any>>(), any<QuerySettings>()) } answers {
@@ -307,13 +293,7 @@ class ClickHouseCatalogVisibilityTest {
                     else -> responseOf("")
                 }
             }
-            val catalog = ClickHouseWarehouseCatalog(
-                client = client,
-                connection = "ch",
-                databases = listOf("db"),
-                metadataTtl = Duration.ofSeconds(60),
-                clock = { nowNanos },
-            )
+            val catalog = ClickHouseWarehouseCatalog(client, "ch", listOf("db"))
 
             suspend fun hiddenDirect() = checkNotNull(catalog.table("db", "shop__order__state_flat")).let {
                 it.readMode.assert().isEqualTo(TableReadMode.DIRECT)
@@ -321,11 +301,8 @@ class ClickHouseCatalogVisibilityTest {
                 it.hiddenBackingState.assert().isEqualTo("db.shop__order__state")
             }
             hiddenDirect()
-            // Repeated lookup within TTL reuses cached Hidden (no extra EXISTS TABLE).
-            hiddenDirect()
             existsCalls.assert().isEqualTo(1)
-            // After TTL expires, EXISTS TABLE is probed again.
-            nowNanos += Duration.ofSeconds(60).toNanos()
+            // A repeated lookup probes EXISTS TABLE again, so a new grant shows at once.
             hiddenDirect()
             existsCalls.assert().isEqualTo(2)
 
@@ -347,7 +324,7 @@ class ClickHouseCatalogVisibilityTest {
     }
 
     @Test
-    fun `EXISTS=1 with empty re-read does not cache Hidden for backing _state`(): Unit = runBlocking {
+    fun `EXISTS=1 with empty re-read is Hidden for that lookup alone of a backing _state`(): Unit = runBlocking {
         var existsResult = 1
         val client = mockk<Client>()
         every { client.query(any<String>(), any<Map<String, Any>>(), any<QuerySettings>()) } answers {
@@ -361,12 +338,12 @@ class ClickHouseCatalogVisibilityTest {
                 else -> responseOf("")
             }
         }
-        val catalog = ClickHouseWarehouseCatalog(client, "ch", listOf("db"), Duration.ofSeconds(60), { 0L })
-        // First call: EXISTS=1 + empty re-read (transient drop race) -> DIRECT with hiddenBackingState, NOT cached.
+        val catalog = ClickHouseWarehouseCatalog(client, "ch", listOf("db"))
+        // First call: EXISTS=1 + empty re-read (transient drop race) -> DIRECT with hiddenBackingState.
         val racing = checkNotNull(catalog.table("db", "shop__race__state_flat"))
         racing.readMode.assert().isEqualTo(TableReadMode.DIRECT)
         racing.hiddenBackingState.assert().isEqualTo("db.shop__race__state")
-        // Second call within TTL: EXISTS=0 -> immediately observes Absent.
+        // Second call: EXISTS=0 -> observes Absent.
         existsResult = 0
         val dropped = checkNotNull(catalog.table("db", "shop__race__state_flat"))
         dropped.readMode.assert().isEqualTo(TableReadMode.UNSUPPORTED)
@@ -398,7 +375,7 @@ class ClickHouseCatalogVisibilityTest {
                 else -> responseOf("")
             }
         }
-        val catalog = ClickHouseWarehouseCatalog(client, "ch", listOf("db"), Duration.ZERO)
+        val catalog = ClickHouseWarehouseCatalog(client, "ch", listOf("db"))
 
         val hiddenLocal = checkNotNull(catalog.table("db", "shop__dist__state_flat"))
         hiddenLocal.readMode.assert().isEqualTo(TableReadMode.UNSUPPORTED)
@@ -435,7 +412,7 @@ class ClickHouseCatalogVisibilityTest {
                     else -> denied("show_db.wow_catalog")
                 }
             }
-            val catalog = ClickHouseWarehouseCatalog(client, "ch", listOf("show_db"), Duration.ZERO)
+            val catalog = ClickHouseWarehouseCatalog(client, "ch", listOf("show_db"))
 
             // system.columns returning 0 rows -> ClickHouseCatalogHiddenException (not "no writer column").
             assertThrows<ClickHouseCatalogHiddenException> {

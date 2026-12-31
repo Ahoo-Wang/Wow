@@ -61,8 +61,8 @@ class CatalogInserterWatcher internal constructor(
     private val isLeader: suspend () -> Boolean = { true },
     /** Releases this node's watch lease on graceful stop so another node takes over promptly. */
     private val releaseLeader: suspend () -> Unit = {},
-    metadataTtl: Duration = DEFAULT_METADATA_TTL,
-    clock: () -> Long = System::nanoTime,
+    private val metadataTtl: Duration = DEFAULT_METADATA_TTL,
+    private val clock: () -> Long = System::nanoTime,
     private val readRows: suspend (sql: String, parameters: Map<String, Any>) -> List<JsonNode>,
 ) : SmartLifecycle {
     constructor(
@@ -103,8 +103,10 @@ class CatalogInserterWatcher internal constructor(
         val failingCatalogDatabases: List<String> = emptyList(),
     )
 
-    private val presence =
-        ClickHouseCatalogPresence(metadataTtl = metadataTtl, clock = clock) { sql, params -> rows(sql, params) }
+    private val presence = ClickHouseCatalogPresence { sql, params -> rows(sql, params) }
+
+    /** When each database was last found to have no `wow_catalog`. */
+    private val absentSince = HashMap<String, Long>()
 
     /** What was last warned of each database, and why the grants could not be read at the last look, if they were not. */
     private val warned = HashMap<String, Map<String, InsertGrants.Access>>()
@@ -162,7 +164,7 @@ class CatalogInserterWatcher internal constructor(
 
     /** Forgets what was found: another node checks and says it, and this one says it again if it takes over. */
     private fun standBy() {
-        presence.invalidateAll()
+        absentSince.clear()
         warned.clear()
         warnedHidden.clear()
         warnedProbeErrors.clear()
@@ -253,7 +255,7 @@ class CatalogInserterWatcher internal constructor(
         val failed = LinkedHashMap<String, Exception>()
         for (database in databases) {
             try {
-                if (presence.observe(database, database in listed)) {
+                if (hasCatalog(database, database in listed)) {
                     present += database
                 }
             } catch (cancelled: CancellationException) {
@@ -269,6 +271,19 @@ class CatalogInserterWatcher internal constructor(
             }
         }
         return CatalogDatabaseClassification(present, hidden, failed)
+    }
+
+    /**
+     * Whether [database] has a `wow_catalog`. One found to have none is not asked about again for [metadataTtl], unless
+     * it is [listed] by then; a hidden one and a failed probe are asked about at each look.
+     */
+    private suspend fun hasCatalog(database: String, listed: Boolean): Boolean {
+        val since = absentSince[database]
+        if (!listed && since != null && clock() - since < metadataTtl.toNanos()) return false
+        absentSince.remove(database)
+        val present = presence.observe(database, listed)
+        if (!present) absentSince[database] = clock()
+        return present
     }
 
     /** By database that has a visible `wow_catalog`, the accounts that may insert into it and are no trusted writers. */

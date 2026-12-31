@@ -41,7 +41,6 @@ import me.ahoo.wow.clickhouse.sink.ClickHouseSinkSchema
 import me.ahoo.wow.spi.Fatals
 import tools.jackson.databind.JsonNode
 import tools.jackson.databind.json.JsonMapper
-import java.time.Duration
 import java.util.concurrent.ConcurrentHashMap
 
 /**
@@ -70,10 +69,8 @@ class ClickHouseWarehouseCatalog(
     private val client: Client,
     override val connection: String,
     override val databases: List<String>,
-    private val metadataTtl: Duration = DEFAULT_METADATA_TTL,
-    private val clock: () -> Long = System::nanoTime,
 ) : WarehouseCatalog {
-    private val catalogPresence = ClickHouseCatalogPresence(metadataTtl, clock, ::rows)
+    private val catalogPresence = ClickHouseCatalogPresence(::rows)
 
     /** Backing `_state` tables whose hidden-visibility warning was already logged by this catalog. */
     private val hiddenBackingLogged: MutableSet<Pair<String, String>> = ConcurrentHashMap.newKeySet()
@@ -86,10 +83,6 @@ class ClickHouseWarehouseCatalog(
         val problem: String? = null,
         val hiddenBackingState: String? = null,
     )
-
-    init {
-        require(!metadataTtl.isNegative) { "The catalog metadata TTL is never negative." }
-    }
 
     override val engine: String = ENGINE
 
@@ -502,10 +495,9 @@ class ClickHouseWarehouseCatalog(
     } catch (cancelled: CancellationException) {
         throw cancelled
     } catch (
-        @Suppress("TooGenericExceptionCaught") // Any warehouse error invalidates cached catalog metadata.
+        @Suppress("TooGenericExceptionCaught") // The client raises the server's refusal as any exception.
         failure: Exception,
     ) {
-        catalogPresence.invalidate(database)
         if (ClickHouseFailures.codeOf(failure) == ClickHouseFailures.ACCESS_DENIED_CODE) {
             throw ClickHouseCatalogPresence.hidden(database, failure)
         }
@@ -551,8 +543,6 @@ class ClickHouseWarehouseCatalog(
                 "WHERE database IN {databases:Array(String)} " +
                 "ORDER BY database, name"
 
-        /** How long a database's `wow_catalog` existence and trustworthiness check stays cached. */
-        val DEFAULT_METADATA_TTL: Duration = Duration.ofMinutes(5)
         private val json: JsonMapper = JsonMapper.builder().build()
         private val logger = KotlinLogging.logger {}
 
