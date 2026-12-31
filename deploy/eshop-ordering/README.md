@@ -44,9 +44,25 @@ The build writes the values it knows from the service's contract, `examples/esho
 helm upgrade --install eshop-ordering deploy/helm/wow-service \
   -f examples/eshop/ordering/ordering-server/build/wow/helm/values.yaml \
   -f deploy/eshop-ordering/values.yaml --wait
-kubectl port-forward service/eshop-ordering-service 8083:80
-curl -s localhost:8083/wow/manifest
+kubectl get pods -l app.kubernetes.io/name=eshop-ordering-service
 ```
+
+`--wait` returns once the nodes are ready, and `kubectl get pods` shows it. Both go by the readiness probe, `GET /actuator/health/readiness` on the public port, port `80` of the service `eshop-ordering-service`.
+
+Then ask a node for the cluster's live members, on the internal port. Run this in the release's namespace, from a pod the internal NetworkPolicy admits: one labelled `wow.ahoo.me/platform: eshop`, as here, or `wow.ahoo.me/service: ops-service`:
+
+```bash
+kubectl run eshop-ordering-check --rm -i --restart=Never --image=curlimages/curl \
+  --labels=wow.ahoo.me/platform=eshop --command -- \
+  curl -s -H "Wow-Service: eshop-ordering-service" http://eshop-ordering-service-cluster:9093/wow/internal/members
+```
+
+It answers `200` with each live node, two here: `{"format":1,"service":"eshop-ordering-service","members":[{"node":"…","address":"…:9093"},…]}`. The route needs only `Wow-Service`, and answers `401` without it. `kubectl port-forward` does not reach the internal port: the node binds it to the pod's address alone (`WOW_INTERNAL_HOST=$(POD_IP)`), and a forward connects to the pod's loopback interface.
+
+`GET /wow/manifest` does not check an installation:
+
+- **On the public port** it is off and answers `404`: `wow.http.manifest.enabled` is `false` by default, as the Manifest lists every route, schema, error and internal command of the service. The `cosec` profile also takes its callers from the CoSec gateway alone: a Wow route called around the gateway, without the `CoSec-Identity` header it forwards, answers `401`. Send end users' requests through the gateway.
+- **On the internal port** it is served as a peer's read, which needs both `Wow-Service` and `Wow-Call`, the root context it reads for, as `wow-client` and the ops service send them. Without `Wow-Call` it answers `403`.
 
 ## Choices
 

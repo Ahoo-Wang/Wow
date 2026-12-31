@@ -56,7 +56,16 @@ kubectl create -k deploy/migrate-data/check
 kubectl logs -f job/migrate-data-check
 ```
 
-`kubectl logs -f` follows the Job until the command ends. Its exit code is the Job's outcome:
+`kubectl logs -f` only streams a log. It follows one Pod, so not the Pod of a retry, and it exits `0` once the stream ends, even when the container failed: never take its exit code for the Job's outcome. Wait for the Job, then read how the `migrate-data` container of each of its Pods ended:
+
+```bash
+kubectl wait --for=condition=complete job/migrate-data-check --timeout=10m
+kubectl get job migrate-data-check
+kubectl get pods -l job-name=migrate-data-check --sort-by=.metadata.creationTimestamp \
+  -o jsonpath='{range .items[*]}{.metadata.name}{"\t"}{.status.containerStatuses[?(@.name=="migrate-data")].state.terminated.exitCode}{"\n"}{end}'
+```
+
+`kubectl wait` exits `0` once the Job is complete. A failed Job never becomes complete, so the wait then runs to its timeout and fails, as it does while the command still runs: `kubectl get job` shows where the Job stands, and `--for=condition=failed` waits for a failure instead. Set the timeout to what the command may take. The last command prints a line per Pod, one for each attempt, the latest last; a container that has not ended has no exit code yet. What each exit code means:
 
 | Exit code | Meaning | The Job |
 | --- | --- | --- |
@@ -77,21 +86,30 @@ kubectl delete -k deploy/migrate-data/check
 kubectl create -k deploy/migrate-data/check
 ```
 
-The offline path runs `import`, `compare` and `snapshot` one after the other, once 9.x has stopped writing.
+The offline path runs `import`, `compare` and `snapshot` one after the other, once 9.x has stopped writing. Check how each Job ended, as above, before you create the next.
 
 The online path runs `import` while 9.x serves, then the tail until the cut-over, then the final pass:
 
 ```bash
 kubectl create -k deploy/migrate-data/import
 kubectl logs -f job/migrate-data-import
+kubectl wait --for=condition=complete job/migrate-data-import --timeout=10m
+# Only once the import's Job is complete:
 kubectl apply -k deploy/migrate-data/tail
 # ... the dual run; at the cut-over, once 9.x has stopped writing:
 kubectl delete -k deploy/migrate-data/tail
+kubectl wait --for=delete pod -l app.kubernetes.io/name=migrate-data,app.kubernetes.io/component=tail --timeout=180s
+# Only once the tail's Pod is gone:
 kubectl create -k deploy/migrate-data/import-final
 kubectl logs -f job/migrate-data-import-final
+kubectl wait --for=condition=complete job/migrate-data-import-final --timeout=10m
 ```
 
-Deleting the tail stops it after its current pass: the Pod receives `SIGTERM` and has two minutes to end it. Another command, such as `export` for a rollback, is a directory like `check/`, with its arguments in the patch.
+Go on after `import`, and after `import-final`, only when the Job is complete and its container's exit code is `0`: check both as `check` above, under their own Job names, never by the exit code of `kubectl logs -f`.
+
+Deleting the tail stops it after its current pass: the Pod receives `SIGTERM`, has two minutes to end the pass (`terminationGracePeriodSeconds: 120`), and releases the checkpoint's import lease as it ends. `kubectl delete` returns before that, once the Deployment is gone, so wait for the Pod too. An `import --final` that finds the tail still renewing the lease fails with exit code `1`, and its Job is not retried: wait for the tail's Pod to go, delete the Job, and create it again.
+
+Another command, such as `export` for a rollback, is a directory like `check/`, with its arguments in the patch.
 
 ## Choices
 
