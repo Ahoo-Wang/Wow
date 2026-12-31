@@ -19,6 +19,7 @@ import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.aggregate.Scope
 import me.ahoo.wow.api.caller.Caller
 import me.ahoo.wow.api.caller.TargetScope
+import me.ahoo.wow.api.problem.RetryAdvice
 import me.ahoo.wow.api.problem.WowProblemException
 import me.ahoo.wow.api.query.CountQuery
 import me.ahoo.wow.api.query.ListQuery
@@ -300,4 +301,134 @@ class DatasetDirectoryTest {
             }
             peer.taken.last().path.assert().isEqualTo("/wow/dataset")
         }
+
+    @Test
+    fun `dataset entry path should enforce the shared same-origin paths fixture on construction and HTTP listing`(): Unit =
+        runBlocking {
+            val cases = ClientJson.mapper.readTree(
+                javaClass.getResource("/same-origin-paths.json")!!.readText(),
+            )["cases"].values().toList()
+            cases.assert().isNotEmpty()
+
+            val endpoints = EndpointResolver.of(mapOf("ordering" to peer.base))
+            WowClient.user(UserCredential.NONE, endpoints, WowClientOptions(timeout = 5.seconds)).use { client ->
+                val directory = client.datasetsOf("ordering", Caller.of(tenantId = "acme"))
+                cases.forEach { row ->
+                    val what = row["what"].asString()
+                    val value = row["value"].asString()
+                    val allowed = row["allowed"].asBoolean()
+
+                    peer.reply(
+                        Reply.json(
+                            mapOf(
+                                "datasets" to listOf(
+                                    mapOf(
+                                        "name" to "shop.sales",
+                                        "context" to "shop",
+                                        "dataset" to "sales",
+                                        "title" to "Sales",
+                                        "path" to value,
+                                    ),
+                                ),
+                            ),
+                        ),
+                    )
+                    if (allowed) {
+                        val constructed = DatasetEntry.of("shop.sales", "shop", "sales", "Sales", value)
+                        constructed.path.assert().describedAs(what).isEqualTo(value)
+                        val listed = directory.list()
+                        listed.datasets.single().path.assert().describedAs(what).isEqualTo(value)
+                    } else {
+                        val direct = assertThrows<IllegalArgumentException>(what) {
+                            DatasetEntry.of("shop.sales", "shop", "sales", "Sales", value)
+                        }
+                        direct.message.orEmpty().assert().describedAs(what).contains("path")
+
+                        val remote = assertThrows<WowProblemException>(what) {
+                            directory.list()
+                        }
+                        remote.status.assert().describedAs(what).isEqualTo(502)
+                        remote.code.assert().describedAs(what).isEqualTo(FrameworkCodes.QUERY_FAILED)
+                        remote.retry.assert().describedAs(what).isEqualTo(RetryAdvice.NONE)
+                        remote.message.orEmpty().assert().describedAs(what).contains("path")
+                    }
+                }
+            }
+        }
+
+    @Test
+    fun `blank dataset entry path should be refused on construction and HTTP listing`(): Unit = runBlocking {
+        val endpoints = EndpointResolver.of(mapOf("ordering" to peer.base))
+        WowClient.user(UserCredential.NONE, endpoints, WowClientOptions(timeout = 5.seconds)).use { client ->
+            val directory = client.datasetsOf("ordering", Caller.of(tenantId = "acme"))
+            listOf("", "   ").forEach { blank ->
+                val what = "path '$blank'"
+                val direct = assertThrows<IllegalArgumentException>(what) {
+                    DatasetEntry.of("shop.sales", "shop", "sales", "Sales", blank)
+                }
+                direct.message.orEmpty().assert().describedAs(what).contains("DatasetEntry.path")
+
+                val entry = mapOf("name" to "shop.sales", "context" to "shop", "dataset" to "sales", "path" to blank)
+                peer.reply(Reply.json(mapOf("datasets" to listOf(entry))))
+                val remote = assertThrows<WowProblemException>(what) { directory.list() }
+                remote.status.assert().describedAs(what).isEqualTo(502)
+                remote.code.assert().describedAs(what).isEqualTo(FrameworkCodes.QUERY_FAILED)
+                remote.retry.assert().describedAs(what).isEqualTo(RetryAdvice.NONE)
+                remote.message.orEmpty().assert().describedAs(what).contains("'path'")
+            }
+        }
+    }
+
+    @Test
+    fun `invalid dataset entry path refusal should never echo untrusted values or secrets`(): Unit = runBlocking {
+        val secret = "s3cret-dataset-path-token"
+        val badPaths = listOf(
+            "https://admin:$secret@evil.example/wow/dataset/shop/sales/query",
+            "//admin:$secret@evil.example/wow/dataset/shop/sales/query",
+            "/$secret/../admin",
+            "/api/%2e%2e/$secret",
+            "/wow/dataset/shop/sales/query?token=$secret",
+            "/wow/dataset/shop/sales/query#$secret",
+            "/api\\$secret",
+            "/api $secret",
+            "/$secret\n",
+        )
+        val endpoints = EndpointResolver.of(mapOf("ordering" to peer.base))
+        WowClient.user(UserCredential.NONE, endpoints, WowClientOptions(timeout = 5.seconds)).use { client ->
+            val directory = client.datasetsOf("ordering", Caller.of(tenantId = "acme"))
+            badPaths.forEach { badPath ->
+                val direct = assertThrows<IllegalArgumentException>(badPath) {
+                    DatasetEntry.of("shop.sales", "shop", "sales", "Sales", badPath)
+                }
+                direct.message.orEmpty().assert()
+                    .contains("DatasetEntry.path")
+                    .doesNotContain(badPath, secret, "evil.example")
+
+                peer.reply(
+                    Reply.json(
+                        mapOf(
+                            "datasets" to listOf(
+                                mapOf(
+                                    "name" to "shop.sales",
+                                    "context" to "shop",
+                                    "dataset" to "sales",
+                                    "path" to badPath,
+                                ),
+                            ),
+                        ),
+                    ),
+                )
+                val remote = assertThrows<WowProblemException>(badPath) {
+                    directory.list()
+                }
+                remote.status.assert().isEqualTo(502)
+                remote.code.assert().isEqualTo(FrameworkCodes.QUERY_FAILED)
+                remote.retry.assert().isEqualTo(RetryAdvice.NONE)
+                remote.message.orEmpty().assert()
+                    .contains("path")
+                    .doesNotContain(badPath, secret, "evil.example")
+                remote.stackTraceToString().assert().doesNotContain(secret)
+            }
+        }
+    }
 }

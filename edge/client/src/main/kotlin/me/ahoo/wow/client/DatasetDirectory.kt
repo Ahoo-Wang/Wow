@@ -30,9 +30,34 @@ import tools.jackson.databind.JsonNode
 import tools.jackson.databind.node.ArrayNode
 import tools.jackson.databind.node.ObjectNode
 
+private const val FORBIDDEN_PATH_CHARS = "?#\\"
+
+/** A `.` or `..` segment, its dots percent-encoded or not, with or without `;` matrix parameters. */
+private val DOT_SEGMENT = Regex("""/(?:\.|%2e){1,2}(?:[/;]|$)""", RegexOption.IGNORE_CASE)
+
+/** What [isSameOriginPath] asks, as a refusal words it: the refused value itself is never repeated. */
+private const val SAME_ORIGIN_PATH_RULE =
+    "a same-origin path: it starts with a single '/', without a '.' or '..' segment (percent-encoded or with matrix " +
+        "parameters included), '://', '?', '#', '\\', whitespace or a control character"
+
+/**
+ * Whether [path] stays on the origin it is read against: a request to it carries the caller's credentials, so it may
+ * neither name a host of its own nor lead out of itself. The console relay and the TypeScript clients hold the same
+ * rule; the shared table `same-origin-paths.json` keeps them equal.
+ */
+private fun isSameOriginPath(path: String): Boolean =
+    path.startsWith("/") &&
+        !path.startsWith("//") &&
+        !path.contains("://") &&
+        path.none { it in FORBIDDEN_PATH_CHARS || it.isWhitespace() || it.isISOControl() } &&
+        !DOT_SEGMENT.containsMatchIn(path)
+
 /**
  * One dataset entry returned by `GET /wow/dataset`: its `{context}.{dataset}` [name], human [title], authoritative
  * query route [path], and optional metadata ([description], [version], [tags]).
+ *
+ * The [path] stays on the peer's own origin: it starts with a single `/`, and one with a `.` or `..` segment, `://`,
+ * `?`, `#`, `\`, whitespace or a control character is refused.
  */
 class DatasetEntry @InternalWowApi constructor(
     val name: String,
@@ -54,9 +79,7 @@ class DatasetEntry @InternalWowApi constructor(
         require(name.isNotBlank()) { "DatasetEntry.name must not be blank." }
         require(context.isNotBlank()) { "DatasetEntry.context must not be blank." }
         require(dataset.isNotBlank()) { "DatasetEntry.dataset must not be blank." }
-        require(path.isNotBlank() && path.startsWith("/")) {
-            "DatasetEntry.path must be a non-blank path starting with '/'."
-        }
+        require(isSameOriginPath(path)) { "DatasetEntry.path must be $SAME_ORIGIN_PATH_RULE." }
     }
 
     override fun equals(other: Any?): Boolean =
@@ -238,6 +261,9 @@ internal class HttpDatasetDirectory(
         val context = requiredString(obj, "context")
         val dataset = requiredString(obj, "dataset")
         val path = requiredString(obj, "path")
+        if (!isSameOriginPath(path)) {
+            throw invalidPayload("Dataset entry on $peer field 'path' must be $SAME_ORIGIN_PATH_RULE.")
+        }
         return DatasetEntry(
             name = name,
             context = context,

@@ -1,5 +1,5 @@
 {
-  "about": "Cross-language same-origin path acceptance table shared by Kotlin (ConsoleProperties and DatasetBffRoutes) and TypeScript (@ahoo-wang/wow-client datasetPath and @ahoo-wang/wow-console-kit config): requires a path starting with a single '/', refusing relative or absolute URLs, a second leading slash ('//'), scheme markers ('://'), '.' and '..' segments and their '%2e' spellings (case-insensitive, including with ';' matrix parameters), '?', '#', backslashes ('\\'), Unicode whitespace, and ISO control characters (U+0000-U+001F, U+007F-U+009F).",
+  "about": "Cross-language same-origin path acceptance table shared by Kotlin (ConsoleProperties, DatasetBffRoutes and the client's DatasetEntry) and TypeScript (@ahoo-wang/wow-client datasetPath and @ahoo-wang/wow-console-kit config): requires a path starting with a single '/', refusing relative or absolute URLs, a second leading slash ('//'), scheme markers ('://'), '.' and '..' segments and their '%2e' spellings (case-insensitive, including with ';' matrix parameters), '?', '#', backslashes ('\\'), Unicode whitespace, and ISO control characters (U+0000-U+001F, U+007F-U+009F).",
   "cases": [
     {
       "what": "relative path without leading slash",
