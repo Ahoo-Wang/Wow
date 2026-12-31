@@ -48,10 +48,10 @@ internal data class SharedStreams(val streams: Long, val named: List<Pair<Pendin
  *
  * The keys are sorted, equal ones side by side, in bounded memory: up to [maxInMemory] of them (about 20 MB) are held
  * and no file is opened; past that, each [maxInMemory] of them are a sorted run in a temporary file of [directory],
- * opened by [open], and [shared] merges the runs. A merge reads a few runs ([MAX_FAN_IN]) through buffers of
- * [maxInMemory] keys in all; whenever a file has as many, they become one run of the next file, and it is closed. So
- * the runs known and the files open are as many as the keys' logarithm. A key is [RECORD_BYTES] bytes there, a digest
- * and a position: no id and no payload. The files are gone once this is closed, or the process ends.
+ * opened by [open], and [shared] merges the runs. A merge reads a few runs ([MAX_FAN_IN]) and writes one, through
+ * buffers of [maxInMemory] keys in all; whenever a file has as many, they become one run of the next file, and it is
+ * closed. So the runs known and the files open are as many as the keys' logarithm. A key is [RECORD_BYTES] bytes there,
+ * a digest and a position: no id and no payload. The files are gone once this is closed, or the process ends.
  *
  * Coroutines may [add] at once; every read and write of a file runs off the run's thread ([blocking]), and one that
  * fails is a [NonRetryableMigrationException] naming [directory]: a full disk is the machine's, which no retry ends.
@@ -67,8 +67,12 @@ internal class PendingStreamKeys(
         }
     }
 
+    /** How many keys of [maxInMemory] a run is written through, a merge reading through the rest; at 0, one by one. */
+    private val writeSlots = minOf(WRITTEN_KEYS, maxOf(1, maxInMemory / 4), maxInMemory - 2)
+    private val readSlots = maxInMemory - writeSlots
+
     /** The most runs a merge reads, and as many as a level is merged into the next at. */
-    private val fanIn = maxOf(2, minOf(maxInMemory / 2, MAX_FAN_IN))
+    private val fanIn = minOf(readSlots, MAX_FAN_IN)
     private val mutex = Mutex()
     private val held = ArrayList<ByteArray>()
 
@@ -146,27 +150,26 @@ internal class PendingStreamKeys(
         }
         val start = file.runs.lastOrNull()?.end ?: 0L
         var end = start
-        val buffer = ByteBuffer.allocate(minOf(maxInMemory, WRITTEN_KEYS) * RECORD_BYTES)
-        fun write() {
-            buffer.flip()
-            while (buffer.hasRemaining()) {
-                end += file.channel.write(buffer, end)
+        val buffer = ByteBuffer.allocate(writeSlots * RECORD_BYTES)
+        fun write(keys: ByteBuffer) {
+            while (keys.hasRemaining()) {
+                end += file.channel.write(keys, end)
             }
-            buffer.clear()
+            keys.clear()
         }
         records.forEach { record ->
             if (!buffer.hasRemaining()) {
-                write()
+                write(buffer.flip())
             }
-            buffer.put(record)
+            if (writeSlots == 0) write(ByteBuffer.wrap(record)) else buffer.put(record)
         }
-        write()
+        write(buffer.flip())
         file.runs.add(SortedRun(start, end))
     }
 
     /** The records of the runs of [files], [fanIn] at most, in order. */
     private fun merged(files: Collection<RunFile>, goOn: () -> Unit): Sequence<ByteArray> {
-        val readers = files.flatMap { file -> file.runs.map { RunReader(file.channel, it, maxInMemory / fanIn) } }
+        val readers = files.flatMap { file -> file.runs.map { RunReader(file.channel, it, readSlots / fanIn) } }
             .filterTo(PriorityQueue()) { it.ready() }
         val records = generateSequence {
             readers.poll()?.let { reader -> reader.next().also { if (reader.ready()) readers.add(reader) } }

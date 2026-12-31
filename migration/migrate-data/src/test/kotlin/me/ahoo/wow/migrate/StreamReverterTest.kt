@@ -372,6 +372,19 @@ internal class StreamReverterTest : TagsMigrationFixtures() {
         )
         reverter().problemsOf(rootWide).single().assert().contains("example.order.OrderPaid@1", "Decimal128")
 
+        // Each by the kind of its reason, never by the number, nor when a tag attribute of another type holds it.
+        problems[0].assert().contains("(more than 34 significant digits)")
+        problems[1].assert().contains("(exponent outside Decimal128 range)")
+        val tagged = reverter(taggingEach).problemsOf(
+            holding("OrderTagged", """{"region":$tooManyDigits,"teams":[],"flag":null,"scores":[$outOfRange]}"""),
+        )
+        listOf("attribute region", "attribute scores", "at region", "at scores[0]").forEachIndexed { index, named ->
+            tagged[index].assert().contains("example.order.OrderTagged@1", named)
+        }
+        (problems + reverter().problemsOf(rootWide) + tagged).forEach {
+            it.assert().doesNotContain(tooManyDigits, outOfRange, "1E+7000")
+        }
+
         assertThrows<MigrationException> {
             NineXBson.bsonOf(
                 WowJson.mapper.readTree("""{"items":[{"amount":$tooManyDigits}]}"""),

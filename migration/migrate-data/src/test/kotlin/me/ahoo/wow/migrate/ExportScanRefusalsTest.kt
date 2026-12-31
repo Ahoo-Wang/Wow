@@ -105,31 +105,40 @@ class ExportScanRefusalsTest {
         checkpoints.load().exportOf(NineXExample.CONTEXT).assert().isNull()
     }
 
-    @Test
-    fun `an id the map excludes of another context's aggregate of the name is refused, but for a stream 9x holds`(): Unit = runTest {
-        val beside = NineXAggregate("other-service", "order")
-        val second = NineXExample.stream("order-stream-v2.json")
-        fun stream(id: String, version: Int, aggregate: NineXAggregate) = second.copy(
-            id = "$aggregate-$id-$version",
-            aggregate = aggregate,
-            aggregateId = second.aggregateId.copy(id = id),
-            commandId = "9x-$id-$version",
-            requestId = "9x-$id-$version",
-            version = version,
-        )
-        // 9.x keeps both contexts' orders in one collection, by id and version: of the excluded ones, the second alone.
-        val both = stream("both", 1, order)
-        val source = InMemoryNineXEventSource(
-            NineXExample.streams() + stream("headless", 2, beside) + stream("both", 2, beside) + both,
-        )
-        val map = NineXExample.map.let { map ->
-            val mapping = map.aggregates.first { it.source() == order }
-            map.copy(
-                aggregates = map.aggregates + mapping.copy(from = "$beside", to = "other.order"),
-                excluded = listOf("headless", "both").map {
-                    Exclusion(aggregate = "$beside", reason = "A 9.x defect", stream = it)
-                },
+    /** Another context's aggregate of the name: 9.x keeps the orders of both in one collection, by id and version. */
+    private val beside = NineXAggregate("other-service", "order")
+
+    /** A 9.x stream of [aggregate]'s instance [id] at [version]. */
+    private fun kept(aggregate: NineXAggregate, id: String, version: Int, commandId: String = "9x-$id-$version") =
+        NineXExample.stream("order-stream-v2.json").let { second ->
+            second.copy(
+                id = "$aggregate-$id-$version",
+                aggregate = aggregate,
+                aggregateId = second.aggregateId.copy(id = id),
+                commandId = commandId,
+                requestId = commandId,
+                version = version,
             )
+        }
+
+    /** The example's map with the instances [ids] of [beside] excluded. */
+    private fun excludingBeside(vararg ids: String): MigrationMap = NineXExample.map.copy(
+        excluded = ids.map { Exclusion(aggregate = "$beside", reason = "A 9.x defect", stream = it) },
+    )
+
+    private fun excludedLine(id: String) =
+        "example.order/(0)/$id v1 has an id the map excludes of $beside, which 9.x keeps in the same collection"
+
+    @Test
+    fun `an id the map excludes of another context's aggregate of the name is refused, for a stream 9x holds too`(): Unit = runTest {
+        // Of the excluded ones, 9.x holds the second stream alone.
+        val both = kept(order, "both", 1)
+        val source = InMemoryNineXEventSource(
+            NineXExample.streams() + kept(beside, "headless", 2) + kept(beside, "both", 2) + both,
+        )
+        val map = excludingBeside("headless", "both").let { map ->
+            val mapping = map.aggregates.first { it.source() == order }
+            map.copy(aggregates = map.aggregates + mapping.copy(from = "$beside", to = "other.order"))
         }
         append(received("headless"))
         append(converter.convert(both))
@@ -138,11 +147,36 @@ class ExportScanRefusalsTest {
             .scan(NineXExample.CONTEXT)
         scan.missing.assert().isEqualTo(0)
         scan.sharedIds.assert().isTrue()
-        scan.conflicts.assert().containsExactly(
-            "example.order/(0)/headless v1 has an id the map excludes of other-service.order, which 9.x keeps in the " +
-                "same collection",
-        )
+        scan.conflicts.assert().containsExactly(excludedLine("both"), excludedLine("headless"))
         target.written.assert().isEmpty()
+    }
+
+    @Test
+    fun `an id excluded of an aggregate of the name that the map leaves out whole is refused, and nothing written`(): Unit = runTest {
+        val map = excludingBeside("x").let { map ->
+            map.copy(excluded = map.excluded + Exclusion(aggregate = "$beside", reason = "Another V10 store takes it"))
+        }
+        append(received("x"))
+        listOf(
+            // No lookup of the first stream finds the second.
+            "the second alone" to kept(beside, "x", 2),
+            "the first, by V10's command" to kept(beside, "x", 1, commandId = "v10-x"),
+        ).forEach { (about, stream) ->
+            val target = InMemoryNineXEventTarget(InMemoryNineXEventSource(NineXExample.streams() + stream))
+            val exporter =
+                EventStreamExporter(MigrationPlan(map, NineXExample.manifest), { log }, target, checkpoints)
+            val scan = exporter.scan(NineXExample.CONTEXT)
+            scan.passed.assert().describedAs(about).isFalse()
+            scan.sharedIds.assert().describedAs(about).isTrue()
+            scan.missing.assert().describedAs(about).isEqualTo(0)
+            scan.conflicts.assert().describedAs(about).containsExactly(excludedLine("x"))
+            scan.render().assert().describedAs(about).contains("CONFLICT ${excludedLine("x")}")
+            assertThrows<IllegalStateException> { exporter.export(scan) }
+            // Nor does an export write it by itself, whatever the scan said.
+            assertThrows<MigrationException> { exporter.export(scan.copy(conflicts = emptyList(), conflicted = 0)) }
+                .message.assert().describedAs(about).contains(excludedLine("x"))
+            target.written.assert().describedAs(about).isEmpty()
+        }
     }
 
     @Test

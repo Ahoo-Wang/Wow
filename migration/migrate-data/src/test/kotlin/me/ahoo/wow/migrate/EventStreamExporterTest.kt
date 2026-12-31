@@ -502,7 +502,7 @@ class EventStreamExporterTest {
             target,
             checkpoints,
         )
-        val scans = exporter.scan(listOf(NineXExample.CONTEXT, "other"))
+        val scans = exporter.scan(setOf(NineXExample.CONTEXT, "other"))
         scans.map { it.context }.assert().containsExactly(NineXExample.CONTEXT, "other")
         scans.map { it.missing }.assert().containsExactly(1L, 2L)
         scans.forEach { scan ->

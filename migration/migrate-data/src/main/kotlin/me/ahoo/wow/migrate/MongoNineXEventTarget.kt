@@ -48,7 +48,7 @@ import java.util.concurrent.ConcurrentHashMap
  */
 internal class MongoNineXEventTarget(database: MongoDatabase) : NineXEventTarget {
     private val database: MongoDatabase = MongoDatabases.plainDocuments(database)
-    private val bodyTypes = ConcurrentHashMap<NineXAggregate, Map<NineXEventType, String>>()
+    private val bodyTypes = ConcurrentHashMap<NineXAggregate, Map<NineXEventType, String?>>()
     private val indexed = ConcurrentHashMap.newKeySet<NineXAggregate>()
 
     override fun stored(
@@ -137,25 +137,23 @@ internal class MongoNineXEventTarget(database: MongoDatabase) : NineXEventTarget
         Filters.and(Filters.eq(CONTEXT_NAME, aggregate.context), butOf(excluded)),
     )
 
-    /** The `bodyType` 9.x last recorded for each event name and revision of [aggregate]. */
-    private fun bodyTypesOf(aggregate: NineXAggregate): Map<NineXEventType, String> = collectionOf(aggregate).aggregate(
-        listOf(
-            Document("\$match", Document(CONTEXT_NAME, aggregate.context)),
-            Document("\$match", Document("\$expr", Document("\$isArray", "\$$BODY"))),
-            Document("\$unwind", "\$$BODY"),
-            Document(
-                "\$group",
-                Document("_id", Document("name", "\$$BODY.$EVENT_NAME").append("revision", "\$$BODY.$EVENT_REVISION"))
-                    .append(BODY_TYPE, Document("\$last", "\$$BODY.$BODY_TYPE")),
+    /** The `bodyType` 9.x last recorded for each event name and revision of [aggregate]; null when that is no text. */
+    private fun bodyTypesOf(aggregate: NineXAggregate): Map<NineXEventType, String?> {
+        val type = Document("name", "\$$BODY.$EVENT_NAME").append("revision", "\$$BODY.$EVENT_REVISION")
+        val groups = collectionOf(aggregate).aggregate(
+            listOf(
+                Document("\$match", Document(CONTEXT_NAME, aggregate.context)),
+                Document("\$match", Document("\$expr", Document("\$isArray", "\$$BODY"))),
+                Document("\$unwind", "\$$BODY"),
+                Document("\$group", Document("_id", type).append(BODY_TYPE, Document("\$last", "\$$BODY.$BODY_TYPE"))),
             ),
-        ),
-    ).mapNotNull { group ->
-        val id = group.get("_id", Document::class.java)
-        val type = group.textOrNull(BODY_TYPE) ?: return@mapNotNull null
-        id.eventType() to type
-    }.toMap()
+        )
+        // An event without a revision is of the default one, as another group may be: a group with a type comes last.
+        return groups.sortedBy { it.textOrNull(BODY_TYPE) != null }
+            .associate { it.get("_id", Document::class.java).eventType() to it.textOrNull(BODY_TYPE) }
+    }
 
-    private fun documentOf(stream: NineXStream, types: Map<NineXEventType, String>): Document = Document(ID, stream.id)
+    private fun documentOf(stream: NineXStream, types: Map<NineXEventType, String?>): Document = Document(ID, stream.id)
         .append(CONTEXT_NAME, stream.aggregate.context)
         .append(AGGREGATE_NAME, stream.aggregate.name)
         .append(HEADER, Document(stream.header))

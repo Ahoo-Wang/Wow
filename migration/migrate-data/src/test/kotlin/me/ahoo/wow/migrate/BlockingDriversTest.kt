@@ -373,8 +373,8 @@ internal class BlockingDriversTest : MigrateDataFixtures() {
                     keys.shared(MappingCheck.LISTED) { record() }.getValue(0).streams.assert().isEqualTo(3)
                 }
                 // A run of two keys and one of one, merged into a second file and read back: two files opened and closed,
-                // the three keys written twice, two at a time, and read twice, one at a time, asked of at each merge.
-                blockedOn.size.assert().isEqualTo(2 + 2 + 2 + 2 + 3 + 3 + 2)
+                // the three keys written twice and read twice, one at a time, asked of at each merge.
+                blockedOn.size.assert().isEqualTo(2 + 2 + 3 + 3 + 3 + 3 + 2)
             },
             "a run's holder of its file checkpoint: the host's name looked up (#7983)" to {
                 mockkObject(CheckpointHolder.Companion)

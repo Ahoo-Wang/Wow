@@ -154,22 +154,38 @@ class PendingStreamKeysTest {
         val readers: MutableSet<ByteBuffer> = Collections.newSetFromMap(IdentityHashMap())
     }
 
-    /** The files open now, and the most there was at once of them, of their runs, of their readers and of the keys those hold. */
+    /**
+     * The files open now, and the most there was at once of them, of their runs, of their readers, of the keys those
+     * hold ([readSlots]) and of the keys the buffer a run is written from holds ([writeSlots]).
+     */
     private inner class Held {
         private val open = ArrayList<OpenFile>()
+        private var writer: ByteBuffer? = null
         var files = 0
         var runs = 0
         var readers = 0
-        var buffered = 0
+        var readSlots = 0
+        var writeSlots = 0
 
         fun opening(path: Path): FileChannel {
             val file = OpenFile().also(open::add)
             return Watched(
                 this@PendingStreamKeysTest.opening(path),
-                onWrite = { buffer -> seen { file.runs.add(buffer) } },
+                onWrite = { buffer -> seen { writtenFrom(buffer, file) } },
                 onRead = { buffer -> seen { file.readers.add(buffer) } },
                 onClose = { open.remove(file) },
             )
+        }
+
+        private fun slots(buffer: ByteBuffer): Int = buffer.capacity() / PendingStreamKeys.RECORD_BYTES
+
+        /** A key written alone, from a buffer of its own, is gone with that write: any other buffer holds its keys. */
+        private fun writtenFrom(buffer: ByteBuffer, file: OpenFile) {
+            file.runs.add(buffer)
+            if (buffer === writer || slots(buffer) > 1) {
+                writeSlots = maxOf(writeSlots, slots(buffer))
+            }
+            writer = buffer
         }
 
         private fun seen(use: () -> Unit) {
@@ -177,17 +193,19 @@ class PendingStreamKeysTest {
             files = maxOf(files, open.size)
             runs = maxOf(runs, open.sumOf { it.runs.size })
             readers = maxOf(readers, open.sumOf { it.readers.size })
-            buffered = maxOf(
-                buffered,
-                open.sumOf { file -> file.readers.sumOf { it.capacity() / PendingStreamKeys.RECORD_BYTES } },
-            )
+            readSlots = maxOf(readSlots, open.sumOf { file -> file.readers.sumOf(::slots) })
         }
     }
 
     @Test
     fun `streams far more than it holds in memory are merged a few runs at a time, from a few files`(): Unit = runTest {
-        // 750 runs of 4 keys, merged by two; 94 of 32, merged by sixteen.
-        listOf(Triple(4, 2, 10), Triple(32, 16, 2)).forEach { (maxInMemory, fanIn, mostFiles) ->
+        // 1,500 runs of 2 keys and 1,000 of 3, merged by two; 750 of 4, by three; 47 of 64, by sixteen.
+        listOf(
+            Triple(2, 2, 11),
+            Triple(3, 2, 10),
+            Triple(4, 3, 7),
+            Triple(64, 16, 2),
+        ).forEach { (maxInMemory, fanIn, mostFiles) ->
             val entries = entries(Random(maxInMemory), count = 3_000, ids = 400)
             val held = Held()
             val found = blockingUse({ PendingStreamKeys(maxInMemory, directory, held::opening) }) { keys ->
@@ -202,10 +220,17 @@ class PendingStreamKeysTest {
                 },
             )
             // Each most is reached, so what it counts is there to be counted.
-            held.readers.assert().describedAs("readers at once").isEqualTo(fanIn)
-            held.buffered.assert().describedAs("keys buffered at once").isEqualTo(maxInMemory)
-            held.files.assert().describedAs("files open at once").isBetween(2, mostFiles)
-            held.runs.assert().describedAs("runs known at once").isBetween(fanIn, fanIn * mostFiles)
+            val about = "at once, $maxInMemory in memory"
+            held.readers.assert().describedAs("readers $about").isEqualTo(fanIn)
+            // A merge holds both: the keys it reads and those it is yet to write.
+            (held.readSlots + held.writeSlots).assert().describedAs("keys buffered $about").isEqualTo(maxInMemory)
+            held.files.assert().describedAs("files open $about").isBetween(2, mostFiles)
+            // Of two keys in memory none is a run's buffer to be counted by: each is written alone.
+            if (maxInMemory == 2) {
+                held.writeSlots.assert().isEqualTo(0)
+            } else {
+                held.runs.assert().describedAs("runs known $about").isBetween(fanIn, fanIn * mostFiles)
+            }
         }
         assertNoFileLeft()
     }

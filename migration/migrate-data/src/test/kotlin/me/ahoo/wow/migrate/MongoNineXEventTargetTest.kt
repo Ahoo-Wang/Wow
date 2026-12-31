@@ -56,6 +56,15 @@ class MongoNineXEventTargetTest {
 
     private fun targetWith(insertThrows: MongoBulkWriteException): MongoNineXEventTarget {
         val collection = mockk<MongoCollection<Document>>()
+        every { collection.insertMany(any<List<Document>>(), any<InsertManyOptions>()) } throws insertThrows
+        return targetOf(collection)
+    }
+
+    /** The target of [collection], whose events 9.x groups by name and revision as [groups]. */
+    private fun targetOf(
+        collection: MongoCollection<Document>,
+        groups: List<Document> = emptyList(),
+    ): MongoNineXEventTarget {
         val database = mockk<MongoDatabase>()
         every { database.codecRegistry } returns MongoClientSettings.getDefaultCodecRegistry()
         every { database.withCodecRegistry(any()) } returns database
@@ -67,11 +76,40 @@ class MongoNineXEventTargetTest {
         every { collection.listIndexes() } returns listIndexes
 
         val aggIterable = mockk<AggregateIterable<Document>>(relaxed = true)
-        every { (aggIterable as Iterable<Document>).iterator() } answers { emptyList<Document>().iterator() }
+        every { (aggIterable as Iterable<Document>).iterator() } answers { groups.iterator() }
         every { collection.aggregate(any<List<Document>>()) } returns aggIterable
-
-        every { collection.insertMany(any<List<Document>>(), any<InsertManyOptions>()) } throws insertThrows
         return MongoNineXEventTarget(database)
+    }
+
+    /** A group of the events [name] at [revision], the last of which records [bodyType]. */
+    private fun group(name: String, revision: String?, bodyType: Any?): Document =
+        Document("_id", Document("name", name).append("revision", revision)).append("bodyType", bodyType)
+
+    @Test
+    fun `an event 9x recorded without a bodyType, or none of text, keeps its revision and goes back by its name`() {
+        val collection = mockk<MongoCollection<Document>>()
+        val written = slot<List<Document>>()
+        every { collection.insertMany(capture(written), any<InsertManyOptions>()) } returns mockk()
+        val groups = listOf(
+            group("Created", "0.0.2", null),
+            group("Paid", "0.0.2", 7),
+            // One event type, which some of its events record without a revision.
+            group("Shipped", "0.0.1", "example.Shipped"),
+            group("Shipped", null, null),
+        )
+        listOf(groups, groups.reversed()).forEach { ordered ->
+            val target = targetOf(collection, ordered)
+            target.revisionsOf(aggregate, "Created").assert().isEqualTo(listOf("0.0.2"))
+            target.revisionsOf(aggregate, "Paid").assert().isEqualTo(listOf("0.0.2"))
+            target.revisionsOf(aggregate, "Shipped").assert().isEqualTo(listOf("0.0.1"))
+
+            val body = JsonNodeFactory.instance.objectNode()
+            val events = listOf("Created" to "0.0.2", "Paid" to "0.0.2", "Shipped" to "0.0.1")
+                .mapIndexed { index, (name, revision) -> NineXEvent("evt-$index", name, revision, body) }
+            target.insert(aggregate, listOf(stream("order-1", 1).copy(events = events))).assert().isEmpty()
+            written.captured.single().getList("body", Document::class.java).map { it.getString("bodyType") }
+                .assert().containsExactly("Created", "Paid", "example.Shipped")
+        }
     }
 
     private fun bulkFailure(

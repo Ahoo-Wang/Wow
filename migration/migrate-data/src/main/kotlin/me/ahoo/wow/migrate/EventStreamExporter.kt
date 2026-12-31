@@ -195,14 +195,18 @@ internal class EventStreamExporter(
 ) {
     private val reverter = StreamReverter(plan, target::revisionsOf)
 
+    /** The 9.x aggregates the map excludes instances of ([MigrationPlan.excludes]), mapped or not, by their name. */
+    private val excluding: Map<String, List<NineXAggregate>> =
+        plan.map.excluded.mapNotNull { it.excludedStream()?.first }.distinct().groupBy { it.name }
+
     /** Scans [context] alone, as [scan] does each of several: an id it shares with another context's is not found. */
-    suspend fun scan(context: String): ExportScan = scan(listOf(context)).single()
+    suspend fun scan(context: String): ExportScan = scan(setOf(context)).single()
 
     /**
      * Scans the logs of [contexts], one after another, up to their heads now: what the export would write of each, and
      * what stops it, the ids that streams of any two of them share included.
      */
-    suspend fun scan(contexts: Collection<String>): List<ExportScan> {
+    suspend fun scan(contexts: Set<String>): List<ExportScan> {
         val names = contexts.toList()
         val proceed = {
             stopIfAsked(running) {
@@ -376,10 +380,10 @@ internal class EventStreamExporter(
 
     /**
      * The entries of [page] whose streams 9.x does not hold; [conflict] gets each 9.x holds otherwise, and each at an id
-     * the map excludes, whatever 9.x holds at its version: 9.x kept that instance, maybe without its first versions, and
-     * V10, which imported none of it, took its id anew. Entries of [ScheduleJobs.typeOf] hold no fact of 9.x and stay in
-     * V10, so they are passed over. Any other entry of a type no single 9.x aggregate maps to is missing: it has no 9.x
-     * form to be found in.
+     * the map excludes ([excludedBeside]), whatever 9.x holds at its version: 9.x kept that instance, maybe without its
+     * first versions, and V10, which imported none of it, took its id anew. Entries of [ScheduleJobs.typeOf] hold no
+     * fact of 9.x and stay in V10, so they are passed over. Any other entry of a type no single 9.x aggregate maps to
+     * is missing: it has no 9.x form to be found in.
      */
     private suspend fun missingOf(
         context: String,
@@ -391,26 +395,32 @@ internal class EventStreamExporter(
             if (aggregate == null) {
                 return@flatMap entries
             }
-            val (excluded, carried) = entries.partition { plan.excludes(aggregate.source, it.stream.ref.id) }
-            excluded.map { "${it.stream.ref} v${it.stream.version}" }.forEach { stream ->
-                conflict(Conflict("$stream is excluded by the map and cannot be exported to 9.x", sharedId = true))
+            val carried = entries.filter { entry ->
+                val excluded = excludedBeside(aggregate, entry)
+                excluded?.let(conflict)
+                excluded == null
             }
             val stored = blocking { target.stored(aggregate.source, carried.map(::keyOf)) }
             carried.filter { entry ->
                 val held = stored[keyOf(entry)]
-                val found = if (held == null) excludedBeside(aggregate, entry) else conflictOf(aggregate, entry, held)
-                found?.let(conflict)
-                held == null && found == null
+                held?.let { conflictOf(aggregate, entry, it) }?.let(conflict)
+                held == null
             }
         }
 
-    /** The conflict of [entry]'s stream, which 9.x lacks, with an excluded instance of another context's [aggregate]. */
-    private fun excludedBeside(aggregate: AggregatePlan, entry: LogEntry): Conflict? = plan.aggregates.keys
-        .firstOrNull { it.name == aggregate.source.name && plan.excludes(it, entry.stream.ref.id) }?.let {
-            val line = "${entry.stream.ref} v${entry.stream.version} has an id the map excludes of $it, which 9.x " +
-                "keeps in the same collection"
-            Conflict(line, sharedId = true)
+    /**
+     * The conflict of [entry]'s stream with an instance the map excludes, of its own 9.x [aggregate] or of another of
+     * the name, which 9.x keeps in the same collection; null when there is none.
+     */
+    private fun excludedBeside(aggregate: AggregatePlan, entry: LogEntry): Conflict? {
+        val by = excluding[aggregate.source.name].orEmpty().filter { plan.excludes(it, entry.stream.ref.id) }
+        val why = when {
+            by.isEmpty() -> return null
+            aggregate.source in by -> "is excluded by the map and cannot be exported to 9.x"
+            else -> "has an id the map excludes of ${by.first()}, which 9.x keeps in the same collection"
         }
+        return Conflict("${entry.stream.ref} v${entry.stream.version} $why", sharedId = true)
+    }
 
     /** Whether [entry] belongs to [context]'s built-in schedule aggregate, which holds no fact of 9.x and stays in V10. */
     private fun staysInV10(context: String, entry: LogEntry): Boolean =
