@@ -71,11 +71,13 @@ import me.ahoo.wow.query.admission.withDefaultSize
 import me.ahoo.wow.query.backend.RebuildingTracker
 import me.ahoo.wow.query.dataset.DatasetQueryGateway
 import me.ahoo.wow.query.error.QueryBusyException
+import me.ahoo.wow.query.error.QueryDatasetUnavailableException
 import me.ahoo.wow.query.error.QueryError
 import me.ahoo.wow.query.error.QueryErrors
 import me.ahoo.wow.query.error.QueryStorageUnavailableException
 import me.ahoo.wow.query.json.QueryJson
 import me.ahoo.wow.query.schema.QueryModelRef
+import me.ahoo.wow.query.schema.QuerySchemaException
 import me.ahoo.wow.query.schema.QueryViolation
 import me.ahoo.wow.spi.StorageUnavailableException
 import me.ahoo.wow.spi.redacted
@@ -144,39 +146,32 @@ internal class QueryHandler(
             val caller = targets.of(target.ref, authenticator.authenticate(request)).vouchedFor(request)
             val gateway = checkNotNull(queries.gateway(target.type, target.model))
             val described = gateway.describe(QueryEntry.HTTP, caller, gateway.entryPolicy.http.listDefault())
-            tagged(
-                request,
-                described.version,
-                QueryJson.mapper.writeValueAsBytes(described),
-                gateway.checkFreshness().freshness,
-            )
+            val freshness = gateway.checkFreshness().freshness
+            tagged(request, described.version, QueryJson.mapper.writeValueAsBytes(described), freshness)
         }
 
-    /**
-     * `POST /wow/dataset/{context}/{dataset}/query`: the body's query on the dataset [name], as on a
-     * snapshot model, every `kind` included; a dataset this node does not serve, or the caller does not see, is a 404.
-     */
+    /** `POST /wow/dataset/{context}/{dataset}/query`: queries [name]; a 404 when not served or hidden ([dataset]). */
     suspend fun queryDataset(request: ServerRequest, name: DatasetName): ServerResponse =
         answering(name.context) {
-            val caller = caller(request, QueryModelRef.Dataset(name))
-            val gateway = dataset(name, caller)
-            val (body, eventStream) = bodyAndStream(request)
-            run(gateway, body, caller, eventStream, lastEventId(request))
+            val (gateway, caller) = dataset(request, name)
+            hidingTargetRefusal(gateway, caller) {
+                val (body, eventStream) = bodyAndStream(request)
+                run(gateway, body, caller, eventStream, lastEventId(request))
+            }
         }
 
-    /** `GET /wow/dataset/{context}/{dataset}/query`: the dataset's descriptor, with its version as the `ETag`. */
+    /** `GET /wow/dataset/{context}/{dataset}/query`: the descriptor of [name] with its version as `ETag`. */
     suspend fun describeDataset(request: ServerRequest, name: DatasetName): ServerResponse =
         answering(name.context) {
-            val caller = caller(request, QueryModelRef.Dataset(name))
-            val gateway = dataset(name, caller)
-            Negotiation.checkAcceptable(request, alsoEventStream = false)
-            val described = gateway.describe(QueryEntry.HTTP, caller, gateway.entryPolicy.http.listDefault())
-            tagged(
-                request,
-                described.version,
-                QueryJson.mapper.writeValueAsBytes(described),
-                gateway.checkFreshness().freshness,
-            )
+            val (gateway, caller) = dataset(request, name)
+            hidingTargetRefusal(gateway, caller) {
+                Negotiation.checkAcceptable(request, alsoEventStream = false)
+                val described = gateway.describe(QueryEntry.HTTP, caller, gateway.entryPolicy.http.listDefault())
+                val freshness = gateway.checkFreshness().freshness
+                // The engine checks the target again for a query alone, not for a descriptor.
+                recheck(gateway, caller)
+                tagged(request, described.version, QueryJson.mapper.writeValueAsBytes(described), freshness)
+            }
         }
 
     /**
@@ -217,12 +212,66 @@ internal class QueryHandler(
         tagged(request, version, bytes)
     }
 
-    /** The gateway of the dataset [name] when [caller] sees it; 404 `wow.query.dataset-not-found` otherwise. */
-    private fun dataset(name: DatasetName, caller: QueryCaller): DatasetQueryGateway =
-        queries.datasets[name]?.takeIf { queries.datasetVisibility.visible(it.dataset, caller) }
-            ?: throw ProblemException(
-                statuses.problemOf(QueryErrors.DATASET_NOT_FOUND, "No dataset $name is served.", name.context),
-            )
+    /** Gateway and reader of [name]: [QueryTargets.admit] first; absent, unopened, or hidden is [notServed]. */
+    private suspend fun dataset(request: ServerRequest, name: DatasetName): Pair<DatasetQueryGateway, QueryCaller> {
+        // Deferred: the 404 comes before the response type is negotiated.
+        val caller = authenticator.authenticate(request, AcceptPolicy.DEFERRED)
+        val named = named(request)
+        targets.admit(caller, named?.targetScope, named?.crossTenant)
+        var attempts = DATASET_CONSISTENCY_ATTEMPTS
+        while (attempts-- > 0) {
+            val gateway = queries.datasets[name] ?: throw notServed(name)
+            val reader = queryCaller(name, caller, named)
+            if (queries.datasets[name] !== gateway) continue
+            val resolved = reader?.revealedFor(request)?.vouchedFor(request)
+                ?.takeIf { queries.datasetVisibility.visible(gateway.dataset, it) }
+                ?: break
+            return gateway to resolved
+        }
+        throw hidden(name)
+    }
+
+    /** [block]'s answer, or [hidden] when the target no longer opens the dataset or schema/availability fails on a replacement. */
+    private suspend inline fun hidingTargetRefusal(
+        gateway: DatasetQueryGateway,
+        caller: QueryCaller,
+        block: () -> ServerResponse,
+    ): ServerResponse = try {
+        try {
+            block()
+        } catch (failure: QuerySchemaException) {
+            recheck(gateway, caller)
+            throw failure
+        } catch (failure: QueryDatasetUnavailableException) {
+            recheck(gateway, caller)
+            throw failure
+        }
+    } catch (refused: QueryTargetException) {
+        throw if (refused.errorCode == QueryErrors.FORBIDDEN) hidden(gateway.dataset.name) else refused
+    }
+
+    /** Refuses [caller] what took the place of [gateway] since [dataset] gave it, by the rules [dataset] holds. */
+    private fun recheck(gateway: DatasetQueryGateway, caller: QueryCaller) {
+        val name = gateway.dataset.name
+        var attempts = DATASET_CONSISTENCY_ATTEMPTS
+        while (attempts-- > 0) {
+            val current = queries.datasets[name]
+            if (current === gateway) return
+            if (current == null || !queries.datasetVisibility.visible(current.dataset, caller)) break
+            targets.recheck(gateway.ref, caller)
+            if (queries.datasets[name] === current) return
+        }
+        throw hidden(name)
+    }
+
+    /** [notServed] for a dataset the caller does not see, which the log alone says. */
+    private fun hidden(name: DatasetName): ProblemException =
+        notServed(name).also { logger.debug { "Dataset $name is not visible to the caller." } }
+
+    /** The one answer for a dataset that is not there for the caller: 404 `wow.query.dataset-not-found`. */
+    private fun notServed(name: DatasetName): ProblemException = ProblemException(
+        statuses.problemOf(QueryErrors.DATASET_NOT_FOUND, "No dataset $name is served.", name.context),
+    )
 
     /** A dataset path that names no dataset: 404 `wow.query.dataset-not-found`. */
     suspend fun noDataset(request: ServerRequest): ServerResponse = answering(null) {
@@ -268,7 +317,7 @@ internal class QueryHandler(
 
     /** The query caller of [request] for a query of [ref]. */
     private suspend fun caller(request: ServerRequest, ref: QueryModelRef): QueryCaller {
-        // Deferred: POST /query negotiates SSE from the body; GET /query hides invisible datasets behind 404 first.
+        // Deferred: POST /query negotiates SSE from the body.
         val caller = authenticator.authenticate(request, AcceptPolicy.DEFERRED)
         val named = named(request)
         return targets.of(ref, caller, named?.targetScope, named?.crossTenant).revealedFor(request)
@@ -524,13 +573,11 @@ internal class QueryHandler(
     }
 
     /** What `Wow-Scope` names for the query of [request], or null without it; [targets] decide whether it may. */
-    private fun named(request: ServerRequest): ScopeHeader.QueryTarget? =
-        headers.queryTarget(request)
+    private fun named(request: ServerRequest): ScopeHeader.QueryTarget? = headers.queryTarget(request)
 
     /**
-     * [caller]'s query caller of the dataset [name] in what it [named], once [listDatasets] admitted the caller to name
-     * it: null when the dataset's tenant is fixed to another, or when the reserved target it names does not open the
-     * dataset to a caller of another tenant (#8499), which are left out of the listing as a query of them is refused.
+     * [caller]'s query caller of [name] in what it [named] after [QueryTargets.admit]: null when the dataset's tenant
+     * is fixed elsewhere or the reserved target does not open it (#8499), omitted by [listDatasets] and 404 in [dataset].
      */
     private fun queryCaller(name: DatasetName, caller: Caller, named: ScopeHeader.QueryTarget?): QueryCaller? = try {
         targets.of(QueryModelRef.Dataset(name), caller, named?.targetScope, named?.crossTenant)
@@ -541,6 +588,7 @@ internal class QueryHandler(
 
     companion object {
         private const val NOT_MODIFIED = 304
+        private const val DATASET_CONSISTENCY_ATTEMPTS = 8
         private const val QUERY_STORAGE_UNAVAILABLE = "Query storage is unavailable; retry later."
         private const val NODE_STOPPING = "The node is stopping; stream from another node."
         private val logger = KotlinLogging.logger {}

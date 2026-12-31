@@ -144,34 +144,31 @@ Register one `AccessPolicy<S>` Spring bean per aggregate using `accessPolicy { â
 ```kotlin
 @Bean
 fun viewAccess(): AccessPolicy<ViewState> = accessPolicy {
-    read { caller -> allOf(ViewStateAccess.APP_ID eq caller.app, ownerAndSpace(caller)) }
-    write { caller -> ownerAndSpace(caller) }
+    readWrite { caller -> allOf(ViewStateAccess.APP_ID eq ViewApps.appOf(caller), ownerAndSpace(caller)) }
 }
 
 /** Preferences are one per space: a caller sees one stream of a definition, the one whose id it derives. */
 @Bean
 fun preferencesAccess(): AccessPolicy<ViewPreferencesState> = accessPolicy {
-    read { caller ->
+    readWrite { caller ->
         allOf(
-            ViewPreferencesStateAccess.APP_ID eq caller.app,
+            ViewPreferencesStateAccess.APP_ID eq ViewApps.appOf(caller),
             ownerAndSpace(caller),
             exactSpace(ViewPreferencesStateAccess.SPACE, caller),
         )
     }
-    write { caller -> allOf(ownerAndSpace(caller), exactSpace(ViewPreferencesStateAccess.SPACE, caller)) }
 }
 
 /** A wording is one per space, as preferences are: a caller sees one stream of a dataset. */
 @Bean
 fun wordingAccess(): AccessPolicy<DatasetWordingState> = accessPolicy {
-    read { caller ->
+    readWrite { caller ->
         allOf(
-            DatasetWordingStateAccess.APP_ID eq caller.app,
+            DatasetWordingStateAccess.APP_ID eq ViewApps.appOf(caller),
             ownerAndSpace(caller),
             exactSpace(DatasetWordingStateAccess.SPACE, caller),
         )
     }
-    write { caller -> allOf(ownerAndSpace(caller), exactSpace(DatasetWordingStateAccess.SPACE, caller)) }
 }
 
 /** The aggregates of [caller]'s exact space, or of none when it names none (the default rule then compares none). */

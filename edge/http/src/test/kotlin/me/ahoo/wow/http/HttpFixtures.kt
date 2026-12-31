@@ -622,8 +622,14 @@ private fun Manifest.withJobs(jobs: List<ScheduleJob>): Manifest {
     )
 }
 
-/** The response: its status, its content type and its body as JSON (null when it has none). */
-class Answer(val status: Int, val contentType: String?, val body: JsonNode?, val headers: HttpHeaders)
+/** The response: its status, content type and headers, and its body as JSON and as [text] (null when it has none). */
+class Answer(
+    val status: Int,
+    val contentType: String?,
+    val body: JsonNode?,
+    val headers: HttpHeaders,
+    val text: String? = null,
+)
 
 fun WebTestClient.RequestHeadersSpec<*>.answer(): Answer {
     val result = exchange().expectBody(String::class.java).returnResult()
@@ -632,6 +638,7 @@ fun WebTestClient.RequestHeadersSpec<*>.answer(): Answer {
         contentType = result.responseHeaders.contentType?.toString(),
         body = result.responseBody?.takeIf { it.isNotBlank() }?.let { json.readTree(it) },
         headers = result.responseHeaders,
+        text = result.responseBody,
     )
 }
 
