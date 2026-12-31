@@ -15,7 +15,7 @@
 
 ### 日志的合同没有可选的部分
 
-后端要么全做到，要么不是日志后端。能力有别，上层就得处处探问，用户到运行时才见缺口。带默认实现的方法也不是可选项：重写 `appendAll`、`readTail`、`heads` 只为省往返；请求键窄于类型的另须按聚合实现 `findByRequestId`。故 Elasticsearch 只存快照与检索用事件副本；Redis 不做后端，自写须过 `StoreTck`。
+后端要么全做到，要么不是日志后端。能力有别，上层就得处处探问，用户到运行时才见缺口。带默认实现的方法也不是可选项：重写 `appendAll`、`heads` 只为省往返；请求键窄于类型的另须按聚合实现 `findByRequestId`。故 Elasticsearch 只存快照与检索用事件副本；Redis 不做后端，自写须过 `StoreTck`。
 
 - 没取：统一的接口，各后端做到多少算多少（9.x），差别藏在里面；拿 Elasticsearch 或 Redis 作日志
 - 守住：`EventLogSpec` `StoreTck`

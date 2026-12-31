@@ -54,6 +54,9 @@ class RemovedEntryTest {
         SEALING_OPEN_BLOCK,
         TRUNCATING_READ,
         EMPTY_TAIL_FROM_HOLE,
+
+        /** A tail whose earlier requests are those of a range of versions, one short for each version missing in it. */
+        EARLIER_BY_RANGE,
     }
 
     private class FakeLog(private val mode: Mode) : EventLog by unused {
@@ -122,9 +125,13 @@ class RemovedEntryTest {
             } else {
                 ofRef.filter { it.version >= fromVersion }
             }
-            val prior = ofRef.filter { it.version < fromVersion }.takeLast(earlier).asReversed()
-                .map(CommittedRequest::of)
-            return AggregateTail(tail, prior)
+            val before = ofRef.filter { it.version < fromVersion }
+            val prior = if (mode == Mode.EARLIER_BY_RANGE) {
+                before.filter { it.version >= fromVersion - earlier }
+            } else {
+                before.takeLast(earlier)
+            }
+            return AggregateTail(tail, prior.asReversed().map(CommittedRequest::of))
         }
 
         override suspend fun positionOf(ref: AggregateRef, version: Int): LogPosition? =
@@ -197,6 +204,14 @@ class RemovedEntryTest {
             spec(Mode.EMPTY_TAIL_FROM_HOLE)
                 .`removing a committed entry stalls tail at the hole and leaves the version gap visible to reads`()
         }.message.assert().contains("readTail from missing version exposes later versions")
+    }
+
+    @Test
+    fun `a log whose readTail counts the earlier requests by a range of versions fails`() {
+        assertThrows<AssertionError> {
+            spec(Mode.EARLIER_BY_RANGE)
+                .`removing a committed entry stalls tail at the hole and leaves the version gap visible to reads`()
+        }.message.assert().contains("readTail counts earlier requests past the missing version")
     }
 
     @Test

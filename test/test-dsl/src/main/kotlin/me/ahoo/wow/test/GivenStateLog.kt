@@ -21,8 +21,10 @@ import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.decide.Command
 import me.ahoo.wow.spi.access.AccessWalks
+import me.ahoo.wow.spi.log.AggregateTail
 import me.ahoo.wow.spi.log.Append
 import me.ahoo.wow.spi.log.AppendOutcome
+import me.ahoo.wow.spi.log.CommittedRequest
 import me.ahoo.wow.spi.log.EventLog
 import me.ahoo.wow.spi.log.EventStreamRecord
 import me.ahoo.wow.spi.log.LogEntry
@@ -138,6 +140,17 @@ internal class GivenStateLog(private val delegate: EventLog, private val stored:
 
     override fun read(ref: AggregateRef, fromVersion: Int, toVersion: Int): Flow<EventStreamRecord> =
         delegate.read(ref, from(fromVersion), to(toVersion)).map { it.shifted(offset) }
+
+    /** At or below the given state's version, the tail is every stream there is, with no request before it. */
+    override suspend fun readTail(ref: AggregateRef, fromVersion: Int, earlier: Int): AggregateTail {
+        require(fromVersion >= 1) { "A stream has a version from 1." }
+        require(earlier >= 0) { "At most a non-negative number of earlier requests." }
+        val tail = delegate.readTail(ref, from(fromVersion), earlier)
+        return AggregateTail.of(
+            tail.streams.map { it.shifted(offset) },
+            tail.earlier.map { CommittedRequest.of(it.version + offset, it.requestId, it.commandType) },
+        )
+    }
 
     override fun readEntries(ref: AggregateRef, fromVersion: Int, toVersion: Int): Flow<LogEntry> =
         delegate.readEntries(ref, from(fromVersion), to(toVersion)).map { it.shifted(offset) }

@@ -38,6 +38,7 @@ import me.ahoo.wow.kernel.memory.InMemorySnapshotStore
 import me.ahoo.wow.spi.StorageUnavailableException
 import me.ahoo.wow.spi.log.AggregateTail
 import me.ahoo.wow.spi.log.AppendOutcome
+import me.ahoo.wow.spi.log.CommittedRequest
 import me.ahoo.wow.spi.log.EventLog
 import me.ahoo.wow.spi.log.EventStreamRecord
 import me.ahoo.wow.spi.log.SnapshotTail
@@ -378,8 +379,13 @@ class StreamingHistoryReplayTest {
                 override fun read(ref: AggregateRef, fromVersion: Int, toVersion: Int): Flow<EventStreamRecord> =
                     whole.read(ref, fromVersion, toVersion).filter { it.version != lost }
 
-                override suspend fun readTail(ref: AggregateRef, fromVersion: Int, earlier: Int): AggregateTail =
-                    super.readTail(ref, fromVersion, earlier)
+                // Counted once the lost version is out: a page past it is still full, so it is never read as the end.
+                override suspend fun readTail(ref: AggregateRef, fromVersion: Int, earlier: Int): AggregateTail {
+                    val held = whole.read(ref).filter { it.version != lost }.toList()
+                    val (tail, before) = held.partition { it.version >= fromVersion }
+                    val keys = before.takeLast(earlier).asReversed().map(CommittedRequest::of)
+                    return AggregateTail.of(tail.take(VersionPages.SIZE), keys)
+                }
             }
             val snapshots = snapshotsOf(whole)
             listOf<suspend () -> Loaded>(

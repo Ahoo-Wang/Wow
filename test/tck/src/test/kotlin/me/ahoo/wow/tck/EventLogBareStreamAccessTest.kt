@@ -15,15 +15,22 @@ package me.ahoo.wow.tck
 
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.asFlow
+import kotlinx.coroutines.runBlocking
+import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.aggregate.AggregateType
+import me.ahoo.wow.api.aggregate.Scope
+import me.ahoo.wow.spi.log.AggregateTail
 import me.ahoo.wow.spi.log.AppendOutcome
+import me.ahoo.wow.spi.log.CommittedRequest
 import me.ahoo.wow.spi.log.CreationClaim
 import me.ahoo.wow.spi.log.EventLog
+import me.ahoo.wow.spi.log.EventRecord
 import me.ahoo.wow.spi.log.EventStreamRecord
 import me.ahoo.wow.spi.log.LogEntry
 import me.ahoo.wow.spi.log.LogPosition
 import me.ahoo.wow.spi.log.RequestLookup
+import me.ahoo.wow.spi.log.VersionPages
 import me.ahoo.wow.tck.log.EventLogSpec
 import me.ahoo.wow.tck.log.HooklessLogSpec
 import org.junit.jupiter.api.Test
@@ -61,6 +68,15 @@ class EventLogBareStreamAccessTest {
             entries.filter { it.stream.ref == ref && it.stream.version in fromVersion..toVersion }
                 .map { it.stream.readBack() }
                 .asFlow()
+
+        override suspend fun readTail(ref: AggregateRef, fromVersion: Int, earlier: Int): AggregateTail {
+            require(fromVersion >= 1) { "A stream has a version from 1." }
+            require(earlier >= 0) { "At most a non-negative number of earlier requests." }
+            val (tail, before) = entries.filter { it.stream.ref == ref }.map { it.stream.readBack() }
+                .sortedBy { it.version }.partition { it.version >= fromVersion }
+            val keys = before.takeLast(earlier).asReversed().map(CommittedRequest::of)
+            return AggregateTail.of(tail.take(VersionPages.SIZE), keys)
+        }
 
         override fun readEntries(ref: AggregateRef, fromVersion: Int, toVersion: Int): Flow<LogEntry> =
             entries.filter { it.stream.ref == ref && it.stream.version in fromVersion..toVersion }
@@ -107,6 +123,28 @@ class EventLogBareStreamAccessTest {
 
     private fun spec(mode: Mode): EventLogSpec = object : HooklessLogSpec() {
         override fun createLog(context: String, partitions: Int): EventLog = FakeAccessLog(partitions, mode)
+    }
+
+    @Test
+    fun `a tail tells the latest earlier request keys across a version the log lost`(): Unit = runBlocking {
+        val log = FakeAccessLog(partitions = 1, mode = Mode.REORDERED)
+        val ref = AggregateType("ctx", "agg").ref("tenant", "a")
+        listOf(1, 3, 4).forEach { version ->
+            val stream = EventStreamRecord.of(
+                ref,
+                version,
+                "command-$version",
+                "request-$version",
+                "ctx.agg.Act",
+                0L,
+                listOf(EventRecord.of("ctx.agg.Acted", 1, "{}")),
+                Scope.NONE,
+            )
+            log.append(stream, null)
+        }
+        val tail = log.readTail(ref, fromVersion = 4, earlier = 2)
+        tail.streams.map { it.version }.assert().containsExactly(4)
+        tail.earlier.map { it.version }.assert().containsExactly(3, 1)
     }
 
     @Test

@@ -22,18 +22,23 @@ import kotlinx.coroutines.flow.asFlow
 import kotlinx.coroutines.flow.onCompletion
 import kotlinx.coroutines.test.runTest
 import me.ahoo.test.asserts.assert
+import me.ahoo.wow.api.access.AccessAttribute
+import me.ahoo.wow.api.access.accessPolicy
 import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.aggregate.Creation
 import me.ahoo.wow.api.aggregate.Scope
+import me.ahoo.wow.api.caller.Caller
 import me.ahoo.wow.api.caller.Operator
 import me.ahoo.wow.api.decide.Command
 import me.ahoo.wow.api.decide.Decision
+import me.ahoo.wow.api.result.FrameworkCodes
 import me.ahoo.wow.kernel.memory.InMemoryEventLog
 import me.ahoo.wow.kernel.memory.InMemorySnapshotStore
 import me.ahoo.wow.spi.log.AggregateTail
 import me.ahoo.wow.spi.log.CommittedRequest
 import me.ahoo.wow.spi.log.EventLog
 import me.ahoo.wow.spi.log.EventStreamRecord
+import me.ahoo.wow.spi.log.VersionPages
 import me.ahoo.wow.spi.snapshot.SnapshotRecord
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
@@ -62,15 +67,19 @@ class BrokenHistoryTest {
         var served: List<EventStreamRecord>,
         private val delegate: InMemoryEventLog = InMemoryEventLog(),
     ) : EventLog by delegate {
+        val reads = mutableListOf<IntRange>()
+
         override fun read(ref: AggregateRef, fromVersion: Int, toVersion: Int): Flow<EventStreamRecord> {
             if (ref != broken) return delegate.read(ref, fromVersion, toVersion)
+            reads += fromVersion..toVersion
             return served.filter { it.version in fromVersion..toVersion }.asFlow()
         }
 
         override suspend fun readTail(ref: AggregateRef, fromVersion: Int, earlier: Int): AggregateTail {
             if (ref != broken) return delegate.readTail(ref, fromVersion, earlier)
-            val tail = served.filter { it.version >= fromVersion }
-            val prior = served.filter { it.version < fromVersion }.takeLast(earlier).map(CommittedRequest::of)
+            val tail = served.filter { it.version >= fromVersion }.take(VersionPages.SIZE)
+            val prior = served.filter { it.version < fromVersion }.takeLast(earlier).asReversed()
+                .map(CommittedRequest::of)
             return AggregateTail.of(tail, prior)
         }
     }
@@ -457,6 +466,150 @@ class BrokenHistoryTest {
         }
         Kernel(committing, codec).stateAt(cartModel, ref, 3).assert().isNull()
         Kernel(committing, codec).stateAt(cartModel, ref, 3)!!.version.assert().isEqualTo(3)
+    }
+
+    @Test
+    fun `a command that appends nothing on a cached state fails once the log lost the next version`(): Unit = runTest {
+        val s = sampleStreams()
+        val snapV3 = codec.snapshotOf(
+            cartModel,
+            ref,
+            CartState(ref.id).apply {
+                owner = "ahoo"
+                items["apple"] = 1
+                items["pear"] = 2
+            },
+            3,
+            s.v3.scope,
+            firstEventTime = s.v1.commitTime,
+            lastEventTime = s.v3.commitTime,
+            operator = s.v3.operator,
+            firstOperator = alice,
+        )
+        for ((name, command, withSnapV3) in listOf(
+            Triple(
+                "standing admission refusal (CreateCart)",
+                Command("c-adm", "r-adm", ref, CreateCart("ahoo"), scope = owned, operator = alice),
+                false
+            ),
+            Triple(
+                "standing no-op (ClearCart)",
+                Command("c-noop", "r-noop", ref, ClearCart("tidy"), scope = owned, operator = alice),
+                false
+            ),
+            Triple(
+                "standing no-op with snapshot at v3",
+                Command("c-snap", "r-snap", ref, ClearCart("tidy"), scope = owned, operator = alice),
+                true
+            ),
+        )) {
+            val backing = InMemoryEventLog()
+            val log = BrokenEventLog(ref, listOf(s.v1), backing)
+            val cache = MapCache()
+            val snapshots = if (withSnapV3) InMemorySnapshotStore().also { it.save(snapV3) } else null
+            val kernel = Kernel(log, codec, states = cache, snapshots = snapshots)
+            // Warm cache at v1 while the log still ends at v1.
+            kernel.execute(
+                cartModel,
+                Command("c-warm", "r-warm", ref, ClearCart("warm"), scope = owned, operator = alice)
+            )
+                .assert().isEqualTo(CommandOutcome.Unchanged(1))
+            cache.map[ref]?.version.assert().isEqualTo(1)
+            // Now the log has a gap: {v1, v3} (v2 missing).
+            log.served = listOf(s.v1, s.v3)
+            val failure = assertThrows<NonContiguousHistoryException> {
+                kernel.execute(cartModel, command)
+            }
+            failure.expected.assert().describedAs(name).isEqualTo(2)
+            failure.actual.assert().describedAs(name).isEqualTo(3)
+            cache.map[ref].assert().describedAs("$name drops cached v1").isNull()
+        }
+    }
+
+    @Test
+    fun `a command refused once its events evolved a cached state fails once the log lost the next version`(): Unit =
+        runTest {
+            val filling = AccessAttribute.single<CartState, String>("filling", String::class.java)
+            // Its caller may change an empty cart alone: an item leaves the cart out of reach, told once it evolved.
+            val governed = aggregate<CartState>("example", "cart") {
+                initial { CartState(it.id) }
+                decide<AddItem> { _, body -> Decision.events(ItemAdded(body.productId, body.quantity)) }
+                decide<ClearCart> { _, _ -> Decision.NoOp }
+                evolve<CartCreated> { owner = it.owner }
+                evolve<ItemAdded> { items[it.productId] = (items[it.productId] ?: 0) + it.quantity }
+                access(filling) { state -> if (state.items.isEmpty()) "empty" else "filled" }
+            }
+            val policy = accessPolicy(CartState::class.java) {
+                read { filling eq "empty" }
+                write { filling eq "empty" }
+            }
+            val s = sampleStreams()
+            val log = BrokenEventLog(ref, listOf(s.v1))
+            val cache = MapCache()
+            val kernel = Kernel(
+                log,
+                codec,
+                states = cache,
+                policies = WritePolicies.of(listOf(policy), listOf(governed)),
+            )
+            val caller = Caller.of(tenantId = "tenant", subject = "alice")
+            fun command(id: String, body: Any) =
+                Command("c-$id", "r-$id", ref, body, scope = owned, caller = caller)
+
+            suspend fun warm(id: String) {
+                kernel.execute(governed, command(id, ClearCart("warm"))).assert().isEqualTo(CommandOutcome.Unchanged(1))
+                cache.map[ref]?.version.assert().isEqualTo(1)
+            }
+
+            // While the log ends at v1, the command is refused and the state it evolved is dropped.
+            warm("warm-1")
+            val refused = kernel.execute(governed, command("refused", AddItem("apple", 1))) as CommandOutcome.Rejected
+            refused.rejection.code.assert().isEqualTo(FrameworkCodes.AGGREGATE_FORBIDDEN)
+            cache.map[ref].assert().isNull()
+
+            warm("warm-2")
+            log.served = listOf(s.v1, s.v3)
+            val failure = assertThrows<NonContiguousHistoryException> {
+                kernel.execute(governed, command("gapped", AddItem("apple", 1)))
+            }
+            failure.expected.assert().isEqualTo(2)
+            failure.actual.assert().isEqualTo(3)
+            cache.map[ref].assert().isNull()
+        }
+
+    @Test
+    fun `a cached state at Int MAX_VALUE stands without overflowing behindLog`(): Unit = runTest {
+        val s = sampleStreams()
+        val log = BrokenEventLog(ref, listOf(s.v1))
+        val cache = MapCache()
+        val kernel = Kernel(log, codec, states = cache)
+        val atMax = CachedState(
+            CartState(ref.id).apply { owner = "ahoo" },
+            Int.MAX_VALUE,
+            owned,
+            deleted = false,
+            schedules = emptyMap(),
+        )
+
+        cache.put(ref, atMax)
+        kernel.execute(cartModel, Command("c-max-noop", "r-max-noop", ref, ClearCart("tidy"), scope = owned))
+            .assert().isEqualTo(CommandOutcome.Unchanged(Int.MAX_VALUE))
+        log.reads.assert().isEmpty()
+
+        cache.put(ref, atMax)
+        kernel.execute(cartModel, Command("c-max-refuse", "r-max-refuse", ref, CreateCart("ahoo"), scope = owned))
+            .assert().isInstanceOf(CommandOutcome.Rejected::class.java)
+        log.reads.assert().isEmpty()
+    }
+
+    private class MapCache : StateCache {
+        val map = HashMap<AggregateRef, CachedState>()
+
+        override fun take(ref: AggregateRef): CachedState? = map.remove(ref)
+
+        override fun put(ref: AggregateRef, state: CachedState) {
+            map[ref] = state
+        }
     }
 
     private fun CachedState.copy(): CachedState = CachedState(

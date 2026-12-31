@@ -29,6 +29,7 @@ import me.ahoo.wow.kernel.KernelOptions
 import me.ahoo.wow.kernel.NonContiguousHistoryException
 import me.ahoo.wow.kernel.ReplayLimitExceededException
 import me.ahoo.wow.kernel.lacksFields
+import me.ahoo.wow.kernel.streamFrom
 import me.ahoo.wow.runtime.admission.ModelRegistry
 import me.ahoo.wow.spi.json.WowJson
 import me.ahoo.wow.spi.snapshot.SnapshotRecord
@@ -324,7 +325,10 @@ class KernelStateReads(
         }
     }
 
-    /** [state], of [ref], evolved with the streams its log holds after it, up to [minVersion]. */
+    /**
+     * [state], of [ref], evolved with the streams its log holds after it, up to [minVersion]. A log that goes on past a
+     * version it lost fails the read ([bounded]), rather than reading as one that ends before it.
+     */
     private suspend fun goneOn(
         reads: ContextReads,
         model: AggregateModel<Any>,
@@ -332,12 +336,18 @@ class KernelStateReads(
         state: CachedState,
         minVersion: Int,
     ): CachedState = gate.replay(ref) {
-        var latest = state
-        while (latest.version < minVersion) {
-            val next = reads.kernel.streamAt(ref, latest.version + 1) ?: break
-            latest = checkNotNull(reads.kernel.evolved(model, latest, next)) { "$next does not follow $latest." }
+        bounded {
+            var latest = state
+            while (latest.version < minVersion) {
+                val expected = latest.version + 1
+                val next = reads.kernel.streamFrom(ref, expected) ?: break
+                if (next.version != expected) {
+                    throw NonContiguousHistoryException(ref, expected, next.version)
+                }
+                latest = checkNotNull(reads.kernel.evolved(model, latest, next)) { "$next does not follow $latest." }
+            }
+            latest
         }
-        latest
     }
 
     /** [candidate] when it has reached [minVersion] and matches its stream in the log; null otherwise. */

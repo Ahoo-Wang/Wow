@@ -316,9 +316,22 @@ internal class RequestCheck(
      * Whether the log holds a stream of the aggregate after [version], the version of a cached state a command was
      * rejected on or changed nothing on. Without fencing, another node may have committed to the
      * aggregate while its owner's cache held it: a command that appends meets that stream as a version conflict, but
-     * one that appends nothing must read the next version slot, or it answers from a state the log has moved past.
+     * one that appends nothing must read what follows, or it answers from a state the log has moved past.
+     *
+     * It reads from the version after [version] on, not that version alone: a log that lost it and goes on past it
+     * would otherwise read as one that ends at [version]. The first stream found being of a later version fails the
+     * command with a [NonContiguousHistoryException], as a load of that history does. Nothing follows the last version
+     * there is.
      */
-    private suspend fun behindLog(version: Int): Boolean = log.read(ref, version + 1, version + 1).firstOrNull() != null
+    private suspend fun behindLog(version: Int): Boolean {
+        if (version == Int.MAX_VALUE) return false
+        val expected = version + 1
+        val next = log.read(ref, expected).firstOrNull() ?: return false
+        if (next.version != expected) {
+            throw NonContiguousHistoryException(ref, expected, next.version)
+        }
+        return true
+    }
 
     /**
      * [failure], which loading the state threw: answered as [failed] answers it, after a lookup made now, since one

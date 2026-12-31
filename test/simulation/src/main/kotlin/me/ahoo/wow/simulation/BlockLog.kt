@@ -22,8 +22,10 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.yield
 import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.aggregate.AggregateType
+import me.ahoo.wow.spi.log.AggregateTail
 import me.ahoo.wow.spi.log.Append
 import me.ahoo.wow.spi.log.AppendOutcome
+import me.ahoo.wow.spi.log.CommittedRequest
 import me.ahoo.wow.spi.log.CreationClaim
 import me.ahoo.wow.spi.log.EventLog
 import me.ahoo.wow.spi.log.EventStreamRecord
@@ -31,6 +33,7 @@ import me.ahoo.wow.spi.log.LogEntry
 import me.ahoo.wow.spi.log.LogPosition
 import me.ahoo.wow.spi.log.Partitioner
 import me.ahoo.wow.spi.log.RequestLookup
+import me.ahoo.wow.spi.log.VersionPages
 import java.util.TreeMap
 import java.util.TreeSet
 import java.util.concurrent.ConcurrentHashMap
@@ -363,6 +366,15 @@ internal class BlockLog(
 
     override fun read(ref: AggregateRef, fromVersion: Int, toVersion: Int): Flow<EventStreamRecord> =
         entriesOf(ref, fromVersion, toVersion).map { it.stream }.asFlow()
+
+    override suspend fun readTail(ref: AggregateRef, fromVersion: Int, earlier: Int): AggregateTail {
+        require(fromVersion >= 1) { "A stream has a version from 1." }
+        require(earlier >= 0) { "At most a non-negative number of earlier requests." }
+        val (tail, before) = entriesOf(ref, 1, Int.MAX_VALUE).map { it.stream }
+            .partition { it.version >= fromVersion }
+        val keys = before.takeLast(earlier).asReversed().map(CommittedRequest::of)
+        return AggregateTail.of(tail.take(VersionPages.SIZE), keys)
+    }
 
     override fun readEntries(ref: AggregateRef, fromVersion: Int, toVersion: Int): Flow<LogEntry> =
         entriesOf(ref, fromVersion, toVersion).asFlow()

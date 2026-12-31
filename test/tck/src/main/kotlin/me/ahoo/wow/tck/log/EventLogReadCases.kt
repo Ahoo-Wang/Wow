@@ -252,7 +252,7 @@ abstract class EventLogReadCases internal constructor() : EventLogEntryCases() {
                 readers.map { reader -> async { assertTailStallsAtHole(reader, pos1, pos2, pos3) } }.awaitAll()
             }
             for (reader in readers) {
-                assertReadsExposeHole(reader, first.ref, pos1, pos3, trailing.ref, pos4)
+                assertReadsExposeHole(reader, first, pos1, pos3, trailing.ref, pos4)
             }
 
             if (snapshots != null) {
@@ -324,14 +324,16 @@ abstract class EventLogReadCases internal constructor() : EventLogEntryCases() {
         }
     }
 
+    /** That [reader] gives the versions 1, which is [v1], and 3 of an aggregate whose version 2 was removed. */
     private suspend fun assertReadsExposeHole(
         reader: EventLog,
-        ref: AggregateRef,
+        v1: EventStreamRecord,
         pos1: LogPosition,
         pos3: LogPosition,
         trailingRef: AggregateRef,
         pos4: LogPosition,
     ) {
+        val ref = v1.ref
         // Reads by aggregate expose the gap (1, 3) rather than truncating at 1 as if history ended there.
         reader.read(ref).toList().map { it.version }.assert()
             .describedAs("read exposes version gap")
@@ -349,6 +351,14 @@ abstract class EventLogReadCases internal constructor() : EventLogEntryCases() {
                 .describedAs("readTail from missing version exposes later versions")
                 .containsExactly(3)
             tail.earlier.map { it.version }.assert().containsExactly(1)
+        }
+        // The earlier requests are counted as the streams are: past the hole, the next one before it is taken.
+        reader.readTail(ref, fromVersion = 3, earlier = 1).let { tail ->
+            tail.streams.map { it.version }.assert().containsExactly(3)
+            tail.earlier.map { it.version }.assert()
+                .describedAs("readTail counts earlier requests past the missing version")
+                .isEqualTo(listOf(1))
+            tail.earlier.single().requestId.assert().isEqualTo(v1.requestId)
         }
         reader.positionOf(ref, 1).assert().isEqualTo(pos1)
         reader.positionOf(ref, 2).assert().isNull()
