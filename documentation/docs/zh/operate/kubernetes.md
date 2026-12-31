@@ -680,6 +680,7 @@ build/wow/k8s/
 | --- | --- |
 | 没有写 values | `generateWowKubernetes renders the wow-service chart with the deployment's values, which the build names: wow { kubernetes { values.from("deploy/<service>/values.yaml") } }.` |
 | 没有命名空间 | `generateWowKubernetes renders the service for the namespace it is deployed to, which the chart derives from (…): set wow { kubernetes { namespace = "<namespace>" } }.` |
+| 命名空间不是 DNS 标签 | `wow { kubernetes { namespace } } must be a DNS label (1-63 lowercase alphanumeric characters or '-', starting and ending with an alphanumeric character), was "Shop".` |
 | values 文件不存在 | `wow { kubernetes { values.from(…) } } names "…/deploy/eshop-basket/valeus.yaml", which does not exist: correct the path in values.from(…), or remove it.` |
 | schema 拒绝的值 | `Helm refused to render the wow-service chart:`，后面是 chart 自己的消息，例如 `additional properties 'replicaz' not allowed` |
 
@@ -798,6 +799,13 @@ wow {
     }
 }
 ```
+
+如果某个值写进 Dockerfile 后不能保持原样，`generateWowDockerfile` 会让构建失败，并点名这项设置：
+
+- `applicationName`：不符合 `[A-Za-z0-9._-]+`；
+- `baseImage`：为空白，或含有空白字符、控制字符、反斜杠、`$` 或引号；
+- `javaOpts`：含有换行、双引号、反斜杠、`$`，或制表符以外的控制字符；
+- `appJarPatterns`：有一项不是由 `[A-Za-z0-9._*?+-]` 和 `${APP_NAME}` 组成的文件名通配符。
 
 在 `./gradlew :<server>:installDist` 之后，于服务模块目录下构建镜像：
 

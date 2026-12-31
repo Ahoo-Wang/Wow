@@ -39,8 +39,8 @@ class GenerateKubernetesTest {
         val template = refusal?.let { "echo \"$it\" >&2; exit 1" } ?: "cat '${output.path}'"
         return File(directory, "helm").apply {
             writeText(
-                "#!/bin/sh\nif [ \"$1\" = version ]; then echo ${HelmRelease.VERSION}; exit 0; fi\n" +
-                    "echo \"$@\" > '${File(directory, "arguments").path}'\n$template\n",
+                "#!/bin/sh\necho \"$@\" > '${File(directory, "arguments").path}'\n" +
+                    "if [ \"$1\" = version ]; then echo ${HelmRelease.VERSION}; exit 0; fi\n$template\n",
             )
             setExecutable(true)
         }
@@ -83,7 +83,7 @@ class GenerateKubernetesTest {
         File(output, "kustomization.yaml").readText().assert().contains(
             "the wow-service chart ${WowPlugin.version},",
             "for shop-service in shop.",
-            "namespace: shop\nresources:\n  - service-shop-service.yaml\n  - serviceaccount-shop-service.yaml\n",
+            "namespace: \"shop\"\nresources:\n  - service-shop-service.yaml\n  - serviceaccount-shop-service.yaml\n",
         )
         File(output, "service-shop-service.yaml").readText().assert()
             .startsWith("# Source: wow-service/templates/service.yaml")
@@ -113,6 +113,56 @@ class GenerateKubernetesTest {
             .message.assert().contains("wow { kubernetes { values.from(\"deploy/<service>/values.yaml\") } }")
         assertThrows<GradleException> { task(helm(), namespace = false).render() }
             .message.assert().contains("set wow { kubernetes { namespace = \"<namespace>\" } }")
+    }
+
+    @Test
+    fun `an invalid namespace should fail at build time without invoking Helm`() {
+        val helmArguments = File(directory, "arguments")
+        val task = task(helm())
+        val extension = project.extensions.getByType(WowServiceExtension::class.java)
+
+        listOf(
+            "",
+            "   ",
+            "Shop",
+            "bad_ns",
+            "bad.ns",
+            "-leading",
+            "trailing-",
+            "a".repeat(64),
+            "shop\nresources:",
+            "shop\n",
+            "shop: extra",
+            "-",
+            "shop\t",
+            // A letter and digits outside ASCII.
+            "sh\u00f6p",
+            "shop\u0663",
+            "shop\uff11",
+        ).forEach { invalid ->
+            helmArguments.delete()
+            extension.kubernetes.namespace.set(invalid)
+            assertThrows<GradleException> { task.render() }.message.assert().contains("namespace").isEqualTo(
+                "wow { kubernetes { namespace } } must be a DNS label (1-63 lowercase alphanumeric characters or '-', " +
+                    "starting and ending with an alphanumeric character), was \"$invalid\".",
+            )
+            helmArguments.exists().assert().isFalse()
+        }
+        File(task.outputDirectory.get().asFile, "kustomization.yaml").exists().assert().isFalse()
+    }
+
+    @Test
+    fun `a namespace that is a DNS label should be rendered as written`() {
+        val task = task(helm())
+        val extension = project.extensions.getByType(WowServiceExtension::class.java)
+
+        listOf("a", "0", "true", "null", "ns-01", "a--b", "a".repeat(63)).forEach { valid ->
+            extension.kubernetes.namespace.set(valid)
+            task.render()
+            File(directory, "arguments").readText().assert().contains(" --namespace $valid ")
+            File(task.outputDirectory.get().asFile, "kustomization.yaml").readLines().assert()
+                .contains("namespace: \"$valid\"")
+        }
     }
 
     @Test

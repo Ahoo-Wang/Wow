@@ -41,7 +41,7 @@ class BasketManifestsTest {
         )
         base.list()!!.toList().assert().containsExactlyInAnyOrderElementsOf(objects + "kustomization.yaml")
         read("kustomization.yaml").assert().contains(
-            "kind: Kustomization\nnamespace: eshop\nresources:\n" + objects.joinToString("") { "  - $it\n" },
+            "kind: Kustomization\nnamespace: \"eshop\"\nresources:\n" + objects.joinToString("") { "  - $it\n" },
         )
     }
 

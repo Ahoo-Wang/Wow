@@ -109,7 +109,7 @@ class KubernetesManifestsFunctionalTest {
         )
         File(output, "kustomization.yaml").readText().assert().contains(
             "rendered with Helm ${HelmRelease.VERSION} for a-server in shop",
-            "kind: Kustomization\nnamespace: shop\nresources:\n  - configmap-a-server-config.yaml\n",
+            "kind: Kustomization\nnamespace: \"shop\"\nresources:\n  - configmap-a-server-config.yaml\n",
         )
         File(output, "deployment-a-server.yaml").readText().assert()
             .contains(
