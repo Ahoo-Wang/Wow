@@ -52,16 +52,23 @@
  *   case).
  *
  * Scores are measured, not gated: each pass runs with `--threshold 0`, so a
- * case scoring below 1 does not fail it. The script exits 1 only when a pass
- * did not finish (the cost ceiling, a lost login, an error), and 127 when the
- * `claude` executable cannot be started.
+ * case scoring below 1 does not fail it. The script exits 1 when a score does
+ * not stand for every run it was to measure: a pass exited non-zero (the cost
+ * ceiling, a lost login, an error), wrote no result, stopped part-way, left out
+ * a run of a case in an arm it was to measure, or had a run in either arm that
+ * ended in an error; 2, before any run, when an argument or a variable is wrong,
+ * a skill or a pass named twice included; and 127 when the `claude` executable
+ * cannot be started. A pass no case matches (`SKILLS_EVAL_CASE`) and a run that
+ * stops at its turn limit are none of these.
  */
 import { spawnSync } from 'node:child_process';
 import {
   existsSync,
   mkdirSync,
+  mkdtempSync,
   readFileSync,
   readdirSync,
+  rmSync,
   writeFileSync,
 } from 'node:fs';
 import { join } from 'node:path';
@@ -88,13 +95,29 @@ function positiveNumber(name, fallback, integer = false) {
   return value;
 }
 
-/** The `claude plugin eval --json` result of one pass, or undefined. */
+/**
+ * The `claude plugin eval --json` result of one pass, or undefined when the
+ * file is missing, no JSON, or no object with a list of `cases` (an empty one
+ * included), and so says nothing of what the pass ran or cost.
+ */
 function readResult(file) {
   try {
-    return JSON.parse(readFileSync(file, 'utf8'));
+    const result = JSON.parse(readFileSync(file, 'utf8'));
+    return Array.isArray(result?.cases) ? result : undefined;
   } catch {
     return undefined;
   }
+}
+
+/**
+ * Creates the directory of one run's results for the skill in `cwd`. It is the
+ * run's own, even when another starts in the same millisecond (`stamp`): in a
+ * shared one, each would delete and read the other's files.
+ */
+export function createOutDir(cwd, stamp) {
+  const resultsDir = join(cwd, 'evals', 'results');
+  mkdirSync(resultsDir, { recursive: true });
+  return mkdtempSync(join(resultsDir, `summary-${stamp}-`));
 }
 
 /**
@@ -128,6 +151,23 @@ export function remainingBudgetAfterPass(remaining, { result, code }) {
  */
 const runFailed = run =>
   Boolean(run.error) && !/maximum number of turns/i.test(run.error);
+
+/**
+ * Whether a case of `result` has fewer than `runs` runs in an arm the pass was
+ * to measure: the skill's own always, the no-skill one when the pass's `args`
+ * ask for `--ablation with-without`. A result without cases misses none.
+ */
+function missesRuns(result, args, runs) {
+  const ablationIdx = args.indexOf('--ablation');
+  const ablation = ablationIdx >= 0 ? args[ablationIdx + 1] : 'none';
+  const arms = ablation === 'with-without' ? ['with', 'without'] : ['with'];
+  return (result?.cases ?? []).some(testCase =>
+    arms.some(arm => {
+      const measured = testCase?.arms?.[arm];
+      return !Array.isArray(measured) || measured.length < runs;
+    }),
+  );
+}
 
 const graderPassed = (run, name) =>
   run.graders?.find(grader => grader.name === name)?.passed;
@@ -189,7 +229,8 @@ function behaviorMetrics(result) {
       }
     }
     for (const run of testCase.arms?.without ?? [])
-      if (!runFailed(run)) withoutRuns.push(run);
+      if (runFailed(run)) errors++;
+      else withoutRuns.push(run);
   }
   return {
     cases: result?.cases?.length ?? 0,
@@ -203,6 +244,11 @@ function behaviorMetrics(result) {
   };
 }
 
+/** Those of `names` that come more than once, each once. */
+const repeated = names => [
+  ...new Set(names.filter((name, index) => names.indexOf(name) !== index)),
+];
+
 const meaning = code =>
   ({
     0: 'pass',
@@ -211,7 +257,38 @@ const meaning = code =>
     127: 'claude not found',
   })[code] ?? 'error';
 
-/** Runs all configured passes for one skill under one shared per-skill cost ceiling. */
+/**
+ * Why a pass's numbers do not stand for every run it was to measure, for a
+ * person to read: it exited non-zero, wrote no result, stopped part-way, or had
+ * runs that ended in an error. Undefined when they do, whatever they are.
+ */
+export function passFailure({ code, costUnknown, partial, metrics }) {
+  const reasons = [];
+  if (partial)
+    reasons.push(
+      typeof partial === 'string' ? `stopped: ${partial}` : 'partial',
+    );
+  else if (code !== 0) reasons.push(meaning(code));
+  if (costUnknown) reasons.push('no result written');
+  if (metrics?.errors > 0) reasons.push(`${metrics.errors} run errors`);
+  return reasons.length === 0
+    ? undefined
+    : `exit ${code} (${reasons.join(', ')})`;
+}
+
+/** The script's exit code over what {@link runSkill} gave for each skill. */
+export function exitCode(results) {
+  const failed = results.some(({ passes }) =>
+    Object.values(passes).some(passFailure),
+  );
+  return failed ? 1 : 0;
+}
+
+/**
+ * Runs all configured passes for one skill under one shared per-skill cost
+ * ceiling. A pass is kept by its name, so one named twice would hide the first
+ * one's result: that throws a RangeError.
+ */
 export function runSkill({
   skill,
   cwd,
@@ -225,6 +302,9 @@ export function runSkill({
   model,
   caseGlob,
 }) {
+  const twice = repeated(passes);
+  if (twice.length > 0)
+    throw new RangeError(`passes named more than once: ${twice.join(', ')}`);
   mkdirSync(outDir, { recursive: true });
   const entry = { skill, cost: 0, passes: {} };
   let remaining = maxCost;
@@ -243,6 +323,8 @@ export function runSkill({
       `\n=== ${skill} · ${pass} (runs ${runs}, max $${budget}, concurrency ${concurrency})`,
     );
     const json = join(outDir, `${pass}.json`);
+    // A pass that writes nothing must not be read as what an earlier one wrote.
+    rmSync(json, { force: true });
     const started = Date.now();
     const run = spawnSync(
       claude,
@@ -286,7 +368,12 @@ export function runSkill({
       seconds: Math.round((Date.now() - started) / 1000),
       cost,
       ...(result === undefined ? { costUnknown: true } : {}),
-      partial: result?.partial ? (result.partialReason ?? true) : false,
+      // An empty reason is no reason, and still a pass that stopped part-way.
+      partial:
+        (result?.partial && result.partialReason) ||
+        (missesRuns(result, passArgs[pass], runs)
+          ? 'missing expected runs'
+          : Boolean(result?.partial)),
       metrics:
         pass === 'activation'
           ? activationMetrics(result)
@@ -336,6 +423,13 @@ function main() {
       );
       process.exit(2);
     }
+  const twicePasses = repeated(passes);
+  if (twicePasses.length > 0) {
+    console.error(
+      `SKILLS_EVAL_PASSES names a pass more than once: ${twicePasses.join(', ')}`,
+    );
+    process.exit(2);
+  }
 
   const all = readdirSync(skillsDir, { withFileTypes: true })
     .filter(
@@ -352,6 +446,11 @@ function main() {
     );
     process.exit(2);
   }
+  const twiceSkills = repeated(requested);
+  if (twiceSkills.length > 0) {
+    console.error(`Skills named more than once: ${twiceSkills.join(', ')}`);
+    process.exit(2);
+  }
   const skills = requested.length > 0 ? requested : all;
   const stamp = new Date().toISOString().replace(/[:.]/g, '-');
 
@@ -366,7 +465,7 @@ function main() {
   const results = [];
   for (const skill of skills) {
     const cwd = join(skillsDir, skill);
-    const outDir = join(cwd, 'evals', 'results', `summary-${stamp}`);
+    const outDir = createOutDir(cwd, stamp);
     results.push(
       runSkill({
         skill,
@@ -401,15 +500,11 @@ function main() {
     `\nSkill evals (runs ${runs}, behavior ablation ${ablation}):\n\n${rows.join('\n')}\n\nTotal cost: $${total.toFixed(2)}${anyUnknown ? '+' : ''}`,
   );
   for (const { skill, passes: done } of results)
-    for (const [pass, { code, partial, metrics }] of Object.entries(done))
-      if (code !== 0 || partial || metrics?.errors)
-        console.log(
-          `  ${skill} ${pass}: exit ${code} (${partial ? `stopped: ${partial}` : meaning(code)})${metrics?.errors ? `, ${metrics.errors} run errors` : ''}`,
-        );
-  const failed = results.filter(({ passes: done }) =>
-    Object.values(done).some(({ code }) => code !== 0),
-  );
-  process.exit(failed.length === 0 ? 0 : 1);
+    for (const [pass, outcome] of Object.entries(done)) {
+      const failure = passFailure(outcome);
+      if (failure) console.log(`  ${skill} ${pass}: ${failure}`);
+    }
+  process.exit(exitCode(results));
 }
 
 if (

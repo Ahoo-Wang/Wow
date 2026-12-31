@@ -4,6 +4,9 @@
 // service receives failures over Kafka, which the rehearsal's 9.x example runs without, so the rehearsal writes them
 // here, with the shape of migrate-data's fixtures and the ids of the orders the 9.x example stored.
 //
+// None is due for a day (V10 parks each with this backoff, counted from its failure): a retry the activated V10 host
+// started would write to V10's log before `rollback-before-dry-run`, which requires that V10 has written nothing.
+//
 // mongosh <uri> --eval 'var count = 100, example = "wow_example_db", compensation = "compensation_db"' seed-compensation.js
 const source = db.getSiblingDB(example);
 const target = db.getSiblingDB(compensation).getCollection("execution_failed_snapshot");
@@ -60,12 +63,12 @@ source
           isBelowRetryThreshold: true,
           isRetryable: true,
           recoverable: index % 3 === 0 ? "RECOVERABLE" : "UNKNOWN",
-          retrySpec: { maxRetries: 10, minBackoff: 180, executionTimeout: 120 },
+          retrySpec: { maxRetries: 10, minBackoff: 86400, executionTimeout: 120 },
           retryState: {
             retries: index % 4,
             retryAt: stream.createTime,
             timeoutAt: stream.createTime + 120000,
-            nextRetryAt: now + 3600000,
+            nextRetryAt: now + 86400000,
           },
           status: status,
         },

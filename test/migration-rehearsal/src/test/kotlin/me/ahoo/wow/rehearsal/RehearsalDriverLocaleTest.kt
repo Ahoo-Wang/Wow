@@ -121,9 +121,11 @@ class RehearsalDriverLocaleTest {
     @Test
     fun `traffic create and cart traffic emit valid JSON and ASCII ids under comma and Arabic-Indic locales`() {
         val paths = CopyOnWriteArrayList<String>()
+        // Above the version of the order below, and higher at each answer: only that is progress.
+        val version = AtomicInteger(4)
         Stub { exchange ->
             paths += exchange.requestURI.path
-            exchange.replyOk("""{"result":{"status":"succeeded","version":1}}""")
+            exchange.replyOk("""{"result":{"status":"succeeded","version":${version.incrementAndGet()}}}""")
         }.use { stub ->
             for (locale in listOf(Locale.GERMANY, Locale.forLanguageTag("ar-EG"))) {
                 val tag = locale.toLanguageTag()

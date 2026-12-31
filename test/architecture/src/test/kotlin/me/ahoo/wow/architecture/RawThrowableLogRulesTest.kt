@@ -130,6 +130,64 @@ class RawThrowableLogRulesTest {
         )
     }
 
+    private fun assertRaw(expected: Int, body: String) {
+        val source = "package me.ahoo.wow.sample\nclass Sample {\nfun log(e: Throwable, f: Throwable) {\n$body\n}\n}\n"
+        RawThrowableLogRules.countInSource(source).assert().describedAs(source).isEqualTo(expected)
+    }
+
+    /** Checks each form of a logger call that is given [logged]; the fluent `cause` is followed by another statement. */
+    private fun assertLogged(expected: Int, logged: String) {
+        assertRaw(expected, "logger.warn($logged) { \"failed\" }")
+        assertRaw(expected, "logger.log(System.Logger.Level.WARN, \"failed\", $logged)")
+        assertRaw(expected, "logger.atWarn().setCause($logged).log(\"failed\")")
+        assertRaw(expected, "logger.atWarn {\ncause = $logged\nmessage = \"failed\"\n}")
+    }
+
+    @Test
+    fun `only null and a redacted() that is the whole of what is logged should be exempt`() {
+        listOf("e.redacted()", "e?.redacted()", "holder.cause.redacted()", "holder?.cause?.redacted()", "null")
+            .forEach { assertLogged(0, it) }
+        listOf(
+            "e",
+            "e ?: f.redacted()",
+            "if (verbose) e else e.redacted()",
+            "if (verbose) e\nelse e.redacted()",
+            "when { verbose -> e; else -> e.redacted() }",
+            "e to f.redacted()",
+            "e.redacted().cause",
+            "wrap(e).redacted()",
+            // Whether it redacts depends on the backend's FailureDescriber (#11735).
+            "FailureReasons.DEFAULT.forLog(e)",
+            "e?.let(FailureReasons.DEFAULT::forLog)",
+        ).forEach { assertLogged(1, it) }
+    }
+
+    @Test
+    fun `a throwable that fills the last SLF4J placeholder should be raw unless it is wholly redacted`() {
+        fun assertPlaceholder(expected: Int, arg: String) =
+            assertRaw(expected, "val log = org.slf4j.LoggerFactory.getLogger(\"a\")\nlog.warn(\"Failed {}\", $arg)")
+        listOf("e", "if (verbose) e else e.redacted()", "e ?: f.redacted()").forEach { assertPlaceholder(1, it) }
+        listOf("e.redacted()", "id").forEach { assertPlaceholder(0, it) }
+    }
+
+    @Test
+    fun `a fluent cause should be read to the end of its expression`() {
+        assertRaw(0, "logger.atError {\ncause = e.redacted()\nif (cause == null) return@atError\n}")
+        assertRaw(0, "logger.atError { cause =\n    e.redacted() }")
+        assertRaw(1, "logger.atError {\ncause = e.redacted()\n.let { e }\n}")
+        assertRaw(1, "logger.atError {\ncause = e.redacted()\n\n    // Or not.\n    .let { e }\n}")
+        assertRaw(1, "logger.atError {\ncause = f.redacted(); cause = e\n}")
+    }
+
+    @Test
+    fun `quotes, brackets and slashes in a string template should hide no throwable`() {
+        val fields = """${'$'}{fields.joinToString(", ", postfix = "}")}"""
+        assertRaw(1, """logger.atError { message = "fields={$fields}"; cause = e }""")
+        assertRaw(0, """logger.atError { message = "fields={$fields}"; cause = e.redacted() }""")
+        assertRaw(1, """logger.log(Level.WARN, "at ${'$'}{link("https://wow", ")")}", e)""")
+        assertRaw(0, """logger.warn { "logger.warn(e) { }" }""")
+    }
+
     private companion object {
         const val REPOSITORY_ROOT = "wow-test.repository.root"
     }

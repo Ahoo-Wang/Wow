@@ -15,7 +15,8 @@ package me.ahoo.wow.architecture
 
 /**
  * Shared line-preserving Kotlin source lexer, delimiter matcher, string-literal extractor, and minimal zero-dependency
- * JSON parser used by [LogOnlyCatchRules], [KeyAndStorageReachabilityRules] and [StorageFieldReachability].
+ * JSON parser used by [LogOnlyCatchRules], [RawThrowableLogRules], [KeyAndStorageReachabilityRules] and
+ * [StorageFieldReachability].
  */
 internal object SourceLexer {
     /** Blanks comments, string literals (handling nested `${...}` templates), and char literals while preserving lines. */
