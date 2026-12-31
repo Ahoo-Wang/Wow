@@ -49,6 +49,7 @@ import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.TimeSource
 import kotlin.time.toJavaDuration
+import org.apache.kafka.common.errors.TimeoutException as KafkaTimeoutException
 
 /**
  * The [TopicAdmin] over a Kafka [admin] client, made by [create] from [KafkaOptions]:
@@ -350,23 +351,27 @@ class KafkaTopicAdmin(
 
     /**
      * The [TopicDurability] of each of [topics] the broker knows: what an `acks=all` write to it survives. A topic
-     * whose description or configs could not be read, for whatever reason, is in [PartialDurability.failures] and hides
-     * none of the others; a topic the broker does not know is left out. The call itself fails only when a request fails
-     * as a whole, when it is cancelled, or on an [Error].
+     * whose description or configs could not be read, for whatever reason, or were not told within [timeout], is in
+     * [PartialDurability.failures] and hides none of the others; a topic the broker does not know is left out. The
+     * descriptions (`describeTopics`) take at most half of [timeout], so that the configs (`describeConfigs`) of the
+     * topics that told theirs have the rest. A request that fails as a whole fails the future of every topic it asked
+     * about, and so is the failure of each of them; the call itself fails only when the client refuses a request
+     * synchronously, when it is cancelled, or on an [Error].
      */
-    internal suspend fun durabilityPerTopic(topics: Set<String>): PartialDurability {
+    internal suspend fun durabilityPerTopic(topics: Set<String>, timeout: Duration): PartialDurability {
         if (topics.isEmpty()) {
             return PartialDurability(emptyMap())
         }
+        val asked = TimeSource.Monotonic.markNow()
+        val topicsDeadline = asked + timeout / 2
+        val configsDeadline = asked + timeout
         return runInterruptible(dispatcher) {
             val failures = LinkedHashMap<String, Throwable>()
             val replicas = LinkedHashMap<String, Int>()
-            admin.describeTopics(topics).topicNameValues().forEach { (topic, description) ->
-                val factor = readTopicFuture(topic, failures) {
-                    description.get().partitions().minOf { it.replicas().size }
-                }
-                if (factor != null) {
-                    replicas[topic] = factor
+            admin.describeTopics(topics).topicNameValues().forEach { (topic, future) ->
+                val description = readTopicFuture(topic, future, topicsDeadline, failures)
+                if (description != null) {
+                    replicas[topic] = description.partitions().minOf { it.replicas().size }
                 }
             }
             val readable = LinkedHashMap<String, TopicDurability>()
@@ -374,7 +379,7 @@ class KafkaTopicAdmin(
                 val resources = replicas.keys.map { ConfigResource(ConfigResource.Type.TOPIC, it) }
                 admin.describeConfigs(resources).values().forEach { (resource, future) ->
                     val topic = resource.name()
-                    val config = readTopicFuture(topic, failures) { future.get() }
+                    val config = readTopicFuture(topic, future, configsDeadline, failures)
                     if (config != null) {
                         val minInsync = config.get(MIN_INSYNC_REPLICAS)?.value()?.toIntOrNull() ?: 1
                         val compacting = isCompacting(config.get(TopicConfig.CLEANUP_POLICY_CONFIG)?.value())
@@ -387,18 +392,27 @@ class KafkaTopicAdmin(
     }
 
     /**
-     * What [read] answers of [topic]; null when the broker does not know the topic, or when its future failed, which
-     * goes into [failures]. An [Error] or a cancellation says nothing about the topic: it ends the call.
+     * What [future] answers of [topic] by [deadline]; null when the broker does not know the topic, or when its future
+     * failed or did not answer in time, which goes into [failures]. An [Error] or a cancellation says nothing about the
+     * topic: it ends the call.
      */
-    private inline fun <T> readTopicFuture(
+    private fun <T : Any> readTopicFuture(
         topic: String,
+        future: KafkaFuture<T>,
+        deadline: TimeSource.Monotonic.ValueTimeMark,
         failures: MutableMap<String, Throwable>,
-        read: () -> T,
     ): T? = try {
-        read()
+        answeredBy(future, deadline).also { answer ->
+            if (answer == null) {
+                failures[topic] = KafkaFailures.translate(
+                    KafkaTimeoutException("Kafka did not tell the durability of topic $topic in time."),
+                )
+            }
+        }
     } catch (failure: ExecutionException) {
+        // Before it is unwrapped: a fatal error may be suppressed by the wrapper, whatever its cause is.
+        Fatals.fatalIn(failure)?.let { throw it }
         val cause = failure.cause ?: failure
-        Fatals.fatalIn(cause)?.let { throw it }
         if (cause is Error || cause is CancellationException || cause is InterruptedException) throw cause
         if (cause !is UnknownTopicOrPartitionException) {
             failures[topic] = KafkaFailures.translate(cause)

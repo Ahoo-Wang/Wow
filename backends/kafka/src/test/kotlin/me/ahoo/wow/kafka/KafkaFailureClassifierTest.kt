@@ -178,9 +178,7 @@ class KafkaFailureClassifierTest {
         }
         val resource = ConfigResource(ConfigResource.Type.TOPIC, "orders")
         val authError = TopicAuthorizationException("cannot describe configs")
-        val failedConfig = KafkaFutureImpl<Config>().apply {
-            completeExceptionally(authError)
-        }
+        val failedConfig = KafkaFutureImpl<Config>().apply { completeExceptionally(authError) }
         val describeConfigsResult = mockk<DescribeConfigsResult> {
             every { values() } returns mapOf(resource to failedConfig)
         }
@@ -190,7 +188,7 @@ class KafkaFailureClassifierTest {
         }
 
         val topicAdmin = KafkaTopicAdmin(admin, dispatcher = Dispatchers.Unconfined)
-        val refused = topicAdmin.durabilityPerTopic(setOf("orders"))
+        val refused = topicAdmin.durabilityPerTopic(setOf("orders"), KafkaDurability.CHECK_TIMEOUT)
         refused.durability.assert().isEmpty()
         refused.failures.getValue("orders").assert().isInstanceOf(TransportUnavailableException::class.java)
         refused.failures.getValue("orders").cause.assert().isSameAs(authError)
@@ -199,11 +197,12 @@ class KafkaFailureClassifierTest {
         val nullCauseExec = java.util.concurrent.ExecutionException(null)
         val nullCauseFuture = mockk<KafkaFuture<Config>> {
             every { get() } throws nullCauseExec
+            every { get(any(), any()) } throws nullCauseExec
         }
         every { admin.describeConfigs(any()) } returns mockk {
             every { values() } returns mapOf(resource to nullCauseFuture)
         }
-        val causeless = topicAdmin.durabilityPerTopic(setOf("orders"))
+        val causeless = topicAdmin.durabilityPerTopic(setOf("orders"), KafkaDurability.CHECK_TIMEOUT)
         causeless.durability.assert().isEmpty()
         causeless.failures.getValue("orders").assert().isSameAs(nullCauseExec)
 
@@ -212,7 +211,7 @@ class KafkaFailureClassifierTest {
             every { values() } returns mapOf(resource to KafkaFuture.completedFuture(Config(emptyList())))
         }
         every { admin.describeConfigs(any()) } returns okConfigs
-        val read = topicAdmin.durabilityPerTopic(setOf("orders"))
+        val read = topicAdmin.durabilityPerTopic(setOf("orders"), KafkaDurability.CHECK_TIMEOUT)
         read.durability.getValue("orders").replicationFactor.assert().isEqualTo(1)
         read.failures.assert().isEmpty()
 
@@ -222,7 +221,7 @@ class KafkaFailureClassifierTest {
         every { admin.describeTopics(setOf("missing")) } returns mockk {
             every { topicNameValues() } returns mapOf("missing" to unknownFuture)
         }
-        val missing = topicAdmin.durabilityPerTopic(setOf("missing"))
+        val missing = topicAdmin.durabilityPerTopic(setOf("missing"), KafkaDurability.CHECK_TIMEOUT)
         missing.durability.assert().isEmpty()
         missing.failures.assert().isEmpty()
     }

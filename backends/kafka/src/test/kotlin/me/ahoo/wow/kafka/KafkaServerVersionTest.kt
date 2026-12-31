@@ -71,6 +71,7 @@ class KafkaServerVersionTest {
 
     private fun <T> failedFuture(cause: Throwable): KafkaFuture<T> = mockk {
         every { get() } throws ExecutionException(cause)
+        every { get(any(), any()) } throws ExecutionException(cause)
     }
 
     @Test

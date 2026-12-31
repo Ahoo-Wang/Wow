@@ -64,6 +64,8 @@ class KafkaTopicAdminInterruptionTest {
                 }
                 error("Future was not interrupted before sleeping out.")
             }
+
+            override fun get(timeout: Long, unit: TimeUnit): T = get()
         }
 
     private fun createTopicsResult(values: Map<String, KafkaFuture<Void>>): CreateTopicsResult =
@@ -199,8 +201,9 @@ class KafkaTopicAdminInterruptionTest {
         )
 
         val warnings = withTimeout(5.seconds) {
-            durability.checkCommands(setOf("orders"), timeout = 250.milliseconds) { topics ->
-                KafkaTopicAdmin(admin).durabilityPerTopic(topics)
+            // A read that outlasts the check: its own deadline does not end it, so the check's interrupt has to.
+            durability.checkCommands(setOf("orders"), timeout = 250.milliseconds) { topics, _ ->
+                KafkaTopicAdmin(admin).durabilityPerTopic(topics, 5.seconds)
             }
         }
         warnings.assert().isEmpty()

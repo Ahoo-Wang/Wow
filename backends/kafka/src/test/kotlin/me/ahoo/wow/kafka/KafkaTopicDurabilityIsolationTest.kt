@@ -45,6 +45,7 @@ import org.apache.kafka.common.config.TopicConfig
 import org.apache.kafka.common.errors.InvalidTopicException
 import org.apache.kafka.common.errors.TimeoutException
 import org.apache.kafka.common.errors.TopicAuthorizationException
+import org.apache.kafka.common.errors.UnknownTopicOrPartitionException
 import org.apache.kafka.common.internals.KafkaFutureImpl
 import org.junit.jupiter.api.Assertions
 import org.junit.jupiter.api.Test
@@ -52,11 +53,14 @@ import org.junit.jupiter.api.assertThrows
 import org.slf4j.LoggerFactory
 import java.io.IOException
 import java.util.concurrent.ExecutionException
+import java.util.concurrent.TimeUnit
+import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.Duration.Companion.minutes
 
 /**
- * Verifies per-topic durability isolation: one unreadable topic (authorization or non-authorization failure in either
- * `describeTopics` or `describeConfigs`, in any iteration order) never hides durability or compaction checks on any
- * other readable command or advisory topic.
+ * Verifies per-topic durability isolation: one unreadable topic (authorization or non-authorization failure, or no
+ * answer at all, in either `describeTopics` or `describeConfigs`, in any iteration order) never hides durability or
+ * compaction checks on any other readable command or advisory topic.
  */
 class KafkaTopicDurabilityIsolationTest {
     private val provider = KafkaTransportProvider()
@@ -154,12 +158,38 @@ class KafkaTopicDurabilityIsolationTest {
         }
     }
 
-    /** A future that fails with [cause] in an [ExecutionException], a cancellation too, which Kafka's own unwraps. */
-    private fun <T> wrappingFuture(cause: Throwable): KafkaFuture<T> = object : KafkaFutureImpl<T>() {
-        override fun get(): T = throw ExecutionException(cause)
+    /** A future that fails with [failure] as it is, a cancellation as its cause too, which Kafka's own unwraps. */
+    private fun <T> wrappingFuture(failure: ExecutionException): KafkaFuture<T> = object : KafkaFutureImpl<T>() {
+        override fun get(): T = throw failure
+
+        override fun get(timeout: Long, unit: TimeUnit): T = get()
     }
 
     private fun topicResource(topic: String) = ConfigResource(ConfigResource.Type.TOPIC, topic)
+
+    /** An admin that answers for [topics] in their order, each compacted, but never for those [hung] in [stage]. */
+    private fun hungAdmin(topics: List<String>, hung: Set<String>, stage: FailureStage): KafkaTopicAdmin {
+        val undescribed = if (stage == FailureStage.DESCRIBE_TOPICS) hung else emptySet()
+        val topicFutures = LinkedHashMap<String, KafkaFuture<TopicDescription>>()
+        val configFutures = LinkedHashMap<ConfigResource, KafkaFuture<Config>>()
+        for (topic in topics) {
+            topicFutures[topic] = if (topic in undescribed) {
+                KafkaFutureImpl()
+            } else {
+                KafkaFuture.completedFuture(topicDescription(topic, 3))
+            }
+        }
+        for (topic in topics - undescribed) {
+            configFutures[topicResource(topic)] = if (topic in hung) {
+                KafkaFutureImpl()
+            } else {
+                KafkaFuture.completedFuture(
+                    Config(listOf(ConfigEntry(TopicConfig.CLEANUP_POLICY_CONFIG, TopicConfig.CLEANUP_POLICY_COMPACT))),
+                )
+            }
+        }
+        return KafkaTopicAdmin(adminOf(topicFutures, configFutures), dispatcher = Dispatchers.Unconfined)
+    }
 
     /**
      * An admin of [MIXED]: topics Kafka refuses and topics that fail otherwise, in both stages, around a compacted and
@@ -177,7 +207,7 @@ class KafkaTopicDurabilityIsolationTest {
         )
         return adminOf(
             topicFutures = linkedMapOf(
-                DENIED_TOPIC to failedFuture(TopicAuthorizationException("denied")),
+                DENIED_TOPIC to failedFuture(TopicAuthorizationException(CANARY)),
                 INVALID_TOPIC to failedFuture(InvalidTopicException("invalid")),
                 described(SLOW_CONFIG),
                 described(DENIED_CONFIG),
@@ -187,7 +217,7 @@ class KafkaTopicDurabilityIsolationTest {
             ),
             configFutures = linkedMapOf(
                 topicResource(SLOW_CONFIG) to failedFuture(TimeoutException("slow")),
-                topicResource(DENIED_CONFIG) to failedFuture(TopicAuthorizationException("denied")),
+                topicResource(DENIED_CONFIG) to failedFuture(TopicAuthorizationException(CANARY)),
                 configured(COMPACTED, TopicConfig.CLEANUP_POLICY_COMPACT),
                 topicResource(BROKEN_CONFIG) to failedFuture(IllegalStateException("broken")),
                 configured(DURABLE, TopicConfig.CLEANUP_POLICY_DELETE),
@@ -206,18 +236,7 @@ class KafkaTopicDurabilityIsolationTest {
         admin: Admin,
         vararg options: Pair<String, String>,
         call: suspend (TopicTransport) -> Unit,
-    ): Recorded {
-        val seen = mutableListOf<NodeStepFailed>()
-        val observer = object : Observer {
-            override fun observed(event: ObservedEvent) {
-                if (event is NodeStepFailed && event.step == NodeStepFailed.Step.TOPIC_DURABILITY) {
-                    seen += event
-                }
-            }
-        }
-        val logger = LoggerFactory.getLogger(KafkaTransportProvider::class.java) as Logger
-        val appender = ListAppender<ILoggingEvent>().apply { start() }
-        logger.addAppender(appender)
+    ): Recorded = recordObserved { observer ->
         val transport = provider.open(
             config = TransportConfig.of(
                 name = KafkaTransportProvider.TYPE,
@@ -231,12 +250,63 @@ class KafkaTopicDurabilityIsolationTest {
             sourceOf = { _, _, _, _ -> mockk(relaxed = true) },
         )
         try {
-            runBlocking { call(transport) }
+            call(transport)
         } finally {
-            logger.detachAppender(appender)
             transport.close()
         }
+    }
+
+    /** What [call] tells the observer it is given, and logs, of the topics' durability. */
+    private fun recordObserved(call: suspend (Observer) -> Unit): Recorded {
+        val seen = mutableListOf<NodeStepFailed>()
+        val observer = object : Observer {
+            override fun observed(event: ObservedEvent) {
+                if (event is NodeStepFailed && event.step == NodeStepFailed.Step.TOPIC_DURABILITY) {
+                    seen += event
+                }
+            }
+        }
+        val logger = LoggerFactory.getLogger(KafkaTransportProvider::class.java) as Logger
+        val appender = ListAppender<ILoggingEvent>().apply { start() }
+        logger.addAppender(appender)
+        try {
+            runBlocking { call(observer) }
+        } finally {
+            logger.detachAppender(appender)
+        }
         return Recorded(seen, appender.list)
+    }
+
+    private fun durability(observer: Observer) = KafkaDurability(
+        replicationFactor = null,
+        minInsyncReplicas = null,
+        dev = false,
+        observer = observer,
+    )
+
+    /** [topics], and none else, are reported as unavailable, each by itself, and named in the one warning logged. */
+    private fun assertNotVerified(recorded: Recorded, topics: List<String>, label: String) {
+        recorded.seen.assert().describedAs(label).isEqualTo(
+            topics.map {
+                NodeStepFailed(
+                    NodeStepFailed.Step.TOPIC_DURABILITY,
+                    it,
+                    TransportUnavailableException::class.java.name,
+                )
+            },
+        )
+        recorded.logged(Level.WARN).map { it.formattedMessage }.assert().describedAs(label).containsExactly(
+            "The durability of ${topics.joinToString()} could not be read; durability was not verified.",
+        )
+    }
+
+    /** Neither the message of [event] nor any throwable it logs says what Kafka refused with. */
+    private fun assertRedacted(event: ILoggingEvent) {
+        event.formattedMessage.assert().doesNotContain(CANARY)
+        event.throwableProxy.message.assert().contains(TransportUnavailableException::class.java.name)
+        generateSequence(event.throwableProxy) { it.cause }.forEach { logged ->
+            logged.message.assert().doesNotContain(CANARY)
+        }
     }
 
     /** [Recorded.seen] of [MIXED]: each topic that cannot be read, by name, with the class of its own failure. */
@@ -274,7 +344,7 @@ class KafkaTopicDurabilityIsolationTest {
             denied.formattedMessage.assert()
                 .startsWith("The durability of $DENIED_CONFIG, $DENIED_TOPIC could not be read because Kafka refused")
                 .contains("grant DESCRIBE_CONFIGS on the service's $granted")
-            denied.throwableProxy.className.assert().isEqualTo(TransportUnavailableException::class.java.name)
+            assertRedacted(denied)
             otherFailed.formattedMessage.assert().isEqualTo(
                 "The durability of $BROKEN_CONFIG, $SLOW_CONFIG, $INVALID_TOPIC could not be read; " +
                     "durability was not verified.",
@@ -302,28 +372,62 @@ class KafkaTopicDurabilityIsolationTest {
     }
 
     @Test
+    fun `a topic whose future never completes does not hide a compacted command topic in either stage or order`() {
+        for (stage in FailureStage.entries) {
+            for (topics in listOf(listOf(COMPACTED, HUNG), listOf(HUNG, COMPACTED))) {
+                val label = "$stage/$topics"
+                val admin = hungAdmin(topics, setOf(HUNG), stage)
+                val recorded = recordObserved { observer ->
+                    val refused = assertThrows<WowConfigurationException>(label) {
+                        durability(observer).checkCommands(topics.toSet(), SHORT, admin::durabilityPerTopic)
+                    }
+                    refused.key.assert().describedAs(label).isEqualTo(TopicConfig.CLEANUP_POLICY_CONFIG)
+                    refused.message.assert().describedAs(label).contains(COMPACTED).doesNotContain(HUNG)
+                }
+                assertNotVerified(recorded, listOf(HUNG), label)
+            }
+        }
+    }
+
+    @Test
+    fun `command topics whose futures never complete are each reported and let the start go on`() {
+        val topics = listOf(COMPACTED, HUNG)
+        for (stage in FailureStage.entries) {
+            val admin = hungAdmin(topics, topics.toSet(), stage)
+            val recorded = recordObserved { observer ->
+                durability(observer).checkCommands(topics.toSet(), SHORT, admin::durabilityPerTopic)
+                    .assert().describedAs(stage.name).isEmpty()
+            }
+            assertNotVerified(recorded, topics, stage.name)
+        }
+    }
+
+    @Test
     fun `an error or a cancellation in either stage ends durabilityPerTopic instead of counting as a topic's failure`() {
-        val cases: List<Pair<Throwable, Class<out Throwable>>> = listOf(
-            OutOfMemoryError("oom") to OutOfMemoryError::class.java,
-            IOException("boom", OutOfMemoryError("oom")) to OutOfMemoryError::class.java,
-            AssertionError("broken") to AssertionError::class.java,
-            CancellationException("closed") to CancellationException::class.java,
+        val cases: List<Pair<ExecutionException, Class<out Throwable>>> = listOf(
+            ExecutionException(OutOfMemoryError("oom")) to OutOfMemoryError::class.java,
+            ExecutionException(IOException("boom", OutOfMemoryError("oom"))) to OutOfMemoryError::class.java,
+            // Beside a cause that alone only says the broker does not know the topic.
+            ExecutionException(UnknownTopicOrPartitionException("missing")).apply {
+                addSuppressed(OutOfMemoryError("oom"))
+            } to OutOfMemoryError::class.java,
+            ExecutionException(AssertionError("broken")) to AssertionError::class.java,
+            ExecutionException(CancellationException("closed")) to CancellationException::class.java,
             // What an interrupted read is to its caller.
-            InterruptedException("interrupted") to CancellationException::class.java,
+            ExecutionException(InterruptedException("interrupted")) to CancellationException::class.java,
         )
         val described = KafkaFuture.completedFuture(topicDescription(DURABLE, 3))
-        for ((cause, expected) in cases) {
-            val undescribed = adminOf(mapOf(DURABLE to wrappingFuture(cause)), emptyMap())
+        for ((failure, expected) in cases) {
+            val undescribed = adminOf(mapOf(DURABLE to wrappingFuture(failure)), emptyMap())
             val unconfigured = adminOf(
                 mapOf(DURABLE to described),
-                mapOf(topicResource(DURABLE) to wrappingFuture(cause)),
+                mapOf(topicResource(DURABLE) to wrappingFuture(failure)),
             )
             for ((stage, admin) in listOf("describeTopics" to undescribed, "describeConfigs" to unconfigured)) {
+                val topicAdmin = KafkaTopicAdmin(admin, dispatcher = Dispatchers.Unconfined)
                 Assertions.assertThrows(expected, {
-                    runBlocking {
-                        KafkaTopicAdmin(admin, dispatcher = Dispatchers.Unconfined).durabilityPerTopic(setOf(DURABLE))
-                    }
-                }, "$stage: $cause")
+                    runBlocking { topicAdmin.durabilityPerTopic(setOf(DURABLE), 1.minutes) }
+                }, "$stage: $failure")
             }
         }
     }
@@ -342,8 +446,9 @@ class KafkaTopicDurabilityIsolationTest {
             every { describeConfigs(any()) } throws IllegalStateException("configs")
         }
         for ((admin, message) in listOf(undescribed to "topics", unconfigured to "configs")) {
+            val topicAdmin = KafkaTopicAdmin(admin, dispatcher = Dispatchers.Unconfined)
             assertThrows<IllegalStateException> {
-                runBlocking { KafkaTopicAdmin(admin, dispatcher = Dispatchers.Unconfined).durabilityPerTopic(topics) }
+                runBlocking { topicAdmin.durabilityPerTopic(topics, KafkaDurability.CHECK_TIMEOUT) }
             }.message.assert().isEqualTo(message)
         }
     }
@@ -514,6 +619,15 @@ class KafkaTopicDurabilityIsolationTest {
         const val DURABLE = "wow.n.durable"
         const val INVALID_TOPIC = "wow.y.invalid"
         const val DENIED_TOPIC = "wow.z.denied"
+
+        /** A topic whose futures never complete, last by its name. */
+        const val HUNG = "wow.z.hung"
+
+        /** What Kafka's refusals say, which no log line may repeat. */
+        const val CANARY = "canary-secret-token"
+
+        /** A check's timeout: short, yet long enough that the read's own deadline keeps its whole margin inside it. */
+        val SHORT = 500.milliseconds
 
         /** The topics of the mixed admin, out of their names' order. */
         val MIXED = linkedSetOf(

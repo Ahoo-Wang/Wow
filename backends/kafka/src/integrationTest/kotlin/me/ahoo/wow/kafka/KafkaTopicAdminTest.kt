@@ -141,11 +141,11 @@ class KafkaTopicAdminTest {
             it.create(mapOf(durable to 1))
         }
         val plain = KafkaFixture.newTopic(2, "wow.it.admin")
-        val read = admin.durabilityPerTopic(setOf(durable, plain, "wow.it.admin.missing.commands"))
+        val read = admin.durabilityPerTopic(setOf(durable, plain, "wow.it.admin.missing.commands"), 30.seconds)
         read.failures.assert().isEmpty()
         read.durability.assert().isEqualTo(mapOf(durable to TopicDurability(1, 1), plain to TopicDurability(1, 1)))
         read.durability.getValue(durable).survivesOneBroker.assert().isFalse()
-        val none = admin.durabilityPerTopic(emptySet())
+        val none = admin.durabilityPerTopic(emptySet(), 30.seconds)
         none.durability.assert().isEmpty()
         none.failures.assert().isEmpty()
     }

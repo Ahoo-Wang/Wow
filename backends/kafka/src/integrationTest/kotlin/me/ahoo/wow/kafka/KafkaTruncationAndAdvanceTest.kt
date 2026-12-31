@@ -285,7 +285,7 @@ class KafkaTruncationAndAdvanceTest {
         )
         val deleteTopic = KafkaFixture.newTopic(1, "wow.it.delete")
 
-        val read = admin.durabilityPerTopic(setOf(compactingTopic, deleteTopic))
+        val read = admin.durabilityPerTopic(setOf(compactingTopic, deleteTopic), 30.seconds)
         read.failures.assert().isEmpty()
         read.durability.getValue(compactingTopic).compacting.assert().isTrue()
         read.durability.getValue(deleteTopic).compacting.assert().isFalse()
