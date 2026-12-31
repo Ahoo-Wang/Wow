@@ -171,7 +171,7 @@ overrides:
   'ws@>=8.0.0 <8.23.0': ^8.23.0
   # glob 13 declares minimatch ^10; glob 14 takes minimatch 11 and keeps the
   # globSync options the Storybook docgen plugin passes (absolute, cwd, ignore, nodir).
-  '@joshwooding/vite-plugin-react-docgen-typescript>glob': ^14.0.6
+  '@joshwooding/vite-plugin-react-docgen-typescript>glob': ^14.0.9
   # eslint-plugin-import-x declares minimatch ^9.0.9 || ^10.2.6 || ^11.0.12.
   'eslint-plugin-import-x>minimatch': ^11.0.12
   'minimatch@>=11.0.0 <11.0.10': ^11.0.10
