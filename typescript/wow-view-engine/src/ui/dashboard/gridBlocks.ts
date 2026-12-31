@@ -34,6 +34,22 @@ const [GAP_X, GAP_Y] = defaultGridConfig.margin;
  */
 export const BOARD_INSET = GAP_X;
 
+/** How tall one grid row is, in pixels, where nobody says otherwise. */
+export const DEFAULT_ROW_HEIGHT = 80;
+
+/**
+ * The row height a board is laid out at: the one given, or the default where
+ * none is, or where it is no height a row can have (zero, negative, `NaN`,
+ * infinite).
+ */
+export function resolveRowHeight(rowHeight?: number): number {
+  return typeof rowHeight === 'number' &&
+    Number.isFinite(rowHeight) &&
+    rowHeight > 0
+    ? rowHeight
+    : DEFAULT_ROW_HEIGHT;
+}
+
 /** The corner of a block: small, so the blocks read as a ruler, not as cards. */
 const BLOCK_RADIUS = 3;
 
@@ -64,12 +80,14 @@ function positionParams(
  * a square as wide as a column. One block at 1920px (70×80), two at 1200px
  * (40×35), three at 776px (22×20). The row's own edges are always a block's
  * edges, so a panel's top and bottom land on one; the cuts inside a row are
- * a finer ruler than a panel can land on.
+ * a finer ruler than a panel can land on. A short row is cut no further than
+ * its gaps leave a block any height.
  */
 export function blockHeight(rowHeight: number, column: number): number {
   let best = rowHeight;
   for (let count = 2; count <= MOST_BLOCKS_A_ROW; count++) {
     const side = (rowHeight - (count - 1) * GAP_Y) / count;
+    if (side <= 0) break;
     if (Math.abs(Math.log(side / column)) < Math.abs(Math.log(best / column)))
       best = side;
   }
@@ -106,7 +124,7 @@ interface GridBlock {
  * are one computation and never two that agree today.
  *
  * `undefined` for a grid not measured yet — no blocks are better than blocks
- * at a width the panels are not at.
+ * at a width the panels are not at — and for a row of no height.
  */
 export function gridBlocks({ width, cols, rowHeight }: GridBlocksInput):
   | {
@@ -117,7 +135,8 @@ export function gridBlocks({ width, cols, rowHeight }: GridBlocksInput):
       blocks: GridBlock[];
     }
   | undefined {
-  if (width <= 0 || cols <= 0) return undefined;
+  if (width <= 0 || cols <= 0 || !Number.isFinite(rowHeight) || rowHeight <= 0)
+    return undefined;
   const params = positionParams(width, cols, rowHeight);
   const side = blockHeight(rowHeight, calcGridColWidth(params));
   const pitch = rowHeight + GAP_Y;

@@ -44,7 +44,7 @@ import { dropped } from '../kit/dragDrop.js';
 import { draggableStyle } from '../kit/cspNonce.js';
 import { sortableList } from '../kit/dragPlugins.js';
 import { dragWording, type DragWordingKeys } from '../kit/dragWording.js';
-import { gridBlocks } from './gridBlocks.js';
+import { gridBlocks, resolveRowHeight } from './gridBlocks.js';
 import { GridBlocksLayer } from './GridBlocksLayer.js';
 import { fittedLayout, grownRows, usePanelWholes } from './panelFit.js';
 import {
@@ -169,7 +169,7 @@ export type { PanelHeadingLevel } from './DashboardPanelCard.js';
 export function DashboardGrid({
   dashboard,
   editable = false,
-  rowHeight = 80,
+  rowHeight: givenRowHeight,
   className,
   onRenderFailure,
   headingLevel = 3,
@@ -182,14 +182,14 @@ export function DashboardGrid({
   panelTitles = true,
   filterModes,
 }: DashboardGridProps) {
+  const rowHeight = resolveRowHeight(givenRowHeight);
   const onNavigate = useRoutedNavigate(route);
   // The host's commands on each record panel (D39), from what it bound to
   // the definition the panel's view is over (`bind`'s `actions` and
   // `slots`): 「重试」 on the failed executions, nothing on the rest. The
   // host's code runs them; the board writes nothing (D36).
   const bindingOf = useBindings();
-  // The grid needs a pixel width and the container only knows it once it is
-  // on screen; `useGridWidth` measures it before the first paint.
+  // `useGridWidth` measures the container width before the first paint.
   const { containerRef, width, measured } = useGridWidth(dashboard.width);
   const messages = useViewMessages();
   // What the last keyboard command did, said once. A pointer sees the panel

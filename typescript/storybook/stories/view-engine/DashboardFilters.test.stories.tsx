@@ -273,9 +273,10 @@ export const CategoryPicksFromLabels: Story = {
     const select = await within(chip).findByRole('combobox', { name: '状态' });
     await expect(within(chip).queryByRole('textbox')).toBeNull();
     await userEvent.click(select);
-    await expect(
-      await screen.findByRole('option', { name: '已发运' }),
-    ).toBeVisible();
+    // The list fades in when it opens below the trigger (`alignItemWithTrigger={false}`).
+    await waitFor(() =>
+      expect(screen.getByRole('option', { name: '已发运' })).toBeVisible(),
+    );
     await userEvent.click(
       await screen.findByRole('option', { name: '待出库' }),
     );

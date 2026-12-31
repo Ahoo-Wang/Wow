@@ -41,9 +41,9 @@ import { useDashboardEditExtensions } from './extensions.js';
 import { useBoardFilters } from './BoardFilters.js';
 import { ViewPicker, type PickerIntent } from './ViewPicker.js';
 import { usePanelReveal } from './reveal.js';
+import { resolveRowHeight } from './gridBlocks.js';
 
-/** Pixel height of one grid row, and the gap the grid keeps between rows. */
-const ROW_HEIGHT = 80;
+/** The gap the grid keeps between rows, in pixels. */
 const ROW_GAP = 10;
 
 interface DashboardBoardProps {
@@ -80,6 +80,8 @@ interface DashboardBoardProps {
    * the workbench's `features.export`.
    */
   panelExport?: DashboardGridProps['panelExport'];
+  /** Pixel height of one grid row (`resolveRowHeight`). */
+  rowHeight?: DashboardGridProps['rowHeight'];
 }
 
 /**
@@ -106,20 +108,24 @@ export function DashboardBoard({
   refusedFilters,
   fixed,
   panelExport,
+  rowHeight,
 }: DashboardBoardProps) {
   const messages = useViewMessages();
   const extensions = useDashboardEditExtensions();
   const edit = dashboard.edit;
-  // The board's commands and active tab as they stand now, for a gesture that
-  // finishes later than it started — a view picked and still loading (Q-02):
-  // 取消 pressed meanwhile ended the building, and the author may have moved
-  // to another tab while the preload ran (#9943).
+  const resolvedRowHeight = resolveRowHeight(rowHeight);
+  // The board's commands, active tab and row height as they stand now, for a
+  // gesture that finishes later than it started — a view picked and still
+  // loading (Q-02): 取消 pressed meanwhile ended the building, and the author
+  // may have moved to another tab while the preload ran (#9943).
   const editNow = useRef(editing ? edit : null);
   const tabNow = useRef(dashboard.tab);
+  const rowHeightNow = useRef(resolvedRowHeight);
   useLayoutEffect(() => {
     editNow.current = editing ? edit : null;
     tabNow.current = dashboard.tab;
-  }, [editing, edit, dashboard.tab]);
+    rowHeightNow.current = resolvedRowHeight;
+  }, [editing, edit, dashboard.tab, resolvedRowHeight]);
   // What each dialog was last opened for, kept while it closes so its
   // words and its way back stay put through the closing.
   const [picker, setPicker] = useState<Opened<PickerIntent> | null>(null);
@@ -184,7 +190,7 @@ export function DashboardBoard({
    * happens, since the page scrolls in between.
    */
   const spot = () => ({
-    fromRow: firstVisibleRow(gridRef.current),
+    fromRow: firstVisibleRow(gridRef.current, rowHeightNow.current),
     ...(tabNow.current === null ? {} : { tab: tabNow.current }),
   });
   const added = (id: string | null, fallback: string) => {
@@ -283,7 +289,7 @@ export function DashboardBoard({
             panelExport={panelExport}
             dashboard={dashboard}
             editable={editing}
-            rowHeight={ROW_HEIGHT}
+            rowHeight={resolvedRowHeight}
             onRenderFailure={onRenderFailure}
             onNavigate={onNavigate}
             header={({ narrow }) => (
@@ -440,14 +446,14 @@ function changed(
 
 /**
  * The first grid row the reader can see: how far the grid's top has gone
- * above the viewport, in rows. Zero while the grid starts on screen, and
- * wherever the grid cannot be measured.
+ * above the viewport, in rows of `rowHeight` pixels. Zero while the grid
+ * starts on screen, and wherever the grid cannot be measured.
  */
-function firstVisibleRow(board: HTMLElement | null): number {
+function firstVisibleRow(board: HTMLElement | null, rowHeight: number): number {
   const grid = board?.querySelector(
     '[data-slot="dashboard-grid"] .react-grid-layout',
   );
   if (!grid) return 0;
   const above = -grid.getBoundingClientRect().top;
-  return above > 0 ? Math.floor(above / (ROW_HEIGHT + ROW_GAP)) : 0;
+  return above > 0 ? Math.floor(above / (rowHeight + ROW_GAP)) : 0;
 }

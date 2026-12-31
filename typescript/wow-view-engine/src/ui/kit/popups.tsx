@@ -458,6 +458,11 @@ export function PopoverContent({
   );
 }
 
+/**
+ * A select's list. A name given to it (`aria-label`, `aria-labelledby`) goes
+ * to the `listbox` inside: Base UI makes the popup around it presentational,
+ * where a name says nothing, and a listbox without one is one axe refuses.
+ */
 export function SelectContent({
   className,
   children,
@@ -468,6 +473,8 @@ export function SelectContent({
   alignItemWithTrigger = true,
   style,
   finalFocus,
+  'aria-label': ariaLabel,
+  'aria-labelledby': ariaLabelledBy,
   ...props
 }: React.ComponentProps<typeof VendoredSelectContent>) {
   const kept = useKeptFocus(finalFocus, props.ref);
@@ -500,7 +507,12 @@ export function SelectContent({
             {...surface}
           >
             <SelectScrollUpButton />
-            <SelectPrimitive.List>{children}</SelectPrimitive.List>
+            <SelectPrimitive.List
+              aria-label={ariaLabel}
+              aria-labelledby={ariaLabelledBy}
+            >
+              {children}
+            </SelectPrimitive.List>
             <SelectScrollDownButton />
           </SelectPrimitive.Popup>
         </SelectPrimitive.Positioner>

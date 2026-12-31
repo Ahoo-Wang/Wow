@@ -94,6 +94,8 @@ export function ChoiceValue({
   // A choice may be a definition's words: said where it is shown.
   const say = useSay();
   const shown = items.map(item => ({ ...item, label: say(item.label) }));
+  // The select and the list it opens go by one name.
+  const name = say(label);
   return (
     <Select
       items={shown}
@@ -103,7 +105,7 @@ export function ChoiceValue({
     >
       <PillSelectTrigger
         id={control?.id}
-        aria-label={say(label)}
+        aria-label={name}
         aria-invalid={invalid}
         aria-required={control?.required}
         aria-describedby={control?.describedBy}
@@ -113,7 +115,11 @@ export function ChoiceValue({
       >
         <SelectValue placeholder={placeholder} />
       </PillSelectTrigger>
-      <SelectContent>
+      <SelectContent
+        alignItemWithTrigger={false}
+        align="start"
+        aria-label={name}
+      >
         <SelectGroup>
           {shown.map(item => (
             <SelectItem key={item.value} value={item.value}>

@@ -1041,9 +1041,9 @@ describe('FilterValueEditor', () => {
     );
 
     expect(last(day.changes)).toBeNull();
-    expect(screen.getByLabelText('amount kind').textContent).toContain(
-      'Specific dates',
-    );
+    expect(
+      screen.getByRole('combobox', { name: 'amount kind' }).textContent,
+    ).toContain('Specific dates');
     expect(screen.getByLabelText(/^amount: /).textContent).toContain(
       'Pick a date',
     );
