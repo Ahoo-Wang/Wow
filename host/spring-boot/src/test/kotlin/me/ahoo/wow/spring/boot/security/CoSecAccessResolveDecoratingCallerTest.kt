@@ -49,6 +49,7 @@ import org.springframework.beans.factory.config.BeanPostProcessor
 import org.springframework.boot.autoconfigure.AutoConfiguration
 import org.springframework.boot.autoconfigure.AutoConfigurations
 import org.springframework.boot.test.context.runner.ApplicationContextRunner
+import org.springframework.context.ApplicationContext
 import org.springframework.context.annotation.Bean
 import org.springframework.context.annotation.Configuration
 import org.springframework.context.annotation.Primary
@@ -59,11 +60,13 @@ import org.springframework.mock.web.server.MockServerWebExchange
 import org.springframework.test.web.reactive.server.WebTestClient
 import org.springframework.web.reactive.function.server.ServerRequest
 import java.time.Duration
-import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 
 class CoSecAccessResolveDecoratingCallerTest {
-    private val runner = ApplicationContextRunner()
+    private val baseRunner = ApplicationContextRunner()
         .withConfiguration(AutoConfigurations.of(CoSecAutoConfiguration::class.java))
+
+    private val runner = baseRunner.withPropertyValues("cosec.pipeline.mode=gateway")
 
     private data class TradeOrderState(val id: String = "")
 
@@ -156,28 +159,88 @@ class CoSecAccessResolveDecoratingCallerTest {
 
     @Configuration(proxyBeanMethods = false)
     class NonCoSecCustomResolverConfig {
-        val invoked = AtomicBoolean(false)
+        val invocations = AtomicInteger(0)
 
         @Bean
-        fun customCallerResolver(): CallerResolver = CallerResolver {
-            invoked.set(true)
-            Caller.ANONYMOUS
+        fun customCallerResolver(): CallerResolver = CallerResolver { request ->
+            invocations.incrementAndGet()
+            when (val user = request.headers().firstHeader("X-Session")) {
+                null -> null
+                "anonymous" -> Caller.ANONYMOUS
+                "broken" -> throw IllegalStateException("session store unavailable")
+                else -> Caller.of(tenantId = "acme", subject = user)
+            }
         }
     }
 
     @Configuration(proxyBeanMethods = false)
     class NonCoSecDecoratingResolverConfig {
-        val invoked = AtomicBoolean(false)
+        val invocations = AtomicInteger(0)
 
         @Bean
         fun decoratedCustomResolver(): DecoratingCallerResolver = TeamDecorator(
-            decorated = CallerResolver {
-                invoked.set(true)
-                Caller.ANONYMOUS
+            decorated = CallerResolver { request ->
+                invocations.incrementAndGet()
+                val user = request.headers().firstHeader("X-Session") ?: return@CallerResolver null
+                Caller.of(tenantId = "acme", subject = user)
             },
             team = "unrelated",
         )
     }
+
+    @AutoConfiguration(after = [CoSecAutoConfiguration::class])
+    class PrimaryCustomAlongsideCoSecAutoConfig {
+        val invocations = AtomicInteger(0)
+
+        @Bean
+        @Primary
+        fun primaryCustomResolver(): CallerResolver = CallerResolver { request ->
+            invocations.incrementAndGet()
+            val user = request.headers().firstHeader("X-Session") ?: return@CallerResolver null
+            Caller.of(tenantId = "acme", subject = user)
+        }
+    }
+
+    /** Cyclic [DecoratingCallerResolver] verifying cycle detection terminates without delegating to CoSec. */
+    class CyclicDecorator : DecoratingCallerResolver {
+        override lateinit var decorated: CallerResolver
+
+        override suspend fun resolve(request: ServerRequest): Caller? = null
+    }
+
+    @Configuration(proxyBeanMethods = false)
+    class CyclicDecoratorConfig {
+        @Bean
+        fun cyclicDecorator(): DecoratingCallerResolver = CyclicDecorator().apply { decorated = this }
+    }
+
+    @Configuration(proxyBeanMethods = false)
+    class NonAutowireCandidateResolverConfig {
+        @Bean(autowireCandidate = false)
+        fun hiddenResolver(): CallerResolver = CallerResolver {
+            Caller.of(tenantId = "acme", subject = "hidden")
+        }
+    }
+
+    @Configuration(proxyBeanMethods = false)
+    class CustomAccessResolveBeanConfig {
+        @Bean
+        fun appAccessResolveCallerResolver(): AccessResolveCallerResolver = AccessResolveCallerResolver(
+            CallerResolver { request ->
+                when (val token = request.headers().firstHeader("X-App-Access")) {
+                    null -> null
+                    "broken" -> throw IllegalStateException("app access resolver failed")
+                    else -> Caller.of(tenantId = "acme", subject = token)
+                }
+            },
+        )
+    }
+
+    private fun ApplicationContext.accessResolveCallers(): CallerResolver =
+        NodeInternalPort.accessResolveCallerResolver(
+            getBeanProvider(AccessResolveCallerResolver::class.java).orderedStream().map { it.resolver }.toList(),
+            getBeanProvider(CallerResolver::class.java).ifAvailable,
+        )
 
     @Test
     fun `access resolve applies multi-layer DecoratingCallerResolver chain over CoSec-Identity end-to-end`() {
@@ -297,7 +360,7 @@ class CoSecAccessResolveDecoratingCallerTest {
     }
 
     @Test
-    fun `access resolve uses plain CoSec-Identity directly when no CoSec DecoratingCallerResolver is registered`() {
+    fun `access resolve rejects CoSec-Identity when identity relaying is off`() {
         val validHeader = CoSecIdentity(
             subject = "user-99",
             roles = listOf("analyst"),
@@ -305,7 +368,49 @@ class CoSecAccessResolveDecoratingCallerTest {
             ttl = Duration.ofHours(1),
         ).header()
 
-        // Plain CoSecCallerResolver without decorators.
+        // Default CoSec settings (enforce + credential): plain CoSec does not trust CoSec-Identity.
+        baseRunner.run { context ->
+            context.getBeansOfType(AccessResolveCallerResolver::class.java).assert().isEmpty()
+            val resolveCaller = context.accessResolveCallers()
+            runBlocking { resolveCaller.resolve(mockRequestWithIdentity(validHeader)) }.assert().isNull()
+        }
+
+        // Default CoSec settings with multi-layer decorated CoSec: route rejects with 401.
+        baseRunner.withConfiguration(AutoConfigurations.of(DecoratedChainAutoConfig::class.java)).run { context ->
+            context.getBeansOfType(AccessResolveCallerResolver::class.java).assert().isEmpty()
+            val client = accessResolveClient(context.accessResolveCallers())
+            postAccessResolve(client, validHeader).expectStatus().isUnauthorized
+        }
+
+        // Default CoSec settings with custom resolver: only the host's custom resolver decides.
+        baseRunner.withUserConfiguration(NonCoSecCustomResolverConfig::class.java).run { context ->
+            val config = context.getBean(NonCoSecCustomResolverConfig::class.java)
+            context.getBeansOfType(AccessResolveCallerResolver::class.java).assert().isEmpty()
+            val resolveCaller = context.accessResolveCallers()
+            val caller = runBlocking {
+                resolveCaller.resolve(mockRequestWithIdentity(validHeader, "X-Session" to "sam"))
+            }!!
+            caller.subject.assert().isEqualTo("sam")
+            config.invocations.get().assert().isEqualTo(1)
+        }
+
+        // Default CoSec settings with application's own AccessResolveCallerResolver: it is the sole bean.
+        baseRunner.withUserConfiguration(CustomAccessResolveBeanConfig::class.java).run { context ->
+            context.getBeansOfType(AccessResolveCallerResolver::class.java).keys.assert()
+                .containsExactly("appAccessResolveCallerResolver")
+        }
+    }
+
+    @Test
+    fun `access resolve uses CoSec-Identity for CoSec resolvers and defers to custom non-CoSec resolvers`() {
+        val validHeader = CoSecIdentity(
+            subject = "user-99",
+            roles = listOf("analyst"),
+            tenant = "acme",
+            ttl = Duration.ofHours(1),
+        ).header()
+
+        // Plain CoSecCallerResolver without decorators resolves CoSec-Identity when relaying is on.
         runner.run { context ->
             val dedicated = context.getBean(AccessResolveCallerResolver::class.java)
             val caller = runBlocking { dedicated.resolver.resolve(mockRequestWithIdentity(validHeader)) }!!
@@ -314,27 +419,137 @@ class CoSecAccessResolveDecoratingCallerTest {
             caller.roles.assert().containsExactly("analyst")
         }
 
-        // Custom non-CoSec CallerResolver: CoSec-Identity resolves directly without invoking the unrelated resolver.
+        // Plain custom non-CoSec CallerResolver: CoSec's dedicated resolver returns null, composite falls through once.
         runner.withUserConfiguration(NonCoSecCustomResolverConfig::class.java).run { context ->
             val config = context.getBean(NonCoSecCustomResolverConfig::class.java)
             val dedicated = context.getBean(AccessResolveCallerResolver::class.java)
-            val caller = runBlocking { dedicated.resolver.resolve(mockRequestWithIdentity(validHeader)) }!!
-            caller.subject.assert().isEqualTo("user-99")
-            config.invoked.get().assert().isFalse()
+            val resolveCaller = context.accessResolveCallers()
+
+            runBlocking { dedicated.resolver.resolve(mockRequestWithIdentity(validHeader)) }.assert().isNull()
+            config.invocations.get().assert().isEqualTo(0)
+
+            val resolved = runBlocking {
+                resolveCaller.resolve(mockRequestWithIdentity(validHeader, "X-Session" to "sam"))
+            }!!
+            resolved.subject.assert().isEqualTo("sam")
+            config.invocations.get().assert().isEqualTo(1)
+
+            // Missing custom credential fails closed (null) and invokes the custom resolver only once.
+            val missing = runBlocking { resolveCaller.resolve(mockRequestWithIdentity(validHeader)) }
+            missing.assert().isNull()
+            config.invocations.get().assert().isEqualTo(2)
+
+            // Custom resolver failure propagates rather than falling back to CoSec-Identity.
+            val failed = runCatching {
+                runBlocking {
+                    resolveCaller.resolve(mockRequestWithIdentity(validHeader, "X-Session" to "broken"))
+                }
+            }.exceptionOrNull()
+            failed.assert().isInstanceOf(IllegalStateException::class.java)
+            failed!!.message.assert().contains("session store unavailable")
+            config.invocations.get().assert().isEqualTo(3)
+
+            // Missing or invalid CoSec-Identity does not block the custom resolver's own credentials.
+            val withoutIdentity = runBlocking {
+                resolveCaller.resolve(mockRequestWithIdentity(header = null, "X-Session" to "sam"))
+            }!!
+            withoutIdentity.subject.assert().isEqualTo("sam")
+            val malformedIdentity = runBlocking {
+                resolveCaller.resolve(mockRequestWithIdentity(header = "not-valid-base64", "X-Session" to "sam"))
+            }!!
+            malformedIdentity.subject.assert().isEqualTo("sam")
         }
 
-        // DecoratingCallerResolver wrapping a non-CoSec base is also skipped for CoSec-Identity resolution.
+        // DecoratingCallerResolver over a non-CoSec base: CoSec's returns null, composite runs the custom chain.
         runner.withUserConfiguration(NonCoSecDecoratingResolverConfig::class.java).run { context ->
             val config = context.getBean(NonCoSecDecoratingResolverConfig::class.java)
             val dedicated = context.getBean(AccessResolveCallerResolver::class.java)
-            val caller = runBlocking { dedicated.resolver.resolve(mockRequestWithIdentity(validHeader)) }!!
-            caller.subject.assert().isEqualTo("user-99")
-            caller.attributes["team"].assert().isNull()
-            config.invoked.get().assert().isFalse()
+            val resolveCaller = context.accessResolveCallers()
+
+            runBlocking { dedicated.resolver.resolve(mockRequestWithIdentity(validHeader)) }.assert().isNull()
+            config.invocations.get().assert().isEqualTo(0)
+
+            val resolved = runBlocking {
+                resolveCaller.resolve(mockRequestWithIdentity(validHeader, "X-Session" to "sam"))
+            }!!
+            resolved.subject.assert().isEqualTo("sam")
+            resolved.attributes["team"].assert().containsExactly("unrelated")
+            config.invocations.get().assert().isEqualTo(1)
         }
     }
 
-    /** Decorator that skips member narrowing for [CredentialKind.WORKLOAD] callers while narrowing persons and unstated callers. */
+    @Test
+    fun `access resolve handles primary custom, cyclic decorator, and absent CallerResolver safely`() {
+        val validHeader = CoSecIdentity(
+            subject = "user-99",
+            roles = listOf("analyst"),
+            tenant = "acme",
+            ttl = Duration.ofHours(1),
+        ).header()
+
+        // @Primary custom non-CoSec resolver alongside CoSecCallerResolver: host's primary resolver wins.
+        runner.withConfiguration(AutoConfigurations.of(PrimaryCustomAlongsideCoSecAutoConfig::class.java))
+            .run { context ->
+                val config = context.getBean(PrimaryCustomAlongsideCoSecAutoConfig::class.java)
+                val resolveCaller = context.accessResolveCallers()
+                val resolved = runBlocking {
+                    resolveCaller.resolve(mockRequestWithIdentity(validHeader, "X-Session" to "sam"))
+                }!!
+                resolved.subject.assert().isEqualTo("sam")
+                config.invocations.get().assert().isEqualTo(1)
+                runBlocking { resolveCaller.resolve(mockRequestWithIdentity(validHeader)) }.assert().isNull()
+                config.invocations.get().assert().isEqualTo(2)
+            }
+
+        // Cyclic DecoratingCallerResolver terminates safely and never trusts CoSec-Identity.
+        runner.withUserConfiguration(CyclicDecoratorConfig::class.java).run { context ->
+            val resolveCaller = context.accessResolveCallers()
+            runBlocking { resolveCaller.resolve(mockRequestWithIdentity(validHeader)) }.assert().isNull()
+        }
+
+        // Non-autowire-candidate CallerResolver leaves injected primary null; CoSec's dedicated resolver refuses.
+        runner.withUserConfiguration(NonAutowireCandidateResolverConfig::class.java).run { context ->
+            val dedicated = context.getBean(AccessResolveCallerResolver::class.java)
+            runBlocking { dedicated.resolver.resolve(mockRequestWithIdentity(validHeader)) }.assert().isNull()
+        }
+    }
+
+    @Test
+    fun `application AccessResolveCallerResolver runs before CoSec when identity relaying is on`() {
+        val validHeader = CoSecIdentity(
+            subject = "user-99",
+            tenant = "acme",
+            ttl = Duration.ofHours(1),
+        ).header()
+
+        runner.withUserConfiguration(CustomAccessResolveBeanConfig::class.java).run { context ->
+            val resolveCaller = context.accessResolveCallers()
+
+            // Application AccessResolveCallerResolver wins when it returns a caller.
+            val fromApp = runBlocking {
+                resolveCaller.resolve(mockRequestWithIdentity(validHeader, "X-App-Access" to "app-user"))
+            }!!
+            fromApp.subject.assert().isEqualTo("app-user")
+
+            // When application AccessResolveCallerResolver returns null, CoSec's resolver handles CoSec-Identity.
+            val fromCoSec = runBlocking { resolveCaller.resolve(mockRequestWithIdentity(validHeader)) }!!
+            fromCoSec.subject.assert().isEqualTo("user-99")
+
+            // When application AccessResolveCallerResolver throws, failure propagates without fallback.
+            val failed = runCatching {
+                runBlocking {
+                    resolveCaller.resolve(mockRequestWithIdentity(validHeader, "X-App-Access" to "broken"))
+                }
+            }.exceptionOrNull()
+            failed.assert().isInstanceOf(IllegalStateException::class.java)
+            failed!!.message.assert().contains("app access resolver failed")
+        }
+    }
+
+    /**
+     * Decorator that skips member narrowing for [CredentialKind.WORKLOAD] callers while narrowing persons and unstated
+     * callers.
+     */
     class WorkloadAwareVisibilityDecorator(
         override val decorated: CallerResolver,
         private val visibleMembers: List<String>,
@@ -456,15 +671,21 @@ class CoSecAccessResolveDecoratingCallerTest {
         }
     }
 
-    private fun mockRequestWithIdentity(header: String): ServerRequest {
-        val exchange = MockServerWebExchange.from(
-            MockServerHttpRequest.post(InternalHttp.ACCESS_RESOLVE_PATH)
-                .header(CoSecIdentity.HEADER, header)
-                .build(),
-        )
-        return MockServerRequest.builder()
-            .header(CoSecIdentity.HEADER, header)
-            .exchange(exchange)
-            .build()
+    private fun mockRequestWithIdentity(
+        header: String?,
+        vararg extraHeaders: Pair<String, String>,
+    ): ServerRequest {
+        val httpBuilder = MockServerHttpRequest.post(InternalHttp.ACCESS_RESOLVE_PATH)
+        if (header != null) {
+            httpBuilder.header(CoSecIdentity.HEADER, header)
+        }
+        extraHeaders.forEach { (name, value) -> httpBuilder.header(name, value) }
+        val exchange = MockServerWebExchange.from(httpBuilder.build())
+        val requestBuilder = MockServerRequest.builder()
+        if (header != null) {
+            requestBuilder.header(CoSecIdentity.HEADER, header)
+        }
+        extraHeaders.forEach { (name, value) -> requestBuilder.header(name, value) }
+        return requestBuilder.exchange(exchange).build()
     }
 }

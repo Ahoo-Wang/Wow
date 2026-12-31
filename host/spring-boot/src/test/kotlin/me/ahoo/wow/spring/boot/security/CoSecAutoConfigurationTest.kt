@@ -45,6 +45,7 @@ import me.ahoo.wow.runtime.admission.CommandAuthorizer
 import me.ahoo.wow.runtime.admission.ServiceRouteAuthorizer
 import me.ahoo.wow.spring.boot.WowAutoConfiguration
 import me.ahoo.wow.spring.boot.WowProperties
+import me.ahoo.wow.spring.boot.http.AccessResolveCallerResolver
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.extension.ExtendWith
 import org.springframework.boot.SpringApplication
@@ -154,25 +155,32 @@ class CoSecAutoConfigurationTest {
             }
             return forwarded == "id-1"
         }
-        listOf(
-            arrayOf("cosec.pipeline.mode=gateway"),
-            arrayOf("cosec.pipeline.mode= GATEWAY "),
-            arrayOf("wow.cosec.mode=gateway"),
-            arrayOf("cosec.pipeline.caller=forwarded-identity"),
-            arrayOf("cosec.pipeline.caller=forwardedIdentity"),
-            arrayOf("cosec.pipeline.mode=enforce", "cosec.pipeline.caller=FORWARDED_IDENTITY"),
-        ).forEach { forwards(*it).assert().describedAs(it.joinToString()).isTrue() }
-        listOf(
-            arrayOf(),
-            arrayOf("cosec.pipeline.mode=enforce"),
-            arrayOf("cosec.pipeline.caller=credential"),
-            arrayOf("wow.cosec.mode=disabled"),
-            arrayOf("wow.cosec.mode=gateway", "cosec.pipeline.mode=enforce"),
-            arrayOf("cosec.enabled=false", "cosec.pipeline.mode=gateway"),
-            // As every other bean of CoSec's reads the switch.
-            arrayOf("cosec.enabled=on", "cosec.pipeline.mode=gateway"),
-            arrayOf("cosec.enabled=", "cosec.pipeline.mode=gateway"),
-        ).forEach { forwards(*it).assert().describedAs(it.joinToString()).isFalse() }
+        BELIEVED_IDENTITY_SETTINGS.forEach { forwards(*it).assert().describedAs(it.joinToString()).isTrue() }
+        NOT_BELIEVED_IDENTITY_SETTINGS.forEach { forwards(*it).assert().describedAs(it.joinToString()).isFalse() }
+    }
+
+    /**
+     * The internal access-resolve route reads `CoSec-Identity` only where the host itself takes its callers from the
+     * header; elsewhere caller identity comes solely from the host's configured resolver.
+     */
+    @Test
+    fun `the CoSec access-resolve caller resolver is registered only where the host believes forwarded identity`() {
+        fun hasAccessResolveResolver(vararg settings: String): Boolean {
+            var present = false
+            runner.withInitializer { context ->
+                TestPropertyValues.of(*settings).applyTo(context)
+                CoSecModeEnvironmentPostProcessor().postProcessEnvironment(context.environment, SpringApplication())
+            }.run { context ->
+                present = context.getBeansOfType(AccessResolveCallerResolver::class.java).isNotEmpty()
+            }
+            return present
+        }
+        BELIEVED_IDENTITY_SETTINGS.forEach {
+            hasAccessResolveResolver(*it).assert().describedAs(it.joinToString()).isTrue()
+        }
+        NOT_BELIEVED_IDENTITY_SETTINGS.forEach {
+            hasAccessResolveResolver(*it).assert().describedAs(it.joinToString()).isFalse()
+        }
     }
 
     @Test
@@ -313,6 +321,27 @@ class CoSecAutoConfigurationTest {
     }
 
     private companion object {
+        val BELIEVED_IDENTITY_SETTINGS: List<Array<String>> = listOf(
+            arrayOf("cosec.pipeline.mode=gateway"),
+            arrayOf("cosec.pipeline.mode= GATEWAY "),
+            arrayOf("wow.cosec.mode=gateway"),
+            arrayOf("cosec.pipeline.caller=forwarded-identity"),
+            arrayOf("cosec.pipeline.caller=forwardedIdentity"),
+            arrayOf("cosec.pipeline.mode=enforce", "cosec.pipeline.caller=FORWARDED_IDENTITY"),
+        )
+
+        val NOT_BELIEVED_IDENTITY_SETTINGS: List<Array<String>> = listOf(
+            arrayOf(),
+            arrayOf("cosec.pipeline.mode=enforce"),
+            arrayOf("cosec.pipeline.caller=credential"),
+            arrayOf("wow.cosec.mode=disabled"),
+            arrayOf("wow.cosec.mode=gateway", "cosec.pipeline.mode=enforce"),
+            arrayOf("cosec.enabled=false", "cosec.pipeline.mode=gateway"),
+            // As every other bean of CoSec's reads the switch.
+            arrayOf("cosec.enabled=on", "cosec.pipeline.mode=gateway"),
+            arrayOf("cosec.enabled=", "cosec.pipeline.mode=gateway"),
+        )
+
         fun cartManifest(): Manifest = Manifest(
             contexts = listOf(
                 ContextManifest(

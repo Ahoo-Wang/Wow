@@ -20,11 +20,12 @@ import org.springframework.core.env.Environment
 import org.springframework.core.type.AnnotatedTypeMetadata
 
 /**
- * Whether the `CoSec-Identity` of a request this host serves may go on to another service in a call made while serving
- * it. CoSec's settings say whether the host itself believes the header: behind a CoSec gateway
+ * Whether this host believes the `CoSec-Identity` of a request it serves. It governs both uses of the header:
+ * forwarding it to another service in a call made while serving the request, and reading the caller from it on the
+ * internal `POST /wow/internal/access/resolve` route. CoSec's settings say so: behind a CoSec gateway
  * (`cosec.pipeline.mode=gateway`), or as a host that takes its callers from a forwarded identity
  * (`cosec.pipeline.caller=forwarded-identity`), each under the operator's statement of who can reach it. On any other
- * host the header is the client's own, which the host did not read: nothing forwards it, unless the operator lists it
+ * host the header is the client's own, which the host does not read: nothing forwards it, unless the operator lists it
  * in `wow.peer.forwarded-headers`.
  */
 @InternalWowApi

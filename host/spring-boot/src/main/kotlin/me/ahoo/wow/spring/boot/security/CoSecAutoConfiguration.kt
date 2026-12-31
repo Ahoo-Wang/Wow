@@ -102,13 +102,14 @@ class CoSecAutoConfiguration {
         CoSecCallerResolver(callerOptions(properties))
 
     /**
-     * Parses forwarded `CoSec-Identity` headers on the internal `POST /wow/internal/access/resolve` route, which runs
-     * outside CoSec's public WebFlux filter chain, and passes the parsed caller through any host
-     * [DecoratingCallerResolver] chain wrapping [CoSecCallerResolver] so application-derived claims match public
-     * routes.
+     * Reads the caller of the internal `POST /wow/internal/access/resolve` route, which runs outside CoSec's public
+     * WebFlux filter chain, from `CoSec-Identity`: only where the host believes forwarded identity
+     * ([IdentityRelaying]), and only when the host's configured [CallerResolver] is [CoSecCallerResolver] or a
+     * [DecoratingCallerResolver] wrapping it. The parsed caller passes through that chain, so application-derived
+     * claims match public routes. Any other resolver of the host's decides the caller itself.
      */
     @Bean
-    @ConditionalOnProperty(COSEC_ENABLED, havingValue = "true", matchIfMissing = true)
+    @Conditional(IdentityRelaying.Believed::class)
     @InternalWowApi
     fun wowCoSecAccessResolveCallerResolver(
         properties: WowProperties,
@@ -325,11 +326,12 @@ private class CoSecAccessResolveCallerResolver(
     override suspend fun resolve(request: ServerRequest): Caller? {
         val parsed = identity.resolve(request) ?: return null
         val resolver = primary()
-        if (resolver !is DecoratingCallerResolver || !decoratesCoSec(resolver)) {
-            return parsed
-        }
-        return CoSecCallerResolver.withPreResolvedCaller(request, parsed) {
-            resolver.resolve(request)
+        return when {
+            resolver is CoSecCallerResolver -> parsed
+            resolver is DecoratingCallerResolver && decoratesCoSec(resolver) ->
+                CoSecCallerResolver.withPreResolvedCaller(request, parsed) { resolver.resolve(request) }
+            // The host's callers do not come from CoSec: the route goes on to the resolver the host configured.
+            else -> null
         }
     }
 
