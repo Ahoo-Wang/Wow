@@ -218,29 +218,31 @@ class KafkaTransportProviderTest {
         Unit = runBlocking {
         val durability = KafkaTransportProvider.durability(config())
         val topics = setOf("t")
-        durability.checkCommands(emptySet()) { error("not asked") }.assert().isEmpty()
-        durability.checkAdvisory(emptySet()) { error("not asked") }.assert().isEmpty()
-        durability.checkCommands(topics) { error("The broker is down.") }.assert().isEmpty()
-        durability.checkCommands(topics, 50.milliseconds) { awaitCancellation() }.assert().isEmpty()
+        durability.checkCommands(emptySet()) { _, _ -> error("not asked") }.assert().isEmpty()
+        durability.checkAdvisory(emptySet()) { _, _ -> error("not asked") }.assert().isEmpty()
+        durability.checkCommands(topics) { _, _ -> error("The broker is down.") }.assert().isEmpty()
+        durability.checkCommands(topics, 50.milliseconds) { _, _ -> awaitCancellation() }.assert().isEmpty()
         assertThrows<WowConfigurationException> {
-            durability.checkCommands(topics) { mapOf("t" to TopicDurability(1, 1)) }
+            durability.checkCommands(topics) { _, _ -> PartialDurability(mapOf("t" to TopicDurability(1, 1))) }
         }.key.assert().isEqualTo("wow.kafka.topics.allow-single-replica")
         KafkaTransportProvider.durability(config("topics.allow-single-replica" to "true"))
-            .checkCommands(topics) { mapOf("t" to TopicDurability(1, 1)) }.size.assert().isEqualTo(1)
+            .checkCommands(topics) { _, _ -> PartialDurability(mapOf("t" to TopicDurability(1, 1))) }
+            .size.assert().isEqualTo(1)
         KafkaTransportProvider.durability(config(development = true))
-            .checkCommands(topics) { error("not asked") }.assert().isEmpty()
+            .checkCommands(topics) { _, _ -> error("not asked") }.assert().isEmpty()
         assertThrows<CancellationException> {
-            runBlocking { durability.checkCommands(topics) { throw CancellationException("shutdown") } }
+            runBlocking { durability.checkCommands(topics) { _, _ -> throw CancellationException("shutdown") } }
         }.message.assert().isEqualTo("shutdown")
 
         // Advisory (receipts and published) topics warn without refusing startup, and skip in development.
-        durability.checkAdvisory(setOf("wow.shop.receipts")) {
+        val receipts = setOf("wow.shop.receipts")
+        durability.checkAdvisory(receipts) { _, _ ->
             PartialDurability(mapOf("wow.shop.receipts" to TopicDurability(1, 1)))
         }.single().assert().contains("wow.shop.receipts", "lost with one broker")
-        durability.checkAdvisory(setOf("wow.shop.receipts")) { error("The broker is down.") }.assert().isEmpty()
-        durability.checkAdvisory(setOf("wow.shop.receipts"), 50.milliseconds) { awaitCancellation() }.assert().isEmpty()
+        durability.checkAdvisory(receipts) { _, _ -> error("The broker is down.") }.assert().isEmpty()
+        durability.checkAdvisory(receipts, 50.milliseconds) { _, _ -> awaitCancellation() }.assert().isEmpty()
         KafkaTransportProvider.durability(config(development = true))
-            .checkAdvisory(setOf("wow.shop.receipts")) { error("not asked") }.assert().isEmpty()
+            .checkAdvisory(receipts) { _, _ -> error("not asked") }.assert().isEmpty()
     }
 
     @Test
@@ -252,28 +254,28 @@ class KafkaTransportProviderTest {
             val appender = ListAppender<ILoggingEvent>().apply { start() }
             logger.addAppender(appender)
             try {
-                durability.checkCommands(setOf("wow.shop.commands")) {
+                durability.checkCommands(setOf("wow.shop.commands")) { _, _ ->
                     throw KafkaFailures.translate(TopicAuthorizationException("Topic authorization failed."))
                 }.assert().isEmpty()
-                durability.checkCommands(setOf("wow.shop.commands")) {
+                durability.checkCommands(setOf("wow.shop.commands")) { _, _ ->
                     error("The broker is down.")
                 }.assert().isEmpty()
-                durability.checkCommands(setOf("wow.order.commands"), timeout = 20.milliseconds) {
+                durability.checkCommands(setOf("wow.order.commands"), timeout = 20.milliseconds) { _, _ ->
                     awaitCancellation()
                 }.assert().isEmpty()
-                durability.checkAdvisory(setOf("wow.shop.receipts", "wow.shop.order.state")) {
+                durability.checkAdvisory(setOf("wow.shop.receipts", "wow.shop.order.state")) { _, _ ->
                     throw KafkaFailures.translate(TopicAuthorizationException("Topic authorization failed."))
                 }.assert().isEmpty()
-                durability.checkAdvisory(setOf("wow.shop.receipts")) {
+                durability.checkAdvisory(setOf("wow.shop.receipts")) { _, _ ->
                     error("The broker is down.")
                 }.assert().isEmpty()
-                durability.checkAdvisory(setOf("wow.order.receipts"), timeout = 20.milliseconds) {
+                durability.checkAdvisory(setOf("wow.order.receipts"), timeout = 20.milliseconds) { _, _ ->
                     awaitCancellation()
                 }.assert().isEmpty()
-                optedOut.checkCommands(setOf("wow.cart.commands")) {
+                optedOut.checkCommands(setOf("wow.cart.commands")) { _, _ ->
                     error("The broker is down.")
                 }.assert().isEmpty()
-                optedOut.checkAdvisory(setOf("wow.cart.receipts")) {
+                optedOut.checkAdvisory(setOf("wow.cart.receipts")) { _, _ ->
                     error("The broker is down.")
                 }.assert().isEmpty()
                 optedOut.checkAutoCreateQuietly { error("The broker is down.") }.assert().isEmpty()

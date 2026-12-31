@@ -64,6 +64,8 @@ class KafkaTopicAdminInterruptionTest {
                 }
                 error("Future was not interrupted before sleeping out.")
             }
+
+            override fun get(timeout: Long, unit: TimeUnit): T = get()
         }
 
     private fun createTopicsResult(values: Map<String, KafkaFuture<Void>>): CreateTopicsResult =
@@ -74,9 +76,9 @@ class KafkaTopicAdminInterruptionTest {
     private fun describeTopicsResult(values: Map<String, KafkaFuture<TopicDescription>>): DescribeTopicsResult =
         object : DescribeTopicsResult(null, values) {}
 
-    private fun describeConfigsResult(all: KafkaFuture<Map<ConfigResource, Config>>): DescribeConfigsResult =
+    private fun describeConfigsResult(values: Map<ConfigResource, KafkaFuture<Config>>): DescribeConfigsResult =
         object : DescribeConfigsResult(emptyMap()) {
-            override fun all(): KafkaFuture<Map<ConfigResource, Config>> = all
+            override fun values(): Map<ConfigResource, KafkaFuture<Config>> = values
         }
 
     private fun stubAdmin(
@@ -181,8 +183,10 @@ class KafkaTopicAdminInterruptionTest {
         )
         val description = TopicDescription("orders", false, listOf(partition))
         val describeTopics = describeTopicsResult(mapOf("orders" to KafkaFuture.completedFuture(description)))
-        val stuckConfigs = blockingFuture<Map<ConfigResource, Config>>(entered, interrupted)
-        val describeConfigs = describeConfigsResult(stuckConfigs)
+        val stuckConfig = blockingFuture<Config>(entered, interrupted)
+        val describeConfigs = describeConfigsResult(
+            mapOf(ConfigResource(ConfigResource.Type.TOPIC, "orders") to stuckConfig),
+        )
         val admin = stubAdmin(
             onDescribeTopics = { topics ->
                 topics.assert().isEqualTo(setOf("orders"))
@@ -197,8 +201,9 @@ class KafkaTopicAdminInterruptionTest {
         )
 
         val warnings = withTimeout(5.seconds) {
-            durability.checkCommands(setOf("orders"), timeout = 250.milliseconds) { topics ->
-                KafkaTopicAdmin(admin).durability(topics)
+            // A read that outlasts the check: its own deadline does not end it, so the check's interrupt has to.
+            durability.checkCommands(setOf("orders"), timeout = 250.milliseconds) { topics, _ ->
+                KafkaTopicAdmin(admin).durabilityPerTopic(topics, 5.seconds)
             }
         }
         warnings.assert().isEmpty()

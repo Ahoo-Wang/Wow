@@ -377,9 +377,9 @@ class KafkaPositionAndTruncationTest {
             }
         }
         val topicAdmin = KafkaTopicAdmin(admin)
-        val cmdDurability = topicAdmin.durability(setOf(cmdTopic))
+        val cmdDurability = topicAdmin.durabilityPerTopic(setOf(cmdTopic), KafkaDurability.CHECK_TIMEOUT).durability
         cmdDurability.getValue(cmdTopic).assert().isEqualTo(TopicDurability(3, 2, compacting = true))
-        val advisory = topicAdmin.durabilityPerTopic(setOf(stateTopic))
+        val advisory = topicAdmin.durabilityPerTopic(setOf(stateTopic), KafkaDurability.CHECK_TIMEOUT)
         advisory.durability.getValue(stateTopic).assert().isEqualTo(TopicDurability(3, 2, compacting = true))
 
         // Compacting command topic refuses startup even when allowSingleReplica = true.

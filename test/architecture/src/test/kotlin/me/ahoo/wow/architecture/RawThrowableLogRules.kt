@@ -55,7 +55,7 @@ object RawThrowableLogRules {
         "backends/clickhouse/src/main/kotlin/me/ahoo/wow/clickhouse/sink/ClickHouseSinks.kt" to 1,
         "backends/elasticsearch/src/main/kotlin/me/ahoo/wow/elasticsearch/query/ElasticsearchPointInTime.kt" to 1,
         "backends/elasticsearch/src/main/kotlin/me/ahoo/wow/elasticsearch/query/ElasticsearchRewrites.kt" to 1,
-        "backends/kafka/src/main/kotlin/me/ahoo/wow/kafka/KafkaDurability.kt" to 6,
+        "backends/kafka/src/main/kotlin/me/ahoo/wow/kafka/KafkaDurability.kt" to 5,
         "backends/kafka/src/main/kotlin/me/ahoo/wow/kafka/KafkaTopicAdmin.kt" to 1,
         "backends/kafka/src/main/kotlin/me/ahoo/wow/kafka/KafkaTransportProvider.kt" to 1,
         "backends/kafka/src/main/kotlin/me/ahoo/wow/kafka/SharedTopicConsumer.kt" to 1,

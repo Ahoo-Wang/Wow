@@ -51,11 +51,11 @@ class KafkaDurabilityStepFailureTest {
         runBlocking {
             val admin = mockk<KafkaTopicAdmin>(relaxed = true) {
                 coEvery { brokerVersion() } returns "3.7"
-                coEvery { durability(setOf("wow.shop.commands")) } throws IOException("secret-broker-ip:9092")
-                coEvery { durabilityPerTopic(setOf("wow.shop.order")) } returns PartialDurability(
+                coEvery { durabilityPerTopic(setOf("wow.shop.commands"), any()) } throws
+                    IOException("secret-broker-ip:9092")
+                coEvery { durabilityPerTopic(setOf("wow.shop.order"), any()) } returns PartialDurability(
                     durability = emptyMap(),
-                    denied = setOf("wow.shop.order"),
-                    failure = TopicAuthorizationException("secret-topic-acl"),
+                    failures = mapOf("wow.shop.order" to TopicAuthorizationException("secret-topic-acl")),
                 )
                 coEvery { autoCreateTopicsEnabled() } throws ClusterAuthorizationException("secret-cluster-acl")
             }
@@ -91,7 +91,7 @@ class KafkaDurabilityStepFailureTest {
     @Test
     fun `KafkaDurability runQuietly should report TimeoutCancellationException with class name only`(): Unit =
         runBlocking {
-            topicChecks.checkCommands(setOf("wow.shop.commands"), timeout = 30.milliseconds) {
+            topicChecks.checkCommands(setOf("wow.shop.commands"), timeout = 30.milliseconds) { _, _ ->
                 awaitCancellation()
             }.assert().isEmpty()
             seen.assert().containsExactly(notVerified("wow.shop.commands", TimeoutCancellationException::class.java))
@@ -100,8 +100,8 @@ class KafkaDurabilityStepFailureTest {
     @Test
     fun `a failed check of several topics should report each topic by itself`(): Unit = runBlocking {
         val topics = setOf("wow.b.commands", "wow.a.commands")
-        topicChecks.checkCommands(topics) { throw IOException("secret-broker-ip:9092") }.assert().isEmpty()
-        topicChecks.checkAdvisory(topics, timeout = 30.milliseconds) { awaitCancellation() }.assert().isEmpty()
+        topicChecks.checkCommands(topics) { _, _ -> throw IOException("secret-broker-ip:9092") }.assert().isEmpty()
+        topicChecks.checkAdvisory(topics, timeout = 30.milliseconds) { _, _ -> awaitCancellation() }.assert().isEmpty()
         seen.assert().containsExactly(
             notVerified("wow.a.commands", IOException::class.java),
             notVerified("wow.b.commands", IOException::class.java),
@@ -116,7 +116,7 @@ class KafkaDurabilityStepFailureTest {
         assertThrows<TimeoutCancellationException> {
             runBlocking {
                 withTimeout(30.milliseconds) {
-                    topicChecks.checkCommands(setOf("wow.shop.commands")) { awaitCancellation() }
+                    topicChecks.checkCommands(setOf("wow.shop.commands")) { _, _ -> awaitCancellation() }
                     answered = true
                 }
             }
@@ -129,7 +129,7 @@ class KafkaDurabilityStepFailureTest {
     fun `an error fatal to the JVM should pass, unreported, when an exception wraps it`() {
         assertThrows<OutOfMemoryError> {
             runBlocking {
-                topicChecks.checkCommands(setOf("wow.shop.commands")) {
+                topicChecks.checkCommands(setOf("wow.shop.commands")) { _, _ ->
                     throw IOException("boom", OutOfMemoryError("oom"))
                 }
             }

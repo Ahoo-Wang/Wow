@@ -129,7 +129,7 @@ class KafkaTransportProvider : TransportProvider {
             publishedTopics: Set<String>,
         ): List<String> = coroutineScope {
             val otherTopics = (receiptsTopics + publishedTopics) - commandTopics
-            val commandDurability = async { durability.checkCommands(commandTopics, read = admin::durability) }
+            val commandDurability = async { durability.checkCommands(commandTopics, read = admin::durabilityPerTopic) }
             val otherDurability = async { durability.checkAdvisory(otherTopics, read = admin::durabilityPerTopic) }
             val brokerAutoCreate = async { durability.checkAutoCreateQuietly { admin.autoCreateTopicsEnabled() } }
             val brokerVersion = async {
