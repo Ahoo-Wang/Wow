@@ -129,7 +129,7 @@ The online path runs `import` while 9.x serves, then the tail until the cut-over
      kubectl wait --for=condition=complete job/migrate-data-import-final --timeout=10m
    ```
 
-Go on after `import`, and after `import-final`, only when the Job is complete and its container's exit code is `0`: check both as `check` above, under their own Job names, never by the exit code of `kubectl logs -f`.
+Go on after `import`, and after `import-final`, only when the Job is complete and its container's exit code is `0`: check both as `check` above, under their own Job names, never by the exit code of `kubectl logs -f`. Once `import-final` finishes with exit code `0`, run `compare`, then `snapshot`, before switching traffic over ([Migrate the data](https://wow.ahoo.me/migrate/data)).
 
 Deleting the tail stops it after its current pass: the Pod receives `SIGTERM`, has two minutes to end the pass (`terminationGracePeriodSeconds: 120`), and releases the checkpoint's import lease as it ends. `kubectl delete` returns before that, once the Deployment is gone, so the block waits for the Pod too. When that wait fails, no final pass was created: run the block again from the wait, as the Deployment is already deleted. An `import --final` that finds the tail still renewing the lease fails with exit code `1`, and its Job is not retried: wait for the tail's Pod to go, delete the Job, and create it again.
 
