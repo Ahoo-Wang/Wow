@@ -29,6 +29,7 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.spi.transport.TransportConfig
+import me.ahoo.wow.spi.transport.TransportRefusedException
 import me.ahoo.wow.spi.transport.TransportUnavailableException
 import org.apache.kafka.clients.admin.Admin
 import org.apache.kafka.clients.admin.Config
@@ -42,6 +43,8 @@ import org.apache.kafka.common.Node
 import org.apache.kafka.common.TopicPartitionInfo
 import org.apache.kafka.common.config.ConfigResource
 import org.apache.kafka.common.errors.ClusterAuthorizationException
+import org.apache.kafka.common.errors.InvalidTopicException
+import org.apache.kafka.common.errors.LeaderNotAvailableException
 import org.apache.kafka.common.errors.TopicAuthorizationException
 import org.apache.kafka.common.errors.UnknownTopicOrPartitionException
 import org.apache.kafka.common.internals.KafkaFutureImpl
@@ -212,7 +215,8 @@ class KafkaAutoCreateGuardTest {
         val admin = mockk<KafkaTopicAdmin>(relaxed = true) {
             coEvery { partitionCount("wow.shop.commands") } returns 1
             coEvery { partitionCount("wow.missing.commands") } returns null
-            coEvery { durability(setOf("wow.shop.commands")) } returns mapOf("wow.shop.commands" to TopicDurability(1, 1))
+            coEvery { durabilityPerTopic(setOf("wow.shop.commands")) } returns
+                PartialDurability(mapOf("wow.shop.commands" to TopicDurability(1, 1)))
             coEvery { autoCreateTopicsEnabled() } returns true
         }
         var countOf: (suspend (String) -> Int?)? = null
@@ -255,7 +259,8 @@ class KafkaAutoCreateGuardTest {
         val state = "wow.shop.order.state"
         val commands = "wow.shop.commands"
         val admin = mockk<KafkaTopicAdmin>(relaxed = true) {
-            coEvery { durability(setOf(commands)) } returns mapOf(commands to TopicDurability(3, 2))
+            coEvery { durabilityPerTopic(setOf(commands)) } returns
+                PartialDurability(mapOf(commands to TopicDurability(3, 2)))
             coEvery { durabilityPerTopic(setOf(receipts, state)) } returns PartialDurability(
                 mapOf(
                     receipts to TopicDurability(1, 1),
@@ -280,7 +285,8 @@ class KafkaAutoCreateGuardTest {
 
         // A non-durable command topic beside non-durable receipts and published topics still refuses startup.
         val mixedAdmin = mockk<KafkaTopicAdmin>(relaxed = true) {
-            coEvery { durability(setOf(commands)) } returns mapOf(commands to TopicDurability(1, 1))
+            coEvery { durabilityPerTopic(setOf(commands)) } returns
+                PartialDurability(mapOf(commands to TopicDurability(1, 1)))
             coEvery { durabilityPerTopic(setOf(receipts, state)) } returns PartialDurability(
                 mapOf(
                     receipts to TopicDurability(1, 1),
@@ -319,13 +325,13 @@ class KafkaAutoCreateGuardTest {
                 sourceOf = { _, _, _, _ -> mockk(relaxed = true) },
             )
             devTransport.warnings(setOf(commands), setOf(receipts), setOf(state)).assert().isEmpty()
-            coVerify(exactly = 0) { devAdmin.durability(any()) }
             coVerify(exactly = 0) { devAdmin.durabilityPerTopic(any()) }
             devTransport.close()
 
             // A topic present in both commandTopics and publishedTopics is checked only as a command topic.
             val overlapAdmin = mockk<KafkaTopicAdmin>(relaxed = true) {
-                coEvery { durability(setOf(commands)) } returns mapOf(commands to TopicDurability(1, 1))
+                coEvery { durabilityPerTopic(setOf(commands)) } returns
+                    PartialDurability(mapOf(commands to TopicDurability(1, 1)))
                 coEvery { autoCreateTopicsEnabled() } returns false
             }
             val overlap = provider.open(
@@ -335,8 +341,8 @@ class KafkaAutoCreateGuardTest {
                 sourceOf = { _, _, _, _ -> mockk(relaxed = true) },
             )
             overlap.warnings(setOf(commands), emptySet(), setOf(commands)).single().assert().contains("Command topic")
-            coVerify(exactly = 1) { overlapAdmin.durability(setOf(commands)) }
-            coVerify(exactly = 0) { overlapAdmin.durabilityPerTopic(any()) }
+            coVerify(exactly = 1) { overlapAdmin.durabilityPerTopic(setOf(commands)) }
+            coVerify(exactly = 1) { overlapAdmin.durabilityPerTopic(any()) }
             overlap.close()
         }
 
@@ -346,7 +352,8 @@ class KafkaAutoCreateGuardTest {
             val commands = "wow.shop.commands"
             val receipts = "wow.shop.receipts"
             val admin = mockk<KafkaTopicAdmin>(relaxed = true) {
-                coEvery { durability(setOf(commands)) } returns mapOf(commands to TopicDurability(1, 1))
+                coEvery { durabilityPerTopic(setOf(commands)) } returns
+                    PartialDurability(mapOf(commands to TopicDurability(1, 1)))
                 coEvery { durabilityPerTopic(setOf(receipts)) } throws
                     KafkaFailures.translate(TopicAuthorizationException("Topic authorization failed."))
                 coEvery { autoCreateTopicsEnabled() } returns false
@@ -469,48 +476,64 @@ class KafkaAutoCreateGuardTest {
         val partial = KafkaTopicAdmin(rawAdmin, dispatcher = Dispatchers.Unconfined)
             .durabilityPerTopic(setOf(deniedTopic, vanishedTopic))
         partial.durability.assert().isEmpty()
-        partial.denied.assert().containsExactly(deniedTopic)
-        partial.failure.assert().isInstanceOf(TransportUnavailableException::class.java)
+        partial.failures.keys.assert().containsExactly(deniedTopic)
+        partial.failures.getValue(deniedTopic).assert().isInstanceOf(TransportUnavailableException::class.java)
     }
 
     @Test
-    fun `durabilityPerTopic rethrows non-auth failures from describeTopics and describeConfigs`(): Unit = runBlocking {
+    fun `durabilityPerTopic isolates non-auth failures from describeTopics and describeConfigs but passes fatal errors`():
+        Unit = runBlocking {
+        val undescribed = "wow.shop.err"
+        val unconfigured = "wow.shop.cfg"
+        val readable = "wow.shop.ok"
         val node = Node(0, "localhost", 9092)
         val oneReplica = TopicPartitionInfo(0, node, listOf(node), listOf(node))
-        val failingTopics = mockk<Admin>(relaxed = true) {
-            every { describeTopics(setOf("wow.shop.err")) } returns mockk {
-                every { topicNameValues() } returns mapOf(
-                    "wow.shop.err" to KafkaFutureImpl<TopicDescription>().apply {
-                        completeExceptionally(IllegalStateException("boom"))
-                    },
-                )
+
+        fun description(topic: String): KafkaFuture<TopicDescription> =
+            KafkaFuture.completedFuture(TopicDescription(topic, false, listOf(oneReplica)))
+
+        fun adminFailing(ofTopics: Throwable, ofConfigs: Throwable): KafkaTopicAdmin {
+            val rawAdmin = mockk<Admin>(relaxed = true) {
+                every { describeTopics(setOf(undescribed, unconfigured, readable)) } returns mockk {
+                    every { topicNameValues() } returns mapOf(
+                        undescribed to KafkaFutureImpl<TopicDescription>().apply { completeExceptionally(ofTopics) },
+                        unconfigured to description(unconfigured),
+                        readable to description(readable),
+                    )
+                }
+                every { describeConfigs(any()) } returns mockk {
+                    every { values() } returns mapOf(
+                        ConfigResource(ConfigResource.Type.TOPIC, unconfigured) to
+                            KafkaFutureImpl<Config>().apply { completeExceptionally(ofConfigs) },
+                        ConfigResource(ConfigResource.Type.TOPIC, readable) to
+                            KafkaFuture.completedFuture(Config(emptyList())),
+                    )
+                }
             }
-        }
-        assertThrows<IllegalStateException> {
-            KafkaTopicAdmin(failingTopics, dispatcher = Dispatchers.Unconfined)
-                .durabilityPerTopic(setOf("wow.shop.err"))
+            return KafkaTopicAdmin(rawAdmin, dispatcher = Dispatchers.Unconfined)
         }
 
-        val failingConfigs = mockk<Admin>(relaxed = true) {
-            every { describeTopics(setOf("wow.shop.cfg")) } returns mockk {
-                every { topicNameValues() } returns mapOf(
-                    "wow.shop.cfg" to KafkaFuture.completedFuture(
-                        TopicDescription("wow.shop.cfg", false, listOf(oneReplica)),
-                    ),
-                )
-            }
-            every { describeConfigs(any()) } returns mockk {
-                every { values() } returns mapOf(
-                    ConfigResource(ConfigResource.Type.TOPIC, "wow.shop.cfg") to KafkaFutureImpl<Config>().apply {
-                        completeExceptionally(IllegalStateException("cfg boom"))
-                    },
-                )
-            }
-        }
-        assertThrows<IllegalStateException> {
-            KafkaTopicAdmin(failingConfigs, dispatcher = Dispatchers.Unconfined)
-                .durabilityPerTopic(setOf("wow.shop.cfg"))
-        }
+        val topics = setOf(undescribed, unconfigured, readable)
+        val boom = IllegalStateException("boom")
+        val configBoom = IllegalStateException("cfg boom")
+        val untranslated = adminFailing(boom, configBoom).durabilityPerTopic(topics)
+        untranslated.durability.assert().isEqualTo(mapOf(readable to TopicDurability(1, 1)))
+        untranslated.failures.assert().isEqualTo(mapOf(undescribed to boom, unconfigured to configBoom))
+
+        val noLeader = LeaderNotAvailableException("no leader")
+        val invalid = InvalidTopicException("invalid")
+        val translated = adminFailing(noLeader, invalid).durabilityPerTopic(topics)
+        translated.durability.assert().isEqualTo(mapOf(readable to TopicDurability(1, 1)))
+        translated.failures.keys.assert().containsExactlyInAnyOrder(undescribed, unconfigured)
+        translated.failures.getValue(undescribed).assert()
+            .isInstanceOf(TransportUnavailableException::class.java).hasCause(noLeader)
+        translated.failures.getValue(unconfigured).assert()
+            .isInstanceOf(TransportRefusedException::class.java).hasCause(invalid)
+
+        assertThrows<OutOfMemoryError> { adminFailing(OutOfMemoryError("topics"), boom).durabilityPerTopic(topics) }
+            .message.assert().isEqualTo("topics")
+        assertThrows<OutOfMemoryError> { adminFailing(boom, OutOfMemoryError("configs")).durabilityPerTopic(topics) }
+            .message.assert().isEqualTo("configs")
     }
 
     @Test
@@ -519,11 +542,11 @@ class KafkaAutoCreateGuardTest {
         val otherDurabilityStarted = CompletableDeferred<Unit>()
         val autoCreateStarted = CompletableDeferred<Unit>()
         val admin = mockk<KafkaTopicAdmin>(relaxed = true) {
-            coEvery { durability(setOf("wow.shop.commands")) } coAnswers {
+            coEvery { durabilityPerTopic(setOf("wow.shop.commands")) } coAnswers {
                 durabilityStarted.complete(Unit)
                 otherDurabilityStarted.await()
                 autoCreateStarted.await()
-                mapOf("wow.shop.commands" to TopicDurability(1, 1))
+                PartialDurability(mapOf("wow.shop.commands" to TopicDurability(1, 1)))
             }
             coEvery { durabilityPerTopic(setOf("wow.shop.receipts", "wow.shop.order.state")) } coAnswers {
                 otherDurabilityStarted.complete(Unit)

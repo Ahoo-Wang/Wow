@@ -51,11 +51,10 @@ class KafkaDurabilityStepFailureTest {
         runBlocking {
             val admin = mockk<KafkaTopicAdmin>(relaxed = true) {
                 coEvery { brokerVersion() } returns "3.7"
-                coEvery { durability(setOf("wow.shop.commands")) } throws IOException("secret-broker-ip:9092")
+                coEvery { durabilityPerTopic(setOf("wow.shop.commands")) } throws IOException("secret-broker-ip:9092")
                 coEvery { durabilityPerTopic(setOf("wow.shop.order")) } returns PartialDurability(
                     durability = emptyMap(),
-                    denied = setOf("wow.shop.order"),
-                    failure = TopicAuthorizationException("secret-topic-acl"),
+                    failures = mapOf("wow.shop.order" to TopicAuthorizationException("secret-topic-acl")),
                 )
                 coEvery { autoCreateTopicsEnabled() } throws ClusterAuthorizationException("secret-cluster-acl")
             }

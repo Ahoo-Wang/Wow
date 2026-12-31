@@ -61,7 +61,7 @@ import kotlin.time.Duration.Companion.milliseconds
 
 /**
  * Verifies [KafkaFailureClassifier] SPI registration and [KafkaFailures.translate] coverage across consumer paths and
- * [KafkaTopicAdmin.durability] `describeConfigs` (#8345).
+ * [KafkaTopicAdmin.durabilityPerTopic] `describeConfigs` (#8345).
  */
 class KafkaFailureClassifierTest {
     /** The classifier a subscription finds: the one registered under `META-INF/services`. */
@@ -165,7 +165,7 @@ class KafkaFailureClassifierTest {
     }
 
     @Test
-    fun `KafkaTopicAdmin durability translates ExecutionException from describeConfigs`(): Unit = runBlocking {
+    fun `KafkaTopicAdmin durabilityPerTopic translates ExecutionException from describeConfigs`(): Unit = runBlocking {
         val node = Node(1, "localhost", 9092)
         val description = TopicDescription(
             "orders",
@@ -176,12 +176,13 @@ class KafkaFailureClassifierTest {
         val describeTopicsResult = mockk<DescribeTopicsResult> {
             every { topicNameValues() } returns mapOf("orders" to topicFuture)
         }
+        val resource = ConfigResource(ConfigResource.Type.TOPIC, "orders")
         val authError = TopicAuthorizationException("cannot describe configs")
-        val failedConfigs = KafkaFutureImpl<Map<ConfigResource, Config>>().apply {
+        val failedConfig = KafkaFutureImpl<Config>().apply {
             completeExceptionally(authError)
         }
         val describeConfigsResult = mockk<DescribeConfigsResult> {
-            every { all() } returns failedConfigs
+            every { values() } returns mapOf(resource to failedConfig)
         }
         val admin = mockk<Admin>(relaxed = true) {
             every { describeTopics(setOf("orders")) } returns describeTopicsResult
@@ -189,27 +190,31 @@ class KafkaFailureClassifierTest {
         }
 
         val topicAdmin = KafkaTopicAdmin(admin, dispatcher = Dispatchers.Unconfined)
-        val error = assertThrows<TransportUnavailableException> { topicAdmin.durability(setOf("orders")) }
-        error.cause.assert().isSameAs(authError)
+        val refused = topicAdmin.durabilityPerTopic(setOf("orders"))
+        refused.durability.assert().isEmpty()
+        refused.failures.getValue("orders").assert().isInstanceOf(TransportUnavailableException::class.java)
+        refused.failures.getValue("orders").cause.assert().isSameAs(authError)
 
         // ExecutionException with null cause falls back to translating the ExecutionException itself.
         val nullCauseExec = java.util.concurrent.ExecutionException(null)
-        val nullCauseFuture = mockk<KafkaFuture<Map<ConfigResource, Config>>> {
+        val nullCauseFuture = mockk<KafkaFuture<Config>> {
             every { get() } throws nullCauseExec
         }
         every { admin.describeConfigs(any()) } returns mockk {
-            every { all() } returns nullCauseFuture
+            every { values() } returns mapOf(resource to nullCauseFuture)
         }
-        val rethrown = assertThrows<java.util.concurrent.ExecutionException> { topicAdmin.durability(setOf("orders")) }
-        (rethrown as Throwable).assert().isSameAs(nullCauseExec)
+        val causeless = topicAdmin.durabilityPerTopic(setOf("orders"))
+        causeless.durability.assert().isEmpty()
+        causeless.failures.getValue("orders").assert().isSameAs(nullCauseExec)
 
         // Successful describeConfigs and unknown topic (empty resources) paths.
-        val resource = ConfigResource(ConfigResource.Type.TOPIC, "orders")
         val okConfigs = mockk<DescribeConfigsResult> {
-            every { all() } returns KafkaFuture.completedFuture(mapOf(resource to Config(emptyList())))
+            every { values() } returns mapOf(resource to KafkaFuture.completedFuture(Config(emptyList())))
         }
         every { admin.describeConfigs(any()) } returns okConfigs
-        topicAdmin.durability(setOf("orders"))["orders"]!!.replicationFactor.assert().isEqualTo(1)
+        val read = topicAdmin.durabilityPerTopic(setOf("orders"))
+        read.durability.getValue("orders").replicationFactor.assert().isEqualTo(1)
+        read.failures.assert().isEmpty()
 
         val unknownFuture = KafkaFutureImpl<TopicDescription>().apply {
             completeExceptionally(UnknownTopicOrPartitionException("missing"))
@@ -217,6 +222,8 @@ class KafkaFailureClassifierTest {
         every { admin.describeTopics(setOf("missing")) } returns mockk {
             every { topicNameValues() } returns mapOf("missing" to unknownFuture)
         }
-        topicAdmin.durability(setOf("missing")).assert().isEmpty()
+        val missing = topicAdmin.durabilityPerTopic(setOf("missing"))
+        missing.durability.assert().isEmpty()
+        missing.failures.assert().isEmpty()
     }
 }

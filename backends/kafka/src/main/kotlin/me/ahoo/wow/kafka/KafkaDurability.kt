@@ -22,6 +22,7 @@ import me.ahoo.wow.spi.causesOf
 import me.ahoo.wow.spi.config.WowConfigurationException
 import me.ahoo.wow.spi.observation.NodeStepFailed
 import me.ahoo.wow.spi.observation.Observer
+import me.ahoo.wow.spi.redacted
 import org.apache.kafka.common.config.TopicConfig
 import org.slf4j.LoggerFactory
 import kotlin.coroutines.cancellation.CancellationException
@@ -138,15 +139,16 @@ internal class KafkaDurability(
     }
 
     /**
-     * Checks the command [topics] [read] reads, within [timeout]; none in development or when [topics] is empty, and
-     * none when the broker cannot be asked (logged; an authorization refusal at WARN, since missing `DESCRIBE_CONFIGS`
-     * repeats at every start). Once read, non-durable command topics refuse startup outside development unless
-     * [allowSingleReplica] is enabled.
+     * Checks the command [topics] [read] reads per topic, within [timeout]; none in development or when [topics] is
+     * empty, and none when the broker cannot be asked at all (logged; an authorization refusal at WARN, since missing
+     * `DESCRIBE_CONFIGS` repeats at every start). A topic that cannot be read is reported ([reportUnreadable]) and hides
+     * none of the others: outside development, a readable command topic that enables log compaction, or that is not
+     * durable unless [allowSingleReplica] is enabled, refuses startup.
      */
     suspend fun checkCommands(
         topics: Set<String>,
         timeout: Duration = CHECK_TIMEOUT,
-        read: suspend (Set<String>) -> Map<String, TopicDurability>,
+        read: suspend (Set<String>) -> PartialDurability,
     ): List<String> {
         if (topics.isEmpty()) {
             return emptyList()
@@ -154,20 +156,23 @@ internal class KafkaDurability(
         return runQuietly(
             what = "The durability of ${topics.sorted().joinToString()}",
             targets = topics.sorted(),
-            grant = "grant DESCRIBE_CONFIGS on the service's command topics so startup can verify their " +
-                "replication factor, min.insync.replicas, and ${TopicConfig.CLEANUP_POLICY_CONFIG}",
+            grant = COMMAND_GRANT,
             timeout = timeout,
             warnOnFailure = !allowSingleReplica,
             read = { read(topics) },
-            toWarnings = ::warnings,
+            toWarnings = { result ->
+                // First: judging the readable topics may refuse the start.
+                reportUnreadable(result.failures, COMMAND_GRANT, warnOnFailure = !allowSingleReplica)
+                warnings(result.durability)
+            },
         )
     }
 
     /**
      * Checks the receipts and published state [topics] [read] reads per topic, within [timeout]; none in development
-     * or when [topics] is empty, and none when the broker cannot be asked. Topics refused with an authorization
-     * failure log a `WARN` naming only those denied topics, while readable non-durable topics in the same call still
-     * emit warnings without refusing startup.
+     * or when [topics] is empty, and none when the broker cannot be asked at all. A topic that cannot be read is
+     * reported ([reportUnreadable]) and hides none of the others: readable topics that are not durable, or that enable
+     * log compaction, still emit warnings without refusing startup.
      */
     suspend fun checkAdvisory(
         topics: Set<String>,
@@ -185,24 +190,43 @@ internal class KafkaDurability(
             warnOnFailure = !allowSingleReplica,
             read = { read(topics) },
             toWarnings = { result ->
-                if (result.denied.isNotEmpty()) {
-                    result.failure?.let { failure ->
-                        result.denied.sorted().forEach { topic ->
-                            observer.observed(
-                                NodeStepFailed.of(NodeStepFailed.Step.TOPIC_DURABILITY, topic, failure),
-                            )
-                        }
-                    }
-                    logger.warn(
-                        "The durability of {} could not be read because Kafka refused the request: {}.",
-                        result.denied.sorted().joinToString(),
-                        ADVISORY_GRANT,
-                        result.failure,
-                    )
-                }
+                reportUnreadable(result.failures, ADVISORY_GRANT, warnOnFailure = !allowSingleReplica)
                 advisoryWarnings(result.durability)
             },
         )
+    }
+
+    /**
+     * Tells [observer] of each topic in [failures] with its own failure, then logs them by name: at WARN, with the
+     * [grant] they need, those Kafka refused; at WARN when [warnOnFailure], else at INFO, those that failed otherwise.
+     */
+    private fun reportUnreadable(failures: Map<String, Throwable>, grant: String, warnOnFailure: Boolean) {
+        val unreadable = failures.entries.sortedBy { it.key }
+        unreadable.forEach { (topic, failure) ->
+            observer.observed(NodeStepFailed.of(NodeStepFailed.Step.TOPIC_DURABILITY, topic, failure))
+        }
+        val (denied, otherFailed) = unreadable.partition { causesOf(it.value).any(KafkaFailures::isAuthFailure) }
+        if (denied.isNotEmpty()) {
+            logger.warn(
+                "The durability of {} could not be read because Kafka refused the request: {}.",
+                denied.joinToString { it.key },
+                grant,
+                denied.first().value,
+            )
+        }
+        if (otherFailed.isNotEmpty()) {
+            val topics = otherFailed.joinToString { it.key }
+            val failure = otherFailed.first().value
+            if (warnOnFailure) {
+                logger.warn(
+                    "The durability of {} could not be read; durability was not verified.",
+                    topics,
+                    failure.redacted(),
+                )
+            } else {
+                logger.info("The durability of {} could not be read.", topics, failure.redacted())
+            }
+        }
     }
 
     /** Warns when any broker has `auto.create.topics.enable=true`, within [timeout]; advice only. */
@@ -260,6 +284,9 @@ internal class KafkaDurability(
 
     companion object {
         internal val CHECK_TIMEOUT: Duration = 10.seconds
+        private const val COMMAND_GRANT =
+            "grant DESCRIBE_CONFIGS on the service's command topics so startup can verify their " +
+                "replication factor, min.insync.replicas, and ${TopicConfig.CLEANUP_POLICY_CONFIG}"
         private const val ADVISORY_GRANT =
             "grant DESCRIBE_CONFIGS on the service's receipts and published state topics so startup can verify their " +
                 "replication factor, min.insync.replicas, and ${TopicConfig.CLEANUP_POLICY_CONFIG}"

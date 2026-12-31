@@ -223,10 +223,10 @@ class KafkaTransportProviderTest {
         durability.checkCommands(topics) { error("The broker is down.") }.assert().isEmpty()
         durability.checkCommands(topics, 50.milliseconds) { awaitCancellation() }.assert().isEmpty()
         assertThrows<WowConfigurationException> {
-            durability.checkCommands(topics) { mapOf("t" to TopicDurability(1, 1)) }
+            durability.checkCommands(topics) { PartialDurability(mapOf("t" to TopicDurability(1, 1))) }
         }.key.assert().isEqualTo("wow.kafka.topics.allow-single-replica")
         KafkaTransportProvider.durability(config("topics.allow-single-replica" to "true"))
-            .checkCommands(topics) { mapOf("t" to TopicDurability(1, 1)) }.size.assert().isEqualTo(1)
+            .checkCommands(topics) { PartialDurability(mapOf("t" to TopicDurability(1, 1))) }.size.assert().isEqualTo(1)
         KafkaTransportProvider.durability(config(development = true))
             .checkCommands(topics) { error("not asked") }.assert().isEmpty()
         assertThrows<CancellationException> {

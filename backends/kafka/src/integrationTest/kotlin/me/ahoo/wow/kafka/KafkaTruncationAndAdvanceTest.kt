@@ -285,19 +285,16 @@ class KafkaTruncationAndAdvanceTest {
         )
         val deleteTopic = KafkaFixture.newTopic(1, "wow.it.delete")
 
-        val read = admin.durability(setOf(compactingTopic, deleteTopic))
-        read.getValue(compactingTopic).compacting.assert().isTrue()
-        read.getValue(deleteTopic).compacting.assert().isFalse()
-
-        val advisory = admin.durabilityPerTopic(setOf(compactingTopic, deleteTopic))
-        advisory.durability.getValue(compactingTopic).compacting.assert().isTrue()
-        advisory.durability.getValue(deleteTopic).compacting.assert().isFalse()
+        val read = admin.durabilityPerTopic(setOf(compactingTopic, deleteTopic))
+        read.failures.assert().isEmpty()
+        read.durability.getValue(compactingTopic).compacting.assert().isTrue()
+        read.durability.getValue(deleteTopic).compacting.assert().isFalse()
 
         val durability = KafkaDurability(1, 1, dev = false, allowSingleReplica = true)
         assertThrows<WowConfigurationException> {
-            durability.warnings(mapOf(compactingTopic to read.getValue(compactingTopic)))
+            durability.warnings(mapOf(compactingTopic to read.durability.getValue(compactingTopic)))
         }.message.assert().contains(compactingTopic).contains("compact")
-        durability.advisoryWarnings(mapOf(compactingTopic to advisory.durability.getValue(compactingTopic)))
+        durability.advisoryWarnings(mapOf(compactingTopic to read.durability.getValue(compactingTopic)))
             .any { "log compaction" in it }.assert().isTrue()
     }
 

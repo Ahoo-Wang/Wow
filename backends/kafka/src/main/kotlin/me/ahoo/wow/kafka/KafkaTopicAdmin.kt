@@ -18,8 +18,8 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.runInterruptible
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.api.annotation.Poko
+import me.ahoo.wow.spi.Fatals
 import me.ahoo.wow.spi.VirtualThreads
-import me.ahoo.wow.spi.causesOf
 import me.ahoo.wow.spi.transport.BoundedOffsets
 import me.ahoo.wow.spi.transport.PartitionOffsets
 import me.ahoo.wow.spi.transport.TopicAdmin
@@ -43,6 +43,7 @@ import java.util.Optional
 import java.util.concurrent.ExecutionException
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.TimeoutException
+import kotlin.coroutines.cancellation.CancellationException
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
@@ -59,8 +60,9 @@ import kotlin.time.toJavaDuration
  *   brokers a moment after the controller created it.
  * - [topicId], [offsets] and [offsetsWithin] read, for [KafkaPartitionedSource], a topic's incarnation and how far its
  *   partitions reach.
- * - [durability] reads what a topic's writes survive: its replication factor and its
- *   `min.insync.replicas`, which an `acks=all` producer's acknowledgement rests on.
+ * - [durabilityPerTopic] reads what a topic's writes survive: its replication factor and its
+ *   `min.insync.replicas`, which an `acks=all` producer's acknowledgement rests on, and whether it is compacted. A
+ *   topic that cannot be read hides none of the others.
  *
  * The admin's blocking futures are awaited on virtual threads; Kafka being unreachable, or refusing the node's
  * credentials, fails a call as a [me.ahoo.wow.spi.transport.TransportUnavailableException] ([KafkaFailures]). [close]
@@ -347,58 +349,20 @@ class KafkaTopicAdmin(
     }
 
     /**
-     * The replication factor and `min.insync.replicas` of each of [topics] the broker knows: what an
-     * `acks=all` write to it survives. A topic the broker does not know is left out.
-     */
-    internal suspend fun durability(topics: Set<String>): Map<String, TopicDurability> {
-        if (topics.isEmpty()) {
-            return emptyMap()
-        }
-        return runInterruptible(dispatcher) {
-            val replicas = admin.describeTopics(topics).topicNameValues().mapNotNull { (topic, description) ->
-                try {
-                    topic to description.get().partitions().minOf { it.replicas().size }
-                } catch (failure: ExecutionException) {
-                    if (failure.cause !is UnknownTopicOrPartitionException) {
-                        throw KafkaFailures.translate(failure.cause ?: failure)
-                    }
-                    null
-                }
-            }.toMap()
-            val resources = replicas.keys.map { ConfigResource(ConfigResource.Type.TOPIC, it) }
-            val configs = if (resources.isEmpty()) {
-                emptyMap()
-            } else {
-                try {
-                    admin.describeConfigs(resources).all().get()
-                } catch (failure: ExecutionException) {
-                    throw KafkaFailures.translate(failure.cause ?: failure)
-                }
-            }
-            replicas.mapValues { (topic, factor) ->
-                val config = configs[ConfigResource(ConfigResource.Type.TOPIC, topic)]
-                val minInsync = config?.get(MIN_INSYNC_REPLICAS)?.value()?.toIntOrNull()
-                val compacting = isCompacting(config?.get(TopicConfig.CLEANUP_POLICY_CONFIG)?.value())
-                TopicDurability(factor, minInsync ?: 1, compacting)
-            }
-        }
-    }
-
-    /**
-     * Reads [TopicDurability] per topic for [topics] so that an authorization refusal on one topic (for example
-     * missing `DESCRIBE_CONFIGS` on a receipts topic) never hides durability results for other readable topics in the
-     * same batch. Unknown topics are omitted; non-authorization failures still fail the call.
+     * The [TopicDurability] of each of [topics] the broker knows: what an `acks=all` write to it survives. A topic
+     * whose description or configs could not be read, for whatever reason, is in [PartialDurability.failures] and hides
+     * none of the others; a topic the broker does not know is left out. The call itself fails only when a request fails
+     * as a whole, when it is cancelled, or on an [Error].
      */
     internal suspend fun durabilityPerTopic(topics: Set<String>): PartialDurability {
         if (topics.isEmpty()) {
             return PartialDurability(emptyMap())
         }
         return runInterruptible(dispatcher) {
-            val denied = LinkedHashSet<String>()
-            var firstAuthFailure: Throwable? = null
+            val failures = LinkedHashMap<String, Throwable>()
             val replicas = LinkedHashMap<String, Int>()
             admin.describeTopics(topics).topicNameValues().forEach { (topic, description) ->
-                val factor = readTopicFuture(topic, denied, { firstAuthFailure = firstAuthFailure ?: it }) {
+                val factor = readTopicFuture(topic, failures) {
                     description.get().partitions().minOf { it.replicas().size }
                 }
                 if (factor != null) {
@@ -410,9 +374,7 @@ class KafkaTopicAdmin(
                 val resources = replicas.keys.map { ConfigResource(ConfigResource.Type.TOPIC, it) }
                 admin.describeConfigs(resources).values().forEach { (resource, future) ->
                     val topic = resource.name()
-                    val config = readTopicFuture(topic, denied, { firstAuthFailure = firstAuthFailure ?: it }) {
-                        future.get()
-                    }
+                    val config = readTopicFuture(topic, failures) { future.get() }
                     if (config != null) {
                         val minInsync = config.get(MIN_INSYNC_REPLICAS)?.value()?.toIntOrNull() ?: 1
                         val compacting = isCompacting(config.get(TopicConfig.CLEANUP_POLICY_CONFIG)?.value())
@@ -420,28 +382,28 @@ class KafkaTopicAdmin(
                     }
                 }
             }
-            PartialDurability(readable, denied, firstAuthFailure)
+            PartialDurability(readable, failures)
         }
     }
 
+    /**
+     * What [read] answers of [topic]; null when the broker does not know the topic, or when its future failed, which
+     * goes into [failures]. An [Error] or a cancellation says nothing about the topic: it ends the call.
+     */
     private inline fun <T> readTopicFuture(
         topic: String,
-        denied: MutableSet<String>,
-        onAuthFailure: (Throwable) -> Unit,
+        failures: MutableMap<String, Throwable>,
         read: () -> T,
     ): T? = try {
         read()
     } catch (failure: ExecutionException) {
         val cause = failure.cause ?: failure
-        when {
-            cause is UnknownTopicOrPartitionException -> null
-            causesOf(cause).any(KafkaFailures::isAuthFailure) -> {
-                denied += topic
-                onAuthFailure(KafkaFailures.translate(cause))
-                null
-            }
-            else -> throw KafkaFailures.translate(cause)
+        Fatals.fatalIn(cause)?.let { throw it }
+        if (cause is Error || cause is CancellationException || cause is InterruptedException) throw cause
+        if (cause !is UnknownTopicOrPartitionException) {
+            failures[topic] = KafkaFailures.translate(cause)
         }
+        null
     }
 
     private suspend fun awaitVisible(topics: Set<String>) {
@@ -523,11 +485,11 @@ internal class TopicDurability(
 }
 
 /**
- * Per-topic durability read result for advisory checks: [durability] holds every readable topic, while [denied] names
- * topics whose metadata or configs Kafka refused with an authorization failure ([failure]).
+ * What a read of several topics told, topic by topic: [durability] holds every topic that was read, and [failures] why
+ * each of the others was not, refused by Kafka or failed otherwise, as [KafkaFailures.translate] tells it. A topic the
+ * broker does not know is in neither.
  */
 internal class PartialDurability(
     val durability: Map<String, TopicDurability>,
-    val denied: Set<String> = emptySet(),
-    val failure: Throwable? = null,
+    val failures: Map<String, Throwable> = emptyMap(),
 )

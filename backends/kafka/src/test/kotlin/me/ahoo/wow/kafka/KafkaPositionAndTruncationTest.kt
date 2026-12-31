@@ -377,7 +377,7 @@ class KafkaPositionAndTruncationTest {
             }
         }
         val topicAdmin = KafkaTopicAdmin(admin)
-        val cmdDurability = topicAdmin.durability(setOf(cmdTopic))
+        val cmdDurability = topicAdmin.durabilityPerTopic(setOf(cmdTopic)).durability
         cmdDurability.getValue(cmdTopic).assert().isEqualTo(TopicDurability(3, 2, compacting = true))
         val advisory = topicAdmin.durabilityPerTopic(setOf(stateTopic))
         advisory.durability.getValue(stateTopic).assert().isEqualTo(TopicDurability(3, 2, compacting = true))
