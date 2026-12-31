@@ -215,7 +215,8 @@ class NineXExportTest {
     }
 
     private fun EventStreamRecord.same(other: EventStreamRecord) {
-        copyWith(events = other.events).assert().isEqualTo(other)
+        appendId.assert().isNotBlank()
+        copyWith(appendId = other.appendId, events = other.events).assert().isEqualTo(other)
         events.zip(other.events).forEach { (read, written) ->
             read.name.assert().isEqualTo(written.name)
             NineXExample.sameJson(

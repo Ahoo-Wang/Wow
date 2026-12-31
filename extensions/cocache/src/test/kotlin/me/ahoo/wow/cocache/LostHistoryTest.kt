@@ -126,6 +126,7 @@ class LostHistoryTest {
                 commitTime = version.toLong(),
                 events = listOf(event),
                 scope = Scope.NONE,
+                appendId = "append-$id-$version-$item",
             ),
         )
     }

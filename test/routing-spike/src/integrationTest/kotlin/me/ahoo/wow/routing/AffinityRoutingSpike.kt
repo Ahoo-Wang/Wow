@@ -225,7 +225,18 @@ class AffinityRoutingSpike {
                             model.initialState(ref)
                         ) { current, event -> model.evolve(current, event) }
                         append(log, codec, model, ref, 1, "open-$index", OpenAccount::class.java, opening)
-                        snapshots.save(codec.snapshotOf(model, ref, state, 1, Scope.NONE, now, now))
+                        snapshots.save(
+                            codec.snapshotOf(
+                                model,
+                                ref,
+                                state,
+                                1,
+                                Scope.NONE,
+                                now,
+                                now,
+                                appendId = "append-open-$index",
+                            ),
+                        )
                         val tail = if (shape.seededTail > 1) Random.nextInt(shape.seededTail) else 0
                         for (version in 2..tail + 1) {
                             append(
@@ -265,6 +276,7 @@ class AffinityRoutingSpike {
                 commitTime = System.currentTimeMillis(),
                 events = events.map { codec.encode(model, it) },
                 scope = Scope.NONE,
+                appendId = "append-$requestId",
             ),
         )
         check(outcome is AppendOutcome.Committed) { "Seeding $ref v$version failed: $outcome" }

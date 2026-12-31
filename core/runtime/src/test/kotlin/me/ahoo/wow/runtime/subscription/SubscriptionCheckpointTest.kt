@@ -560,6 +560,7 @@ class SubscriptionCheckpointTest {
             commitTime = 0L,
             events = names.map { EventRecord(it, 1, "{}") },
             scope = Scope.NONE,
+            appendId = "append-1",
         )
 
         idFilter.matches(stream(otherRef, "shop.cart.Wanted")).assert().isFalse()
@@ -676,6 +677,7 @@ class SubscriptionCheckpointTest {
                 commitTime = 0L,
                 events = listOf(EventRecord(event, 1, "{}")),
                 scope = Scope.NONE,
+                appendId = "append-$seq",
             ),
             transport = null,
             leaderEpoch = 4,

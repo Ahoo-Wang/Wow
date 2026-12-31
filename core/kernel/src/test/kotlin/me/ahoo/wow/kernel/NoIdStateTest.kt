@@ -80,7 +80,18 @@ class NoIdStateTest {
         val replaying = Kernel(log, codec)
         replaying.execute(model, Command("c1", "r1", ref, Open(10)))
         val second = replaying.execute(model, Command("c2", "r2", ref, Deposit(3))) as CommandOutcome.Committed
-        snapshots.save(codec.snapshotOf(model, ref, second.state as Wallet, 2, second.stream.scope, 0, 0))
+        snapshots.save(
+            codec.snapshotOf(
+                model,
+                ref,
+                second.state as Wallet,
+                2,
+                second.stream.scope,
+                0,
+                0,
+                appendId = second.stream.appendId,
+            ),
+        )
 
         val stored = snapshots.load(ref)!!
         stored.state.assert().isEqualTo("""{"balance":3,"limit":10}""")

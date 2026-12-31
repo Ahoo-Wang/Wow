@@ -24,6 +24,7 @@ import me.ahoo.wow.spi.access.AccessValues
 import me.ahoo.wow.spi.json.UnreadableJson
 import me.ahoo.wow.spi.json.WowJson
 import me.ahoo.wow.spi.json.query.SnapshotFields
+import me.ahoo.wow.spi.log.AppendIds
 import me.ahoo.wow.spi.snapshot.SnapshotRecord
 import me.ahoo.wow.spi.snapshot.SnapshotSaveDecision
 import me.ahoo.wow.spi.snapshot.SnapshotTag
@@ -39,8 +40,8 @@ import tools.jackson.databind.node.ObjectNode
  * `snake_case` name ([PHYSICAL]), at the top level: the state as the object `state`, the access attributes as an
  * object of them, the operators as `{id, tenant_id, acted_elsewhere}` or null, the schedules as an array of
  * `{key, rule}` in the snapshot's order, a rule as Wow's JSON `{type, ...}`; beside them the store's own fields, which
- * no record shows: the state's schema fingerprint, its state revision and, when it is marked stale, the version it was
- * marked at.
+ * no record shows: the append of its last stream ([SnapshotRecord.appendId]), the state's schema fingerprint, its state
+ * revision and, when it is marked stale, the version it was marked at.
  *
  * The state is written and read as Wow's JSON: its numbers keep their exact value and form, since Elasticsearch keeps
  * the `_source` it was given.
@@ -59,6 +60,7 @@ internal object ElasticsearchSnapshotDocuments {
     const val FIRST_OPERATOR = "first_operator"
     const val SCHEDULES = "schedules"
     const val STATE = "state"
+    const val APPEND_ID = "append_id"
     const val SCHEMA_FINGERPRINT = "schema_fingerprint"
     const val STATE_REVISION = "state_revision"
     const val CLAIM_EPOCH = "claim_epoch"
@@ -145,6 +147,7 @@ internal object ElasticsearchSnapshotDocuments {
             },
         )
         set(STATE, WowJson.mapper.readTree(snapshot.state))
+        put(APPEND_ID, snapshot.appendId)
         put(SCHEMA_FINGERPRINT, snapshot.schemaFingerprint)
         put(STATE_REVISION, snapshot.stateRevision)
         put(CLAIM_EPOCH, snapshot.epoch)
@@ -155,24 +158,32 @@ internal object ElasticsearchSnapshotDocuments {
      * The snapshot of [type] that [document] holds, or null when this version of Wow cannot read its schedules (a later
      * version's rule or misfire, or a layout other than this one's): warned of once per value without quoting raw rule
      * text, and skipped whole so the caller replays from the log instead of poisoning a batch or overwriting the
-     * schedule.
+     * schedule. A document that names no append is refused first, whatever its schedules hold.
      */
     fun snapshot(type: AggregateType, document: ObjectNode): SnapshotRecord? {
+        val appendId = appendIdOf(type, document)
         val schedules = schedulesOf(document) ?: return null
-        return snapshotOf(type, document, schedules)
+        return snapshotOf(type, document, appendId, schedules)
     }
 
     /**
      * The snapshot of [type] that [document] holds for [ElasticsearchSnapshotStore.newest]: tolerates unreadable
      * schedules from a later version of Wow (defaulting them to empty) so a restored log is still caught against
-     * `ref`, `version`, `lastEventTime`, `scope` and `operator` (#10329).
+     * `ref`, `version` and `appendId` (#10329).
      */
     fun newestSnapshot(type: AggregateType, document: ObjectNode): SnapshotRecord =
-        snapshotOf(type, document, schedulesOf(document).orEmpty())
+        snapshotOf(type, document, appendIdOf(type, document), schedulesOf(document).orEmpty())
+
+    /** The append of [type]'s snapshot that [document] holds, which every snapshot document of the format names. */
+    private fun appendIdOf(type: AggregateType, document: ObjectNode): String =
+        AppendIds.stored(document.textOrNull(APPEND_ID), APPEND_ID) {
+            "The snapshot of $type/${document.textOrNull(TENANT_ID)}/${document.textOrNull(AGGREGATE_ID)}"
+        }
 
     private fun snapshotOf(
         type: AggregateType,
         document: ObjectNode,
+        appendId: String,
         schedules: Map<String, ScheduleRule>,
     ): SnapshotRecord = SnapshotRecord(
         ref = type.ref(document.path(TENANT_ID).stringValue(), document.path(AGGREGATE_ID).stringValue()),
@@ -191,6 +202,7 @@ internal object ElasticsearchSnapshotDocuments {
         stateRevision = stateRevisionOf(document),
         epoch = claimEpochOf(document),
         staleVersion = staleVersionOf(document),
+        appendId = appendId,
     )
 
     /**

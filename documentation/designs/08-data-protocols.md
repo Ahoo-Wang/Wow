@@ -51,6 +51,7 @@
 - **`scope` 是这次提交之后聚合归谁**，不是发命令的人：投影、授权与快照直接读它，不必回放。只有 `OwnerTransferred` 与 `SpaceTransferred` 会改它，内置的转移命令和领域自己的决定都可以产出这两个事件。守 `KernelScopeTest`。
 - **`operator` 是在谁名下提交的**，审计以它为准：主体的 ID、他自己的租户、是不是到别处行事（`actedElsewhere`）。派生、补偿与定时的命令继承根命令的操作人；没有人发起的，写 `system:<组件>`。
 - **`causation` 是因何提交**：`correlationId` 是整条链的根命令，`causationId` 是直接的上游，对 Saga 派生的命令就是它处理的那次提交。调用方直接发来的没有这一栏，它自己就是根。等待链按根命令关联。
+- **`appendId` 是哪一次追加写下的**：流、快照与状态事件都带，必填。只供 Wow 认自己的提交与历史（[为什么](03-log-and-snapshot.md)）；读者去重仍凭 `ref@version`，查询看不到它。
 - **定时、删除与转移也是事件**：与领域事件同一次提交；定时器的存储、`deleted` 标记与快照里的定时都由它们推出，可以重建（[01](01-events-and-schedules.md)）。快照按键存定时；Elasticsearch 存成数组 `[{key, rule}]`，非数组即视为不可读、照日志重放（[05](05-queries.md)）。
 - **`access`、`access_as_of`、`access_as_of_epoch`**：事件流当前访问属性、版本与认领纪元（`Int`，`0` 无认领，认领从 `1` 递增）；快照行存 `claim_epoch`、`stale_version`。
 - **框架自己要记的少数几样写在 `headers` 里**，以 `wow.` 开头，不另开栏：随拒绝一起提交的拒绝、声明了发生时间的提交实际写入的时间、转换之前的命令，以及转换出的创建的 ID 是不是准入取的（`wow.transformed-assigned`，没有就是转换器指明的）。调用方不能写这些名字。

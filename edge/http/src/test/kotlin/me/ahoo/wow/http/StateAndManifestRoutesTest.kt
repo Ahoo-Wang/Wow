@@ -39,7 +39,9 @@ class StateAndManifestRoutesTest {
         if (snapshot) {
             runBlocking {
                 val state = Cart().apply { items = 3 }
-                node.snapshots.save(EventCodec().snapshotOf(cartModel, ref, state, 2, Scope("alice"), 1L, 2L))
+                node.snapshots.save(
+                    EventCodec().snapshotOf(cartModel, ref, state, 2, Scope("alice"), 1L, 2L, appendId = "append-2")
+                )
             }
         }
     }

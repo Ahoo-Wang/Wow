@@ -69,6 +69,7 @@ class StaleSnapshotStateRoutesTest {
                 Scope("alice"),
                 firstEventTime = 500L,
                 lastEventTime = 99_000L,
+                appendId = "append-lost",
             ),
         )
     }

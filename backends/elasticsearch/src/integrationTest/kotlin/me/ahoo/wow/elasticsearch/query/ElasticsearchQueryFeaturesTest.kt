@@ -92,6 +92,7 @@ class ElasticsearchQueryFeaturesTest {
             scope = scope,
             firstEventTime = T0,
             lastEventTime = time,
+            appendId = "append-1",
         )
 
     private val schema: QueryModelSchema by lazy {
@@ -628,6 +629,7 @@ class ElasticsearchQueryFeaturesTest {
                 scope = Scope("owner"),
                 firstEventTime = T0,
                 lastEventTime = T0,
+                appendId = "append-1",
             ),
         )
         return binding.backend to typedSchema

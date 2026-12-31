@@ -73,6 +73,7 @@ class KernelValuesTest {
             events = listOf(EventRecord.of("shop.locker.Locked", 1, "{}")),
             scope = Scope("alice"),
             access = mapOf("owner" to "alice", "space" to null, "region" to region),
+            appendId = "append-1",
         )
         val outcomes = listOf(
             CommandOutcome.AlreadyCommitted(stamped("north-7")),

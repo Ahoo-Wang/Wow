@@ -47,5 +47,6 @@ class MongoSaveAllRefusedTypeTest {
         state = """{"id":"$id"}""",
         firstEventTime = 1_000L,
         lastEventTime = 2_000L,
+        appendId = "append-$version",
     )
 }

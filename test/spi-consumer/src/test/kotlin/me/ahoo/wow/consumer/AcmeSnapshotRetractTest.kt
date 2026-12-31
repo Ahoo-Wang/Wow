@@ -38,6 +38,7 @@ class AcmeSnapshotRetractTest {
         firstEventTime = 1_000L,
         lastEventTime = lastEventTime,
         epoch = 1,
+        appendId = "append-$id-$version",
     )
 
     @Test

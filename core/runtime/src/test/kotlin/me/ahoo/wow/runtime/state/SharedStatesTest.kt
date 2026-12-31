@@ -78,13 +78,8 @@ class SharedStatesTest {
             } as CommandOutcome.Committed
             val stream = committed.stream
             views.at(alice, 1).assert().isNull()
-            // Another append at the version, or this one at another, is not this very append.
-            listOf(
-                stream.copyWith(commitTime = stream.commitTime + 1),
-                stream.copyWith(commandId = "c-2"),
-                stream.copyWith(requestId = "r-2"),
-                stream.copyWith(version = 2),
-            ).forEach { views.get(it).assert().isNull() }
+            // The same command decided elsewhere, at the version and in the same millisecond, is not this very append.
+            views.get(stream.copyWith(appendId = "append-elsewhere")).assert().isNull()
             val pending = views.get(stream)!!
             pending.state.assert().contains("apple")
             views.at(alice, 1).assert().isSameAs(pending)
@@ -192,7 +187,7 @@ class SharedStatesTest {
             as CommandOutcome.Committed
         val state = CachedState(pear.state, 1)
         // The pending view of an attempt that did not commit: the commit is recorded from its own state.
-        val other = apple.stream.copyWith(commitTime = apple.stream.commitTime - 1)
+        val other = apple.stream.copyWith(appendId = "append-not-committed")
         views.expect(cartModel(), other, state)
         views.recordCommitted(cartModel(), apple)
         views.at(alice, 1)!!.state.assert().contains("apple")

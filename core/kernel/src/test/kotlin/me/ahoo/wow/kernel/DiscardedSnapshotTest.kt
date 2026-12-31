@@ -98,7 +98,7 @@ class DiscardedSnapshotTest {
             true,
             SnapshotRejected.Reason.DIVERGED,
             null,
-            { it.copyWith(lastEventTime = it.lastEventTime + 1) },
+            { it.copyWith(appendId = "append-lost") },
         ),
         BEYOND_ITS_LOG(
             Outcome.HIT,
@@ -157,6 +157,7 @@ class DiscardedSnapshotTest {
                     committed.stream.scope,
                     first.eventTime,
                     committed.stream.commitTime,
+                    appendId = committed.stream.appendId,
                 )
                 snapshots.save(stored.of(fitting)).written.assert().isTrue()
             }

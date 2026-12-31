@@ -214,6 +214,7 @@ class ElasticsearchEventQueriesTest {
         commandType = "${type.context}.${type.name}.Move",
         commitTime = 1,
         events = listOf(StateEventPayload("${type.context}.${type.name}.Moved", 1, WowJson.mapper.readTree(body))),
+        appendId = "append-$id",
     )
 
     @Test

@@ -88,6 +88,7 @@ class IntakeParkedWaitTest {
             0L,
             listOf(EventRecord("shop.cart.ItemsAdded", 1, "{}")),
             Scope.NONE,
+            appendId = "append-1",
         ),
         transport,
         message = message,

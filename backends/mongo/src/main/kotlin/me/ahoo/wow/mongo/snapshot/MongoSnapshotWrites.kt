@@ -28,6 +28,7 @@ import me.ahoo.wow.mongo.MongoRules
 import me.ahoo.wow.mongo.isDuplicateKey
 import me.ahoo.wow.mongo.snapshot.MongoSnapshotStore.Companion.ACCESS
 import me.ahoo.wow.mongo.snapshot.MongoSnapshotStore.Companion.AGGREGATE_ID
+import me.ahoo.wow.mongo.snapshot.MongoSnapshotStore.Companion.APPEND_ID
 import me.ahoo.wow.mongo.snapshot.MongoSnapshotStore.Companion.CLAIM_EPOCH
 import me.ahoo.wow.mongo.snapshot.MongoSnapshotStore.Companion.DELETED
 import me.ahoo.wow.mongo.snapshot.MongoSnapshotStore.Companion.FIRST_EVENT_TIME
@@ -272,6 +273,7 @@ internal object MongoSnapshotWrites {
         .append(DELETED, BsonBoolean.valueOf(snapshot.deleted))
         .append(FIRST_EVENT_TIME, BsonInt64(snapshot.firstEventTime))
         .append(LAST_EVENT_TIME, BsonInt64(snapshot.lastEventTime))
+        .append(APPEND_ID, BsonString(snapshot.appendId))
         .append(ACCESS, MongoAccess.bson(snapshot.access))
         .append(OPERATOR, MongoOperators.bson(snapshot.operator))
         .append(FIRST_OPERATOR, MongoOperators.bson(snapshot.firstOperator))

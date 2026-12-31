@@ -73,6 +73,7 @@ class KernelBatchTest {
                     0L,
                     listOf(EventRecord("cart.Unreadable", 1, "{}")),
                     Scope.NONE,
+                    appendId = "append-x",
                 ),
             )
             val fresh = Kernel(log, states = MapCache(), options = KernelOptions(recentRequests = 256))
@@ -158,6 +159,7 @@ class KernelBatchTest {
                 commitTime = 1L,
                 events = listOf(EventRecord("example.cart.ItemAdded", 1, """{"productId":"b","quantity":1}""")),
                 scope = Scope.NONE,
+                appendId = "append-other",
             ),
         )
         log.groups.clear()

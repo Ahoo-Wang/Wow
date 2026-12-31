@@ -236,6 +236,7 @@ class MongoSequencerSimulationTest {
                 commandType = "$context.${type.name}.Act",
                 commitTime = 1_000L + nextId,
                 events = listOf(EventRecord("Done", 1, "{}")),
+                appendId = "append-$id",
             )
         }
 

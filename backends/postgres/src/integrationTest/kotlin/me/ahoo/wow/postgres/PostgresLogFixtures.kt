@@ -67,6 +67,7 @@ open class PostgresLogFixtures {
         headers = headers,
         operator = operator,
         access = access,
+        appendId = "append-$requestId",
     )
 
     protected fun table(context: String, aggregate: String) = "wow_log__${context.replace('-', '_')}__$aggregate"
@@ -87,6 +88,7 @@ open class PostgresLogFixtures {
         version.toLong(),
         listOf(EventRecord("${ref.type}.Acted", 1, "{}")),
         Scope.NONE,
+        appendId = "append-${ref.id}-$version",
     )
 
     protected companion object {

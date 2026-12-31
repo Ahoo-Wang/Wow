@@ -30,7 +30,18 @@ class AccessVersionTest {
     private val events = listOf(EventRecord("e", 1, "{}"))
 
     private fun stream(access: Map<String, Any?>?) =
-        EventStreamRecord.of(ref, 3, "c-3", "r-3", "office.document.Edit", 3L, events, Scope("alice"), access = access)
+        EventStreamRecord.of(
+            ref,
+            3,
+            "c-3",
+            "r-3",
+            "office.document.Edit",
+            3L,
+            events,
+            Scope("alice"),
+            access = access,
+            appendId = "append-3",
+        )
 
     private fun state(access: Map<String, Any?>?) = StateEventRecord.of(
         ref,
@@ -41,6 +52,7 @@ class AccessVersionTest {
         3L,
         listOf(StateEventPayload("e", 1, WowJson.mapper.readTree("{}"))),
         access = access,
+        appendId = "append-3",
     )
 
     @Test

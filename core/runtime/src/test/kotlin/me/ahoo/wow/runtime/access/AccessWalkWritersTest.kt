@@ -198,6 +198,7 @@ class AccessWalkWritersTest : AccessWalkingFixtures() {
                 scope = Scope("alice"),
                 access = AccessValues.ofStream(mapOf("department" to dept), Scope("alice")),
                 accessVersion = version,
+                appendId = "append-$version",
             ),
         ).assert().isInstanceOf(AppendOutcome.Committed::class.java)
     }
@@ -742,6 +743,7 @@ class AccessWalkWritersTest : AccessWalkingFixtures() {
                 events = listOf(EventRecord("office.memo.Tagged", 1, """{"label":"urgent"}""")),
                 scope = Scope("alice"),
                 access = null,
+                appendId = "append-mr-1",
             ),
         ).assert().isInstanceOf(AppendOutcome.Committed::class.java)
 

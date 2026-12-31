@@ -105,6 +105,7 @@ class LeftOutFieldSnapshotTest {
                     stream.scope,
                     first.eventTime,
                     stream.commitTime,
+                    appendId = stream.appendId,
                     access = emptyMap(),
                     leftOut = committed.leftOut,
                 ),

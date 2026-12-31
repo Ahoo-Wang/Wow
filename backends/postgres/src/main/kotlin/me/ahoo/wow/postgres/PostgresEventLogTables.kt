@@ -407,17 +407,17 @@ internal class PostgresEventLogTables(val context: String) {
         private const val GROUP_VALUE_TAIL =
             ", ?::text, ?::text, ?::integer, ?::text, ?::text, ?::text, ?::bigint, ?::jsonb, ?::text, " +
                 "?::text, ?::text, ?::text, ?::text, ?::text, ?::bytea, ?::text, ?::text, ?::boolean, ?::jsonb, " +
-                "?::integer, ?::integer)"
+                "?::integer, ?::integer, ?::text)"
 
         private const val ACROSS_VALUE_TAIL =
             ", ?::integer, ?::text, ?::text, ?::integer, ?::text, ?::text, ?::text, ?::bigint, " +
                 "?::jsonb, ?::text, ?::text, ?::text, ?::text, ?::text, ?::text, ?::bytea, ?::text, ?::text, ?::boolean, " +
-                "?::jsonb, ?::integer, ?::integer)"
+                "?::jsonb, ?::integer, ?::integer, ?::text)"
 
         private const val STREAM_UNNEST_PARAMS =
             "?::text[], ?::text[], ?::integer[], ?::text[], ?::text[], ?::text[], ?::bigint[], ?::jsonb[], " +
                 "?::text[], ?::text[], ?::text[], ?::text[], ?::text[], ?::text[], ?::text[], ?::text[], " +
-                "?::text[], ?::boolean[], ?::jsonb[], ?::integer[], ?::integer[]"
+                "?::text[], ?::boolean[], ?::jsonb[], ?::integer[], ?::integer[], ?::text[]"
 
         private val UNNEST_INPUT =
             "WITH input (ord, branch, part, ${AggregateLogTable.COLUMNS}) AS (" +
@@ -466,7 +466,8 @@ internal class PostgresEventLogTables(val context: String) {
  * stamped (imported without them); `access_version` the version they are of, the stream's own when appended with
  * them, a later one's once a stamp wrote them ([stamp]). The keys its commit reserved and released are a nullable
  * `text` column, `key_changes`: the text of the stream's [me.ahoo.wow.spi.log.KeyChanges], stored and given back
- * unchanged, never read into, null for a commit that changed none. The transport is its own nullable `bytea` column: the bytes
+ * unchanged, never read into, null for a commit that changed none. The append that wrote the stream is `append_id`
+ * ([me.ahoo.wow.spi.log.EventStreamRecord.appendId]). The transport is its own nullable `bytea` column: the bytes
  * the runtime encoded, stored and given back unchanged; only the tail and the recovery read return it. The table has
  * no aggregate name column: the table is the aggregate type. Its keys are the position `(partition, sequence)`, the
  * version `(tenant_id, aggregate_id, version)` and the request `(tenant_id, request_id)`, all within the type, the
@@ -514,6 +515,7 @@ internal class AggregateLogTable(val aggregate: String, val base: String, privat
             access jsonb,
             access_version integer,
             access_as_of_epoch integer,
+            append_id text,
             CONSTRAINT "$primaryKey" PRIMARY KEY (partition, sequence),
             CONSTRAINT "$versionKey" UNIQUE (${VERSION_KEY.joinToString()}),
             CONSTRAINT "$requestKey" UNIQUE (${REQUEST_KEY.joinToString()}),
@@ -548,8 +550,8 @@ internal class AggregateLogTable(val aggregate: String, val base: String, privat
         INSERT INTO $log (partition, sequence, tenant_id, aggregate_id, version, command_id, request_id,
             command_type, commit_time, events, owner_id, space_id, correlation_id, causation_id, headers, key_changes,
             transport, operator_id, operator_tenant_id, operator_acted_elsewhere, access, access_version,
-            access_as_of_epoch)
-        SELECT ?, bump.sequence, ?, ?, ?, ?, ?, ?, ?, ?::jsonb, ?, ?, ?, ?, ?, ?, ?::bytea, ?, ?, ?, ?::jsonb, ?, ?
+            access_as_of_epoch, append_id)
+        SELECT ?, bump.sequence, ?, ?, ?, ?, ?, ?, ?, ?::jsonb, ?, ?, ?, ?, ?, ?, ?::bytea, ?, ?, ?, ?::jsonb, ?, ?, ?
         FROM bump
         RETURNING sequence
     """.trimIndent()
@@ -576,17 +578,15 @@ internal class AggregateLogTable(val aggregate: String, val base: String, privat
      * [PostgresSnapshotTables.READ_COLUMNS]; without a snapshot the tail is from version 1 and no earlier keys follow.
      * The parameters: the snapshot's tenant and id, the tail's id and tenant, the earlier keys' id, tenant and limit.
      */
-    fun tailWithSnapshot(
-        snapshot: String
-    ): String = tailsWithSnapshot.computeIfAbsent(snapshot, ::buildTailWithSnapshot)
+    fun tailWithSnapshot(snapshot: String): String =
+        tailsWithSnapshot.computeIfAbsent(snapshot, ::buildTailWithSnapshot)
 
     /** [tailWithSnapshot] by snapshot table, built once each. */
     private val tailsWithSnapshot = ConcurrentHashMap<String, String>()
 
     private fun buildTailWithSnapshot(snapshot: String): String {
-        val typedNulls = PostgresSnapshotTables.READ_COLUMNS.joinToString(
-            ", "
-        ) { (name, type) -> "NULL::$type AS s_$name" }
+        val typedNulls =
+            PostgresSnapshotTables.READ_COLUMNS.joinToString(", ") { (name, type) -> "NULL::$type AS s_$name" }
         val nulls = PostgresSnapshotTables.READ_COLUMNS.joinToString(", ") { "NULL" }
         val factNulls = FACTS.split(",").joinToString(", ") { "NULL" }
         val read = PostgresSnapshotTables.READ_COLUMNS.joinToString(", ") { (name, type) -> "s.$name::$type" }
@@ -662,7 +662,7 @@ internal class AggregateLogTable(val aggregate: String, val base: String, privat
 
         /** The columns every stream has and no void does ([shape]). */
         val STREAM_FACTS: List<String> =
-            listOf("aggregate_id", "version", "command_id", "command_type", "commit_time", "events", "headers")
+            "aggregate_id version command_id command_type commit_time events headers append_id".split(' ')
 
         /**
          * The columns the log's tenant-led keys lead with: the tenant, and the column after it. A query is scoped to
@@ -674,7 +674,7 @@ internal class AggregateLogTable(val aggregate: String, val base: String, privat
         /** The columns a stream is written to besides its position, in the order of its parameters. */
         const val COLUMNS = "tenant_id, aggregate_id, version, command_id, request_id, command_type, commit_time, " +
             "events, owner_id, space_id, correlation_id, causation_id, headers, key_changes, transport, operator_id, " +
-            "operator_tenant_id, operator_acted_elsewhere, access, access_version, access_as_of_epoch"
+            "operator_tenant_id, operator_acted_elsewhere, access, access_version, access_as_of_epoch, append_id"
 
         /** [COLUMNS] qualified with `fits.` for group-append inserts, precomputed once. */
         val FITS_COLUMNS: String = COLUMNS.split(", ").joinToString(", ") { "fits.$it" }
@@ -685,15 +685,15 @@ internal class AggregateLogTable(val aggregate: String, val base: String, privat
         }
 
         /** The parameters of one stream in [PostgresEventLogTables.appendGroup]: one per column of [COLUMNS]. */
-        const val STREAM_PARAMETERS = 21
+        const val STREAM_PARAMETERS = 22
 
         /** The facts of a stream: every column but the position and the transport. */
         const val FACTS = "tenant_id, aggregate_id, version, command_id, request_id, command_type, commit_time, " +
             "events, owner_id, space_id, correlation_id, causation_id, headers, key_changes, operator_id, " +
-            "operator_tenant_id, operator_acted_elsewhere, access, access_version, access_as_of_epoch"
+            "operator_tenant_id, operator_acted_elsewhere, access, access_version, access_as_of_epoch, append_id"
 
         /** Earlier-request projection aligned column-for-column with [FACTS]. */
         private const val EARLIER_FACTS = "tenant_id, aggregate_id, version, NULL, request_id, command_type, NULL, " +
-            "NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL"
+            "NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL"
     }
 }

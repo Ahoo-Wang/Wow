@@ -491,6 +491,7 @@ class MongoFailoverTest {
         commitTime = 1L,
         events = listOf(EventRecord("${type.context}.order.Created", 1, "{}")),
         scope = Scope.NONE,
+        appendId = "append-$id",
     )
 
     private companion object {

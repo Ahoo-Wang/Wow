@@ -83,6 +83,7 @@ class FilteredTailLogTest {
             commitTime = 1L,
             events = listOf(EventRecord.of("$type.Acted", 1, "{}")),
             scope = Scope.NONE,
+            appendId = "append-$sequence",
         )
         return LogEntry.of(LogPosition(0, sequence), stream)
     }

@@ -69,6 +69,7 @@ class StateEventJsonTest {
         1L,
         listOf(payload),
         state,
+        appendId = "append-1",
     )
 
     /** The envelope's bytes of [text] as the payload and the state: made from the text, and made from its trees. */

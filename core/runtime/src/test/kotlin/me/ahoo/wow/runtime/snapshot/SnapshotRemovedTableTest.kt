@@ -214,7 +214,9 @@ class SnapshotRemovedTableTest {
         val checkpoints = InMemoryCheckpointStore()
         // A log that holds entries before any node starts: the table's record names the store's subscription.
         val refs = (0 until 5).map { commit("r$it") }
-        refs.forEach { store.save(codec.snapshotOf(model(1), it, Counter(), 1, Scope.NONE, 0, 0)) }
+        refs.forEach {
+            store.save(codec.snapshotOf(model(1), it, Counter(), 1, Scope.NONE, 0, 0, appendId = "append-1"))
+        }
         // Two pages a run: the run that meets the removal ends before a scan from the first, so only the read
         // after its page finds it.
         val raised = maintenance(2, store, checkpoints = checkpoints, pages = 2)

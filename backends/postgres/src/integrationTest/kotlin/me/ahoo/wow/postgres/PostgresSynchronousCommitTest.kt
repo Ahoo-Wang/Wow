@@ -460,6 +460,7 @@ class PostgresSynchronousCommitTest {
         events = listOf(EventRecord("${type.context}.${type.name}.Created", 1, "{}")),
         commitTime = 1_000L,
         scope = Scope.NONE,
+        appendId = "append-$id",
     )
 
     private fun snapshot(type: AggregateType, id: String): SnapshotRecord = SnapshotRecord(
@@ -469,6 +470,7 @@ class PostgresSynchronousCommitTest {
         state = """{"id":"$id"}""",
         firstEventTime = 1,
         lastEventTime = 1,
+        appendId = "append-1",
     )
 
     private fun suffix(): String = UUID.randomUUID().toString().replace("-", "").take(10)

@@ -371,7 +371,18 @@ class KernelRecentRequestsTest {
         writer.commit(command(CreateCart("ahoo"), requestId = "create"))
         val second = writer.execute(cartModel, command(AddItem("apple", 1))) as CommandOutcome.Committed
         writer.commit(command(AddItem("apple", 1), requestId = "third"))
-        snapshots.save(codec.snapshotOf(cartModel, ref, second.state as CartState, 2, second.stream.scope, 0, 0))
+        snapshots.save(
+            codec.snapshotOf(
+                cartModel,
+                ref,
+                second.state as CartState,
+                2,
+                second.stream.scope,
+                0,
+                0,
+                appendId = second.stream.appendId,
+            ),
+        )
         log.reset()
         // Versions 2 and 3 are the tail, version 1 is the earlier request: all three fit in three.
         val kernel = kernel(recentRequests = 3, snapshots = snapshots)
@@ -432,7 +443,16 @@ class KernelRecentRequestsTest {
         val kernel = kernel(recentRequests = 0, snapshots = snapshots)
         val created = kernel.execute(cartModel, command(CreateCart("ahoo"))) as CommandOutcome.Committed
         snapshots.save(
-            EventCodec().snapshotOf(cartModel, ref, created.state as CartState, 1, created.stream.scope, 0, 0)
+            EventCodec().snapshotOf(
+                cartModel,
+                ref,
+                created.state as CartState,
+                1,
+                created.stream.scope,
+                0,
+                0,
+                appendId = created.stream.appendId,
+            )
         )
         states.states.clear()
         kernel.commit(command(AddItem("apple", 1)))

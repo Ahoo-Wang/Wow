@@ -179,6 +179,7 @@ class PostgresQueryCancelTest {
                     commitTime = index.toLong(),
                     events = listOf(EventRecord("$CONTEXT.order.Created", 1, "{}")),
                     scope = Scope.NONE,
+                    appendId = "append-$index",
                 ),
             )
             (outcome is AppendOutcome.Committed).assert().isTrue()

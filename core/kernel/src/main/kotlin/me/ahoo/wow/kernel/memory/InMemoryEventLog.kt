@@ -30,6 +30,7 @@ import me.ahoo.wow.spi.access.AggregatePage
 import me.ahoo.wow.spi.access.ClaimedLog
 import me.ahoo.wow.spi.log.AggregateTail
 import me.ahoo.wow.spi.log.Append
+import me.ahoo.wow.spi.log.AppendIds
 import me.ahoo.wow.spi.log.AppendOutcome
 import me.ahoo.wow.spi.log.CommittedRequest
 import me.ahoo.wow.spi.log.CreationClaim
@@ -90,6 +91,7 @@ class InMemoryEventLog(
 
     override suspend fun append(stream: EventStreamRecord, transport: ByteArray?): AppendOutcome {
         context?.let { require(stream.ref.type.context == it) { "${stream.ref} is not in context $it." } }
+        AppendIds.require(stream)
         return lock.withLock { appendLocked(stream, transport) }
     }
 

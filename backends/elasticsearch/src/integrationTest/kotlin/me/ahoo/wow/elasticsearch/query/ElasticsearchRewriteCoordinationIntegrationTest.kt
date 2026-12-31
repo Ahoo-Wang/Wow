@@ -120,6 +120,7 @@ class ElasticsearchRewriteCoordinationIntegrationTest {
                         state = """{"name":"N$n","code":"C"}""",
                         firstEventTime = 1,
                         lastEventTime = 1,
+                        appendId = "append-1",
                     )
                 },
             )

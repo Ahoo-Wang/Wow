@@ -72,10 +72,10 @@ class PostgresPinnedTenantKeysetTest {
         statement(
             """
             INSERT INTO $table (tenant_id, aggregate_id, version, schema_fingerprint, state, deleted,
-                first_event_time, last_event_time)
+                first_event_time, last_event_time, append_id)
             SELECT 't' || (i % 3), 'id-' || lpad(i::text, 6, '0'), 1, 'it',
                 CASE WHEN i % 10 = 0 THEN '{}'::jsonb ELSE jsonb_build_object('status', 'S' || (i % 5)) END,
-                false, 0, i
+                false, 0, i, 'append-' || i
             FROM generate_series(1, $ROWS) AS i
             """.trimIndent(),
             "ANALYZE $table",
@@ -147,6 +147,7 @@ class PostgresPinnedTenantKeysetTest {
                             commitTime = n.toLong(),
                             events = listOf(EventRecord("${type.context}.order.Created", 1, "{}")),
                             scope = Scope.NONE,
+                            appendId = "append-$n",
                         )
                     )
                 },

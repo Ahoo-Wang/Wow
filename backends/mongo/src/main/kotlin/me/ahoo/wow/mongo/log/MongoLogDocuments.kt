@@ -46,6 +46,7 @@ import me.ahoo.wow.mongo.log.MongoEventLog.Companion.TENANT_ID
 import me.ahoo.wow.mongo.log.MongoEventLog.Companion.TRANSPORT
 import me.ahoo.wow.mongo.log.MongoEventLog.Companion.VERSION
 import me.ahoo.wow.mongo.mongo
+import me.ahoo.wow.spi.log.AppendIds
 import me.ahoo.wow.spi.log.EventRecord
 import me.ahoo.wow.spi.log.EventStreamRecord
 import me.ahoo.wow.spi.log.KeyChanges
@@ -71,6 +72,7 @@ internal class MongoLogDocuments(private val context: String) {
         .append(REQUEST_ID, stream.requestId)
         .append(COMMAND_TYPE, stream.commandType)
         .append(COMMIT_TIME, stream.commitTime)
+        .append(APPEND_ID, stream.appendId)
         .append(
             EVENTS,
             stream.events.map {
@@ -147,5 +149,13 @@ internal class MongoLogDocuments(private val context: String) {
         accessVersion = document.getInteger(ACCESS_VERSION),
         keyChanges = document.getString(KEY_CHANGES)?.let(KeyChanges::ofText),
         accessEpoch = (document[ACCESS_AS_OF_EPOCH] as Number?)?.toInt() ?: 0,
+        appendId = AppendIds.stored(document[APPEND_ID] as? String, APPEND_ID) {
+            "The stream of $context.$aggregate/${document[TENANT_ID]}/${document[AGGREGATE_ID]}@${document[VERSION]}"
+        },
     )
+
+    companion object {
+        /** The append that wrote a stream ([EventStreamRecord.appendId]): every stream has it, no placeholder does. */
+        const val APPEND_ID = "append_id"
+    }
 }

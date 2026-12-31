@@ -346,6 +346,7 @@ class AcmeSnapshotStore internal constructor(
             stateRevision = snapshot.stateRevision,
             epoch = snapshot.epoch,
             staleVersion = staleVersion,
+            appendId = snapshot.appendId,
         )
 
         fun compareCodePoints(left: String, right: String): Int {

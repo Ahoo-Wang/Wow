@@ -174,6 +174,7 @@ class ElasticsearchRemovedDestinationTest {
         commitTime = 1_000L + version,
         events = listOf(StateEventPayload.of("shop.order.Placed", 1, WowJson.mapper.readTree("""{"n":1}"""))),
         scope = Scope("owner", null),
+        appendId = "append-$version",
     )
 
     @Test

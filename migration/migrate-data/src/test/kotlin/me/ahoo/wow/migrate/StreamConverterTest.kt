@@ -24,6 +24,7 @@ import me.ahoo.wow.api.lifecycle.Lifecycle
 import me.ahoo.wow.kernel.scopeOf
 import me.ahoo.wow.manifest.copyWith
 import me.ahoo.wow.migrate.example.NineXExample
+import me.ahoo.wow.spi.id.DerivedIds
 import me.ahoo.wow.spi.json.WowJson
 import me.ahoo.wow.spi.log.EventRecord
 import me.ahoo.wow.spi.log.EventStreamRecord
@@ -53,6 +54,36 @@ class StreamConverterTest {
 
     private fun event(name: String, body: String, revision: String = "0.0.1") =
         NineXEvent("e-$name", name, revision, WowJson.mapper.readTree(body))
+
+    /** A run started again and each check convert a stream anew: by its append they are told to be one import of it. */
+    @Test
+    fun `a stream should name one append whenever it is converted, and every other stream another`() {
+        val append = converter().convert(created).appendId
+        append.assert().isEqualTo(
+            DerivedIds.uuidOf(
+                DerivedIds.encoded(
+                    "migrate-append",
+                    order.context,
+                    order.name,
+                    created.aggregateId.tenantId,
+                    created.aggregateId.id,
+                    created.version.toString(),
+                    created.id,
+                ),
+            ),
+        )
+        StreamConverter(NineXExample.plan) { NineXExample.IMPORTED_AT + 1 }.convert(created).appendId.assert()
+            .describedAs("a later run").isEqualTo(append)
+        converter().convert(created.copy(requestId = "another")).appendId.assert()
+            .describedAs("under another request id").isEqualTo(append)
+        val others = listOf(
+            created.copy(id = "another"),
+            created.copy(version = created.version + 1),
+            created.copy(aggregateId = created.aggregateId.copy(id = "another")),
+            created.copy(aggregateId = created.aggregateId.copy(tenantId = "another")),
+        ).map { converter().convert(it).appendId }
+        (others + append).toSet().assert().hasSize(others.size + 1)
+    }
 
     @Test
     fun `a stream that records no tenant should fail, naming the entry that excludes it`() {

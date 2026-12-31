@@ -97,8 +97,8 @@ class PostgresIntegerMembershipTest {
                 statement.execute(
                     """
                     INSERT INTO $table (tenant_id, aggregate_id, version, schema_fingerprint, state, deleted,
-                        first_event_time, last_event_time)
-                    SELECT 't' || (i % 3), 'id-' || lpad(i::text, 6, '0'), i, 'it', '{}'::jsonb, false, 0, i
+                        first_event_time, last_event_time, append_id)
+                    SELECT 't' || (i % 3), 'id-' || lpad(i::text, 6, '0'), i, 'it', '{}'::jsonb, false, 0, i, 'append-' || i
                     FROM generate_series(1, $ROWS) AS i
                     """.trimIndent(),
                 )

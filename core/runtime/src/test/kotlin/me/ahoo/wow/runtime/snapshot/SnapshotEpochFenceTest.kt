@@ -141,17 +141,19 @@ class SnapshotEpochFenceTest {
         claimed.rebuilding.assert().isFalse()
 
         val writes0 = SnapshotWrites(store, maxBatch = 8, epochOf = { 0 })
-        val snapA = codec.snapshotOf(m2, a, Document("a").apply { department = "sales" }, 1, Scope("alice"), 0, 0)
-        val snapB1 = codec.snapshotOf(
+        fun docSnap(ref: AggregateRef, dept: String, version: Int, epoch: Int = 0) = codec.snapshotOf(
             m2,
-            b,
-            Document("b").apply { department = "legal" },
-            1,
+            ref,
+            Document(ref.id).apply { department = dept },
+            version,
             Scope("alice"),
             0,
             0,
-            epoch = claimed.epoch,
+            appendId = "append-$version",
+            epoch = epoch,
         )
+        val snapA = docSnap(a, "sales", 1)
+        val snapB1 = docSnap(b, "legal", 1, epoch = claimed.epoch)
         store.save(snapB1).assert().isEqualTo(SnapshotSaveOutcome.Written)
         writes0.save(snapA).assert().isTrue()
         store.table(type)!!.let {
@@ -161,8 +163,7 @@ class SnapshotEpochFenceTest {
         val marksAfterA = store.table(type)!!.marks
 
         commit(log, m2, "b", "hr")
-        writes0.save(codec.snapshotOf(m2, b, Document("b").apply { department = "hr" }, 2, Scope("alice"), 0, 0))
-            .assert().isTrue()
+        writes0.save(docSnap(b, "hr", 2)).assert().isTrue()
         store.table(type)!!.let {
             it.rebuilding.assert().isTrue()
             it.marks.assert().isGreaterThan(marksAfterA)
@@ -208,7 +209,16 @@ class SnapshotEpochFenceTest {
 
             // SnapshotWrites refuses before save when membership is not held.
             val writes = SnapshotWrites(store, maxBatch = 8, membershipHeld = { membership.held })
-            val snap = codec.snapshotOf(m1, ref, Document("a").apply { department = "sales" }, 1, Scope("alice"), 0, 0)
+            val snap = codec.snapshotOf(
+                m1,
+                ref,
+                Document("a").apply { department = "sales" },
+                1,
+                Scope("alice"),
+                0,
+                0,
+                appendId = "append-1",
+            )
             assertThrows<StorageUnavailableException> { runBlocking { writes.save(snap) } }
             store.load(ref).assert().isNull()
 
@@ -269,6 +279,7 @@ class SnapshotEpochFenceTest {
             firstEventTime = 1L,
             lastEventTime = 1L,
             epoch = 2,
+            appendId = "append-1",
         )
         store.save(v1Epoch2).assert().isEqualTo(SnapshotSaveOutcome.Written)
 
@@ -415,7 +426,8 @@ class SnapshotEpochFenceTest {
                 1,
                 Scope("alice"),
                 0,
-                0
+                0,
+                appendId = "append-1"
             )
             store.save(complete).assert().isEqualTo(SnapshotSaveOutcome.Written)
             val table = SnapshotTable.of(
@@ -477,7 +489,8 @@ class SnapshotEpochFenceTest {
                                 1,
                                 Scope("alice"),
                                 0,
-                                0
+                                0,
+                                appendId = "append-1"
                             )
                         )
                         oldMember.leave()
@@ -565,7 +578,16 @@ class SnapshotEpochFenceTest {
                 }
             }
             val writes0 = SnapshotWrites(flaky, maxBatch = 8, epochOf = { 0 })
-            val snap = codec.snapshotOf(m1, ref, Document("a").apply { department = "sales" }, 1, Scope("alice"), 0, 0)
+            val snap = codec.snapshotOf(
+                m1,
+                ref,
+                Document("a").apply { department = "sales" },
+                1,
+                Scope("alice"),
+                0,
+                0,
+                appendId = "append-1",
+            )
             assertThrows<StorageUnavailableException> { writes0.save(snap) }
             backing.load(ref).assert().isNotNull()
             backing.table(type)!!.rebuilding.assert().isFalse()

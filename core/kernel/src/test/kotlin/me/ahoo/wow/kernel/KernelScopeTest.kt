@@ -237,7 +237,18 @@ class KernelScopeTest {
         send(TransferOwner("bob"), owned)
         val snapshots = InMemorySnapshotStore()
         val head = kernel.stateAt(cartModel, ref, 2)!!
-        snapshots.save(codec.snapshotOf(cartModel, ref, head.state as CartState, 2, head.scope, 0, 0))
+        snapshots.save(
+            codec.snapshotOf(
+                cartModel,
+                ref,
+                head.state as CartState,
+                2,
+                head.scope,
+                0,
+                0,
+                appendId = log.appendIdAt(ref, 2),
+            ),
+        )
         val fromSnapshot = Kernel(log, codec, snapshots = snapshots)
         val refused = send(AddItem("apple", 1), owned, kernel = fromSnapshot)
         refused.rejection().assert().isEqualTo(FrameworkCodes.AGGREGATE_NOT_FOUND)

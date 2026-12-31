@@ -50,7 +50,9 @@ internal class StreamReverterTest : TagsMigrationFixtures() {
         NineXExample.streams().forEach { stream ->
             val record = converter.convert(stream)
             val back = reverter().revert(record)
-            converter.convert(back).assert().isEqualTo(record)
+            val reconverted = converter.convert(back)
+            reconverted.appendId.isNotBlank().assert().isTrue()
+            reconverted.copyWith(appendId = record.appendId).assert().isEqualTo(record)
             back.aggregate.assert().isEqualTo(stream.aggregate)
             back.aggregateId.assert().isEqualTo(stream.aggregateId)
             back.ownerId.assert().isEqualTo(stream.ownerId)
@@ -181,12 +183,15 @@ internal class StreamReverterTest : TagsMigrationFixtures() {
                 reverter.problemsOf(paid).assert().describedAs(about).isEmpty()
                 val back = reverter.revert(paid)
                 back.events.single().revision.assert().describedAs(about).isEqualTo(expected)
-                converter.convert(back).assert().describedAs(about).isEqualTo(paid)
+                val reconverted = converter.convert(back)
+                reconverted.appendId.isNotBlank().assert().isTrue()
+                reconverted.copyWith(appendId = paid.appendId).assert().describedAs(about).isEqualTo(paid)
             }
             // The event of the revision split off goes back at it, whatever the store holds.
             val settledBack = reverter.revert(settled)
             settledBack.events.single().revision.assert().describedAs(about).isEqualTo(split)
-            converter.convert(settledBack).assert().describedAs(about).isEqualTo(settled)
+            converter.convert(settledBack).copyWith(appendId = settled.appendId)
+                .assert().describedAs(about).isEqualTo(settled)
         }
     }
 
@@ -249,7 +254,7 @@ internal class StreamReverterTest : TagsMigrationFixtures() {
             "${back.id}-2" to "order_paid",
         )
         back.events.first().body.toString().assert().isEqualTo("""{"reason":"customer"}""")
-        converter.convert(back).assert().isEqualTo(deleted)
+        converter.convert(back).copyWith(appendId = deleted.appendId).assert().isEqualTo(deleted)
     }
 
     @Test
@@ -269,7 +274,7 @@ internal class StreamReverterTest : TagsMigrationFixtures() {
         transferredBack.events.single().name.assert().isEqualTo("order_transferred")
         transferredBack.events.single().body.toString().assert()
             .isEqualTo("""{"toOwnerId":"customer-2","note":"moved"}""")
-        converter.convert(transferredBack).assert().isEqualTo(transferred)
+        converter.convert(transferredBack).copyWith(appendId = transferred.appendId).assert().isEqualTo(transferred)
 
         val reassigned = paid.copyWith(
             scope = Scope("customer-2", null),
@@ -282,7 +287,7 @@ internal class StreamReverterTest : TagsMigrationFixtures() {
         val reassignedBack = reverter.revert(reassigned)
         reassignedBack.events.single().name.assert().isEqualTo("order_reassigned")
         reassignedBack.events.single().body.toString().assert().isEqualTo("""{"toOwnerId":"customer-2"}""")
-        converter.convert(reassignedBack).assert().isEqualTo(reassigned)
+        converter.convert(reassignedBack).copyWith(appendId = reassigned.appendId).assert().isEqualTo(reassigned)
     }
 
     @Test

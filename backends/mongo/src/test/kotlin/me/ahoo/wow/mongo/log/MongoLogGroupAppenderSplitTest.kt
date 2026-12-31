@@ -49,8 +49,11 @@ import org.junit.jupiter.api.Test
 class MongoLogGroupAppenderSplitTest {
     private val order = AggregateType("shop", "order")
 
-    /** One `insertMany` of a group: the documents it writes, from the first, before it throws [failure]. */
-    private class Round(val landed: Int, val failure: RuntimeException)
+    /**
+     * One `insertMany` of a group: the documents it writes, from the first, each held as [stored] leaves it, before it
+     * throws [failure].
+     */
+    private class Round(val landed: Int, val failure: RuntimeException, val stored: (Document) -> Document = { it })
 
     /** The group's inserts, in order. */
     private val rounds = ArrayDeque<Round>()
@@ -61,6 +64,9 @@ class MongoLogGroupAppenderSplitTest {
     /** The reads of the collection that fail, by their order in the test from 0. */
     private var failingReads = emptySet<Int>()
     private var reads = 0
+
+    /** What each read of the collection asks of a document. */
+    private val projections = ArrayList<Bson>()
 
     /** The requests inserted alone, in order. */
     private val alone = ArrayList<String>()
@@ -74,7 +80,7 @@ class MongoLogGroupAppenderSplitTest {
         every { withTimeout(any(), any()) } returns this@mockk
         every { insertMany(any<List<Document>>(), any<InsertManyOptions>()) } answers {
             val round = rounds.removeFirst()
-            held += firstArg<List<Document>>().take(round.landed)
+            held += firstArg<List<Document>>().take(round.landed).map(round.stored)
             throw round.failure
         }
         every { insertOne(any<Document>()) } answers {
@@ -89,7 +95,7 @@ class MongoLogGroupAppenderSplitTest {
         every { withTimeout(any(), any()) } returns this@mockk
         every { find(any<Bson>()) } answers {
             if (reads++ in failingReads) throw readFailure
-            foundIn(held, firstArg())
+            foundIn(held, firstArg()).also { found -> every { found.projection(capture(projections)) } returns found }
         }
     }
 
@@ -214,6 +220,90 @@ class MongoLogGroupAppenderSplitTest {
         }
     }
 
+    /** What tells a member landed is its own append: its request may be another's commit, a placeholder is none. */
+    @Test
+    fun `a position another append of the request holds, or a placeholder, is not read as landed`() {
+        val streams = listOf("a", "b", "c").map { large(stream(it, 1)) }
+        val elsewhere = streams[0].copyWith(appendId = "append-elsewhere")
+        held += MongoLogDocuments(order.context).documentOf(0, elsewhere, null)
+            .append(MongoEventLog.ID, MongoEventLog.positionId(0, 1))
+        held += Document(MongoEventLog.ID, MongoEventLog.positionId(0, 2))
+            .append(MongoEventLog.PARTITION, 0)
+            .append(MongoEventLog.GAP, GAP_FAILED)
+        val refused = unproven()
+
+        appended(streams, Round(0, refused))
+            .forEach { (it as AppendOutcome.Unknown).cause.assert().isSameAs(refused) }
+
+        // Again, at the next three positions, where the read of all of them fails and each is read alone.
+        held.forEach { it[MongoEventLog.ID] = it.getLong(MongoEventLog.ID) + streams.size }
+        failingReads = setOf(reads)
+        appended(streams, Round(0, refused))
+            .forEach { (it as AppendOutcome.Unknown).cause.assert().isSameAs(refused) }
+        reads.assert().isGreaterThan(streams.size)
+        alone.assert().isEmpty()
+    }
+
+    /** The document may be the member's own: read as not landed, the member would be appended again beside it. */
+    @Test
+    fun `a stream at the position that names no append is refused by the field, read with the others or alone`() {
+        val streams = listOf("a", "b", "c").map { large(stream(it, 1)) }
+        val unnamed = listOf<(Document) -> Document>(
+            { Document(it).apply { remove(MongoLogDocuments.APPEND_ID) } },
+            { Document(it).append(MongoLogDocuments.APPEND_ID, null) },
+            { Document(it).append(MongoLogDocuments.APPEND_ID, "") },
+            { Document(it).append(MongoLogDocuments.APPEND_ID, "  ") },
+            { Document(it).append(MongoLogDocuments.APPEND_ID, 123) },
+        )
+        unnamed.forEachIndexed { at, stored ->
+            listOf(true, false).forEach { together ->
+                val row = "the document $at of these, read ${if (together) "with the others" else "alone"}"
+                held.clear()
+                gaps.clear()
+                alone.clear()
+                failingReads = if (together) emptySet() else setOf(reads)
+
+                val outcomes = appended(streams, Round(1, wroteNothing(), stored))
+
+                val refusal = (outcomes[0] as AppendOutcome.Unknown).cause
+                refusal.assert().describedAs(row).isInstanceOf(IllegalStateException::class.java)
+                refusal.message.assert().describedAs(row).contains("append_id", "${streams[0].ref}@1")
+                outcomes.drop(1)
+                    .forEach { it.assert().describedAs(row).isInstanceOf(AppendOutcome.Committed::class.java) }
+                gaps.values.toList().assert().describedAs(row).containsExactly(GAP_UNKNOWN, GAP_FAILED, GAP_FAILED)
+                alone.assert().describedAs(row).containsExactly(streams[1].requestId, streams[2].requestId)
+            }
+        }
+    }
+
+    @Test
+    fun `a placeholder at the position names no append and is refused by no read, with the others or alone`() {
+        val streams = listOf("a", "b", "c").map { large(stream(it, 1)) }
+        val tooLarge = BsonMaximumSizeExceededException("Payload document size is larger than maximum of 16777216.")
+        listOf(true to 1, false to 1 + streams.size).forEach { (together, asked) ->
+            held.clear()
+            alone.clear()
+            failingReads = if (together) emptySet() else setOf(reads)
+            val before = reads
+
+            val outcomes = appended(streams, Round(1, tooLarge, ::placeholderAt))
+
+            outcomes.forEach { it.assert().isInstanceOf(AppendOutcome.Committed::class.java) }
+            alone.assert().containsExactlyElementsOf(streams.map { it.requestId })
+            // The read of all tells the placeholder by itself: it does not fail into one of each member.
+            (reads - before).assert().isEqualTo(asked)
+        }
+        projections.map { it.toBsonDocument().keys.toSet() }.distinct().assert()
+            .containsExactly(setOf(MongoLogDocuments.APPEND_ID, MongoEventLog.GAP))
+    }
+
+    /** The placeholder that holds [document]'s position. */
+    private fun placeholderAt(document: Document): Document =
+        Document(MongoEventLog.ID, document.getLong(MongoEventLog.ID))
+            .append(MongoEventLog.PARTITION, document.getInteger(MongoEventLog.PARTITION))
+            .append(MongoEventLog.SEQUENCE, document.getLong(MongoEventLog.SEQUENCE))
+            .append(MongoEventLog.GAP, GAP_FAILED)
+
     @Test
     fun `members a failure surely did not write are appended again alone behind the batch that landed`() {
         val streams = singles(BATCH) + listOf(stream(CHAIN, 1), stream(CHAIN, 2))
@@ -337,6 +427,7 @@ class MongoLogGroupAppenderSplitTest {
         commandType = "CreateOrder",
         commitTime = 1_000L + version,
         events = listOf(EventRecord("Created", 1, "{}")),
+        appendId = "append-$id-$version",
     )
 
     /** [stream] with an event of [LARGE_BYTES]: three of them are past the bytes the driver sends whole. */

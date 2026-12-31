@@ -17,6 +17,7 @@
     "requestId": "r-2",
     "commandType": "bank.account.Deposit",
     "commitTime": 1760950800000,
+    "appendId": "019a00d8-ce80-7c5e-9b3a-4f1d2e6a8c07",
     "events": [
       {
         "name": "bank.account.Deposited",

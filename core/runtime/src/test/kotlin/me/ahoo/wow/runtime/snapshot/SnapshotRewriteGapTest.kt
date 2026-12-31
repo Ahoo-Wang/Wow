@@ -143,7 +143,9 @@ class SnapshotRewriteGapTest {
                 lastVersion = index + 1
             }
             val state = Counter().also { it.total = amounts.sum() }
-            store.save(codec.snapshotOf(m1, ref, state, lastVersion, Scope.NONE, 0, 0))
+            store.save(
+                codec.snapshotOf(m1, ref, state, lastVersion, Scope.NONE, 0, 0, appendId = "append-$lastVersion"),
+            )
         }
         return Triple(a, broken, c)
     }
@@ -163,6 +165,7 @@ class SnapshotRewriteGapTest {
             ),
         ),
         scope = Scope.NONE,
+        appendId = "append-rebuild",
     )
 
     @Test
@@ -313,6 +316,7 @@ class SnapshotRewriteGapTest {
                 full[0].scope,
                 firstEventTime = full[0].commitTime,
                 lastEventTime = full[0].commitTime,
+                appendId = full[0].appendId,
                 operator = full[0].operator,
                 firstOperator = full[0].operator,
             )

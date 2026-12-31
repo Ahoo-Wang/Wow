@@ -138,6 +138,7 @@ class SnapshottingCache<S : Any>(
                 state.scope,
                 firstEventTime = 0,
                 lastEventTime = System.currentTimeMillis(),
+                appendId = "append-${state.version}",
             )
             stashed[ref to state.version] = snapshot
         }

@@ -283,6 +283,7 @@ class PostgresFrozenShapeGuardTest {
                 released = listOf(ReservationKey("order-no", ORDER_NO.digestOf("ORD-0"))),
                 hold = "hold-1",
             ),
+            appendId = "019a00d8-ce80-7c5e-9b3a-4f1d2e6a8c07",
         )
         PostgresLogRows(
             CONTEXT

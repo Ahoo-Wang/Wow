@@ -167,6 +167,7 @@ class PostgresTailReadsTest : PostgresLogFixtures() {
         1,
         listOf(EventRecord("${ref.type}.Acted", 1, "{}")),
         Scope.NONE,
+        appendId = "append-${ref.id}",
     )
 
     private companion object {

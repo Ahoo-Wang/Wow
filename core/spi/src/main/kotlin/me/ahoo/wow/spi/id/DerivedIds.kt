@@ -39,6 +39,9 @@ object DerivedIds {
         fields.forEach { append(it.length).append(':').append(it) }
     }
 
-    /** [PREFIX] and a name-based UUID of [name]. */
-    fun idOf(name: String): String = PREFIX + UUID.nameUUIDFromBytes(name.toByteArray(Charsets.UTF_8)).toString()
+    /** [PREFIX] and [uuidOf] [name]. */
+    fun idOf(name: String): String = PREFIX + uuidOf(name)
+
+    /** The name-based UUID of [name]: the same text always gives the same one. */
+    fun uuidOf(name: String): String = UUID.nameUUIDFromBytes(name.toByteArray(Charsets.UTF_8)).toString()
 }

@@ -291,6 +291,7 @@ class MongoFrozenShapeGuardTest {
                 released = listOf(ReservationKey("order-no", ORDER_NO.digestOf("ORD-0"))),
                 hold = "hold-1",
             ),
+            appendId = "append-2",
         )
         val doc = MongoLogDocuments(CONTEXT).documentOf(
             partition = 3,
@@ -380,6 +381,7 @@ class MongoFrozenShapeGuardTest {
             ),
             stateRevision = 2,
             epoch = 3,
+            appendId = "append-4",
         )
         var registryInserted: Document? = null
         val tablesCollection = mockk<MongoCollection<Document>>(relaxed = true) {

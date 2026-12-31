@@ -432,7 +432,17 @@ class SnapshotBackfillThrottleTest {
             val throttle = BackfillThrottle(maxConcurrentWrites = 1, writeRate = 10, writeShare = 0.5)
             val wrapped = ThrottledBackfillStore(store, throttle, membershipHeld = held::get)
             val ref = alphaType.ref("tenant", "m1")
-            val record = codec.snapshotOf(alphaModel, ref, Counter(), 1, Scope.NONE, 1L, 1L, epoch = 1)
+            val record = codec.snapshotOf(
+                alphaModel,
+                ref,
+                Counter(),
+                1,
+                Scope.NONE,
+                1L,
+                1L,
+                appendId = "append-1",
+                epoch = 1,
+            )
 
             held.set(false)
             assertThrows<StorageUnavailableException> { wrapped.save(record) }
@@ -473,7 +483,17 @@ class SnapshotBackfillThrottleTest {
 
             wrapped.saveAll(emptyList()).assert().isEmpty()
             val ref = alphaType.ref("tenant", "rw-1")
-            val record = codec.snapshotOf(alphaModel, ref, Counter(), 1, Scope.NONE, 1L, 1L, epoch = 1)
+            val record = codec.snapshotOf(
+                alphaModel,
+                ref,
+                Counter(),
+                1,
+                Scope.NONE,
+                1L,
+                1L,
+                appendId = "append-1",
+                epoch = 1,
+            )
             wrapped.save(record)
             val tag = checkNotNull(backing.load(ref)).tag
 

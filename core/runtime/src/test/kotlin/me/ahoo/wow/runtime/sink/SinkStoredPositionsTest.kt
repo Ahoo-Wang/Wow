@@ -131,8 +131,10 @@ class SinkStoredPositionsTest {
             )
             val sink = sink(everyCommit = true)
             cases.forEachIndexed { at, (events, indexes) ->
-                val record = checkNotNull(recordOf(sink, append(at + 1, events)))
+                val stream = append(at + 1, events)
+                val record = checkNotNull(recordOf(sink, stream))
                 record.events.map { it.index }.assert().isEqualTo(indexes)
+                record.appendId.assert().isEqualTo(stream.appendId)
                 // Each payload is the one stored at the position it names.
                 record.events.mapIndexed { place, event -> event.body["amount"].intValue() to (event.index ?: place) }
                     .forEach { (amount, position) -> amount.assert().isEqualTo(position) }

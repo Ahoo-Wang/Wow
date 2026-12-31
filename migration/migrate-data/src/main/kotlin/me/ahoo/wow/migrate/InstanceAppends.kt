@@ -291,7 +291,9 @@ internal class InstanceAppends(
 
     /**
      * Whether [existing], for which the log holds [attempt]'s request id, is [attempt]'s version of its instance, by the
-     * same command: [stream] is then already imported. Another command there stops the import.
+     * same command: [stream] is then already imported. Another command there stops the import. It compares `commandId`
+     * and not `appendId`: cutting over again after an `export` rollback into the same V10 store meets streams V10 wrote
+     * itself, which hold a random append id, while the import derives a different one from their exported 9.x copy.
      */
     private fun holds(existing: EventStreamRecord, attempt: EventStreamRecord, stream: NineXStream): Boolean {
         if (existing.ref != attempt.ref || existing.version != attempt.version) {

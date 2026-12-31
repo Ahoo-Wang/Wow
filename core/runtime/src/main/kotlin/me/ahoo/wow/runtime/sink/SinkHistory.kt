@@ -164,12 +164,13 @@ internal class SinkHistory(
             )
         }
         val stream = entry.stream
-        sink.mark(CommitMark(stream.ref, stream.version, stream.commitTime, stream.commandId, position))
+        sink.mark(CommitMark(stream.ref, stream.version, stream.appendId, position, stream.commandId))
     }
 
+    /** Whether the log holds the commit [mark] names: at its version, the stream of the same append. */
     private suspend fun isHeld(mark: CommitMark): Boolean {
         val stream = log.read(mark.ref, mark.version, mark.version).firstOrNull() ?: return false
-        return stream.commandId == mark.commandId && stream.commitTime == mark.commitTime
+        return stream.appendId == mark.appendId
     }
 
     private companion object {

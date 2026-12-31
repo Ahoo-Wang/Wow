@@ -281,7 +281,7 @@ class ElasticsearchIndexStatePlanTest {
     @Test
     fun `an index's fields are counted as Elasticsearch counts them`() {
         // The schedules among them take 9, whatever keys are scheduled under (#10752).
-        ElasticsearchIndexMapping.from("s", ElasticsearchSnapshotIndex.typeMapping()).fieldCount.assert().isEqualTo(33)
+        ElasticsearchIndexMapping.from("s", ElasticsearchSnapshotIndex.typeMapping()).fieldCount.assert().isEqualTo(34)
         ElasticsearchIndexMapping.from("e", ElasticsearchEventIndex.typeMapping()).fieldCount.assert().isEqualTo(22)
         // An object, its value and the value's sub-field; a map; an alias; two runtime fields, a composite one of them.
         val mixed = typeMappingOf(

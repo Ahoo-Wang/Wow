@@ -77,6 +77,7 @@ class StaleSnapshotStateReadsTest {
                     events = listOf(codec.encode(purseModel, Funded(10 * version))),
                     scope = scope,
                     operator = Operator.of("op-$version", "t"),
+                    appendId = "append-$version",
                 ),
             )
         }
@@ -91,6 +92,7 @@ class StaleSnapshotStateReadsTest {
         scope,
         firstEventTime = 1_000L,
         lastEventTime = 3_000L,
+        appendId = "append-3",
         operator = Operator.of("op-3", "t"),
         firstOperator = Operator.of("op-1", "t"),
     )
@@ -103,6 +105,7 @@ class StaleSnapshotStateReadsTest {
         scope,
         firstEventTime = 500L,
         lastEventTime = 9_000L,
+        appendId = "append-lost",
         operator = Operator.of("op-3", "t"),
         firstOperator = Operator.of("lost-creator", "t"),
     )

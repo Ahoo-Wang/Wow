@@ -180,8 +180,8 @@ internal class Appends(
     }
 
     /**
-     * Appends [stream] with [transport]. An outcome that names this very append (the same command, request and commit
-     * time at the same version) is this append committed: when the outcome is unknown, the version slot it targeted,
+     * Appends [stream] with [transport]. An outcome that names this very append ([EventStreamRecord.appendId]) is this
+     * append committed: when the outcome is unknown, the version slot it targeted,
      * which only one stream can ever hold (the 9.3 rule), decides it (ours means committed, another stream of the
      * request a duplicate, another request a conflict, none stays unknown); and a duplicate the backend reports may be
      * its own retry of this append. Treating either as a duplicate would compensate what is a fact.
@@ -302,13 +302,11 @@ internal class Appends(
         )
     }
 
-    /** Whether this committed stream is the append of [stream] itself, not another append of its request. */
-    private fun EventStreamRecord.isAppendOf(stream: EventStreamRecord): Boolean =
-        ref == stream.ref &&
-            version == stream.version &&
-            commandId == stream.commandId &&
-            requestId == stream.requestId &&
-            commitTime == stream.commitTime
+    /**
+     * Whether this committed stream is the append of [stream] itself, not another append of its request: by the id of
+     * the append alone, since two nodes may decide one command at one version in the same millisecond.
+     */
+    private fun EventStreamRecord.isAppendOf(stream: EventStreamRecord): Boolean = appendId == stream.appendId
 }
 
 private val logger = KotlinLogging.logger(Kernel::class.java.name)

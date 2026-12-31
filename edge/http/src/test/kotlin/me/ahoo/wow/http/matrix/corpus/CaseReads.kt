@@ -141,6 +141,7 @@ internal class CaseReads(private val subject: AcceptedCase, private val manifest
             commitTime = COMMIT_TIME,
             events = payloads.mapNotNull { payload -> payload.event?.let { eventOf(it, payload, instance, reveals) } },
             state = if (Payload.STATE in payloads) stateOf(instance, reveals) else null,
+            appendId = "append-1",
         )
         return listOf(EnvelopeCodec.encode(EnvelopeCodec.stateEvent(record)), EnvelopeCodec.placed(record, 1).value)
             .map { it.decodeToString() }

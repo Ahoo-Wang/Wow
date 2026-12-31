@@ -484,11 +484,12 @@ class PostgresSnapshotQueryStorageTest {
                 statement.execute(
                     """
                     INSERT INTO $table (tenant_id, aggregate_id, version, schema_fingerprint, state,
-                        owner_id, space_id, deleted, first_event_time, last_event_time, access)
+                        owner_id, space_id, deleted, first_event_time, last_event_time, access, append_id)
                     SELECT 't' || (i % 10), 'id-' || i, 1, 'it',
                         jsonb_build_object('status', 'S' || (i % 50), 'amount', i, 'name', 'n' || i),
                         'owner-' || (i % 500), 'space-' || (i % 300), i % 20 = 0, 0, i,
-                        jsonb_build_object('dept', 'D' || (i % 40), 'region', jsonb_build_array('R' || (i % 30), 'K' || (i % 5000)))
+                        jsonb_build_object('dept', 'D' || (i % 40), 'region', jsonb_build_array('R' || (i % 30), 'K' || (i % 5000))),
+                        'append-' || i
                     FROM generate_series(1, $rows) AS i
                     """.trimIndent(),
                 )

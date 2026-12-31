@@ -75,12 +75,14 @@ class SnapshotClockSkewTest {
             v2.stream.scope,
             firstEventTime = v1.stream.commitTime,
             lastEventTime = v2.stream.commitTime,
+            appendId = v2.stream.appendId,
         )
         snapV2.firstEventTime.assert().isEqualTo(1_000L)
         snapV2.lastEventTime.assert().isEqualTo(995L)
         kernel.snapshotMatches(snapV2, v2.stream).assert().isTrue()
-        // Restored-log mismatch detection still rejects a stream whose commitTime differs from the snapshot's.
-        kernel.snapshotMatches(snapV2, v2.stream.copyWith(commitTime = 996L)).assert().isFalse()
+        // A restored log's stream is told by its append, whatever its commit time.
+        kernel.snapshotMatches(snapV2, v2.stream.copyWith(appendId = "append-other")).assert().isFalse()
+        kernel.snapshotMatches(snapV2, v2.stream.copyWith(commitTime = 996L)).assert().isTrue()
 
         val snapV3 = codec.snapshotOf(
             cartModel,
@@ -90,6 +92,7 @@ class SnapshotClockSkewTest {
             v3.stream.scope,
             firstEventTime = v1.stream.commitTime,
             lastEventTime = v3.stream.commitTime,
+            appendId = v3.stream.appendId,
             access = codec.accessOf(cartModel, v3.state),
             leftOut = emptySet(),
         )
@@ -117,6 +120,7 @@ class SnapshotClockSkewTest {
                 v2.stream.scope,
                 firstEventTime = v1.stream.commitTime,
                 lastEventTime = v2.stream.commitTime,
+                appendId = v2.stream.appendId,
             )
             snapshots.save(snapV2)
 
@@ -137,6 +141,7 @@ class SnapshotClockSkewTest {
                 v3.stream.scope,
                 firstEventTime = v3.first.eventTime,
                 lastEventTime = v3.stream.commitTime,
+                appendId = v3.stream.appendId,
             )
             snapshots.save(snapV3)
 
@@ -158,6 +163,7 @@ class SnapshotClockSkewTest {
                 v4.stream.scope,
                 firstEventTime = v4.first.eventTime,
                 lastEventTime = v4.stream.commitTime,
+                appendId = v4.stream.appendId,
             )
             snapV4.firstEventTime.assert().isEqualTo(1_000L)
             snapV4.lastEventTime.assert().isEqualTo(990L)
@@ -184,6 +190,7 @@ class SnapshotClockSkewTest {
             v2.stream.scope,
             firstEventTime = v1.stream.commitTime,
             lastEventTime = v2.stream.commitTime,
+            appendId = v2.stream.appendId,
         )
         suspend fun versionAt(millis: Long, from: SnapshotRecord? = null): Int? =
             kernel.stateAt(cartModel, ref, Instant.ofEpochMilli(millis), from)?.version

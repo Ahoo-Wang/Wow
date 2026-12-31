@@ -117,6 +117,7 @@ class StateViewLateCommitTest {
                     commitTime = clock.nowMillis(),
                     events = listOf(EventRecord("shop.order.Placed", 1, """{"item":"v$version"}""")),
                     scope = Scope.NONE,
+                    appendId = "append-$version",
                 ),
             )
         }
@@ -379,6 +380,7 @@ class StateViewLateCommitTest {
                 commitTime = commitTime,
                 events = listOf(EventRecord("shop.order.Placed", 1, """{"item":"$item"}""")),
                 scope = Scope.NONE,
+                appendId = "append-$version",
             ),
         )
     }

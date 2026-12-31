@@ -45,7 +45,9 @@ class EdgeCasesTest {
     }
 
     private fun snapshot(scope: Scope) = runBlocking {
-        node.snapshots.save(EventCodec().snapshotOf(cartModel, ref, Cart().apply { items = 1 }, 1, scope, 1L, 1L))
+        node.snapshots.save(
+            EventCodec().snapshotOf(cartModel, ref, Cart().apply { items = 1 }, 1, scope, 1L, 1L, appendId = "append-1")
+        )
     }
 
     @Test
@@ -162,7 +164,18 @@ class EdgeCasesTest {
     @Test
     fun `a reader in a space reads the state of its space`() {
         runBlocking {
-            node.snapshots.save(EventCodec().snapshotOf(cartModel, ref, Cart(), 2, Scope("alice", "home"), 1L, 2L))
+            node.snapshots.save(
+                EventCodec().snapshotOf(
+                    cartModel,
+                    ref,
+                    Cart(),
+                    2,
+                    Scope("alice", "home"),
+                    1L,
+                    2L,
+                    appendId = "append-2",
+                ),
+            )
         }
         node.get("/shop/cart/c-1/state", headers = mapOf("X-Spaces" to "home", WowHeaders.SPACE to "home"))
             .assertStatus(200).body!!["spaceId"].asString().assert().isEqualTo("home")

@@ -52,6 +52,7 @@ fun orderRecord(id: String, version: Int, withState: Boolean = true): StateEvent
     commitTime = 1_000L * version,
     events = listOf(StateEventPayload("sales.order.Placed", 1, WowJson.mapper.readTree("""{"n":$version}"""))),
     state = if (withState) PublishedState(version, "fp", WowJson.mapper.readTree("""{"total":$version}""")) else null,
+    appendId = "append-$id-$version",
 )
 
 /**

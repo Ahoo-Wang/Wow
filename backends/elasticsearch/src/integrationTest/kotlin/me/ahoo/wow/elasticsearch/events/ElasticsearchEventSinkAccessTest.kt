@@ -58,6 +58,7 @@ class ElasticsearchEventSinkAccessTest {
         events = listOf(StateEventPayload("${type.context}.${type.name}.Acted", 1, WowJson.mapper.readTree("{}"))),
         access = access,
         accessVersion = accessVersion,
+        appendId = "append-${ref.id}-$version",
     )
 
     /** The attributes of each document of [ref] and the version they are of, in version order. */

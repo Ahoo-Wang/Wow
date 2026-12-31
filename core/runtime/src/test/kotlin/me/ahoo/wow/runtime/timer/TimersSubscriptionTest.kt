@@ -84,6 +84,7 @@ class TimersSubscriptionTest {
             causation = Causation("root", "c-0"),
             headers = headers,
             operator = Operator("alice", "t"),
+            appendId = "append-$version",
         )
 
     private fun set(key: String, rule: ScheduleRule) =

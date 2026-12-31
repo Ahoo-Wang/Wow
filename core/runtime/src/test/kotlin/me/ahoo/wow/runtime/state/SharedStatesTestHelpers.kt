@@ -29,5 +29,6 @@ internal fun SharedStates.at(ref: AggregateRef, version: Int): SerializedState? 
         commitTime = 0L,
         events = listOf(EventRecord("probe", 1, "{}")),
         scope = Scope.NONE,
+        appendId = "append-probe",
     ),
 )

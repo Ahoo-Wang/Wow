@@ -81,7 +81,7 @@ internal class StreamReverterRoundTripTest : TagsMigrationFixtures() {
                     accepted++
                     converter.convert(
                         reverter.revert(record)
-                    ).assert().describedAs("$body by $fields").isEqualTo(record)
+                    ).copyWith(appendId = record.appendId).assert().describedAs("$body by $fields").isEqualTo(record)
                 } else {
                     refused++
                 }
@@ -107,7 +107,8 @@ internal class StreamReverterRoundTripTest : TagsMigrationFixtures() {
             }
             val reverter = reverter(plan, held)
             reverter.problemsOf(record).assert().describedAs("seed $seed").isEmpty()
-            converter.convert(stored(reverter.revert(record))).assert().describedAs("seed $seed").isEqualTo(record)
+            converter.convert(stored(reverter.revert(record))).copyWith(appendId = record.appendId)
+                .assert().describedAs("seed $seed").isEqualTo(record)
         }
     }
 

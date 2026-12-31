@@ -92,6 +92,7 @@ class PostgresNoneLaterFormatTest {
         commitTime = 1,
         events = listOf(EventRecord("$type.Acted", 1, "{}")),
         scope = Scope.NONE,
+        appendId = "append-$id",
     )
 
     private fun logPort(type: AggregateType, noneSource: DataSource): Port {
@@ -167,6 +168,7 @@ class PostgresNoneLaterFormatTest {
             Scope.NONE,
             firstEventTime = 1L,
             lastEventTime = 1L,
+            appendId = "append-1",
         )
         val none = PostgresSnapshotStore(noneSource, type.context, ddl = Ddl.NONE)
         return Port(

@@ -228,7 +228,8 @@
       "operator_acted_elsewhere" : null,
       "access" : null,
       "access_version" : null,
-      "access_as_of_epoch" : null
+      "access_as_of_epoch" : null,
+      "append_id" : null
     }, {
       "partition" : 1,
       "sequence" : 1,
@@ -266,7 +267,8 @@
         "region" : "eu"
       },
       "access_version" : 1,
-      "access_as_of_epoch" : 1
+      "access_as_of_epoch" : 1,
+      "append_id" : "append-1"
     }, {
       "partition" : 1,
       "sequence" : 2,
@@ -327,7 +329,8 @@
         "nullableAttr" : null
       },
       "access_version" : 2,
-      "access_as_of_epoch" : 1
+      "access_as_of_epoch" : 1,
+      "append_id" : "append-2"
     }, {
       "partition" : 3,
       "sequence" : 1,
@@ -360,7 +363,8 @@
       "operator_acted_elsewhere" : null,
       "access" : null,
       "access_version" : null,
-      "access_as_of_epoch" : null
+      "access_as_of_epoch" : null,
+      "append_id" : "append-min-1"
     }, {
       "partition" : 3,
       "sequence" : 2,
@@ -393,7 +397,8 @@
       "operator_acted_elsewhere" : true,
       "access" : null,
       "access_version" : null,
-      "access_as_of_epoch" : null
+      "access_as_of_epoch" : null,
+      "append_id" : "append-rej-1"
     } ],
     "wow_log_aggregate" : [ {
       "context" : "shop",
@@ -477,6 +482,7 @@
       "stale_version" : 2,
       "version" : 2,
       "last_event_time" : 1760950801000,
+      "append_id" : "append-2",
       "operator" : {
         "id" : "u-op",
         "tenant_id" : "t1",
@@ -512,6 +518,7 @@
       "stale_version" : null,
       "version" : 1,
       "last_event_time" : 1760950795000,
+      "append_id" : "append-1",
       "operator" : {
         "id" : "u-op",
         "tenant_id" : "t1",
@@ -539,6 +546,7 @@
       "stale_version" : null,
       "version" : 1,
       "last_event_time" : 1760950803000,
+      "append_id" : "append-1",
       "operator" : null,
       "state" : {
         "item" : "",

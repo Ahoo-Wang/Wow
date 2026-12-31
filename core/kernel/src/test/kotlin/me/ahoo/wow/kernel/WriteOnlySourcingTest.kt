@@ -69,6 +69,7 @@ class WriteOnlySourcingTest {
                     commitTime = 1000,
                     events = listOf(EventRecord("bank.vault.VaultOpened", 1, """{"pin":"1234"}""")),
                     scope = Scope.NONE,
+                    appendId = "append-1",
                 ),
             )
             val unlock = Command("c-2", "r-2", ref, Unlock("1234"))

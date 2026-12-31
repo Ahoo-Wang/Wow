@@ -52,6 +52,7 @@ class KafkaStateEventTest {
         events = listOf(StateEventPayload("shop.order.Paid", 1, WowJson.mapper.readTree("""{"amount":2.50}"""))),
         state = PublishedState(version, "fingerprint", WowJson.mapper.readTree(ExactJson.NUMBERS)),
         scope = Scope(ownerId = "alice"),
+        appendId = "append-$id-$version",
     )
 
     private suspend fun readAll(topic: String): List<Pair<Int, SourceMessage>> =

@@ -47,6 +47,7 @@ class AccessTextsTest {
         events = listOf(EventRecord.of("sales.order.Placed", 1, "{}")),
         scope = Scope("alice"),
         access = access,
+        appendId = "append-1",
     )
 
     private val snapshot = SnapshotRecord.of(
@@ -57,6 +58,7 @@ class AccessTextsTest {
         firstEventTime = 1L,
         lastEventTime = 2L,
         access = mapOf("region" to secret),
+        appendId = "append-1",
     )
 
     @Test

@@ -20,6 +20,7 @@ import me.ahoo.wow.api.annotation.Poko
 import me.ahoo.wow.api.annotation.WowSpi
 import me.ahoo.wow.api.caller.Operator
 import me.ahoo.wow.api.schedule.ScheduleRule
+import me.ahoo.wow.spi.log.AppendIds
 
 /**
  * The compare-and-set tag of a stored snapshot row ([SnapshotRebuildStore.rewrite]): its [version], its claim [epoch],
@@ -76,14 +77,16 @@ class SnapshotTag @InternalWowApi constructor(
  * - [deleted] marks an aggregate that is deleted; its snapshot stays, so it can be queried and restored;
  * - [firstEventTime] and [lastEventTime] are the commit times (epoch milliseconds) of its first and last streams, each
  *   exactly as the log holds it: the last may be before the first when nodes whose clocks differ committed them.
- *   Neither is adjusted, since a snapshot whose [lastEventTime] is not its stream's commit time is taken for one of a
- *   history the log lost;
+ *   Neither is adjusted, and neither tells a snapshot of a history the log lost, since two histories may share a time:
+ *   [appendId] does;
  * - [operator] and [firstOperator] are the operators of its last stream and of its first, the one
  *   that created it; each null when that stream's caller was anonymous. Both are queryable system fields.
  * - [schedules] are the schedules the aggregate keeps, each rule by its key: those its streams set
  *   (`wow.schedule.ScheduleSet`) and did not cancel (`wow.schedule.ScheduleCancelled`), fired or not; a deleted aggregate keeps none.
  * - [epoch] is the table's claim epoch under which the snapshot was written (0 when unclaimed or imported);
- * - [staleVersion] is the read-only stale mark version stored on the row, populated on load and ignored on write.
+ * - [staleVersion] is the read-only stale mark version stored on the row, populated on load and ignored on write;
+ * - [appendId] is the append of the last stream folded ([me.ahoo.wow.spi.log.EventStreamRecord.appendId]): a snapshot
+ *   whose own is not that of the stream the log holds at [version] is of a history the log lost, and is not used.
  *
  * Fields may be added: construct one with [of]; the constructor is internal to Wow.
  */
@@ -106,6 +109,7 @@ class SnapshotRecord @InternalWowApi constructor(
     val epoch: Int = 0,
     /** Read-only stale mark version populated on load; ignored by writes. */
     val staleVersion: Int? = null,
+    val appendId: String = AppendIds.next(),
 ) {
     init {
         require(version >= 1) { "A snapshot's version starts at 1: it folds at least one event stream." }
@@ -115,6 +119,7 @@ class SnapshotRecord @InternalWowApi constructor(
         require(schemaFingerprint.isNotBlank()) { "A snapshot needs its state's schema fingerprint." }
         require(state.isNotBlank()) { "A snapshot needs a state." }
         require(access.keys.none { it.isBlank() }) { "An access attribute needs a name." }
+        require(appendId.isNotBlank()) { "A snapshot names the append of its last stream: its appendId is blank." }
     }
 
     /**
@@ -144,6 +149,7 @@ class SnapshotRecord @InternalWowApi constructor(
         stateRevision: Int = this.stateRevision,
         epoch: Int = this.epoch,
         staleVersion: Int? = this.staleVersion,
+        appendId: String = this.appendId,
     ): SnapshotRecord =
         SnapshotRecord(
             ref,
@@ -161,6 +167,7 @@ class SnapshotRecord @InternalWowApi constructor(
             stateRevision,
             epoch,
             staleVersion,
+            appendId = appendId,
         )
 
     /**
@@ -179,7 +186,10 @@ class SnapshotRecord @InternalWowApi constructor(
         @InternalWowApi
         const val WITHOUT: String = " without "
 
-        /** A SnapshotRecord of the given fields; parameters added later come last, with a default. */
+        /**
+         * A SnapshotRecord of the given fields; parameters added later come last, with a default. [appendId] has none:
+         * it is that of the last stream the state folds, or the one a stored snapshot holds, never a new one.
+         */
         @JvmStatic
         @JvmOverloads
         fun of(
@@ -198,6 +208,7 @@ class SnapshotRecord @InternalWowApi constructor(
             stateRevision: Int = 1,
             epoch: Int = 0,
             staleVersion: Int? = null,
+            appendId: String,
         ): SnapshotRecord =
             SnapshotRecord(
                 ref,
@@ -215,6 +226,7 @@ class SnapshotRecord @InternalWowApi constructor(
                 stateRevision,
                 epoch,
                 staleVersion,
+                appendId = appendId,
             )
     }
 }

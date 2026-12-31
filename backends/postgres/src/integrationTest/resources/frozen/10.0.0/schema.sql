@@ -37,12 +37,13 @@ CREATE TABLE IF NOT EXISTS "wow_log__shop__order" (
     access jsonb,
     access_version integer,
     access_as_of_epoch integer,
+    append_id text,
     CONSTRAINT "wow_log__shop__order__pkey" PRIMARY KEY (partition, sequence),
     CONSTRAINT "wow_log__shop__order__version_key" UNIQUE (tenant_id, aggregate_id, version),
     CONSTRAINT "wow_log__shop__order__request_key" UNIQUE (tenant_id, request_id),
     CONSTRAINT "wow_log__shop__order__shape" CHECK (
-        (partition = -1 AND aggregate_id IS NULL AND version IS NULL AND command_id IS NULL AND command_type IS NULL AND commit_time IS NULL AND events IS NULL AND headers IS NULL)
-        OR (partition >= 0 AND aggregate_id IS NOT NULL AND version IS NOT NULL AND command_id IS NOT NULL AND command_type IS NOT NULL AND commit_time IS NOT NULL AND events IS NOT NULL AND headers IS NOT NULL)
+        (partition = -1 AND aggregate_id IS NULL AND version IS NULL AND command_id IS NULL AND command_type IS NULL AND commit_time IS NULL AND events IS NULL AND headers IS NULL AND append_id IS NULL)
+        OR (partition >= 0 AND aggregate_id IS NOT NULL AND version IS NOT NULL AND command_id IS NOT NULL AND command_type IS NOT NULL AND commit_time IS NOT NULL AND events IS NOT NULL AND headers IS NOT NULL AND append_id IS NOT NULL)
     )
 );
 
@@ -75,6 +76,7 @@ CREATE TABLE IF NOT EXISTS "wow_snapshot__shop__order" (
     stale_version integer,
     version integer NOT NULL,
     last_event_time bigint NOT NULL,
+    append_id text NOT NULL,
     operator jsonb,
     state jsonb NOT NULL,
     CONSTRAINT "wow_snapshot__shop__order__pkey" PRIMARY KEY (tenant_id, aggregate_id)

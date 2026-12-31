@@ -114,8 +114,9 @@ class PostgresLogUniqueKeyTest : PostgresLogFixtures() {
             blocker.prepareStatement(
                 """
                 INSERT INTO $quotedTable (partition, sequence, tenant_id, aggregate_id, version, command_id,
-                    request_id, command_type, commit_time, events, headers)
-                VALUES (0, 999, 'tenant', ?, 1, 'cmd-blocker', 'req-blocker', 'act', 1, '[]'::jsonb, '{}')
+                    request_id, command_type, commit_time, append_id, events, headers)
+                VALUES (0, 999, 'tenant', ?, 1, 'cmd-blocker', 'req-blocker', 'act', 1, 'append-blocker',
+                    '[]'::jsonb, '{}')
                 """.trimIndent(),
             ).use {
                 it.setString(1, aggregateId)

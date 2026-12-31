@@ -192,6 +192,7 @@ class KernelLogReadTimeoutTest {
         state = """{"id":"${aggregate.id}","items":{}}""",
         firstEventTime = 1L,
         lastEventTime = 1L,
+        appendId = "append-$version",
     )
 
     @Test
@@ -750,6 +751,7 @@ class KernelLogReadTimeoutTest {
             lastEventTime = first.commitTime,
             scope = first.scope,
             operator = first.operator,
+            appendId = first.appendId,
         )
     }
 

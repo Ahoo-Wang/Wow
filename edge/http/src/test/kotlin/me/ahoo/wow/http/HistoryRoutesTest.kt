@@ -91,6 +91,7 @@ class HistoryRoutesTest {
                     second.scope,
                     1000L,
                     second.commitTime,
+                    appendId = second.appendId,
                     operator = second.operator,
                 ),
             )

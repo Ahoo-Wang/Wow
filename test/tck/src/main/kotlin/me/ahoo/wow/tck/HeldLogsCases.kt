@@ -79,6 +79,7 @@ internal object HeldLogsCases {
             commitTime = 1_700_000_000_000L,
             events = listOf(EventRecord.of("${ref.type}.Happened", 1, "{}")),
             scope = Scope("owner", "space"),
+            appendId = "append-${ref.id}",
         )
         append(stream).assert().isInstanceOf(AppendOutcome.Committed::class.java)
         return ref

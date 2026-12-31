@@ -55,6 +55,7 @@ class StaleSnapshotRejectionReportingTest : SnapshotSubscriptionFixtures() {
         Scope.NONE,
         firstEventTime = now - 9_000L,
         lastEventTime = now - 3_000L,
+        appendId = "append-lost",
         operator = lostCreator,
         firstOperator = lostCreator,
     )

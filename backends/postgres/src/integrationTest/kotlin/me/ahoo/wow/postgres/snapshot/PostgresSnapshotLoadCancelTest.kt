@@ -47,7 +47,17 @@ class PostgresSnapshotLoadCancelTest {
         try {
             val store = PostgresSnapshotStore(pool, CONTEXT).also { it.createTable("account") }
             val ref = AggregateType(CONTEXT, "account").ref("tenant", "a-1")
-            store.save(SnapshotRecord.of(ref, 1, "fingerprint", "{}", firstEventTime = 0, lastEventTime = 0))
+            store.save(
+                SnapshotRecord.of(
+                    ref,
+                    1,
+                    "fingerprint",
+                    "{}",
+                    firstEventTime = 0,
+                    lastEventTime = 0,
+                    appendId = "append-1",
+                ),
+            )
                 .written.assert().isTrue()
             store.load(ref)?.version.assert().isEqualTo(1)
             pool.hikariPoolMXBean.activeConnections.assert().isZero()

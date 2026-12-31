@@ -105,6 +105,7 @@ class ElasticsearchElementSpreadTest {
             scope = Scope("owner"),
             firstEventTime = T0,
             lastEventTime = T0 + order,
+            appendId = "append-1",
         )
     }
 

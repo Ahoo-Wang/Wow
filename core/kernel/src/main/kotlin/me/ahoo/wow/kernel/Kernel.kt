@@ -507,9 +507,9 @@ class Kernel(
         source.stateOf(model, snapshot)
 
     /**
-     * Whether [snapshot] matches [stream], the stream the log holds at its version: the same aggregate, version,
-     * commit time, scope and operator. A snapshot of a history the log lost disagrees with the stream the new history
-     * committed at its version.
+     * Whether [snapshot] matches [stream], the stream the log holds at its version: `ref`, `version` and `appendId`
+     * alone decide. A snapshot of a history the log lost names another append than the stream the new history committed
+     * at its version.
      */
     fun snapshotMatches(snapshot: SnapshotRecord, stream: EventStreamRecord): Boolean =
         StateSourcing.matches(snapshot, stream)

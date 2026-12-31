@@ -149,6 +149,7 @@ class QuietSnapshotRefreshTest {
                 last.stream.scope,
                 last.first!!.eventTime,
                 last.stream.commitTime,
+                appendId = last.stream.appendId,
                 access = emptyMap(),
                 leftOut = last.leftOut,
             ),

@@ -26,6 +26,7 @@ import me.ahoo.wow.api.decide.Rejection
 import me.ahoo.wow.spi.access.AccessValues
 import me.ahoo.wow.spi.call.DecidingCommand
 import me.ahoo.wow.spi.causesOf
+import me.ahoo.wow.spi.log.AppendIds
 import me.ahoo.wow.spi.log.EventStreamRecord
 import me.ahoo.wow.spi.observation.Observer
 import me.ahoo.wow.spi.observation.observe
@@ -193,6 +194,9 @@ internal class Preparation(
      * a mutable value of its event in the state, which the next event changes, and the log records the decision, so
      * that a replay rebuilds the state the command left. They evolve it as their records give them back, and it is
      * cached as its snapshot would ([EventCodec.settledEvents], [EventCodec.settledState]).
+     *
+     * Each stream made here names an append of its own ([EventStreamRecord.appendId]), so a command decided again,
+     * after a conflict or out of a batch, never takes the stream of an earlier decision for its own.
      */
     private fun <S : Any> appended(
         model: AggregateModel<S>,
@@ -247,6 +251,7 @@ internal class Preparation(
             // A refused decision's reservations are given up and its releases undone: its stream names no key.
             keyChanges = if (rejection == null) scope.keyChanges() else null,
             accessEpoch = if (attributed) accessEpochs(model.type) else 0,
+            appendId = AppendIds.next(),
         )
         val after = loaded.with(evolved, stream.version, metadata)
         after.access = declared

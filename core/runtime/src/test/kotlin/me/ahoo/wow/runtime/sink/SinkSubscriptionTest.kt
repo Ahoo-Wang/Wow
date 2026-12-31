@@ -332,6 +332,7 @@ class SinkSubscriptionTest {
             commitTime = version.toLong(),
             events = events.toList(),
             scope = Scope.NONE,
+            appendId = "append-$version",
         )
         val priced = EventRecord("shop.order.Priced", 2, """{"amount":1.20,"currency":"EUR"}""")
         log.append(stream(1, discounted, priced)).assert().isInstanceOf(AppendOutcome.Committed::class.java)
@@ -422,6 +423,7 @@ class SinkSubscriptionTest {
                 commitTime = version.toLong(),
                 events = events.toList(),
                 scope = Scope.NONE,
+                appendId = "append-$version",
             )
             val priced = EventRecord("shop.order.Priced", 2, """{"amount":1.20,"currency":"EUR"}""")
             log.append(stream(1, priced, tagsApplied)).assert().isInstanceOf(AppendOutcome.Committed::class.java)

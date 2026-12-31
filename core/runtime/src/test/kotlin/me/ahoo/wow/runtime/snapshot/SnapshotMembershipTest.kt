@@ -134,7 +134,7 @@ class SnapshotMembershipTest {
     private suspend fun storedAt1(store: SnapshotStore, ids: List<String>): List<AggregateRef> = ids.map { id ->
         val ref = type.ref("tenant", id)
         kernel.execute(model(1), Command("c-$id", "r-$id", ref, Add(1)))
-        store.save(codec.snapshotOf(model(1), ref, Counter(), 1, Scope.NONE, 0, 0))
+        store.save(codec.snapshotOf(model(1), ref, Counter(), 1, Scope.NONE, 0, 0, appendId = "append-1"))
         ref
     }
 

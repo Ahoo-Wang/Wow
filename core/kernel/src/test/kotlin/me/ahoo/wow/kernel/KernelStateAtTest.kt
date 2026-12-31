@@ -78,6 +78,7 @@ class KernelStateAtTest {
             owned,
             first.stream.commitTime,
             second.stream.commitTime,
+            appendId = second.stream.appendId,
         )
     }
 
@@ -153,9 +154,10 @@ class KernelStateAtTest {
             owned,
             1,
             2,
+            appendId = "append-3",
             access = codec.accessOf(cartModel, state),
             leftOut = emptySet(),
         )
-            .assert().isEqualTo(codec.snapshotOf(cartModel, ref, state, 3, owned, 1, 2))
+            .assert().isEqualTo(codec.snapshotOf(cartModel, ref, state, 3, owned, 1, 2, appendId = "append-3"))
     }
 }

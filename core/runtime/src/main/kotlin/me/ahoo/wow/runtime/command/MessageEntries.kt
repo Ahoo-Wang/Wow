@@ -214,6 +214,8 @@ internal class MessageEntries private constructor(
             events = listOf(EventRecord(kind.wire, 1, EMPTY)),
             scope = decoded.scope,
             causation = decoded.causation,
+            // It stands for a message, not a commit: no append wrote it.
+            appendId = "",
         )
         return SourcedEntry(
             LogPosition(partition, message.offset + 1),

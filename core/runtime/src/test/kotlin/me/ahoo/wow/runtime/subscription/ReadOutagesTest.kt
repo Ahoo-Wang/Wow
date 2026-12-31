@@ -299,7 +299,7 @@ class ReadOutagesTest {
             val base = InMemoryEventLog(partitions = 1)
             val failLogRead = AtomicBoolean(true)
             val ref = AggregateType("shop", "order").ref("t-1", "o-1")
-            val mark = CommitMark(ref, 1, 100L, "cmd-1", LogPosition(0, 1))
+            val mark = CommitMark(ref, 1, "append-1", LogPosition(0, 1), "cmd-1")
             val logStore = object : EventLog by base {
                 override fun read(
                     ref: me.ahoo.wow.api.aggregate.AggregateRef,

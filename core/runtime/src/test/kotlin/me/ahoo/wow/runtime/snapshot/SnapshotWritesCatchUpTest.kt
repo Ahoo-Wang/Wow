@@ -37,7 +37,15 @@ class SnapshotWritesCatchUpTest {
     private val type = AggregateType("shop", "counter")
 
     private fun snapshot(id: String) =
-        SnapshotRecord(type.ref("t", id), 1, "f", """{"id":"$id"}""", firstEventTime = 0, lastEventTime = 0)
+        SnapshotRecord(
+            type.ref("t", id),
+            1,
+            "f",
+            """{"id":"$id"}""",
+            firstEventTime = 0,
+            lastEventTime = 0,
+            appendId = "append-1",
+        )
 
     @Test
     fun `full takes with saves still waiting should start more writes, up to the catch-up count`(): Unit =

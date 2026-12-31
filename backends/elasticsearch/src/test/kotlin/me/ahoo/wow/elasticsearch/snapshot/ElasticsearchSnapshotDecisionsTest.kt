@@ -39,6 +39,7 @@ class ElasticsearchSnapshotDecisionsTest {
         lastEventTime = version.toLong(),
         stateRevision = stateRevision,
         epoch = epoch,
+        appendId = "append-$version",
     )
 
     private fun stored(record: SnapshotRecord, staleVersion: Int? = null) =

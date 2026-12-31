@@ -116,5 +116,6 @@ class HandoffLogFilteredTailTest {
         commitTime = 1_700_000_000_000L,
         events = listOf(EventRecord("$type.Acted", 1, "{}")),
         scope = Scope.NONE,
+        appendId = "append-$id-$version",
     )
 }

@@ -92,6 +92,7 @@ class ElasticsearchSnapshotQueriesTest {
         state = state,
         firstEventTime = 1,
         lastEventTime = 1,
+        appendId = "append-1",
     )
 
     private val store get() = ElasticsearchFixture.store().snapshots(type.context) as ElasticsearchSnapshotStore

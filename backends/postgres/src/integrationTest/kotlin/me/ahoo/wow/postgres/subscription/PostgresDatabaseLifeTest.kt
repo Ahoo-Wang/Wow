@@ -267,6 +267,7 @@ class PostgresDatabaseLifeTest {
         state = """{"id":"$id"}""",
         firstEventTime = 1,
         lastEventTime = 1,
+        appendId = "append-1",
     )
 
     /** Runs [block] with a role that has every privilege it needs on [owner]'s schema but [privilege] on the life. */

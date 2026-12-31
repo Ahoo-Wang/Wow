@@ -75,6 +75,7 @@ class WaitHopsTest {
             listOf(EventRecord("shop.cart.Added", 1, "{}")),
             Scope.NONE,
             headers = headers,
+            appendId = "append-1",
         ),
         if (waits) Transport(WaitContext("w-1", origin, remaining.toList(), deadline)) else null,
     )

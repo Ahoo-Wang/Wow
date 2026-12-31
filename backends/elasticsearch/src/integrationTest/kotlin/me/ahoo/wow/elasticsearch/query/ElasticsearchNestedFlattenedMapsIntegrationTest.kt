@@ -160,6 +160,7 @@ class ElasticsearchNestedFlattenedMapsIntegrationTest {
             state = state,
             firstEventTime = 1,
             lastEventTime = 1,
+            appendId = "append-1",
         )
         store.save(snapshot).written.assert().isTrue()
     }
@@ -175,6 +176,7 @@ class ElasticsearchNestedFlattenedMapsIntegrationTest {
         events = bodies.map {
             StateEventPayload("${type.context}.${type.name}.Priced", 1, WowJson.mapper.readTree(it))
         },
+        appendId = "append-$id",
     )
 
     /** One index of snapshots, by the tiers of their lines: each id says what its lines are. */

@@ -35,7 +35,7 @@ import java.io.StringReader
  *   another type than its mapped field's is kept unindexed (`index.mapping.ignore_malformed`); Elasticsearch still
  *   refuses an object where a mapped field holds a value (or the reverse) or more than
  *   `index.mapping.nested_objects.limit` (10,000 by default) objects in a `nested` field.
- * - The schema fingerprint is kept, not indexed.
+ * - The append of the last stream and the schema fingerprint are kept, not indexed: no query reads them.
  */
 internal object ElasticsearchSnapshotIndex {
     /**
@@ -114,6 +114,7 @@ internal object ElasticsearchSnapshotIndex {
                 }
               },
               "state": { "type": "object", "dynamic": false },
+              "append_id": { "type": "keyword", "index": false, "doc_values": false },
               "schema_fingerprint": { "type": "keyword", "index": false, "doc_values": false },
               "state_revision": { "type": "integer" },
               "claim_epoch": { "type": "integer" },

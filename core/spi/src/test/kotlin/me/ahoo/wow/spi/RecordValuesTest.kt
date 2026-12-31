@@ -93,6 +93,7 @@ class RecordValuesTest {
         causation = causation,
         headers = mapOf("h" to "v"),
         operator = operator,
+        appendId = "append-1",
     )
 
     private fun snapshot(version: Int = 1) = SnapshotRecord.of(
@@ -104,6 +105,7 @@ class RecordValuesTest {
         lastEventTime = 2L,
         operator = operator,
         schedules = mapOf("pay" to ScheduleRule.At.of(3L)),
+        appendId = "append-1",
     )
 
     private fun timer(slot: Long = 1) = Timer.of(
@@ -145,6 +147,7 @@ class RecordValuesTest {
         events = listOf(StateEventPayload.of("sales.order.Placed", 1, json.objectNode())),
         state = PublishedState.of(version, "f", json.objectNode()),
         transport = Transport.of(wait),
+        appendId = "append-1",
     )
 
     private fun hold(version: Int = 1) = ReservationHold("h-1", ref, "r-1", version, expiresAt = 9L)
@@ -169,6 +172,8 @@ class RecordValuesTest {
             .hasSameHashCodeAs(LogEntry.of(LogPosition(0, 1), stream(), byteArrayOf(1)))
         LogEntry.of(LogPosition(0, 1), stream()).copyWith(stream = stream(2)).stream.assert().isEqualTo(stream(2))
         valueSemantics({ Append.of(stream()) }, Append.of(stream(), TransportCodec.encode(Transport.of())))
+        // Another append of the same facts is another commit.
+        valueSemantics({ stream() }, stream().copyWith(appendId = "append-other"))
         // An append's transport too is compared by its bytes, and shown by its size alone (#8125).
         Append.of(stream(), byteArrayOf(1)).assert().isEqualTo(Append.of(stream(), byteArrayOf(1)))
             .hasSameHashCodeAs(Append.of(stream(), byteArrayOf(1)))
@@ -203,7 +208,9 @@ class RecordValuesTest {
         valueSemantics({ SnapshotTable.of(1, fill = SUBSCRIPTION) }, SnapshotTable.of(1, fill = BACKFILL))
         SnapshotTable.of(1, fill = SUBSCRIPTION).copyWith(revision = 2).assert()
             .isEqualTo(SnapshotTable.of(2, fill = SUBSCRIPTION))
+        valueSemantics({ snapshot() }, snapshot().copyWith(appendId = "append-other"))
         valueSemantics({ stateEvent() }, stateEvent(2))
+        valueSemantics({ stateEvent() }, stateEvent().copyWith(appendId = "append-other"))
         stateEvent().copyWith(version = 2, state = PublishedState.of(2, "f", json.objectNode())).assert()
             .isEqualTo(stateEvent(2))
         valueSemantics({ PublishedState.of(1, "f", json.objectNode()) }, PublishedState.of(1, "f", json.arrayNode()))

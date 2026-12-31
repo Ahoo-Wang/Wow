@@ -29,6 +29,13 @@
 - 守住：`LogRulesTest` `KernelThrownAppendTest` `EventLogBatchCases` `KernelClusterTest`
 - 来历：#10880
 
+### 是不是同一次追加，只比 `appendId`
+
+回执丢了要认出自己的提交，快照与 Sink 的标记要认出还是不是这段历史。命令、请求与提交时间答不了：同一个命令在同一毫秒决策两次，三样全同，就会把别人写下的当成自己的。故每次决策取一个 UUIDv7，随流、快照与状态事件存下；重试同一次追加沿用，冲突后重新决策换新的；导入 9.x 时由原来的流推出，重跑不变。读出时缺了或空白就拒绝。
+
+- 没取：再多比几样（归属、操作人、事件内容），同一个命令决策两次仍可能样样相同
+- 守住：`KernelAppendIdentityTest` `EventLogRecordCases` `AppendIdentityRulesTest`
+
 ### 追加总要核对前一版在日志里，不靠唯一键，也不靠租约
 
 唯一键拦得住争写同版（[00](00-architecture.md)），拦不住空号：若状态比日志新（旧备份恢复、副本丢尾），不核对就会在 v 后写入 v+2 令历史断档。故 PostgreSQL 在追加语句内校对当前版为前一版，MongoDB 记各聚合上一条、未记则读；不符答 `Conflict`。

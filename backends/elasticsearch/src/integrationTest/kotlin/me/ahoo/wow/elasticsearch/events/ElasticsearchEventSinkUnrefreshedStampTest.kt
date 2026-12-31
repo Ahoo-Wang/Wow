@@ -79,6 +79,7 @@ class ElasticsearchEventSinkUnrefreshedStampTest {
         events = listOf(StateEventPayload("${type.context}.${type.name}.Acted", 1, WowJson.mapper.readTree("{}"))),
         access = access,
         accessVersion = version,
+        appendId = "append-${ref.id}-$version",
     )
 
     /** How many documents of [ref] a search finds now: those a refresh has made searchable. */

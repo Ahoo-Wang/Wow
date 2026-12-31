@@ -119,6 +119,7 @@ private class LogSample(type: AggregateType, private val claims: Boolean) : Stor
         commitTime = TIME + version,
         events = listOf(EventRecord.of("$type.Happened", 1, """{"version":$version}""")),
         scope = Scope("owner", "space"),
+        appendId = "append-$id-$version",
     )
 
     private fun log(store: Store): EventLog = store.log(type.context, PARTITIONS)
@@ -188,6 +189,7 @@ private class SnapshotSample(type: AggregateType) : StoreSample(StorePort.SNAPSH
         scope = Scope("owner", "space"),
         firstEventTime = TIME,
         lastEventTime = TIME + 3,
+        appendId = "append-kept-3",
     )
 
     override fun open(store: Store): Any = store.snapshots(type.context)

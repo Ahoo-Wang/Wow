@@ -83,7 +83,8 @@ interface EventLog {
      * could not reach before it sent the stream or an aggregate type the store cannot take, answers
      * [AppendOutcome.Unwritable]; one that cannot tell answers [AppendOutcome.Unknown]. A throw says nothing of the
      * stream, which may be in the log: the kernel reads it as [AppendOutcome.Unknown] and looks the version up. Only a
-     * stream the caller may not append here, one of another context, is refused with an [IllegalArgumentException].
+     * stream the caller may not append here is refused with an [IllegalArgumentException], before anything is written:
+     * one of another context, or one that names no append (a blank [EventStreamRecord.appendId], [AppendIds.require]).
      */
     suspend fun append(stream: EventStreamRecord, transport: ByteArray? = null): AppendOutcome
 
@@ -107,12 +108,15 @@ interface EventLog {
      *
      * The streams are of one bounded context, and several streams of one aggregate come in consecutive versions, in
      * order (a kernel's batch of the commands its aggregate had queued): a group that is not so is refused before
-     * anything is written, with an [IllegalArgumentException] ([requireChains]). An aggregate's streams commit as a
-     * prefix: once one of them does not commit, its later streams that no write may have carried are not appended, each
-     * [AppendOutcome.Conflict] at the version that stream's outcome leaves the aggregate at ([notAppendedAfter]), or,
-     * behind an [AppendOutcome.Unwritable] one, unwritable as it is: a conflict would have its caller decide again, and
-     * wait on the same store for each. A later stream that a write may have carried (a write whose outcome is unknown)
-     * is answered by what is known of it, [AppendOutcome.Committed] or [AppendOutcome.Unknown], never a conflict.
+     * anything is written, with an [IllegalArgumentException] ([requireChains]). Each names its append: a blank
+     * [EventStreamRecord.appendId] is refused when the [Append] is built, so no group holds one.
+     *
+     * An aggregate's streams commit as a prefix: once one of them does not commit, its later streams that no write may
+     * have carried are not appended, each [AppendOutcome.Conflict] at the version that stream's outcome leaves the
+     * aggregate at ([notAppendedAfter]), or, behind an [AppendOutcome.Unwritable] one, unwritable as it is: a conflict
+     * would have its caller decide again, and wait on the same store for each. A later stream that a write may have
+     * carried (a write whose outcome is unknown) is answered by what is known of it, [AppendOutcome.Committed] or
+     * [AppendOutcome.Unknown], never a conflict.
      *
      * Across partitions, each partition's streams take its sequences in the order they come, and one partition's
      * outcomes do not depend on another's: a stream that does not commit stops only its own aggregate's later streams.

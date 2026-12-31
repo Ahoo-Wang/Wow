@@ -32,6 +32,7 @@ class SnapshotRecordClockSkewTest {
             state = "{}",
             firstEventTime = 1_000L,
             lastEventTime = 995L,
+            appendId = "append-2",
         )
         viaOf.firstEventTime.assert().isEqualTo(1_000L)
         viaOf.lastEventTime.assert().isEqualTo(995L)

@@ -599,6 +599,7 @@ class ElasticsearchFrozenSamplesTest {
             access = expected.orderEventStreams.last().access,
             accessVersion = 3,
             accessEpoch = 1,
+            appendId = "append-3",
         )
         // Re-writing frozen v1 and bounded LONG_REF alongside new v3 verifies 409 idempotency on both id formats.
         sink.write(listOf(expected.orderEventStreams.first(), expected.longIdEventStream, v3Event))

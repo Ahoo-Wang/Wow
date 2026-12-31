@@ -59,7 +59,16 @@ class KernelReplayLimitTest {
         send(AddItem("pear", 2), 3000)
         send(AddItem("apple", 3), 4000)
         log.streamsRead = 0
-        return codec.snapshotOf(cartModel, ref, second.state as CartState, 2, Scope.NONE, 1000, 2000)
+        return codec.snapshotOf(
+            cartModel,
+            ref,
+            second.state as CartState,
+            2,
+            Scope.NONE,
+            1000,
+            2000,
+            appendId = second.stream.appendId,
+        )
     }
 
     private suspend fun refused(read: suspend () -> Any?): ReplayLimitExceededException =

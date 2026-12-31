@@ -80,6 +80,7 @@ class ElasticsearchSnapshotWriterTest {
         lastEventTime = 20L,
         stateRevision = stateRevision,
         epoch = epoch,
+        appendId = "append-$version",
     )
 
     private fun headOnly(doc: ObjectNode): ObjectNode = JsonNodeFactory.instance.objectNode().apply {

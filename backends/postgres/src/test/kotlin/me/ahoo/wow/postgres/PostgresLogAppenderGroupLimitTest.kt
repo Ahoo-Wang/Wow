@@ -50,6 +50,7 @@ class PostgresLogAppenderGroupLimitTest {
         commitTime = 1_700_000_000_000L + version,
         events = listOf(EventRecord("$context.aggregate.Happened", 1, """{"version":$version}""")),
         scope = Scope("owner", "space"),
+        appendId = "append-$id-$version",
     )
 
     private fun committedResultSet(count: Int, startVersion: Int = 1): ResultSet {

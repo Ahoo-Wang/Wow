@@ -76,6 +76,7 @@ class PostgresHotPathAllocationsTest {
         access = if (withMetadata) mapOf("owner" to "owner-1", "space" to "space-1", "role" to "admin") else null,
         accessVersion = if (withMetadata) version else null,
         keyChanges = if (withMetadata) KeyChanges.of(released = listOf(ReservationKey("order-no", digest))) else null,
+        appendId = "append-$requestId",
     )
 
     private fun snapshot(
@@ -97,6 +98,7 @@ class PostgresHotPathAllocationsTest {
         firstOperator = if (withExtras) Operator("u0", "t0", actedElsewhere = false) else null,
         schedules = if (withExtras) mapOf("once" to ScheduleRule.At(5000L)) else emptyMap(),
         stateRevision = 1,
+        appendId = "append-$version",
     )
 
     private fun groupResultSet(vararg rows: Pair<Int, Long?>): ResultSet {

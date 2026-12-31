@@ -118,6 +118,7 @@ class RedisCoCacheSinkAndAutoConfigurationTest {
         events = listOf(StateEventPayload.of("Updated", 1, WowJson.mapper.readTree("{}"))),
         state = state?.let { PublishedState.of(version, fingerprint, WowJson.mapper.readTree(it)) },
         deleted = deleted,
+        appendId = "append-$version",
     )
 
     private suspend fun <T> reads(expected: T, read: suspend () -> T) {

@@ -262,6 +262,7 @@ internal object ElasticsearchFrozenSamplesFixture {
             "expire" to ScheduleRule.After.of(60_000L),
             "at-check" to ScheduleRule.At.of(FIXED_TIME + 90_000L),
         ),
+        appendId = "append-2",
     )
 
     private fun deletedSnapshotLiteral(): SnapshotRecord = SnapshotRecord.of(
@@ -279,6 +280,7 @@ internal object ElasticsearchFrozenSamplesFixture {
         stateRevision = 2,
         epoch = 3,
         schedules = emptyMap(),
+        appendId = "append-1",
     )
 
     private fun minimalSnapshotLiteral(): SnapshotRecord = SnapshotRecord.of(
@@ -296,6 +298,7 @@ internal object ElasticsearchFrozenSamplesFixture {
         stateRevision = 1,
         epoch = 0,
         schedules = emptyMap(),
+        appendId = "append-1",
     )
 
     private fun emptyTagsSnapshotLiteral(): SnapshotRecord = SnapshotRecord.of(
@@ -313,6 +316,7 @@ internal object ElasticsearchFrozenSamplesFixture {
         stateRevision = 2,
         epoch = 3,
         schedules = emptyMap(),
+        appendId = "append-1",
     )
 
     private fun longIdSnapshotLiteral(): SnapshotRecord = SnapshotRecord.of(
@@ -330,6 +334,7 @@ internal object ElasticsearchFrozenSamplesFixture {
         stateRevision = 2,
         epoch = 3,
         schedules = emptyMap(),
+        appendId = "append-1",
     )
 
     private fun longNameSnapshotLiteral(): SnapshotRecord = SnapshotRecord.of(
@@ -347,6 +352,7 @@ internal object ElasticsearchFrozenSamplesFixture {
         stateRevision = 1,
         epoch = 1,
         schedules = emptyMap(),
+        appendId = "append-1",
     )
 
     private fun snapshotTableLiteral(): SnapshotTable = SnapshotTable.of(
@@ -412,6 +418,7 @@ internal object ElasticsearchFrozenSamplesFixture {
         ),
         accessVersion = 1,
         accessEpoch = 1,
+        appendId = "append-1",
     )
 
     private fun eventStreamV2Literal(): StateEventRecord = StateEventRecord.of(
@@ -448,6 +455,7 @@ internal object ElasticsearchFrozenSamplesFixture {
         ),
         accessVersion = 2,
         accessEpoch = 1,
+        appendId = "append-2",
     )
 
     private fun emptyTagsEventStreamLiteral(): StateEventRecord = StateEventRecord.of(
@@ -470,6 +478,7 @@ internal object ElasticsearchFrozenSamplesFixture {
         ),
         accessVersion = 1,
         accessEpoch = 1,
+        appendId = "append-1",
     )
 
     private fun minimalEventStreamLiteral(): StateEventRecord = StateEventRecord.of(
@@ -491,6 +500,7 @@ internal object ElasticsearchFrozenSamplesFixture {
         access = null,
         accessVersion = null,
         accessEpoch = 0,
+        appendId = "append-1",
     )
 
     private fun longIdEventStreamLiteral(): StateEventRecord = StateEventRecord.of(
@@ -508,6 +518,7 @@ internal object ElasticsearchFrozenSamplesFixture {
         access = linkedMapOf("owner" to "u-owner", "space" to "sp-1", "region" to "us"),
         accessVersion = 1,
         accessEpoch = 1,
+        appendId = "append-1",
     )
 }
 

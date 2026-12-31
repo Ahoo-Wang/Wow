@@ -163,5 +163,6 @@ class PostgresReadCommittedIsolationTest {
         events = listOf(EventRecord("${type.context}.order.Created", 1, "{}")),
         commitTime = 1_000L,
         scope = Scope.NONE,
+        appendId = "append-$requestId",
     )
 }

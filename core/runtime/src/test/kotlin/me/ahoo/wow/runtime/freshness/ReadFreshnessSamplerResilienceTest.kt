@@ -395,6 +395,7 @@ class ReadFreshnessSamplerResilienceTest {
                 commitTime = 1_000L,
                 scope = Scope.NONE,
                 events = listOf(EventRecord("Opened", 1, "{}")),
+                appendId = "append-$id",
             ),
         )
         check(outcome is AppendOutcome.Committed)

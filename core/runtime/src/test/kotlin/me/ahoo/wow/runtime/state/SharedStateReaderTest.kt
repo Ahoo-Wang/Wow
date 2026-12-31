@@ -266,6 +266,7 @@ class SharedStateReaderTest {
                     second.scope,
                     first.commitTime,
                     second.commitTime,
+                    appendId = second.appendId,
                     operator = second.operator,
                 ),
             )
@@ -298,6 +299,7 @@ class SharedStateReaderTest {
                     second.scope,
                     first.commitTime,
                     second.commitTime,
+                    appendId = second.appendId,
                     operator = second.operator,
                 ),
             )
@@ -317,7 +319,7 @@ class SharedStateReaderTest {
             add("apple", executor = elsewhere)
             add("pear", executor = elsewhere)
             val snapshot = ListCart().apply { items = listOf("snapshot") }
-            val fitting = codec.snapshotOf(cart, ref, snapshot, 1, Scope.NONE, 0, 0)
+            val fitting = codec.snapshotOf(cart, ref, snapshot, 1, Scope.NONE, 0, 0, appendId = "append-1")
             snapshots.save(fitting.copyWith(schemaFingerprint = "another schema"))
             val entry = stream(2)
             log.streamsRead = 0
@@ -345,7 +347,16 @@ class SharedStateReaderTest {
         val first = add("apple", executor = elsewhere).stream
         add("pear", executor = elsewhere)
         val state = ListCart().apply { items = listOf("apple") }
-        val fitting = codec.snapshotOf(cart, ref, state, 1, first.scope, first.commitTime, first.commitTime)
+        val fitting = codec.snapshotOf(
+            cart,
+            ref,
+            state,
+            1,
+            first.scope,
+            first.commitTime,
+            first.commitTime,
+            appendId = first.appendId,
+        )
         listOf(
             fitting.copyWith(schemaFingerprint = "another schema"),
             fitting,
@@ -366,7 +377,7 @@ class SharedStateReaderTest {
     fun `a reader behind the snapshot should replay once, then evolve what it read`(): Unit = runBlocking {
         val elsewhere = Executor(kernel)
         repeat(5) { add("item-$it", executor = elsewhere) }
-        snapshots.save(codec.snapshotOf(cart, ref, ListCart(), 5, Scope.NONE, 0, 0))
+        snapshots.save(codec.snapshotOf(cart, ref, ListCart(), 5, Scope.NONE, 0, 0, appendId = "append-5"))
         val entries = (1..5).map { stream(it) }
         log.streamsRead = 0
         // The first stream evolves the initial state: nothing read.
@@ -396,6 +407,7 @@ class SharedStateReaderTest {
                 third.scope,
                 streams[0].commitTime,
                 third.commitTime,
+                appendId = third.appendId,
                 operator = third.operator,
             ),
         )

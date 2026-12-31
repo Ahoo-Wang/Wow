@@ -21,6 +21,7 @@ import me.ahoo.wow.api.caller.Operator
 import me.ahoo.wow.api.decide.Causation
 import me.ahoo.wow.spi.access.AccessValues
 import me.ahoo.wow.spi.json.WowJson
+import me.ahoo.wow.spi.log.AppendIds
 import me.ahoo.wow.spi.log.Partitioner
 import me.ahoo.wow.spi.log.Transport
 import me.ahoo.wow.spi.state.PublishedState
@@ -43,10 +44,11 @@ import tools.jackson.databind.JsonNode
  *   [IllegalArgumentException].
  * - **State events**: [stateEvent] and [stateEventOf] turn a [StateEventRecord] into the envelope of kind
  *   [EnvelopeKind.STATE_EVENT] and back: `id` is `ref@version`, `type` the aggregate type, `payload`
- *   `{ref, version, commandId, requestId, commandType, commitTime, events, state, scope, deleted, access,
+ *   `{ref, version, commandId, requestId, commandType, commitTime, appendId, events, state, scope, deleted, access,
  *   accessVersion, accessEpoch, causation, headers, operator, imported}` (`imported` only when true; `access` in its stored form,
  *   [AccessValues], or null when not stamped; `accessVersion` the version it is of, null with it; `accessEpoch` the
- *   claim epoch it is of, 0 when unclaimed) with each event
+ *   claim epoch it is of, 0 when unclaimed; `appendId` the commit's, without which a payload is refused by that name,
+ *   [me.ahoo.wow.spi.log.EventStreamRecord.appendId]) with each event
  *   `{name, revision, body}`, and `index`, its stored position in the commit, only when an earlier event of the commit
  *   was retired, and the state `{version, schemaFingerprint, state}` or null.
  * - **Placement**: [placed] is where a message's partition comes from: the log's [Partitioner] over the partitions of a
@@ -193,29 +195,45 @@ object EnvelopeCodec {
         transport = record.transport,
     )
 
-    private fun wireOf(record: StateEventRecord) = StateEventWire(
-        ref = record.ref,
-        version = record.version,
-        commandId = record.commandId,
-        requestId = record.requestId,
-        commandType = record.commandType,
-        commitTime = record.commitTime,
-        events = record.events,
-        state = record.state,
-        scope = record.scope,
-        deleted = record.deleted,
-        access = record.access?.let(AccessValues::json),
-        accessVersion = record.accessVersion,
-        accessEpoch = record.accessEpoch,
-        causation = record.causation,
-        headers = record.headers,
-        operator = record.operator,
-        imported = record.imported,
-    )
+    /** The payload of [record], refused when it names no append: no reader takes one without it ([stateEventOf]). */
+    private fun wireOf(record: StateEventRecord): StateEventWire {
+        AppendIds.require(record.appendId) { "The state event of ${record.id}" }
+        return StateEventWire(
+            ref = record.ref,
+            version = record.version,
+            commandId = record.commandId,
+            requestId = record.requestId,
+            commandType = record.commandType,
+            commitTime = record.commitTime,
+            appendId = record.appendId,
+            events = record.events,
+            state = record.state,
+            scope = record.scope,
+            deleted = record.deleted,
+            access = record.access?.let(AccessValues::json),
+            accessVersion = record.accessVersion,
+            accessEpoch = record.accessEpoch,
+            causation = record.causation,
+            headers = record.headers,
+            operator = record.operator,
+            imported = record.imported,
+        )
+    }
 
-    /** The record [envelope] holds, with the envelope's transport. */
+    /**
+     * The record [envelope] holds, with the envelope's transport. A payload whose `appendId` is missing, blank or not a
+     * text is refused by that name, with an [IllegalArgumentException] that quotes nothing of the envelope: its `id` is
+     * whatever text the producer wrote.
+     */
     fun stateEventOf(envelope: Envelope): StateEventRecord {
         require(envelope.kind == EnvelopeKind.STATE_EVENT) { "A ${envelope.kind} envelope holds no state event." }
+        // Checked on the JSON tree before databinding so a missing, null, blank or non-text value is always refused
+        // with IllegalArgumentException naming appendId rather than a Jackson coercion error.
+        val appendIdNode = envelope.payload[APPEND_ID]
+        val appendId = appendIdNode?.takeIf { it.isString }?.stringValue()?.takeIf { it.isNotBlank() }
+        requireNotNull(appendId) {
+            "The state event names no append: its $APPEND_ID is missing, blank or not a text."
+        }
         val wire = WowJson.reader.treeToValue(envelope.payload, StateEventWire::class.java)
         return StateEventRecord(
             ref = wire.ref,
@@ -236,6 +254,7 @@ object EnvelopeCodec {
             imported = wire.imported,
             accessVersion = wire.accessVersion,
             accessEpoch = wire.accessEpoch,
+            appendId = appendId,
         )
     }
 
@@ -244,6 +263,7 @@ object EnvelopeCodec {
 
     private const val FORMAT = "format"
     private const val KIND = "kind"
+    private const val APPEND_ID = "appendId"
 
     private data class EnvelopeWire(
         val format: Int,
@@ -271,6 +291,8 @@ object EnvelopeCodec {
         val requestId: String,
         val commandType: String,
         val commitTime: Long,
+        // Null only as read, so that [stateEventOf] itself refuses a payload that lacks it.
+        val appendId: String?,
         val events: List<StateEventPayload>,
         val state: PublishedState? = null,
         val scope: Scope = Scope.NONE,

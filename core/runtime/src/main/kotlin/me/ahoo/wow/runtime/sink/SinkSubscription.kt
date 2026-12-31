@@ -299,6 +299,7 @@ internal class SinkSubscription(
             imported = entry.imported,
             accessVersion = accessVersion,
             accessEpoch = accessEpoch,
+            appendId = stream.appendId,
         )
     }
 

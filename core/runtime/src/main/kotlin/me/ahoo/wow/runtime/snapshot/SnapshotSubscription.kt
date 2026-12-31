@@ -302,6 +302,7 @@ class SnapshotSubscription(
         stream.scope,
         first.eventTime,
         stream.commitTime,
+        stream.appendId,
         state.deleted,
         stream.operator,
         first.operator,

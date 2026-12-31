@@ -46,7 +46,8 @@ internal object PostgresSnapshotBindings {
         )
         save.setInt(offset + 15, snapshot.stateRevision)
         save.setInt(offset + 16, snapshot.epoch)
-        save.setNullableInt(offset + 17, snapshot.version.takeIf { snapshot.incomplete })
+        save.setString(offset + 17, snapshot.appendId)
+        save.setNullableInt(offset + 18, snapshot.version.takeIf { snapshot.incomplete })
     }
 
     /** Sets the parameters of [PostgresSnapshotTables.rewrite] for [snapshot] against [before]. */
@@ -80,7 +81,8 @@ internal object PostgresSnapshotBindings {
         )
         update.setInt(13, snapshot.stateRevision)
         update.setInt(14, snapshot.epoch)
-        return 14
+        update.setString(15, snapshot.appendId)
+        return 15
     }
 
     /**
@@ -99,6 +101,8 @@ internal object PostgresSnapshotBindings {
 
     /** [snapshots] as one array per column, in their order ([PostgresSnapshotTables.saveRowsArrays]). */
     fun bindArrays(save: PreparedStatement, connection: Connection, snapshots: List<SnapshotRecord>) {
+        fun col(index: Int, sqlType: String, values: Array<out Any?>) =
+            save.setArray(index, connection.createArrayOf(sqlType, values))
         val size = snapshots.size
         val tenantIds = arrayOfNulls<String>(size)
         val aggregateIds = arrayOfNulls<String>(size)
@@ -116,45 +120,37 @@ internal object PostgresSnapshotBindings {
         val schedules = arrayOfNulls<String>(size)
         val stateRevisions = arrayOfNulls<Int>(size)
         val claimEpochs = arrayOfNulls<Int>(size)
+        val appendIds = arrayOfNulls<String>(size)
         val staleVersions = arrayOfNulls<Int>(size)
         for (i in 0 until size) {
-            val snapshot = snapshots[i]
-            val ref = snapshot.ref
-            tenantIds[i] = ref.tenantId
-            aggregateIds[i] = ref.id
-            versions[i] = snapshot.version
-            fingerprints[i] = snapshot.schemaFingerprint
-            states[i] = snapshot.state
-            ownerIds[i] = snapshot.scope.ownerId
-            spaceIds[i] = snapshot.scope.spaceId
-            deleted[i] = snapshot.deleted
-            firstEventTimes[i] = snapshot.firstEventTime
-            lastEventTimes[i] = snapshot.lastEventTime
-            accesses[i] = AccessValues.text(snapshot.access)
-            operators[i] = snapshot.operator?.let(PostgresOperators::encode)
-            firstOperators[i] = snapshot.firstOperator?.let(PostgresOperators::encode)
-            schedules[i] = snapshot.schedules.takeIf { it.isNotEmpty() }?.let(PostgresSnapshotStore::encodeSchedules)
-            stateRevisions[i] = snapshot.stateRevision
-            claimEpochs[i] = snapshot.epoch
-            staleVersions[i] = snapshot.version.takeIf { snapshot.incomplete }
+            val s = snapshots[i]
+            tenantIds[i] = s.ref.tenantId
+            aggregateIds[i] = s.ref.id
+            versions[i] = s.version
+            fingerprints[i] = s.schemaFingerprint
+            states[i] = s.state
+            ownerIds[i] = s.scope.ownerId
+            spaceIds[i] = s.scope.spaceId
+            deleted[i] = s.deleted
+            firstEventTimes[i] = s.firstEventTime
+            lastEventTimes[i] = s.lastEventTime
+            accesses[i] = AccessValues.text(s.access)
+            operators[i] = s.operator?.let(PostgresOperators::encode)
+            firstOperators[i] = s.firstOperator?.let(PostgresOperators::encode)
+            schedules[i] = s.schedules.takeIf { it.isNotEmpty() }?.let(PostgresSnapshotStore::encodeSchedules)
+            stateRevisions[i] = s.stateRevision
+            claimEpochs[i] = s.epoch
+            appendIds[i] = s.appendId
+            staleVersions[i] = s.version.takeIf { s.incomplete }
         }
-        save.setArray(1, connection.createArrayOf("text", tenantIds))
-        save.setArray(2, connection.createArrayOf("text", aggregateIds))
-        save.setArray(3, connection.createArrayOf("int4", versions))
-        save.setArray(4, connection.createArrayOf("text", fingerprints))
-        save.setArray(5, connection.createArrayOf("text", states))
-        save.setArray(6, connection.createArrayOf("text", ownerIds))
-        save.setArray(7, connection.createArrayOf("text", spaceIds))
-        save.setArray(8, connection.createArrayOf("bool", deleted))
-        save.setArray(9, connection.createArrayOf("int8", firstEventTimes))
-        save.setArray(10, connection.createArrayOf("int8", lastEventTimes))
-        save.setArray(11, connection.createArrayOf("text", accesses))
-        save.setArray(12, connection.createArrayOf("text", operators))
-        save.setArray(13, connection.createArrayOf("text", firstOperators))
-        save.setArray(14, connection.createArrayOf("text", schedules))
-        save.setArray(15, connection.createArrayOf("int4", stateRevisions))
-        save.setArray(16, connection.createArrayOf("int4", claimEpochs))
-        save.setArray(17, connection.createArrayOf("int4", staleVersions))
+        val columns: List<Pair<String, Array<out Any?>>> = listOf(
+            "text" to tenantIds, "text" to aggregateIds, "int4" to versions, "text" to fingerprints,
+            "text" to states, "text" to ownerIds, "text" to spaceIds, "bool" to deleted,
+            "int8" to firstEventTimes, "int8" to lastEventTimes, "text" to accesses, "text" to operators,
+            "text" to firstOperators, "text" to schedules, "int4" to stateRevisions, "int4" to claimEpochs,
+            "text" to appendIds, "int4" to staleVersions,
+        )
+        columns.forEachIndexed { idx, (type, values) -> col(idx + 1, type, values) }
     }
 
     /** Sets the 9 columns of [table] starting at parameter [first]. */

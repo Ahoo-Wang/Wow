@@ -192,7 +192,15 @@ class PostgresArrayBatchesTest : PostgresLogFixtures() {
             store.createSchema()
             val snapshots = (1..3).map {
                 val ref = order.ref("tenant", "s$it")
-                SnapshotRecord(ref, 1, "fingerprint", "{}", firstEventTime = 1, lastEventTime = 1)
+                SnapshotRecord(
+                    ref,
+                    1,
+                    "fingerprint",
+                    "{}",
+                    firstEventTime = 1,
+                    lastEventTime = 1,
+                    appendId = "append-1",
+                )
             }
             val mark = unbound.prepared.size
             generateSequence<Throwable>(assertThrows<IllegalStateException> { store.saveAll(snapshots) }) { it.cause }

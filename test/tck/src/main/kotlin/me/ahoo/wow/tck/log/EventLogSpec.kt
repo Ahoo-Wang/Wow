@@ -216,13 +216,11 @@ abstract class EventLogSpec : EventLogVoidCases() {
         runBlocking {
             val log = createLog(partitions = 1)
             val nodes = writers(log)
+            val attempts = (1..8).map { stream("r-$it", 1, requestId = "request") }
             val outcomes = coroutineScope {
-                (1..8).map { attempt ->
-                    async { nodes[attempt % nodes.size].append(stream("r-$attempt", 1, requestId = "request")) }
-                }.awaitAll()
+                attempts.mapIndexed { index, attempt -> async { nodes[index % nodes.size].append(attempt) } }.awaitAll()
             }
-            outcomes.count { it is AppendOutcome.Committed }.assert().describedAs(outcomes.toString()).isEqualTo(1)
-            outcomes.filterIsInstance<AppendOutcome.AlreadyCommitted>().size.assert().isEqualTo(7)
+            assertOneCommitted(attempts, outcomes)
         }
 
     @Test
@@ -255,18 +253,13 @@ abstract class EventLogSpec : EventLogVoidCases() {
             val log = createLog()
             log.append(stream("a", 1))
             val nodes = writers(log)
+            val attempts = (1..8).map { stream("a", 2, requestId = "request").copyWith(commandId = "attempt-$it") }
             val outcomes = coroutineScope {
-                (1..8).map { attempt ->
-                    async {
-                        nodes[attempt % nodes.size]
-                            .append(stream("a", 2, requestId = "request").copyWith(commandId = "attempt-$attempt"))
-                    }
-                }.awaitAll()
+                attempts.mapIndexed { index, attempt -> async { nodes[index % nodes.size].append(attempt) } }.awaitAll()
             }
-            outcomes.count { it is AppendOutcome.Committed }.assert().isEqualTo(1)
-            val duplicates = outcomes.filterIsInstance<AppendOutcome.AlreadyCommitted>()
-            duplicates.size.assert().isEqualTo(7)
-            duplicates.map { it.existing.commandId }.toSet().size.assert().isEqualTo(1)
+            assertOneCommitted(attempts, outcomes)
+            val winner = attempts[outcomes.indexOfFirst { it is AppendOutcome.Committed }]
+            log.read(winner.ref, 2, 2).toList().single().appendId.assert().isEqualTo(winner.appendId)
         }
 
     @Test

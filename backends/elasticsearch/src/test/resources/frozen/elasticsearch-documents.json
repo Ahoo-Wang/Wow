@@ -47,6 +47,7 @@
       "total" : 19.50,
       "status" : "PAID"
     },
+    "append_id" : "append-4",
     "schema_fingerprint" : "43bfa906ccc015f9",
     "state_revision" : 2,
     "claim_epoch" : 3,

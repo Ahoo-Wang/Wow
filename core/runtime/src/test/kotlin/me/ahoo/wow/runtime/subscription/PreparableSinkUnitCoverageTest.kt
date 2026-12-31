@@ -254,6 +254,7 @@ class PreparableSinkUnitCoverageTest {
                 commitTime = 1000L,
                 scope = Scope.NONE,
                 events = listOf(EventRecord("shop.order.Created", 1, """{}""")),
+                appendId = "append-1",
             ),
             transport = null,
         )

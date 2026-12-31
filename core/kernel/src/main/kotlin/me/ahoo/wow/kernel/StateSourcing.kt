@@ -466,16 +466,14 @@ internal class StateSourcing(
 
     internal companion object {
         /**
-         * Whether [snapshot] matches [stream], the stream the log holds at its version: the same aggregate, version,
-         * commit time, scope and operator. A snapshot of a history the log lost to a point-in-time restore disagrees
-         * with the stream the new history committed at its version.
+         * Whether [snapshot] matches [stream], the stream the log holds at its version: the same aggregate and version,
+         * written by the same append. A snapshot of a history the log lost to a point-in-time restore names another
+         * append than the stream the new history committed at its version, whatever else the two agree on.
          */
         fun matches(snapshot: SnapshotRecord, stream: EventStreamRecord): Boolean =
             stream.ref == snapshot.ref &&
                 stream.version == snapshot.version &&
-                stream.commitTime == snapshot.lastEventTime &&
-                stream.scope == snapshot.scope &&
-                stream.operator == snapshot.operator
+                stream.appendId == snapshot.appendId
     }
 
     /** Enforces the `EventLog` contract that each folded stream's version is exactly one more than the state before it. */

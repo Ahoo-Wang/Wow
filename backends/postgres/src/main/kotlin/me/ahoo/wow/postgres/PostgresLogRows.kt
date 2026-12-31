@@ -18,6 +18,7 @@ import me.ahoo.wow.api.aggregate.Scope
 import me.ahoo.wow.api.caller.Operator
 import me.ahoo.wow.api.decide.Causation
 import me.ahoo.wow.spi.log.Append
+import me.ahoo.wow.spi.log.AppendIds
 import me.ahoo.wow.spi.log.EventRecord
 import me.ahoo.wow.spi.log.EventStreamRecord
 import me.ahoo.wow.spi.log.KeyChanges
@@ -65,10 +66,11 @@ internal class PostgresLogRows(private val context: String) {
         statement.setNullableString(index++, stream.access?.let(PostgresLogAccessColumn::text))
         stream.accessVersion?.let { statement.setInt(index++, it) } ?: statement.setNull(index++, Types.INTEGER)
         if (stream.accessVersion != null || stream.accessEpoch > 0) {
-            statement.setInt(index, stream.accessEpoch)
+            statement.setInt(index++, stream.accessEpoch)
         } else {
-            statement.setNull(index, Types.INTEGER)
+            statement.setNull(index++, Types.INTEGER)
         }
+        statement.setString(index, stream.appendId)
     }
 
     /**
@@ -106,6 +108,7 @@ internal class PostgresLogRows(private val context: String) {
         private val accesses = arrayOfNulls<String>(size)
         private val accessVersions = arrayOfNulls<Int>(size)
         private val accessEpochs = arrayOfNulls<Int>(size)
+        private val appendIds = arrayOfNulls<String>(size)
 
         fun fill(i: Int, append: Append) {
             val stream = append.stream
@@ -135,6 +138,7 @@ internal class PostgresLogRows(private val context: String) {
             accesses[i] = stream.access?.let(PostgresLogAccessColumn::text)
             accessVersions[i] = stream.accessVersion
             accessEpochs[i] = stream.accessEpoch.takeIf { it > 0 || stream.accessVersion != null }
+            appendIds[i] = stream.appendId
         }
 
         fun bind(statement: PreparedStatement, connection: Connection, first: Int) {
@@ -160,7 +164,8 @@ internal class PostgresLogRows(private val context: String) {
             statement.setArray(index++, connection.createArrayOf("bool", operatorActedElsewhere))
             statement.setArray(index++, connection.createArrayOf("text", accesses))
             statement.setArray(index++, connection.createArrayOf("int4", accessVersions))
-            statement.setArray(index, connection.createArrayOf("int4", accessEpochs))
+            statement.setArray(index++, connection.createArrayOf("int4", accessEpochs))
+            statement.setArray(index, connection.createArrayOf("text", appendIds))
         }
     }
 
@@ -188,6 +193,10 @@ internal class PostgresLogRows(private val context: String) {
         accessVersion = row.getInt("access_version").takeUnless { row.wasNull() },
         keyChanges = row.getString("key_changes")?.let(KeyChanges::ofText),
         accessEpoch = row.getInt("access_as_of_epoch"),
+        appendId = AppendIds.stored(row.getString("append_id"), "append_id") {
+            "The stream of $context.$aggregate/${row.getString("tenant_id")}/" +
+                "${row.getString("aggregate_id")}@${row.getInt("version")}"
+        },
     )
 
     internal companion object {

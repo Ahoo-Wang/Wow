@@ -24,6 +24,7 @@ import me.ahoo.wow.api.caller.Operator
 import me.ahoo.wow.api.decide.Causation
 import me.ahoo.wow.api.decide.ReservationTenancy
 import me.ahoo.wow.api.schedule.ScheduleRule
+import me.ahoo.wow.spi.log.AppendIds
 import me.ahoo.wow.spi.log.AppendOutcome
 import me.ahoo.wow.spi.log.EventLog
 import me.ahoo.wow.spi.log.EventRecord
@@ -220,6 +221,7 @@ abstract class EventLogFixtures internal constructor() {
         access = mapOf("tier" to "gold", "teams" to listOf("a", "b")),
         operator = Operator("bob", "tenant"),
         schedules = mapOf("remind" to ScheduleRule.After(60_000)),
+        appendId = "append-$version",
     )
 
     /**
@@ -238,6 +240,7 @@ abstract class EventLogFixtures internal constructor() {
         (first() > floor).assert().describedAs("$this start after $floor").isTrue()
     }
 
+    /** An append of its own at each call, as each decision's is, whatever request it is of. */
     protected fun stream(
         id: String,
         version: Int,
@@ -266,7 +269,24 @@ abstract class EventLogFixtures internal constructor() {
         headers = headers,
         operator = operator,
         access = access,
+        appendId = AppendIds.next(),
     )
+
+    /**
+     * One of [attempts], streams of one request appended at once, committed, and each other one is answered as its
+     * duplicate, with the stream of the append that committed: not of the attempt refused, which its caller would take
+     * for its own commit.
+     */
+    internal fun assertOneCommitted(attempts: List<EventStreamRecord>, outcomes: List<AppendOutcome>) {
+        val committed = outcomes.indices.filter { outcomes[it] is AppendOutcome.Committed }
+        committed.size.assert().describedAs(outcomes.toString()).isEqualTo(1)
+        val winner = attempts[committed.single()]
+        val duplicates = outcomes.filterIsInstance<AppendOutcome.AlreadyCommitted>().map { it.existing }
+        duplicates.size.assert().describedAs(outcomes.toString()).isEqualTo(attempts.size - 1)
+        duplicates.map { it.appendId }.toSet().assert().describedAs("the duplicates name the append that committed")
+            .containsExactly(winner.appendId)
+        duplicates.map { it.ref to it.commandId }.toSet().assert().containsExactly(winner.ref to winner.commandId)
+    }
 
     /** The key [text] is reserved as in [namespace] by an aggregate of [type] in [stream]'s tenant. */
     internal fun reservedKey(

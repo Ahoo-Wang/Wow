@@ -85,6 +85,8 @@ class SnapshotWriterTest {
         snapshot.scope.ownerId.assert().isEqualTo("customer-1")
         snapshot.firstEventTime.assert().isEqualTo(1792004186903)
         snapshot.lastEventTime.assert().isEqualTo(1792004186976)
+        // Of the log's last stream, by which the kernel goes on from it.
+        snapshot.appendId.assert().isEqualTo(log.read(snapshot.ref, 4, 4).toList().single().appendId)
         snapshot.firstOperator.assert().isEqualTo(Operator("user-1", "(0)"))
         snapshot.operator.assert().isNull()
         NineXExample.sameJson(

@@ -63,6 +63,7 @@ class SharedStatesHotPathTest {
         commitTime = version * 1_000L,
         events = listOf(EventRecord("$type.Inced", 1, """{"by":1}""")),
         scope = Scope.NONE,
+        appendId = "append-$id-$version",
     )
 
     private fun committed(stream: EventStreamRecord, count: Int): CommandOutcome.Committed = CommandOutcome.Committed(
@@ -213,6 +214,7 @@ class SharedStatesHotPathTest {
             deleted = false,
             firstEventTime = 1L,
             lastEventTime = version.toLong(),
+            appendId = "append-$version",
         )
 
         // Single-item batch fast path.

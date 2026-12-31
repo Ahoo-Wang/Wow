@@ -78,6 +78,7 @@ class ElasticsearchEventSinkTest {
         ),
         scope = Scope("owner", null),
         operator = operator,
+        appendId = "append-$version",
     )
 
     private fun item(id: String, status: Int, error: String? = null) = BulkResponseItem.of {
@@ -156,6 +157,7 @@ class ElasticsearchEventSinkTest {
                 ),
             ),
             scope = Scope("owner", null),
+            appendId = "append-1",
         )
         // Pre-seed o3@1 so its 409 in chunk 2 verifies 1:1 records.zip(items) alignment across chunks.
         index.put("6:tenant:o3@1", ElasticsearchEventDocuments.document(record("o3", 1)))
@@ -215,6 +217,7 @@ class ElasticsearchEventSinkTest {
             commandType = "shop.cart.Add",
             commitTime = 1,
             events = listOf(StateEventPayload.of("shop.cart.Added", 1, WowJson.mapper.createObjectNode())),
+            appendId = "append-1",
         )
         assertThrownBy<IllegalArgumentException> { runBlocking { sink.write(listOf(other)) } }
     }

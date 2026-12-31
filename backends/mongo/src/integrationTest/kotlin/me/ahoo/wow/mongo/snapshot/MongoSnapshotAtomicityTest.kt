@@ -71,6 +71,7 @@ class MongoSnapshotAtomicityTest {
         lastEventTime = version.toLong(),
         stateRevision = stateRevision,
         epoch = epoch,
+        appendId = "append-$version",
     )
 
     private fun cuttingClient(prefix: String, failOnNthWrite: Int): MongoClient {

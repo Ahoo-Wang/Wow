@@ -89,10 +89,19 @@ class MongoWriteConcernTest {
                     commitTime = 1L,
                     events = listOf(EventRecord("$context.order.Created", 1, "{}")),
                     scope = Scope.NONE,
+                    appendId = "append-1",
                 ),
             )
             MongoSnapshotStore(client, database, context).save(
-                SnapshotRecord(ref, 1, "fingerprint", "{}", firstEventTime = 1L, lastEventTime = 1L),
+                SnapshotRecord(
+                    ref,
+                    1,
+                    "fingerprint",
+                    "{}",
+                    firstEventTime = 1L,
+                    lastEventTime = 1L,
+                    appendId = "append-1",
+                ),
             )
             MongoTimerStore(client, database, context, 1).also { it.createSchema() }.put(
                 Timer(

@@ -152,7 +152,12 @@ class ServiceNodeTest : ServiceNodeFixtures() {
             val log = backends.opened.getValue(BANK).log
             val committed = log.read(first.ref, 1, 1).toList().single()
             log.append(
-                committed.copyWith(version = 2, commandId = "foreign-2", requestId = "foreign-2"),
+                committed.copyWith(
+                    version = 2,
+                    commandId = "foreign-2",
+                    requestId = "foreign-2",
+                    appendId = "append-foreign-2",
+                ),
                 null,
             ).assert().isInstanceOf(AppendOutcome.Committed::class.java)
             eventually { stale.isNotEmpty() }

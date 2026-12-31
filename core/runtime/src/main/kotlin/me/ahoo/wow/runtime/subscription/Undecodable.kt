@@ -59,6 +59,8 @@ internal class UndecodableMessage(val failure: Throwable) {
                 commitTime = 0L,
                 events = EVENTS,
                 scope = Scope.NONE,
+                // It stands for a message, not a commit: no append wrote it.
+                appendId = "",
             ),
             null,
             message = UndecodableMessage(failure),
@@ -106,6 +108,8 @@ internal object PassedOverMessage {
         commitTime = 0L,
         events = listOf(EventRecord("wow.$PASSED_OVER", 1, "{}")),
         scope = Scope.NONE,
+        // It stands for a message, not a commit: no append wrote it.
+        appendId = "",
     )
 }
 

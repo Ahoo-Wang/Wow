@@ -64,6 +64,7 @@ class ElasticsearchAggregationGroupEdgesTest {
         scope = Scope("owner"),
         firstEventTime = T0,
         lastEventTime = time,
+        appendId = "append-1",
     )
 
     private val records: List<SnapshotRecord> by lazy {

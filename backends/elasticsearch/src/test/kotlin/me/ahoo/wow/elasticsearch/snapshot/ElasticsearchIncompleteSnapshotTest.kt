@@ -27,6 +27,7 @@ class ElasticsearchIncompleteSnapshotTest {
         state = "{}",
         firstEventTime = 1,
         lastEventTime = 1,
+        appendId = "append-5",
     )
 
     private val complete = snapshot("0123456789abcdef")

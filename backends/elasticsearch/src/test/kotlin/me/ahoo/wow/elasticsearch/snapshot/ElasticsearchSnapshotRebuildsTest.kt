@@ -166,6 +166,7 @@ class ElasticsearchSnapshotRebuildsTest {
         firstEventTime = 1_000L,
         lastEventTime = 1_000L + version,
         epoch = epoch,
+        appendId = "append-$version",
     )
 
     @Test

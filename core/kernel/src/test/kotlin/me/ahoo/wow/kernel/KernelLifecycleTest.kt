@@ -178,6 +178,7 @@ class KernelLifecycleTest {
                 atSnapshot.scope,
                 firstEventTime = 0,
                 lastEventTime = 0,
+                appendId = log.appendIdAt(ref, atSnapshot.version),
                 deleted = atSnapshot.deleted,
             ),
         )
@@ -213,6 +214,7 @@ class KernelLifecycleTest {
                 deleted.scope,
                 0,
                 0,
+                appendId = log.appendIdAt(ref, deleted.version),
                 deleted = true,
             ),
         )

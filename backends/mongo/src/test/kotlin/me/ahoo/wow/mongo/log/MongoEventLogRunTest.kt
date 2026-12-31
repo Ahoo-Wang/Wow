@@ -37,6 +37,7 @@ class MongoEventLogRunTest {
             commitTime = 0,
             events = listOf(EventRecord("$type.Placed", 1, "{}")),
             scope = Scope.NONE,
+            appendId = "append-$sequence",
         ),
     )
 

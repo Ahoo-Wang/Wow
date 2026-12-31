@@ -180,7 +180,8 @@ class SnapshotEpochFenceEdgeTest {
                 1,
                 Scope("alice"),
                 0,
-                0
+                0,
+                appendId = "append-1"
             )
                 .copyWith(epoch = 2)
             backing.save(higherEpoch).assert().isEqualTo(SnapshotSaveOutcome.Written)
@@ -219,7 +220,9 @@ class SnapshotEpochFenceEdgeTest {
             val m1 = model(revision = 1)
             val ref = type.ref("tenant", "preexisting")
             // Pre-existing epoch-0 row in store while log is empty prevents empty-log seal.
-            backing.save(codec.snapshotOf(m1, ref, Document("preexisting"), 1, Scope("alice"), 0, 0))
+            backing.save(
+                codec.snapshotOf(m1, ref, Document("preexisting"), 1, Scope("alice"), 0, 0, appendId = "append-1"),
+            )
             val claimContend = AtomicInteger(1)
             val fillContend = AtomicInteger(1)
             val contending = object : SnapshotStore by backing, SnapshotRebuildStore by backing {
@@ -269,7 +272,18 @@ class SnapshotEpochFenceEdgeTest {
             val m1 = model(revision = 1)
             val a = commit(log, m1, "a", "sales")
             val backing = InMemorySnapshotStore()
-            backing.save(codec.snapshotOf(m1, a, Document("a").apply { department = "sales" }, 1, Scope("alice"), 0, 0))
+            backing.save(
+                codec.snapshotOf(
+                    m1,
+                    a,
+                    Document("a").apply { department = "sales" },
+                    1,
+                    Scope("alice"),
+                    0,
+                    0,
+                    appendId = "append-1",
+                ),
+            )
             val table1 = SnapshotTable(
                 1,
                 AccessSchema.of(m1),
@@ -348,7 +362,16 @@ class SnapshotEpochFenceEdgeTest {
             )
             backing.replace(type, null, table).assert().isTrue()
             val marks = SnapshotTableMarks(backing)
-            val clean = codec.snapshotOf(m1, ref, Document("a"), 1, Scope("alice"), 0, 0).copyWith(epoch = 2)
+            val clean = codec.snapshotOf(
+                m1,
+                ref,
+                Document("a"),
+                1,
+                Scope("alice"),
+                0,
+                0,
+                appendId = "append-1",
+            ).copyWith(epoch = 2)
             // Fast path: clean row at ownEpoch == 2 does not mark table.
             marks.passing(clean, ownEpoch = 2)
             backing.table(type)!!.marks.assert().isEqualTo(0L)
@@ -480,7 +503,18 @@ class SnapshotEpochFenceEdgeTest {
             flow.collect { list += it }
             list.single()
         }
-        store.save(codec.snapshotOf(m1, ref, Document("a").apply { department = "sales" }, 1, Scope("alice"), 0, 0))
+        store.save(
+            codec.snapshotOf(
+                m1,
+                ref,
+                Document("a").apply { department = "sales" },
+                1,
+                Scope("alice"),
+                0,
+                0,
+                appendId = "append-1",
+            ),
+        )
         val sub = SnapshotSubscription(
             CONTEXT,
             listOf(m1),
@@ -504,7 +538,18 @@ class SnapshotEpochFenceEdgeTest {
         val backing = InMemorySnapshotStore()
         val m1 = model(revision = 1)
         val ref = commit(log, m1, "a", "sales")
-        backing.save(codec.snapshotOf(m1, ref, Document("a").apply { department = "sales" }, 1, Scope("alice"), 0, 0))
+        backing.save(
+            codec.snapshotOf(
+                m1,
+                ref,
+                Document("a").apply { department = "sales" },
+                1,
+                Scope("alice"),
+                0,
+                0,
+                appendId = "append-1",
+            ),
+        )
         val observed = ArrayList<Boolean>()
         val recording = object : SnapshotStore by backing, SnapshotRebuildStore by backing {
             override val rebuilds: SnapshotRebuildStore get() = this

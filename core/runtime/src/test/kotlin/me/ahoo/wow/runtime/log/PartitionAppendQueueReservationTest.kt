@@ -156,6 +156,7 @@ class PartitionAppendQueueReservationTest {
         commitTime = 1L,
         events = listOf(EventRecord("test.other.Acted", 1, "{}")),
         scope = Scope.NONE,
+        appendId = "append-$id",
     )
 
     private suspend fun PartitionAppendQueue.queuedSoon(count: Int) {

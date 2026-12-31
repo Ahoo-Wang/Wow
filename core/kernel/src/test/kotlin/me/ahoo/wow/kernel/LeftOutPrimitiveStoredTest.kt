@@ -102,7 +102,7 @@ class LeftOutPrimitiveStoredTest {
         val tally = aggregate<JavaTally>("probe", "tally") { initial { JavaTally(it.id, 0) } }
         val codec = EventCodec()
         val ref = tally.type.ref("t", "t-1")
-        val taken = codec.snapshotOf(tally, ref, JavaTally("t-1", 2), 1, Scope.NONE, 0, 0)
+        val taken = codec.snapshotOf(tally, ref, JavaTally("t-1", 2), 1, Scope.NONE, 0, 0, appendId = "append-1")
         codec.fitting(tally, taken).assert().isEqualTo(JavaTally("t-1", 2))
 
         // The state's schema changed with the primitive: a snapshot of the one before is replayed past.

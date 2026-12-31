@@ -479,6 +479,7 @@ abstract class SnapshotQueryIndexManagementSpec : QueryIndexManagementSpec() {
         deleted = false,
         firstEventTime = QueryBackendSpec.T0 - QueryBackendSpec.DAY,
         lastEventTime = QueryBackendSpec.T0,
+        appendId = "append-1",
     )
 
     protected fun orders(): List<SnapshotRecord> = listOf(
@@ -561,6 +562,7 @@ abstract class EventQueryIndexManagementSpec : QueryIndexManagementSpec() {
             events = listOf(EventRecord("${type.context}.${type.name}.Created", 1, "{}")),
             scope = scope,
             access = AccessValues.ofStream(mapOf("region" to region, "teams" to listOf("a")), scope),
+            appendId = "append-$id",
         )
     }
 

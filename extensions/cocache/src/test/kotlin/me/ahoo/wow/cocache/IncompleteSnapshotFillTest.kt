@@ -105,6 +105,7 @@ class IncompleteSnapshotFillTest {
                 commitTime = 1,
                 events = listOf(EventRecord(PLACED, 1, """{"item":"book","quantity":7}""")),
                 scope = Scope.NONE,
+                appendId = "append-1",
             ),
         )
         val between = node(older)

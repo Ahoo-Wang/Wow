@@ -112,11 +112,11 @@ class PostgresTablesAndMappingTest {
     }
 
     @Test
-    fun `PostgresSnapshotStore encodes and decodes operators and schedules`() {
+    fun `operators and schedules should read back from the text they are stored as`() {
         val expected = Operator(id = "u-1", tenantId = "t-1", actedElsewhere = true)
-        val encodedOperator = PostgresSnapshotStore.encodeOperator(expected)
+        val encodedOperator = PostgresOperators.encode(expected)
         encodedOperator.assert().isEqualTo("""{"id":"u-1","tenant_id":"t-1","acted_elsewhere":true}""")
-        PostgresSnapshotStore.decodeOperator(encodedOperator).assert().isEqualTo(expected)
+        PostgresOperators.decode(encodedOperator).assert().isEqualTo(expected)
 
         val rules = mapOf(
             "expire" to ScheduleRule.At(1_700_000_000_000L),
@@ -262,5 +262,6 @@ class PostgresTablesAndMappingTest {
         deleted = false,
         firstEventTime = 1L,
         lastEventTime = 1L,
+        appendId = "append-1",
     )
 }

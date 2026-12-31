@@ -56,6 +56,7 @@ class PostgresPostCommitRefusalTest {
         commitTime = 1_000L,
         events = listOf(EventRecord("Created", 1, "{}")),
         scope = Scope.NONE,
+        appendId = "append-$id",
     )
 
     private fun committedResultSet(count: Int): ResultSet {

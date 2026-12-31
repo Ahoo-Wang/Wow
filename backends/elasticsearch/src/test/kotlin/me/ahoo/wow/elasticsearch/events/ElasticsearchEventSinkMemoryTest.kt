@@ -80,6 +80,7 @@ class ElasticsearchEventSinkMemoryTest {
         access = department?.let(::access),
         accessVersion = asOf.takeIf { department != null },
         accessEpoch = epoch,
+        appendId = "append-$version",
     )
 
     private fun id(version: Int) = "6:tenant:o1@$version"

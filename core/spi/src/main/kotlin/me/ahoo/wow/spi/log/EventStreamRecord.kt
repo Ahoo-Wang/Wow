@@ -22,6 +22,7 @@ import me.ahoo.wow.api.caller.Operator
 import me.ahoo.wow.api.decide.Causation
 import me.ahoo.wow.api.decide.Rejection
 import me.ahoo.wow.spi.access.AccessValues
+import me.ahoo.wow.spi.id.GlobalIdGenerator
 import me.ahoo.wow.spi.json.WowJson
 import me.ahoo.wow.spi.wait.WaitContext
 
@@ -80,6 +81,11 @@ class EventRecord @InternalWowApi constructor(val name: String, val revision: In
  * - [keyChanges] are the keys its decision reserved, by which hold, and those it released ([KeyChanges]);
  *   null when it changed none, and on a stream that records a [rejection], whose decision keeps none of its keys.
  *   They are for the log alone: no query and no published record shows them.
+ * - [appendId] names the one append that wrote it ([AppendIds]): new for each decision, kept by every retry of that
+ *   append, by a stamp and by a copy of the log. It alone tells this commit from another of the same request, and a
+ *   snapshot or a sink's mark of this history from one of a history the log lost: two of them may agree on the
+ *   version, the time, the scope and the operator. It is for Wow's own checks: no query shows it, and a reader still
+ *   deduplicates by `ref@version`. Blank only on a stream that stands for no commit, which no log takes.
  *
  * It is the committed answer of a request's lookup ([RequestLookup]) as it is.
  *
@@ -103,6 +109,7 @@ class EventStreamRecord @InternalWowApi constructor(
     val accessVersion: Int? = if (access == null) null else version,
     val keyChanges: KeyChanges? = null,
     val accessEpoch: Int = 0,
+    val appendId: String = AppendIds.next(),
 ) : RequestLookup {
     init {
         require(version >= 1) { "An event stream's version starts at 1." }
@@ -132,6 +139,7 @@ class EventStreamRecord @InternalWowApi constructor(
         accessVersion: Int? = this.accessVersion,
         keyChanges: KeyChanges? = this.keyChanges,
         accessEpoch: Int = this.accessEpoch,
+        appendId: String = this.appendId,
     ): EventStreamRecord =
         EventStreamRecord(
             ref,
@@ -149,9 +157,11 @@ class EventStreamRecord @InternalWowApi constructor(
             accessVersion,
             keyChanges,
             accessEpoch,
+            appendId = appendId,
         )
 
-    // The access attributes by name: their values are the domain's.
+    // The access attributes by name: their values are the domain's. The append's id is left out, as it says nothing of
+    // the commit to who reads a log line.
     override fun toString(): String =
         "EventStreamRecord(ref=$ref, version=$version, commandId=$commandId, requestId=$requestId, " +
             "commandType=$commandType, commitTime=$commitTime, events=$events, scope=$scope, causation=$causation, " +
@@ -233,7 +243,10 @@ class EventStreamRecord @InternalWowApi constructor(
         private fun extensionsOf(json: String): Map<String, Any?> =
             WowJson.mapper.readValue(json, Map::class.java) as Map<String, Any?>
 
-        /** An EventStreamRecord of the given fields; parameters added later come last, with a default. */
+        /**
+         * An EventStreamRecord of the given fields; parameters added later come last, with a default. [appendId] has
+         * none: a stream made of stored facts is given back with the id they hold, never with a new one.
+         */
         @JvmStatic
         @JvmOverloads
         fun of(
@@ -252,8 +265,10 @@ class EventStreamRecord @InternalWowApi constructor(
             accessVersion: Int? = if (access == null) null else version,
             keyChanges: KeyChanges? = null,
             accessEpoch: Int = 0,
-        ): EventStreamRecord =
-            EventStreamRecord(
+            appendId: String,
+        ): EventStreamRecord {
+            require(appendId.isNotBlank()) { "An event stream names its append: its appendId is blank." }
+            return EventStreamRecord(
                 ref,
                 version,
                 commandId,
@@ -269,7 +284,38 @@ class EventStreamRecord @InternalWowApi constructor(
                 accessVersion,
                 keyChanges,
                 accessEpoch,
+                appendId = appendId,
             )
+        }
+    }
+}
+
+/**
+ * The ids of the appends ([EventStreamRecord.appendId]): how one is given, and the checks that no stream is written
+ * and no stored commit is read without one.
+ */
+@InternalWowApi
+object AppendIds {
+    /** The id of a new append: one for each decision, which every retry of its append keeps. */
+    fun next(): String = GlobalIdGenerator.UUID_V7.next()
+
+    /** Refuses [stream] when it names no append, before a log writes anything of its call. */
+    fun require(stream: EventStreamRecord) {
+        require(stream.appendId) { "The stream of ${stream.ref}@${stream.version}" }
+    }
+
+    /** Refuses a blank [appendId] of what [holder] names, before anything of it is written. */
+    inline fun require(appendId: String, holder: () -> String) {
+        kotlin.require(appendId.isNotBlank()) { "${holder()} names no append: its appendId is blank." }
+    }
+
+    /**
+     * The id [value] a store holds in its [field] for what [holder] names. One without it is refused, never read as of
+     * no append: two that name none would agree, and one would prove a history it is not of.
+     */
+    inline fun stored(value: String?, field: String, holder: () -> String): String {
+        check(!value.isNullOrBlank()) { "${holder()} names no append: its $field is missing, blank or not a text." }
+        return value
     }
 }
 

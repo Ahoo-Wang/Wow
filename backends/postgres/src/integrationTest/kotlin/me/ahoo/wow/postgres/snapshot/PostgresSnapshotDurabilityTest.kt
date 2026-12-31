@@ -95,6 +95,7 @@ class PostgresSnapshotDurabilityTest {
         state = """{"id":"$id"}""",
         firstEventTime = 1,
         lastEventTime = 1,
+        appendId = "append-1",
     )
 
     /** Whether PostgreSQL's WAL [position] ([WRITTEN] or [FLUSHED]) is still before [lsn]. */

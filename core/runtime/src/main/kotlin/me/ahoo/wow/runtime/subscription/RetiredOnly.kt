@@ -45,6 +45,7 @@ internal object RetiredOnly {
             access = record.access,
             accessVersion = record.accessVersion,
             accessEpoch = record.accessEpoch,
+            appendId = record.appendId,
         )
     }
 

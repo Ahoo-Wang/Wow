@@ -75,6 +75,7 @@ class ElasticsearchEventSinkMgetFailureTest {
         scope = Scope("alice"),
         access = AccessValues.ofStream(mapOf("department" to "sales"), Scope("alice")),
         accessVersion = version,
+        appendId = "append-$version",
     )
 
     private fun failing(type: String) {

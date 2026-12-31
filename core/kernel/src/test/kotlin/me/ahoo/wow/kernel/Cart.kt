@@ -13,9 +13,12 @@
 
 package me.ahoo.wow.kernel
 
+import kotlinx.coroutines.flow.single
+import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.aggregate.Creation
 import me.ahoo.wow.api.caller.Caller
 import me.ahoo.wow.api.decide.Decision
+import me.ahoo.wow.spi.log.EventLog
 
 data class CreateCart(val owner: String)
 data class AddItem(val productId: String, val quantity: Int)
@@ -34,6 +37,10 @@ const val MAX_ITEMS = 2
 
 /** An employee, whose resolver states that they reach the whole tenant ([Caller.tenantLevel]): every owner's cart. */
 val clerk: Caller = Caller.of("tenant", subject = "clerk", tenantLevel = true)
+
+/** The append that wrote [ref]'s [version] here: what a snapshot of a state read at that version names. */
+internal suspend fun EventLog.appendIdAt(ref: AggregateRef, version: Int): String =
+    read(ref, version, version).single().appendId
 
 /** A cart with mutable state, the default style (D7). */
 val cartModel = aggregate<CartState>("example", "cart") {

@@ -20,10 +20,17 @@ import me.ahoo.wow.api.annotation.WowSpi
  * One stream [EventLog.appendAll] appends, with the [transport] section stored beside it, if any: the bytes
  * [TransportCodec] wrote, which a backend stores as they are, as [EventLog.append] takes them.
  *
+ * Its stream names its append: one whose [EventStreamRecord.appendId] is blank is refused as the Append is built, with
+ * an [IllegalArgumentException], so it fails its own caller and never a group it was put into.
+ *
  * Fields may be added: construct one with [of]; the constructor is internal to Wow.
  */
 @WowSpi
 class Append @InternalWowApi constructor(val stream: EventStreamRecord, val transport: ByteArray? = null) {
+    init {
+        AppendIds.require(stream)
+    }
+
     override fun equals(other: Any?): Boolean =
         this === other || other is Append && stream == other.stream && transport.contentEquals(other.transport)
 

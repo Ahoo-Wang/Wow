@@ -42,7 +42,15 @@ class SnapshotLoadsTest {
     private fun ref(id: String) = type.ref("t", id)
 
     private fun snapshot(id: String) =
-        SnapshotRecord(ref(id), 1, "f", """{"id":"$id"}""", firstEventTime = 0, lastEventTime = 0)
+        SnapshotRecord(
+            ref(id),
+            1,
+            "f",
+            """{"id":"$id"}""",
+            firstEventTime = 0,
+            lastEventTime = 0,
+            appendId = "append-1",
+        )
 
     private suspend fun stored(vararg ids: String): InMemorySnapshotStore =
         InMemorySnapshotStore().also { store -> ids.forEach { store.save(snapshot(it)) } }

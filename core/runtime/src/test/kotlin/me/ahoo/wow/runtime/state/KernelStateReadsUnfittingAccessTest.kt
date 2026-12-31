@@ -78,6 +78,7 @@ class KernelStateReadsUnfittingAccessTest {
             Scope("alice"),
             1L,
             1L,
+            appendId = "append-1",
             access = mapOf("department" to "legal"),
             leftOut = emptySet(),
         ).copyWith(stateRevision = 1)
@@ -102,6 +103,7 @@ class KernelStateReadsUnfittingAccessTest {
             Scope("alice"),
             1L,
             3L,
+            appendId = "append-3",
             access = mapOf("department" to "legal"),
             leftOut = emptySet(),
         ).copyWith(schemaFingerprint = "earlier-shape")

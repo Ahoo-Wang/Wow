@@ -124,7 +124,18 @@ class KernelSourcingFactsTest {
             val again = Kernel(log, codec, clock = { time }).stateAt(accountModel, account, 3)!!.state
                 as AccountState
             val snapshots = InMemorySnapshotStore()
-            snapshots.save(codec.snapshotOf(accountModel, account, second.state as AccountState, 2, Scope.NONE, 0, 0))
+            snapshots.save(
+                codec.snapshotOf(
+                    accountModel,
+                    account,
+                    second.state as AccountState,
+                    2,
+                    Scope.NONE,
+                    0,
+                    0,
+                    appendId = second.stream.appendId,
+                ),
+            )
             val fromSnapshot = Kernel(log, codec, clock = { time }, snapshots = snapshots)
                 .stateAt(accountModel, account, 3, snapshots.load(account))!!.state as AccountState
             listOf(replayed, again, fromSnapshot).forEach { state ->

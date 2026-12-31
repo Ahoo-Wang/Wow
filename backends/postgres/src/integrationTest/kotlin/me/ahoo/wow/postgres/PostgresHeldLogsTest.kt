@@ -280,9 +280,9 @@ class PostgresHeldLogsTest : PostgresLogFixtures() {
                     // Past the sequences the log's own counter gives.
                     it.execute(
                         "INSERT INTO ${table.log} (partition, sequence, tenant_id, aggregate_id, version, command_id, " +
-                            "request_id, command_type, commit_time, events, headers) " +
+                            "request_id, command_type, commit_time, append_id, events, headers) " +
                             "SELECT 0, $LARGE + n, '$SHARED', 'a-' || n, 1, 'c-' || n, 'r-' || n, 'held.order.Act', n, " +
-                            "'[]'::jsonb, '{}' FROM generate_series(1, $LARGE) AS n",
+                            "'append-' || n, '[]'::jsonb, '{}' FROM generate_series(1, $LARGE) AS n",
                     )
                 }
             }

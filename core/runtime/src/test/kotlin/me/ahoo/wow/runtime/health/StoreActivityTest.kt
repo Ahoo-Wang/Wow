@@ -292,7 +292,11 @@ class StoreActivityTest {
     private fun streams(count: Int): List<Append> {
         val events = listOf(EventRecord("Added", 1, "{}"))
         val ref = me.ahoo.wow.runtime.subscription.cart("c-1")
-        return (1..count).map { Append.of(EventStreamRecord(ref, it, "c-$it", "r-$it", "Act", 0L, events, Scope.NONE)) }
+        return (1..count).map {
+            Append.of(
+                EventStreamRecord(ref, it, "c-$it", "r-$it", "Act", 0L, events, Scope.NONE, appendId = "append-$it"),
+            )
+        }
     }
 
     @Test

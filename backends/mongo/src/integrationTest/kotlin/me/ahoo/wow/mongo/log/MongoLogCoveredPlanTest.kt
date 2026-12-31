@@ -170,6 +170,7 @@ class MongoLogCoveredPlanTest {
         commitTime = version.toLong(),
         events = listOf(EventRecord("${ref.type.context}.${ref.type.name}.Acted", 1, payload)),
         scope = Scope.NONE,
+        appendId = "append-$requestId",
     )
 
     private fun profiled(database: MongoDatabase, dbName: String, collection: String, block: () -> Unit): List<Document> {

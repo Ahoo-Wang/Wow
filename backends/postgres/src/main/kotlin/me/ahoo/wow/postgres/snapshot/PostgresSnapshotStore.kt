@@ -19,7 +19,6 @@ import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.aggregate.Scope
 import me.ahoo.wow.api.annotation.InternalWowApi
-import me.ahoo.wow.api.caller.Operator
 import me.ahoo.wow.api.schedule.ScheduleRule
 import me.ahoo.wow.postgres.PostgresBatches
 import me.ahoo.wow.postgres.PostgresEnsuredTables
@@ -39,6 +38,7 @@ import me.ahoo.wow.spi.VirtualThreads
 import me.ahoo.wow.spi.access.AccessValues
 import me.ahoo.wow.spi.json.UnreadableJson
 import me.ahoo.wow.spi.json.WowJson
+import me.ahoo.wow.spi.log.AppendIds
 import me.ahoo.wow.spi.snapshot.PendingSnapshot
 import me.ahoo.wow.spi.snapshot.PendingSnapshots
 import me.ahoo.wow.spi.snapshot.SnapshotNewest
@@ -666,11 +666,13 @@ class PostgresSnapshotStore(
         }
 
     /**
-     * The snapshot of [row], its columns named with [prefix] ([PostgresSnapshotTables.READ_COLUMNS]), or null when its
-     * schedules hold a rule or misfire this version of Wow cannot read (a later version's): warned of once per value
-     * and skipped whole so the caller replays from the log instead of poisoning a batch or overwriting the schedule.
+     * The snapshot of [row], its columns named with [prefix] ([PostgresSnapshotTables.READ_COLUMNS]): refused first if
+     * it names no append, then null when its schedules hold a rule or misfire of a later version of Wow, warned of once
+     * a value and skipped whole so the caller replays from the log instead of poisoning a batch or overwriting them.
      */
     internal fun snapshotOf(type: AggregateType, row: ResultSet, prefix: String = ""): SnapshotRecord? {
+        val ref = type.ref(row.getString(prefix + "tenant_id"), row.getString(prefix + "aggregate_id"))
+        val appendId = AppendIds.stored(row.getString(prefix + "append_id"), "append_id") { "The snapshot of $ref" }
         val schedules = row.getString(prefix + "schedules")?.let { text ->
             try {
                 decodeSchedules(text)
@@ -681,7 +683,7 @@ class PostgresSnapshotStore(
             }
         }.orEmpty()
         return SnapshotRecord(
-            ref = type.ref(row.getString(prefix + "tenant_id"), row.getString(prefix + "aggregate_id")),
+            ref = ref,
             version = row.getInt(prefix + "version"),
             schemaFingerprint = row.getString(prefix + "schema_fingerprint"),
             state = row.getString(prefix + "state"),
@@ -696,6 +698,7 @@ class PostgresSnapshotStore(
             stateRevision = row.getInt(prefix + "state_revision"),
             epoch = row.getInt(prefix + "claim_epoch"),
             staleVersion = row.getInt(prefix + "stale_version").takeUnless { row.wasNull() },
+            appendId = appendId,
         )
     }
 
@@ -733,10 +736,6 @@ class PostgresSnapshotStore(
             "the snapshots",
             LoggerFactory.getLogger(UnknownStoredValues::class.java)::warn,
         )
-
-        fun encodeOperator(operator: Operator): String = PostgresOperators.encode(operator)
-
-        fun decodeOperator(text: String): Operator = PostgresOperators.decode(text)
 
         /** Each rule by its key, each written as its own value so it carries its `type`. */
         fun encodeSchedules(schedules: Map<String, ScheduleRule>): String {

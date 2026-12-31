@@ -22,15 +22,17 @@ import com.mongodb.client.model.InsertManyOptions
 import com.mongodb.client.model.Projections
 import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.mongo.MongoFailures
+import me.ahoo.wow.mongo.log.MongoEventLog.Companion.GAP
 import me.ahoo.wow.mongo.log.MongoEventLog.Companion.GAP_FAILED
 import me.ahoo.wow.mongo.log.MongoEventLog.Companion.GAP_UNKNOWN
 import me.ahoo.wow.mongo.log.MongoEventLog.Companion.ID
 import me.ahoo.wow.mongo.log.MongoEventLog.Companion.PARTITION
-import me.ahoo.wow.mongo.log.MongoEventLog.Companion.REQUEST_ID
 import me.ahoo.wow.mongo.log.MongoEventLog.Companion.SEQUENCE
 import me.ahoo.wow.mongo.log.MongoEventLog.Companion.positionId
+import me.ahoo.wow.mongo.log.MongoLogDocuments.Companion.APPEND_ID
 import me.ahoo.wow.spi.StorageUnavailableException
 import me.ahoo.wow.spi.log.Append
+import me.ahoo.wow.spi.log.AppendIds
 import me.ahoo.wow.spi.log.AppendOutcome
 import me.ahoo.wow.spi.log.EventLog
 import me.ahoo.wow.spi.log.EventStreamRecord
@@ -39,6 +41,7 @@ import me.ahoo.wow.spi.log.notAppendedAfter
 import org.bson.BsonMaximumSizeExceededException
 import org.bson.Document
 import org.bson.RawBsonDocument
+import org.bson.conversions.Bson
 
 /**
  * The group appends of a context's log on MongoDB: one ordered `insertMany` per aggregate collection, each stream's
@@ -323,8 +326,9 @@ internal class MongoLogGroupAppender(
     /**
      * The outcomes of [members] after an `insertMany` the driver may have sent in several batches failed part way, the
      * batches before the failure written. Their positions are read with one `find`, and only when it fails one a
-     * member: a member that landed is committed, and one whose own read fails is unknown. [thrown], null when a
-     * document's size was refused, which wrote none of its batch, decides the members not read as landed:
+     * member: a member that landed is committed, and one whose own read fails, or finds a stream there that names no
+     * append ([isStreamOf]), is unknown with that failure. [thrown], null when a document's size was refused, which
+     * wrote none of its batch, decides the members not read as landed:
      * - when it is null, or surely applied nothing ([MongoFailures.wroteNothing]), none of them is in the log, and each
      *   is appended again alone; but when no batch landed and every read answered, [thrown] is thrown again;
      * - when it may hide an attempt that was applied, each of them is unknown, whether or not a batch before landed
@@ -457,27 +461,41 @@ internal class MongoLogGroupAppender(
         }
     }
 
-    /** The indexes of [members] whose streams are at their positions, read with one `find`. */
+    /**
+     * The indexes of [members] whose streams are at their positions, read with one `find`. A stream there that names no
+     * append ([isStreamOf]) fails the read of all, and each member is then read alone ([landedOf]).
+     */
     private fun landed(collection: AggregateCollection, members: List<Member>, deadline: AppendDeadline): Set<Int> {
         val positions = members.associateBy { positionId(lookups.partitionOf(it.stream.ref), it.sequence) }
         val partitions = members.map { lookups.partitionOf(it.stream.ref) }.distinct()
         val found = deadline.of(collection.committed)
             .find(Filters.and(Filters.`in`(PARTITION, partitions), Filters.`in`(ID, positions.keys)))
-            .projection(Projections.include(REQUEST_ID))
-            .associate { it.getLong(ID) to it.getString(REQUEST_ID) }
-        return positions.filter { (id, member) -> found[id] == member.stream.requestId }.values
-            .mapTo(HashSet()) { it.index }
+            .projection(LANDED_PROJECTION)
+            .associateBy { it.getLong(ID) }
+        return positions.filter { (id, member) -> found[id].isStreamOf(member) }.values.mapTo(HashSet()) { it.index }
     }
 
-    /** Whether [member]'s stream is at its position: the document there has its request. */
+    /** Whether [member]'s stream is at its position: the document there has its `appendId`. */
     private fun landed(collection: AggregateCollection, member: Member, deadline: AppendDeadline): Boolean {
         val partition = lookups.partitionOf(member.stream.ref)
         val position = Filters.and(
             Filters.eq(PARTITION, partition),
             Filters.eq(ID, positionId(partition, member.sequence))
         )
-        return deadline.of(collection.committed).find(position).projection(Projections.include(REQUEST_ID)).first()
-            ?.getString(REQUEST_ID) == member.stream.requestId
+        return deadline.of(collection.committed).find(position).projection(LANDED_PROJECTION).first().isStreamOf(member)
+    }
+
+    /**
+     * Whether this document, the one at [member]'s position, is its stream: null and a placeholder ([GAP]) are none. A
+     * stream there that names no append is refused by that field ([AppendIds.stored]), never told as another's: read as
+     * not landed, [member] would be appended again, though the document may be its own.
+     */
+    private fun Document?.isStreamOf(member: Member): Boolean {
+        if (this == null || containsKey(GAP)) return false
+        val stored = AppendIds.stored(this[APPEND_ID] as? String, APPEND_ID) {
+            "The stream of ${member.stream.ref}@${member.stream.version}"
+        }
+        return stored == member.stream.appendId
     }
 
     /**
@@ -525,3 +543,6 @@ private const val SPLIT_MEMBERS = 512
  * otherwise (`CommandMessage` writes an insert's documents up to it), leaving room for the command itself.
  */
 private const val SPLIT_BYTES = 1L shl 20
+
+/** What tells whose the document at a position is: the append of a stream, or the reason of a placeholder. */
+private val LANDED_PROJECTION: Bson = Projections.include(APPEND_ID, GAP)

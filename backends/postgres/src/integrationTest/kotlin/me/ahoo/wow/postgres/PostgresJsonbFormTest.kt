@@ -106,6 +106,7 @@ class PostgresJsonbFormTest {
                         committed.stream.scope,
                         first.commitTime,
                         committed.stream.commitTime,
+                        appendId = committed.stream.appendId,
                     ),
                 )
                 val cached = judge(caching)

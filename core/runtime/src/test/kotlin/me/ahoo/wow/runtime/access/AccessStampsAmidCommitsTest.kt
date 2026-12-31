@@ -348,6 +348,7 @@ class AccessStampsAmidCommitsTest : AccessWalkingFixtures() {
                         stream.ref, stream.version, stream.commandId, stream.requestId, stream.commandType,
                         stream.commitTime, events = emptyList(), scope = stream.scope, access = stream.access,
                         accessVersion = stream.accessVersion,
+                        appendId = stream.appendId,
                     ),
                 ),
             )
@@ -366,6 +367,7 @@ class AccessStampsAmidCommitsTest : AccessWalkingFixtures() {
                     Scope("alice"),
                     streams.first().commitTime,
                     streams.last().commitTime,
+                    appendId = streams.last().appendId,
                 ),
             )
         }

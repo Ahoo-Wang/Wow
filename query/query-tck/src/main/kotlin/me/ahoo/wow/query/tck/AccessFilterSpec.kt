@@ -168,6 +168,7 @@ abstract class AccessFilterSpec {
         firstEventTime = 0,
         lastEventTime = 0,
         access = AccessValues.of(accessTree(record)).orEmpty(),
+        appendId = "append-1",
     )
 
     @TestFactory

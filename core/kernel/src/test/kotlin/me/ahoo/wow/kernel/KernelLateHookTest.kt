@@ -120,7 +120,7 @@ class KernelLateHookTest {
                 SingleEnding(
                     "duplicate",
                     append = { base, s, t, _ ->
-                        val prior = s.copyWith(commandId = "prior-${s.commandId}")
+                        val prior = s.copyWith(commandId = "prior-${s.commandId}", appendId = "append-prior")
                         base.append(prior, t)
                         AppendOutcome.AlreadyCommitted(prior)
                     },

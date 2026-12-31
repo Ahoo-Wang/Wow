@@ -114,6 +114,22 @@ internal class InstanceAppendsTest : EventStreamImporterFixtures() {
         requestIds(source).assert().isEqualTo(expected)
     }
 
+    @Test
+    fun `a stream under a rewritten request id names the append of its own conversion, on every run`(): Unit = runTest {
+        val source = colliding(listOf("s1", "s3"))
+        val converter = StreamConverter(NineXExample.plan)
+        val ids = source.aggregateIds(order, null, Int.MAX_VALUE)
+        val converted = ids.map { id -> converter.convert(source.streams(order, id, 1, 1).single()).appendId }
+        converted.toSet().assert().hasSize(2)
+        importer(source, ONE_BY_ONE).importAll(order).rewritten.assert().isEqualTo(1)
+        repeat(2) {
+            ids.map { id ->
+                log.read(NineXExample.orderModel.type.ref(id.tenantId, id.id)).toList().single().appendId
+            }.assert().isEqualTo(converted)
+            importer(source, ONE_BY_ONE.copy(restart = true)).importAll(order).skipped.assert().isEqualTo(2)
+        }
+    }
+
     @ParameterizedTest(name = "{0} at once")
     @ValueSource(ints = [1, 8])
     fun `colliding streams of one page are each imported once, in one group or a group each`(concurrency: Int): Unit =

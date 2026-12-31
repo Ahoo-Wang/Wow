@@ -506,6 +506,7 @@ class MongoSnapshotStore(
         const val DELETED = "deleted"
         const val FIRST_EVENT_TIME = "first_event_time"
         const val LAST_EVENT_TIME = "last_event_time"
+        const val APPEND_ID = "append_id"
         const val ACCESS = "access"
         const val OPERATOR = "operator"
         const val FIRST_OPERATOR = "first_operator"

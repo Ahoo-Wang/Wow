@@ -131,6 +131,7 @@ class MongoNoneLaterFormatTest {
             Scope.NONE,
             firstEventTime = 1L,
             lastEventTime = 1L,
+            appendId = "append-1",
         )
         val none = store(Ddl.NONE)
         return Port(

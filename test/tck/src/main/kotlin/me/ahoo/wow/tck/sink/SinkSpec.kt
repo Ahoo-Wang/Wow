@@ -77,6 +77,7 @@ abstract class SinkSpec {
         events = listOf(
             StateEventPayload.of("recorded", 1, WowJson.mapper.createObjectNode().put("version", version)),
         ),
+        appendId = "append-${ref.id}-$version",
     )
 
     /** How long a destination read through a consumer (a topic's) may take to show what a write returned. */

@@ -280,8 +280,8 @@ class PostgresLogAppenderTest : PostgresLogFixtures() {
                     it.execute("UPDATE $counters SET sequence = sequence + 1 WHERE partition = 0")
                     it.execute(
                         "INSERT INTO \"${table(context, "order")}\" (partition, sequence, tenant_id, aggregate_id, " +
-                            "version, command_id, request_id, command_type, commit_time, events, headers) " +
-                            "VALUES (0, 1, 'tenant', 'taken', 1, 'rival', 'rival', 'Act', 0, " +
+                            "version, command_id, request_id, command_type, commit_time, append_id, events, headers) " +
+                            "VALUES (0, 1, 'tenant', 'taken', 1, 'rival', 'rival', 'Act', 0, 'append-rival', " +
                             "'[{\"name\": \"Happened\", \"revision\": 1, \"body\": {}}]', '{}')",
                     )
                 }

@@ -617,6 +617,7 @@ class PostgresDerivedNamesTest {
         commitTime = 1L,
         events = listOf(EventRecord("${ref.type}.Acted", 1, "{}")),
         scope = Scope.NONE,
+        appendId = "append-$requestId",
     )
 
     private fun timer(owner: AggregateRef, key: String) = Timer(
@@ -641,6 +642,7 @@ class PostgresDerivedNamesTest {
         deleted = false,
         firstEventTime = 1L,
         lastEventTime = 1L,
+        appendId = "append-1",
     )
 
     private companion object {

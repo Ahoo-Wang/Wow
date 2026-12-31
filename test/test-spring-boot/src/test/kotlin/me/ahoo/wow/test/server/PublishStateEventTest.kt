@@ -68,6 +68,7 @@ class PublishStateEventTest {
                 StateEventPayload.of("shipping.parcel.ParcelDispatched", 1, WowJson.mapper.createObjectNode())
             ),
             state = PublishedState.of(2, "fp-1", WowJson.mapper.readTree("""{"status":"SHIPPED"}""")),
+            appendId = "append-2",
         )
 
         topics.publishStateEvent(record)
@@ -99,6 +100,7 @@ class PublishStateEventTest {
             events = listOf(
                 StateEventPayload.of("shipping.parcel.ParcelDelivered", 1, WowJson.mapper.createObjectNode())
             ),
+            appendId = "append-1",
         )
 
         topics.publishStateEvent(record, topicPrefix = "dev.")
@@ -124,6 +126,7 @@ class PublishStateEventTest {
             commandType = "shipping.parcel.ShipParcel",
             commitTime = 1_700_000_000_000L,
             events = emptyList(),
+            appendId = "append-1",
         )
 
         assertThrows<IllegalArgumentException> {

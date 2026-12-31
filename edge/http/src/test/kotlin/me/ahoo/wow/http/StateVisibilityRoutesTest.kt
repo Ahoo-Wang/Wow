@@ -58,6 +58,7 @@ class StateVisibilityRoutesTest {
                     first.scope,
                     first.commitTime,
                     first.commitTime,
+                    appendId = first.appendId,
                     operator = first.operator,
                 ),
             )
@@ -143,7 +144,16 @@ class StateVisibilityRoutesTest {
         val state = Cart().apply { items = quantities.first() }
         runBlocking {
             node.http.snapshots.save(
-                EventCodec().snapshotOf(cartModel, cartType.ref(TENANT, id), state, 1, Scope.NONE, 1L, 1L)
+                EventCodec().snapshotOf(
+                    cartModel,
+                    cartType.ref(TENANT, id),
+                    state,
+                    1,
+                    Scope.NONE,
+                    1L,
+                    1L,
+                    appendId = "append-1"
+                )
             )
         }
     }

@@ -146,6 +146,7 @@ class ElasticsearchFrozenShapeGuardTest {
             ),
             stateRevision = 2,
             epoch = 3,
+            appendId = "append-4",
         )
         val body = WowJson.mapper.readTree("""{"amount":19.50,"currency":"USD"}""")
         val paid = StateEventPayload("shop.order.Paid", 1, body)
@@ -162,18 +163,9 @@ class ElasticsearchFrozenShapeGuardTest {
             operator = op,
             accessVersion = 4,
             accessEpoch = 3,
+            appendId = "append-4",
         )
-        val tableRecord = SnapshotTable(
-            revision = 2,
-            accessSchema = "region:string",
-            epoch = 3,
-            rebuilding = true,
-            backfilled = false,
-            fill = SnapshotFill.BACKFILL,
-            removed = false,
-            generation = 1,
-            marks = 2L,
-        )
+        val tableRecord = SnapshotTable(2, "region:string", 3, true, false, SnapshotFill.BACKFILL, false, 1, 2L)
         val payload = linkedMapOf<String, Any?>(
             "snapshot_document" to ElasticsearchSnapshotDocuments.document(snapshot, staleVersion = 3),
             "event_stream_document" to ElasticsearchEventDocuments.document(eventRecord),

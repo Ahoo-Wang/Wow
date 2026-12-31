@@ -27,6 +27,7 @@ import me.ahoo.wow.api.subscribe.PublishedEvent
 import me.ahoo.wow.kernel.memory.InMemoryTopics
 import me.ahoo.wow.manifest.PublishedManifest
 import me.ahoo.wow.spi.json.WowJson
+import me.ahoo.wow.spi.log.AppendIds
 import me.ahoo.wow.spi.log.Partitioner
 import me.ahoo.wow.spi.state.PublishedState
 import me.ahoo.wow.spi.state.StateEventPayload
@@ -134,6 +135,7 @@ fun InMemoryTopics.publishStateEvent(
         causation = causation,
         headers = headers,
         operator = operator,
+        appendId = AppendIds.next(),
     )
     publishStateEvent(record = record, topic = topic, topicPrefix = topicPrefix, partitions = partitions)
 }

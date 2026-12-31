@@ -77,6 +77,46 @@ abstract class EventLogRecordCases internal constructor() : EventLogFixtures() {
         )
     }
 
+    /** By it Wow tells its own commit from another's, and a snapshot of this history from one of a history lost. */
+    @Test
+    fun `the append that wrote a commit is given back by every read`(): Unit = runBlocking {
+        val log = createLog(partitions = 1)
+        val appended = (1..3).map { stream("a", it) }
+        log.append(appended.first()).assert().isInstanceOf(AppendOutcome.Committed::class.java)
+        log.appendAll(appended.drop(1).map { Append.of(it) })
+            .forEach { it.assert().isInstanceOf(AppendOutcome.Committed::class.java) }
+        val ref = appended.first().ref
+        listOf(
+            "read" to log.read(ref).toList(),
+            "readTail" to log.readTail(ref, fromVersion = 1, earlier = 0).streams,
+            "readEntries" to log.readEntries(ref).toList().map { it.stream },
+            "tail" to withTimeout(tailTimeout) { log.tail(0).take(appended.size).toList() }.map { it.stream },
+            "the aggregate's lookup" to appended.map { log.findByRequestId(ref, it.requestId).committed() },
+            "the type's lookup" to appended.map { log.findByRequestId(type, "tenant", it.requestId).committed() },
+            "a void" to appended.map { log.voidRequest(ref, it.requestId).committed() },
+            "a duplicate" to appended.map { (log.append(it) as AppendOutcome.AlreadyCommitted).existing },
+        ).forEach { (name, read) ->
+            read.map { it?.appendId }.assert().describedAs(name).isEqualTo(appended.map { it.appendId })
+        }
+    }
+
+    /** It is refused as its [Append] is built, so no log is ever handed a group that holds it. */
+    @Test
+    fun `a group with a stream that names no append is refused before anything of it is written`(): Unit =
+        runBlocking {
+            val log = createLog(partitions = 1)
+            listOf("", "   ").forEach { blank ->
+                val group = listOf(stream("a", 1), stream("b", 1).copyWith(appendId = blank), stream("c", 1))
+                assertThrows<IllegalArgumentException> { log.appendAll(group.map { Append.of(it) }) }
+                    .message.assert().contains("${group[1].ref}@1", "appendId")
+                assertThrows<IllegalArgumentException> { Append.of(group[1]) }.message.assert().contains("appendId")
+                group.forEach { log.read(it.ref).toList().assert().isEmpty() }
+            }
+            log.heads(listOf(0)).values.assert().containsOnlyNulls()
+            log.appendAll(listOf(stream("a", 1), stream("c", 1)).map { Append.of(it) })
+                .forEach { it.assert().isInstanceOf(AppendOutcome.Committed::class.java) }
+        }
+
     @Test
     fun `payload numbers read back exactly as appended`(): Unit = runBlocking {
         val log = createLog(partitions = 1)

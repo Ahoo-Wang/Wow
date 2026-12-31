@@ -426,6 +426,7 @@ class MongoFailuresTest {
         0L,
         listOf(EventRecord.of("shop.cart.Added", 1, "{}")),
         Scope.NONE,
+        appendId = "append-1",
     )
 
     private companion object {

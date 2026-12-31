@@ -289,6 +289,7 @@ class SnapshotBackfillTest {
                     Scope.NONE,
                     stream.commitTime,
                     stream.commitTime,
+                    appendId = stream.appendId,
                     epoch = 1,
                 ),
             )

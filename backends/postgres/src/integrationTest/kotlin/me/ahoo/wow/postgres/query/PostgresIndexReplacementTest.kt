@@ -134,6 +134,7 @@ class PostgresIndexReplacementTest {
                         state = """{"status":"NEW"}""",
                         firstEventTime = 1_000L,
                         lastEventTime = 1_000L,
+                        appendId = "append-1",
                     ),
                 ).written.assert().isTrue()
             }
@@ -173,6 +174,7 @@ class PostgresIndexReplacementTest {
                         commitTime = 1_000L,
                         events = listOf(EventRecord("${type.context}.order.Created", 1, "{}")),
                         scope = Scope.NONE,
+                        appendId = "append-first",
                     ),
                 )
             }

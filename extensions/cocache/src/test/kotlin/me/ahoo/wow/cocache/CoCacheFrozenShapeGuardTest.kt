@@ -110,7 +110,7 @@ class CoCacheFrozenShapeGuardTest {
 
     /** The mark of a commit in partition 3 under [key], which reads back as the commit it names. */
     private fun commitMark(key: String): Map<String, Any?> {
-        val mark = CommitMark(ORDER.ref("a/b", "c"), 9, 1_766_400_000_000, "cmd-1", LogPosition(3, 42))
+        val mark = CommitMark(ORDER.ref("a/b", "c"), 9, "append-9", LogPosition(3, 42), "cmd-1")
         val tree = StateViewMarks.treeOf(mark)
         StateViewMarks.markOf(MarkKey(3), Versioned(tree, 42)).assert().isEqualTo(mark)
         return linkedMapOf("key" to key, "encoded_utf8" to RawStateCodec.encode(tree).toString(Charsets.UTF_8))

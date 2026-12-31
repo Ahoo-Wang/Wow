@@ -38,6 +38,7 @@ fun added(ref: AggregateRef, version: Int, owner: String = "alice") = EventStrea
     commitTime = 1000L * version,
     events = listOf(codec.encode(cartModel, ItemAdded("apple", 1))),
     scope = Scope(owner, null),
+    appendId = "append-${ref.id}-$version",
 )
 
 /** The commit at [version] of the cart [ref] that passes it to [owner], as the kernel would append it. */
@@ -50,6 +51,7 @@ fun transferred(ref: AggregateRef, version: Int, owner: String) = EventStreamRec
     commitTime = 1000L * version,
     events = listOf(codec.encode(cartModel, OwnerTransferred(owner))),
     scope = Scope(owner, null),
+    appendId = "append-${ref.id}-$version",
 )
 
 /** Appends [records] to the node's log, in order, each a commit of its own. */
@@ -65,7 +67,18 @@ fun HttpNode.addItems(ref: AggregateRef, count: Int) = append(*Array(count) { ad
 /** The snapshot of the cart [ref] at [version], [owner]'s, with [version] items, as the snapshot subscription writes it. */
 fun HttpNode.snapshot(ref: AggregateRef, version: Int, owner: String = "alice") = runBlocking {
     val state = Cart().apply { items = version }
-    snapshots.save(codec.snapshotOf(cartModel, ref, state, version, Scope(owner), 1000L, 1000L * version))
+    snapshots.save(
+        codec.snapshotOf(
+            cartModel,
+            ref,
+            state,
+            version,
+            Scope(owner),
+            1000L,
+            1000L * version,
+            appendId = "append-${ref.id}-$version",
+        ),
+    )
 }
 
 /**
