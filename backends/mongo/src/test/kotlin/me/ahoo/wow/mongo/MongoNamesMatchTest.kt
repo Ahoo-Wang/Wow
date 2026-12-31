@@ -13,9 +13,13 @@
 
 package me.ahoo.wow.mongo
 
+import io.mockk.mockk
 import me.ahoo.test.asserts.assert
+import me.ahoo.wow.mongo.log.AggregateCollection
 import me.ahoo.wow.mongo.log.MongoEventLog
+import me.ahoo.wow.mongo.snapshot.MongoSnapshotStore
 import me.ahoo.wow.mongo.timer.MongoTimerStore
+import me.ahoo.wow.spi.store.StorageNames
 import org.junit.jupiter.api.Test
 
 /** Unit tests for [MongoNames.matchesContext]. */
@@ -34,12 +38,14 @@ class MongoNamesMatchTest {
     @Test
     fun `boundary-length and truncated contexts match both untruncated and hashed collections without false positives`() {
         val prefix = MongoTimerStore.PREFIX
-        listOf(41, 42, 43, 44, 49, 50).forEach { length ->
+        // With `wow_timer__`, a context of 41 characters ends at the cut of a shortened name, at 52.
+        listOf(38, 39, 40, 41, 42, 43, 44, 49, 50).forEach { length ->
             val context = "c".repeat(length - 1) + "z"
             val scanPrefix = MongoNames.scanPrefix(prefix, context)
             val shortName = MongoNames.of(prefix, context, "order")
             val longName = MongoNames.of(prefix, context, "very-long-aggregate-name-" + "a".repeat(30))
-            val sibling = MongoNames.of(prefix, "$context-x", "order")
+            val shortSibling = MongoNames.of(prefix, "$context-x", "order")
+            val longSibling = MongoNames.of(prefix, "$context-x", "a".repeat(60))
 
             shortName.startsWith(scanPrefix).assert()
                 .describedAs("length=$length shortName=$shortName scanPrefix=$scanPrefix").isTrue()
@@ -49,14 +55,20 @@ class MongoNamesMatchTest {
                 .describedAs("length=$length shortName=$shortName").isTrue()
             MongoNames.matchesContext(prefix, context, longName).assert()
                 .describedAs("length=$length longName=$longName").isTrue()
-            if (length < 43) {
-                MongoNames.matchesContext(prefix, context, sibling).assert()
-                    .describedAs("length=$length sibling=$sibling").isFalse()
+            if (length <= 43) {
+                // Up to 43 characters, "$context-x__order" fits whole and stays distinct from "$context".
+                MongoNames.matchesContext(prefix, context, shortSibling).assert()
+                    .describedAs("length=$length shortSibling=$shortSibling").isFalse()
+            }
+            if (length <= 39) {
+                // From 40 characters on, "$context-x" is cut before its `x`: a shortened name of either reads the same.
+                MongoNames.matchesContext(prefix, context, longSibling).assert()
+                    .describedAs("length=$length longSibling=$longSibling").isFalse()
             }
         }
 
         val longContext = "l".repeat(50)
-        MongoNames.matchesContext(prefix, longContext, "wow_timer__${"l".repeat(43)}_notahash").assert().isFalse()
+        MongoNames.matchesContext(prefix, longContext, "wow_timer__${"l".repeat(41)}__0notahash").assert().isFalse()
         MongoNames.matchesContext(prefix, longContext, "wow_timer__other__order").assert().isFalse()
     }
 
@@ -86,5 +98,19 @@ class MongoNamesMatchTest {
         listOf("wow_log__my_shop_cart__order", "wow_log__myxshop__order", "wow_log__my_shop2__order").forEach { other ->
             MongoNames.matchesContext(prefix, "my-shop", other).assert().describedAs(other).isFalse()
         }
+    }
+
+    @Test
+    fun `every collection named by a context is of a kind the start checks for names two aggregates would share`() {
+        val log = MongoNames.of(MongoEventLog.PREFIX, "shop", "order")
+        val claims = AggregateCollection("order", log, mockk(relaxed = true), 5_000L, "shop").claimsName
+        val snapshots = MongoSnapshotStore.collectionName("shop", "order")
+        val timers = MongoNames.of(MongoTimerStore.PREFIX, "shop", "order")
+        // The reservations' kind is private to their store: MongoReservationCallsTest checks it.
+        listOf(log, claims, snapshots, timers).forEach { collection ->
+            collection.assert().endsWith("__shop__order")
+            StorageNames.AGGREGATE_KINDS.assert().contains(collection.substringBefore("__"))
+        }
+        StorageNames.CONTEXT_KINDS.assert().contains(MongoEventLog.PARTITIONS_PREFIX)
     }
 }

@@ -29,7 +29,7 @@
 - **命令与事件的类型名**是 `上下文.聚合.名字`，Manifest 里只写最后一段；Wow 自己的以 `wow.` 开头。Saga 与自定义路由的派生请求 ID 同样用命令的稳定名，不用 JVM 类名（Saga 规则见 [01](01-programming-model.md)；[自定义路由](../docs/zh/guide/service-routes.md)只给没带请求 ID 的命令派生，同目标同类命令按发送顺序区分）。
 - **聚合引用**写成文本是 `上下文.聚合/租户/ID`，各段里的分隔符与 `%` 转义，两个引用不会是同一段文本。算分区用的键不转义，是另一段文本，不能互相代替。
 - **提交**的标识是 `引用@版本`，下游按它去重。一次提交里的事件没有自己的 ID；要指到某一个，用提交加它的序号：进程内从 0 数，ClickHouse 的 `event_index` 从 1 数。
-- **表、集合与 Elasticsearch 索引**名为 `<种类>__<上下文>__<聚合>`，超 63 字符截短加哈希。折名唯一入口是 `NameRules.storagePart`（小写，余换 `_`）；拒绝相邻分隔符与折叠重名，使 `__` 仅为连接符且不撞表。PostgreSQL 索引与约束也用 `__` 接后缀，截短保后缀完整。守 `StorageNamesTest`。
+- **表、集合与 Elasticsearch 索引**名为 `<种类>__<上下文>__<聚合>`。折名唯一入口是 `NameRules.storagePart`（小写，余换 `_`）；拒绝相邻分隔符与折叠重名，使 `__` 仅为连接符且不撞表。超 63 字符由 `StorageNames.limited` 截短，以 `__0` 加 8 位十六进制哈希收尾：各段都以字母开头，截短名不会是别人的全名。PostgreSQL 索引与约束也用 `__` 接后缀，截短保后缀完整；查询索引的派生名用同一规则。哈希相同或上下文折叠重名，仍落到同一个名字的，启动时由 `ModelRegistry` 拒绝。守 `StorageNamesTest`、`StorageNamesCollisionTest`、`ModelRegistryStorageClashTest`。
 
 ## 3. 命令
 

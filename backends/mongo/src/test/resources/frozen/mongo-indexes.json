@@ -8,7 +8,7 @@
     "snapshot_registry" : "wow_snapshot_table",
     "timer_aggregate" : "wow_timer__shop__order",
     "timer_registry" : "wow_timer_aggregate",
-    "long_name_limited" : "wow_log__very_long_bounded_context_name__extremely_lon_fefcb381"
+    "long_name_limited" : "wow_log__very_long_bounded_context_name__extremely_l__0fefcb381"
   },
   "indexes" : {
     "event_log" : [ {

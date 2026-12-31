@@ -88,15 +88,30 @@ class PostgresTimerRegistryLossTest {
                 PostgresTimerStore(dataSource, base, ddl = ddl).createSchema()
             }
 
-            // A long context whose scanPrefix is truncated ignores an unrecorded table of a sibling context.
-            val longBase = "l${PostgresFixture.newContext("long").replace('-', '_')}".padEnd(41, 'x')
-            val longSibling = "$longBase-other"
+            // A long context whose scanPrefix is truncated ignores an unrecorded table of a sibling context, whose
+            // name is whole: a shortened one of either would read the same.
+            val longBase = "l${PostgresFixture.newContext("long").replace('-', '_')}".padEnd(42, 'x')
+            val longSibling = "$longBase-o"
             PostgresTimerStore(dataSource, longSibling).also { it.createSchema() }
                 .put(timer(AggregateType(longSibling, "order").ref("t", "ls-1"))).assert().isTrue()
             deleteRegistryRows(longSibling)
             PostgresTimerStore(dataSource, longBase, ddl = Ddl.AUTO).createSchema()
             // Restore sibling's registry row so it does not linger unrecorded.
             restoreRegistryRow(longSibling, "order", PostgresTimerTables(longSibling).aggregate("order").base)
+
+            // When a sibling's shortened table lands on the same 52-char cut and its registry row is lost, startup
+            // conservatively refuses rather than risking missed timers.
+            val cutBase = "c${PostgresFixture.newContext("cut").replace('-', '_')}".padEnd(41, 'x')
+            val cutSibling = "$cutBase-other"
+            val cutSiblingTable = PostgresTimerTables(cutSibling).aggregate("order").base
+            PostgresTimerStore(dataSource, cutSibling).also { it.createSchema() }
+                .put(timer(AggregateType(cutSibling, "order").ref("t", "cs-1"))).assert().isTrue()
+            deleteRegistryRows(cutSibling)
+            assertThrownBy<IllegalStateException> {
+                PostgresTimerStore(dataSource, cutBase, ddl = Ddl.AUTO).createSchema()
+            }.message().contains(cutSiblingTable, PostgresTimerTables.REGISTRY)
+            restoreRegistryRow(cutSibling, "order", cutSiblingTable)
+            PostgresTimerStore(dataSource, cutBase, ddl = Ddl.AUTO).createSchema()
         }
 
     @Test

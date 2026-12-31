@@ -20,12 +20,15 @@ import me.ahoo.wow.api.decide.Decision
 import me.ahoo.wow.api.naming.NameRules
 import me.ahoo.wow.kernel.AggregateModel
 import me.ahoo.wow.kernel.aggregate
+import me.ahoo.wow.manifest.ContextName
+import me.ahoo.wow.spi.store.StorageNames
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 
 /**
  * Decision D572 (#8759): two aggregates of one context whose names fold to one storage part ([NameRules.storagePart])
  * would share tables, collections and indices, so [ModelRegistry] refuses them as `ManifestTree` and the compiler do.
+ * It alone sees a node's contexts together, so it also refuses two aggregates that end at one [StorageNames] name.
  */
 class ModelRegistryStorageClashTest {
     private data class Ping(val value: Int)
@@ -78,4 +81,77 @@ class ModelRegistryStorageClashTest {
         registry.find(AggregateType("sales", "order-items")).assert().isNotNull()
         registry.find(AggregateType("billing", "order_item")).assert().isNotNull()
     }
+
+    @Test
+    fun `different contexts whose final storage names or partition counter tables collide are refused`() {
+        val hyphenOrder = model("my-shop", "order")
+        val underscoreOrder = model("my_shop", "order")
+        assertThrows<IllegalArgumentException> {
+            ModelRegistry(listOf(hyphenOrder, underscoreOrder))
+        }.message!!.assert()
+            .contains("my-shop.order")
+            .contains("my_shop.order")
+            .contains("wow_log__my_shop__order")
+
+        // Distinct aggregates whose contexts fold to the same partition counter table.
+        val underscoreCart = model("my_shop", "cart")
+        assertThrows<IllegalArgumentException> {
+            ModelRegistry(listOf(hyphenOrder, underscoreCart))
+        }.message!!.assert()
+            .contains("my-shop.order")
+            .contains("my_shop.cart")
+            .contains("wow_log_partition__my_shop")
+    }
+
+    @Test
+    fun `an aggregate named as another's table was once shortened to is accepted, each with names of its own`() {
+        val context = "very-long-bounded-context-name"
+        val names = listOf("extremely_long_aggregate_root_identifier_name", "extremely_lon_fefcb381")
+        ModelRegistry(names.map { model(context, it) }).models.map { it.type.name }.assert().isEqualTo(names)
+        StorageNames.AGGREGATE_KINDS.forEach { kind ->
+            names.map { StorageNames.of(kind, context, it) }.distinct().assert().describedAs(kind).hasSize(2)
+        }
+    }
+
+    @Test
+    fun `two aggregates of one context whose shortened names end in one hash are refused, naming both and the table`() {
+        // Pinned 32-bit hash collision under `wow_log` so startup refusal is deterministic and fast.
+        val first = "a".repeat(50) + "67146"
+        val second = "a".repeat(50) + "114704"
+        first.assert().isNotEqualTo(second)
+
+        val table = StorageNames.of("wow_log", "shop", first)
+        StorageNames.of("wow_log", "shop", second).assert().isEqualTo(table)
+        assertThrows<IllegalArgumentException> {
+            ModelRegistry(listOf(model("shop", first), model("shop", second)))
+        }.message.assert().isEqualTo(
+            "The aggregate shop.$second takes the storage name \"$table\" of the aggregate shop.$first: the two would " +
+                "share that table, collection or index; rename one of the aggregates or of their contexts.",
+        )
+    }
+
+    @Test
+    fun `property - a whole storage name splits into the one valid context and aggregate, a shortened one into none`() {
+        val aggregates = listOf("a", "order_", "Order-Item", "a_".repeat(30), "x".repeat(60))
+        (1..60).forEach { length ->
+            val context = "c0-".repeat(20).take(length).trimEnd('-')
+            aggregates.forEach { aggregate ->
+                StorageNames.AGGREGATE_KINDS.forEach { kind ->
+                    val name = StorageNames.of(kind, context, aggregate)
+                    val declared = StorageNames.part(context) to StorageNames.part(aggregate)
+                    val whole = name == "${kind}__${declared.first}__${declared.second}"
+                    splits(name.removePrefix("${kind}__")).assert().describedAs(name)
+                        .isEqualTo(listOf(declared).filter { whole })
+                }
+            }
+        }
+    }
+
+    /** The pairs a `__` of [rest] parts that are, as storage parts, a context's name and an aggregate's. */
+    private fun splits(rest: String): List<Pair<String, String>> =
+        rest.indices.filter { rest.startsWith("__", it) }
+            .map { rest.take(it) to rest.drop(it + 2) }
+            .filter { (context, aggregate) ->
+                ContextName.isValid(context.replace('_', '-')) && NameRules.isAggregateName(aggregate)
+            }
 }

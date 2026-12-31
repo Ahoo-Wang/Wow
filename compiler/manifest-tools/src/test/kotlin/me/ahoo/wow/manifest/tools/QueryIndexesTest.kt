@@ -29,8 +29,10 @@ import me.ahoo.wow.manifest.StateManifest
 import me.ahoo.wow.manifest.copyWith
 import me.ahoo.wow.manifest.tools.schema.QueryIndexes
 import me.ahoo.wow.manifest.tools.schema.SchemaIntrospector
+import me.ahoo.wow.spi.store.StorageNames
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
+import kotlin.random.Random
 
 /** The `x-wow-index` of a state schema ([QueryIndexes]) and the checks behind it. */
 class QueryIndexesTest {
@@ -65,7 +67,7 @@ class QueryIndexesTest {
                 index("by_first_event", "state.note", "firstEventTime"),
                 index("ix_order_state_status_state_created_at", "state.status", "state.createdAt"),
                 index(
-                    "ix_order_state_status_tenant_id_aggregate_id_version_s_d3b76171",
+                    "ix_order_state_status_tenant_id_aggregate_id_version__0d3b76171",
                     "state.status",
                     "tenantId",
                     "aggregateId",
@@ -89,10 +91,62 @@ class QueryIndexesTest {
     fun `a derived name should be deterministic and fit a PostgreSQL identifier`() {
         val keys = listOf("state.aVeryLongPropertyName", "state.anotherVeryLongPropertyName", "lastEventTime")
         val name = QueryIndexes.defaultName("purchaseOrder", keys)
-        name.assert().isEqualTo(QueryIndexes.defaultName("purchaseOrder", keys)).hasSize(QueryIndexes.MAX_NAME_LENGTH)
+        name.assert().isEqualTo(QueryIndexes.defaultName("purchaseOrder", keys)).hasSize(StorageNames.MAX_LENGTH)
         name.assert().startsWith("ix_purchase_order_state_a_very_long_property_name_")
         QueryIndexes.defaultName("purchaseOrder", keys.reversed()).assert().isNotEqualTo(name)
         QueryIndexes.defaultName("cart", listOf("state.items")).assert().isEqualTo("ix_cart_state_items")
+    }
+
+    @Test
+    fun `a shortened derived query index name must never collide with an unshortened derived name`() {
+        val longKeys = listOf(
+            "state.status",
+            "tenantId",
+            "aggregateId",
+            "version",
+            "spaceId",
+            "deleted",
+            "operator.id",
+        )
+        val shortened = QueryIndexes.defaultName("order", longKeys)
+        // The field whose index once took the shortened name, when the hash was joined by a single `_`.
+        val lookalike = "status_tenant_id_aggregate_id_version_s_d3b76171"
+        QueryIndexes.defaultName("order", listOf("state.$lookalike")).assert()
+            .isEqualTo("ix_order_state_$lookalike").isNotEqualTo(shortened)
+        assertNoWholeName(shortened)
+    }
+
+    @Test
+    fun `property - a derived name is whole or shortened, and no shortened one is a whole one`() {
+        val random = Random(20261231L)
+        var shortenedNames = 0
+        repeat(2_000) {
+            val keys = List(random.nextInt(1, 6)) { "state." + randomWords(random).joinToString(".") }
+            val whole = "ix_order_" + keys.joinToString("_") { it.replace('.', '_') }
+            val name = QueryIndexes.defaultName("order", keys)
+            if (whole.length <= StorageNames.MAX_LENGTH) {
+                name.assert().isEqualTo(whole)
+                WHOLE_NAME.matches(name).assert().describedAs(name).isTrue()
+            } else {
+                shortenedNames++
+                name.length.assert().describedAs(name).isLessThanOrEqualTo(StorageNames.MAX_LENGTH)
+                assertNoWholeName(name)
+            }
+        }
+        // Both kinds were seen, or the property says nothing.
+        shortenedNames.assert().isBetween(200, 1_800)
+    }
+
+    /** [shortened] has not the shape of a whole name, and the field it spells out has an index of another name. */
+    private fun assertNoWholeName(shortened: String) {
+        WHOLE_NAME.matches(shortened).assert().describedAs(shortened).isFalse()
+        val field = shortened.removePrefix("ix_order_state_")
+        field.assert().isNotEqualTo(shortened)
+        QueryIndexes.defaultName("order", listOf("state.$field")).assert().isNotEqualTo(shortened)
+    }
+
+    private fun randomWords(random: Random): List<String> = List(random.nextInt(1, 4)) {
+        ('a'..'z').random(random) + String(CharArray(random.nextInt(0, 9)) { HEX_DIGITS.random(random) })
     }
 
     @QueryIndex(with = ["lastEventTime"])
@@ -162,7 +216,7 @@ class QueryIndexesTest {
         state(OperatorKeys::class.java)["x-wow-index"].assert().isEqualTo(
             listOf(
                 index(
-                    "ix_order_operator_id_first_operator_tenant_id_operator_5d69b33c",
+                    "ix_order_operator_id_first_operator_tenant_id_operat__05d69b33c",
                     "operator.id",
                     "firstOperator.tenantId",
                     "operator.actedElsewhere",
@@ -431,4 +485,12 @@ class QueryIndexesTest {
         "name" to name,
         "keys" to keys.toList()
     )
+
+    private companion object {
+        /** A whole derived name: words joined by single `_`. */
+        val WHOLE_NAME = Regex("ix(?:_[a-z0-9]+)+")
+
+        /** Words of these can read as a hash. */
+        const val HEX_DIGITS = "0123456789abcdef"
+    }
 }

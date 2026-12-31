@@ -17,12 +17,15 @@ import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.api.naming.NameRules
 import me.ahoo.wow.kernel.AggregateModel
+import me.ahoo.wow.spi.store.StorageNames
 
 /**
  * The aggregate models a node serves, found by their [AggregateType] (step 1).
  *
  * Refuses two models of the same [AggregateType] and, within one context, two models whose aggregate names fold to
- * one storage part ([NameRules.storageClashes]), so they never share tables, collections or indices.
+ * one storage part ([NameRules.storageClashes]), so they never share tables, collections or indices. For the same
+ * reason it refuses two models, of any contexts, that resolve to one final storage name ([StorageNames.of]): two
+ * contexts can fold to one part, and two shortened names can end in one hash.
  */
 @InternalWowApi
 class ModelRegistry(models: Collection<AggregateModel<*>>) {
@@ -37,6 +40,7 @@ class ModelRegistry(models: Collection<AggregateModel<*>>) {
                 )
             }
         }
+        refuseSharedStorage(byType.keys)
     }
 
     /** The models, one per aggregate type. */
@@ -47,4 +51,22 @@ class ModelRegistry(models: Collection<AggregateModel<*>>) {
 
     /** The model of [type], or null when this node serves none. */
     fun find(type: AggregateType): AggregateModel<*>? = byType[type]
+
+    /** Refuses two of [types] with one storage name of any kind, whichever of the kinds this node's stores keep. */
+    private fun refuseSharedStorage(types: Set<AggregateType>) {
+        val holders = HashMap<String, AggregateType>()
+        fun take(name: String, type: AggregateType) {
+            val holder = holders.putIfAbsent(name, type)
+            require(holder == null) {
+                "The aggregate $type takes the storage name \"$name\" of the aggregate $holder: the two would share " +
+                    "that table, collection or index; rename one of the aggregates or of their contexts."
+            }
+        }
+        StorageNames.AGGREGATE_KINDS.forEach { kind ->
+            types.forEach { take(StorageNames.of(kind, it.context, it.name), it) }
+        }
+        StorageNames.CONTEXT_KINDS.forEach { kind ->
+            types.distinctBy { it.context }.forEach { take(StorageNames.of(kind, it.context), it) }
+        }
+    }
 }
