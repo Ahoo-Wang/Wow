@@ -564,7 +564,8 @@ class EventStreamExporterTest {
         wrote(orderId, "(0)", log = fresh)
         EventStreamExporter(NineXExample.planExcluding(orderId), { fresh }, target, checkpoints)
             .scan(NineXExample.CONTEXT).also { scan ->
-                scan.conflicts.single().assert().contains("of tenant (0), of an instance the map excludes in 9.x")
+                scan.conflicts.single().assert()
+                    .isEqualTo("example.order/(0)/$orderId v1 is excluded by the map and cannot be exported to 9.x")
                 scan.verdict.assert().isEqualTo(sharedIdsVerdict)
             }
     }
@@ -633,7 +634,7 @@ class EventStreamExporterTest {
             { log },
             target,
             checkpoints,
-            keys = { PendingStreamKeys(maxInMemory = 1) },
+            keys = { PendingStreamKeys(maxInMemory = 2) },
         )
         val scan = exporter.scan(NineXExample.CONTEXT)
         scan.passed.assert().isTrue()

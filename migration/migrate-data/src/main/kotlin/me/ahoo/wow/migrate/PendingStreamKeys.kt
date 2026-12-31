@@ -28,6 +28,7 @@ import java.nio.file.StandardOpenOption
 import java.security.MessageDigest
 import java.util.Arrays
 import java.util.PriorityQueue
+import java.util.TreeMap
 import java.util.UUID
 
 /** A stream the export would write, by where the scan read it: at [position] in the log of the context it numbers [context]. */
@@ -46,12 +47,14 @@ internal data class SharedStreams(val streams: Long, val named: List<Pair<Pendin
  * finds them, as it holds neither.
  *
  * The keys are sorted, equal ones side by side, in bounded memory: up to [maxInMemory] of them (about 20 MB) are held
- * and no file is opened; past that, each [maxInMemory] of them are sorted and appended to one temporary file in
- * [directory], opened by [open], and [shared] merges those runs. A key is [RECORD_BYTES] bytes there, a digest and a
- * position: no id and no payload. The file is gone once this is closed, or the process ends.
+ * and no file is opened; past that, each [maxInMemory] of them are a sorted run in a temporary file of [directory],
+ * opened by [open], and [shared] merges the runs. A merge reads a few runs ([MAX_FAN_IN]) through buffers of
+ * [maxInMemory] keys in all; whenever a file has as many, they become one run of the next file, and it is closed. So
+ * the runs known and the files open are as many as the keys' logarithm. A key is [RECORD_BYTES] bytes there, a digest
+ * and a position: no id and no payload. The files are gone once this is closed, or the process ends.
  *
- * Coroutines may [add] at once; every read and write of the file runs off the run's thread ([blocking]), and one that
- * fails is a [MigrationException] naming [directory]: a full disk is the machine's, which a retry does not end.
+ * Coroutines may [add] at once; every read and write of a file runs off the run's thread ([blocking]), and one that
+ * fails is a [NonRetryableMigrationException] naming [directory]: a full disk is the machine's, which no retry ends.
  */
 internal class PendingStreamKeys(
     private val maxInMemory: Int = MAX_IN_MEMORY,
@@ -59,110 +62,133 @@ internal class PendingStreamKeys(
     private val open: (Path) -> FileChannel = ::openTemporary,
 ) : Closeable {
     init {
-        require(maxInMemory >= 1) { "At least one key is held in memory, not $maxInMemory." }
+        require(maxInMemory in 2..Int.MAX_VALUE / RECORD_BYTES) {
+            "2 to ${Int.MAX_VALUE / RECORD_BYTES} keys are held in memory, not $maxInMemory."
+        }
     }
 
+    /** The most runs a merge reads, and as many as a level is merged into the next at. */
+    private val fanIn = maxOf(2, minOf(maxInMemory / 2, MAX_FAN_IN))
     private val mutex = Mutex()
     private val held = ArrayList<ByteArray>()
-    private val runs = ArrayList<SortedRun>()
-    private var file: FileChannel? = null
 
-    /** Adds [streams], each with its 9.x key, which 9.x would hold among those of the aggregates named [aggregateName]. */
-    suspend fun add(aggregateName: String, streams: List<Pair<NineXStreamKey, PendingStream>>) {
-        val records = streams.map { (key, stream) -> recordOf(aggregateName, key, stream) }
-        mutex.withLock {
-            records.forEach { record ->
-                if (held.size == maxInMemory) {
-                    spill()
-                }
-                held.add(record)
+    /** The files by level, each with fewer than [fanIn] runs: [held] sorted at level 0, then [fanIn] of the one below. */
+    private val levels = TreeMap<Int, RunFile>()
+
+    /**
+     * Adds [streams], each with its 9.x key, which 9.x would hold among those of the aggregates named [aggregateName];
+     * [proceed] is asked during a merge, as [shared] asks it.
+     */
+    suspend fun add(
+        aggregateName: String,
+        streams: List<Pair<NineXStreamKey, PendingStream>>,
+        proceed: () -> Unit = {},
+    ): Unit = mutex.withLock {
+        streams.forEach { (key, stream) ->
+            if (held.size == maxInMemory) {
+                onFiles(proceed, ::spill)
             }
+            held.add(recordOf(aggregateName, key, stream))
         }
     }
 
     /**
      * The streams added that share their key with another, by the number of their context, up to [named] ids named in
-     * each: the same ones, in the same order, on every run. [proceed] is asked before the first key and every
+     * each: the same ones, in the same order, on every run. [proceed] is asked before the first key of a merge and every
      * [PROCEED_KEYS] keys, and ends the search by throwing.
      */
     suspend fun shared(named: Int, proceed: () -> Unit): Map<Int, SharedStreams> = mutex.withLock {
-        if (runs.isNotEmpty() && held.isNotEmpty()) {
-            spill()
-        }
-        val caller = currentCoroutineContext()
-        blocking {
-            onFile {
-                val found = SharedKeys(named)
-                var read = 0L
-                for (record in sorted()) {
-                    if (read % PROCEED_KEYS == 0L) {
-                        caller.ensureActive()
-                        proceed()
-                    }
-                    found.add(record)
-                    read++
-                }
-                found.byContext()
+        onFiles(proceed) { goOn ->
+            if (levels.isNotEmpty() && held.isNotEmpty()) {
+                spill(goOn)
             }
-        }
-    }
-
-    /** Closes the file, which deletes it. */
-    override fun close() {
-        onFile { file?.close() }
-    }
-
-    /** Sorts the keys held and appends them to the file as a run of its own. */
-    private suspend fun spill() {
-        blocking {
-            onFile {
-                val channel = file ?: open(directory.resolve("wow-migrate-export-${UUID.randomUUID()}.tmp"))
-                    .also { file = it }
-                held.sortWith(BY_BYTES)
-                val start = runs.lastOrNull()?.end ?: 0L
-                var end = start
-                val buffer = ByteBuffer.allocate(minOf(held.size, WRITTEN_KEYS) * RECORD_BYTES)
-                held.forEachIndexed { index, record ->
-                    buffer.put(record)
-                    if (!buffer.hasRemaining() || index == held.lastIndex) {
-                        buffer.flip()
-                        while (buffer.hasRemaining()) {
-                            end += channel.write(buffer, end)
-                        }
-                        buffer.clear()
-                    }
-                }
-                runs.add(SortedRun(start, end))
+            while (levels.values.sumOf { it.runs.size } >= fanIn) {
+                raise(levels.firstKey(), goOn)
             }
-        }
-        held.clear()
-    }
-
-    /** Every key added, in order: those held, or the file's runs merged, read through buffers of [maxInMemory] keys in all. */
-    private fun sorted(): Sequence<ByteArray> {
-        val channel = file
-        if (channel == null) {
             held.sortWith(BY_BYTES)
-            return held.asSequence()
+            val sorted = if (levels.isEmpty()) asked(held.asSequence(), goOn) else merged(levels.values, goOn)
+            SharedKeys(named).also { sorted.forEach(it::add) }.byContext()
         }
-        val buffered = maxOf(1, maxInMemory / runs.size)
-        val readers = PriorityQueue<RunReader>(compareBy<RunReader, ByteArray>(BY_BYTES) { it.head })
-        runs.forEach { run ->
-            val reader = RunReader(channel, run, buffered)
-            if (reader.advance()) {
-                readers.add(reader)
+    }
+
+    /** Closes every file, which deletes it, whether or not another fails to close. */
+    override fun close() {
+        val failures = levels.values.mapNotNull { file ->
+            runCatching { onFile { file.channel.close() } }.exceptionOrNull()
+        }
+        levels.clear()
+        failures.reduceOrNull { first, other -> first.apply { addSuppressed(other) } }?.let { throw it }
+    }
+
+    /** Sorts the keys held into a run of level 0, then merges each level that is full into the next. */
+    private fun spill(goOn: () -> Unit) {
+        held.sortWith(BY_BYTES)
+        append(0, held.asSequence())
+        held.clear()
+        var level = 0
+        while (levels.getValue(level).runs.size == fanIn) {
+            raise(level++, goOn)
+        }
+    }
+
+    /** Merges the runs of [level] into one of the next, and closes their file. */
+    private fun raise(level: Int, goOn: () -> Unit) {
+        val file = levels.getValue(level)
+        append(level + 1, merged(listOf(file), goOn))
+        levels.remove(level)
+        file.channel.close()
+    }
+
+    /** Appends [records], in order, to the file of [level] as a run of its own. */
+    private fun append(level: Int, records: Sequence<ByteArray>) {
+        val file = levels.getOrPut(level) {
+            RunFile(open(directory.resolve("wow-migrate-export-${UUID.randomUUID()}.tmp")))
+        }
+        val start = file.runs.lastOrNull()?.end ?: 0L
+        var end = start
+        val buffer = ByteBuffer.allocate(minOf(maxInMemory, WRITTEN_KEYS) * RECORD_BYTES)
+        fun write() {
+            buffer.flip()
+            while (buffer.hasRemaining()) {
+                end += file.channel.write(buffer, end)
             }
+            buffer.clear()
         }
-        return generateSequence {
-            val reader = readers.poll()
-            if (reader == null) {
-                null
-            } else {
-                val record = reader.head
-                if (reader.advance()) {
-                    readers.add(reader)
+        records.forEach { record ->
+            if (!buffer.hasRemaining()) {
+                write()
+            }
+            buffer.put(record)
+        }
+        write()
+        file.runs.add(SortedRun(start, end))
+    }
+
+    /** The records of the runs of [files], [fanIn] at most, in order. */
+    private fun merged(files: Collection<RunFile>, goOn: () -> Unit): Sequence<ByteArray> {
+        val readers = files.flatMap { file -> file.runs.map { RunReader(file.channel, it, maxInMemory / fanIn) } }
+            .filterTo(PriorityQueue()) { it.ready() }
+        val records = generateSequence {
+            readers.poll()?.let { reader -> reader.next().also { if (reader.ready()) readers.add(reader) } }
+        }
+        return asked(records, goOn)
+    }
+
+    /** [records], [goOn] asked before the first and every [PROCEED_KEYS] of them. */
+    private fun asked(records: Sequence<ByteArray>, goOn: () -> Unit): Sequence<ByteArray> {
+        var read = 0L
+        return records.onEach { if (read++ % PROCEED_KEYS == 0L) goOn() }
+    }
+
+    /** Runs [work] off the run's thread, given what ends it by throwing: the caller's cancellation, or [proceed]. */
+    private suspend fun <T> onFiles(proceed: () -> Unit, work: (goOn: () -> Unit) -> T): T {
+        val caller = currentCoroutineContext()
+        return blocking {
+            onFile {
+                work {
+                    caller.ensureActive()
+                    proceed()
                 }
-                record
             }
         }
     }
@@ -171,24 +197,28 @@ internal class PendingStreamKeys(
         work()
     } catch (failure: IOException) {
         val reason = failure.message ?: failure.javaClass.simpleName
-        throw MigrationException(
-            "The export's scan sorts the keys of more than $maxInMemory pending streams in a temporary file of " +
-                "$directory, $RECORD_BYTES bytes each, and could not use it ($reason): free room there, or name " +
+        throw NonRetryableMigrationException(
+            "The export's scan sorts the keys of more than $maxInMemory pending streams in temporary files of " +
+                "$directory, $RECORD_BYTES bytes each, and could not use them ($reason): free room there, or name " +
                 "another directory with -Djava.io.tmpdir=<directory>, then export again.",
-        ).apply { initCause(failure) }
+            failure,
+        )
     }
 
     companion object {
         /** The most keys held in memory. */
         const val MAX_IN_MEMORY = 1 shl 18
 
-        /** How many keys [shared] reads between two asks of whether to go on. */
+        /** The most runs one merge reads. */
+        const val MAX_FAN_IN = 16
+
+        /** How many keys a merge reads between two asks of whether to go on. */
         const val PROCEED_KEYS = 1 shl 16
 
         /** A key and its stream: the id's digest, the version, then the context, the partition and the sequence. */
         const val RECORD_BYTES = 52
 
-        /** The most keys written to the file at once. */
+        /** The most keys written to a file at once. */
         private const val WRITTEN_KEYS = 1 shl 10
     }
 }
@@ -199,7 +229,7 @@ private const val ID_BYTES = 32
 /** The bytes of a record that are its 9.x key, the id's digest and the version; two that 9.x holds one of share them. */
 private const val KEY_BYTES = ID_BYTES + Int.SIZE_BYTES
 
-/** Records in the order of their fields, each of them positive and written big-endian. */
+/** Records in the order of their fields, each of them non-negative and written big-endian. */
 private val BY_BYTES: Comparator<ByteArray> = Comparator { left, right -> Arrays.compareUnsigned(left, right) }
 
 /** Opens [file], a new one that is deleted when it is closed. */
@@ -211,9 +241,12 @@ private fun openTemporary(file: Path): FileChannel = FileChannel.open(
     StandardOpenOption.DELETE_ON_CLOSE,
 )
 
-/** [stream] at [key] as its record. The id is digested by its UTF-16 units, so no two ids are read as one text. */
+/**
+ * [stream] at [key] as its record. The name, its length first, and the id are digested by their UTF-16 units, so no two
+ * ids are read as one text, nor one of two names.
+ */
 private fun recordOf(aggregateName: String, key: NineXStreamKey, stream: PendingStream): ByteArray {
-    val id = "$aggregateName\u0000${key.aggregateId}"
+    val id = "${aggregateName.length}:$aggregateName\u0000${key.aggregateId}"
     val units = ByteBuffer.allocate(id.length * Char.SIZE_BYTES)
     units.asCharBuffer().put(id)
     return ByteBuffer.allocate(PendingStreamKeys.RECORD_BYTES)
@@ -235,30 +268,35 @@ private fun streamOf(record: ByteArray): PendingStream {
 private fun sameStart(left: ByteArray, right: ByteArray, bytes: Int): Boolean =
     Arrays.equals(left, 0, bytes, right, 0, bytes)
 
-/** Records in order in the file, from [start] to [end], exclusive. */
+/** Records in order in a file, from [start] to [end], exclusive. */
 private class SortedRun(val start: Long, val end: Long)
 
-/** Reads [run] of [channel] in order, [buffered] records at a time. */
-private class RunReader(private val channel: FileChannel, private val run: SortedRun, buffered: Int) {
+/** The temporary file [channel] and its runs, one after another. */
+private class RunFile(val channel: FileChannel) {
+    val runs = ArrayList<SortedRun>()
+}
+
+/** Reads [run] of [channel] in order, [buffered] records at a time and no other held; ordered by the one it is at. */
+private class RunReader(private val channel: FileChannel, private val run: SortedRun, buffered: Int) :
+    Comparable<RunReader> {
     private val buffer = ByteBuffer.allocate(buffered * PendingStreamKeys.RECORD_BYTES).limit(0)
     private var position = run.start
 
-    /** The record last read. */
-    var head: ByteArray = ByteArray(0)
-        private set
-
-    /** Reads the next record into [head]; false after the last. */
-    fun advance(): Boolean {
-        if (!buffer.hasRemaining()) {
-            if (position == run.end) {
-                return false
-            }
+    /** Whether it is at a record, read if need be; false after the last. */
+    fun ready(): Boolean {
+        if (!buffer.hasRemaining() && position < run.end) {
             fill()
         }
-        val record = ByteArray(PendingStreamKeys.RECORD_BYTES)
-        buffer.get(record)
-        head = record
-        return true
+        return buffer.hasRemaining()
+    }
+
+    /** The record it is at, which it passes. */
+    fun next(): ByteArray = ByteArray(PendingStreamKeys.RECORD_BYTES).also(buffer::get)
+
+    override fun compareTo(other: RunReader): Int {
+        val (at, others) = buffer.position() to other.buffer.position()
+        val bytes = PendingStreamKeys.RECORD_BYTES
+        return Arrays.compareUnsigned(buffer.array(), at, at + bytes, other.buffer.array(), others, others + bytes)
     }
 
     private fun fill() {

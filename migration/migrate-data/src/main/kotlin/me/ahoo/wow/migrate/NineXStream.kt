@@ -318,4 +318,11 @@ internal fun noText(subject: String, field: String, shown: String, kind: String 
     )
 
 /** The migration cannot go on: a mapping, a stream or the target is not what the import needs. */
-internal class MigrationException(message: String) : IllegalStateException(message)
+internal open class MigrationException(message: String) : IllegalStateException(message)
+
+/** One that running the command again does not end, whatever [cause] looks like ([retryable]): a local file's. */
+internal class NonRetryableMigrationException(message: String, cause: Throwable) : MigrationException(message) {
+    init {
+        initCause(cause)
+    }
+}

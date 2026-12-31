@@ -73,7 +73,7 @@ internal class MigrateDataExportTest : MigrateDataFixtures() {
             run("export", "--config", config, *options).assert().describedAs(printed).isEqualTo(MigrateData.FAILED)
             printed.assert().contains(
                 *says
-            ).contains("Export refused").doesNotContain("Dry run done", "exported to 9.x")
+            ).contains("Export refused").doesNotContain("Dry run done", "streams exported to 9.x")
             exportTarget.written.assert().isEmpty()
             FileCheckpointRepository(directory.resolve("migrate-data.checkpoint.json")).load()
                 .exportOf(NineXExample.CONTEXT).assert().isNull()
@@ -123,6 +123,37 @@ internal class MigrateDataExportTest : MigrateDataFixtures() {
             "CONFLICT 2 streams in all",
             "VERDICT example: no rollback by export: 9.x keeps one instance of an aggregate name and id",
         )
+    }
+
+    @Test
+    fun `an id the map excludes, whose first stream 9x lacks, refuses the export of every stream, dry or not`(): Unit = runBlocking {
+        val second = NineXExample.stream("order-stream-v2.json")
+        source.add(second.copy(id = "headless", aggregateId = second.aggregateId.copy(id = "headless-order")))
+        val config = config(excluding("headless-order")).toString()
+        run("import", "--config", config).assert().describedAs(printed).isEqualTo(MigrateData.OK)
+        val held = source.collection("order").size
+        val converter = StreamConverter(NineXExample.plan)
+        // One V10 made at the excluded id, then one that could go back by itself.
+        val first = converter.convert(NineXExample.stream("order-stream-v1.json"))
+        val created = first.copyWith(
+            ref = first.ref.type.ref(first.ref.tenantId, "headless-order"),
+            commandId = "v10-create",
+            requestId = "v10-create",
+        )
+        val received = converter.convert(NineXExample.stream("order-stream-v4.json")).copyWith(
+            version = 5,
+            commandId = "v10-receive",
+            requestId = "v10-receive",
+            events = listOf(EventRecord("example.order.OrderReceived", 1, "{}")),
+        )
+        listOf(created, received).forEach { log.append(it) }
+        refused(
+            config,
+            "example: 10 streams up to the heads, 1 not in 9.x",
+            "CONFLICT example.order/(0)/headless-order v1 is excluded by the map and cannot be exported to 9.x",
+            "VERDICT example: no rollback by export: 9.x keeps one instance of an aggregate name and id",
+        )
+        source.collection("order").size.assert().isEqualTo(held)
     }
 
     @Test

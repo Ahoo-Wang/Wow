@@ -17,17 +17,22 @@ import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.aggregate.Scope
 import me.ahoo.wow.api.lifecycle.Lifecycle
+import me.ahoo.wow.manifest.AccessAttributeManifest
 import me.ahoo.wow.migrate.example.NineXExample
+import me.ahoo.wow.spi.access.AccessValues
 import me.ahoo.wow.spi.json.WowJson
 import me.ahoo.wow.spi.log.EventRecord
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 
-class StreamReverterTest {
-    private val order = NineXAggregate("example-service", "order")
+internal class StreamReverterTest : TagsMigrationFixtures() {
     private val orderType = AggregateType("example", "order")
 
-    private fun plan(map: MigrationMap = NineXExample.map) = MigrationPlan(map, NineXExample.manifest)
+    /** The example's Manifest, its order declaring an attribute of each type, and one of the name 9.x's tags have. */
+    private val declaring = AccessAttributeManifest(TAGS, AccessAttributeManifest.Type.STRING)
+        .let { named -> manifestOf(listOf(region, teams, flag, scores, named)) }
+
+    private fun plan(map: MigrationMap = NineXExample.map) = MigrationPlan(map, declaring)
 
     private fun reverter(map: MigrationMap = NineXExample.map, revisions: List<String> = emptyList()) =
         StreamReverter(plan(map)) { _, _ -> revisions }
@@ -143,6 +148,46 @@ class StreamReverterTest {
     fun `an event mapped from any revision should go back at the latest revision the 9x store holds`() {
         reverter(revisions = listOf("0.0.1", "0.0.2")).revert(paid).events.single().revision.assert().isEqualTo("0.0.2")
         reverter().revert(paid).events.single().revision.assert().isEqualTo(NineXStream.DEFAULT_REVISION)
+    }
+
+    /** The example's map, `order_paid` of the 9.x [revision] alone imported as an event of its own. */
+    private fun splitting(revision: String): MigrationMap = NineXExample.map.order {
+        copy(events = events + EventMapping("order_paid", to = "OrderSettled", fromRevision = revision))
+    }
+
+    @Test
+    fun `an event mapped from any revision should go back at none that a mapping of its own takes`() {
+        val settled = holding("OrderSettled", """{"amount":5}""")
+        val cases = listOf(
+            // The revision split off, those the 9.x store holds, and the one the event goes back at.
+            Triple("0.0.2", listOf("0.0.1", "0.0.2"), "0.0.1"),
+            Triple("0.0.2", listOf("0.0.10", "0.0.2", "0.0.9"), "0.0.10"),
+            Triple("0.0.10", listOf("0.0.10", "0.0.2", "0.0.9"), "0.0.9"),
+            Triple("0.0.2", emptyList(), NineXStream.DEFAULT_REVISION),
+            Triple("0.0.2", listOf("0.0.2"), null),
+            Triple(NineXStream.DEFAULT_REVISION, emptyList(), null),
+        )
+        cases.forEach { (split, held, expected) ->
+            val about = "$split split off, $held held"
+            val map = splitting(split)
+            val reverter = reverter(map, held)
+            val converter = StreamConverter(plan(map)) { NineXExample.IMPORTED_AT }
+            if (expected == null) {
+                val problem = "the V10 event example.order.OrderPaid@1 of example.order has no 9.x revision of " +
+                    "order_paid that maps back to example.order.OrderPaid@1"
+                reverter.problemsOf(paid).assert().describedAs(about).containsExactly(problem)
+                assertThrows<MigrationException> { reverter.revert(paid) }.message.assert().contains(problem)
+            } else {
+                reverter.problemsOf(paid).assert().describedAs(about).isEmpty()
+                val back = reverter.revert(paid)
+                back.events.single().revision.assert().describedAs(about).isEqualTo(expected)
+                converter.convert(back).assert().describedAs(about).isEqualTo(paid)
+            }
+            // The event of the revision split off goes back at it, whatever the store holds.
+            val settledBack = reverter.revert(settled)
+            settledBack.events.single().revision.assert().describedAs(about).isEqualTo(split)
+            converter.convert(settledBack).assert().describedAs(about).isEqualTo(settled)
+        }
     }
 
     @Test
@@ -476,14 +521,99 @@ class StreamReverterTest {
                 """{"tags":"east","note":"n"}""",
                 """{"note":"n","tags":{"region":["east"]}}""",
             ),
-            // A payload that is no object goes back as stored, as any other event's does.
-            Triple(tagging(), "[1]", "[1]"),
         )
-        cases.forEach { (map, body, nineX) ->
-            val record = holding("OrderTagged", body)
-            reverter(map).problemsOf(record).assert().describedAs(body).isEmpty()
-            reverter(map).revert(record).events.single().body.assert().describedAs(body)
-                .isEqualTo(WowJson.mapper.readTree(nineX))
+        cases.forEach { (map, body, nineX) -> goesBack(map, body, nineX) }
+    }
+
+    /** The tags event of [body] goes back as [nineX] by [map], and that converts into the same event. */
+    private fun goesBack(map: MigrationMap, body: String, nineX: String) {
+        val record = holding("OrderTagged", body)
+        reverter(map).problemsOf(record).assert().describedAs(body).isEmpty()
+        val back = reverter(map).revert(record)
+        back.events.single().body.assert().describedAs(body).isEqualTo(json(nineX))
+        val converted = StreamConverter(plan(map)) { NineXExample.IMPORTED_AT }.convert(back).events.single()
+        json(converted.body).assert().describedAs(body).isEqualTo(json(body))
+    }
+
+    /** The example's map with 9.x's tags event, its tag keys written as an attribute of each type. */
+    private val taggingEach: MigrationMap = tagging().order {
+        copy(
+            tags = tags + TagMapping("team", "teams") + TagMapping("paid", "flag") + TagMapping("score", "scores"),
+        )
+    }
+
+    @Test
+    fun `an access attribute of each type should go back as strings, and convert into the same values`() {
+        goesBack(
+            taggingEach,
+            """{"region":"east","teams":["b","a"],"flag":true,"scores":[3,-1,9223372036854775807],"note":"n"}""",
+            """{"note":"n","tags":{"region":["east"],"team":["b","a"],"paid":["true"],""" +
+                """"score":["3","-1","9223372036854775807"]}}""",
+        )
+        goesBack(
+            taggingEach,
+            """{"region":null,"teams":[],"flag":null,"scores":[]}""",
+            """{"tags":{}}""",
+        )
+    }
+
+    @Test
+    fun `an access attribute 9x's tags would not give back as it is should be refused by name, its value never named`() {
+        val whole = mapOf("region" to "\"east\"", "teams" to "[\"a\"]", "flag" to "true", "scores" to "[1]")
+        val long = "\"${"private-text".repeat(AccessValues.MAX_VALUE_BYTES)}\""
+        val cases = mapOf(
+            "region" to listOf(null, "7", "[\"private-text\"]", "[\"private-text\",\"b\"]", "{\"private-text\":1}", long),
+            "teams" to listOf(
+                null,
+                "null",
+                "\"private-text\"",
+                "[\"private-text\",\"private-text\"]",
+                "[\"private-text\",null]",
+                "[7]",
+                "[[\"private-text\"]]",
+                "{\"private-text\":1}",
+            ),
+            "flag" to listOf(null, "\"true\"", "\"private-text\"", "1", "[true]"),
+            "scores" to listOf(null, "3", "[\"3\"]", "[3,3]", "[1.5]", "[9223372036854775808]", "[\"private-text\"]"),
+        )
+        cases.forEach { (name, values) ->
+            values.forEach { value ->
+                val fields = if (value == null) whole - name else whole + (name to value)
+                val body = fields.entries.joinToString(",", "{", "}") { (field, text) -> "\"$field\":$text" }
+                val record = holding("OrderTagged", body)
+                val about = "$name: ${value?.take(40)}"
+                reverter(taggingEach).problemsOf(record).assert().describedAs(about).containsExactly(
+                    "the V10 event example.order.OrderTagged@1 of example.order does not hold the access attribute " +
+                        "$name as 9.x's tags would give it back: it lacks it, holds it in another type or too long, " +
+                        "or lists a value twice or a null",
+                )
+                assertThrows<MigrationException> { reverter(taggingEach).revert(record) }
+                    .message.assert().contains(name).doesNotContain("private-text")
+            }
+        }
+        reverter(taggingEach).problemsOf(holding("OrderTagged", "{}")).size.assert().isEqualTo(cases.size)
+    }
+
+    @Test
+    fun `an access attribute the V10 aggregate does not declare should be refused, as the conversion refuses it`() {
+        val reverter = StreamReverter(MigrationPlan(tagging(), NineXExample.manifest)) { _, _ -> emptyList() }
+        reverter.problemsOf(holding("OrderTagged", """{"region":"east"}""")).single()
+            .assert().contains("does not hold the access attribute region")
+    }
+
+    @Test
+    fun `a payload that is no object should be refused of the tags event, and go back as stored of another`() {
+        val payloads = mapOf("[\"private-text\"]" to "ARRAY", "\"private-text\"" to "STRING", "null" to "NULL")
+        payloads.forEach { (body, type) ->
+            val tagged = holding("OrderTagged", body)
+            reverter(tagging()).problemsOf(tagged).assert().describedAs(body).containsExactly(
+                "the V10 event example.order.OrderTagged@1 of example.order has a non-object payload ($type), which " +
+                    "9.x's tags event does not hold",
+            )
+            assertThrows<MigrationException> { reverter(tagging()).revert(tagged) }
+                .message.assert().doesNotContain("private-text")
+            reverter(tagging()).revert(holding("OrderPaid", body)).events.single().body
+                .assert().describedAs(body).isEqualTo(json(body))
         }
     }
 

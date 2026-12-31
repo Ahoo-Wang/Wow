@@ -165,9 +165,10 @@ private class Conflicts(val streams: Long = 0, val sharedIds: Boolean = false, v
  *
  * - **Scan** ([scan]): every partition of each context's log, up to the head each had when the scan started, is read
  *   and each stream looked up in 9.x by its instance and version: one 9.x holds is skipped; one it holds otherwise (a
- *   different command, tenant or context) is a conflict; one it lacks must go back, and a V10-only type in it (an
- *   aggregate no 9.x aggregate maps to, other than `<context>.schedule` which holds no fact of 9.x and stays in V10, or
- *   an event at a revision or name the map does not reach) refuses the export. So do two streams 9.x lacks and could
+ *   different command, tenant or context), or at an id the map excludes, is a conflict; one it lacks must go back, and
+ *   a V10-only type in it (an aggregate no 9.x aggregate maps to, other than `<context>.schedule` which holds no fact
+ *   of 9.x and stays in V10, or an event at a revision or name the map does not reach) or an event 9.x would read back
+ *   otherwise ([StreamReverter]) refuses the export. So do two streams 9.x lacks and could
  *   hold one of alone ([PendingStreamKeys]): of one 9.x aggregate name, id and version, in two tenants or contexts, and
  *   so in partitions read apart. Nothing is written; the scan also counts each type's streams for [verify].
  * - **Export** ([export]): the partitions again, from each one's checkpoint up to the scan's heads, the streams 9.x
@@ -203,14 +204,20 @@ internal class EventStreamExporter(
      */
     suspend fun scan(contexts: Collection<String>): List<ExportScan> {
         val names = contexts.toList()
+        val proceed = {
+            stopIfAsked(running) {
+                "comparing the ids of the streams 9.x lacks in $names: a scan records no checkpoint, so the next " +
+                    "export scans from the first again"
+            }
+        }
         return blockingUse(keys) { pending ->
-            val scans = names.mapIndexed { number, context -> scan(context, number, pending) }
-            val shared = pending.shared(MappingCheck.LISTED) {
-                stopIfAsked(running) {
-                    "comparing the ids of the streams 9.x lacks in $names: a scan records no checkpoint, so the next " +
-                        "export scans from the first again"
+            val scans = names.mapIndexed { number, context ->
+                scan(context) { name, missing ->
+                    val streams = missing.map { keyOf(it) to PendingStream(number, it.position) }
+                    pending.add(name, streams, proceed)
                 }
             }
+            val shared = pending.shared(MappingCheck.LISTED, proceed)
             scans.mapIndexed { number, scan ->
                 val found = shared[number] ?: return@mapIndexed scan
                 scan.copy(
@@ -231,8 +238,8 @@ internal class EventStreamExporter(
             "stream of an aggregate name, id and version, whatever its tenant or context"
     }
 
-    /** Scans the log of [context], the one numbered [number], the keys of the streams 9.x lacks going to [pending]. */
-    private suspend fun scan(context: String, number: Int, pending: PendingStreamKeys): ExportScan {
+    /** Scans the log of [context]; [keep] gets the streams 9.x lacks, each page's by the name of their 9.x aggregate. */
+    private suspend fun scan(context: String, keep: suspend (String, List<LogEntry>) -> Unit): ExportScan {
         val log = logOf(context)
         val heads = (0 until log.partitions).mapNotNull { partition ->
             log.head(
@@ -247,13 +254,18 @@ internal class EventStreamExporter(
         forEachPartition(heads) { partition, head ->
             walk(log, partition, null, head) { page ->
                 val missingOf = missingOf(context, page) { conflict -> conflicts.updateAndGet { it + conflict } }
-                keep(pending, number, missingOf)
+                val byName = missingOf.groupBy { reverter.aggregateOf(it.stream.ref.type)?.source?.name }
+                // One with no 9.x aggregate has no 9.x key.
+                byName.forEach { (name, entries) -> if (name != null) keep(name, entries) }
                 page.forEach { streams.computeIfAbsent(it.stream.ref.type) { AtomicLong() }.incrementAndGet() }
-                missingOf.forEach { entry ->
-                    missing.incrementAndGet()
-                    reverter.problemsOf(entry.stream).forEach { problem ->
-                        problems.computeIfAbsent(problem) { AtomicLong() }.incrementAndGet()
-                        firstRefused.merge(problem, entry.stream.commitTime, ::minOf)
+                missing.addAndGet(missingOf.size.toLong())
+                // It reads 9.x's revisions of an event the map names none of (NineXEventTarget.revisionsOf).
+                blocking {
+                    missingOf.forEach { entry ->
+                        reverter.problemsOf(entry.stream).forEach { problem ->
+                            problems.computeIfAbsent(problem) { AtomicLong() }.incrementAndGet()
+                            firstRefused.merge(problem, entry.stream.commitTime, ::minOf)
+                        }
                     }
                 }
                 stopIfAsked(running) {
@@ -276,19 +288,8 @@ internal class EventStreamExporter(
         )
     }
 
-    /** Keeps the 9.x keys of [missing], of the context numbered [number], in [pending]; one with no 9.x aggregate has none. */
-    private suspend fun keep(pending: PendingStreamKeys, number: Int, missing: List<LogEntry>) {
-        missing.groupBy { reverter.aggregateOf(it.stream.ref.type)?.source?.name }.forEach { (name, entries) ->
-            if (name != null) {
-                pending.add(
-                    name,
-                    entries.map {
-                        NineXStreamKey(it.stream.ref.id, it.stream.version) to PendingStream(number, it.position)
-                    },
-                )
-            }
-        }
-    }
+    /** The key 9.x would hold [entry]'s stream at. */
+    private fun keyOf(entry: LogEntry) = NineXStreamKey(entry.stream.ref.id, entry.stream.version)
 
     /** Writes to 9.x the streams of [scan]'s context it lacks, up to the scan's heads; [scan] must have passed. */
     suspend fun export(scan: ExportScan): ExportProgress {
@@ -338,7 +339,7 @@ internal class EventStreamExporter(
     /**
      * Each 9.x aggregate mapped into [scan]'s context, with its stream count now, the instances the map excludes
      * ([MigrationPlan.excludes]) left out, and V10's at the scan. V10 holds none of those: the import passed over them,
-     * and a stream V10 wrote at one of their ids is a conflict with the 9.x stream at that id and version.
+     * and a stream V10 wrote at one of their ids is a conflict, at any version.
      */
     suspend fun verify(scan: ExportScan): List<ExportCount> = plan.aggregates.values
         .filter { it.target.context == scan.context }
@@ -364,9 +365,8 @@ internal class EventStreamExporter(
             if (held.isNotEmpty()) {
                 // Written by a run stopped before its checkpoint, or by 9.x since the scan: only the former is fine.
                 val stored = blocking { target.stored(aggregate.source, held) }
-                ofAggregate.filter { NineXStreamKey(it.stream.ref.id, it.stream.version) in held }.forEach { entry ->
-                    val stream = stored[NineXStreamKey(entry.stream.ref.id, entry.stream.version)]
-                    conflictOf(aggregate, entry, stream)?.let {
+                ofAggregate.filter { keyOf(it) in held }.forEach { entry ->
+                    conflictOf(aggregate, entry, stored[keyOf(entry)])?.let {
                         throw MigrationException("${it.line}: 9.x was written since the scan.")
                     }
                 }
@@ -375,9 +375,11 @@ internal class EventStreamExporter(
         }
 
     /**
-     * The entries of [page] whose streams 9.x does not hold; [conflict] gets each 9.x holds otherwise. Entries of
-     * [ScheduleJobs.typeOf] hold no fact of 9.x and stay in V10, so they are passed over. Any other entry of a type no
-     * single 9.x aggregate maps to is missing: it has no 9.x form to be found in.
+     * The entries of [page] whose streams 9.x does not hold; [conflict] gets each 9.x holds otherwise, and each at an id
+     * the map excludes, whatever 9.x holds at its version: 9.x kept that instance, maybe without its first versions, and
+     * V10, which imported none of it, took its id anew. Entries of [ScheduleJobs.typeOf] hold no fact of 9.x and stay in
+     * V10, so they are passed over. Any other entry of a type no single 9.x aggregate maps to is missing: it has no 9.x
+     * form to be found in.
      */
     private suspend fun missingOf(
         context: String,
@@ -389,14 +391,25 @@ internal class EventStreamExporter(
             if (aggregate == null) {
                 return@flatMap entries
             }
-            val stored = blocking {
-                target.stored(aggregate.source, entries.map { NineXStreamKey(it.stream.ref.id, it.stream.version) })
+            val (excluded, carried) = entries.partition { plan.excludes(aggregate.source, it.stream.ref.id) }
+            excluded.map { "${it.stream.ref} v${it.stream.version}" }.forEach { stream ->
+                conflict(Conflict("$stream is excluded by the map and cannot be exported to 9.x", sharedId = true))
             }
-            entries.filter { entry ->
-                val held = stored[NineXStreamKey(entry.stream.ref.id, entry.stream.version)] ?: return@filter true
-                conflictOf(aggregate, entry, held)?.let(conflict)
-                false
+            val stored = blocking { target.stored(aggregate.source, carried.map(::keyOf)) }
+            carried.filter { entry ->
+                val held = stored[keyOf(entry)]
+                val found = if (held == null) excludedBeside(aggregate, entry) else conflictOf(aggregate, entry, held)
+                found?.let(conflict)
+                held == null && found == null
             }
+        }
+
+    /** The conflict of [entry]'s stream, which 9.x lacks, with an excluded instance of another context's [aggregate]. */
+    private fun excludedBeside(aggregate: AggregatePlan, entry: LogEntry): Conflict? = plan.aggregates.keys
+        .firstOrNull { it.name == aggregate.source.name && plan.excludes(it, entry.stream.ref.id) }?.let {
+            val line = "${entry.stream.ref} v${entry.stream.version} has an id the map excludes of $it, which 9.x " +
+                "keeps in the same collection"
+            Conflict(line, sharedId = true)
         }
 
     /** Whether [entry] belongs to [context]'s built-in schedule aggregate, which holds no fact of 9.x and stays in V10. */
@@ -405,8 +418,7 @@ internal class EventStreamExporter(
 
     /**
      * Why [held], what 9.x holds at the key of [entry]'s stream of [aggregate], is not that stream; null when it is. It
-     * is another instance's when its tenant or context is another, or when the map excludes the id: 9.x kept that
-     * instance, and V10, which imported none of it, took its id anew.
+     * is another instance's when its tenant or context is another.
      */
     private fun conflictOf(aggregate: AggregatePlan, entry: LogEntry, held: NineXStoredStream?): Conflict? {
         val stream = entry.stream
@@ -418,16 +430,11 @@ internal class EventStreamExporter(
         if (!otherInstance && held.commandId == stream.commandId) {
             return null
         }
-        val excluded = plan.excludes(aggregate.source, stream.ref.id)
-        val where = listOfNotNull(
-            "of tenant ${held.tenantId}",
-            otherContext?.let { "of the context $it" },
-            "of an instance the map excludes".takeIf { excluded },
-        ).joinToString(", ")
+        val where = "of tenant ${held.tenantId}" + otherContext?.let { ", of the context $it" }.orEmpty()
         return Conflict(
             "${stream.ref} v${stream.version} is command ${stream.commandId} in V10 and command ${held.commandId} " +
                 "$where in 9.x",
-            sharedId = otherInstance || excluded,
+            sharedId = otherInstance,
         )
     }
 

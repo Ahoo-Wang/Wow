@@ -28,16 +28,17 @@ import java.util.UUID
  * - **Aggregate.** The 9.x aggregate the map imports into the stream's V10 type; a type no 9.x aggregate maps to, or
  *   that two map to, has no way back.
  * - **Events.** Each event by the mapping whose V10 name and revision are the event's: renamed to the 9.x name at the
- *   9.x revision (the mapping's `fromRevision`, else the latest revision of that name the 9.x store holds, else 9.x's
- *   default), its renamed top-level fields given their 9.x names back. Revisions are versions ([NineXRevisions]): of
- *   two mappings that reach the event, the one of the later `fromRevision` takes it. The tags event's access
- *   attributes go back into its `tags`, by their 9.x keys, each value as 9.x stored it, a string; an attribute without
- *   a value as no key ([TagValues.stringsOf]). A lifecycle event that comes right after an event whose mapping
- *   composes it ([EventMapping.lifecycle]) is left out when its payload is exactly what `lifecycle.fields` builds from
- *   that event; any other unmapped lifecycle event, and any event the map reaches at another revision (V10 moved its
- *   shape on with `@Upgrade`) or not at all, is a V10-only type: 9.x cannot read it, and the stream has no way back.
- *   Nor has a stream the map would read back as another one: with a field that has no 9.x name (it bears the name of a
- *   9.x field the map renames, or would go back as the `tags` of the tags event), or with an event that lacks the
+ *   9.x revision ([revisionFor]: the mapping's `fromRevision`, else the latest revision of that name the 9.x store
+ *   holds, else 9.x's default), its renamed top-level fields given their 9.x names back. Revisions are versions
+ *   ([NineXRevisions]): of two mappings that reach the event, the one of the later `fromRevision` takes it. The tags
+ *   event's access attributes go back into its `tags`, by their 9.x keys, each value as 9.x stored it, a string; an
+ *   attribute without a value as no key ([TagValues.stringsOf]). A lifecycle event that comes right after an event
+ *   whose mapping composes it ([EventMapping.lifecycle]) is left out when its payload is exactly what `lifecycle.fields`
+ *   builds from that event; any other unmapped lifecycle event, and any event the map reaches at another revision (V10
+ *   moved its shape on with `@Upgrade`) or not at all, is a V10-only type: 9.x cannot read it, and the stream has no way
+ *   back. Nor has a stream the map would read back as another one: with a field that has no 9.x name (it bears the name
+ *   of a 9.x field the map renames, or would go back as the `tags` of the tags event), with an access attribute its
+ *   `tags` do not give back as it is, with an event whose 9.x revisions other mappings take, or with one that lacks the
  *   lifecycle event its mapping composes with it.
  * - **Command.** The 9.x name of the stream's command type, by the map; a command the map does not name keeps its V10
  *   name in the `upstream_name` header, which 9.x only records.
@@ -86,7 +87,10 @@ internal class StreamReverter(
             val field = if (path.isEmpty()) "" else " at $path"
             "$subject holds a decimal$field that BSON Decimal128 cannot hold exactly ($reason)"
         }
-        return reverted.refused.map { "$subject $it" } + decimals
+        val (from, event) = reverted.mapping.from to mapped.event
+        val unrevised = "has no 9.x revision of $from that maps back to ${event.name}@${event.revision}"
+            .takeIf { reverted.revision == null }
+        return (listOfNotNull(unrevised) + reverted.refused).map { "$subject $it" } + decimals
     }
 
     /** Why [mapped] would read back with a lifecycle event V10 did not commit; null when it would not. */
@@ -125,11 +129,10 @@ internal class StreamReverter(
             header = header,
             events = mappedEventsOf(aggregate, record.events).mapIndexed { index, mapped ->
                 val reverted = checkNotNull(mapped.reverted)
-                val mapping = reverted.mapping
                 NineXEvent(
                     id = "$id-${index + 1}",
-                    name = mapping.from,
-                    revision = mapping.fromRevision ?: revisionOf(aggregate.source, mapping.from),
+                    name = reverted.mapping.from,
+                    revision = checkNotNull(reverted.revision),
                     body = reverted.body,
                 )
             },
@@ -184,27 +187,36 @@ internal class StreamReverter(
     private fun commandOf(aggregate: AggregatePlan, commandType: String): String =
         aggregate.mapping.commands.lastOrNull { aggregate.fullName(it.to) == commandType }?.from ?: commandType
 
-    /** The latest revision of the 9.x event [name] the store holds ([NineXRevisions]); 9.x's default when none. */
-    private fun revisionOf(aggregate: NineXAggregate, name: String): String =
-        revisionsOf(aggregate, name).maxWithOrNull(NineXRevisions) ?: NineXStream.DEFAULT_REVISION
+    /**
+     * The 9.x revision an event goes back at by [mapping]: its own; for a mapping of any, the latest the 9.x store holds
+     * of the name ([NineXRevisions]), 9.x's default when it holds none, but for those a mapping of that exact revision
+     * reads ([AggregatePlan.eventOf]); null when none is left.
+     */
+    private fun revisionFor(aggregate: AggregatePlan, mapping: EventMapping): String? = mapping.fromRevision
+        ?: revisionsOf(aggregate.source, mapping.from).ifEmpty { listOf(NineXStream.DEFAULT_REVISION) }
+            .filter { aggregate.eventOf(mapping.from, it) == mapping }
+            .maxWithOrNull(NineXRevisions)
 
     /**
      * [event]'s payload as the 9.x one [mapping] converts into it: each field under its 9.x name and, for the tags
      * event, each access attribute it sets in the `tags` it was read from. A field the conversion never writes is
      * refused and left out, in whatever order the payload holds it: one named as a 9.x field the map renames, which
      * would read back under the new name, over the field that has it; and one that would go back as the `tags` of the
-     * tags event. A payload that is no JSON object goes back as stored.
+     * tags event. So is an attribute the conversion would not read back from those `tags` as it is ([readsBack]). A
+     * payload that is no JSON object goes back as stored, but not the tags event's.
      */
     private fun reverted(aggregate: AggregatePlan, event: EventRecord, mapping: EventMapping): Reverted {
         val stored = WowJson.mapper.readTree(event.body)
+        val revision = revisionFor(aggregate, mapping)
         if (stored !is ObjectNode) {
-            return Reverted(mapping, stored, stored, emptyList())
+            val reason = "has a non-object payload (${stored.nodeType}), which 9.x's tags event does not hold"
+            return Reverted(mapping, revision, stored, stored, listOf(reason).filter { mapping.tags })
         }
+        val refused = ArrayList<String>()
         val names = mapping.fields.entries.associate { (from, to) -> to to from }
         val keys = aggregate.mapping.tags.filter { mapping.tags && it.written }.associate { it.to!! to it.key }
         val body = WowJson.mapper.createObjectNode()
         val tags = WowJson.mapper.createObjectNode()
-        val refused = ArrayList<String>()
         stored.properties().forEach { (name, value) ->
             val key = keys[name]
             val nineXName = names[name] ?: name.takeUnless { it in mapping.fields }
@@ -226,15 +238,32 @@ internal class StreamReverter(
         if (mapping.tags) {
             body.set(TAGS, tags)
         }
-        return Reverted(mapping, stored, body, refused)
+        keys.filterNot { (name, key) -> readsBack(aggregate, name, NineXTags.of(tags)?.get(key), stored) }
+            .mapTo(refused) { (name) ->
+                "does not hold the access attribute $name as 9.x's $TAGS would give it back: it lacks it, holds it in " +
+                    "another type or too long, or lists a value twice or a null"
+            }
+        return Reverted(mapping, revision, stored, body, refused)
+    }
+
+    /** Whether the conversion ([StreamConverter]) makes [values], a 9.x tag's, the attribute [name] as [stored] has it. */
+    private fun readsBack(aggregate: AggregatePlan, name: String, values: List<String>?, stored: ObjectNode): Boolean {
+        val attribute = aggregate.accessOf(name) ?: return false
+        return try {
+            // Read as text, as [stored] was: a number's node says how it was made.
+            stored.get(name) == WowJson.mapper.readTree(TagValues.nodeOf(attribute, values).toString())
+        } catch (_: TagValueException) {
+            false
+        }
     }
 
     /**
-     * A V10 payload as [stored], and as the 9.x [body] it goes back as by [mapping], without the fields [refused], each
-     * by why.
+     * A V10 payload as [stored], and as the 9.x [body] it goes back as by [mapping] at [revision], null when there is
+     * none, without the fields [refused], each by why.
      */
     private class Reverted(
         val mapping: EventMapping,
+        val revision: String?,
         val stored: JsonNode,
         val body: JsonNode,
         val refused: List<String>,

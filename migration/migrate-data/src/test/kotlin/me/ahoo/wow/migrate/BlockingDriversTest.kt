@@ -157,8 +157,8 @@ internal class BlockingDriversTest : MigrateDataFixtures() {
         }
     }
 
-    /** The keys of pending streams that hold one in memory, each use of the file of the others recorded. */
-    private fun spillingKeys(): PendingStreamKeys = PendingStreamKeys(1, directory) { path ->
+    /** The keys of pending streams that hold two in memory, each use of the files of the others recorded. */
+    private fun spillingKeys(): PendingStreamKeys = PendingStreamKeys(2, directory) { path ->
         record()
         val file = FileChannel.open(
             path,
@@ -357,6 +357,13 @@ internal class BlockingDriversTest : MigrateDataFixtures() {
                 run("export", "--config", config).assert().describedAs(printed).isEqualTo(MigrateData.OK)
                 printed.assert().contains("1 streams exported to 9.x")
             },
+            "export --dry-run: a scanned stream's 9.x revisions, read for an event the map names none of" to {
+                val config = imported()
+                appendV10Stream()
+                exportTarget.revising = { record() }
+                run("export", "--config", config, "--dry-run").assert().describedAs(printed).isEqualTo(MigrateData.OK)
+                printed.assert().contains("Dry run done: 1 streams would be exported")
+            },
             "export: the keys of the streams 9.x lacks, their file opened, written, read and closed" to {
                 blockingUse({ spillingKeys() }) { keys ->
                     (1L..3L).forEach { sequence ->
@@ -365,8 +372,9 @@ internal class BlockingDriversTest : MigrateDataFixtures() {
                     }
                     keys.shared(MappingCheck.LISTED) { record() }.getValue(0).streams.assert().isEqualTo(3)
                 }
-                // Opened once, two runs and the rest written and read, asked of once and closed once.
-                blockedOn.size.assert().isEqualTo(9)
+                // A run of two keys and one of one, merged into a second file and read back: two files opened and closed,
+                // the three keys written twice, two at a time, and read twice, one at a time, asked of at each merge.
+                blockedOn.size.assert().isEqualTo(2 + 2 + 2 + 2 + 3 + 3 + 2)
             },
             "a run's holder of its file checkpoint: the host's name looked up (#7983)" to {
                 mockkObject(CheckpointHolder.Companion)

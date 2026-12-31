@@ -26,6 +26,12 @@ internal class InMemoryNineXEventSource(streams: Collection<NineXStream> = empty
     }
 
     /**
+     * Every stream in the collection of the aggregates named [name], in the order added, whatever its context: those of
+     * an instance that lacks its first versions too, which [aggregateIds] does not list.
+     */
+    fun collection(name: String): List<NineXStream> = streams.filter { it.aggregate.name == name }
+
+    /**
      * The UUID of each event stream collection by its name, `uuid-<name>` unless set here; another stands for another
      * store, or a copy restored without its collections' UUIDs. One in [absent] does not exist.
      */
