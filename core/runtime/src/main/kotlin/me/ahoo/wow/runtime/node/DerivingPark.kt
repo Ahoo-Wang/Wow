@@ -33,6 +33,7 @@ import me.ahoo.wow.runtime.subscription.ParkedNotifier
 import me.ahoo.wow.runtime.subscription.ParkedRetryOptions
 import me.ahoo.wow.runtime.subscription.RetryPolicy
 import me.ahoo.wow.runtime.subscription.SubscriptionRuntime
+import me.ahoo.wow.runtime.subscription.VersionGaps
 import me.ahoo.wow.runtime.subscription.notifyIsolated
 import me.ahoo.wow.spi.Fatals
 import me.ahoo.wow.spi.ledger.FailureLedger
@@ -192,6 +193,9 @@ internal class DerivingPark(
      * no retry spent: the ledger's own entry says how many the execution did. A try whose answer was lost is told by
      * its `parkingId` ([ParkAttempt]), and the entry it took over by what [Tries] noted of it. Each try has an id of its
      * own and fails later than the one before, so one resolved in between does not come back as it was (#10958).
+     *
+     * A later parking it displaces is still owed its version, but for one a retry made where the log lost a version an
+     * operator skipped ([VersionGaps.isSkippedHistoryPark]): that one is passed over once the log holds it again.
      */
     private suspend fun takeOver(
         deriving: Deriving,
@@ -214,7 +218,7 @@ internal class DerivingPark(
                     recoverable = Recoverable.UNKNOWN,
                     parkingId = id,
                 )
-                entries.takeOverRejection(entry, mark)
+                entries.takeOverRejection(entry, mark, displacedOwed = { !VersionGaps.isSkippedHistoryPark(it) })
             }
         }
         val after = (outcome as? Parking.Changed)?.after ?: return outcome

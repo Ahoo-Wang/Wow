@@ -124,10 +124,19 @@ class ParkedAggregates(private val ledger: FailureLedger) {
      * [Parking.Refused] says that nothing had to change. When the entry held remembers this very [receipt], an earlier
      * try of the caller landed though its answer was lost, or it is a copy of the last one answered. When it names
      * [entry]'s version as skipped ([AwaitedReceipts.skippedVersions]), an operator skipped that execution.
+     *
+     * [displacedOwed] tells whether the version of a later parking that [entry] displaces is still to be handled, so
+     * that the parking covers it. It is asked of each entry read, so what it says is of the one replaced.
      */
-    suspend fun takeOverRejection(entry: ParkedAggregate, receipt: ReceiptMark?): Parking {
+    suspend fun takeOverRejection(
+        entry: ParkedAggregate,
+        receipt: ReceiptMark?,
+        displacedOwed: (ParkedAggregate) -> Boolean = { true },
+    ): Parking {
         requireParked(entry)
-        return insertOr(entry.asRejected(receipt)) { current -> current.rejectedAt(entry, receipt) }
+        return insertOr(entry.asRejected(receipt)) { current ->
+            current.rejectedAt(entry, receipt, displacedOwed(current))
+        }
     }
 
     /**

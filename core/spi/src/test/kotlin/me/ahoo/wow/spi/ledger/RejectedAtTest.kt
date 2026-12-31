@@ -13,6 +13,7 @@
 
 package me.ahoo.wow.spi.ledger
 
+import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.ledger.LedgerRequest
@@ -300,6 +301,54 @@ class RejectedAtTest {
         val handed = absorbed2.awaiting(1, 1, true, setOf("c-1"))!!.handedOver(expiresAt = 950)!!
         handed.awaited!!.coveredVersions.assert().isEmpty()
         handed.rejectedAt(rejectionOf(2), late)!!.fromVersion.assert().isEqualTo(2)
+    }
+
+    /** A parking from version 5 that absorbed a rejection of version 9, and the earlier rejection that displaces it. */
+    private val covering9 = entry(fromVersion = 5, parkingId = "park-5").rejectedAt(rejectionOf(9), receipt)!!
+    private val earlier2 = entry(fromVersion = 2, parkingId = "earlier", failedAt = 300)
+    private val nextReceipt = ReceiptMark.of(2, 11, "topic-1")
+
+    @Test
+    fun `a displaced version is covered only while it is owed, and what was covered before stays so either way`() {
+        covering9.fromVersion.assert().isEqualTo(5)
+        covering9.awaited!!.coveredVersions.assert().isEqualTo(setOf(9))
+
+        val owed = covering9.rejectedAt(earlier2, nextReceipt, displacedOwed = true)!!
+        val awaited = owed.awaited!!
+        owed.fromVersion.assert().isEqualTo(2)
+        awaited.coveredVersions.assert().isEqualTo(setOf(5, 9))
+        covering9.rejectedAt(earlier2, nextReceipt).assert().isEqualTo(owed)
+
+        // Nothing else of the parking differs.
+        covering9.rejectedAt(earlier2, nextReceipt, displacedOwed = false).assert()
+            .isEqualTo(owed.copyWith(awaited = awaited.copyWith(coveredVersions = setOf(9))))
+
+        // A later version absorbed is not displaced: its rejection is covered whatever is said of a displaced one.
+        entry(fromVersion = 1).rejectedAt(rejectionOf(9), receipt, displacedOwed = false)!!
+            .awaited!!.coveredVersions.assert().isEqualTo(setOf(9))
+    }
+
+    @Test
+    fun `whether a displaced version is owed is asked of the very entry a rejection replaces`(): Unit = runBlocking {
+        fun ledger() = ScriptedLedger(stored = covering9)
+        listOf(false to setOf(9), true to setOf(5, 9)).forEach { (owed, covered) ->
+            ParkedAggregates(ledger()).takeOverRejection(earlier2, nextReceipt, displacedOwed = { owed })
+                .afterOrNull!!.awaited!!.coveredVersions.assert().isEqualTo(covered)
+        }
+        ParkedAggregates(ledger()).takeOverRejection(earlier2, nextReceipt)
+            .afterOrNull!!.awaited!!.coveredVersions.assert().isEqualTo(setOf(5, 9))
+
+        // Another writer parks it for a failure of its own between the read and the write, which owes its version.
+        val failedSince = covering9.copyWith(reason = "failed since", revision = covering9.revision + 1)
+        val raced = ledger()
+        raced.onRead = { count -> if (count == 1) raced.stored = failedSince }
+        val asked = mutableListOf<ParkedAggregate>()
+        val taken = ParkedAggregates(raced).takeOverRejection(earlier2, nextReceipt) { read ->
+            asked += read
+            read.reason == failedSince.reason
+        }
+        asked.assert().isEqualTo(listOf(covering9, failedSince))
+        taken.afterOrNull!!.awaited!!.coveredVersions.assert().isEqualTo(setOf(5, 9))
     }
 
     @Test

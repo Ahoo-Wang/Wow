@@ -289,7 +289,8 @@ fun ParkedAggregate.withoutAwaited(): ParkedAggregate? = when {
  * - An entry that parks nothing is taken over by [entry] ([takenOverWith]). When it awaits commands of this very
  *   execution, [entry] has the retries that execution spent, and what an operator set for them: its budget goes on.
  * - A parking from a later version is replaced by [entry], as any earlier failure replaces it ([placedAs]), remembering
- *   the displaced version in [AwaitedReceipts.coveredVersions] so a skip of [entry] discards it too.
+ *   the displaced version in [AwaitedReceipts.coveredVersions] so a skip of [entry] discards it too, unless it is not
+ *   to be handled any more ([displacedOwed] false): a retry handles what is covered. What this entry covered stays so.
  * - A parking from the same version or an earlier one is parked anew in its place, by [entry]'s `parkingId`, so a retry
  *   that runs from it, on whichever node, does not end it; when [entry] is from a strictly later version in the same
  *   partition and incarnation, [entry]'s version is remembered in [AwaitedReceipts.coveredVersions] as well so both
@@ -299,7 +300,11 @@ fun ParkedAggregate.withoutAwaited(): ParkedAggregate? = when {
  * whose answer was lost.
  */
 @InternalWowApi
-fun ParkedAggregate.rejectedAt(entry: ParkedAggregate, receipt: ReceiptMark?): ParkedAggregate? {
+fun ParkedAggregate.rejectedAt(
+    entry: ParkedAggregate,
+    receipt: ReceiptMark?,
+    displacedOwed: Boolean = true,
+): ParkedAggregate? {
     if (receipt != null && awaited?.receipt?.covers(receipt) == true) {
         return null
     }
@@ -314,7 +319,7 @@ fun ParkedAggregate.rejectedAt(entry: ParkedAggregate, receipt: ReceiptMark?): P
         }
         entry.parkingId == parkingId -> return null
         entry.fromVersion < fromVersion -> {
-            if (isPlacedAs(entry)) displaced = fromVersion
+            displaced = fromVersion.takeIf { displacedOwed && isPlacedAs(entry) }
             placedAs(entry)
         }
         skipOnly -> return null

@@ -78,31 +78,26 @@ internal class ParkedRetryRun(
         val pass = Pass(ref, item, lane)
         val handled = try {
             currentEntry(pass) ?: return null
-            // At every version, the entries stream on from where they are expected, unless an operator accepts a gap.
-            val walk = RetryWalk(pass.parked, source, gaps != null, item.acceptGaps, subscription.name, pass::passes)
+            val walk = pass.walk()
             val stopped = try {
-                var stoppedAt = walk.run(source.retryEntries(pass.parked), pass::step)
+                var stoppedAt = read(pass, walk, pass.parked)
                 // Reads on past the entries of the aggregate held while it ran until it holds none past them (#9782).
                 while (stoppedAt == null && readsOn(ref, item, walk.retried)) {
                     val through = walk.retried?.ordinal
-                    stoppedAt = walk.run(source.retryEntries(pass.readOnFrom()), pass::step)
+                    stoppedAt = read(pass, walk, pass.readOnFrom())
                     if (stoppedAt == null && walk.retried?.ordinal == through) {
-                        return heldUnread(ref, item, pass.named())
+                        if (!source.holdsHistory) return heldUnread(ref, item, pass.named())
+                        stoppedAt = walk.endedEarly()
                     }
                 }
-                stoppedAt = stoppedAt ?: pass.ended()
-                // And past those another worker of the partition held back behind the parking meanwhile (#10760).
-                while (stoppedAt == null && !pass.resolved()) {
-                    stoppedAt = walk.run(source.retryEntries(pass.readOnFrom()), pass::step) ?: pass.ended()
-                }
-                stoppedAt
+                stoppedAt ?: resolve(pass, walk)
             } catch (gone: UnrecoverableException) {
                 sourceGone(pass, gone)
                 return null
             }
             val retried = walk.retried
             if (stopped != null) {
-                handleStopped(pass, stopped, retried)
+                handleStopped(pass, pass.endedAt(stopped), retried)
                 return null
             }
             retried
@@ -121,8 +116,28 @@ internal class ParkedRetryRun(
         return finishResolved(pass, handled)
     }
 
+    /**
+     * One read of [pass]'s entries, from [from] on, through [walk]. Where that stopped: also where the log ended before
+     * an entry the parking held back or covers, or before the one it is parked from.
+     */
+    private suspend fun read(pass: Pass, walk: RetryWalk, from: ParkedAggregate): RetryStopped? =
+        walk.run(source.retryEntries(from), pass::step)
+            ?: walk.endedBefore(pass.heldThrough, pass.covered.maxOrNull() ?: 0)
+
+    /**
+     * Does what comes after the entries [walk] read, then takes [pass]'s parking off, reading on past those another
+     * worker of the partition held back behind it meanwhile (#10760). Where that stopped, null once it is taken off.
+     */
+    private suspend fun resolve(pass: Pass, walk: RetryWalk): RetryStopped? {
+        var stoppedAt = pass.ended()
+        while (stoppedAt == null && !pass.resolved()) {
+            stoppedAt = read(pass, walk, pass.readOnFrom()) ?: pass.ended()
+        }
+        return stoppedAt
+    }
+
     private suspend fun handleStopped(pass: Pass, stopped: RetryStopped, retried: RetryWalk.Retried?) {
-        // Stopped at a gap before any entry, it is a retry made as well: a gap no retry closes exhausts them.
+        // Stopped at a gap with no handler run, it is a retry made as well: a gap no retry closes exhausts them.
         if (stopped.failure is LeaseLostException || !pass.countsUnhandled()) {
             leaseLost(pass)
             return
@@ -153,6 +168,9 @@ internal class ParkedRetryRun(
         /** The ordinal of the parking it started from. */
         var startOrdinal: Long = 0
 
+        /** Whether the entry at [startOrdinal] is to be handled: not a skipped one, parked at since the log lost it. */
+        var startOwed = true
+
         /** What an operator skipped of the aggregate before, which it passes over; null for nothing. */
         var skipped: SkippedRange? = null
 
@@ -161,6 +179,16 @@ internal class ParkedRetryRun(
          * ([me.ahoo.wow.spi.ledger.AwaitedReceipts.coveredVersions]): a skipped range must not pass over them.
          */
         var covered: Set<Int> = emptySet()
+
+        /**
+         * The versions of this log aggregate an operator skipped a parking from
+         * ([me.ahoo.wow.spi.ledger.AwaitedReceipts.skippedVersions]): [skipped] may end before one the log had lost by
+         * then, whose sequence nobody knew. Empty for a topic, as [covered] is.
+         */
+        var skippedVersions: Set<Int> = emptySet()
+
+        /** The sequence the parking held back through before the last read, in the ledger or here; 0 for none. */
+        var heldThrough = 0L
 
         /** The last entry it handled, when that entry ended unrecorded (nothing written to the log). */
         var unrecorded: SourcedEntry? = null
@@ -194,6 +222,9 @@ internal class ParkedRetryRun(
          * none of the entry's retries.
          */
         private val unspent: Long? get() = item.leasedUntil.takeUnless { counted || item.replay }
+
+        /** At every version, the entries stream on from where they are expected, unless an operator accepts a gap. */
+        fun walk() = RetryWalk(parked, source, gaps != null, item.acceptGaps, subscription.name, ::passes, ::owes)
 
         /**
          * Whether the handler may run, asked right before it does ([EntryHandling.handle]). An automatic retry spends
@@ -266,6 +297,7 @@ internal class ParkedRetryRun(
             val left = writes.resolve(named(), revision, subscription.parkedByReceipts(source)) { removed = it }
             if (left != null && left.partition == parked.partition && left.parkingId == parked.parkingId) {
                 revision = left.revision
+                heldThrough = maxOf(heldThrough, left.heldThrough ?: 0L)
                 return false
             }
             standing = left
@@ -273,15 +305,25 @@ internal class ParkedRetryRun(
         }
 
         /**
-         * Whether an operator [skipped] [entry]. Not the entry it is parked from, nor a later version whose rejection
-         * was absorbed into this parking ([covered]): those failed since, and this retry must handle them.
+         * Whether an operator skipped [entry]: in [skippedVersions] (even if a stale owner put its parking back), or in
+         * [skipped] unless it is the owed start ([startOwed]) or absorbed into this parking ([covered]).
          */
         private fun passesSkipped(entry: SourcedEntry): Boolean {
-            val range = skipped ?: return false
+            val version = entry.stream.version
+            if (version in skippedVersions) return true
             val ordinal = source.ordinalOf(entry)
-            if (ordinal == startOrdinal) return false
-            if (source.topic == null && entry.stream.version in covered) return false
-            return range.covers(ordinal, entry.position.sequence)
+            if (startOwed && ordinal == startOrdinal || version in covered) return false
+            return skipped?.covers(ordinal, entry.position.sequence) == true
+        }
+
+        /**
+         * Whether the log's [version] is still to be handled ([passesSkipped]); [sequence] is a duplicate's own or the
+         * lowest a lost version can have after the last sequence read.
+         */
+        fun owes(version: Int, sequence: Long): Boolean {
+            if (version in skippedVersions) return false
+            return startOwed && version.toLong() == startOrdinal || version in covered ||
+                skipped?.covers(version.toLong(), sequence) != true
         }
 
         /** Whether [entry] is passed over: an operator skipped it, or the subscription does not take it. */
@@ -308,19 +350,11 @@ internal class ParkedRetryRun(
                 unrecorded = null
             }
             owing = true
-            val handled = handling.handle(
-                entry,
-                lane,
-                parkedRetry = true,
-                beforeFirstAttempt = ::starts,
-                awaitCommands = awaitsOf(entry),
-            )
-            if (handled.isSuccess) {
-                hops.signal(entry, handled)
-            }
-            if (handled.getOrNull()?.unrecorded == true) {
-                unrecorded = entry
-            }
+            val awaits = awaitsOf(entry)
+            val handled =
+                handling.handle(entry, lane, parkedRetry = true, beforeFirstAttempt = ::starts, awaitCommands = awaits)
+            if (handled.isSuccess) hops.signal(entry, handled)
+            if (handled.getOrNull()?.unrecorded == true) unrecorded = entry
             return handled.exceptionOrNull()
         }
 
@@ -336,6 +370,13 @@ internal class ParkedRetryRun(
             val failure = handling.afterRetry(entry, lane).exceptionOrNull() ?: return null
             return RetryStopped(entry, failure, source.sourcePosition(entry))
         }
+
+        /**
+         * Where the retry that [stopped] parks the aggregate again. At a gap, it first does what comes after the
+         * entries before it ([ended]), which the next retry starts past: where that fails, at the last of them.
+         */
+        suspend fun endedAt(stopped: RetryStopped): RetryStopped =
+            (if (stopped.atGap) ended() else null)?.notPast(stopped) ?: stopped
 
         /**
          * Where it reads on from (#9782): the last entry it read, which the walk passes over as a copy, or once more
@@ -419,14 +460,18 @@ internal class ParkedRetryRun(
         pass.retries = current.retries
         if (named == null && (from !== item.parked || parkedSince(current, item.parked))) pass.parked = current
         pass.startOrdinal = source.ordinalOf(pass.parked)
-        pass.skipped = current.skipped.takeIf { current.partition == pass.parked.partition }
-        pass.covered = current.awaited?.coveredVersions
-            ?.takeIf { source.topic == null && current.partition == pass.parked.partition }
-            .orEmpty()
+        pass.startOwed = !VersionGaps.isSkippedHistoryPark(pass.parked)
+        val here = current.takeIf { it.partition == pass.parked.partition }
+        pass.skipped = here?.skipped
+        val awaited = here?.awaited?.takeIf { source.topic == null }
+        pass.covered = awaited?.coveredVersions.orEmpty()
+        pass.skippedVersions = awaited?.skippedVersions.orEmpty()
         // The ledger entry parks the aggregate meanwhile: its new entries from there on, which the walk reads, are held
         // until the retry reads on to them (#9782).
         val holdFrom = maxOf(source.ordinalOf(current), pass.startOrdinal)
         synchronized(lock) {
+            // What this worker holds back may not have reached the ledger yet ([HeldEntries]).
+            pass.heldThrough = maxOf(here?.heldThrough ?: 0L, parking.heldThrough(ref))
             parking.discard(ref, pass.skipped)
             parking.holding(ref, item.result, holdFrom) { pass.parked }
         }
@@ -465,7 +510,6 @@ internal class ParkedRetryRun(
         stopped: RetryStopped,
         retried: RetryWalk.Retried?,
     ): ParkedAggregate {
-        val from = (stopped.failure as? VersionGapException)?.missing ?: stopped.entry.stream.version
         synchronized(lock) {
             // Copies of the entries handled here that the tail delivers later are skipped.
             retried?.let {
@@ -479,13 +523,13 @@ internal class ParkedRetryRun(
         }
         // Its position is the lowest unhandled offset across a state topic's buffered window (#8230).
         val (reparked, changed) =
-            writes.repark(stopped.entry, stopped.failure, parked.tokenInPartition, from, stopped.position)
+            writes.repark(ref, stopped.failure, parked.tokenInPartition, stopped.from, stopped.position)
         restoreParked(ref, item, reparked)
         item.result.complete(RetryOutcome.PARKED)
         if (item.replay && changed) {
             tellParked(reparked)
         }
-        hops.signal(stopped.entry, Result.failure(stopped.failure))
+        stopped.entry?.let { hops.signal(it, Result.failure(stopped.failure)) }
         return reparked
     }
 
@@ -509,8 +553,9 @@ internal class ParkedRetryRun(
         synchronized(lock) { parking.readsOn(ref, item.result, retried?.ordinal) }
 
     /**
-     * A read on found nothing past what the retry handled, though it held an entry past it: the aggregate stays parked
-     * by [parked], which still parks what was held, and the next retry reads it from there.
+     * A read on of a topic found nothing past what the retry handled, though it held an entry past it: the aggregate
+     * stays parked by [parked], which still parks what was held, and the next retry reads it from there. The log, which
+     * holds every version, ended too early then ([RetryWalk.endedEarly]).
      */
     private fun heldUnread(ref: AggregateRef, item: LaneItem.Retry, parked: ParkedAggregate): Long? {
         logger.warn {

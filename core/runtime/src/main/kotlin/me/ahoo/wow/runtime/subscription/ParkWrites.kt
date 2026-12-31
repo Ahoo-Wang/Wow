@@ -340,33 +340,33 @@ internal class ParkWrites(
     }
 
     /**
-     * Records in the ledger that a retry failed again at [sourced], from where the aggregate is now parked, at
+     * Records in the ledger that a retry of [ref] failed again, from where the aggregate is now parked, at
      * [fromVersion] and, in a topic, [fromPosition], while it still matches [target]; returns the entry that parks the
-     * aggregate now, and whether it is this one, or the one another writer parked it by meanwhile ([standing]).
+     * aggregate now, and whether it is this one, or the one another writer parked it by meanwhile ([standing]). A break
+     * in the log's history gives its reason itself, from versions alone ([LogHistoryGapException.reason]).
      */
     suspend fun repark(
-        sourced: SourcedEntry,
+        ref: AggregateRef,
         failure: Throwable,
         target: ParkingToken,
         fromVersion: Int,
         fromPosition: Long?,
     ): Pair<ParkedAggregate, Boolean> {
-        val stream = sourced.stream
-        val reason = classification.reasonOf(failure)
+        val reason = (failure as? LogHistoryGapException)?.reason ?: classification.reasonOf(failure)
         if (failure is UnreadableScheduleRuleException) {
             logger.warn {
-                "Subscription $subscription keeps ${stream.ref} parked, now from version $fromVersion: " +
+                "Subscription $subscription keeps $ref parked, now from version $fromVersion: " +
                     "the ${failure.part} of schedule ${failure.key} cannot be read on this node."
             }
         } else {
             logger.warn(classification.forLog(failure)) {
-                "Subscription $subscription keeps ${stream.ref} parked, now from version $fromVersion: $reason."
+                "Subscription $subscription keeps $ref parked, now from version $fromVersion: $reason."
             }
         }
         val unrecoverable = isUnrecoverable(failure, classOf(failure))
         val entry = ParkedAggregate.of(
             subscription = subscription,
-            ref = stream.ref,
+            ref = ref,
             partition = partition,
             fromVersion = fromVersion,
             reason = reason,

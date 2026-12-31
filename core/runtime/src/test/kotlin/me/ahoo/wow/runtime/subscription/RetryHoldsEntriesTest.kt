@@ -183,26 +183,37 @@ class RetryHoldsEntriesTest {
         }
 
     @Test
-    fun `#9782 a retry whose read on finds nothing it held leaves the aggregate parked by its ledger entry`(): Unit =
-        runBlocking {
-            // A log whose reads by aggregate leave x3 out, though its tail delivers it.
-            val hiding = object : EventLog by log {
-                override fun readEntries(ref: AggregateRef, fromVersion: Int, toVersion: Int): Flow<LogEntry> =
-                    log.readEntries(ref, fromVersion, toVersion).filter { it.stream.version != 3 }
-            }
-            val runtime = runtime(hiding)
-            val (entered, release) = parked(runtime)
-            failing.set(false)
-            val retrying = async { runtime.retry(NAME, cart("x")) }
-            entered.await()
-            val x3 = appender.append("x")
-            eventually { runtime.positions().single().watermark >= x3 }
-
-            release.complete(Unit)
-            retrying.await().assert().isEqualTo(RetryOutcome.PARKED)
-            ledger.parked(ID, cart("x"))!!.fromVersion.assert().isEqualTo(2)
-            handled.versionsOf("x").assert().containsExactly(1, 2)
+    fun `#9782 a retry whose read on finds nothing it held parks at the version the log left out, and the next retry handles it`():
+        Unit = runBlocking {
+        // A log whose reads by aggregate leave x3 out while hidden, though its tail delivers it.
+        val hiding = AtomicBoolean(true)
+        val hidden = object : EventLog by log {
+            override fun readEntries(ref: AggregateRef, fromVersion: Int, toVersion: Int): Flow<LogEntry> =
+                log.readEntries(ref, fromVersion, toVersion).filter { !hiding.get() || it.stream.version != 3 }
         }
+        val runtime = runtime(hidden)
+        val (entered, release) = parked(runtime)
+        failing.set(false)
+        val retrying = async { runtime.retry(NAME, cart("x")) }
+        entered.await()
+        val x3 = appender.append("x")
+        eventually { runtime.positions().single().watermark >= x3 }
+
+        release.complete(Unit)
+        retrying.await().assert().isEqualTo(RetryOutcome.PARKED)
+        checkNotNull(ledger.parked(ID, cart("x"))).let {
+            it.fromVersion.assert().isEqualTo(3)
+            it.reason.assert()
+                .startsWith(LogHistoryGapException::class.java.name)
+                .contains(LogHistoryGapException.OWED)
+        }
+        handled.versionsOf("x").assert().containsExactly(1, 2)
+
+        hiding.set(false)
+        runtime.retry(NAME, cart("x")).assert().isEqualTo(RetryOutcome.RESOLVED)
+        ledger.parked(ID, cart("x")).assert().isNull()
+        handled.versionsOf("x").assert().containsExactly(1, 2, 3)
+    }
 
     @Test
     fun `#10760 a slow replay of a parking resolved elsewhere holds its aggregate's entries and the partition goes on`():

@@ -224,6 +224,9 @@ internal interface EntrySource {
      */
     val contiguous: Boolean get() = false
 
+    /** Whether [retryEntries] reads the history itself: every version once, in order (the context's log). */
+    val holdsHistory: Boolean get() = false
+
     /**
      * Where [entry] stands among the entries of its aggregate, the order a subscription runs them in: its version,
      * unless the source orders them otherwise (a topic of commands or receipts: by offset). While the aggregate is
@@ -513,6 +516,8 @@ private val BOUNDED_MARGIN: Duration = 200.milliseconds
 /** The context's [log]. */
 internal class LogSource(private val log: EventLog) : EntrySource {
     override val name: String get() = "the log"
+
+    override val holdsHistory: Boolean get() = true
 
     override fun requirePartition(partition: Int) =
         require(partition in 0 until log.partitions) { "The log has ${log.partitions} partitions." }
