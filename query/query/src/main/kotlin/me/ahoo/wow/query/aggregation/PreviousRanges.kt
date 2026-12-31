@@ -360,8 +360,7 @@ private fun FieldPredicate.comparedValues(): List<Any?> = when (this) {
 
 /** The moment [value], a count of [unit] or a date's text, stands for; null when it is none. */
 private fun momentOf(value: Any?, unit: Temporal.Epoch): Instant? {
-    val count = value.integralLong() ?: return value?.let(DateOperands::textOf)
-        ?.let { parseInstant(it) ?: DateOperands.instantOf(it) }
+    val count = value.integralLong() ?: return value?.let(DateOperands::textOf)?.let(::parseInstant)
     return unit.instantOf(count)
 }
 

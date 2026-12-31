@@ -179,7 +179,8 @@ interface QueryGateway {
 
     /**
      * Whether [caller] is authorized to read this model's descriptor ([QueryType.DESCRIBE]): checks the caller's
-     * subject and asks the [ReadAuthorizer], without loading the schema.
+     * subject and asks the [ReadAuthorizer], without loading the schema. A refusal nobody decided, as while the
+     * authorizer is down, is thrown under its code and not answered as `false`.
      */
     suspend fun allowsDescribe(caller: QueryCaller): Boolean = true
 

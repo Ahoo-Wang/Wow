@@ -448,20 +448,18 @@ internal data class PreviousStep(
      * An ISO-8601 instant, offset date-time, local date-time or date moved back as the instant every reader reads it
      * as ([parseInstant]: one without an offset at UTC), so its spellings of one instant move alike (#6390). It keeps
      * the form it came in: an offset date-time its offset, one without an offset its UTC wall clock, and a date stays
-     * a date while the instant it reaches is a midnight at UTC, else becomes that instant's date-time. In a form that only
-     * admission reads ([DateOperands]), it becomes the instant's text at UTC. [bound] is as [shiftValue] has it: a date
-     * compares at its millisecond, and the last moment before a bucket's end is written as admission writes a
-     * millisecond's last, a nanosecond before the next.
+     * a date while the instant it reaches is a midnight at UTC, else becomes that instant's date-time. One with a
+     * lower-case `t` or `z` becomes the instant's text at UTC. [bound] is as [shiftValue] has it: a date compares at
+     * its millisecond, and the last moment before a bucket's end is written as admission writes a millisecond's last,
+     * a nanosecond before the next.
      */
     private fun shiftText(text: String, bound: Bound): String? {
-        // Admission gives a metric's operand in a form read here; a filter that was not admitted may hold another.
-        val instant = parseInstant(text)
-            ?: return DateOperands.instantOf(text)?.let { earlierText(it, bound) }?.toString()
+        val instant = parseInstant(text) ?: return null
         val moved = earlierText(instant, bound) ?: return null
         val time = text.indexOf('T')
         return try {
             when {
-                text.endsWith("Z") && time >= 0 -> moved.toString()
+                text.endsWith('Z', ignoreCase = true) || 't' in text -> moved.toString()
                 time >= 0 && (text.lastIndexOf('+') > time || text.lastIndexOf('-') > time) ->
                     moved.atOffset(OffsetDateTime.parse(text).offset).format(DateTimeFormatter.ISO_OFFSET_DATE_TIME)
                 else -> {

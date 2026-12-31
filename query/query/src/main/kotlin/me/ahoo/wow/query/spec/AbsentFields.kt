@@ -17,6 +17,7 @@ import me.ahoo.wow.api.query.EqualFilter
 import me.ahoo.wow.api.query.FilterExpression
 import me.ahoo.wow.api.query.FilterOperator
 import me.ahoo.wow.api.query.NotEqualFilter
+import me.ahoo.wow.query.resolve.isNullValue
 
 /**
  * Whether this condition matches where its field is absent, as the query language's Presence table states it: a
@@ -45,8 +46,8 @@ internal fun FilterExpression.matchesAbsentField(): Boolean? = when (operator) {
     FilterOperator.DELETION,
     -> null
 
-    FilterOperator.EQ -> (this as EqualFilter).value == null
-    FilterOperator.NE -> (this as NotEqualFilter).value != null
+    FilterOperator.EQ -> (this as EqualFilter).value.isNullValue
+    FilterOperator.NE -> !(this as NotEqualFilter).value.isNullValue
 
     FilterOperator.NOT_IN,
     FilterOperator.IS_NULL,

@@ -385,10 +385,67 @@ class DatasetAccessSourcesBoundaryTest {
             ).assert().isEqualTo("o" to MatchAllFilter)
         }
 
+    @Test
+    fun `a masked source nobody could decide on refuses the query, and is emptied only by a decision`() = runTest {
+        val masked = orders(DatasetAccessSourceRole.LEFT, DatasetJoinAccessMode.MASK_COLUMNS)
+        val context = contextOf(schemaOf(datasetOf(listOf(masked))))
+        listOf(callerOf(), QueryCaller.of(Caller.ofService("bi", "t-1"))).forEach { caller ->
+            listOf(
+                FrameworkCodes.AUTH_UNAVAILABLE,
+                FrameworkCodes.PEER_UNAVAILABLE,
+                FrameworkCodes.REQUEST_RATE_LIMITED,
+                "wow.auth.of-a-newer-node",
+            ).forEach { code ->
+                assertThrows<ReadDeniedException>(code) {
+                    AccessQueryPolicy(ownDepartment, readAuthorizer = refusing(orderType, code))
+                        .evaluate(caller, context)
+                }.errorCode.assert().isEqualTo(code)
+            }
+            listOf(
+                FrameworkCodes.AUTH_FORBIDDEN,
+                FrameworkCodes.AUTH_UNAUTHENTICATED,
+                "shop.clerks-only",
+            ).forEach { code ->
+                DatasetAccess.sourcePredicateOf(
+                    AccessQueryPolicy(ownDepartment, readAuthorizer = refusing(orderType, code))
+                        .evaluate(caller, context),
+                ).assert().describedAs(code).isEqualTo("o" to MatchNoneFilter)
+            }
+        }
+    }
+
+    @Test
+    fun `a masked source another service's answer decides is emptied by a decision alone, whatever it says of it`() =
+        runTest {
+            val masked = customerSource(DatasetAccessSourceRole.LEFT, DatasetJoinAccessMode.MASK_COLUMNS, rule = null)
+            val context = contextOf(schemaOf(datasetOf(listOf(masked))))
+            suspend fun answered(code: String): FilterExpression {
+                val denied = SourceAccessDecision(
+                    authorized = false,
+                    predicate = AccessPredicate.Denied,
+                    denyCode = code,
+                    undecided = false,
+                )
+                return AccessQueryPolicy(AccessPolicies.NONE, DatasetAccessSourceResolver { _, _, _ -> denied })
+                    .evaluate(callerOf(), context)
+            }
+            listOf(
+                FrameworkCodes.PEER_UNAVAILABLE,
+                FrameworkCodes.REQUEST_RATE_LIMITED,
+                "wow.auth.of-a-newer-node",
+            ).forEach { code ->
+                assertThrows<ReadDeniedException>(code) { answered(code) }.errorCode.assert().isEqualTo(code)
+            }
+            listOf(FrameworkCodes.AUTH_FORBIDDEN, "crm.clerks-only").forEach { code ->
+                DatasetAccess.sourcePredicateOf(answered(code)).assert().describedAs(code)
+                    .isEqualTo("c" to MatchNoneFilter)
+            }
+        }
+
     private fun customerSource(
         role: DatasetAccessSourceRole,
         mode: DatasetJoinAccessMode,
-        rule: AccessRule,
+        rule: AccessRule?,
     ) = QueryDatasetAccessSource.of(
         alias = "c",
         aggregate = customerType,

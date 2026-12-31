@@ -36,6 +36,7 @@ import java.time.OffsetDateTime
 import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
 import java.time.format.DateTimeFormatterBuilder
+import java.time.format.ResolverStyle
 import java.time.temporal.ChronoUnit
 
 /**
@@ -43,7 +44,8 @@ import java.time.temporal.ChronoUnit
  * query language reads them, the same on every backend that compares dates:
  * - **The forms** ([instantOf]): a date-time with its offset, RFC 3339 (`2026-10-13T08:00:00Z`,
  *   `2026-10-13T16:00:00+08:00`, lower-case `t` and `z` too), or a date alone (`2026-10-13`), its day's first instant
- *   at UTC. Any other text, a time with no offset, epoch milliseconds as text, `2026-10`, is refused at admission.
+ *   at UTC. Any other text, a time with no offset, epoch milliseconds as text, `2026-10`, a day its month does not have
+ *   (`2026-02-30`), is refused at admission.
  * - **The precision** ([lower]): a comparison holds at the operand's millisecond, so a stored instant and an operand
  *   within one millisecond are equal. Each comparison is rewritten as a range on the raw value, from the millisecond's
  *   first instant to its last, so that no backend wraps its column in a function: `eq X` is one `between` from
@@ -53,17 +55,35 @@ import java.time.temporal.ChronoUnit
  *   each element to its canonical UTC millisecond text (`floor`).
  */
 internal object DateOperands {
+    /** Strict, as [DateTimeFormatter.ISO_LOCAL_DATE] is itself: a builder's style reads `02-30` as its month's last day. */
     private val DATE_TIME: DateTimeFormatter = DateTimeFormatterBuilder()
         .parseCaseInsensitive()
         .append(DateTimeFormatter.ISO_OFFSET_DATE_TIME)
         .toFormatter()
+        .withResolverStyle(ResolverStyle.STRICT)
+
+    /** [DATE_TIME] that reads `24:00` too, but any day of a month up to 31: only for a day read apart ([endOfDay]). */
+    private val END_OF_DAY: DateTimeFormatter = DATE_TIME.withResolverStyle(ResolverStyle.SMART)
 
     /** The instant [text] names in one of the forms, or null when it is in none. */
     fun instantOf(text: String): Instant? = try {
         OffsetDateTime.parse(text, DATE_TIME).toInstant()
     } catch (_: DateTimeException) {
-        try {
-            LocalDate.parse(text, DateTimeFormatter.ISO_LOCAL_DATE).atStartOfDay(ZoneOffset.UTC).toInstant()
+        dayOf(text)?.atStartOfDay(ZoneOffset.UTC)?.toInstant() ?: endOfDay(text)
+    }
+
+    private fun dayOf(text: String): LocalDate? = try {
+        LocalDate.parse(text, DateTimeFormatter.ISO_LOCAL_DATE)
+    } catch (_: DateTimeException) {
+        null
+    }
+
+    /** The end of a day, `2026-10-12T24:00:00Z`, which is the next day's first instant: a strict reading has none. */
+    private fun endOfDay(text: String): Instant? {
+        val time = text.indexOf("T24:00", ignoreCase = true)
+        if (time < 0 || dayOf(text.substring(0, time)) == null) return null
+        return try {
+            OffsetDateTime.parse(text, END_OF_DAY).toInstant()
         } catch (_: DateTimeException) {
             null
         }

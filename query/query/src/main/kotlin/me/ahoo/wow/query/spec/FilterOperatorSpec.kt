@@ -35,6 +35,7 @@ import me.ahoo.wow.api.query.SearchFilter
 import me.ahoo.wow.api.query.SearchMode
 import me.ahoo.wow.api.query.StartsWithFilter
 import me.ahoo.wow.api.query.StringComparison
+import me.ahoo.wow.query.resolve.isNullValue
 import me.ahoo.wow.query.schema.QueryCapability
 
 /** What a filter operator applies to. */
@@ -417,10 +418,13 @@ class FilterOperatorSpec private constructor(
             loweredCapabilities = loweredCapabilities,
         )
 
-        /** `EQ` / `NE` of `null` ask whether the field is absent or present: `IS_NULL` / `IS_NOT_NULL`. */
+        /**
+         * `EQ` / `NE` of `null` ask whether the field is absent or present: `IS_NULL` / `IS_NOT_NULL`. A JSON null in a
+         * tree is the same `null` ([isNullValue]), in what it lowers to as in its capability and its cost.
+         */
         private fun lowerNullEquality(node: FilterExpression): FilterExpression = when (node) {
-            is EqualFilter -> if (node.value == null) IsNullFilter(node.field) else node
-            is NotEqualFilter -> if (node.value == null) IsNotNullFilter(node.field) else node
+            is EqualFilter -> if (node.value.isNullValue) IsNullFilter(node.field) else node
+            is NotEqualFilter -> if (node.value.isNullValue) IsNotNullFilter(node.field) else node
             else -> error("Unexpected equality filter [${node.operator}].")
         }
 
@@ -431,7 +435,7 @@ class FilterOperatorSpec private constructor(
                 is NotEqualFilter -> node.value
                 else -> error("Unexpected equality filter [${node.operator}].")
             }
-            return if (value == null) QueryCapability.PRESENCE else QueryCapability.EXACT_MATCH
+            return if (value.isNullValue) QueryCapability.PRESENCE else QueryCapability.EXACT_MATCH
         }
 
         /**
@@ -439,7 +443,7 @@ class FilterOperatorSpec private constructor(
          * refuses it too, judged on the query as submitted.
          */
         private fun equalityCost(node: FilterExpression): OperatorCost =
-            if ((node as EqualFilter).value == null) OperatorCost.EXPENSIVE else OperatorCost.NORMAL
+            if ((node as EqualFilter).value.isNullValue) OperatorCost.EXPENSIVE else OperatorCost.NORMAL
 
         private fun startsWithCost(node: FilterExpression): OperatorCost {
             node as StartsWithFilter

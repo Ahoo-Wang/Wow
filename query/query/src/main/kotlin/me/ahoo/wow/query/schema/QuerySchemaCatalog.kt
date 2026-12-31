@@ -21,6 +21,7 @@ import me.ahoo.wow.query.dataset.QueryDatasetListener
 import me.ahoo.wow.query.dataset.QueryDatasets
 import me.ahoo.wow.query.memory.InMemoryQueryStorageAdapter
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicLong
 
 /**
  * Where the [QuerySchemaCatalog] finds the storage of a read model: the [QueryStorageAdapter] of the query
@@ -72,9 +73,17 @@ class QuerySchemaCatalog(
     private val providers = ConcurrentHashMap<QueryModelRef, QueryModelSchemaProvider>()
     private val policyProviders = ConcurrentHashMap<AggregateType, QueryModelSchemaProvider>()
 
-    init {
-        datasets.all.forEach { requireDatasetName(it.name) }
-        if (datasets !== QueryDatasets.NONE) {
+    /** How many changes of [datasets] this Catalog followed: another count means that they changed. */
+    private val generation = AtomicLong()
+
+    /** Ends this Catalog's following of [datasets] when closed: for one whose engine could not be built. */
+    internal val following: AutoCloseable = if (datasets === QueryDatasets.NONE) AutoCloseable {} else follow()
+
+    private fun follow(): AutoCloseable =
+        // Under the lock every change commits in: a dataset that joined between the check of the names and the
+        // listener would be checked by neither, and could take an aggregate's name.
+        synchronized(datasets) {
+            datasets.all.forEach { requireDatasetName(it.name) }
             datasets.listen(
                 object : QueryDatasetListener {
                     override fun validate(change: QueryDatasetChange) {
@@ -83,12 +92,12 @@ class QuerySchemaCatalog(
 
                     // Also on an addition: a reader may have asked for the name before it was served.
                     override fun apply(change: QueryDatasetChange) {
+                        generation.incrementAndGet()
                         providers.remove(QueryModelRef.Dataset(change.dataset.name))
                     }
                 },
             )
         }
-    }
 
     private fun requireDatasetName(name: DatasetName) {
         require((name.context to name.name) !in aggregateNames) {
@@ -96,9 +105,25 @@ class QuerySchemaCatalog(
         }
     }
 
-    /** The schema provider of [ref], compiled once and shared by every reader. */
-    fun provider(ref: QueryModelRef): QueryModelSchemaProvider =
-        providers.computeIfAbsent(ref, ::create)
+    /**
+     * The schema provider of [ref], compiled once and shared by every reader. No lock is held while it is created: its
+     * storage is a host's code to locate, which may wait for another thread's change of [datasets]. One of a dataset
+     * created while they changed is dropped and created again, so none is kept of a dataset as it was.
+     */
+    fun provider(ref: QueryModelRef): QueryModelSchemaProvider {
+        if (ref !is QueryModelRef.Dataset || datasets === QueryDatasets.NONE) {
+            return providers[ref] ?: create(ref).let { providers.putIfAbsent(ref, it) ?: it }
+        }
+        var provider: QueryModelSchemaProvider? = providers[ref]
+        while (provider == null) {
+            val seen = synchronized(datasets) { generation.get() }
+            val created = create(ref)
+            provider = synchronized(datasets) {
+                if (generation.get() == seen) providers.putIfAbsent(ref, created) ?: created else providers[ref]
+            }
+        }
+        return provider
+    }
 
     /**
      * The snapshot schema [aggregateType]'s query policies are evaluated against when no backend serves its snapshot

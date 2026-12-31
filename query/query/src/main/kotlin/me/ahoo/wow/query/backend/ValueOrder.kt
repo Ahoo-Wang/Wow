@@ -14,14 +14,14 @@
 package me.ahoo.wow.query.backend
 
 import me.ahoo.wow.api.annotation.InternalWowApi
+import me.ahoo.wow.query.resolve.DateOperands
 import me.ahoo.wow.query.schema.Temporal
 import tools.jackson.databind.JsonNode
 import tools.jackson.databind.node.JsonNodeFactory
 import java.math.BigDecimal
+import java.math.MathContext
 import java.time.Instant
-import java.time.LocalDate
 import java.time.LocalDateTime
-import java.time.OffsetDateTime
 import java.time.ZoneOffset
 import java.time.format.DateTimeParseException
 
@@ -36,6 +36,45 @@ import java.time.format.DateTimeParseException
 
 /** This number's exact value. */
 internal fun JsonNode.decimal(): BigDecimal = if (isIntegralNumber) BigDecimal(bigIntegerValue()) else decimalValue()
+
+/**
+ * This number's nearest double: an infinity of its sign when it is beyond a double's range, where [JsonNode.doubleValue]
+ * throws instead. A caller that computes with it refuses or leaves out what is not finite.
+ */
+internal fun JsonNode.nearestDouble(): Double = when {
+    isBigDecimal -> decimalValue().toDouble()
+    isBigInteger -> bigIntegerValue().toDouble()
+    else -> doubleValue()
+}
+
+/** This number as the double a computed value reads it as; `null` when it is beyond a double's range or non-finite. */
+internal fun JsonNode.computedOrNull(): Double? =
+    if (isNumber) nearestDouble().takeIf(Double::isFinite) else null
+
+/**
+ * The exact sum of [values], all finite, whatever their order: its nearest double is an infinity only when the sum
+ * itself is beyond a double's range, never for a step on the way to it.
+ */
+internal fun exactSum(values: List<Double>): BigDecimal =
+    values.fold(BigDecimal.ZERO) { acc, value -> acc.add(BigDecimal(value)) }
+
+/**
+ * The mean of [count] values whose exact sum this is ([exactSum]): the double nearest the exact quotient, the even one
+ * of two as near. It is rounded once: a quotient cut to some digits first may cross the middle of two doubles, so that
+ * one only finds the two the mean lies between.
+ */
+internal fun BigDecimal.meanOf(count: Int): Double {
+    val magnitude = abs()
+    val divisor = BigDecimal.valueOf(count.toLong())
+    val near = magnitude.divide(divisor, MathContext.DECIMAL128).toDouble().coerceAtMost(Double.MAX_VALUE)
+    val lower = if (magnitude < BigDecimal(near).multiply(divisor)) Math.nextDown(near) else near
+    // Above the greatest double it is where a double's range ends: from there on the nearest is an infinity.
+    val middle = BigDecimal(lower).add(BigDecimal(Math.ulp(lower)).divide(BigDecimal.valueOf(2)))
+    val order = magnitude.compareTo(middle.multiply(divisor))
+    val isLower = order < 0 || (order == 0 && (lower.toRawBits() and 1L) == 0L)
+    val nearest = if (isLower) lower else Math.nextUp(lower)
+    return if (signum() < 0 && nearest > 0.0) -nearest else nearest
+}
 
 /** The order of two values of one kind (numbers, strings, booleans), or `null` when they do not compare. */
 internal fun compareScalars(left: JsonNode, right: JsonNode): Int? = when {
@@ -183,17 +222,16 @@ internal fun JsonNode.orderKey(temporal: Temporal?): JsonNode {
 /**
  * An ISO-8601 instant, offset date-time, local date-time (at UTC) or date (its start, at UTC): how the core reads a
  * date string ([Temporal.Date]), and how a backend that sends a date operand as its instant reads it, so the two never
- * read one text as different instants. An epoch number is read by its field's unit instead
- * ([me.ahoo.wow.query.schema.Temporal.Epoch]).
+ * read one text as different instants. It reads every form admission does ([DateOperands.instantOf]), lower-case `t`
+ * and `z` among them. An epoch number is read by its field's unit instead ([me.ahoo.wow.query.schema.Temporal.Epoch]).
  */
 @InternalWowApi
-fun parseInstant(text: String): Instant? = try {
-    when {
-        text.endsWith("Z") && 'T' in text -> Instant.parse(text)
-        'T' in text && (text.lastIndexOf('+') > text.indexOf('T') || text.lastIndexOf('-') > text.indexOf('T')) ->
-            OffsetDateTime.parse(text).toInstant()
-        'T' in text -> LocalDateTime.parse(text).toInstant(ZoneOffset.UTC)
-        else -> LocalDate.parse(text).atStartOfDay().toInstant(ZoneOffset.UTC)
+fun parseInstant(text: String): Instant? = DateOperands.instantOf(text) ?: try {
+    // Only an instant reads a leap second.
+    if (text.endsWith('Z', ignoreCase = true)) {
+        Instant.parse(text)
+    } else {
+        LocalDateTime.parse(text.uppercase()).toInstant(ZoneOffset.UTC)
     }
 } catch (_: DateTimeParseException) {
     null

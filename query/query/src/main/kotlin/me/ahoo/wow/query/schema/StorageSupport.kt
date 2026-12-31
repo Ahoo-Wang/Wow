@@ -205,7 +205,9 @@ class StorageSupport @InternalWowApi constructor(
      * without a window) whose value exceeds the finite range of a double is omitted as "no value" rather than refusing
      * the query (`wow.query.out-of-range`). `false` by default so a storage that omits must state it. Arithmetic over a
      * window overflowing turns non-finite values into `null` on every backend (a bare `TOTAL` or `RUNNING` `SUM`
-     * leaving double range fails the query).
+     * leaving double range fails the query). It is about computed *results* that overflow a double's range: a stored
+     * number already beyond a double's range is refused by an expression that reads it, rather than silently dropping
+     * its record.
      */
     val omitsComputedOverflow: Boolean = false,
 ) {

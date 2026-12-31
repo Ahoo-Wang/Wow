@@ -17,6 +17,7 @@ import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.api.annotation.WowSpi
 import me.ahoo.wow.api.caller.Caller
 import me.ahoo.wow.api.query.AggregationQuery
+import me.ahoo.wow.api.query.CountQuery
 import me.ahoo.wow.api.query.FilterExpression
 import me.ahoo.wow.api.query.MatchAllFilter
 import me.ahoo.wow.api.query.RewritableFilter
@@ -83,6 +84,10 @@ internal object DatasetPolicyEnforcement {
         @Volatile
         var kAnonymity: KAnonymityPlan? = null
 
+        /** The limit of a count as the query filters left it, before it was raised to the minimum; `null` for none. */
+        @Volatile
+        var countLimit: Int? = null
+
         suspend fun decide(caller: Caller, action: ReadAction) {
             val decided = evaluate(resolver, dataset, caller, action)
             val resolved = viewOf(dataset, decided, definition)
@@ -129,18 +134,47 @@ internal object DatasetPolicyEnforcement {
         verdict
     }
 
-    /** Filter registered on a dataset gateway to rewrite an aggregation for the [Operation]'s `minGroupCount`. */
+    /**
+     * Filter registered on a dataset gateway to rewrite an aggregation for the [Operation]'s `minGroupCount`: it counts
+     * what each of its groups holds.
+     */
     internal val K_ANONYMITY_FILTER: QueryFilter = object : QueryFilter {
         override val order: Int = Int.MIN_VALUE
 
         @Suppress("UNCHECKED_CAST")
         override suspend fun <Q : RewritableFilter<Q>> prepare(context: QueryContext<Q>): Q {
-            val query = context.query as? AggregationQuery ?: return context.query
             val operation = coroutineContext[Operation] ?: return context.query
+            val query: Any = context.query
+            if (query !is AggregationQuery) return context.query
             val plan = enforceKAnonymity(query, operation.decision.minGroupCount, context.schema::mayBeEmpty)
             operation.kAnonymity = plan
             return plan.query as Q
         }
+    }
+
+    /**
+     * Filter registered on a dataset gateway after every other one, whose limit would else hide a count the
+     * [Operation]'s `minGroupCount` lets through: a count limited below the minimum counts up to it, and its gateway
+     * then cuts it to the limit it came with ([Operation.countLimit]). One count is so judged by one decision and
+     * audited once.
+     */
+    internal val COUNT_MINIMUM_FILTER: QueryFilter = object : QueryFilter {
+        override val order: Int = Int.MAX_VALUE
+
+        @Suppress("UNCHECKED_CAST")
+        override suspend fun <Q : RewritableFilter<Q>> prepare(context: QueryContext<Q>): Q {
+            val operation = coroutineContext[Operation] ?: return context.query
+            val query: Any = context.query
+            if (query !is CountQuery) return context.query
+            operation.countLimit = query.limit
+            return query.upTo(operation.decision.minimumCount) as Q
+        }
+    }
+
+    /** This count, its limit raised to [minimum] when it is below it; as it is without a limit or a minimum. */
+    private fun CountQuery.upTo(minimum: Int?): CountQuery {
+        val asked = limit
+        return if (minimum == null || asked == null || asked >= minimum) this else CountQuery(filter, minimum)
     }
 
     /** Policy registered on a dataset gateway to inject the active Layer 3 row filter as a trusted AND conjunct. */

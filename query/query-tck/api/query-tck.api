@@ -106,6 +106,13 @@ public abstract class me/ahoo/wow/query/tck/DatasetAggregationCases : me/ahoo/wo
 	public final fun windows read every group before HAVING, alike in the storage and in the core ()V
 }
 
+public abstract class me/ahoo/wow/query/tck/DatasetBoundarySpec : me/ahoo/wow/query/tck/DatasetQueryFixtures {
+	public fun <init> ()V
+	public final fun a dataset backend answers each query boundary as every other ()Ljava/util/List;
+	protected fun dateValue (Ljava/lang/String;)Ljava/lang/Object;
+	protected fun stores (Ljava/math/BigDecimal;)Z
+}
+
 public final class me/ahoo/wow/query/tck/DatasetColumn {
 	public static final field Companion Lme/ahoo/wow/query/tck/DatasetColumn$Companion;
 	public fun equals (Ljava/lang/Object;)Z
@@ -282,6 +289,12 @@ public abstract class me/ahoo/wow/query/tck/EventAnalyticsCases : me/ahoo/wow/qu
 	public final fun streams grouped and ordered by a metric of text come in the order a list gives the text, by code point ()V
 }
 
+public abstract class me/ahoo/wow/query/tck/EventBoundarySpec : me/ahoo/wow/query/tck/EventQueryFixtures {
+	public fun <init> ()V
+	public final fun an events backend answers each query boundary as every other ()Ljava/util/List;
+	protected fun getBoundaryDivergences ()Ljava/util/Set;
+}
+
 public abstract class me/ahoo/wow/query/tck/EventMatrixCases : me/ahoo/wow/query/tck/EventAnalyticsCases {
 	public final fun matrix - ANY, FIRST and LAST answer a tie across tenants by the aggregate id first ()V
 	public final fun matrix - a path below a free object takes no comparison, group or presence ()V
@@ -394,6 +407,34 @@ public final class me/ahoo/wow/query/tck/QueryBackendSpec$Companion {
 	public final fun getPROBE_FIELDS ()Ljava/util/Map;
 	public final fun getT0 ()J
 	public final fun probeId (Lme/ahoo/wow/query/tck/SemanticProbe;)Ljava/lang/String;
+}
+
+public final class me/ahoo/wow/query/tck/QueryBoundaries {
+	public static final field ALL_NULL_GROUP Ljava/lang/String;
+	public static final field DATE_EQUAL_INSTANTS Ljava/lang/String;
+	public static final field DERIVED_BEYOND_DOUBLE Ljava/lang/String;
+	public static final field EMPTY_SUMMARY Ljava/lang/String;
+	public static final field FILTERED_EMPTY Ljava/lang/String;
+	public static final field INSTANCE Lme/ahoo/wow/query/tck/QueryBoundaries;
+	public static final field NULL_COUNT Ljava/lang/String;
+	public static final field NULL_EVENT_BODY Ljava/lang/String;
+	public static final field NULL_PRESENCE_ONLY_FIELD Ljava/lang/String;
+	public static final field PERCENTILE_RANK Ljava/lang/String;
+	public static final field SUM_BEYOND_DOUBLE Ljava/lang/String;
+	public static final field WIDE_DECIMAL Ljava/lang/String;
+	public static final field WIDE_INTEGER Ljava/lang/String;
+	public static final field WINDOW_SHARE_OVERFLOW Ljava/lang/String;
+	public final fun getCASES ()Ljava/util/List;
+	public final fun of (Lme/ahoo/wow/query/schema/QueryModel;)Ljava/util/List;
+}
+
+public final class me/ahoo/wow/query/tck/QueryBoundary {
+	public final fun getId ()Ljava/lang/String;
+	public final fun getModels ()Ljava/util/Set;
+	public final fun getRule ()Ljava/lang/String;
+	public final fun getValues ()Ljava/util/List;
+	public final fun recordId (I)Ljava/lang/String;
+	public fun toString ()Ljava/lang/String;
 }
 
 public final class me/ahoo/wow/query/tck/QueryCapabilitiesKt {
@@ -548,6 +589,12 @@ public abstract class me/ahoo/wow/query/tck/SnapshotAggregationCases : me/ahoo/w
 }
 
 public final class me/ahoo/wow/query/tck/SnapshotAggregationCases$Companion {
+}
+
+public abstract class me/ahoo/wow/query/tck/SnapshotBoundarySpec : me/ahoo/wow/query/tck/SnapshotQueryFixtures {
+	public fun <init> ()V
+	public final fun a snapshot backend answers each query boundary as every other ()Ljava/util/List;
+	protected fun stores (Ljava/math/BigDecimal;)Z
 }
 
 public abstract class me/ahoo/wow/query/tck/SnapshotDateBucketCases : me/ahoo/wow/query/tck/SnapshotAggregationCases {

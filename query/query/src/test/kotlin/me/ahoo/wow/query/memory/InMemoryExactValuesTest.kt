@@ -29,7 +29,9 @@ import me.ahoo.wow.query.admission.QueryAdmission
 import me.ahoo.wow.query.backend.PageWindow
 import me.ahoo.wow.query.backend.QueryBackendStorages
 import me.ahoo.wow.query.backend.aggregate
+import me.ahoo.wow.query.backend.cursor
 import me.ahoo.wow.query.backend.orderOf
+import me.ahoo.wow.query.backend.valueKey
 import me.ahoo.wow.query.dataset.QueryDataset
 import me.ahoo.wow.query.dataset.QueryDatasets
 import me.ahoo.wow.query.schema.QueryModelCompiler
@@ -227,4 +229,118 @@ class InMemoryExactValuesTest {
         ).toList()
         rows.single().path("year").longValue().assert().isEqualTo(Instant.parse("2500-01-01T00:00:00Z").toEpochMilli())
     }
+
+    @Test
+    fun `cursor and stream reject duplicate positions whose date instants match in different spellings`(): Unit =
+        runBlocking {
+            val (schema, backend) = target(
+                listOf(
+                    row("dup") { put("at", "2026-01-01T00:00:00Z") },
+                    row("dup") { put("at", "2026-01-01T01:00:00+01:00") },
+                ),
+            )
+            val sort = listOf(Sort(QueryField("at"), Sort.Direction.ASC))
+            val cursor = QueryAdmission.Trusted.cursor(CursorQuery(MatchAllFilter, sort = sort, size = 1), schema)
+            val error = org.junit.jupiter.api.assertThrows<me.ahoo.wow.query.error.QueryExecutionException> {
+                backend.cursor(cursor)
+            }
+            error.message.assert().contains("share one cursor position")
+        }
+
+    @Test
+    fun `a date in lower case is the instant its upper case is, in an order, a position and an identity`(): Unit =
+        runBlocking {
+            val spellings = listOf("2026-01-01t00:00:00z", "2026-01-01T00:00:00Z", "2026-01-01T01:00:00+01:00")
+            val texts = spellings.map(nodes::stringNode)
+            texts.forEach { left -> texts.forEach { orderOf(left, it, Temporal.Date).assert().isZero() } }
+            texts.map { it.valueKey(Temporal.Date) }.distinct().assert().hasSize(1)
+
+            // Three records of one instant: one position each, told apart by their identity alone.
+            val byDate = listOf(Sort(QueryField("at"), Sort.Direction.ASC))
+            val sameInstant = spellings.mapIndexed { index, at -> row("r$index") { put("at", at) } }
+            val later = row("later") { put("at", "2026-01-02t00:00:00z") }
+            val (schema, backend) = target(listOf(later) + sameInstant)
+            val whole = QueryAdmission.Trusted.cursor(CursorQuery(MatchAllFilter, sort = byDate, size = 10), schema)
+            backend.page(whole, PageWindow.Keyset(null, 10)).positions!!.map { it.values.first() }.assert()
+                .containsExactly(
+                    "2026-01-01T00:00:00Z",
+                    "2026-01-01T00:00:00Z",
+                    "2026-01-01T00:00:00Z",
+                    "2026-01-02T00:00:00Z",
+                )
+            val seen = mutableListOf<String>()
+            var after: String? = null
+            do {
+                val query = CursorQuery(MatchAllFilter, sort = byDate, size = 1, cursor = after)
+                val page = backend.cursor(QueryAdmission.Trusted.cursor(query, schema))
+                seen += page.list.map { it.path("id").stringValue() }
+                after = page.nextCursor
+            } while (after != null && seen.size < 10)
+            seen.assert().containsExactly("r0", "r1", "r2", "later")
+
+            // Two of one identity are one position twice, however each is written.
+            listOf(spellings[1], spellings[2]).forEach { other ->
+                val rows = listOf(spellings[0], other).map { at -> row("dup") { put("at", at) } }
+                val (dupSchema, dupBackend) = target(rows)
+                val repeated = QueryAdmission.Trusted
+                    .cursor(CursorQuery(MatchAllFilter, sort = byDate, size = 1), dupSchema)
+                org.junit.jupiter.api.assertThrows<me.ahoo.wow.query.error.QueryExecutionException>(other) {
+                    dupBackend.cursor(repeated)
+                }.message.assert().contains("share one cursor position")
+            }
+        }
+
+    @Test
+    fun `date-typed dataset identity tie-breaks by instant consistently across list, cursor, and aggregation`(): Unit =
+        runBlocking {
+            val rows = listOf(
+                nodes.objectNode()
+                    .put("id", "2026-01-01T02:00:00+02:00")
+                    .put("tenant", "t")
+                    .put("grp", "g")
+                    .put("v", "early"),
+                nodes.objectNode()
+                    .put("id", "2026-01-01T01:00:00Z")
+                    .put("tenant", "t")
+                    .put("grp", "g")
+                    .put("v", "late"),
+            )
+            val dataset = QueryDataset.of(DatasetName.of("memory", "date_id")) {
+                tenant("tenant")
+                identity("id")
+                storage(storage.put("date_id", rows))
+                field("id") {
+                    types(QueryValueType.STRING)
+                    semantic(Temporal.Date)
+                }
+                field("tenant") { types(QueryValueType.STRING) }
+                field("grp") { types(QueryValueType.STRING) }
+                field("v") { types(QueryValueType.STRING) }
+            }
+            val datasets = QueryDatasets(listOf(dataset))
+            val catalog = QuerySchemaCatalog(
+                storages = QueryBackendStorages(datasetBindings = storage, datasets = datasets),
+                compiler = QueryModelCompiler.of(datasets = datasets),
+                datasets = datasets,
+            )
+            val schema = catalog.schema(QueryModelRef.Dataset(dataset.name))
+            val backend = checkNotNull(storage.binding(dataset)).backend as InMemoryQueryBackend
+            val byGrp = listOf(Sort(QueryField("grp"), Sort.Direction.ASC))
+            val listed = backend.stream(QueryAdmission.Trusted.list(ListQuery(MatchAllFilter, sort = byGrp), schema))
+                .toList().map { it.path("v").stringValue() }
+            val cursored = backend.cursor(
+                QueryAdmission.Trusted.cursor(CursorQuery(MatchAllFilter, sort = byGrp, size = 10), schema),
+            ).list.map { it.path("v").stringValue() }
+            listed.assert().containsExactly("early", "late")
+            cursored.assert().containsExactly("early", "late")
+            val agg = backend.aggregate(
+                QueryAdmission.Trusted.aggregate(
+                    AggregationQuery(
+                        metrics = listOf(AggregationMetric.Any(QueryField("v"), "picked")),
+                    ),
+                    schema,
+                ),
+            ).toList().single()
+            agg.path("picked").stringValue().assert().isEqualTo("early")
+        }
 }

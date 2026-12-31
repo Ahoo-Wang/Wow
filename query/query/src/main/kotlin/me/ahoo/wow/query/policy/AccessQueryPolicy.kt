@@ -68,6 +68,10 @@ data class SourceAccessDecision(
     init {
         require(!(authorized && undecided)) { "An undecided access is not authorized." }
     }
+
+    /** Whether nobody decided a refusal: it says so, or its code does ([isUndecided]) where its resolver does not. */
+    internal val nobodyDecided: Boolean
+        get() = undecided || isUndecided(denyCode)
 }
 
 /**
@@ -250,7 +254,7 @@ class AccessQueryPolicy @JvmOverloads constructor(
         access.requireReadable(source.aggregate)
         val authorization = readAuthorizer.authorize(acting, readOf(source.aggregate, caller, operation))
         if (authorization !is Authorization.Denied) return MatchAllFilter
-        val undecided = authorization.code == FrameworkCodes.AUTH_UNAVAILABLE
+        val undecided = isUndecided(authorization.code)
         val masks = source.role == DatasetAccessSourceRole.LEFT &&
             source.mode == DatasetJoinAccessMode.MASK_COLUMNS
         if (masks && !undecided) return MatchNoneFilter
@@ -344,9 +348,10 @@ class AccessQueryPolicy @JvmOverloads constructor(
     /**
      * Evaluates every governed source of a wide-table [dataset]: skips `REFERENCE_ONLY`, resolves local policy ->
      * Layer 1 declarative IR -> [sourceResolver] (fail-closed), throws [ReadDeniedException] on `PRIMARY`/`INNER`/
-     * `RESTRICT` denial and on any [undecided][SourceAccessDecision.undecided] source, and masks to `MatchNoneFilter` on
-     * `LEFT + MASK_COLUMNS` denial. An aggregate of its tenant records no owner, so a comparison of one, its absence
-     * included, matches nothing on such a source, as on the node that hosts it ([AccessPolicies.declares]).
+     * `RESTRICT` denial and on any source [nobody decided][SourceAccessDecision.nobodyDecided], and masks to
+     * `MatchNoneFilter` on `LEFT + MASK_COLUMNS` denial. An aggregate of its tenant records no owner, so a comparison
+     * of one, its absence included, matches nothing on such a source, as on the node that hosts it
+     * ([AccessPolicies.declares]).
      */
     private suspend fun datasetSources(
         dataset: QueryDataset,
@@ -371,7 +376,7 @@ class AccessQueryPolicy @JvmOverloads constructor(
             if (!decision.authorized) {
                 val masks = source.role == DatasetAccessSourceRole.LEFT &&
                     source.mode == DatasetJoinAccessMode.MASK_COLUMNS
-                if (masks && !decision.undecided) {
+                if (masks && !decision.nobodyDecided) {
                     DatasetAccess.sourceRestriction(source.alias, MatchNoneFilter)
                 } else {
                     throw ReadDeniedException(
@@ -426,7 +431,7 @@ class AccessQueryPolicy @JvmOverloads constructor(
                         authorized = false,
                         predicate = AccessPredicate.Denied,
                         denyCode = authorization.code,
-                        undecided = authorization.code == FrameworkCodes.AUTH_UNAVAILABLE,
+                        undecided = isUndecided(authorization.code),
                     )
                 } else {
                     val ownership = access.ownershipOf(source.aggregate)

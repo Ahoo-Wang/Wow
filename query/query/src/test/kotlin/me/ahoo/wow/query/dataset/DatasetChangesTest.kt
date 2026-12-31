@@ -342,6 +342,272 @@ internal class DatasetChangesTest : DatasetQueryGatewayFixtures() {
         bindings.forget(orders)
         bindings.binding(orders)?.storage.assert().isSameAs(ADAPTER)
     }
+
+    @Test
+    fun `concurrent add, replace, and remove during gateway build stay consistent with registry and schema`() = runTest {
+        listOf("add", "replace", "remove").forEach { op ->
+            val initial = renamedDataset(orders.name, "city", "Initial")
+            val datasets = QueryDatasets(listOf(initial))
+            val factory = QueryBindings<QueryDataset> { dataset ->
+                QueryBackendBinding(RecordingBackend(QueryModelRef.Dataset(dataset.name)), ADAPTER)
+            }
+            val catalog = QuerySchemaCatalog(
+                storages = QueryBackendStorages(datasetBindings = factory, datasets = datasets),
+                compiler = QueryModelCompiler.of(datasets = datasets),
+                datasets = datasets,
+            )
+            val builderThread = Thread.currentThread()
+            var mutatorError: Throwable? = null
+            var mutator: Thread? = null
+            val started = java.util.concurrent.atomic.AtomicBoolean(false)
+            val gateways = DatasetQueryGateways.of(
+                datasets,
+                catalog,
+                factory,
+                bulkhead = {
+                    if (started.compareAndSet(false, true)) {
+                        val thread = Thread({
+                            try {
+                                applyMutation(datasets, op)
+                            } catch (t: Throwable) {
+                                mutatorError = t
+                            }
+                        }, "dataset-mutator-$op").apply { start() }
+                        mutator = thread
+                        waitUntilDoneOrBlockedOn(thread, builderThread)
+                    }
+                    null
+                },
+            )
+            val joined = checkNotNull(mutator)
+            joined.join(10_000)
+            joined.isAlive.assert().describedAs("$op mutator must finish").isFalse()
+            mutatorError.assert().describedAs("$op mutator error").isNull()
+            assertConsistentState(op, datasets, catalog, gateways)
+        }
+    }
+
+    @Test
+    fun `in-flight add, replace, and remove during gateway build stay consistent with registry and schema`() = runTest {
+        listOf("add", "replace", "remove").forEach { op ->
+            val initial = renamedDataset(orders.name, "city", "Initial")
+            val datasets = QueryDatasets(listOf(initial))
+            val factory = QueryBindings<QueryDataset> { dataset ->
+                QueryBackendBinding(RecordingBackend(QueryModelRef.Dataset(dataset.name)), ADAPTER)
+            }
+            val catalog = QuerySchemaCatalog(
+                storages = QueryBackendStorages(datasetBindings = factory, datasets = datasets),
+                compiler = QueryModelCompiler.of(datasets = datasets),
+                datasets = datasets,
+            )
+            val mutatorThread = Thread.currentThread()
+            var builderError: Throwable? = null
+            var builtGateways: DatasetQueryGateways? = null
+            var builder: Thread? = null
+            val started = java.util.concurrent.atomic.AtomicBoolean(false)
+            datasets.listen(
+                object : QueryDatasetListener {
+                    override fun apply(change: QueryDatasetChange) = Unit
+                    override fun prepare(change: QueryDatasetChange): () -> Unit {
+                        if (started.compareAndSet(false, true)) {
+                            val thread = Thread({
+                                try {
+                                    builtGateways = DatasetQueryGateways.of(datasets, catalog, factory)
+                                } catch (t: Throwable) {
+                                    builderError = t
+                                }
+                            }, "dataset-gateway-builder-$op").apply { start() }
+                            builder = thread
+                            waitUntilDoneOrBlockedOn(thread, mutatorThread)
+                        }
+                        return {}
+                    }
+                },
+            )
+            applyMutation(datasets, op)
+            val joined = checkNotNull(builder)
+            joined.join(10_000)
+            joined.isAlive.assert().describedAs("in-flight $op builder must finish").isFalse()
+            builderError.assert().describedAs("in-flight $op builder error").isNull()
+            assertConsistentState(op, datasets, catalog, checkNotNull(builtGateways))
+        }
+    }
+
+    private val recording = QueryBindings<QueryDataset> { dataset ->
+        QueryBackendBinding(RecordingBackend(QueryModelRef.Dataset(dataset.name)), ADAPTER)
+    }
+
+    private fun catalogOf(datasets: QueryDatasets) = QuerySchemaCatalog(
+        storages = QueryBackendStorages(datasetBindings = recording, datasets = datasets),
+        compiler = QueryModelCompiler.of(datasets = datasets),
+        datasets = datasets,
+    )
+
+    private suspend fun DatasetQueryGateways.fieldsOf(name: DatasetName): List<String> =
+        get(name)!!.describe(QueryEntry.HTTP, QueryCaller.IN_PROCESS).fields.map { it.path }
+
+    @Test
+    fun `a bulkhead that replaces its own dataset is asked again, and the replacement served`() = runTest {
+        val datasets = QueryDatasets(listOf(renamedDataset(orders.name, "city", "Initial")))
+        val catalog = catalogOf(datasets)
+        val replacement = renamedDataset(orders.name, "region", "Replaced")
+        val asked = mutableListOf<DatasetName>()
+        val gateways = DatasetQueryGateways.of(datasets, catalog, recording, bulkhead = { name ->
+            asked += name
+            if (asked.size == 1) datasets.replace(replacement)
+            null
+        })
+        gateways[orders.name]!!.dataset.assert().isSameAs(replacement)
+        gateways.fieldsOf(orders.name).assert().contains("region").doesNotContain("city")
+        asked.assert().containsExactly(orders.name, orders.name)
+        assertConsistentState("replace", datasets, catalog, gateways)
+    }
+
+    @Test
+    fun `a dataset that leaves and is back while the gateways are built is served over its own schema`() = runTest {
+        val returning = renamedDataset(orders.name, "city", "Returning")
+        val staying = renamedDataset(OTHER, "region", "Staying")
+        val datasets = QueryDatasets(listOf(returning, staying))
+        val catalog = catalogOf(datasets)
+        val asked = mutableListOf<DatasetName>()
+        val gateways = DatasetQueryGateways.of(datasets, catalog, recording, bulkhead = { name ->
+            asked += name
+            when (asked.size) {
+                // Its gateway is given the schema of a dataset that is not there.
+                1 -> datasets.remove(returning.name)
+                // The same instance, so nothing but the change tells that its gateway is of before.
+                2 -> datasets.add(returning)
+            }
+            null
+        })
+        asked.assert().containsExactly(returning.name, staying.name, returning.name)
+        datasets[returning.name].assert().isSameAs(returning)
+        gateways[returning.name]!!.dataset.assert().isSameAs(returning)
+        gateways[returning.name]!!.count(CountQuery(MatchAllFilter), QueryCaller.IN_PROCESS).assert()
+            .isEqualTo(CountResult(1, exact = true))
+        gateways.fieldsOf(returning.name).assert().contains("city")
+        gateways.fieldsOf(staying.name).assert().contains("region")
+        catalog.schema(QueryModelRef.Dataset(returning.name)).field(QueryField("city")).assert().isNotNull()
+        // They follow the datasets from there on.
+        datasets.remove(returning.name)
+        gateways.all.map { it.dataset }.assert().containsExactly(staying)
+    }
+
+    @Test
+    fun `a bulkhead that waits for another thread's change of the datasets never waits for the gateways`() = runTest {
+        listOf("add", "replace", "remove").forEach { op ->
+            val datasets = QueryDatasets(listOf(renamedDataset(orders.name, "city", "Initial")))
+            val catalog = catalogOf(datasets)
+            var mutator: Thread? = null
+            val gateways = DatasetQueryGateways.of(datasets, catalog, recording, bulkhead = {
+                if (mutator == null) {
+                    mutator = Thread({ applyMutation(datasets, op) }, "dataset-mutator-$op").apply {
+                        start()
+                        join(10_000)
+                        isAlive.assert().describedAs("$op must end while its waiter builds a gateway").isFalse()
+                    }
+                }
+                null
+            })
+            assertConsistentState(op, datasets, catalog, gateways)
+        }
+    }
+
+    @Test
+    fun `gateways built while a replacement is half committed read the replacement's schema`() = runTest {
+        val datasets = QueryDatasets(listOf(renamedDataset(orders.name, "city", "Initial")))
+        var catalog: QuerySchemaCatalog? = null
+        var built: Result<DatasetQueryGateways>? = null
+        val builder = Thread(
+            { built = runCatching { DatasetQueryGateways.of(datasets, catalog!!, recording) } },
+            "dataset-gateway-builder",
+        )
+        // Before the catalog: its commit runs while the datasets show the replacement and the catalog the last schema.
+        val halfway = datasets.listen(
+            object : QueryDatasetListener {
+                override fun apply(change: QueryDatasetChange) {
+                    builder.start()
+                    waitUntilDoneOrBlockedOn(builder, Thread.currentThread())
+                }
+            },
+        )
+        catalog = catalogOf(datasets)
+        catalog.schema(QueryModelRef.Dataset(orders.name)).field(QueryField("city")).assert().isNotNull()
+        datasets.replace(renamedDataset(orders.name, "region", "Replaced"))
+        halfway.close()
+        builder.join(10_000)
+        datasets.commitFailures.assert().isZero()
+        val gateways = built!!.getOrThrow()
+        gateways.fieldsOf(orders.name).assert().contains("region").doesNotContain("city")
+        assertConsistentState("replace", datasets, catalog, gateways)
+    }
+
+    private fun waitUntilDoneOrBlockedOn(waiter: Thread, owner: Thread) {
+        val threadBean = java.lang.management.ManagementFactory.getThreadMXBean()
+        val ownerId = owner.threadId()
+        val deadline = System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(10)
+        while (waiter.isAlive && System.nanoTime() < deadline) {
+            val info = threadBean.getThreadInfo(waiter.threadId())
+            if (info != null && info.threadState == Thread.State.BLOCKED && info.lockOwnerId == ownerId) {
+                return
+            }
+            Thread.onSpinWait()
+        }
+        if (waiter.isAlive) {
+            error("Timed out waiting for ${waiter.name} to finish or block on ${owner.name}")
+        }
+    }
+
+    private fun renamedDataset(name: DatasetName, fieldName: String, title: String) = QueryDataset.of(name) {
+        tenant("tenant_id")
+        title(title)
+        field("tenant_id") {
+            types(QueryValueType.STRING)
+            nullable(false)
+        }
+        field(fieldName) {
+            types(QueryValueType.STRING)
+            nullable(false)
+        }
+    }
+
+    private fun applyMutation(datasets: QueryDatasets, op: String) {
+        when (op) {
+            "add" -> datasets.add(renamedDataset(OTHER, "added_col", "Added"))
+            "replace" -> datasets.replace(renamedDataset(orders.name, "region", "Replaced"))
+            "remove" -> datasets.remove(orders.name)
+        }
+    }
+
+    private suspend fun assertConsistentState(
+        op: String,
+        datasets: QueryDatasets,
+        catalog: QuerySchemaCatalog,
+        gateways: DatasetQueryGateways,
+    ) {
+        when (op) {
+            "add" -> {
+                gateways[OTHER]?.dataset.assert().describedAs("gateway must have added dataset")
+                    .isEqualTo(datasets[OTHER])
+                catalog.schema(QueryModelRef.Dataset(OTHER)).field(QueryField("added_col")).assert().isNotNull()
+                datasets.replace(renamedDataset(OTHER, "after_add", "AfterAdd"))
+                gateways[OTHER]!!.dataset.title.assert().isEqualTo("AfterAdd")
+            }
+            "replace" -> {
+                gateways[orders.name]?.dataset.assert().describedAs("gateway must reflect replaced dataset")
+                    .isEqualTo(datasets[orders.name])
+                catalog.schema(QueryModelRef.Dataset(orders.name)).field(QueryField("region")).assert().isNotNull()
+                datasets.replace(renamedDataset(orders.name, "after_replace", "AfterReplace"))
+                gateways[orders.name]!!.dataset.title.assert().isEqualTo("AfterReplace")
+            }
+            "remove" -> {
+                gateways[orders.name].assert().describedAs("gateway must remove withdrawn dataset").isNull()
+                assertThrows<QuerySchemaUnavailableException> {
+                    catalog.schema(QueryModelRef.Dataset(orders.name))
+                }
+            }
+        }
+    }
 }
 
 /** This dataset under [name] and with [title]; the dataset's other properties unchanged. */

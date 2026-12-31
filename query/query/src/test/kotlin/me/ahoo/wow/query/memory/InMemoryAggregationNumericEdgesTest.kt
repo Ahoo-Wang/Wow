@@ -22,13 +22,18 @@ import me.ahoo.wow.api.query.AggregationFunction
 import me.ahoo.wow.api.query.AggregationGroup
 import me.ahoo.wow.api.query.AggregationMetric
 import me.ahoo.wow.api.query.AggregationQuery
+import me.ahoo.wow.api.query.ComparisonOperator
+import me.ahoo.wow.api.query.DateDiffUnit
 import me.ahoo.wow.api.query.DerivedExpression
+import me.ahoo.wow.api.query.HavingExpression
 import me.ahoo.wow.api.query.QueryField
 import me.ahoo.wow.api.query.Sort
 import me.ahoo.wow.api.read.DatasetName
 import me.ahoo.wow.query.DefaultQueryGateway
 import me.ahoo.wow.query.QueryCaller
 import me.ahoo.wow.query.backend.QueryBackendStorages
+import me.ahoo.wow.query.backend.exactSum
+import me.ahoo.wow.query.backend.meanOf
 import me.ahoo.wow.query.dataset.QueryDataset
 import me.ahoo.wow.query.dataset.QueryDatasets
 import me.ahoo.wow.query.error.QueryExecutionException
@@ -42,6 +47,8 @@ import org.assertj.core.data.Offset
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import tools.jackson.databind.node.ObjectNode
+import java.math.BigDecimal
+import kotlin.math.pow
 import kotlin.math.sqrt
 
 class InMemoryAggregationNumericEdgesTest {
@@ -56,6 +63,12 @@ class InMemoryAggregationNumericEdgesTest {
             field("grp") { types(QueryValueType.STRING) }
             field("amount") { types(QueryValueType.DECIMAL) }
             field("factor") { types(QueryValueType.DECIMAL) }
+            listOf("from", "to").forEach {
+                field(it) {
+                    types(QueryValueType.INTEGER)
+                    temporalEpoch()
+                }
+            }
         }
         val datasets = QueryDatasets(listOf(dataset))
         val catalog = QuerySchemaCatalog(
@@ -486,4 +499,213 @@ class InMemoryAggregationNumericEdgesTest {
             rows.getValue("third").scale().assert().isEqualTo(34)
             rows.getValue("even").toString().assert().isEqualTo("10")
         }
+
+    @Test
+    fun `plain-field SUM beyond double range stays exact and derived over it answers null`() = runTest {
+        fun decimalRow(id: String, value: String) = WowJson.mapper.createObjectNode().apply {
+            put("id", id)
+            put("tenant", "t1")
+            put("grp", "all")
+            put("amount", java.math.BigDecimal(value))
+            put("factor", 1.0)
+        }
+        val rows = gateway(listOf(decimalRow("r1", "1e400"), decimalRow("r2", "10.5"))).aggregate(
+            AggregationQuery(
+                metrics = listOf(
+                    AggregationMetric.Numeric(
+                        AggregationFunction.SUM,
+                        AggregationExpression.Field(QueryField("amount")),
+                        "total",
+                    ),
+                    AggregationMetric.Derived(
+                        "ratio",
+                        DerivedExpression.Binary(
+                            AggregationExpressionOperator.DIVIDE,
+                            DerivedExpression.Constant(1e300),
+                            DerivedExpression.MetricRef("total"),
+                        ),
+                    ),
+                    AggregationMetric.Derived("copy", DerivedExpression.MetricRef("total")),
+                ),
+            ),
+            QueryCaller.IN_PROCESS,
+        ).toList()
+        val single = rows.single()
+        single.path("total").decimalValue().assert()
+            .isEqualByComparingTo(java.math.BigDecimal("1e400").add(java.math.BigDecimal("10.5")))
+        single.path("ratio").isNull.assert().isTrue()
+        single.path("copy").isNull.assert().isTrue()
+    }
+
+    @Test
+    fun `plain-field percentile, variance, and stddev over decimal beyond double range fail naming the metric`() =
+        runTest {
+            fun decimalRow(id: String, value: String) = WowJson.mapper.createObjectNode().apply {
+                put("id", id)
+                put("tenant", "t1")
+                put("grp", "all")
+                put("amount", java.math.BigDecimal(value))
+                put("factor", 1.0)
+            }
+            val gw = gateway(listOf(decimalRow("r1", "1"), decimalRow("r2", "1e400")))
+            listOf(
+                AggregationMetric.Percentile(AggregationExpression.Field(QueryField("amount")), 50.0, "p50"),
+                AggregationMetric.Numeric(
+                    AggregationFunction.VARIANCE,
+                    AggregationExpression.Field(QueryField("amount")),
+                    "var_m",
+                ),
+                AggregationMetric.Numeric(
+                    AggregationFunction.STDDEV,
+                    AggregationExpression.Field(QueryField("amount")),
+                    "std_m",
+                ),
+            ).forEach { metric ->
+                val error = assertThrows<QueryExecutionException>(metric.alias) {
+                    gw.aggregate(AggregationQuery(metrics = listOf(metric)), QueryCaller.IN_PROCESS).toList()
+                }
+                error.message.assert().describedAs(metric.alias)
+                    .isEqualTo("Aggregation metric [${metric.alias}] must be finite.")
+            }
+        }
+
+    @Test
+    fun `percentile rank uses exact decimal arithmetic for p7 and p55 of 100 values`() = runTest {
+        val gw = gateway((1..100).map { row("r$it", it.toDouble()) })
+        val single = gw.aggregate(
+            AggregationQuery(
+                metrics = listOf(
+                    AggregationMetric.Percentile(AggregationExpression.Field(QueryField("amount")), 7.0, "p7"),
+                    AggregationMetric.Percentile(AggregationExpression.Field(QueryField("amount")), 55.0, "p55"),
+                ),
+            ),
+            QueryCaller.IN_PROCESS,
+        ).toList().single()
+        single.path("p7").doubleValue().assert().isEqualTo(7.0)
+        single.path("p55").doubleValue().assert().isEqualTo(55.0)
+    }
+
+    /** The answers of [functions] over the computed product of [amounts], one row each, in this order. */
+    private suspend fun computed(amounts: List<Double>, vararg functions: AggregationFunction): Map<String, Double> {
+        val rows = amounts.mapIndexed { index, amount -> row("r$index", amount) }
+        val query = AggregationQuery(metrics = functions.map { AggregationMetric.Numeric(it, product(), it.name) })
+        val single = gateway(rows).aggregate(query, QueryCaller.IN_PROCESS).toList().single()
+        return functions.associate { it.name to single.path(it.name).doubleValue() }
+    }
+
+    private fun <T> permutations(values: List<T>): List<List<T>> = if (values.size <= 1) {
+        listOf(values)
+    } else {
+        values.indices.flatMap { index ->
+            permutations(values.filterIndexed { other, _ -> other != index }).map { listOf(values[index]) + it }
+        }
+    }
+
+    @Test
+    fun `expression SUM and AVG are the exact ones in every row order`() = runTest {
+        val sum = AggregationFunction.SUM
+        val avg = AggregationFunction.AVG
+        listOf(
+            // In doubles 1e16 + 1 is 1e16, so the order decided whether the 1 was left.
+            listOf(1e16, 1.0, -1e16) to 1.0,
+            // The sum leaves the range on the way in the first order, and never in the last.
+            listOf(1e308, 1e308, -1e308) to 1e308,
+        ).forEach { (amounts, total) ->
+            permutations(amounts).forEach { ordered ->
+                computed(ordered, sum, avg).assert().describedAs("$ordered")
+                    .isEqualTo(mapOf(sum.name to total, avg.name to total / 3))
+            }
+        }
+
+        // A quarter of the range's last step, twice: one alone is rounded away, both together round beyond the range.
+        val quarterStep = 2.0.pow(969)
+        permutations(listOf(Double.MAX_VALUE, quarterStep, quarterStep)).forEach { ordered ->
+            assertThrows<QueryExecutionException>("$ordered") { computed(ordered, sum) }
+                .message.assert().isEqualTo("Aggregation metric [SUM] must be finite.")
+            computed(ordered, avg).getValue(avg.name).assert().describedAs("$ordered").isEqualTo(Double.MAX_VALUE / 3)
+        }
+    }
+
+    @Test
+    fun `expression AVG is rounded once, from the exact mean, and HAVING finds it by its value`() = runTest {
+        // Cut to 34 digits first, this mean is rounded to the double before 0.2.
+        computed(listOf(0.1, 0.3), AggregationFunction.AVG).assert().isEqualTo(mapOf("AVG" to 0.2))
+        val query = AggregationQuery(
+            groupBy = listOf(AggregationGroup.Terms(QueryField("grp"), alias = "grp")),
+            metrics = listOf(AggregationMetric.Numeric(AggregationFunction.AVG, product(), "avg")),
+            having = HavingExpression.Condition.of("avg", ComparisonOperator.EQ, 0.2),
+        )
+        gateway(listOf(row("r1", 0.1), row("r2", 0.3))).aggregate(query, QueryCaller.IN_PROCESS).toList()
+            .map { it.path("avg").doubleValue() }.assert().containsExactly(0.2)
+    }
+
+    @Test
+    fun `a mean halfway between two doubles is the even one, up to both ends of the range`() {
+        fun mean(vararg values: Double) = exactSum(values.toList()).meanOf(values.size)
+
+        val odd = Math.nextUp(1.0)
+        val even = Math.nextUp(odd)
+        mean(1.0, odd).assert().isEqualTo(1.0)
+        mean(odd, even).assert().isEqualTo(even)
+        mean(-1.0, -odd).assert().isEqualTo(-1.0)
+        mean(-odd, -even).assert().isEqualTo(-even)
+
+        val least = Double.MIN_VALUE
+        // Its bits: a negative mean that rounds to 0 is no negative zero.
+        listOf(mean(least, 0.0), mean(-least, 0.0), mean(0.0, -0.0)).map { it.toRawBits() }.assert()
+            .containsOnly(0.0.toRawBits())
+        mean(least, least).assert().isEqualTo(least)
+        mean(least, 2 * least).assert().isEqualTo(2 * least)
+
+        val greatest = Double.MAX_VALUE
+        mean(greatest, greatest, greatest).assert().isEqualTo(greatest)
+        mean(-greatest, -greatest, -greatest).assert().isEqualTo(-greatest)
+        // Half a step past the greatest double, where the nearest one begins to be an infinity.
+        val end = BigDecimal(greatest).add(BigDecimal(Math.ulp(greatest) / 2))
+        end.meanOf(1).assert().isEqualTo(Double.POSITIVE_INFINITY)
+        end.negate().meanOf(1).assert().isEqualTo(Double.NEGATIVE_INFINITY)
+        end.subtract(BigDecimal.ONE).meanOf(1).assert().isEqualTo(greatest)
+        BigDecimal("1e400").meanOf(2).assert().isEqualTo(Double.POSITIVE_INFINITY)
+    }
+
+    @Test
+    fun `VARIANCE and STDDEV are the same in every row order, up to the end of the range`() = runTest {
+        val variance = AggregationFunction.VARIANCE
+        val stddev = AggregationFunction.STDDEV
+        // Added in doubles, the squares of the first order round the variance beyond the range, those of the last do not.
+        val wide = 1.896150381621835e154
+        val narrow = 2.912442499951296e146
+        permutations(listOf(wide, -wide, narrow, -narrow)).forEach { ordered ->
+            computed(ordered, variance, stddev).assert().describedAs("$ordered")
+                .isEqualTo(mapOf(variance.name to 1.7976931348623155e308, stddev.name to 1.3407807929942594e154))
+        }
+        // Deviations that leave the range themselves, halved first.
+        permutations(listOf(1.5e308, -1.5e308, -1.2e308)).map { computed(it, stddev) }.distinct().assert().hasSize(1)
+    }
+
+    @Test
+    fun `expression AVG, VARIANCE and STDDEV of the greatest double alone are it and no spread`() = runTest {
+        val greatest = List(3) { Double.MAX_VALUE }
+        listOf(greatest, greatest.map { -it }).forEach { amounts ->
+            computed(amounts, AggregationFunction.AVG, AggregationFunction.VARIANCE, AggregationFunction.STDDEV)
+                .assert().isEqualTo(mapOf("AVG" to amounts.first(), "VARIANCE" to 0.0, "STDDEV" to 0.0))
+        }
+    }
+
+    @Test
+    fun `a DATE_DIFF of instants further apart than a long holds never wraps, and a close one stays exact`() = runTest {
+        suspend fun seconds(from: Long, to: Long): Double {
+            val timed = row("r1", 1.0).put("from", from).put("to", to)
+            val diff = AggregationExpression.DateDiff(QueryField("from"), QueryField("to"), DateDiffUnit.SECOND)
+            return gateway(listOf(timed)).aggregate(
+                AggregationQuery(metrics = listOf(AggregationMetric.Numeric(AggregationFunction.MAX, diff, "gap"))),
+                QueryCaller.IN_PROCESS,
+            ).toList().single().path("gap").doubleValue()
+        }
+        // 2^63 milliseconds, one past the greatest long.
+        seconds(-1, Long.MAX_VALUE).assert().isEqualTo(2.0.pow(63) / 1000)
+        seconds(Long.MAX_VALUE, -1).assert().isEqualTo(-2.0.pow(63) / 1000)
+        // Instants no double holds, one millisecond apart.
+        seconds(9_007_199_254_740_992, 9_007_199_254_740_993).assert().isEqualTo(0.001)
+    }
 }

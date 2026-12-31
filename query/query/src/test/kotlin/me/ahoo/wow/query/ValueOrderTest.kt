@@ -117,8 +117,14 @@ class ValueOrderTest {
         val instant = Instant.parse("2026-01-01T00:00:00Z")
         listOf("2026-01-01T00:00:00Z", "2026-01-01T01:00:00+01:00", "2025-12-31T23:00:00-01:00", "2026-01-01T00:00:00")
             .forEach { parseInstant(it).assert().isEqualTo(instant) }
+        // In lower case too, and to the minute, as admission reads them.
+        listOf("2026-01-01t00:00:00z", "2026-01-01t01:00:00+01:00", "2026-01-01t00:00:00", "2026-01-01T00:00Z")
+            .forEach { parseInstant(it).assert().describedAs(it).isEqualTo(instant) }
         parseInstant("2026-01-01").assert().isEqualTo(instant)
-        parseInstant("soon").assert().isNull()
+        // A leap second is the last second of its minute.
+        listOf("2016-12-31T23:59:60Z", "2016-12-31t23:59:60z")
+            .forEach { parseInstant(it).assert().isEqualTo(Instant.parse("2016-12-31T23:59:59Z")) }
+        listOf("soon", "sooz", "").forEach { parseInstant(it).assert().describedAs(it).isNull() }
         val midnight = node("\"2026-01-01T00:00:00Z\"").valueKey(Temporal.Date)
         node("\"2026-01-01\"").valueKey(Temporal.Date).assert().isEqualTo(midnight)
         // A number or a text that is no date is itself, as are a missing value and null.
@@ -127,6 +133,29 @@ class ValueOrderTest {
         orderOf(null, node("\"2026-01-01\""), Temporal.Date).assert().isNegative()
         orderOf(node("\"2026-01-01\""), null, Temporal.Date).assert().isPositive()
         (null as JsonNode?).valueKey(Temporal.Date).assert().isNull()
+    }
+
+    @Test
+    fun `a day its month does not have is no date, and stays the text it is`() {
+        val leapDay = Instant.parse("2024-02-29T00:00:00Z")
+        listOf("2024-02-29T00:00:00Z", "2024-02-29t00:00:00z", "2024-02-29T00:00:00", "2024-02-29")
+            .forEach { parseInstant(it).assert().describedAs(it).isEqualTo(leapDay) }
+        listOf(
+            "2026-02-30T00:00:00Z",
+            "2026-02-30T01:00:00+01:00",
+            "2026-02-30T00:00:00",
+            "2026-02-30t00:00:00",
+            "2026-02-30",
+            "2026-02-30T24:00:00Z",
+        ).forEach { text ->
+            parseInstant(text).assert().describedAs(text).isNull()
+            val stored = nodes.stringNode(text)
+            stored.valueKey(Temporal.Date).assert().describedAs(text).isEqualTo(stored)
+            // After every date, the month's last day and a later one among them.
+            listOf("2026-02-28T00:00:00Z", "2027-01-01").forEach { date ->
+                orderOf(stored, nodes.stringNode(date), Temporal.Date).assert().describedAs("$text, $date").isPositive()
+            }
+        }
     }
 
     /**

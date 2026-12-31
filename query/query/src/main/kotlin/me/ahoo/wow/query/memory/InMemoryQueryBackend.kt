@@ -185,7 +185,7 @@ class InMemoryQueryBackend internal constructor(
         val view = view(query, query.query.filter)
         val matched = view.rows.filter { filters.matches(view.filter, RecordScope(it)) }
         requireFiniteSortKeys(query, matched)
-        return matched.sortedWith(comparator(query, query.query.sort).then(tieBreaker(query.tieBreakers)))
+        return matched.sortedWith(comparator(query, query.query.sort).then(tieBreaker(query)))
     }
 
     /** Refuses any non-finite float value read by a sort key, even on a single matched row before `LIMIT`. */
@@ -201,14 +201,20 @@ class InMemoryQueryBackend internal constructor(
         }
     }
 
-    /** The order of records tied on a query's sort, by its [ties]; without any, its ties keep the stored order. */
-    private fun tieBreaker(ties: List<Sort>): Comparator<ObjectNode> = Comparator { left, right ->
-        ties.firstNotNullOfOrNull { tie ->
-            val ascending = tie.direction == Sort.Direction.ASC
-            fun ObjectNode.key() = valuesAt(tie.field).sortKey(ascending, null)
-            val comparison = orderOf(left.key(), right.key(), null)
-            (if (ascending) comparison else -comparison).takeIf { it != 0 }
-        } ?: 0
+    /**
+     * The order of records tied on [query]'s sort, by its [tie breakers][AdmittedQuery.tieBreakers], each read as its
+     * field stores it, so a list and a cursor order the same records alike; without any, ties keep the stored order.
+     */
+    private fun tieBreaker(query: AdmittedQuery<*>): Comparator<ObjectNode> {
+        val ties = query.tieBreakers.map { it to query.tieTemporal(it.field) }
+        return Comparator { left, right ->
+            ties.firstNotNullOfOrNull { (tie, temporal) ->
+                val ascending = tie.direction == Sort.Direction.ASC
+                fun ObjectNode.key() = valuesAt(tie.field).sortKey(ascending, temporal)
+                val comparison = orderOf(left.key(), right.key(), temporal)
+                (if (ascending) comparison else -comparison).takeIf { it != 0 }
+            } ?: 0
+        }
     }
 
     override fun stream(query: AdmittedQuery<ListQuery>): Flow<ObjectNode> = flow {
@@ -269,6 +275,10 @@ class InMemoryQueryBackend internal constructor(
         }
     }
 
+    /**
+     * The position of [row] under [sort]. A date is its instant, whatever its text, as the sort compares it: two records
+     * of one instant and one identity share a position, which the core refuses, instead of one of them being skipped.
+     */
     private fun encodePosition(
         query: AdmittedQuery<Queryable<*>>,
         sort: List<Sort>,
@@ -277,11 +287,11 @@ class InMemoryQueryBackend internal constructor(
         sort.map { order ->
             val value = sortKey(query, order, row).positionValue()
             if (value != null && query.field(order.field).temporal == Temporal.Date) {
-                if (value !is String || parseInstant(value) == null) {
-                    throw QueryExecutionException("Query result [${order.field.path}] holds an unreadable date.")
-                }
+                (value as? String)?.let(::parseInstant)?.toString()
+                    ?: throw QueryExecutionException("Query result [${order.field.path}] holds an unreadable date.")
+            } else {
+                value
             }
-            value
         },
     )
 

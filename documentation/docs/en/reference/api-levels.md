@@ -373,6 +373,7 @@ The two lists below are generated from the sources of the published modules: the
 | `me.ahoo.wow.query.tck.DatasetAccessSourcesSpec` | class | `wow-query-tck` |
 | `me.ahoo.wow.query.tck.DatasetAccessSpec` | class | `wow-query-tck` |
 | `me.ahoo.wow.query.tck.DatasetAggregationCases` | class | `wow-query-tck` |
+| `me.ahoo.wow.query.tck.DatasetBoundarySpec` | class | `wow-query-tck` |
 | `me.ahoo.wow.query.tck.DatasetDateBucketCases` | class | `wow-query-tck` |
 | `me.ahoo.wow.query.tck.DatasetKeyCases` | class | `wow-query-tck` |
 | `me.ahoo.wow.query.tck.DatasetMatrixCases` | class | `wow-query-tck` |
@@ -382,6 +383,7 @@ The two lists below are generated from the sources of the published modules: the
 | `me.ahoo.wow.query.tck.DatasetColumn` | class | `wow-query-tck` |
 | `me.ahoo.wow.query.tck.DatasetTable` | class | `wow-query-tck` |
 | `me.ahoo.wow.query.tck.EventAnalyticsCases` | class | `wow-query-tck` |
+| `me.ahoo.wow.query.tck.EventBoundarySpec` | class | `wow-query-tck` |
 | `me.ahoo.wow.query.tck.EventMatrixCases` | class | `wow-query-tck` |
 | `me.ahoo.wow.query.tck.EventQueryBackendSpec` | class | `wow-query-tck` |
 | `me.ahoo.wow.query.tck.EventQueryFixtures` | class | `wow-query-tck` |
@@ -390,6 +392,8 @@ The two lists below are generated from the sources of the published modules: the
 | `me.ahoo.wow.query.tck.SemanticCase` | class | `wow-query-tck` |
 | `me.ahoo.wow.query.tck.FilterSemantics` | object | `wow-query-tck` |
 | `me.ahoo.wow.query.tck.QueryBackendSpec` | class | `wow-query-tck` |
+| `me.ahoo.wow.query.tck.QueryBoundary` | class | `wow-query-tck` |
+| `me.ahoo.wow.query.tck.QueryBoundaries` | object | `wow-query-tck` |
 | `me.ahoo.wow.query.tck.assumeSupported` | fun | `wow-query-tck` |
 | `me.ahoo.wow.query.tck.assumeBound` | fun | `wow-query-tck` |
 | `me.ahoo.wow.query.tck.QueryIndexManagementSpec` | class | `wow-query-tck` |
@@ -397,6 +401,7 @@ The two lists below are generated from the sources of the published modules: the
 | `me.ahoo.wow.query.tck.EventQueryIndexManagementSpec` | class | `wow-query-tck` |
 | `me.ahoo.wow.query.tck.RemovedSnapshotTableSpec` | class | `wow-query-tck` |
 | `me.ahoo.wow.query.tck.SnapshotAggregationCases` | class | `wow-query-tck` |
+| `me.ahoo.wow.query.tck.SnapshotBoundarySpec` | class | `wow-query-tck` |
 | `me.ahoo.wow.query.tck.SnapshotDateBucketCases` | class | `wow-query-tck` |
 | `me.ahoo.wow.query.tck.SnapshotFilterCases` | class | `wow-query-tck` |
 | `me.ahoo.wow.query.tck.SnapshotHavingOperandCases` | class | `wow-query-tck` |

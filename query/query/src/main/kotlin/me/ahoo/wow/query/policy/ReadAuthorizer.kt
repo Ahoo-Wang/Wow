@@ -13,9 +13,12 @@
 
 package me.ahoo.wow.query.policy
 
+import io.github.oshai.kotlinlogging.KotlinLogging
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.api.annotation.Poko
 import me.ahoo.wow.api.caller.Caller
+import me.ahoo.wow.api.result.FrameworkCodes
+import me.ahoo.wow.manifest.FrameworkErrors
 import me.ahoo.wow.query.QueryCaller
 import me.ahoo.wow.query.QueryEntry
 import me.ahoo.wow.query.error.QueryError
@@ -134,10 +137,42 @@ internal suspend fun ReadAuthorizer.authorizeOrThrow(caller: QueryCaller, read: 
 
 /**
  * Asks this authorizer whether [caller] may make [read]; trusted in-process code, which reads with no caller, is
- * allowed.
+ * allowed. A refusal nobody decided ([isUndecided]) is thrown ([undecidedRead]) and not answered as `false`: a catalog
+ * that left the model out would say that there is none for this caller, while the authorizer is only down.
  */
 internal suspend fun ReadAuthorizer.allows(caller: QueryCaller, read: () -> ReadAction): Boolean {
     if (this === ReadAuthorizer.ALLOW_ALL) return true
     val who = caller.caller ?: return true
-    return authorize(who, read()) is Authorization.Allowed
+    val decision = authorize(who, read())
+    if (decision is Authorization.Denied && isUndecided(decision.code)) {
+        throw undecidedRead(decision.code)
+    }
+    return decision is Authorization.Allowed
 }
+
+/**
+ * Whether a refusal with [code] says that nobody could decide, not that the caller was refused: a framework code whose
+ * status asks for a later try (429 or 5xx), or one this version does not know, as a newer node may answer. An
+ * application's own code is always a decision.
+ */
+internal fun isUndecided(code: String): Boolean {
+    val status = FrameworkErrors.BY_CODE[code]?.status ?: return code.startsWith(FrameworkCodes.PREFIX)
+    return status >= SERVER_ERROR_STATUS || status == RATE_LIMITED_STATUS
+}
+
+/**
+ * The refusal of a read that nobody decided, for a caller who may not be told whether the model exists: it says [code]
+ * and not the model, and so does the log.
+ */
+internal fun undecidedRead(code: String): ReadDeniedException {
+    logger.warn { "Read authorization could not be decided: [$code]." }
+    return ReadDeniedException(code, UNDECIDED_MESSAGE)
+}
+
+/** What a caller is told of a read nobody could decide on: no name of what was asked for. */
+internal const val UNDECIDED_MESSAGE: String = "Authorization could not be decided."
+
+private const val SERVER_ERROR_STATUS = 500
+private const val RATE_LIMITED_STATUS = 429
+
+private val logger = KotlinLogging.logger {}
