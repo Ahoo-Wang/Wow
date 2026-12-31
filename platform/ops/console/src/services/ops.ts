@@ -72,7 +72,7 @@ export function createOpsServices(
   return {
     callers,
     fetcher,
-    commands: parkedCommands(fetcher),
+    commands: parkedCommands(fetcher, callers.get),
     engine,
     history: historySource(fetcher),
     topology: topologyService(fetcher),

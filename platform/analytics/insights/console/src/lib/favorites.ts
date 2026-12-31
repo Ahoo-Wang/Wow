@@ -11,49 +11,92 @@
  * limitations under the License.
  */
 
-import { useCallback, useState } from "react";
+import type { ConsoleCaller } from "@ahoo-wang/wow-console-kit";
+import { useCallback, useEffect, useState } from "react";
 
 const FAVORITES_KEY = "wow-insights-favorites";
 
-function readFavorites(): Set<string> {
+const NO_FAVORITES: ReadonlySet<string> = new Set();
+
+/** Where a caller's favorites are kept: by tenant and user, so a role change keeps them. */
+function favoritesKey(
+  caller: Pick<ConsoleCaller, "tenant" | "user">,
+): string {
+  return `${FAVORITES_KEY}:${JSON.stringify([caller.tenant, caller.user])}`;
+}
+
+function readFavorites(key: string | null): ReadonlySet<string> {
+  if (key === null) return NO_FAVORITES;
   try {
-    const raw = window.localStorage.getItem(FAVORITES_KEY);
-    if (!raw) return new Set();
+    const raw = window.localStorage.getItem(key);
+    if (!raw) return NO_FAVORITES;
     const parsed: unknown = JSON.parse(raw);
-    if (!Array.isArray(parsed)) return new Set();
+    if (!Array.isArray(parsed)) return NO_FAVORITES;
     return new Set(parsed.filter((item): item is string => typeof item === "string"));
   } catch {
-    return new Set();
+    return NO_FAVORITES;
   }
 }
 
-function writeFavorites(ids: Set<string>): void {
+function writeFavorites(key: string, ids: ReadonlySet<string>): void {
   try {
-    window.localStorage.setItem(FAVORITES_KEY, JSON.stringify([...ids]));
+    window.localStorage.setItem(key, JSON.stringify([...ids]));
   } catch {
     // Ignore storage write errors.
   }
 }
 
-/** Browser-persisted favorite dataset ids for Data Plaza quick access. */
-export function useFavoriteDatasets(): {
+/** Removes the list every caller of this browser once shared: whose it was is unknown. */
+function removeSharedFavorites(): void {
+  try {
+    window.localStorage.removeItem(FAVORITES_KEY);
+  } catch {
+    // Ignore storage write errors.
+  }
+}
+
+/**
+ * Browser-persisted favorite dataset ids of `caller` for Data Plaza quick
+ * access. Nobody signed in has none, and marks none.
+ */
+export function useFavoriteDatasets(
+  caller: Pick<ConsoleCaller, "tenant" | "user"> | null,
+): {
   readonly favorites: ReadonlySet<string>;
   toggleFavorite(id: string): void;
 } {
-  const [favorites, setFavorites] = useState<Set<string>>(readFavorites);
+  const key = caller && favoritesKey(caller);
+  const [held, setHeld] = useState(() => ({
+    key,
+    favorites: readFavorites(key),
+  }));
+  // Read while rendering, not in an effect: no frame shows another caller's.
+  let current = held;
+  if (held.key !== key) {
+    current = { key, favorites: readFavorites(key) };
+    setHeld(current);
+  }
 
-  const toggleFavorite = useCallback((id: string) => {
-    setFavorites((current) => {
-      const next = new Set(current);
-      if (next.has(id)) {
-        next.delete(id);
-      } else {
-        next.add(id);
-      }
-      writeFavorites(next);
-      return next;
-    });
-  }, []);
+  useEffect(removeSharedFavorites, []);
 
-  return { favorites, toggleFavorite };
+  const toggleFavorite = useCallback(
+    (id: string) => {
+      if (key === null) return;
+      setHeld((latest) => {
+        // A press on what was drawn for an earlier caller marks nothing.
+        if (latest.key !== key) return latest;
+        const next = new Set(latest.favorites);
+        if (next.has(id)) {
+          next.delete(id);
+        } else {
+          next.add(id);
+        }
+        writeFavorites(key, next);
+        return { key, favorites: next };
+      });
+    },
+    [key],
+  );
+
+  return { favorites: current.favorites, toggleFavorite };
 }

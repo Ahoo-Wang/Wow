@@ -250,6 +250,116 @@ describe("the CoSec sign-in", () => {
   });
 });
 
+describe("a single sign-on pair shared with other CoSec front ends", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+    localStorage.clear();
+  });
+
+  /** A pair of `sub` whose access token expires in `seconds`, its refresh token in an hour. */
+  function pairOf(sub: string, seconds: number) {
+    const now = Math.floor(Date.now() / 1000);
+    return {
+      accessToken: accessToken({ sub }, now + seconds),
+      refreshToken: accessToken({ sub }, now + 3600),
+    };
+  }
+
+  it("signs out once its access token is inside earlyPeriod, tells it once, and back in when renewed", async () => {
+    const tokens = new TokenStorage({ earlyPeriod: 60 });
+    const pair = pairOf("alice", 90);
+    tokens.signIn(pair);
+    const store = new CallerStore(null, tokens);
+    const listener = vi.fn();
+    store.subscribe(listener);
+    expect(store.get()?.user).toBe("alice");
+    vi.useFakeTimers({ now: Date.now() + 40_000, toFake: ["Date"] });
+    expect(store.get()).toBeNull();
+    expect(store.signedOut()).toBe("expired");
+    await Promise.resolve();
+    expect(listener).toHaveBeenCalledTimes(1);
+    expect(tokens.get()?.token).toEqual(pair);
+
+    const sibling = new TokenStorage();
+    sibling.signIn(pairOf("alice", 600));
+    await vi.waitFor(() => expect(store.get()?.user).toBe("alice"));
+    expect(store.signedOut()).toBeNull();
+    expect(listener).toHaveBeenCalledTimes(2);
+    sibling.destroy();
+    tokens.destroy();
+  });
+
+  it("tells an expiry an earlier read noted before a refusal returns", () => {
+    const tokens = new TokenStorage();
+    const pair = pairOf("alice", 60);
+    tokens.signIn(pair);
+    const store = new CallerStore(null, tokens);
+    const listener = vi.fn();
+    store.subscribe(listener);
+    vi.useFakeTimers({ now: Date.now() + 120_000, toFake: ["Date"] });
+    // The read notes the expiry and tells it in a microtask.
+    expect(store.get()).toBeNull();
+    expect(listener).not.toHaveBeenCalled();
+    store.refused();
+    expect(listener).toHaveBeenCalledTimes(1);
+    expect(store.signedOut()).toBe("expired");
+    expect(tokens.get()?.token).toEqual(pair);
+    tokens.destroy();
+  });
+
+  it("says nothing of an expiry when another tab signs out ahead of earlyPeriod", async () => {
+    const tokens = new TokenStorage({ earlyPeriod: 60 });
+    tokens.signIn(pairOf("alice", 600));
+    const store = new CallerStore(null, tokens);
+    const otherTab = new TokenStorage();
+    otherTab.signOut();
+    await vi.waitFor(() => expect(store.get()).toBeNull());
+    expect(store.signedOut()).toBeNull();
+    otherTab.destroy();
+    tokens.destroy();
+  });
+
+  it("is not dropped by a refusal that comes before its broadcast", async () => {
+    const tokens = new TokenStorage();
+    const store = new CallerStore(null, tokens);
+    store.signIn(accessToken({ sub: "alice" }, Math.floor(Date.now() / 1000) + 60));
+    vi.useFakeTimers({ now: Date.now() + 120_000, toFake: ["Date"] });
+    // A sibling signs in where the token pasted here has expired.
+    const sibling = new TokenStorage();
+    const pair = pairOf("bob", 600);
+    sibling.signIn(pair);
+    store.refused({ attributes: new Map(), response: {} } as FetchExchange);
+    expect(sibling.reload()?.token).toEqual(pair);
+    expect(store.get()?.user).toBe("bob");
+    expect(store.signedOut()).toBeNull();
+    sibling.destroy();
+    tokens.destroy();
+  });
+
+  it("is not replaced by a pasted token that cannot sign in, nor is its caller signed out", () => {
+    const tokens = new TokenStorage({ earlyPeriod: 60 });
+    const pair = pairOf("alice", 600);
+    tokens.signIn(pair);
+    const store = new CallerStore(null, tokens);
+    const listener = vi.fn();
+    store.subscribe(listener);
+    const soon = Math.floor(Date.now() / 1000) + 30;
+    for (const bad of [
+      "not-a-token",
+      accessToken({ sub: "bob" }, soon - 60),
+      // Inside earlyPeriod: expired as soon as it is stored.
+      accessToken({ sub: "bob" }, soon),
+      // Names nobody.
+      accessToken({}),
+    ])
+      expect(store.signIn(bad)).toBe(false);
+    expect(tokens.get()?.token).toEqual(pair);
+    expect(store.get()?.user).toBe("alice");
+    expect(listener).not.toHaveBeenCalled();
+    tokens.destroy();
+  });
+});
+
 describe("an engine kept over a change of caller", () => {
   it("forgets once another is in force, or none, and not for the same one again", () => {
     const callers = new CallerStore(null);

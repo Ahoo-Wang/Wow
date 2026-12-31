@@ -27,6 +27,7 @@ import {
   unknownOutcome,
 } from "@ahoo-wang/wow-console-kit";
 import { OpsClient, OpsContract, type ApplyRetrySpec } from "@/generated/index.ts";
+import type { OpsCaller } from "@/services/caller.ts";
 
 /**
  * An operator's actions on a parked entry (D141): each is recorded on the
@@ -117,16 +118,31 @@ function stillUnknown(answer: unknown): WowProblemError {
  * it came: the engine, which knows no codes, says that it failed. Another
  * body is another request: the service matches a request id by command type,
  * not by body, so it would be answered as the first's duplicate.
+ *
+ * With a `caller` to ask, each keeps request ids of their own (by tenant and
+ * user, so a role change keeps them): another's press of the same command is
+ * another request. An id is the caller's who pressed, whoever is in force
+ * when the answer comes; while nobody is signed in, none is read or kept.
  */
-export function parkedCommands(fetcher: Fetcher): ParkedCommands {
+export function parkedCommands(
+  fetcher: Fetcher,
+  caller?: () => OpsCaller | null,
+): ParkedCommands {
   const client = new OpsClient({ fetcher }).parked.commands;
   /** `open`: a press under the id may have been carried out. */
   const kept = new Map<string, { requestId: string; open: boolean }>();
+  /** What a press is kept under, or `null` for one of nobody's. */
+  const pressOf = (key: readonly unknown[]): string | null => {
+    if (!caller) return JSON.stringify(key);
+    const current = caller();
+    return current && JSON.stringify([current.tenant, current.user, key]);
+  };
   const send = async <T>(
     key: readonly [action: string, id: string, body: unknown],
     command: (options: CommandOptions) => Promise<T>,
   ): Promise<T> => {
-    const sameAs = JSON.stringify(key);
+    const sameAs = pressOf(key);
+    if (sameAs === null) return command(OPTIONS);
     const before = kept.get(sameAs);
     let result: T;
     try {

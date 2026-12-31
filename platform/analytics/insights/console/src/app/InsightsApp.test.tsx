@@ -716,4 +716,47 @@ describe("Wow Insights Portal", () => {
       services.dispose();
     }
   });
+
+  it("isolates Data Plaza favorites per tenant and user and removes the legacy shared key", async () => {
+    window.localStorage.setItem(
+      "wow-insights-favorites",
+      JSON.stringify(["inventory.stock_health"]),
+    );
+    const user = userEvent.setup();
+    const { services } = renderPortal({
+      initialPath: "/plaza",
+      locale: "zh-CN",
+    });
+
+    try {
+      await waitFor(() => {
+        expect(screen.getByText("订单销售宽表")).toBeTruthy();
+        expect(screen.getByText("库存健康视图")).toBeTruthy();
+      });
+
+      // Legacy shared key is ignored and removed.
+      expect(window.localStorage.getItem("wow-insights-favorites")).toBeNull();
+      await user.click(screen.getByRole("button", { name: /仅看收藏/ }));
+      expect(screen.queryByText("库存健康视图")).toBeNull();
+      await user.click(screen.getByRole("button", { name: /仅看收藏/ }));
+
+      // Analyst (t1) favorites 订单销售宽表.
+      await user.click(
+        screen.getByRole("button", { name: "收藏 订单销售宽表" }),
+      );
+      await user.click(screen.getByRole("button", { name: /仅看收藏/ }));
+      expect(screen.getByText("订单销售宽表")).toBeTruthy();
+
+      // Switch to another user in the same tenant: must not see Analyst's favorites.
+      services.callers.signIn(accessToken({ sub: "other", tenantId: "t1" }));
+      await waitFor(() => {
+        expect(screen.getByText("订单销售宽表")).toBeTruthy();
+        expect(screen.getByText("库存健康视图")).toBeTruthy();
+      });
+      await user.click(screen.getByRole("button", { name: /仅看收藏/ }));
+      expect(screen.queryByText("订单销售宽表")).toBeNull();
+    } finally {
+      services.dispose();
+    }
+  });
 });

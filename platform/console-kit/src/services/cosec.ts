@@ -11,16 +11,18 @@
  * limitations under the License.
  */
 
-import type {
-  Fetcher,
-  FetchExchange,
-  RequestInterceptor,
-  ResponseInterceptor,
+import {
+  getHeader,
+  type Fetcher,
+  type FetchExchange,
+  type RequestInterceptor,
+  type ResponseInterceptor,
 } from "@ahoo-wang/fetcher";
 import {
   AUTHORIZATION_REQUEST_INTERCEPTOR_ORDER,
   AUTHORIZATION_RESPONSE_INTERCEPTOR_ORDER,
   CoSecConfigurer,
+  CoSecHeaders,
   IGNORE_REFRESH_TOKEN_ATTRIBUTE_KEY,
   isTrustedRequest,
   type TokenRefresher,
@@ -74,7 +76,10 @@ export class SignOutOnUnauthorized implements ResponseInterceptor {
  * Stops a console request whose shared CoSec SSO pair has an expired access
  * token and a live refresh token: the console has no refresh endpoint, so it
  * must neither stall on `noRefresh` retries nor delete the refresh token that
- * a sibling CoSec front end on the same origin can still use.
+ * a sibling CoSec front end on the same origin can still use. `onUnauthorized`
+ * is given an exchange without a response, which tells it from a 401. A
+ * request that brings an `Authorization` of its own does not carry the pair,
+ * and goes on.
  */
 class RejectExpiredRefreshableToken implements RequestInterceptor {
   readonly name = "ConsoleRejectExpiredRefreshableToken";
@@ -87,6 +92,11 @@ class RejectExpiredRefreshableToken implements RequestInterceptor {
 
   intercept(exchange: FetchExchange): void {
     if (!isTrustedRequest(exchange)) return;
+    if (
+      getHeader(exchange.request.headers, CoSecHeaders.AUTHORIZATION) !==
+      undefined
+    )
+      return;
     const token = this.tokens.get();
     if (!token?.isRefreshNeeded || !token.isRefreshable) return;
     exchange.attributes?.set(IGNORE_REFRESH_TOKEN_ATTRIBUTE_KEY, true);

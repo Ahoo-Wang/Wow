@@ -21,7 +21,12 @@ import {
 import { commandResultOf } from "@ahoo-wang/wow-client/testing";
 import { isUnknownOutcome, problemText } from "@ahoo-wang/wow-console-kit";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { parkedCommands, refusedInput } from "./parkedCommands.ts";
+import type { OpsCaller } from "@/services/caller.ts";
+import {
+  EarlierPressTakenError,
+  parkedCommands,
+  refusedInput,
+} from "./parkedCommands.ts";
 import { parkedActions } from "./parkedActions.ts";
 
 const ID = "payment-service:Saga.onEvent:eshop-payment.payment:(0):p-1";
@@ -64,8 +69,8 @@ const OK = () =>
     { status: 200, headers: { "Content-Type": "application/json" } },
   );
 
-function commands() {
-  return parkedCommands(new Fetcher({ baseURL: "http://ops.test" }));
+function commands(caller?: () => OpsCaller | null) {
+  return parkedCommands(new Fetcher({ baseURL: "http://ops.test" }), caller);
 }
 
 afterEach(() => vi.unstubAllGlobals());
@@ -460,6 +465,149 @@ describe("a command whose outcome is unknown (#9964)", () => {
     expect((second as WowProblemError).code).toBe("wow.command.unknown");
     await parked.retry(ID, undefined, "1");
     expect(new Set(sentIds).size).toBe(1);
+  });
+
+  it("keeps request ids per caller across user and tenant changes, while the same caller reuses its id", async () => {
+    const answers = [LOST, OK, OK, OK];
+    const sent = service(() => answers.shift()!());
+    let current: OpsCaller | null = {
+      tenant: "t1",
+      user: "alice",
+      roles: ["ops.operator"],
+    };
+    const parked = commands(() => current);
+
+    // Alice's press loses its answer and keeps its request id.
+    await parked.retry(ID, undefined, "1").catch(() => {});
+
+    // Different user in the same tenant gets a fresh request id.
+    current = { tenant: "t1", user: "bob", roles: ["ops.operator"] };
+    await parked.retry(ID, undefined, "1");
+
+    // Same user in a different tenant gets a fresh request id.
+    current = { tenant: "t2", user: "alice", roles: ["ops.operator"] };
+    await parked.retry(ID, undefined, "1");
+
+    // Original caller returns (even with updated roles) and reuses its kept id.
+    current = { tenant: "t1", user: "alice", roles: ["ops.operator", "viewer"] };
+    await parked.retry(ID, undefined, "1");
+
+    const ids = sent.map(({ headers }) => headers.get(WowHeaders.REQUEST_ID));
+    expect(ids[1]).not.toBe(ids[0]);
+    expect(ids[2]).not.toBe(ids[0]);
+    expect(ids[2]).not.toBe(ids[1]);
+    expect(ids[3]).toBe(ids[0]);
+  });
+
+  it("keeps the id of an answer lost after its caller signed out under that caller alone", async () => {
+    let current: OpsCaller | null = {
+      tenant: "a/b",
+      user: "c",
+      roles: ["ops.operator"],
+    };
+    const sentIds: (string | null)[] = [];
+    let attempt = 0;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const request = new Request(input, init);
+        sentIds.push(request.headers.get(WowHeaders.REQUEST_ID));
+        attempt += 1;
+        if (attempt === 1) {
+          // Caller signs out while request is in flight before answer is lost.
+          current = null;
+          return LOST();
+        }
+        return OK();
+      }),
+    );
+
+    const parked = commands(() => current);
+
+    await parked.skip(ID, undefined, "1").catch(() => {});
+
+    // Caller with slash-shifted tenant/user must not collide.
+    current = { tenant: "a", user: "b/c", roles: ["ops.operator"] };
+    await parked.skip(ID, undefined, "1");
+
+    // Signed-out press must not reuse any caller's kept id.
+    current = null;
+    await parked.skip(ID, undefined, "1");
+
+    // Original caller signs back in and still reuses the id kept from the in-flight loss.
+    current = { tenant: "a/b", user: "c", roles: ["ops.operator"] };
+    await parked.skip(ID, undefined, "1");
+
+    expect(sentIds[1]).not.toBe(sentIds[0]);
+    expect(sentIds[2]).not.toBe(sentIds[0]);
+    expect(sentIds[3]).toBe(sentIds[0]);
+  });
+
+  it("tells the earlier press was taken to the caller who pressed it, and to nobody else", async () => {
+    const DUPLICATE = async () =>
+      new Response(
+        JSON.stringify({ ...(await OK().json()), duplicate: true }),
+        { status: 200, headers: { "Content-Type": "application/json" } },
+      );
+    const answers = [LOST, DUPLICATE, DUPLICATE];
+    vi.stubGlobal("fetch", vi.fn(async () => answers.shift()!()));
+    let current: OpsCaller = { tenant: "t1", user: "alice", roles: [] };
+    const parked = commands(() => current);
+    await parked.retry(ID, undefined, "1").catch(() => {});
+    current = { tenant: "t1", user: "bob", roles: [] };
+    await expect(parked.retry(ID, undefined, "1")).resolves.toMatchObject({
+      duplicate: true,
+    });
+    current = { tenant: "t1", user: "alice", roles: [] };
+    await expect(parked.retry(ID, undefined, "1")).rejects.toBeInstanceOf(
+      EarlierPressTakenError,
+    );
+  });
+
+  it("lets go of the id of the caller who pressed, not of who is in force when the answer comes", async () => {
+    const alice: OpsCaller = { tenant: "t1", user: "alice", roles: [] };
+    const bob: OpsCaller = { tenant: "t1", user: "bob", roles: [] };
+    let current: OpsCaller = alice;
+    const sentIds: (string | null)[] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        sentIds.push(
+          new Request(input, init).headers.get(WowHeaders.REQUEST_ID),
+        );
+        if (sentIds.length <= 2) return LOST();
+        // Bob signs in while Alice's second press is on its way.
+        if (sentIds.length === 3) current = bob;
+        return OK();
+      }),
+    );
+    const parked = commands(() => current);
+    await parked.retry(ID, undefined, "1").catch(() => {});
+    current = bob;
+    await parked.retry(ID, undefined, "1").catch(() => {});
+    current = alice;
+    await parked.retry(ID, undefined, "1");
+    // Bob's own lost press still has its id; Alice's was settled.
+    await parked.retry(ID, undefined, "1");
+    current = alice;
+    await parked.retry(ID, undefined, "1");
+    expect(sentIds[2]).toBe(sentIds[0]);
+    expect(sentIds[3]).toBe(sentIds[1]);
+    expect(sentIds[4]).not.toBe(sentIds[0]);
+    expect(sentIds[4]).not.toBe(sentIds[1]);
+  });
+
+  it("keeps no id of a press made while nobody is signed in", async () => {
+    const answers = [LOST, OK, OK];
+    const sent = service(() => answers.shift()!());
+    let current: OpsCaller | null = null;
+    const parked = commands(() => current);
+    await parked.retry(ID, undefined, "1").catch(() => {});
+    await parked.retry(ID, undefined, "1");
+    current = { tenant: "t1", user: "alice", roles: [] };
+    await parked.retry(ID, undefined, "1");
+    const ids = sent.map(({ headers }) => headers.get(WowHeaders.REQUEST_ID));
+    expect(new Set(ids).size).toBe(3);
   });
 });
 

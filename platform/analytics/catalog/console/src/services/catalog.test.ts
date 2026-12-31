@@ -146,6 +146,32 @@ describe("the catalog services", () => {
     expect(callers.signedOut()).toBe("expired");
   });
 
+  it("sign out inside the token storage's earlyPeriod, and keep the refresh token other CoSec front ends share", async () => {
+    const fetch = service(200);
+    const now = Date.now();
+    const seconds = Math.floor(now / 1000);
+    const pair = {
+      accessToken: accessToken({ sub: "alice" }, seconds + 90),
+      refreshToken: accessToken({ sub: "alice" }, seconds + 3600),
+    };
+    const tokens = new TokenStorage({ earlyPeriod: 60 });
+    tokens.signIn(pair);
+    const callers = new CallerStore(null, tokens);
+    const services = createCatalogServices(tokens, callers);
+    expect(callers.get()?.user).toBe("alice");
+    vi.useFakeTimers({ now: now + 40_000, toFake: ["Date"] });
+    try {
+      await expect(services.datasets.refresh()).rejects.toThrow();
+      expect(fetch).not.toHaveBeenCalled();
+      expect(callers.get()).toBeNull();
+      expect(callers.signedOut()).toBe("expired");
+      expect(tokens.get()?.token).toEqual(pair);
+    } finally {
+      vi.useRealTimers();
+      tokens.destroy();
+    }
+  });
+
   it("sign out a caller of headers the service refuses: a deployment reads none", async () => {
     const fetch = service(401);
     const callers = new CallerStore(null, new TokenStorage());

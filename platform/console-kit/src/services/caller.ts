@@ -19,6 +19,9 @@ import {
 } from "@ahoo-wang/wow-view-engine";
 import {
   AUTHORIZATION_REQUEST_INTERCEPTOR_NAME,
+  isTokenExpired,
+  parseJwtPayload,
+  type CoSecJwtPayload,
   type TokenStorage,
 } from "@ahoo-wang/cosec-fetcher";
 
@@ -217,31 +220,35 @@ export class ConsoleCallerStore {
   };
 
   /**
-   * Signs out after the service answered 401: when `exchange` is given, only
-   * if the refused request carried the credentials still in force; otherwise
-   * whoever is in force is let go, and `why` is said on the sign-in page.
+   * Signs out after the service answered 401, or after a request was stopped
+   * for a shared pair whose access token has expired: when `exchange` is
+   * given, only if it carried the credentials still in force; otherwise
+   * whoever is in force is let go, and `why` is said on the sign-in page. An
+   * expired pair whose refresh token is still live is never dropped here: a
+   * sibling CoSec front end renews it, which signs the console in again.
    */
   refused(exchange?: FetchExchange): void {
-    if (this.reconcileTokens()) this.flushNotify();
+    // What is judged, and dropped, is what is stored now: another tab may have
+    // signed in or renewed the pair, its broadcast still on the way.
+    this.tokens?.reload();
+    // Subscribers hear of an expiry seen here, or by an earlier read, before
+    // the refused request fails.
+    this.tokensChanged();
     const caller = this.caller;
+    const stored = this.tokens?.get();
+    const lapsed = stored?.isRefreshNeeded === true;
     if (!caller) {
-      // Drop a non-refreshable expired token (pasted in the console), while
-      // leaving a shared CoSec SSO pair whose refresh token is still live.
-      const stored = this.tokens?.get();
-      if (stored?.isRefreshNeeded && !stored.isRefreshable) {
-        this.tokens?.signOut();
-      }
+      // An expired token that nothing can renew (one pasted here) is no use.
+      if (lapsed && !stored.isRefreshable) this.tokens?.signOut();
       return;
     }
     if (exchange && !this.matchesRefused(caller, exchange)) return;
-    const why: SignedOut =
-      caller.via !== "cosec"
-        ? "headers-refused"
-        : expired(caller)
-          ? "expired"
-          : "refused";
-    if (!(why === "expired" && this.tokens?.get()?.isRefreshable)) {
-      this.tokens?.signOut();
+    let why: SignedOut;
+    if (caller.via === "cosec") {
+      why = lapsed ? "expired" : "refused";
+      if (!(lapsed && stored.isRefreshable)) this.tokens?.signOut();
+    } else {
+      why = exchange && !exchange.response ? "expired" : "headers-refused";
     }
     this.keep(null);
     this.why = why;
@@ -265,21 +272,21 @@ export class ConsoleCallerStore {
   }
 
   /**
-   * Signs in with the CoSec access token `accessToken`; `false`, and nobody
-   * signed in, when it is not one or has expired. The console cannot refresh
-   * it: the user signs in again.
+   * Signs in with the CoSec access token `accessToken`; `false`, and nothing
+   * changed, when it is not one or has expired: it is judged before it is
+   * stored, where it would replace a pair other CoSec front ends share. The
+   * console cannot refresh it: the user signs in again.
    */
   signIn(accessToken: string): boolean {
     if (!this.tokens) return false;
+    const payload = parseJwtPayload<CoSecJwtPayload>(accessToken);
+    if (!payload?.sub || isTokenExpired(payload, this.tokens.earlyPeriod))
+      return false;
     this.tokens.signIn({ accessToken, refreshToken: accessToken });
-    const signedIn =
-      tokenCaller(this.tokens, this.tokenDefaultTenant) !== null;
-    if (signedIn) {
-      this.keep(null);
-      this.why = null;
-    } else this.tokens.signOut();
+    this.keep(null);
+    this.why = null;
     this.changed();
-    return signedIn;
+    return true;
   }
 
   private keep(caller: ConsoleCaller | null): void {
@@ -301,33 +308,40 @@ export class ConsoleCallerStore {
     return this.tokens?.get()?.access.token ?? null;
   }
 
+  /** Whether the refused `exchange` was `caller`'s, who is in force now. */
   private matchesRefused(
     caller: ConsoleCaller,
     exchange: FetchExchange,
   ): boolean {
-    const sentAuthorization = exchange.attributes?.get(
-      AUTHORIZATION_REQUEST_INTERCEPTOR_NAME,
+    const { attributes } = exchange;
+    if (caller.via === "cosec")
+      return (
+        attributes?.get(AUTHORIZATION_REQUEST_INTERCEPTOR_NAME) ===
+        `${BEARER_PREFIX}${this.rawToken()}`
+      );
+    // Stopped before it was sent (`withCoSec`): the expired pair stored beside
+    // a caller of headers keeps each of its requests from leaving.
+    if (!exchange.response)
+      return this.tokens?.get()?.isRefreshNeeded === true;
+    return attributes?.get(CALLER_HEADERS_ATTRIBUTE) === callerKey(caller);
+  }
+
+  /** Whether `caller`'s token has run out, `earlyPeriod` ahead of its `exp`. */
+  private ranOut(caller: ConsoleCaller): boolean {
+    const early = (this.tokens?.earlyPeriod ?? 0) * 1000;
+    return (
+      caller.expiresAt !== undefined && caller.expiresAt - early <= Date.now()
     );
-    if (
-      typeof sentAuthorization === "string" &&
-      sentAuthorization.startsWith(BEARER_PREFIX)
-    ) {
-      const sentToken = sentAuthorization.slice(BEARER_PREFIX.length);
-      return caller.via === "cosec" && this.rawToken() === sentToken;
-    }
-    const sentHeaders = exchange.attributes?.get(CALLER_HEADERS_ATTRIBUTE);
-    if (typeof sentHeaders === "string") {
-      return caller.via !== "cosec" && callerKey(caller) === sentHeaders;
-    }
-    return false;
   }
 
   private reconcileTokens(): boolean {
     if (!this.tokens) return false;
     const token = this.rawToken();
-    if (token === this.observedToken && !(this.caller && expired(this.caller)))
-      return false;
     const previous = this.caller;
+    // The token storage says when a token stops counting, here as for the
+    // requests: ahead of its `exp` where it has an `earlyPeriod`.
+    const lapsed = previous?.via === "cosec" && !this.tokens.authenticated;
+    if (token === this.observedToken && !lapsed) return false;
     this.observedToken = token;
     const next = this.current();
     if (sameCaller(next, previous)) return false;
@@ -336,7 +350,7 @@ export class ConsoleCallerStore {
     // A token let go once it ran out (the client drops one it cannot
     // refresh) is said to have expired; another tab's sign-out says nothing.
     if (next) this.why = null;
-    else if (previous && expired(previous)) this.why = "expired";
+    else if (previous && this.ranOut(previous)) this.why = "expired";
     this.caller = next;
     return true;
   }
@@ -438,14 +452,6 @@ export function callerHeaders(
       exchange.attributes?.set(CALLER_HEADERS_ATTRIBUTE, callerKey(current));
     },
   };
-}
-
-function expired(caller: ConsoleCaller): boolean {
-  return (
-    caller.via === "cosec" &&
-    caller.expiresAt !== undefined &&
-    caller.expiresAt <= Date.now()
-  );
 }
 
 function sameCaller(
