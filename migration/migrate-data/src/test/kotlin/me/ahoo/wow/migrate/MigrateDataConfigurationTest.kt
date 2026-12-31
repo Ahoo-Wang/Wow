@@ -177,17 +177,46 @@ internal class MigrateDataConfigurationTest : MigrateDataFixtures() {
                 .isEqualTo("pollIntervalMillis is positive, not $interval.")
 
             Files.writeString(path, text.replace("\"pollIntervalMillis\": 1,", "\"pollIntervalMillis\": $interval,"))
-            assertThrows<MigrationException> { MigrationConfig.read(path) }.message.assert()
-                .describedAs("read pollIntervalMillis=$interval")
-                .contains("$path is not valid:")
+            val refusal = "$path is not valid: pollIntervalMillis is positive, not $interval."
+            assertThrows<MigrationException> { MigrationConfig.read(path) }.message.assert().isEqualTo(refusal)
 
-            output.reset()
-            opening.run(listOf("tail", "--config", path.toString())).assert()
-                .describedAs("tail pollIntervalMillis=$interval")
-                .isEqualTo(MigrateData.FAILED)
-            printed.assert().contains("FAILED $path is not valid:")
+            COMMANDS.keys.forEach { command ->
+                val case = "$command pollIntervalMillis=$interval"
+                output.reset()
+                val err = ByteArrayOutputStream()
+                val exit = exitCodeOf(PrintStream(err, true)) {
+                    opening.run(listOf(command, "--config", path.toString()))
+                }
+                exit.assert().describedAs(case).isEqualTo(MigrateData.FAILED)
+                printed.lines().filter { it.isNotEmpty() }.assert().describedAs(case).containsExactly("FAILED $refusal")
+                err.toString().assert().describedAs(case).isEmpty()
+            }
         }
         opened.assert().isEqualTo(0)
+    }
+
+    @Test
+    fun `a string under the poll interval, or one another refusal quotes, is never in the reason (#8805)`() {
+        val secret = "s3cret"
+        val unparsed = "http://admin:$secret@[bad/"
+        listOf(
+            Triple("\"pollIntervalMillis\": 1", "\"pollIntervalMillis\": \"$unparsed\"", "pollIntervalMillis"),
+            // The configuration refuses it as it does the poll interval, with a message that quotes the string.
+            Triple(
+                "\"migrate-data.checkpoint.json\"",
+                "\"target:$unparsed\"",
+                "ValueInstantiationException: unreadable; caused by java.lang.IllegalArgumentException",
+            ),
+        ).forEach { (declared, written, named) ->
+            val path = config()
+            Files.writeString(path, Files.readString(path).replace(declared, written))
+            val failure = assertThrows<MigrationException> { MigrationConfig.read(path) }
+            failure.message.assert()
+                .startsWith("$path is not valid: ")
+                .contains(named)
+                .doesNotContain(secret)
+            failure.stackTraceToString().assert().doesNotContain(secret)
+        }
     }
 
     @Test
