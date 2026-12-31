@@ -189,7 +189,11 @@ export function OptionValue({
          */}
         <SelectValue placeholder={notSet}>{chosenText}</SelectValue>
       </PillSelectTrigger>
-      <SelectContent alignItemWithTrigger={false} align="start">
+      <SelectContent
+        alignItemWithTrigger={false}
+        align="start"
+        aria-label={label}
+      >
         <SelectGroup>
           {items.map(item => (
             <SelectItem key={item.value} value={item.value}>

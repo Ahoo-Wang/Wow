@@ -189,8 +189,7 @@ export function DashboardGrid({
   // `slots`): 「重试」 on the failed executions, nothing on the rest. The
   // host's code runs them; the board writes nothing (D36).
   const bindingOf = useBindings();
-  // The grid needs a pixel width and the container only knows it once it is
-  // on screen; `useGridWidth` measures it before the first paint.
+  // `useGridWidth` measures the container width before the first paint.
   const { containerRef, width, measured } = useGridWidth(dashboard.width);
   const messages = useViewMessages();
   // What the last keyboard command did, said once. A pointer sees the panel

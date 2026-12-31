@@ -15,12 +15,20 @@
  * Where a filter editor's lists open (#11678): under the control they belong
  * to, from its start edge, rather than over it with the chosen item on the
  * trigger. Every other select keeps the kit's default, which is the latter.
+ * And what those lists are called, which is what their control is.
  */
 
 import { FilterOperator } from '@ahoo-wang/wow-client/dsl';
 import type * as SelectModule from '@base-ui/react/select';
-import { cleanup, render, screen } from '@testing-library/react';
+import {
+  cleanup,
+  render,
+  screen,
+  waitFor,
+  within,
+} from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import axe from 'axe-core';
 import { createElement, type ComponentProps, type ReactNode } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { builtinFieldKindRegistry } from '../src/filter/index.js';
@@ -28,6 +36,7 @@ import type { FilterLeaf } from '../src/model/index.js';
 import type { FilterTreeController } from '../src/react/index.js';
 import {
   Select,
+  SelectGroup,
   SelectItem,
   SelectTrigger,
   SelectValue,
@@ -74,21 +83,21 @@ afterEach(() => {
   placed.length = 0;
 });
 
-/** Opens the one select named `name` and hands back its list. */
+/** Opens the one select named `name` and hands back its popup. */
 async function openList(name: string, node: ReactNode): Promise<HTMLElement> {
   render(<ViewSurface>{node}</ViewSurface>);
   await userEvent.click(screen.getByRole('combobox', { name }));
   await screen.findAllByRole('option');
-  const lists = document.querySelectorAll<HTMLElement>(
+  const popups = document.querySelectorAll<HTMLElement>(
     '[data-slot="select-content"]',
   );
-  expect(lists).toHaveLength(1);
-  return lists[0]!;
+  expect(popups).toHaveLength(1);
+  return popups[0]!;
 }
 
 /** Under the control, from its start edge. */
-function expectUnderControl(list: HTMLElement) {
-  expect(list.getAttribute('data-align-trigger')).toBe('false');
+function expectUnderControl(popup: HTMLElement) {
+  expect(popup.getAttribute('data-align-trigger')).toBe('false');
   expect(placed[placed.length - 1]).toEqual({
     side: 'bottom',
     align: 'start',
@@ -96,91 +105,162 @@ function expectUnderControl(list: HTMLElement) {
   });
 }
 
+/**
+ * The list named `name` inside the popup. The popup around it is
+ * presentational, where a name says nothing, so it carries none itself.
+ */
+function namedList(popup: HTMLElement, name: string): HTMLElement {
+  expect(popup.hasAttribute('aria-label')).toBe(false);
+  expect(popup.hasAttribute('aria-labelledby')).toBe(false);
+  return within(popup).getByRole('listbox', { name });
+}
+
+/** The rules broken anywhere on the page, the portalled lists included. */
+async function violations(): Promise<string[]> {
+  const result = await axe.run(document.body, {
+    resultTypes: ['violations'],
+    // A question about a whole page, which a fragment in a bare body is not;
+    // see `accessibility.test.tsx`.
+    rules: { region: { enabled: false } },
+  });
+  return result.violations.map(
+    found => `${found.id} (${found.nodes.length} node(s))`,
+  );
+}
+
+/**
+ * Holds the popup in its exit animation once it is closed. jsdom animates
+ * nothing, so the library would take the list away at once, where a browser
+ * keeps it on screen until the animation ends.
+ */
+function holdClosing(popup: HTMLElement) {
+  const running = { finished: new Promise<Animation>(() => undefined) };
+  popup.getAnimations = () => [running as Animation];
+}
+
 const statuses = [
   { value: 'PENDING', label: 'Pending' },
   { value: 'SHIPPED', label: 'Shipped' },
 ];
 
-describe('where a filter editor’s lists open (#11678)', () => {
-  it('opens a condition’s operators under the operator', async () => {
-    const leaf: FilterLeaf = {
-      field: 'warehouse',
-      operator: FilterOperator.CONTAINS,
-      value: 'CN',
-    };
-    const controller = {
-      tree: { op: 'and', children: [leaf] },
-      fields: [{ name: 'warehouse', label: 'Warehouse', kind: 'string' }],
-      kinds: builtinFieldKindRegistry,
-      issues: [],
-      operatorsFor: () => [FilterOperator.EQ, FilterOperator.CONTAINS],
-      editorFor: () => null,
-      updateLeaf: vi.fn(),
-      remove: vi.fn(),
-      negate: vi.fn(),
-    } as unknown as FilterTreeController;
-
-    expectUnderControl(
-      await openList(
-        'Warehouse operator',
-        <ConditionPill
-          filter={controller}
-          leaf={leaf}
-          path={[0]}
-          Group={GroupBlock}
-        />,
-      ),
-    );
-  });
-
-  it.each([
-    { picks: 'one', multiple: false, value: 'SHIPPED' },
-    { picks: 'several', multiple: true, value: ['SHIPPED'] },
-  ])(
-    'opens declared options under the value, picking $picks',
-    async ({ multiple, value }) => {
-      expectUnderControl(
-        await openList(
-          'Status',
-          <OptionValue
-            label="Status"
-            multiple={multiple}
-            value={value}
-            options={statuses}
-            onChange={vi.fn()}
-          />,
-        ),
-      );
-    },
+/** A condition on a text field, with two operators to pick from. */
+function warehouseCondition(): ReactNode {
+  const leaf: FilterLeaf = {
+    field: 'warehouse',
+    operator: FilterOperator.CONTAINS,
+    value: 'CN',
+  };
+  const controller = {
+    tree: { op: 'and', children: [leaf] },
+    fields: [{ name: 'warehouse', label: 'Warehouse', kind: 'string' }],
+    kinds: builtinFieldKindRegistry,
+    issues: [],
+    operatorsFor: () => [FilterOperator.EQ, FilterOperator.CONTAINS],
+    editorFor: () => null,
+    updateLeaf: vi.fn(),
+    remove: vi.fn(),
+    negate: vi.fn(),
+  } as unknown as FilterTreeController;
+  return (
+    <ConditionPill
+      filter={controller}
+      leaf={leaf}
+      path={[0]}
+      Group={GroupBlock}
+    />
   );
+}
 
-  it('opens a short list of answers under the value', async () => {
-    expectUnderControl(
-      await openList(
-        'Match',
-        <ChoiceValue
-          label="Match"
-          value="SHIPPED"
-          items={statuses}
-          onChange={vi.fn()}
-        />,
-      ),
-    );
-  });
+/** Every select of a filter editor, by the name its control goes by. */
+const selects: { what: string; name: string; draw: () => ReactNode }[] = [
+  {
+    what: 'a condition’s operators',
+    name: 'Warehouse operator',
+    draw: warehouseCondition,
+  },
+  {
+    what: 'declared options, picking one,',
+    name: 'Status',
+    draw: () => (
+      <OptionValue
+        label="Status"
+        multiple={false}
+        value="SHIPPED"
+        options={statuses}
+        onChange={vi.fn()}
+      />
+    ),
+  },
+  {
+    what: 'declared options, picking several,',
+    name: 'Status',
+    draw: () => (
+      <OptionValue
+        label="Status"
+        multiple
+        value={['SHIPPED']}
+        options={statuses}
+        onChange={vi.fn()}
+      />
+    ),
+  },
+  {
+    what: 'a short list of answers',
+    name: 'Match',
+    draw: () => (
+      <ChoiceValue
+        label="Match"
+        value="SHIPPED"
+        items={statuses}
+        onChange={vi.fn()}
+      />
+    ),
+  },
+  {
+    what: 'yes and no',
+    name: 'Paid',
+    draw: () => <BooleanValue label="Paid" value={false} onChange={vi.fn()} />,
+  },
+];
 
-  it('opens yes and no under the value', async () => {
-    expectUnderControl(
-      await openList(
-        'Paid',
-        <BooleanValue label="Paid" value={false} onChange={vi.fn()} />,
-      ),
-    );
+describe('where a filter editor’s lists open (#11678)', () => {
+  it.each(selects)('opens $what under the control', async ({ name, draw }) => {
+    expectUnderControl(await openList(name, draw()));
   });
 });
 
-describe('where any other select opens', () => {
+/**
+ * A listbox with no name is one axe refuses (`aria-input-field-name`). It
+ * lets an open one pass, because the trigger points at it (`aria-controls`).
+ * A closing one is still on screen until its animation ends, and the trigger
+ * no longer points at it: that is where a missing name was found.
+ */
+describe('what a filter editor’s lists are called', () => {
+  it.each(selects)('names $what as the control', async ({ name, draw }) => {
+    const list = namedList(await openList(name, draw()), name);
+    expect(list.getAttribute('aria-label')).toBe(name);
+  });
+
+  it.each(selects)(
+    'passes axe with $what open, and still closing',
+    async ({ name, draw }) => {
+      const popup = await openList(name, draw());
+      expect(await violations()).toEqual([]);
+
+      holdClosing(popup);
+      await userEvent.keyboard('{Escape}');
+      await waitFor(() => expect(popup.hasAttribute('data-closed')).toBe(true));
+      const trigger = screen.getByRole('combobox', { name });
+      expect(trigger.hasAttribute('aria-controls')).toBe(false);
+      expect(namedList(popup, name)).toBeDefined();
+      expect(await violations()).toEqual([]);
+    },
+  );
+});
+
+describe('any other select', () => {
   it('keeps the chosen item on the trigger unless it is told otherwise', async () => {
-    const list = await openList(
+    const popup = await openList(
       'Page size',
       <Select defaultValue="20">
         <SelectTrigger aria-label="Page size">
@@ -192,11 +272,33 @@ describe('where any other select opens', () => {
         </SelectContent>
       </Select>,
     );
-    expect(list.getAttribute('data-align-trigger')).toBe('true');
+    expect(popup.getAttribute('data-align-trigger')).toBe('true');
     expect(placed[placed.length - 1]).toEqual({
       side: 'bottom',
       align: 'center',
       alignItemWithTrigger: true,
     });
+  });
+
+  it('names its list after another element when it is given one', async () => {
+    const popup = await openList(
+      'Page size',
+      <>
+        <span id="page-size">Page size</span>
+        <Select defaultValue="20">
+          <SelectTrigger aria-labelledby="page-size">
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent aria-labelledby="page-size">
+            <SelectGroup>
+              <SelectItem value="20">20</SelectItem>
+              <SelectItem value="50">50</SelectItem>
+            </SelectGroup>
+          </SelectContent>
+        </Select>
+      </>,
+    );
+    const list = namedList(popup, 'Page size');
+    expect(list.getAttribute('aria-labelledby')).toBe('page-size');
   });
 });

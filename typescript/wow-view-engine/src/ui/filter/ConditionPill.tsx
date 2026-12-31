@@ -190,6 +190,10 @@ export function ConditionPill({
     editor?.input === 'relativeDate' ||
     editor?.input === 'duration';
 
+  // The select and the list it opens go by one name.
+  const operatorName = messages.label('label.filter.operator-of', {
+    field: label,
+  });
   const operatorSelect = (
     <Select
       items={operators}
@@ -204,9 +208,7 @@ export function ConditionPill({
           select inside it draws none of its own. The variant carries that,
           not a `className` of colours — `ui/kit/variants.tsx`. */}
       <PillSelectTrigger
-        aria-label={messages.label('label.filter.operator-of', {
-          field: label,
-        })}
+        aria-label={operatorName}
         aria-invalid={invalidOperator || undefined}
         size="sm"
         // The height is set under the registry's own `size=sm` condition: a
@@ -219,7 +221,11 @@ export function ConditionPill({
       >
         <SelectValue />
       </PillSelectTrigger>
-      <SelectContent alignItemWithTrigger={false} align="start">
+      <SelectContent
+        alignItemWithTrigger={false}
+        align="start"
+        aria-label={operatorName}
+      >
         <SelectGroup>
           {operators.map(operator => (
             <SelectItem
