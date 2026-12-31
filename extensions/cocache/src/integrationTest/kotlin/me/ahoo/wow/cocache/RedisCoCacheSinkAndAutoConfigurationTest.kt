@@ -18,7 +18,9 @@ import io.mockk.coEvery
 import io.mockk.every
 import io.mockk.mockk
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeoutOrNull
 import me.ahoo.cocache.core.CacheRuntime
@@ -29,8 +31,12 @@ import me.ahoo.test.asserts.assert
 import me.ahoo.test.asserts.assertThrownBy
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.aggregate.Scope
+import me.ahoo.wow.api.query.ListQuery
+import me.ahoo.wow.api.read.FreshnessListener
 import me.ahoo.wow.api.read.NodeQueryApi
+import me.ahoo.wow.api.read.Queries
 import me.ahoo.wow.api.read.QueryApi
+import me.ahoo.wow.api.read.ReadFreshness
 import me.ahoo.wow.api.read.Snapshot
 import me.ahoo.wow.api.read.StateView
 import me.ahoo.wow.api.read.SubscriptionQueries
@@ -132,6 +138,15 @@ class RedisCoCacheSinkAndAutoConfigurationTest {
         last.assert().isEqualTo(expected)
     }
 
+    /** [rows] whose every list reports itself `current` to [listener] before its first row. */
+    private fun currentlyListed(
+        rows: TenantSnapshotQueries<ObjectNode>,
+        listener: FreshnessListener,
+    ): TenantSnapshotQueries<ObjectNode> = object : TenantSnapshotQueries<ObjectNode> by rows {
+        override fun list(query: ListQuery): Flow<Snapshot<ObjectNode>> =
+            rows.list(query).onStart { listener.read(ReadFreshness.CURRENT) }
+    }
+
     @AfterAll
     fun close() {
         redis.stop()
@@ -144,7 +159,14 @@ class RedisCoCacheSinkAndAutoConfigurationTest {
             val snapshots = mockk<TenantSnapshotQueries<ObjectNode>>()
             val api: TenantQueryApi = mockk {
                 every { tenant(any()) } answers {
-                    mockk<SubscriptionQueries> { every { snapshots(order) } returns snapshots }
+                    mockk<SubscriptionQueries> {
+                        fun observed(listener: FreshnessListener): SubscriptionQueries = mockk {
+                            every { snapshots(order) } returns currentlyListed(snapshots, listener)
+                        }
+                        every { snapshots(order) } returns snapshots
+                        every { observing(any()) } answers { observed(firstArg()) }
+                        every { (this@mockk as Queries).observing(any()) } answers { observed(firstArg()) }
+                    }
                 }
             }
             newRuntime().use { ownerRuntime ->

@@ -55,7 +55,7 @@ class StateViewCachesTest {
     private val owner = runtimeOn(backend)
     private val reader = runtimeOn(backend)
     private val snapshots = mockk<TenantSnapshotQueries<ObjectNode>>()
-    private val api = queryApiOf(snapshots)
+    private val api = observedQueryApiOf(snapshots)
     private val readers = StateViewCaches(CoCacheFactory(reader)) { api }
     private val owners = StateViewCaches(CoCacheFactory(owner)) { api }
     private val writer = owners.writerOf(OrderView::class.java)
@@ -192,6 +192,8 @@ class StateViewCachesTest {
         runBlocking<Unit> {
             val queries = mutableListOf<ListQuery>()
             every { snapshots.list(capture(queries)) } returns flowOf()
+            // The state read confirms each id a current list does not return.
+            coEvery { snapshots.state(any<String>()) } returns null
             val ids = (1..StateViewLoader.MAX_BATCH + 1).map { "o-$it" }
             readers.of<OrderView>().getAll(ids.map { StateKey("t", it) }).assert().isEmpty()
             queries.map { query ->

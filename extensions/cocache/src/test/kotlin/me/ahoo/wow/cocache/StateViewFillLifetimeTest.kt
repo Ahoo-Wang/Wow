@@ -59,7 +59,7 @@ class StateViewFillLifetimeTest {
             AutoConfigurations.of(CoCacheAutoConfiguration::class.java, WowCoCacheAutoConfiguration::class.java),
         )
         .withBean(CacheClock::class.java, { clock })
-        .withBean(QueryApi::class.java, { queryApiOf(snapshots) })
+        .withBean(QueryApi::class.java, { observedQueryApiOf(snapshots) })
         .withPropertyValues("cocache.backend=memory")
 
     private val settings = mapOf(
@@ -109,7 +109,7 @@ class StateViewFillLifetimeTest {
             val reader = context.getBean(StateViewCaches::class.java)
             val backend = context.getBean(CoherenceBackend::class.java) as InMemoryBackend
             runtimeOn(backend).use { other ->
-                val otherReader = StateViewCaches(CoCacheFactory(other)) { queryApiOf(snapshots) }
+                val otherReader = StateViewCaches(CoCacheFactory(other)) { observedQueryApiOf(snapshots) }
                 runBlocking {
                     val before = "first".takeIf { first == "first" }
                     ownerHolds(stateAt(first))

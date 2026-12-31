@@ -59,6 +59,8 @@ import me.ahoo.wow.spi.json.WowJson
 import me.ahoo.wow.spi.read.TenantQueryApi
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.params.ParameterizedTest
+import org.junit.jupiter.params.provider.CsvSource
 import org.slf4j.LoggerFactory
 import tools.jackson.databind.DatabindException
 import tools.jackson.databind.exc.InvalidFormatException
@@ -96,7 +98,7 @@ class StateViewUnavailableTest {
     private val backend = InMemoryBackend()
     private val runtime = runtimeOn(backend)
     private val snapshots = mockk<TenantSnapshotQueries<ObjectNode>>()
-    private val caches = StateViewCaches(CoCacheFactory(runtime)) { queryApiOf(snapshots) }
+    private val caches = StateViewCaches(CoCacheFactory(runtime)) { observedQueryApiOf(snapshots) }
     private val key = StateKey("t", "o-1")
 
     @AfterEach
@@ -162,6 +164,42 @@ class StateViewUnavailableTest {
                 ThrowableProxyUtil.asString(event.throwableProxy).assert()
                     .contains("InvalidFormatException").doesNotContain(secret)
             }
+        }
+    }
+
+    @ParameterizedTest
+    @CsvSource("wow.query.busy, 429", "wow.unavailable, 503")
+    fun `the detail of a problem the owner answered is in the failure's cause and in no line`(
+        code: String,
+        status: Int,
+    ) {
+        val detail = "CANARY-PEER-DETAIL-98765"
+        val problem = WowProblemException(code, status, RetryAdvice.NONE, null, detail)
+        every { snapshots.list(any()) } throws problem
+        coEvery { snapshots.state("o-1") } throws problem
+        // CoCache's own failure, with the problem further down its causes.
+        coEvery { snapshots.state("o-3") } throws CancellationException("The owner's read gave up.", problem)
+        val cache = caches.of<OrderView>()
+        val failures = ArrayList<StateViewUnavailableException>()
+        val events = captured {
+            failures += readFailure { cache.get(key) } as StateViewUnavailableException
+            failures += readFailure { cache.getAll(listOf(key, StateKey("t", "o-2"))) } as StateViewUnavailableException
+            failures += readFailure { cache.get(StateKey("t", "o-3")) } as StateViewUnavailableException
+        }.filter { it.throwableProxy != null }
+
+        failures.forEach { failure ->
+            failure.message.assert().doesNotContain(detail)
+            // A reader that asks for the cause still has it whole.
+            generateSequence<Throwable>(failure) { it.cause }.any { it === problem }.assert().isTrue()
+        }
+        problem.message.assert().isEqualTo(detail)
+        failures.last().message.assert().contains(SourceLoadCancelledException::class.java.name)
+        events.map { it.level }.assert().containsExactly(Level.WARN, Level.DEBUG, Level.DEBUG)
+        events.forEach { event ->
+            event.formattedMessage.assert().doesNotContain(detail)
+            event.throwableProxy.className.assert().isEqualTo(StateViewUnavailableException::class.java.name)
+            ThrowableProxyUtil.asString(event.throwableProxy).assert()
+                .contains(WowProblemException::class.java.name).doesNotContain(detail)
         }
     }
 
@@ -273,7 +311,7 @@ class StateViewUnavailableTest {
                 """{"item":"book","status":"PARTIALLY_REFUNDED"}""",
             )
             runtimeOn(backend).use { enumReader ->
-                val cache = StateViewCaches(CoCacheFactory(enumReader)) { queryApiOf(snapshots) }
+                val cache = StateViewCaches(CoCacheFactory(enumReader)) { observedQueryApiOf(snapshots) }
                     .of<ClosedEnumOrderView>()
                 repeat(5) {
                     val failure = readFailure { cache.get(enumKey) } as StateViewUnavailableException

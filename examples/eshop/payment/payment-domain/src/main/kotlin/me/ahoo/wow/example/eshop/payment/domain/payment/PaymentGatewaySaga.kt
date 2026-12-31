@@ -81,11 +81,12 @@ class PaymentGatewaySaga(
 
     // region read-order
     /**
-     * The order [orderId] as the ordering's shared cache gives it; null when the cache cannot serve it now (the
-     * ordering does not share its orders here, or a miss cannot reach the ordering service). The charge's description
-     * is the saga's own use of the order, so a payment never waits on the ordering for it. Only an unavailable order
-     * falls back, which the cache itself logs: an order that does not decode, or a defect, fails the handling as any
-     * error does.
+     * The order [orderId] as the ordering's shared cache gives it; null when the cache cannot serve it now (a miss
+     * cannot reach the ordering service, finds it overloaded, or times out) or cannot decode it as an [OrderStateView].
+     * The charge's description is the saga's own use of the order: without it the saga charges by the order id, instead
+     * of blocking the payment on retries. A miss still waits for the read to return, fail or time out. Only such an
+     * order falls back, which the cache itself logs: a defect, or a refusal of the ordering service that no retry gets
+     * past, fails the handling as any error does.
      */
     private suspend fun orderOf(tenantId: String, orderId: String): OrderStateView? = try {
         orders.get(tenantId, orderId)

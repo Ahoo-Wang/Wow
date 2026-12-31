@@ -11,7 +11,7 @@ Saga、名称解析或内部计算经常需要按 ID 高频读取其他上下文
 - **拥有**聚合的上下文在每次事件提交后，按版本顺序自动将状态写入缓存。
 - 每个**读方**只需直接注入对应生成视图的 `StateViewCache<V>` 即可读取——无需声明缓存、无需手写订阅，也无需在每个读方各自维护副本。
 
-如果某个服务无法访问共享 Redis，可直接使用[类型化的对端读取](../reading-state) `queries.snapshots<V>()` 获取同一视图——缓存本质上是该读取的加速层。当所属服务开启发布时，读取延迟仅取决于事件投递延迟（与投影一致）；未开启发布时，回源缓存的延迟最多为 10 秒。延迟更长的两种边界场景见[生命周期与本地副本](#lifetimes-and-local-copies)。
+如果某个服务无法访问共享 Redis，可直接使用[类型化的对端读取](../reading-state) `queries.snapshots<V>()` 获取同一视图——缓存本质上是该读取的加速层。当所属服务开启发布时，命中其写入的条目，延迟仅取决于事件投递（与投影一致）。只要未命中，就由读方回源填充，已发布的类型也不例外：所属服务尚未写入该状态、`wow.cocache.ttl` 到期之后，或条目被驱逐之后。这样读到的状态有多旧，是三者之和：所属服务自身读取的滞后（批量读取的 `current` 列表可能超过一分钟）、加载耗时，以及在缓存中存活的时间（最多 10 秒）。这 10 秒只限制单个条目：下一次未命中仍可能加载到同一版本。详情以及延迟更长的两种边界场景见[生命周期与本地副本](#lifetimes-and-local-copies)。
 
 ## 添加模块
 
@@ -37,7 +37,7 @@ dependencies {
 
 `wow-cocache-api` 仅包含 `StateKey` 与 `StateViewCache`，因此领域模块引入它时既不会传递 CoCache，也不会引入 Redis。当应用启用了 CoCache 后端（`cocache.backend: redis` 配合 `spring.data.redis.*`，单 JVM 下可用 `memory`）时，`wow-cocache` 会自动开启。该模块基于 CoCache 8（`cocache-core` 已内置挂起视图，无需 `cocache-coroutines`）。请将 CoCache starter 与 `cocache-redis` 声明为 8.2.0 及以上版本：在 Spring Boot 4.2 上，8.1.0 及更早版本的 Redis 后端会拒绝发往 Redis Cluster 各主节点的第一条命令。
 
-## 读取状态
+## 读取状态 {#read-a-state}
 
 读方注入所属服务 API 模块生成的 `<State>View` 对应的 `StateViewCache`，按租户与聚合 ID 读取：
 
@@ -57,19 +57,20 @@ class PaymentGatewaySaga(
 }
 ```
 
-当缓存未命中且所属服务当前不可读（网络不可达、本节点无路由或超时），或缓存后端发生故障时，读取会抛出 `StateViewUnavailableException` 并标出对应的键。其他错误不会被包装成该异常：读方代码缺陷，或所属服务返回的状态无法解码为读方视图，都会原样抛出。若缓存中已有的条目无法解码为读方视图，则会回源向所属服务读取，缓存本身保留所属服务写入的版本与数据。
+当缓存未命中且所属服务当前不可读（网络不可达、本节点无路由或超时），或缓存后端发生故障时，读取会抛出 `StateViewUnavailableException` 并标出对应的键。状态无法解码为读方视图时（例如含有较新的所属服务新增的枚举常量）同样抛出该异常：条目按原版本留在缓存中，供能够解码的读方使用，也不会因此再次回源。其他错误一律原样抛出：读方代码缺陷，或所属服务对状态读取给出的、重试也无法通过的拒绝（例如 403）。
 
-是否对此异常降级由读方按业务决定：仅用于展示名称或描述的辅助读取可以降级；而影响核心决定的读取不应降级，应让异常触发订阅重试并在耗尽后停放。eShop 的支付服务读取订单只是为了填写扣款描述，因此支付流程绝不因订单服务暂时不可用而阻塞——它精确捕获 `StateViewUnavailableException`（缓存在每次故障期间仅记录一次日志），并回退为仅凭订单 ID 扣款：
+是否对此异常降级由读方按业务决定：仅用于展示名称或描述的辅助读取可以降级；而影响核心决定的读取不应降级，应让异常触发订阅重试并在耗尽后停放。eShop 的支付服务读取订单只是为了填写扣款描述，属于自用。当这次读取因不可用而失败或超时，Saga 改为仅凭订单 ID 扣款，而不让支付阻塞在重试上；缓存未命中时，仍要等待读取返回、失败或超时。它精确捕获 `StateViewUnavailableException`（缓存在每次故障期间仅记录一次日志）：
 
 <!-- sample: examples/eshop/payment/payment-domain/src/main/kotlin/me/ahoo/wow/example/eshop/payment/domain/payment/PaymentGatewaySaga.kt#read-order -->
 
 ```kotlin
 /**
- * The order [orderId] as the ordering's shared cache gives it; null when the cache cannot serve it now (the
- * ordering does not share its orders here, or a miss cannot reach the ordering service). The charge's description
- * is the saga's own use of the order, so a payment never waits on the ordering for it. Only an unavailable order
- * falls back, which the cache itself logs: an order that does not decode, or a defect, fails the handling as any
- * error does.
+ * The order [orderId] as the ordering's shared cache gives it; null when the cache cannot serve it now (a miss
+ * cannot reach the ordering service, finds it overloaded, or times out) or cannot decode it as an [OrderStateView].
+ * The charge's description is the saga's own use of the order: without it the saga charges by the order id, instead
+ * of blocking the payment on retries. A miss still waits for the read to return, fail or time out. Only such an
+ * order falls back, which the cache itself logs: a defect, or a refusal of the ordering service that no retry gets
+ * past, fails the handling as any error does.
  */
 private suspend fun orderOf(tenantId: String, orderId: String): OrderStateView? = try {
     orders.get(tenantId, orderId)
@@ -78,8 +79,21 @@ private suspend fun orderOf(tenantId: String, orderId: String): OrderStateView? 
 }
 ```
 
-- `get(key)` 与 `get(tenantId, id)` 返回视图；若聚合不存在或已删除，则返回 `null`。
-- `getAll(keys)` 批量返回已存在聚合的视图：仅执行一次缓存批量读取，未命中的键按租户合并为单次 `IN` 查询向所属服务回源。
+- `get(key)` 与 `get(tenantId, id)` 返回视图；若聚合不存在或已删除，则返回 `null`。键中的租户是聚合自身所属的租户：若所属服务为该类型固定了租户（[固定租户](../ownership#a-fixed-tenant)），就用该固定租户读取，指名其他租户的键读到的是不存在。
+- `getAll(keys)` 批量返回已存在聚合的视图：先执行一次缓存批量读取，再就未命中的键向所属服务回源。
+  - **未命中的键**按每个租户、每一千个 ID 合并为一次列表查询。仅当所属服务报告 `Wow-Freshness: current` 时，才采信查询返回的行。默认情况下，它表示一分钟的滞后窗口，由周期采样判定：所属服务每 10 秒检查一次读模型是否已追上日志至少一分钟前的位置，并在最长 35 秒内沿用最近一次采样的结论。因此，所属服务仍报告 `current` 时，实际滞后可能超过一分钟。这样读到的状态在写入缓存时可能已有这么旧，之后该条目在缓存中最多再存活 10 秒。这限制的是条目的存活时间，而不是多久能读到更新的版本：只要所属服务仍报告 `current`，之后的未命中仍可能再次填入同一版本。
+  - **列表未能确定的键**按 `get` 的方式逐个读取。这些键包括列表没有返回或重复返回的 ID，以及响应不是 `current` 或所属服务拒绝该查询时的全部 ID。因此，聚合不会仅因查询尚未看到它而被当作不存在。
+  - **状态读取最多同时 8 个**：这是同一节点上一个缓存的上限，它向所属服务发出的所有状态读取共用这一上限，包括 `get` 未命中时的读取、所有批量中列表未能确定的键，以及批量加载期间被驱逐而需重新读取的键。超出上限的读取等待其中一个结束后再开始。
+  - **状态读取返回什么：** 所属服务已提交的快照。以下情况改为重放日志：没有快照；快照由旧节点写入且缺少所属服务会读取的事件字段；类型声明了 `@Access` 属性，而快照属于另一个状态修订号或 schema。对其他类型，较早状态修订号的快照在重建之前按存储内容原样返回（[读取状态](../reading-state)）。
+  - **所属服务拒绝或失败时**，结果取决于是哪种读取：
+    - **列表**查询遭到重试也无法通过的拒绝（例如 400、403、404、409）时，改为逐键读取状态，每次读取都按所属服务对状态读取的授权与可见性规则单独检查。
+    - **状态**读取（无论来自批量还是 `get`）遭到这类拒绝时，原样抛出。
+    - 所属服务不可达、无路由或过载（I/O 故障、429（无论是否建议重试）、5xx，以及任何重试可能通过的问题）时，不会逐键读取，整批立即抛出 `StateViewUnavailableException`。
+  - **请拆分大批量读取**，尤其是数千个键的批量。所属服务正在重建快照或从副本读取时，每个未命中的键都要向所属服务读取一次。一次调用的加载受三个上限约束：
+    - 列表响应超过 HTTP 客户端的大小上限（默认 16 MiB）时，整批不可用。
+    - 加载时间超过 CoCache 的租约（默认 10 秒）时，结果照常返回，但不写入共享缓存。
+    - CoCache 的 `load-timeout`（默认 30 秒）限制的是一次加载，而不是整个调用。它限制一次读取等待回源加载多久，超时后该读取不可用。每次加载（无论是批量还是单个键）自身也受同样时长的限制，从它开始执行时计时，到时后不再发起新的读取。协程调度器繁忙时，调用方可能在加载开始之前就已超时：这次加载仍会执行，到自身超时为止，并同样占用上述 8 个状态读取的上限。
+  - **一次 `getAll` 的耗时可能超过 `load-timeout`。** 批量加载期间被驱逐的键会由各自单独的加载重新读取，每次加载单独计时。在一次加载之内，如果失败可以靠重试通过，HTTP 客户端也可能多次发送同一个查询。
 
 缓存的所有元信息都由视图自动推导，所属服务与所有读方无需任何对齐配置即可无缝协作：
 
@@ -122,7 +136,7 @@ wow:
 ## 生命周期与本地副本 {#lifetimes-and-local-copies}
 
 - **Redis 中的条目有效期**：所属服务写入的状态与墓碑受 `wow.cocache.ttl` 控制（默认 1 小时），不受 CoCache 自身缓存 `ttl` 影响。
-- **读方回源的有效期**：读方回源加载的状态（包括已删除或从未创建的聚合）最多存活 10 秒，其本地副本同步到期。由于读方无法判断所属服务是否发布了该类型，这一上限决定了未发布类型的最大读取滞后。可通过 CoCache 对该缓存的 `ttl`、`absent-ttl` 和 `tombstone-ttl` 进一步缩短；若配置超过 10 秒会被截断为 10 秒并在启动时记录一行 WARN。因此，所属服务写入的条目过期后，活跃聚合在下一次提交前每 10 秒会回源一次。对于已发布类型，如果读方抢在所属服务 Sink 之前回源加载了某个版本，Sink 对同一版本的写入会被跳过，该条目同样在 10 秒后到期（不受 `wow.cocache.ttl` 影响）。
+- **读方回源的有效期**：读方回源加载的状态（包括已删除或从未创建的聚合）自加载写入缓存起最多存活 10 秒，其本地副本同步到期。读方无法判断所属服务是否发布了该类型。已发布时，也只有命中所属服务写入的条目，延迟才仅取决于事件投递；只要未命中，无论是所属服务尚未写入该状态、其条目在 `wow.cocache.ttl` 后过期，还是该键被驱逐，都按此方式回源填充。回源填充的状态有多旧由三部分相加：所属服务自身读取的滞后、加载耗时，以及在缓存中的最多 10 秒。所属服务的状态读取返回其已提交的快照；没有快照、快照由旧节点写入且缺少所属服务会读取的事件字段，或类型声明了 `@Access` 属性而快照属于另一个状态修订号或 schema 时，改为重放日志；对其他类型，较早状态修订号的快照在重建之前按存储内容原样返回（[读取状态](../reading-state)）。批量读取的列表查询滞后超过一分钟时仍可能报告 `current`，因为所属服务按一分钟的窗口周期采样来判定（[见上文](#read-a-state)）。因此，回源条目不保证是所属服务日志头部的状态，跨越过期或驱逐的读取也不保证严格单调：未命中时，`current` 列表可能填入比此前读到的更旧的版本。该条目最多存活 10 秒，或在该聚合的下一次提交写入时结束；在该提交写入之前，只要所属服务的读取仍然滞后，下一次未命中就可能再次填入同一版本。可通过 CoCache 对该缓存的 `ttl`、`absent-ttl` 和 `tombstone-ttl` 进一步缩短；若配置超过 10 秒会被截断为 10 秒并在启动时记录一行 WARN。因此，所属服务写入的条目过期后，活跃聚合在下一次提交前每 10 秒会回源一次。对于已发布类型，如果读方抢在所属服务 Sink 之前回源加载了某个版本，Sink 对同一版本的写入会被跳过，该条目同样在 10 秒后到期（不受 `wow.cocache.ttl` 影响）。
 - **Sink 落后时**：Sink 处理到某次提交时，若与该提交的写入时间相差达到或超过 5 秒（滞后或超前），就不写入状态，而是驱逐该键（即使缓存中已有更新条目，也会转为存活 10 秒的版本屏障），下一次读取从所属服务的查询接口加载状态。因此，首次列入发布的类型、重放、节点全停期间积压的提交，以及 Sink 所在节点时钟与提交节点相差 5 秒及以上的提交都不写入状态，积压追平后相关聚合在下一次提交前由读方每 10 秒回源一次。节点时钟偏差与写入到达 Redis 前的停顿合计超过 5 秒时，仍可能写回旧状态；读方把 `ttl` 或 `tombstone-ttl` 设到 10 秒以下会缩短这段余量，设到 5 秒及以下则不再留有余量。旧状态保留到该聚合的下一次提交，最迟到 `wow.cocache.ttl` 到期。
 - **失效广播丢失**：每次写入都会向各节点的本地 L2 广播失效通知。若某节点因与 Redis 断连而错过了广播，其本地副本会继续返回旧状态，直到 `local-max-age` 到期（默认 5 分钟）。
 - **从 `wow.cocache.publish` 移除的类型**：此前已写入的条目会保留至原 TTL 结束，期间不再更新。若不愿等待过期，请[清空该类型缓存](#after-a-restore)。
