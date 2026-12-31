@@ -122,8 +122,6 @@ object LogOnlyCatchRules {
     /** Flagged catch sites whose failure is recorded elsewhere, each with the symbol that records it. */
     val ALLOWED_CATCHES: Map<Pair<String, String>, AllowedSite> = mapOf(
         // Backends: release of server resources the server bounds itself, once the caller has its answer.
-        ("$CLICKHOUSE_MAIN/query/ClickHouseExecutor.kt" to "kill") to
-            AllowedSite(1, RecordedIn.CLEANUP_AFTER_OUTCOME, "rows() already threw the timeout/cancellation to its caller"),
         ("$MONGO_MAIN/query/MongoSnapshotQueryBackend.kt" to "closeCursor") to
             AllowedSite(1, RecordedIn.CLEANUP_AFTER_OUTCOME, "rows() answered or threw; the server reaps an idle cursor"),
         ("$MONGO_MAIN/query/MongoSnapshotQueryBackend.kt" to "closeInBackground") to
