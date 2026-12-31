@@ -63,6 +63,7 @@ internal class ClickHouseTableMissingException(val database: String, val table: 
  * its collector is cancelled (the core's timeout, a client that went away), `KILL QUERY` stops the statement on the
  * server, since an abandoned HTTP read does not always reach it. The kill is sent from threads of its own, never
  * [dispatcher]'s: while every one of those blocks in a statement's call or read, the kill that ends them still runs.
+ * The first kill refused with `ACCESS_DENIED` (497) is warned of once, and this executor sends no further one.
  *
  * A statement with a [timeout] runs under `max_execution_time`, in whole seconds rounded up, and a client-side network
  * timeout one second past it so a server that stops answering fails near the budget while a live server hits
@@ -77,6 +78,9 @@ internal class ClickHouseExecutor(
     /** Client-side network timeout for `KILL QUERY` so a silent server does not pin [kills]. */
     private val killTimeoutMillis: Long = KILL_TIMEOUT_MILLIS,
 ) {
+    /** Whether ClickHouse refused a `KILL QUERY` for want of a privilege: every later one would be refused too. */
+    private val killDenied = AtomicBoolean(false)
+
     @Suppress("TooGenericExceptionCaught") // Any failure of the statement is translated, then rethrown.
     fun rows(
         statement: ClickHouseStatement,
@@ -205,6 +209,7 @@ internal class ClickHouseExecutor(
 
     @Suppress("TooGenericExceptionCaught") // Best-effort server kill: never mask cancellation or leak out of watcher.
     private fun kill(queryId: String) {
+        if (killDenied.get()) return
         val killSettings = QuerySettings().apply { setNetworkTimeout(killTimeoutMillis, ChronoUnit.MILLIS) }
         try {
             client.query(
@@ -213,9 +218,25 @@ internal class ClickHouseExecutor(
                 killSettings,
             ).whenComplete { response, error ->
                 runCatching { response?.close() }
-                error?.let { log.debug(it) { "Unable to kill ClickHouse query [$queryId]." } }
+                error?.let { handleKillFailure(queryId, it) }
             }
         } catch (error: Exception) {
+            handleKillFailure(queryId, error)
+        }
+    }
+
+    /** Warns of the first `ACCESS_DENIED` (497) and ends this executor's kills; any other failure is a debug line. */
+    private fun handleKillFailure(queryId: String, error: Throwable) {
+        val denied = ClickHouseFailures.codeOf(error) == ClickHouseFailures.ACCESS_DENIED_CODE
+        if (denied && killDenied.compareAndSet(false, true)) {
+            log.warn(error) {
+                "ClickHouse rejected KILL QUERY with 497 (ACCESS_DENIED): further KILL QUERY attempts are skipped " +
+                    "for this executor, so that system.query_log is not flooded. Server-side cancellation " +
+                    "continues to rely on cancel_http_readonly_queries_on_client_close and max_execution_time. " +
+                    "To enable explicit server-side kills, grant the account SELECT ON system.processes (and " +
+                    "KILL QUERY where required), then restart the node."
+            }
+        } else {
             log.debug(error) { "Unable to kill ClickHouse query [$queryId]." }
         }
     }
