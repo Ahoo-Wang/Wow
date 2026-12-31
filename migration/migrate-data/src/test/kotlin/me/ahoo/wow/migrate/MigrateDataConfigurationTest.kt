@@ -155,6 +155,71 @@ internal class MigrateDataConfigurationTest : MigrateDataFixtures() {
     }
 
     @Test
+    fun `a non-positive poll interval is refused on construction and as the configuration is read`() {
+        val valid = MigrationConfig(
+            map = "map.json",
+            source = SourceConfig("mongodb://localhost:27017", "example_db"),
+            target = TargetConfig(TargetConfig.POSTGRES, jdbcUrl = "jdbc:postgresql://localhost:5432/wow"),
+        )
+        valid.pollIntervalMillis.assert().isEqualTo(1_000L)
+        valid.copy(pollIntervalMillis = 1L).pollIntervalMillis.assert().isEqualTo(1L)
+
+        val path = config()
+        val text = Files.readString(path)
+        MigrationConfig.read(path).pollIntervalMillis.assert().isEqualTo(1L)
+        Files.writeString(path, text.replace("\"pollIntervalMillis\": 1,", ""))
+        MigrationConfig.read(path).pollIntervalMillis.assert().isEqualTo(1_000L)
+
+        var opened = 0
+        val opening = MigrateData(PrintStream(output, true), { _, _ -> connections.also { opened++ } })
+        listOf(0L, -1L, Long.MIN_VALUE).forEach { interval ->
+            assertThrows<IllegalArgumentException> { valid.copy(pollIntervalMillis = interval) }.message.assert()
+                .isEqualTo("pollIntervalMillis is positive, not $interval.")
+
+            Files.writeString(path, text.replace("\"pollIntervalMillis\": 1,", "\"pollIntervalMillis\": $interval,"))
+            val refusal = "$path is not valid: pollIntervalMillis is positive, not $interval."
+            assertThrows<MigrationException> { MigrationConfig.read(path) }.message.assert().isEqualTo(refusal)
+
+            COMMANDS.keys.forEach { command ->
+                val case = "$command pollIntervalMillis=$interval"
+                output.reset()
+                val err = ByteArrayOutputStream()
+                val exit = exitCodeOf(PrintStream(err, true)) {
+                    opening.run(listOf(command, "--config", path.toString()))
+                }
+                exit.assert().describedAs(case).isEqualTo(MigrateData.FAILED)
+                printed.lines().filter { it.isNotEmpty() }.assert().describedAs(case).containsExactly("FAILED $refusal")
+                err.toString().assert().describedAs(case).isEmpty()
+            }
+        }
+        opened.assert().isEqualTo(0)
+    }
+
+    @Test
+    fun `a string under the poll interval, or one another refusal quotes, is never in the reason (#8805)`() {
+        val secret = "s3cret"
+        val unparsed = "http://admin:$secret@[bad/"
+        listOf(
+            Triple("\"pollIntervalMillis\": 1", "\"pollIntervalMillis\": \"$unparsed\"", "pollIntervalMillis"),
+            // The configuration refuses it as it does the poll interval, with a message that quotes the string.
+            Triple(
+                "\"migrate-data.checkpoint.json\"",
+                "\"target:$unparsed\"",
+                "ValueInstantiationException: unreadable; caused by java.lang.IllegalArgumentException",
+            ),
+        ).forEach { (declared, written, named) ->
+            val path = config()
+            Files.writeString(path, Files.readString(path).replace(declared, written))
+            val failure = assertThrows<MigrationException> { MigrationConfig.read(path) }
+            failure.message.assert()
+                .startsWith("$path is not valid: ")
+                .contains(named)
+                .doesNotContain(secret)
+            failure.stackTraceToString().assert().doesNotContain(secret)
+        }
+    }
+
+    @Test
     fun `usage errors print the usage`() {
         run("--help").assert().isEqualTo(MigrateData.OK)
         printed.assert().startsWith("Usage: migrate-data <command> --config <file>").contains("--help    prints this")

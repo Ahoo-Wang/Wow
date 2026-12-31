@@ -118,6 +118,7 @@ internal data class MigrationConfig(
     val final: FinalPassConfig = FinalPassConfig(),
 ) {
     init {
+        if (pollIntervalMillis <= 0) throw InvalidPollIntervalException(pollIntervalMillis)
         checkpointName?.let { name ->
             require(CHECKPOINT_NAME.matches(name)) {
                 "A checkpoint kept in the target is named $TARGET_PREFIX<name>, the name of letters, digits, '.', '_' " +
@@ -224,19 +225,16 @@ internal data class MigrationConfig(
 
         /** [value], or the environment variable it names when written `env:NAME`. */
         fun resolve(value: String?, environment: (String) -> String? = System::getenv): String? {
-            if (value == null || !value.startsWith(ENV_PREFIX)) {
-                return value
-            }
+            if (value == null || !value.startsWith(ENV_PREFIX)) return value
             val name = value.removePrefix(ENV_PREFIX)
             return environment(name) ?: throw MigrationException("The environment variable $name is not set.")
         }
 
-        /**
-         * Why [failure] refused the configuration file: Jackson's message for a duplicate property (which names only the
-         * key), else the redacted reason from [FailureReasons] without any raw configured value.
-         */
+        /** Why [failure] refused the file: duplicate key, [InvalidPollIntervalException], or [FailureReasons]. */
         private fun readReason(failure: JacksonException): String =
             (failure as? StreamReadException)?.originalMessage?.takeIf { it.startsWith(DUPLICATE_PROPERTY) }
+                ?: generateSequence<Throwable>(failure) { it.cause }.take(1 + FailureReasons.MAX_CAUSES)
+                    .find { it is InvalidPollIntervalException }?.message
                 ?: FailureReasons.DEFAULT.reasonOf(failure)
 
         private const val DUPLICATE_PROPERTY = "Duplicate Object property"
@@ -267,6 +265,10 @@ internal data class MigrationConfig(
         /** The prefix of a checkpoint kept in the target. */
         const val TARGET_PREFIX = "target:"
         private val CHECKPOINT_NAME = Regex("[A-Za-z0-9._-]{1,128}")
+
+        /** Refusal of a poll interval; takes a number alone so its message may be printed (#8805). */
+        private class InvalidPollIntervalException(value: Long) :
+            IllegalArgumentException("pollIntervalMillis is positive, not $value.")
     }
 }
 
@@ -450,9 +452,8 @@ internal interface MigrationConnections : Closeable {
     val compensation: NineXCompensationSource? get() = null
 
     /** The V10 service's failure ledger on the target backend, its schema created; only with [compensation]. */
-    suspend fun failureLedger(): FailureLedger = throw MigrationException(
-        "The configuration names no 9.x compensation."
-    )
+    suspend fun failureLedger(): FailureLedger =
+        throw MigrationException("The configuration names no 9.x compensation.")
 
     /** The 9.x store the rollback export writes to: the source store. */
     val nineXTarget: NineXEventTarget get() = throw MigrationException("This run has no 9.x store to export to.")
@@ -697,9 +698,7 @@ internal class ConfiguredConnections(
             targetClient?.let(::add)
             compensationClient?.let(::add)
             if (dataSource.isInitialized()) (dataSource.value as? AutoCloseable)?.let(::add)
-            if (leaseStore.isInitialized()) {
-                (leaseStore.value as? AutoCloseable)?.let(::add)
-            }
+            if (leaseStore.isInitialized()) (leaseStore.value as? AutoCloseable)?.let(::add)
         }
         Closing.inReverse(closeables)
     }
