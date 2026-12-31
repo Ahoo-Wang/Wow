@@ -222,7 +222,112 @@ class PostgresLogRowsJsonTest {
         }
     }
 
+    @Test
+    fun `decodeEvents keeps a control character's lower-case escape as jsonb prints it`() {
+        val body = """{"text":"unit\u001fseparator \u0001 tab\t end"}"""
+
+        bodyOf(body).assert().isEqualTo(body)
+        bodyOf(""""\u001f"""").assert().isEqualTo(""""\u001f"""")
+    }
+
+    @Test
+    fun `decodeEvents reads bodies deeper and numbers longer than Jackson's default limits`() {
+        val deep = "[".repeat(1_200) + """{"leaf":[]}""" + "]".repeat(1_200)
+        bodyOf(deep).assert().isEqualTo(deep)
+
+        val digits = "1234567890".repeat(200)
+        val long = """{"integer":$digits,"decimal":-$digits.$digits}"""
+        bodyOf(long).assert().isEqualTo(long)
+        bodyOf(digits).assert().isEqualTo(digits)
+    }
+
+    @Test
+    fun `decodeEvents keeps a number's sign of zero, exponent and scale verbatim`() {
+        listOf("-0", "-0.0", "1E+3", "1e2", "1.25e-8", "-3.5E+2", "19.50", "0.000", "100000000000000000000.10")
+            .forEach { number ->
+                bodyOf(number).assert().isEqualTo(number)
+                bodyOf("""{"n": $number, "a": [$number, $number]}""").assert()
+                    .isEqualTo("""{"n":$number,"a":[$number,$number]}""")
+            }
+    }
+
+    @Test
+    fun `decodeEvents and decodeStrings refuse valid JSON of another shape than the one stored`() {
+        val events = listOf(
+            "null",
+            "[1]",
+            "[null]",
+            "[[]]",
+            "[] []",
+            """[{"name":"a","revision":1,"body":{}}] 1""",
+            """[{"name":"a","revision":1.0,"body":{}}]""",
+            """[{"name":"a","revision":1e2,"body":{}}]""",
+            """[{"name":"a","revision":null,"body":{}}]""",
+            """[{"name":1,"revision":1,"body":{}}]""",
+            """[{"name":null,"revision":1,"body":{}}]""",
+        )
+        events.forEach { other ->
+            assertThrows<IllegalArgumentException>("Expected failure for: $other") {
+                PostgresLogRows.decodeEvents(other)
+            }
+        }
+
+        val headers = listOf("", "null", """"a"""", """{"a":1}""", """{"a":null}""", """{"a":{"b":"1"}}""", "{} {}")
+        headers.forEach { other ->
+            assertThrows<IllegalArgumentException>("Expected failure for: $other") {
+                PostgresLogRows.decodeStrings(other)
+            }
+        }
+    }
+
+    @Test
+    fun `a refusal names the place and never quotes the stored text`() {
+        val malformedEvents = listOf(
+            """[{"name":"a","revision":1,"body":$SECRET}]""",
+            """[{"name":"a","revision":1,"body":{"card":"$SECRET" $SECRET}}]""",
+            """[{"name":"a","revision":1,"body":{"$SECRET":"$SECRET\x"}}]""",
+            """[{"name":"a","revision":1,"body":{"card":"$SECRET""",
+            """[] $SECRET""",
+        )
+        malformedEvents.forEach { bad ->
+            val refused = assertThrows<IllegalArgumentException> { PostgresLogRows.decodeEvents(bad) }
+            refused.message.assert().startsWith("Stored JSON is malformed at character ")
+            refused.assertQuotesNothing()
+        }
+
+        listOf(
+            """["$SECRET"]""",
+            """[{"name":["$SECRET"],"revision":1,"body":{}}]""",
+            """[{"name":"$SECRET","revision":"$SECRET","body":{}}]""",
+            """[{"name":"a","revision":$SECRET_NUMBER,"body":{}}]""",
+            """[{"$SECRET":"$SECRET"}]""",
+        ).forEach { bad ->
+            assertThrows<IllegalArgumentException> { PostgresLogRows.decodeEvents(bad) }.assertQuotesNothing()
+        }
+
+        listOf(
+            """{"$SECRET":$SECRET_NUMBER}""",
+            """{"$SECRET":$SECRET}""",
+            """{"a":"$SECRET""",
+            """["$SECRET"]""",
+        ).forEach { bad ->
+            assertThrows<IllegalArgumentException> { PostgresLogRows.decodeStrings(bad) }.assertQuotesNothing()
+        }
+    }
+
+    /** The body read back from a stored event whose body is [json]. */
+    private fun bodyOf(json: String): String =
+        PostgresLogRows.decodeEvents("""[{"body": $json, "name": "shop.order.Paid", "revision": 1}]""").single().body
+
+    private fun IllegalArgumentException.assertQuotesNothing() {
+        message.assert().doesNotContain(SECRET).doesNotContain(SECRET_NUMBER)
+        cause.assert().isNull()
+        suppressed.toList().assert().isEmpty()
+    }
+
     private companion object {
         val DIGEST = "a1".repeat(32)
+        const val SECRET = "s3cretPayload"
+        const val SECRET_NUMBER = "31415926535897932384"
     }
 }

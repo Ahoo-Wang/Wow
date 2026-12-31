@@ -20,7 +20,6 @@ import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.decide.RequestFacts
 import me.ahoo.wow.kernel.AggregateModel
-import me.ahoo.wow.kernel.EventType
 import me.ahoo.wow.kernel.StartFrom
 import me.ahoo.wow.runtime.state.SerializedState
 import me.ahoo.wow.runtime.state.SharedStateReader
@@ -48,7 +47,6 @@ import me.ahoo.wow.spi.wait.WaitContext
 import tools.jackson.databind.JsonNode
 import tools.jackson.databind.ObjectReader
 import java.time.Clock
-import java.util.concurrent.ConcurrentHashMap
 import kotlin.coroutines.EmptyCoroutineContext
 
 /**
@@ -129,9 +127,6 @@ internal class SinkSubscription(
     private val model: AggregateModel<*> = reader.modelOf(type)
     private val codec = reader.codec
     private val stateMask: ((JsonNode) -> JsonNode?)? = masks?.state
-    private val stateConforms: Boolean =
-        stateMask != null && checkNotNull(masks).stateConforms(model.stateType, codec.mapper)
-    private val eventMasks = ConcurrentHashMap<String, EventMask>()
 
     init {
         require(
@@ -277,7 +272,7 @@ internal class SinkSubscription(
         }
         val accessVersion = if (derives) stream.version else stream.accessVersion
         val accessEpoch = if (derives) accessEpochOf(type) else stream.accessEpoch
-        val payloads = payloadsOf(stream.events, positions, entry.imported, view.hasLocalEvents(stream.events))
+        val payloads = payloadsOf(stream.events, positions, entry.imported)
         val state = if (includeState) stateOf(view) else null
         grant?.built(weightOf(view, state, stream.events, positions, payloads))
         return StateEventRecord(
@@ -334,23 +329,21 @@ internal class SinkSubscription(
         stored: List<EventRecord>,
         positions: List<Int>?,
         imported: Boolean,
-        localEvents: Boolean,
     ): List<StateEventPayload> = when {
         positions != null -> positions.mapIndexed { at, position ->
-            payloadOf(stored[position], imported, localEvents, position.takeIf { it != at })
+            payloadOf(stored[position], imported, position.takeIf { it != at })
         }
         stored.isEmpty() -> emptyList()
-        stored.size == 1 -> listOf(payloadOf(stored[0], imported, localEvents))
-        else -> stored.map { payloadOf(it, imported, localEvents) }
+        stored.size == 1 -> listOf(payloadOf(stored[0], imported))
+        else -> stored.map { payloadOf(it, imported) }
     }
 
     /**
      * The published state of [view]: its text is the codec's own, written as it is and parsed only by a sink that reads
-     * the tree, unless the type's states are masked, which parses it to mask it. When [SerializedState.stateEncodedByCodec]
-     * proves the text came from this node's [codec] for the model's current state class and [stateConforms] proves the
-     * mask changes nothing for that class, the tree parse is skipped while keeping the exact bytes. Its fingerprint
-     * tells the fields the state was computed without, as its snapshot's does; beside it goes what the model's state
-     * class declares sensitive ([PublishedState.sensitivityFingerprint]), whatever is masked here.
+     * the tree, unless the type's states are masked, which parses it to mask it and still writes the text of one the
+     * mask changed nothing of. Its fingerprint tells the fields the state was computed without, as its snapshot's does;
+     * beside it goes what the model's state class declares sensitive ([PublishedState.sensitivityFingerprint]),
+     * whatever is masked here.
      */
     private fun stateOf(view: SerializedState): PublishedState {
         val version = view.version
@@ -358,9 +351,6 @@ internal class SinkSubscription(
         val fingerprint = codec.stateSchemaFingerprint(model, view.leftOut)
         val sensitivity = codec.stateSensitivityFingerprint(model)
         val mask = stateMask ?: return PublishedState.ofText(version, fingerprint, text, sensitivity)
-        if (view.stateEncodedByCodec && stateConforms) {
-            return PublishedState.ofText(version, fingerprint, text, sensitivity)
-        }
         val masked = mask(TREE_READER.readTree(text))
             ?: return PublishedState.ofText(version, fingerprint, text, sensitivity)
         return PublishedState.of(version, fingerprint, masked, sensitivity)
@@ -385,12 +375,7 @@ internal class SinkSubscription(
      * [imported] commit's payload is the one text this node's codec did not write (migrate-data's, from 9.x): it is
      * parsed here, so a text that is not JSON fails its entry and is never written into an envelope.
      */
-    private fun payloadOf(
-        record: EventRecord,
-        imported: Boolean,
-        localEvents: Boolean,
-        index: Int? = null,
-    ): StateEventPayload {
+    private fun payloadOf(record: EventRecord, imported: Boolean, index: Int? = null): StateEventPayload {
         val current = model.eventType(record.name)
         val upgraded = record.name != current.name || record.revision != current.revision
         val text = if (upgraded) {
@@ -398,10 +383,8 @@ internal class SinkSubscription(
         } else {
             record.body
         }
-        val resolved = masks?.let { eventMaskOf(current, it) }
-        val mask = resolved?.mask
-        val bypass = mask == null || ((upgraded || localEvents) && resolved.conforms)
-        if (!imported && bypass) {
+        val mask = masks?.event(current.name)
+        if (!imported && mask == null) {
             return StateEventPayload.ofText(current.name, current.revision, text, index)
         }
         val payload = TREE_READER.readTree(text)
@@ -410,15 +393,6 @@ internal class SinkSubscription(
             return StateEventPayload.ofText(current.name, current.revision, text, index)
         }
         return StateEventPayload(current.name, current.revision, masked ?: payload, index)
-    }
-
-    private fun eventMaskOf(current: EventType, masks: RecordMasks): EventMask {
-        val name = current.name
-        return eventMasks[name] ?: eventMasks.computeIfAbsent(name) {
-            val mask = masks.event(it)
-            val conforms = mask != null && masks.eventConforms(it, current.type, codec.mapper)
-            EventMask(mask, conforms)
-        }
     }
 
     /**
@@ -453,8 +427,6 @@ internal class SinkSubscription(
     }
 
     override fun toString(): String = "SinkSubscription($name)"
-
-    private class EventMask(val mask: ((JsonNode) -> JsonNode?)?, val conforms: Boolean)
 
     private companion object {
         /** The request facts of where a request came from, which a published record leaves out: the client's. */

@@ -27,6 +27,7 @@ import me.ahoo.wow.spi.transport.TransportUnavailableException
 import org.apache.kafka.clients.producer.Callback
 import org.apache.kafka.clients.producer.MockProducer
 import org.apache.kafka.clients.producer.Producer
+import org.apache.kafka.clients.producer.ProducerRecord
 import org.apache.kafka.common.errors.InconsistentTopicIdException
 import org.apache.kafka.common.errors.NotEnoughReplicasAfterAppendException
 import org.apache.kafka.common.errors.NotLeaderOrFollowerException
@@ -39,6 +40,7 @@ import org.apache.kafka.common.serialization.StringSerializer
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import java.util.concurrent.CompletableFuture
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
@@ -429,7 +431,7 @@ class KafkaTopicProducerTest {
     }
 
     @Test
-    fun `two distinct keys use the fast path while two identical keys use the sequential-ack chain`(): Unit =
+    fun `two distinct keys go at once while two identical keys wait for the acknowledgement between them`(): Unit =
         runBlocking {
             // Two distinct keys: both handed before either is acknowledged.
             val distinctSend = async(Dispatchers.Default) {
@@ -454,7 +456,7 @@ class KafkaTopicProducerTest {
         }
 
     @Test
-    fun `distinct-key fast path waits for every acknowledgement and throws the earliest-index failure`(): Unit =
+    fun `distinct keys wait for every acknowledgement and throw the earliest-index failure`(): Unit =
         runBlocking {
             val callbacks = CopyOnWriteArrayList<Callback>()
             val rawProducer = mockk<Producer<String, ByteArray>> {
@@ -483,7 +485,7 @@ class KafkaTopicProducerTest {
         }
 
     @Test
-    fun `distinct-key fast path propagates synchronous producer send failures after awaiting remaining messages`(): Unit =
+    fun `a synchronous failure among distinct keys is thrown after awaiting the remaining messages`(): Unit =
         runBlocking {
             val callbacks = CopyOnWriteArrayList<Callback>()
             val calls = AtomicInteger(0)
@@ -514,7 +516,7 @@ class KafkaTopicProducerTest {
         }
 
     @Test
-    fun `repeated-key fallback throws the earliest-index failure across keys after waiting for all keys`(): Unit =
+    fun `repeated keys throw the earliest-index failure across keys after waiting for all keys`(): Unit =
         runBlocking {
             val messages = listOf(message("a", 1), message("b", 1), message("c", 1), message("a", 2))
             val sending = async(Dispatchers.Default) { runCatching { producer.send(topic, messages) } }
@@ -534,7 +536,7 @@ class KafkaTopicProducerTest {
         }
 
     @Test
-    fun `distinct-key barrier picks earliest-index failure even when later index fails first`(): Unit = runBlocking {
+    fun `distinct keys throw the earliest-index failure even when a later index fails first`(): Unit = runBlocking {
         val callbacks = CopyOnWriteArrayList<Callback>()
         val rawProducer = mockk<Producer<String, ByteArray>> {
             every { send(any(), any<Callback>()) } answers {
@@ -558,7 +560,7 @@ class KafkaTopicProducerTest {
     }
 
     @Test
-    fun `distinct-key barrier completes immediately when final message fails synchronously`(): Unit = runBlocking {
+    fun `a send completes immediately when its final message fails synchronously`(): Unit = runBlocking {
         val calls = AtomicInteger(0)
         val rawProducer = mockk<Producer<String, ByteArray>> {
             every { send(any(), any<Callback>()) } answers {
@@ -575,5 +577,86 @@ class KafkaTopicProducerTest {
             fast.send(topic, listOf(message("k0", 1), message("k1", 1)))
         }
         failure.cause.assert().isInstanceOf(TimeoutException::class.java)
+    }
+
+    @Test
+    fun `a lone key's refusal fails the send while another key's later messages still go`(): Unit = runBlocking {
+        val messages = listOf(message("b", 1), message("a", 1), message("a", 2), message("a", 3))
+        val sending = async(Dispatchers.Default) { runCatching { producer.send(topic, messages) } }
+        awaitHanded(2)
+        handed().assert().containsExactly("b1", "a1")
+        mock.errorNext(RecordTooLargeException("b1-refused")).assert().isTrue()
+        mock.completeNext().assert().isTrue()
+        awaitHanded(3)
+        mock.completeNext().assert().isTrue()
+        awaitHanded(4)
+        sending.isCompleted.assert().isFalse()
+        mock.completeNext().assert().isTrue()
+
+        val failure = sending.await().exceptionOrNull()
+        failure.assert().isInstanceOf(TransportRefusedException::class.java)
+        failure!!.cause!!.message.assert().isEqualTo("b1-refused")
+        handed().assert().containsExactly("b1", "a1", "a2", "a3")
+    }
+
+    @Test
+    fun `an unavailable first message leaves the later keys unsent, whether they repeat or not`(): Unit = runBlocking {
+        val pending = CopyOnWriteArrayList<Callback>()
+        val sent = CopyOnWriteArrayList<String>()
+        val rawProducer = mockk<Producer<String, ByteArray>> {
+            every { send(any(), any<Callback>()) } answers {
+                val value = firstArg<ProducerRecord<String, ByteArray>>().value().decodeToString()
+                sent += value
+                if (value == "x1") {
+                    throw TimeoutException("unreachable")
+                }
+                pending += secondArg<Callback>()
+                CompletableFuture.completedFuture(null)
+            }
+        }
+        val stopped = KafkaTopicProducer(rawProducer, Dispatchers.Unconfined)
+        val messages = listOf(
+            message("a", 1),
+            message("x", 1),
+            message("b", 1),
+            message("a", 2),
+            message("b", 2),
+            message("c", 1),
+        )
+        val sending = async(Dispatchers.Default) { runCatching { stopped.send(topic, messages) } }
+        withTimeout(10.seconds) { while (sent.size < 2) delay(1) }
+        delay(20)
+        // Neither b's chain nor c was handed; a1, which was, is still awaited.
+        sending.isCompleted.assert().isFalse()
+
+        pending.single().onCompletion(null, null)
+        val failure = withTimeout(10.seconds) { sending.await() }.exceptionOrNull()
+        failure.assert().isInstanceOf(TransportUnavailableException::class.java)
+        failure!!.cause!!.message.assert().isEqualTo("unreachable")
+        sent.assert().containsExactly("a1", "x1")
+    }
+
+    @Test
+    fun `a send waits for a lone key's acknowledgement though every repeated key is done`(): Unit = runBlocking {
+        val callbacks = ConcurrentHashMap<String, Callback>()
+        val rawProducer = mockk<Producer<String, ByteArray>> {
+            every { send(any(), any<Callback>()) } answers {
+                val value = firstArg<ProducerRecord<String, ByteArray>>().value().decodeToString()
+                callbacks[value] = secondArg<Callback>()
+                CompletableFuture.completedFuture(null)
+            }
+        }
+        val sender = KafkaTopicProducer(rawProducer, Dispatchers.Unconfined)
+        val messages = listOf(message("a", 1), message("x", 1), message("a", 2))
+        val sending = async(Dispatchers.Default) { sender.send(topic, messages) }
+        withTimeout(10.seconds) { while (callbacks.size < 2) delay(1) }
+        callbacks.getValue("a1").onCompletion(null, null)
+        withTimeout(10.seconds) { while (!callbacks.containsKey("a2")) delay(1) }
+        callbacks.getValue("a2").onCompletion(null, null)
+        delay(20)
+        sending.isCompleted.assert().isFalse()
+
+        callbacks.getValue("x1").onCompletion(null, null)
+        withTimeout(10.seconds) { sending.await() }
     }
 }

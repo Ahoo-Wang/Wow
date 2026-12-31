@@ -32,6 +32,7 @@ import org.apache.kafka.clients.producer.KafkaProducer
 import org.apache.kafka.clients.producer.MockProducer
 import org.apache.kafka.clients.producer.Producer
 import org.apache.kafka.clients.producer.ProducerConfig
+import org.apache.kafka.clients.producer.ProducerRecord
 import org.apache.kafka.common.errors.InterruptException
 import org.apache.kafka.common.errors.RecordTooLargeException
 import org.apache.kafka.common.errors.TimeoutException
@@ -51,8 +52,8 @@ import kotlin.time.Duration.Companion.seconds
 import kotlin.time.TimeSource
 
 /**
- * Coroutine cancellation, batch fast-stop on unavailable failures, and barrier-completion guarantees of
- * [KafkaTopicProducer].
+ * Coroutine cancellation, batch fast-stop on unavailable failures, and what a send of [KafkaTopicProducer] waits for
+ * before it returns.
  */
 class KafkaTopicProducerCancelAndStopTest {
     private val topic = "wow.shop.order.state"
@@ -219,6 +220,40 @@ class KafkaTopicProducerCancelAndStopTest {
         }
         assertThrows<TransportUnavailableException> { guarded.send(topic, message("x", 1)) }
         checks.get().assert().isEqualTo(4)
+    }
+
+    @Test
+    fun `an interrupted follow-up message evicts the topic and is thrown out of send`(): Unit = runBlocking {
+        val exists = AtomicBoolean(true)
+        val checks = AtomicInteger(0)
+        val sent = CopyOnWriteArrayList<String>()
+        val rawProducer = mockk<Producer<String, ByteArray>> {
+            every { send(any(), any<Callback>()) } answers {
+                val value = firstArg<ProducerRecord<String, ByteArray>>().value().decodeToString()
+                sent += value
+                if (value == "a2") {
+                    throw InterruptException(InterruptedException("cancelled"))
+                }
+                secondArg<Callback>().onCompletion(null, null)
+                CompletableFuture.completedFuture(null)
+            }
+        }
+        val guarded = KafkaTopicProducer(rawProducer, Dispatchers.Unconfined) {
+            checks.incrementAndGet()
+            if (exists.get()) 1 else null
+        }
+
+        // a2 was not acknowledged and a3 not sent, so the send must not return as if they were.
+        assertThrows<CancellationException> {
+            guarded.send(topic, listOf(message("a", 1), message("x", 1), message("a", 2), message("a", 3)))
+        }
+        sent.assert().containsExactly("a1", "x1", "a2")
+        checks.get().assert().isEqualTo(1)
+
+        exists.set(false)
+        assertThrows<TransportUnavailableException> { guarded.send(topic, message("x", 2)) }
+        checks.get().assert().isEqualTo(2)
+        sent.size.assert().isEqualTo(3)
     }
 
     @Test

@@ -30,7 +30,6 @@
     "platform/ops/console/src/topology/TopologyL1Canvas.tsx": 668,
     "platform/ops/console/src/topology/TopologyL2Canvas.tsx": 898,
     "platform/ops/console/src/topology/topologyGraph.ts": 1348,
-    "query/query/src/main/kotlin/me/ahoo/wow/query/mask/DeclaredOnly.kt": 702,
     "query/query/src/main/kotlin/me/ahoo/wow/query/resolve/QueryResolver.kt": 718,
     "query/query/src/main/kotlin/me/ahoo/wow/query/schema/QueryViolation.kt": 799,
     "typescript/wow-ai-tools/src/view/types.ts": 731,

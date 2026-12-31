@@ -55,9 +55,9 @@ internal enum class Payload(val event: String?, val note: String) {
  * - [read] drives [PayloadMasks.state] and [PayloadMasks.event];
  * - [queryState] drives the snapshot-query masking path (`QueryGateway.reader` -> `SchemaMasker`) through
  *   [QueryEngine] and [InProcessQueryApi];
- * - [published] mirrors `SinkSubscription`'s `conforms ? own text : mask` bypass decision (`SinkSubscription` is
- *   `internal` to `:runtime`, where `SinkMaskFastPathTest` and `SinkUnchangedMasksTest` test `SinkSubscription` and
- *   `RecordMasks` directly).
+ * - [published] mirrors `SinkSubscription`, which writes what the masks changed, else the stored text itself
+ *   (`SinkSubscription` is `internal` to `:runtime`, where `SinkMaskFastPathTest` and `SinkUnchangedMasksTest` test it
+ *   and `RecordMasks` directly).
  *
  * The Manifest is the case's own except in falsification, which moves or erases its marks.
  */
@@ -109,16 +109,6 @@ internal class CaseReads(private val subject: AcceptedCase, private val manifest
         }
     }
 
-    /**
-     * Whether a sink publishes the text of [payload] itself, unmasked, since the masks prove that the class's own JSON
-     * holds nothing they would change.
-     */
-    fun conforms(payload: Payload, reveals: Boolean): Boolean {
-        val type = if (payload == Payload.SCHEDULE) ScheduleSet::class.java else subject.type
-        val event = payload.event ?: return masks.stateConforms(Shapes.TYPE, reveals, type, StateJson.mapper)
-        return masks.eventConforms(Shapes.TYPE, event, reveals, type, StateJson.mapper)
-    }
-
     /** [payload] of [instance] as the masks of a sink change it; null where they change nothing. */
     fun changed(payload: Payload, instance: CorpusInstance, reveals: Boolean): JsonNode? {
         val event = payload.event
@@ -163,9 +153,9 @@ internal class CaseReads(private val subject: AcceptedCase, private val manifest
         return StateEventPayload.of(name, REVISION, masked)
     }
 
-    /** What a sink writes in place of the stored text: null where it conforms, or where the masks change nothing. */
+    /** What a sink writes in place of the stored text: null where the masks change nothing. */
     private fun writtenAnew(payload: Payload, instance: CorpusInstance, reveals: Boolean): JsonNode? =
-        if (conforms(payload, reveals)) null else changed(payload, instance, reveals)
+        changed(payload, instance, reveals)
 
     private fun scheduleOf(instance: CorpusInstance): ScheduleSet = ScheduleSet.of(
         key = "corpus",

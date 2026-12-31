@@ -25,10 +25,8 @@ import me.ahoo.wow.query.backend.aggregate
 import me.ahoo.wow.query.schema.MaskStrategyResolver
 import me.ahoo.wow.query.schema.QueryModelSchema
 import me.ahoo.wow.query.schema.named
-import me.ahoo.wow.spi.read.CodecConformingMasks
 import me.ahoo.wow.spi.read.StateMasks
 import tools.jackson.databind.JsonNode
-import tools.jackson.databind.json.JsonMapper
 import tools.jackson.databind.node.JsonNodeFactory
 import tools.jackson.databind.node.ObjectNode
 import java.util.Optional
@@ -101,7 +99,7 @@ class PayloadMasks(
     strategies: MaskStrategyResolver = MaskStrategyResolver.NONE,
     peers: List<Manifest> = emptyList(),
     private val masksUnknown: Boolean = true,
-) : StateMasks, CodecConformingMasks {
+) : StateMasks {
     /** The application's strategies, a failure of theirs named after them ([named]). */
     private val strategies: MaskStrategyResolver = strategies.named()
 
@@ -163,17 +161,6 @@ class PayloadMasks(
     override fun stateMaskOf(type: AggregateType, revealsDisplay: Boolean): ((JsonNode) -> JsonNode?)? {
         val aggregate = aggregate(type) ?: return null
         return maskOf(MaskKey(type.context, aggregate.state.schema, revealsDisplay, writer = true))
-    }
-
-    override fun stateConforms(
-        type: AggregateType,
-        revealsDisplay: Boolean,
-        stateType: Class<*>,
-        mapper: JsonMapper,
-    ): Boolean {
-        val aggregate = aggregate(type) ?: return true
-        val masker = masker(MaskKey(type.context, aggregate.state.schema, revealsDisplay, writer = true)) ?: return true
-        return masker.conforms(stateType, mapper)
     }
 
     /** The masked fields of a state of [type], by their paths within the state: those [state] masks it at. */
@@ -256,20 +243,6 @@ class PayloadMasks(
         }
         val schema = eventSchema(type, event) ?: return if (masksUnknown) WHOLE else null
         return maskOf(MaskKey(type.context, schema.ref, revealsDisplay, writer = true))
-    }
-
-    override fun eventConforms(
-        type: AggregateType,
-        event: String,
-        revealsDisplay: Boolean,
-        eventType: Class<*>,
-        mapper: JsonMapper,
-    ): Boolean {
-        if (event == Schedules.SCHEDULE_SET) return false
-        if (event in FRAMEWORK_EVENTS) return true
-        val schema = eventSchema(type, event) ?: return !masksUnknown
-        val masker = masker(MaskKey(type.context, schema.ref, revealsDisplay, writer = true)) ?: return true
-        return masker.conforms(eventType, mapper)
     }
 
     /**

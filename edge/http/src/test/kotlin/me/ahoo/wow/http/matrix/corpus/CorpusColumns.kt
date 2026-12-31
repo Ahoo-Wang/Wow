@@ -34,7 +34,7 @@ internal enum class CorpusColumn(override val key: String) : MatrixKey {
     /** A read by a caller that may see `DISPLAY` values shows them, and no other marked one. */
     READ_REVEALED("read-revealed"),
 
-    /** A sink publishes no marked value, masked or proved to conform. */
+    /** A sink publishes no marked value: what the masks changed, or a text that holds none. */
     PUBLISHED("published"),
 
     /** A sink that publishes `DISPLAY` values publishes them, and no other marked one. */
@@ -177,13 +177,10 @@ private class ReadContract(
             missing.map { "does not reveal $it" }
     }
 
-    /** A payload published as its own text has nothing in it the masks would take: the proof and the masks agree. */
+    /** A payload the masks change nothing of is published as its own text, so that text holds nothing marked. */
     private fun unproved(payload: Payload, instance: CorpusInstance): List<String> {
-        if (!reads.conforms(payload, reveals)) return emptyList()
-        if (payload == Payload.SCHEDULE) return listOf("conforms, though its command is another node's JSON")
-        val leaks = LeakOracle.findings(reads.stored(payload, instance), case.leaves, reveals, instance.isSparse)
-        val changed = reads.changed(payload, instance, reveals)
-        return leaks.map { "conforms, yet its text holds $it" } +
-            listOfNotNull(changed?.let { "conforms, yet the masks change its text to $it" })
+        if (reads.changed(payload, instance, reveals) != null) return emptyList()
+        return LeakOracle.findings(reads.stored(payload, instance), case.leaves, reveals, instance.isSparse)
+            .map { "is unchanged by the masks, yet its text holds $it" }
     }
 }

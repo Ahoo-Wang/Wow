@@ -23,7 +23,7 @@ import org.junit.jupiter.api.Test
 
 class KafkaHeadersTest {
     @Test
-    fun `of map should encode standard cached headers, custom headers, and empty map`() {
+    fun `of map should encode standard headers, custom headers, and empty map`() {
         KafkaHeaders.of(emptyMap()).assert().isEmpty()
 
         val standard = linkedMapOf(
@@ -33,15 +33,12 @@ class KafkaHeadersTest {
             EnvelopeHeaders.PARTITIONS to "64",
             "x-custom" to "你好",
         )
-        val first = KafkaHeaders.of(standard)
-        val second = KafkaHeaders.of(standard)
-
-        // Cached envelope headers reuse the same pre-encoded RecordHeader instances.
-        (first[0] === second[0]).assert().isTrue()
-        (first[1] === second[1]).assert().isTrue()
-        (first[2] === second[2]).assert().isTrue()
-        (first[3] === second[3]).assert().isTrue()
-        first[4].value().decodeToString().assert().isEqualTo("你好")
+        // Each in the map's order, its value the UTF-8 bytes of its text, whichever headers were encoded before.
+        repeat(2) {
+            KafkaHeaders.of(standard).map { it.key() to it.value().toList() }.assert()
+                .isEqualTo(standard.map { (name, value) -> name to value.toByteArray(Charsets.UTF_8).toList() })
+        }
+        KafkaHeaders.of(standard).last().value().decodeToString().assert().isEqualTo("你好")
 
         // Other standard kinds and non-default format/kind values encode accurately.
         val otherKinds = linkedMapOf(
@@ -58,7 +55,7 @@ class KafkaHeadersTest {
         val unknownKindHeaders = KafkaHeaders.of(mapOf(EnvelopeHeaders.KIND to "custom-kind"))
         unknownKindHeaders.single().value().decodeToString().assert().isEqualTo("custom-kind")
 
-        // Overflowing bounded cache beyond 256 values still encodes every header accurately.
+        // Any number of types, each encoded as its own.
         repeat(270) { i ->
             val encoded = KafkaHeaders.of(mapOf(EnvelopeHeaders.TYPE to "ctx.agg$i"))
             encoded.single().value().decodeToString().assert().isEqualTo("ctx.agg$i")

@@ -110,8 +110,8 @@ internal data class CorpusCase(
     val packageName: String get() = "corpus.c%02d".format(number)
 
     /**
-     * Whether every class the payload reaches is one the masks can prove a state's own JSON conforms by, once nothing
-     * of it is marked: final classes of strings, no union, no unwrapping and no value type.
+     * Whether the payload is of the plainest shape, one a sink publishes as its own text once nothing of it is marked,
+     * for the masks then change nothing of it: final classes of strings, no union, no unwrapping and no value type.
      */
     val isFastPathShaped: Boolean
         get() = kind == Kind.SENSITIVE && container == Container.SCALAR && poly == Poly.NONE &&

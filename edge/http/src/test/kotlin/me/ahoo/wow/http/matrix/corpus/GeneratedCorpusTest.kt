@@ -107,8 +107,8 @@ class GeneratedCorpusTest {
             }
 
         /**
-         * A schema that lost its marks lets the node publish a state's own text, past every mask: the shapes for which
-         * it does are told by the text alone.
+         * A schema that lost its marks lets the node publish a payload's own text, which the masks then change nothing
+         * of: they change each payload while it is marked.
          */
         @TestFactory
         fun `no mark at all lets a payload past the masks and leaks every marked property`(): List<DynamicTest> =
@@ -116,13 +116,13 @@ class GeneratedCorpusTest {
                 dynamicTest(case.key) {
                     val accepted = CorpusManifest.accepted(case)
                     val marked = CaseReads(accepted)
-                    marked.payloads.filter { marked.conforms(it, reveals = false) }.assert()
-                        .describedAs("the payloads that conform while they are marked")
+                    marked.payloads.filter { marked.changed(it, accepted.full, reveals = false) == null }.assert()
+                        .describedAs("the payloads the masks change nothing of while they are marked")
                         .isEmpty()
                     val erased = SchemaMarks.erase(accepted, accepted.leaves)
                     val unmarked = CaseReads(accepted, erased)
-                    unmarked.payloads.filterNot { unmarked.conforms(it, reveals = false) }.assert()
-                        .describedAs("the payloads that do not conform once nothing marks them")
+                    unmarked.payloads.filter { unmarked.changed(it, accepted.full, reveals = false) != null }.assert()
+                        .describedAs("the payloads the masks still change once nothing marks them")
                         .isEmpty()
                     assertLeaks(accepted, erased, accepted.leaves)
                 }

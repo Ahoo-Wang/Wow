@@ -26,7 +26,6 @@ import org.junit.jupiter.api.AfterAll
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.TestInstance
 import org.junit.jupiter.api.assertThrows
-import java.time.Duration
 import java.util.concurrent.TimeUnit
 
 /**
@@ -71,12 +70,7 @@ class ClickHouseCatalogVisibilityIntegrationTest {
                 "GRANT SELECT ON system.role_grants TO cat_reader",
             )
             clientOf("cat_reader", "pw").use { reader ->
-                val catalog = ClickHouseWarehouseCatalog(
-                    reader,
-                    "ch",
-                    listOf("vis_hidden", "vis_future"),
-                    metadataTtl = Duration.ZERO,
-                )
+                val catalog = ClickHouseWarehouseCatalog(reader, "ch", listOf("vis_hidden", "vis_future"))
 
                 // vis_hidden lacks GRANT SELECT on wow_catalog -> refused across all catalog paths.
                 assertThrows<ClickHouseCatalogHiddenException> {
@@ -136,7 +130,7 @@ class ClickHouseCatalogVisibilityIntegrationTest {
                 "GRANT SELECT ON vis_flat.shop__bad__state_flat TO flat_reader",
             )
             clientOf("flat_reader", "pw").use { reader ->
-                val catalog = ClickHouseWarehouseCatalog(reader, "ch", listOf("vis_flat"), metadataTtl = Duration.ZERO)
+                val catalog = ClickHouseWarehouseCatalog(reader, "ch", listOf("vis_flat"))
 
                 // 1. Backing _state hidden -> Sink-made _state_flat returns DIRECT with hiddenBackingState set
                 //    (relying on Sink DDL check for trusted Wow sources while analyst sources still refuse it).
@@ -213,7 +207,7 @@ class ClickHouseCatalogVisibilityIntegrationTest {
         runBlocking {
             setupDistributedVisibilityDb()
             clientOf("dist_reader", "pw").use { reader ->
-                val catalog = ClickHouseWarehouseCatalog(reader, "ch", listOf("vis_dist"), metadataTtl = Duration.ZERO)
+                val catalog = ClickHouseWarehouseCatalog(reader, "ch", listOf("vis_dist"))
 
                 // 1. Distributed _state visible via SHOW TABLES while _state_local is hidden -> UNSUPPORTED naming SHOW TABLES.
                 val hiddenOk = checkNotNull(catalog.table("vis_dist", "shop__ok__state_flat"))
