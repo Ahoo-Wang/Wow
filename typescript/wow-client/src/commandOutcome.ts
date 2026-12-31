@@ -33,6 +33,19 @@ const FRAMEWORK_CODES: ReadonlySet<string> = new Set(
   Object.values(FrameworkErrorCodes),
 );
 
+/** The problems a Manifest read was answered with, for which a command was never sent. */
+const UNSENT_PROBLEMS = new WeakSet<object>();
+
+/** Marks `error` as what kept a command from being sent (internal), so no answer to it. */
+export function markUnsent(error: unknown): void {
+  if (typeof error === 'object' && error !== null) UNSENT_PROBLEMS.add(error);
+}
+
+/** Whether `error` is one {@link markUnsent} marked (internal). */
+export function isUnsent(error: unknown): boolean {
+  return UNSENT_PROBLEMS.has(error as object);
+}
+
 /** Whether `code` is a framework one this client does not know: a newer service's. */
 function isLater(code: string | undefined): boolean {
   return (
@@ -122,8 +135,8 @@ export function failedAfterCommand(error: unknown): boolean {
  * `false` for an answer that says that this attempt committed nothing: a
  * refusal, a busy or closing node, a store out of reach, contended writers.
  * It says nothing of an attempt before it. `false` too for an error that is no
- * answer: one thrown before the command was sent, your own abort by then among
- * them. A command you abort once it was sent rejects with
+ * answer: one thrown before the command was sent, your own abort by then and
+ * what the read of the Manifest was answered among them. A command you abort once it was sent rejects with
  * `wow.command.unknown`; the `AbortError` of a service route you abort is no
  * answer either, though the route may have run.
  *
@@ -131,7 +144,7 @@ export function failedAfterCommand(error: unknown): boolean {
  */
 export function mayHaveCommitted(error: unknown): boolean {
   const answer = answerOf(error);
-  if (answer === undefined) return false;
+  if (answer === undefined || isUnsent(error)) return false;
   const { code, result, problem } = answer;
   if (result) {
     if (

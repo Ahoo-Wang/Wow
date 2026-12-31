@@ -11,6 +11,7 @@
  * limitations under the License.
  */
 
+import { isUnsent, markUnsent } from './commandOutcome.js';
 import {
   CommandFailedError,
   CommandRejectedError,
@@ -67,6 +68,39 @@ function ownAbort(reason: unknown): Error {
   );
 }
 
+/**
+ * What a call failed with, and cannot carry its request id, as an error of the
+ * call's own (internal), `cause` its cause: a primitive, or an error another
+ * call failed with too, such as a token refresh both waited for, whose class,
+ * name and message it keeps.
+ */
+function ownCopy(cause: unknown): Error {
+  if (cause instanceof WowProblemError) {
+    const { problem, retryAfterMs } = cause;
+    const copy = new WowProblemError(problem, { cause, retryAfterMs });
+    if (isUnsent(cause)) markUnsent(copy);
+    return copy;
+  }
+  if (cause instanceof CommandRejectedError)
+    return new CommandRejectedError(cause.result, {
+      problem: cause.problem,
+      cause,
+    });
+  if (cause instanceof CommandFailedError)
+    return new CommandFailedError(cause.result, {
+      problem: cause.problem,
+      cause,
+    });
+  const told = typeof cause === 'string' && cause !== '' ? cause : undefined;
+  const { name, message } =
+    cause instanceof Error ? cause : new Error(told ?? 'Request failed.');
+  const copy =
+    cause instanceof WowRequestError
+      ? new WowRequestError(message)
+      : new Error(message);
+  return Object.assign(copy, { name, cause });
+}
+
 /** Whether `error` says itself what came of the request: an answer to it, or a refusal to send it. */
 function isTold(error: unknown): boolean {
   return (
@@ -80,8 +114,9 @@ function isTold(error: unknown): boolean {
 /**
  * Sends with the request id `requestId`, which a failure carries (internal).
  * What fails for the caller's own abort rejects with an abort of this call's
- * own ({@link ownAbort}), and so does a primitive, which carries no id. An
- * answer or a refusal that came before the abort is told as it is.
+ * own ({@link ownAbort}), and what cannot carry its id with a copy of this
+ * call's own ({@link ownCopy}). An answer or a refusal that came before the
+ * abort is told as it is.
  *
  * @param requestId - The `Wow-Request-Id` to send with
  * @param signal - The caller's own signal, when it gave one
@@ -99,10 +134,11 @@ export async function withRequestId<T>(
     let own = error;
     if (signal?.aborted && (error === signal.reason || !isTold(error))) {
       own = ownAbort(signal.reason);
-    } else if (Object(error) !== error) {
-      own = ownAbort(error);
     }
-    rememberRequestId(own, requestId);
+    if (!rememberRequestId(own, requestId)) {
+      own = ownCopy(own);
+      rememberRequestId(own, requestId);
+    }
     throw own;
   }
 }

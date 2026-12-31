@@ -121,7 +121,7 @@ function ownEventIds(): (chunk: Uint8Array) => Uint8Array[] {
  * `response` with {@link ownEventIds}; one whose body cannot be read is left
  * for its reader to refuse. The body is read as it is asked for, and a cancel
  * reaches it at once: a pipe would pass it on only after the reader was told
- * that it had.
+ * that it had. Its lock is released once it ended, failed or was cancelled.
  */
 function withOwnEventIds(response: Response): Response {
   if (!response.body || response.bodyUsed || response.body.locked)
@@ -132,11 +132,17 @@ function withOwnEventIds(response: Response): Response {
     new ReadableStream<Uint8Array>(
       {
         async pull(controller) {
-          const { done, value } = await body.read();
-          if (done) controller.close();
-          else ownIds(value).forEach(part => controller.enqueue(part));
+          let ended = true;
+          try {
+            const { done, value } = await body.read();
+            if (done) controller.close();
+            else ownIds(value).forEach(part => controller.enqueue(part));
+            ended = done;
+          } finally {
+            if (ended) body.releaseLock();
+          }
         },
-        cancel: reason => body.cancel(reason),
+        cancel: reason => body.cancel(reason).finally(() => body.releaseLock()),
       },
       { highWaterMark: 0 },
     ),
@@ -195,10 +201,10 @@ export function commandResults<R>(
   requestId: string,
   bound: AnswerBound,
 ): CommandResultStream<R> {
-  if (!isEventStream(answer.response))
-    return wholeResult<R>(answer, requestId, bound);
   let reader: ReadableStreamDefaultReader<JsonServerSentEvent<unknown>>;
   try {
+    if (!isEventStream(answer.response))
+      return wholeResult<R>(answer, requestId, bound);
     reader = eventsOf(
       answer,
       event => (event === END_EVENT ? {} : answer.numbers),
@@ -206,11 +212,9 @@ export function commandResults<R>(
     );
   } catch (error) {
     bound.clear();
-    throw unknownOutcome(
-      "The command's event stream has no readable body: whether it committed is unknown.",
-      requestId,
-      error,
-    );
+    const why =
+      "The command's answer has no readable body: whether it committed is unknown.";
+    throw unanswered(bound, requestId, error, why, why);
   }
   /** The next result or `end`, past the events a newer server added. */
   async function read(): Promise<
@@ -330,13 +334,16 @@ export function isEventStream(response: Response): boolean {
  * result, then the stream is whole. A body lost, or not read within the
  * bound or before the caller's own signal aborts, a body that is no JSON, and
  * JSON that is not shaped like a result ({@link isResultShaped}) fail the read
- * with `wow.command.unknown`, carrying `requestId`.
+ * with `wow.command.unknown`, carrying `requestId`. Throws for a body read or
+ * locked before, by an interceptor of the fetcher.
  */
 function wholeResult<R>(
   answer: Answer,
   requestId: string,
   bound: AnswerBound,
 ): CommandResultStream<R> {
+  if (answer.response.bodyUsed)
+    throw new TypeError('The body was read before.');
   // Read through a reader of its own, so that a cancel reaches the body.
   const body = answer.response.body?.getReader();
   return new ReadableStream<CommandResult<R>>({

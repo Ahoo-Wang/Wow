@@ -187,7 +187,7 @@ export function unanswered(
     return unknownOutcome(
       'The command was aborted by its caller after it was sent and before its whole answer was read: whether it committed is unknown.',
       requestId,
-      bound.reason ?? error,
+      bound.reason === undefined ? error : bound.reason,
     );
   }
   return unknownOutcome(bound.passed ? late : lost, requestId, error);

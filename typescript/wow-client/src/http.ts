@@ -15,10 +15,10 @@ import { Answer } from './answer.js';
 import { Fetcher, fetcher as defaultFetcher } from '@ahoo-wang/fetcher';
 import { marksNothing, stringifyJson, type TextNumbers } from './exactJson.js';
 import { attachErrorFreshness } from './freshness.js';
-import { responseToWowProblemError, toWowProblemError } from './problem.js';
+import { isWowProblemError, responseToWowProblemError } from './problem.js';
 import { checkHeaderValues } from './headerValues.js';
 import { WowRequestError } from './requestError.js';
-import { sentFailure, unsentRefusal } from './sanitizeError.js';
+import { sanitizeCause, sentFailure, unsentRefusal } from './sanitizeError.js';
 
 export type { Answer } from './answer.js';
 
@@ -511,7 +511,7 @@ function prepareBody(
     JSON.stringify(body);
     return body as object;
   } catch (error) {
-    if (error instanceof WowRequestError) throw error;
+    if (error instanceof WowRequestError) throw sanitizeCause(error);
     throw new WowRequestError(
       'The request body cannot be written as JSON (a bigint, or an object that holds itself): nothing was sent.',
     );
@@ -639,10 +639,13 @@ export function prepareCall(
  * Sends a {@link PreparedCall} through its fetcher and answers its response;
  * a response that is not 2xx rejects with a {@link WowProblemError}, a
  * {@link WowRequestError} an interceptor refused the request with before it was
- * sent as itself, and any other failure is redacted so fetcher exchanges never
- * leak through thrown errors (internal).
+ * sent as itself, an abort before the answer was read with its own reason, and
+ * any other failure is redacted so fetcher exchanges never leak through thrown
+ * errors (internal).
  */
 export async function executeCall(prepared: PreparedCall): Promise<Answer> {
+  const { signal, abortController } = prepared.init;
+  const ending = signal ?? abortController?.signal;
   let response: Response;
   try {
     response =
@@ -654,14 +657,23 @@ export async function executeCall(prepared: PreparedCall): Promise<Answer> {
             prepared.fetchOptions,
           );
   } catch (error) {
-    const errorResponse = (error as { exchange?: { response?: Response } })
-      ?.exchange?.response;
+    const failed = error as {
+      exchange?: { response?: Response };
+      cause?: unknown;
+    } | null;
+    const errorResponse = failed?.exchange?.response;
     if (prepared.notModified && errorResponse?.status === 304)
       return new Answer(errorResponse, undefined);
+    const refusal = unsentRefusal(error, signal);
+    // The reason may be another call's problem, which answers nothing here.
+    if (refusal === undefined && !errorResponse && signal?.aborted)
+      throw signal.reason;
     const mapped =
-      unsentRefusal(error, prepared.init.signal) ??
-      (await toWowProblemError(error)) ??
-      sentFailure(error);
+      refusal ??
+      [error, failed?.cause].find(isWowProblemError) ??
+      (errorResponse === undefined || errorResponse.ok
+        ? sentFailure(error)
+        : await responseToWowProblemError(errorResponse, error, ending));
     attachErrorFreshness(mapped, errorResponse);
     throw mapped;
   }
@@ -673,7 +685,7 @@ export async function executeCall(prepared: PreparedCall): Promise<Answer> {
     );
   if (prepared.notModified && response.status === 304)
     return new Answer(response, undefined);
-  const problem = await responseToWowProblemError(response);
+  const problem = await responseToWowProblemError(response, undefined, ending);
   attachErrorFreshness(problem, response);
   throw problem;
 }

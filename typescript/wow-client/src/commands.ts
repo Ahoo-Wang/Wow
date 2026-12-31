@@ -11,6 +11,7 @@
  * limitations under the License.
  */
 
+import { markUnsent } from './commandOutcome.js';
 import type { TextNumbers } from './exactJson.js';
 import { WowRequestError } from './requestError.js';
 import {
@@ -455,16 +456,16 @@ export class CommandClient {
   async send<R = Record<string, unknown>>(
     request: CommandRequest,
   ): Promise<CommandResult<R>> {
-    const plan = planOf(request);
-    if (plan !== undefined && !plan.isDefault && !acceptedOnly(plan)) {
-      throw new WowRequestError(
-        `send answers on acceptance: use wait() for the plan ${formatWaitPlan(plan)}.`,
-      );
-    }
-    return this.exchange<R>(
-      request,
-      WaitPlan.ACCEPTED.within(request.timeout ?? WaitPlan.DEFAULT_TIMEOUT),
-    );
+    return this.exchange<R>(request, () => {
+      const plan = planOf(request);
+      if (plan !== undefined && !plan.isDefault && !acceptedOnly(plan)) {
+        throw new WowRequestError(
+          `send answers on acceptance: use wait() for the plan ${formatWaitPlan(plan)}.`,
+        );
+      }
+      const timeout = request.timeout ?? WaitPlan.DEFAULT_TIMEOUT;
+      return WaitPlan.ACCEPTED.within(timeout);
+    });
   }
 
   /**
@@ -478,7 +479,7 @@ export class CommandClient {
   wait<R = Record<string, unknown>>(
     request: CommandRequest,
   ): Promise<CommandResult<R>> {
-    return this.exchange<R>(request, planOf(request));
+    return this.exchange<R>(request, () => planOf(request));
   }
 
   /**
@@ -508,13 +509,13 @@ export class CommandClient {
 
   private async exchange<R>(
     request: CommandRequest,
-    plan: WaitPlan | undefined,
+    planned: () => WaitPlan | undefined,
   ): Promise<CommandResult<R>> {
     const requestId = request.requestId ?? newRequestId();
     return withRequestId(requestId, request.signal, async () => {
       let sent: { answer: Answer; bound: AnswerBound };
       try {
-        sent = await this.post(request, plan, requestId);
+        sent = await this.post(request, planned(), requestId);
       } catch (error) {
         // Aborted before it was sent: the reason may be another command's answer.
         if (error === request.signal?.reason) throw error;
@@ -592,11 +593,10 @@ export class CommandClient {
       declared = await this.commandOf(request, bound.signal);
     } catch (error) {
       bound.clear();
-      if (
-        bound.passed &&
-        !(error instanceof TypeError) &&
-        !(error instanceof WowProblemError)
-      ) {
+      if (error instanceof WowProblemError) {
+        // The Manifest's answer, unless it is the reason, another command's.
+        if (error !== bound.reason) markUnsent(error);
+      } else if (bound.passed && !(error instanceof TypeError)) {
         throw manifestBoundError(bound.ms, error);
       }
       throw error;
@@ -630,6 +630,8 @@ export class CommandClient {
         },
         ...('abortController' in bound.sending ? bound.sending : {}),
       });
+      // The body's own `toJSON` may have aborted it.
+      if (bound.abandoned) throw bound.reason;
     } catch (error) {
       bound.clear();
       throw error;
@@ -639,9 +641,11 @@ export class CommandClient {
       return { answer, bound };
     } catch (error) {
       bound.clear();
-      if (error instanceof WowRequestError) throw error;
       // The caller's own reason is no answer, though it may be another command's.
-      if (error instanceof WowProblemError && error !== bound.reason)
+      if (
+        error !== bound.reason &&
+        (error instanceof WowRequestError || error instanceof WowProblemError)
+      )
         throw error;
       throw unanswered(
         bound,

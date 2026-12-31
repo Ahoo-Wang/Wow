@@ -241,18 +241,20 @@ export class QueryModelClient<R, FIELDS extends string = string> {
     const resume =
       options.resume === false ? { maxAttempts: 1 } : options.resume;
     const limit = query.limit;
-    const records = await this.recordMarks(options);
-    const open = (
+    const open = async (
       lastEventId: string | undefined,
       received: number,
       signal: AbortSignal | undefined,
     ) => {
+      const asked = signal === undefined ? options : { ...options, signal };
+      // For each response: a dataset may have been described anew since.
+      const records = await this.recordMarks(asked);
       return this.post(
         'list',
         limit === undefined ? query : { ...query, limit: limit - received },
         records,
         records,
-        signal === undefined ? options : { ...options, signal },
+        asked,
         'text/event-stream',
         lastEventId,
       );
@@ -356,6 +358,8 @@ export class QueryModelClient<R, FIELDS extends string = string> {
     try {
       answer = await this.post('single', query, records, records, options);
     } catch (error) {
+      // The caller's own reason, which may be another query's "no match".
+      if (options?.signal?.aborted) throw error;
       if (isNoMatch(error)) {
         options?.onFreshness?.(freshnessOfError(error));
         return undefined;

@@ -267,8 +267,8 @@ const DATASET_LIST_FIELDS: readonly ShapeField[] = [
  * before any. A describe that answers "not modified" of a descriptor other than
  * the one the marks are of leaves them unknown, and the next read reads it
  * whole. Of describes that overlap, the one asked for last decides, in
- * whichever order they are answered. Where nothing serves the descriptor (a
- * gateway that routes only the query), the client reads without marks, as
+ * whichever order they are answered. Where nothing ever served the descriptor
+ * (a gateway that routes only the query), the client reads without marks, as
  * earlier versions did.
  */
 class DescribedQueryClient<R, FIELDS extends string> extends QueryModelClient<
@@ -303,10 +303,12 @@ class DescribedQueryClient<R, FIELDS extends string> extends QueryModelClient<
     try {
       result = await super.describe(version, inner);
     } catch (error) {
-      // Not served before any descriptor was read: read without marks, and
-      // do not ask again. Once one was read, a failed re-read keeps its marks.
-      // Its turn is not counted: an earlier one may still bring the marks.
-      if (unserved(error) && this.described === null && turn > this.answered)
+      // The caller's own reason, which may be another request's 404.
+      if (options?.signal?.aborted) throw error;
+      // Not served before any describe was answered: read without marks, and
+      // do not ask again. Once one was, a 304 too, a failed re-read keeps what
+      // is known. Its turn is not counted: an earlier one may still bring marks.
+      if (unserved(error) && this.described === null && this.answered === 0)
         this.described = undefined;
       throw error;
     }
@@ -360,7 +362,8 @@ class DescribedQueryClient<R, FIELDS extends string> extends QueryModelClient<
           );
         }
       } catch (error) {
-        if (!unserved(error)) throw error;
+        // Marks a describe left unknown stay so: to read without would round.
+        if (!unserved(error) || this.described === null) throw error;
       }
     }
     return this.described ?? undefined;

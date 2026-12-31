@@ -78,8 +78,8 @@ export function sanitizeCause(error: unknown): unknown {
  * The {@link WowRequestError} a request was refused with before it was sent
  * (internal), redacted: one an interceptor of the fetcher threw, as the
  * fetcher passes it on, itself or as its own error's `cause`. None once a
- * response began, for the request was sent then; nor for the reason `signal`
- * was aborted with, which says nothing of this request.
+ * response began, one the error itself carries too, for the request was sent
+ * then; nor for the reason `signal` was aborted with, which says nothing of it.
  *
  * @param error - What the fetcher rejected with
  * @param signal - The signal the request was sent with
@@ -94,7 +94,9 @@ export function unsentRefusal(
   } | null;
   if (failed?.exchange?.response !== undefined) return undefined;
   const thrown = error instanceof WowRequestError ? error : failed?.cause;
-  return thrown instanceof WowRequestError && thrown !== signal?.reason
+  return thrown instanceof WowRequestError &&
+    thrown !== signal?.reason &&
+    (thrown as { response?: unknown }).response === undefined
     ? sanitizeCause(thrown)
     : undefined;
 }
