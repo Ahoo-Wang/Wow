@@ -164,30 +164,35 @@ internal class UnstorableTextsStoreTest {
             .contains("SQLSTATE 54000")
     }
 
-    /** The longest request id the tool lets through still fits the log's index with the counter a second rewrite adds. */
+    /**
+     * The longest request ids the tool lets through, each stream converted for PostgreSQL, still fit the log's index with
+     * the counter a second rewrite adds, which takes a row past the bound the tool counts by.
+     */
     @Test
     fun `PostgreSQL takes the longest request id rewritten twice, and a run again finds it`(): Unit = runBlocking {
-        // The row holds the tenant (0), the request id and the stream's id: 3 bytes, these and 2.
-        val longest = OverlongIdsTest.text(MAX_INDEXED - 5)
-        val third = order("order-3") { copy(id = "s3", requestId = longest) }
-        StreamConverter(MigrationPlan(NineXExample.map, NineXExample.manifest, keepsNul = false)).convert(third)
+        val plan = MigrationPlan(NineXExample.map, NineXExample.manifest, keepsNul = false)
+        // The tool counts the tenant (0), the request id and the stream's id. The second's row is the longest, just within
+        // the bound: 3 bytes, the text and #s3, and 1. The third's, rewritten twice, is a byte past it in the index.
+        val longest = OverlongIdsTest.text(MAX_INDEXED - 7)
+        val twice = "$longest#s3#2"
+        "(0)$twice".length.assert().isEqualTo(MAX_INDEXED + 1)
         val source = InMemoryNineXEventSource(
             listOf(
                 order("order-1") { copy(id = "s1", requestId = longest) },
-                order("order-2") { copy(id = "s2", requestId = "$longest#s3") },
-                third,
+                order("order-2") { copy(id = "2", requestId = "$longest#s3") },
+                order("order-3") { copy(id = "s3", requestId = longest) },
             ),
         )
         val log = postgresLog()
         val checkpoints = InMemoryCheckpointRepository()
         listOf(3L to 0L, 0L to 3L).forEach { (imported, skipped) ->
             val options = ImportOptions(pageSize = 1, concurrency = 1, readParallelism = 1, restart = true)
-            EventStreamImporter(source, NineXExample.plan, { log }, checkpoints, options).importAll(ORDER).also {
+            EventStreamImporter(source, plan, { log }, checkpoints, options).importAll(ORDER).also {
                 it.imported.assert().isEqualTo(imported)
                 it.skipped.assert().isEqualTo(skipped)
             }
             log.read(NineXExample.orderModel.type.ref("(0)", "order-3")).toList().single().requestId.assert()
-                .isEqualTo("$longest#s3#2")
+                .isEqualTo(twice)
         }
     }
 

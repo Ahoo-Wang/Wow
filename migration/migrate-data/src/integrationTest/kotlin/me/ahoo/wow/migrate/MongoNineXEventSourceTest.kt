@@ -281,6 +281,8 @@ class MongoNineXEventSourceTest {
         insert("o-5", listOf(1, 2))
         insert("o-6", "1")
         insert("o-7", 1.5)
+        // A list holding the id is no id of it.
+        insert("o-list", 1, "t3") { it["aggregateId"] = listOf("o-1", "other") }
 
         val held = mapOf(
             NineXStreamKey("o-1", 1) to setOf("t1", "t2"),
@@ -288,8 +290,8 @@ class MongoNineXEventSourceTest {
             NineXStreamKey("o-2", 8) to setOf("t1"),
             NineXStreamKey("o-3", 2) to setOf(""),
         )
-        val lacking = listOf("o-1" to 3, "o-2" to 7, "o-4" to 1, "o-5" to 1, "o-6" to 1, "o-7" to 1, "none" to 1)
-            .map { (id, version) -> NineXStreamKey(id, version) }
+        val lacking = listOf(NineXStreamKey("o-1", 3), NineXStreamKey("o-2", 7)) +
+            listOf("o-4", "o-5", "o-6", "o-7", "other", "none").map { NineXStreamKey(it, 1) }
         source.tenantsAt(order, held.keys + lacking).assert().isEqualTo(held)
         source.tenantsAt(order, emptyList()).assert().isEmpty()
         source.tenantsAt(NineXAggregate("example-service", "nothing"), held.keys).assert().isEmpty()

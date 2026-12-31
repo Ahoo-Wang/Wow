@@ -57,10 +57,10 @@ internal class ReservationPlan(
         val unresolved = arrayOfNulls<KeyOwner.Unresolved>(keys.size)
         val toLookup = ArrayList<String>(keys.size)
         keys.forEachIndexed { index, key ->
-            val id = key.ownerId(mapping.ownerId)
-            unresolved[index] = refusalOf(key, id) ?: run {
-                candidateIds[index] = id
-                toLookup += id!!
+            val raw = key.rawOwnerId(mapping.ownerId)
+            unresolved[index] = refusalOf(key, raw) ?: run {
+                candidateIds[index] = raw
+                toLookup += raw!!
                 null
             }
         }
@@ -73,7 +73,8 @@ internal class ReservationPlan(
 
     /**
      * Why [key], whose value names the owner [id], is not imported, whatever 9.x holds of that owner; null when it may
-     * be. The exclusion comes first: a person left that owner out, whatever else keeps the key from V10.
+     * be. The exclusion comes first: a person left that owner out, whatever else keeps the key from V10, an empty or
+     * blank [id] too, which names no owner otherwise.
      */
     private fun refusalOf(key: NineXPreparedKey, id: String?): KeyOwner.Unresolved? {
         id?.let { exclusionOf(aggregate.source, it) }?.let {
@@ -81,7 +82,7 @@ internal class ReservationPlan(
         }
         return when {
             !keepsNul && NineXBson.NUL in key.key -> key.holdingNul()
-            id != null -> null
+            !id.isNullOrBlank() -> null
             mapping.ownerId == null -> "its value is not an id"
             else -> "its value has no id at ${mapping.ownerId}"
         }?.let { KeyOwner.Unresolved(it) }
@@ -392,7 +393,7 @@ internal class ReservationImporter(
         // A resumed run walks the interrupted page again; skip re-recording keys already written before the failure
         // (#9415): the recorded keys after the checkpoint nearest it in key order, those of the interrupted page among
         // them, whatever order the record reads in (#9851).
-        nearestAfter(name, after, 2 * pages).forEach { recorded.add(it) }
+        nearestAfter(name, after, 2L * pages).forEach { recorded.add(it) }
         if (checkpoint.pageSize == pages) return checkpoint
         // The largest page any run of this walk took, saved before this one records a key: a resume of it finds them.
         val resumed = checkpoint.copy(pageSize = pages)
@@ -407,12 +408,12 @@ internal class ReservationImporter(
      * a walked key, a kept one and one for a moved owner); keys 9.x removes or adds inside that range meanwhile can push
      * the farthest out, which are then recorded again: an extra record, never a lost one.
      */
-    private suspend fun nearestAfter(name: String, after: String, count: Int): List<ImportedKey> {
+    private suspend fun nearestAfter(name: String, after: String, count: Long): List<ImportedKey> {
         val nearest = TreeSet(KEY_ORDER)
         imported.forEach(name) { record ->
             if (WALK_ORDER.compare(record.key, after) > 0) {
                 nearest += record
-                if (nearest.size > count) nearest.pollLast()
+                if (nearest.size.toLong() > count) nearest.pollLast()
             }
         }
         return nearest.toList()

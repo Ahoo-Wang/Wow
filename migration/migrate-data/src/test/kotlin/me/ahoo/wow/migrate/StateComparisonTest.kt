@@ -443,7 +443,11 @@ class StateComparisonTest {
 
     @Test
     fun `compare options are bounded`() {
-        assertThrows<IllegalArgumentException> { CompareOptions(pageSize = 0) }
+        listOf(0, ImportOptions.MAX_PAGE_SIZE + 1).forEach { pageSize ->
+            assertThrows<IllegalArgumentException> { CompareOptions(pageSize = pageSize) }.message.assert()
+                .isEqualTo("pageSize is 1..100000.")
+        }
+        CompareOptions(pageSize = ImportOptions.MAX_PAGE_SIZE).pageSize.assert().isEqualTo(100_000)
         assertThrows<IllegalArgumentException> { CompareOptions(concurrency = 0) }
         assertThrows<IllegalArgumentException> { CompareOptions(sample = 0) }
         assertThrows<IllegalArgumentException> { CompareOptions(sample = 101) }

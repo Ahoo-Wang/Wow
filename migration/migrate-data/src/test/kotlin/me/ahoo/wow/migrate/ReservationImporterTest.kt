@@ -197,6 +197,9 @@ class ReservationImporterTest {
 
     private companion object {
         const val NOT_IMPORTED = "the key is not imported"
+
+        /** A page size of which two pages, and three, are more keys than an Int counts. */
+        const val HUGE_PAGE = 1_300_000_000
     }
 
     @Test
@@ -519,11 +522,12 @@ class ReservationImporterTest {
 
         /**
          * Runs the import with each of [runs]' page sizes, each but the last stopped at its key's confirm, and the last
-         * to its end, [beforeLast] run on the checkpoints before it.
+         * to its end, [beforeLast] run on the checkpoints before it, which then record the page size [saved].
          */
         suspend fun resumed(
             case: String,
             runs: List<Pair<Int, String?>>,
+            saved: Int = runs.maxOf { it.first },
             beforeLast: suspend (InMemoryCheckpointRepository) -> Unit = {},
             record: (ImportedKeys) -> ImportedKeys = { it },
         ) {
@@ -570,8 +574,7 @@ class ReservationImporterTest {
             runImporter(null, runs.last().first).importAll("order_no").let { it.imported + it.already }
                 .assert().describedAs(case).isEqualTo(50L)
             // A resume saves its page when it is the larger, or when none is recorded.
-            pagedCheckpoints.load().reservationsOf("order_no")!!.pageSize.assert().describedAs(case)
-                .isEqualTo(runs.maxOf { it.first })
+            pagedCheckpoints.load().reservationsOf("order_no")!!.pageSize.assert().describedAs(case).isEqualTo(saved)
             val recorded = mutableListOf<String>()
             FileImportedKeys(recordPath).forEach("order_no") { recorded += it.key }
             recorded.assert().describedAs(case).hasSize(50).doesNotHaveDuplicates()
@@ -585,6 +588,10 @@ class ReservationImporterTest {
         resumed("no page size", listOf(10 to "NO-13", 10 to null), beforeLast = { checkpoints ->
             checkpoints.update { it.with("order_no", it.reservationsOf("order_no")!!.copy(pageSize = null)) }
             WowJson.mapper.writeValueAsString(checkpoints.load()).assert().doesNotContain("pageSize")
+        })
+        // One an earlier version wrote with a page size it did not bound: two or three pages of it overflow an Int.
+        resumed("huge page size", listOf(10 to "NO-13", 10 to null), saved = HUGE_PAGE, beforeLast = { checkpoints ->
+            checkpoints.update { it.with("order_no", it.reservationsOf("order_no")!!.copy(pageSize = HUGE_PAGE)) }
         })
         // The record read in another order than it was written, as a MongoDB target's client ids may sort across
         // machines: the 30 keys read last are not the 10 of the interrupted page.

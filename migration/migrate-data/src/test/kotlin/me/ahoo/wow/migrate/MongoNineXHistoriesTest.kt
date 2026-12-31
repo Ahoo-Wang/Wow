@@ -13,6 +13,7 @@
 
 package me.ahoo.wow.migrate
 
+import com.mongodb.client.AggregateIterable
 import com.mongodb.client.FindIterable
 import com.mongodb.client.MongoCollection
 import com.mongodb.client.MongoCursor
@@ -23,8 +24,13 @@ import me.ahoo.test.asserts.assert
 import org.bson.Document
 import org.bson.conversions.Bson
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.params.ParameterizedTest
+import org.junit.jupiter.params.provider.CsvSource
 
-/** How the tenants of the streams at given versions are asked for; what MongoDB answers is the integration test's. */
+/**
+ * How the tenants of the streams at given versions, and the ids that split a walk, are asked for; what MongoDB answers is
+ * the integration test's.
+ */
 class MongoNineXHistoriesTest {
     private val filters = mutableListOf<Bson>()
     private val projections = mutableListOf<Bson>()
@@ -55,6 +61,12 @@ class MongoNineXHistoriesTest {
     private fun asked(): List<List<String>> = filters.map { filter ->
         val and = filter.toBsonDocument().getArray("\$and").map { it.asDocument() }
         and.first().getString("contextName").value.assert().isEqualTo("example-service")
+        // Neither an id nor a version that is a list, which MongoDB matches by any of its elements.
+        and.drop(2).assert().isEqualTo(
+            listOf("aggregateId", "version").map { field ->
+                Document(field, Document("\$not", Document("\$type", "array"))).toBsonDocument()
+            },
+        )
         and[1].getArray("\$or").map { key ->
             val fields = key.asDocument().getArray("\$and").map { it.asDocument() }
             "${fields[0].getString("aggregateId").value}@${fields[1].getInt32("version").value}"
@@ -96,5 +108,27 @@ class MongoNineXHistoriesTest {
         filters.assert().isEmpty()
         source.tenantsAt(order, listOf(NineXStreamKey("o-1", 1))).assert()
             .isEqualTo(mapOf(NineXStreamKey("o-1", 1) to setOf("t1")))
+    }
+
+    @ParameterizedTest(name = "{0} ranges")
+    @CsvSource("2, 200", "21474836, 2147483600", "21474837, 2147483647")
+    fun `the event source samples a hundred streams for each range, and no more than an Int counts`(
+        ranges: Int,
+        sampled: Int,
+    ) {
+        val pipelines = mutableListOf<List<Bson>>()
+        val collection = mockk<MongoCollection<Document>> {
+            // A collection that holds no stream.
+            every { aggregate(capture(pipelines)) } returns mockk<AggregateIterable<Document>>(relaxed = true)
+        }
+        val database = mockk<MongoDatabase>(relaxed = true) {
+            every { withCodecRegistry(any()) } returns this
+            every { getCollection("order_event_stream") } returns collection
+        }
+        MongoNineXEventSource(
+            database
+        ).idBoundaries(NineXAggregate("example-service", "order"), ranges).assert().isEmpty()
+        pipelines.single().first().toBsonDocument().assert()
+            .isEqualTo(Document("\$sample", Document("size", sampled)).toBsonDocument())
     }
 }

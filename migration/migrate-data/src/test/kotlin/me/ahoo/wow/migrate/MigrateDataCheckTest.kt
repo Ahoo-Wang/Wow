@@ -277,6 +277,62 @@ internal class MigrateDataCheckTest : MigrateDataFixtures() {
             .assert().isEqualTo(2)
     }
 
+    @ParameterizedTest(name = "into MongoDB: {0}")
+    @ValueSource(booleans = [true, false])
+    fun `check asks 9x for the version of no excluded instance, nor of an id V10 refuses, however long`(
+        intoMongo: Boolean,
+    ) {
+        source.add(order("left-out"))
+        val asked = mutableListOf<NineXStreamKey>()
+        nineX = object : NineXEventSource by source {
+            override fun tenantsAt(aggregate: NineXAggregate, keys: Collection<NineXStreamKey>) =
+                source.tenantsAt(aggregate, keys).also { asked += keys }
+        }
+        val missing = failed("1-missing", version = 8)
+        // A page of ids this long is more than one query of MongoDB may hold.
+        val overlong = failed("2-overlong", "x".repeat(110_000))
+        val excluded = failed("3-excluded", "left-out")
+        val map = excluding("left-out", NineXCompensationExample.mapText())
+        val config = compensating(
+            listOf(missing, overlong, excluded),
+            map
+        ).let { if (intoMongo) mongo(it) else it.toString() }
+
+        run("check", "--config", config).assert().isEqualTo(MigrateData.OK)
+        asked.assert().containsExactly(NineXStreamKey(NineXCompensationExample.ORDER_ID, 8))
+        val overlongReason = if (intoMongo) {
+            "the 9.x store holds no version 1 of example-service.order/"
+        } else {
+            "its failure ledger index row is "
+        }
+        val reasons = listOf(
+            missing to "the 9.x store holds no version 8 of example-service.order/(0)/${NineXCompensationExample.ORDER_ID}; ",
+            overlong to overlongReason,
+            excluded to "its instance, the 9.x stream example-service.order \"left-out\", is excluded: A 9.x defect; ",
+        )
+        val warnings = printed.lines().filter { it.startsWith("WARNING the 9.x execution ") }
+        warnings.size.assert().isEqualTo(reasons.size)
+        warnings.zip(reasons).forEach { (warning, reason) ->
+            warning.assert().startsWith(
+                "WARNING the 9.x execution ${reason.first} will not be imported: ${reason.second}"
+            )
+                .endsWith("; retry or skip it in 9.x before the cut-over")
+        }
+    }
+
+    @Test
+    fun `check names a key of the empty id by the exclusion of its owner, and passes one of the id (empty)`() {
+        listOf("", RefusedIds.EMPTY).forEach { source.add(order(it)) }
+        prepare("NO-1", """{"orderId":""}""")
+        prepare("NO-2", """{"orderId":"${RefusedIds.EMPTY}"}""")
+        val config = config(excluding(RefusedIds.EMPTY, reserving())).toString()
+        run("check", "--config", config).assert().describedAs(printed).isEqualTo(MigrateData.OK)
+        printed.lines().filter { "will not be imported" in it }.assert().containsExactly(
+            "WARNING the PrepareKey order_no/NO-1 will not be imported: its owner, the 9.x stream " +
+                "example-service.order \"(empty)\", is excluded: A 9.x defect",
+        )
+    }
+
     @ParameterizedTest(name = "{0} executions a page")
     @ValueSource(ints = [1, 500])
     fun `check warns of an execution whose version 9x lacks before a later one V10 cannot park ends it`(pageSize: Int) {

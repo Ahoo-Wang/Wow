@@ -137,6 +137,24 @@ internal class MigrateDataConfigurationTest : MigrateDataFixtures() {
     }
 
     @Test
+    fun `more ranges read at once than an Int counts the samples of are refused as the configuration is read`() {
+        val path = config()
+        val text = Files.readString(path)
+        fun reading(ranges: Int): MigrationConfig {
+            Files.writeString(
+                path,
+                text.replace("\"pageSize\": 500", "\"pageSize\": 500, \"readParallelism\": $ranges")
+            )
+            return MigrationConfig.read(path)
+        }
+        reading(ImportOptions.MAX_READ_PARALLELISM).readParallelism.assert().isEqualTo(21_474_836)
+        listOf(ImportOptions.MAX_READ_PARALLELISM + 1, Int.MAX_VALUE).forEach { ranges ->
+            assertThrows<MigrationException> { reading(ranges) }.message.assert()
+                .isEqualTo("$path is not valid: readParallelism is from 1 to 21474836, not $ranges.")
+        }
+    }
+
+    @Test
     fun `usage errors print the usage`() {
         run("--help").assert().isEqualTo(MigrateData.OK)
         printed.assert().startsWith("Usage: migrate-data <command> --config <file>").contains("--help    prints this")

@@ -385,6 +385,13 @@ internal class EventStreamImporterTest : EventStreamImporterFixtures() {
                 .isEqualTo("pageSize is from 1 to 100000, whose streams an Int still counts, not $pageSize.")
         }
         ImportOptions(pageSize = ImportOptions.MAX_PAGE_SIZE).pageStreams.assert().isEqualTo(1_000_000)
+        // From 21,474,837 on, the hundred streams sampled for each range overflow an Int.
+        listOf(0, ImportOptions.MAX_READ_PARALLELISM + 1, Int.MAX_VALUE).forEach { readParallelism ->
+            assertThrows<IllegalArgumentException> { ImportOptions(readParallelism = readParallelism) }.message.assert()
+                .isEqualTo("readParallelism is from 1 to 21474836, not $readParallelism.")
+        }
+        ImportOptions(readParallelism = ImportOptions.MAX_READ_PARALLELISM).readParallelism.assert()
+            .isEqualTo(21_474_836)
         assertThrows<IllegalArgumentException> { ImportOptions(streamBatch = 0) }
         assertThrows<IllegalArgumentException> { ImportOptions(concurrency = 0) }
         assertThrows<IllegalArgumentException> { ImportOptions(lookbackMillis = -1) }

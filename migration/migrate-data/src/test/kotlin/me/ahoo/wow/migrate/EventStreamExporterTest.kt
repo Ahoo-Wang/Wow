@@ -350,7 +350,11 @@ class EventStreamExporterTest {
 
     @Test
     fun `the options should be checked`() {
-        assertThrows<IllegalArgumentException> { ExportOptions(pageSize = 0) }
+        listOf(0, ImportOptions.MAX_PAGE_SIZE + 1).forEach { pageSize ->
+            assertThrows<IllegalArgumentException> { ExportOptions(pageSize = pageSize) }.message.assert()
+                .isEqualTo("A page holds 1 to 100000 entries, not $pageSize.")
+        }
+        ExportOptions(pageSize = ImportOptions.MAX_PAGE_SIZE).pageSize.assert().isEqualTo(100_000)
         assertThrows<IllegalArgumentException> { ExportOptions(concurrency = 0) }
     }
 

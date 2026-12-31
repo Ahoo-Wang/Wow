@@ -132,10 +132,16 @@ internal class CheckCommand(
 
     /**
      * Those of [executions] whose version of their instance the 9.x store holds: one call of the store for each aggregate
-     * the map imports, and none for any other, whose executions are left out whatever it holds.
+     * the map imports, and none for an execution of any other, of an instance the map excludes, or of an id V10 refuses:
+     * the first two are left out whatever it holds, and it holds no stream of the last, as the mapping check passed. No id
+     * asked for is thus longer than V10 takes, so the ids of one read stay far below the size a MongoDB query may have.
      */
     private suspend fun storedVersions(executions: List<NineXExecutionFailed>): Set<NineXExecutionFailed> =
-        executions.filter { it.aggregate in plan.aggregates }.groupBy { it.aggregate }.flatMap { (aggregate, failed) ->
+        executions.filter {
+            it.aggregate in plan.aggregates &&
+                !plan.excludes(it.aggregate, it.aggregateId.id) &&
+                RefusedIds.reasonOf(it.aggregateId.id) == null
+        }.groupBy { it.aggregate }.flatMap { (aggregate, failed) ->
             val tenants = blocking { connections.source.tenantsAt(aggregate, failed.map(::streamOf)) }
             failed.filter { it.aggregateId.tenantId in tenants[streamOf(it)].orEmpty() }
         }.toSet()

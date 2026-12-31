@@ -38,7 +38,9 @@ internal data class CoverageOptions(
     val maxTailAgeMillis: Long = 600_000,
 ) {
     init {
-        require(pageSize >= 1) { "A page holds at least one stream." }
+        require(pageSize in 1..ImportOptions.MAX_PAGE_SIZE) {
+            "A page holds 1 to ${ImportOptions.MAX_PAGE_SIZE} streams, not $pageSize."
+        }
         require(concurrency >= 1) { "At least one instance at a time." }
         require(lookbackMillis >= 0) { "The look-back window is never negative." }
         require(marginMillis >= 0) { "The margin is never negative." }

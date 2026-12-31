@@ -19,6 +19,7 @@ import io.mockk.mockk
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.test.runTest
 import me.ahoo.test.asserts.assert
+import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.migrate.example.NineXExample
 import me.ahoo.wow.spi.StorageUnavailableException
 import me.ahoo.wow.spi.log.Append
@@ -212,6 +213,43 @@ internal class InstanceAppendsTest : EventStreamImporterFixtures() {
         }
     }
 
+    @ParameterizedTest(name = "its request ids held by other instances: {0}")
+    @ValueSource(booleans = [true, false])
+    fun `another command at the version stops the import, though the log's last version is 9x's`(held: Boolean): Unit =
+        runTest {
+            val base = NineXExample.stream("order-stream-v1.json")
+            val converter = StreamConverter(NineXExample.plan)
+            val first = copyOf(base, "order-c").copy(id = "s3", requestId = "r")
+            val second = copyOf(NineXExample.stream("order-stream-v2.json"), "order-c")
+            if (held) {
+                log.append(converter.convert(copyOf(base, "order-a").copy(requestId = "r")))
+                log.append(converter.convert(copyOf(base, "order-b").copy(requestId = "r#s3")))
+            }
+            log.append(converter.convert(first).copyWith(commandId = "v10-command", requestId = "v10-request"))
+            log.append(converter.convert(second))
+            val ref = NineXExample.orderModel.type.ref("(0)", "order-c")
+            log.read(ref).toList().map { it.commandId }.assert().containsExactly("v10-command", second.commandId)
+            assertThrows<MigrationException> {
+                importer(InMemoryNineXEventSource(listOf(first, second)), ONE_BY_ONE).importAll(order)
+            }.message.assert().contains("$ref v1 in the V10 log is not the 9.x stream s3: V10 has been written to")
+        }
+
+    @Test
+    fun `a log that holds a later version of the instance but not the stream's stops the import`(): Unit = runTest {
+        val streams = NineXExample.streams().filter { it.aggregate == order }
+        val converter = StreamConverter(NineXExample.plan)
+        streams.take(2).forEach { log.append(converter.convert(it).copyWith(requestId = "r${it.version}")) }
+        val holed = object : EventLog by log {
+            override fun readEntries(ref: AggregateRef, fromVersion: Int, toVersion: Int) =
+                log.readEntries(ref, maxOf(fromVersion, 2), toVersion)
+        }
+        assertThrows<MigrationException> {
+            importer(InMemoryNineXEventSource(streams), target = holed).importAll(order)
+        }.message.assert().contains(
+            "v1 in the V10 log is not the 9.x stream ${streams.first().id}: V10 has been written to"
+        )
+    }
+
     @Test
     fun `a gap in the 9x history stops the import`(): Unit = runTest {
         val streams = NineXExample.streams().filter { it.aggregate == order }
@@ -349,6 +387,29 @@ internal class InstanceAppendsTest : EventStreamImporterFixtures() {
             "9.x stream ${first.id}: the request id ${first.requestId}#${first.id} is committed for " +
                 "${record.ref.copy(id = "someone-else")} v1.",
         )
+    }
+
+    @Test
+    fun `a log that answers each request id tried with the same stream stops the import`(): Unit = runTest {
+        val first = NineXExample.stream("order-stream-v1.json")
+        val record = StreamConverter(NineXExample.plan).convert(first)
+        val someoneElse = record.ref.copy(id = "someone-else")
+        val tried = mutableListOf<String>()
+        val echoing = mockk<EventLog>()
+        coEvery { echoing.append(any(), any()) } answers {
+            val attempt = firstArg<EventStreamRecord>()
+            tried += attempt.requestId
+            // The stream holds whichever id it was asked for, so no id would ever be free.
+            AppendOutcome.AlreadyCommitted(attempt.copyWith(ref = someoneElse))
+        }
+        appendsOneByOne(echoing)
+        assertThrows<MigrationException> {
+            importer(InMemoryNineXEventSource(listOf(first)), target = echoing).importAll(order)
+        }.message.assert().isEqualTo(
+            "9.x stream ${first.id}: the request id ${first.requestId}#${first.id} is committed for $someoneElse v1.",
+        )
+        // The page's group, then the stream alone, and once more under the id of its own.
+        tried.assert().containsExactly(first.requestId, first.requestId, "${first.requestId}#${first.id}")
     }
 
     @Test

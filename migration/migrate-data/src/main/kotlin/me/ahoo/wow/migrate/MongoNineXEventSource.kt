@@ -262,7 +262,7 @@ internal class MongoNineXEventSource(database: MongoDatabase) : NineXEventSource
         }
         val sampled = collectionOf(aggregate).aggregate(
             listOf(
-                Aggregates.sample(ranges * SAMPLES_PER_RANGE),
+                Aggregates.sample((ranges.toLong() * SAMPLES_PER_RANGE).coerceAtMost(Int.MAX_VALUE.toLong()).toInt()),
                 Aggregates.match(
                     Filters.and(Filters.eq(CONTEXT_NAME, aggregate.context), Filters.type(AGGREGATE_ID, "string"))
                 ),

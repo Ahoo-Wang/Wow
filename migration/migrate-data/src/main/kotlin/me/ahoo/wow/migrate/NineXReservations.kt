@@ -36,12 +36,18 @@ internal data class NineXPreparedKey(val name: String, val key: String, val valu
 
     /**
      * The id the value names its owner by: the value itself when [path] is null, else the string at the dotted
-     * [path] in it; null when there is no string there.
+     * [path] in it; null when there is no string there, or a blank one.
      */
-    fun ownerId(path: String?): String? {
+    fun ownerId(path: String?): String? = rawOwnerId(path)?.takeIf { it.isNotBlank() }
+
+    /**
+     * The string [ownerId] reads, as the value holds it, an empty or blank one too: V10 takes no such id, but the map
+     * may exclude the 9.x instance that has it. Null when there is no string there.
+     */
+    internal fun rawOwnerId(path: String?): String? {
         var node: JsonNode? = value
         path?.split('.')?.forEach { name -> node = node?.takeIf { it.isObject }?.get(name) }
-        return node?.takeIf { it.isString }?.stringValue()?.takeIf { it.isNotBlank() }
+        return node?.takeIf { it.isString }?.stringValue()
     }
 
     /**

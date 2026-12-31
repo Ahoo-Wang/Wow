@@ -64,7 +64,7 @@ internal class MongoNineXHistories(
      * The tenants of [context]'s streams at each of [keys], each as the walk reads it ([tenant]); a key no stream is at is
      * left out. It names [idsPerRead] keys in a read, by the fields of 9.x's `(aggregateId, version)` index, and reads no
      * body. MongoDB matches a version by its value, one stored as a double too, and a list by any of its elements, which is
-     * no version.
+     * no id and no version.
      */
     fun tenantsAt(context: String, keys: Collection<NineXStreamKey>): Map<NineXStreamKey, Set<String>> {
         val tenants = HashMap<NineXStreamKey, MutableSet<String>>()
@@ -74,6 +74,7 @@ internal class MongoNineXHistories(
                 Filters.or(
                     read.map { Filters.and(Filters.eq(AGGREGATE_ID, it.aggregateId), Filters.eq(VERSION, it.version)) },
                 ),
+                Filters.not(Filters.type(AGGREGATE_ID, "array")),
                 Filters.not(Filters.type(VERSION, "array")),
             )
             collection.find(streams)
