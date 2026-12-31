@@ -215,7 +215,7 @@ console.log(rows.list.length, rows.limited);
 
 ## 观测读取新鲜度 {#observing-read-freshness}
 
-在 `QueryModelClient` 任意查询方法（`list`、`paged`、`cursor`、含 404 无匹配的 `single`、`count`、`aggregate`、含 `304` 的 `describe`、`stream`、`streamRows`）的 `QueryOptions`（或 `StreamOptions`）中传入 `onFreshness`，即可观测解析后的 `Wow-Freshness` 响应头（`'current' | 'rebuilding' | 'behind' | 'unknown'`；缺失或未知值一律按安全默认回落为 `'unknown'`）。查询失败不会触发 `onFreshness`；`readAllPages` 会按页序每页回调一次。`@ahoo-wang/wow-react` 的 `requestOptions` 刻意排除了 `onFreshness`，避免每次渲染的新回调破坏 Hook 的请求身份稳定性。关于响应头定义及浏览器跨域暴露（`Access-Control-Expose-Headers: Wow-Freshness`），见 [HTTP 参考](../reference/http)。
+在 `QueryModelClient` 任意查询方法（`list`、`paged`、`cursor`、含 404 无匹配的 `single`、`count`、`aggregate`、含 `304` 的 `describe`、`stream`、`streamRows`）的 `QueryOptions`（或 `StreamOptions`）中传入 `onFreshness`，即可观测解析后的 `Wow-Freshness` 响应头（`'current' | 'rebuilding' | 'behind' | 'unknown'`；缺失或未知值一律按安全默认回落为 `'unknown'`）。查询失败不会触发 `onFreshness`；`readAllPages` 会按页序每页回调一次。`stream` 与 `streamRows` 对首个响应回调一次；流续读时，只有续读响应比此前报告过的最差状态更差（`current` < `unknown` < `rebuilding` < `behind`），才会在该响应的行之前再次回调，没有变差则不报告。`@ahoo-wang/wow-react` 的 `requestOptions` 刻意排除了 `onFreshness`，避免每次渲染的新回调破坏 Hook 的请求身份稳定性。关于响应头定义及浏览器跨域暴露（`Access-Control-Expose-Headers: Wow-Freshness`），见 [HTTP 参考](../reference/http)。
 
 ## 查询失败时 {#when-a-query-fails}
 

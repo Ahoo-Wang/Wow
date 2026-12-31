@@ -340,8 +340,9 @@ export class ManifestSource {
 
 /**
  * A caller's own error for a shared Manifest read that failed with `error`:
- * the same problem when the service answered one, else an error that names
- * the read, under the name and with the cause of what it failed with.
+ * the same problem when the service answered one, the same refusal when it
+ * failed with a {@link WowRequestError}, else an error that names the read,
+ * under the name and with the cause of what it failed with.
  */
 function ownFailure(error: unknown): Error {
   if (error instanceof WowProblemError) {
@@ -352,11 +353,16 @@ function ownFailure(error: unknown): Error {
         : { retryAfterMs: error.retryAfterMs }),
     });
   }
+  const sanitized = sanitizeCause(error);
+  if (sanitized instanceof WowRequestError) {
+    return Object.assign(new WowRequestError(sanitized.message), {
+      cause: sanitized,
+    });
+  }
   // It reads as the read's own error: its name, and its cause where it has
   // one (a fetcher's timeout or abort), so a caller's check written for a
   // request that failed alike (`error.cause?.name === 'FetchTimeoutError'`)
   // holds. `{ cause }` of an `Error` is ES2022; this package targets ES2020.
-  const sanitized = sanitizeCause(error);
   const failed = sanitized instanceof Error ? sanitized : undefined;
   return Object.assign(
     new Error(

@@ -113,7 +113,7 @@ describe('each query hook with a query client', () => {
   });
 
   it('usePagedQuery sends the paged query and keeps the page', async () => {
-    const page = { total: 3, list: [paid] };
+    const page = { total: 3, exact: true, list: [paid] };
     const server = fakeServer(() => json(page));
     const client = orderClient(server);
     const query = pagedQuery({

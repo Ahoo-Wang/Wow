@@ -27,12 +27,12 @@ import {
   type RequestOptions,
   requestTarget,
   send,
-  withRequestId,
   WowHeaders,
   type WowClientOptions,
 } from './http.js';
 import { ManifestSource, type RoutingManifest } from './manifest.js';
 import { WowRequestError } from './requestError.js';
+import { withRequestId } from './requestId.js';
 import type { RouteManifest } from './manifestTypes.js';
 import { routeRequest } from './routeRequest.js';
 
@@ -90,7 +90,9 @@ export interface ServiceRoutesOptions {
  * refusal rejects with the `WowProblemError` of its code, a parameter
  * that does not read with `wow.route.malformed`. Every call carries a request
  * id (`Wow-Request-Id`), the options' or a generated one, and whatever it
- * rejects with carries that id (`requestIdOf`).
+ * rejects with carries that id (`requestIdOf`). An abort of the options'
+ * `signal` rejects with an `AbortError` of the call's own, the abort's reason
+ * its cause: the route may have run all the same, if it was sent by then.
  */
 export class ServiceRoutes {
   private readonly manifest: ManifestSource;
@@ -126,7 +128,7 @@ export class ServiceRoutes {
     options: ServiceRouteOptions = {},
   ): Promise<T | undefined> {
     const requestId = options.requestId ?? newRequestId();
-    return withRequestId(requestId, async () => {
+    return withRequestId(requestId, options.signal, async () => {
       const route = (await this.manifest.read(options.signal)).contexts
         .find(item => item.name === context)
         ?.routes?.find(item => item.name === name)?.route;

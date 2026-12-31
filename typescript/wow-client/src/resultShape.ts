@@ -32,7 +32,12 @@ function isNonBlankString(value: unknown): value is string {
   return typeof value === 'string' && value.trim().length > 0;
 }
 
-function isCommandRef(value: unknown): boolean {
+/**
+ * Whether `value` is the ref of a result of `status`. Only a command that did
+ * not succeed may name no aggregate id, refused before one was chosen: one
+ * that succeeded has it, and without it the result says nothing.
+ */
+function isCommandRef(value: unknown, status: string): boolean {
   if (!isRecord(value)) return false;
   const { type, tenantId, id } = value;
   if (
@@ -43,9 +48,10 @@ function isCommandRef(value: unknown): boolean {
   ) {
     return false;
   }
-  return (
-    id === undefined || id === null || (isNonBlankString(id) && id !== '(none)')
-  );
+  if (id === undefined || id === null) {
+    return status !== CommandResultStatus.SUCCEEDED;
+  }
+  return isNonBlankString(id) && id !== '(none)';
 }
 
 function isHopShape(value: unknown): boolean {
@@ -120,7 +126,7 @@ function isTransformedFromShape(value: unknown): boolean {
  * {@link COMMAND_RESULT_FORMAT} (internal): carries the required structural
  * members and core `CommandResult` invariants (`ref`, `hop`, `function`,
  * `error`/status consistency, and `chainEnded`/`pending` consistency),
- * allowing an unassigned `ref.id` (`null` or absent).
+ * allowing an unassigned `ref.id` (`null` or absent) unless it succeeded.
  */
 export function isReadableResult(value: unknown): value is RefusedResult {
   if (!isRecord(value)) return false;
@@ -154,7 +160,7 @@ export function isReadableResult(value: unknown): value is RefusedResult {
     !Number.isInteger(signalTime) ||
     signalTime < INT64_MIN ||
     signalTime >= INT64_MAX_EXCLUSIVE ||
-    !isCommandRef(ref) ||
+    !isCommandRef(ref, status) ||
     !isHopShape(hop) ||
     !isFunctionInfoShape(fn)
   ) {

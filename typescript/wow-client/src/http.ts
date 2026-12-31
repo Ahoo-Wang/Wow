@@ -15,15 +15,10 @@ import { Answer } from './answer.js';
 import { Fetcher, fetcher as defaultFetcher } from '@ahoo-wang/fetcher';
 import { marksNothing, stringifyJson, type TextNumbers } from './exactJson.js';
 import { attachErrorFreshness } from './freshness.js';
-import {
-  rememberRequestId,
-  responseToWowProblemError,
-  toWowProblemError,
-} from './problem.js';
+import { responseToWowProblemError, toWowProblemError } from './problem.js';
 import { checkHeaderValues } from './headerValues.js';
-import { checkRequestId } from './requestId.js';
 import { WowRequestError } from './requestError.js';
-import { sanitizeCause } from './sanitizeError.js';
+import { sentFailure, unsentRefusal } from './sanitizeError.js';
 
 export type { Answer } from './answer.js';
 
@@ -642,9 +637,10 @@ export function prepareCall(
 
 /**
  * Sends a {@link PreparedCall} through its fetcher and answers its response;
- * a response that is not 2xx rejects with a {@link WowProblemError}, and any
- * other failure is redacted so fetcher exchanges never leak through thrown
- * errors (internal).
+ * a response that is not 2xx rejects with a {@link WowProblemError}, a
+ * {@link WowRequestError} an interceptor refused the request with before it was
+ * sent as itself, and any other failure is redacted so fetcher exchanges never
+ * leak through thrown errors (internal).
  */
 export async function executeCall(prepared: PreparedCall): Promise<Answer> {
   let response: Response;
@@ -662,7 +658,10 @@ export async function executeCall(prepared: PreparedCall): Promise<Answer> {
       ?.exchange?.response;
     if (prepared.notModified && errorResponse?.status === 304)
       return new Answer(errorResponse, undefined);
-    const mapped = (await toWowProblemError(error)) ?? sanitizeCause(error);
+    const mapped =
+      unsentRefusal(error, prepared.init.signal) ??
+      (await toWowProblemError(error)) ??
+      sentFailure(error);
     attachErrorFreshness(mapped, errorResponse);
     throw mapped;
   }
@@ -787,20 +786,6 @@ export function newRequestId(): string {
   ]
     .map(group => group.join(''))
     .join('-');
-}
-
-/** Sends with the request id `requestId`, which a failure carries (internal). */
-export async function withRequestId<T>(
-  requestId: string,
-  sending: () => Promise<T>,
-): Promise<T> {
-  try {
-    checkRequestId(requestId);
-    return await sending();
-  } catch (error) {
-    rememberRequestId(error, requestId);
-    throw error;
-  }
 }
 
 /** The entity tag of a response without its quotes or weak marker. */

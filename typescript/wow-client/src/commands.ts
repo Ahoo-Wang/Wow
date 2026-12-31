@@ -17,6 +17,8 @@ import {
   ANSWER_GRACE_MS,
   AnswerBound,
   LONGEST_WAIT_MS,
+  manifestBoundError,
+  unanswered,
   unknownOutcome,
 } from './answerBound.js';
 import {
@@ -30,7 +32,6 @@ import {
   requestTarget,
   resolveClientOptions,
   type TargetScope,
-  withRequestId,
   type WowClientOptions,
   WowHeaders,
 } from './http.js';
@@ -55,7 +56,7 @@ import {
   WowProblemError,
 } from './problem.js';
 import { RESULT_NUMBERS } from './recordNumbers.js';
-import { sanitizeCause } from './sanitizeError.js';
+import { withRequestId } from './requestId.js';
 import {
   commandResults,
   type CommandResultStream,
@@ -422,8 +423,9 @@ function commandHeaders(
  * `wow.command.unknown`. So does any transport failure or shorter fetcher
  * timeout before the response head, and an answer lost or unreadable after it:
  * the command may have committed, and a retry with its request id is
- * answered as the duplicate it is. An abort of the request's own `signal`
- * rejects with the abort's reason.
+ * answered as the duplicate it is. So does an abort of the request's own
+ * `signal` once the command was handed to the fetcher, the abort's reason its
+ * cause; one before that rejects with an `AbortError` of the call's own.
  */
 export class CommandClient {
   private readonly manifest: ManifestSource;
@@ -493,7 +495,7 @@ export class CommandClient {
     request: CommandRequest,
   ): Promise<CommandResultStream<R>> {
     const requestId = request.requestId ?? newRequestId();
-    return withRequestId(requestId, async () => {
+    return withRequestId(requestId, request.signal, async () => {
       const { answer, bound } = await this.post(
         request,
         planOf(request),
@@ -509,11 +511,13 @@ export class CommandClient {
     plan: WaitPlan | undefined,
   ): Promise<CommandResult<R>> {
     const requestId = request.requestId ?? newRequestId();
-    return withRequestId(requestId, async () => {
+    return withRequestId(requestId, request.signal, async () => {
       let sent: { answer: Answer; bound: AnswerBound };
       try {
         sent = await this.post(request, plan, requestId);
       } catch (error) {
+        // Aborted before it was sent: the reason may be another command's answer.
+        if (error === request.signal?.reason) throw error;
         if (
           error instanceof WowProblemError &&
           isReadableResult(error.result) &&
@@ -547,13 +551,12 @@ export class CommandClient {
         result = await answer.json<unknown>();
       } catch (error) {
         // Past the head: the command was taken, and its answer is lost.
-        if (bound.abandoned) throw error;
-        throw unknownOutcome(
-          bound.passed
-            ? `The command's answer did not come within ${bound.ms} ms, its wait and a grace: whether it committed is unknown.`
-            : "The command's answer was lost, or could not be read, after it began: whether it committed is unknown.",
+        throw unanswered(
+          bound,
           requestId,
           error,
+          `The command's answer did not come within ${bound.ms} ms, its wait and a grace: whether it committed is unknown.`,
+          "The command's answer was lost, or could not be read, after it began: whether it committed is unknown.",
         );
       } finally {
         bound.clear();
@@ -636,14 +639,16 @@ export class CommandClient {
       return { answer, bound };
     } catch (error) {
       bound.clear();
-      if (error instanceof WowProblemError) throw error;
-      if (bound.abandoned) throw request.signal?.reason ?? error;
-      throw unknownOutcome(
-        bound.passed
-          ? `The command was not answered within ${bound.ms} ms, its wait and a grace: whether it committed is unknown.`
-          : 'The command was not answered before a response began: whether it committed is unknown.',
+      if (error instanceof WowRequestError) throw error;
+      // The caller's own reason is no answer, though it may be another command's.
+      if (error instanceof WowProblemError && error !== bound.reason)
+        throw error;
+      throw unanswered(
+        bound,
         requestId,
         error,
+        `The command was not answered within ${bound.ms} ms, its wait and a grace: whether it committed is unknown.`,
+        'The command was not answered before a response began: whether it committed is unknown.',
       );
     }
   }
@@ -741,12 +746,3 @@ function settled<R>(
 const KNOWN_STATUSES: ReadonlySet<string> = new Set(
   Object.values(CommandResultStatus),
 );
-
-function manifestBoundError(ms: number, cause: unknown): Error {
-  return Object.assign(
-    new Error(
-      `The service's Manifest (GET /wow/manifest) could not be read within ${ms} ms.`,
-    ),
-    { cause: sanitizeCause(cause) },
-  );
-}

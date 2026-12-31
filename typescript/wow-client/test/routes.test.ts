@@ -184,13 +184,18 @@ describe('ServiceRoutes', () => {
       'shop',
       'summary',
       { path: { day: '1' } },
-      { signal: cancellation.signal },
+      { requestId: 'cancelled', signal: cancellation.signal },
     );
     const continuing = routes.call('shop', 'summary', { path: { day: '2' } });
     await vi.waitFor(() => expect(requests).toHaveLength(1));
     const reason = new DOMException('Left the page', 'AbortError');
     cancellation.abort(reason);
-    await expect(abandoned).rejects.toBe(reason);
+    const failure = await abandoned.catch((error: unknown) => error);
+    expect(failure).not.toBe(reason);
+    expect(failure).not.toBeInstanceOf(WowProblemError);
+    expect(failure).toMatchObject({ name: 'AbortError' });
+    expect((failure as { cause?: unknown }).cause).toBe(reason);
+    expect(requestIdOf(failure)).toBe('cancelled');
     answer(jsonResponse(MANIFEST));
     await expect(continuing).resolves.toEqual({ total: 3 });
     expect(requests.map(request => request.url)).toEqual([

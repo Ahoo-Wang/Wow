@@ -264,17 +264,25 @@ const DATASET_LIST_FIELDS: readonly ShapeField[] = [
 /**
  * A dataset's query client whose rows' exact numbers are its descriptor's:
  * taken from each descriptor it reads, and read first when a read comes
- * before any. A describe that answers "not modified" before any descriptor
- * was read leaves them unknown, and the next read reads it whole. Where
- * nothing serves the descriptor (a gateway that routes only the query), the
- * client reads without marks, as earlier versions did.
+ * before any. A describe that answers "not modified" of a descriptor other than
+ * the one the marks are of leaves them unknown, and the next read reads it
+ * whole. Of describes that overlap, the one asked for last decides, in
+ * whichever order they are answered. Where nothing serves the descriptor (a
+ * gateway that routes only the query), the client reads without marks, as
+ * earlier versions did.
  */
 class DescribedQueryClient<R, FIELDS extends string> extends QueryModelClient<
   R,
   FIELDS
 > {
-  /** The marks of the last descriptor read; `null` until one is. */
+  /** The marks of the last descriptor read; `null` while they are unknown. */
   private described: TextNumbers | undefined | null = null;
+  /** The version of the descriptor {@link described} is of, when it had one. */
+  private version: string | undefined;
+  /** How many describes were asked for: each one's turn. */
+  private asked = 0;
+  /** The latest turn whose answer {@link described} and {@link version} follow. */
+  private answered = 0;
 
   override async describe(
     version?: string,
@@ -290,17 +298,28 @@ class DescribedQueryClient<R, FIELDS extends string> extends QueryModelClient<
               freshness = value;
             },
           };
+    const turn = ++this.asked;
     let result: DescriptorResult;
     try {
       result = await super.describe(version, inner);
     } catch (error) {
       // Not served before any descriptor was read: read without marks, and
       // do not ask again. Once one was read, a failed re-read keeps its marks.
-      if (unserved(error) && this.described === null)
+      // Its turn is not counted: an earlier one may still bring the marks.
+      if (unserved(error) && this.described === null && turn > this.answered)
         this.described = undefined;
       throw error;
     }
-    if (!result.notModified) {
+    if (result.notModified) {
+      if (turn > this.answered) {
+        this.answered = turn;
+        // Current is the version the caller holds, not the one read here.
+        if (this.version === undefined || result.version !== this.version) {
+          this.described = null;
+          this.version = undefined;
+        }
+      }
+    } else {
       // Its fields say which numbers are exact: a descriptor without them
       // cannot be read, as one without a model cannot.
       if (!markable(result.descriptor)) {
@@ -309,7 +328,11 @@ class DescribedQueryClient<R, FIELDS extends string> extends QueryModelClient<
           'its fields, their paths or their types are missing.',
         );
       }
-      this.described = textNumbersFromDescriptor(result.descriptor);
+      if (turn > this.answered) {
+        this.described = textNumbersFromDescriptor(result.descriptor);
+        this.version = result.version;
+        this.answered = turn;
+      }
     }
     if (freshness !== undefined) {
       options?.onFreshness?.(freshness);
@@ -326,9 +349,16 @@ class DescribedQueryClient<R, FIELDS extends string> extends QueryModelClient<
   ): Promise<TextNumbers | undefined> {
     // Each read before the first descriptor reads it, in the read's own
     // scope and cancelled by its own signal, without firing the query's onFreshness.
-    if (this.described === null) {
+    // Again when a later describe answered first and left the marks unknown.
+    while (this.described === null) {
       try {
-        await this.describe(undefined, withoutFreshness(options));
+        const read = await this.describe(undefined, withoutFreshness(options));
+        if (read.notModified) {
+          throw invalidQueryAnswer(
+            'describe',
+            'received 304 Not Modified without If-None-Match.',
+          );
+        }
       } catch (error) {
         if (!unserved(error)) throw error;
       }

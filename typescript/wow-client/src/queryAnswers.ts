@@ -35,7 +35,12 @@ export const LIST_RESULT_FIELDS: readonly ShapeField[] = [
 export const PAGED_LIST_FIELDS: readonly ShapeField[] = [
   ['list', 'array', Array.isArray],
   ['total', 'number or null', value => value === null || isFiniteNumber(value)],
-  ['exact', 'boolean', isBoolean, true],
+  [
+    'exact',
+    'boolean or null',
+    value => value === null || isBoolean(value),
+    true,
+  ],
 ];
 
 export const CURSOR_PAGE_FIELDS: readonly ShapeField[] = [

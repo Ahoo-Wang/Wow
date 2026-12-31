@@ -16,15 +16,11 @@ import {
   type ServerSentEvent,
   toServerSentEventStream,
 } from '@ahoo-wang/fetcher-eventstream';
-import { type AnswerBound, unknownOutcome } from './answerBound.js';
+import { type AnswerBound, unanswered, unknownOutcome } from './answerBound.js';
 import type { TextNumbers } from './exactJson.js';
 import type { Answer } from './http.js';
 import { type CommandResult, Stage } from './wire.js';
-import {
-  COMMAND_RESULT_FORMAT,
-  isReadableResult,
-  rememberRequestId,
-} from './problem.js';
+import { COMMAND_RESULT_FORMAT, isReadableResult } from './problem.js';
 import { StreamEvents } from './streamEvents.js';
 
 /** The event that ends an event stream (command or resumable list; decision D253). */
@@ -40,9 +36,9 @@ export const END_EVENT = StreamEvents.END;
  * a result (decision D484). One that ends without `end`, however cleanly, one
  * whose `end` gives a reason other than `complete`, one whose connection is
  * lost, one that sends a result that is no JSON or not shaped like one
- * ({@link isResultShaped}), and one that outlasts its wait and a grace
- * (`CommandClient.stream`) error with a `wow.command.unknown`
- * {@link WowProblemError}, the command's outcome unknown and a retry with its
+ * ({@link isResultShaped}), one that outlasts its wait and a grace
+ * (`CommandClient.stream`), and one the caller's own signal aborts error with
+ * a `wow.command.unknown` {@link WowProblemError}, the command's outcome unknown and a retry with its
  * request id safe. A 2xx answer whose content type is not
  * `text/event-stream`, one JSON document an intermediary or a peer sent
  * whole, is read whole within the same bound, as the Kotlin client reads it:
@@ -76,12 +72,83 @@ function isResult({ event, data }: JsonServerSentEvent<unknown>): boolean {
 /** Whether `event` is named by a stage this client knows. */
 const isStage = (event: string | undefined) => RESULT_EVENTS.has(event!);
 
+const LF = 0x0a;
+const CR = 0x0d;
+const NO_ID = new TextEncoder().encode('id:\n');
+
+/**
+ * Starts each event after the first with an empty `id`, which its own `id`
+ * then replaces: by the event stream format an event without one takes the
+ * last id sent, even that of an event with no data, and a row would be given
+ * the position of another. Works on the bytes, so that it holds with every
+ * supported fetcher-eventstream, and leaves what comes before the first event
+ * as it is, a byte order mark among it.
+ *
+ * @returns What each chunk of the body, in turn, is sent on as
+ */
+function ownEventIds(): (chunk: Uint8Array) => Uint8Array[] {
+  let lineEmpty = true;
+  let afterCr = false;
+  let eventEnded = false;
+  return chunk => {
+    const parts: Uint8Array[] = [];
+    let from = 0;
+    for (let at = 0; at < chunk.length; at++) {
+      const byte = chunk[at];
+      // The second half of a CRLF, which ended its line at the CR.
+      if (byte === LF && afterCr) {
+        afterCr = false;
+        continue;
+      }
+      afterCr = byte === CR;
+      if (afterCr || byte === LF) {
+        if (lineEmpty) eventEnded = true;
+        lineEmpty = true;
+        continue;
+      }
+      lineEmpty = false;
+      if (!eventEnded) continue;
+      eventEnded = false;
+      parts.push(chunk.subarray(from, at), NO_ID);
+      from = at;
+    }
+    parts.push(chunk.subarray(from));
+    return parts;
+  };
+}
+
+/**
+ * `response` with {@link ownEventIds}; one whose body cannot be read is left
+ * for its reader to refuse. The body is read as it is asked for, and a cancel
+ * reaches it at once: a pipe would pass it on only after the reader was told
+ * that it had.
+ */
+function withOwnEventIds(response: Response): Response {
+  if (!response.body || response.bodyUsed || response.body.locked)
+    return response;
+  const body = response.body.getReader();
+  const ownIds = ownEventIds();
+  return new Response(
+    new ReadableStream<Uint8Array>(
+      {
+        async pull(controller) {
+          const { done, value } = await body.read();
+          if (done) controller.close();
+          else ownIds(value).forEach(part => controller.enqueue(part));
+        },
+        cancel: reason => body.cancel(reason),
+      },
+      { highWaterMark: 0 },
+    ),
+  );
+}
+
 /**
  * The events of `answer`'s server-sent event stream, each event's data read
- * as JSON with the exact numbers `numbersOf` gives for its name. An event
- * whose data is no JSON fails the read when its reader `knows` it, and is left
- * out otherwise: a newer server's event, which its reader skips whatever it
- * holds.
+ * as JSON with the exact numbers `numbersOf` gives for its name, and its `id`
+ * its own, empty when it names none ({@link ownEventIds}). An event whose data
+ * is no JSON fails the read when its reader `knows` it, and is left out
+ * otherwise: a newer server's event, which its reader skips whatever it holds.
  */
 export function eventsOf(
   answer: Answer,
@@ -89,7 +156,7 @@ export function eventsOf(
   knows: (event: string | undefined) => boolean,
   onInvalidJson?: (event: string | undefined, error: unknown) => unknown,
 ): ReadableStreamDefaultReader<JsonServerSentEvent<unknown>> {
-  return toServerSentEventStream(answer.response)
+  return toServerSentEventStream(withOwnEventIds(answer.response))
     .pipeThrough(
       new TransformStream<ServerSentEvent, JsonServerSentEvent<unknown>>({
         transform(event, controller) {
@@ -116,13 +183,12 @@ export function eventsOf(
  * stream from its `end` leaves the command's outcome unknown: a stream that
  * ends without it, an `end` of a reason other than `complete` (a newer
  * server's), a connection lost, a result that is no JSON or not shaped like
- * one ({@link isResultShaped}), the bound passing. Each fails the read with a
+ * one ({@link isResultShaped}), the bound passing, an abort of the caller's own
+ * signal, whose reason is then the cause. Each fails the read with a
  * `wow.command.unknown` problem that carries `requestId` (`requestIdOf`), so a
  * retry with the same id is answered as the duplicate of a commit that did
- * happen. An abort of the caller's own signal fails it with the abort's
- * reason, which carries `requestId` too. A 2xx answer that is no event stream
- * ({@link isEventStream}) is read whole instead, as one event's data
- * ({@link wholeResult}).
+ * happen. A 2xx answer that is no event stream ({@link isEventStream}) is read
+ * whole instead, as one event's data ({@link wholeResult}).
  */
 export function commandResults<R>(
   answer: Answer,
@@ -156,16 +222,12 @@ export function commandResults<R>(
         next = await reader.read();
       } catch (error) {
         bound.clear();
-        if (bound.abandoned) {
-          rememberRequestId(error, requestId);
-          throw error;
-        }
-        throw unknownOutcome(
-          bound.passed
-            ? `The command's event stream did not end within ${bound.ms} ms, its wait and a grace: whether it committed is unknown.`
-            : "The command's event stream was lost, or sent what is no result, before its end event: whether it committed is unknown.",
+        throw unanswered(
+          bound,
           requestId,
           error,
+          `The command's event stream did not end within ${bound.ms} ms, its wait and a grace: whether it committed is unknown.`,
+          "The command's event stream was lost, or sent what is no result, before its end event: whether it committed is unknown.",
         );
       }
       if (next.done || next.value.event === END_EVENT || isResult(next.value))
@@ -266,9 +328,9 @@ export function isEventStream(response: Response): boolean {
  * whole within `bound`, as the data of one event, with the answer's exact
  * numbers, as the Kotlin client reads it. A result is the stream's one
  * result, then the stream is whole. A body lost, or not read within the
- * bound, a body that is no JSON, and JSON that is not shaped like a result
- * ({@link isResultShaped}) fail the read with `wow.command.unknown`, carrying
- * `requestId`; an abort of the caller's own signal with the abort's reason.
+ * bound or before the caller's own signal aborts, a body that is no JSON, and
+ * JSON that is not shaped like a result ({@link isResultShaped}) fail the read
+ * with `wow.command.unknown`, carrying `requestId`.
  */
 function wholeResult<R>(
   answer: Answer,
@@ -283,16 +345,12 @@ function wholeResult<R>(
       try {
         data = answer.read(await textOf(body));
       } catch (error) {
-        if (bound.abandoned) {
-          rememberRequestId(error, requestId);
-          throw error;
-        }
-        throw unknownOutcome(
-          bound.passed
-            ? `The command's answer did not come whole within ${bound.ms} ms, its wait and a grace: whether it committed is unknown.`
-            : "The command's answer, no event stream, was lost or is no JSON: whether it committed is unknown.",
+        throw unanswered(
+          bound,
           requestId,
           error,
+          `The command's answer did not come whole within ${bound.ms} ms, its wait and a grace: whether it committed is unknown.`,
+          "The command's answer, no event stream, was lost or is no JSON: whether it committed is unknown.",
         );
       } finally {
         bound.clear();

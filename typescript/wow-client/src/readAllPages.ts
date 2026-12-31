@@ -63,7 +63,7 @@ export interface ReadAllPagesOptions extends QueryOptions {
    * Called once per fetched page in page order with that page's parsed
    * `Wow-Freshness` header (`'unknown'` when absent). Because pages are read
    * one after another, callers aggregating freshness across the whole read
-   * should keep the worst value (`'rebuilding' > 'behind' > 'unknown' > 'current'`).
+   * should keep the worst value (`'behind' > 'rebuilding' > 'unknown' > 'current'`).
    */
   readonly onFreshness?: (freshness: ReadFreshness) => void;
   /**

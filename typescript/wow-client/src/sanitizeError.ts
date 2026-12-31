@@ -20,6 +20,8 @@
  * @packageDocumentation
  */
 
+import { WowRequestError } from './requestError.js';
+
 /**
  * Properties on a fetcher or transport error that can carry request headers
  * (`Authorization`, `Cookie`, `Proxy-Authorization`, `CoSec-Identity`),
@@ -63,13 +65,49 @@ function statusOf(record: Record<string, unknown>): number | undefined {
  * (`exchange`, `request`, `response`, `headers`, `attributes`, `fetcher`,
  * `config`) across the `cause` and `errors` chains, preserving `name`,
  * `message`, `stack`, and primitive `status` or `code` for debugging, without
- * mutating `error` in place.
+ * mutating `error` in place. The copy of a {@link WowRequestError} is one too.
  *
  * An error that carries none of those properties anywhere in its chain is
  * returned as-is.
  */
 export function sanitizeCause(error: unknown): unknown {
   return sanitize(error, new WeakSet<object>());
+}
+
+/**
+ * The {@link WowRequestError} a request was refused with before it was sent
+ * (internal), redacted: one an interceptor of the fetcher threw, as the
+ * fetcher passes it on, itself or as its own error's `cause`. None once a
+ * response began, for the request was sent then; nor for the reason `signal`
+ * was aborted with, which says nothing of this request.
+ *
+ * @param error - What the fetcher rejected with
+ * @param signal - The signal the request was sent with
+ */
+export function unsentRefusal(
+  error: unknown,
+  signal: AbortSignal | undefined,
+): unknown {
+  const failed = error as {
+    exchange?: { response?: Response };
+    cause?: unknown;
+  } | null;
+  if (failed?.exchange?.response !== undefined) return undefined;
+  const thrown = error instanceof WowRequestError ? error : failed?.cause;
+  return thrown instanceof WowRequestError && thrown !== signal?.reason
+    ? sanitizeCause(thrown)
+    : undefined;
+}
+
+/**
+ * `error` of a request that may have been sent, redacted (internal): never
+ * itself a {@link WowRequestError}, which says that nothing was.
+ */
+export function sentFailure(error: unknown): unknown {
+  const failure = sanitizeCause(error);
+  return failure instanceof WowRequestError
+    ? Object.assign(new Error(failure.message), { cause: failure })
+    : failure;
 }
 
 function sanitize(value: unknown, active: WeakSet<object>): unknown {
@@ -96,7 +134,10 @@ function sanitize(value: unknown, active: WeakSet<object>): unknown {
         : 'Error';
     const message =
       typeof record.message === 'string' ? record.message : 'Request failed';
-    const redacted = new Error(message);
+    const redacted: Error =
+      value instanceof WowRequestError
+        ? new WowRequestError(message)
+        : new Error(message);
     redacted.name = name;
     if (typeof record.stack === 'string') {
       redacted.stack = record.stack;

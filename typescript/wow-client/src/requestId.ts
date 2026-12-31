@@ -11,7 +11,14 @@
  * limitations under the License.
  */
 
+import {
+  CommandFailedError,
+  CommandRejectedError,
+  rememberRequestId,
+  WowProblemError,
+} from './problem.js';
 import { WowRequestError } from './requestError.js';
+import { sanitizeCause } from './sanitizeError.js';
 
 /**
  * Refuses a `Wow-Request-Id` that HTTP cannot carry unchanged (#11154, matching
@@ -40,4 +47,62 @@ export function checkRequestId(id: string): void {
   throw new WowRequestError(
     `${named} ${why}, which the Wow-Request-Id header does not carry: over HTTP a request id is printable ASCII with no space at either end; nothing was sent.`,
   );
+}
+
+/**
+ * An abort as one call's own error (internal): an `AbortError`, `reason` its
+ * cause. Calls that share an `AbortSignal` share its reason, which may be no
+ * object or another call's error, so the reason itself cannot carry the
+ * request id of each.
+ */
+function ownAbort(reason: unknown): Error {
+  const told = reason instanceof Error ? reason.message : reason;
+  return Object.assign(
+    new Error(
+      typeof told === 'string' && told !== ''
+        ? told
+        : 'The operation was aborted.',
+    ),
+    { name: 'AbortError', cause: sanitizeCause(reason) },
+  );
+}
+
+/** Whether `error` says itself what came of the request: an answer to it, or a refusal to send it. */
+function isTold(error: unknown): boolean {
+  return (
+    error instanceof WowProblemError ||
+    error instanceof CommandRejectedError ||
+    error instanceof CommandFailedError ||
+    error instanceof WowRequestError
+  );
+}
+
+/**
+ * Sends with the request id `requestId`, which a failure carries (internal).
+ * What fails for the caller's own abort rejects with an abort of this call's
+ * own ({@link ownAbort}), and so does a primitive, which carries no id. An
+ * answer or a refusal that came before the abort is told as it is.
+ *
+ * @param requestId - The `Wow-Request-Id` to send with
+ * @param signal - The caller's own signal, when it gave one
+ * @param sending - Sends the request and reads its answer
+ */
+export async function withRequestId<T>(
+  requestId: string,
+  signal: AbortSignal | undefined,
+  sending: () => Promise<T>,
+): Promise<T> {
+  try {
+    checkRequestId(requestId);
+    return await sending();
+  } catch (error) {
+    let own = error;
+    if (signal?.aborted && (error === signal.reason || !isTold(error))) {
+      own = ownAbort(signal.reason);
+    } else if (Object(error) !== error) {
+      own = ownAbort(error);
+    }
+    rememberRequestId(own, requestId);
+    throw own;
+  }
 }

@@ -50,6 +50,7 @@ import {
   freshnessOfError,
   type QueryOptions,
   readFreshnessOf,
+  worseningFreshness,
 } from './freshness.js';
 import {
   type Answer,
@@ -257,13 +258,17 @@ export class QueryModelClient<R, FIELDS extends string = string> {
       );
     };
     const first = await open(resume?.lastEventId, 0, options.signal);
+    const tellFreshness = worseningFreshness(freshness =>
+      options.onFreshness?.(freshness),
+    );
     const stream = resumableQueryRows<R>(first, open, {
       ...resume,
       ...(options.signal === undefined ? {} : { signal: options.signal }),
       ...(limit === undefined ? {} : { limit }),
+      onAnswer: answer => tellFreshness(answer.response),
     });
     try {
-      options.onFreshness?.(readFreshnessOf(first.response));
+      tellFreshness(first.response);
     } catch (error) {
       await stream.cancel(error).catch(() => undefined);
       throw error;
@@ -292,9 +297,14 @@ export class QueryModelClient<R, FIELDS extends string = string> {
       page(records),
       options,
     );
-    const result = await readQueryJson(answer, 'paged', PAGED_LIST_FIELDS);
+    const told = await readQueryJson<PagedList<unknown>>(
+      answer,
+      'paged',
+      PAGED_LIST_FIELDS,
+    );
     options?.onFreshness?.(readFreshnessOf(answer.response));
-    return result;
+    // A total is exact only where there is one and the answer says so.
+    return { ...told, exact: told.exact === true && told.total !== null };
   }
 
   /** One page of a forward-only cursor over the records that match. */

@@ -122,8 +122,10 @@ export function failedAfterCommand(error: unknown): boolean {
  * `false` for an answer that says that this attempt committed nothing: a
  * refusal, a busy or closing node, a store out of reach, contended writers.
  * It says nothing of an attempt before it. `false` too for an error that is no
- * answer: one thrown before the command was sent, or your own abort, after
- * which the command may have been carried out all the same.
+ * answer: one thrown before the command was sent, your own abort by then among
+ * them. A command you abort once it was sent rejects with
+ * `wow.command.unknown`; the `AbortError` of a service route you abort is no
+ * answer either, though the route may have run.
  *
  * @param error - What the command rejected with, or a result its stream emitted
  */

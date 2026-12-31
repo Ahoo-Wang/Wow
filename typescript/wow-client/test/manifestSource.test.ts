@@ -21,6 +21,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   CommandClient,
   fetchManifest,
+  mayHaveCommitted,
   requestIdOf,
   StateClient,
   WowProblemError,
@@ -43,6 +44,15 @@ const client = () => ({ fetcher: testFetcher() });
 
 /** What a send rejected with, and what it explains. */
 type Failure = Error & { readonly cause?: unknown };
+
+/** That `failure` is an abort of the call's own for `reason`, of a command that was never sent. */
+function expectOwnAbort(failure: unknown, reason: unknown) {
+  expect(failure).not.toBe(reason);
+  expect(failure).toBeInstanceOf(Error);
+  expect((failure as Failure).name).toBe('AbortError');
+  expect((failure as Failure).cause).toBe(reason);
+  expect(mayHaveCommitted(failure)).toBe(false);
+}
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -197,7 +207,7 @@ describe("the service's Manifest a CommandClient reads", () => {
     cancellation.abort(reason);
     // Settled with the Manifest still unanswered.
     const failure = await abandoned.catch((error: unknown) => error);
-    expect(failure).toBe(reason);
+    expectOwnAbort(failure, reason);
     expect(requestIdOf(failure)).toBe('cancelled');
     answer(jsonResponse(TEST_MANIFEST));
     await expect(continuing).resolves.toMatchObject({ status: 'succeeded' });
@@ -210,13 +220,16 @@ describe("the service's Manifest a CommandClient reads", () => {
   it('sends nothing for a send whose signal aborted before it began, not even the Manifest read', async () => {
     const { requests } = stubFetch(() => jsonResponse(TEST_MANIFEST));
     const reason = new DOMException('Left the page', 'AbortError');
-    await expect(
-      new CommandClient(client()).wait({
+    const failure = await new CommandClient(client())
+      .wait({
         command: 'c.a.X',
         aggregateId: '1',
+        requestId: 'never-sent',
         signal: AbortSignal.abort(reason),
-      }),
-    ).rejects.toBe(reason);
+      })
+      .catch((error: unknown) => error);
+    expectOwnAbort(failure, reason);
+    expect(requestIdOf(failure)).toBe('never-sent');
     expect(requests).toEqual([]);
   });
 
@@ -295,7 +308,7 @@ describe("the service's Manifest a CommandClient reads", () => {
       expect(requests).toHaveLength(1);
       controller.abort(reason);
       const failure = await first;
-      expect(failure).toBe(reason);
+      expectOwnAbort(failure, reason);
       expect(requestIdOf(failure)).toBe('sole-abort');
       expect(requests[0].signal?.aborted).toBe(true);
       expect(vi.getTimerCount()).toBe(0);

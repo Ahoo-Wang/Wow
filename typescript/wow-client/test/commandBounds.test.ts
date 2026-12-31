@@ -23,6 +23,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   CommandClient,
   CommandRejectedError,
+  mayHaveCommitted,
   requestIdOf,
   WaitPlan,
   WowProblemError,
@@ -310,7 +311,7 @@ describe('an answer lost or unreadable after its head', () => {
     expectUnknownOutcome(failure, received[0]?.requestId);
   });
 
-  it("rejects with the caller's own abort, not as an unknown outcome, the request id still carried", async () => {
+  it("rejects a wait the caller aborts after its head as an unknown outcome, the abort's reason its cause", async () => {
     const { fetcher, received } = await serve((_, response) => {
       response.writeHead(200, { 'Content-Type': 'application/json' });
       response.write('{"format":1,');
@@ -327,11 +328,12 @@ describe('an answer lost or unreadable after its head', () => {
     await vi.waitFor(() => expect(received).toHaveLength(1));
     abort.abort(left);
     const failure = await pending;
-    expect(failure).toBe(left);
-    expect(requestIdOf(failure)).toBe(received[0]?.requestId);
+    expectUnknownOutcome(failure, received[0]?.requestId);
+    expect((failure as WowProblemError).cause).toBe(left);
+    expect(mayHaveCommitted(failure)).toBe(true);
   });
 
-  it("fails a command stream answered with one JSON document with the caller's own abort mid-read, not as an unknown outcome (#7894)", async () => {
+  it('fails a command stream answered with one JSON document that the caller aborts mid-read as an unknown outcome (#7894)', async () => {
     const { fetcher, received } = await serve((_, response) => {
       response.writeHead(200, { 'Content-Type': 'application/json' });
       response.write('{"format":1,');
@@ -348,8 +350,9 @@ describe('an answer lost or unreadable after its head', () => {
     const pending = settle(reader.read());
     abort.abort(left);
     const failure = await pending;
-    expect(failure).toBe(left);
-    expect(requestIdOf(failure)).toBe(received[0]?.requestId);
+    expectUnknownOutcome(failure, received[0]?.requestId);
+    expect((failure as WowProblemError).cause).toBe(left);
+    expect(mayHaveCommitted(failure)).toBe(true);
     await vi.waitFor(() => expect(received[0]?.closed).toBe(true));
   });
 
@@ -367,7 +370,7 @@ describe('an answer lost or unreadable after its head', () => {
     expect((failure as WowProblemError).cause).toBeDefined();
   });
 
-  it("fails a command stream with the caller's own abort mid-read, not as an unknown outcome, and closes its connection", async () => {
+  it('fails a command stream the caller aborts mid-read as an unknown outcome, and closes its connection', async () => {
     const { fetcher, received } = await serve((_, response) => {
       response.writeHead(200, { 'Content-Type': 'text/event-stream' });
       response.write(`id:0\nevent:accepted\ndata:${accepted}\n\n`);
@@ -386,8 +389,9 @@ describe('an answer lost or unreadable after its head', () => {
     const pending = settle(reader.read());
     abort.abort(left);
     const failure = await pending;
-    expect(failure).toBe(left);
-    expect(requestIdOf(failure)).toBe(received[0]?.requestId);
+    expectUnknownOutcome(failure, received[0]?.requestId);
+    expect((failure as WowProblemError).cause).toBe(left);
+    expect(mayHaveCommitted(failure)).toBe(true);
     await vi.waitFor(() => expect(received[0]?.closed).toBe(true));
   });
 });
@@ -462,7 +466,7 @@ describe('pre-head transport, timeout and abort outcomes (#8437)', () => {
     }
   });
 
-  it("propagates the caller's own abort before the response head without turning it into wow.command.unknown", async () => {
+  it("maps the caller's own abort of a sent command before the response head to wow.command.unknown, the abort's reason its cause", async () => {
     const { requests } = stubFetch(hangUntilAborted);
     const controller = new AbortController();
     const reason = new DOMException('User navigated away', 'AbortError');
@@ -480,9 +484,9 @@ describe('pre-head transport, timeout and abort outcomes (#8437)', () => {
     await vi.waitFor(() => expect(requests).toHaveLength(1));
     controller.abort(reason);
     const failure = await pending;
-    expect(failure).toBe(reason);
-    expect(failure).not.toBeInstanceOf(WowProblemError);
-    expect(requestIdOf(failure)).toBe('req-caller-abort');
+    expectUnknownOutcome(failure, 'req-caller-abort');
+    expect((failure as WowProblemError).cause).toBe(reason);
+    expect(mayHaveCommitted(failure)).toBe(true);
   });
 
   it('propagates ProblemError and CommandRejectedError responses with sanitized causes', async () => {
