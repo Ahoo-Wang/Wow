@@ -35,9 +35,19 @@ The build writes the values it knows from the service's contract (`generateWowHe
 
 ## Install and check
 
+`deploy/analytics-catalog/values.yaml` names the released image, `ahoowang/wow-analytics-catalog-server`. To install that image:
+
 ```bash
 helm upgrade --install analytics-catalog deploy/helm/wow-service \
   -f platform/analytics/catalog/server/build/wow/helm/values.yaml -f deploy/analytics-catalog/values.yaml --wait
 ```
 
-With the Insights portal, add `-f deploy/analytics-catalog/values-insights.yaml` after `values.yaml` (step 4).
+To install the local image step 1 built, `wow-analytics-catalog-server:local`, override the image's values. Without the override, the command above installs the released image instead:
+
+```bash
+helm upgrade --install analytics-catalog deploy/helm/wow-service \
+  -f platform/analytics/catalog/server/build/wow/helm/values.yaml -f deploy/analytics-catalog/values.yaml \
+  --set image.repository=wow-analytics-catalog-server --set image.tag=local --wait
+```
+
+With the Insights portal, add `-f deploy/analytics-catalog/values-insights.yaml` after `values.yaml` in either command (step 4).

@@ -96,7 +96,7 @@ kubectl create -k deploy/migrate-data/check
 
 The offline path runs `import`, `compare` and `snapshot` one after the other, once 9.x has stopped writing. Check how each Job ended, as above, before you create the next.
 
-The online path runs `import` while 9.x serves, then the tail until the cut-over, then the final pass. Run its three blocks one at a time. Within a block, `&&` stops at the first command that fails. Follow a Job's log from another terminal, as above.
+The online path runs `import` while 9.x serves, then the tail until the cut-over, then the final pass. Run its three steps one at a time. Within a block, `&&` stops at the first command that fails. Follow a Job's log from another terminal, as above.
 
 1. The first import, while 9.x serves:
 
@@ -108,10 +108,19 @@ The online path runs `import` while 9.x serves, then the tail until the cut-over
 2. The dual run, only once the import's Job is complete:
 
    ```bash
-   kubectl apply -k deploy/migrate-data/tail
+   kubectl apply -k deploy/migrate-data/tail &&
+     kubectl rollout status deployment/migrate-data-tail --timeout=5m
    ```
 
-3. The cut-over, only once 9.x has stopped writing. The final pass is created only once the tail's Pod is gone:
+   The rollout shows only that the container started: the Deployment has no readiness probe, and a tail that refuses to start exits and is restarted. So check its log too, before you stop 9.x's writes:
+
+   ```bash
+   kubectl logs -f deployment/migrate-data-tail -c migrate-data
+   ```
+
+   A tail that keeps up prints a `done` line for each aggregate at every pass, one pass after another. It refuses to start while a 9.x event stream collection lacks the `(createTime, _id)` index, and prints the command that creates it: create the index beforehand, or set `source.createCommitTimeIndex` to `true` in `migrate-data.json` to let the tail create it, a write to the 9.x store. Do not stop 9.x's writes or start the cut-over until the log shows the tail keeping up: if the tail never ran successfully, `import --final` refuses, after the writes have already stopped ([Migrate the data](https://wow.ahoo.me/migrate/data) gives the recovery path).
+
+3. The cut-over, only once the tail keeps up (step 2) and 9.x has then stopped writing. The final pass is created only once the tail's Pod is gone:
 
    ```bash
    kubectl delete -k deploy/migrate-data/tail &&
