@@ -13,7 +13,7 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, posix } from 'node:path';
 import { test } from 'node:test';
 import {
   frozenSampleErrors,
@@ -40,6 +40,15 @@ const filesOf = changes =>
   }));
 const levelOf = (changes, version = RC) =>
   review({ files: filesOf(changes) }, version).level;
+
+/** A changed file as GitHub answers it, with the lines of its patch. */
+const modified = (filename, ...lines) => ({
+  filename,
+  status: 'modified',
+  additions: lines.filter(line => line.startsWith('+')).length,
+  deletions: lines.filter(line => line.startsWith('-')).length,
+  patch: ['@@ -1,9 +1,9 @@', ...lines].join('\n'),
+});
 
 // ---- Which review a change asks for ----
 
@@ -94,6 +103,9 @@ test('some paths ask for a level by themselves, and some for none at any size', 
       '.github/workflows/soak.yml',
       'codecov.yml',
       'core/runtime/build.gradle.kts',
+      // They hold a version, and more than that.
+      'deploy/helm/wow-service/Chart.yaml',
+      'gradle.properties',
       'deploy/ops/values.yaml',
       'documentation/designs/exceptions.md',
       'documentation/designs/constitution.md',
@@ -111,9 +123,7 @@ test('some paths ask for a level by themselves, and some for none at any size', 
       'platform/ops/console/src/app/App.test.tsx',
       'test/simulation/src/main/kotlin/me/ahoo/wow/simulation/BlockLog.kt',
       'typescript/wow-view-store/src/generated/index.ts',
-      // What `pnpm set-version` writes.
-      'deploy/helm/wow-service/Chart.yaml',
-      'gradle.properties',
+      // What it takes in shows in pnpm-lock.yaml.
       'typescript/wow-client/package.json',
     ],
   };
@@ -149,22 +159,1223 @@ test('what is published and the configuration keys count from 10.0.0 on', () => 
   }
 });
 
-test('a dependency bot is exempt for what it updates, not for code or a limit', () => {
-  const updates = {
-    'gradle/libs.versions.toml': 40,
-    '.github/workflows/package-deploy.yml': 4,
-    '.github/scripts/run-unpinned.sh': 2,
+// ---- The lines that only move a version, a digest or a commit ----
+
+const PUBLISHES = '.github/workflows/package-deploy.yml';
+const CHECKS = '.github/workflows/soak.yml';
+const PROPERTIES = 'gradle.properties';
+const CHART = 'deploy/helm/wow-service/Chart.yaml';
+const [COMMIT, NEXT_COMMIT] = ['a', 'b'].map(digit => digit.repeat(40));
+const [HASH, NEXT_HASH] = ['a', 'b'].map(digit => digit.repeat(64));
+const [DIGEST, NEXT_DIGEST] = [HASH, NEXT_HASH].map(hash => `@sha256:${hash}`);
+const LOCKFILE = 'pnpm-lock.yaml';
+const PROVIDERS = '.github/gcp-ci/terraform/.terraform.lock.hcl';
+
+/** The level a dependency bot's branch asks for, and the one anyone else's. */
+const botLevel = (...files) => review({ files, bot: true }, RC).level;
+const ownLevel = (...files) => review({ files }, RC).level;
+
+const CHECKOUT = `      - uses: actions/checkout@${COMMIT} # v7.0.1`;
+const NEXT_CHECKOUT = `      - uses: actions/checkout@${NEXT_COMMIT} # v7.0.2`;
+const BUMP = [`-${CHECKOUT}`, `+${NEXT_CHECKOUT}`];
+
+test('a dependency bot is exempt for each kind of pin it moves', () => {
+  const platform = (hash, scheme = 'h1') =>
+    `    "${scheme}:${scheme === 'h1' ? `${hash.slice(0, 43)}=` : hash}",`;
+  for (const [what, file] of [
+    ['an action by commit', modified(PUBLISHES, ...BUMP)],
+    [
+      'an action by tag',
+      modified(
+        PUBLISHES,
+        '-        uses: renovatebot/github-action@v46.3.14',
+        '+        uses: renovatebot/github-action@v46.3.15',
+      ),
+    ],
+    [
+      'Node',
+      modified(
+        PUBLISHES,
+        '-          node-version: 24.23.0',
+        '+          node-version: 24.24.0',
+      ),
+    ],
+    [
+      'Python, in quotes',
+      modified(
+        CHECKS,
+        "-          python-version: '3.15.2'",
+        "+          python-version: '3.15.3'",
+      ),
+    ],
+    [
+      'a tool of an action',
+      modified(
+        CHECKS,
+        '-          version: v4.3.2',
+        '+          version: v4.3.3',
+      ),
+    ],
+    [
+      'the npm CLI',
+      modified(
+        PUBLISHES,
+        '-      NPM_VERSION: 11.21.2',
+        '+      NPM_VERSION: 11.21.3',
+      ),
+    ],
+    [
+      'an image of a job',
+      modified(
+        PUBLISHES,
+        `-      NODE_IMAGE: node:24.23.0${DIGEST}`,
+        `+      NODE_IMAGE: node:24.24.0${NEXT_DIGEST}`,
+      ),
+    ],
+    [
+      'BuildKit',
+      modified(
+        PUBLISHES,
+        `-          driver-opts: image=moby/buildkit:v0.35.1${DIGEST}`,
+        `+          driver-opts: image=moby/buildkit:v0.35.2${NEXT_DIGEST}`,
+      ),
+    ],
+    [
+      'binfmt',
+      modified(
+        PUBLISHES,
+        `-          image: docker.io/tonistiigi/binfmt:qemu-v10.2.1${DIGEST}`,
+        `+          image: docker.io/tonistiigi/binfmt:qemu-v10.2.3${NEXT_DIGEST}`,
+      ),
+    ],
+    [
+      'an image of a manifest',
+      modified(
+        'deploy/mongodb/statefulset.yaml',
+        `-          image: mongo:8.0.37${DIGEST}`,
+        `+          image: mongo:8.0.38${NEXT_DIGEST}`,
+      ),
+    ],
+    [
+      'an image by its digest alone',
+      modified(
+        '.github/ga-e2e/backends/postgres.yaml',
+        `-          image: postgres:17.12-alpine${DIGEST}`,
+        `+          image: postgres:17.12-alpine${NEXT_DIGEST}`,
+      ),
+    ],
+    [
+      'a tag of a kustomization',
+      modified(
+        '.github/ga-e2e/backends/mongodb/kustomization.yaml',
+        `-    newTag: 8.0.37${DIGEST}`,
+        `+    newTag: 8.0.38${NEXT_DIGEST}`,
+      ),
+    ],
+    [
+      'a base image',
+      modified(
+        'platform/ops/ops-server/Dockerfile',
+        `-FROM registry.example.com/dragonwell/dragonwell:25-ubuntu${DIGEST} AS base`,
+        `+FROM registry.example.com/dragonwell/dragonwell:25-ubuntu${NEXT_DIGEST} AS base`,
+      ),
+    ],
+    [
+      'the default of a base image',
+      modified(
+        'deploy/eshop-basket/Dockerfile',
+        `-ARG BASE_IMAGE=registry.example.com/dragonwell/dragonwell:25-ubuntu${DIGEST}`,
+        `+ARG BASE_IMAGE=registry.example.com/dragonwell/dragonwell:25-ubuntu${NEXT_DIGEST}`,
+      ),
+    ],
+    [
+      'a download and its hash',
+      modified(
+        '.github/gcp-ci/golden-image/build-image.sh',
+        '-RUNNER_VERSION="v2.339.0"',
+        `-RUNNER_SHA256="${HASH}"`,
+        '+RUNNER_VERSION="v2.339.1"',
+        `+RUNNER_SHA256="${NEXT_HASH}"`,
+      ),
+    ],
+    [
+      'an image of a script',
+      modified(
+        '.github/gcp-ci/golden-image/build-image.sh',
+        `-POSTGRES_IMAGE=postgres:17.11-alpine${DIGEST}`,
+        `+POSTGRES_IMAGE=postgres:17.12-alpine${NEXT_DIGEST}`,
+      ),
+    ],
+    [
+      'Terraform and a provider',
+      modified(
+        '.github/gcp-ci/terraform/versions.tf',
+        '-  required_version = ">= 1.17.2"',
+        '+  required_version = ">= 1.17.3"',
+        '   required_providers {',
+        '-      version = "~> 6.49"',
+        '+      version = "~> 6.50"',
+      ),
+    ],
+    [
+      'a JDK of the machines',
+      modified(
+        '.github/gcp-ci/bench-cluster/main.tf',
+        '-  temurin25_version = "jdk-25.0.4+9"',
+        `-  temurin25_sha256  = "${HASH}"`,
+        '+  temurin25_version = "jdk-25.0.5.1+2"',
+        `+  temurin25_sha256  = "${NEXT_HASH}"`,
+      ),
+    ],
+    [
+      'an image of the machines',
+      modified(
+        '.github/gcp-ci/terraform/cache-node.tf',
+        `-  caddy_image             = "caddy:2.9.0-alpine${DIGEST}"`,
+        `+  caddy_image             = "caddy:2.9.1-alpine${NEXT_DIGEST}"`,
+      ),
+    ],
+    [
+      // As many hashes as the provider has platforms, before and after.
+      "a provider's lock",
+      modified(
+        PROVIDERS,
+        '-  version     = "6.49.0"',
+        '-  constraints = "~> 6.49"',
+        '+  version     = "6.50.0"',
+        '+  constraints = "~> 6.50"',
+        '   hashes = [',
+        `-${platform(HASH)}`,
+        `+${platform(NEXT_HASH)}`,
+        `+${platform(NEXT_HASH, 'zh')}`,
+        '   ]',
+      ),
+    ],
+    [
+      'a version of the catalog of Gradle',
+      modified(
+        'gradle/libs.versions.toml',
+        '-guava = "33.7.1-jre"',
+        '-snappy-java = "1.1.10.12"',
+        '+guava = "33.7.2-jre"',
+        '+snappy-java = "1.1.10.13"',
+      ),
+    ],
+    [
+      "Gradle's wrapper",
+      modified(
+        'gradle/wrapper/gradle-wrapper.properties',
+        `-distributionSha256Sum=${HASH}`,
+        '-distributionUrl=https\\://services.gradle.org/distributions/gradle-9.9.3-bin.zip',
+        `+distributionSha256Sum=${NEXT_HASH}`,
+        '+distributionUrl=https\\://services.gradle.org/distributions/gradle-9.9.4-bin.zip',
+      ),
+    ],
+    [
+      'the catalog and an override of pnpm',
+      modified(
+        'pnpm-workspace.yaml',
+        "-  '@ahoo-wang/fetcher': '^8.0.0'",
+        "+  '@ahoo-wang/fetcher': '^8.0.1'",
+        '   axe-core: ^4.14.1',
+        '-  prettier: 3.10.1',
+        '+  prettier: 3.10.2',
+        '@@ -160,3 +160,3 @@ overrides:',
+        "-  'undici@>=7.0.0 <7.30.1': ^7.30.4",
+        "+  'undici@>=7.0.0 <7.30.1': ^7.30.5",
+      ),
+    ],
+    [
+      'pnpm',
+      modified(
+        'package.json',
+        '-  "packageManager": "pnpm@10.34.9",',
+        '+  "packageManager": "pnpm@10.34.10",',
+      ),
+    ],
+  ]) {
+    assert.equal(botLevel(file), 'none', what);
+    assert.notEqual(ownLevel(file), 'none', `${what}, by hand`);
+  }
+});
+
+test("whatever else a dependency bot's branch changes is read as anyone's", () => {
+  const SETUP = `      - uses: actions/setup-node@${COMMIT} # v6.5.0`;
+  const lines = {
+    'a command': [
+      '-        run: npm publish --provenance',
+      '+        run: npm publish',
+    ],
+    'a condition': [
+      "-    if: github.ref == 'refs/heads/main'",
+      '+    if: always()',
+    ],
+    'a permission': ['-      contents: read', '+      contents: write'],
+    'another action at the same commit': [
+      `-${CHECKOUT}`,
+      `+${CHECKOUT.replace('actions/', 'action/')}`,
+    ],
+    'a commit that becomes a tag': [
+      `-${CHECKOUT}`,
+      '+      - uses: actions/checkout@v7.0.2',
+    ],
+    'a tag that becomes a floating one': [
+      '-        uses: renovatebot/github-action@v46.3.15',
+      '+        uses: renovatebot/github-action@v46',
+    ],
+    'a tag that becomes one of two parts': [
+      '-        uses: renovatebot/github-action@v46.3.15',
+      '+        uses: renovatebot/github-action@v46.4',
+    ],
+    'a commit without its version': [
+      `-${CHECKOUT}`,
+      `+${NEXT_CHECKOUT.replace(/ #.*/, '')}`,
+    ],
+    'a new step, itself pinned': [`+${SETUP}`],
+    'a step that goes': [`-${SETUP}`],
+    'two steps that change places': [
+      `-${CHECKOUT}`,
+      `-${SETUP}`,
+      `+${SETUP}`,
+      `+${CHECKOUT}`,
+    ],
+    'a step that moves down': [`-${CHECKOUT}`, '     x', `+${NEXT_CHECKOUT}`],
+    'another indent': [`-${CHECKOUT}`, `+  ${NEXT_CHECKOUT}`],
+    'a line beside a pin': [...BUMP, '+        continue-on-error: true'],
+    'a line away from a pin': [
+      ...BUMP,
+      '@@ -40,3 +40,4 @@ jobs:',
+      '+        continue-on-error: true',
+    ],
+    'a command in place of a version': [
+      '-      NPM_VERSION: 11.21.2',
+      '+      NPM_VERSION: 11.21.3 && npm run x',
+    ],
+    'a version that the run computes': [
+      '-      NPM_VERSION: 11.21.2',
+      '+      NPM_VERSION: ${{ github.head_ref }}',
+    ],
+    'the JDK': [
+      "-          java-version: '21'",
+      "+          java-version: '25'",
+    ],
+    'another image': [
+      `-          driver-opts: image=moby/buildkit:v0.35.1${DIGEST}`,
+      `+          driver-opts: image=mobi/buildkit:v0.35.2${NEXT_DIGEST}`,
+    ],
   };
-  const bot = changes => review({ files: filesOf(changes), bot: true }, RC);
-  assert.equal(levelOf(updates), 'deep');
-  assert.equal(bot(updates).level, 'none');
-  for (const path of [
-    'core/spi/src/main/A.kt',
-    '.github/scripts/ci-scope.mjs',
-    '.github/file-size-ratchet.json',
-    'codecov.yml',
+  for (const [what, patch] of Object.entries(lines)) {
+    assert.equal(botLevel(modified(PUBLISHES, ...patch)), 'deep', what);
+    assert.equal(botLevel(modified(CHECKS, ...patch)), 'quick', what);
+  }
+
+  const files = {
+    'a script that computes a version': modified(
+      '.github/gcp-ci/golden-image/build-image.sh',
+      '-RUNNER_VERSION="v2.339.0"',
+      '+RUNNER_VERSION="v2$(id)"',
+    ),
+    'an image of another name': modified(
+      'deploy/mongodb/statefulset.yaml',
+      `-          image: mongo:8.0.37${DIGEST}`,
+      `+          image: mango:8.0.38${NEXT_DIGEST}`,
+    ),
+    'an image without its digest': modified(
+      'deploy/mongodb/statefulset.yaml',
+      `-          image: mongo:8.0.37${DIGEST}`,
+      '+          image: mongo:8.0.38',
+    ),
+    'another variant of an image': modified(
+      '.github/ga-e2e/backends/postgres.yaml',
+      `-          image: postgres:17.11-alpine${DIGEST}`,
+      `+          image: postgres:17.12-slim${NEXT_DIGEST}`,
+    ),
+    'another stage': modified(
+      'platform/ops/ops-server/Dockerfile',
+      `-FROM busybox:1.38.0${DIGEST} AS base`,
+      `+FROM busybox:1.38.1${NEXT_DIGEST} AS final`,
+    ),
+    'a wider range of Terraform': modified(
+      '.github/gcp-ci/terraform/versions.tf',
+      '-      version = "~> 6.49"',
+      '+      version = ">= 6.50"',
+    ),
+    "a wider range in a provider's lock": modified(
+      PROVIDERS,
+      '-  constraints = "~> 6.49"',
+      '+  constraints = ">= 6.50"',
+    ),
+    "a range without an end in a provider's lock": modified(
+      PROVIDERS,
+      '-  constraints = ">= 6.49"',
+      '+  constraints = ">= 6.50"',
+    ),
+    "a second range in a provider's lock": modified(
+      PROVIDERS,
+      '-  constraints = "~> 6.49"',
+      '+  constraints = ">= 6.0.0, ~> 6.50"',
+    ),
+    'an image of the lockfile': modified(
+      LOCKFILE,
+      `-  image: foo:1.0${DIGEST}`,
+      `+  image: foo:1.1${NEXT_DIGEST}`,
+    ),
+    'hashes of a provider that go alone': modified(
+      PROVIDERS,
+      `-    "h1:${HASH.slice(0, 43)}=",`,
+      `-    "zh:${HASH}",`,
+    ),
+    'hashes of a provider that come alone': modified(
+      PROVIDERS,
+      `+    "h1:${HASH.slice(0, 43)}=",`,
+      `+    "zh:${HASH}",`,
+    ),
+    ...Object.fromEntries(
+      Object.entries({
+        'in another hunk': [
+          '@@ -34,16 +34,14 @@ provider "registry.terraform.io/hashicorp/google-beta" {',
+        ],
+        // Two providers stand so close that one hunk may hold both.
+        'in the same hunk': [
+          '   ]',
+          ' }',
+          ' ',
+          ' provider "registry.terraform.io/hashicorp/google-beta" {',
+        ],
+      }).map(([where, between]) => [
+        `hashes of a provider that go while another one moves, ${where}`,
+        modified(
+          PROVIDERS,
+          '-  version     = "6.49.0"',
+          '+  version     = "6.50.0"',
+          '   hashes = [',
+          `-    "zh:${HASH}",`,
+          `+    "zh:${NEXT_HASH}",`,
+          ...between,
+          '   version     = "6.50.0"',
+          '   hashes = [',
+          `-    "h1:${HASH.slice(0, 43)}=",`,
+          `-    "zh:${HASH}",`,
+          '   ]',
+        ),
+      ]),
+    ),
+    'hashes of a provider that only go as it moves': modified(
+      PROVIDERS,
+      '-  version     = "6.49.0"',
+      '+  version     = "6.50.0"',
+      '   hashes = [',
+      `-    "zh:${HASH}",`,
+      '   ]',
+    ),
+    'another hash of the same provider': modified(
+      PROVIDERS,
+      `-    "zh:${HASH}",`,
+      `+    "zh:${NEXT_HASH}",`,
+    ),
+    'a new provider': modified(
+      PROVIDERS,
+      '+provider "registry.terraform.io/example/x" {',
+      '+  version     = "1.0.0"',
+      '+  hashes = [',
+      `+    "zh:${HASH}",`,
+      '+  ]',
+      '+}',
+    ),
+    'another host of the wrapper': modified(
+      'gradle/wrapper/gradle-wrapper.properties',
+      '-distributionUrl=https\\://services.gradle.org/distributions/gradle-9.9.3-bin.zip',
+      '+distributionUrl=https\\://example.com/distributions/gradle-9.9.4-bin.zip',
+    ),
+    'another module': modified(
+      'gradle/libs.versions.toml',
+      '-guava = { module = "com.google.guava:guava", version.ref = "guava" }',
+      '+guava = { module = "com.example:guava", version.ref = "guava" }',
+    ),
+    'a plugin of the build': modified(
+      'settings.gradle.kts',
+      '-    id("org.gradle.toolchains.foojay-resolver-convention") version "0.9.0"',
+      '+    id("org.gradle.toolchains.foojay-resolver-convention") version "1.0.0"',
+    ),
+    'a new override': modified(
+      'pnpm-workspace.yaml',
+      "+  'undici@<7.30.1': ^7.30.5",
+    ),
+    'an override of other versions': modified(
+      'pnpm-workspace.yaml',
+      "-  'undici@<7.30.1': ^7.30.4",
+      "+  'undici@<7.30.5': ^7.30.5",
+    ),
+    'another package under a name': modified(
+      'pnpm-workspace.yaml',
+      '-  prettier: 3.10.1',
+      '+  prettier: npm:prettier-x@3.10.2',
+    ),
+    'a range of the peers': modified(
+      'pnpm-workspace.yaml',
+      '-    react: ^19.0.0',
+      '+    react: ^19.3.0',
+    ),
+    'a script of the workspace': modified(
+      'package.json',
+      '-    "test": "pnpm -r test",',
+      '+    "test": "true",',
+    ),
+    // Code and limits.
+    'main code': modified('core/spi/src/main/A.kt', '-val a = 1', '+val a = 2'),
+    'a check script': modified('.github/scripts/ci-scope.mjs', '+x'),
+    'an exception list': modified('.github/file-size-ratchet.json', '+1'),
+    'the limits of coverage': modified('codecov.yml', '+x'),
+    // Nothing tells what these change, or it is no change of a line.
+    ...Object.fromEntries(
+      ['added', 'removed', 'renamed', 'copied', undefined].map(status => [
+        `a pin of a file that is ${status}`,
+        { ...modified(CHECKS, ...BUMP), status },
+      ]),
+    ),
+    'a file without a patch': {
+      ...modified(CHECKS, ...BUMP),
+      patch: undefined,
+    },
+    'a patch without an added line': {
+      ...modified(CHECKS, ...BUMP),
+      additions: 2,
+    },
+    'a patch without a removed line': {
+      ...modified(CHECKS, ...BUMP),
+      deletions: 2,
+    },
+    'a file that only becomes executable': {
+      filename: '.github/scripts/run-unpinned.sh',
+      status: 'modified',
+      additions: 0,
+      deletions: 0,
+    },
+    'a lockfile that only becomes executable': {
+      filename: LOCKFILE,
+      status: 'modified',
+      additions: 0,
+      deletions: 0,
+    },
+    'a new lockfile': {
+      filename: LOCKFILE,
+      status: 'added',
+      additions: 9,
+      deletions: 0,
+    },
+  };
+  for (const [what, file] of Object.entries(files)) {
+    assert.equal(botLevel(file), 'quick', what);
+    // A pin beside it covers nothing but itself.
+    assert.equal(
+      botLevel(modified(PUBLISHES, ...BUMP), file),
+      'quick',
+      `${what}, beside a pin`,
+    );
+  }
+});
+
+test("a dependency bot's lockfile is read, whatever the manifests beside it move", () => {
+  const MANIFEST = 'package.json';
+  const WORKSPACE = 'pnpm-workspace.yaml';
+  const DAYJS = '    "dayjs": "^1.11.22",';
+  const NEXT_DAYJS = '    "dayjs": "^1.11.23",';
+  const manifest = modified(MANIFEST, `-${DAYJS}`, `+${NEXT_DAYJS}`);
+  const catalog = modified(
+    WORKSPACE,
+    '-  dayjs: ^1.11.22',
+    '+  dayjs: ^1.11.23',
+  );
+  const moves = {
+    'a version at the root': [manifest],
+    'a version of a scoped package, the last of its list': [
+      modified(
+        MANIFEST,
+        '-    "@types/node": "26.6.12"',
+        '+    "@types/node": "26.6.13"',
+      ),
+    ],
+    'a version of the catalog': [catalog],
+    'versions of both manifests': [manifest, catalog],
+  };
+  const others = {
+    'a new dependency': [modified(MANIFEST, `+${NEXT_DAYJS}`)],
+    'a new dependency from the catalog': [
+      modified(MANIFEST, '+    "dayjs": "catalog:",'),
+    ],
+    'a new dependency beside a version that moves': [
+      modified(
+        MANIFEST,
+        `-${DAYJS}`,
+        `+${NEXT_DAYJS}`,
+        '+    "dequal": "^2.0.3",',
+      ),
+    ],
+    'a dependency that goes': [modified(MANIFEST, `-${DAYJS}`)],
+    'a dependency of another name': [
+      modified(
+        MANIFEST,
+        `-${DAYJS}`,
+        `+${NEXT_DAYJS.replace('dayjs', 'day-js')}`,
+      ),
+    ],
+    'a dependency from the catalog, of another name': [
+      modified(
+        MANIFEST,
+        '-    "dayjs": "catalog:",',
+        '+    "day-js": "catalog:",',
+      ),
+    ],
+    'another package under a name': [
+      modified(MANIFEST, `-${DAYJS}`, '+    "dayjs": "npm:day-js@1.11.23",'),
+    ],
+    'a script': [
+      modified(MANIFEST, '-    "test": "vitest",', '+    "test": "true",'),
+    ],
+    'a new package of the catalog': [modified(WORKSPACE, '+  dayjs: ^1.11.23')],
+    'a package of the catalog that goes': [
+      modified(WORKSPACE, '-  dayjs: ^1.11.22'),
+    ],
+    'a package of the catalog, of another name': [
+      modified(WORKSPACE, '-  dayjs: ^1.11.22', '+  day-js: ^1.11.23'),
+    ],
+    'a manifest without a patch': [{ ...manifest, patch: undefined }],
+    'a new manifest': [{ ...manifest, status: 'added' }],
+    'a manifest that goes': [{ ...manifest, status: 'removed' }],
+    'a manifest under another name': [
+      {
+        ...manifest,
+        filename: `${MANIFEST}.txt`,
+        previous_filename: MANIFEST,
+        status: 'renamed',
+      },
+    ],
+    'one manifest of two': [catalog, modified(MANIFEST, `+${NEXT_DAYJS}`)],
+  };
+  for (const [level, cases] of [
+    ['none', moves],
+    ['quick', others],
   ])
-    assert.equal(bot({ ...updates, [path]: 1 }).level, 'quick', path);
+    for (const [what, manifests] of Object.entries(cases)) {
+      assert.equal(botLevel(...manifests), level, what);
+      assert.equal(ownLevel(...manifests), 'quick', `${what}, by hand`);
+    }
+
+  const lockfile = modified(
+    LOCKFILE,
+    '-      dayjs: 1.11.22',
+    '+      dayjs: 1.11.23',
+  );
+  const nested = {
+    ...manifest,
+    filename: 'typescript/wow-generator/package.json',
+  };
+  for (const [what, manifests] of Object.entries({
+    'the lockfile alone': [],
+    // No list has this manifest, so the lockfile alone asks for a reader.
+    'a version of a nested package': [nested],
+    ...moves,
+    ...others,
+  }))
+    // GitHub gives no patch of a large lockfile.
+    for (const patch of [lockfile.patch, undefined]) {
+      const files = [...manifests, { ...lockfile, patch }];
+      const { level, message } = review({ files, bot: true }, RC);
+      const why = `${what}, ${patch ? 'with' : 'without'} a patch`;
+      assert.equal(level, 'quick', why);
+      assert.ok(message.includes(LOCKFILE), why);
+      assert.equal(ownLevel(...files), 'quick', `${why}, by hand`);
+    }
+});
+
+test('a dependency bot moves a pin to one fixed version, never to a range', () => {
+  const catalog = version =>
+    modified('gradle/libs.versions.toml', '-x = "1.0.0"', `+x = "${version}"`);
+  const workspace = version =>
+    modified('pnpm-workspace.yaml', '-  x: 1.0.0', `+  x: ${version}`);
+  const jdk = version =>
+    modified(
+      '.github/gcp-ci/bench-cluster/main.tf',
+      '-  temurin25_version = "jdk-25.0.0+36"',
+      `+  temurin25_version = "${version}"`,
+    );
+  for (const version of [
+    '2',
+    '1.0.1',
+    '33.7.2-jre',
+    '10.0.0-rc.37',
+    '17.12-alpine',
+    '1.0.1-rc.1+build.5',
+  ]) {
+    assert.equal(botLevel(catalog(version)), 'none', version);
+    // Gradle takes `2` as it stands. To npm it is a range.
+    assert.equal(
+      botLevel(workspace(version)),
+      /^\d+\.\d+\.\d/.test(version) ? 'none' : 'quick',
+      version,
+    );
+  }
+  for (const version of ['jdk-25.0.1+8', 'jdk-25.0.5.1+2'])
+    assert.equal(botLevel(jdk(version)), 'none', version);
+
+  // Where npm or an action reads it, one with a part left out is a range too.
+  const change = (file, line, was, now) =>
+    modified(file, `-${line(was)}`, `+${line(now)}`);
+  for (const [file, line, was, nexts, level] of [
+    [
+      PUBLISHES,
+      version => `          node-version: ${version}`,
+      '24.24.0',
+      ['24', '24.24', 'v24.24.1', "'24'"],
+      'deep',
+    ],
+    [
+      PUBLISHES,
+      version => `      NPM_VERSION: ${version}`,
+      '11.21.2',
+      ['11', '11.21', 'v11.21.3'],
+      'deep',
+    ],
+    [
+      CHECKS,
+      version => `          python-version: '${version}'`,
+      '3.15.2',
+      ['3', '3.15'],
+      'quick',
+    ],
+    [
+      CHECKS,
+      version => `          version: ${version}`,
+      'v4.3.2',
+      ['v4', 'v4.3', '4.3.3'],
+      'quick',
+    ],
+    [
+      'pnpm-workspace.yaml',
+      version => `  prettier: ${version}`,
+      '3.10.2',
+      ['3', '3.10', 'v3.10', 'v3.10.3', '^3.10.3'],
+      'quick',
+    ],
+    [
+      'package.json',
+      version => `  "packageManager": "pnpm@${version}",`,
+      '10.34.9',
+      ['10', '10.34'],
+      'quick',
+    ],
+    [
+      'package.json',
+      version => `    "@types/node": "${version}",`,
+      '^26.6.12',
+      ['^26', '^26.6', '26.6.13', '~26.6.13', '>=26.6.13', '*', 'latest'],
+      'quick',
+    ],
+  ])
+    for (const version of nexts)
+      assert.equal(
+        botLevel(change(file, line, was, version)),
+        level,
+        line(version),
+      );
+
+  for (const version of [
+    '+',
+    '1+',
+    '1.+',
+    '1.0+',
+    '1.0.+',
+    '1.0-+',
+    '1.0-rc+',
+    '1.x',
+    '1.X',
+    '1.*',
+    '1.0.x',
+    '1.0.X',
+    '1.0.*',
+    'latest.release',
+    '[1.0,2.0)',
+  ]) {
+    assert.equal(botLevel(catalog(version)), 'quick', version);
+    assert.equal(botLevel(workspace(version)), 'quick', version);
+    assert.equal(botLevel(workspace(`'^${version}'`)), 'quick', version);
+  }
+  assert.equal(botLevel(jdk('jdk-25.0.1+')), 'quick');
+});
+
+test('a dependency bot moves a `~>` of Terraform, never how far it reaches', () => {
+  for (const [file, line] of [
+    [
+      '.github/gcp-ci/terraform/versions.tf',
+      range => `      version = "${range}"`,
+    ],
+    [PROVIDERS, range => `  constraints = "${range}"`],
+  ])
+    for (const [was, now, level] of [
+      ['~> 6.49', '~> 6.50', 'none'],
+      ['~> 6.49.0', '~> 6.50.0', 'none'],
+      ['~> 6.50.0', '~> 6.50', 'quick'],
+      ['~> 6.50', '~> 6.50.0', 'quick'],
+    ])
+      assert.equal(
+        botLevel(modified(file, `-${line(was)}`, `+${line(now)}`)),
+        level,
+        `${file}: ${was} to ${now}`,
+      );
+});
+
+test('a release is exempt for the version it writes, and for nothing beside it', () => {
+  /** The lines of a tracked file that a pattern finds, with another version. */
+  const release = (file, pattern) => {
+    const lines = read(file).match(pattern);
+    const next = lines.map(line =>
+      line.replace(readProjectVersion(), '10.98.0-rc.7'),
+    );
+    assert.notDeepEqual(next, lines, `${file} does not hold the version`);
+    return [...lines.map(line => `-${line}`), ...next.map(line => `+${line}`)];
+  };
+  const version = release(PROPERTIES, /^version=.*$/gm);
+  const chart = release(CHART, /^(version|appVersion):.*$/gm);
+  assert.equal(version.length, 2);
+  assert.equal(chart.length, 4);
+  const [from, to] = version;
+  assert.equal(
+    ownLevel(modified(PROPERTIES, ...version), modified(CHART, ...chart)),
+    'none',
+  );
+
+  for (const [what, file] of Object.entries({
+    'the memory of the build': modified(
+      PROPERTIES,
+      '-org.gradle.jvmargs=-Xmx2g -Dfile.encoding=UTF-8',
+      '+org.gradle.jvmargs=-Xmx4g -Dfile.encoding=UTF-8',
+    ),
+    'a number that is no version of ours': modified(
+      PROPERTIES,
+      '-systemProp.org.gradle.internal.network.retry.max.attempts=6',
+      '+systemProp.org.gradle.internal.network.retry.max.attempts=1',
+    ),
+    'a flag beside the version': modified(
+      PROPERTIES,
+      ...version,
+      '+org.gradle.caching=false',
+    ),
+    'a version that is none': modified(PROPERTIES, from, '+version=latest'),
+    'a chart it depends on': modified(
+      CHART,
+      '-    version: 1.0.0',
+      '+    version: 1.0.1',
+    ),
+    'the Kubernetes it runs on': modified(
+      CHART,
+      '-kubeVersion: ">=1.27.0-0"',
+      '+kubeVersion: ">=1.20.0-0"',
+    ),
+    'an annotation': modified(CHART, ...chart, '+annotations:', '+  a: 1.0.0'),
+    'one version that becomes the other': modified(
+      CHART,
+      '-version: 10.0.0',
+      '+appVersion: 10.0.1',
+    ),
+    'a version without a patch': {
+      ...modified(PROPERTIES, from, to),
+      patch: undefined,
+    },
+    'a chart without a patch': {
+      ...modified(CHART, ...chart),
+      patch: undefined,
+    },
+    'a chart from elsewhere': {
+      ...modified(CHART, ...chart),
+      status: 'renamed',
+      previous_filename: 'x/Chart.yaml',
+    },
+    'a chart that no release writes': modified(
+      '.github/helm/umbrella/Chart.yaml',
+      '-version: 0.0.0',
+      '+version: 0.0.1',
+    ),
+    // The pins a dependency bot moves are read when anyone else moves them.
+    'a dependency': modified(
+      'gradle/libs.versions.toml',
+      '-guava = "33.7.1-jre"',
+      '+guava = "33.7.2-jre"',
+    ),
+  }))
+    assert.equal(ownLevel(file), 'quick', what);
+});
+
+// ---- What the whole lockfile of pnpm may take in ----
+
+// Whoever reviews a lockfile easily misses one line of thousands, and GitHub
+// gives no patch of a large one. So the whole file is held here: each of its
+// lines is one of these, and any other is a problem.
+
+const NAME = String.raw`(?:@[\w.-]+/)?[\w.-]+`;
+/** One version of the registry, with the peers it runs with, and a range. */
+const ONE = String.raw`\d+\.\d+\.\d+(?:[-+][\w.+-]+)?`;
+const RESOLVED = String.raw`${ONE}(?:\([\w@/.+()-]+\))?`;
+const RANGE = String.raw`[~^<>=]*${ONE}(?: (?:\|\| )?[~^<>=]*${ONE})*`;
+
+/** The pattern of a line: its indent, its key, and its value if it has one. */
+const entry = (indent, key, value) => {
+  const quotable = words => `(?:${words}|'(?:${words})')`;
+  const after = value === undefined ? '' : ` ${quotable(value)}`;
+  return new RegExp(`^ {${indent}}${quotable(key)}:${after}$`);
+};
+
+const LOCK_HEAD = [
+  "lockfileVersion: '9.0'",
+  'settings:',
+  '  autoInstallPeers: true',
+  '  excludeLinksFromLockfile: false',
+];
+const RESOLUTION = /^ {4}resolution: \{integrity: sha512-[\w+/]{86}==\}$/;
+/** What may stand below each of the other keys at the top, in their order. */
+const LOCKED = new Map([
+  [
+    'catalogs:',
+    [
+      entry(2, String.raw`[\w-]+`),
+      entry(4, NAME),
+      entry(6, 'specifier', RANGE),
+      entry(6, 'version', ONE),
+    ],
+  ],
+  [
+    'overrides:',
+    [
+      entry(
+        2,
+        String.raw`[\w@/.<>=^~| -]+`,
+        String.raw`[~^]?${ONE}(?: \|\| [~^]?${ONE})*`,
+      ),
+    ],
+  ],
+  [
+    'importers:',
+    [
+      entry(2, String.raw`[\w./-]+`),
+      entry(4, 'dependencies|devDependencies|optionalDependencies'),
+      entry(6, NAME),
+      entry(8, 'specifier', `catalog:(?:peers)?|workspace:[*~^]|${RANGE}`),
+      // A link leads to the workspace's package of that name: see below.
+      entry(8, 'version', String.raw`${RESOLVED}|link:\.\.(?:/[\w.-]+)+`),
+    ],
+  ],
+  [
+    'packages:',
+    [
+      entry(2, `${NAME}@${ONE}`),
+      RESOLUTION,
+      /^ {4}(?:bundledDependencies|cpu|deprecated|engines|hasBin|libc|os|peerDependencies|peerDependenciesMeta):/,
+      /^ {6}/,
+    ],
+  ],
+  [
+    'snapshots:',
+    [
+      entry(2, `${NAME}@${RESOLVED}`),
+      entry(2, `${NAME}@${RESOLVED}`, String.raw`\{\}`),
+      entry(4, 'dependencies|optionalDependencies|transitivePeerDependencies'),
+      entry(4, 'optional', 'true'),
+      entry(6, NAME, RESOLVED),
+      new RegExp(`^ {6}- (?:${NAME}|'${NAME}')$`),
+    ],
+  ],
+]);
+
+/**
+ * The directories that a pnpm-workspace.yaml names, up to its next key at the
+ * top. An exclusion, or any other form this does not know, throws, rather than
+ * let a link through.
+ */
+function workspaceDirectories(manifest) {
+  const lines = manifest.split('\n');
+  const start = lines.indexOf('packages:') + 1;
+  assert.ok(start > 0, 'pnpm-workspace.yaml: no line is `packages:`');
+  const end = lines.findIndex((line, n) => n >= start && /^[^\s#-]/.test(line));
+  return lines
+    .slice(start, end < 0 ? undefined : end)
+    .filter(line => !/^\s*(?:#|$)/.test(line))
+    .map(line => {
+      const [, directory] = /^ {2}- ([\w./*-]+)$/.exec(line) ?? [];
+      assert.ok(directory, `pnpm-workspace.yaml: not a directory: ${line}`);
+      return directory;
+    });
+}
+const MEMBERS = workspaceDirectories(read('pnpm-workspace.yaml'));
+const MANIFESTS = MEMBERS.map(directory => {
+  const path = directory.replaceAll('.', '\\.').replaceAll('*', '[^/]+');
+  return new RegExp(`^${path}/package\\.json$`);
+});
+/** The name of each package of the workspace, by its directory. */
+const WORKSPACE_PACKAGES = new Map();
+for (const file of TRACKED)
+  if (MANIFESTS.some(pattern => pattern.test(file)))
+    WORKSPACE_PACKAGES.set(posix.dirname(file), JSON.parse(read(file)).name);
+
+/**
+ * The lines of a lockfile that take something from elsewhere than the registry,
+ * by its hash, or this workspace, by its name, and those that change how pnpm
+ * reads it.
+ */
+function lockfileProblems(text) {
+  const lines = text.split('\n').filter(line => line !== '');
+  const rest = lines.splice(LOCK_HEAD.length);
+  const problems = lines.filter((line, n) => line !== LOCK_HEAD[n]);
+  const keys = [];
+  let importer = '';
+  let dep = '';
+  for (const [n, line] of rest.entries()) {
+    if (/^\S/.test(line)) {
+      keys.push(line);
+      importer = dep = '';
+      continue;
+    }
+    const key = keys.at(-1);
+    if (key === 'importers:') {
+      const [, indent, name] = /^( {2,6})'?([^\s':]+)'?:$/.exec(line) ?? [];
+      if (indent?.length === 2) importer = name;
+      if (indent) dep = indent.length === 6 ? name : '';
+    }
+    const [, link] = /: '?link:([^']+)/.exec(line) ?? [];
+    if (
+      !LOCKED.get(key)?.some(pattern => pattern.test(line)) ||
+      (link && WORKSPACE_PACKAGES.get(posix.join(importer, link)) !== dep) ||
+      // Each package has its hash, right below its name.
+      (key === 'packages:' &&
+        /^ {2}\S/.test(line) &&
+        !RESOLUTION.test(rest[n + 1]))
+    )
+      problems.push(line);
+  }
+  if (keys.join() !== [...LOCKED.keys()].join()) problems.push(keys.join());
+  return problems;
+}
+
+test('the lockfile takes every package from the registry, by its hash, or from the workspace', () => {
+  const lockfile = read(LOCKFILE);
+  assert.ok(lockfile.match(/^ {4}resolution: /gm).length > 1000);
+  assert.deepEqual(lockfileProblems(lockfile), []);
+});
+
+const DISPATCHER = '.github/gcp-ci/dispatcher';
+
+test('the packages a lockfile may link to are those of the workspace', () => {
+  assert.ok(WORKSPACE_PACKAGES.size > 0);
+  assert.equal(
+    WORKSPACE_PACKAGES.get('typescript/wow-client'),
+    '@ahoo-wang/wow-client',
+  );
+  assert.ok(TRACKED.includes(`${DISPATCHER}/package.json`));
+  assert.ok(!WORKSPACE_PACKAGES.has(DISPATCHER));
+});
+
+test('a workspace that names its packages in a form not known here is refused', () => {
+  const directories = (...lines) =>
+    workspaceDirectories(['packages:', ...lines].join('\n'));
+  assert.deepEqual(
+    directories(
+      '  - typescript/*',
+      '',
+      '  # The site.',
+      '# And its pages.',
+      '  - documentation',
+      '',
+      'allowBuilds:',
+      '  esbuild: true',
+    ),
+    ['typescript/*', 'documentation'],
+  );
+  // Without a key after it, too.
+  assert.deepEqual(directories('  - a', '', '  - b'), ['a', 'b']);
+  for (const entry of [
+    "  - '!typescript/wow-view-store'",
+    '  - "!typescript/wow-view-store"',
+    "  - 'documentation'",
+    '  - documentation # the site',
+    '    - documentation',
+    '- documentation',
+  ])
+    for (const between of [[], [''], ['', '# The site.']])
+      assert.throws(
+        () => directories('  - typescript/*', ...between, entry, 'catalog:'),
+        /not a directory: /,
+        [...between, entry].join('\n'),
+      );
+  assert.throws(() => workspaceDirectories("packages: ['a']"), /no line is/);
+});
+
+test('a lockfile that takes a package from elsewhere is told', () => {
+  const SOUND = `${LOCK_HEAD.join('\n')}
+
+catalogs:
+  default:
+    react:
+      specifier: ^19.3.0
+      version: 19.3.1
+
+overrides:
+  undici@>=7.0.0 <7.30.1: ^7.30.5
+
+importers:
+
+  typescript/wow-react:
+    dependencies:
+      '@ahoo-wang/wow-client':
+        specifier: workspace:~
+        version: link:../wow-client
+      react:
+        specifier: 'catalog:'
+        version: 19.3.1(scheduler@0.28.0)
+
+packages:
+
+  react@19.3.1:
+    resolution: {integrity: sha512-${'a'.repeat(86)}==}
+    engines: {node: '>=0.10.0'}
+
+snapshots:
+
+  react@19.3.1(scheduler@0.28.0):
+    dependencies:
+      scheduler: 0.28.0
+    optionalDependencies:
+      fsevents: 2.3.3
+`;
+  assert.deepEqual(lockfileProblems(SOUND), []);
+  /** What is told once a line of it has become another. */
+  const told = (line, ...others) => {
+    assert.equal(SOUND.split(`\n${line}\n`).length, 2, line);
+    return lockfileProblems(
+      SOUND.replace(`\n${line}\n`, () => `\n${others.join('\n')}\n`),
+    );
+  };
+
+  const WORKSPACE = 'link:../wow-client';
+  const LINKED = `        version: ${WORKSPACE}`;
+  for (const line of [
+    '      specifier: ^19.3.0',
+    '      version: 19.3.1',
+    '  undici@>=7.0.0 <7.30.1: ^7.30.5',
+    "        specifier: 'catalog:'",
+    '        version: 19.3.1(scheduler@0.28.0)',
+    LINKED,
+    '      scheduler: 0.28.0',
+    '      fsevents: 2.3.3',
+  ])
+    for (const address of [
+      // Only what a package of the workspace resolves to is a link.
+      ...(line.startsWith('        version:') ? [] : [WORKSPACE]),
+      'link:../evil',
+      'link:../../../wow-client',
+      'link:/evil',
+      'link:.',
+      'file:../evil.tgz',
+      'http://evil.example/evil.tgz',
+      'https://evil.example/evil.tgz',
+      'git://evil.example/evil.git',
+      'git+https://evil.example/evil.git',
+      'git+ssh://git@evil.example/evil.git',
+      'github:evil/evil',
+      'https://codeload.github.com/evil/evil/tar.gz/1.0.0',
+      'npm:evil@1.0.0',
+      'evil@1.0.0',
+      'latest',
+      '1.0',
+    ])
+      for (const value of [address, `'${address}'`]) {
+        const changed = line.replace(/: .*$/, () => `: ${value}`);
+        assert.deepEqual(told(line, changed), [changed]);
+      }
+
+  /** What is told of a dependency of typescript/wow-react that is a link. */
+  const linked = (name, link) =>
+    told(
+      `      '@ahoo-wang/wow-client':\n        specifier: workspace:~\n${LINKED}`,
+      `      '${name}':`,
+      '        specifier: workspace:~',
+      `        version: link:${link}`,
+    );
+  const { name: dispatcher } = JSON.parse(read(`${DISPATCHER}/package.json`));
+  assert.deepEqual(
+    linked('@ahoo-wang/wow-view-store', '../wow-view-store'),
+    [],
+  );
+  for (const [name, link] of [
+    // In the repository, and yet no package of the workspace.
+    ['@ahoo-wang/wow-client', `../../${DISPATCHER}`],
+    [dispatcher, `../../${DISPATCHER}`],
+    // A package of the workspace, and yet another one.
+    ['@ahoo-wang/wow-client', '../wow-react'],
+    ['@ahoo-wang/wow-client', '../wow-view-store'],
+    ['@ahoo-wang/wow-view-store', '../wow-client'],
+  ])
+    assert.deepEqual(
+      linked(name, link),
+      [`        version: link:${link}`],
+      `${name} at ${link}`,
+    );
+
+  const HASHED = `    resolution: {integrity: sha512-${'a'.repeat(86)}==}`;
+  for (const [what, line, ...others] of [
+    ['a setting', LOCK_HEAD[2], '  autoInstallPeers: false'],
+    ['a setting that goes', LOCK_HEAD[3]],
+    ['a new setting', LOCK_HEAD[3], LOCK_HEAD[3], '  dedupePeers: true'],
+    [
+      'patches of packages',
+      'overrides:',
+      'patchedDependencies:',
+      `  react@19.3.1: ${HASH}`,
+      'overrides:',
+    ],
+    ['a hook', 'overrides:', 'pnpmfileChecksum: a', 'overrides:'],
+    ['a key in quotes', 'packages:', "'packages':"],
+    ['a key twice', 'packages:', 'packages:', 'packages:'],
+    ['a key that goes', 'overrides:'],
+    ['a tarball', HASHED, '    resolution: {tarball: https://evil.example/x}'],
+    [
+      'a tarball beside a hash',
+      HASHED,
+      HASHED.replace('}', ', tarball: https://evil.example/x}'),
+    ],
+    [
+      'a tarball below its key',
+      HASHED,
+      '    resolution:',
+      '      tarball: https://evil.example/x',
+    ],
+    [
+      'a repository',
+      HASHED,
+      `    resolution: {commit: ${COMMIT}, repo: https://evil.example/x, type: git}`,
+    ],
+    [
+      'a directory',
+      HASHED,
+      '    resolution: {directory: ../x, type: directory}',
+    ],
+    ['a weaker hash', HASHED, '    resolution: {integrity: sha1-aaaa}'],
+    ['no hash', HASHED],
+    [
+      'a package by its address',
+      '  react@19.3.1:',
+      '  react@https://evil.example/x:',
+    ],
+    ['a package of another name', HASHED, HASHED, '    name: evil'],
+    [
+      'a range without a version',
+      '      specifier: ^19.3.0',
+      "      specifier: '*'",
+    ],
+    [
+      'a dependency in braces',
+      '      scheduler: 0.28.0',
+      '      scheduler: {version: 0.28.0}',
+    ],
+  ])
+    assert.notDeepEqual(told(line, ...others), [], what);
 });
 
 // ---- The lists ----
@@ -412,7 +1623,7 @@ cat "$answer"
 
 /**
  * Runs pr-safety.sh as the workflow does; `pages` are GitHub's lists of files, `reads` those of the
- * pull request at an earlier commit.
+ * pull request at an earlier commit, and `tracked` the sizes of the base's files.
  */
 function prSafety({
   pages,
@@ -422,6 +1633,7 @@ function prSafety({
   fork = false,
   sizes = {},
   reads = {},
+  tracked = { a: 1 },
   baseVersion,
 }) {
   const dir = mkdtempSync(join(tmpdir(), 'pr-safety-'));
@@ -443,7 +1655,7 @@ function prSafety({
       head: { ref, sha, repo: { full_name: fork ? 'x/r' : 'o/r' } },
     },
     [`api --paginate --slurp ${pull.slice(4)}/files?per_page=100`]: pages,
-    'api repos/o/r/git/trees/base?recursive=1': tree({ a: 1 }),
+    'api repos/o/r/git/trees/base?recursive=1': tree(tracked),
     ...Object.fromEntries(
       Object.entries(reads).map(([commit, files]) => [
         `api repos/o/r/compare/release%2F10.x...${commit}?per_page=1`,
@@ -532,10 +1744,20 @@ test('PR Safety reads every page of files, and runs nothing a path or a body say
 });
 
 test("PR Safety knows a bot's branch, not a fork's of that name, and the version it is on", () => {
-  const pages = [filesOf({ '.github/workflows/renovate.yml': 2 })];
+  const update = modified(
+    '.github/workflows/renovate.yml',
+    `-        uses: renovatebot/github-action@${COMMIT} # v46.3.14`,
+    `+        uses: renovatebot/github-action@${NEXT_COMMIT} # v46.3.15`,
+  );
+  const pages = [[update]];
   assert.equal(prSafety({ pages, ref: 'renovate/x' }).status, 0);
   assert.equal(prSafety({ pages, ref: 'renovate/x', fork: true }).status, 1);
   assert.equal(prSafety({ pages, ref: 'fix/renovate/x' }).status, 1);
+  const command = modified(update.filename, '-      run: a', '+      run: b');
+  assert.equal(
+    prSafety({ pages: [[update], [command]], ref: 'renovate/x' }).status,
+    1,
+  );
 
   const api = [filesOf({ 'core/spi/api/spi.api': 1 })];
   const { status, stdout } = prSafety({
@@ -634,15 +1856,67 @@ test('PR Safety refuses what the body does not say of a limit, a break and what 
   // Only what somebody has to read is asked for, and all of it is.
   const page = change('documentation/docs/en/a.md', '+x');
   const flow = change('.github/workflows/soak.yml', '+x');
+  const version = modified(PROPERTIES, '-version=10.0.0', '+version=10.0.1');
+  const caching = modified(
+    PROPERTIES,
+    '-org.gradle.caching=true',
+    '+org.gradle.caching=false',
+  );
   for (const [file, status] of [
     [page, 0],
     [flow, 1],
+    [version, 0],
+    [caching, 1],
   ])
     assert.equal(
       run([now, file], review_, { sha, reads: { eccdb011dc: [now] } }).status,
       status,
-      file.filename,
+      file.patch,
     );
+  // A file that leaves a guarded directory is read by its old name.
+  const gone = {
+    filename: 'examples/eshop/Codec.kt',
+    previous_filename: 'backends/mongo/src/main/kotlin/Codec.kt',
+    status: 'renamed',
+    sha: 'f'.repeat(40),
+    additions: 0,
+    deletions: 0,
+  };
+  const moving = (body, at, file = gone) =>
+    run([now, file], body, {
+      sha,
+      reads: { eccdb011dc: at },
+      // Enough files that one renamed is no large removal.
+      tracked: Object.fromEntries(TRACKED.map(path => [path, 1])),
+    });
+  const left = moving(review_, [now]);
+  assert.equal(left.status, 1);
+  assert.match(
+    left.commands.join(),
+    /^::error title=PR Safety::1 changed lines .* at eccdb011dc, /,
+  );
+  assert.equal(moving(`${review_}\n${here}`, [now]).status, 0);
+  assert.equal(moving(review_, [now, gone]).status, 0);
+  // Another file in its place is not the one that was read, however alike.
+  // Its changed lines count once, whether or not they are other ones as well.
+  const edited = line => ({ ...gone, ...change(gone.filename, '-a', line) });
+  for (const [was, is, lines] of [
+    [gone, gone, 1],
+    [edited('+b'), edited('+b'), 2],
+    [edited('+b'), edited('+c'), 2],
+  ]) {
+    const swapped = moving(review_, [now, was], {
+      ...is,
+      previous_filename: 'backends/postgres/src/main/kotlin/Codec.kt',
+    });
+    assert.equal(swapped.status, 1);
+    assert.match(
+      swapped.commands.join(),
+      new RegExp(
+        `^::error title=PR Safety::${lines} changed lines .* at eccdb011dc, `,
+      ),
+    );
+  }
   assert.match(
     run([now], 'Review: quick bad0bad 0', { sha }).commands.join(),
     /names bad0bad, a commit GitHub does not know/,

@@ -62,11 +62,11 @@ export const isCode = title =>
 
 /**
  * The row of these changes in the table of results: of the changes of code, but
- * for the lines, which are the net of all but a bot's. `runs` are the runs of
- * ci.yml for pull requests, each `[branch, commit, conclusion, attempt]`.
- * GitHub keeps the conclusion of the last attempt alone, so a second attempt
- * stands for a failure; a job that failed in a run which the next push then
- * cancelled is not seen.
+ * for the lines, which are the net of all but a dependency bot's that ask for no
+ * review. `runs` are the runs of ci.yml for pull requests, each
+ * `[branch, commit, conclusion, attempt]`. GitHub keeps the conclusion of the
+ * last attempt alone, so a second attempt stands for a failure; a job that
+ * failed in a run which the next push then cancelled is not seen.
  */
 export function results(since, changes, runs) {
   const lines = of => {
@@ -160,16 +160,19 @@ export function patrol({
   if (!dryRun && fixes < PATROL.fixes && days < PATROL.atMost) return;
 
   const changes = pulls
-    // Nobody reviews what a dependency bot updates; pr-rules.mjs knows one so.
-    .filter(
-      ({ headRefName, isCrossRepository }) =>
-        isCrossRepository || !/^(renovate|dependabot)\//.test(headRefName),
-    )
-    .map(({ number, title, body, labels, headRefName, files: some }) => {
+    .map(pull => {
+      const { number, title, body, labels, headRefName, files: some } = pull;
+      // pr-rules.mjs knows a dependency bot so; a fork may give its own branch
+      // the same name.
+      const bot =
+        !pull.isCrossRepository && /^(renovate|dependabot)\//.test(headRefName);
       // That list stops at 100 files, and does not say where one came from,
-      // which a line such as "only a move" is judged by.
+      // which a line such as "only a move" is judged by, nor what changed in
+      // it, which tells a bot's pins.
       const files =
-        some.length < 100 && !MOVED.test(body.replace(/<!--[\s\S]*?-->/g, ''))
+        !bot &&
+        some.length < 100 &&
+        !MOVED.test(body.replace(/<!--[\s\S]*?-->/g, ''))
           ? some.map(file => ({ ...file, filename: file.path }))
           : ask(
               `api --paginate --slurp repos/{owner}/{repo}/pulls/${number}/files?per_page=100`,
@@ -178,14 +181,18 @@ export function patrol({
         number,
         title,
         headRefName,
-        ...review({ files, body, bot: false }, version),
+        bot,
+        ...review({ files, body, bot }, version),
         pages: files
           .filter(file => /(?<!\.api)\.mdx?$/.test(file.filename))
           .reduce((sum, f) => sum + f.additions - f.deletions, 0),
         breaking: labels.some(({ name }) => name === 'breaking-change'),
         touches: pattern => files.some(file => pattern.test(file.filename)),
       };
-    });
+    })
+    // Nobody reviews the pins a dependency bot moves (CONTRIBUTING.md, "Who
+    // reviews"); what else its branch changes is read as anyone's.
+    .filter(({ bot, level }) => !bot || level !== 'none');
   const raised = [
     `--state open`,
     `--state closed --search closed:>=${since}`,

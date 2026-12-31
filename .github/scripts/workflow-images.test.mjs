@@ -38,12 +38,13 @@ const FILES = TRACKED.filter(
 /**
  * An image reference: an optional registry and path, a name, a tag, and an
  * optional digest (a digest without a tag, and a name with neither, are
- * caught too). A reference to an image the run builds itself (its tag `local`
- * or `ci`, or a placeholder a script fills) or to an example registry is on no
- * registry a run reaches.
+ * caught too). An expression, read as `{{}}`, may make a part of the tag. A
+ * reference to an image the run builds itself (its tag `local` or `ci`, or a
+ * placeholder a script fills) or to an example registry is on no registry a run
+ * reaches.
  */
 const REFERENCE =
-  /^(?<name>(?:[a-z0-9][a-z0-9.-]*(?::\d+)?\/)?[a-z0-9][a-z0-9._-]*(?:\/[a-z0-9][a-z0-9._-]*)*)(?::(?<tag>[A-Za-z0-9_][A-Za-z0-9_.-]*))?(?<digest>@sha256:[0-9a-f]{64})?$/;
+  /^(?<name>(?:[a-z0-9][a-z0-9.-]*(?::\d+)?\/)?[a-z0-9][a-z0-9._-]*(?:\/[a-z0-9][a-z0-9._-]*)*)(?::(?<tag>(?:[A-Za-z0-9_]|\{\{\}\})(?:[A-Za-z0-9_.-]|\{\{\}\})*))?(?<digest>@sha256:[0-9a-f]{64})?$/;
 
 /**
  * A tag that names a version, at least major.minor, with an optional prefix
@@ -54,20 +55,20 @@ const VERSION = /^(?:[a-z]+-)?v?\d+\.\d+(?:\.\d+)*(?:-[a-z0-9.]+)?$/;
 const BUILT = /^(?:local|ci|baseline|DRILL_[A-Z_]+)$/;
 const EXAMPLE = /(?:^|\.)example\.com\//;
 
-/** Where a line names an image. */
+/** Where a line names an image, each as often as the line does. In a command, what ends a word of the shell ends it. */
 const IMAGE_SITES = [
   // A manifest's or compose file's `image:`, a workflow's `container:` in its string form, an action's `renovate-image:`.
-  /^\s*-?\s*(?:image|container|renovate-image):\s*["']?(?<ref>[^\s"'#]+)/,
-  // An `image=` option (setup-buildx's driver-opts) or `--image=` (kubectl run).
-  /(?:^|\s|-)(?:driver-opts:\s*)?image=(?<ref>[^\s"',]+)/,
+  /^\s*-?\s*(?:image|container|renovate-image):\s*["']?(?<ref>[^\s"'#]+)/g,
+  // An `image=` option (setup-buildx's driver-opts), `--image=` (kubectl run) or a property (`-Dwow-test.mongo.image=`).
+  /(?:^|[\s.-])(?:driver-opts:\s*)?image=["']?(?<ref>[^\s"',;&|)]+)/g,
   // A Docker action by image.
-  /^\s*-?\s*uses:\s*["']?docker:\/\/(?<ref>[^\s"'#]+)/,
+  /^\s*-?\s*uses:\s*["']?docker:\/\/(?<ref>[^\s"'#]+)/g,
   // A variable or a workflow's env key naming an image, in a script, a workflow or a Dockerfile's ARG.
-  /^\s*(?:export\s+|local\s+|ARG\s+)?[A-Za-z_]*IMAGE[A-Za-z_]*[=:]\s*["']?(?<ref>[^\s"'$]+)/,
+  /^\s*(?:export\s+|local\s+|ARG\s+)?[A-Za-z0-9_]*IMAGE[A-Za-z0-9_]*[=:]\s*["']?(?<ref>[^\s"'$;&|)]+)/g,
   // Any variable whose value has a registry path and a tag.
-  /^\s*(?:export\s+|local\s+)?[A-Za-z_][A-Za-z0-9_]*=["']?(?<ref>[a-z0-9][a-z0-9.-]*\/[^\s"'$]*:[^\s"'$]+)/,
+  /^\s*(?:export\s+|local\s+)?[A-Za-z_][A-Za-z0-9_]*=["']?(?<ref>[a-z0-9][a-z0-9.-]*\/[^\s"'$;&|)]*:[^\s"'$;&|)]+)/g,
   // A Terraform local or variable naming a container image (`*_image = "<ref>"`).
-  /^\s*[A-Za-z0-9_]+_image\s*=\s*"(?<ref>[^\s"$]+)"/,
+  /^\s*[A-Za-z0-9_]+_image\s*=\s*"(?<ref>[^\s"$]+)"/g,
 ];
 
 /**
@@ -76,17 +77,18 @@ const IMAGE_SITES = [
  * directive pulls. Each is pulled by the build, image-deploy.yml's beside the registries' credentials.
  */
 const DOCKERFILE_SITES = [
-  /^FROM\s+(?:--platform=\S+\s+)?(?<ref>[^\s$]+)/i,
-  /^ARG\s+[A-Za-z_]*IMAGE[A-Za-z_]*=["']?(?<ref>[^\s"'$]+)/i,
-  /^(?:COPY|ADD)\s.*--from=(?<ref>[^\s$]+)/i,
-  /^RUN\s.*--mount=\S*\bfrom=(?<ref>[^\s,$]+)/i,
-  /^#\s*syntax\s*=\s*(?<ref>\S+)/i,
+  /^\s*FROM\s+(?:--platform=\S+\s+)?(?<ref>[^\s$]+)/gi,
+  /^\s*ARG\s+[A-Za-z0-9_]*IMAGE[A-Za-z0-9_]*=["']?(?<ref>[^\s"'$]+)/gi,
+  /^\s*(?:COPY|ADD)\s.*--from=(?<ref>[^\s$]+)/gi,
+  // One RUN may mount several.
+  /(?<=^\s*RUN\s.*)--mount=\S*\bfrom=(?<ref>[^\s,$]+)/gi,
+  /^\s*#\s*syntax\s*=\s*(?<ref>\S+)/gi,
 ];
 
 /** The image a `docker run`, `docker pull` or `docker create` names inline, its continuation lines joined. */
 const DOCKER_COMMAND = /\bdocker\s+(?:run|pull|create)\b/;
 const INLINE_REFERENCE =
-  /(?:^|\s)(?<ref>(?:[a-z0-9][a-z0-9.-]*\/)*[a-z][a-z0-9._-]*:[A-Za-z0-9_][A-Za-z0-9_.-]*(?:@sha256:[0-9a-f]{64})?)(?=\s|$|')/g;
+  /(?:^|\s)(?<ref>(?:[a-z0-9][a-z0-9.-]*\/)*[a-z][a-z0-9._-]*:(?:[A-Za-z0-9_]|\{\{\}\})(?:[A-Za-z0-9_.-]|\{\{\}\})*(?:@sha256:[0-9a-f]{64})?)(?=\s|$|')/g;
 
 /** Each logical line of a file (shell continuation lines joined), with its first line's number. */
 function logicalLines(text) {
@@ -145,35 +147,35 @@ function kustomizeImages(raw) {
 }
 
 /** Every image reference of a file a registry holds: [{ref, name, tag, digest, line, marked}]. */
-function referencesOf(file) {
-  const raw = readFileSync(`${ROOT}/${file}`, 'utf8').split('\n');
+function referencesOf(file, content = readFileSync(`${ROOT}/${file}`, 'utf8')) {
+  const raw = content.split('\n');
   const found = [];
   const dockerfile = DOCKERFILE.test(file);
   // A Dockerfile's own stages are not images.
   const stages = new Set(
-    raw.flatMap(line => /^FROM\s.*\sAS\s+(\S+)/i.exec(line)?.[1] ?? []),
+    raw.flatMap(line => /^\s*FROM\s.*\sAS\s+(\S+)/i.exec(line)?.[1] ?? []),
   );
   for (const { text: line, number } of logicalLines(raw.join('\n'))) {
-    const directive = dockerfile && /^#\s*syntax\s*=/i.test(line);
-    if (
-      (/^\s*#/.test(line) && !directive) ||
-      line.includes('{{') ||
-      line.includes('${{')
-    ) {
-      continue;
-    }
-    // A default of a shell or compose variable, `${VAR:-<image>}`, is what runs when nothing sets it.
-    const text = line.replace(/\$\{[A-Za-z_][A-Za-z0-9_]*:-([^}]+)\}/g, '$1');
+    const directive = dockerfile && /^\s*#\s*syntax\s*=/i.test(line);
+    if (/^\s*#/.test(line) && !directive) continue;
+    const text = line
+      // What an expression of GitHub, of Helm or of a `--format` gives is not known here: a whole reference is held
+      // where its value stands. A name that stands here, before it or beside it on the line, is known.
+      .replace(/\$?\{\{.*?\}\}/g, '{{}}')
+      // A default of a shell or compose variable, `${VAR:-<image>}`, is what runs when nothing sets it.
+      .replace(/\$\{[A-Za-z_][A-Za-z0-9_]*:-([^}]+)\}/g, '$1');
     const refs = new Set();
     for (const site of dockerfile ? DOCKERFILE_SITES : IMAGE_SITES) {
-      const ref = text.match(site)?.groups.ref;
-      if (ref && !stages.has(ref)) refs.add(ref);
+      for (const match of text.matchAll(site))
+        if (!stages.has(match.groups.ref)) refs.add(match.groups.ref);
     }
     if (!dockerfile && DOCKER_COMMAND.test(text)) {
       for (const match of text.matchAll(INLINE_REFERENCE))
         refs.add(match.groups.ref);
     }
-    for (const ref of refs) found.push({ ref, line: number });
+    // Where the line can only name an image (an `image:`, a `container:`, an `image=`), a bare word is one.
+    const bare = /^\s*-?\s*(?:image|container):|(?:^|[\s.-])image=/.test(text);
+    for (const ref of refs) found.push({ ref, line: number, bare });
   }
   if (/(^|\/)kustomization\.ya?ml$/.test(file)) {
     found.push(
@@ -181,7 +183,7 @@ function referencesOf(file) {
     );
   }
   const references = [];
-  for (const { ref, line, kustomize } of found) {
+  for (const { ref, line, bare, kustomize } of found) {
     const parts = ref.match(REFERENCE)?.groups;
     // The repository's own images (wow-*, on no registry until a release pushes them) are built, not pulled.
     if (
@@ -192,14 +194,13 @@ function referencesOf(file) {
     ) {
       continue;
     }
-    // A bare word with neither tag nor digest is an image only where the line can only name one (a Dockerfile's FROM,
-    // its stages aside, an `image:` or a `container:`).
+    // A bare word with neither tag nor digest is an image only there, and in a Dockerfile, its stages aside.
     if (
       !parts.tag &&
       !parts.digest &&
       !parts.name.includes('/') &&
       !dockerfile &&
-      !/^\s*-?\s*(?:image|container):/.test(raw[line - 1])
+      !bare
     ) {
       continue;
     }
@@ -381,6 +382,7 @@ test('the scan finds the images it holds to the rule', () => {
   for (const file of [
     '.github/workflows/ci.yml',
     '.github/workflows/image-deploy.yml',
+    '.github/workflows/nightly.yml',
     '.github/workflows/renovate.yml',
     '.github/ga-e2e/backends/postgres.yaml',
     'deploy/mongodb/statefulset.yaml',
@@ -396,6 +398,130 @@ test('the scan finds the images it holds to the rule', () => {
       `${file}: no image reference found; the scan no longer reads it`,
     );
   }
+});
+
+test('an image that a -D property names is held to the rule', () => {
+  const found = line =>
+    referencesOf('.github/workflows/probe.yml', line).map(({ ref, digest }) => [
+      ref,
+      digest,
+    ]);
+  for (const [line, ref] of [
+    [
+      '  override: -Dwow-test.postgres.image=postgres:15-alpine',
+      'postgres:15-alpine',
+    ],
+    [
+      '  run: ./gradlew "-Dwow-test.mongo.image=mongo:7.0" --stacktrace',
+      'mongo:7.0',
+    ],
+    // Behind one that is held, on the same line or on the one it goes on with.
+    [
+      '  run: ./gradlew "-Dwow-test.$MODULE.image=${IMAGE%%:*}@${IMAGE##*@}" "-Dwow-test.kafka.image=confluentinc/cp-kafka:7.4.0"',
+      'confluentinc/cp-kafka:7.4.0',
+    ],
+    [
+      '  ./gradlew "-Dwow-test.$MODULE.image=${IMAGE%%:*}@${IMAGE##*@}" \\\n    -Dwow-test.kafka.image=confluentinc/cp-kafka:7.4.0',
+      'confluentinc/cp-kafka:7.4.0',
+    ],
+    // Beside an expression.
+    [
+      '  run: ./gradlew ":${{ matrix.module }}:integrationTest" -Dwow-test.postgres.image=postgres:15-alpine',
+      'postgres:15-alpine',
+    ],
+    [
+      "  run: docker run ${{ format('{0}', matrix.flags) }} postgres:15-alpine",
+      'postgres:15-alpine',
+    ],
+    [
+      '  run: docker run --format "{{.Names}}" postgres:15-alpine',
+      'postgres:15-alpine',
+    ],
+    // With neither tag nor digest, also on the line that a command goes on with.
+    ['  run: ./gradlew -Dwow-test.mongo.image=mongo', 'mongo'],
+    ['  ./gradlew --stacktrace \\\n    -Dwow-test.mongo.image=mongo', 'mongo'],
+    // Up to where the shell ends the word.
+    ...['; echo done', '&& echo done', '|cat', ')'].map(end => [
+      `  run: ./gradlew -Dwow-test.mongo.image=mongo:7.0${end}`,
+      'mongo:7.0',
+    ]),
+    ['  MONGO_IMAGE=mongo:7.0; echo done', 'mongo:7.0'],
+    ['  NODE_24_IMAGE: node:24.23.0', 'node:24.23.0'],
+    // An expression that makes the tag, or a part of it, brings no digest.
+    ['  image: postgres:${{ matrix.version }}-alpine', 'postgres:{{}}-alpine'],
+    ['  image: "postgres:{{ .Values.tag }}"', 'postgres:{{}}'],
+    ['  MONGO_IMAGE: mongo:${{ matrix.version }}', 'mongo:{{}}'],
+    [
+      '  run: ./gradlew -Dwow-test.mongo.image=mongo:7.${{ matrix.minor }}',
+      'mongo:7.{{}}',
+    ],
+    ['  run: docker run postgres:15.${{ matrix.patch }}', 'postgres:15.{{}}'],
+  ])
+    assert.deepEqual(found(line), [[ref, undefined]], line);
+  // What an expression names as a whole is held where its value stands.
+  for (const line of [
+    '  image: ${{ matrix.image }}',
+    '  image: "{{ .Values.image }}:{{ .Values.tag }}"',
+    '  run: ./gradlew -Dwow-test.mongo.image=${{ matrix.image }}',
+  ])
+    assert.deepEqual(found(line), [], line);
+  // Each of two, not the first alone.
+  assert.deepEqual(
+    found(
+      '  run: ./gradlew -Dwow-test.mongo.image=mongo:7.0 -Dwow-test.postgres.image=postgres:15-alpine',
+    ),
+    [
+      ['mongo:7.0', undefined],
+      ['postgres:15-alpine', undefined],
+    ],
+  );
+  // Held where the matrix names it.
+  assert.deepEqual(
+    found(
+      '  run: ./gradlew "-Dwow-test.$MODULE.image=${IMAGE%%:*}@${IMAGE##*@}"',
+    ),
+    [],
+  );
+});
+
+test('each image that one RUN of a Dockerfile mounts is held to the rule', () => {
+  const dockerfile = [
+    `FROM busybox:1.38.0@sha256:${'a'.repeat(64)} AS build`,
+    'RUN --mount=type=bind,from=alpine:3.22,target=/a \\',
+    '  --mount=type=bind,from=build,target=/b \\',
+    '  --mount=type=bind,from=debian:13.1,target=/c true',
+  ].join('\n');
+  assert.deepEqual(
+    referencesOf('Dockerfile', dockerfile)
+      .filter(({ digest }) => !digest)
+      .map(({ ref }) => ref),
+    ['alpine:3.22', 'debian:13.1'],
+  );
+});
+
+test('an indented instruction of a Dockerfile is held to the rule', () => {
+  const dockerfile = [
+    '  # syntax=docker/dockerfile:1.7',
+    '  ARG JDK_25_IMAGE=dragonwell:25-ubuntu',
+    '  FROM alpine:3.22 AS build',
+    '  FROM build',
+    '  COPY --from=busybox:1.38.0 /a /b',
+    '  COPY --from=build /a /b',
+    '  RUN --mount=type=bind,from=debian:13.1,target=/c true',
+  ].join('\n');
+  assert.deepEqual(
+    referencesOf('Dockerfile', dockerfile).map(({ ref, digest }) => [
+      ref,
+      digest,
+    ]),
+    [
+      ['docker/dockerfile:1.7', undefined],
+      ['dragonwell:25-ubuntu', undefined],
+      ['alpine:3.22', undefined],
+      ['busybox:1.38.0', undefined],
+      ['debian:13.1', undefined],
+    ],
+  );
 });
 
 test('every image a workflow job pulls is named by digest', () => {

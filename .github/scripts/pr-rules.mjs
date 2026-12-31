@@ -16,6 +16,7 @@ import {
   unsaidLimits,
 } from './pr-guards.mjs';
 import {
+  CHARTS,
   compareVersions,
   parseVersion,
   readProjectVersion,
@@ -74,12 +75,211 @@ export const PATHS = {
 
 /**
  * What nobody has to read: tests and stories beside their source, generated
- * code, documents (an API report is none, nor what stands above the rules), and two
- * files that hold little but the number a release writes. It writes each nested package.json too: no list
- * has those, and what one takes in shows in pnpm-lock.yaml.
+ * code, and documents (an API report is none, nor what stands above the rules).
  */
 const SKIPPED =
-  /\.(test|stories)\.tsx?$|\/generated\/|(?<!\.api|\/constitution|\/principles|\/exceptions)\.md$|^gradle\.properties$|\/Chart\.yaml$/;
+  /\.(test|stories)\.tsx?$|\/generated\/|(?<!\.api|\/constitution|\/principles|\/exceptions)\.md$/;
+
+/** One fixed version: a range such as `1.+` or `1.x` takes what comes later. */
+const VERSION = String.raw`v?\d+(?:\.\d+)*(?:-[A-Za-z0-9]+(?:[.-][A-Za-z0-9]+)*)?(?:\+[A-Za-z0-9]+(?:[.-][A-Za-z0-9]+)*)?`;
+/**
+ * One of three parts, for what npm or an action reads: to them `24` and `3.10`
+ * are ranges too.
+ */
+const SEMVER = String.raw`\d+\.\d+\.\d+(?:-[A-Za-z0-9]+(?:[.-][A-Za-z0-9]+)*)?(?:\+[A-Za-z0-9]+(?:[.-][A-Za-z0-9]+)*)?`;
+/**
+ * What a `~>` of Terraform moves to: `~> 6.50` takes every later minor and
+ * `~> 6.50.0` patches alone, so each keeps its number of parts.
+ */
+const PESSIMISTIC = [String.raw`\d+\.\d+`, SEMVER];
+const SHA256 = '[0-9a-f]{64}';
+/** An image's name, up to its tag. */
+const NAME = String.raw`[\w./:-]+:`;
+/** A step or a job of a workflow, up to the version of the action it runs. */
+const USES = String.raw`\s+(?:- )?uses: [\w.-]+(?:/[\w.-]+)+@`;
+
+/** A line with a version, digest or commit. What it captures has to stay. */
+const pin = (before, moves, after = '') =>
+  new RegExp(`^(${before})(?:${moves})(${after})$`);
+/** One with an image by tag and digest. Its name and variant (`-alpine`) stay. */
+const image = (before, after = '') =>
+  new RegExp(
+    String.raw`^(${before}(?:[a-z]+-)?)v?\d+(?:\.\d+)*((?:-[a-z][\w.-]*)?)@sha256:${SHA256}(${after})$`,
+  );
+
+/**
+ * The lines `pnpm set-version` writes (project-version.mjs). It writes each
+ * nested package.json too: no list has those, and what one takes in shows in
+ * pnpm-lock.yaml.
+ */
+const RELEASED = [
+  [/^gradle\.properties$/, [pin('version=', VERSION)]],
+  ...CHARTS.map(chart => [
+    new RegExp(`^${chart.replaceAll('.', String.raw`\.`)}$`),
+    [pin('(?:version|appVersion): ', VERSION)],
+  ]),
+];
+
+/**
+ * The lines Renovate moves: a file, its pins, and what may come or go alone
+ * beside one of these pins that moves.
+ */
+const PINS = [
+  [
+    /^\.github\/workflows\/[^/]+\.yml$/,
+    [
+      // Two patterns, so that a commit never becomes a tag. A tag such as `v7`
+      // moves with each release, so one has all three parts.
+      pin(USES, `[0-9a-f]{40} # ${VERSION}`),
+      pin(USES, `v?${SEMVER}`),
+      pin(String.raw`\s+(?:node|python)-version: ['"]?`, SEMVER, `['"]?`),
+      // Helm and kind name their releases with a `v`, which has to stay.
+      pin(String.raw`\s+version: ['"]?v?`, SEMVER, `['"]?`),
+      pin(String.raw`\s+[A-Z0-9_]+_VERSION: ['"]?`, SEMVER, `['"]?`),
+      image(
+        String.raw`\s+(?:renovate-image: |driver-opts: image=|[A-Z0-9_]+_IMAGE: )${NAME}`,
+      ),
+    ],
+  ],
+  [
+    // A lockfile holds no pin, whatever one of its lines looks like.
+    /^(?!pnpm-lock\.yaml$).+\.ya?ml$/,
+    [
+      image(String.raw`\s+(?:- )?image: ${NAME}`),
+      image(String.raw`\s+newTag: `),
+    ],
+  ],
+  [
+    /(^|\/)Dockerfile$/,
+    [
+      image(
+        String.raw`FROM (?:--platform=\S+ )?${NAME}`,
+        String.raw`(?: AS [\w-]+)?`,
+      ),
+      image(`ARG [A-Z_]*IMAGE=${NAME}`),
+    ],
+  ],
+  [
+    /\.(sh|env)$/,
+    [
+      pin('[A-Z0-9_]+_VERSION="?(?:[a-z]+-)?', VERSION, '"?'),
+      pin('[A-Z0-9_]+_SHA256="?', SHA256, '"?'),
+      image(`[A-Z0-9_]*IMAGE=${NAME}`),
+    ],
+  ],
+  [
+    /^\.github\/gcp-ci\/.+\.tf$/,
+    [
+      pin(String.raw`\s+(?:required_)?version\s+= ">= `, VERSION, '"'),
+      ...PESSIMISTIC.map(parts =>
+        pin(String.raw`\s+(?:required_)?version\s+= "~> `, parts, '"'),
+      ),
+      pin(String.raw`\s+temurin\d+_version\s+= "jdk-`, VERSION, '"'),
+      pin(String.raw`\s+\w+_sha256\s+= "`, SHA256, '"'),
+      image(String.raw`\s+\w+_image\s+= "${NAME}`, '"'),
+    ],
+  ],
+  [
+    /^\.github\/gcp-ci\/.+\/\.terraform\.lock\.hcl$/,
+    [
+      pin('  version     = "', VERSION, '"'),
+      ...PESSIMISTIC.map(parts => pin('  constraints = "~> ', parts, '"')),
+    ],
+    // One hash for each platform a provider is built for.
+    /^ {4}"(h1:[\w+/]{43}=|zh:[0-9a-f]{64})",$/,
+  ],
+  [
+    /^gradle\/libs\.versions\.toml$/,
+    [pin(String.raw`[\w.-]+ = "`, VERSION, '"')],
+  ],
+  [
+    /^gradle\/wrapper\/gradle-wrapper\.properties$/,
+    [
+      pin('distributionSha256Sum=', SHA256),
+      pin(
+        String.raw`distributionUrl=https\\://services\.gradle\.org/distributions/gradle-`,
+        VERSION,
+        String.raw`-(?:bin|all)\.zip`,
+      ),
+    ],
+  ],
+  // Two spaces: the `peers` catalog, indented by four, is a published contract.
+  [
+    /^pnpm-workspace\.yaml$/,
+    [pin(String.raw`  (?:'[^']+'|[\w@/.-]+): '?[~^]?`, SEMVER, `'?`)],
+  ],
+  [
+    /^package\.json$/,
+    [
+      pin('  "packageManager": "pnpm@', SEMVER, '",?'),
+      // Four spaces: a dependency. Its name stays, and so does its `^`.
+      pin(String.raw`    "(?:@[\w.-]+/)?[\w.-]+": "[~^]?`, SEMVER, '",?'),
+    ],
+  ],
+];
+
+/**
+ * Whether a change of a file moves the versions, digests and commits that
+ * `places` names, each on its own line, and does nothing else. A patch that
+ * GitHub leaves out or cuts off does not tell, so such a file is read, and so
+ * is a new, a renamed and a removed one.
+ */
+function onlyVersions(
+  places,
+  { filename, status, patch = '', additions, deletions },
+) {
+  const rows = places.filter(([path]) => path.test(filename));
+  const pins = rows.flatMap(([, lines]) => lines);
+  /** What of a line has to stay; undefined when it holds no pin. */
+  const kept = line => {
+    const n = pins.findIndex(pattern => pattern.test(line));
+    return n < 0 ? undefined : [n, ...pins[n].exec(line).slice(1)].join('\0');
+  };
+  const count = [0, 0];
+  // Of each hunk: how many lines go and come that may do so alone, and the other
+  // removed and added lines of each place, unchanged ones between them. A brace
+  // ends it as well, since two providers that move together share a hunk.
+  const hunks = [];
+  const next = () => hunks.push({ alone: [0, 0], blocks: [[[], []]] });
+  next();
+  for (const line of patch.split('\n')) {
+    if (line[0] === '\\') continue; // "\ No newline at end of file"
+    const sign = ['-', '+'].indexOf(line[0]);
+    if (sign < 0) {
+      if (/^(?:@@| \})/.test(line)) next();
+      else hunks.at(-1).blocks.push([[], []]);
+      continue;
+    }
+    count[sign]++;
+    const text = line.slice(1);
+    const { alone, blocks } = hunks.at(-1);
+    if (rows.some(([, , pattern]) => pattern?.test(text))) alone[sign]++;
+    else blocks.at(-1)[sign].push(text);
+  }
+  return (
+    status === 'modified' &&
+    additions + deletions > 0 &&
+    count[0] === deletions &&
+    count[1] === additions &&
+    hunks.every(({ alone: [gone, come], blocks }) => {
+      const moved = blocks.some(([was, now]) =>
+        was.some((line, n) => line !== now[n]),
+      );
+      return (
+        // What stands alone comes with a pin that moves, and never only goes.
+        (gone + come === 0 || (moved && (gone === 0 || come > 0))) &&
+        blocks.every(
+          ([was, now]) =>
+            was.length === now.length &&
+            was.every((line, n) => {
+              const same = kept(line);
+              return same !== undefined && same === kept(now[n]);
+            }),
+        )
+      );
+    })
+  );
+}
 
 /** The reasons that lower a level, in the words a refusal prints. */
 export const LOWERED = ['only a move', 'only a rename', 'only comments'];
@@ -98,13 +298,11 @@ export function review({ files, body, bot }, version) {
         path => !SKIPPED.test(path) && patterns.some(p => p.test(path)),
       ),
     );
-  // A dependency bot is exempt for what it updates. Only the name of its branch
-  // tells it, so the code and the limits it changes are read as anyone's.
-  const byHand =
-    /\.(kt|[cm]?[jt]sx?)$|^(codecov\.yml$|config\/)|(ratchet|budget)\.json$/;
-  const judged = bot
-    ? files.filter(({ filename }) => byHand.test(filename))
-    : files;
+  // A release is exempt for the version it writes, and a dependency bot for the
+  // pins it moves. Only the name of its branch tells a bot, so whatever else
+  // that branch changes is read as anyone's.
+  const places = bot ? [...RELEASED, ...PINS] : RELEASED;
+  const judged = files.filter(file => !onlyVersions(places, file));
   const main = matching([MAIN], judged);
   const lines = main.reduce((sum, f) => sum + f.additions + f.deletions, 0);
   const grown = main.reduce((sum, f) => sum + f.additions - f.deletions, 0);
@@ -209,10 +407,19 @@ export function review({ files, body, bot }, version) {
   return { level, lines, grown, verdict, message, findings, commit };
 }
 
-/** Whether a change of this file is for somebody else to read, and so to read again. */
-const isRead = ({ filename }) =>
-  !SKIPPED.test(filename) &&
-  [MAIN, ...PATHS.publishing, ...PATHS.ci].some(path => path.test(filename));
+/**
+ * Whether a change of this file is for somebody else to read, and so to read
+ * again. One that leaves a guarded directory is, by its old name.
+ */
+const isRead = file =>
+  !onlyVersions(RELEASED, file) &&
+  [file.filename, file.previous_filename]
+    .filter(Boolean)
+    .some(
+      name =>
+        !SKIPPED.test(name) &&
+        [MAIN, ...PATHS.publishing, ...PATHS.ci].some(path => path.test(name)),
+    );
 
 /** KiB a rule file or a design page may have; the first that matches counts. */
 const LIMITS = [
@@ -389,11 +596,21 @@ function main() {
       /** The lines that are not as they were `at` a commit; undefined when GitHub does not know it. */
       const unreadSince = at => {
         try {
-          return unreadLines(
-            files.filter(isRead),
-            // GitHub gives the first 300 files: one it leaves out counts as not read.
-            compare(base.ref, at).files.filter(isRead),
+          const now = files.filter(isRead);
+          const from = new Map(
+            now.map(file => [file.filename, file.previous_filename ?? '']),
           );
+          // GitHub gives the first 300 files: one it leaves out counts as not
+          // read. So does one that has come from another file since, however
+          // alike the two are.
+          const then = compare(base.ref, at)
+            .files.filter(isRead)
+            .filter(
+              ({ filename, previous_filename }) =>
+                !from.has(filename) ||
+                from.get(filename) === (previous_filename ?? ''),
+            );
+          return unreadLines(now, then);
         } catch (error) {
           if (/HTTP 4(04|22)/.test(error.stderr ?? '')) return undefined;
           throw error;
