@@ -28,6 +28,10 @@ import me.ahoo.wow.spi.log.EventStreamRecord
 import me.ahoo.wow.spi.log.LogPosition
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
+import org.junit.jupiter.params.ParameterizedTest
+import org.junit.jupiter.params.provider.Arguments
+import org.junit.jupiter.params.provider.MethodSource
+import org.junit.jupiter.params.provider.ValueSource
 
 internal class InstanceAppendsTest : EventStreamImporterFixtures() {
     @Test
@@ -48,6 +52,120 @@ internal class InstanceAppendsTest : EventStreamImporterFixtures() {
             it.imported.assert().isEqualTo(0)
             it.skipped.assert().isEqualTo(2)
         }
+    }
+
+    @Test
+    fun `a chained request id collision where the first rewrite is also taken still imports and reruns idempotently`(): Unit =
+        runTest {
+            val base = NineXExample.stream("order-stream-v1.json")
+            val third = copyOf(base, "order-c").copy(id = "s3", requestId = "shared-req")
+            val first = copyOf(base, "order-a").copy(id = "s1", requestId = "shared-req")
+            val second = copyOf(base, "order-b").copy(id = "s2", requestId = "shared-req#s3")
+            val source = InMemoryNineXEventSource(listOf(first, second, third))
+            importer(source, ImportOptions(pageSize = 1, concurrency = 1, readParallelism = 1)).importAll(order).also {
+                it.imported.assert().isEqualTo(3)
+                it.rewritten.assert().isEqualTo(1)
+            }
+            val importedReqIds = listOf("order-a", "order-b", "order-c").map { id ->
+                log.read(NineXExample.orderModel.type.ref("(0)", id)).toList().single().requestId
+            }
+            importedReqIds.assert().containsExactly("shared-req", "shared-req#s3", "shared-req#s3#2")
+            importer(
+                source,
+                ImportOptions(pageSize = 1, concurrency = 1, readParallelism = 1, restart = true),
+            ).importAll(order).also {
+                it.imported.assert().isEqualTo(0)
+                it.skipped.assert().isEqualTo(3)
+            }
+        }
+
+    /** The request ids the log holds of [source]'s first streams, by 9.x stream id. */
+    private suspend fun requestIds(source: InMemoryNineXEventSource): Map<String, String> =
+        source.aggregateIds(order, null, Int.MAX_VALUE).associate { id ->
+            val stream = source.streams(order, id, 1, 1).single()
+            stream.id to log.read(NineXExample.orderModel.type.ref(id.tenantId, id.id)).toList().single().requestId
+        }
+
+    /** A store of the streams [ids], each another instance's first and with its request id of [REQUESTS], read in turn. */
+    private fun colliding(ids: List<String>): InMemoryNineXEventSource {
+        val first = NineXExample.stream("order-stream-v1.json")
+        return InMemoryNineXEventSource(
+            ids.mapIndexed { at, id -> copyOf(first, "order-$at").copy(id = id, requestId = REQUESTS.getValue(id)) },
+        )
+    }
+
+    @ParameterizedTest(name = "{0}")
+    @MethodSource("commitOrders")
+    fun `a run again finds each colliding stream under its request id, whichever the log took first`(
+        ids: List<String>,
+        expected: Map<String, String>,
+    ): Unit = runTest {
+        val source = colliding(ids)
+        importer(source, ONE_BY_ONE).importAll(order).also {
+            it.imported.assert().isEqualTo(ids.size.toLong())
+            it.rewritten.assert().isEqualTo(expected.count { (id, held) -> held != REQUESTS[id] }.toLong())
+        }
+        requestIds(source).assert().isEqualTo(expected)
+        importer(source, ONE_BY_ONE.copy(restart = true)).importAll(order).also {
+            it.imported.assert().isEqualTo(0)
+            it.skipped.assert().isEqualTo(ids.size.toLong())
+        }
+        requestIds(source).assert().isEqualTo(expected)
+    }
+
+    @ParameterizedTest(name = "{0} at once")
+    @ValueSource(ints = [1, 8])
+    fun `colliding streams of one page are each imported once, in one group or a group each`(concurrency: Int): Unit =
+        runTest {
+            val source = colliding(listOf("s1", "s2", "s3"))
+            val options = ImportOptions(concurrency = concurrency, readParallelism = 1)
+            importer(source, options).importAll(order).imported.assert().isEqualTo(3)
+            // The groups race for the ids when there are several: which stream keeps its own is not told.
+            val held = requestIds(source)
+            held.values.assert().doesNotHaveDuplicates()
+            held.forEach { (id, requestId) -> requestId.assert().startsWith(REQUESTS.getValue(id)) }
+            importer(source, options.copy(restart = true)).importAll(order).also {
+                it.imported.assert().isEqualTo(0)
+                it.skipped.assert().isEqualTo(3)
+            }
+            requestIds(source).assert().isEqualTo(held)
+        }
+
+    @Test
+    fun `another command at the version under a rewritten request id stops the import`(): Unit = runTest {
+        val first = NineXExample.stream("order-stream-v1.json")
+        val converter = StreamConverter(NineXExample.plan)
+        val colliding = copyOf(first, "order-b").copy(id = "s3", requestId = "r")
+        log.append(converter.convert(copyOf(first, "order-a").copy(requestId = "r")))
+        log.append(converter.convert(colliding).copyWith(commandId = "v10-command", requestId = "r#s3"))
+        assertThrows<MigrationException> {
+            importer(InMemoryNineXEventSource(listOf(colliding))).importAll(order)
+        }.message.assert().contains("is command v10-command, not the 9.x stream s3's ${colliding.commandId}")
+            .contains("V10 has been written to")
+        log.read(NineXExample.orderModel.type.ref("(0)", "order-b")).toList().single().commandId.assert()
+            .isEqualTo("v10-command")
+    }
+
+    @Test
+    fun `a rewritten append that committed, its outcome unknown, is found and not written twice`(): Unit = runTest {
+        val source = colliding(listOf("s1", "s3"))
+        var lost = 0
+        val losing = object : EventLog by log {
+            override suspend fun append(stream: EventStreamRecord, transport: ByteArray?): AppendOutcome {
+                val outcome = log.append(stream, transport)
+                return if (stream.requestId == "r#s3" && lost++ == 0) {
+                    AppendOutcome.Unknown(IllegalStateException("timeout"))
+                } else {
+                    outcome
+                }
+            }
+        }
+        importer(source, ONE_BY_ONE, losing).importAll(order).also {
+            it.imported.assert().isEqualTo(1)
+            it.skipped.assert().isEqualTo(1)
+        }
+        lost.assert().describedAs("the append, and the one that found it").isEqualTo(2)
+        requestIds(source).assert().isEqualTo(mapOf("s1" to "r", "s3" to "r#s3"))
     }
 
     @Test
@@ -226,7 +344,11 @@ internal class InstanceAppendsTest : EventStreamImporterFixtures() {
         appendsOneByOne(taken)
         assertThrows<MigrationException> {
             importer(InMemoryNineXEventSource(listOf(first)), target = taken).importAll(order)
-        }
+        }.message.assert().isEqualTo(
+            // The log answers with a stream of the first request id for the rewritten one too: it would do so for ever.
+            "9.x stream ${first.id}: the request id ${first.requestId}#${first.id} is committed for " +
+                "${record.ref.copy(id = "someone-else")} v1.",
+        )
     }
 
     @Test
@@ -294,5 +416,31 @@ internal class InstanceAppendsTest : EventStreamImporterFixtures() {
         coEvery { log.appendAll(any()) } coAnswers {
             firstArg<List<Append>>().map { log.append(it.stream, it.transport) }
         }
+    }
+
+    private companion object {
+        val ONE_BY_ONE = ImportOptions(pageSize = 1, concurrency = 1, readParallelism = 1)
+
+        /**
+         * The request ids 9.x recorded of the colliding streams, each of another instance: `s1` and `s3` share one, `s2`
+         * has the one `s3` is rewritten to, and `s4` the one after it.
+         */
+        val REQUESTS = mapOf("s1" to "r", "s2" to "r#s3", "s3" to "r", "s4" to "r#s3#2")
+
+        /** The streams in the order the log takes them, and the request id each is then held under. */
+        @JvmStatic
+        fun commitOrders(): List<Arguments> = listOf(
+            Arguments.of(listOf("s1", "s2", "s3"), mapOf("s1" to "r", "s2" to "r#s3", "s3" to "r#s3#2")),
+            Arguments.of(listOf("s1", "s3", "s2"), mapOf("s1" to "r", "s3" to "r#s3", "s2" to "r#s3#s2")),
+            Arguments.of(listOf("s2", "s1", "s3"), mapOf("s2" to "r#s3", "s1" to "r", "s3" to "r#s3#2")),
+            Arguments.of(listOf("s2", "s3", "s1"), mapOf("s2" to "r#s3", "s3" to "r", "s1" to "r#s1")),
+            Arguments.of(listOf("s3", "s1", "s2"), mapOf("s3" to "r", "s1" to "r#s1", "s2" to "r#s3")),
+            Arguments.of(listOf("s3", "s2", "s1"), mapOf("s3" to "r", "s2" to "r#s3", "s1" to "r#s1")),
+            // Both rewrites of s3 are taken.
+            Arguments.of(
+                listOf("s1", "s2", "s4", "s3"),
+                mapOf("s1" to "r", "s2" to "r#s3", "s4" to "r#s3#2", "s3" to "r#s3#3"),
+            ),
+        )
     }
 }

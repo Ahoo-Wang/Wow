@@ -192,6 +192,22 @@ class StateComparisonTest {
     }
 
     @Test
+    fun `excluding the empty id leaves the instance whose id is its name compared`() = runTest {
+        imported()
+        val named = listOf("", RefusedIds.EMPTY).map { id ->
+            changed("order-snapshot.json") { it.put("aggregateId", id) }
+        }
+        comparison(NineXExample.snapshots() + named, NineXExample.planExcluding(RefusedIds.EMPTY)).compare(order).also {
+            it.snapshots.assert().isEqualTo(3)
+            it.compared.assert().isEqualTo(2)
+            it.differing.assert().isEqualTo(1)
+        }
+        // The log holds nothing of it, which only an instance that is compared shows.
+        printed.single { it.startsWith("DIFFERS") }.assert()
+            .startsWith("DIFFERS example-service.order (0)/(empty) v4: \$version: 9.x 4, V10 (none)")
+    }
+
+    @Test
     fun `a version the V10 log does not hold is a difference`() = runTest {
         imported()
         val ahead = changed("order-snapshot.json") { it.put("version", 5) }

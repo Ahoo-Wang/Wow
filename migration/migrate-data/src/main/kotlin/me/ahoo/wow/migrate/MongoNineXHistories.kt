@@ -31,7 +31,7 @@ import org.bson.conversions.Bson
  * The instances of a 9.x event stream [collection] whose streams are not every version from 1 to their last, as a V10
  * log holds them ([NineXInventory.broken]). The store counts the versions of every instance, as no index of 9.x tells
  * a broken history apart; the streams of those it finds are then read in order, [idsPerRead] ids at a time, to name
- * where each breaks ([NineXHistory]).
+ * where each breaks ([NineXHistory]). It also finds the tenants of the streams at given versions ([tenantsAt]).
  */
 internal class MongoNineXHistories(
     private val collection: MongoCollection<Document>,
@@ -58,6 +58,36 @@ internal class MongoNineXHistories(
         }
         return breaks.groupBy({ it.first.first }) { (instance, at) -> instance.second to at }
             .mapValues { (_, instances) -> instances.toMap() }
+    }
+
+    /**
+     * The tenants of [context]'s streams at each of [keys], each as the walk reads it ([tenant]); a key no stream is at is
+     * left out. It names [idsPerRead] keys in a read, by the fields of 9.x's `(aggregateId, version)` index, and reads no
+     * body. MongoDB matches a version by its value, one stored as a double too, and a list by any of its elements, which is
+     * no version.
+     */
+    fun tenantsAt(context: String, keys: Collection<NineXStreamKey>): Map<NineXStreamKey, Set<String>> {
+        val tenants = HashMap<NineXStreamKey, MutableSet<String>>()
+        keys.distinct().chunked(idsPerRead).forEach { read ->
+            val streams = Filters.and(
+                Filters.eq(CONTEXT_NAME, context),
+                Filters.or(
+                    read.map { Filters.and(Filters.eq(AGGREGATE_ID, it.aggregateId), Filters.eq(VERSION, it.version)) },
+                ),
+                Filters.not(Filters.type(VERSION, "array")),
+            )
+            collection.find(streams)
+                .projection(Projections.include(AGGREGATE_ID, VERSION, TENANT_ID))
+                .cursor()
+                .use { cursor ->
+                    while (cursor.hasNext()) {
+                        val doc = cursor.next()
+                        val key = NineXStreamKey(doc.getString(AGGREGATE_ID), (doc[VERSION] as Number).toInt())
+                        tenants.getOrPut(key) { HashSet() } += doc.tenant()
+                    }
+                }
+        }
+        return tenants
     }
 
     /** Adds [stream]; a version of a type 9.x writes no number or text in is named by that type. */
@@ -107,7 +137,7 @@ internal class MongoNineXHistories(
             NineXAggregateId(fields.getString(AGGREGATE_ID), fields.getString(TENANT_ID))
 
     private companion object {
-        /** The ids one read names, so that its filter stays small. */
+        /** The ids, or the keys of streams, one read names, so that its filter stays small. */
         const val IDS_PER_READ = 1000
 
         /** The streams whose histories are read: of an id that is a text, which no index is asked for, and a tenant. */

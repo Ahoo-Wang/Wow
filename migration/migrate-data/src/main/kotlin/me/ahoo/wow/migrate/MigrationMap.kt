@@ -160,7 +160,8 @@ internal data class MigrationMap(
  *
  * With [stream], it leaves out the streams of one instance of [aggregate] alone, named by its 9.x aggregate id in
  * every tenant: an instance V10 cannot take, such as one whose id it refuses ([RefusedIds]), a 9.x data defect. The
- * empty id is named [RefusedIds.EMPTY], as the check's problem prints it.
+ * empty id is named [RefusedIds.EMPTY], and an id that is that very text by a `\` before it ([RefusedIds.nameOf]), as the
+ * check's problem prints each.
  */
 internal data class Exclusion(
     val aggregate: String? = null,

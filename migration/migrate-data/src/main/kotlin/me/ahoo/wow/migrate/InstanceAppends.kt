@@ -33,8 +33,9 @@ import java.util.concurrent.ConcurrentHashMap
  * (step 3), and nothing is written twice:
  * - the request is already committed for the same instance and version: the stream is there, skipped;
  * - the request is committed for another instance of the type: 9.x keys requests by instance, V10 by tenant within the
- *   type, so the stream is imported under the request id `<requestId>#<9.x stream id>`, which is the
- *   same on every run;
+ *   type, so the stream is imported under the request id `<requestId>#<9.x stream id>`, or, where a stream holds that
+ *   one too, under the first of `<requestId>#<9.x stream id>#2`, `#3` and so on that none holds. A run again over the
+ *   same log meets the same ones taken, and so finds the stream under the id it has there;
  * - the version is taken: the log's stream at its version must be the 9.x stream there, by command id, and the
  *   instance resumes after it; a different stream means V10 has been written beyond 9.x, and the import stops;
  * - the log is behind (the tail met a stream whose predecessors it has not read yet): the missing streams are read
@@ -223,6 +224,7 @@ internal class InstanceAppends(
     ): Appended {
         val log = logOf(record.ref.type.context)
         var attempt = record
+        var rewrites = 0
         var unknowns = 0
         while (true) {
             when (val outcome = log.append(attempt)) {
@@ -238,7 +240,7 @@ internal class InstanceAppends(
                 }
 
                 is AppendOutcome.AlreadyCommitted ->
-                    attempt = rewritten(record, attempt, outcome.existing, stream) ?: run {
+                    attempt = rewritten(record, attempt, outcome.existing, stream, ++rewrites) ?: run {
                         stats.skipped.incrementAndGet()
                         return Appended.Held
                     }
@@ -282,13 +284,16 @@ internal class InstanceAppends(
 
     /**
      * The log holds [attempt]'s request id, for [existing]: null when that is [attempt]'s version of its instance, by
-     * the same command, so the stream is already imported; else the attempt under a request id of its own, once.
+     * the same command, so the stream is already imported; else [record] under a request id of its own, the [rewrites]th
+     * it tries. Each one tried is another stream's of the log, so one of them is free in the end, unless the log answers
+     * with a stream that does not hold the id it was asked for, which stops the import.
      */
     private fun rewritten(
         record: EventStreamRecord,
         attempt: EventStreamRecord,
         existing: EventStreamRecord,
         stream: NineXStream,
+        rewrites: Int,
     ): EventStreamRecord? {
         if (existing.ref == attempt.ref && existing.version == attempt.version) {
             // The request id is a retry key, not the stream's identity: the version is this 9.x stream's only when its
@@ -302,13 +307,14 @@ internal class InstanceAppends(
             }
             return null
         }
-        if (attempt !== record) {
+        if (existing.requestId != attempt.requestId) {
             throw MigrationException(
                 "9.x stream ${stream.id}: the request id ${attempt.requestId} is committed for ${existing.ref} " +
                     "v${existing.version}.",
             )
         }
-        return record.copyWith(requestId = "${record.requestId}#${stream.id}")
+        val own = "${record.requestId}#${stream.id}"
+        return record.copyWith(requestId = if (rewrites == 1) own else "$own#$rewrites")
     }
 
     /**

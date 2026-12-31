@@ -227,9 +227,35 @@ class MigrationMapTest {
         Exclusion(aggregate = "s.order", reason = "All of it").excludedStream().assert().isNull()
         val plan = MigrationPlan(map, NineXExample.manifest)
         plan.excludes(NineXAggregate("s", "order"), "").assert().isTrue()
+        plan.excludes(NineXAggregate("s", "order"), RefusedIds.EMPTY).assert().isFalse()
+        plan.exclusionOf(NineXAggregate("s", "order"), RefusedIds.EMPTY).assert().isNull()
+        plan.excludedIds(NineXAggregate("s", "order")).assert().containsExactly("", " ")
         plan.excludes(NineXAggregate("s", "order"), " ").assert().isTrue()
         plan.excludes(NineXAggregate("s", "order"), "o-1").assert().isFalse()
         plan.excludes(NineXAggregate("s", "cart"), "").assert().isFalse()
+    }
+
+    @Test
+    fun `format 1 excludes the instance whose id is the empty one's name by that name escaped`() {
+        val order = NineXAggregate("s", "order")
+        val literal = """{"aggregate":"s.order","stream":"\\(empty)","reason":"No tenant"}"""
+        fun plan(excluded: String) =
+            MigrationPlan(
+                MigrationMap.read("""{"format":1,"aggregates":[],"excluded":[$excluded]}"""),
+                NineXExample.manifest
+            )
+        plan(literal).also {
+            it.excludes(order, RefusedIds.EMPTY).assert().isTrue()
+            it.excludes(order, "").assert().isFalse()
+            it.excludes(order, "\\(empty)").assert().isFalse()
+            it.excludedIds(order).assert().containsExactly(RefusedIds.EMPTY)
+        }
+        // Beside the empty id, neither is the other twice.
+        plan("""$literal,{"aggregate":"s.order","stream":"(empty)","reason":"No id"}""").also {
+            it.exclusionOf(order, RefusedIds.EMPTY)!!.reason.assert().isEqualTo("No tenant")
+            it.exclusionOf(order, "")!!.reason.assert().isEqualTo("No id")
+            it.excludedIds(order).assert().containsExactly("", RefusedIds.EMPTY)
+        }
     }
 
     @Test

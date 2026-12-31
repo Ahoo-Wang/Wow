@@ -479,6 +479,18 @@ class DecodeCheckTest {
     }
 
     @Test
+    fun `excluding the empty id should leave the instance whose id is its name decoded`() = runTest {
+        val source = InMemoryNineXEventSource(
+            NineXExample.cartRemoving("", "[null]") + NineXExample.cartRemoving(RefusedIds.EMPTY, "[null]"),
+        )
+        val exclusion = Exclusion(aggregate = "example-service.cart", reason = "No id", stream = RefusedIds.EMPTY)
+        val plan = MigrationPlan(NineXExample.map.copy(excluded = listOf(exclusion)), NineXExample.manifest)
+        decoding(source, plan).check(cart).streams.assert().isEqualTo(4)
+        reported.single().stream.assert()
+            .isEqualTo("9.x stream 0VY3GwaC4OmV00C-(empty) (example-service.cart/(0)/(empty) v4)")
+    }
+
+    @Test
     fun `an integer a payload stores as a double should be reported, its stream's version read all the same`() = runTest {
         // As the old mongo shell leaves a stream it saved: every number of it a double.
         val saved = NineXExample.resource("cart-stream-v1.json").replace("\"version\":1", "\"version\":1.0")

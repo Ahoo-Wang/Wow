@@ -293,6 +293,16 @@ internal class BlockingDriversTest : MigrateDataFixtures() {
                 Files.writeString(directory.resolve("manifest.json"), NineXCompensationExample.MANIFEST_TEXT)
                 run("check", "--config", path.toString()).assert().describedAs(printed).isEqualTo(MigrateData.OK)
             },
+            "check: the versions the unresolved executions failed on, looked up in the 9.x store" to {
+                nineXCompensation = InMemoryNineXCompensationSource(NineXCompensationExample.executions())
+                nineX = object : NineXEventSource by source {
+                    override fun tenantsAt(aggregate: NineXAggregate, keys: Collection<NineXStreamKey>) =
+                        source.tenantsAt(aggregate, keys).also { record() }
+                }
+                val path = config(NineXCompensationExample.mapText())
+                Files.writeString(directory.resolve("manifest.json"), NineXCompensationExample.MANIFEST_TEXT)
+                run("check", "--config", path.toString()).assert().describedAs(printed).isEqualTo(MigrateData.OK)
+            },
             "tail: the commit-time index, created and checked" to {
                 val config = imported()
                 nineX = IndexedSource(source)

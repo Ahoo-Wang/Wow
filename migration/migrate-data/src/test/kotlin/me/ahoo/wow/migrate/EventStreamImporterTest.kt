@@ -365,8 +365,26 @@ internal class EventStreamImporterTest : EventStreamImporterFixtures() {
     }
 
     @Test
+    fun `excluding the empty id does not exclude a legitimate aggregate literally named (empty)`(): Unit = runTest {
+        val first = NineXExample.stream("order-stream-v1.json")
+        val source = InMemoryNineXEventSource(listOf(copyOf(first, ""), copyOf(first, RefusedIds.EMPTY)))
+        val excluding = NineXExample.planExcluding(RefusedIds.EMPTY)
+        importer(source, ImportOptions(pageSize = 1), plan = excluding).importAll(order).also {
+            it.instances.assert().isEqualTo(1)
+            it.imported.assert().isEqualTo(1)
+            it.excluded.assert().isEqualTo(1)
+        }
+        log.read(NineXExample.orderModel.type.ref("(0)", RefusedIds.EMPTY)).toList().size.assert().isEqualTo(1)
+    }
+
+    @Test
     fun `options refuse impossible values`() {
-        assertThrows<IllegalArgumentException> { ImportOptions(pageSize = 0) }
+        // From 214,748,365 on, ten streams an instance overflow an Int: the first page would hold none, which ends a walk.
+        listOf(0, ImportOptions.MAX_PAGE_SIZE + 1, 214_748_365, Int.MAX_VALUE).forEach { pageSize ->
+            assertThrows<IllegalArgumentException> { ImportOptions(pageSize = pageSize) }.message.assert()
+                .isEqualTo("pageSize is from 1 to 100000, whose streams an Int still counts, not $pageSize.")
+        }
+        ImportOptions(pageSize = ImportOptions.MAX_PAGE_SIZE).pageStreams.assert().isEqualTo(1_000_000)
         assertThrows<IllegalArgumentException> { ImportOptions(streamBatch = 0) }
         assertThrows<IllegalArgumentException> { ImportOptions(concurrency = 0) }
         assertThrows<IllegalArgumentException> { ImportOptions(lookbackMillis = -1) }

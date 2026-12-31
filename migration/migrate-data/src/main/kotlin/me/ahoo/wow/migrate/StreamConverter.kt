@@ -169,9 +169,9 @@ internal class StreamConverter(
      * [AccessValues.MAX_VALUE_BYTES], which V10 takes in no store, or, for PostgreSQL ([MigrationPlan.keepsNul]), when
      * its [record] fills a row of an index of the log or snapshots past [MAX_INDEXED]. Each such index leads with the
      * tenant, then holds one more of its ids: the request id with the stream's id, as [InstanceAppends] writes it when
-     * another instance holds it, and the owner and the space. The fields are named with their lengths, and never with
-     * their values. PostgreSQL compresses a long text first, by what it holds, so a row that would have fitted is
-     * refused too.
+     * another instance holds it (the counter it may add fits in the room [MAX_INDEXED] leaves), and the owner and the
+     * space. The fields are named with their lengths, and never with their values. PostgreSQL compresses a long text
+     * first, by what it holds, so a row that would have fitted is refused too.
      */
     private fun refuseLong(
         aggregate: AggregatePlan,
@@ -495,8 +495,9 @@ private const val MEND_TEXT = "correct it in the 9.x store, in the instance's st
 private const val INDEX_ROW = 2704
 
 /**
- * The most bytes of a stream's texts, in UTF-8, in one row of an index of PostgreSQL's: [INDEX_ROW] less room for the
- * row's header, its padding and a version. V10's own ids fit: admission takes 256 characters of each, 768 bytes at most.
+ * The most bytes of a stream's texts, in UTF-8, in one row of an index of PostgreSQL's: [INDEX_ROW] less 104 bytes, room
+ * for the row's header, its padding, a version, and the `#<n>` a rewritten request id may end with ([InstanceAppends]).
+ * V10's own ids fit: admission takes 256 characters of each, 768 bytes at most.
  */
 internal const val MAX_INDEXED = 2600
 

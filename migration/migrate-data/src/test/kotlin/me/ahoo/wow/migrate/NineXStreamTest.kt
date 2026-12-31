@@ -161,6 +161,29 @@ class NineXStreamTest {
     }
 
     @Test
+    fun `each id has a name of its own in the map, which reads back as that id`() {
+        // V10 takes the id that is the empty one's name.
+        RefusedIds.reasonOf(RefusedIds.EMPTY).assert().isNull()
+        val names = mapOf(
+            "" to "(empty)",
+            "(empty)" to "\\(empty)",
+            "\\(empty)" to "\\\\(empty)",
+            "\\\\(empty)" to "\\\\\\(empty)",
+            "o-1" to "o-1",
+            "\\o-1" to "\\o-1",
+            "(empty)\\" to "(empty)\\",
+            " " to " ",
+        )
+        names.forEach { (id, name) ->
+            RefusedIds.nameOf(id).assert().describedAs("the name of \"$id\"").isEqualTo(name)
+            RefusedIds.idOf(name).assert().describedAs("the id named \"$name\"").isEqualTo(id)
+        }
+        names.values.assert().doesNotHaveDuplicates()
+        // As a person copies it into the map, a JSON string.
+        RefusedIds.quoted(RefusedIds.nameOf("(empty)")).assert().isEqualTo("\"\\\\(empty)\"")
+    }
+
+    @Test
     fun `an event's text and its stream's leave the body out (#7658)`() {
         val event = NineXEvent("e-1", "locked", "0.0.1", WowJson.mapper.readTree("""{"pin":"1234"}"""))
         event.toString().assert().isEqualTo("NineXEvent(id=e-1, name=locked, revision=0.0.1)")

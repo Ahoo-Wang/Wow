@@ -71,7 +71,7 @@ internal class CheckCommand(
      * Reads each reserved key and each unresolved execution as the import does, which comes to them after the streams:
      * one that does not read, or that V10 cannot park, ends the check by its name (#10410). Warns, whatever the target,
      * of each the import leaves out, with the reason the import gives: a person learns of it, and of the way out, before
-     * the import starts (#10685). One kind is the import's alone to see, an execution whose version the V10 log lacks.
+     * the import starts (#10685).
      */
     private suspend fun leftOut() {
         plan.reservations.forEach { (name, reservation) -> keysLeftOut(name, reservation) }
@@ -104,17 +104,44 @@ internal class CheckCommand(
         else -> "correct it in 9.x, or the map's ownerId,"
     }
 
+    /**
+     * Warns of the unresolved [executions] V10 cannot park, and of those that failed on a version the 9.x store does not
+     * hold: the import finds none in the V10 log, which it fills from that store.
+     */
     private suspend fun executionsLeftOut(executions: NineXCompensationSource) {
         pages({ after: NineXExecutionFailed? ->
             blocking { executions.unresolved(after?.id, config.pageSize) }
         }) { page ->
-            page.filter { plan.compensation.covers(it.function) }.forEach { execution ->
+            val covered = page.filter { plan.compensation.covers(it.function) }
+            val stored = storedVersions(covered)
+            covered.forEach { execution ->
                 // Throws for one that would stop the import.
-                (plan.compensation.parkedOf(execution) { 0 } as? ParkedTarget.Unresolved)
-                    ?.let { warnLeftOut("9.x execution $execution", it.reason, "retry or skip it in 9.x") }
+                val reason = when (val target = plan.compensation.parkedOf(execution) { 0 }) {
+                    is ParkedTarget.Unresolved -> target.reason
+                    is ParkedTarget.Parked -> if (execution in stored) {
+                        null
+                    } else {
+                        "the 9.x store holds no version ${target.entry.fromVersion} of " +
+                            RefusedIds.shown("${execution.aggregate}/${execution.aggregateId}")
+                    }
+                }
+                reason?.let { warnLeftOut("9.x execution $execution", it, "retry or skip it in 9.x") }
             }
         }
     }
+
+    /**
+     * Those of [executions] whose version of their instance the 9.x store holds: one call of the store for each aggregate
+     * the map imports, and none for any other, whose executions are left out whatever it holds.
+     */
+    private suspend fun storedVersions(executions: List<NineXExecutionFailed>): Set<NineXExecutionFailed> =
+        executions.filter { it.aggregate in plan.aggregates }.groupBy { it.aggregate }.flatMap { (aggregate, failed) ->
+            val tenants = blocking { connections.source.tenantsAt(aggregate, failed.map(::streamOf)) }
+            failed.filter { it.aggregateId.tenantId in tenants[streamOf(it)].orEmpty() }
+        }.toSet()
+
+    /** Where the stream [execution] failed on stands, in its tenant or another. */
+    private fun streamOf(execution: NineXExecutionFailed) = NineXStreamKey(execution.aggregateId.id, execution.version)
 
     private fun warnLeftOut(subject: String, reason: String, way: String?) {
         val advice = way?.let { "; $it before the cut-over" }.orEmpty()

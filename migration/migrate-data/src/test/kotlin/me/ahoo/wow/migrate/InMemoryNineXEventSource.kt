@@ -86,6 +86,14 @@ internal class InMemoryNineXEventSource(streams: Collection<NineXStream> = empty
         streams.filter { it.aggregate == aggregate && it.aggregateId.id == id && it.version == 1 }
             .map { it.aggregateId.tenantId }.distinct().sorted()
 
+    override fun tenantsAt(
+        aggregate: NineXAggregate,
+        keys: Collection<NineXStreamKey>,
+    ): Map<NineXStreamKey, Set<String>> = streams.filter { it.aggregate == aggregate }
+        .groupBy({ NineXStreamKey(it.aggregateId.id, it.version) }, { it.aggregateId.tenantId })
+        .filterKeys { it in keys }
+        .mapValues { (_, tenants) -> tenants.toSet() }
+
     override fun countInstances(aggregate: NineXAggregate): Long =
         streams.filter { it.aggregate == aggregate && it.version == 1 }.map { it.aggregateId }.distinct().size.toLong()
 

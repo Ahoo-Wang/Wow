@@ -270,8 +270,7 @@ internal class MongoNineXEventSource(database: MongoDatabase) : NineXEventSource
                 Aggregates.sort(Sorts.ascending(AGGREGATE_ID)),
             ),
         ).map { it.getString(AGGREGATE_ID) }.toList()
-        return (1 until ranges).mapNotNull { sampled.getOrNull(it * sampled.size / ranges) }.distinct()
-            .filter { it != sampled.firstOrNull() }
+        return boundariesOf(sampled, ranges)
     }
 
     /**
@@ -483,6 +482,9 @@ internal class MongoNineXEventSource(database: MongoDatabase) : NineXEventSource
             }
         return distinct.associateWith { id -> byId[id]?.sorted().orEmpty() }
     }
+
+    override fun tenantsAt(aggregate: NineXAggregate, keys: Collection<NineXStreamKey>) =
+        MongoNineXHistories(collectionOf(aggregate)).tenantsAt(aggregate.context, keys)
 
     override fun countInstances(aggregate: NineXAggregate): Long = collectionOf(aggregate)
         .countDocuments(Filters.and(Filters.eq(CONTEXT_NAME, aggregate.context), Filters.eq(VERSION, 1)))

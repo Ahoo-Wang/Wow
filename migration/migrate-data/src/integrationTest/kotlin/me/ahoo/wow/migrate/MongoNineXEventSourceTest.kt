@@ -262,6 +262,46 @@ class MongoNineXEventSourceTest {
     }
 
     @Test
+    fun `the tenants at streams' keys are found by the version's value, of the aggregate's own context`() {
+        NineXMongoStore.collidable(database, order.name)
+        val text = NineXExample.resource("order-stream-v1.json")
+        fun insert(id: String, version: Any, tenant: Any? = "t1", change: (Document) -> Unit = {}) =
+            NineXMongoStore.insert(database, text) { document ->
+                document["_id"] = "s-$id-$version-$tenant"
+                document.append("aggregateId", id).append("version", version).append("tenantId", tenant)
+                change(document)
+            }
+        insert("o-1", 1)
+        insert("o-1", 1, "t2")
+        insert("o-1", 2)
+        insert("o-2", 8.0)
+        insert("o-3", 2L, null)
+        insert("o-4", 1) { it["contextName"] = "another-service" }
+        // A list holding the version, a text and a fraction are no version of it.
+        insert("o-5", listOf(1, 2))
+        insert("o-6", "1")
+        insert("o-7", 1.5)
+
+        val held = mapOf(
+            NineXStreamKey("o-1", 1) to setOf("t1", "t2"),
+            NineXStreamKey("o-1", 2) to setOf("t1"),
+            NineXStreamKey("o-2", 8) to setOf("t1"),
+            NineXStreamKey("o-3", 2) to setOf(""),
+        )
+        val lacking = listOf("o-1" to 3, "o-2" to 7, "o-4" to 1, "o-5" to 1, "o-6" to 1, "o-7" to 1, "none" to 1)
+            .map { (id, version) -> NineXStreamKey(id, version) }
+        source.tenantsAt(order, held.keys + lacking).assert().isEqualTo(held)
+        source.tenantsAt(order, emptyList()).assert().isEmpty()
+        source.tenantsAt(NineXAggregate("example-service", "nothing"), held.keys).assert().isEmpty()
+        // However many keys one read names.
+        val collection = database.getCollection("order${MongoNineXEventSource.SUFFIX}")
+        listOf(1, 2, 100).forEach { idsPerRead ->
+            MongoNineXHistories(collection, idsPerRead).tenantsAt(order.context, held.keys + lacking).assert()
+                .isEqualTo(held)
+        }
+    }
+
+    @Test
     fun `the latest commit time is read as a stream's, and one that is no whole number is named, not cut`() {
         val latest = checkNotNull(source.lastCommitted(order))
         val streams = database.getCollection("order_event_stream")

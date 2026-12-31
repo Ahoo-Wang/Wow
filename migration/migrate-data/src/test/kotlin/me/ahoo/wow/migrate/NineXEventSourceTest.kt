@@ -57,6 +57,22 @@ class NineXEventSourceTest {
     }
 
     @Test
+    fun `boundaries split many ids into many ranges, whatever their product`() {
+        // 9,999 times 500,000 is more than twice an Int's largest.
+        val ids = (1_000_000 until 1_500_000).map(Int::toString)
+        val boundaries = boundariesOf(ids, 10_000)
+        boundaries.size.assert().isEqualTo(9_999)
+        boundaries.assert().isEqualTo((1 until 10_000).map { ids[it * 50] })
+        boundaries.assert().isEqualTo(boundaries.sorted())
+
+        boundariesOf(emptyList(), 4).assert().isEmpty()
+        boundariesOf(listOf("a", "b"), 1).assert().isEmpty()
+        // Fewer ids than ranges, and one id held by many streams of a sample: each boundary once, never the first id.
+        boundariesOf(listOf("a", "b"), 8).assert().containsExactly("b")
+        boundariesOf(listOf("a", "a", "a", "b", "b", "b"), 3).assert().containsExactly("b")
+    }
+
+    @Test
     fun `an instance whose streams do not read is left incomplete with none, for the import to read`() {
         val broken = object : NineXEventSource by source {
             override fun instances(aggregate: NineXAggregate, after: NineXAggregateId?, limit: Int, maxStreams: Int) =

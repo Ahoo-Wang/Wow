@@ -208,6 +208,18 @@ class ImportCoverageTest {
     }
 
     @Test
+    fun `excluding the empty id leaves the instance whose id is its name checked`() = runTest {
+        tailed()
+        listOf("", RefusedIds.EMPTY).forEachIndexed { index, id ->
+            val named = NineXAggregateId(id, "(0)")
+            source.add(fifth.copy(id = "named-$index", aggregateId = named, version = 1, createTime = START + 1))
+        }
+        coverage(plan = NineXExample.planExcluding(RefusedIds.EMPTY)).check(order).missing.assert().isEqualTo(1)
+        printed.single { it.startsWith("MISSING ") }.assert()
+            .startsWith("MISSING example-service.order (0)/(empty) v1: 9.x stream named-1 ")
+    }
+
+    @Test
     fun `an instance spanning pages is checked only at its true latest version (#7986)`() = runTest {
         tailed()
         val id = streams.first().aggregateId

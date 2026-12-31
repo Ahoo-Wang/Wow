@@ -164,6 +164,33 @@ internal class UnstorableTextsStoreTest {
             .contains("SQLSTATE 54000")
     }
 
+    /** The longest request id the tool lets through still fits the log's index with the counter a second rewrite adds. */
+    @Test
+    fun `PostgreSQL takes the longest request id rewritten twice, and a run again finds it`(): Unit = runBlocking {
+        // The row holds the tenant (0), the request id and the stream's id: 3 bytes, these and 2.
+        val longest = OverlongIdsTest.text(MAX_INDEXED - 5)
+        val third = order("order-3") { copy(id = "s3", requestId = longest) }
+        StreamConverter(MigrationPlan(NineXExample.map, NineXExample.manifest, keepsNul = false)).convert(third)
+        val source = InMemoryNineXEventSource(
+            listOf(
+                order("order-1") { copy(id = "s1", requestId = longest) },
+                order("order-2") { copy(id = "s2", requestId = "$longest#s3") },
+                third,
+            ),
+        )
+        val log = postgresLog()
+        val checkpoints = InMemoryCheckpointRepository()
+        listOf(3L to 0L, 0L to 3L).forEach { (imported, skipped) ->
+            val options = ImportOptions(pageSize = 1, concurrency = 1, readParallelism = 1, restart = true)
+            EventStreamImporter(source, NineXExample.plan, { log }, checkpoints, options).importAll(ORDER).also {
+                it.imported.assert().isEqualTo(imported)
+                it.skipped.assert().isEqualTo(skipped)
+            }
+            log.read(NineXExample.orderModel.type.ref("(0)", "order-3")).toList().single().requestId.assert()
+                .isEqualTo("$longest#s3#2")
+        }
+    }
+
     /**
      * What stops the import of [stream] and of another instance's with its request id, or fails their snapshots, when the
      * tool converts them as for MongoDB and refuses neither; null when PostgreSQL takes them all.

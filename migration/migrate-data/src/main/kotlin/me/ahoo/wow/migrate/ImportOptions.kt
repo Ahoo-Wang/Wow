@@ -13,6 +13,8 @@
 
 package me.ahoo.wow.migrate
 
+import java.nio.file.Path
+
 /**
  * How [EventStreamImporter] runs.
  *
@@ -22,7 +24,7 @@ package me.ahoo.wow.migrate
  *   ([EventLog.appendAll]); the rest of an instance it read in part is read [streamBatch] streams at a time. The next
  *   page is read while a page is appended, and a page's groups start while the last page's finish, [concurrency]
  *   groups at a time in all; the checkpoint moves after a page once it and every page before it are imported. The tail
- *   reads [pageSize] streams at once, and imports [concurrency] instances at a time.
+ *   reads [pageSize] streams at once, and imports [concurrency] instances at a time. It is at most [MAX_PAGE_SIZE].
  * - [dryRun] reads and converts every stream but appends none and saves no checkpoint: the mapping check's dry run
  *   extended to every payload.
  * - [restart] walks every instance again, ignoring where the last full import stopped: the final complete pass once
@@ -53,7 +55,9 @@ internal data class ImportOptions(
 ) {
     init {
         require(readParallelism >= 1) { "The walk reads at least one range at a time." }
-        require(pageSize >= 1) { "A page holds at least one instance." }
+        require(pageSize in 1..MAX_PAGE_SIZE) {
+            "pageSize is from 1 to $MAX_PAGE_SIZE, whose streams an Int still counts, not $pageSize."
+        }
         require(streamBatch >= 1) { "A batch holds at least one stream." }
         require(concurrency >= 1) { "At least one instance at a time." }
         require(lookbackMillis >= 0) { "The look-back window is never negative." }
@@ -69,5 +73,21 @@ internal data class ImportOptions(
 
         /** The ranges the full import walks at once by default. */
         const val DEFAULT_READ_PARALLELISM = 2
+
+        /** The largest [pageSize]: a page is held in memory, and the [pageStreams] of a far larger one overflow an `Int`. */
+        const val MAX_PAGE_SIZE: Int = 100_000
     }
+}
+
+/**
+ * This configuration, read from [path], once [ImportOptions] takes its values: one it refuses fails here, naming the
+ * file, before a command connects to a store.
+ */
+internal fun MigrationConfig.checked(path: Path): MigrationConfig {
+    try {
+        options()
+    } catch (invalid: IllegalArgumentException) {
+        throw MigrationException("$path is not valid: ${invalid.message}").apply { initCause(invalid) }
+    }
+    return this
 }
