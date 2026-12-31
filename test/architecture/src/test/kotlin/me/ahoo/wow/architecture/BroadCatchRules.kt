@@ -127,8 +127,6 @@ object BroadCatchRules {
             AllowedSite(1, "closes channel through Closing.onFailure and immediately rethrows the failure"),
         ("migration/migrate-data/src/main/kotlin/me/ahoo/wow/migrate/CheckpointLocks.kt" to "releaseAll") to
             AllowedSite(1, "rethrows cleanup failure when primary is null, else suppresses it onto primary"),
-        ("query/query-tck/src/main/kotlin/me/ahoo/wow/query/tck/Divergences.kt" to "standard") to
-            AllowedSite(1, "TCK test assertion helper converting known backend divergences into JUnit aborts"),
         ("test/test-spring-boot/src/main/kotlin/me/ahoo/wow/test/server/AssertRejected.kt" to "assertRejected") to
             AllowedSite(1, "test-kit assertion helper capturing any thrown error to fail the test with AssertionError"),
     )

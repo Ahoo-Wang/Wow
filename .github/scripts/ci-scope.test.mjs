@@ -1740,8 +1740,9 @@ test('every TypeScript JSON fixture read by Kotlin tests or Gradle builds runs J
       const entry = dirEntries.find(([, dir]) => reader.startsWith(`${dir}/`));
       if (!entry) continue;
       const [proj, dir] = entry;
+      // The reader's own shard: a Kotlin source would select :architecture's too.
       const expected = jvmShards([
-        `${dir}/src/test/kotlin/Check.kt`,
+        `${dir}/src/test/resources/check.txt`,
       ]).checkShards;
       for (const shard of expected) {
         if (!shards.has(shard)) {
@@ -2226,11 +2227,11 @@ test('jvmShards narrows check and integration shards by the Gradle module depend
     assert.ok(shards.includes(ownShard), `${ownShard} shard for ${path}`);
   }
 
-  // Leaf service main change runs only its own check & integration shards.
+  // Leaf service main change runs only its own check & integration shards, and `rest` for :architecture.
   assert.deepEqual(
     jvmShards(['platform/analytics/catalog/server/src/main/kotlin/Foo.kt']),
     {
-      checkShards: ['apps'],
+      checkShards: ['apps', 'rest'],
       integrationShards: ['platform'],
     },
   );
@@ -2246,16 +2247,23 @@ test('jvmShards narrows check and integration shards by the Gradle module depend
     },
   );
 
-  // Test-only gradle-plugin change runs only the gradle-plugin shard.
-  assert.deepEqual(
-    jvmShards([
+  // Test-only gradle-plugin change runs only the gradle-plugin shard, and `rest` for :architecture, which reads its
+  // Kotlin but not its resources.
+  for (const [path, checkShards] of [
+    [
       'compiler/gradle-plugin/src/test/kotlin/me/ahoo/wow/gradle/PluginTest.kt',
-    ]),
-    {
-      checkShards: ['gradle-plugin'],
-      integrationShards: [],
-    },
-  );
+      ['gradle-plugin', 'rest'],
+    ],
+    [
+      'compiler/gradle-plugin/src/test/resources/fixture.json',
+      ['gradle-plugin'],
+    ],
+  ])
+    assert.deepEqual(
+      jvmShards([path]),
+      { checkShards, integrationShards: [] },
+      path,
+    );
 
   // Backend main change skips unrelated heavy shards (gradle-plugin, compiler, manifest-tools, other store).
   const mongoMain = jvmShards([
@@ -2290,6 +2298,44 @@ test('jvmShards narrows check and integration shards by the Gradle module depend
     }),
     { checkShards: allCheck, integrationShards: allInteg },
   );
+});
+
+test("a module's sources also run the shard of the architecture rules that read them", () => {
+  // Every module the graph does not lead to `rest`, which has :architecture:
+  // the rules scan each one's src/main, and the Kotlin and Java of its tests,
+  // so a change there ran none of them.
+  for (const [dir, checkShards] of [
+    [
+      'compiler/manifest-tools',
+      ['host', 'runtime', 'gradle-plugin', 'manifest-tools', 'rest'],
+    ],
+    ['extensions/gateway-affinity', ['runtime', 'rest']],
+    ['extensions/models', ['compiler', 'rest']],
+    ['extensions/spring-cloud', ['runtime', 'rest']],
+    ['migration/migrate-data', ['apps', 'rest']],
+    ['platform/analytics/catalog/client', ['apps', 'rest']],
+    ['platform/analytics/catalog/server', ['apps', 'rest']],
+    ['platform/analytics/insights/server', ['apps', 'rest']],
+    ['platform/view-store/view-store-server', ['apps', 'rest']],
+  ]) {
+    for (const file of ['kotlin/A.kt', 'resources/a.json']) {
+      const path = `${dir}/src/main/${file}`;
+      assert.deepEqual(jvmShards([path]).checkShards, checkShards, path);
+    }
+    // No rule reads the module's test resources: they stay on its own shard.
+    const fixture = `${dir}/src/test/resources/fixture.json`;
+    const own = jvmShards([fixture]).checkShards;
+    assert.equal(own.length, 1, fixture);
+    assert.ok(!own.includes('rest'), fixture);
+    for (const file of [
+      'test/kotlin/A.kt',
+      'test/java/A.java',
+      'integrationTest/kotlin/A.kt',
+    ]) {
+      const path = `${dir}/src/${file}`;
+      assert.deepEqual(jvmShards([path]).checkShards, [...own, 'rest'], path);
+    }
+  }
 });
 
 test('a README inside a Gradle module also runs the shards of the tests that read it', () => {
@@ -2453,7 +2499,7 @@ test('frontend console and eShop web directories never fall back to all 12 JVM s
       'platform/analytics/catalog/server/src/main/kotlin/Foo.kt',
     ]),
     {
-      checkShards: ['host', 'apps'],
+      checkShards: ['host', 'apps', 'rest'],
       integrationShards: ['platform'],
     },
   );
@@ -2676,9 +2722,11 @@ test('src/test safety invariant: all 8 sourceSets.test-coupled modules still run
       'platform',
     ],
   ]) {
+    // `rest` has :architecture, which reads every Kotlin test source.
+    const checkShards = [...new Set([checkShard, 'rest'])];
     assert.deepEqual(
       jvmShards([path]),
-      { checkShards: [checkShard], integrationShards: [integrationShard] },
+      { checkShards, integrationShards: [integrationShard] },
       path,
     );
   }

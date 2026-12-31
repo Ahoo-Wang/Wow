@@ -14,10 +14,17 @@
 package me.ahoo.wow.query.tck
 
 import me.ahoo.test.asserts.assert
+import me.ahoo.wow.api.query.QueryField
+import me.ahoo.wow.query.error.QueryRequestException
+import me.ahoo.wow.query.error.QueryStorageUnavailableException
+import me.ahoo.wow.query.error.QueryTimeoutException
+import me.ahoo.wow.query.schema.QuerySchemaValidationException
+import me.ahoo.wow.query.schema.QueryViolation
 import org.junit.jupiter.api.Assumptions
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import org.opentest4j.TestAbortedException
+import java.time.Duration
 
 class DivergencesTest {
     @Test
@@ -40,6 +47,39 @@ class DivergencesTest {
         assertThrows<TestAbortedException> {
             standard(ID, setOf(ID), BUCKET_RULE) { throw UnsupportedOperationException("not supported") }
         }.message.assert().isEqualTo("Known divergence from the bucket rule: $ID.")
+    }
+
+    @Test
+    fun `a known divergence keeps the failure that shows it as its cause`() {
+        listOf<Throwable>(
+            AssertionError("expected [a] but was [b]"),
+            QueryRequestException(QueryViolation.InvalidCursor),
+            QuerySchemaValidationException(QueryViolation.UnknownField(QueryField("missing"))),
+            UnsupportedOperationException("not supported"),
+        ).forEach { diverged ->
+            val aborted = assertThrows<TestAbortedException> {
+                standard(ID, setOf(ID), BUCKET_RULE) { throw diverged }
+            }
+            aborted.message.assert().isEqualTo("Known divergence from the bucket rule: $ID.")
+            aborted.cause.assert().isSameAs(diverged)
+        }
+    }
+
+    @Test
+    fun `a declared case that fails for another reason is no known divergence`() {
+        listOf<Throwable>(
+            // A schema that does not validate breaks no violation of the query's.
+            QuerySchemaValidationException("The schema does not validate."),
+            NullPointerException("a bug"),
+            IllegalStateException("a bug"),
+            QueryTimeoutException(Duration.ofSeconds(1)),
+            QueryStorageUnavailableException(),
+            OutOfMemoryError("Java heap space"),
+        ).forEach { failure ->
+            assertThrows<Throwable> {
+                standard(ID, setOf(ID), BUCKET_RULE) { throw failure }
+            }.assert().isSameAs(failure)
+        }
     }
 
     @Test

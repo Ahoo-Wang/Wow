@@ -30,7 +30,22 @@ data class OrderRef(val id: String, val tenant: String, val owner: String)
 data class BookedOrder(val ref: OrderRef, val status: String, val version: Int, val total: Int) {
     fun line(): String = listOf(ref.id, ref.tenant, ref.owner, status, version, total).joinToString("\t")
 
+    /**
+     * What two workers' answers about one order say of it together, whichever came first: the higher version, and the
+     * status further on, since an order never goes back and a tag is booked with the status its worker last saw.
+     */
+    fun latest(other: BookedOrder): BookedOrder = copy(
+        status = maxOf(status, other.status, compareBy(::statusRank)),
+        version = maxOf(version, other.version),
+    )
+
     companion object {
+        /** The statuses an order goes through, in their order; `NONE` was never created. */
+        private val STATUSES = listOf("NONE", "CREATED", "PAID", "SHIPPED", "RECEIVED")
+
+        /** How far on [status] is: the higher, the later an order reaches it. */
+        fun statusRank(status: String): Int = STATUSES.indexOf(status)
+
         fun parse(line: String): BookedOrder = line.split('\t').let {
             BookedOrder(OrderRef(it[0], it[1], it[2]), it[3], it[4].toInt(), it[5].toInt())
         }
@@ -57,7 +72,11 @@ data class BookedOrder(val ref: OrderRef, val status: String, val version: Int, 
  *   tagged again with another region and no team, some cleared.
  * - `traffic` moves existing orders on by one step at a time for S seconds, and adds to carts; with `--create`, it
  *   creates K new orders instead, and nothing else, and fails unless the host takes all K. Some of its steps tag an
- *   order again. It records each order it wrote and its version in the touched file.
+ *   order again. It records each order it wrote and its version in the touched file. It fails too when the host
+ *   confirmed no order at a higher version, since `await` would then wait for nothing, and when a command on an order is
+ *   applied without a higher version or answered of another order, or any is refused for anything but a race that very
+ *   command can lose to another worker, of which `--concurrency=1` has none (`unexpected`; `failed` counts the lost
+ *   races as well). A refusal for the order's status is such a race only if the run ends with the order past it.
  * - `await` waits until the rehearsal host holds every touched order at its version: the tail's lag behind 9.x.
  * - `states` reads every N-th order's state; `compare` compares two such files (of orders, or of views), numbers by
  *   value, and exits with 3 when one differs. It leaves out, on both sides, the instances either file lists as stale
@@ -72,8 +91,12 @@ data class BookedOrder(val ref: OrderRef, val status: String, val version: Int, 
  * would measure those refusals.
  *
  * Each command prints one JSON line of its numbers, which rehearse.sh copies into the report.
+ *
+ * Each worker of `traffic` draws its commands from its own `randomOf`: others in every run, the same ones in a test.
  */
-class RehearsalDriver(private val args: List<String>) {
+class RehearsalDriver internal constructor(private val args: List<String>, private val randomOf: (Int) -> Random) {
+    constructor(args: List<String>) : this(args, { worker -> Random(worker * WORKER_SEED + System.nanoTime()) })
+
     private val options: Map<String, String> = args.filter { it.startsWith("--") }.associate { option ->
         option.removePrefix("--").split('=', limit = 2).let { it[0] to it.getOrElse(1) { "true" } }
     }
@@ -185,27 +208,38 @@ class RehearsalDriver(private val args: List<String>) {
     }
 
     private fun traffic(): Int {
+        val toCreate = options["create"]?.toLong() ?: 0
+        require(toCreate >= 0) { "--create must be at least 0, not $toCreate." }
         val bookFile = File(required("book"))
         val run = Traffic(
             endpoints(),
             bookFile.readLines().filter { it.isNotBlank() }.map(BookedOrder::parse),
-            options["create"]?.toLong() ?: 0,
+            toCreate,
         )
         val deadline = System.nanoTime() + required("seconds").toLong() * NANOS_PER_SECOND
         val thrown = parallel(0 until concurrency, concurrency, run.stats::countFailure) { worker ->
-            val random = Random(worker * WORKER_SEED + System.nanoTime())
+            val random = randomOf(worker)
             while (System.nanoTime() < deadline && run.next(random)) {
                 // Each call sends one command.
             }
         }
+        run.countUnexplained()
         bookFile.writeText(run.book.values.sortedBy { it.ref.id }.joinToString("\n", postfix = "\n") { it.line() })
         options["touched"]?.let { path ->
             File(
                 path
             ).writeText(run.touched.values.sortedBy { it.ref.id }.joinToString("\n", postfix = "\n") { it.line() })
         }
-        println(run.stats.json("traffic", "\"touched\":${run.touched.size},\"created\":${run.createdCount()}"))
-        return if (thrown == 0L && run.createdCount() == run.toCreate) OK else FAILED
+        val unexpected = run.stats.unexpected.get()
+        println(
+            run.stats.json(
+                "traffic",
+                "\"touched\":${run.touched.size},\"created\":${run.createdCount()},\"unexpected\":$unexpected",
+            )
+        )
+        // Not whether any command succeeded: a cart's touches no order, and leaves `await` nothing to wait for.
+        val moved = if (run.toCreate > 0) run.createdCount() == run.toCreate else run.touched.isNotEmpty()
+        return if (thrown == 0L && unexpected == 0L && moved) OK else FAILED
     }
 
     /**
@@ -215,7 +249,10 @@ class RehearsalDriver(private val args: List<String>) {
     private inner class Traffic(val endpoints: Endpoints, orders: List<BookedOrder>, val toCreate: Long) {
         val book = ConcurrentHashMap(orders.associateBy { it.ref.id })
         val touched = ConcurrentHashMap<String, BookedOrder>()
-        val stats = Stats()
+        val stats = Stats(allowConflicts = concurrency > 1)
+
+        /** The orders refused a step for their status, each with the status it was booked at when the step was sent. */
+        private val statusConflicts = ConcurrentHashMap.newKeySet<Pair<String, String>>()
         private val asked = AtomicLong()
         private val ids = book.keys.sorted()
 
@@ -246,8 +283,7 @@ class RehearsalDriver(private val args: List<String>) {
             )
             val quantity = 1 + random.nextInt(MAX_QUANTITY)
             val outcome = endpoints.createOrder(ref, createBody(random, quantity))
-            stats.count(outcome)
-            if (outcome.ok) booked(BookedOrder(ref, "CREATED", outcome.version ?: 1, quantity * PRICE))
+            stats.countVersioned(outcome, before = 0)?.let { booked(BookedOrder(ref, "CREATED", it, quantity * PRICE)) }
             return true
         }
 
@@ -259,29 +295,44 @@ class RehearsalDriver(private val args: List<String>) {
             return true
         }
 
-        /** Moves a random order on by one step, or tags it again; one already received is only tagged. */
+        /**
+         * Moves a random order on by one step, or tags it again; one already received is only tagged. Only a version
+         * the host answers of this very order, above the one before, is progress ([Stats.countVersioned]).
+         */
         private fun advance(random: Random): Boolean {
             val order = book[ids[random.nextInt(ids.size)]] ?: return true
-            if (random.nextInt(PERCENT) < TAG_SHARE) {
-                val outcome = endpoints.tagOrder(order.ref, REGIONS[random.nextInt(REGIONS.size)], teamsOf(random))
-                stats.count(outcome)
-                if (outcome.ok) booked(order.copy(version = outcome.version ?: (order.version + 1)))
-                return true
+            val (status, outcome) = if (random.nextInt(PERCENT) < TAG_SHARE) {
+                order.status to endpoints.tagOrder(order.ref, REGIONS[random.nextInt(REGIONS.size)], teamsOf(random))
+            } else {
+                when (order.status) {
+                    "CREATED" -> "PAID" to endpoints.payOrder(order.ref, payBody(order.ref, order.total))
+                    "PAID" -> "SHIPPED" to endpoints.shipOrder(order.ref)
+                    "SHIPPED" -> "RECEIVED" to endpoints.receiptOrder(order.ref)
+                    else -> return true
+                }
             }
-            val (status, outcome) = when (order.status) {
-                "CREATED" -> "PAID" to endpoints.payOrder(order.ref, payBody(order.ref, order.total))
-                "PAID" -> "SHIPPED" to endpoints.shipOrder(order.ref)
-                "SHIPPED" -> "RECEIVED" to endpoints.receiptOrder(order.ref)
-                else -> return true
-            }
-            stats.count(outcome)
-            if (outcome.ok) booked(order.copy(status = status, version = outcome.version ?: (order.version + 1)))
+            // A run of one worker has already counted it as unexpected: it has no other to lose a race to.
+            if (outcome.statusConflict && concurrency > 1) statusConflicts += order.ref.id to order.status
+            stats.countVersioned(outcome, order.version, target = order.ref.id)
+                ?.let { booked(order.copy(status = status, version = it)) }
             return true
         }
 
+        /**
+         * Once every worker is done, counts as unexpected each status conflict no worker's answer explains: the order
+         * was refused a step from a status that nobody took it past, so nobody won the race.
+         */
+        fun countUnexplained() = statusConflicts.forEach { (id, expected) ->
+            val status = book.getValue(id).status
+            if (BookedOrder.statusRank(status) <= BookedOrder.statusRank(expected)) {
+                stats.countUnexpected("unexplained-status-conflict $id still $status")
+            }
+        }
+
+        /** Books [order], unless another worker's answer about it came first and says more ([BookedOrder.latest]). */
         private fun booked(order: BookedOrder) {
-            book[order.ref.id] = order
-            touched[order.ref.id] = order
+            book.merge(order.ref.id, order, BookedOrder::latest)
+            touched.merge(order.ref.id, order, BookedOrder::latest)
         }
     }
 

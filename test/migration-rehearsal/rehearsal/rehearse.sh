@@ -388,6 +388,20 @@ standby_refuses() {
   [ "$status" = 0 ] && [ "$code" = 503 ] && grep -q 'wow.node.standby' <<<"$answer"
 }
 
+# exports_nothing: export's dry run finds no stream V10 wrote; prints its log and how many it found, null when the log
+# does not say so exactly once. A dry run exits with 0 whatever it would export, so its exit code alone shows nothing.
+exports_nothing() {
+  local out="$WORK/exports-nothing.out" code=0 streams
+  # In this shell, not in $(…) or a pipe: the kind arm's migrate counts its Jobs, whose names must differ (KIND_JOBS).
+  migrate export --dry-run >"$out" 2>&1 || code=$?
+  cat "$out"
+  streams="$(sed -nE 's/^Dry run done: ([0-9]+) streams would be exported; nothing was written\.$/\1/p' "$out")"
+  # Two summaries are two lines here, which is no number.
+  [[ "$streams" =~ ^(0|[1-9][0-9]*)$ ]] || streams=
+  printf '{"streams":%s}\n' "${streams:-null}"
+  [ "$code" = 0 ] && [ "$streams" = 0 ]
+}
+
 # v10_lines: how many lines the rehearsal host has logged, so a wait reads what it logs after.
 v10_lines() { if [ -f "$WORK/v10.out" ]; then wc -l <"$WORK/v10.out" | tr -d ' '; else echo 0; fi; }
 
@@ -696,7 +710,7 @@ hostile hostile
 # 5. rollback before V10 writes
 not_walked not-walked "$activated_lines"
 stop_hosts
-step rollback-before-dry-run 0 migrate export --dry-run
+step rollback-before-dry-run 0 exports_nothing
 start_ninex
 step rollback-before-states 0 driver states --version=9x --base="$NINEX_URL" --book="$WORK/book.tsv" --sample="$SAMPLE" --out="$WORK/9x-rollback-before.json"
 step rollback-before-compare 0 driver compare "$WORK/v10-cutover.json" "$WORK/9x-rollback-before.json"

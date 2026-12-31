@@ -24,12 +24,15 @@ import java.net.InetSocketAddress
 import java.nio.file.Path
 
 /**
- * Verifies `standby_refuses` and `activate_hosts` extracted verbatim from `rehearsal/rehearse.sh` (#9070): neither step
- * may exit 0 when a host fails to refuse on standby or fails to activate cleanly.
+ * Verifies `standby_refuses`, `activate_hosts` and `exports_nothing` extracted verbatim from `rehearsal/rehearse.sh`
+ * (#9070): no step may exit 0 when a host fails to refuse on standby or fails to activate cleanly, or when the rollback
+ * before V10 writes finds a stream to export.
  */
 class RehearsalScriptCheckTest {
     @TempDir
     lateinit var tempDir: Path
+
+    private val rehearseScript: File = File("rehearsal/rehearse.sh").absoluteFile
 
     private class Stub(private val answer: (HttpExchange) -> Unit) : Closeable {
         private val server: HttpServer = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
@@ -51,8 +54,6 @@ class RehearsalScriptCheckTest {
     }
 
     private fun runRehearsalFunction(functionName: String, url: String): Pair<Int, String> {
-        val rehearseScript = File("rehearsal/rehearse.sh").absoluteFile
-        rehearseScript.exists().assert().describedAs("rehearse.sh at ${rehearseScript.path}").isTrue()
         val workDir = tempDir.resolve(functionName).toFile().apply { mkdirs() }
         val script = """
             set -uo pipefail
@@ -71,12 +72,43 @@ class RehearsalScriptCheckTest {
             $functionName
             exit $?
         """.trimIndent()
+        return bash(script)
+    }
+
+    /** The exit code and the output of [script], which reads the functions it runs from `rehearse.sh`. */
+    private fun bash(script: String, variables: Map<String, String> = emptyMap()): Pair<Int, String> {
+        rehearseScript.exists().assert().describedAs("rehearse.sh at ${rehearseScript.path}").isTrue()
         val process = ProcessBuilder("bash", "-c", script)
             .redirectErrorStream(true)
+            .apply { environment().putAll(variables) }
             .start()
         val output = process.inputStream.bufferedReader().readText().trim()
         val exitCode = process.waitFor()
         return exitCode to output
+    }
+
+    /**
+     * Runs `exports_nothing` over a `migrate` that prints [printed], exits with [code] and, as the kind arm's does,
+     * counts itself in `KIND_JOBS`, which the last line of the output gives.
+     */
+    private fun exportsNothing(vararg printed: String, code: Int = 0): Pair<Int, String> {
+        val script = """
+            set -uo pipefail
+            WORK='${tempDir.toAbsolutePath()}'
+            KIND_JOBS=0
+            migrate() {
+              KIND_JOBS=$((KIND_JOBS + 1))
+              echo "migrate $*"
+              printf '%s\n' "${'$'}PRINTED"
+              return "${'$'}CODE"
+            }
+            eval "$(awk '/^exports_nothing\(\) \{/,/^\}/' '${rehearseScript.absolutePath}')"
+            exports_nothing
+            exit_code=$?
+            echo "KIND_JOBS=${'$'}KIND_JOBS"
+            exit "${'$'}exit_code"
+        """.trimIndent()
+        return bash(script, mapOf("PRINTED" to printed.joinToString("\n"), "CODE" to code.toString()))
     }
 
     private fun lastJsonLine(output: String): String =
@@ -189,4 +221,63 @@ class RehearsalScriptCheckTest {
             lastJsonLine(out).assert().isEqualTo("""{"activated":2}""")
         }
     }
+
+    @Test
+    fun `exports_nothing passes when the dry run finds no stream`() {
+        val (exit, out) = exportsNothing("example.order scanned", dryRunDone(0))
+        exit.assert().describedAs(out).isEqualTo(0)
+        lastJsonLine(out).assert().isEqualTo("""{"streams":0}""")
+        // The report and a failed step's log read what the dry run printed.
+        out.lines().assert().contains("migrate export --dry-run", "example.order scanned", dryRunDone(0))
+    }
+
+    @Test
+    fun `exports_nothing fails when the dry run finds a stream V10 wrote`() {
+        for (streams in listOf(1, 10)) {
+            val (exit, out) = exportsNothing(dryRunDone(streams))
+            exit.assert().describedAs(out).isNotEqualTo(0)
+            lastJsonLine(out).assert().isEqualTo("""{"streams":$streams}""")
+        }
+    }
+
+    @Test
+    fun `exports_nothing fails when the dry run does not say once how many streams it found`() {
+        val unsaid = listOf(
+            arrayOf("example.order scanned"),
+            arrayOf("Dry run done: nothing was appended."),
+            arrayOf("example.order: ${dryRunDone(0)}"),
+            arrayOf(dryRunDone(0), dryRunDone(0)),
+            arrayOf(dryRunDone(0), dryRunDone(1)),
+        )
+        for (printed in unsaid) {
+            val (exit, out) = exportsNothing(*printed)
+            exit.assert().describedAs(out).isNotEqualTo(0)
+            lastJsonLine(out).assert().isEqualTo("""{"streams":null}""")
+        }
+    }
+
+    @Test
+    fun `exports_nothing fails when the dry run fails, whatever it printed`() {
+        val (exit, out) = exportsNothing(dryRunDone(0), code = 1)
+        exit.assert().describedAs(out).isNotEqualTo(0)
+        lastJsonLine(out).assert().isEqualTo("""{"streams":0}""")
+    }
+
+    @Test
+    fun `exports_nothing runs migrate in the shell that counts the kind arm's Jobs`() {
+        // The kind arm's migrate prints its container's time last, which is not the step's data here.
+        val (exit, out) = exportsNothing(dryRunDone(0), """{"containerMillis":1000}""")
+        exit.assert().describedAs(out).isEqualTo(0)
+        lastJsonLine(out).assert().isEqualTo("""{"streams":0}""")
+        out.lines().last().assert().isEqualTo("KIND_JOBS=1")
+    }
+
+    @Test
+    fun `the rollback before V10 writes requires that nothing would be exported`() {
+        rehearseScript.readLines().filter { "step rollback-before-dry-run " in it }.assert()
+            .containsExactly("step rollback-before-dry-run 0 exports_nothing")
+    }
+
+    private fun dryRunDone(streams: Int): String =
+        "Dry run done: $streams streams would be exported; nothing was written."
 }

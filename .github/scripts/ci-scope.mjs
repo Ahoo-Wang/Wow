@@ -1013,6 +1013,13 @@ export function jvmShards(paths, { fullShards = false } = {}) {
     if (readsQueryExamples(path)) addCheckShard(':http');
     if (DEPLOY_KEYS_PATH.test(path) || APP_CONFIG_KEYS_PATH.test(path))
       addCheckShard(':spring-boot');
+    // `:architecture:test` also reads these test inputs of other modules
+    // (`configurationMaps` and `spiConsumerTests` in its build script).
+    if (
+      path === 'host/spring-boot/src/test/resources/configuration-maps.json' ||
+      path.startsWith('test/spi-consumer/src/test/')
+    )
+      addCheckShard(':architecture');
     if (!scopes([path])[JVM]) continue;
     const tsFixtureProjects = KOTLIN_TS_FIXTURES.get(path);
     if (tsFixtureProjects) {
@@ -1054,6 +1061,8 @@ export function jvmShards(paths, { fullShards = false } = {}) {
     if (IMPLICIT_BUILD_MODULES.has(proj) && !isTestOnly) {
       return all();
     }
+    // `:architecture:test` (its `switchSources` input) reads every Kotlin and Java source, the tests' included.
+    if (/\.(?:kt|java)$/.test(rel)) addCheckShard(':architecture');
     if (isTestOnly && !SHARED_TEST_MODULES.has(proj)) {
       addCheckShard(proj);
       const integShard = graph.integShardOf.get(proj);
@@ -1074,6 +1083,9 @@ export function jvmShards(paths, { fullShards = false } = {}) {
     if (rel === 'build.gradle.kts' || rel.startsWith('api/')) {
       selectedCheck.add('rest');
     }
+    // `:architecture:test` reads every module's main sources (the `moduleSources` input in its build script), and no
+    // edge of the module graph says so.
+    if (rel.startsWith('src/main/')) addCheckShard(':architecture');
   }
 
   return {

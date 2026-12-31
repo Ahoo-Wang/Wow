@@ -57,10 +57,16 @@ internal fun parallel(
     return failures.get()
 }
 
-/** The commands a run sent, applied and failed, and how fast. */
-internal class Stats {
+/**
+ * The commands a run sent, applied and failed, and how fast. A run of one worker, which has no other to lose a race to,
+ * sets `allowConflicts` to false.
+ */
+internal class Stats(private val allowConflicts: Boolean = true) {
     val sent = AtomicLong()
     val failed = AtomicLong()
+
+    /** Those of the failed that are no lost race ([Outcome.conflict]) this run allows: the host or the driver is at fault. */
+    val unexpected = AtomicLong()
 
     /** The tags commands applied: one 9.x stream each. */
     val tags = AtomicLong()
@@ -69,16 +75,43 @@ internal class Stats {
 
     fun count(outcome: Outcome) {
         sent.incrementAndGet()
-        if (!outcome.ok) {
-            failed.incrementAndGet()
-            errors.computeIfAbsent(outcome.error.orEmpty().take(ERROR_KEY)) { AtomicLong() }.incrementAndGet()
+        if (!outcome.ok) fail(outcome.error.orEmpty(), expected = allowConflicts && outcome.conflict)
+    }
+
+    /**
+     * Counts [outcome], of a command on an aggregate at version [before], and gives back the version it took it to. An
+     * applied one whose answer names none above [before], or names another aggregate than the [target] it was sent to,
+     * confirms nothing: it is counted as failed and unexpected.
+     */
+    fun countVersioned(outcome: Outcome, before: Int, target: String? = null): Int? {
+        count(outcome)
+        if (outcome.ok && target != null && outcome.namesOther(target)) {
+            fail("wrong-id ${outcome.id} for $target", expected = false)
+            return null
         }
+        val version = outcome.versionAfter(before)
+        if (outcome.ok && version == null) fail("unversioned ${outcome.version} after $before", expected = false)
+        return version
+    }
+
+    /** Counts as unexpected what [count] already counted as failed, for what the run showed of it since: [error]. */
+    fun countUnexpected(error: String) {
+        unexpected.incrementAndGet()
+        countError(error)
     }
 
     fun countFailure(failure: Exception) {
         sent.incrementAndGet()
+        fail(failure.toString(), expected = false)
+    }
+
+    private fun fail(error: String, expected: Boolean) {
         failed.incrementAndGet()
-        errors.computeIfAbsent(failure.toString().take(ERROR_KEY)) { AtomicLong() }.incrementAndGet()
+        if (expected) countError(error) else countUnexpected(error)
+    }
+
+    private fun countError(error: String) {
+        errors.computeIfAbsent(error.take(ERROR_KEY)) { AtomicLong() }.incrementAndGet()
     }
 
     fun json(command: String, extra: String): String {

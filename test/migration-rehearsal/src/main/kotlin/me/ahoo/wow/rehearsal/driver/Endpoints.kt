@@ -13,6 +13,8 @@
 
 package me.ahoo.wow.rehearsal.driver
 
+import me.ahoo.wow.api.result.FrameworkCodes
+import me.ahoo.wow.rehearsal.example.Order
 import tools.jackson.databind.DeserializationFeature
 import tools.jackson.databind.JsonNode
 import tools.jackson.databind.cfg.JsonNodeFeature
@@ -26,14 +28,36 @@ import java.time.Duration
 import java.util.concurrent.ThreadLocalRandom
 
 /**
- * The answer of a command: whether it was applied, the aggregate's version after it, why not, and the aggregate's id
- * when the version chose it (a 9.x view's create).
+ * The answer of a command: whether it was applied, the aggregate's version after it, why not, and the id of the
+ * aggregate an applied one names, if it names one. [conflict] marks a refusal that concurrent traffic expects of that
+ * very command: another worker was first. Every other refusal is a fault of the host or of the driver. Of the
+ * conflicts, [statusConflict] marks one for the aggregate's status, which holds only if another worker moved it on.
  */
-data class Outcome(val ok: Boolean, val version: Int?, val error: String?, val id: String? = null)
+data class Outcome(
+    val ok: Boolean,
+    val version: Int?,
+    val error: String?,
+    val id: String? = null,
+    val conflict: Boolean = false,
+    val statusConflict: Boolean = false,
+) {
+    /**
+     * The version an applied command took its aggregate to from [before]; null when the answer names none, or none
+     * above it, which confirms no progress.
+     */
+    fun versionAfter(before: Int): Int? = version?.takeIf { ok && it > before }
+
+    /** Whether the answer names another aggregate than [target], the one its command was sent to. */
+    fun namesOther(target: String): Boolean = id != null && id != target
+}
 
 /**
  * One version's routes for the example's order and cart: the 9.x example-server's (wow-webflux, the paths its OpenAPI
  * lists) or the rehearsal host's (wow-http). Both answer a command once its events are stored.
+ *
+ * Each command names the refusals that are a lost race of its own ([Outcome.conflict]), each code with its one status:
+ * a command on an aggregate others write may lose its append; only one that moves an order on ([payOrder], [shipOrder],
+ * [receiptOrder]) may also find that another worker already did; a create loses to nobody.
  */
 sealed class Endpoints(val base: URI) {
     protected val client: HttpClient = HttpClient.newBuilder()
@@ -74,22 +98,26 @@ sealed class Endpoints(val base: URI) {
     /** The 9.x example-server: `/tenant/{tenant}/owner/{owner}/sales-order…`, `CommandResult` answers. */
     class NineX(base: URI) : Endpoints(base) {
         override fun createOrder(order: OrderRef, body: String): Outcome =
-            command("/tenant/${order.tenant}/owner/${order.owner}/sales-order", body, "POST", order.id)
+            command("/tenant/${order.tenant}/owner/${order.owner}/sales-order", body, "POST", emptyMap(), order.id)
 
         override fun changeAddress(order: OrderRef, body: String): Outcome =
-            command("/tenant/${order.tenant}/owner/${order.owner}/sales-order/${order.id}/address", body, "PUT")
+            command("/tenant/${order.tenant}/owner/${order.owner}/sales-order/${order.id}/address", body, "PUT", APPEND)
 
         override fun payOrder(order: OrderRef, body: String): Outcome =
-            command("/tenant/${order.tenant}/sales-order/${order.id}/pay", body, "POST")
+            command("/tenant/${order.tenant}/sales-order/${order.id}/pay", body, "POST", APPEND_OR_STATUS)
 
         override fun shipOrder(order: OrderRef): Outcome =
-            command("/tenant/${order.tenant}/sales-order/${order.id}/package", "{}", "POST")
+            command("/tenant/${order.tenant}/sales-order/${order.id}/package", "{}", "POST", APPEND_OR_STATUS)
 
-        override fun receiptOrder(order: OrderRef): Outcome =
-            command("/tenant/${order.tenant}/owner/${order.owner}/sales-order/${order.id}/package", "{}", "PATCH")
+        override fun receiptOrder(order: OrderRef): Outcome = command(
+            "/tenant/${order.tenant}/owner/${order.owner}/sales-order/${order.id}/package",
+            "{}",
+            "PATCH",
+            APPEND_OR_STATUS,
+        )
 
         override fun addCartItem(customer: String, body: String): Outcome =
-            command("/owner/$customer/cart/add_cart_item", body, "POST")
+            command("/owner/$customer/cart/add_cart_item", body, "POST", APPEND)
 
         /** 9.x's `DefaultApplyResourceTags`, `PUT …/{id}/tags`: its tags, a key without values left out. */
         override fun tagOrder(order: OrderRef, region: String?, teams: List<String>): Outcome {
@@ -101,6 +129,7 @@ sealed class Endpoints(val base: URI) {
                 "/tenant/${order.tenant}/owner/${order.owner}/sales-order/${order.id}/tags",
                 MAPPER.writeValueAsString(body),
                 "PUT",
+                APPEND,
             )
         }
 
@@ -120,7 +149,13 @@ sealed class Endpoints(val base: URI) {
             return -1 to state
         }
 
-        private fun command(path: String, body: String, method: String, aggregateId: String? = null): Outcome {
+        private fun command(
+            path: String,
+            body: String,
+            method: String,
+            lostRaces: Map<String, Int>,
+            aggregateId: String? = null,
+        ): Outcome {
             val request = HttpRequest.newBuilder(base.resolve(path))
                 .header("Command-Wait-Stage", "PROCESSED")
                 .header("Command-Wait-Timeout", WAIT_MILLIS.toString())
@@ -129,14 +164,29 @@ sealed class Endpoints(val base: URI) {
             val node = runCatching { MAPPER.readTree(response.body()) }.getOrNull()
             val code = node?.get("errorCode")?.asString()
             return if (response.statusCode() == OK && code == "Ok") {
-                Outcome(true, node.get("aggregateVersion")?.asInt(), null)
+                Outcome(true, node.get("aggregateVersion")?.asInt(), null, node.get("aggregateId")?.asString())
             } else {
+                val conflict = code != null && lostRaces[code] == response.statusCode()
                 Outcome(
                     false,
                     null,
-                    "http-${response.statusCode()} ${code ?: ""} ${node?.get("errorMsg")?.asString() ?: ""}"
+                    "http-${response.statusCode()} ${code ?: ""} ${node?.get("errorMsg")?.asString() ?: ""}",
+                    conflict = conflict,
+                    statusConflict = conflict && code !in APPEND,
                 )
             }
+        }
+
+        private companion object {
+            /**
+             * An append on a version another command took, with the one status 9.x's `ErrorHttpStatusMapping` answers
+             * it with. Neither the status nor the code is enough alone: a store that fails is a 400 too
+             * (`BadRequest`), and a timeout a 408.
+             */
+            val APPEND = mapOf("EventVersionConflict" to CONFLICT)
+
+            /** [APPEND], or the order's `check` of its status, of the commands that move it on. */
+            val APPEND_OR_STATUS = APPEND + ("IllegalState" to BAD_REQUEST)
         }
     }
 
@@ -146,28 +196,31 @@ sealed class Endpoints(val base: URI) {
             order,
             "create-order",
             body,
-            owner = order.owner
+            emptyMap(),
+            owner = order.owner,
         )
 
-        override fun changeAddress(order: OrderRef, body: String): Outcome = command(order, "change-address", body)
+        override fun changeAddress(order: OrderRef, body: String): Outcome =
+            command(order, "change-address", body, APPEND)
 
-        override fun payOrder(order: OrderRef, body: String): Outcome = command(order, "pay-order", body)
+        override fun payOrder(order: OrderRef, body: String): Outcome =
+            command(order, "pay-order", body, APPEND_OR_STATUS)
 
-        override fun shipOrder(order: OrderRef): Outcome = command(order, "ship-order", "{}")
+        override fun shipOrder(order: OrderRef): Outcome = command(order, "ship-order", "{}", APPEND_OR_STATUS)
 
-        override fun receiptOrder(order: OrderRef): Outcome = command(order, "receipt-order", "{}")
+        override fun receiptOrder(order: OrderRef): Outcome = command(order, "receipt-order", "{}", APPEND_OR_STATUS)
 
         override fun addCartItem(customer: String, body: String): Outcome {
             val request = HttpRequest.newBuilder(base.resolve("/example/cart/$customer/add-cart-item"))
                 .header("Wow-Wait", "committed")
                 .header(OWNER, customer)
-            return outcome(send(request, body, "POST"))
+            return outcome(send(request, body, "POST"), APPEND)
         }
 
         override fun tagOrder(order: OrderRef, region: String?, teams: List<String>): Outcome {
             val body = MAPPER.createObjectNode().put("region", region)
             body.putArray("teams").apply { teams.forEach(::add) }
-            return command(order, "tag-order", MAPPER.writeValueAsString(body))
+            return command(order, "tag-order", MAPPER.writeValueAsString(body), APPEND)
         }
 
         /**
@@ -246,25 +299,50 @@ sealed class Endpoints(val base: URI) {
             HttpRequest.newBuilder(base.resolve("/example/order/events/query")).header(TENANT, tenant)
                 .header(REGION, region)
 
-        private fun command(order: OrderRef, name: String, body: String, owner: String? = null): Outcome {
+        private fun command(
+            order: OrderRef,
+            name: String,
+            body: String,
+            lostRaces: Map<String, Int>,
+            owner: String? = null,
+        ): Outcome {
             val request = HttpRequest.newBuilder(base.resolve("/example/order/${order.id}/$name"))
                 .header("Wow-Wait", "committed")
                 .header(TENANT, order.tenant)
             owner?.let { request.header(OWNER, it) }
-            return outcome(send(request, body, "POST"))
+            return outcome(send(request, body, "POST"), lostRaces)
         }
 
-        private fun outcome(response: HttpResponse<String>): Outcome {
+        private fun outcome(response: HttpResponse<String>, lostRaces: Map<String, Int>): Outcome {
             val node = runCatching { MAPPER.readTree(response.body()) }.getOrNull()
             val result = node?.get("result") ?: node
             return if (response.statusCode() == OK && result?.get("status")?.asString() == "succeeded") {
-                Outcome(true, result.get("version")?.asInt(), null)
+                Outcome(true, result.get("version")?.asInt(), null, node?.get("ref")?.get("id")?.asString())
             } else {
-                Outcome(false, null, "http-${response.statusCode()} ${node?.get("code")?.asString() ?: ""}")
+                val code = node?.get("code")?.asString()
+                val conflict = code != null && lostRaces[code] == response.statusCode()
+                Outcome(
+                    false,
+                    null,
+                    "http-${response.statusCode()} ${code ?: ""}",
+                    conflict = conflict,
+                    statusConflict = conflict && code !in APPEND,
+                )
             }
         }
 
         private companion object {
+            /** A command that other writers of its aggregate kept contending with. */
+            val APPEND = mapOf(FrameworkCodes.COMMAND_CONTENDED to CONFLICT)
+
+            /**
+             * [APPEND], or the order's wrong status, of the commands that move it on: the kernel answers it qualified
+             * with its aggregate, and no other aggregate's is one of theirs.
+             */
+            val APPEND_OR_STATUS = APPEND + mapOf(
+                Order.Rejections.WRONG_STATUS to CONFLICT,
+                "example.order.${Order.Rejections.WRONG_STATUS}" to CONFLICT,
+            )
             const val TENANT = "X-Rehearsal-Tenant"
             const val OWNER = "X-Rehearsal-Owner"
             const val REGION = "X-Rehearsal-Region"
@@ -281,6 +359,8 @@ sealed class Endpoints(val base: URI) {
     companion object {
         const val OK = 200
         const val NOT_FOUND = 404
+        private const val BAD_REQUEST = 400
+        private const val CONFLICT = 409
 
         /** The 9.x tag keys the driver applies: a single one, and one of several values. */
         const val REGION_TAG = "region"

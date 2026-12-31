@@ -66,7 +66,10 @@ data class BookedSetting(
  *   `(shared)`) and claimed by another user (a 9.x `ViewAudienceChanged`, an owner transfer), or deleted; each user's
  *   preferences for a definition; each tenant's wording of three datasets, one of them cleared again.
  * - `traffic` renames personal views for S seconds; with `--create`, it creates K views instead (on V10 a
- *   `ViewCreated` at revision 2, which 9.x cannot read), and nothing else, and fails unless the host takes all K.
+ *   `ViewCreated` at revision 2, which 9.x cannot read), and nothing else, and fails unless the host takes all K. It
+ *   fails too when the host confirmed no rename at a higher version, a book without a personal view included, since
+ *   `await` and `verify` would then check nothing, and when any command is refused, applied without a higher version or
+ *   answered of another view (`unexpected`): one worker at a time renames a view, so no refusal is a lost race.
  * - `await` waits until V10 holds every touched view at its version; `states` reads every N-th view that is not
  *   deleted, its version and its state without what one version derives (`id`, V10's `kind`), for `driver compare`.
  *   9.x is read from its snapshots, the only state its view store serves. 9.x saves one after each command and
@@ -197,28 +200,31 @@ class ViewsDriver(private val args: List<String>, private val concurrency: Int) 
     }
 
     private fun traffic(): Int {
+        val toCreate = options["create"]?.toInt() ?: 0
+        require(toCreate >= 0) { "--create must be at least 0, not $toCreate." }
         val endpoints = ViewEndpoints.of(required("version"), required("base"))
         val bookFile = File(required("book"))
         val run = Traffic(endpoints, readViews(bookFile))
-        val toCreate = options["create"]?.toInt() ?: 0
         val thrown = if (toCreate > 0) run.create(toCreate) else run.rename(required("seconds").toLong())
         val created = if (toCreate > 0) run.touched.size else 0
         writeViews(bookFile, run.book.values)
         options["touched"]?.let { writeViews(File(it), run.touched.values) }
+        val unexpected = run.stats.unexpected.get()
         println(
             run.stats.json(
                 "views-traffic",
-                "\"touched\":${run.touched.size},\"created\":$created",
+                "\"touched\":${run.touched.size},\"created\":$created,\"unexpected\":$unexpected",
             )
         )
-        return if (thrown == 0L && created == toCreate) OK else FAILED
+        val moved = if (toCreate > 0) created == toCreate else run.touched.isNotEmpty()
+        return if (thrown == 0L && unexpected == 0L && moved) OK else FAILED
     }
 
     /** One run of `traffic` over the booked views: it renames personal views, or creates some. */
     private inner class Traffic(val endpoints: ViewEndpoints, views: List<BookedView>) {
         val book = ConcurrentHashMap(views.associateBy { it.ref.id })
         val touched = ConcurrentHashMap<String, BookedView>()
-        val stats = Stats()
+        val stats = Stats(allowConflicts = false)
         private val personal = views.filter { !it.deleted && it.ref.owner != ViewEndpoints.SHARED }.map { it.ref.id }
             .sorted()
         private val sequence = AtomicLong()
@@ -233,11 +239,12 @@ class ViewsDriver(private val args: List<String>, private val concurrency: Int) 
                     index
                 )}","title":"$title","config":${config(KINDS[index % KINDS.size], index)}}""",
             )
-            stats.count(outcome)
-            outcome.id?.let { booked(BookedView(ViewRef(it, tenant(0, 1), owner), title, outcome.version ?: 1, false)) }
+            val version = stats.countVersioned(outcome, before = 0) ?: return@parallel
+            outcome.id?.let { booked(BookedView(ViewRef(it, tenant(0, 1), owner), title, version, false)) }
         }
 
         fun rename(seconds: Long): Long {
+            if (personal.isEmpty()) System.err.println("The book holds no personal view to rename.")
             val deadline = System.nanoTime() + seconds * NANOS_PER_SECOND
             return parallel(0 until concurrency, concurrency, stats::countFailure) { worker ->
                 val random = Random(worker * WORKER_SEED + System.nanoTime())
@@ -247,16 +254,19 @@ class ViewsDriver(private val args: List<String>, private val concurrency: Int) 
             }
         }
 
-        /** Renames view [id], unless another worker is renaming it: one command at a time per view. */
+        /**
+         * Renames view [id], unless another worker is renaming it: one command at a time per view. The title is never
+         * the view's own, left by an earlier run that counted from 1 too: V10 answers such a rename as unchanged. Only
+         * a version the host answers of this very view, above the one before, is progress ([Stats.countVersioned]).
+         */
         private fun renameOne(id: String) {
             val view = book.remove(id) ?: return
             var next = view
             try {
-                val title = "View $id #${sequence.incrementAndGet()}"
+                val title = generateSequence { "View $id #${sequence.incrementAndGet()}" }.first { it != view.title }
                 val outcome = endpoints.rename(view.ref, title)
-                stats.count(outcome)
-                if (outcome.ok) {
-                    next = view.copy(title = title, version = outcome.version ?: (view.version + 1))
+                stats.countVersioned(outcome, view.version, target = id)?.let {
+                    next = view.copy(title = title, version = it)
                     touched[id] = next
                 }
             } finally {

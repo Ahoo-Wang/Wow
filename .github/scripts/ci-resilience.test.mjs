@@ -1203,3 +1203,138 @@ test('nightly.yml runs minimum-supported PostgreSQL and MongoDB integration test
   assert.match(minDb.body, /module:\s*postgres/);
   assert.match(minDb.body, /module:\s*mongo/);
 });
+
+test('soak.yml fails a soak that passed without a report that shows every invariant kept, and only that one', () => {
+  const { steps } = workflowJobs('soak.yml').soak;
+  const stepNamed = name =>
+    steps.find(step => step.startsWith(`name: ${name}\n`));
+  const summarize = stepNamed('Summarize the report');
+  assert.match(stepNamed('Soak'), /^ {8}id: soak$/m);
+  assert.match(summarize, /^ {10}SOAK: \$\{\{ steps\.soak\.outcome \}\}$/m);
+  for (const step of [
+    summarize,
+    stepNamed('Upload the report, the logs and the thread dumps'),
+  ])
+    assert.match(step, /^ {8}if: always\(\)$/m);
+  const script = /^ {8}run: \|\n((?: {10}.*\n|\n)+)/m
+    .exec(summarize)[1]
+    .replace(/^ {10}/gm, '');
+
+  const kept = { name: 'orders-settle', ok: true, checked: 12, violations: 0 };
+  const reportOf = (violations, ...invariants) =>
+    JSON.stringify({ violations, invariants });
+  /** Runs the step after a soak that ended `soak` and wrote `written`, or no report when null. */
+  const run = (soak, written) => {
+    const dir = mkdtempSync(join(tmpdir(), 'soak-summary-'));
+    try {
+      const reports = join(dir, 'examples/eshop/e2e/build/eshop-soak');
+      mkdirSync(reports, { recursive: true });
+      if (written !== null)
+        writeFileSync(join(reports, 'report-20261231-010203.json'), written);
+      const summary = join(dir, 'summary.md');
+      // As GitHub runs a `run:` that names no shell.
+      const { status, stdout, stderr } = spawnSync(
+        'bash',
+        ['-e', '-c', script],
+        {
+          cwd: dir,
+          env: { ...process.env, SOAK: soak, GITHUB_STEP_SUMMARY: summary },
+          encoding: 'utf8',
+        },
+      );
+      return { status, stdout, stderr, summary: readFileSync(summary, 'utf8') };
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  };
+
+  const unchecked = run('success', null);
+  assert.equal(unchecked.status, 1, unchecked.stderr);
+  assert.match(unchecked.stdout, /^::error::.*no report-\*\.json/m);
+  assert.match(unchecked.summary, /^No soak report was written/);
+  // The Soak step has already failed the job, or never ran: its own log says why.
+  for (const soak of ['failure', 'cancelled', 'skipped']) {
+    const { status, stdout, summary } = run(soak, null);
+    assert.equal(status, 0, soak);
+    assert.doesNotMatch(stdout, /::error::/, soak);
+    assert.match(summary, /^No soak report was written/, soak);
+  }
+  // One invariant that had nothing to check does not undo the others.
+  const idle = { ...kept, name: 'parked-empty', checked: 0 };
+  for (const soak of ['success', 'failure']) {
+    const { status, stderr, summary } = run(soak, reportOf(0, kept, idle));
+    assert.equal(status, 0, `${soak}: ${stderr}`);
+    assert.match(summary, /^### eShop soak: 0 violations$/m, soak);
+    assert.match(summary, /^\| `orders-settle` \| true \| 12 \| 0 \|$/m, soak);
+  }
+  // A report that shows no invariant checked is no report of a pass.
+  for (const malformed of [
+    '',
+    '{"violations":0,',
+    '{"violations":0}',
+    reportOf(0),
+    reportOf(0, {}),
+    reportOf(0, kept, {}),
+    reportOf(0, kept, null),
+    reportOf('0', kept),
+    reportOf(-1, kept),
+    reportOf(0, { ...kept, name: '' }),
+    reportOf(0, { ...kept, ok: 'true' }),
+    reportOf(0, { ...kept, checked: '12' }),
+    reportOf(0, kept, { ...kept, checked: -1 }),
+    reportOf(0, { ...kept, violations: null }),
+    reportOf(0, { ...kept, checked: 0 }),
+    reportOf(0, idle, idle),
+  ]) {
+    const passed = run('success', malformed);
+    assert.equal(passed.status, 1, `${malformed}: ${passed.stderr}`);
+    assert.match(passed.stdout, /^::error::.*malformed/m, malformed);
+    assert.match(passed.summary, /^The soak report .* is malformed/, malformed);
+    // Of a soak that did not pass, the step still lets the upload keep what it wrote.
+    for (const soak of ['failure', 'cancelled', 'skipped']) {
+      const { status, stdout, summary } = run(soak, malformed);
+      assert.equal(status, 0, `${soak}: ${malformed}`);
+      assert.doesNotMatch(stdout, /::error::/, `${soak}: ${malformed}`);
+      assert.match(summary, /^The soak report .* is malformed/, malformed);
+    }
+  }
+  // Two reports in one file are none, though each is well-formed and the last,
+  // for which alone `jq -e` would answer, shows a pass.
+  const failing = reportOf(1, { ...kept, ok: false, violations: 1 });
+  const passing = reportOf(0, kept);
+  for (const both of [`${failing}\n${passing}\n`, `${passing}${passing}`]) {
+    const passed = run('success', both);
+    assert.equal(passed.status, 1, `${both}: ${passed.stderr}`);
+    assert.match(passed.stdout, /^::error::.*malformed/m, both);
+    assert.match(passed.summary, /^The soak report .* is malformed/, both);
+    const failed = run('failure', both);
+    assert.equal(failed.status, 0, `${both}: ${failed.stderr}`);
+    assert.doesNotMatch(failed.stdout, /::error::/, both);
+    assert.match(failed.summary, /^The soak report .* is malformed/, both);
+  }
+  // A report that contradicts the pass fails it, and its table still shows where.
+  for (const [violated, row] of [
+    [
+      reportOf(1, { ...kept, ok: false, checked: 5, violations: 1 }),
+      '| `orders-settle` | false | 5 | 1 |',
+    ],
+    [reportOf(1, kept), '| `orders-settle` | true | 12 | 0 |'],
+    [
+      reportOf(0, kept, { ...idle, ok: false }),
+      '| `parked-empty` | false | 0 | 0 |',
+    ],
+    [
+      reportOf(0, { ...kept, violations: 1 }),
+      '| `orders-settle` | true | 12 | 1 |',
+    ],
+  ]) {
+    const passed = run('success', violated);
+    assert.equal(passed.status, 1, `${violated}: ${passed.stderr}`);
+    assert.match(passed.stdout, /^::error::.*shows a violation/m, violated);
+    assert.ok(passed.summary.includes(row), passed.summary);
+    const failed = run('failure', violated);
+    assert.equal(failed.status, 0, `${violated}: ${failed.stderr}`);
+    assert.doesNotMatch(failed.stdout, /::error::/, violated);
+    assert.ok(failed.summary.includes(row), failed.summary);
+  }
+});

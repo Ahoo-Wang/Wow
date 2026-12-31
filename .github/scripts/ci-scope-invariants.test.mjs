@@ -1817,9 +1817,9 @@ test('reachability guard negative controls catch root scripts run from anywhere,
 // The standalone architecture job is off while the JVM jobs run, so whatever
 // it would read must select the check shard of the test that reads it.
 test('every README and user page selects the shards of the tests that read it when the JVM jobs run', () => {
-  // A module's own test source selects that module's check shard alone.
+  // A module's own test resource selects that module's check shard alone.
   const shardOf = dir => {
-    const { checkShards } = jvmShards([`${dir}/src/test/kotlin/A.kt`]);
+    const { checkShards } = jvmShards([`${dir}/src/test/resources/a.txt`]);
     assert.equal(checkShards.length, 1, dir);
     return checkShards[0];
   };
@@ -1828,7 +1828,7 @@ test('every README and user page selects the shards of the tests that read it wh
   // A JVM change that selects neither shard by itself.
   const service = 'platform/analytics/catalog/server';
   assert.ok(![architecture, http].includes(shardOf(service)));
-  const other = `${service}/src/test/kotlin/A.kt`;
+  const other = `${service}/src/test/resources/a.txt`;
 
   const pages = tracked().filter(
     path =>
@@ -1856,4 +1856,68 @@ test('every README and user page selects the shards of the tests that read it wh
     `only ${JSON.stringify(checked)} pages checked; the scan broke`,
   );
   assert.deepEqual(missed, []);
+});
+
+// `:architecture:test` declares every subproject's src/main and every Kotlin
+// and Java source, the tests' included, as its inputs
+// (test/architecture/build.gradle.kts, `moduleSources` and `switchSources`),
+// whatever the module graph says of the module.
+test("every source of a Gradle module the architecture rules read selects those rules' check shard", () => {
+  const [architecture, ...others] = jvmShards([
+    'test/architecture/src/test/kotlin/A.kt',
+  ]).checkShards;
+  assert.equal(architecture, 'rest');
+  assert.deepEqual(others, []);
+  const settings = read('settings.gradle.kts');
+  const moduleDirs = new Map();
+  for (const [, project] of settings.matchAll(/include\("(:[^"]+)"\)/g))
+    moduleDirs.set(project, project.slice(1));
+  for (const [, project, dir] of settings.matchAll(
+    /project\("(:[^"]+)"\)\.projectDir\s*=\s*file\("([^"]+)"\)/g,
+  ))
+    moduleDirs.set(project, dir);
+  const roots = [...moduleDirs.values()].map(dir => `${dir}/src/`);
+  const sources = tracked().filter(path =>
+    roots.some(root => path.startsWith(root)),
+  );
+  for (const [read, atLeast] of [
+    [/\/src\/main\//, 2000],
+    [/\/src\/test\/.+\.(?:kt|java)$/, 3000],
+    [/\/src\/integrationTest\/.+\.(?:kt|java)$/, 400],
+    // The other source sets as well: test fixtures, the soak's, ….
+    [/\.(?:kt|java)$/, 6000],
+  ]) {
+    const paths = sources.filter(path => read.test(path));
+    assert.ok(
+      paths.length >= atLeast,
+      `only ${paths.length} sources of ${read} checked; the scan broke`,
+    );
+    const missed = paths.filter(
+      path => !jvmShards([path]).checkShards.includes(architecture),
+    );
+    assert.deepEqual(missed, [], String(read));
+  }
+});
+
+// The test inputs of other modules `:architecture:test` declares by name
+// (`configurationMaps` and `spiConsumerTests` in its build script).
+test("the test inputs the architecture rules read in other modules select those rules' check shard", () => {
+  const build = read('test/architecture/build.gradle.kts');
+  const maps = 'host/spring-boot/src/test/resources/configuration-maps.json';
+  const consumer = 'test/spi-consumer/src/test';
+  for (const input of [maps, consumer])
+    assert.ok(build.includes(`"${input}"`), `${input} is no input any more`);
+
+  // Beside the shards of the module that owns the file, not instead of them.
+  const own = jvmShards(['host/spring-boot/src/test/resources/other.json']);
+  assert.deepEqual(own.checkShards, ['host']);
+  assert.ok(own.integrationShards.length > 0);
+  assert.deepEqual(jvmShards([maps]), {
+    checkShards: ['host', 'rest'],
+    integrationShards: own.integrationShards,
+  });
+  for (const file of ['kotlin/A.kt', 'resources/a.json']) {
+    const path = `${consumer}/${file}`;
+    assert.ok(jvmShards([path]).checkShards.includes('rest'), path);
+  }
 });

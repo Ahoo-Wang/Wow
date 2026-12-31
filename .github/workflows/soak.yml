@@ -15,8 +15,9 @@
 # on main. nightly.yml dispatches it every night main moved; it can also be
 # dispatched by hand. The test fails when any
 # invariant is violated (EshopSoakTest asserts zero violations, the task never
-# retries), which fails the job; the report, the request log, every node's
-# output and the thread dumps are uploaded either way.
+# retries), which fails the job, and so does a pass whose report is missing,
+# shows no invariant checked, or shows a violation. The report, the request log,
+# every node's output and the thread dumps are uploaded either way.
 name: Soak
 # Other inputs than the defaults give a run this name, by which release admission
 # and nightly-issues.yml leave it out (.github/scripts/ci-run.mjs).
@@ -71,6 +72,7 @@ jobs:
           mkdir -p "${GRADLE_USER_HOME:-$HOME/.gradle}/init.d"
           cp .github/gradle/ci-mirror.init.gradle.kts "${GRADLE_USER_HOME:-$HOME/.gradle}/init.d/"
       - name: Soak
+        id: soak
         env:
           DURATION: ${{ inputs.duration || 'PT1H' }}
           MODE: ${{ inputs.mode || 'full' }}
@@ -86,6 +88,8 @@ jobs:
           ./gradlew :eshop-e2e:soakTest "${soak[@]}" "-Pwow.test.java=25" "-Porg.gradle.java.installations.fromEnv=JAVA_HOME_25_X64" --stacktrace
       - name: Summarize the report
         if: always()
+        env:
+          SOAK: ${{ steps.soak.outcome }}
         run: |
           # report-<yyyyMMdd-HHmmss>.json: the last in glob order is the newest.
           report=
@@ -94,6 +98,27 @@ jobs:
           done
           if [ -z "$report" ]; then
             echo "No soak report was written; see the Soak step's log." >> "$GITHUB_STEP_SUMMARY"
+            if [ "$SOAK" = success ]; then
+              echo "::error::The soak passed but wrote no report-*.json: EshopSoakTest did not run, so no invariant was checked."
+              exit 1
+            fi
+            exit 0
+          fi
+          # An empty file, broken JSON or a report that checked nothing says nothing of the run, whatever jq makes of it.
+          # Nor does a file of several objects: without -s, jq -e answers for the last of them alone.
+          if ! jq -s -e 'length == 1 and (.[0]
+              | (.violations | type == "number" and . >= 0)
+              and (.invariants | type == "array" and length > 0 and all(type == "object"
+                and (.name | type == "string" and length > 0)
+                and (.ok | type == "boolean")
+                and (.checked | type == "number" and . >= 0)
+                and (.violations | type == "number" and . >= 0)))
+              and ([.invariants[].checked] | add) > 0)' "$report" >/dev/null 2>&1; then
+            echo "The soak report $(basename "$report") is malformed or checked nothing: it needs to be one JSON object with its number of violations and the name, ok, checked and violations of each invariant, at least one of them checked." >> "$GITHUB_STEP_SUMMARY"
+            if [ "$SOAK" = success ]; then
+              echo "::error::The soak passed but its report $(basename "$report") is malformed or checked nothing, so it shows no invariant kept."
+              exit 1
+            fi
             exit 0
           fi
           {
@@ -118,6 +143,10 @@ jobs:
             echo '| --- | --- | --- | --- | --- | --- |'
             jq -r '(.resources // {}) | to_entries[] | "| \(.key) | \(.value.context) | \(.value.samples) | \(.value.rssMaxMb | floor) MB | \(.value.rssLastMb | floor) MB | \(.value.averageCores // 0 | . * 100 | floor / 100) |"' "$report"
           } >> "$GITHUB_STEP_SUMMARY"
+          if [ "$SOAK" = success ] && ! jq -s -e 'length == 1 and (.[0] | .violations == 0 and (.invariants | all(.ok and .violations == 0)))' "$report" >/dev/null; then
+            echo "::error::The soak passed but its report $(basename "$report") shows a violation or an invariant that is not OK."
+            exit 1
+          fi
       - name: Upload the report, the logs and the thread dumps
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

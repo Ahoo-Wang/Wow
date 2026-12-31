@@ -14,29 +14,43 @@
 package me.ahoo.wow.query.tck
 
 import kotlinx.coroutines.runBlocking
-import org.junit.jupiter.api.Assumptions
+import me.ahoo.wow.query.error.QueryRequestException
+import me.ahoo.wow.query.schema.QuerySchemaValidationException
 import org.opentest4j.TestAbortedException
 
 /**
  * Runs the case [id] of a contract, [standard] what it requires of a backend. A case the backend declares in
- * [declared] (its `semanticDivergences`) is run all the same: when it fails, as a known divergence of [rule], it is
- * reported skipped as before; when it meets the standard, the declaration is stale, and the case fails, naming it, so
- * a backend's list never keeps a case it no longer diverges on.
+ * [declared] (its `semanticDivergences`) is run all the same: when the backend answers it otherwise or refuses it, a
+ * known divergence of [rule], it is reported skipped as before; when it meets the standard, the declaration is stale,
+ * and the case fails, naming it, so a backend's list never keeps a case it no longer diverges on. Any other failure (a
+ * bug, a store out of reach or out of time) says nothing of the divergence and is the test's own. An
+ * [UnsupportedOperationException] is a refusal for the backends of others that run the published TCK and refuse an
+ * unsupported case directly.
  */
 internal fun standard(id: String, declared: Set<String>, rule: String, standard: suspend () -> Unit) {
     if (id !in declared) {
         runBlocking { standard() }
         return
     }
-    try {
+    val outcome: Throwable = try {
         runBlocking { standard() }
-    } catch (aborted: TestAbortedException) {
-        throw aborted
-    } catch (@Suppress("TooGenericExceptionCaught") diverged: Throwable) {
-        Assumptions.abort<Unit>("Known divergence from the $rule: $id.")
+        AssertionError("[$id] is declared as a divergence, but it meets the standard: remove it from the list.")
+    } catch (diverged: AssertionError) {
+        knownDivergence(id, rule, diverged)
+    } catch (refused: QueryRequestException) {
+        knownDivergence(id, rule, refused)
+    } catch (refused: QuerySchemaValidationException) {
+        // Without a violation it is a schema that does not validate: the server's fault, and no refusal of the case.
+        if (refused.violation == null) refused else knownDivergence(id, rule, refused)
+    } catch (refused: UnsupportedOperationException) {
+        knownDivergence(id, rule, refused)
     }
-    throw AssertionError("[$id] is declared as a divergence, but it meets the standard: remove it from the list.")
+    throw outcome
 }
+
+/** Reports the case [id] skipped, as `Assumptions.abort` does, with the [cause] that shows how it diverges. */
+private fun knownDivergence(id: String, rule: String, cause: Throwable): TestAbortedException =
+    TestAbortedException("Known divergence from the $rule: $id.", cause)
 
 /** The rule of the filter semantics matrix ([FilterSemantics]). */
 internal const val CANONICAL_SEMANTICS = "canonical semantics"
