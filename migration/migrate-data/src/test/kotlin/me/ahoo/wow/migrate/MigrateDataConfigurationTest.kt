@@ -155,6 +155,42 @@ internal class MigrateDataConfigurationTest : MigrateDataFixtures() {
     }
 
     @Test
+    fun `a non-positive poll interval is refused on construction and as the configuration is read`() {
+        val valid = MigrationConfig(
+            map = "map.json",
+            source = SourceConfig("mongodb://localhost:27017", "example_db"),
+            target = TargetConfig(TargetConfig.POSTGRES, jdbcUrl = "jdbc:postgresql://localhost:5432/wow"),
+        )
+        valid.pollIntervalMillis.assert().isEqualTo(1_000L)
+        valid.copy(pollIntervalMillis = 1L).pollIntervalMillis.assert().isEqualTo(1L)
+
+        val path = config()
+        val text = Files.readString(path)
+        MigrationConfig.read(path).pollIntervalMillis.assert().isEqualTo(1L)
+        Files.writeString(path, text.replace("\"pollIntervalMillis\": 1,", ""))
+        MigrationConfig.read(path).pollIntervalMillis.assert().isEqualTo(1_000L)
+
+        var opened = 0
+        val opening = MigrateData(PrintStream(output, true), { _, _ -> connections.also { opened++ } })
+        listOf(0L, -1L, Long.MIN_VALUE).forEach { interval ->
+            assertThrows<IllegalArgumentException> { valid.copy(pollIntervalMillis = interval) }.message.assert()
+                .isEqualTo("pollIntervalMillis is positive, not $interval.")
+
+            Files.writeString(path, text.replace("\"pollIntervalMillis\": 1,", "\"pollIntervalMillis\": $interval,"))
+            assertThrows<MigrationException> { MigrationConfig.read(path) }.message.assert()
+                .describedAs("read pollIntervalMillis=$interval")
+                .contains("$path is not valid:")
+
+            output.reset()
+            opening.run(listOf("tail", "--config", path.toString())).assert()
+                .describedAs("tail pollIntervalMillis=$interval")
+                .isEqualTo(MigrateData.FAILED)
+            printed.assert().contains("FAILED $path is not valid:")
+        }
+        opened.assert().isEqualTo(0)
+    }
+
+    @Test
     fun `usage errors print the usage`() {
         run("--help").assert().isEqualTo(MigrateData.OK)
         printed.assert().startsWith("Usage: migrate-data <command> --config <file>").contains("--help    prints this")

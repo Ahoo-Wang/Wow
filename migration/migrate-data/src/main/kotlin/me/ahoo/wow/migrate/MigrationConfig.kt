@@ -118,6 +118,7 @@ internal data class MigrationConfig(
     val final: FinalPassConfig = FinalPassConfig(),
 ) {
     init {
+        require(pollIntervalMillis > 0) { "pollIntervalMillis is positive, not $pollIntervalMillis." }
         checkpointName?.let { name ->
             require(CHECKPOINT_NAME.matches(name)) {
                 "A checkpoint kept in the target is named $TARGET_PREFIX<name>, the name of letters, digits, '.', '_' " +
@@ -697,9 +698,7 @@ internal class ConfiguredConnections(
             targetClient?.let(::add)
             compensationClient?.let(::add)
             if (dataSource.isInitialized()) (dataSource.value as? AutoCloseable)?.let(::add)
-            if (leaseStore.isInitialized()) {
-                (leaseStore.value as? AutoCloseable)?.let(::add)
-            }
+            if (leaseStore.isInitialized()) (leaseStore.value as? AutoCloseable)?.let(::add)
         }
         Closing.inReverse(closeables)
     }
