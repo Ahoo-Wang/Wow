@@ -1,0 +1,210 @@
+# The repository's own deploy values (deploy/<service>/values*.yaml) as an install passes them. What each combination
+# states to CoSec has to be what its public policy admits: the gateway alone, or, once values-insights.yaml admits the
+# Insights portal too, the trusted callers. The two statements never come together, which CoSec refuses. service.name is
+# the build's to generate, so the tests give it, but for the portal, whose values name it.
+suite: the deploy values state to CoSec the boundary their public policy admits
+templates:
+  - templates/configmap.yaml
+  - templates/networkpolicy.yaml
+tests:
+  - it: keeps the view store to the gateway
+    values:
+      - ../../../view-store/values.yaml
+    set:
+      service.name: view-store-service
+    asserts:
+      - template: templates/configmap.yaml
+        equal:
+          path: data.COSEC_PIPELINE_IDENTITY_ONLYGATEWAYCANREACH
+          value: "true"
+      - template: templates/configmap.yaml
+        notExists:
+          path: data.COSEC_PIPELINE_IDENTITY_ONLYTRUSTEDCALLERSCANREACH
+      - template: templates/networkpolicy.yaml
+        documentSelector:
+          path: metadata.name
+          value: view-store-service-public
+        equal:
+          path: spec.ingress
+          value: &gatewayAlone
+            - from:
+                - podSelector:
+                    matchLabels:
+                      app.kubernetes.io/component: gateway
+              ports:
+                - port: http
+                  protocol: TCP
+
+  - it: keeps the analytics catalog to the gateway
+    values:
+      - ../../../analytics-catalog/values.yaml
+    set:
+      service.name: analytics-catalog-service
+    asserts:
+      - template: templates/configmap.yaml
+        equal:
+          path: data.COSEC_PIPELINE_IDENTITY_ONLYGATEWAYCANREACH
+          value: "true"
+      - template: templates/configmap.yaml
+        notExists:
+          path: data.COSEC_PIPELINE_IDENTITY_ONLYTRUSTEDCALLERSCANREACH
+      - template: templates/networkpolicy.yaml
+        documentSelector:
+          path: metadata.name
+          value: analytics-catalog-service-public
+        equal:
+          path: spec.ingress
+          value: *gatewayAlone
+
+  # The trusted callers' statement of the two services above rests on this one.
+  - it: keeps the Insights portal to the gateway
+    values:
+      - ../../../analytics-insights/values.yaml
+    asserts:
+      - template: templates/configmap.yaml
+        equal:
+          path: data.COSEC_PIPELINE_IDENTITY_ONLYGATEWAYCANREACH
+          value: "true"
+      - template: templates/configmap.yaml
+        notExists:
+          path: data.COSEC_PIPELINE_IDENTITY_ONLYTRUSTEDCALLERSCANREACH
+      - template: templates/networkpolicy.yaml
+        documentSelector:
+          path: metadata.name
+          value: analytics-insights-service-public
+        equal:
+          path: spec.ingress
+          value: *gatewayAlone
+
+  - it: admits the Insights portal to the view store as a trusted caller
+    values:
+      - ../../../view-store/values.yaml
+      - ../../../view-store/values-insights.yaml
+    set:
+      service.name: view-store-service
+    asserts:
+      - template: templates/configmap.yaml
+        equal:
+          path: data.COSEC_PIPELINE_IDENTITY_ONLYTRUSTEDCALLERSCANREACH
+          value: "true"
+      - template: templates/configmap.yaml
+        notExists:
+          path: data.COSEC_PIPELINE_IDENTITY_ONLYGATEWAYCANREACH
+      - template: templates/configmap.yaml
+        equal:
+          path: data.SERVER_REQUEST_HEADER_FORWARDED_STRATEGY
+          value: web-server
+      - template: templates/configmap.yaml
+        equal:
+          path: data.SPRING_PROFILES_ACTIVE
+          value: mongo,cosec
+      - template: templates/networkpolicy.yaml
+        documentSelector:
+          path: metadata.name
+          value: view-store-service-public
+        equal:
+          path: spec.ingress
+          value: &gatewayAndPortal
+            - from:
+                - podSelector:
+                    matchLabels:
+                      app.kubernetes.io/component: gateway
+                - podSelector:
+                    matchLabels:
+                      wow.ahoo.me/service: analytics-insights-service
+              ports:
+                - port: http
+                  protocol: TCP
+
+  - it: admits the Insights portal to the view store on PostgreSQL and Kafka as a trusted caller
+    values:
+      - ../../../view-store/values.yaml
+      - ../../../view-store/values-insights.yaml
+      - ../../../view-store/values-kafka.yaml
+      - ../../../view-store/values-postgres.yaml
+    set:
+      service.name: view-store-service
+    asserts:
+      - template: templates/configmap.yaml
+        equal:
+          path: data.COSEC_PIPELINE_IDENTITY_ONLYTRUSTEDCALLERSCANREACH
+          value: "true"
+      - template: templates/configmap.yaml
+        notExists:
+          path: data.COSEC_PIPELINE_IDENTITY_ONLYGATEWAYCANREACH
+      - template: templates/configmap.yaml
+        equal:
+          path: data.SERVER_REQUEST_HEADER_FORWARDED_STRATEGY
+          value: web-server
+      - template: templates/configmap.yaml
+        equal:
+          path: data.SPRING_PROFILES_ACTIVE
+          value: postgres,cosec
+      - template: templates/networkpolicy.yaml
+        documentSelector:
+          path: metadata.name
+          value: view-store-service-public
+        equal:
+          path: spec.ingress
+          value: *gatewayAndPortal
+
+  - it: admits the Insights portal to the analytics catalog as a trusted caller
+    values:
+      - ../../../analytics-catalog/values.yaml
+      - ../../../analytics-catalog/values-insights.yaml
+    set:
+      service.name: analytics-catalog-service
+    asserts:
+      - template: templates/configmap.yaml
+        equal:
+          path: data.COSEC_PIPELINE_IDENTITY_ONLYTRUSTEDCALLERSCANREACH
+          value: "true"
+      - template: templates/configmap.yaml
+        notExists:
+          path: data.COSEC_PIPELINE_IDENTITY_ONLYGATEWAYCANREACH
+      - template: templates/configmap.yaml
+        equal:
+          path: data.SERVER_REQUEST_HEADER_FORWARDED_STRATEGY
+          value: web-server
+      - template: templates/configmap.yaml
+        equal:
+          path: data.SPRING_PROFILES_ACTIVE
+          value: mongo,cosec
+      - template: templates/networkpolicy.yaml
+        documentSelector:
+          path: metadata.name
+          value: analytics-catalog-service-public
+        equal:
+          path: spec.ingress
+          value: *gatewayAndPortal
+
+  - it: admits the Insights portal to the analytics catalog on PostgreSQL as a trusted caller
+    values:
+      - ../../../analytics-catalog/values.yaml
+      - ../../../analytics-catalog/values-insights.yaml
+      - ../../../analytics-catalog/values-postgres.yaml
+    set:
+      service.name: analytics-catalog-service
+    asserts:
+      - template: templates/configmap.yaml
+        equal:
+          path: data.COSEC_PIPELINE_IDENTITY_ONLYTRUSTEDCALLERSCANREACH
+          value: "true"
+      - template: templates/configmap.yaml
+        notExists:
+          path: data.COSEC_PIPELINE_IDENTITY_ONLYGATEWAYCANREACH
+      - template: templates/configmap.yaml
+        equal:
+          path: data.SERVER_REQUEST_HEADER_FORWARDED_STRATEGY
+          value: web-server
+      - template: templates/configmap.yaml
+        equal:
+          path: data.SPRING_PROFILES_ACTIVE
+          value: postgres,cosec
+      - template: templates/networkpolicy.yaml
+        documentSelector:
+          path: metadata.name
+          value: analytics-catalog-service-public
+        equal:
+          path: spec.ingress
+          value: *gatewayAndPortal

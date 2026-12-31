@@ -6,6 +6,7 @@ The view store service (`platform/view-store/view-store-server`): saved views, p
 | --- | --- |
 | `values.yaml` | The service's own values, after the generated ones: the released image, the ports (`8080`, `9090`), the replicas, the platform (`partOf: wow-platform`), the profiles, the log partitions, OpenTelemetry, the secret and the resources |
 | `values-postgres.yaml` | Passed after `values.yaml`: the `postgres` profile, the database's URL and its secret instead of MongoDB's |
+| `values-insights.yaml` | Passed after `values.yaml`, when the Insights portal relays to the view store: the portal's pods beside the gateway's in the public NetworkPolicy, and the statement to CoSec that goes with them |
 | `values-kafka.yaml` | Passed last, when other contexts send the view store commands: Kafka's address, the command intake and the topics' validation |
 | `secret.yaml` | The MongoDB connection string, an example value; add your credentials |
 | `postgres-secret.yaml` | The PostgreSQL credentials, example values |
@@ -43,6 +44,8 @@ The build writes the values it knows from the service's contract (`generateWowHe
 
 5. Label your CoSec gateway's pods `app.kubernetes.io/component: gateway` in the release's namespace, or set `networkPolicy.public.from` to match them in the namespace they run in, named by `kubernetes.io/metadata.name`, and route `/view-store/**` to the `view-store-service` service. Its `values.yaml` states that for CoSec (`networkPolicy.public.onlyGateway: true`): keep it only where `networkPolicy.public.from` admits the gateway's pods alone, the network plugin enforces NetworkPolicy and nothing reaches the pods around the pod network. A gateway whose policies allow paths one by one allows, beside the aggregates' command and query routes, the view store's own reads, which the Manifest lists as its service routes: `GET /view-store/system-views` (the system views, `?definitionId=` for one definition's) and `GET /view-store/views/{id}` (one view by id, personal, shared or system).
 
+6. Only when the Insights portal ([`deploy/analytics-insights`](../analytics-insights/README.md)) relays to the view store: pass `values-insights.yaml` after `values.yaml`. The portal then reaches the HTTP port beside the gateway, so step 5's statement would be false. The file turns it off (`networkPolicy.public.onlyGateway: false`), states instead that only trusted callers reach the port (`COSEC_PIPELINE_IDENTITY_ONLYTRUSTEDCALLERSCANREACH: "true"` in `config`), and names both in `networkPolicy.public.from`: the gateway's pods and the portal's (`wow.ahoo.me/service: analytics-insights-service`), in the release's namespace. The view store believes the `CoSec-Identity` the portal relays, so the portal itself must stay behind the gateway alone, as its `values.yaml` keeps it. The chart checks none of a statement made in `config`, which stays in effect with the NetworkPolicies off too: keep them on and enforced, `publicService.type: ClusterIP`, and the metrics off the HTTP port. Helm replaces a list whole, so a `networkPolicy.public.from` of your own (a gateway in another namespace, say) goes in a values file passed after this one, with both entries.
+
 ## Install and check
 
 ```bash
@@ -50,13 +53,13 @@ helm upgrade --install view-store deploy/helm/wow-service \
   -f platform/view-store/view-store-server/build/wow/helm/values.yaml -f deploy/view-store/values.yaml --wait
 ```
 
-With Kafka, add `-f deploy/view-store/values-kafka.yaml` after the others.
+With the Insights portal, add `-f deploy/view-store/values-insights.yaml` after `values.yaml` (step 6). With Kafka, add `-f deploy/view-store/values-kafka.yaml` after the others.
 
 Through the gateway, a front end's request carries the user's access token (`Authorization: Bearer`), issued for the front end's application (the token's `aud`); the gateway decides it in that application and forwards the user, the application and the user's roles in `CoSec-Identity`. A request without a token is answered 401.
 
 ## Choices
 
-- **The application.** Every view, preference and wording is kept in the application of the request's CoSec scope (the request fact `app_id`), and read only there: the application the gateway decided the request in and forwarded in `CoSec-Identity`, never one a client names itself (CoSec reads no `CoSec-App-Id`). An identity without an application writes and reads nothing. The service believes the header as it comes, so this holds only while nothing but the gateway reaches the HTTP port: hence the chart's `view-store-service-public` NetworkPolicy, and a cluster whose network plugin enforces it.
+- **The application.** Every view, preference and wording is kept in the application of the request's CoSec scope (the request fact `app_id`), and read only there: the application the gateway decided the request in and forwarded in `CoSec-Identity`, never one a client names itself (CoSec reads no `CoSec-App-Id`). An identity without an application writes and reads nothing. The service believes the header as it comes, so this holds only while nothing but the gateway, and with `values-insights.yaml` the Insights portal behind it, reaches the HTTP port: hence the chart's `view-store-service-public` NetworkPolicy, and a cluster whose network plugin enforces it.
 - **Users and roles.** The user is the principal the gateway forwards, the owner of its own views. Every user reads the shared views (`Wow-Scope: owner="(shared)"`) and the stored system views (`Wow-Scope: tenant="(platform)", owner="(system)"`); `view-store.shared-writer` writes the shared views, preferences and the tenant's dataset wording, `view-store.system-writer` the system views.
 - **Kafka.** The two choices above hold for the HTTP port, and for a caller's request another service relays, by its word. With `values-kafka.yaml` the command topic is a second entrance, whose writers only the topic's ACLs choose (step 3).
 - **Traces and metrics.** As for [the ops service](../ops/README.md#choices): the OpenTelemetry Operator injects the Java agent (`instrumentation.opentelemetry.io/inject-java`), `values.yaml` names the collector, and without the agent the module records into no-ops.

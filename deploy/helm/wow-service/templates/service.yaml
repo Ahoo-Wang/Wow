@@ -1,3 +1,4 @@
+{{- include "wow-service.validate" . -}}
 {{- $name := include "wow-service.name" . -}}
 # The public HTTP port, for what networkPolicy.public.from admits: the gateway by default, which clients and
 # ingresses go through. ClusterIP while the chart states that only the gateway reaches it: a NodePort or a
