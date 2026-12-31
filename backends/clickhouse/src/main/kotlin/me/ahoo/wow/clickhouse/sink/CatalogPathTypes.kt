@@ -98,7 +98,6 @@ private class SchemaPathTypes(private val defs: Map<String, Any?>) {
         return collected.values.sortedBy { it.path }
     }
 
-    @Suppress("LongParameterList")
     private fun visitNode(
         schema: Map<*, *>,
         path: String,
@@ -132,7 +131,6 @@ private class SchemaPathTypes(private val defs: Map<String, Any?>) {
         descendLayers(layers, entry.kind, path, prefix, arrayDepth, nextResolving, out)
     }
 
-    @Suppress("LongParameterList")
     private fun visitUnion(
         branches: List<Map<*, *>>,
         path: String,
@@ -151,7 +149,6 @@ private class SchemaPathTypes(private val defs: Map<String, Any?>) {
         merged.forEach { (_, entry) -> record(out, entry) }
     }
 
-    @Suppress("LongParameterList")
     private fun descendLayers(
         layers: List<Map<*, *>>,
         kind: String,
@@ -168,7 +165,6 @@ private class SchemaPathTypes(private val defs: Map<String, Any?>) {
         }
     }
 
-    @Suppress("LongParameterList")
     private fun descendObject(
         layers: List<Map<*, *>>,
         path: String,
@@ -207,7 +203,6 @@ private class SchemaPathTypes(private val defs: Map<String, Any?>) {
         }
     }
 
-    @Suppress("LongParameterList")
     private fun descendArray(
         layers: List<Map<*, *>>,
         path: String,

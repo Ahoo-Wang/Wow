@@ -67,7 +67,6 @@ internal object DatasetCompilerSql {
      * so raw JSON columns and parent unnest elements end where their arrays are expanded and never fill a join's hash
      * table (unless [plan] keeps them raw).
      */
-    @Suppress("LongParameterList")
     fun expandedSource(
         source: BoundSource,
         steps: List<UnnestStep>,
@@ -152,7 +151,6 @@ internal object DatasetCompilerSql {
      * Renders [rollup] as the subquery that groups and adds up its source: a key and what a metric adds up by
      * [exprSql], a filter by [conditionSql].
      */
-    @Suppress("LongParameterList")
     fun rollupSource(
         rollup: BoundRollup,
         read: List<String>,

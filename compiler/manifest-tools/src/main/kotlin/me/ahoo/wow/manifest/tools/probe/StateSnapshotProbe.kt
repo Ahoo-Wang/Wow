@@ -78,7 +78,6 @@ internal object StateSnapshotProbe {
      * write that changes nothing, or a value read back that is neither (a creator that stores another value than it
      * reads, a member its class sets from a clock).
      */
-    @Suppress("ReturnCount")
     fun roundTrips(slot: Slot): Boolean? {
         val instance = instantiate(slot.ownerType) ?: return null
         val current = attempt { slot.read(instance) }
@@ -117,7 +116,6 @@ internal object StateSnapshotProbe {
      * read back as a third fallback constant rather than [current]), or anything else where the instance as built has
      * no snapshot ([unchanged] none); `null` if the assignment changed nothing or it reads back neither.
      */
-    @Suppress("LongParameterList")
     internal fun verdictOf(
         member: (Any) -> Any?,
         instance: Any,

@@ -383,7 +383,6 @@ class InMemoryTopics @InternalWowApi constructor(
             }
         }
 
-        @Suppress("LongParameterList")
         private fun resolveStartGap(
             topic: String,
             partition: Int,

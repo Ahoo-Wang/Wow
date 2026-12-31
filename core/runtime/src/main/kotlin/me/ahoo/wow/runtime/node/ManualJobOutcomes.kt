@@ -173,7 +173,7 @@ internal suspend fun runReceiptHooks(
     return failures
 }
 
-@Suppress("LongParameterList", "TooGenericExceptionCaught")
+@Suppress("TooGenericExceptionCaught")
 private suspend inline fun runReceiptHook(
     hook: String,
     handler: String,

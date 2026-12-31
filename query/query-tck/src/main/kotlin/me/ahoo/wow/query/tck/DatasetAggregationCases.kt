@@ -866,7 +866,6 @@ abstract class DatasetAggregationCases internal constructor() : DatasetRecordCas
         )
     }
 
-    @Suppress("LongParameterList")
     private suspend fun assertColumnRounding(
         table: String,
         column: String,

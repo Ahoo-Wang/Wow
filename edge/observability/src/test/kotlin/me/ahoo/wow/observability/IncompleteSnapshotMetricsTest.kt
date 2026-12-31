@@ -124,11 +124,12 @@ class IncompleteSnapshotMetricsTest {
             val ref = ORDER.ref("t", "o-1")
             Kernel(log, codec).execute(newerModel, Command("c-1", "r-1", ref, PlaceWithNote(3, "vip")))
             val maintenance = checkNotNull(node.context(SALES).snapshotMaintenance)
-            val epoch = snapshots.table(ORDER)?.epoch ?: 1
-            snapshots.save(snapshotFor(log, codec, olderModel, ref, epoch)).written.assert().isTrue()
-            snapshots.markStale(ref).assert().isTrue()
-            val tableBefore = checkNotNull(snapshots.table(ORDER))
-            snapshots.replace(ORDER, tableBefore, tableBefore.marked()).assert().isTrue()
+            // Wait for the node's live snapshot subscription to persist the incomplete snapshot and mark the table.
+            eventually {
+                val stored = snapshots.load(ref)
+                stored != null && stored.version == 1 && stored.incomplete && stored.staleVersion == 1 &&
+                    snapshots.table(ORDER)?.rebuilding == true
+            }
 
             maintenance.maintain()
             metrics.sample()
@@ -153,7 +154,7 @@ class IncompleteSnapshotMetricsTest {
 
             // Once sealed, the gauge is removed on the next sample.
             val current = checkNotNull(snapshots.table(ORDER))
-            snapshots.rewrite(snapshotFor(log, codec, newerModel, ref, epoch), snapshots.load(ref)!!.tag)
+            snapshots.rewrite(snapshotFor(log, codec, newerModel, ref, current.epoch), snapshots.load(ref)!!.tag)
                 .assert().isTrue()
             snapshots.replace(ORDER, current, current.finished()).assert().isTrue()
 
@@ -182,11 +183,12 @@ class IncompleteSnapshotMetricsTest {
             val ref = ORDER.ref("t", "o-stop")
             Kernel(log, codec).execute(newerModel, Command("c-stop", "r-stop", ref, PlaceWithNote(3, "vip")))
             val maintenance = checkNotNull(node.context(SALES).snapshotMaintenance)
-            val epoch = snapshots.table(ORDER)?.epoch ?: 1
-            snapshots.save(snapshotFor(log, codec, olderModel, ref, epoch)).written.assert().isTrue()
-            snapshots.markStale(ref).assert().isTrue()
-            val tableBefore = checkNotNull(snapshots.table(ORDER))
-            snapshots.replace(ORDER, tableBefore, tableBefore.marked()).assert().isTrue()
+            // Wait for the node's live snapshot subscription to persist the incomplete snapshot and mark the table.
+            eventually {
+                val stored = snapshots.load(ref)
+                stored != null && stored.version == 1 && stored.incomplete && stored.staleVersion == 1 &&
+                    snapshots.table(ORDER)?.rebuilding == true
+            }
 
             maintenance.maintain()
             metrics.sample()

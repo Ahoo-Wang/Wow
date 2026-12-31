@@ -167,7 +167,6 @@ internal object PostgresAggregationSql {
         }
     }
 
-    @Suppress("LongParameterList")
     private fun finishOuter(
         outer: StringBuilder,
         query: AggregationQuery,

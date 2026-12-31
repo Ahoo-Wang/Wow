@@ -55,7 +55,6 @@ internal object DeclaredTypeSamples {
         data class Unbuilt(val reason: String) : PropertySample
     }
 
-    @Suppress("ReturnCount")
     fun sample(
         type: JavaType,
         depth: Int = 0,
@@ -117,7 +116,6 @@ internal object DeclaredTypeSamples {
             )
     }
 
-    @Suppress("LongParameterList")
     private fun populateAssignable(
         base: Sample,
         current: Any?,
@@ -142,7 +140,6 @@ internal object DeclaredTypeSamples {
         )
     }
 
-    @Suppress("LongParameterList")
     private fun populateViaRebuild(
         ownerType: JavaType,
         internalName: String,
@@ -218,7 +215,6 @@ internal object DeclaredTypeSamples {
             raw == Iterable::class.java ||
             Map::class.java.isAssignableFrom(raw)
 
-    @Suppress("LongParameterList")
     private fun sampleContainerOrReference(
         type: JavaType,
         raw: Class<*>,
@@ -240,7 +236,6 @@ internal object DeclaredTypeSamples {
         else -> sampleMap(type, depth, propertyMember, requireNonEmpty, extraSubTypes)
     }
 
-    @Suppress("LongParameterList")
     private fun sampleReference(
         type: JavaType,
         depth: Int,
@@ -346,7 +341,6 @@ internal object DeclaredTypeSamples {
         attempt { StateJson.mapper.typeFactory.constructSpecializedType(type, leaf) }
             ?: StateJson.mapper.constructType(leaf)
 
-    @Suppress("ReturnCount")
     private fun sampleObject(type: JavaType, raw: Class<*>, depth: Int): Sample? {
         sampleKotlin(type, raw, depth, publicOnly = true)?.let { return finishObject(it, type, depth) }
         sampleJavaNoArg(raw, publicOnly = true)?.let { return finishObject(it, type, depth) }
@@ -395,7 +389,6 @@ internal object DeclaredTypeSamples {
         return created?.let { Sample(it, trusted) }
     }
 
-    @Suppress("LongParameterList")
     private fun collectKotlinArgs(
         type: JavaType,
         parameters: List<KParameter>,

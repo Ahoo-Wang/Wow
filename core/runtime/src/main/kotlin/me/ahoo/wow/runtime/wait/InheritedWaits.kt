@@ -109,7 +109,6 @@ internal class InheritedWaits(
     }
 
     /** Signals the settled outcome of [command] to [wait], prepending deferred ACCEPTED for a duplicate [RefusedCommand]. */
-    @Suppress("LongParameterList")
     private suspend fun signalSettled(
         command: Command<*>,
         function: me.ahoo.wow.api.result.FunctionInfo,
@@ -203,7 +202,7 @@ internal class InheritedWaits(
 
     /** [forward]s [command]; withdraws if deadline passed before starting (#11185). */
     // What the execution throws is the caller's, or logged once it has gone.
-    @Suppress("TooGenericExceptionCaught", "LongParameterList")
+    @Suppress("TooGenericExceptionCaught")
     private suspend fun forwardReporting(
         model: AggregateModel<*>,
         command: Command<*>,

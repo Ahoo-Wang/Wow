@@ -134,7 +134,6 @@ internal fun Comparison.recordRemovedSubtype(
     }
 }
 
-@Suppress("LongParameterList")
 private fun Comparison.checkReturningSubtype(
     subtypePath: String,
     event: EventRead,

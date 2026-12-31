@@ -290,7 +290,6 @@ internal class PostgresLogGroupAppender(
         return buildGroupOutcomes(connection, shape, parts, group, rows)
     }
 
-    @Suppress("LongParameterList")
     private fun executeGroup(
         connection: Connection,
         shape: GroupShape,
@@ -415,7 +414,6 @@ internal class PostgresLogGroupAppender(
     }
 
     /** [group]'s statement [sql], its streams bound, run: each stream's version, and its sequence when appended. */
-    @Suppress("LongParameterList")
     private fun runGroup(
         connection: Connection,
         deadline: PostgresAppendDeadline,
@@ -460,7 +458,6 @@ internal class PostgresLogGroupAppender(
      * [runGroup] of [PostgresEventLogTables.appendGroupAcrossArrays] or [PostgresEventLogTables.appendGroupArrays]:
      * each column of the group as one array.
      */
-    @Suppress("LongParameterList")
     private fun runGroupArrays(
         connection: Connection,
         deadline: PostgresAppendDeadline,

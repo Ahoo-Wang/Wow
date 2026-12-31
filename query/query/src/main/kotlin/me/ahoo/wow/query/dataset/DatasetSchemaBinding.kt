@@ -82,7 +82,7 @@ object DatasetSchemaBinding {
      * Validates [logicalSchema] against the flat columns provided by [columnOf] and produces their
      * [QueryValueBindings].
      */
-    @Suppress("LongParameterList", "ThrowsCount")
+    @Suppress("ThrowsCount")
     fun bind(
         dataset: QueryDataset,
         logicalSchema: LogicalQuerySchema,

@@ -58,7 +58,7 @@ internal object DatasetAdvancedBinder {
     private val TIME_UNITS = setOf("nanoseconds", "microseconds", "milliseconds", "seconds", "minutes", "hours", "days")
     private const val MAX_SCALE = 34
 
-    @Suppress("CyclomaticComplexMethod", "LongParameterList")
+    @Suppress("CyclomaticComplexMethod")
     fun bindUnnests(
         unnests: List<DatasetUnnest>,
         definition: DatasetDefinition,
@@ -100,7 +100,6 @@ internal object DatasetAdvancedBinder {
         return bound
     }
 
-    @Suppress("LongParameterList")
     private fun bindSingleUnnest(
         unnest: DatasetUnnest,
         definition: DatasetDefinition,
@@ -144,7 +143,6 @@ internal object DatasetAdvancedBinder {
         return expr
     }
 
-    @Suppress("LongParameterList")
     private fun bindUnnestOnSource(
         alias: String,
         expr: DatasetExpression.Ref,
@@ -267,7 +265,7 @@ internal object DatasetAdvancedBinder {
     }
 
     /** Binds and validates [unnests] scoped strictly to a single [BoundRollup] [source]. */
-    @Suppress("CyclomaticComplexMethod", "LongParameterList")
+    @Suppress("CyclomaticComplexMethod")
     fun bindRollupUnnests(
         unnests: List<DatasetUnnest>,
         source: BoundSource,
@@ -327,7 +325,6 @@ internal object DatasetAdvancedBinder {
         return Triple(bound, valid, sensitive)
     }
 
-    @Suppress("LongParameterList")
     private fun bindSingleRollupUnnest(
         unnest: DatasetUnnest,
         source: BoundSource,

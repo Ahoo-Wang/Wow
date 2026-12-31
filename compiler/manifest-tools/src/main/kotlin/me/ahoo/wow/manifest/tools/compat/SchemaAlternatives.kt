@@ -176,7 +176,6 @@ internal const val ALTERNATIVE_ADDED = "alternative added"
  * a current alternative that none of the baseline's matches is added. A schema without the keyword is a single
  * alternative accepting anything.
  */
-@Suppress("LongParameterList") // Path, both sides, union keyword, logical query path, and null-narrowing flag.
 internal fun Comparison.compareAlternatives(
     path: String,
     old: Map<String, Any?>,
@@ -222,7 +221,6 @@ internal fun Comparison.compareAlternatives(
     }
 }
 
-@Suppress("LongParameterList")
 private fun Comparison.matchInputAlternatives(
     path: String,
     keyword: String,
@@ -319,7 +317,6 @@ private fun matching(attempts: List<Comparison>, own: Comparison?): Comparison? 
  * with ([overlap]) to be [taken] whole by another current alternative, which the current `oneOf` then gives
  * that shared value to instead: removing or narrowing an alternative another overlaps breaks.
  */
-@Suppress("LongParameterList") // Path, exclusivity, both alternative lists, subtype pairing, and comparison trial.
 private fun Comparison.compareProduced(
     path: String,
     exclusive: Boolean,

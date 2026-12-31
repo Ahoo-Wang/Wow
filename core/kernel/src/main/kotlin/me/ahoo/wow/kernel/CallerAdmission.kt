@@ -141,7 +141,6 @@ class CallerAdmission private constructor(
          * the result's type changes is answered anew), of a relayed request at the peer's intake, and of the test DSL.
          */
         @JvmStatic
-        @Suppress("LongParameterList")
         fun admit(
             type: AggregateType,
             ownership: Ownership,
@@ -193,7 +192,6 @@ class CallerAdmission private constructor(
          * restrict it for the caller acting there, by [policy]'s write predicate or by [ownership]; null when it may. The
          * predicate is built only for a target that names another tenant than the caller's.
          */
-        @Suppress("LongParameterList")
         private fun refusalOf(
             type: AggregateType,
             ownership: Ownership,

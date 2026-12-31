@@ -45,7 +45,6 @@ internal class PostgresDatasetAccessPlan(
     val where: String,
 ) {
     companion object {
-        @Suppress("LongParameterList")
         fun of(
             dataset: QueryDataset,
             admitted: AdmittedQuery<*>,

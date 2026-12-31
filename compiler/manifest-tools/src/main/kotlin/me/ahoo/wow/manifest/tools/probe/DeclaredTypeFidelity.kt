@@ -69,7 +69,6 @@ internal object DeclaredTypeFidelity {
      * [MemberResult.Unprobed] when the base sample fails or a differing member cannot be confirmed, and
      * [MemberResult.Preserved] otherwise.
      */
-    @Suppress("ReturnCount")
     fun checkCustomMembers(
         instanceType: JavaType,
         wireType: JavaType,
@@ -373,7 +372,6 @@ internal object DeclaredTypeFidelity {
      * subtree, checking that varying each leaf of the property actually changes that JSON subtree, and isolating
      * non-determinism checks to the property's own subtree rather than the whole owner.
      */
-    @Suppress("LongParameterList", "ReturnCount")
     fun verifyPropertySubtree(
         command: Boolean,
         ownerType: JavaType,
@@ -416,7 +414,6 @@ internal object DeclaredTypeFidelity {
         return mismatchOutcome(trusted, unprobedKey, unprobedLabel)
     }
 
-    @Suppress("LongParameterList", "ReturnCount")
     private fun verifyPropertySensitivity(
         command: Boolean,
         ownerType: JavaType,

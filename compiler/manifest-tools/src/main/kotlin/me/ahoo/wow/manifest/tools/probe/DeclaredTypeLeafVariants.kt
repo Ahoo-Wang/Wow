@@ -36,7 +36,6 @@ internal object DeclaredTypeLeafVariants {
 
     class ParamVariants(val variants: List<Variant>, val hadUnvaried: Boolean)
 
-    @Suppress("ReturnCount")
     fun leafVariants(
         type: JavaType,
         current: Any?,
@@ -112,7 +111,6 @@ internal object DeclaredTypeLeafVariants {
         return ParamVariants(variants, hadUnvaried)
     }
 
-    @Suppress("ReturnCount")
     private fun containerLeafVariants(
         type: JavaType,
         current: Any?,

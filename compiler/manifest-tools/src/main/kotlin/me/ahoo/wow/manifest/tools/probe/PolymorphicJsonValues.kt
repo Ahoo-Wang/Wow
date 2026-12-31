@@ -122,7 +122,6 @@ internal object PolymorphicJsonValues {
             }
         }
 
-        @Suppress("ReturnCount")
         private fun checkJsonValueChain(
             model: WrittenModel,
             union: Node.Union,

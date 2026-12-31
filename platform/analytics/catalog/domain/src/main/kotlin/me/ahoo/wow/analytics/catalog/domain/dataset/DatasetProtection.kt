@@ -74,7 +74,6 @@ internal data class DatasetProtection(
         )
 
         /** Partial protection facts gathered from every source that bound in [aliases]. */
-        @Suppress("LongParameterList")
         fun partial(
             definition: DatasetDefinition,
             subject: BoundSource?,
@@ -216,7 +215,6 @@ internal data class DatasetProtection(
             }
         }
 
-        @Suppress("LongParameterList")
         private fun entryOf(
             bound: BoundSource,
             role: DatasetAccessRole,
@@ -271,7 +269,6 @@ internal data class DatasetProtection(
          * inputs or lowering protection. A [given] that keeps no character redacts what its lineage redacts, at any
          * level: at its lineage's or above it asks for no less, so it takes no approval; below it, it still takes one.
          */
-        @Suppress("LongParameterList")
         fun columnSensitivity(
             column: String,
             expression: DatasetExpression,

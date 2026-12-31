@@ -89,7 +89,6 @@ internal object DeclaredTypeFailures {
         return "owner round trip failed without a target property path (${UnprobedClasses.summary(failure)})"
     }
 
-    @Suppress("LongParameterList", "ReturnCount")
     fun isCustomReader(
         target: Target.Type,
         reader: JsonMapper,
@@ -141,7 +140,6 @@ internal object DeclaredTypeFailures {
      * Whether [value] holds synthetic probe text visible to the codec that failed: for a standard [MapDeserializer],
      * ignores the synthetic map key `"__wow_probe__"` unless a custom key reader may have rejected it.
      */
-    @Suppress("LongParameterList")
     fun hasSyntheticTextForCodec(
         value: Any?,
         instanceType: JavaType,

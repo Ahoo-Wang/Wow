@@ -130,7 +130,6 @@ fun ParkedAggregate.claimedRequest(until: Long): ParkedAggregate =
 
 /** This entry restated with a new reason, failure time, and retry state, keeping its parking id and any request. */
 @InternalWowApi
-@Suppress("LongParameterList")
 fun ParkedAggregate.restated(
     reason: String,
     failedAt: Long,

@@ -223,7 +223,6 @@ internal object CoSecVersionGuard {
         }
     }
 
-    @Suppress("LongParameterList")
     private fun requireMethod(
         owner: Class<*>,
         methodName: String,

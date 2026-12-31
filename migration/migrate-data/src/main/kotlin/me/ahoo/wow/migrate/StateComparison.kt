@@ -431,7 +431,6 @@ internal class StateComparison(
         )
     }
 
-    @Suppress("LongParameterList")
     private suspend fun completeAgain(
         aggregate: NineXAggregate,
         instances: Long,
@@ -459,7 +458,6 @@ internal class StateComparison(
     private fun kindsCountOf(differs: Map<String, List<String>>): Map<String, Long> =
         differs.values.flatten().groupingBy { it }.eachCount().mapValues { it.value.toLong() }
 
-    @Suppress("LongParameterList")
     private fun againReport(
         aggregate: NineXAggregate,
         instances: Long,

@@ -38,7 +38,6 @@ internal object PriorTicks {
      * the tick of the claimed slot still perhaps on its way ([onItsWay]), or for the ticks before it ([waitReason]);
      * null when it goes ahead.
      */
-    @Suppress("LongParameterList")
     suspend fun waiting(
         context: ContextNode,
         bindings: List<ProcessorBinding<*>>,
@@ -64,7 +63,6 @@ internal object PriorTicks {
      * Otherwise reads, for each handler, the stream's position, its ledger and its progress: the worker's watermark on
      * the node that runs the partition, else the saved checkpoint.
      */
-    @Suppress("LongParameterList")
     suspend fun waitReason(
         context: ContextNode,
         bindings: List<ProcessorBinding<*>>,

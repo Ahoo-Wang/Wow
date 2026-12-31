@@ -252,7 +252,6 @@ internal class WrittenModelWalk(writer: JsonMapper, reader: JsonMapper) : Walked
     }
 
     /** A value its serializer's class alone classes, by the serializer's row. */
-    @Suppress("LongParameterList")
     private fun rowedOf(
         type: JavaType,
         serializer: ValueSerializer<*>,

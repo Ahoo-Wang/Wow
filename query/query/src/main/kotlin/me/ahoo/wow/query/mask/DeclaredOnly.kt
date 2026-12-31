@@ -111,7 +111,6 @@ internal class DeclaredOnly private constructor(
      * any non-final type, custom/converting/value serializer, `@JsonAnyGetter`, `@JsonUnwrapped`, polymorphic type, or
      * recursive class.
      */
-    @Suppress("ReturnCount")
     fun conforms(payloadType: Class<*>, mapper: JsonMapper): Boolean {
         if (root.removes || mapper.isEnabled(SerializationFeature.WRAP_ROOT_VALUE)) return false
         val payloadShape = root.members?.properties?.get(PayloadSchemaCompiler.PAYLOAD.path) ?: return false
@@ -582,7 +581,6 @@ internal class DeclaredOnly private constructor(
         private val unwrapSingleElemArrays = mapper.isEnabled(SerializationFeature.WRITE_SINGLE_ELEM_ARRAYS_UNWRAPPED)
         private val seen = HashSet<JavaType>()
 
-        @Suppress("ReturnCount")
         fun conforms(
             type: JavaType,
             shape: Shape,
@@ -655,7 +653,6 @@ internal class DeclaredOnly private constructor(
                 config.getDefaultPropertyFormat(raw)
                     .getFeature(JsonFormat.Feature.WRITE_SINGLE_ELEM_ARRAYS_UNWRAPPED) == true
 
-        @Suppress("ReturnCount")
         private fun beanConforms(type: JavaType, serializer: BeanSerializerBase, shape: Shape): Boolean {
             if (!shape.admitsKind(JsonNodeType.OBJECT)) return false
             if (!seen.add(type)) return false
@@ -674,7 +671,6 @@ internal class DeclaredOnly private constructor(
             }
         }
 
-        @Suppress("ReturnCount")
         private fun propertyConforms(prop: PropertyWriter, members: Members): Boolean {
             if (prop.javaClass != BeanPropertyWriter::class.java) return false
             val writer = prop as BeanPropertyWriter

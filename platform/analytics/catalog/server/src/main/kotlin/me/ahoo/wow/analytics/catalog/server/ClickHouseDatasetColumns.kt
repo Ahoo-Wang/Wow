@@ -44,7 +44,6 @@ internal object ClickHouseDatasetColumns {
     fun servable(type: String): Boolean = valueOf(base(type)) != null || TEXT_ARRAY.matches(base(type))
 
     /** How a publication declares a column of [type], with what the catalog knows of the field. */
-    @Suppress("LongParameterList")
     fun toField(
         type: String?,
         title: String? = null,

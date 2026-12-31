@@ -48,7 +48,6 @@ internal sealed interface WalkStampOutcome {
  * records nothing more. The run ends with that page, the walk [left] to a node that computes whole states; later runs
  * read on from [PartialScan.after], until no page is left.
  */
-@Suppress("LongParameterList")
 internal class AccessWalkWork(
     private val type: AggregateType,
     private val walks: AccessWalks,

@@ -193,7 +193,6 @@ internal object SourceCatalogSync {
             listOf(state.tableUuid, state.tableEngine, state.tableReadMode, state.tableReadProblem, state.columns) !=
             listOf(table.uuid, table.tableEngine, table.readMode, table.readProblem, table.columns)
 
-    @Suppress("LongParameterList")
     private suspend fun holdCurrent(
         state: SourceState,
         table: WarehouseTable,
@@ -242,7 +241,6 @@ internal object SourceCatalogSync {
         return if (events.isEmpty()) Decision.NoOp else Decision.events(*events.toTypedArray())
     }
 
-    @Suppress("LongParameterList")
     private suspend fun adoptRow(
         state: SourceState,
         catalog: WarehouseCatalog,

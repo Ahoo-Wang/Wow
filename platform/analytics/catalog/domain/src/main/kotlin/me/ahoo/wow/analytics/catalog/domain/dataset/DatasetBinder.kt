@@ -348,7 +348,6 @@ internal object DatasetBinder {
             }
         }
 
-    @Suppress("LongParameterList")
     private fun boundCompletely(
         definition: DatasetDefinition,
         unnests: Map<String, BoundUnnest>,

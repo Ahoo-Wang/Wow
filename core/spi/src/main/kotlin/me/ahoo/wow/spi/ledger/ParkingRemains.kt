@@ -166,7 +166,6 @@ class AwaitedReceipts @InternalWowApi constructor(
 
     /** This AwaitedReceipts with the given fields replaced: Wow's own copy, left out of the ABI. */
     @InternalWowApi
-    @Suppress("LongParameterList")
     fun copyWith(
         version: Int = this.version,
         retries: Int = this.retries,
@@ -207,7 +206,6 @@ class AwaitedReceipts @InternalWowApi constructor(
         /** An AwaitedReceipts of the given fields; parameters added later come last, with a default. */
         @JvmStatic
         @JvmOverloads
-        @Suppress("LongParameterList")
         fun of(
             version: Int,
             retries: Int,

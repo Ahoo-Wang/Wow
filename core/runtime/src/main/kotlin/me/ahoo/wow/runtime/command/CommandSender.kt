@@ -136,7 +136,6 @@ class CommandSender(private val contracts: ContractDirectory, private val topics
     internal suspend fun partitionCountOf(topic: String): Int = partitionsOf(topic)
 
     /** Encodes [command] of resolved [commandType] into a [TopicMessage] without contacting the broker. */
-    @Suppress("LongParameterList")
     internal fun encodeMessage(
         commandType: String,
         command: Command<*>,

@@ -144,7 +144,6 @@ internal class SchemaIntrospector(
         return ContractTypes(aggregates, types, states, events, commands, responses, requests)
     }
 
-    @Suppress("LongParameterList")
     private fun verifyWrittenModels(
         fragment: Manifest,
         contract: ContractTypes,
