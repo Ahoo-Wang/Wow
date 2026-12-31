@@ -13,10 +13,7 @@
 
 package me.ahoo.wow.runtime.cluster
 
-import com.fasterxml.jackson.annotation.JsonCreator
-import com.fasterxml.jackson.annotation.JsonIgnore
 import com.fasterxml.jackson.annotation.JsonInclude
-import com.fasterxml.jackson.annotation.JsonProperty
 import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.aggregate.Scope
 import me.ahoo.wow.api.annotation.InternalWowApi
@@ -78,84 +75,26 @@ import tools.jackson.databind.JsonNode
  * [assigned] or [relayed] makes the record undecodable.
  */
 @InternalWowApi
-class CommandWire private constructor(
+class CommandWire(
     val type: String,
     val id: String,
     val requestId: String,
     val ref: AggregateRef,
-    private var cachedBody: JsonNode?,
-    @get:JsonIgnore
-    internal val rawBodyBytes: ByteArray?,
-    @get:JsonIgnore
-    internal val rawBodyText: String?,
-    val expectedVersion: Int?,
-    val scope: Scope,
-    val headers: Map<String, String>,
-    val causation: Causation?,
-    val operator: Operator?,
-    val replyTo: ReplyTo?,
-    val caller: CallerWire?,
-    val actingTenant: String?,
-    val target: TargetScope?,
-    val relayed: Boolean,
-    val assigned: Boolean,
+    val body: JsonNode,
+    val expectedVersion: Int? = null,
+    val scope: Scope = Scope.NONE,
+    val headers: Map<String, String> = emptyMap(),
+    val causation: Causation? = null,
+    val operator: Operator? = null,
+    val replyTo: ReplyTo? = null,
+    val caller: CallerWire? = null,
+    val actingTenant: String? = null,
+    val target: TargetScope? = null,
+    val relayed: Boolean = false,
+    val assigned: Boolean = false,
     @get:JsonInclude(JsonInclude.Include.NON_NULL)
-    val decidedAt: Long?,
+    val decidedAt: Long? = null,
 ) {
-    @JsonCreator
-    constructor(
-        @JsonProperty("type") type: String,
-        @JsonProperty("id") id: String,
-        @JsonProperty("requestId") requestId: String,
-        @JsonProperty("ref") ref: AggregateRef,
-        @JsonProperty("body") body: JsonNode,
-        @JsonProperty("expectedVersion") expectedVersion: Int? = null,
-        @JsonProperty("scope") scope: Scope = Scope.NONE,
-        @JsonProperty("headers") headers: Map<String, String> = emptyMap(),
-        @JsonProperty("causation") causation: Causation? = null,
-        @JsonProperty("operator") operator: Operator? = null,
-        @JsonProperty("replyTo") replyTo: ReplyTo? = null,
-        @JsonProperty("caller") caller: CallerWire? = null,
-        @JsonProperty("actingTenant") actingTenant: String? = null,
-        @JsonProperty("target") target: TargetScope? = null,
-        @JsonProperty("relayed") relayed: Boolean = false,
-        @JsonProperty("assigned") assigned: Boolean = false,
-        @JsonProperty("decidedAt") decidedAt: Long? = null,
-    ) : this(
-        type = type,
-        id = id,
-        requestId = requestId,
-        ref = ref,
-        cachedBody = body,
-        rawBodyBytes = null,
-        rawBodyText = null,
-        expectedVersion = expectedVersion,
-        scope = scope,
-        headers = headers,
-        causation = causation,
-        operator = operator,
-        replyTo = replyTo,
-        caller = caller,
-        actingTenant = actingTenant,
-        target = target,
-        relayed = relayed,
-        assigned = assigned,
-        decidedAt = decidedAt,
-    )
-
-    /** The command's body as a JSON tree, materialized lazily when the wire carries raw UTF-8 JSON. */
-    val body: JsonNode
-        get() = cachedBody ?: materializeBody().also { cachedBody = it }
-
-    internal fun rawBytes(): ByteArray? = rawBodyBytes ?: rawBodyText?.toByteArray(Charsets.UTF_8)
-
-    private fun materializeBody(): JsonNode {
-        val raw = rawBodyBytes
-        if (raw != null) {
-            return ClusterCodec.mapper.readTree(raw)
-        }
-        return ClusterCodec.mapper.readTree(checkNotNull(rawBodyText))
-    }
     override fun equals(other: Any?): Boolean =
         this === other || other is CommandWire && valueFields() == other.valueFields()
 
@@ -271,85 +210,6 @@ class CommandWire private constructor(
             relayed,
             assigned,
             decidedAt,
-        )
-        internal fun fromRawBytes(
-            type: String,
-            id: String,
-            requestId: String,
-            ref: AggregateRef,
-            rawBodyBytes: ByteArray,
-            expectedVersion: Int? = null,
-            scope: Scope = Scope.NONE,
-            headers: Map<String, String> = emptyMap(),
-            causation: Causation? = null,
-            operator: Operator? = null,
-            replyTo: ReplyTo? = null,
-            caller: CallerWire? = null,
-            actingTenant: String? = null,
-            target: TargetScope? = null,
-            relayed: Boolean = false,
-            assigned: Boolean = false,
-            decidedAt: Long? = null,
-        ): CommandWire = CommandWire(
-            type = type,
-            id = id,
-            requestId = requestId,
-            ref = ref,
-            cachedBody = null,
-            rawBodyBytes = rawBodyBytes,
-            rawBodyText = null,
-            expectedVersion = expectedVersion,
-            scope = scope,
-            headers = headers,
-            causation = causation,
-            operator = operator,
-            replyTo = replyTo,
-            caller = caller,
-            actingTenant = actingTenant,
-            target = target,
-            relayed = relayed,
-            assigned = assigned,
-            decidedAt = decidedAt,
-        )
-
-        internal fun fromRawText(
-            type: String,
-            id: String,
-            requestId: String,
-            ref: AggregateRef,
-            rawBodyText: String,
-            expectedVersion: Int? = null,
-            scope: Scope = Scope.NONE,
-            headers: Map<String, String> = emptyMap(),
-            causation: Causation? = null,
-            operator: Operator? = null,
-            replyTo: ReplyTo? = null,
-            caller: CallerWire? = null,
-            actingTenant: String? = null,
-            target: TargetScope? = null,
-            relayed: Boolean = false,
-            assigned: Boolean = false,
-            decidedAt: Long? = null,
-        ): CommandWire = CommandWire(
-            type = type,
-            id = id,
-            requestId = requestId,
-            ref = ref,
-            cachedBody = null,
-            rawBodyBytes = null,
-            rawBodyText = rawBodyText,
-            expectedVersion = expectedVersion,
-            scope = scope,
-            headers = headers,
-            causation = causation,
-            operator = operator,
-            replyTo = replyTo,
-            caller = caller,
-            actingTenant = actingTenant,
-            target = target,
-            relayed = relayed,
-            assigned = assigned,
-            decidedAt = decidedAt,
         )
     }
 }

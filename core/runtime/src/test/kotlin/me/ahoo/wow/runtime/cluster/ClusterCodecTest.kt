@@ -457,11 +457,9 @@ class ClusterCodecTest {
             causation = Causation("root", "bank.order/t1/o-1@1"),
             assigned = true,
         )
-        val wire = ClusterCodec.wireForForward(model, refused)
+        val wire = ClusterCodec.wire(model, refused)
         wire.type.assert().isEqualTo(RefusedCommand.WIRE_TYPE)
-        val treeWire = ClusterCodec.wire(model, refused)
-        treeWire.type.assert().isEqualTo(RefusedCommand.WIRE_TYPE)
-        treeWire.read().assert().isEqualTo(refused)
+        wire.read().assert().isEqualTo(refused)
         val decoded = ClusterCodec.decodeCommand(ClusterCodec.encode(ForwardCommand(command = wire, deadline = 500L)))
         val restored = decoded.command.read()
         restored.assert().isEqualTo(refused)

@@ -32,9 +32,9 @@ import java.math.BigDecimal
 import java.math.BigInteger
 
 /**
- * Verifies the streaming [ReplySignalCodec] path for [ForwardReply] and [WaitSignal] (single and batch): exact JSON
- * parity with Jackson, exact numeric precision, tolerant enums, unknown fields, and strict rejection of malformed wire
- * payloads.
+ * Verifies how [ClusterCodec] writes and reads a [ForwardReply] and a [WaitSignal] (single and batch): the exact JSON
+ * an adjacent minor reads (#8637), exact numeric precision, tolerant enums, unknown fields, and strict rejection of
+ * malformed wire payloads.
  */
 class ReplySignalCodecTest {
     private val ref = AggregateType("bank", "account").ref("t1", "acc-1")
@@ -92,8 +92,62 @@ class ReplySignalCodecTest {
         transformedFrom = TransformedFrom("bank.account.OldCmd"),
     )
 
+    /** [richSuccess] on the wire. */
+    private val richSuccessJson =
+        """{"format":1,"commandId":"c-1","requestId":"r-1","correlationId":"corr-1",""" +
+            """"ref":{"type":{"context":"bank","name":"account"},"tenantId":"t1","id":"acc-1"},""" +
+            """"hop":{"stage":"handled","context":"bank","subscription":"payment.saga"},""" +
+            """"function":{"kind":"saga","context":"bank","processor":"payment","name":"saga"},""" +
+            """"status":"succeeded","version":7,"duplicate":true,"error":null,""" +
+            """"results":{"text":"ok","int":42,"long":9223372036854775807,""" +
+            """"bigInt":123456789012345678901234567890,"price":2.50,"flag":true,""" +
+            """"nestedList":["a",1,false,null,0.10],"nestedMap":{"k":"v","n":null}},""" +
+            """"derived":["d-1","d-2"],"signalTime":1760950800123,""" +
+            """"transformedFrom":{"command":"bank.account.LegacyOpen","aggregateId":"acc-0"},""" +
+            """"chainEnded":true,"pending":[{"stage":"committed","context":"ledger","subscription":null},""" +
+            """{"stage":"handled","context":null,"subscription":"wow.snapshot"}]}"""
+
+    /** [richFailure] on the wire. */
+    private val richFailureJson =
+        """{"format":1,"commandId":"c-2","requestId":"r-2","correlationId":"corr-2",""" +
+            """"ref":{"type":{"context":"bank","name":"account"},"tenantId":"t1","id":null},""" +
+            """"hop":{"stage":"accepted","context":"bank","subscription":null},""" +
+            """"function":{"kind":"command","context":"bank","processor":"account","name":"Open"},""" +
+            """"status":"failed","version":null,"duplicate":false,""" +
+            """"error":{"code":"bank.declined","message":"Insufficient funds.",""" +
+            """"violations":[{"path":"amount","code":"positive","message":"Must be positive."}],""" +
+            """"extensions":{"limit":100,"fee":1.25,"retry":false,"note":null,"tags":["vip","auto"]}},""" +
+            """"results":{},"derived":[],"signalTime":999,""" +
+            """"transformedFrom":{"command":"bank.account.OldCmd","aggregateId":null},""" +
+            """"chainEnded":false,"pending":[]}"""
+
     @Test
-    fun `streaming reply and signal codecs preserve exact wire JSON parity with Jackson`() {
+    fun `a reply, a refusal, a signal and a batch are written as their exact wire JSON, to the order of their members`() {
+        ClusterCodec.encode(ForwardReply(result = richSuccess, reached = listOf(richFailure))).decodeToString().assert()
+            .isEqualTo("""{"format":1,"result":$richSuccessJson,"reached":[$richFailureJson],"refused":null}""")
+        ClusterCodec.encode(ForwardReply.refused(Refusal.NOT_OWNER)).decodeToString().assert()
+            .isEqualTo("""{"format":1,"result":null,"reached":[],"refused":"not-owner"}""")
+
+        val signal = WaitSignal(waitId = "w-1", result = richSuccess)
+        val signalJson = """{"format":1,"waitId":"w-1","result":$richSuccessJson}"""
+        ClusterCodec.encode(signal).decodeToString().assert().isEqualTo(signalJson)
+        val batch = listOf(signal, WaitSignal(waitId = "w-2", result = richFailure))
+        ClusterCodec.encodeSignals(batch).decodeToString().assert()
+            .isEqualTo("""[$signalJson,{"format":1,"waitId":"w-2","result":$richFailureJson}]""")
+        ClusterCodec.encodeSignals(emptyList()).decodeToString().assert().isEqualTo("[]")
+    }
+
+    @Test
+    fun `decoder refuses null in place of a reply, a signal, a batch, or a signal of a batch`() {
+        val nothing = "null".toByteArray()
+        assertThrows<MismatchedInputException> { ClusterCodec.decodeReply(nothing) }
+        assertThrows<MismatchedInputException> { ClusterCodec.decodeSignal(nothing) }
+        assertThrows<MismatchedInputException> { ClusterCodec.decodeSignals(nothing) }
+        assertThrows<MismatchedInputException> { ClusterCodec.decodeSignals("[null]".toByteArray()) }
+    }
+
+    @Test
+    fun `replies and signals round-trip in the JSON Wow's mapper writes`() {
         val reply = ForwardReply(result = richSuccess, reached = listOf(richFailure))
         val replyBytes = ClusterCodec.encode(reply)
         ClusterCodec.mapper.readTree(replyBytes).assert()
@@ -125,7 +179,7 @@ class ReplySignalCodecTest {
     }
 
     @Test
-    fun `streaming decoder handles all enum variants and tolerant unknowns`() {
+    fun `decoder handles all enum variants and tolerant unknowns`() {
         val kinds = listOf(
             "command" to FunctionKind.COMMAND,
             "project" to FunctionKind.PROJECT,
@@ -170,7 +224,7 @@ class ReplySignalCodecTest {
     }
 
     @Test
-    fun `streaming decoder handles defaults and unknown fields at every level`() {
+    fun `decoder handles defaults and unknown fields at every level`() {
         val sparseWithExtras = """
             {
               "extraRoot": [1, 2],
@@ -204,7 +258,7 @@ class ReplySignalCodecTest {
     }
 
     @Test
-    fun `streaming decoder rejects malformed replies and missing result fields`() {
+    fun `decoder rejects malformed replies and missing result fields`() {
         val validReply = minimalReplyJson()
         val invalidReplies = listOf(
             "[]",
@@ -251,7 +305,7 @@ class ReplySignalCodecTest {
     }
 
     @Test
-    fun `streaming decoder rejects malformed nested objects, signals, and signal batches`() {
+    fun `decoder rejects malformed nested objects, signals, and signal batches`() {
         val unassignedId = AggregateRef.UNASSIGNED
         val invalidNested = listOf(
             minimalReplyJson(refJson = """"bad""""),

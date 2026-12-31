@@ -25,11 +25,13 @@ import org.junit.jupiter.api.assertThrows
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.ValueSource
 import tools.jackson.core.JacksonException
+import tools.jackson.core.util.JsonRecyclerPools
 import tools.jackson.databind.DeserializationFeature
 import tools.jackson.module.kotlin.KotlinModule
 import tools.jackson.module.kotlin.readValue
 import java.math.BigDecimal
 import java.math.BigInteger
+import java.util.concurrent.ConcurrentHashMap
 
 class WowJsonTest {
     data class Price(val amount: Double, val exact: BigDecimal, val extra: Map<String, Any?> = emptyMap())
@@ -214,55 +216,25 @@ class WowJsonTest {
     }
 
     @Test
-    fun `the hybrid recycler pool uses thread-local pooling on platform threads and bounded striped pooling on virtual threads`() {
-        val pool = WowJson.HybridRecyclerPool
-        WowJson.mapper.tokenStreamFactory()._getRecyclerPool().assert().isSameAs(pool)
-        val constrained = WowJson.withRequestReadConstraints(WowJson.mapper)
-        constrained.tokenStreamFactory()._getRecyclerPool().assert().isSameAs(pool)
+    fun `every mapper recycles its buffers through Jackson's thread-local pool, and keeps concurrent virtual threads apart`() {
+        val pool = JsonRecyclerPools.threadLocalPool()
+        listOf(
+            WowJson.mapper,
+            WowJson.peerReaderBuilder().build(),
+            WowJson.withRequestReadConstraints(WowJson.mapper),
+        ).forEach { it.tokenStreamFactory()._getRecyclerPool().assert().isSameAs(pool) }
 
-        // Platform thread path: thread-local recycler is unlinked, reused on the same platform thread, and never
-        // aliased into the virtual-thread slots when released via releasePooled().
-        pool.clear().assert().isTrue()
-        pool.pooledCount().assert().isEqualTo(0)
-        val platformFirst = pool.acquireAndLinkPooled()
-        platformFirst.isLinkedWithPool.assert().isFalse()
-        val platformSecond = pool.acquirePooled()
-        platformSecond.assert().isSameAs(platformFirst)
-        platformFirst.releaseToPool()
-        pool.releasePooled(platformSecond)
-        pool.pooledCount().assert().isEqualTo(0)
-
-        // Virtual thread path: linked to HybridRecyclerPool, recycled in bounded stripes, and cleared cleanly.
-
-        var virtualLinked = false
-        var virtualPooledDirectly = false
-        var virtualRoundTrip = ""
-        val threads = (1..16).map { idx ->
+        // Each thread's text is of its own length, so a buffer two of them shared would not read back as written.
+        fun value(id: Int): Map<String, Any?> = mapOf("id" to id, "tag" to "vt-$id,".repeat(id))
+        val ids = 1..64
+        val read = ConcurrentHashMap<Int, Map<String, Any?>>()
+        ids.map { id ->
             Thread.ofVirtual().start {
-                val acquired = pool.acquireAndLinkPooled()
-                if (acquired.isLinkedWithPool) {
-                    virtualLinked = true
-                }
-                acquired.releaseToPool()
-                val direct = pool.acquirePooled()
-                if (!direct.isLinkedWithPool) {
-                    virtualPooledDirectly = true
-                }
-                pool.releasePooled(direct)
-                val encoded = WowJson.mapper.writeValueAsString(mapOf("id" to idx, "tag" to "vt-$idx"))
-                if (idx == 1) {
-                    virtualRoundTrip = encoded
-                }
-                WowJson.mapper.readTree(encoded)["id"].intValue().assert().isEqualTo(idx)
+                read[id] = WowJson.mapper.readValue<Map<String, Any?>>(WowJson.mapper.writeValueAsBytes(value(id)))
             }
-        }
-        threads.forEach { it.join() }
+        }.forEach { it.join() }
 
-        virtualLinked.assert().isTrue()
-        virtualPooledDirectly.assert().isTrue()
-        virtualRoundTrip.assert().isEqualTo("""{"id":1,"tag":"vt-1"}""")
-        (pool.pooledCount() in 1..64).assert().isTrue()
-        pool.clear().assert().isTrue()
-        pool.pooledCount().assert().isEqualTo(0)
+        // A thread that failed leaves no entry: what each read is judged here, on the test's own thread.
+        read.assert().isEqualTo(ids.associateWith { value(it) })
     }
 }

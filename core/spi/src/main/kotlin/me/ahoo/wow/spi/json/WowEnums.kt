@@ -101,8 +101,6 @@ object WowEnums {
     const val MODULE_NAME: String = "wow-enums"
 
     private val UNKNOWN_STAGE: Stage = Stage.entries.first { it.name == UNKNOWN }
-    private val UNKNOWN_STATUS: CommandResult.Status = CommandResult.Status.entries.first { it.name == UNKNOWN }
-    private val UNKNOWN_FUNCTION_KIND: FunctionKind = FunctionKind.entries.first { it.name == UNKNOWN }
 
     /** Reads a [Stage] from its lower-kebab wire name, mapping unrecognized values to its `UNKNOWN` fallback. */
     fun tolerantStage(wire: String): Stage = when (wire) {
@@ -110,24 +108,6 @@ object WowEnums {
         "committed" -> Stage.COMMITTED
         "handled" -> Stage.HANDLED
         else -> UNKNOWN_STAGE
-    }
-
-    /** Reads a [CommandResult.Status] from its lower-kebab wire name, mapping unrecognized values to `UNKNOWN`. */
-    fun tolerantStatus(wire: String): CommandResult.Status = when (wire) {
-        "succeeded" -> CommandResult.Status.SUCCEEDED
-        "rejected" -> CommandResult.Status.REJECTED
-        "failed" -> CommandResult.Status.FAILED
-        else -> UNKNOWN_STATUS
-    }
-
-    /** Reads a [FunctionKind] from its lower-kebab wire name, mapping unrecognized values to `UNKNOWN`. */
-    fun tolerantFunctionKind(wire: String): FunctionKind = when (wire) {
-        "command" -> FunctionKind.COMMAND
-        "project" -> FunctionKind.PROJECT
-        "react" -> FunctionKind.REACT
-        "saga" -> FunctionKind.SAGA
-        "system" -> FunctionKind.SYSTEM
-        else -> UNKNOWN_FUNCTION_KIND
     }
 
     /** The Jackson module of [TYPES]; one that is [tolerant] reads an unknown value as `UNKNOWN` where there is one. */

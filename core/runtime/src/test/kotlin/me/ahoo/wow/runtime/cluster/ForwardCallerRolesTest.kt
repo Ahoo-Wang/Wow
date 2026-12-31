@@ -89,9 +89,9 @@ class ForwardCallerRolesTest {
                     operator = Operator.of("alice", "t-1"),
                     caller = vouched,
                 )
-                // Node A forwards to owning Node B through zero-tree ForwardCodec + ClusterCodec.
+                // Node A forwards to owning Node B in ClusterCodec's wire form.
                 val encoded = ClusterCodec.encode(
-                    ForwardCommand(command = ClusterCodec.wireForForward(model, admitted), deadline = Long.MAX_VALUE),
+                    ForwardCommand(command = ClusterCodec.wire(model, admitted), deadline = Long.MAX_VALUE),
                 )
                 val decoded = ClusterCodec.decodeCommand(encoded).command
                 val forwarded = (ClusterCodec.command(model, decoded) as WireCommand.Of).command

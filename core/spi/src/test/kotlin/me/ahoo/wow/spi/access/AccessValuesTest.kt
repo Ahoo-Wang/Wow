@@ -120,7 +120,7 @@ class AccessValuesTest {
     }
 
     @Test
-    fun `streaming text and parse handle empty, escaped, scalar variants, single-element arrays, and invalid shapes`() {
+    fun `text and parse handle empty, escaped, scalar variants, single-element arrays, and invalid shapes`() {
         AccessValues.text(emptyMap()).assert().isEqualTo("{}")
         AccessValues.parse("null").assert().isNull()
         AccessValues.parse("").assert().isNull()
@@ -150,7 +150,7 @@ class AccessValuesTest {
         reparsed["mixed"].assert().isEqualTo(listOf(true, 1L, "z"))
         reparsed["big"].assert().isEqualTo(99L)
 
-        // Single-element, null-filtered, and Long-boundary streaming parse branches.
+        // Single-element, null-filtered, and Long-boundary parse branches.
         AccessValues.parse(
             """{"only":[null,"x",null],"empty":[null],"max":${Long.MAX_VALUE},"min":${Long.MIN_VALUE}}""",
         ).assert().isEqualTo(
@@ -159,10 +159,12 @@ class AccessValuesTest {
         // Out-of-range integers (outside 64-bit signed Long) are refused instead of silently wrapping (#9789).
         listOf("9223372036854775808", "-9223372036854775809", "18446744073709551617").forEach { huge ->
             assertThrownBy<IllegalArgumentException> { AccessValues.parse("""{"big":$huge}""") }
-                .hasMessageContaining("big", "64-bit signed integer")
+                .hasMessageContaining("big").hasMessageContaining("64-bit Long range")
+            assertThrownBy<IllegalArgumentException> { AccessValues.of(WowJson.mapper.readTree("""{"big":$huge}""")) }
+                .hasMessageContaining("big").hasMessageContaining("64-bit Long range")
         }
         assertThrownBy<IllegalArgumentException> { AccessValues.parse("""{"list":[1,9223372036854775808]}""") }
-            .hasMessageContaining("list", "64-bit signed integer")
+            .hasMessageContaining("list").hasMessageContaining("64-bit Long range")
         assertThrownBy<IllegalArgumentException> { AccessValues.text(mapOf("bad" to listOf(0.5))) }
         assertThrownBy<IllegalArgumentException> { AccessValues.parse("""{"arr":[[1]]}""") }.hasMessageContaining("arr")
         assertThrownBy<IllegalArgumentException> { AccessValues.parse(""""not-object"""") }

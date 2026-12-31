@@ -32,7 +32,11 @@ import me.ahoo.wow.runtime.admission.error
 import me.ahoo.wow.spi.json.CommandBodyJson
 import me.ahoo.wow.spi.json.WowJson
 import tools.jackson.core.JacksonException
+import tools.jackson.core.JsonToken
+import tools.jackson.databind.DeserializationContext
 import tools.jackson.databind.DeserializationFeature
+import tools.jackson.databind.deser.DeserializationProblemHandler
+import tools.jackson.databind.exc.MismatchedInputException
 import tools.jackson.databind.json.JsonMapper
 
 /**
@@ -78,28 +82,35 @@ object ClusterCodec {
         .disable(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES)
         .build()
 
-    private val forwardCodec = ForwardCodec(mapper)
-    private val replySignalCodec = ReplySignalCodec(mapper)
+    private val forwardWriter = mapper.writerFor(ForwardCommand::class.java)
+    private val forwardReader = mapper.readerFor(ForwardCommand::class.java).withHandler(RefusedAsMismatch)
+    private val replyWriter = mapper.writerFor(ForwardReply::class.java)
+    private val replyReader = mapper.readerFor(ForwardReply::class.java).withHandler(RefusedAsMismatch)
+    private val signalWriter = mapper.writerFor(WaitSignal::class.java)
+    private val signalReader = mapper.readerFor(WaitSignal::class.java).withHandler(RefusedAsMismatch)
+    private val signalsReader = mapper.readerForListOf(WaitSignal::class.java).withHandler(RefusedAsMismatch)
     private val membersWriter = mapper.writerFor(ClusterMembers::class.java)
     private val membersReader = mapper.readerFor(ClusterMembers::class.java)
     private val parkedWriter = mapper.writerFor(ParkedNotification::class.java)
     private val parkedReader = mapper.readerFor(ParkedNotification::class.java)
 
-    fun encode(message: ForwardCommand): ByteArray = forwardCodec.encode(message)
+    fun encode(message: ForwardCommand): ByteArray = forwardWriter.writeValueAsBytes(message)
 
-    fun encode(message: ForwardReply): ByteArray = replySignalCodec.encodeReply(message)
+    fun encode(message: ForwardReply): ByteArray = replyWriter.writeValueAsBytes(message)
 
     /** The forward [bytes] hold; an [UnknownFormatException] when it is of another format. */
-    fun decodeCommand(bytes: ByteArray): ForwardCommand = forwardCodec.decode(bytes).also {
-        readable("A forward", it.format, ForwardCommand.FORMAT)
-    }
+    fun decodeCommand(bytes: ByteArray): ForwardCommand =
+        forwardReader.readValue<ForwardCommand?>(bytes).orRefused(ForwardCommand::class.java).also {
+            readable("A forward", it.format, ForwardCommand.FORMAT)
+        }
 
     /** The reply [bytes] hold; an [UnknownFormatException] when it, or one of its results, is of another format. */
-    fun decodeReply(bytes: ByteArray): ForwardReply = replySignalCodec.decodeReply(bytes).also { reply ->
-        readable("A forward's reply", reply.format, ForwardReply.FORMAT)
-        reply.result?.let { readable(it) }
-        reply.reached.forEach { readable(it) }
-    }
+    fun decodeReply(bytes: ByteArray): ForwardReply =
+        replyReader.readValue<ForwardReply?>(bytes).orRefused(ForwardReply::class.java).also { reply ->
+            readable("A forward's reply", reply.format, ForwardReply.FORMAT)
+            reply.result?.let { readable(it) }
+            reply.reached.forEach { readable(it) }
+        }
 
     fun encode(members: ClusterMembers): ByteArray = membersWriter.writeValueAsBytes(members)
 
@@ -117,24 +128,34 @@ object ClusterCodec {
             readable("A parked notification", it.format, ParkedNotification.FORMAT)
         }
 
-    fun encode(signal: WaitSignal): ByteArray = replySignalCodec.encodeSignal(signal)
+    fun encode(signal: WaitSignal): ByteArray = signalWriter.writeValueAsBytes(signal)
 
     /** The signal [bytes] hold; an [UnknownFormatException] when it, or its result, is of another format. */
-    fun decodeSignal(bytes: ByteArray): WaitSignal = readable(replySignalCodec.decodeSignal(bytes))
+    fun decodeSignal(bytes: ByteArray): WaitSignal =
+        readable(signalReader.readValue<WaitSignal?>(bytes).orRefused(WaitSignal::class.java))
 
     /**
      * A batch of signals to one node, a JSON array of what [encode] writes for each, which every node of this version
      * reads. A batch a node refuses as malformed is sent again one signal a request, once, so that a signal it cannot
      * read costs only itself (`HttpSignalSender`).
      */
-    fun encodeSignals(signals: List<WaitSignal>): ByteArray = replySignalCodec.encodeSignals(signals)
+    fun encodeSignals(signals: List<WaitSignal>): ByteArray = mapper.writeValueAsBytes(signals)
 
     /**
      * The signals of a request body: one signal ([encode]) or a batch ([encodeSignals]); an [UnknownFormatException]
      * when one of them, or its result, is of another format.
      */
-    fun decodeSignals(bytes: ByteArray): List<WaitSignal> =
-        replySignalCodec.decodeSignals(bytes).onEach { readable(it) }
+    fun decodeSignals(bytes: ByteArray): List<WaitSignal> = mapper.createParser(bytes).use { parser ->
+        if (parser.nextToken() == JsonToken.START_ARRAY) {
+            signalsReader.readValue<List<WaitSignal?>>(parser).map { it.orRefused(WaitSignal::class.java) }
+        } else {
+            listOf(signalReader.readValue<WaitSignal?>(parser).orRefused(WaitSignal::class.java))
+        }
+    }.onEach { readable(it) }
+
+    /** This message, or the refusal of a JSON `null` in its place, which Jackson reads as no value at all. */
+    private fun <T : Any> T?.orRefused(type: Class<T>): T =
+        this ?: throw MismatchedInputException.from(null, type, "Expected a ${type.simpleName}, given null.")
 
     private fun readable(signal: WaitSignal): WaitSignal = signal.also {
         readable("A wait signal", it.format, WaitSignal.FORMAT)
@@ -158,34 +179,6 @@ object ClusterCodec {
             model.commandType(command.body.javaClass).name
         }
         return wire(type, command)
-    }
-
-    /**
-     * [command], a command of [model], in its wire form for inter-node forwarding: serializes the body directly to JSON
-     * text with [CommandBodyJson.text] without constructing an intermediate `JsonNode` DOM tree.
-     */
-    internal fun wireForForward(model: AggregateModel<*>, command: Command<*>): CommandWire {
-        val body = command.body
-        val (type, rawBodyText) = if (body is RefusedCommand) {
-            RefusedCommand.WIRE_TYPE to mapper.writeValueAsString(body)
-        } else {
-            model.commandType(body.javaClass).name to CommandBodyJson.text(body)
-        }
-        return CommandWire.fromRawText(
-            type = type,
-            id = command.id,
-            requestId = command.requestId,
-            ref = command.ref,
-            rawBodyText = rawBodyText,
-            expectedVersion = command.expectedVersion,
-            scope = command.scope,
-            headers = command.headers,
-            causation = command.causation,
-            operator = command.operator,
-            caller = command.caller?.let(CallerWire::of),
-            assigned = command.assigned,
-            decidedAt = command.decidedAt,
-        )
     }
 
     /**
@@ -247,13 +240,8 @@ object ClusterCodec {
 
     /** Reads a forwarded [RefusedCommand] leniently so newer fields are ignored across rolling upgrades. */
     private fun refusedCommand(wire: CommandWire): WireCommand.Read {
-        val raw = wire.rawBytes()
         val body = try {
-            if (raw != null) {
-                mapper.readValue(raw, RefusedCommand::class.java)
-            } else {
-                mapper.treeToValue(wire.body, RefusedCommand::class.java)
-            }
+            mapper.treeToValue(wire.body, RefusedCommand::class.java)
         } catch (malformed: JacksonException) {
             val message = "The body is not a ${RefusedCommand.WIRE_TYPE}: ${FailureReasons.DEFAULT.reasonOf(malformed)}"
             return WireCommand.Malformed(ErrorInfo(FrameworkCodes.COMMAND_MALFORMED, message))
@@ -267,8 +255,7 @@ object ClusterCodec {
      * ([me.ahoo.wow.runtime.command.CommandIntake]).
      */
     fun command(type: CommandType, wire: CommandWire): WireCommand.Read {
-        val raw = wire.rawBytes()
-        val body = if (raw != null) CommandBody.Bytes(raw) else CommandBody.Tree(wire.body)
+        val body = CommandBody.Tree(wire.body)
         bodies.bodyProblem(body)?.let { return WireCommand.Malformed(ErrorInfo(FrameworkCodes.COMMAND_MALFORMED, it)) }
         return when (val read = bodies.decode(body, type.type)) {
             is Decoded -> built(wire, read.value)
@@ -324,6 +311,26 @@ object ClusterCodec {
             assigned = wire.assigned,
             decidedAt = wire.decidedAt,
         )
+}
+
+/**
+ * Refuses a value the type it is read as does not take (a blank wait id, a reply with neither a result nor a refusal)
+ * as any other mismatch of the message, with the type's own message. Only the readers of a forward, a reply and a
+ * signal have it, never [ClusterCodec.mapper]: the command topic reads its records with that one, and records why a
+ * record does not decode by the kind of its failure.
+ */
+private object RefusedAsMismatch : DeserializationProblemHandler() {
+    override fun handleInstantiationProblem(
+        ctxt: DeserializationContext,
+        instClass: Class<*>,
+        argument: Any?,
+        t: Throwable,
+    ): Any? {
+        if (t is IllegalArgumentException) {
+            throw MismatchedInputException.from(ctxt.parser, instClass, t.message)
+        }
+        return NOT_HANDLED
+    }
 }
 
 /** What [ClusterCodec.command] reads from a [CommandWire]. */

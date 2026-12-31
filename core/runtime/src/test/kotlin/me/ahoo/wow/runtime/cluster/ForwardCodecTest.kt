@@ -15,15 +15,20 @@ package me.ahoo.wow.runtime.cluster
 
 import com.fasterxml.jackson.annotation.JsonProperty
 import me.ahoo.test.asserts.assert
+import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.aggregate.Creation
 import me.ahoo.wow.api.aggregate.Scope
 import me.ahoo.wow.api.caller.Caller
 import me.ahoo.wow.api.caller.Operator
+import me.ahoo.wow.api.caller.TargetScope
 import me.ahoo.wow.api.decide.Causation
 import me.ahoo.wow.api.decide.Command
 import me.ahoo.wow.api.decide.Decision
+import me.ahoo.wow.api.result.ErrorInfo
 import me.ahoo.wow.api.result.FrameworkCodes
 import me.ahoo.wow.api.result.Hop
+import me.ahoo.wow.api.result.Violation
+import me.ahoo.wow.kernel.RefusedCommand
 import me.ahoo.wow.kernel.aggregate
 import me.ahoo.wow.runtime.log.HandoffOptions
 import me.ahoo.wow.runtime.state.SharedStateOptions
@@ -36,9 +41,9 @@ import tools.jackson.databind.exc.MismatchedInputException
 import java.math.BigDecimal
 
 /**
- * Verifies the zero-tree [ForwardCodec] path ([ClusterCodec.wireForForward] -> [ClusterCodec.encode] ->
- * [ClusterCodec.decodeCommand] -> [ClusterCodec.command]) round-trips all command, metadata, UTF-8, exact decimal,
- * write-only, unknown-field, and error shapes identically without materializing `JsonNode` DOM trees on the hot path.
+ * Verifies the path of a forward ([ClusterCodec.wire] -> [ClusterCodec.encode] -> [ClusterCodec.decodeCommand] ->
+ * [ClusterCodec.command]): it writes the exact JSON an adjacent minor reads (#8637), and round-trips all command,
+ * metadata, UTF-8, exact decimal, write-only, unknown-field, and error shapes.
  */
 class ForwardCodecTest {
     data class RichCommand(
@@ -65,7 +70,7 @@ class ForwardCodecTest {
     private val ref = model.type.ref("t-1", "led-1")
 
     @Test
-    fun `zero-tree forward round-trips rich UTF-8, escaped braces, exact decimals, write-only fields, and metadata`() {
+    fun `a forward round-trips rich UTF-8, escaped braces, exact decimals, write-only fields, and metadata`() {
         val caller = Caller.of(
             "t-1",
             Scope("owner-1", "space-1"),
@@ -101,41 +106,25 @@ class ForwardCodecTest {
         )
         val transport = Transport(wait = wait, trace = mapOf("traceparent" to "00-1234-5678-01"))
 
-        val wire = ClusterCodec.wireForForward(model, command)
-        wire.rawBodyText.assert().isNotNull()
-        wire.rawBodyBytes.assert().isNull()
-
+        val wire = ClusterCodec.wire(model, command)
         val forward = ForwardCommand(command = wire, transport = transport, deadline = 1760950810000L)
         val encoded = ClusterCodec.encode(forward)
 
-        // Wire JSON preserves exact decimal scale and write-only fields identically to tree-based wire.
-        val treeWire = ClusterCodec.wire(model, command)
-        val treeEncoded = ClusterCodec.encode(
-            ForwardCommand(
-                command = treeWire,
-                transport = transport,
-                deadline = 1760950810000L,
-            ),
-        )
-        ClusterCodec.mapper.readTree(encoded).assert().isEqualTo(ClusterCodec.mapper.readTree(treeEncoded))
+        // The wire's JSON keeps the scale of an exact decimal, and a write-only field.
+        encoded.decodeToString().assert().contains(""""amount":1234.50""", """"secretPin":"9876"}""")
 
         val decoded = ClusterCodec.decodeCommand(encoded)
-        decoded.command.rawBodyBytes.assert().isNotNull()
-
-        // Decodes directly from raw UTF-8 body bytes into the POJO without building a JsonNode tree.
         val read = ClusterCodec.command(model, decoded.command) as WireCommand.Of
         read.command.assert().isEqualTo(command)
         (read.command.body as RichCommand).amount.assert().isEqualTo(BigDecimal("1234.50"))
         (read.command.body as RichCommand).secretPin.assert().isEqualTo("9876")
         decoded.transport.assert().isEqualTo(transport)
         decoded.deadline.assert().isEqualTo(1760950810000L)
-
-        // Lazy .body materialization and structural equality remain 100% compatible.
         decoded.assert().isEqualTo(forward)
     }
 
     @Test
-    fun `zero-tree decode handles unknown null properties, rejects unknown non-null and NUL characters, and validates types`() {
+    fun `decoder handles unknown null properties, rejects unknown non-null and NUL characters, and validates types`() {
         // Unknown null property is tolerated (#7534).
         val withUnknownNull = """
             {
@@ -160,13 +149,13 @@ class ForwardCodecTest {
         val malformed = ClusterCodec.command(model, decodedUnknown.command) as WireCommand.Malformed
         malformed.error.code.assert().isEqualTo(FrameworkCodes.COMMAND_MALFORMED)
 
-        // NUL character in raw body bytes is refused as Malformed.
+        // NUL character in the body is refused as Malformed.
         val withNul = String(withUnknownNull).replace("\"ok\"", "\"bad\\u0000val\"")
         val decodedNul = ClusterCodec.decodeCommand(withNul.toByteArray())
         val nulRefused = ClusterCodec.command(model, decodedNul.command) as WireCommand.Malformed
         nulRefused.error.message.assert().contains("\\u0000")
 
-        // UTF-8 BOM falls back cleanly.
+        // A UTF-8 BOM is skipped.
         val bomBytes = byteArrayOf(0xEF.toByte(), 0xBB.toByte(), 0xBF.toByte()) + withUnknownNull
         ClusterCodec.decodeCommand(bomBytes).command.id.assert().isEqualTo("c-1")
 
@@ -197,46 +186,170 @@ class ForwardCodecTest {
     }
 
     @Test
-    fun `fromRawBytes and fromRawText factories default optional fields and re-encode identically`() {
-        val rawText = """{"amount":42.50,"note":"raw"}"""
-        val rawBytes = rawText.toByteArray()
-
-        val fromBytes = CommandWire.fromRawBytes(
+    fun `CommandWire of defaults its optional fields and re-encodes identically`() {
+        val wire = CommandWire.of(
             type = "bank.ledger.RichCommand",
-            id = "c-bytes",
-            requestId = "r-bytes",
+            id = "c-of",
+            requestId = "r-of",
             ref = ref,
-            rawBodyBytes = rawBytes,
+            body = ClusterCodec.mapper.readTree("""{"amount":42.50,"note":"raw"}"""),
         )
-        fromBytes.expectedVersion.assert().isNull()
-        fromBytes.scope.assert().isEqualTo(Scope.NONE)
-        fromBytes.headers.assert().isEmpty()
-        fromBytes.relayed.assert().isFalse()
-        fromBytes.assigned.assert().isFalse()
-        fromBytes.decidedAt.assert().isNull()
+        wire.expectedVersion.assert().isNull()
+        wire.scope.assert().isEqualTo(Scope.NONE)
+        wire.headers.assert().isEmpty()
+        wire.causation.assert().isNull()
+        wire.operator.assert().isNull()
+        wire.replyTo.assert().isNull()
+        wire.caller.assert().isNull()
+        wire.actingTenant.assert().isNull()
+        wire.target.assert().isNull()
+        wire.relayed.assert().isFalse()
+        wire.assigned.assert().isFalse()
+        wire.decidedAt.assert().isNull()
 
-        val fromText = CommandWire.fromRawText(
-            type = "bank.ledger.RichCommand",
-            id = "c-bytes",
-            requestId = "r-bytes",
-            ref = ref,
-            rawBodyText = rawText,
-        )
-        fromText.expectedVersion.assert().isNull()
-        fromText.scope.assert().isEqualTo(Scope.NONE)
-        fromText.headers.assert().isEmpty()
-        fromText.assert().isEqualTo(fromBytes)
-
-        // Encoding a decoded wire carrying rawBodyBytes preserves the exact payload.
-        val reEncoded = ClusterCodec.encode(ForwardCommand(command = fromBytes, deadline = 999L))
-        val reDecoded = ClusterCodec.decodeCommand(reEncoded)
-        val parsed = ClusterCodec.command(model, reDecoded.command) as WireCommand.Of
+        val encoded = ClusterCodec.encode(ForwardCommand(command = wire, deadline = 999L))
+        val decoded = ClusterCodec.decodeCommand(encoded)
+        decoded.command.assert().isEqualTo(wire)
+        ClusterCodec.encode(decoded).decodeToString().assert().isEqualTo(encoded.decodeToString())
+        val parsed = ClusterCodec.command(model, decoded.command) as WireCommand.Of
         (parsed.command.body as RichCommand).amount.assert().isEqualTo(BigDecimal("42.50"))
         (parsed.command.body as RichCommand).note.assert().isEqualTo("raw")
     }
 
+    private fun fullForwardFixture(): ForwardCommand {
+        val command = Command(
+            id = "c-lit",
+            requestId = "r-lit",
+            ref = ref,
+            body = RichCommand(
+                amount = BigDecimal("1234.50"),
+                note = """转账 {"k":1}""",
+                tags = listOf("a", "b"),
+                meta = mapOf("fee" to BigDecimal("0.10"), "count" to 1, "none" to null),
+                secretPin = "9876",
+            ),
+            expectedVersion = 7,
+            scope = Scope("owner-1"),
+            headers = mapOf("x-app" to "mobile"),
+            causation = Causation("root-1", "led-0@6"),
+            operator = Operator("alice", "t-0", actedElsewhere = true),
+            caller = Caller.of(
+                "t-1",
+                Scope("owner-1"),
+                "alice",
+                crossScope = true,
+                attributes = mapOf("roles" to listOf("admin")),
+            ),
+            assigned = true,
+            decidedAt = 1760950800123L,
+        )
+        val replyTo = ReplyTo(
+            context = "shop",
+            subscription = "OrderSaga.onPlaced",
+            ref = AggregateType("shop", "order").ref("t-1", "o-1"),
+            version = 3,
+            partition = 5,
+            committed = true,
+        )
+        val wait = WaitContext(
+            "w-lit",
+            Origin("bank-service", "node-1"),
+            listOf(Hop.committed("bank")),
+            1760950810000L,
+        )
+        return ForwardCommand(
+            command = ClusterCodec.wire(
+                "bank.ledger.RichCommand",
+                command,
+                replyTo = replyTo,
+                actingTenant = "t-1",
+                target = TargetScope.of("t-2", Scope("bob")),
+                relayed = true,
+            ),
+            transport = Transport(wait = wait, trace = mapOf("traceparent" to "00-1-2-01")),
+            deadline = 1760950810000L,
+        )
+    }
+
     @Test
-    fun `streaming decoder handles unassigned null id, empty scope, ignored fields, and array bodies`() {
+    fun `a full forward is written as its exact wire JSON, to the order of its members`() {
+        val forward = fullForwardFixture()
+
+        val encoded = ClusterCodec.encode(forward)
+
+        encoded.decodeToString().assert().isEqualTo(
+            """{"format":1,"command":{"type":"bank.ledger.RichCommand","id":"c-lit","requestId":"r-lit",""" +
+                """"ref":{"type":{"context":"bank","name":"ledger"},"tenantId":"t-1","id":"led-1"},""" +
+                """"body":{"amount":1234.50,"note":"转账 {\"k\":1}","tags":["a","b"],""" +
+                """"meta":{"fee":0.10,"count":1,"none":null},"secretPin":"9876"},""" +
+                """"expectedVersion":7,"scope":{"ownerId":"owner-1","spaceId":null},""" +
+                """"headers":{"x-app":"mobile"},""" +
+                """"causation":{"correlationId":"root-1","causationId":"led-0@6"},""" +
+                """"operator":{"id":"alice","tenantId":"t-0","actedElsewhere":true},""" +
+                """"replyTo":{"context":"shop","subscription":"OrderSaga.onPlaced",""" +
+                """"ref":{"type":{"context":"shop","name":"order"},"tenantId":"t-1","id":"o-1"},""" +
+                """"version":3,"partition":5,"committed":true},""" +
+                """"caller":{"tenantId":"t-1","scope":{"ownerId":"owner-1","spaceId":null},"subject":"alice",""" +
+                """"crossScope":true,"attributes":{"roles":["admin"]},"service":false,"tenantLevel":false,""" +
+                """"rolesKnown":true},"actingTenant":"t-1",""" +
+                """"target":{"tenantId":"t-2","scope":{"ownerId":"bob","spaceId":null}},""" +
+                """"relayed":true,"assigned":true,"decidedAt":1760950800123},""" +
+                """"transport":{"wait":{"waitId":"w-lit","origin":{"node":"node-1","service":"bank-service"},""" +
+                """"remaining":[{"stage":"committed","context":"bank","subscription":null}],""" +
+                """"deadline":1760950810000},"trace":{"traceparent":"00-1-2-01"}},"deadline":1760950810000}""",
+        )
+        ClusterCodec.decodeCommand(encoded).assert().isEqualTo(forward)
+    }
+
+    @Test
+    fun `a forwarded RefusedCommand is written as its exact wire JSON, its unset members null and decidedAt left out`() {
+        val refusal = ErrorInfo(
+            code = "bank.limit",
+            message = "Over the limit.",
+            violations = listOf(Violation.of("amount", "max", "At most 100.")),
+            extensions = mapOf("max" to 100),
+        )
+        val command = Command("c-ref", "r-ref", ref, RefusedCommand("bank.ledger.RichCommand", refusal))
+        val forward = ForwardCommand(command = ClusterCodec.wire(model, command), deadline = 500L)
+
+        val encoded = ClusterCodec.encode(forward)
+
+        encoded.decodeToString().assert().isEqualTo(
+            """{"format":1,"command":{"type":"wow.admission.Refused","id":"c-ref","requestId":"r-ref",""" +
+                """"ref":{"type":{"context":"bank","name":"ledger"},"tenantId":"t-1","id":"led-1"},""" +
+                """"body":{"type":"bank.ledger.RichCommand",""" +
+                """"refusal":{"code":"bank.limit","message":"Over the limit.",""" +
+                """"violations":[{"path":"amount","code":"max","message":"At most 100."}],""" +
+                """"extensions":{"max":100}}},""" +
+                """"expectedVersion":null,"scope":{"ownerId":null,"spaceId":null},"headers":{},""" +
+                """"causation":null,"operator":null,"replyTo":null,"caller":null,"actingTenant":null,""" +
+                """"target":null,"relayed":false,"assigned":false},"transport":null,"deadline":500}""",
+        )
+        ClusterCodec.decodeCommand(encoded).assert().isEqualTo(forward)
+    }
+
+    @Test
+    fun `decoder refuses a null forward, and a blank field its reply or its caller's scope does not take`() {
+        assertThrows<MismatchedInputException> { ClusterCodec.decodeCommand("null".toByteArray()) }
+
+        val saga = """"ref": {"type": {"context": "shop", "name": "order"}, "tenantId": "t-1", "id": "o-1"}, """ +
+            """"version": 1, "partition": 0"""
+        val blankFields = listOf(
+            """"replyTo": {"context": " ", "subscription": "OrderSaga.onPlaced", $saga}""",
+            """"replyTo": {"context": "shop", "subscription": " ", $saga}""",
+            """"caller": {"tenantId": "t-1", "scope": {"ownerId": " "}}""",
+            """"caller": {"tenantId": "t-1", "scope": {"ownerId": "alice", "spaceId": " "}}""",
+        )
+        for (field in blankFields) {
+            val payload = validForwardTemplate().replace(""""headers": {}""", """"headers": {}, $field""")
+            assertThrows<MismatchedInputException>(field) {
+                ClusterCodec.decodeCommand(payload.toByteArray())
+            }
+        }
+    }
+
+    @Test
+    fun `decoder handles unassigned null id, empty scope, ignored fields, and array bodies`() {
         val base = validForwardTemplate()
         val valid = ClusterCodec.decodeCommand(base.toByteArray())
         valid.command.ref.id.assert().isEqualTo(me.ahoo.wow.api.aggregate.AggregateRef.UNASSIGNED)
@@ -246,11 +359,11 @@ class ForwardCodecTest {
 
         val arrayBody = base.replace("""{"amount": 5.00, "note": "ok"}""", """[1, 2, 3]""")
         val decodedArray = ClusterCodec.decodeCommand(arrayBody.toByteArray())
-        String(decodedArray.command.rawBodyBytes!!).assert().isEqualTo("[1, 2, 3]")
+        decodedArray.command.body.assert().isEqualTo(ClusterCodec.mapper.readTree("[1, 2, 3]"))
     }
 
     @Test
-    fun `streaming decoder rejects missing fields, invalid refs or scopes, and strict primitive mismatches`() {
+    fun `decoder rejects missing fields, invalid refs or scopes, and strict primitive mismatches`() {
         val base = validForwardTemplate()
         val invalidPayloads = listOf(
             base.replace(""""deadline": 5000""", """"extra": 1"""),

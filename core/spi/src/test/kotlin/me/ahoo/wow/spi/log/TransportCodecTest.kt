@@ -85,7 +85,7 @@ class TransportCodecTest {
     }
 
     @Test
-    fun `streaming decoder handles explicit nulls, empty collections, all stages, and unknown fields`() {
+    fun `decoder handles explicit nulls, empty collections, all stages, and unknown fields`() {
         val emptyParts = """
             {
               "wait": null,
@@ -122,11 +122,12 @@ class TransportCodecTest {
     }
 
     @Test
-    fun `streaming decoder rejects malformed shapes, wrong field types, missing fields, and invalid domain values`() {
+    fun `decoder rejects malformed shapes, wrong field types, missing fields, and invalid domain values`() {
         val validWait = """{"waitId":"w-1","origin":{"node":"n-1","service":"svc"},"remaining":[],"deadline":10}"""
         val invalidPayloads = listOf(
             "[]",
             "123",
+            "null",
             "",
             "{} {}",
             """{"wait":123}""",

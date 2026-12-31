@@ -15,7 +15,6 @@
     "core/kernel/src/main/kotlin/me/ahoo/wow/kernel/Kernel.kt": 677,
     "core/runtime/src/main/kotlin/me/ahoo/wow/runtime/admission/CommandGateway.kt": 699,
     "core/runtime/src/main/kotlin/me/ahoo/wow/runtime/cluster/PartitionOwnership.kt": 638,
-    "core/runtime/src/main/kotlin/me/ahoo/wow/runtime/cluster/ReplySignalCodec.kt": 912,
     "core/runtime/src/main/kotlin/me/ahoo/wow/runtime/node/ScheduleOps.kt": 743,
     "core/runtime/src/main/kotlin/me/ahoo/wow/runtime/subscription/SubscriptionRuntime.kt": 627,
     "core/spi/src/main/kotlin/me/ahoo/wow/spi/observation/ObservedEvent.kt": 627,

@@ -282,7 +282,7 @@ class PartitionedRouter(
         }
         val trace = currentCoroutineContext().trace
         return ForwardCommand(
-            command = ClusterCodec.wireForForward(model, command),
+            command = ClusterCodec.wire(model, command),
             transport = if (wait == null && trace.isEmpty()) null else Transport(wait = wait, trace = trace),
             deadline = forwardDeadline(callerDeadline),
         )
