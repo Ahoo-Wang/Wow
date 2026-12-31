@@ -55,6 +55,7 @@ import me.ahoo.wow.runtime.snapshot.SnapshotMaintenance
 import me.ahoo.wow.runtime.snapshot.SnapshotOptions
 import me.ahoo.wow.runtime.snapshot.SnapshotTableMarks
 import me.ahoo.wow.runtime.snapshot.SnapshotTargets
+import me.ahoo.wow.runtime.subscription.eventually
 import me.ahoo.wow.spi.log.EventRecord
 import me.ahoo.wow.spi.subscription.LeaseGroup
 import org.junit.jupiter.api.Test
@@ -188,12 +189,13 @@ class MaintenanceHealthTest {
             node.start()
             val ref = type.ref("t", "o-1")
             Kernel(log, codec).execute(newer, Command("c-1", "r-1", ref, Place(10, 3)))
+            // Wait for the node's live snapshot subscription to persist the incomplete snapshot and mark the table.
+            eventually {
+                val stored = snapshots.load(ref)
+                stored != null && stored.version == 1 && stored.incomplete && stored.staleVersion == 1 &&
+                    snapshots.table(type)?.rebuilding == true
+            }
             val maintenance = checkNotNull(node.context("shop").snapshotMaintenance)
-            val incomplete = checkNotNull(RebuiltSnapshots(Kernel(log, codec), codec, log).recordOf(older, ref))
-            val epoch = snapshots.table(type)?.epoch ?: 1
-            snapshots.save(incomplete.copyWith(epoch = epoch)).written.assert().isTrue()
-            snapshots.markStale(ref).assert().isTrue()
-            SnapshotTableMarks.markTable(snapshots, type).assert().isNotNull()
 
             maintenance.maintain()
             maintenance.leftAlone().single().wait.assert().isEqualTo(RebuildWaits.FIRST)
