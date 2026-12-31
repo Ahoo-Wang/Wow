@@ -154,6 +154,11 @@ class AbsentFieldsTest {
                 }
             }
         }
+        val nullNode = tools.jackson.databind.node.NullNode.instance
+        EqualFilter.of(S, nullNode).matchesAbsentField().assert().isEqualTo(true)
+        NotEqualFilter.of(S, nullNode).matchesAbsentField().assert().isEqualTo(false)
+        matches(EqualFilter.of(S, nullNode)).assert().isTrue()
+        matches(NotEqualFilter.of(S, nullNode)).assert().isFalse()
     }
 
     private companion object {
@@ -179,8 +184,16 @@ class AbsentFieldsTest {
             FilterOperator.AND -> listOf(AndFilter(listOf(MatchAllFilter, MatchAllFilter)))
             FilterOperator.OR -> listOf(OrFilter(listOf(MatchAllFilter, MatchAllFilter)))
             FilterOperator.NOR -> listOf(NorFilter(listOf(MatchAllFilter)))
-            FilterOperator.EQ -> listOf(EqualFilter(S, "x"), EqualFilter(S, null))
-            FilterOperator.NE -> listOf(NotEqualFilter(S, "x"), NotEqualFilter(S, null))
+            FilterOperator.EQ -> listOf(
+                EqualFilter(S, "x"),
+                EqualFilter(S, null),
+                EqualFilter.of(S, tools.jackson.databind.node.NullNode.instance),
+            )
+            FilterOperator.NE -> listOf(
+                NotEqualFilter(S, "x"),
+                NotEqualFilter(S, null),
+                NotEqualFilter.of(S, tools.jackson.databind.node.NullNode.instance),
+            )
             FilterOperator.GT -> listOf(GreaterThanFilter(N, 1))
             FilterOperator.GTE -> listOf(GreaterThanOrEqualFilter(N, 1))
             FilterOperator.LT -> listOf(LessThanFilter(N, 1))

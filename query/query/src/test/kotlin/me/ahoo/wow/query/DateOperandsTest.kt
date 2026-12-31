@@ -105,6 +105,35 @@ class DateOperandsTest {
         admitted(EqualFilter(at, Instant.parse("2026-10-13T08:00:00Z")))
     }
 
+    @Test
+    fun `a day its month does not have should name no instant, and not the month's last day`() {
+        val leapDay = Instant.parse("2024-02-29T00:00:00Z")
+        listOf("2024-02-29T00:00:00Z", "2024-02-29t00:00:00z", "2024-02-29T01:00:00+01:00", "2024-02-29")
+            .forEach { text ->
+                DateOperands.instantOf(text).assert().describedAs(text).isEqualTo(leapDay)
+                admitted(EqualFilter(at, text)).assert().describedAs(text)
+                    .isEqualTo(BetweenFilter(at, "2024-02-29T00:00:00Z", "2024-02-29T00:00:00.000999999Z"))
+            }
+        // The end of a day the calendar has is the next day's first instant.
+        DateOperands.instantOf("2024-02-29T24:00:00Z").assert().isEqualTo(Instant.parse("2024-03-01T00:00:00Z"))
+        DateOperands.instantOf("2024-02-29t24:00+01:00").assert().isEqualTo(Instant.parse("2024-02-29T23:00:00Z"))
+        listOf(
+            "2026-02-30T00:00:00Z",
+            "2026-02-30t00:00:00z",
+            "2026-02-30T01:00:00+01:00",
+            "2026-02-30T00:00:00",
+            "2026-02-30",
+            "2026-02-29T00:00:00Z",
+            "2026-04-31T00:00:00Z",
+            "2026-02-30T24:00:00Z",
+            "2026-02-28T24:00:01Z",
+        ).forEach { text ->
+            DateOperands.instantOf(text).assert().describedAs(text).isNull()
+            listOf(EqualFilter(at, text), GreaterThanFilter(at, text), InFilter(at, listOf("2024-02-29", text)))
+                .forEach { refusal(it).assert().describedAs("$it").isEqualTo(QueryViolation.ValueMismatch(at)) }
+        }
+    }
+
     /**
      * A metric's own filter compares a date at its millisecond as the query's does (#10166), each operand as an
      * instant every backend reads, whatever form it was sent in (#10151).

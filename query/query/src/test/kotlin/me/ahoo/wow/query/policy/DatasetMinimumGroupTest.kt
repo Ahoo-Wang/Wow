@@ -16,6 +16,9 @@ package me.ahoo.wow.query.policy
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.test.runTest
 import me.ahoo.test.asserts.assert
+import me.ahoo.wow.api.access.AccessAttribute
+import me.ahoo.wow.api.access.AccessOperator
+import me.ahoo.wow.api.access.AccessPredicate
 import me.ahoo.wow.api.caller.Caller
 import me.ahoo.wow.api.query.AggregationDateUnit
 import me.ahoo.wow.api.query.AggregationExpression
@@ -39,6 +42,7 @@ import me.ahoo.wow.api.query.HavingExpression
 import me.ahoo.wow.api.query.MatchAllFilter
 import me.ahoo.wow.api.query.QueryErrorCodes
 import me.ahoo.wow.api.query.QueryField
+import me.ahoo.wow.api.query.RewritableFilter
 import me.ahoo.wow.api.query.Sort
 import me.ahoo.wow.api.query.WindowFunction
 import me.ahoo.wow.api.read.DatasetName
@@ -56,8 +60,12 @@ import me.ahoo.wow.query.engine.QueryEngine
 import me.ahoo.wow.query.error.QueryErrors
 import me.ahoo.wow.query.error.QueryExecutionException
 import me.ahoo.wow.query.error.QueryRequestException
+import me.ahoo.wow.query.filter.QueryContext
+import me.ahoo.wow.query.filter.QueryFilter
 import me.ahoo.wow.query.json.QueryJson
 import me.ahoo.wow.query.memory.InMemoryDatasetStorage
+import me.ahoo.wow.query.observe.QueryAudit
+import me.ahoo.wow.query.observe.QueryObserver
 import me.ahoo.wow.query.schema.QueryValueType
 import me.ahoo.wow.spi.json.WowJson
 import org.junit.jupiter.api.Test
@@ -114,13 +122,22 @@ class DatasetMinimumGroupTest {
         AggregationMetric.Derived(alias, expression)
 
     /** By default one record of 900 on the first day, two of 10 on the second, one of which has a discount of 3. */
-    private fun gateway(minGroupCount: Int?, records: List<Pair<Long, Int>> = RECORDS): DatasetQueryGateway =
-        gateway({ _, _, _ -> DatasetPolicyDecision.of(minGroupCount = minGroupCount) }, records = records)
+    private fun gateway(
+        minGroupCount: Int?,
+        records: List<Pair<Long, Int>> = RECORDS,
+        filters: List<QueryFilter> = emptyList(),
+    ): DatasetQueryGateway = gateway(
+        { _, _, _ -> DatasetPolicyDecision.of(minGroupCount = minGroupCount) },
+        records = records,
+        filters = filters,
+    )
 
     private fun gateway(
         policy: DatasetPolicyResolver,
         entryPolicy: QueryEntryPolicy? = null,
         records: List<Pair<Long, Int>> = RECORDS,
+        observer: QueryObserver = QueryObserver.NONE,
+        filters: List<QueryFilter> = emptyList(),
     ): DatasetQueryGateway {
         val storage = InMemoryDatasetStorage().apply {
             val rows = records.mapIndexed { index, (at, amount) ->
@@ -134,6 +151,8 @@ class DatasetMinimumGroupTest {
         return QueryEngine.Builder(Manifest())
             .datasets(QueryDatasets(listOf(dataset)), storage)
             .datasetPolicyResolvers(listOf(policy))
+            .observers(listOf(observer))
+            .filters(filters)
             .apply { entryPolicy?.let(::entryPolicy) }
             .build().datasets[name]!!
     }
@@ -379,6 +398,37 @@ class DatasetMinimumGroupTest {
             .isEqualTo(CountResult(1, exact = false))
     }
 
+    /** An application's filter that leaves every count the limit [limit]. */
+    private fun limiting(limit: Int?, at: Int) = object : QueryFilter {
+        override val order: Int = at
+
+        @Suppress("UNCHECKED_CAST")
+        override suspend fun <Q : RewritableFilter<Q>> prepare(context: QueryContext<Q>): Q =
+            (context.query as? CountQuery)?.let { CountQuery(it.filter, limit) } as Q? ?: context.query
+    }
+
+    @Test
+    fun `a filter that limits a count below the minimum cuts the count, and never hides it`(): Unit = runTest {
+        val none = CountQuery(EqualFilter(QueryField("order_id"), "none"))
+        val one = CountQuery(EqualFilter(QueryField("order_id"), "o1"))
+        listOf(0, Int.MIN_VALUE, Int.MAX_VALUE).forEach { order ->
+            val capped = gateway(minGroupCount = 2, filters = listOf(limiting(1, order)))
+            // Three records match, whatever limit the caller names: over the minimum, then cut to the filter's 1.
+            listOf(null, 1, 3).forEach { limit ->
+                capped.count(CountQuery(MatchAllFilter, limit), ann).assert().describedAs("limit $limit, order $order")
+                    .isEqualTo(CountResult(1, exact = false))
+            }
+            // What the minimum hides stays hidden.
+            listOf(none, one).forEach {
+                capped.count(it, ann).assert().describedAs("order $order").isEqualTo(CountResult(0, exact = false))
+            }
+            // Nor does a filter that leaves out the caller's limit answer more than the caller asked for.
+            gateway(minGroupCount = 2, filters = listOf(limiting(null, order)))
+                .count(CountQuery(MatchAllFilter, limit = 2), ann)
+                .assert().describedAs("order $order").isEqualTo(CountResult(2, exact = false))
+        }
+    }
+
     @Test
     fun `counts of 0 and 1 to k-1 produce identical answers across count and aggregation`(): Unit = runTest {
         val gw = gateway(minGroupCount = 2)
@@ -605,6 +655,89 @@ class DatasetMinimumGroupTest {
                     ),
                     ann,
                 ).toList()
+            }
+        }
+
+    @Test
+    fun `count with limit below minGroupCount evaluates policy and authorizer once and emits one consistent audit`() =
+        runTest {
+            val storage = InMemoryDatasetStorage().apply {
+                val rows = RECORDS.mapIndexed { index, (at, amount) ->
+                    WowJson.mapper.readTree(
+                        """{"tenant_id":"t1","order_id":"o$index","placed_at":$at,"amount":$amount}""",
+                    ) as ObjectNode
+                }
+                put("daily", rows)
+            }
+            var resolverCalls = 0
+            var authorizerCalls = 0
+            val audits = mutableListOf<me.ahoo.wow.query.observe.QueryAudit>()
+            val observer = object : me.ahoo.wow.query.observe.QueryObserver {
+                override val audits: Boolean = true
+                override fun onAudit(audit: me.ahoo.wow.query.observe.QueryAudit) {
+                    audits += audit
+                }
+            }
+            val resolver = DatasetPolicyResolver { _, _, _ ->
+                resolverCalls++
+                if (resolverCalls == 1) {
+                    DatasetPolicyDecision.of(minGroupCount = 2)
+                } else {
+                    DatasetPolicyDecision.of(minGroupCount = 5)
+                }
+            }
+            val authorizer = ReadAuthorizer { _, _ ->
+                authorizerCalls++
+                me.ahoo.wow.spi.auth.Authorization.Allowed
+            }
+            val gw = QueryEngine.Builder(Manifest())
+                .datasets(QueryDatasets(listOf(dataset)), storage)
+                .readAuthorizers(listOf(authorizer))
+                .datasetPolicyResolvers(listOf(resolver))
+                .observers(listOf(observer))
+                .build().datasets[name]!!
+
+            val result = gw.count(CountQuery(MatchAllFilter, limit = 1), ann)
+            result.assert().isEqualTo(CountResult(1, exact = false))
+            resolverCalls.assert().isEqualTo(1)
+            authorizerCalls.assert().isEqualTo(1)
+            audits.assert().hasSize(1)
+            audits.single().rows.assert().isEqualTo(1L)
+        }
+
+    @Test
+    fun `the decision a limited count began under governs it whole, whatever the policy says a moment later`() =
+        runTest {
+            val orderId = AccessAttribute.single<Any, String>("order_id", String::class.java)
+            fun only(vararg ids: String) =
+                AccessPredicate.Comparison(orderId, AccessOperator.IN, ids.toList())
+
+            val everyRow = DatasetPolicyDecision.of(minGroupCount = 2)
+            val oneRow = DatasetPolicyDecision.of(minGroupCount = 2, rowFilter = only("o0"))
+            val denied = DatasetPolicyDecision.deny()
+            val passes = CountResult(1, exact = false)
+            val hidden = CountResult(0, exact = false)
+            // Three rows pass the first decision, one passes the later: neither the filter nor the denial cuts in.
+            listOf(
+                Triple(everyRow, oneRow, passes),
+                Triple(everyRow, denied, passes),
+                Triple(oneRow, everyRow, hidden),
+            ).forEach { (first, later, expected) ->
+                var asked = 0
+                val seen = mutableListOf<QueryAudit>()
+                val gw = gateway(
+                    { _, _, _ -> if (asked++ == 0) first else later },
+                    observer = object : QueryObserver {
+                        override val audits: Boolean = true
+                        override fun onAudit(audit: QueryAudit) {
+                            seen += audit
+                        }
+                    },
+                )
+                val label = "$first, then $later"
+                gw.count(CountQuery(MatchAllFilter, limit = 1), ann).assert().describedAs(label).isEqualTo(expected)
+                asked.assert().describedAs(label).isEqualTo(1)
+                seen.map { it.outcome }.assert().describedAs(label).containsExactly(QueryAudit.Outcome.COMPLETE)
             }
         }
 

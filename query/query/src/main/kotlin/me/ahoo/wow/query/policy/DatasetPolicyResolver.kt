@@ -74,8 +74,8 @@ enum class ColumnAction(val severity: Int) {
  *   always holds a value) or a field that may hold an array (one no metric filter may name), whether or not its storage
  *   could test it; `MIN`, `MAX`, `ANY`, `FIRST`, `LAST` and a `PERCENTILE` near 0 or 100 answer one record's value out
  *   of a group however large; a division by zero counts the record it leaves empty; two counts can still differ in
- *   duration (a limited count below the minimum runs twice); and two metrics, or two queries, whose filters differ by
- *   one record answer that record by their difference. A policy that must stop these denies the columns or the metrics.
+ *   duration; and two metrics, or two queries, whose filters differ by one record answer that record by their
+ *   difference. A policy that must stop these denies the columns or the metrics.
  *
  * Fields may be added: construct one with [of], [ALLOW], or [deny].
  */

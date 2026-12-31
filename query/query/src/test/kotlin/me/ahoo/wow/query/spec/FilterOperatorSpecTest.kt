@@ -132,6 +132,18 @@ class FilterOperatorSpecTest {
         // Equality with null runs as IS_NULL, and costs what IS_NULL costs; with a value it is an exact match.
         EqualFilter(field, null).let { it.spec.cost(it) }.assert().isEqualTo(OperatorCost.EXPENSIVE)
         EqualFilter(field, "a").let { it.spec.cost(it) }.assert().isEqualTo(OperatorCost.NORMAL)
+        // NullNode matches Kotlin null in capability, cost, and lowering.
+        val nullNode = tools.jackson.databind.node.NullNode.instance
+        EqualFilter.of(field, nullNode).let { node ->
+            node.spec.requiredCapability(node).assert().isEqualTo(QueryCapability.PRESENCE)
+            node.spec.cost(node).assert().isEqualTo(OperatorCost.EXPENSIVE)
+            node.spec.lower(node).assert().isEqualTo(IsNullFilter(field))
+        }
+        NotEqualFilter.of(field, nullNode).let { node ->
+            node.spec.requiredCapability(node).assert().isEqualTo(QueryCapability.PRESENCE)
+            node.spec.cost(node).assert().isEqualTo(OperatorCost.EXPENSIVE)
+            node.spec.lower(node).assert().isEqualTo(IsNotNullFilter(field))
+        }
     }
 
     @Test

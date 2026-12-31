@@ -61,6 +61,7 @@ import me.ahoo.wow.api.query.SpaceIdFilter
 import me.ahoo.wow.api.query.StartsWithFilter
 import me.ahoo.wow.api.query.StringComparison
 import me.ahoo.wow.api.query.TenantIdFilter
+import me.ahoo.wow.api.query.childFilters
 import me.ahoo.wow.query.admission.AdmittedQuery
 import me.ahoo.wow.query.backend.compareScalars
 import me.ahoo.wow.query.dataset.DatasetAccess
@@ -74,6 +75,7 @@ import me.ahoo.wow.query.schema.operationValues
 import me.ahoo.wow.spi.json.query.EventStreamFields
 import tools.jackson.databind.JsonNode
 import tools.jackson.databind.node.ObjectNode
+import java.math.BigDecimal
 
 /**
  * Where a filter or an aggregation input is read: a record, and the elements an aggregation expanded or an
@@ -104,30 +106,119 @@ internal class RecordScope(
  */
 internal class InMemoryFilters(private val query: AdmittedQuery<*>, private val access: RowAccess? = null) {
     /**
-     * Evaluates [filter] on [scope] using the same non-finite float rule as the SQL backends (#10747): non-float
-     * top-level `AND` conjuncts run first so rows excluded by an identity, tenant, or access filter never fail; on any
-     * surviving row, every float-capable field compared or computed by the remaining filter (including inside `OR`,
-     * `NOR`, and sibling `AND` float predicates) is verified finite before evaluating those predicates.
+     * Evaluates [filter] on [scope] using the same non-finite float rule as the SQL backends (#10747): top-level `AND`
+     * conjuncts that neither read a float nor compute run first, so rows excluded by an identity, tenant, or access
+     * filter never fail, and those that compute without a float next, so a row they exclude has no float checked; on
+     * any surviving row, every float-capable field compared or computed by the remaining filter (including inside
+     * `OR`, `NOR`, and sibling `AND` float predicates) is verified finite before evaluating those predicates. A float
+     * of an element counts as read: it is verified in every element that the rest of its own predicate leaves in,
+     * whichever element or operand would have decided the answer first ([checkFloats]).
      */
     fun matches(
         filter: FilterExpression,
         scope: RecordScope,
         nonFiniteMessage: (String) -> String = ::fieldNonFiniteMessage,
     ): Boolean {
+        val deferred = checkedConjuncts(filter, scope, nonFiniteMessage) ?: return false
+        return deferred.all { evaluate(it, scope, nonFiniteMessage) }
+    }
+
+    /**
+     * The `AND` conjuncts of [filter] that read a float, every float they read verified finite ([checkFloats]), or
+     * `null`, and none verified, where a conjunct that reads none leaves [scope] out.
+     */
+    private fun checkedConjuncts(
+        filter: FilterExpression,
+        scope: RecordScope,
+        nonFiniteMessage: (String) -> String,
+    ): List<FilterExpression>? {
         val conjuncts = ArrayList<FilterExpression>()
         flattenAnd(filter, conjuncts)
-        val (floatConjuncts, nonFloatConjuncts) = conjuncts.partition { floatFieldsIn(it).isNotEmpty() }
-        if (nonFloatConjuncts.any { !evaluate(it, scope, nonFiniteMessage) }) return false
-        if (floatConjuncts.isEmpty()) return true
-        floatConjuncts.forEach { conjunct ->
-            floatFieldsIn(conjunct).forEach { field ->
-                if (scope.values(field).flattened().any(JsonNode::isNonFiniteNumber)) {
-                    throw QueryExecutionException(nonFiniteMessage(field.logicalField.path))
+        val (deferred, finite) = conjuncts.partition { holds(it) { part -> floatFieldsIn(part).isNotEmpty() } }
+        // Computing fails on a stored number of any type beyond a double's range: another tenant's rows are out by then.
+        val (computed, immediate) = finite.partition { holds(it) { part -> part is ExpressionFilter } }
+        if (immediate.any { !evaluate(it, scope, nonFiniteMessage) }) return null
+        computed.forEach { checkComputed(it, scope, nonFiniteMessage) }
+        if (computed.any { !evaluate(it, scope, nonFiniteMessage) }) return null
+        deferred.forEach { checkFloats(it, scope, nonFiniteMessage) }
+        return deferred
+    }
+
+    /** Fails with [nonFiniteMessage] where an expression inside [filter] reads a number beyond a double's range. */
+    private fun checkComputed(filter: FilterExpression, scope: RecordScope, nonFiniteMessage: (String) -> String) {
+        when (filter) {
+            is AndFilter, is OrFilter, is NorFilter ->
+                filter.childFilters().forEach { checkComputed(it, scope, nonFiniteMessage) }
+            is ExpressionFilter -> checkExpressionFields(filter.expression, scope, nonFiniteMessage)
+            else -> Unit
+        }
+    }
+
+    private fun checkExpressionFields(
+        expression: AggregationExpression,
+        scope: RecordScope,
+        nonFiniteMessage: (String) -> String,
+    ) {
+        when (expression) {
+            is AggregationExpression.Field -> {
+                val resolved = query.field(expression.field)
+                val value = scope.values(resolved).singleOrNull()?.numberOrNull()
+                if (value != null && !value.isFinite()) {
+                    throw QueryExecutionException(nonFiniteMessage(resolved.logicalField.path))
+                }
+            }
+            is AggregationExpression.Binary -> {
+                checkExpressionFields(expression.left, scope, nonFiniteMessage)
+                checkExpressionFields(expression.right, scope, nonFiniteMessage)
+            }
+            is AggregationExpression.Constant, is AggregationExpression.DateDiff -> Unit
+        }
+    }
+
+    /**
+     * Fails with [nonFiniteMessage] where a float [filter] reads here is not finite, or where an expression reads a
+     * stored number beyond a double's range. It visits every operand and every element, so that no answer depends on
+     * the order they are in; an element is left out as a row is, by a conjunct of its own predicate that reads no
+     * float ([checkedConjuncts]).
+     */
+    private fun checkFloats(filter: FilterExpression, scope: RecordScope, nonFiniteMessage: (String) -> String) {
+        when (filter) {
+            is AndFilter, is OrFilter, is NorFilter ->
+                filter.childFilters().forEach { checkFloats(it, scope, nonFiniteMessage) }
+            is ElementMatchFilter -> if (!restrictsAccess(filter)) {
+                elements(filter, scope).forEach { checkedConjuncts(filter.predicate, it, nonFiniteMessage) }
+            }
+            else -> {
+                if (filter is ExpressionFilter) checkExpressionFields(filter.expression, scope, nonFiniteMessage)
+                floatFieldsIn(filter).forEach { field ->
+                    if (scope.values(field).flattened().any(JsonNode::isNonFiniteNumber)) {
+                        throw QueryExecutionException(nonFiniteMessage(field.logicalField.path))
+                    }
                 }
             }
         }
-        return floatConjuncts.all { evaluate(it, scope, nonFiniteMessage) }
     }
+
+    /** The scope of each element [filter] matches its predicate against, entered from [scope]. */
+    private fun elements(filter: ElementMatchFilter, scope: RecordScope): List<RecordScope> {
+        val container = query.field(filter.field)
+        return scope.values(container).flattened().filter { it.isObject }
+            .map { scope.enter(container.physicalField, it) }
+    }
+
+    /**
+     * Whether [test] says so of [filter] or of a filter within it, an element's predicate included; not that of an
+     * access restriction, which names attributes of the access record and no field of the query.
+     */
+    private fun holds(filter: FilterExpression, test: (FilterExpression) -> Boolean): Boolean {
+        if (test(filter)) return true
+        if (filter is ElementMatchFilter && restrictsAccess(filter)) return false
+        return filter.childFilters().any { holds(it, test) }
+    }
+
+    /** Whether [filter] is an access restriction, of a dataset or of one of its sources, and enters no element. */
+    private fun restrictsAccess(filter: ElementMatchFilter): Boolean =
+        filter.field == DatasetAccess.FIELD || DatasetAccess.aliasOf(filter.field) != null
 
     @Suppress("CyclomaticComplexMethod") // One exhaustive table: a branch per kind of filter.
     private fun evaluate(
@@ -151,9 +242,7 @@ internal class InMemoryFilters(private val query: AdmittedQuery<*>, private val 
         is ElementMatchFilter -> if (filter.field == DatasetAccess.FIELD) {
             access?.of(scope.record)?.let { accessMatches(filter.predicate, it) } == true
         } else {
-            val container = query.field(filter.field)
-            scope.values(container).flattened().filter { it.isObject }
-                .any { matches(filter.predicate, scope.enter(container.physicalField, it), nonFiniteMessage) }
+            elements(filter, scope).any { matches(filter.predicate, it, nonFiniteMessage) }
         }
         is ExpressionFilter -> evaluateExpression(filter.expression, scope, nonFiniteMessage)?.let {
             compare(it, filter.comparison, filter.value)
@@ -275,7 +364,13 @@ internal class InMemoryFilters(private val query: AdmittedQuery<*>, private val 
         return name != field.path && name in AccessAttribute.BUILT_IN
     }
 
-    /** Whether [values], those a field holds, pass the field predicate [filter]; a date field compares instants. */
+    /**
+     * Whether [values], those a field holds, pass the field predicate [filter]; a date field compares instants.
+     *
+     * Admission lowers an equality with `null` to `IS_NULL` or `IS_NOT_NULL`, so none of a field reaches here. One of an
+     * access attribute ([accessMatches]) is not lowered: it holds of a stored null, not of a record without the
+     * attribute.
+     */
     @Suppress("CyclomaticComplexMethod")
     private fun compare(filter: FilterExpression, values: List<JsonNode>, temporal: Temporal?): Boolean {
         return when (filter) {
@@ -361,8 +456,9 @@ internal class InMemoryFilters(private val query: AdmittedQuery<*>, private val 
 
     /**
      * The value of an aggregation [expression] here, or `null` when a field it reads holds no single number, a division
-     * is by zero, or arithmetic over finite inputs overflows the double range. A stored non-finite float value fails
-     * immediately with [nonFiniteMessage] rather than collapsing to `null`.
+     * is by zero, or arithmetic over finite inputs overflows the double range. A stored non-finite float value, and a
+     * stored decimal or integer beyond a double's range, fails immediately with [nonFiniteMessage] rather than
+     * collapsing to `null`, which would leave its record out of the answer unsaid.
      */
     fun expression(
         expression: AggregationExpression,
@@ -391,7 +487,12 @@ internal class InMemoryFilters(private val query: AdmittedQuery<*>, private val 
         is AggregationExpression.DateDiff -> {
             val from = instant(expression.from, scope)
             val to = instant(expression.to, scope)
-            if (from == null || to == null) null else (to - from).toDouble() / expression.unit.millis
+            if (from == null || to == null) {
+                null
+            } else {
+                // In decimals: two instants a long holds can be further apart than one does.
+                BigDecimal.valueOf(to).subtract(BigDecimal.valueOf(from)).toDouble() / expression.unit.millis
+            }
         }
     }
 

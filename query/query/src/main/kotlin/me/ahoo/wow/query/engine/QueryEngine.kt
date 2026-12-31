@@ -358,6 +358,13 @@ class QueryEngine private constructor(
         fun freshness(source: ReadFreshnessSource) = apply { freshness = source }
 
         fun build(): QueryEngine {
+            val following = mutableListOf<AutoCloseable>()
+            // An engine that fails to build leaves no listener on the datasets, which outlive it.
+            return runCatching { build(following) }.onFailure { following.forEach(AutoCloseable::close) }.getOrThrow()
+        }
+
+        /** Builds the engine, adding to [following] what it registers with the datasets on the way. */
+        private fun build(following: MutableList<AutoCloseable>): QueryEngine {
             val masks = masks ?: PayloadMasks(manifest, strategies)
             val access = AccessPolicies.of(
                 manifest,
@@ -369,12 +376,12 @@ class QueryEngine private constructor(
                 hasReadAuthorizer = readAuthorizer !== ReadAuthorizer.ALLOW_ALL,
             )
             resolveLineage(access)
-            val catalog = catalog()
+            val catalog = catalog().also { following += it.following }
             val observer = trackedQueryObserver(listOf(QueryLogObserver()) + observers)
             val ownerships = QueryOwnership.of(manifest)
             val scope = scopePolicies(ownerships, access.ownerRestrictions(datasets::get), access)
             val gatewayPolicies = scope + accessPolicy(access) + policies
-            datasets.requireAccess(access)
+            following += datasets.requireAccess(access)
             val snapshots = snapshotGateways(catalog, gatewayPolicies, observer)
             val queried = snapshots.mapNotNull { it.ref.aggregate }.toSet()
             val policyGateways = policyGateways(catalog, queried, gatewayPolicies, access)
@@ -559,7 +566,8 @@ class QueryEngine private constructor(
          * Refuses a dataset bound to an aggregate the node does not have ([QueryDatasetScope.access]), now and as one
          * joins: no policy of it could decide its rows.
          */
-        private fun QueryDatasets.requireAccess(access: AccessPolicies) {
+        private fun QueryDatasets.requireAccess(access: AccessPolicies): AutoCloseable {
+            if (this === QueryDatasets.NONE) return AutoCloseable {}
             val check = { dataset: QueryDataset ->
                 val bound = dataset.scope.access?.aggregate
                 require(bound == null || access.has(bound)) {
@@ -567,17 +575,20 @@ class QueryEngine private constructor(
                         "node: its access policy cannot decide the dataset's rows."
                 }
             }
-            all.forEach(check)
-            if (this === QueryDatasets.NONE) return
-            listen(
-                object : QueryDatasetListener {
-                    override fun validate(change: QueryDatasetChange) {
-                        if (change !is QueryDatasetChange.Removed) check(change.dataset)
-                    }
+            // Under the lock every change commits in: a dataset that joined between the check and the listener would
+            // be checked by neither.
+            return synchronized(this) {
+                all.forEach(check)
+                listen(
+                    object : QueryDatasetListener {
+                        override fun validate(change: QueryDatasetChange) {
+                            if (change !is QueryDatasetChange.Removed) check(change.dataset)
+                        }
 
-                    override fun apply(change: QueryDatasetChange) = Unit
-                },
-            )
+                        override fun apply(change: QueryDatasetChange) = Unit
+                    },
+                )
+            }
         }
     }
 

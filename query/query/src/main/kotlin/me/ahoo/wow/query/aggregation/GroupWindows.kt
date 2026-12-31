@@ -20,12 +20,17 @@ import me.ahoo.wow.api.query.AggregationQuery
 import me.ahoo.wow.api.query.DerivedExpression
 import me.ahoo.wow.api.query.RunningFunction
 import me.ahoo.wow.api.query.Sort
+import me.ahoo.wow.query.backend.computedOrNull
+import me.ahoo.wow.query.backend.exactSum
+import me.ahoo.wow.query.backend.meanOf
+import me.ahoo.wow.query.backend.nearestDouble
 import me.ahoo.wow.query.backend.sortOrderOf
 import me.ahoo.wow.query.backend.valueKey
 import me.ahoo.wow.query.schema.Temporal
 import me.ahoo.wow.spi.json.WowJson
 import tools.jackson.databind.JsonNode
 import tools.jackson.databind.node.ObjectNode
+import java.math.BigDecimal
 
 /*
  * The residual window operator: the core computes the derived metrics that read a
@@ -122,7 +127,7 @@ internal class GroupWindows(
         val others = groupAliases.filter { it != window.along }
         fun key(row: ObjectNode, along: Long?): List<Any?> = others.map { row[it].valueKey(readings[it]) } + along
         val values = checkNotNull(earlier[step]) { "The earlier groups of [$step] were not read." }
-            .associate { key(it, it.bucket(window.along)) to it.number(window.metric) }
+            .associate { key(it, it.bucket(window.along)) to it.windowInput(window.metric) }
         return Array(rows.size) { index ->
             val row = rows[index]
             row.bucket(window.along)?.let { values[key(row, step.previousKey(it))] }
@@ -132,7 +137,7 @@ internal class GroupWindows(
     private fun total(window: DerivedExpression.Total, rows: List<ObjectNode>): Array<Double?> {
         val result = arrayOfNulls<Double>(rows.size)
         partitions(rows, window.within).forEach { partition ->
-            val total = partition.mapNotNull { rows[it].number(window.metric) }.sumOrNull()
+            val total = partition.mapNotNull { rows[it].windowInput(window.metric) }.sumOrNull()
             partition.forEach { result[it] = total }
         }
         return result
@@ -160,28 +165,35 @@ internal class GroupWindows(
             if (frame == null || frame >= ordered.size) {
                 var acc = RunningAccumulator.EMPTY
                 ordered.forEach { index ->
-                    acc += RunningAccumulator.of(rows[index].number(window.metric))
+                    acc += RunningAccumulator.of(rows[index].windowInput(window.metric))
                     result[index] = acc.value(window.function)
                 }
             } else {
                 val sliding = SlidingWindow(frame)
                 ordered.forEach { index ->
-                    result[index] = sliding.push(rows[index].number(window.metric)).value(window.function)
+                    result[index] = sliding.push(rows[index].windowInput(window.metric)).value(window.function)
                 }
             }
         }
         return result
     }
 
+    /**
+     * Each group's place in its partition by [DerivedExpression.Rank.metric]. Values beyond a double's range are all one
+     * infinity, so a partition that holds one has no ranks (NaN): two different values of it would share a place.
+     */
     private fun rank(window: DerivedExpression.Rank, rows: List<ObjectNode>): Array<Double?> {
         val result = arrayOfNulls<Double>(rows.size)
         partitions(rows, window.within).forEach { partition ->
-            val distinct = partition.mapNotNull { rows[it].number(window.metric)?.canonicalZero() }.distinct()
+            val values = partition.map { rows[it].windowInput(window.metric)?.canonicalZero() }
+            val distinct = values.filterNotNull().distinct()
+            if (distinct.any { !it.isFinite() }) {
+                partition.forEach { result[it] = Double.NaN }
+                return@forEach
+            }
             val ranked = if (window.direction == Sort.Direction.ASC) distinct.sorted() else distinct.sortedDescending()
             val ranks = ranked.withIndex().associate { (index, value) -> value to (index + 1).toDouble() }
-            partition.forEach { index ->
-                result[index] = rows[index].number(window.metric)?.canonicalZero()?.let(ranks::getValue)
-            }
+            partition.forEachIndexed { position, index -> result[index] = values[position]?.let(ranks::getValue) }
         }
         return result
     }
@@ -191,53 +203,44 @@ internal class GroupWindows(
         rows.indices.groupBy { index -> within.map { rows[index][it].valueKey(readings[it]) } }.values
 }
 
-private fun List<Double>.sumOrNull(): Double? = takeIf { it.isNotEmpty() }?.sum()
+/** The sum of these values, the same in any order ([exactSum]); no finite number when one of them is none. */
+private fun List<Double>.sumOrNull(): Double? {
+    if (isEmpty()) return null
+    val nonFinite = filterNot(Double::isFinite)
+    return if (nonFinite.isEmpty()) exactSum(this).toDouble() else nonFinite.sum()
+}
 
 /**
- * Associative fold of non-null numeric values over a running window frame: [count] of present values, their direct
- * [sum], and their finite [mean]. When [sum] leaves the double range, [mean] combines sub-frame means with sign-aware
- * weights so moving averages of values near [Double.MAX_VALUE] stay finite while [RunningFunction.SUM] still surfaces
- * overflow.
+ * Associative fold of non-null numeric values over a running window frame: the [count] of present values, the exact
+ * [sum] of the finite ones, and the sum of the others, [nonFinite], when the frame holds any. So a frame answers alike
+ * in any order. A [RunningFunction.SUM] beyond a double's range is no finite number, which fails the query; an average
+ * is arithmetic over the window, so over a value beyond that range it is none, never the mean of the values left.
  */
-private class RunningAccumulator(val count: Int, val sum: Double, val mean: Double) {
-    fun value(function: RunningFunction): Double? = if (count == 0) {
-        null
-    } else {
-        when (function) {
-            RunningFunction.SUM -> sum
-            RunningFunction.AVG -> mean
-        }
+private class RunningAccumulator(val count: Int, val sum: BigDecimal, val nonFinite: Double?) {
+    fun value(function: RunningFunction): Double? = when {
+        count == 0 -> null
+        function == RunningFunction.SUM -> nonFinite ?: sum.toDouble()
+        nonFinite != null -> null
+        else -> sum.meanOf(count)
     }
 
-    operator fun plus(other: RunningAccumulator): RunningAccumulator {
-        if (count == 0) return other
-        if (other.count == 0) return this
-        val total = count + other.count
-        val combinedSum = sum + other.sum
-        val combinedMean = if (combinedSum.isFinite()) {
-            combinedSum / total
-        } else {
-            mergeMeans(mean, count, other.mean, other.count, total)
-        }
-        return RunningAccumulator(total, combinedSum, combinedMean)
+    operator fun plus(other: RunningAccumulator): RunningAccumulator = when {
+        count == 0 -> other
+        other.count == 0 -> this
+        else -> RunningAccumulator(
+            count + other.count,
+            sum.add(other.sum),
+            listOfNotNull(nonFinite, other.nonFinite).sumOrNull(),
+        )
     }
 
     companion object {
-        val EMPTY = RunningAccumulator(0, 0.0, 0.0)
+        val EMPTY = RunningAccumulator(0, BigDecimal.ZERO, null)
 
-        fun of(value: Double?): RunningAccumulator =
-            if (value == null) EMPTY else RunningAccumulator(1, value, value)
-
-        private fun mergeMeans(
-            leftMean: Double,
-            leftCount: Int,
-            rightMean: Double,
-            rightCount: Int,
-            total: Int,
-        ): Double = if ((leftMean >= 0.0) == (rightMean >= 0.0)) {
-            leftMean + (rightMean - leftMean) * (rightCount.toDouble() / total)
-        } else {
-            leftMean * (leftCount.toDouble() / total) + rightMean * (rightCount.toDouble() / total)
+        fun of(value: Double?): RunningAccumulator = when {
+            value == null -> EMPTY
+            value.isFinite() -> RunningAccumulator(1, BigDecimal(value), null)
+            else -> RunningAccumulator(1, BigDecimal.ZERO, value)
         }
     }
 }
@@ -277,22 +280,35 @@ private class SlidingWindow(private val capacity: Int) {
     }
 }
 
-private fun ObjectNode.number(metric: String): Double? = get(metric)?.takeIf(JsonNode::isNumber)?.doubleValue()
+/** What an expression reads of [metric]: its double, and no value beyond a double's range, as of any computed value. */
+private fun ObjectNode.number(metric: String): Double? = get(metric)?.computedOrNull()
+
+/**
+ * What a window reads of [metric]: its double, an infinity beyond a double's range. A window over such a group is then
+ * no finite number either, so it fails the query, or is no value, as a running average is and as it is to the
+ * arithmetic that reads it ([evaluate]); left out like a group without a value, it would make a total that is short of
+ * that group.
+ */
+private fun ObjectNode.windowInput(metric: String): Double? = get(metric)?.takeIf(JsonNode::isNumber)?.nearestDouble()
 
 private fun Double.canonicalZero(): Double = if (this == 0.0) 0.0 else this
 
 /** The DATE_HISTOGRAM key of [alias] in this row, or `null` when it has none. */
 private fun ObjectNode.bucket(alias: String): Long? = get(alias)?.takeIf(JsonNode::isIntegralNumber)?.longValue()
 
-/** This expression over [row], each window read from [window]: null propagates and a division by zero is `null`. */
+/**
+ * This expression over [row], each window read from [window]: null propagates and a division by zero is `null`. So is
+ * arithmetic that leaves a double's range or reads a window that did: a share of an overflowed total is no value, where
+ * dividing by its infinity would answer 0.
+ */
 private fun DerivedExpression.evaluate(row: ObjectNode, window: (DerivedExpression.Window) -> Double?): Double? =
     when (this) {
         is DerivedExpression.MetricRef -> row.number(metric)
         is DerivedExpression.Constant -> value
         is DerivedExpression.Window -> window(this)
         is DerivedExpression.Binary -> {
-            val leftValue = left.evaluate(row, window)
-            val rightValue = right.evaluate(row, window)
+            val leftValue = left.evaluate(row, window)?.takeIf(Double::isFinite)
+            val rightValue = right.evaluate(row, window)?.takeIf(Double::isFinite)
             if (leftValue == null || rightValue == null) {
                 null
             } else {

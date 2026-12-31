@@ -14,13 +14,16 @@
 package me.ahoo.wow.query.memory
 
 import me.ahoo.wow.api.query.QueryField
+import me.ahoo.wow.query.admission.AdmittedQuery
 import me.ahoo.wow.query.backend.decimal
+import me.ahoo.wow.query.backend.nearestDouble
 import me.ahoo.wow.query.backend.orderOf
 import me.ahoo.wow.query.backend.parseInstant
 import me.ahoo.wow.query.backend.valueKey
 import me.ahoo.wow.query.schema.EPOCH_MILLIS
 import me.ahoo.wow.query.schema.Temporal
 import me.ahoo.wow.query.schema.instantOf
+import me.ahoo.wow.query.schema.sharedTemporal
 import me.ahoo.wow.spi.json.query.QueryProtocolJson
 import tools.jackson.databind.JsonNode
 import tools.jackson.databind.node.JsonNodeFactory
@@ -92,6 +95,13 @@ internal fun List<JsonNode>.sortKey(ascending: Boolean, temporal: Temporal?): Js
     }
 }
 
+/**
+ * How [field], a field of the model's unique key that orders this query's ties, reads its values; `null` as they are.
+ * The query names no such field, so it carries no resolution of it: the schema says.
+ */
+internal fun AdmittedQuery<*>.tieTemporal(field: QueryField<*>): Temporal? =
+    schema.field(field)?.value?.sharedTemporal()
+
 /** A sort key as a cursor position value ([me.ahoo.wow.query.backend.CursorPositionCodec.EXACT]): a number exactly. */
 internal fun JsonNode?.positionValue(): Any? = when {
     this == null || isNull -> null
@@ -129,10 +139,13 @@ internal fun JsonNode.finiteDecimalOrNull(): BigDecimal? = when {
     else -> null
 }
 
-/** This value as a number, when it is one or a singleton array of one; `null` otherwise. */
+/**
+ * This value as a number, when it is one or a singleton array of one; `null` otherwise. One beyond a double's range is
+ * an infinity ([nearestDouble]), so what computes with it refuses it by name, as it does a stored infinity.
+ */
 internal fun JsonNode.numberOrNull(): Double? = when {
-    isNumber -> doubleValue()
-    isArray && size() == 1 && get(0).isNumber -> get(0).doubleValue()
+    isNumber -> nearestDouble()
+    isArray && size() == 1 && get(0).isNumber -> get(0).nearestDouble()
     else -> null
 }
 

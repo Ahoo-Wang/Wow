@@ -44,9 +44,13 @@ internal const val MAX_COUNT_BUDGET_CONFLICT_LOGS = 256
 private val logger = KotlinLogging.logger {}
 internal val countBudgetConflictsLogged: MutableSet<String> = ConcurrentHashMap.newKeySet()
 
+/** The fewest records a count or a group may answer under this decision; `null` for a minimum of 1, which hides none. */
+internal val DatasetPolicyDecision.minimumCount: Int?
+    get() = minGroupCount?.takeIf { it > 1 }
+
 /** Whether this decision hides the groups of an aggregation that hold few records; a minimum of 1 hides none. */
 internal val DatasetPolicyDecision.hidesGroups: Boolean
-    get() = minGroupCount != null && minGroupCount > 1
+    get() = minimumCount != null
 
 /**
  * Refuses [query] when it computes a window while [decision] hides small groups: a window is computed over every group
@@ -71,7 +75,7 @@ internal fun refuseCountBudgetBelowMinimum(
     dataset: QueryDataset,
     budget: QueryBudget?,
 ) {
-    val minimum = decision.minGroupCount?.takeIf { it > 1 } ?: return
+    val minimum = decision.minimumCount ?: return
     val countLimit = budget?.totalLimit ?: return
     if (minimum <= countLimit) return
     val key = "${dataset.name}|${budget.label}|$minimum|$countLimit"

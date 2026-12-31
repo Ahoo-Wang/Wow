@@ -22,6 +22,7 @@ import kotlinx.coroutines.flow.mapNotNull
 import kotlinx.coroutines.withContext
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.api.annotation.WowSpi
+import me.ahoo.wow.api.problem.WowProblemException
 import me.ahoo.wow.api.query.AggregationQuery
 import me.ahoo.wow.api.query.CountQuery
 import me.ahoo.wow.api.query.CountResult
@@ -39,6 +40,7 @@ import me.ahoo.wow.query.QueryCaller
 import me.ahoo.wow.query.QueryEntry
 import me.ahoo.wow.query.QueryGateway
 import me.ahoo.wow.query.admission.QueryBulkhead
+import me.ahoo.wow.query.admission.QueryTargetException
 import me.ahoo.wow.query.admission.QueryTargets
 import me.ahoo.wow.query.admission.under
 import me.ahoo.wow.query.backend.PositionedRecord
@@ -47,6 +49,8 @@ import me.ahoo.wow.query.backend.QueryBackendBinding
 import me.ahoo.wow.query.backend.QueryBindings
 import me.ahoo.wow.query.descriptor.QueryModelDescriptor
 import me.ahoo.wow.query.error.QueryDatasetUnavailableException
+import me.ahoo.wow.query.error.QueryError
+import me.ahoo.wow.query.error.QueryExecutionException
 import me.ahoo.wow.query.filter.QueryFilter
 import me.ahoo.wow.query.filter.QueryType
 import me.ahoo.wow.query.observe.QueryObserver
@@ -58,8 +62,12 @@ import me.ahoo.wow.query.policy.QueryPolicy
 import me.ahoo.wow.query.policy.ReadAction
 import me.ahoo.wow.query.policy.ReadAuthorizer
 import me.ahoo.wow.query.policy.ReadDeniedException
+import me.ahoo.wow.query.policy.UNDECIDED_MESSAGE
 import me.ahoo.wow.query.policy.allows
 import me.ahoo.wow.query.policy.authorizeOrThrow
+import me.ahoo.wow.query.policy.isUndecided
+import me.ahoo.wow.query.policy.minimumCount
+import me.ahoo.wow.query.policy.undecidedRead
 import me.ahoo.wow.query.schema.LogicalQuerySchema
 import me.ahoo.wow.query.schema.QueryModelRef
 import me.ahoo.wow.query.schema.QueryModelSchemaProvider
@@ -79,7 +87,9 @@ interface DatasetQueryGateway : QueryGateway {
     val dataset: QueryDataset
 
     /**
-     * The caller-scoped [EffectiveDataset] view for [caller], or `null` when [allowsDescribe] refuses [caller].
+     * The caller-scoped [EffectiveDataset] view for [caller], or `null` when [allowsDescribe] refuses [caller]. A
+     * refusal nobody decided, as while the authorizer or the policy's decision point is down, is thrown under its code,
+     * with no name of the dataset, so a catalog never shows an outage as a dataset that is not there.
      * The policy is asked once for authorization and column restrictions alike.
      */
     suspend fun effectiveDataset(caller: QueryCaller): EffectiveDataset?
@@ -122,7 +132,9 @@ class DefaultDatasetQueryGateway private constructor(
             if (policyResolver === DatasetPolicyResolver.ALLOW_ALL) {
                 filters
             } else {
-                listOf(DatasetPolicyEnforcement.K_ANONYMITY_FILTER) + filters
+                // Filters of one order keep this order, so the last here runs last, whatever order another one names.
+                listOf(DatasetPolicyEnforcement.K_ANONYMITY_FILTER) + filters +
+                    DatasetPolicyEnforcement.COUNT_MINIMUM_FILTER
             },
             if (policyResolver === DatasetPolicyResolver.ALLOW_ALL) {
                 policies
@@ -231,18 +243,16 @@ class DefaultDatasetQueryGateway private constructor(
     /**
      * The count of [query] under the policy's k-anonymity minimum, which its admission decides: every count below the
      * minimum (`0..minGroupCount-1`) answers `0`, not exact, so zero matches and small matches are indistinguishable.
-     * A count that stopped at a [CountQuery.limit] below the minimum is counted again up to the minimum, then cut to
-     * the limit, so a limit never turns a count the minimum lets through into 0 (#10143). An entry whose count budget
-     * is below the minimum contradicts the policy and is refused before counting (#10346), identically whatever
-     * matches.
+     * Admission raises a limit below the minimum to it ([DatasetPolicyEnforcement.COUNT_MINIMUM_FILTER]), and the one
+     * count is cut here to the caller's limit and to the one the query filters left, so no limit turns a count the
+     * minimum lets through into 0 (#10143), and one decision of the policy governs the count and its audit.
+     * An entry whose count budget is below the minimum contradicts the policy and is refused before counting (#10346),
+     * identically whatever matches.
      */
     override suspend fun count(query: CountQuery, caller: QueryCaller): CountResult = under(query) { operation ->
-        val result = delegate.count(query, caller)
-        val min = operation.decision.minGroupCount?.takeIf { it > 1 }?.toLong()
-        val limit = query.limit
-        // Stopped at a limit below the minimum: counted again up to it.
-        val again = min?.takeIf { limit != null && limit < it && !result.exact }
-        val whole = again?.let { delegate.count(CountQuery(query.filter, it.toInt()), caller) } ?: result
+        val whole = delegate.count(query, caller)
+        val min = operation.decision.minimumCount
+        val limit = listOfNotNull(query.limit, operation.countLimit).minOrNull()
         when {
             min != null && whole.count < min -> CountResult(0L, exact = false)
             limit != null && whole.count > limit -> CountResult(limit.toLong(), exact = false)
@@ -254,7 +264,7 @@ class DefaultDatasetQueryGateway private constructor(
         if (policyResolver === DatasetPolicyResolver.ALLOW_ALL) return delegate.aggregate(query, caller)
         return flowUnder(query, block = { delegate.aggregate(query, caller) }) { row ->
             val plan = kAnonymity
-            val minK = decision.minGroupCount?.takeIf { it > 1 }?.toLong()
+            val minK = decision.minimumCount?.toLong()
             if (minK != null && plan != null && plan.hides(row, minK)) {
                 null
             } else {
@@ -280,15 +290,13 @@ class DefaultDatasetQueryGateway private constructor(
         effective.applyDescriptor(delegate.describeUnchecked(entry, defaultListSize)).version
     }
 
-    override suspend fun effectiveDataset(caller: QueryCaller): EffectiveDataset? = try {
+    override suspend fun effectiveDataset(caller: QueryCaller): EffectiveDataset? = unnamed {
         under(
             query = null,
             definition = { unlessUnavailable { schemaProvider.schema().definition } ?: dataset.declaredDefinition() },
         ) { operation ->
             if (delegate.allowsDescribe(caller)) operation.effective else null
         }
-    } catch (_: ReadDeniedException) {
-        null
     }
 }
 
@@ -330,33 +338,75 @@ class DatasetQueryGateways(gateways: Collection<DatasetQueryGateway>) {
                     UnavailableDatasetQueryGateway(dataset, authorizer, policyResolver)
                 }
             }
-            datasets.all.forEach(requireServable)
-            val gateways = DatasetQueryGateways(datasets.all.map(served))
-            if (datasets === QueryDatasets.NONE) return gateways
-            datasets.listen(
+            if (datasets === QueryDatasets.NONE) return DatasetQueryGateways(emptyList())
+            val built = HashMap<DatasetName, Pair<QueryDataset, DatasetQueryGateway>>()
+            // What changed since it was built. The instance alone does not tell: one that left and is back is the same,
+            // and its gateway may hold the schema of a dataset that was not there.
+            val changed = ConcurrentHashMap.newKeySet<DatasetName>()
+            val watch = datasets.listen(
                 object : QueryDatasetListener {
-                    override fun validate(change: QueryDatasetChange) {
-                        if (change !is QueryDatasetChange.Removed) {
-                            requireServable(change.dataset)
-                        }
-                    }
-
-                    @Suppress("TooGenericExceptionCaught") // Evict stale gateway on build failure before rethrowing.
                     override fun apply(change: QueryDatasetChange) {
-                        when (change) {
-                            is QueryDatasetChange.Removed -> gateways.byName.remove(change.dataset.name)
-                            else -> try {
-                                gateways.byName[change.dataset.name] = served(change.dataset)
-                            } catch (failure: Throwable) {
-                                // Never leave a previous gateway serving an older policy if replacement fails (#9821).
-                                gateways.byName.remove(change.dataset.name)
-                                throw failure
-                            }
-                        }
+                        changed.add(change.dataset.name)
                     }
                 },
             )
-            return gateways
+            try {
+                var gateways: DatasetQueryGateways? = null
+                while (gateways == null) {
+                    // Under the lock, so no change is half committed: its dataset shown, its last schema compiled.
+                    val present = synchronized(datasets) {
+                        built.keys.removeAll(changed)
+                        changed.clear()
+                        datasets.all.toList()
+                    }
+                    // Outside it: the bindings and the bulkhead are a host's code, which may wait for another's change.
+                    present.filter { built[it.name]?.first !== it }.forEach { dataset ->
+                        requireServable(dataset)
+                        built[dataset.name] = dataset to served(dataset)
+                    }
+                    // A change since then is built first: one between the gateways and their listener would be in
+                    // neither, and its dataset served by no gateway, or by that of its last declaration, for good.
+                    gateways = synchronized(datasets) {
+                        val current = datasets.all
+                        if (changed.isEmpty() && current.all { built[it.name]?.first === it }) {
+                            DatasetQueryGateways(current.map { built.getValue(it.name).second }).also { created ->
+                                datasets.listen(created.following(requireServable, served))
+                            }
+                        } else {
+                            null
+                        }
+                    }
+                }
+                return gateways
+            } finally {
+                watch.close()
+            }
+        }
+
+        /** Keeps these gateways as the datasets change, each new declaration [served] once it is [servable]. */
+        private fun DatasetQueryGateways.following(
+            servable: (QueryDataset) -> Unit,
+            served: (QueryDataset) -> DatasetQueryGateway,
+        ): QueryDatasetListener = object : QueryDatasetListener {
+            override fun validate(change: QueryDatasetChange) {
+                if (change !is QueryDatasetChange.Removed) {
+                    servable(change.dataset)
+                }
+            }
+
+            @Suppress("TooGenericExceptionCaught") // Evict stale gateway on build failure before rethrowing.
+            override fun apply(change: QueryDatasetChange) {
+                when (change) {
+                    is QueryDatasetChange.Removed -> byName.remove(change.dataset.name)
+                    else -> try {
+                        byName[change.dataset.name] = served(change.dataset)
+                    } catch (failure: Throwable) {
+                        // Never leave a previous gateway serving an older policy if replacement fails (#9821).
+                        byName.remove(change.dataset.name)
+                        throw failure
+                    }
+                }
+            }
         }
 
         /**
@@ -485,18 +535,49 @@ internal class UnavailableDatasetQueryGateway(
 
     override suspend fun checkFreshness(): FreshnessSignal = FreshnessSignal.UNKNOWN
 
-    override suspend fun effectiveDataset(caller: QueryCaller): EffectiveDataset? {
+    override suspend fun effectiveDataset(caller: QueryCaller): EffectiveDataset? = unnamed {
         QueryTargets.checkSubject(caller)
         val authorized = authorizer.allows(caller) {
             ReadAction(ref, QueryType.DESCRIBE, caller.entry, caller.vouched)
         }
-        if (!authorized) return null
-        return try {
+        if (authorized) {
             val decision = DatasetPolicyEnforcement.evaluate(policyResolver, dataset, QueryType.DESCRIBE, caller)
             DatasetPolicyEnforcement.viewOf(dataset, decision) { dataset.declaredDefinition() }
-        } catch (_: ReadDeniedException) {
+        } else {
             null
         }
+    }
+}
+
+/**
+ * What a caller sees of a dataset as [view] decides it: nothing, `null`, once somebody refused the caller. A refusal
+ * nobody decided is thrown without the dataset's name; the one [allows] threw says none and is logged already, and a
+ * reserved subject's ([QueryTargetException]) says none either.
+ */
+@Suppress("TooGenericExceptionCaught") // A QueryError is no Throwable to catch: withoutName tells it from the rest.
+private inline fun unnamed(view: () -> EffectiveDataset?): EffectiveDataset? = try {
+    view()
+} catch (reserved: QueryTargetException) {
+    throw reserved
+} catch (denied: ReadDeniedException) {
+    if (isUndecided(denied.errorCode)) {
+        throw if (denied.message == UNDECIDED_MESSAGE) denied else undecidedRead(denied.errorCode)
+    }
+    null
+} catch (failure: Exception) {
+    throw withoutName(failure)
+}
+
+/**
+ * [failure], one an authorizer or a policy answers a caller with (a [QueryError] or a [WowProblemException]) only as
+ * the cause: its message may name the dataset.
+ */
+private fun withoutName(failure: Exception): Exception {
+    val code = (failure as? QueryError)?.errorCode ?: (failure as? WowProblemException)?.code
+    return when {
+        code == null -> failure
+        isUndecided(code) -> undecidedRead(code).apply { initCause(failure) }
+        else -> QueryExecutionException(UNDECIDED_MESSAGE, failure)
     }
 }
 

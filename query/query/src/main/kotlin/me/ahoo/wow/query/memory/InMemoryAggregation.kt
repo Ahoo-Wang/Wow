@@ -29,6 +29,9 @@ import me.ahoo.wow.query.admission.AdmittedQuery
 import me.ahoo.wow.query.aggregation.DateBuckets
 import me.ahoo.wow.query.aggregation.outputReadings
 import me.ahoo.wow.query.backend.GroupWindow
+import me.ahoo.wow.query.backend.computedOrNull
+import me.ahoo.wow.query.backend.exactSum
+import me.ahoo.wow.query.backend.meanOf
 import me.ahoo.wow.query.backend.orderOf
 import me.ahoo.wow.query.backend.sortOrderOf
 import me.ahoo.wow.query.backend.valueKey
@@ -40,7 +43,6 @@ import java.math.RoundingMode
 import java.time.Instant
 import java.time.ZoneId
 import kotlin.math.abs
-import kotlin.math.ceil
 import kotlin.math.floor
 import kotlin.math.sqrt
 
@@ -57,7 +59,9 @@ internal class InMemoryAggregation(
     private val query = admitted.query
     private val filters = InMemoryFilters(admitted, access)
     private val buckets = HashMap<AggregationGroup.DateHistogram, DateBuckets>()
-    private val tieKey = admitted.aggregationTieKey
+
+    /** The tie key's fields, each with how it reads, so members tie-break as a list orders the same records. */
+    private val tieKey = admitted.aggregationTieKey.map { it to admitted.tieTemporal(it) }
 
     /** How each output column reads, so a date group or metric is its instant when keyed or sorted. */
     private val readings = admitted.outputReadings()
@@ -185,7 +189,8 @@ internal class InMemoryAggregation(
             }
             val value = metric(metric, selected, values)
             row.set(metric.alias, value)
-            values[metric.alias] = value.takeIf(JsonNode::isNumber)?.doubleValue()
+            // The row keeps the exact value; a derived metric reads its double, and nothing beyond a double's range.
+            values[metric.alias] = value.computedOrNull()
         }
         return row
     }
@@ -207,9 +212,7 @@ internal class InMemoryAggregation(
                 if (sorted.isEmpty()) {
                     nodes.nullNode()
                 } else {
-                    // The nearest rank: the least value with at least the percentile of the values at or below it.
-                    val rank = ceil(metric.percentile / PERCENT * sorted.size).toInt().coerceIn(1, sorted.size)
-                    nodes.numberNode(sorted[rank - 1])
+                    nodes.numberNode(sorted[nearestRank(metric.percentile, sorted.size) - 1])
                 }
             }
             is AggregationMetric.Derived -> derived(metric.expression, values)?.let(nodes::numberNode) ?: nodes.nullNode()
@@ -273,7 +276,7 @@ internal class InMemoryAggregation(
     private fun numeric(alias: String, function: AggregationFunction, values: List<Double>): JsonNode {
         if (values.isEmpty()) return nodes.nullNode()
         val result = when (function) {
-            AggregationFunction.SUM -> values.sum()
+            AggregationFunction.SUM -> total(values)
             AggregationFunction.AVG -> mean(values)
             AggregationFunction.MIN -> values.min()
             AggregationFunction.MAX -> values.max()
@@ -284,39 +287,37 @@ internal class InMemoryAggregation(
         return nodes.numberNode(result)
     }
 
-    /**
-     * The mean of [values], avoiding intermediate-sum overflow when the sum of finite values leaves the double range.
-     */
-    private fun mean(values: List<Double>): Double {
-        val sum = values.sum()
-        return if (sum.isFinite()) sum / values.size else values.sumOf { it / values.size }
-    }
+    /** The sum of [values], the same in any order ([exactSum]); an infinity when it is beyond a double's range. */
+    private fun total(values: List<Double>): Double = exactSum(values).toDouble()
+
+    /** The mean of [values], the same in any order, and finite though their sum may not be. */
+    private fun mean(values: List<Double>): Double = exactSum(values).meanOf(values.size)
 
     /**
      * Population standard deviation (when [stddev] is true) or variance of [values] around [mean]. Scaling deviations by
      * their largest magnitude prevents intermediate squaring overflow on wide ranges (for example `[1e200, -1e200]` has
      * finite standard deviation `1e200` and `[1e154, -1e154]` has finite variance `1e308`); when `x - mean` itself
-     * leaves the double range, halving before subtracting keeps the deviations finite.
+     * leaves the double range, halving before subtracting keeps the deviations finite. The squares are summed exactly,
+     * so neither depends on the order of [values], and the variance is scaled back before it is rounded.
      */
     private fun spread(values: List<Double>, mean: Double, stddev: Boolean): Double {
         val maxAbs = values.maxOf { abs(it - mean) }
         if (maxAbs == 0.0) return 0.0
         if (maxAbs.isFinite()) {
-            val scaled = values.sumOf {
-                val delta = (it - mean) / maxAbs
-                delta * delta
-            } / values.size
-            return if (stddev) maxAbs * sqrt(scaled) else (maxAbs * scaled) * maxAbs
+            val squares = squares(values) { (it - mean) / maxAbs }
+            if (stddev) return maxAbs * sqrt(squares.meanOf(values.size))
+            return BigDecimal(maxAbs).pow(2).multiply(squares).meanOf(values.size)
         }
         val halfMean = mean / 2.0
         val maxHalf = values.maxOf { abs(it / 2.0 - halfMean) }
-        val scaled = values.sumOf {
-            val delta = (it / 2.0 - halfMean) / maxHalf
-            delta * delta
-        } / values.size
+        val scaled = squares(values) { (it / 2.0 - halfMean) / maxHalf }.meanOf(values.size)
         val fullStddev = (maxHalf * sqrt(scaled)) * 2.0
         return if (stddev) fullStddev else fullStddev * fullStddev
     }
+
+    /** The exact sum of the squares of each [deviation] of [values], the same in any order ([exactSum]). */
+    private fun squares(values: List<Double>, deviation: (Double) -> Double): BigDecimal =
+        exactSum(values.map(deviation).map { it * it })
 
     private fun derived(expression: DerivedExpression, values: Map<String, Double?>): Double? = when (expression) {
         is DerivedExpression.MetricRef -> values[expression.metric]
@@ -386,9 +387,12 @@ internal class InMemoryAggregation(
         return chosen?.third ?: nodes.nullNode()
     }
 
-    /** The order of two members' records by the tie key; 0 for two members of one record. */
-    private fun tieOrder(left: RecordScope, right: RecordScope): Int = tieKey.firstNotNullOfOrNull { field ->
-        orderOf(left.record.valuesAt(field).firstOrNull(), right.record.valuesAt(field).firstOrNull(), null)
+    /** The order of two members' records by the tie key, a date of it by its instant; 0 for two members of one record. */
+    private fun tieOrder(
+        left: RecordScope,
+        right: RecordScope,
+    ): Int = tieKey.firstNotNullOfOrNull { (field, temporal) ->
+        orderOf(left.record.valuesAt(field).firstOrNull(), right.record.valuesAt(field).firstOrNull(), temporal)
             .takeIf { it != 0 }
     } ?: 0
 
@@ -401,7 +405,7 @@ internal class InMemoryAggregation(
     }
 
     private companion object {
-        const val PERCENT = 100.0
+        val HUNDRED: BigDecimal = BigDecimal.valueOf(100)
         const val EXACT_AVERAGE_FRACTIONAL_DIGITS = 34
 
         /** The metrics of a plain field computed in its stored decimals ([exact]). */
@@ -418,6 +422,17 @@ internal class InMemoryAggregation(
         fun metricNonFiniteMessage(alias: String): String = "Aggregation metric [$alias] must be finite."
 
         fun groupNonFiniteMessage(alias: String): String = "Aggregation group [$alias] must be finite."
+
+        /**
+         * The nearest rank of [percentile] among [size] values, from 1: the least value with at least the percentile of
+         * the values at or below it. In decimals, since `7.0 / 100.0 * 100` is past 7 in doubles and would answer the
+         * 8th of 100 values.
+         */
+        fun nearestRank(percentile: Double, size: Int): Int = BigDecimal.valueOf(percentile)
+            .multiply(BigDecimal.valueOf(size.toLong()))
+            .divide(HUNDRED, 0, RoundingMode.CEILING)
+            .toInt()
+            .coerceIn(1, size)
 
         /**
          * The bucket of [value] at [interval], exactly: the greatest multiple of the interval's decimal (its shortest

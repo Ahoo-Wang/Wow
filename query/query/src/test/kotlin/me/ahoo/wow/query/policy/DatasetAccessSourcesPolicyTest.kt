@@ -702,10 +702,13 @@ class DatasetAccessSourcesPolicyTest {
                 AccessQueryPolicy(AccessPolicies.NONE, DatasetAccessSourceResolver { _, _, _ -> decision })
                     .evaluate(callerOf(), contextOf(schemaOf(maskable)))
 
-            val denied = SourceAccessDecision(false, AccessPredicate.Denied, FrameworkCodes.PEER_UNAVAILABLE)
+            val denied = SourceAccessDecision(false, AccessPredicate.Denied, FrameworkCodes.AUTH_FORBIDDEN)
             (evaluated(denied) as AndFilter).operands.mapNotNull(DatasetAccess::sourcePredicateOf).toMap()["c"]
                 .assert().isEqualTo(MatchNoneFilter)
+            // Undecided by its word, or by a code that says nobody decided though its word does not.
             assertThrows<ReadDeniedException> { evaluated(denied.copy(undecided = true)) }
+                .errorCode.assert().isEqualTo(FrameworkCodes.AUTH_FORBIDDEN)
+            assertThrows<ReadDeniedException> { evaluated(denied.copy(denyCode = FrameworkCodes.PEER_UNAVAILABLE)) }
                 .errorCode.assert().isEqualTo(FrameworkCodes.PEER_UNAVAILABLE)
             assertThrows<IllegalArgumentException> { SourceAccessDecision(authorized = true, undecided = true) }
         }

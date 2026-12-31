@@ -17,6 +17,8 @@ import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.caller.Caller
+import me.ahoo.wow.api.problem.RetryAdvice
+import me.ahoo.wow.api.problem.WowProblemException
 import me.ahoo.wow.api.query.AggregationMetric
 import me.ahoo.wow.api.query.AggregationQuery
 import me.ahoo.wow.api.query.CountQuery
@@ -29,6 +31,8 @@ import me.ahoo.wow.api.read.DatasetName
 import me.ahoo.wow.api.result.FrameworkCodes
 import me.ahoo.wow.query.QueryCaller
 import me.ahoo.wow.query.QueryEntry
+import me.ahoo.wow.query.admission.QueryTargetException
+import me.ahoo.wow.query.dataset.DatasetQueryGateway
 import me.ahoo.wow.query.dataset.QueryDataset
 import me.ahoo.wow.query.dataset.QueryDatasetLineage
 import me.ahoo.wow.query.dataset.QueryDatasets
@@ -36,6 +40,7 @@ import me.ahoo.wow.query.engine.QueryEngine
 import me.ahoo.wow.query.engine.ReadFacade
 import me.ahoo.wow.query.error.QueryDatasetUnavailableException
 import me.ahoo.wow.query.error.QueryError
+import me.ahoo.wow.query.error.QueryExecutionException
 import me.ahoo.wow.query.filter.QueryType
 import me.ahoo.wow.query.memory.InMemoryDatasetStorage
 import me.ahoo.wow.query.memory.InMemoryEventQueryStorage
@@ -319,4 +324,168 @@ class ReadAuthorizerTest {
             refused { checkNotNull(engine.datasets[dynamic.name]).describe(QueryEntry.HTTP, strangerHttp) }
                 .errorCode.assert().isEqualTo(FrameworkCodes.AUTH_FORBIDDEN)
         }
+
+    private val httpCaller = QueryCaller(reader.caller, entry = QueryEntry.HTTP)
+
+    /** The gateways of a dataset `secret_orders`, served and unavailable, each under [authorizer] and [resolver]. */
+    private fun gateways(
+        authorizer: ReadAuthorizer,
+        resolver: DatasetPolicyResolver = DatasetPolicyResolver.ALLOW_ALL,
+    ): List<DatasetQueryGateway> {
+        val available = QueryDataset.of(DatasetName.of("analytics", "secret_orders")) {
+            tenant("tenant_id")
+            field("tenant_id") { types(QueryValueType.STRING) }
+            lineage(QueryDatasetLineage.NONE)
+            storage(InMemoryDatasetStorage.binding("secret_orders"))
+        }
+        return listOf(available, available.withUnavailable("rebuilding")).map { ds ->
+            val engine = QueryEngine.Builder(MANIFEST)
+                .datasets(QueryDatasets(listOf(ds)), InMemoryDatasetStorage())
+                .accessPolicies(listOf(AccessFixtures.documents), AccessFixtures::aggregatesOf)
+                .readAuthorizers(listOf(authorizer))
+                .datasetPolicyResolvers(listOf(resolver))
+                .build()
+            checkNotNull(engine.datasets[ds.name])
+        }
+    }
+
+    /** A failure of an application's own, which answers with the code [errorCode]. */
+    private class PdpFailure(override val errorCode: String, override val message: String) :
+        RuntimeException(message), QueryError
+
+    /** [thrown], by an authorizer or a policy, is answered with [code], and names the dataset in the cause alone. */
+    private fun assertUnnamed(thrown: RuntimeException, code: String) {
+        val byAuthorizer = gateways(ReadAuthorizer { _, _ -> throw thrown })
+        val byPolicy = gateways(ReadAuthorizer.ALLOW_ALL, DatasetPolicyResolver { _, _, _ -> throw thrown })
+        (byAuthorizer + byPolicy).forEach { gateway ->
+            listOf<suspend () -> Any?>(
+                { gateway.effectiveDataset(httpCaller) },
+                { gateway.allowsDescribe(httpCaller) },
+            ).forEach { asked ->
+                val failure = refused { asked() }
+                failure.errorCode.assert().describedAs("$thrown").isEqualTo(code)
+                failure.message.assert().isEqualTo(UNDECIDED_MESSAGE).doesNotContain("secret_orders")
+                // What failed is still there for whoever runs the node (coroutines stacktrace recovery may copy
+                // the thrown exception across a suspend boundary while keeping its class and message).
+                val cause = checkNotNull((failure as Throwable).cause)
+                cause.assert().isInstanceOf(thrown::class.java)
+                cause.message.assert().isEqualTo(thrown.message).contains("secret_orders")
+            }
+        }
+    }
+
+    @Test
+    fun `an authorizer or a policy that throws a query error is answered without the dataset's name`() {
+        val timeout = "timeout on secret_orders"
+        assertUnnamed(QueryExecutionException(timeout), FrameworkCodes.QUERY_FAILED)
+        // The code says when to try again, and is kept; any other is no answer of the caller's request.
+        assertUnnamed(PdpFailure(FrameworkCodes.REQUEST_RATE_LIMITED, timeout), FrameworkCodes.REQUEST_RATE_LIMITED)
+        assertUnnamed(PdpFailure("pdp.no-such-policy", timeout), FrameworkCodes.QUERY_FAILED)
+    }
+
+    @Test
+    fun `an authorizer or a policy that throws a problem is answered without the dataset's name`() {
+        fun problem(code: String, status: Int) =
+            WowProblemException(code, status, RetryAdvice.NONE, null, "no answer on secret_orders")
+        listOf(
+            problem(FrameworkCodes.AUTH_UNAVAILABLE, 503) to FrameworkCodes.AUTH_UNAVAILABLE,
+            problem(FrameworkCodes.REQUEST_RATE_LIMITED, 429) to FrameworkCodes.REQUEST_RATE_LIMITED,
+            problem(FrameworkCodes.AUTH_FORBIDDEN, 403) to FrameworkCodes.QUERY_FAILED,
+            problem("pdp.no-such-policy", 404) to FrameworkCodes.QUERY_FAILED,
+        ).forEach { (thrown, code) -> assertUnnamed(thrown, code) }
+    }
+
+    @Test
+    fun `a reserved subject's refusal and a failure that is no query error are thrown as they are`() {
+        val spoofed = QueryCaller(Caller.of(subject = "service:fake"), entry = QueryEntry.HTTP)
+        gateways(ReadAuthorizer { _, _ -> Authorization.Allowed }).forEach { gateway ->
+            assertThrows<QueryTargetException> { runBlocking { gateway.effectiveDataset(spoofed) } }
+        }
+        val defect = IllegalStateException("a defect")
+        gateways(ReadAuthorizer { _, _ -> throw defect }).forEach { gateway ->
+            assertThrows<IllegalStateException> { runBlocking { gateway.effectiveDataset(httpCaller) } }
+                .assert().isSameAs(defect)
+        }
+    }
+
+    @Test
+    fun `effectiveDataset and allows propagate undecided authorization failures without leaking dataset name while omitting denials`(): Unit =
+        runBlocking {
+            // Explicit denials (403, 401, application code) omit the dataset as null.
+            listOf(
+                FrameworkCodes.AUTH_FORBIDDEN,
+                FrameworkCodes.AUTH_UNAUTHENTICATED,
+                "shop.clerks-only",
+            ).forEach { code ->
+                gateways(ReadAuthorizer { _, _ -> Authorization.Denied.of("no", code) }).forEach { gw ->
+                    gw.effectiveDataset(httpCaller)
+                        .assert()
+                        .describedAs("authorizer $code on ${gw.dataset.unavailable}")
+                        .isNull()
+                }
+                gateways(
+                    ReadAuthorizer.ALLOW_ALL,
+                    DatasetPolicyResolver { _, _, _ -> DatasetPolicyDecision.deny(code) },
+                ).forEach { gw ->
+                    gw.effectiveDataset(httpCaller)
+                        .assert()
+                        .describedAs("policy $code on ${gw.dataset.unavailable}")
+                        .isNull()
+                }
+            }
+
+            // Undecided failures (503 AUTH_UNAVAILABLE, PEER_UNAVAILABLE) must propagate and never leak the dataset name.
+            listOf(FrameworkCodes.AUTH_UNAVAILABLE, FrameworkCodes.PEER_UNAVAILABLE).forEach { code ->
+                gateways(ReadAuthorizer { _, _ -> Authorization.Denied.of("pdp down for secret_orders", code) })
+                    .forEach { gw ->
+                        val failure = assertThrows<ReadDeniedException>("authorizer $code") {
+                            runBlocking { gw.effectiveDataset(httpCaller) }
+                        }
+                        failure.errorCode.assert().isEqualTo(code)
+                        failure.message.assert().doesNotContain("secret_orders")
+                    }
+                gateways(
+                    ReadAuthorizer.ALLOW_ALL,
+                    DatasetPolicyResolver { _, _, _ -> DatasetPolicyDecision.deny(code) },
+                ).forEach { gw ->
+                    val failure = assertThrows<ReadDeniedException>("policy $code") {
+                        runBlocking { gw.effectiveDataset(httpCaller) }
+                    }
+                    failure.errorCode.assert().isEqualTo(code)
+                    failure.message.assert().doesNotContain("secret_orders")
+                }
+            }
+        }
+
+    @Test
+    fun `a refusal is undecided by a framework code that asks for a later try, or by one this version does not know`() {
+        listOf(
+            FrameworkCodes.AUTH_UNAVAILABLE,
+            FrameworkCodes.PEER_UNAVAILABLE,
+            FrameworkCodes.REQUEST_RATE_LIMITED,
+            FrameworkCodes.QUERY_FAILED,
+            "wow.auth.of-a-newer-node",
+        ).forEach { isUndecided(it).assert().describedAs(it).isTrue() }
+        listOf(
+            FrameworkCodes.AUTH_FORBIDDEN,
+            FrameworkCodes.AUTH_UNAUTHENTICATED,
+            FrameworkCodes.AGGREGATE_FORBIDDEN,
+            "shop.clerks-only",
+            "wowed.by-an-application",
+        ).forEach { isUndecided(it).assert().describedAs(it).isFalse() }
+    }
+
+    @Test
+    fun `allowsDescribe answers a denial and throws a refusal nobody decided, naming no model`(): Unit = runBlocking {
+        fun snapshots(code: String) =
+            engine(ReadAuthorizer { _, read -> Authorization.Denied.of("No ${read.ref}.", code) }).snapshots(NOTE)!!
+        snapshots(FrameworkCodes.AUTH_FORBIDDEN).allowsDescribe(reader).assert().isFalse()
+        engine(ReadAuthorizer { _, _ -> Authorization.Allowed }).snapshots(NOTE)!!.allowsDescribe(reader).assert()
+            .isTrue()
+        val undecided = refused { snapshots(FrameworkCodes.REQUEST_RATE_LIMITED).allowsDescribe(reader) }
+        undecided.errorCode.assert().isEqualTo(FrameworkCodes.REQUEST_RATE_LIMITED)
+        undecided.message.assert().isEqualTo(UNDECIDED_MESSAGE).doesNotContain(NOTE.name)
+        // Trusted in-process code has nobody to decide on: it is not asked.
+        snapshots(FrameworkCodes.AUTH_UNAVAILABLE).allowsDescribe(QueryCaller.IN_PROCESS).assert().isTrue()
+    }
 }

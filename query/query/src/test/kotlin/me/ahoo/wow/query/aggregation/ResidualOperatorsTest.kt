@@ -27,9 +27,12 @@ import me.ahoo.wow.api.query.AggregationExpression
 import me.ahoo.wow.api.query.AggregationFunction
 import me.ahoo.wow.api.query.AggregationGroup
 import me.ahoo.wow.api.query.AggregationMetric
+import me.ahoo.wow.api.query.AggregationQuery
 import me.ahoo.wow.api.query.ComparisonOperator
+import me.ahoo.wow.api.query.DerivedExpression
 import me.ahoo.wow.api.query.HavingExpression
 import me.ahoo.wow.api.query.QueryField
+import me.ahoo.wow.api.query.RunningFunction
 import me.ahoo.wow.api.query.Sort
 import me.ahoo.wow.query.schema.Temporal
 import me.ahoo.wow.spi.json.WowJson
@@ -536,6 +539,99 @@ class ResidualOperatorsTest {
         ).apply { rows.forEach(::add) }.result()
             .map { it.path("month").asString() to it.path("total").intValue() }
             .assert().containsExactly("b" to 5, "b" to 1)
+    }
+
+    @Test
+    fun `window share over an overflowed total answers null instead of zero`() {
+        val rows = listOf(
+            json("""{"grp":"a","amount":1e308}"""),
+            json("""{"grp":"b","amount":1e308}"""),
+        )
+        val amount = AggregationMetric.Numeric(
+            AggregationFunction.SUM,
+            AggregationExpression.Field(QueryField("amount")),
+            "amount",
+        )
+        val share = AggregationMetric.Derived(
+            "share",
+            me.ahoo.wow.api.query.DerivedExpression.Binary(
+                me.ahoo.wow.api.query.AggregationExpressionOperator.DIVIDE,
+                me.ahoo.wow.api.query.DerivedExpression.MetricRef("amount"),
+                me.ahoo.wow.api.query.DerivedExpression.Total("amount"),
+            ),
+        )
+        val query = me.ahoo.wow.api.query.AggregationQuery(
+            groupBy = listOf(AggregationGroup.Terms(QueryField("grp"), "grp")),
+            metrics = listOf(amount, share),
+        )
+        val windows = GroupWindows(query, windowedMetrics(query), emptyMap())
+        val evaluated = windows.apply(rows, emptyMap())
+        evaluated.forEach { row ->
+            row.path("share").isNull.assert().describedAs("share must be null on overflowed total: $row").isTrue()
+        }
+    }
+
+    private fun running(function: RunningFunction, frame: Int?) = DerivedExpression.Running(
+        "amount",
+        Sort(QueryField("grp"), Sort.Direction.ASC),
+        frame = frame,
+        function = function,
+    )
+
+    /** The last group of [amounts], with what [window] answers it as `w`. */
+    private fun lastRow(window: DerivedExpression, amounts: List<Double>): ObjectNode {
+        val query = AggregationQuery(
+            groupBy = listOf(AggregationGroup.Terms(QueryField("grp"), "grp")),
+            metrics = listOf(
+                AggregationMetric.Numeric(
+                    AggregationFunction.SUM,
+                    AggregationExpression.Field(QueryField("amount")),
+                    "amount",
+                ),
+                AggregationMetric.Derived("w", window),
+            ),
+        )
+        val rows = amounts.mapIndexed { index, amount -> mapOf("grp" to index, "amount" to amount).toObjectNode() }
+        return GroupWindows(query, windowedMetrics(query), emptyMap()).apply(rows).last()
+    }
+
+    @Test
+    fun `a running average is rounded once, from the exact mean, and HAVING finds it by its value`() {
+        listOf(null to listOf(0.1, 0.3), 2 to listOf(5.0, 0.1, 0.3)).forEach { (frame, amounts) ->
+            val row = lastRow(running(RunningFunction.AVG, frame), amounts)
+            // Cut to 34 digits first, this mean is rounded to the double before 0.2.
+            row.path("w").doubleValue().assert().describedAs("$frame").isEqualTo(0.2)
+            row.matchesHaving(HavingExpression.Condition.of("w", ComparisonOperator.EQ, 0.2)).assert().isTrue()
+        }
+    }
+
+    @Test
+    fun `TOTAL and RUNNING windows sum exactly, whatever order the groups come in`() {
+        /** What [window] answers the last group of [amounts], whose window holds them all; null for no value. */
+        fun last(window: DerivedExpression, amounts: List<Double>): Double? =
+            lastRow(window, amounts).path("w").takeUnless { it.isNull }?.doubleValue()
+
+        val sums = listOf(DerivedExpression.Total("amount")) + listOf(null, 3).map { running(RunningFunction.SUM, it) }
+        val averages = listOf(null, 3).map { running(RunningFunction.AVG, it) }
+        val fits = listOf(1e308, 1e308, -1e308)
+        val greatest = List(3) { Double.MAX_VALUE }
+        listOf(fits, fits.reversed()).forEach { amounts ->
+            sums.forEach { last(it, amounts).assert().describedAs("$it of $amounts").isEqualTo(1e308) }
+            averages.forEach { last(it, amounts).assert().describedAs("$it of $amounts").isEqualTo(1e308 / 3) }
+        }
+        // A sum that is itself beyond the range is still an infinity, and its mean is not.
+        sums.forEach { last(it, greatest).assert().describedAs("$it").isEqualTo(Double.POSITIVE_INFINITY) }
+        averages.forEach { last(it, greatest).assert().describedAs("$it").isEqualTo(Double.MAX_VALUE) }
+        // Nor does a group that is no finite number vanish beside finite ones: the sum is none either, the mean no value.
+        val beyond = Double.NEGATIVE_INFINITY
+        listOf(listOf(1.0, beyond, 2.0), listOf(beyond, 1.0, 2.0)).forEach { amounts ->
+            sums.forEach { last(it, amounts).assert().describedAs("$it of $amounts").isEqualTo(beyond) }
+            averages.forEach { last(it, amounts).assert().describedAs("$it of $amounts").isNull() }
+        }
+        // Two of opposite signs have no sum, whichever comes first, in a running sum as in a total.
+        listOf(listOf(beyond, 1.0, -beyond), listOf(-beyond, beyond, 1.0)).forEach { amounts ->
+            sums.forEach { last(it, amounts).assert().describedAs("$it of $amounts").isNaN() }
+        }
     }
 
     private fun json(text: String): ObjectNode = WowJson.mapper.readTree(text) as ObjectNode
