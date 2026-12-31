@@ -30,6 +30,7 @@ import {
   DevelopmentCallerHeaders,
   isWowRequestError,
   WowHeaders,
+  WowRequestError,
 } from "@ahoo-wang/wow-client";
 import { commandResultOf } from "@ahoo-wang/wow-client/testing";
 
@@ -65,6 +66,16 @@ function cosecProblem(slug: string): string {
 
 function sent(fetch: ReturnType<typeof service>): Record<string, string> {
   return (fetch.mock.calls[0][1].headers ?? {}) as Record<string, string>;
+}
+
+/** The refusal to send that `error` came from, if it did. */
+function unsent(error: unknown): WowRequestError | undefined {
+  let at = error;
+  while (at instanceof Error) {
+    if (isWowRequestError(at)) return at;
+    at = at.cause;
+  }
+  return undefined;
 }
 
 const VIEWER: OpsCaller = { user: "victor", tenant: "(platform)", roles: [] };
@@ -364,6 +375,197 @@ describe("the ops services", () => {
       vi.useRealTimers();
       tokens.destroy();
     }
+  });
+
+  it("stops concurrent topology removals when A's token expires and another tab stored B's without a broadcast", async () => {
+    const fetch = service(200, "{}");
+    const now = Date.now();
+    const seconds = Math.floor(now / 1000);
+    const pairA = {
+      accessToken: accessToken({ sub: "alice", tenantId: "t1" }, seconds + 60),
+      refreshToken: accessToken(
+        { sub: "alice", tenantId: "t1" },
+        seconds + 3600,
+      ),
+    };
+    const tokenB = accessToken({ sub: "bob", tenantId: "t1" }, seconds + 3600);
+    const tokens = new TokenStorage();
+    tokens.signIn(pairA);
+    const callers = new CallerStore(null, tokens);
+    const services = createOpsServices(tokens, callers);
+    expect(callers.get()).toMatchObject({ user: "alice", tenant: "t1" });
+
+    // Store B's token in localStorage without notifying this tab's TokenStorage cache.
+    const raw = JSON.parse(localStorage.getItem(tokens.key)!) as Record<
+      string,
+      unknown
+    >;
+    localStorage.setItem(
+      tokens.key,
+      JSON.stringify({ ...raw, accessToken: tokenB, refreshToken: tokenB }),
+    );
+
+    vi.useFakeTimers({ now: now + 120_000, toFake: ["Date"] });
+    try {
+      const [first, second] = await Promise.allSettled([
+        services.topology.remove("orders"),
+        services.topology.remove("billing"),
+      ]);
+      expect(first.status).toBe("rejected");
+      expect(second.status).toBe("rejected");
+      expect(fetch).not.toHaveBeenCalled();
+      expect(tokens.get()?.access.token).toBe(tokenB);
+      expect(callers.get()).toMatchObject({ user: "bob", tenant: "t1" });
+      expect(callers.signedOut()).toBeNull();
+    } finally {
+      vi.useRealTimers();
+      tokens.destroy();
+    }
+  });
+
+  describe("a request whose token changes after it started", () => {
+    type Claims = Record<string, unknown>;
+    const ALICE = { sub: "alice", tenantId: "t1" };
+
+    /** A pair of `claims`, its access token live for `seconds`. */
+    function pairOf(claims: Claims, seconds: number) {
+      const now = Math.floor(Date.now() / 1000);
+      return {
+        accessToken: accessToken(claims, now + seconds),
+        refreshToken: accessToken(claims, now + 7200),
+      };
+    }
+
+    /**
+     * Has alice remove two topologies at once with an expired pair, where
+     * another tab stored one of `next` and its broadcast is still on the way:
+     * the first is stopped for the expired pair, which has the stored one read.
+     */
+    async function removeTwo(next: Claims) {
+      const removed = commandResultOf({
+        type: { context: "ops", name: "topology" },
+        tenantId: "(0)",
+        id: "billing",
+      });
+      const fetch = service(200, JSON.stringify(removed));
+      const now = Date.now();
+      const tokens = new TokenStorage();
+      try {
+        tokens.signIn(pairOf(ALICE, 60));
+        const callers = new CallerStore(null, tokens);
+        const services = createOpsServices(tokens, callers);
+        const refused = vi.spyOn(callers, "refused");
+        const stored = pairOf(next, 3600);
+        const otherTab = new TokenStorage({ sharedAcrossTabs: false });
+        otherTab.signIn(stored);
+        otherTab.destroy();
+        vi.useFakeTimers({ now: now + 120_000, toFake: ["Date"] });
+        const [first, second] = await Promise.allSettled([
+          services.topology.remove("orders"),
+          services.topology.remove("billing"),
+        ]);
+        // The first request's alone, whose token had expired.
+        expect(refused).toHaveBeenCalledTimes(1);
+        expect(first.status).toBe("rejected");
+        expect(tokens.get()?.token).toEqual(stored);
+        expect(callers.signedOut()).toBeNull();
+        return { fetch, second, stored, caller: callers.get() };
+      } finally {
+        vi.useRealTimers();
+        tokens.destroy();
+      }
+    }
+
+    it("is stopped for the same user in another tenant, who stays signed in", async () => {
+      const { fetch, second, caller } = await removeTwo({
+        sub: "alice",
+        tenantId: "t2",
+      });
+      const stopped = unsent((second as PromiseRejectedResult).reason);
+      expect(stopped?.message).toContain("The caller changed");
+      expect(fetch).not.toHaveBeenCalled();
+      expect(caller).toMatchObject({ user: "alice", tenant: "t2" });
+    });
+
+    it("goes out with the token renewed for the same user and tenant", async () => {
+      const { fetch, second, stored, caller } = await removeTwo(ALICE);
+      expect(second.status).toBe("fulfilled");
+      expect(fetch).toHaveBeenCalledTimes(1);
+      expect(sent(fetch)).toMatchObject({
+        Authorization: `Bearer ${stored.accessToken}`,
+      });
+      expect(caller).toMatchObject({ user: "alice", tenant: "t1" });
+    });
+
+    /**
+     * Asks as `from`, or as nobody, where a pair of `to`, its access token
+     * live for `seconds`, is signed in at `order` on the way.
+     */
+    async function askAcross(
+      from: Claims | null,
+      to: Claims,
+      order: number,
+      seconds = 900,
+    ) {
+      const fetch = service(200);
+      const tokens = new TokenStorage();
+      try {
+        if (from) tokens.signIn(pairOf(from, 600));
+        const callers = new CallerStore(null, tokens);
+        const services = createOpsServices(tokens, callers);
+        const refused = vi.spyOn(callers, "refused");
+        const next = pairOf(to, seconds);
+        services.fetcher.interceptors.request.use({
+          name: "signs-in-on-the-way",
+          order,
+          intercept: () => tokens.signIn(next),
+        });
+        const failed = await services.fetcher.get("/ops/any").then(
+          () => undefined,
+          (thrown: unknown) => thrown,
+        );
+        expect(refused).not.toHaveBeenCalled();
+        expect(tokens.get()?.token).toEqual(next);
+        return { fetch, failed, next };
+      } finally {
+        tokens.destroy();
+      }
+    }
+
+    // The second runs after the console's own check, which has the same order.
+    describe.each([
+      ["before it is checked", AUTHORIZATION_REQUEST_INTERCEPTOR_ORDER - 2],
+      ["after it is checked", AUTHORIZATION_REQUEST_INTERCEPTOR_ORDER - 1],
+    ])("%s", (_when, order) => {
+      it.each<[string, Claims | null, Claims]>([
+        ["another user's", ALICE, { sub: "bob", tenantId: "t1" }],
+        ["the same user's in another tenant", ALICE, { sub: "alice", tenantId: "t2" }],
+        ["the same user's in the default tenant", ALICE, { sub: "alice" }],
+        ["a user's where nobody was signed in", null, ALICE],
+      ])("is stopped, and signs nobody out: %s", async (_whose, from, to) => {
+        const { fetch, failed } = await askAcross(from, to, order);
+        expect(unsent(failed)?.message).toContain("The caller changed");
+        expect(fetch).not.toHaveBeenCalled();
+      });
+
+      it("is stopped for the change, and signs nobody out, where another user's has expired too", async () => {
+        const { fetch, failed } = await askAcross(ALICE, { sub: "bob" }, order, -60);
+        expect(unsent(failed)?.message).toContain("The caller changed");
+        expect(fetch).not.toHaveBeenCalled();
+      });
+
+      it.each<[string, Claims, Claims]>([
+        ["renewed", ALICE, ALICE],
+        ["renewed with other roles", ALICE, { ...ALICE, roles: ["ops"] }],
+        ["naming the default tenant", { sub: "alice" }, { sub: "alice", tenantId: "(0)" }],
+      ])("goes out with the same caller's: %s", async (_how, from, to) => {
+        const { fetch, failed, next } = await askAcross(from, to, order);
+        expect(failed).toBeUndefined();
+        expect(sent(fetch)).toMatchObject({
+          Authorization: `Bearer ${next.accessToken}`,
+        });
+      });
+    });
   });
 
   it("preserves a shared refresh token when a 401 arrives for an access token inside earlyPeriod", async () => {
@@ -1058,15 +1260,21 @@ describe("the ops services", () => {
           order: at - 1,
           intercept: () => SIGN_IN[bobs](callers, "bob"),
         });
+        // Runs right after what puts them on, which has the same order.
         fetcher.interceptors.request.use({
           name: "alice-signs-in-again",
-          order: at + 1,
+          order: at,
           intercept: () => SIGN_IN[alices](callers, "alice"),
         });
         try {
-          expect(
-            await failure(commands.retry(ENTRY, undefined, "1")),
-          ).toBeInstanceOf(CallerChangedError);
+          const stopped = await failure(commands.retry(ENTRY, undefined, "1"));
+          // `withCoSec` finds another's token on the request before the press
+          // guard sees it; the guard finds another's headers.
+          expect(stopped).toBeInstanceOf(
+            bobs === "headers" ? CallerChangedError : WowRequestError,
+          );
+          expect((stopped as Error).message).toContain("The caller changed");
+          expect(isUnknownOutcome(stopped)).toBe(false);
           expect(callers.get()?.user).toBe("alice");
           expect(fetch).toHaveBeenCalledTimes(1);
 

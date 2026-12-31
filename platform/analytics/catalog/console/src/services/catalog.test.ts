@@ -173,6 +173,52 @@ describe("the catalog services", () => {
     }
   });
 
+  it("stop concurrent approvals when A's token expires and another tab stored B's without a broadcast", async () => {
+    const fetch = service(200, "{}");
+    const now = Date.now();
+    const seconds = Math.floor(now / 1000);
+    const pairA = {
+      accessToken: accessToken({ sub: "alice", tenantId: "t1" }, seconds + 60),
+      refreshToken: accessToken(
+        { sub: "alice", tenantId: "t1" },
+        seconds + 3600,
+      ),
+    };
+    const tokenB = accessToken({ sub: "bob", tenantId: "t1" }, seconds + 3600);
+    const tokens = new TokenStorage();
+    tokens.signIn(pairA);
+    const callers = new CallerStore(null, tokens);
+    const services = createCatalogServices(tokens, callers);
+    expect(callers.get()).toMatchObject({ user: "alice", tenant: "t1" });
+
+    // Store B's token in localStorage without notifying this tab's TokenStorage cache.
+    const raw = JSON.parse(localStorage.getItem(tokens.key)!) as Record<
+      string,
+      unknown
+    >;
+    localStorage.setItem(
+      tokens.key,
+      JSON.stringify({ ...raw, accessToken: tokenB, refreshToken: tokenB }),
+    );
+
+    vi.useFakeTimers({ now: now + 120_000, toFake: ["Date"] });
+    try {
+      const [first, second] = await Promise.allSettled([
+        services.commands.approveSource("s-1", 1),
+        services.commands.approveSource("s-2", 1),
+      ]);
+      expect(first.status).toBe("rejected");
+      expect(second.status).toBe("rejected");
+      expect(fetch).not.toHaveBeenCalled();
+      expect(tokens.get()?.access.token).toBe(tokenB);
+      expect(callers.get()).toMatchObject({ user: "bob", tenant: "t1" });
+      expect(callers.signedOut()).toBeNull();
+    } finally {
+      vi.useRealTimers();
+      tokens.destroy();
+    }
+  });
+
   it("sign out a caller of headers the service refuses: a deployment reads none", async () => {
     const fetch = service(401);
     const callers = new CallerStore(null, new TokenStorage());
