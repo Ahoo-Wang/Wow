@@ -36,6 +36,7 @@ description: 部署分析目录的控制台，让数据负责人登录，并用�
    - **守住 `wow_catalog` 信任边界：** 仅将监控库的 `CREATE TABLE`、`ALTER` 权限及 `wow_catalog` 的 `INSERT` 权限授予 `wow.analytics.catalog.trusted-writers` 中的可信 Sink 账号（尽管目录会拒绝 `writer` 不是 `MATERIALIZED currentUser()` 或非 `ReplacingMergeTree` 的 `wow_catalog`，但 `ALTER` 可能把伪造插入后的普通 `writer` 列改为物化列）。
    - **自动授权审计：** 目录在启动时及此后每 5 分钟（即便设置 `wow.analytics.catalog.watch.enabled: false`），只要任一配置库中存在 `wow_catalog` 表，就会审计 ClickHouse 授权并对 `trusted-writers` 之外任何持有该表 `INSERT` 权限的账号（含经角色继承或管理员账号——请通过 `REVOKE INSERT ON <db>.wow_catalog FROM <account>` 收回）打印警告（前缀通配授权单独提示；集群模式下仅审计当前连接的 ClickHouse 节点）。
    - **开启审计可见性：** 为目录账号授予 `GRANT SELECT ON system.grants TO <account>` 与 `GRANT SELECT ON system.role_grants TO <account>`；缺少上述权限时**不会执行任何授权检查**（在发现 `wow_catalog` 后记一次日志）。
+   - **允许终止已取消的查询（可选）：** 授予 `GRANT SELECT ON system.processes TO <account>`，并在服务器要求时加授 `GRANT KILL QUERY ON *.* TO <account>`，使被取消的数据集查询由 `KILL QUERY` 停止。缺少授权时，首次 `497`（`ACCESS_DENIED`）只记录一条 `WARN`，之后不再发送 `KILL QUERY`，由 `cancel_http_readonly_queries_on_client_close` 与 `max_execution_time` 兜底（[ClickHouse › 数据集](./clickhouse#datasets)）。
 3. **在 CoSec 网关后运行（`cosec` profile）：** 由 CoSec 网关验签并透传 `CoSec-Identity`，目录自身不持密钥。通过网络策略确保**仅网关**可访问目录 HTTP 端口（[保护部署](./security#put-the-gateway-in-front)）。
 
 控制台采用 Hash 路由（`/#/sources`、`/#/datasets`），服务端无需配置 SPA 回退规则。

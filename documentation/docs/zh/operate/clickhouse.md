@@ -571,6 +571,13 @@ Sink 为它保存的每张表，在数据库的 `wow_catalog` 中追加一行，
 - 单个查询的行数、字节数、分区数和列数：`max_rows_to_read`、`max_bytes_to_read`、`max_rows_to_read_leaf`、`max_bytes_to_read_leaf`、`max_rows_to_group_by`、`max_rows_to_sort`、`max_bytes_to_sort`、`max_rows_in_distinct`、`max_bytes_in_distinct`、`max_rows_in_set`、`max_bytes_in_set`、`max_rows_in_join`、`max_bytes_in_join`、`max_rows_to_transfer`、`max_bytes_to_transfer`、`max_result_rows`、`max_result_bytes`、`max_partitions_to_read`、`max_columns_to_read`、`max_temporary_columns`、`max_temporary_non_const_columns`，其溢出模式（`read_overflow_mode`、`read_overflow_mode_leaf`、`group_by_overflow_mode`、`sort_overflow_mode`、`distinct_overflow_mode`、`set_overflow_mode`、`join_overflow_mode`、`transfer_overflow_mode`、`result_overflow_mode`）只能是 `throw`；
 - 线程、带宽和并发：`max_threads`、`max_final_threads`、`max_execution_speed`、`max_execution_speed_bytes`、`max_local_read_bandwidth`、`max_local_write_bandwidth`、`max_remote_read_network_bandwidth`、`max_remote_write_network_bandwidth`、`max_network_bandwidth`、`max_network_bandwidth_for_user`、`max_network_bandwidth_for_all_users`、`max_network_bytes`、`max_concurrent_queries_for_user`、`max_concurrent_queries_for_all_users`、`priority`、`workload`。
 
+**取消数据集查询时**（客户端断开连接，或查询超时），Wow 会发送 `KILL QUERY WHERE query_id = {id:String} ASYNC`，让 ClickHouse 立即停止该语句。为此，执行数据集查询的 ClickHouse 账号需要以下授权：
+
+- `GRANT SELECT ON system.processes TO <account>`：`KILL QUERY` 通过读取它找到要停止的查询；
+- `GRANT KILL QUERY ON *.* TO <account>`：仅当 ClickHouse 服务器的 RBAC 策略要求时才需要。
+
+Sink 与数据集使用同一个 `wow.clickhouse.username` 登录，因此在 `wow.clickhouse.dataset.enabled` 开启时，只授予了 Sink 所需权限的服务账号同样受影响。这些授权是可选的。缺少它们时，Wow 在首次遇到 `497`（`ACCESS_DENIED`）时只记录一条 `WARN`，并跳过之后的所有 `KILL QUERY`，避免大量失败记录涌入 `system.query_log`；服务端的取消则继续依靠每个数据集查询都会发送的 `cancel_http_readonly_queries_on_client_close = 1`，以及查询自身的 `max_execution_time`。补齐授权后请重启节点：在此之前它不会再发送 `KILL QUERY`。
+
 ClickHouse 无法连接或不能写入时（连接被拒绝或超时、存活副本过少），数据集查询以 503 和 `Retry-After` 回答 `wow.storage.unavailable`，Sink 的订阅暂停它的分区直到 ClickHouse 恢复，不会搁置任何聚合。ClickHouse 达到容量时（同时运行的查询过多、没有空闲连接），查询同样这样回答，Sink 则限流它的分区并退避重试，只有用完背压预算（`wow.subscription.backpressure.max-attempts`）才搁置聚合。
 
 ## 重建数仓 {#rebuild-the-warehouse}
