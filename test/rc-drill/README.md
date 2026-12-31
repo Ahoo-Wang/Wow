@@ -122,7 +122,7 @@ None is committed. The drill generates each for the run (random values, hex), cr
 
 ## Running it
 
-`drill.sh` runs the steps, one command per step, or all of them in order. It dispatches; the steps are in `lib/` by what they are: `common.sh` (the settings, the helpers, the evidence), `platform.sh`, `release.sh` (artifacts, build, install, upgrade), `faults.sh` and `verdict.sh`.
+`drill.sh` runs the steps, one command per step, or all of them in order. It dispatches; the steps are in `lib/` by what they are: `common.sh` (the settings, the helpers, the evidence), `platform.sh`, `release.sh` (artifacts, build, install, upgrade), `faults.sh` and `verdict.sh`. What its checks refuse is tested without a cluster: `lib/rc-drill.test.sh`, which `pnpm test:ci-scripts` runs.
 
 ```bash
 DRILL_KUBECTL=/opt/homebrew/bin/kubectl DRILL_EVIDENCE=build/rc-drill/beta.10 DRILL_UPGRADE=rolling test/rc-drill/drill.sh run 10.0.0-beta.10 10.0.0-beta.9
@@ -130,7 +130,7 @@ DRILL_KUBECTL=/opt/homebrew/bin/kubectl DRILL_EVIDENCE=build/rc-drill/beta.10 DR
 
 `drill.sh render <version>` renders every service's release as `install` would make it (`helm template`, the chart's schema included) and the platform's base, into `render/<version>/`, once `build` has generated the values.
 
-Both runs go one step at a time, each command on its own (`drill.sh tools`, then `drill.sh artifacts 10.0.0-beta.10`, and so on), so a stop is seen when it happens. `tools` and `artifacts` stop the run before any cluster exists.
+Both runs go one step at a time, each command on its own (`drill.sh tools`, then `drill.sh artifacts 10.0.0-beta.10`, and so on), so a stop is seen when it happens. `tools` and `artifacts` stop the run before any cluster exists. `artifacts` asks each registry for every image that release published (`IMAGES` of its tag's `.github/scripts/release-published.mjs`), as one index of `linux/amd64` and `linux/arm64` with one digest everywhere, and for its chart, POMs and npm packages.
 
 The window is the machine's batch lock (`test/benchmarks/harness/lock.sh`). Take it first, with `bench.sh lock --owner=<name> --wait`, then export `WOW_BENCH_OWNER=<name>` in the shell that runs the steps. A step, run on its own or re-run by hand, is `drill.sh step <name> <command> [<argument>...]`, as `run` names it: for example `drill.sh step 3-e2e e2e functional`. It is timed into `steps.tsv` like the others. `step` and `run` never wait for the lock, as `quiet.sh` would. Outside the window, or in a shell whose `WOW_BENCH_OWNER` does not name the lock's holder, they stop at once and say which.
 
@@ -143,11 +143,17 @@ With a previous version, the run installs that version first, then upgrades to t
 
 **The quiesce upgrade** (`quiesce`) follows Operate › Upgrades, "Published streams on Kafka", for every service at once, since each eShop service both publishes and consumes, and CoSec's order from "From a 10.0.0 pre-release":
 1. The commands stop: the gateway is scaled to none, so no caller reaches a service. A service's own schedules and timers still fire, and the next step waits for what they send too.
-2. Every subscription catches up, with nothing parked: for every partition `wow.subscription.backlog` 0 and `wow.subscription.progress` 1, and `wow.subscription.parked.aggregates` 0, over the last minute, read from Prometheus. Each read is logged; it waits at most 15 minutes.
-3. Every state topic with fewer partitions than the log's 64 is given 64 (`kafka-topics.sh --alter`).
+2. Every subscription catches up, with nothing parked: for every partition `wow.subscription.backlog` 0 and `wow.subscription.progress` 1, and `wow.subscription.parked.aggregates` 0, over the last minute, read from Prometheus. What is not reported has not caught up:
+   - The collector's own target (`otel-collector:8889`) must be there, and no target of its job down.
+   - Every service must report its `wow.snapshot` in all three metrics, as must every subscription that reports one of them. A subscription is told apart by its service, group and topic incarnation, so none stands in for another of its name.
+   - Each must report all 64 partitions. Before step 3 the state topics of an older version may have fewer: `CAUGHT_UP_TOPIC_PARTITIONS=16`, say, asks that of the topics' subscriptions alone, and in this step alone.
+   - What only a ledger holds (`wow.commands.accepted`, `wow.timers.sends`, `wow.access.walk`, `wow.snapshot.rewrite` and `wow.snapshot.rewrite:<store>`) reads no partition, so it has neither backlog nor progress; its parked count must be 0 all the same.
+
+   Each read is logged with what is still missing or behind; it waits at most 15 minutes. Its settings are at the head of `caught_up` (`lib/release.sh`), `CAUGHT_UP_SUBSCRIPTIONS` among them, to name more subscriptions that must be there.
+3. Every state and receipts topic with fewer partitions than the log's 64 is given 64 (`kafka-topics.sh --alter`), and described again to see that it has them. A topic Kafka does not list, describe or alter stops the upgrade.
 4. CoSec's stored patterns are checked with the new version's `cosec-migrate check-patterns`, while the old gateway still runs. A pattern it names stops the upgrade.
 5. The catalog's nodes are stopped, and its Elasticsearch indices that are no alias's are deleted: Operate › Elasticsearch says a store refuses an index an earlier pre-release created, to be deleted and rebuilt. The indices and aliases are logged before and after.
-6. The services are upgraded in their waves, each until its rollout is done. Then the gateway, on the new version's image. Then every subscription catches up again, and what the catalog's search holds is logged. In the rehearsal from 10.0.0-beta.21, the snapshot copy was back behind its alias by itself, and the events index was not created again (#7097), so the functional suite that follows (`4-functional`) fails on the events search. The cluster test's `search-rebuild` (the snapshot rebuild of every product, sent as an employee through the gateway) is for a run by hand: the GA run's gateway documents grant no policy for it, and answer it 403.
+6. The services are upgraded in their waves, each until its rollout is done. Then the gateway, on the new version's image. Then every subscription catches up again, now in all 64 partitions of every log and topic, and what the catalog's search holds is logged. In the rehearsal from 10.0.0-beta.21, the snapshot copy was back behind its alias by itself, and the events index was not created again (#7097), so the functional suite that follows (`4-functional`) fails on the events search. The cluster test's `search-rebuild` (the snapshot rebuild of every product, sent as an employee through the gateway) is for a run by hand: the GA run's gateway documents grant no policy for it, and answer it 403.
 
 **Evidence.** Each step is timed in the evidence folder (`steps.tsv`, `steps/<step>.log`), and every pod's logs of the step, its current and previous containers', are kept in `logs/<step>/` before the next step starts, so a later reinstall or drain cannot take them.
 

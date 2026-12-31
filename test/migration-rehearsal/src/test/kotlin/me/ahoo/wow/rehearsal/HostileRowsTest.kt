@@ -55,15 +55,21 @@ class HostileRowsTest {
     """.trimIndent()
 
     /** `driver hostile` on [store] against a host that answers [answers] by view id, 404 for any other. */
-    private fun hostile(store: String, answers: Map<String, String>): Pair<Int, String> {
+    private fun hostile(store: String, answers: Map<String, String>): Pair<Int, String> =
+        hostileResponses(store, answers.mapValues { (_, body) -> 200 to body })
+
+    /** `driver hostile` on [store] against a host that answers each view with the status and body of [answers]. */
+    private fun hostileResponses(store: String, answers: Map<String, Pair<Int, String>>): Pair<Int, String> {
         val file = tempDir.resolve("expected.json").toFile().apply { writeText(expected) }
         val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
         server.createContext("/") { exchange ->
-            val body = answers[exchange.requestURI.path.removePrefix("/view-store/view/").removeSuffix("/state")]
+            val id = exchange.requestURI.path.removePrefix("/view-store/view/").removeSuffix("/state")
             val owned = exchange.requestHeaders.getFirst("Wow-Tenant") == "t0" &&
                 exchange.requestHeaders.getFirst("Wow-Owner") == "u-hostile"
-            val bytes = (body ?: "{}").toByteArray()
-            exchange.sendResponseHeaders(if (body != null && owned) 200 else 404, bytes.size.toLong())
+            val answer = if (owned) answers[id] else null
+            val status = answer?.first ?: 404
+            val bytes = (answer?.second ?: "{}").toByteArray()
+            exchange.sendResponseHeaders(status, bytes.size.toLong())
             exchange.responseBody.use { it.write(bytes) }
         }
         server.start()
@@ -85,6 +91,46 @@ class HostileRowsTest {
     }
 
     private fun view(config: String, version: Int = 2) = """{"version":$version,"state":{"config":$config}}"""
+
+    /**
+     * What V10 may answer about `nul`, which postgres refuses and mongo keeps, and what is then wrong of each: null
+     * when nothing is.
+     */
+    @ParameterizedTest(name = "{0}")
+    @CsvSource(
+        delimiter = '|',
+        quoteCharacter = '\u0000',
+        nullValues = ["-"],
+        textBlock = """
+            absent                     | 404 | {}                         | - | V10 does not hold it
+            present                    | 200 | {"version":1,"state":@}    | postgres refuses it (jsonb takes no NUL), yet V10 holds it | -
+            present, said to be so     | 200 | {"version":1,"deleted":false,"state":@} | postgres refuses it (jsonb takes no NUL), yet V10 holds it | -
+            deleted                    | 200 | {"version":1,"deleted":true,"state":@} | postgres refuses it (jsonb takes no NUL), yet V10 holds it deleted, at version 1 | V10 holds it deleted, at version 1
+            deleted, without its state | 200 | {"version":3,"deleted":true} | postgres refuses it (jsonb takes no NUL), yet V10 holds it deleted, at version 3 | V10 holds it deleted, at version 3
+            a failure of the host      | 500 | {"status":500}             | V10 does not say whether it holds it: http-500 {"status":500} | V10 does not say whether it holds it: http-500 {"status":500}
+            a host that is not ready   | 503 | {"status":503}             | V10 does not say whether it holds it: http-503 {"status":503} | V10 does not say whether it holds it: http-503 {"status":503}
+            a caller it refuses        | 403 | {"status":403}             | V10 does not say whether it holds it: http-403 {"status":403} | V10 does not say whether it holds it: http-403 {"status":403}
+            no JSON                    | 200 | <html>                     | V10 does not say whether it holds it: http-200 | V10 does not say whether it holds it: http-200
+            no version                 | 200 | {"state":@}                | V10 does not say whether it holds it: http-200 {"state" | V10 does not say whether it holds it: http-200 {"state"
+            no state                   | 200 | {"version":1}              | V10 does not say whether it holds it: http-200 {"version":1} | V10 does not say whether it holds it: http-200 {"version":1}
+            no telling if it is deleted | 200 | {"version":1,"deleted":"no","state":@} | V10 does not say whether it holds it: http-200 | V10 does not say whether it holds it: http-200""",
+    )
+    fun `it takes a view for absent only when V10 says so`(
+        what: String,
+        status: Int,
+        body: String,
+        refused: String?,
+        kept: String?,
+    ) {
+        val answer = status to body.replace("@", """{"config":$NUL}""")
+        val answers = mapOf("plain" to (200 to view(PLAIN)), "nul" to answer)
+        for ((store, problem) in listOf("postgres" to refused, "mongo" to kept)) {
+            val (exit, log) = hostileResponses(store, answers)
+            exit.assert().describedAs("$what on $store:\n$log").isEqualTo(if (problem == null) 0 else 3)
+            log.lines().filter { it.startsWith("P1 ") }.assert().hasSize(if (problem == null) 0 else 1)
+                .allMatch { it.startsWith("P1 nul: $problem") }
+        }
+    }
 
     @Test
     fun `it passes on the states the file holds, their members in any order, on a store that keeps every row`() {

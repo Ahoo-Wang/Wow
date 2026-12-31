@@ -40,8 +40,8 @@ internal class HostileRows(
         val tenant = file.get("tenant").asString()
         val owner = file.get("owner").asString()
         val rows = file.get("views").properties().associate { (id, row) -> id to row }
-        val held = endpoints.states(rows.keys.map { ViewRef(it, tenant, owner) })
-        val broken = rows.mapValues { (id, row) -> problemsOf(row, held[id]) }.filterValues { it.isNotEmpty() }
+        val held = endpoints.readStates(rows.keys.map { ViewRef(it, tenant, owner) })
+        val broken = rows.mapValues { (id, row) -> problemsOf(row, held.getValue(id)) }.filterValues { it.isNotEmpty() }
         broken.forEach { (id, problems) -> problems.forEach { System.err.println("P1 $id: $it") } }
         val refused = rows.values.count { reasonOf(it) != null }
         println(
@@ -53,14 +53,26 @@ internal class HostileRows(
     /** Why [store] cannot hold [row]; null when it can. */
     private fun reasonOf(row: JsonNode): String? = row.get("refusedBy")?.get(store)?.asString()
 
-    private fun problemsOf(row: JsonNode, held: Pair<Int, JsonNode>?): List<String> {
-        reasonOf(row)?.let { reason ->
-            return if (held == null) emptyList() else listOf("$store refuses it ($reason), yet V10 holds it")
+    /**
+     * What is wrong with [held], V10's answer about [row]. Only an answer that the view is absent shows that a row
+     * [store] refuses was left out: a failed read shows nothing, and a deleted view was imported.
+     */
+    private fun problemsOf(row: JsonNode, held: ViewState): List<String> {
+        val refused = reasonOf(row)?.let { "$store refuses it ($it), yet V10 holds it" }
+        return when (held) {
+            is ViewState.ReadFailure ->
+                listOf("V10 does not say whether it holds it: http-${held.status} ${held.detail}")
+            is ViewState.Deleted ->
+                listOf("${refused ?: "V10 holds it"} deleted, at version ${held.version}")
+            ViewState.Absent -> if (refused == null) listOf("V10 does not hold it") else emptyList()
+            is ViewState.Present -> if (refused == null) differencesOf(row, held) else listOf(refused)
         }
-        val (version, state) = held ?: return listOf("V10 does not hold it")
+    }
+
+    private fun differencesOf(row: JsonNode, held: ViewState.Present): List<String> {
         val wanted = row.get("version").asInt()
-        val wrongVersion = "V10 holds version $version, not $wanted".takeIf { version != wanted }
-        return listOfNotNull(wrongVersion) + differences("state", row.get("state"), state)
+        val wrongVersion = "V10 holds version ${held.version}, not $wanted".takeIf { held.version != wanted }
+        return listOfNotNull(wrongVersion) + differences("state", row.get("state"), held.state)
     }
 
     private fun differences(path: String, wanted: JsonNode?, held: JsonNode?): List<String> = when {

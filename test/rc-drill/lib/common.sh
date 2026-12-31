@@ -32,7 +32,10 @@ SERVICES=(
   "analytics-catalog|:analytics-catalog-server|platform/analytics/catalog/server"
 )
 ESHOP=(eshop-catalog eshop-basket eshop-ordering eshop-inventory eshop-payment)
-PLATFORM_IMAGES=(wow-ops-server wow-view-store-server wow-analytics-catalog-server wow-migrate-data)
+# The images a release publishes, for one whose own list cannot be read from its tag (release.sh, platform_images).
+PLATFORM_IMAGES=(
+  wow-ops-server wow-view-store-server wow-analytics-catalog-server wow-analytics-insights-server wow-migrate-data
+)
 
 # The waves, as the GA end-to-end run's: the platform first (ops records the ledgers), then the contexts others call
 # or send to, then the ordering, and the basket, which calls the ordering, last. An upgrade goes in the same order.

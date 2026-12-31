@@ -3,7 +3,6 @@
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may obtain a copy at http://www.apache.org/licenses/LICENSE-2.0
  */
-import { createHash } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
 import { ROOT, parseVersion } from './project-version.mjs';
@@ -21,7 +20,8 @@ import { waitForFiles } from './registry-wait.mjs';
 //   an index with linux/amd64 and linux/arm64, and one digest on all three.
 //   The floating tags (`<x.y>`, `latest`) release-plan.mjs gives the version,
 //   from the v* tags of this checkout, point at that digest; the ones it does
-//   not give (all of them for a pre-release) do not.
+//   not give (all of them for a pre-release) do not. Only a 404 says that a tag
+//   is not there: one that could not be read shows nothing, and is a problem.
 // - chart: CHART on each of CHART_REGISTRIES at the version, its Chart.yaml
 //   (the chart's config, as `helm show chart` prints it) naming that version
 //   as `version` and `appVersion`.
@@ -155,7 +155,8 @@ export function retryAfterMs(header, now = Date.now()) {
 /**
  * A read, made again (READ_ATTEMPTS in all) when it gets no answer, a 5xx, or
  * a 429: a rate limit is "not yet", waited for as its Retry-After says, up to
- * RATE_LIMIT_WAIT_MS. Any other answer is returned.
+ * RATE_LIMIT_WAIT_MS. Any other answer is returned. What it throws in the end
+ * holds the last answer's `status`, if there was one.
  */
 export async function retryingRead(
   url,
@@ -167,6 +168,7 @@ export async function retryingRead(
 ) {
   for (let attempt = 1; ; attempt++) {
     let failure;
+    let status;
     let wait = READ_DELAY_MS;
     try {
       const response = await fetch(url, {
@@ -174,6 +176,7 @@ export async function retryingRead(
         cache: 'no-store',
         signal: AbortSignal.timeout(READ_TIMEOUT_MS),
       });
+      status = response.status;
       if (response.status === 429) {
         const header = response.headers.get('retry-after');
         wait = retryAfterMs(header);
@@ -185,7 +188,10 @@ export async function retryingRead(
       failure = `could not be read: ${error.cause?.message ?? error.message}`;
     }
     if (attempt >= READ_ATTEMPTS)
-      throw new Error(`${url} ${failure} (${attempt} attempts)`);
+      throw Object.assign(
+        new Error(`${url} ${failure} (${attempt} attempts)`),
+        { status },
+      );
     await sleep(wait);
   }
 }
@@ -266,7 +272,8 @@ export function registryReader({
   return {
     /**
      * A tag's (or digest's) manifest: `{ status, digest, mediaType, body }`;
-     * HEAD reads only the digest.
+     * HEAD reads only the digest. The digest is what the registry says, as it
+     * says it: none when it names none, never one computed here.
      */
     async manifest(host, repository, reference, { head = false } = {}) {
       const response = await get(host, repository, `manifests/${reference}`, {
@@ -279,11 +286,9 @@ export function registryReader({
         return { status };
       }
       const mediaType = response.headers.get('content-type')?.split(';')[0];
-      let digest = response.headers.get('docker-content-digest') ?? undefined;
+      const digest = response.headers.get('docker-content-digest') ?? undefined;
       if (head) return { status, digest, mediaType };
-      const text = await response.text();
-      digest ??= `sha256:${createHash('sha256').update(text).digest('hex')}`;
-      return { status, digest, mediaType, body: JSON.parse(text) };
+      return { status, digest, mediaType, body: await response.json() };
     },
 
     /** A blob's JSON (a chart's config), following the registry's redirect. */
@@ -314,6 +319,47 @@ export function indexPlatforms(index) {
     );
 }
 
+/** What is wrong with the `digest` of a manifest a registry answered, if anything. */
+function digestProblem(digest) {
+  if (!digest) return 'answered 200 without a digest';
+  if (!/^sha256:[0-9a-f]{64}$/.test(digest))
+    return `answered 200 with ${JSON.stringify(digest)}, which is no digest`;
+  return undefined;
+}
+
+/**
+ * What a floating tag's `read` says: where it `points`, for the log, and what
+ * is `wrong` with that, if anything. A tag the version was `given` must point
+ * at the version's `digest`, and any other must not. A read that failed, or
+ * that names no digest, shows neither, so it is wrong for both.
+ */
+function floatingTag(read, { tag, version, digest, given, prerelease }) {
+  const absent = read.status === 404;
+  if (!absent && read.status !== 200)
+    return {
+      points: `unread (${read.status})`,
+      wrong: `could not be read (${read.status})`,
+    };
+  const unnamed = absent ? undefined : digestProblem(read.digest);
+  if (unnamed)
+    return {
+      points: 'no digest',
+      wrong: `${unnamed}, so it may point anywhere`,
+    };
+  const points = absent ? 'none (404)' : read.digest;
+  if (given && points !== digest)
+    return {
+      points,
+      wrong: `should point at ${version} (${digest}) but points at ${points}`,
+    };
+  if (!given && points === digest)
+    return {
+      points,
+      wrong: `was moved to ${version} (${digest}), which ${prerelease ? 'as a pre-release moves no floating tag' : `does not get ${tag}`}`,
+    };
+  return { points };
+}
+
 /**
  * The images of `plan` (release-plan.mjs) on every registry. Returns the
  * `lines` read and the `problems` found.
@@ -321,6 +367,19 @@ export function indexPlatforms(index) {
 export async function checkImages(plan, reader) {
   const lines = [];
   const problems = [];
+  // A tag whose read gets no answer, the retries included, is a problem, and
+  // ends the check: every further read of that registry could wait as long.
+  const manifest = async (registry, image, tag, options) => {
+    const repository = `${registry.namespace}/${image}`;
+    try {
+      return await reader.manifest(registry.host, repository, tag, options);
+    } catch (error) {
+      problems.push(
+        `${at(registry, repository)}: ${image}:${tag} could not be read${error.status ? ` (${error.status})` : ''}, and nothing after it was: ${error.message}`,
+      );
+      return undefined;
+    }
+  };
   const version = plan.version;
   const given = plan.imageTags.filter(tag => tag !== version);
   const floating = [plan.line, 'latest'];
@@ -329,7 +388,8 @@ export async function checkImages(plan, reader) {
     for (const registry of IMAGE_REGISTRIES) {
       const repository = `${registry.namespace}/${image}`;
       const where = at(registry, repository);
-      const read = await reader.manifest(registry.host, repository, version);
+      const read = await manifest(registry, image, version);
+      if (!read) return { lines, problems };
       if (read.status === 404) {
         problems.push(`${where}: ${image}:${version} is missing (404)`);
         continue;
@@ -338,6 +398,11 @@ export async function checkImages(plan, reader) {
         problems.push(
           `${where}: ${image}:${version} could not be read (${read.status})`,
         );
+        continue;
+      }
+      const unnamed = digestProblem(read.digest);
+      if (unnamed) {
+        problems.push(`${where}: ${image}:${version} ${unnamed}`);
         continue;
       }
       digests.set(registry.name, read.digest);
@@ -372,20 +437,17 @@ export async function checkImages(plan, reader) {
       const repository = `${registry.namespace}/${image}`;
       const where = at(registry, repository);
       for (const tag of floating) {
-        const read = await reader.manifest(registry.host, repository, tag, {
-          head: true,
+        const read = await manifest(registry, image, tag, { head: true });
+        if (!read) return { lines, problems };
+        const { points, wrong } = floatingTag(read, {
+          tag,
+          version,
+          digest,
+          given: given.includes(tag),
+          prerelease: plan.prerelease,
         });
-        const points =
-          read.status === 200 ? read.digest : `none (${read.status})`;
         lines.push(`${where}:${tag} ${points}`);
-        if (given.includes(tag) && points !== digest)
-          problems.push(
-            `${where}: ${image}:${tag} should point at ${version} (${digest}) but points at ${points}`,
-          );
-        if (!given.includes(tag) && points === digest)
-          problems.push(
-            `${where}: ${image}:${tag} was moved to ${version} (${digest}), which ${plan.prerelease ? 'as a pre-release moves no floating tag' : `does not get ${tag}`}`,
-          );
+        if (wrong) problems.push(`${where}: ${image}:${tag} ${wrong}`);
       }
     }
   }
@@ -405,6 +467,11 @@ export async function checkChart(version, reader) {
       problems.push(
         `${where}: the chart ${CHART} ${version} is ${read.status === 404 ? 'missing (404)' : `unreadable (${read.status})`}`,
       );
+      continue;
+    }
+    const unnamed = digestProblem(read.digest);
+    if (unnamed) {
+      problems.push(`${where}: ${CHART}:${version} ${unnamed}`);
       continue;
     }
     const config = read.body?.config;

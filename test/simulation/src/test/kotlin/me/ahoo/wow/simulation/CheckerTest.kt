@@ -376,4 +376,98 @@ class CheckerTest {
             answer("c10", "r10", Outcome.Unexpected("broken"))
         }.violations().assert().isEmpty()
     }
+
+    /** The one violation of what [build] records: I5's, the message of which it gives back. */
+    private fun wrongAnswer(build: Built.() -> Unit): String = built(build).violations().single().also { violation ->
+        violation.invariant.assert().isEqualTo("I5")
+        violation.evidence.any { it is Commit }.assert().describedAs(violation.toString()).isTrue()
+    }.message
+
+    @Test
+    fun `an answer that names a commit made after it breaks I5`() {
+        wrongAnswer {
+            invoke("c1", "r1")
+            answer("c1", "r1", Outcome.Committed(1))
+            commit("c1", "r1", 1)
+        }.assert().isEqualTo(
+            "c1 (r1) answered committed at 1, which the log committed at step 2, after the answer at step 1",
+        )
+        wrongAnswer {
+            invoke("c1", "r1")
+            answer("c1", "r1", Outcome.Duplicate(1))
+            commit("c2", "r1", 1)
+        }.assert().isEqualTo(
+            "c1 (r1) answered a duplicate at 1, which the log committed at step 2, after the answer at step 1",
+        )
+        // Nor does it need to be known what the caller sent.
+        wrongAnswer {
+            answer("c1", "r1", Outcome.Committed(1))
+            commit("c1", "r1", 1)
+        }.assert().contains("after the answer at step 0")
+    }
+
+    @Test
+    fun `an answer that names a commit on another aggregate than the caller sent to breaks I5`() {
+        wrongAnswer {
+            invoke("c1", "r1")
+            add { Commit(it, 0, 0, "tank-1", 1, "r1", "c1", 0, it, 0) }
+            answer("c1", "r1", Outcome.Committed(1))
+        }.assert().isEqualTo(
+            "c1 (r1) answered committed at 1, which the log holds of tank-1, though its caller sent it to tank-0",
+        )
+        wrongAnswer {
+            add { Commit(it, 0, 0, "tank-1", 1, "r1", "c0", 0, it, 0) }
+            invoke("c1", "r1")
+            answer("c1", "r1", Outcome.Duplicate(1))
+        }.assert().isEqualTo(
+            "c1 (r1) answered a duplicate at 1, which the log holds of tank-1, though its caller sent it to tank-0",
+        )
+    }
+
+    @Test
+    fun `an answer that names a commit of another request, or answers another than was sent, breaks I5`() {
+        wrongAnswer {
+            invoke("c1", "r1")
+            commit("c1", "r2", 1)
+            answer("c1", "r1", Outcome.Committed(1))
+        }.assert().isEqualTo("c1 (r1) answered committed at 1, which the log holds of the request r2")
+        wrongAnswer {
+            invoke("c1", "r1")
+            commit("c1", "r2", 1)
+            answer("c1", "r2", Outcome.Committed(1))
+        }.assert().isEqualTo("c1 (r2) answered committed at 1, though its caller sent the request r1")
+        wrongAnswer {
+            commit("c0", "r2", 1)
+            invoke("c1", "r1")
+            answer("c1", "r2", Outcome.Duplicate(1))
+        }.assert().isEqualTo("c1 (r2) answered a duplicate at 1, though its caller sent the request r1")
+    }
+
+    @Test
+    fun `an answer that names a commit without a recorded invocation breaks I5, whatever aggregate it is on`() {
+        for (aggregate in listOf("tank-0", "tank-1")) {
+            wrongAnswer {
+                add { Commit(it, 0, 0, aggregate, 1, "r1", "c1", 0, it, 0) }
+                answer("c1", "r1", Outcome.Committed(1))
+            }.assert().isEqualTo("c1 (r1) answered committed at 1, without a recorded invocation")
+            wrongAnswer {
+                add { Commit(it, 0, 0, aggregate, 1, "r1", "c0", 0, it, 0) }
+                answer("c1", "r1", Outcome.Duplicate(1))
+            }.assert().isEqualTo("c1 (r1) answered a duplicate at 1, without a recorded invocation")
+        }
+    }
+
+    @Test
+    fun `an answer that names the commit of its request on its aggregate, made before it, is allowed`() {
+        built {
+            invoke("c1", "r1")
+            invoke("c2", "r1", node = 1)
+            commit("c1", "r1", 1)
+            // Either answer may come first, and the duplicate may have been sent before the commit.
+            answer("c2", "r1", Outcome.Duplicate(1), node = 1)
+            answer("c1", "r1", Outcome.Committed(1))
+            invoke("c3", "r1")
+            answer("c3", "r1", Outcome.Duplicate(1))
+        }.violations().assert().isEmpty()
+    }
 }

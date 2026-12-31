@@ -508,8 +508,8 @@ test('rc-drill artifacts checks each release tag PUBLISHED packages from real pu
       fail() { log "FAILED: $*"; return 1; }
       source "$release_sh"
       manifest() {
-        printf 'docker-content-digest: sha256:abc\\r\\n' > "$evidence/artifacts/headers.tmp"
-        printf '{"manifests":[{"platform":{"os":"linux","architecture":"amd64"}},{"platform":{"os":"linux","architecture":"arm64"}}]}'
+        printf 'docker-content-digest: sha256:0000000000000000000000000000000000000000000000000000000000000000\\r\\n' > "$evidence/artifacts/headers.tmp"
+        printf '{"mediaType":"application/vnd.oci.image.index.v1+json","manifests":[{"mediaType":"application/vnd.oci.image.manifest.v1+json","digest":"sha256:0000000000000000000000000000000000000000000000000000000000000001","platform":{"os":"linux","architecture":"amd64"}},{"mediaType":"application/vnd.oci.image.manifest.v1+json","digest":"sha256:0000000000000000000000000000000000000000000000000000000000000002","platform":{"os":"linux","architecture":"arm64"}}]}'
       }
       curl() {
         local url="" arg

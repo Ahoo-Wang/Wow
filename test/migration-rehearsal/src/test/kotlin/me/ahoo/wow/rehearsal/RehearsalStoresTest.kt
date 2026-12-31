@@ -201,7 +201,8 @@ class RehearsalStoresTest {
     )
     fun `a comparison passes on explained states alone, not on what else compare found`(found: String) {
         work.resolve("printed").toFile().writeText(
-            "DIFFERS view-store.view t0/hostile-non-finite v1: config.decimals[0]: 9.x NaN, V10 \"NaN\"\n$found\n",
+            "DIFFERS view-store.view t0/hostile-non-finite v1: config.decimals[0]: 9.x \"NaN\", V10 \"NaN\"\n$found\n" +
+                "Comparison done: 1 instances of [view-store.view] differ. Explain each kind of difference.\n",
         )
         val (exit, output) = run(
             "mongo",

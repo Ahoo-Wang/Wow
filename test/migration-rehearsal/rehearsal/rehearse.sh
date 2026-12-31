@@ -187,7 +187,9 @@ view-store.view:config.decimals[] view-store.view:config.doubles[]}"
 # compared NAME CMD…: a comparison that passes, or whose every DIFFERS line is a state that differs only in what
 # EXPLAINED_KINDS explains for its aggregate: a field (aggregate:field, an element's index left out, as compare's summary
 # writes a kind), or anything of an instance 9.x deleted (aggregate:@deleted). A stream the log lacks (MISSING), and a
-# reserved key or an execution that differs, is never explained.
+# reserved key or an execution that differs, is never explained. Nor is what the log does not show: every part of a
+# DIFFERS line has to read as a whole difference, both its values included, and the one summary has to count as many
+# instances as the lines name, of the same aggregates in their order, so a log cut short or empty explains nothing.
 compared() {
   local name="$1"
   shift
@@ -201,30 +203,52 @@ compared() {
     exit 1
   fi
   if ! python3 - "$WORK/$name.log" "$EXPLAINED_KINDS" <<'PY'
-import re, sys
+import json, re, sys
 explained = set(sys.argv[2].split())
 unexplained = set()
-for line in open(sys.argv[1]):
+differing = {}
+summaries = []
+for line in open(sys.argv[1], encoding="utf-8", errors="replace"):
     line = line.rstrip("\n")
-    if not line.startswith(("DIFFERS ", "MISSING ")):
+    if line.startswith("Comparison done: "):
+        summaries.append(line)
         continue
-    match = re.match(r"^DIFFERS (\S+) \S+ v\d+: (.*)$", line)
+    if not line.startswith(("DIFFERS ", "MISSING ", "FAILED ")):
+        continue
+    match = re.match(r"^DIFFERS (\S+) (\S+) v\d+: (.+)$", line)
     if not match:
         unexplained.add(line)
         continue
-    aggregate, rendered = match.groups()
-    if f"{aggregate}:@deleted" in explained and "$deleted: 9.x true" in rendered:
+    aggregate, instance, rendered = match.groups()
+    differing.setdefault(aggregate, set()).add(instance)
+    # With no space left inside its texts, a line has only those compare puts
+    # between two differences and between their sides.
+    parts = re.sub(r'"(?:[^"\\]|\\.)*"', lambda text: text[0].replace(" ", "_"), rendered).split("; ")
+    kinds = set()
+    try:
+        for part in parts:
+            path, *values = re.fullmatch(r'([^ "]+): 9\.x ([^ ]+), V10 ([^ ]+)', part).groups()
+            for value in values:
+                if value != "(none)":
+                    json.loads(value, parse_constant=int)  # int refuses NaN and the infinities, no JSON
+            kinds.add(f"{aggregate}:" + re.sub(r"\[\d+\]", "[]", path))
+    except (AttributeError, ValueError):
+        unexplained.add(f"no difference to read in {part!r} of {line}")
         continue
-    for field in re.findall(r"(?:^|; )([^;]+?): 9\.x ", rendered):
-        kind = re.sub(r"\[\d+\]", "[]", field)
-        if f"{aggregate}:{kind}" not in explained:
-            unexplained.add(f"{aggregate}:{kind}")
+    # compare writes the deleted mark first, before anything the instance holds.
+    if parts[0] == "$deleted: 9.x true, V10 false" and f"{aggregate}:@deleted" in explained:
+        continue
+    unexplained |= kinds - explained
+count = sum(map(len, differing.values()))
+summary = f"Comparison done: {count} instances of [{', '.join(differing)}] differ."
+if not differing or len(summaries) != 1 or not summaries[0].startswith(summary):
+    unexplained.add(f"the DIFFERS lines ask for the one summary {summary!r}, and the log has {summaries}")
 if unexplained:
     print("\n".join(sorted(unexplained)[:40]))
     sys.exit(1)
 PY
   then
-    log "$name found unexplained differences (above)"
+    log "$name: its log does not explain every difference (above)"
     exit 1
   fi
   log "$name: every difference is an explained kind ($EXPLAINED_KINDS)"
@@ -303,7 +327,7 @@ on_target() {
 launch_v10() {
   local standby="${1:-}"
   (
-    cd "$V10_HOME"
+    cd "$V10_HOME" || exit
     on_target "" env JAVA_HOME="$(v10_java)" JAVA_OPTS="-Xmx1g" ./bin/migration-rehearsal \
       --server.port="$V10_PORT" --wow.internal.port="$V10_INTERNAL_PORT" \
       --wow.node.standby="$([ "$standby" = standby ] && echo true || echo false)" \
@@ -317,7 +341,7 @@ launch_v10() {
 launch_views() {
   local standby="${1:-}"
   (
-    cd "$VIEWS_HOME"
+    cd "$VIEWS_HOME" || exit
     on_target ",dev" env JAVA_HOME="$(v10_java)" JAVA_OPTS="-Xmx1g" ./bin/view-store-server \
       --server.port="$VIEWS_PORT" --wow.internal.port="$VIEWS_INTERNAL_PORT" --wow.internal.host=127.0.0.1 \
       --wow.node.standby="$([ "$standby" = standby ] && echo true || echo false)" \
@@ -327,12 +351,15 @@ launch_views() {
   )
 }
 
-# start_hosts [standby]: both V10 hosts, started together; returns once both are healthy.
+# start_hosts [standby]: both V10 hosts, started together; returns once both are healthy, and fails when either is not.
+# A step runs it without errexit, so each host's failure is kept until the end: the other's health does not hide it.
 start_hosts() {
-  launch_v10 "${1:-}"
-  launch_views "${1:-}"
-  await_http "$V10_URL" v10
-  await_http "$VIEWS_URL" views
+  local v10=0 views=0
+  launch_v10 "${1:-}" || v10=$?
+  launch_views "${1:-}" || views=$?
+  [ "$v10" != 0 ] || await_http "$V10_URL" v10 || v10=$?
+  [ "$views" != 0 ] || await_http "$VIEWS_URL" views || views=$?
+  [ "$v10" = 0 ] && [ "$views" = 0 ]
 }
 stop_hosts() { stop_pid v10; stop_pid views; }
 
@@ -400,6 +427,30 @@ exports_nothing() {
   [[ "$streams" =~ ^(0|[1-9][0-9]*)$ ]] || streams=
   printf '{"streams":%s}\n' "${streams:-null}"
   [ "$code" = 0 ] && [ "$streams" = 0 ]
+}
+
+# export_refused: export's dry run refuses for the new orders and for the new views, each by its own event and its own
+# verdict, and for no stream 9.x wrote besides (CONFLICT); prints its log and what it refused. An export that fails for
+# another reason exits with 1 as well, so its exit code alone shows nothing.
+export_refused() {
+  local out="$WORK/export-refused.out" code=0 refused=false orders=false views=false conflicts
+  # In this shell, as in exports_nothing: the kind arm's migrate counts its Jobs (KIND_JOBS).
+  migrate export --dry-run >"$out" 2>&1 || code=$?
+  cat "$out"
+  if grep -q '^Export refused: 9\.x cannot read what is REFUSED above, or keep both streams of a CONFLICT; nothing was written\.' "$out"; then
+    refused=true
+  fi
+  if grep -q '^ *REFUSED the V10 event example\.order\.OrderCreated@2 of example\.order has no 9\.x event in the map (' "$out" &&
+    grep -q '^VERDICT example: no rollback by export: the window closed at ' "$out"; then
+    orders=true
+  fi
+  if grep -q '^ *REFUSED the V10 event view-store\.view\.ViewCreated@2 of view-store\.view has no 9\.x event in the map (' "$out" &&
+    grep -q '^VERDICT view-store: no rollback by export: the window closed at ' "$out"; then
+    views=true
+  fi
+  conflicts="$(grep -c '^ *CONFLICT ' "$out" || true)"
+  printf '{"exit":%d,"refused":%s,"orders":%s,"views":%s,"conflicts":%d}\n' "$code" "$refused" "$orders" "$views" "$conflicts"
+  [ "$code" = 1 ] && [ "$refused" = true ] && [ "$orders" = true ] && [ "$views" = true ] && [ "$conflicts" = 0 ]
 }
 
 # v10_lines: how many lines the rehearsal host has logged, so a wait reads what it logs after.
@@ -751,7 +802,7 @@ start_hosts
 step v10-new-orders 0 driver traffic --version=v10 --base="$V10_URL" --book="$WORK/book.tsv" --seconds=3 --create=5
 step v10-new-views 0 driver views traffic --version=v10 --base="$VIEWS_URL" --book="$WORK/views.tsv" --seconds=3 --create=5
 stop_hosts
-step export-refused 1 migrate export --dry-run
+step export-refused 0 export_refused
 
 log "done: $STEPS"
 python3 "$REHEARSAL/report.py" "$WORK" >"$WORK/report.md"

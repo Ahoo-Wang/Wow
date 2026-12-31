@@ -4,6 +4,7 @@
  * you may obtain a copy at http://www.apache.org/licenses/LICENSE-2.0
  */
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -253,6 +254,214 @@ test("a pre-release's floating tag moved to it is refused", async () => {
   assert.deepEqual(problems, [
     `Aliyun (registry.cn-shanghai.aliyuncs.com/ahoo/wow-ops-server): wow-ops-server:latest was moved to ${BETA} (${digest}), which as a pre-release moves no floating tag`,
   ]);
+});
+
+/** `fetch`, but for the reads of `url`, which `answer` answers. */
+const answering = (fetch, url, answer) =>
+  reader(async (asked, init = {}) =>
+    asked === url ? answer() : fetch(asked, init),
+  );
+
+test('a floating tag that is absent, unread, without a digest, on the version or elsewhere is told apart, given or not', async () => {
+  const elsewhere = digestOf('elsewhere');
+  const noDigest = 'answered 200 without a digest, so it may point anywhere';
+  for (const [what, answer, given, notGiven] of [
+    [
+      'absent',
+      () => response(404, ''),
+      (version, digest) =>
+        `should point at ${version} (${digest}) but points at none (404)`,
+    ],
+    [
+      'unread',
+      () => response(403, ''),
+      () => 'could not be read (403)',
+      () => 'could not be read (403)',
+    ],
+    [
+      'without a digest',
+      () => response(200, '', { 'content-type': INDEX }),
+      () => noDigest,
+      () => noDigest,
+    ],
+    ...[
+      'error',
+      'sha256:error',
+      elsewhere.slice(0, -1),
+      `${elsewhere}0`,
+      elsewhere.toUpperCase(),
+    ].map(header => {
+      const malformed = `answered 200 with "${header}", which is no digest, so it may point anywhere`;
+      return [
+        `with the digest ${header}`,
+        () => response(200, '', { 'docker-content-digest': header }),
+        () => malformed,
+        () => malformed,
+      ];
+    }),
+    [
+      'on the version',
+      digest => response(200, '', { 'docker-content-digest': digest }),
+      undefined,
+      (version, digest) =>
+        `was moved to ${version} (${digest}), which as a pre-release moves no floating tag`,
+    ],
+    [
+      'elsewhere',
+      () => response(200, '', { 'docker-content-digest': elsewhere }),
+      (version, digest) =>
+        `should point at ${version} (${digest}) but points at ${elsewhere}`,
+    ],
+  ])
+    for (const [version, floating, wrong] of [
+      [STABLE, ['10.0', 'latest'], given],
+      [BETA, [], notGiven],
+    ]) {
+      const digest = digestOf(index(`wow-ops-server ${version}`));
+      const { fetch } = registries(published(version, { floating }));
+      const { problems } = await checkImages(
+        releasePlan(`refs/tags/v${version}`, [`v${version}`]),
+        answering(
+          fetch,
+          'https://ghcr.io/v2/ahoo-wang/wow-ops-server/manifests/latest',
+          () => answer(digest),
+        ),
+      );
+      assert.deepEqual(
+        problems,
+        wrong
+          ? [
+              `GHCR (ghcr.io/ahoo-wang/wow-ops-server): wow-ops-server:latest ${wrong(version, digest)}`,
+            ]
+          : [],
+        `${what}, ${version}`,
+      );
+    }
+});
+
+test('a tag whose registry never answers is a problem, given or not, and ends the check with what it found', async () => {
+  for (const [answer, why] of [
+    [
+      () => response(503, ''),
+      / could not be read \(503\), .* answered 503 \(3 attempts\)$/,
+    ],
+    [
+      () => response(429, ''),
+      / could not be read \(429\), .* the registry's rate limit \(3 attempts\)$/,
+    ],
+    [
+      () => Promise.reject(new Error('connection reset')),
+      / could not be read, .* connection reset \(3 attempts\)$/,
+    ],
+  ])
+    for (const [version, floating] of [
+      [STABLE, ['10.0', 'latest']],
+      [BETA, []],
+    ])
+      for (const tag of [version, 'latest']) {
+        const content = published(version, { floating });
+        // What the check finds before the read that fails.
+        content[`ghcr.io/ahoo-wang/wow-ops-server:${version}`] = {
+          type: INDEX,
+          text: index(`wow-ops-server ${version}`, ['linux/amd64']),
+        };
+        const oneDigest =
+          content[`ghcr.io/ahoo-wang/wow-ops-server:${version}`];
+        for (const { host, namespace } of IMAGE_REGISTRIES)
+          for (const each of [version, ...floating])
+            content[`${host}/${namespace}/wow-ops-server:${each}`] = oneDigest;
+        const { fetch, reads } = registries(content);
+        const { problems } = await checkImages(
+          releasePlan(`refs/tags/v${version}`, [`v${version}`]),
+          answering(
+            fetch,
+            `https://registry-1.docker.io/v2/ahoowang/wow-ops-server/manifests/${tag}`,
+            answer,
+          ),
+        );
+        assert.match(problems[0], /^GHCR .* has no linux\/arm64/);
+        assert.match(problems.at(-1), why);
+        assert.ok(
+          problems
+            .at(-1)
+            .startsWith(
+              `Docker Hub (registry-1.docker.io/ahoowang/wow-ops-server): wow-ops-server:${tag} `,
+            ),
+          problems.at(-1),
+        );
+        assert.ok(!reads.some(read => read.includes('wow-view-store-server')));
+      }
+});
+
+test("a version's tag without a digest is a problem, and no floating tag is compared with it", async () => {
+  const asked = new Set();
+  const { problems } = await checkImages(
+    releasePlan(`refs/tags/v${BETA}`, []),
+    {
+      manifest: async (host, repository, reference) => {
+        asked.add(reference);
+        return { status: 200, mediaType: INDEX, body: JSON.parse(index('x')) };
+      },
+    },
+  );
+  assert.equal(problems.length, IMAGES.length * IMAGE_REGISTRIES.length);
+  assert.equal(
+    problems[0],
+    `GHCR (ghcr.io/ahoo-wang/wow-ops-server): wow-ops-server:${BETA} answered 200 without a digest`,
+  );
+  assert.deepEqual([...asked], [BETA]);
+});
+
+test("a version's digest is the registry's own: one it does not name, or that is none, is a problem", async () => {
+  for (const [headers, why] of [
+    [{}, 'answered 200 without a digest'],
+    [
+      { 'docker-content-digest': 'error' },
+      'answered 200 with "error", which is no digest',
+    ],
+  ]) {
+    const image = `ghcr.io/ahoo-wang/wow-ops-server:${BETA}`;
+    const content = published(BETA);
+    const images = registries(content);
+    assert.deepEqual(
+      await checkImages(
+        releasePlan(`refs/tags/v${BETA}`, []),
+        answering(
+          images.fetch,
+          `https://ghcr.io/v2/ahoo-wang/wow-ops-server/manifests/${BETA}`,
+          () =>
+            response(200, content[image].text, {
+              'content-type': INDEX,
+              ...headers,
+            }),
+        ),
+      ).then(({ problems }) => problems),
+      [
+        `GHCR (ghcr.io/ahoo-wang/wow-ops-server): wow-ops-server:${BETA} ${why}`,
+      ],
+    );
+    // Its floating tags have nothing of that registry to be compared with.
+    assert.ok(
+      !images.reads.includes('HEAD ghcr.io/ahoo-wang/wow-ops-server latest'),
+    );
+
+    const chart = charts(BETA);
+    const { problems } = await checkChart(
+      BETA,
+      answering(
+        registries(chart).fetch,
+        `https://ghcr.io/v2/ahoo-wang/wow-service/manifests/${BETA}`,
+        () =>
+          response(200, chart[`ghcr.io/ahoo-wang/wow-service:${BETA}`].text, {
+            'content-type': MANIFEST,
+            ...headers,
+          }),
+      ),
+    );
+    assert.deepEqual(problems, [
+      `GHCR (ghcr.io/ahoo-wang/wow-service): wow-service:${BETA} ${why}`,
+    ]);
+  }
 });
 
 test("a stable latest-line release's 10.0 and latest point at it; one left behind is refused", async () => {
@@ -761,6 +970,16 @@ test('run checks only what --only names and returns every problem', async () => 
   assert.equal(problems.length, 2);
   assert.equal(logs[0], `== chart ${BETA}`);
   assert.ok(logs.some(line => line.startsWith('FAIL GHCR')));
+});
+
+test("the rc drill's checks, one of which reads IMAGES here, refuse what they must", () => {
+  const { status, stdout, stderr } = spawnSync(
+    'bash',
+    ['test/rc-drill/lib/rc-drill.test.sh'],
+    { cwd: ROOT, encoding: 'utf8', timeout: 120_000 },
+  );
+  assert.equal(status, 0, `${stdout}${stderr}`);
+  assert.match(stdout, /^PASS: artifacts_check_the_images_of_the_release$/m);
 });
 
 test('the Maven extras are what the build publishes beside the BOM', () => {

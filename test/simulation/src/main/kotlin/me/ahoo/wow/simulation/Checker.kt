@@ -33,7 +33,8 @@ data class Violation(val invariant: String, val message: String, val evidence: L
  * - **I4** A node's state cache never gives a state behind what that run of the node ([Writer]: the node and its
  *   incarnation) had been told before the take ([CacheChecks]).
  * - **I5** The answer a caller got matches the log:
- *   - a commit names the stream the log holds; a duplicate names the request's commit;
+ *   - a commit names the stream the log holds of the command, a duplicate the request's commit; either was committed
+ *     before the answer, for the request and on the aggregate the caller sent, whose invocation the history holds;
  *   - busy, not due, an injected failure, a refusal, an unchanged or a contended answer means nothing of that command
  *     committed: an execution fails only where nothing was written, and is answered unknown where the log did not tell;
  *   - a refusal, an unchanged or a contended answer is not given for a request whose commit came before the caller
@@ -95,13 +96,10 @@ object Checker {
             val own = byCommand[answer.commandId]
             val request = byRequest[answer.requestId]
             val wrong = when (val outcome = answer.outcome) {
-                is Outcome.Committed -> (own == null || own.version != outcome.version).then(
-                    "answered committed at ${outcome.version}, the log holds ${own?.version ?: "nothing"} of it",
-                )
-                is Outcome.Duplicate -> (request == null || request.version != outcome.version).then(
-                    "answered a duplicate at ${outcome.version}, the log holds ${request?.version ?: "nothing"} " +
-                        "of the request",
-                )
+                is Outcome.Committed -> misnamed(answer, outcome.version, own, "of it")
+                    ?.let { "answered committed at ${outcome.version}, $it" }
+                is Outcome.Duplicate -> misnamed(answer, outcome.version, request, "of the request")
+                    ?.let { "answered a duplicate at ${outcome.version}, $it" }
                 Outcome.Busy, Outcome.NotDue, is Outcome.Failed -> (own != null).then(
                     "answered ${outcome::class.simpleName}, and it committed at ${own?.version}",
                 )
@@ -113,6 +111,25 @@ object Checker {
                 "${answer.commandId} (${answer.requestId}) $wrong",
                 listOfNotNull(invokes[answer.commandId], request, own, decisions[answer.commandId], answer).distinct(),
             )
+        }
+
+        /**
+         * Why [answer] does not tell of [commit], the one the log holds [of] what it names, at [version]; null when it
+         * does. The history holds the commits after the answer as well, which no answer can tell of.
+         */
+        private fun misnamed(answer: Answer, version: Int, commit: Commit?, of: String): String? {
+            val sent = invokes[answer.commandId]
+            return when {
+                commit?.version != version -> "the log holds ${commit?.version ?: "nothing"} $of"
+                commit.step >= answer.step ->
+                    "which the log committed at step ${commit.step}, after the answer at step ${answer.step}"
+                commit.requestId != answer.requestId -> "which the log holds of the request ${commit.requestId}"
+                sent == null -> "without a recorded invocation"
+                sent.requestId != answer.requestId -> "though its caller sent the request ${sent.requestId}"
+                sent.aggregate != commit.aggregate ->
+                    "which the log holds of ${commit.aggregate}, though its caller sent it to ${sent.aggregate}"
+                else -> null
+            }
         }
 
         /** What is wrong with [outcome], an answer that says nothing of the command committed; null when nothing. */

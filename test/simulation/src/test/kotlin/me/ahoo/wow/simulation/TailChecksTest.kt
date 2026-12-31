@@ -91,4 +91,52 @@ class TailChecksTest {
         commit(1, 1)
         messages().assert().isEmpty()
     }
+
+    @Test
+    fun `a delivery before its commit breaks I3`() {
+        val open = open(after = 0, start = TailStart.BEGINNING)
+        val delivered = delivered(1, 1)
+        val commit = commit(1, 1)
+        val violation = TailChecks.check(history.all).single()
+        violation.invariant.assert().isEqualTo("I3")
+        violation.message.assert()
+            .isEqualTo("tail 1 (BEGINNING, after 0) delivered 1 at step 1, before its commit at step 2")
+        violation.evidence.assert().containsExactly(open, commit, delivered)
+    }
+
+    @Test
+    fun `a delivery before its tail opened breaks I3`() {
+        commit(1, 1)
+        delivered(1, 1)
+        open(after = 0, start = TailStart.BEGINNING)
+        commit(2, 2)
+        delivered(2, 2)
+        messages().assert().containsExactly(
+            "tail 1 (BEGINNING, after 0) delivered 1 at step 1, before the tail opened at step 2",
+        )
+    }
+
+    @Test
+    fun `a delivery of the entry at a tail's start, or of one before it, breaks I3`() {
+        commit(1, 1)
+        commit(2, 2)
+        open(after = 2, start = TailStart.CHECKPOINT)
+        delivered(1, 1)
+        delivered(2, 2)
+        commit(3, 3)
+        delivered(3, 3)
+        messages().assert().containsExactly(
+            "tail 1 (CHECKPOINT, after 2) delivered 1 at step 3, at or before its start",
+            "tail 1 (CHECKPOINT, after 2) delivered 2 at step 4, at or before its start",
+        )
+    }
+
+    @Test
+    fun `a delivery strictly after the cursor and after its commit is sound`() {
+        commit(1, 1)
+        open(after = 1, start = TailStart.CHECKPOINT)
+        commit(2, 2)
+        delivered(2, 2)
+        messages().assert().isEmpty()
+    }
 }
