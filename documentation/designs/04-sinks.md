@@ -27,6 +27,14 @@ Sink 是内置订阅，只管写；写成才推检查点，重写按 `ref@versio
 - 守住：`PublishedSinksTest` `TopicVersionGapTest`
 - 来历：D482、D491、#6786
 
+### 能证明遮罩什么都不改的，不解析就写出
+
+`CodecConformance` 拿模式比对序列化器，经 `CodecConformingMasks` 答某个类写出的 JSON 是否一定不被遮罩改动。`SharedStates` 记着来源：只有本节点编解码器写的状态、本节点提交或刚升级的事件走这条路，导入的与从日志读回的照常解析、遮罩。快路径的门槛：删掉后每次操作的分配或 CPU 多出 5% 以上才留。
+
+- 没取：每条都解析再遮罩。连同 [`LogJsonScanner`](03-stores.md) 等快路径一起删，GCP C3D 上 `component-pg@100k` 分配多 9.3%～27.0%，`e1-pg-uniform@100k` CPU 多 9.1%、分配多 5.9%，`e3-pg@100k` 分配多 9.4%（`bench.yml` 52888211894）
+- 守住：`CodecConformanceTest` `SinkMaskFastPathTest`
+- 来历：#7827、#10570
+
 ### 写到的地方比日志活得久：它自己写明最后来自哪次提交
 
 日志回滚后，状态视图缓存仍答丢失历史并拒新提交。每分区存最后提交标记：先于状态写、不退回、不过期、同前缀。启动前核对日志（`MarkingSink`），缺失拒启；读不到不挡启动，断连逐分区轮询；查出丢失单记错误并停该分区。

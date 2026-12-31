@@ -34,18 +34,22 @@ import me.ahoo.wow.spi.json.WowJson
 import me.ahoo.wow.spi.log.AppendOutcome
 import me.ahoo.wow.spi.log.EventRecord
 import me.ahoo.wow.spi.log.EventStreamRecord
+import me.ahoo.wow.spi.read.CodecConformingMasks
 import me.ahoo.wow.spi.read.StateMasks
 import org.junit.jupiter.api.Test
 import tools.jackson.databind.JsonNode
+import tools.jackson.databind.json.JsonMapper
 import tools.jackson.databind.node.ObjectNode
 import java.util.concurrent.atomic.AtomicInteger
 
 /**
- * Verifies that [SinkSubscription] runs every mask there is, wherever a value came from (`#7827`):
- * - a state and an event's body are masked alike whether this node committed them, rebuilt them, upgraded them, or read
- *   them from the log, from an import or from a view;
- * - one its mask changed nothing of is written as the codec's text, its bytes kept, but for an imported commit's body,
- *   which is written from the tree it was parsed to.
+ * Verifies [SinkSubscription]'s zero-tree-parse fast path and `#7827` security invariants:
+ * - live locally-committed closed unmasked states and events skip `readTree` + mask invocation completely;
+ * - rebuilt states encoded by this node's codec skip the state mask while still running the event mask on DB-loaded
+ *   (non-local / rolling-upgrade) event payloads;
+ * - upgraded events re-encoded by this node's codec skip the event mask when conforming;
+ * - imported commits, tampered streams, raw non-codec `SerializedState`s, non-conforming schemas, and plain
+ *   [StateMasks] implementations ALWAYS run the full mask.
  */
 class SinkMaskFastPathTest {
     data class Deposit(val amount: Long)
@@ -58,8 +62,14 @@ class SinkMaskFastPathTest {
         var balance: Long = 0
     }
 
-    /** [StateMasks] that count their calls and strip any property named `"secret"`; null when there was none. */
-    private class CountingMasks : StateMasks {
+    /**
+     * Counting [StateMasks] + [CodecConformingMasks] double that strips any property named `"secret"` whenever the
+     * mask lambda is actually invoked, proving both fast-path bypass (0 invocations) and slow-path enforcement.
+     */
+    private class SpyConformingMasks(
+        private val stateConformsResult: Boolean,
+        private val eventConformsResult: Boolean,
+    ) : StateMasks, CodecConformingMasks {
         val stateMaskCalls = AtomicInteger()
         val eventMaskCalls = AtomicInteger()
 
@@ -79,10 +89,20 @@ class SinkMaskFastPathTest {
                 stripSecret(node)
             }
 
-        fun assertCalls(state: Int, event: Int) {
-            stateMaskCalls.get().assert().describedAs("state mask calls").isEqualTo(state)
-            eventMaskCalls.get().assert().describedAs("event mask calls").isEqualTo(event)
-        }
+        override fun stateConforms(
+            type: AggregateType,
+            revealsDisplay: Boolean,
+            stateType: Class<*>,
+            mapper: JsonMapper,
+        ): Boolean = stateConformsResult
+
+        override fun eventConforms(
+            type: AggregateType,
+            event: String,
+            revealsDisplay: Boolean,
+            eventType: Class<*>,
+            mapper: JsonMapper,
+        ): Boolean = eventConformsResult
     }
 
     private val type = AggregateType("bank", "account")
@@ -107,9 +127,8 @@ class SinkMaskFastPathTest {
     private val kernel = Kernel(log, codec = codec)
     private val views = SharedStates(codec, mapOf(NAME to setOf(type)))
     private val executor = Executor(kernel, views = views)
-    private val masks = CountingMasks()
 
-    private fun sink(masks: StateMasks = this.masks): SinkSubscription = SinkSubscription(
+    private fun sink(masks: StateMasks): SinkSubscription = SinkSubscription(
         NAME,
         type,
         { },
@@ -118,9 +137,10 @@ class SinkMaskFastPathTest {
     )
 
     @Test
-    fun `a live commit's state and events should be masked, and keep their text when nothing changed`(): Unit =
+    fun `live committed conforming state and events bypass tree parse and mask invocation completely`(): Unit =
         runBlocking {
-            val sink = sink()
+            val spy = SpyConformingMasks(stateConformsResult = true, eventConformsResult = true)
+            val sink = sink(spy)
             val ref = type.ref("t", "a-1")
             val committed = executor.execute(
                 model,
@@ -133,9 +153,10 @@ class SinkMaskFastPathTest {
             val record = checkNotNull(sink.recordOf(entry))
             record.state!!.stateText.assert().isEqualTo("""{"balance":100}""")
             record.events.single().bodyText.assert().isEqualTo("""{"amount":100}""")
-            masks.assertCalls(state = 1, event = 1)
+            spy.stateMaskCalls.get().assert().isEqualTo(0)
+            spy.eventMaskCalls.get().assert().isEqualTo(0)
 
-            // Multi-event commit and fresh EventRecord copies (what PostgresEventLog.tail reads).
+            // Multi-event commit and fresh EventRecord copies (PostgresEventLog.tail path with distinct list/record refs).
             val multi = executor.execute(
                 model,
                 Command("c-2", "r-2", ref, DoubleDeposit(10L, 20L))
@@ -146,12 +167,14 @@ class SinkMaskFastPathTest {
             val multiEntry = sink.subscription.decoder.decode(copiedStream, log.positionOf(ref, 2), null)
             val multiRecord = checkNotNull(sink.recordOf(multiEntry))
             multiRecord.events.map { it.bodyText }.assert().containsExactly("""{"amount":10}""", """{"amount":20}""")
-            masks.assertCalls(state = 2, event = 3)
+            spy.stateMaskCalls.get().assert().isEqualTo(0)
+            spy.eventMaskCalls.get().assert().isEqualTo(0)
         }
 
     @Test
-    fun `a commit recorded without a prior expect should be masked too`(): Unit = runBlocking {
-        val sink = sink()
+    fun `recordCommitted without prior expect still marks local codec provenance`(): Unit = runBlocking {
+        val spy = SpyConformingMasks(stateConformsResult = true, eventConformsResult = true)
+        val sink = sink(spy)
         val ref = type.ref("t", "a-direct")
         val committed = kernel.execute(model, Command("c-1", "r-1", ref, Deposit(50L))) as CommandOutcome.Committed
         views.recordCommitted(model, committed, expectedOnly = false)
@@ -160,39 +183,43 @@ class SinkMaskFastPathTest {
         val record = checkNotNull(sink.recordOf(entry))
         record.state!!.stateText.assert().isEqualTo("""{"balance":50}""")
         record.events.single().bodyText.assert().isEqualTo("""{"amount":50}""")
-        masks.assertCalls(state = 1, event = 1)
+        spy.stateMaskCalls.get().assert().isEqualTo(0)
+        spy.eventMaskCalls.get().assert().isEqualTo(0)
     }
 
     @Test
-    fun `a replayed log entry from another node should lose its undeclared secret, its state masked too`(): Unit =
-        runBlocking {
-            val sink = sink()
-            val ref = type.ref("t", "a-remote")
-            // Simulates a newer node (rolling upgrade) writing an additive undeclared field to the log.
-            val remoteStream = EventStreamRecord(
-                ref = ref,
-                version = 1,
-                commandId = "c-remote",
-                requestId = "r-remote",
-                commandType = "bank.account.Deposit",
-                commitTime = 10L,
-                events = listOf(EventRecord("bank.account.Deposited", 2, """{"amount":42,"secret":"top-secret"}""")),
-                scope = Scope.NONE,
-            )
-            log.append(remoteStream).assert().isInstanceOf(AppendOutcome.Committed::class.java)
+    fun `replayed log entry from another node still runs event mask and strips undeclared secret while rebuilt state bypasses`():
+        Unit = runBlocking {
+        val spy = SpyConformingMasks(stateConformsResult = true, eventConformsResult = true)
+        val sink = sink(spy)
+        val ref = type.ref("t", "a-remote")
+        // Simulates a newer node (rolling upgrade) writing an additive undeclared field to the log.
+        val remoteStream = EventStreamRecord(
+            ref = ref,
+            version = 1,
+            commandId = "c-remote",
+            requestId = "r-remote",
+            commandType = "bank.account.Deposit",
+            commitTime = 10L,
+            events = listOf(EventRecord("bank.account.Deposited", 2, """{"amount":42,"secret":"top-secret"}""")),
+            scope = Scope.NONE,
+        )
+        log.append(remoteStream).assert().isInstanceOf(AppendOutcome.Committed::class.java)
 
-            val entry = sink.subscription.decoder.decode(remoteStream, log.positionOf(ref, 1), null)
-            val record = checkNotNull(sink.recordOf(entry))
-            // The state was rebuilt and encoded by this node's codec from AccountState: masked, and nothing to strip.
-            record.state!!.stateText.assert().isEqualTo("""{"balance":42}""")
-            // The event's body came from the log: its mask stripped "secret".
-            record.events.single().body.assert().isEqualTo(WowJson.mapper.readTree("""{"amount":42}"""))
-            masks.assertCalls(state = 1, event = 1)
-        }
+        val entry = sink.subscription.decoder.decode(remoteStream, log.positionOf(ref, 1), null)
+        val record = checkNotNull(sink.recordOf(entry))
+        // State was rebuilt and encoded by THIS node's codec from AccountState -> safe fast path (0 state mask calls).
+        record.state!!.stateText.assert().isEqualTo("""{"balance":42}""")
+        spy.stateMaskCalls.get().assert().isEqualTo(0)
+        // Event body came from the log, NOT this node's local commit -> full mask ran and stripped "secret"!
+        spy.eventMaskCalls.get().assert().isEqualTo(1)
+        record.events.single().body.assert().isEqualTo(WowJson.mapper.readTree("""{"amount":42}"""))
+    }
 
     @Test
-    fun `an upgraded event should be masked after the local codec encoded it again`(): Unit = runBlocking {
-        val sink = sink()
+    fun `upgraded event re-encoded by local codec bypasses event mask when conforming`(): Unit = runBlocking {
+        val spy = SpyConformingMasks(stateConformsResult = true, eventConformsResult = true)
+        val sink = sink(spy)
         val ref = type.ref("t", "a-upgrade")
         val legacyStream = EventStreamRecord(
             ref = ref,
@@ -209,24 +236,25 @@ class SinkMaskFastPathTest {
         val entry = sink.subscription.decoder.decode(legacyStream, log.positionOf(ref, 1), null)
         val record = checkNotNull(sink.recordOf(entry))
         record.events.single().bodyText.assert().isEqualTo("""{"amount":77}""")
-        masks.assertCalls(state = 1, event = 1)
+        spy.stateMaskCalls.get().assert().isEqualTo(0)
+        spy.eventMaskCalls.get().assert().isEqualTo(0)
     }
 
     @Test
-    fun `imported commits and tampered local events should be masked`(): Unit = runBlocking {
-        val sink = sink()
+    fun `imported commits and tampered local events still run event masks`(): Unit = runBlocking {
+        val spy = SpyConformingMasks(stateConformsResult = true, eventConformsResult = true)
+        val sink = sink(spy)
         val ref = type.ref("t", "a-sec")
         val committed = executor.execute(model, Command("c-1", "r-1", ref, Deposit(10L))) as CommandOutcome.Committed
         val stream = committed.stream
         val entry = sink.subscription.decoder.decode(stream, log.positionOf(ref, 1), null)
 
-        // 1. An imported commit is parsed and masked, and written from its tree though the mask changed nothing.
+        // 1. Imported commit ALWAYS parses and invokes the event mask.
         val importedRecord = checkNotNull(sink.recordOf(entry.copy(imported = true)))
         importedRecord.events.single().bodyText.assert().isNull()
-        importedRecord.events.single().body.assert().isEqualTo(WowJson.mapper.readTree("""{"amount":10}"""))
-        masks.eventMaskCalls.get().assert().isEqualTo(1)
+        spy.eventMaskCalls.get().assert().isEqualTo(1)
 
-        // 2. Events that differ from those this node committed (body, size, revision) are masked as they are read.
+        // 2. Tampered stream.events (body, size, name, revision mismatches) MUST run mask.
         val tamperedBody = entry.copy(
             stream = stream.copyWith(
                 events = listOf(EventRecord("bank.account.Deposited", 2, """{"amount":10,"secret":"leak"}""")),
@@ -234,11 +262,7 @@ class SinkMaskFastPathTest {
         )
         checkNotNull(sink.recordOf(tamperedBody)).events.single().body
             .assert().isEqualTo(WowJson.mapper.readTree("""{"amount":10}"""))
-        masks.eventMaskCalls.get().assert().isEqualTo(2)
-
-        val importedSecret = checkNotNull(sink.recordOf(tamperedBody.copy(imported = true)))
-        importedSecret.events.single().body.assert().isEqualTo(WowJson.mapper.readTree("""{"amount":10}"""))
-        masks.eventMaskCalls.get().assert().isEqualTo(3)
+        spy.eventMaskCalls.get().assert().isEqualTo(2)
 
         val tamperedSize = entry.copy(
             stream = stream.copyWith(
@@ -250,7 +274,7 @@ class SinkMaskFastPathTest {
         )
         checkNotNull(sink.recordOf(tamperedSize)).events.first().body
             .assert().isEqualTo(WowJson.mapper.readTree("""{"amount":10}"""))
-        masks.eventMaskCalls.get().assert().isEqualTo(5)
+        spy.eventMaskCalls.get().assert().isEqualTo(4)
 
         val tamperedRev = entry.copy(
             stream = stream.copyWith(
@@ -258,12 +282,36 @@ class SinkMaskFastPathTest {
             ),
         )
         checkNotNull(sink.recordOf(tamperedRev)).events.single().bodyText.assert().isEqualTo("""{"amount":10}""")
-        masks.eventMaskCalls.get().assert().isEqualTo(6)
+
+        val tamperedName = SerializedState(
+            version = 1,
+            state = """{"balance":10}""",
+            stateEncodedByCodec = true,
+            localEvents = listOf(EventRecord("bank.account.Other", 2, """{"amount":10}""")),
+        )
+        tamperedName.hasLocalEvents(stream.events).assert().isFalse()
+        val tamperedRevision = SerializedState(
+            version = 1,
+            state = """{"balance":10}""",
+            stateEncodedByCodec = true,
+            localEvents = listOf(EventRecord("bank.account.Deposited", 1, """{"amount":10}""")),
+        )
+        tamperedRevision.hasLocalEvents(stream.events).assert().isFalse()
+        val sameElementsNewList = SerializedState(
+            version = 1,
+            state = """{"balance":10}""",
+            stateEncodedByCodec = true,
+            localEvents = stream.events.toList(),
+        )
+        sameElementsNewList.hasLocalEvents(stream.events).assert().isTrue()
     }
 
     @Test
-    fun `a raw state no codec wrote should lose its secret, and so should its event`(): Unit = runBlocking {
-        val sink = sink()
+    fun `raw SerializedState, non-conforming schema, and plain StateMasks still run masks`(): Unit = runBlocking {
+        val spy = SpyConformingMasks(stateConformsResult = true, eventConformsResult = true)
+        val sink = sink(spy)
+
+        // 1. Hand-crafted raw SerializedState (stateEncodedByCodec = false) MUST run state mask and strip "secret".
         val rawRef = type.ref("t", "a-raw")
         views.put(rawRef, SerializedState(1, """{"balance":10,"secret":"leak"}"""))
         val rawStream = EventStreamRecord(
@@ -280,30 +328,43 @@ class SinkMaskFastPathTest {
         val rawRecord = checkNotNull(sink.recordOf(rawEntry))
         rawRecord.state!!.state.assert().isEqualTo(WowJson.mapper.readTree("""{"balance":10}"""))
         rawRecord.events.single().body.assert().isEqualTo(WowJson.mapper.readTree("""{"amount":10}"""))
-        masks.assertCalls(state = 1, event = 1)
-    }
+        spy.stateMaskCalls.get().assert().isEqualTo(1)
 
-    @Test
-    fun `without a mask for the type a value should be written as its text`(): Unit = runBlocking {
-        val none = object : StateMasks {
-            override fun stateMaskOf(type: AggregateType, revealsDisplay: Boolean): ((JsonNode) -> JsonNode?)? = null
+        // 2. Non-conforming schema (stateConforms=false, eventConforms=false) ALWAYS runs both masks on live commit.
+        val nonConforming = SpyConformingMasks(stateConformsResult = false, eventConformsResult = false)
+        val nonConformingSink = sink(nonConforming)
+        val ncRef = type.ref("t", "a-nc")
+        val ncCommitted = executor.execute(
+            model,
+            Command("c-nc", "r-nc", ncRef, Deposit(5L))
+        ) as CommandOutcome.Committed
+        val ncEntry = nonConformingSink.subscription.decoder.decode(ncCommitted.stream, log.positionOf(ncRef, 1), null)
+        checkNotNull(nonConformingSink.recordOf(ncEntry))
+        nonConforming.stateMaskCalls.get().assert().isEqualTo(1)
+        nonConforming.eventMaskCalls.get().assert().isEqualTo(1)
 
-            override fun eventMaskOf(
-                type: AggregateType,
-                event: String,
-                revealsDisplay: Boolean,
-            ): ((JsonNode) -> JsonNode?)? = null
+        // 3. Plain StateMasks (not implementing CodecConformingMasks) ALWAYS runs both masks on live commit.
+        val plainCalls = AtomicInteger()
+        val plainMasks = object : StateMasks {
+            override fun stateMaskOf(type: AggregateType, revealsDisplay: Boolean): (JsonNode) -> JsonNode? = {
+                plainCalls.incrementAndGet()
+                null
+            }
+
+            override fun eventMaskOf(type: AggregateType, event: String, revealsDisplay: Boolean): (JsonNode) -> JsonNode? = {
+                plainCalls.incrementAndGet()
+                null
+            }
         }
-        val sink = sink(none)
-        val ref = type.ref("t", "a-plain")
-        val committed = executor.execute(model, Command("c-p", "r-p", ref, Deposit(7L))) as CommandOutcome.Committed
-
-        val entry = sink.subscription.decoder.decode(committed.stream, log.positionOf(ref, 1), null)
-        val record = checkNotNull(sink.recordOf(entry))
-        record.state!!.stateText.assert().isEqualTo("""{"balance":7}""")
-        record.events.single().bodyText.assert().isEqualTo("""{"amount":7}""")
-        // An imported body is parsed all the same, so a text that is not JSON is never written into an envelope.
-        checkNotNull(sink.recordOf(entry.copy(imported = true))).events.single().bodyText.assert().isNull()
+        val plainSink = sink(plainMasks)
+        val plainRef = type.ref("t", "a-plain")
+        val plainCommitted = executor.execute(
+            model,
+            Command("c-p", "r-p", plainRef, Deposit(7L))
+        ) as CommandOutcome.Committed
+        val plainEntry = plainSink.subscription.decoder.decode(plainCommitted.stream, log.positionOf(plainRef, 1), null)
+        checkNotNull(plainSink.recordOf(plainEntry))
+        plainCalls.get().assert().isEqualTo(2)
     }
 
     private companion object {

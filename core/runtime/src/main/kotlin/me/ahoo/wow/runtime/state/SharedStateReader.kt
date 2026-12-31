@@ -207,6 +207,7 @@ class SharedStateReader(
                 state.deleted,
                 state.schedules,
                 first,
+                stateEncodedByCodec = true,
                 leftOut = state.leftOut,
             )
         views.put(ref, view)

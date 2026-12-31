@@ -14,8 +14,10 @@
 package me.ahoo.wow.runtime.sink
 
 import me.ahoo.wow.api.aggregate.AggregateType
+import me.ahoo.wow.spi.read.CodecConformingMasks
 import me.ahoo.wow.spi.read.StateMasks
 import tools.jackson.databind.JsonNode
+import tools.jackson.databind.json.JsonMapper
 import java.util.Optional
 import java.util.concurrent.ConcurrentHashMap
 
@@ -41,4 +43,17 @@ internal class RecordMasks(
     fun event(name: String): ((JsonNode) -> JsonNode?)? =
         (events[name] ?: events.computeIfAbsent(name) { Optional.ofNullable(masks.eventMaskOf(type, it, revealsDisplay)) })
             .orElse(null)
+
+    /**
+     * Whether [state] is proven statically to change nothing of any JSON serialized by [mapper] from [stateType].
+     */
+    fun stateConforms(stateType: Class<*>, mapper: JsonMapper): Boolean =
+        (masks as? CodecConformingMasks)?.stateConforms(type, revealsDisplay, stateType, mapper) == true
+
+    /**
+     * Whether [event] for [name] is proven statically to change nothing of any JSON serialized by [mapper] from
+     * [eventType].
+     */
+    fun eventConforms(name: String, eventType: Class<*>, mapper: JsonMapper): Boolean =
+        (masks as? CodecConformingMasks)?.eventConforms(type, name, revealsDisplay, eventType, mapper) == true
 }

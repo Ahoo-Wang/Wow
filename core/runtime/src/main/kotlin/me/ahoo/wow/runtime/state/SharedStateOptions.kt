@@ -17,7 +17,9 @@ import me.ahoo.wow.api.aggregate.Scope
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.api.annotation.Poko
 import me.ahoo.wow.api.schedule.ScheduleRule
+import me.ahoo.wow.kernel.EventCodec
 import me.ahoo.wow.kernel.FirstCommit
+import me.ahoo.wow.spi.log.EventRecord
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.minutes
 
@@ -39,11 +41,31 @@ class SerializedState(
     val schedules: Map<String, ScheduleRule> = emptyMap(),
     /** What the aggregate's first stream recorded, when the kernel knew it. */
     val first: FirstCommit? = null,
+    /** Whether [state] was produced in-process by this node's [EventCodec] for the model's current state class. */
+    internal val stateEncodedByCodec: Boolean = false,
+    /** The event records committed locally by this node for this version, when this view came from its executor. */
+    private val localEvents: List<EventRecord>? = null,
     /** The fields of its events [state] was computed without ([me.ahoo.wow.kernel.CachedState.leftOut]). */
     val leftOut: Set<String> = emptySet(),
 ) {
     init {
         require(version >= 1) { "A committed state has a version from 1." }
+    }
+
+    /** Whether [events] matches the exact event records this node's [EventCodec] encoded and committed locally. */
+    internal fun hasLocalEvents(events: List<EventRecord>): Boolean {
+        val local = localEvents ?: return false
+        if (local === events) return true
+        if (local.size != events.size) return false
+        for (i in local.indices) {
+            val a = local[i]
+            val b = events[i]
+            if (a === b) continue
+            if (a.revision != b.revision || a.name != b.name || a.body != b.body) {
+                return false
+            }
+        }
+        return true
     }
 
     override fun toString(): String = "SerializedState(version=$version)"

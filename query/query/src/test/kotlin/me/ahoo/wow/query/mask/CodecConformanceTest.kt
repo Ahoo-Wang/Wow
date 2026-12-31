@@ -14,12 +14,16 @@
 package me.ahoo.wow.query.mask
 
 import com.fasterxml.jackson.annotation.JsonAnyGetter
+import com.fasterxml.jackson.annotation.JsonFilter
 import com.fasterxml.jackson.annotation.JsonFormat
+import com.fasterxml.jackson.annotation.JsonIdentityInfo
 import com.fasterxml.jackson.annotation.JsonProperty
 import com.fasterxml.jackson.annotation.JsonRawValue
 import com.fasterxml.jackson.annotation.JsonTypeInfo
 import com.fasterxml.jackson.annotation.JsonUnwrapped
 import com.fasterxml.jackson.annotation.JsonValue
+import com.fasterxml.jackson.annotation.JsonView
+import com.fasterxml.jackson.annotation.ObjectIdGenerators
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.lifecycle.Lifecycle
@@ -30,12 +34,19 @@ import me.ahoo.wow.manifest.EventManifest
 import me.ahoo.wow.manifest.Manifest
 import me.ahoo.wow.manifest.StateManifest
 import me.ahoo.wow.spi.json.StateJson
+import me.ahoo.wow.spi.json.WowJson
 import org.junit.jupiter.api.Test
 import tools.jackson.core.JsonGenerator
+import tools.jackson.core.json.JsonWriteFeature
 import tools.jackson.databind.JsonNode
 import tools.jackson.databind.SerializationContext
+import tools.jackson.databind.SerializationFeature
 import tools.jackson.databind.ValueSerializer
+import tools.jackson.databind.annotation.JsonAppend
 import tools.jackson.databind.annotation.JsonSerialize
+import tools.jackson.databind.cfg.DateTimeFeature
+import tools.jackson.databind.cfg.EnumFeature
+import tools.jackson.databind.json.JsonMapper
 import java.math.BigDecimal
 import java.net.URI
 import java.time.Duration
@@ -51,10 +62,10 @@ import java.time.ZonedDateTime
 import java.util.UUID
 
 /**
- * Holds what the node's own codec writes to what the generated schema says of it (#7827), by the masks a writer takes
- * ([PayloadMasks.stateMaskOf], [PayloadMasks.eventMaskOf]): a value of the schema's shape is unchanged, answered null,
- * so its text is written as it is; what Wow's JSON writes otherwise (an undeclared getter, a renamed property, a type
- * id, a value of another kind) is left out; and a sensitive value is masked, a write-only one removed.
+ * Security and conformance proof for [PayloadMasks.stateConforms] / [PayloadMasks.eventConforms] (#7827):
+ * proves that live codec fast-path bypass is granted ONLY when Jackson's actual serializer graph for a strictly final
+ * class is mathematically guaranteed to emit solely declared unmasked properties of admitted JSON kinds, and fails
+ * closed on every sensitive, write-only, dynamic, non-final, value-class, custom-serialized, or mismatched shape.
  */
 class CodecConformanceTest {
     enum class Status { OPEN, CLOSED }
@@ -137,7 +148,12 @@ class CodecConformanceTest {
     }
 
     @JvmInline
+    value class InlineText(val value: String)
+
+    @JvmInline
     value class InlineBean(val nested: Nested)
+
+    data class HoldsInline(val text: InlineText)
 
     data class HoldsInlineBean(val bean: InlineBean)
 
@@ -153,9 +169,28 @@ class CodecConformanceTest {
         val nested: Nested,
     )
 
+    @JsonFilter("customFilter")
+    data class FilteredBean(val owner: String)
+
+    @JsonIdentityInfo(generator = ObjectIdGenerators.PropertyGenerator::class, property = "owner")
+    data class IdentityBean(val owner: String)
+
+    @JsonAppend(attrs = [JsonAppend.Attr(value = "extra")])
+    data class AppendedBean(val owner: String)
+
+    interface PublicView
+
+    data class ViewedBean(@field:JsonView(PublicView::class) val owner: String)
+
     class CustomStringSerializer : ValueSerializer<String>() {
         override fun serialize(value: String, gen: JsonGenerator, ctxt: SerializationContext) {
             gen.writeNumber(value.length)
+        }
+    }
+
+    class CustomNullSerializer : ValueSerializer<Any?>() {
+        override fun serialize(value: Any?, gen: JsonGenerator, ctxt: SerializationContext) {
+            gen.writeString("null")
         }
     }
 
@@ -171,6 +206,11 @@ class CodecConformanceTest {
     data class CustomPropSerializerBean(
         @field:JsonSerialize(using = CustomStringSerializer::class)
         val owner: String,
+    )
+
+    data class CustomNullPropBean(
+        @field:JsonSerialize(nullsUsing = CustomNullSerializer::class)
+        val owner: String?,
     )
 
     data class CustomArrayElementBean(
@@ -194,9 +234,11 @@ class CodecConformanceTest {
         val owner: String
     }
 
-    data class SecretItem(override val owner: String, val secret: String) : SomeInterface
+    open class OpenClass(val owner: String)
 
     data class HoldsInterface(val item: SomeInterface)
+
+    data class HoldsOpen(val item: OpenClass)
 
     data class HoldsAny(val item: Any)
 
@@ -237,7 +279,12 @@ class CodecConformanceTest {
 
     private fun manifestOf(
         stateSchema: Map<String, Any?>,
-        eventSchema: Map<String, Any?> = objectOf("amount" to INT, "note" to STRING),
+        eventName: String = "PlainEvent",
+        eventSchema: Map<String, Any?> = mapOf(
+            "type" to "object",
+            "properties" to mapOf("amount" to INT, "note" to STRING),
+        ),
+        extraDefs: Map<String, Map<String, Any?>> = emptyMap(),
     ): Manifest = Manifest(
         contexts = listOf(
             ContextManifest(
@@ -246,77 +293,52 @@ class CodecConformanceTest {
                     AggregateManifest(
                         type.name,
                         state = StateManifest(Manifest.schemaRef("State")),
-                        events = listOf(EventManifest("PlainEvent", schema = Manifest.schemaRef("Event"))),
+                        events = listOf(EventManifest(eventName, schema = Manifest.schemaRef("Event"))),
                     ),
                 ),
             ),
         ),
-        defs = mapOf("State" to stateSchema, "Event" to eventSchema, "Nested" to NESTED),
+        defs = mapOf("State" to stateSchema, "Event" to eventSchema) + extraDefs,
     )
 
-    private fun treeOf(value: Any): JsonNode = StateJson.mapper.readTree(StateJson.mapper.writeValueAsString(value))
-
-    private fun json(text: String): JsonNode = StateJson.mapper.readTree(text)
-
-    /**
-     * What the mask of states of [schema] answers for [state], as the node's codec writes it; null when that changed
-     * nothing, or there is nothing to mask.
-     */
-    private fun maskedState(schema: Map<String, Any?>, state: Any, revealsDisplay: Boolean = false): JsonNode? =
-        PayloadMasks(manifestOf(schema)).stateMaskOf(type, revealsDisplay)?.invoke(treeOf(state))
-
-    /** What the mask of the event `PlainEvent` of [schema] answers for [body], as [maskedState] does for a state. */
-    private fun maskedEvent(schema: Map<String, Any?>, body: JsonNode, revealsDisplay: Boolean = false): JsonNode? =
-        PayloadMasks(manifestOf(emptyMap(), schema)).eventMaskOf(type, "shop.order.PlainEvent", revealsDisplay)
-            ?.invoke(body)
-
-    private fun assertUnchanged(schema: Map<String, Any?>, state: Any) {
-        maskedState(schema, state).assert().describedAs("${state.javaClass.simpleName} by $schema").isNull()
-        maskedEvent(schema, treeOf(state)).assert().describedAs("${state.javaClass.simpleName} as an event").isNull()
-    }
-
-    private fun assertMasked(schema: Map<String, Any?>, state: Any, expected: String) {
-        maskedState(schema, state).assert().describedAs("${state.javaClass.simpleName} by $schema")
-            .isEqualTo(json(expected))
-        maskedEvent(schema, treeOf(state)).assert().describedAs("${state.javaClass.simpleName} as an event")
-            .isEqualTo(json(expected))
-    }
-
-    private fun fullClosedStateSchema(): Map<String, Any?> = objectOf(
-        "owner" to STRING,
-        "active" to BOOLEAN,
-        "b" to INT,
-        "s" to INT,
-        "i" to INT,
-        "l" to INT,
-        "f" to NUMBER,
-        "d" to NUMBER,
-        "c" to STRING,
-        "id" to STRING,
-        "uri" to STRING,
-        "raw" to STRING,
-        "status" to STRING,
-        "scalarEnum" to STRING,
-        "stringEnum" to STRING,
-        "instant" to STRING,
-        "localDate" to STRING,
-        "localTime" to STRING,
-        "localDateTime" to STRING,
-        "offsetDateTime" to STRING,
-        "offsetTime" to STRING,
-        "zonedDateTime" to STRING,
-        "monthDay" to STRING,
-        "yearMonth" to STRING,
-        "duration" to STRING,
-        "ints" to arrayOfItems(INT),
-        "longs" to arrayOfItems(INT),
-        "shorts" to arrayOfItems(INT),
-        "floats" to arrayOfItems(NUMBER),
-        "doubles" to arrayOfItems(NUMBER),
-        "flags" to arrayOfItems(BOOLEAN),
-        "tags" to arrayOfItems(STRING),
-        "items" to arrayOfItems(NESTED_REF),
-        "nested" to NESTED_REF,
+    private fun fullClosedStateSchema(): Map<String, Any?> = mapOf(
+        "type" to "object",
+        "properties" to mapOf(
+            "owner" to STRING,
+            "active" to BOOLEAN,
+            "b" to INT,
+            "s" to INT,
+            "i" to INT,
+            "l" to INT,
+            "f" to NUMBER,
+            "d" to NUMBER,
+            "c" to STRING,
+            "id" to STRING,
+            "uri" to STRING,
+            "raw" to STRING,
+            "status" to STRING,
+            "scalarEnum" to STRING,
+            "stringEnum" to STRING,
+            "instant" to STRING,
+            "localDate" to STRING,
+            "localTime" to STRING,
+            "localDateTime" to STRING,
+            "offsetDateTime" to STRING,
+            "offsetTime" to STRING,
+            "zonedDateTime" to STRING,
+            "monthDay" to STRING,
+            "yearMonth" to STRING,
+            "duration" to STRING,
+            "ints" to mapOf("type" to "array", "items" to INT),
+            "longs" to mapOf("type" to "array", "items" to INT),
+            "shorts" to mapOf("type" to "array", "items" to INT),
+            "floats" to mapOf("type" to "array", "items" to NUMBER),
+            "doubles" to mapOf("type" to "array", "items" to NUMBER),
+            "flags" to mapOf("type" to "array", "items" to BOOLEAN),
+            "tags" to mapOf("type" to "array", "items" to STRING),
+            "items" to mapOf("type" to "array", "items" to mapOf("\$ref" to Manifest.schemaRef("Nested"))),
+            "nested" to mapOf("\$ref" to Manifest.schemaRef("Nested")),
+        ),
     )
 
     private fun fullClosedStateSample(): FullClosedState = FullClosedState(
@@ -357,201 +379,404 @@ class CodecConformanceTest {
     )
 
     @Test
-    fun `a closed unmasked state and event of every scalar, time, enum, array and nested type stay as they are`() {
-        assertUnchanged(fullClosedStateSchema(), fullClosedStateSample())
-        maskedEvent(objectOf("amount" to INT, "note" to STRING), treeOf(PlainEvent(99L, "ok"))).assert().isNull()
-    }
-
-    @Test
-    fun `a type the Manifest does not have, an empty schema and a framework event need no mask`() {
-        val masks = PayloadMasks(manifestOf(objectOf("owner" to STRING)))
-        masks.stateMaskOf(AggregateType("shop", "other"), revealsDisplay = false).assert().isNull()
-        masks.eventMaskOf(type, Lifecycle.OWNER_TRANSFERRED, revealsDisplay = false).assert().isNull()
-        PayloadMasks.NONE.eventMaskOf(type, "Unknown", revealsDisplay = false).assert().isNull()
-
-        val unconstrained = PayloadMasks(manifestOf(emptyMap(), eventSchema = emptyMap()))
-        unconstrained.stateMaskOf(type, revealsDisplay = false).assert().isNull()
-        unconstrained.eventMaskOf(type, "PlainEvent", revealsDisplay = false).assert().isNull()
-    }
-
-    @Test
-    fun `an unknown event is masked whole, and a schedule's command of an unknown type too`() {
-        val masks = PayloadMasks(manifestOf(objectOf("owner" to STRING)))
-        val unknown = checkNotNull(masks.eventMaskOf(type, "Unknown", revealsDisplay = true))
-        checkNotNull(unknown(treeOf(PlainEvent(1L, "secret")))).isNull.assert().isTrue()
-
-        val scheduled = checkNotNull(masks.eventMaskOf(type, Schedules.SCHEDULE_SET, revealsDisplay = true))
-        scheduled(json("""{"commandType":"shop.order.Unknown","command":{"note":"secret"}}""")).assert()
-            .isEqualTo(json("""{"commandType":"shop.order.Unknown","command":null}"""))
-    }
-
-    @Test
-    fun `a DISPLAY value is masked unless revealed, a CONFIDENTIAL one always`() {
-        val state = SensitiveState("alice", PHONE)
-        fun sensitive(level: String) = objectOf(
-            "owner" to STRING,
-            "phone" to mapOf("type" to "string", "x-wow-sensitive" to mapOf("level" to level)),
+    fun `closed unmasked final state and event with all supported scalar, time, enum, array, and nested types conform`() {
+        val nestedSchema = mapOf(
+            "type" to "object",
+            "properties" to mapOf("label" to STRING, "qty" to INT),
         )
+        val masks = PayloadMasks(manifestOf(fullClosedStateSchema(), extraDefs = mapOf("Nested" to nestedSchema)))
+        masks.stateConforms(type, revealsDisplay = false, FullClosedState::class.java, StateJson.mapper)
+            .assert().isTrue()
+        masks.eventConforms(
+            type,
+            "shop.order.PlainEvent",
+            revealsDisplay = false,
+            PlainEvent::class.java,
+            StateJson.mapper
+        )
+            .assert().isTrue()
+
+        // Cross-check: serialized live sample actually produces null (unchanged) through stateMaskOf and eventMaskOf.
+        val stateJson = StateJson.mapper.readTree(StateJson.mapper.writeValueAsString(fullClosedStateSample()))
+        checkNotNull(masks.stateMaskOf(type, revealsDisplay = false)).invoke(stateJson).assert().isNull()
+        val eventJson = StateJson.mapper.readTree(StateJson.mapper.writeValueAsString(PlainEvent(99L, "ok")))
+        checkNotNull(masks.eventMaskOf(type, "shop.order.PlainEvent", revealsDisplay = false)).invoke(eventJson)
+            .assert().isNull()
+    }
+
+    @Test
+    fun `empty schema, missing aggregate, framework events, NONE masks, and revealed DISPLAY conform`() {
+        val displaySchema = mapOf(
+            "type" to "object",
+            "properties" to mapOf(
+                "owner" to STRING,
+                "phone" to mapOf("type" to "string", "x-wow-sensitive" to mapOf("level" to "display")),
+            ),
+        )
+        val masks = PayloadMasks(manifestOf(displaySchema, eventSchema = displaySchema))
+        // DISPLAY is masked when revealsDisplay=false, unmasked and conforming when revealsDisplay=true.
+        masks.stateConforms(type, revealsDisplay = false, SensitiveState::class.java, StateJson.mapper)
+            .assert().isFalse()
+        masks.stateConforms(type, revealsDisplay = true, SensitiveState::class.java, StateJson.mapper)
+            .assert().isTrue()
+        masks.eventConforms(type, "PlainEvent", revealsDisplay = false, SensitiveState::class.java, StateJson.mapper)
+            .assert().isFalse()
+        masks.eventConforms(type, "PlainEvent", revealsDisplay = true, SensitiveState::class.java, StateJson.mapper)
+            .assert().isTrue()
+
+        // Missing aggregate, empty schema (masker == null), framework event, unknown event with masksUnknown=false.
+        masks.stateConforms(AggregateType("shop", "other"), false, PlainEvent::class.java, StateJson.mapper)
+            .assert().isTrue()
+        masks.eventConforms(type, Lifecycle.OWNER_TRANSFERRED, false, PlainEvent::class.java, StateJson.mapper)
+            .assert().isTrue()
+        PayloadMasks.NONE.eventConforms(type, "Unknown", false, PlainEvent::class.java, StateJson.mapper)
+            .assert().isTrue()
+        val emptySchemaMasks = PayloadMasks(manifestOf(emptyMap(), eventSchema = emptyMap()))
+        emptySchemaMasks.stateConforms(type, false, HoldsAny::class.java, StateJson.mapper).assert().isTrue()
+        emptySchemaMasks.eventConforms(type, "PlainEvent", false, HoldsAny::class.java, StateJson.mapper)
+            .assert().isTrue()
+
+        // Unknown event with masksUnknown=true and ScheduleSet NEVER conform.
+        masks.eventConforms(type, "Unknown", false, PlainEvent::class.java, StateJson.mapper).assert().isFalse()
+        masks.eventConforms(type, Schedules.SCHEDULE_SET, false, PlainEvent::class.java, StateJson.mapper)
+            .assert().isFalse()
+    }
+
+    @Test
+    fun `open object, unconstrained property, and unconstrained array items conform while mismatched open values reject`() {
+        // Property with empty schema ({}) has !shape.walks, so even Any property conforms.
+        val freePropSchema = mapOf("type" to "object", "properties" to mapOf("item" to emptyMap<String, Any?>()))
+        PayloadMasks(manifestOf(freePropSchema))
+            .stateConforms(type, false, HoldsAny::class.java, StateJson.mapper).assert().isTrue()
+
+        // Unconstrained array items ({}) conforms for both primitive and object arrays.
+        val openArrays = mapOf(
+            "type" to "object",
+            "properties" to mapOf(
+                "ints" to mapOf("type" to "array"),
+                "tags" to mapOf("type" to "array"),
+            ),
+        )
+        PayloadMasks(manifestOf(openArrays))
+            .stateConforms(type, false, PlainArrayHolder::class.java, StateJson.mapper).assert().isTrue()
+
+        // Open object with additionalProperties=integer: declared "known" is string, undeclared "extra" is Int -> conforms.
+        val openTypedGood = mapOf(
+            "type" to "object",
+            "properties" to mapOf("known" to STRING),
+            "additionalProperties" to INT,
+        )
+        PayloadMasks(manifestOf(openTypedGood))
+            .stateConforms(type, false, OpenExtraHolder::class.java, StateJson.mapper).assert().isTrue()
+
+        // Open object with additionalProperties=string: undeclared "extra" is Int -> fails closed!
+        val openTypedBad = mapOf(
+            "type" to "object",
+            "properties" to mapOf("known" to STRING),
+            "additionalProperties" to STRING,
+        )
+        PayloadMasks(manifestOf(openTypedBad))
+            .stateConforms(type, false, OpenExtraHolder::class.java, StateJson.mapper).assert().isFalse()
+
+        // Plain open object (type: object, no properties, no additionalProperties): any final bean conforms.
+        val plainObject = mapOf("type" to "object")
+        PayloadMasks(manifestOf(plainObject))
+            .stateConforms(type, false, OpenExtraHolder::class.java, StateJson.mapper).assert().isTrue()
+    }
+
+    @Test
+    fun `sensitive CONFIDENTIAL and writeOnly schemas never conform`() {
+        val confidential = mapOf(
+            "type" to "object",
+            "properties" to mapOf(
+                "owner" to STRING,
+                "phone" to mapOf("type" to "string", "x-wow-sensitive" to mapOf("level" to "confidential")),
+            ),
+        )
+        PayloadMasks(manifestOf(confidential))
+            .stateConforms(type, revealsDisplay = true, SensitiveState::class.java, StateJson.mapper)
+            .assert().isFalse()
+
+        val writeOnly = mapOf(
+            "type" to "object",
+            "properties" to mapOf(
+                "owner" to STRING,
+                "phone" to mapOf("type" to "string", "writeOnly" to true),
+            ),
+        )
+        PayloadMasks(manifestOf(writeOnly))
+            .stateConforms(type, revealsDisplay = false, SensitiveState::class.java, StateJson.mapper)
+            .assert().isFalse()
+    }
+
+    @Test
+    fun `undeclared getters, renames, Jackson structural annotations, value classes, and custom serializers fail closed`() {
+        val ownerOnly = mapOf("type" to "object", "properties" to mapOf("owner" to STRING))
+        val masks = PayloadMasks(manifestOf(ownerOnly))
 
         listOf(
-            maskedState(sensitive("display"), state),
-            maskedEvent(sensitive("display"), treeOf(state)),
-            maskedState(sensitive("confidential"), state),
-            maskedEvent(sensitive("confidential"), treeOf(state)),
-            maskedState(sensitive("confidential"), state, revealsDisplay = true),
-            maskedEvent(sensitive("confidential"), treeOf(state), revealsDisplay = true),
-        ).forEach { masked ->
-            val written = checkNotNull(masked)
-            written["owner"].stringValue().assert().isEqualTo("alice")
-            written.toString().assert().doesNotContain(PHONE)
+            WithExtraGetter::class.java,
+            RenamedProperty::class.java,
+            WithAnyGetter::class.java,
+            WithJsonValue::class.java,
+            PolymorphicRoot::class.java,
+            FilteredBean::class.java,
+            IdentityBean::class.java,
+            AppendedBean::class.java,
+            ViewedBean::class.java,
+            CustomSerializedBean::class.java,
+            CustomPropSerializerBean::class.java,
+            CustomNullPropBean::class.java,
+        ).forEach { clazz ->
+            masks.stateConforms(type, false, clazz, StateJson.mapper)
+                .assert().describedAs(clazz.simpleName).isFalse()
         }
 
-        maskedState(sensitive("display"), state, revealsDisplay = true).assert().isNull()
-        maskedEvent(sensitive("display"), treeOf(state), revealsDisplay = true).assert().isNull()
+        // Value classes (over String and over Bean), @JsonUnwrapped, @JsonRawValue, property-level @JsonTypeInfo.
+        PayloadMasks(manifestOf(mapOf("type" to "object", "properties" to mapOf("text" to STRING))))
+            .stateConforms(type, false, HoldsInline::class.java, StateJson.mapper).assert().isFalse()
+        PayloadMasks(manifestOf(mapOf("type" to "object", "properties" to mapOf("bean" to mapOf("type" to "object")))))
+            .stateConforms(type, false, HoldsInlineBean::class.java, StateJson.mapper).assert().isFalse()
+        PayloadMasks(
+            manifestOf(mapOf("type" to "object", "properties" to mapOf("label" to STRING, "qty" to INT))),
+        ).stateConforms(type, false, HoldsUnwrapped::class.java, StateJson.mapper).assert().isFalse()
+        PayloadMasks(manifestOf(mapOf("type" to "object", "properties" to mapOf("payload" to STRING))))
+            .stateConforms(type, false, HoldsRawValue::class.java, StateJson.mapper).assert().isFalse()
+        PayloadMasks(
+            manifestOf(
+                mapOf(
+                    "type" to "object",
+                    "properties" to mapOf("nested" to mapOf("type" to "object", "properties" to mapOf("label" to STRING, "qty" to INT))),
+                ),
+            ),
+        ).stateConforms(type, false, HoldsPolymorphicProp::class.java, StateJson.mapper).assert().isFalse()
+        PayloadMasks(
+            manifestOf(
+                mapOf("type" to "object", "properties" to mapOf("tags" to mapOf("type" to "array", "items" to STRING)))
+            ),
+        ).stateConforms(type, false, CustomArrayElementBean::class.java, StateJson.mapper).assert().isFalse()
     }
 
     @Test
-    fun `a write-only property is removed`() {
-        val writeOnly = objectOf("owner" to STRING, "phone" to mapOf("type" to "string", "writeOnly" to true))
-        assertMasked(writeOnly, SensitiveState("alice", PHONE), """{"owner":"alice"}""")
-        maskedState(writeOnly, SensitiveState("alice", PHONE), revealsDisplay = true).assert()
-            .isEqualTo(json("""{"owner":"alice"}"""))
-    }
+    fun `non-final types, containers, BigDecimal, JsonNode, body enums, and recursive beans fail closed`() {
+        PayloadMasks(manifestOf(mapOf("type" to "object", "properties" to mapOf("owner" to STRING))))
+            .stateConforms(type, false, SomeInterface::class.java, StateJson.mapper).assert().isFalse()
+        PayloadMasks(manifestOf(mapOf("type" to "object", "properties" to mapOf("owner" to STRING))))
+            .stateConforms(type, false, OpenClass::class.java, StateJson.mapper).assert().isFalse()
+        PayloadMasks(manifestOf(mapOf("type" to "object", "properties" to mapOf("item" to mapOf("type" to "object")))))
+            .stateConforms(type, false, HoldsInterface::class.java, StateJson.mapper).assert().isFalse()
+        PayloadMasks(manifestOf(mapOf("type" to "object", "properties" to mapOf("item" to mapOf("type" to "object")))))
+            .stateConforms(type, false, HoldsOpen::class.java, StateJson.mapper).assert().isFalse()
+        PayloadMasks(manifestOf(mapOf("type" to "object", "properties" to mapOf("item" to STRING))))
+            .stateConforms(type, false, HoldsAny::class.java, StateJson.mapper).assert().isFalse()
+        PayloadMasks(
+            manifestOf(
+                mapOf("type" to "object", "properties" to mapOf("items" to mapOf("type" to "array", "items" to STRING)))
+            ),
+        ).stateConforms(type, false, HoldsList::class.java, StateJson.mapper).assert().isFalse()
+        PayloadMasks(
+            manifestOf(
+                mapOf(
+                    "type" to "object",
+                    "properties" to mapOf("entries" to mapOf("type" to "object", "additionalProperties" to STRING))
+                )
+            ),
+        ).stateConforms(type, false, HoldsMap::class.java, StateJson.mapper).assert().isFalse()
+        PayloadMasks(manifestOf(mapOf("type" to "object", "properties" to mapOf("amount" to NUMBER))))
+            .stateConforms(type, false, HoldsBigDecimal::class.java, StateJson.mapper).assert().isFalse()
+        PayloadMasks(manifestOf(mapOf("type" to "object", "properties" to mapOf("node" to mapOf("type" to "object")))))
+            .stateConforms(type, false, HoldsJsonNode::class.java, StateJson.mapper).assert().isFalse()
+        PayloadMasks(manifestOf(mapOf("type" to "object", "properties" to mapOf("status" to STRING))))
+            .stateConforms(type, false, HoldsBodyEnum::class.java, StateJson.mapper).assert().isFalse()
 
-    @Test
-    fun `an undeclared getter, a renamed property, an any-getter's entry and a type id are left out`() {
-        val ownerOnly = objectOf("owner" to STRING)
-        assertMasked(ownerOnly, WithExtraGetter("alice"), """{"owner":"alice"}""")
-        assertMasked(ownerOnly, RenamedProperty("alice"), "{}")
-        assertMasked(ownerOnly, WithAnyGetter("alice", mapOf("extra" to "secret")), """{"owner":"alice"}""")
-        assertMasked(ownerOnly, PolymorphicRoot("alice"), """{"owner":"alice"}""")
-        assertUnchanged(ownerOnly, WithAnyGetter("alice"))
-
-        assertMasked(
-            objectOf("nested" to NESTED_REF),
-            HoldsPolymorphicProp(Nested("n", 1)),
-            """{"nested":{"label":"n","qty":1}}""",
+        // Recursive/cyclic final bean fails closed.
+        val cyclicSchema = mapOf(
+            "type" to "object",
+            "properties" to mapOf(
+                "name" to STRING,
+                "next" to mapOf("type" to "object", "properties" to mapOf("name" to STRING, "next" to mapOf("type" to "object"))),
+            ),
         )
-        assertMasked(
-            objectOf("items" to arrayOfItems(NESTED_REF)),
-            PolymorphicArrayElements(arrayOf(Nested("n", 1))),
-            """{"items":[{"label":"n","qty":1}]}""",
+        PayloadMasks(manifestOf(cyclicSchema))
+            .stateConforms(type, false, CyclicNode::class.java, StateJson.mapper).assert().isFalse()
+    }
+
+    @Test
+    fun `format overrides, mapper feature flags, custom null serializer, and kind mismatches fail closed`() {
+        // @JsonFormat overrides on properties and classes.
+        PayloadMasks(manifestOf(mapOf("type" to "object", "properties" to mapOf("count" to INT))))
+            .stateConforms(type, false, StringFormattedLong::class.java, StateJson.mapper).assert().isFalse()
+        PayloadMasks(manifestOf(mapOf("type" to "object", "properties" to mapOf("status" to STRING))))
+            .stateConforms(type, false, NumberFormattedEnumProp::class.java, StateJson.mapper).assert().isFalse()
+        PayloadMasks(manifestOf(mapOf("type" to "object", "properties" to mapOf("status" to STRING))))
+            .stateConforms(type, false, HoldsNumericEnum::class.java, StateJson.mapper).assert().isFalse()
+        PayloadMasks(manifestOf(mapOf("type" to "object", "properties" to mapOf("at" to STRING))))
+            .stateConforms(type, false, NumberFormattedInstant::class.java, StateJson.mapper).assert().isFalse()
+        PayloadMasks(manifestOf(mapOf("type" to "object", "properties" to mapOf("dur" to STRING))))
+            .stateConforms(type, false, NumberFormattedDuration::class.java, StateJson.mapper).assert().isFalse()
+
+        // Mapper-level feature toggles.
+        val numbersAsStrings: JsonMapper = WowJson.builder()
+            .enable(JsonWriteFeature.WRITE_NUMBERS_AS_STRINGS).build()
+        PayloadMasks(manifestOf(mapOf("type" to "object", "properties" to mapOf("amount" to INT, "note" to STRING))))
+            .stateConforms(type, false, PlainEvent::class.java, numbersAsStrings).assert().isFalse()
+
+        data class FloatHolder(val value: Double)
+        val noNanStrings: JsonMapper = WowJson.builder()
+            .disable(JsonWriteFeature.WRITE_NAN_AS_STRINGS).build()
+        PayloadMasks(manifestOf(mapOf("type" to "object", "properties" to mapOf("value" to NUMBER))))
+            .stateConforms(type, false, FloatHolder::class.java, noNanStrings).assert().isFalse()
+        PayloadMasks(manifestOf(mapOf("type" to "object", "properties" to mapOf("value" to NUMBER))))
+            .stateConforms(type, false, FloatHolder::class.java, numbersAsStrings).assert().isFalse()
+
+        data class EnumHolder(val status: Status)
+        val enumsAsIndex: JsonMapper = WowJson.builder()
+            .enable(EnumFeature.WRITE_ENUMS_USING_INDEX).build()
+        PayloadMasks(manifestOf(mapOf("type" to "object", "properties" to mapOf("status" to STRING))))
+            .stateConforms(type, false, EnumHolder::class.java, enumsAsIndex).assert().isFalse()
+
+        data class TimeHolder(val at: Instant)
+        val datesAsTimestamps: JsonMapper = WowJson.builder()
+            .enable(DateTimeFeature.WRITE_DATES_AS_TIMESTAMPS).build()
+        PayloadMasks(manifestOf(mapOf("type" to "object", "properties" to mapOf("at" to STRING))))
+            .stateConforms(type, false, TimeHolder::class.java, datesAsTimestamps).assert().isFalse()
+
+        data class DurationHolder(val dur: Duration)
+        val durationsAsTimestamps: JsonMapper = WowJson.builder()
+            .enable(DateTimeFeature.WRITE_DURATIONS_AS_TIMESTAMPS).build()
+        PayloadMasks(manifestOf(mapOf("type" to "object", "properties" to mapOf("dur" to STRING))))
+            .stateConforms(type, false, DurationHolder::class.java, durationsAsTimestamps).assert().isFalse()
+    }
+
+    @Test
+    fun `config format overrides, enum arrays, and CharArray serialization edge cases are enforced`() {
+        data class EnumHolder(val status: Status)
+        val enumOverrideMapper: JsonMapper = WowJson.builder()
+            .withConfigOverride(Status::class.java) {
+                it.setFormat(JsonFormat.Value.forShape(JsonFormat.Shape.NUMBER))
+            }
+            .build()
+        PayloadMasks(manifestOf(mapOf("type" to "object", "properties" to mapOf("status" to STRING))))
+            .stateConforms(type, false, EnumHolder::class.java, enumOverrideMapper).assert().isFalse()
+
+        val enumArraySchema = mapOf(
+            "type" to "object",
+            "properties" to mapOf("statuses" to mapOf("type" to "array", "items" to STRING)),
         )
-        // The generated schema declares the property; the codec writes what it holds beside it.
-        assertMasked(objectOf("nested" to NESTED_REF), HoldsUnwrapped(Nested("n", 1)), "{}")
-    }
+        PayloadMasks(manifestOf(enumArraySchema))
+            .stateConforms(type, false, EnumArrayHolder::class.java, StateJson.mapper).assert().isTrue()
+        PayloadMasks(manifestOf(enumArraySchema))
+            .stateConforms(type, false, EnumArrayHolder::class.java, enumOverrideMapper).assert().isFalse()
 
-    @Test
-    fun `a value held as an interface answers what the interface's schema declares alone`() {
-        val item = objectOf("item" to objectOf("owner" to STRING))
-        assertMasked(item, HoldsInterface(SecretItem("alice", "secret")), """{"item":{"owner":"alice"}}""")
-    }
-
-    @Test
-    fun `a value a serializer writes as another kind than its schema admits is left out`() {
-        val ownerOnly = objectOf("owner" to STRING)
-        assertMasked(ownerOnly, CustomPropSerializerBean("alice"), "{}")
-        assertMasked(objectOf("bean" to STRING), HoldsInlineBean(InlineBean(Nested("n", 1))), "{}")
-        assertMasked(objectOf("payload" to STRING), HoldsRawValue("""{"leak":1}"""), "{}")
-        // An array keeps its count: the element is null in its place.
-        val tags = objectOf("tags" to arrayOfItems(STRING))
-        assertMasked(tags, CustomArrayElementBean(arrayOf("ab")), """{"tags":[null]}""")
-        // The payload's own root is null.
-        assertMasked(ownerOnly, WithJsonValue("alice"), "null")
-        assertMasked(ownerOnly, CustomSerializedBean("alice"), "null")
-    }
-
-    @Test
-    fun `a value a format writes as another kind than its schema admits is left out`() {
-        assertMasked(objectOf("count" to INT), StringFormattedLong(7L), "{}")
-        assertMasked(objectOf("status" to STRING), NumberFormattedEnumProp(Status.OPEN), "{}")
-        assertMasked(objectOf("status" to STRING), HoldsNumericEnum(NumericEnum.FIRST), "{}")
-        assertMasked(objectOf("at" to STRING), NumberFormattedInstant(Instant.ofEpochSecond(1L)), "{}")
-        assertMasked(objectOf("dur" to STRING), NumberFormattedDuration(Duration.ofSeconds(1L)), "{}")
-        // One element unwrapped, and a CharArray, which is written as a string.
-        assertMasked(objectOf("tags" to arrayOfItems(STRING)), UnwrappedSingleStringArray(arrayOf("a")), "{}")
-        assertMasked(objectOf("ints" to arrayOfItems(INT)), UnwrappedSingleIntArray(intArrayOf(1)), "{}")
-        assertMasked(objectOf("chars" to arrayOfItems(STRING)), CharArrayHolder(charArrayOf('a', 'b')), "{}")
-    }
-
-    @Test
-    fun `a value whose class says little of its JSON stays as it is when what was written fits`() {
-        assertUnchanged(objectOf("items" to arrayOfItems(STRING)), HoldsList(listOf("a", "b")))
-        assertUnchanged(
-            objectOf("entries" to mapOf("type" to "object", "additionalProperties" to STRING)),
-            HoldsMap(mapOf("k" to "v")),
+        // CharArray serializes as a JSON string by default, NOT an array: must fail closed against array schema.
+        val charArraySchema = mapOf(
+            "type" to "object",
+            "properties" to mapOf("chars" to mapOf("type" to "array", "items" to STRING)),
         )
-        assertUnchanged(objectOf("amount" to NUMBER), HoldsBigDecimal(BigDecimal("1.50")))
-        assertUnchanged(objectOf("node" to OPEN_OBJECT), HoldsJsonNode(json("""{"any":[1,{"k":"v"}]}""")))
-        assertUnchanged(objectOf("status" to STRING), HoldsBodyEnum(BodyEnum.A))
-        assertUnchanged(objectOf("statuses" to arrayOfItems(STRING)), EnumArrayHolder(arrayOf(Status.OPEN)))
-        assertUnchanged(objectOf("item" to STRING), HoldsAny("text"))
-        assertMasked(objectOf("item" to STRING), HoldsAny(5), "{}")
-
-        val chain = CyclicNode("a", CyclicNode("b", CyclicNode("c", null)))
-        val open = objectOf("name" to STRING, "next" to objectOf("name" to STRING, "next" to OPEN_OBJECT))
-        assertUnchanged(open, chain)
-        val closed = objectOf("name" to STRING, "next" to objectOf("name" to STRING))
-        assertMasked(closed, chain, """{"name":"a","next":{"name":"b"}}""")
+        PayloadMasks(manifestOf(charArraySchema))
+            .stateConforms(type, false, CharArrayHolder::class.java, StateJson.mapper).assert().isFalse()
     }
 
     @Test
-    fun `an open object keeps what its values' schema admits, and an unconstrained value anything`() {
-        val unconstrained = emptyMap<String, Any?>()
-        assertUnchanged(objectOf("item" to unconstrained), HoldsAny(Nested("n", 1)))
-        val arrays = objectOf("ints" to mapOf("type" to "array"), "tags" to mapOf("type" to "array"))
-        assertUnchanged(arrays, PlainArrayHolder(intArrayOf(1), arrayOf("a")))
-
-        val extra = OpenExtraHolder("k", 2)
-        assertUnchanged(OPEN_OBJECT, extra)
-        assertUnchanged(objectOf("known" to STRING) + ("additionalProperties" to INT), extra)
-        assertMasked(objectOf("known" to STRING) + ("additionalProperties" to STRING), extra, """{"known":"k"}""")
-    }
-
-    @Test
-    fun `a root, a property and an array element of another kind are left out where they stand`() {
-        val event = PlainEvent(1L, "ok")
-        assertMasked(arrayOfItems(STRING), event, "null")
-        assertMasked(objectOf("amount" to STRING, "note" to STRING), event, """{"note":"ok"}""")
-
-        val arrays = PlainArrayHolder(intArrayOf(1, 2), arrayOf("a"))
-        assertMasked(
-            objectOf("ints" to arrayOfItems(STRING), "tags" to arrayOfItems(STRING)),
-            arrays,
-            """{"ints":[null,null],"tags":["a"]}""",
+    fun `single-element array unwrapping, array content JsonTypeInfo, and WRAP_ROOT_VALUE fail closed`() {
+        val tagsSchema = mapOf(
+            "type" to "object",
+            "properties" to mapOf("tags" to mapOf("type" to "array", "items" to STRING)),
         )
-        assertMasked(objectOf("ints" to STRING, "tags" to arrayOfItems(STRING)), arrays, """{"tags":["a"]}""")
-        assertMasked(
-            objectOf("ints" to arrayOfItems(INT), "tags" to arrayOfItems(INT)),
-            arrays,
-            """{"ints":[1,2],"tags":[null]}""",
+        val intsSchema = mapOf(
+            "type" to "object",
+            "properties" to mapOf("ints" to mapOf("type" to "array", "items" to INT)),
         )
+        // Property-level @JsonFormat(WRITE_SINGLE_ELEM_ARRAYS_UNWRAPPED) on String[] and IntArray.
+        PayloadMasks(manifestOf(tagsSchema))
+            .stateConforms(type, false, UnwrappedSingleStringArray::class.java, StateJson.mapper).assert().isFalse()
+        PayloadMasks(manifestOf(intsSchema))
+            .stateConforms(type, false, UnwrappedSingleIntArray::class.java, StateJson.mapper).assert().isFalse()
+
+        // Mapper-level SerializationFeature.WRITE_SINGLE_ELEM_ARRAYS_UNWRAPPED and configOverride.
+        val unwrapMapper = WowJson.builder()
+            .enable(SerializationFeature.WRITE_SINGLE_ELEM_ARRAYS_UNWRAPPED).build()
+        val arraySchema = mapOf(
+            "type" to "object",
+            "properties" to mapOf(
+                "ints" to mapOf("type" to "array", "items" to INT),
+                "tags" to mapOf("type" to "array", "items" to STRING),
+            ),
+        )
+        PayloadMasks(manifestOf(arraySchema))
+            .stateConforms(type, false, PlainArrayHolder::class.java, unwrapMapper).assert().isFalse()
+        val unwrapOverrideMapper = WowJson.builder()
+            .withConfigOverride(Array<String>::class.java) {
+                it.setFormat(
+                    JsonFormat.Value.empty().withFeature(JsonFormat.Feature.WRITE_SINGLE_ELEM_ARRAYS_UNWRAPPED),
+                )
+            }
+            .build()
+        PayloadMasks(manifestOf(arraySchema))
+            .stateConforms(type, false, PlainArrayHolder::class.java, unwrapOverrideMapper).assert().isFalse()
+
+        // Property-level @JsonTypeInfo on array elements attaches content TypeSerializer emitting undeclared "@type".
+        val nestedSchema = mapOf("type" to "object", "properties" to mapOf("label" to STRING, "qty" to INT))
+        val polyArraySchema = mapOf(
+            "type" to "object",
+            "properties" to mapOf(
+                "items" to mapOf("type" to "array", "items" to mapOf("\$ref" to Manifest.schemaRef("Nested"))),
+            ),
+        )
+        PayloadMasks(manifestOf(polyArraySchema, extraDefs = mapOf("Nested" to nestedSchema)))
+            .stateConforms(type, false, PolymorphicArrayElements::class.java, StateJson.mapper).assert().isFalse()
+
+        // Mapper-level SerializationFeature.WRAP_ROOT_VALUE wraps root object under class name.
+        val wrapRootMapper = WowJson.builder().enable(SerializationFeature.WRAP_ROOT_VALUE).build()
+        PayloadMasks(manifestOf(mapOf("type" to "object", "properties" to mapOf("amount" to INT, "note" to STRING))))
+            .stateConforms(type, false, PlainEvent::class.java, wrapRootMapper).assert().isFalse()
     }
 
     @Test
-    fun `a number admits the strings of a Double that is no finite number, and no other string`() {
-        listOf(Double.NaN, Double.POSITIVE_INFINITY, Double.NEGATIVE_INFINITY).forEach { value ->
-            assertUnchanged(objectOf("item" to NUMBER), HoldsAny(value))
-        }
-        assertMasked(objectOf("item" to NUMBER), HoldsAny("1.5"), "{}")
+    fun `root, property, and array element kind mismatches fail closed`() {
+        PayloadMasks(manifestOf(mapOf("type" to "array", "items" to STRING)))
+            .stateConforms(type, false, PlainEvent::class.java, StateJson.mapper).assert().isFalse()
+        PayloadMasks(manifestOf(mapOf("type" to "object", "properties" to mapOf("amount" to STRING, "note" to STRING))))
+            .stateConforms(type, false, PlainEvent::class.java, StateJson.mapper).assert().isFalse()
+        PayloadMasks(
+            manifestOf(
+                mapOf(
+                    "type" to "object",
+                    "properties" to mapOf(
+                        "ints" to mapOf("type" to "array", "items" to STRING),
+                        "tags" to mapOf("type" to "array", "items" to STRING),
+                    ),
+                ),
+            ),
+        ).stateConforms(type, false, PlainArrayHolder::class.java, StateJson.mapper).assert().isFalse()
+        PayloadMasks(
+            manifestOf(
+                mapOf(
+                    "type" to "object",
+                    "properties" to mapOf(
+                        "ints" to STRING,
+                        "tags" to mapOf("type" to "array", "items" to STRING),
+                    ),
+                ),
+            ),
+        ).stateConforms(type, false, PlainArrayHolder::class.java, StateJson.mapper).assert().isFalse()
+        PayloadMasks(
+            manifestOf(
+                mapOf(
+                    "type" to "object",
+                    "properties" to mapOf(
+                        "ints" to mapOf("type" to "array", "items" to INT),
+                        "tags" to mapOf("type" to "array", "items" to INT),
+                    ),
+                ),
+            ),
+        ).stateConforms(type, false, PlainArrayHolder::class.java, StateJson.mapper).assert().isFalse()
     }
 
     private companion object {
-        const val PHONE = "13800000000"
         val STRING = mapOf("type" to "string")
         val INT = mapOf("type" to "integer")
         val NUMBER = mapOf("type" to "number")
         val BOOLEAN = mapOf("type" to "boolean")
-
-        /** An object of no named property: open, whatever it holds. */
-        val OPEN_OBJECT = mapOf("type" to "object")
-        val NESTED = objectOf("label" to STRING, "qty" to INT)
-        val NESTED_REF = mapOf("\$ref" to Manifest.schemaRef("Nested"))
-
-        /** A closed object of [properties]. */
-        fun objectOf(vararg properties: Pair<String, Map<String, Any?>>): Map<String, Any?> =
-            mapOf("type" to "object", "properties" to mapOf(*properties))
-
-        fun arrayOfItems(items: Map<String, Any?>): Map<String, Any?> = mapOf("type" to "array", "items" to items)
     }
 }

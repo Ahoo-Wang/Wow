@@ -25,6 +25,7 @@ import me.ahoo.wow.query.schema.QueryModelSchema
 import me.ahoo.wow.query.schema.QueryValueSchema
 import me.ahoo.wow.query.schema.QueryValueType
 import tools.jackson.databind.JsonNode
+import tools.jackson.databind.json.JsonMapper
 import tools.jackson.databind.node.ArrayNode
 import tools.jackson.databind.node.JsonNodeFactory
 import tools.jackson.databind.node.ObjectNode
@@ -54,6 +55,13 @@ internal class SchemaMasker private constructor(
         definition?.let { visitSingle(node, it.root) }
         return leftOut || definition != null
     }
+
+    /**
+     * Whether [payloadType] serialized by [mapper] is guaranteed to pass this masker unchanged: no active sensitive
+     * masks ([definition] is null) and its [declared] walk admits every property and JSON kind [mapper] can emit.
+     */
+    fun conforms(payloadType: Class<*>, mapper: JsonMapper): Boolean =
+        definition == null && checkNotNull(declared).conforms(payloadType, mapper)
 
     private fun visit(node: JsonNode, group: QueryMaskDefinition.MaskGroup): JsonNode =
         group.single?.let { visitSingle(node, it) } ?: visitMany(node, group)
