@@ -207,11 +207,12 @@ export const KOTLIN_EXTERNAL_INPUTS = new Map([
     'documentation/docs/zh/reference/query-language.md',
     [':query', ':query-tck', ':spi-consumer'],
   ],
-  // The same-origin path table lies beside the client parity tables, but no
-  // test of `:client`, its own module, reads it.
+  // The same-origin path table lies beside the client parity tables, but other
+  // modules' tests read it too. An entry here stands in for the module that
+  // owns the path, so `:client`, whose own tests read it, is listed as well.
   [
     'edge/client/src/test/resources/same-origin-paths.json',
-    [':console-relay', ':analytics-insights-server'],
+    [':client', ':console-relay', ':analytics-insights-server'],
   ],
 ]);
 // Cross-module JVM test resource directories whose consumers do not depend on
@@ -449,8 +450,8 @@ const RULES = [
   [/^api\/manifest\/src\/test\/resources\/framework-errors\.json$/, [SDK]],
   // The shared client parity tables under edge/client/src/test/resources/:
   // :client tests and wow-client tests both read them, so a change reruns both.
-  // The JVM readers of same-origin-paths.json are other modules
-  // (KOTLIN_EXTERNAL_INPUTS), and the consoles' tests read it too
+  // Tests of other JVM modules read same-origin-paths.json as well
+  // (KOTLIN_EXTERNAL_INPUTS), and so do the consoles' tests
   // (OPS_CONSOLE_PATH, CATALOG_CONSOLE_PATH).
   [
     /^edge\/client\/src\/test\/resources\/(?:settled-commands|command-answers|retry-backoff|path-segments|same-origin-paths)\.json$/,

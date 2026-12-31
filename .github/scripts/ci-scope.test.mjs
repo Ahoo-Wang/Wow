@@ -1292,13 +1292,15 @@ test('the unit matrix reruns a package and the packages built on it', () => {
     assert.deepEqual(on([shared]), ['sdk']);
     assert.ok(scopes([shared]).jvm);
   }
-  // The same-origin paths table is also read by the console config tests and
-  // the platform JVM modules (:console-relay and :analytics-insights-server).
+  // The same-origin paths table is also read by the console config tests and,
+  // beside :client that owns it, by the platform JVM modules (:console-relay
+  // and :analytics-insights-server).
   {
     const sameOrigin = 'edge/client/src/test/resources/same-origin-paths.json';
     assert.equal(scopes([sameOrigin]).opsConsole, true);
     assert.equal(scopes([sameOrigin]).catalogConsole, true);
     const expectedShards = new Set([
+      ...jvmShards(['edge/client/src/test/resources/check.txt']).checkShards,
       ...jvmShards(['platform/console-relay/src/test/resources/check.txt'])
         .checkShards,
       ...jvmShards([
@@ -2036,7 +2038,8 @@ test('every external fixture read by Kotlin tests is declared as a portable Grad
     }
   }
 
-  // 6. Cross-language same-origin paths table read by :console-relay and :analytics-insights-server tests
+  // 6. Cross-language same-origin paths table read by :client, :console-relay
+  //    and :analytics-insights-server tests
   {
     const fixture = 'edge/client/src/test/resources/same-origin-paths.json';
     const projects = KOTLIN_EXTERNAL_INPUTS.get(fixture);
@@ -2045,6 +2048,9 @@ test('every external fixture read by Kotlin tests is declared as a portable Grad
       `KOTLIN_EXTERNAL_INPUTS must list readers of ${fixture}`,
     );
     for (const proj of projects) {
+      // The owning module reads it from its test classpath, which Gradle
+      // tracks as an input already (processTestResources).
+      if (fixture.startsWith(`${dirs.get(proj)}/src/test/resources/`)) continue;
       const { buildPath, blocks } = readInputBlocks(proj, 'test');
       const declared = blocks.some(
         block =>
