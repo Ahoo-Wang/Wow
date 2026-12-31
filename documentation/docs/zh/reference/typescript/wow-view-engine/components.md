@@ -133,6 +133,7 @@ export interface RecordViewOptions {
 | `onNavigate`                        | 离开仪表盘的每条路——面板上的「在工作台中打开」、分组上的追问菜单、面板的自定义目的地——都经过它。没有它这些都不存在：除非面板做交叉筛选，按一个分组什么也不发生 |
 | `features`                          | 只有 `manage`（视图管理器）与 `export`（记录面板的「导出数据…」）；数据不能离开页面的仪表盘关掉 `export`                                                       |
 | `template`                          | 新仪表盘从什么开始，缺省为空仪表盘                                                                                                                             |
+| `rowHeight`                         | 栅格一行的像素高度，缺省 `80`；给的值不是有限正数时也用 `80`                                                                                                   |
 
 其余属性（`definitionId`、`headerBelow`、`expandable`、`landmark`、侧栏、外观、`onRenderFailure`）与 `DataWorkbench` 相同。
 
@@ -160,6 +161,7 @@ export interface DashboardWorkbenchProps {
   onTabChange?(tabId: string | null): void;
   optionsFor?(remote: string): FieldOption[] | undefined;
   preset?: ViewPreset;
+  rowHeight?: number;
   template?: DashboardViewConfig;
   tokens?: ViewSurfaceProps['tokens'];
 }
@@ -260,6 +262,7 @@ export declare function EmbeddedView(
 | `withRefresh`                       | 第一行的「读取于 10:32」，交互档里旁边还有刷新按钮（缺省关）；不提供间隔，间隔归作者和 `autoRefresh`                                                                                                                                                                                                                   |
 | `withExport`                        | 面板「⋯」里的「导出数据…」（缺省关）；静态档无效                                                                                                                                                                                                                                                                       |
 | `caption`                           | 仪表盘铺满屏幕时画在标题下的说明，宿主的话；页面上由宿主自己画在自己的标题旁                                                                                                                                                                                                                                           |
+| `rowHeight`                         | 栅格一行的像素高度，缺省 `80`；给的值不是有限正数时也用 `80`                                                                                                                                                                                                                                                           |
 
 ```ts
 export interface EmbeddedDashboardProps extends EmbedBaseProps {
@@ -271,6 +274,7 @@ export interface EmbeddedDashboardProps extends EmbedBaseProps {
   onFiltersChange?(filters: DashboardFilters): void;
   onTabChange?(tabId: string | null): void;
   pageValues?: DashboardFilters | null;
+  rowHeight?: number;
   withExport?: boolean;
   withPanelTitles?: boolean;
   withRefresh?: boolean;

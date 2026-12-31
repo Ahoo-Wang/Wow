@@ -133,6 +133,7 @@ The workbench of one dashboard definition: browse, edit and save boards. A board
 | `onNavigate`                        | Every way off the board goes through it — "Open in workbench" on a panel, the follow-up menu on a group, a panel's custom destination. Without it none of these exist: a press on a group does nothing unless the panel cross-filters |
 | `features`                          | `manage` (the view manager) and `export` (a record panel's "Export data…") only; a board whose data must not leave the page turns `export` off                                                                                        |
 | `template`                          | What a new board starts from; an empty one when left out                                                                                                                                                                              |
+| `rowHeight`                         | Pixel height of one grid row: `80` when left out, and for a value that is not a positive finite number                                                                                                                                |
 
 The other props (`definitionId`, `headerBelow`, `expandable`, `landmark`, the sidebar, the look, `onRenderFailure`) are those of `DataWorkbench`.
 
@@ -160,6 +161,7 @@ export interface DashboardWorkbenchProps {
   onTabChange?(tabId: string | null): void;
   optionsFor?(remote: string): FieldOption[] | undefined;
   preset?: ViewPreset;
+  rowHeight?: number;
   template?: DashboardViewConfig;
   tokens?: ViewSurfaceProps['tokens'];
 }
@@ -260,6 +262,7 @@ One saved dashboard inside a business page: the board, its filter bar with each 
 | `withRefresh`                       | "Read at 10:32" in the first row and, in the interactive tier, the refresh button beside it (off by default); it offers no interval, which stays the author's and `autoRefresh`'s                                                                                                                                                                                                                                  |
 | `withExport`                        | "Export data…" in a panel's "⋯" (off by default); no effect in the static tier                                                                                                                                                                                                                                                                                                                                     |
 | `caption`                           | What the board's numbers are read as, in the host's words, drawn under the title while the board fills the screen; on the page the host draws it itself beside its own title                                                                                                                                                                                                                                       |
+| `rowHeight`                         | Pixel height of one grid row: `80` when left out, and for a value that is not a positive finite number                                                                                                                                                                                                                                                                                                             |
 
 ```ts
 export interface EmbeddedDashboardProps extends EmbedBaseProps {
@@ -271,6 +274,7 @@ export interface EmbeddedDashboardProps extends EmbedBaseProps {
   onFiltersChange?(filters: DashboardFilters): void;
   onTabChange?(tabId: string | null): void;
   pageValues?: DashboardFilters | null;
+  rowHeight?: number;
   withExport?: boolean;
   withPanelTitles?: boolean;
   withRefresh?: boolean;

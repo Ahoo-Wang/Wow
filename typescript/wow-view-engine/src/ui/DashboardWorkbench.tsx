@@ -198,6 +198,11 @@ export interface DashboardWorkbenchProps {
    */
   features?: Pick<WorkbenchFeatures, 'manage' | 'export'>;
   /**
+   * Pixel height of one grid row: `80` when left out, and for a value that is
+   * not a positive finite number.
+   */
+  rowHeight?: number;
+  /**
    * Told of a render failure one of the workbench's boundaries caught — the
    * host's action slots, the editor, the result, a panel. The part shows a
    * recoverable error state in place regardless; this is the host's copy.
@@ -272,6 +277,7 @@ function DashboardWorkbenchBody({
   onRenderFailure,
   template,
   features,
+  rowHeight,
   defaultTab,
   onTabChange,
   defaultFilters,
@@ -482,6 +488,7 @@ function DashboardWorkbenchBody({
                 refusedFilters={board?.refusedFilters}
                 fixed={filter.fixed}
                 panelExport={featuresOf(features).export}
+                rowHeight={rowHeight}
               />
               {dialogs}
             </SurfaceAnnouncer>

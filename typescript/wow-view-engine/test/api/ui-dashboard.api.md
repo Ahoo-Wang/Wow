@@ -1200,6 +1200,7 @@ export interface DashboardWorkbenchProps {
     onTabChange?(tabId: string | null): void;
     optionsFor?(remote: string): FieldOption[] | undefined;
     preset?: ViewPreset;
+    rowHeight?: number;
     template?: DashboardViewConfig;
     tokens?: ViewSurfaceProps['tokens'];
 }
@@ -1457,6 +1458,7 @@ export interface EmbeddedDashboardProps extends EmbedBaseProps {
     onFiltersChange?(filters: DashboardFilters): void;
     onTabChange?(tabId: string | null): void;
     pageValues?: DashboardFilters | null;
+    rowHeight?: number;
     withExport?: boolean;
     withPanelTitles?: boolean;
     withRefresh?: boolean;

@@ -219,7 +219,7 @@ export function ConditionPill({
       >
         <SelectValue />
       </PillSelectTrigger>
-      <SelectContent>
+      <SelectContent alignItemWithTrigger={false} align="start">
         <SelectGroup>
           {operators.map(operator => (
             <SelectItem

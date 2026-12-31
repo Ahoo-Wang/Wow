@@ -113,7 +113,7 @@ export function ChoiceValue({
       >
         <SelectValue placeholder={placeholder} />
       </PillSelectTrigger>
-      <SelectContent>
+      <SelectContent alignItemWithTrigger={false} align="start">
         <SelectGroup>
           {shown.map(item => (
             <SelectItem key={item.value} value={item.value}>

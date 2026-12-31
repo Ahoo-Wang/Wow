@@ -11,7 +11,7 @@
  * limitations under the License.
  */
 
-import { BOARD_INSET } from './dashboard/gridBlocks.js';
+import { BOARD_INSET, resolveRowHeight } from './dashboard/gridBlocks.js';
 import {
   useCallback,
   useEffect,
@@ -171,10 +171,12 @@ export interface EmbeddedDashboardProps extends EmbedBaseProps {
    * page: filling the screen keeps what reading the board needs.
    */
   caption?: ReactNode;
+  /**
+   * Pixel height of one grid row: `80` when left out, and for a value that is
+   * not a positive finite number.
+   */
+  rowHeight?: number;
 }
-
-/** Pixel height of one grid row: the workbench's (`DashboardBoard`). */
-const ROW_HEIGHT = 80;
 
 /** Nothing refused, as one object. */
 const NO_ISSUES: Issue[] = [];
@@ -271,6 +273,7 @@ function EmbeddedBoard({
     withRefresh = false,
     autoRefresh = true,
     caption,
+    rowHeight,
   } = props;
   const runtime = opened as DashboardRuntime;
   const state = useViewRuntime(runtime);
@@ -472,6 +475,7 @@ function EmbeddedBoard({
             panelExport: interactive && withExport,
             onRenderFailure,
             onNavigate: interactive ? onNavigate : undefined,
+            rowHeight: resolveRowHeight(rowHeight),
           }}
         />
       )}
@@ -512,6 +516,7 @@ function ReadBoard({
     | 'panelExport'
     | 'onRenderFailure'
     | 'onNavigate'
+    | 'rowHeight'
   >;
 }) {
   const { say, region } = useAnnouncer('dashboard-announcement');
@@ -535,7 +540,6 @@ function ReadBoard({
       <DashboardGrid
         {...grid}
         dashboard={dashboard}
-        rowHeight={ROW_HEIGHT}
         filterModes={modes}
         header={({ narrow }) => (
           <>
