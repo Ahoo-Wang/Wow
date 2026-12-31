@@ -1306,4 +1306,98 @@ describe("the ops services", () => {
       }
     });
   });
+
+  it("stops concurrent topology removals when A's token expires and another tab signed out without a broadcast", async () => {
+    const fetch = service(200, "{}");
+    const now = Date.now();
+    const seconds = Math.floor(now / 1000);
+    const pairA = {
+      accessToken: accessToken({ sub: "alice", tenantId: "t1" }, seconds + 60),
+      refreshToken: accessToken(
+        { sub: "alice", tenantId: "t1" },
+        seconds + 3600,
+      ),
+    };
+    const tokens = new TokenStorage();
+    tokens.signIn(pairA);
+    const callers = new CallerStore(null, tokens);
+    const services = createOpsServices(tokens, callers);
+    expect(callers.get()).toMatchObject({ user: "alice", tenant: "t1" });
+
+    // Another tab signed out without its broadcast arriving yet.
+    localStorage.removeItem(tokens.key);
+
+    vi.useFakeTimers({ now: now + 120_000, toFake: ["Date"] });
+    try {
+      const [first, second] = await Promise.allSettled([
+        services.topology.remove("orders"),
+        services.topology.remove("billing"),
+      ]);
+      expect(first.status).toBe("rejected");
+      expect(second.status).toBe("rejected");
+      expect(fetch).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+      tokens.destroy();
+    }
+  });
+
+  it("stops after authorization attachment if storage switched to an expired other caller or from none to a caller without calling refused", async () => {
+    const fetch = service(200, "{}");
+    const now = Math.floor(Date.now() / 1000);
+    const alice = {
+      accessToken: accessToken({ sub: "alice", tenantId: "t1" }, now + 600),
+      refreshToken: accessToken({ sub: "alice", tenantId: "t1" }, now + 3600),
+    };
+    const expiredBob = {
+      accessToken: accessToken({ sub: "bob", tenantId: "t1" }, now - 60),
+      refreshToken: accessToken({ sub: "bob", tenantId: "t1" }, now + 3600),
+    };
+    const bob = {
+      accessToken: accessToken({ sub: "bob", tenantId: "t1" }, now + 600),
+      refreshToken: accessToken({ sub: "bob", tenantId: "t1" }, now + 3600),
+    };
+
+    // 1. Alice's header attached, then same-order interceptor switches to expired refreshable Bob.
+    const tokens1 = new TokenStorage();
+    tokens1.signIn(alice);
+    const callers1 = new CallerStore(null, tokens1);
+    const refused1 = vi.spyOn(callers1, "refused");
+    const ops1 = createOpsServices(tokens1, callers1);
+    ops1.fetcher.interceptors.request.use({
+      name: "switch-to-expired-bob",
+      order: AUTHORIZATION_REQUEST_INTERCEPTOR_ORDER,
+      intercept: () => tokens1.signIn(expiredBob),
+    });
+    try {
+      await expect(ops1.history("p-1")).rejects.toThrow("The caller changed");
+      expect(fetch).not.toHaveBeenCalled();
+      expect(refused1).not.toHaveBeenCalled();
+      expect(callers1.signedOut()).toBeNull();
+      expect(tokens1.get()?.refresh.token).toBe(expiredBob.refreshToken);
+    } finally {
+      tokens1.destroy();
+    }
+
+    // 2. Request started with no CoSec token, then same-order interceptor signs Bob in.
+    localStorage.clear();
+    const tokens2 = new TokenStorage();
+    const callers2 = new CallerStore(null, tokens2);
+    const refused2 = vi.spyOn(callers2, "refused");
+    const ops2 = createOpsServices(tokens2, callers2);
+    ops2.fetcher.interceptors.request.use({
+      name: "sign-in-bob-after-auth",
+      order: AUTHORIZATION_REQUEST_INTERCEPTOR_ORDER,
+      intercept: () => tokens2.signIn(bob),
+    });
+    try {
+      await expect(ops2.history("p-1")).rejects.toThrow("The caller changed");
+      expect(fetch).not.toHaveBeenCalled();
+      expect(refused2).not.toHaveBeenCalled();
+      expect(callers2.get()?.user).toBe("bob");
+      expect(callers2.signedOut()).toBeNull();
+    } finally {
+      tokens2.destroy();
+    }
+  });
 });

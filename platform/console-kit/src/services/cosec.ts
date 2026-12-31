@@ -196,15 +196,16 @@ class RejectExpiredRefreshableToken implements RequestInterceptor {
     if (!isTrustedRequest(exchange) || bringsAuthorization(exchange)) return;
     exchange.attributes?.set(IGNORE_REFRESH_TOKEN_ATTRIBUTE_KEY, true);
     const token = this.tokens.get();
-    if (token) stopChangedCaller(exchange, token.access.payload);
+    stopChangedCaller(exchange, token?.access.payload ?? null);
     stopExpiredRefreshable(exchange, token, this.onUnauthorized);
   }
 }
 
 /**
- * Stops a request whose caller changed, judged by the token it carries, or
- * whose pair expired, after {@link RejectExpiredRefreshableToken} let it pass
- * and before the CoSec client put the pair on it.
+ * Stops a request whose caller changed, judged by the token stored now and by
+ * the one it carries, or whose pair expired, after
+ * {@link RejectExpiredRefreshableToken} let it pass and before the CoSec client
+ * put the pair on it.
  */
 class RejectTokenExpiredMeanwhile implements RequestInterceptor {
   readonly name = "ConsoleRejectTokenExpiredMeanwhile";
@@ -216,7 +217,10 @@ class RejectTokenExpiredMeanwhile implements RequestInterceptor {
   ) {}
 
   intercept(exchange: FetchExchange): void {
-    const attached = exchange.attributes?.get(
+    if (!exchange.attributes?.has(STARTED_BY_ATTRIBUTE)) return;
+    const token = this.tokens.get();
+    stopChangedCaller(exchange, token?.access.payload ?? null);
+    const attached = exchange.attributes.get(
       AUTHORIZATION_REQUEST_INTERCEPTOR_NAME,
     ) as string | undefined;
     if (attached === undefined) return;
@@ -224,7 +228,7 @@ class RejectTokenExpiredMeanwhile implements RequestInterceptor {
       exchange,
       parseJwtPayload<CoSecJwtPayload>(attached.slice(BEARER_PREFIX.length)),
     );
-    stopExpiredRefreshable(exchange, this.tokens.get(), this.onUnauthorized);
+    stopExpiredRefreshable(exchange, token, this.onUnauthorized);
   }
 }
 
