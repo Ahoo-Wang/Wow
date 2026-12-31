@@ -15,14 +15,14 @@ import { DatasetPlaza } from "@ahoo-wang/wow-view-engine/ui/workbench";
 import { Code2Icon } from "lucide-react";
 import { useCallback, useMemo } from "react";
 import { Link, useNavigate } from "react-router";
-import { useInsights } from "@/app/insightsStore.ts";
+import { useCaller, useInsights } from "@/app/insightsStore.ts";
 import { useI18n } from "@/i18nContext.ts";
 import { useFavoriteDatasets } from "@/lib/favorites.ts";
 
 export function DataPlazaPage() {
   const { messages } = useI18n();
   const { datasetsState } = useInsights();
-  const { favorites, toggleFavorite } = useFavoriteDatasets();
+  const { favorites, toggleFavorite } = useFavoriteDatasets(useCaller());
   const navigate = useNavigate();
 
   const favoriteList = useMemo(() => [...favorites], [favorites]);

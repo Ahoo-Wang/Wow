@@ -479,6 +479,38 @@ describe("createInsightsServices", () => {
     },
   );
 
+  it("retires the session before a request inside earlyPeriod fails, and keeps the shared pair", async () => {
+    const now = Date.now();
+    const seconds = Math.floor(now / 1000);
+    const pair = {
+      accessToken: accessToken({ sub: "alice" }, seconds + 90),
+      refreshToken: accessToken({ sub: "alice" }, seconds + 3600),
+    };
+    const tokens = new TokenStorage({ earlyPeriod: 60 });
+    tokens.signIn(pair);
+    const fetchSpy = vi.fn(async () => jsonResponse({ datasets: [] }));
+    const services = createInsightsServices({
+      fetcher: new Fetcher({ baseURL: "http://insights.test", fetch: fetchSpy }),
+      storage: createMemoryStorage(),
+      tokens,
+    });
+    vi.useFakeTimers({ now: now + 40_000, toFake: ["Date"] });
+    try {
+      const { fetcher } = services.session.get()!;
+      const sessionWhenItFailed = await fetcher
+        .get("/wow/dataset")
+        .then(() => "answered", () => services.session.get());
+      expect(sessionWhenItFailed).toBeNull();
+      expect(fetchSpy).not.toHaveBeenCalled();
+      expect(services.callers.signedOut()).toBe("expired");
+      expect(tokens.get()?.token).toEqual(pair);
+    } finally {
+      vi.useRealTimers();
+      services.dispose();
+      tokens.destroy();
+    }
+  });
+
   it("reports expired and headers-refused reasons on 401, and drops expired SSO pairs immediately", async () => {
     const fetchSpy = vi.fn(async () => new Response(null, { status: 401 }));
     const services = createInsightsServices({

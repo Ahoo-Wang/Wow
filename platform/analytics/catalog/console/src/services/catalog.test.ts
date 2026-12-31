@@ -20,6 +20,7 @@ import { SOURCES } from "@/views/sources.ts";
 import { createCatalogServices } from "./catalog.ts";
 import { accessToken } from "@ahoo-wang/wow-console-kit/testing";
 import { DevelopmentCallerHeaders } from "@ahoo-wang/wow-client";
+import { commandResultOf } from "@ahoo-wang/wow-client/testing";
 
 /** The catalog, answering every request with `status` (and `body`). */
 function service(status: number, body = status === 200 ? '{"datasets":[]}' : "{}") {
@@ -146,6 +147,78 @@ describe("the catalog services", () => {
     expect(callers.signedOut()).toBe("expired");
   });
 
+  it("sign out inside the token storage's earlyPeriod, and keep the refresh token other CoSec front ends share", async () => {
+    const fetch = service(200);
+    const now = Date.now();
+    const seconds = Math.floor(now / 1000);
+    const pair = {
+      accessToken: accessToken({ sub: "alice" }, seconds + 90),
+      refreshToken: accessToken({ sub: "alice" }, seconds + 3600),
+    };
+    const tokens = new TokenStorage({ earlyPeriod: 60 });
+    tokens.signIn(pair);
+    const callers = new CallerStore(null, tokens);
+    const services = createCatalogServices(tokens, callers);
+    expect(callers.get()?.user).toBe("alice");
+    vi.useFakeTimers({ now: now + 40_000, toFake: ["Date"] });
+    try {
+      await expect(services.datasets.refresh()).rejects.toThrow();
+      expect(fetch).not.toHaveBeenCalled();
+      expect(callers.get()).toBeNull();
+      expect(callers.signedOut()).toBe("expired");
+      expect(tokens.get()?.token).toEqual(pair);
+    } finally {
+      vi.useRealTimers();
+      tokens.destroy();
+    }
+  });
+
+  it("stop concurrent approvals when A's token expires and another tab stored B's without a broadcast", async () => {
+    const fetch = service(200, "{}");
+    const now = Date.now();
+    const seconds = Math.floor(now / 1000);
+    const pairA = {
+      accessToken: accessToken({ sub: "alice", tenantId: "t1" }, seconds + 60),
+      refreshToken: accessToken(
+        { sub: "alice", tenantId: "t1" },
+        seconds + 3600,
+      ),
+    };
+    const tokenB = accessToken({ sub: "bob", tenantId: "t1" }, seconds + 3600);
+    const tokens = new TokenStorage();
+    tokens.signIn(pairA);
+    const callers = new CallerStore(null, tokens);
+    const services = createCatalogServices(tokens, callers);
+    expect(callers.get()).toMatchObject({ user: "alice", tenant: "t1" });
+
+    // Store B's token in localStorage without notifying this tab's TokenStorage cache.
+    const raw = JSON.parse(localStorage.getItem(tokens.key)!) as Record<
+      string,
+      unknown
+    >;
+    localStorage.setItem(
+      tokens.key,
+      JSON.stringify({ ...raw, accessToken: tokenB, refreshToken: tokenB }),
+    );
+
+    vi.useFakeTimers({ now: now + 120_000, toFake: ["Date"] });
+    try {
+      const [first, second] = await Promise.allSettled([
+        services.commands.approveSource("s-1", 1),
+        services.commands.approveSource("s-2", 1),
+      ]);
+      expect(first.status).toBe("rejected");
+      expect(second.status).toBe("rejected");
+      expect(fetch).not.toHaveBeenCalled();
+      expect(tokens.get()?.access.token).toBe(tokenB);
+      expect(callers.get()).toMatchObject({ user: "bob", tenant: "t1" });
+      expect(callers.signedOut()).toBeNull();
+    } finally {
+      vi.useRealTimers();
+      tokens.destroy();
+    }
+  });
+
   it("sign out a caller of headers the service refuses: a deployment reads none", async () => {
     const fetch = service(401);
     const callers = new CallerStore(null, new TokenStorage());
@@ -253,6 +326,34 @@ describe("the catalog services", () => {
     await expect(
       noRefresh.refresh({ accessToken: "a", refreshToken: "a" }),
     ).rejects.toThrow("sign in again");
+  });
+
+  it("send an approval with its caller's token, though another tab signed in as somebody else since", async () => {
+    const fetch = service(
+      200,
+      JSON.stringify(
+        commandResultOf({
+          type: { context: "analytics-catalog", name: "source" },
+          tenantId: "(0)",
+          id: "s-1",
+        }),
+      ),
+    );
+    const tokens = new TokenStorage();
+    const callers = new CallerStore(null, tokens);
+    const services = createCatalogServices(tokens, callers);
+    const aliceToken = accessToken({ sub: "alice" });
+    const bobToken = accessToken({ sub: "bob" });
+    callers.signIn(aliceToken);
+    // Stores the token where this tab does, and never tells it.
+    const otherTab = new TokenStorage({ sharedAcrossTabs: false });
+    otherTab.signIn({ accessToken: bobToken, refreshToken: bobToken });
+    await services.commands.approveSource("s-1", 3);
+    expect(fetch).toHaveBeenCalledTimes(1);
+    expect(sent(fetch)).toMatchObject({ Authorization: `Bearer ${aliceToken}` });
+    expect(callers.get()?.user).toBe("alice");
+    otherTab.destroy();
+    tokens.destroy();
   });
 
   it("keep the next caller signed in when an earlier caller's request answers 401 (#10137)", async () => {

@@ -11,22 +11,39 @@
  * limitations under the License.
  */
 
-import type { Fetcher } from "@ahoo-wang/fetcher";
+import {
+  CoSecHeaders,
+  isTokenExpired,
+  parseJwtPayload,
+  type CoSecJwtPayload,
+} from "@ahoo-wang/cosec-fetcher";
+import {
+  FETCH_INTERCEPTOR_ORDER,
+  getHeader,
+  type FetchExchange,
+  type Fetcher,
+  type RequestInterceptor,
+} from "@ahoo-wang/fetcher";
 import {
   CommandRejectedError,
+  DevelopmentCallerHeaders,
+  isWowRequestError,
   requestIdOf,
   settlesCommand,
   type CommandOptions,
   type Violation,
   WaitPlan,
   WowProblemError,
+  type WowRequestError,
 } from "@ahoo-wang/wow-client";
 import {
+  COSEC_DEFAULT_TENANT,
   isUnknownOutcome,
   problemText,
   unknownOutcome,
 } from "@ahoo-wang/wow-console-kit";
 import { OpsClient, OpsContract, type ApplyRetrySpec } from "@/generated/index.ts";
+import type { OpsCaller } from "@/services/caller.ts";
 
 /**
  * An operator's actions on a parked entry (D141): each is recorded on the
@@ -50,6 +67,9 @@ export interface ParkedCommands {
     failedAt?: string,
   ): Promise<unknown>;
 }
+
+/** The generated client of the entries' commands. */
+type Client = OpsClient["parked"]["commands"];
 
 /** Each command waits for the snapshot of the entry (`Wow-Wait`). */
 const OPTIONS: CommandOptions = { wait: WaitPlan.of(OpsContract.Wait.snapshot()) };
@@ -90,6 +110,109 @@ export class EarlierPressTakenError extends Error {
 }
 
 /**
+ * Another caller was in force, or none, by the time the press would have been
+ * sent: nothing was sent, as it would have gone under credentials that are
+ * not the presser's.
+ */
+export class CallerChangedError extends Error {
+  constructor() {
+    super("The caller changed before the command was sent: nothing was sent.");
+    this.name = "CallerChangedError";
+  }
+}
+
+/**
+ * What `error`, as the client words it, came from when the press was never
+ * sent: its caller changed, or the request was refused before it left, as one
+ * whose token has expired is.
+ */
+function unsentIn(
+  error: unknown,
+): CallerChangedError | WowRequestError | undefined {
+  let at = error;
+  while (at instanceof Error) {
+    if (at instanceof CallerChangedError || isWowRequestError(at)) return at;
+    at = at.cause;
+  }
+  return undefined;
+}
+
+/** Who pressed, `null` for nobody, and whom to ask who is in force. */
+interface Press {
+  readonly by: OpsCaller | null;
+  readonly caller: () => OpsCaller | null;
+}
+
+const PRESS_ATTRIBUTE = "Wow-Ops-Press";
+const BEARER_PREFIX = "Bearer ";
+
+/** Whether the credentials put on `exchange` are `by`'s, or name nobody. */
+function carriesOnly(exchange: FetchExchange, by: OpsCaller | null): boolean {
+  const { headers } = exchange.request;
+  const user = getHeader(headers, DevelopmentCallerHeaders.USER);
+  if (user !== undefined && user !== by?.user) return false;
+  const tenant = getHeader(headers, DevelopmentCallerHeaders.TENANT);
+  if (tenant !== undefined && tenant !== by?.tenant) return false;
+  const authorization = getHeader(headers, CoSecHeaders.AUTHORIZATION);
+  if (!authorization?.startsWith(BEARER_PREFIX)) return true;
+  const payload = parseJwtPayload<CoSecJwtPayload>(
+    authorization.slice(BEARER_PREFIX.length),
+  );
+  if (!payload?.sub) return true;
+  // A token pasted here that has expired goes along with a caller of headers
+  // until the service refuses it, and is nobody's credentials any more.
+  if (by?.via !== "cosec" && isTokenExpired(payload)) return true;
+  return (
+    payload.sub === by?.user &&
+    (payload.tenantId || COSEC_DEFAULT_TENANT) === by.tenant
+  );
+}
+
+/**
+ * Stops a press right before it is sent, once every credential is on it, when
+ * the presser is no longer in force or a credential on it is another's: the
+ * interceptors before this one yield, and the caller may change, and change
+ * back, in between. It holds nothing of its own, so one serves every
+ * {@link parkedCommands} of a fetcher.
+ */
+const PRESS_GUARD: RequestInterceptor = {
+  name: "OpsPressGuard",
+  order: FETCH_INTERCEPTOR_ORDER - 1,
+  intercept(exchange) {
+    const press = exchange.attributes?.get(PRESS_ATTRIBUTE) as
+      | Press
+      | undefined;
+    if (!press) return;
+    const { by } = press;
+    const now = press.caller();
+    if (
+      now?.tenant !== by?.tenant ||
+      now?.user !== by?.user ||
+      !carriesOnly(exchange, by)
+    )
+      throw new CallerChangedError();
+  },
+};
+
+/** {@link OPTIONS} of a command stamped as of `press` for {@link PRESS_GUARD}. */
+function optionsOf(press: Press): CommandOptions {
+  return { ...OPTIONS, attributes: { [PRESS_ATTRIBUTE]: press } };
+}
+
+/**
+ * The request id of a command that is not settled, one object for every press
+ * sent under it: what one of them is answered, the others still on their way
+ * see too.
+ */
+interface KeptId {
+  readonly requestId: string;
+  /** A press under it may have been carried out. */
+  open: boolean;
+  /** An answer settled the command: the id is never kept again. */
+  settled: boolean;
+}
+
+/**
  * What a press ends as whose `answer` says nothing of the attempt before it,
  * which may have been carried out (`settlesCommand`): an unknown outcome
  * still, not a failure, in words that keep the answer's own (#10749).
@@ -117,40 +240,81 @@ function stillUnknown(answer: unknown): WowProblemError {
  * it came: the engine, which knows no codes, says that it failed. Another
  * body is another request: the service matches a request id by command type,
  * not by body, so it would be answered as the first's duplicate.
+ *
+ * With a `caller` to ask, each keeps request ids of their own (by tenant and
+ * user, so a role change keeps them): another's press of the same command is
+ * another request. An id is the caller's who pressed, whoever is in force
+ * when the answer comes; while nobody is signed in, none is read or kept. A
+ * press never goes out under another's credentials: it is stopped instead
+ * ({@link CallerChangedError}). One that was never sent, for this or because
+ * its token has expired, is a failure, and leaves the kept id as it is.
+ *
+ * Presses of the same command may overlap. Each settles the id it was sent
+ * with, never one that another press has kept since, and an id once settled
+ * is not kept again, whatever a press still on its way under it is answered.
+ * Of two ids, the one kept is that of a press that may have been carried out.
  */
-export function parkedCommands(fetcher: Fetcher): ParkedCommands {
-  const client = new OpsClient({ fetcher }).parked.commands;
-  /** `open`: a press under the id may have been carried out. */
-  const kept = new Map<string, { requestId: string; open: boolean }>();
+export function parkedCommands(
+  fetcher: Fetcher,
+  caller?: () => OpsCaller | null,
+): ParkedCommands {
+  const client: Client = new OpsClient({ fetcher }).parked.commands;
+  if (caller) fetcher.interceptors.request.use(PRESS_GUARD);
+  const kept = new Map<string, KeptId>();
   const send = async <T>(
     key: readonly [action: string, id: string, body: unknown],
-    command: (options: CommandOptions) => Promise<T>,
+    command: (client: Client, options: CommandOptions) => Promise<T>,
   ): Promise<T> => {
-    const sameAs = JSON.stringify(key);
+    const by = caller?.() ?? null;
+    const options = caller ? optionsOf({ by, caller }) : OPTIONS;
+    const run = async (requestId?: string): Promise<T> => {
+      try {
+        return await command(
+          client,
+          requestId === undefined ? options : { ...options, requestId },
+        );
+      } catch (error) {
+        // The client says that the outcome of an unanswered command is
+        // unknown; that of one never sent is not.
+        throw unsentIn(error) ?? error;
+      }
+    };
+    if (caller && !by) return run();
+    /** What the press is kept under: with a `caller` to ask, whose it is too. */
+    const sameAs = JSON.stringify(by ? [by.tenant, by.user, key] : key);
     const before = kept.get(sameAs);
+    /** Settles the id this press was sent with, and lets go of it if it is the one kept. */
+    const settle = () => {
+      if (!before) return;
+      before.settled = true;
+      if (kept.get(sameAs) === before) kept.delete(sameAs);
+    };
     let result: T;
     try {
-      result = await command(
-        before === undefined
-          ? OPTIONS
-          : { ...OPTIONS, requestId: before.requestId },
-      );
+      result = await run(before?.requestId);
     } catch (error) {
-      const requestId = requestIdOf(error);
+      if (unsentIn(error)) throw error;
       if (settlesCommand(error)) {
-        kept.delete(sameAs);
+        settle();
         throw error;
       }
+      // Another press under this id has been told what came of the command.
+      if (before?.settled) throw error;
       const unknown = isUnknownOutcome(error);
+      if (before && unknown) before.open = true;
+      const open = before?.open ?? unknown;
       const keepId =
         unknown ||
         (error instanceof WowProblemError && error.retry === "same-request");
-      const open = before?.open === true || unknown;
-      if (keepId && requestId !== undefined)
-        kept.set(sameAs, { requestId, open });
+      const requestId = requestIdOf(error);
+      if (keepId && requestId !== undefined) {
+        const now = kept.get(sameAs);
+        if (!now || (open && !now.open))
+          kept.set(sameAs, before ?? { requestId, open, settled: false });
+      }
       throw open && !unknown ? stillUnknown(error) : error;
     }
-    kept.delete(sameAs);
+    settle();
     if (
       before?.open &&
       typeof result === "object" &&
@@ -164,25 +328,25 @@ export function parkedCommands(fetcher: Fetcher): ParkedCommands {
   return {
     retry: (id, reason, failedAt) => {
       const body = actionOf(reason, failedAt);
-      return send(["retry", id, body], (options) =>
+      return send(["retry", id, body], (client, options) =>
         client.retry(id, body, options),
       );
     },
     skip: (id, reason, failedAt) => {
       const body = { ...reasonOf(reason), failedAt };
-      return send(["skip", id, body], (options) =>
+      return send(["skip", id, body], (client, options) =>
         client.skip(id, body, options),
       );
     },
     markRecoverable: (id, recoverable, failedAt) => {
       const body = { recoverable, ...parkingOf(failedAt) };
-      return send(["markRecoverable", id, body], (options) =>
+      return send(["markRecoverable", id, body], (client, options) =>
         client.markRecoverable(id, body, options),
       );
     },
     applyRetrySpec: (id, spec, failedAt) => {
       const body = { ...spec, ...parkingOf(failedAt) };
-      return send(["applyRetrySpec", id, body], (options) =>
+      return send(["applyRetrySpec", id, body], (client, options) =>
         client.applyRetrySpec(id, body, options),
       );
     },
