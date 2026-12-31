@@ -86,6 +86,7 @@ export default defineConfig({
       storybookProject('storybook', {
         tags: ['test'],
         instances: browsers.map(browser => ({ browser })),
+        reducedMotion: 'no-preference',
       }),
       // The screenshot baselines (themes.md 5.5): the stories tagged
       // `visual`, compared picture by picture. Only against the Linux
@@ -102,7 +103,8 @@ export default defineConfig({
               // One width for every picture, the desktop a board is built
               // for; and no motion, so a picture is never mid-transition.
               viewport: { width: 1280, height: 900 },
-              contextOptions: { reducedMotion: 'reduce', deviceScaleFactor: 1 },
+              reducedMotion: 'reduce',
+              contextOptions: { deviceScaleFactor: 1 },
             }),
           ]
         : []),
@@ -119,9 +121,15 @@ function storybookProject(
   options: {
     tags: string[];
     instances: { browser: 'chromium' | 'firefox' | 'webkit' }[];
+    /**
+     * The motion the project's pages are asked for. Said here and nowhere
+     * else: `.storybook/vitest.setup.ts` reads it and emulates it as each
+     * file begins, which would override one in `contextOptions`.
+     */
+    reducedMotion: 'reduce' | 'no-preference';
     setupFiles?: string[];
     viewport?: { width: number; height: number };
-    contextOptions?: { reducedMotion: 'reduce'; deviceScaleFactor: number };
+    contextOptions?: { deviceScaleFactor: number };
   },
 ) {
   return {
@@ -135,6 +143,7 @@ function storybookProject(
     test: {
       name,
       ...(testTimeout ? { testTimeout } : {}),
+      provide: { reducedMotion: options.reducedMotion },
       setupFiles: [
         path.join(currentDirectory, '.storybook/vitest.setup.ts'),
         ...(options.setupFiles ?? []),
