@@ -284,6 +284,21 @@ test('a floating tag that is absent, unread, without a digest, on the version or
       () => noDigest,
       () => noDigest,
     ],
+    ...[
+      'error',
+      'sha256:error',
+      elsewhere.slice(0, -1),
+      `${elsewhere}0`,
+      elsewhere.toUpperCase(),
+    ].map(header => {
+      const malformed = `answered 200 with "${header}", which is no digest, so it may point anywhere`;
+      return [
+        `with the digest ${header}`,
+        () => response(200, '', { 'docker-content-digest': header }),
+        () => malformed,
+        () => malformed,
+      ];
+    }),
     [
       'on the version',
       digest => response(200, '', { 'docker-content-digest': digest }),
@@ -395,6 +410,58 @@ test("a version's tag without a digest is a problem, and no floating tag is comp
     `GHCR (ghcr.io/ahoo-wang/wow-ops-server): wow-ops-server:${BETA} answered 200 without a digest`,
   );
   assert.deepEqual([...asked], [BETA]);
+});
+
+test("a version's digest is the registry's own: one it does not name, or that is none, is a problem", async () => {
+  for (const [headers, why] of [
+    [{}, 'answered 200 without a digest'],
+    [
+      { 'docker-content-digest': 'error' },
+      'answered 200 with "error", which is no digest',
+    ],
+  ]) {
+    const image = `ghcr.io/ahoo-wang/wow-ops-server:${BETA}`;
+    const content = published(BETA);
+    const images = registries(content);
+    assert.deepEqual(
+      await checkImages(
+        releasePlan(`refs/tags/v${BETA}`, []),
+        answering(
+          images.fetch,
+          `https://ghcr.io/v2/ahoo-wang/wow-ops-server/manifests/${BETA}`,
+          () =>
+            response(200, content[image].text, {
+              'content-type': INDEX,
+              ...headers,
+            }),
+        ),
+      ).then(({ problems }) => problems),
+      [
+        `GHCR (ghcr.io/ahoo-wang/wow-ops-server): wow-ops-server:${BETA} ${why}`,
+      ],
+    );
+    // Its floating tags have nothing of that registry to be compared with.
+    assert.ok(
+      !images.reads.includes('HEAD ghcr.io/ahoo-wang/wow-ops-server latest'),
+    );
+
+    const chart = charts(BETA);
+    const { problems } = await checkChart(
+      BETA,
+      answering(
+        registries(chart).fetch,
+        `https://ghcr.io/v2/ahoo-wang/wow-service/manifests/${BETA}`,
+        () =>
+          response(200, chart[`ghcr.io/ahoo-wang/wow-service:${BETA}`].text, {
+            'content-type': MANIFEST,
+            ...headers,
+          }),
+      ),
+    );
+    assert.deepEqual(problems, [
+      `GHCR (ghcr.io/ahoo-wang/wow-service): wow-service:${BETA} ${why}`,
+    ]);
+  }
 });
 
 test("a stable latest-line release's 10.0 and latest point at it; one left behind is refused", async () => {

@@ -315,8 +315,10 @@ class RehearsalScriptCheckTest {
         )
     }
 
-    private fun differ(instances: Int) = "Comparison done: $instances instances of [example-service.order] differ. " +
-        "Explain each kind of difference (a known 9.x defect or an intended change) before the cut-over."
+    /** The summary of a comparison in which [instances] of [aggregates] differ, the orders alone when none is named. */
+    private fun differ(instances: Int, vararg aggregates: String) =
+        "Comparison done: $instances instances of ${aggregates.toList().ifEmpty { listOf("example-service.order") }} " +
+            "differ. Explain each kind of difference (a known 9.x defect or an intended change) before the cut-over."
 
     /** Holds that `compared` fails on [log], and that it says [why]. */
     private fun unexplained(what: String, vararg log: String, why: String) {
@@ -337,11 +339,26 @@ class RehearsalScriptCheckTest {
             DIFFERS example-service.order o-2 v3: ${'$'}access.province: 9.x "P1", V10 (none)
             DIFFERS view-store.dataset_wording w-1 v2: title: 9.x "a; b", V10 (none); ${'$'}deleted: 9.x true, V10 false
             DIFFERS view-store.view v-1 v1: config.decimals[0]: 9.x NaN, V10 "NaN"; config.doubles[12]: 9.x NaN, V10 "NaN"
-            ${differ(4)}
+            ${differ(4, "example-service.order", "view-store.view", "view-store.dataset_wording")}
             """.trimIndent() + "\n",
         )
         exit.assert().describedAs(out).isEqualTo(0)
         out.assert().contains("compare: every difference is an explained kind")
+    }
+
+    @Test
+    fun `compared reads every kind of value compare renders, on either side`() {
+        val values = listOf(
+            "(none)", "null", "true", "-1.50", "1E+400", "9007199254740993", "\"\"", "\"(none)\"",
+            "\"a \\\"b\\\"; c: 9.x 1, V10 2\"", "[]", "[1,null,{\"a\":\"; \"}]", "{\"a.b\":{\"\$c\":[]}}",
+        )
+        val lines = values.flatMap { value ->
+            listOf("9.x $value, V10 \"P2\"", "9.x \"P1\", V10 $value", "9.x $value, V10 $value")
+        }.mapIndexed { index, sides ->
+            "DIFFERS example-service.order o-$index v2: \$access.province: $sides; \$access.province: $sides"
+        }
+        val (exit, out) = compared((lines + differ(lines.size)).joinToString("") { "$it\n" })
+        exit.assert().describedAs(out).isEqualTo(0)
     }
 
     @Test
@@ -381,6 +398,77 @@ class RehearsalScriptCheckTest {
     }
 
     @Test
+    fun `compared fails on a value cut short or followed by anything, an explained kind's and a deletion's too`() {
+        fun unread(aggregate: String, line: String, part: String) =
+            unexplained(line, line, differ(1, aggregate), why = "no difference to read in '$part'")
+
+        val province = "\$access.province: 9.x \"P1\""
+        for (part in listOf(
+            "\$access.province: 9.x \"P1",
+            "$province, V",
+            "$province, V10 ",
+            "$province, V10 \"P",
+            "$province, V10 (non",
+            "$province, V10 [\"P2\"",
+            "$province, V10 {\"a\":1",
+            "$province, V10 \"P2\" and more",
+            "$province, V10 P2",
+            "\$access.province: 9.x P1, V10 \"P2\"",
+        )) {
+            unread("example-service.order", "$ORDER_2 $part", part)
+        }
+
+        val deleted = "\$deleted: 9.x true"
+        for ((line, part) in listOf(
+            "$deleted, V" to "$deleted, V",
+            "$deleted, V10 fals" to "$deleted, V10 fals",
+            "$deleted, V10 false; unreadable" to "unreadable",
+            "$deleted, V10 false; " to "",
+            "$deleted, V10 false; title: 9.x \"a" to "title: 9.x \"a",
+            "title: 9.x \"a\", V10 \"; $deleted, V10 false" to "title: 9.x \"a\", V10 \"",
+        )) {
+            unread("view-store.dataset_wording", "DIFFERS view-store.dataset_wording w-1 v2: $line", part)
+        }
+    }
+
+    @Test
+    fun `compared fails unless the summary names the aggregates the log names`() {
+        fun names(summary: String, lines: String) =
+            "the summary names [$summary], and the DIFFERS lines [$lines]"
+
+        val order = "example-service.order"
+        val wording = "view-store.dataset_wording"
+        val deleted = "DIFFERS $wording w-1 v2: \$deleted: 9.x true, V10 false"
+        unexplained("another aggregate", PROVINCE, differ(1, wording), why = names(wording, order))
+        unexplained(
+            "an aggregate no line names",
+            PROVINCE,
+            differ(1, order, wording),
+            why = names("$order, $wording", order),
+        )
+        unexplained(
+            "an aggregate the summary does not name",
+            PROVINCE,
+            deleted,
+            differ(2, order),
+            why = names(order, "$order, $wording"),
+        )
+        unexplained(
+            "an aggregate named twice",
+            PROVINCE,
+            deleted,
+            differ(2, order, order),
+            why = names("$order, $order", "$order, $wording"),
+        )
+        unexplained(
+            "no aggregate",
+            PROVINCE,
+            differ(1).replace("[$order]", "[]"),
+            why = names("", order),
+        )
+    }
+
+    @Test
     fun `compared fails on a difference no explained kind covers, for its aggregate`() {
         val price = "items[3].price: 9.x 1, V10 2"
         val wording = "DIFFERS view-store.dataset_wording w-1 v2:"
@@ -388,7 +476,7 @@ class RehearsalScriptCheckTest {
         unexplained(
             "a field explained of another aggregate",
             "DIFFERS view-store.view v-1 v2: $ACCESS",
-            differ(1),
+            differ(1, "view-store.view"),
             why = "view-store.view:\$access.province",
         )
         unexplained(
@@ -400,15 +488,23 @@ class RehearsalScriptCheckTest {
         unexplained(
             "a deletion by V10 alone",
             "$wording \$deleted: 9.x false, V10 true",
-            differ(1),
+            differ(1, "view-store.dataset_wording"),
             why = "view-store.dataset_wording:\$deleted",
         )
         unexplained(
-            "a deletion only a value tells of",
-            "$wording title: 9.x \"\$deleted: 9.x true, \", V10 \"\"",
-            differ(1),
-            why = "view-store.dataset_wording:title",
+            "a deletion mark that is no boolean",
+            "$wording \$deleted: 9.x 1, V10 false",
+            differ(1, "view-store.dataset_wording"),
+            why = "view-store.dataset_wording:\$deleted",
         )
+        for (value in listOf("\$deleted: 9.x true, ", "a; \$deleted: 9.x true, V10 false")) {
+            unexplained(
+                "a deletion only a value tells of",
+                "$wording title: 9.x \"$value\", V10 \"\"",
+                differ(1, "view-store.dataset_wording"),
+                why = "view-store.dataset_wording:title",
+            )
+        }
     }
 
     @Test
@@ -457,6 +553,14 @@ class RehearsalScriptCheckTest {
         exit.assert().describedAs(out).isEqualTo(0)
         // The step's data is what it verified, not the last line of the kind arm's Job, which it counted.
         out.assert().contains(verified(), "KIND_JOBS=1")
+    }
+
+    @Test
+    fun `export_refused looks for the sentence migrate-data refuses an export with`() {
+        val source = File(MIGRATE_DATA).readText()
+        val sentence = REFUSAL_LITERALS.findAll(source).single().value
+            .let { literals -> LITERAL.findAll(literals).joinToString("") { it.groupValues[1] } }
+        sentence.assert().isEqualTo(REFUSED)
     }
 
     @Test
@@ -553,7 +657,12 @@ class RehearsalScriptCheckTest {
         const val VIEW = "  REFUSED the V10 event view-store.view.ViewCreated@2 of view-store.view has no 9.x event " +
             "in the map $FIRST"
         const val VIEWS = "VERDICT view-store: $CLOSED"
-        const val REFUSED = "Export refused: 9.x cannot read the V10-only types above, or holds other streams where " +
-            "V10 wrote; nothing was written. An export covers only the event types 9.x already had."
+        const val REFUSED = "Export refused: 9.x cannot read what is REFUSED above, or keep both streams of a " +
+            "CONFLICT; nothing was written. An export covers only the event types 9.x already had."
+
+        /** Where migrate-data prints [REFUSED], and the string literals it is written in there. */
+        const val MIGRATE_DATA = "../../migration/migrate-data/src/main/kotlin/me/ahoo/wow/migrate/MigrateData.kt"
+        val REFUSAL_LITERALS = Regex("\"Export refused: [^\"]*\"(?:\\s*\\+\\s*\"[^\"]*\")*")
+        val LITERAL = Regex("\"([^\"]*)\"")
     }
 }

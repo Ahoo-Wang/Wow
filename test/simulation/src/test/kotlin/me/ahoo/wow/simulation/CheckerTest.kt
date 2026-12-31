@@ -444,6 +444,20 @@ class CheckerTest {
     }
 
     @Test
+    fun `an answer that names a commit without a recorded invocation breaks I5, whatever aggregate it is on`() {
+        for (aggregate in listOf("tank-0", "tank-1")) {
+            wrongAnswer {
+                add { Commit(it, 0, 0, aggregate, 1, "r1", "c1", 0, it, 0) }
+                answer("c1", "r1", Outcome.Committed(1))
+            }.assert().isEqualTo("c1 (r1) answered committed at 1, without a recorded invocation")
+            wrongAnswer {
+                add { Commit(it, 0, 0, aggregate, 1, "r1", "c0", 0, it, 0) }
+                answer("c1", "r1", Outcome.Duplicate(1))
+            }.assert().isEqualTo("c1 (r1) answered a duplicate at 1, without a recorded invocation")
+        }
+    }
+
+    @Test
     fun `an answer that names the commit of its request on its aggregate, made before it, is allowed`() {
         built {
             invoke("c1", "r1")

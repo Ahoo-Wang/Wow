@@ -15,6 +15,7 @@ package me.ahoo.wow.rehearsal.driver
 
 import tools.jackson.core.JacksonException
 import tools.jackson.databind.JsonNode
+import tools.jackson.databind.node.ArrayNode
 import tools.jackson.databind.node.ObjectNode
 import java.net.URI
 import java.net.URLEncoder
@@ -126,15 +127,16 @@ sealed class ViewEndpoints(val base: URI) {
         override fun clearWording(tenant: String, dataset: String): Outcome =
             command("${scope(tenant, SHARED)}/datasets/$dataset/wording", null, "DELETE")
 
-        /** 9.x lists the snapshots it has: a view it leaves out is absent. */
-        override fun readStates(views: List<ViewRef>): Map<String, ViewState> {
-            val listed = views.groupBy { it.tenant to it.owner }.flatMap { (owner, group) ->
+        override fun readStates(views: List<ViewRef>): Map<String, ViewState> =
+            views.groupBy { it.tenant to it.owner }.flatMap { (owner, group) ->
                 group.chunked(QUERY_PAGE).flatMap { page -> snapshots(owner.first, owner.second, page) }
             }.toMap()
-            return views.associate { it.id to (listed[it.id] ?: ViewState.Absent) }
-        }
 
-        /** The snapshots of [page], views of one tenant and owner, by id. */
+        /**
+         * What 9.x says of each of [page], views of one tenant and owner, by id. It lists the snapshots it has, so a
+         * view it leaves out is absent, but only where all it lists is a snapshot of one asked for: anything else may
+         * stand for the view it leaves out.
+         */
         private fun snapshots(tenant: String, owner: String, page: List<ViewRef>): List<Pair<String, ViewState>> {
             val ids = page.joinToString(",") { "\"${it.id}\"" }
             val response = send(
@@ -142,14 +144,32 @@ sealed class ViewEndpoints(val base: URI) {
                 """{"condition":{"field":"aggregateId","operator":"IN","value":[$ids]},"limit":${page.size}}""",
                 "POST",
             )
-            if (response.statusCode() != Endpoints.OK) {
-                val failure = unread(response.statusCode(), response.body())
+            val body = response.body()
+            val listed = if (response.statusCode() == Endpoints.OK) snapshotsIn(body) else null
+            if (listed == null) {
+                val failure = unread(response.statusCode(), body)
                 return page.map { it.id to failure }
             }
-            return Endpoints.MAPPER.readTree(response.body()).iterator().asSequence().map { snapshot ->
-                snapshot.get("aggregateId").asString() to
-                    ViewState.Present(snapshot.get("version").asInt(), snapshot.get("state"))
-            }.toList()
+            val byId = listed.groupBy { snapshot ->
+                snapshot.get("aggregateId")?.takeIf { it.isString }?.stringValue()
+            }
+            val asked = page.mapTo(HashSet<String?>()) { it.id }
+            val unlisted = if (asked.containsAll(byId.keys)) ViewState.Absent else unread(Endpoints.OK, body)
+            return page.map { view ->
+                val held = byId[view.id].orEmpty()
+                view.id to when (held.size) {
+                    0 -> unlisted
+                    1 -> stateOf(held.single(), held.single().toString())
+                    else -> unread(Endpoints.OK, held.toString())
+                }
+            }
+        }
+
+        /** The snapshots [body] lists; null when it is no list. */
+        private fun snapshotsIn(body: String): List<JsonNode>? = try {
+            (Endpoints.MAPPER.readTree(body) as? ArrayNode)?.toList()
+        } catch (_: JacksonException) {
+            null
         }
 
         private fun command(path: String, body: String?, method: String): Outcome {
@@ -217,22 +237,11 @@ sealed class ViewEndpoints(val base: URI) {
             }
         }
 
-        /** What the state route's [body] says: a view's version with its state, or that it is deleted at that version. */
-        private fun stateOf(body: String): ViewState {
-            val node = try {
-                Endpoints.MAPPER.readTree(body)
-            } catch (unreadable: JacksonException) {
-                return unread(Endpoints.OK, "${unreadable.originalMessage}: $body")
-            }
-            val version = node.get("version")?.takeIf { it.isInt }?.intValue()
-            val deleted = node.get("deleted")?.takeUnless { it.isNull }
-            val state = node.get("state")?.takeIf { it.isObject }
-            return when {
-                version == null || deleted?.isBoolean == false -> unread(Endpoints.OK, body)
-                deleted?.booleanValue() == true -> ViewState.Deleted(version)
-                state == null -> unread(Endpoints.OK, body)
-                else -> ViewState.Present(version, state)
-            }
+        /** What the state route's [body] says of the view. */
+        private fun stateOf(body: String): ViewState = try {
+            stateOf(Endpoints.MAPPER.readTree(body), body)
+        } catch (unreadable: JacksonException) {
+            unread(Endpoints.OK, "${unreadable.originalMessage}: $body")
         }
 
         private fun command(tenant: String, owner: String, path: String, body: String): Outcome {
@@ -279,6 +288,22 @@ sealed class ViewEndpoints(val base: URI) {
         private const val ERROR_BODY = 200
 
         private fun unread(status: Int, detail: String) = ViewState.ReadFailure(status, detail.take(ERROR_BODY))
+
+        /**
+         * What [node], a view's version with its state as both versions write them, says: the state, or that the view
+         * is deleted at that version; a read that failed with [detail] when it says neither.
+         */
+        private fun stateOf(node: JsonNode, detail: String): ViewState {
+            val version = node.get("version")?.takeIf { it.isInt }?.intValue()
+            val deleted = node.get("deleted")?.takeUnless { it.isNull }
+            val state = node.get("state")?.takeIf { it.isObject }
+            return when {
+                version == null || deleted?.isBoolean == false -> unread(Endpoints.OK, detail)
+                deleted?.booleanValue() == true -> ViewState.Deleted(version)
+                state == null -> unread(Endpoints.OK, detail)
+                else -> ViewState.Present(version, state)
+            }
+        }
 
         private fun segment(value: String): String = URLEncoder.encode(
             value,

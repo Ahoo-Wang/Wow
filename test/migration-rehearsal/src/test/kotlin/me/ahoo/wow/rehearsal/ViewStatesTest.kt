@@ -116,6 +116,96 @@ class ViewStatesTest {
         )
     }
 
+    /** The exit code and the output of `states` for the views a and b of 9.x, whose snapshot list answers [body]. */
+    private fun listed(body: String): Pair<Int, String> {
+        val out = tempDir.resolve("states.json")
+        return views("states", "--version=9x", "--book=${booked("a", "b")}", "--out=$out") { 200 to body }
+    }
+
+    @Test
+    fun `states reads no view of a 9x answer that is no list`() {
+        val cutShort = """[{"aggregateId":"a","version":2,"state":{}}"""
+        for (body in listOf("{}", "", "null", "\"a\"", "[", cutShort, "<html>")) {
+            val (exit, log) = listed(body)
+            exit.assert().describedAs("$body:\n$log").isEqualTo(1)
+            log.lines().assert().containsExactly(
+                "MISSING view a: ReadFailure(status=200, detail=$body)",
+                "MISSING view b: ReadFailure(status=200, detail=$body)",
+                """{"command":"views-states","sampled":2,"read":0,"unread":2,"stale":0}""",
+            )
+        }
+    }
+
+    @Test
+    fun `states tells a deleted 9x snapshot and a malformed one from a view 9x does not list`() {
+        val b = """{"aggregateId":"b","version":2,"deleted":false,"state":{}}"""
+        val deleted = listOf(
+            """{"aggregateId":"a","version":3,"deleted":true,"state":{}}""",
+            """{"aggregateId":"a","version":3,"deleted":true}""",
+        )
+        val malformed = listOf(
+            """{"aggregateId":"a","version":"2","state":{}}""",
+            """{"aggregateId":"a","version":2.5,"state":{}}""",
+            """{"aggregateId":"a","version":null,"state":{}}""",
+            """{"aggregateId":"a","state":{}}""",
+            """{"aggregateId":"a","version":2}""",
+            """{"aggregateId":"a","version":2,"state":null}""",
+            """{"aggregateId":"a","version":2,"state":[]}""",
+            """{"aggregateId":"a","version":2,"deleted":"true","state":{}}""",
+            """{"aggregateId":"a","deleted":true}""",
+        )
+        for (a in deleted + malformed) {
+            val held = if (a in deleted) "Deleted(version=3)" else "ReadFailure(status=200, detail=$a)"
+            val unread = if (a in deleted) 0 else 1
+            val (exit, log) = listed("[$a,$b]")
+            exit.assert().describedAs("$a:\n$log").isEqualTo(1)
+            log.lines().assert().containsExactly(
+                "MISSING view a: $held",
+                """{"command":"views-states","sampled":2,"read":1,"unread":$unread,"stale":0}""",
+            )
+        }
+    }
+
+    @Test
+    fun `states takes no view for absent that an element of the 9x list may stand for`() {
+        val b = """{"aggregateId":"b","version":2,"deleted":null,"state":{}}"""
+        val unnamed = """{"aggregateId":1,"version":2,"state":{}}"""
+        val unasked = b.replace("\"b\"", "\"c\"")
+        for (a in listOf("1", "null", "[]", "{}", unnamed, unasked)) {
+            val (exit, log) = listed("[$a,$b]")
+            exit.assert().describedAs("$a:\n$log").isEqualTo(1)
+            log.lines().assert().containsExactly(
+                "MISSING view a: ReadFailure(status=200, detail=[$a,$b])",
+                """{"command":"views-states","sampled":2,"read":1,"unread":1,"stale":0}""",
+            )
+        }
+
+        val (twice, log) = listed("[$b,$b]")
+        twice.assert().describedAs(log).isEqualTo(1)
+        log.assert().contains(
+            "MISSING view a: Absent",
+            "MISSING view b: ReadFailure(status=200, detail=[$b, $b]",
+            "\"read\":0,\"unread\":1",
+        )
+    }
+
+    @Test
+    fun `states refuses a book that names a view twice, and reads none`() {
+        val reads = AtomicInteger()
+        for (version in listOf("9x", "v10")) {
+            val out = tempDir.resolve("states-$version.json").toFile()
+            val book = booked("a", "b", "a")
+            val (exit, log) = views("states", "--version=$version", "--book=$book", "--out=$out") {
+                reads.incrementAndGet()
+                200 to """{"version":2,"state":{}}"""
+            }
+            exit.assert().describedAs(log).isEqualTo(1)
+            log.assert().isEqualTo("DUPLICATE view a: the book names it 2 times")
+            out.exists().assert().isFalse()
+        }
+        reads.get().assert().isEqualTo(0)
+    }
+
     @Test
     fun `await goes on past a read that fails and past a version before the touched one`() {
         val answers = listOf(503 to "", 404 to "{}", 200 to """{"version":1,"state":{}}""")

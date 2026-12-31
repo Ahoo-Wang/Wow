@@ -79,11 +79,11 @@ manifest_header() {
 }
 
 # Whether the manifest read into the file [json] is an index of linux/amd64 and linux/arm64, and of no other platform
-# of linux; else why not, in one line. The registry's content type and the manifest's own mediaType each have to name
-# an index, but for a content type that says only that it is JSON or bytes. A manifest neither names a type of is taken
-# by what it holds: a single platform's holds no manifests.
+# of linux, each an image's manifest named by its digest; else why not, in one line. The registry's content type and the
+# manifest's own mediaType each have to name an index, but for a content type that says only that it is JSON or bytes.
+# A manifest neither names a type of is taken by what it holds: a single platform's holds no manifests.
 index_problem() {
-  local json=$1 type platforms
+  local json=$1 type
   for type in "$(manifest_header content-type)" "$(jq -r '.mediaType? // empty' "$json" 2>/dev/null)"; do
     case "$type" in
       application/vnd.oci.image.index.v1+json | application/vnd.docker.distribution.manifest.list.v2+json) ;;
@@ -91,10 +91,19 @@ index_problem() {
       *) echo "no index of several platforms, but $type" && return ;;
     esac
   done
-  platforms=$(jq -r '.manifests | if type == "array" then . else error("no manifests") end
-    | [.[] | select(.platform.os == "linux") | .platform.architecture] | unique | join(",")' "$json" 2>/dev/null) ||
-    { echo "no index: it lists no manifests" && return; }
-  [ "$platforms" = "amd64,arm64" ] || echo "not of linux/amd64 and linux/arm64, but of [$platforms]"
+  # Slurped, so that an empty body, of which jq says nothing, is refused as well.
+  jq -rs 'if length == 1 then .[0].manifests else null end
+    | if type == "array" then . else error("no manifests") end
+    | map(select(.platform.os == "linux"))
+    | (map(.platform.architecture) | unique) as $architectures
+    | if $architectures != ["amd64", "arm64"]
+      then "not of linux/amd64 and linux/arm64, but of [\($architectures | join(", "))]"
+      else map(select(
+        ((.digest | type) == "string" and (.digest | test("\\Asha256:[0-9a-f]{64}\\z"))
+          and (.mediaType == "application/vnd.oci.image.manifest.v1+json"
+            or .mediaType == "application/vnd.docker.distribution.manifest.v2+json")) | not))
+        | .[:1][] | "its linux/\(.platform.architecture) is no image manifest with a digest: \(del(.platform) | tojson)"
+      end' "$json" 2>/dev/null || echo "no index: it lists no manifests"
 }
 
 # A top-level field of a Chart.yaml as it is written, less the quotes around it; fails unless the file has it once.
@@ -427,7 +436,7 @@ quiesce() {
   k scale deployment/cosec-gateway --replicas=0
   k wait --for=delete pod -l app.kubernetes.io/name=cosec-gateway --timeout=300s
   log "quiesce: 2. every subscription caught up, nothing parked"
-  caught_up 900
+  caught_up 900 "${CAUGHT_UP_TOPIC_PARTITIONS:-${CAUGHT_UP_PARTITIONS:-64}}"
   log "quiesce: 3. the state topics given the log's partitions"
   topics
   log "quiesce: 4. CoSec's stored patterns checked with $to's cosec-migrate"
@@ -448,6 +457,7 @@ quiesce() {
   done
   documents_upgrade "$from" "$to"
   gateway "$to"
+  # Every topic has the log's partitions by now, whatever step 2 asked of them.
   caught_up 900
   # What the catalog's search holds after the delete. In the rehearsal the snapshot copy was back behind its alias by
   # itself, and the events index was not created again (#7097); the functional suite that follows lists every product
@@ -460,13 +470,18 @@ quiesce() {
 # Every subscription of every service caught up, as Operate › Upgrades' step 2 reads it: for each partition
 # wow.subscription.backlog 0 and wow.subscription.progress 1, and wow.subscription.parked.aggregates 0, over the last
 # minute, from Prometheus. What is not reported has not caught up (not_caught_up). Waits at most [bound] seconds; each
-# read is logged. Its settings:
+# read is logged. A subscription of another context's topic must report [topic_partitions] partitions, the log's number
+# unless given: only quiesce's step 2, before topics gives every topic the log's, asks for fewer. Its settings:
 #   CAUGHT_UP_SERVICES       the services that must report, by service_name: every one of SERVICES
-#   CAUGHT_UP_SUBSCRIPTIONS  the subscriptions that must, as <service>/<subscription>: those any metric names
-#   CAUGHT_UP_PARTITIONS     the partitions each must report, from 0 on: 64, the log's and the topics'
+#   CAUGHT_UP_SUBSCRIPTIONS  the subscriptions that must, as <service>/<subscription>, besides each service's own
+#                            wow.snapshot and those any metric names
+#   CAUGHT_UP_PARTITIONS     the partitions each must report, from 0 on: 64, the log's
+#   CAUGHT_UP_TOPIC_PARTITIONS  the partitions of the topics before quiesce's step 3: CAUGHT_UP_PARTITIONS
+#   CAUGHT_UP_COLLECTOR_INSTANCE  the collector's target in Prometheus: otel-collector:8889
 #   CAUGHT_UP_CONNECT_WAIT, CAUGHT_UP_POLL_INTERVAL  the seconds before the first read (3) and between two (15)
 caught_up() {
-  local bound=$1 forward deadline services=${CAUGHT_UP_SERVICES:-} entry behind="nothing was read" status=1
+  local bound=$1 topic_partitions=${2:-${CAUGHT_UP_PARTITIONS:-64}}
+  local forward deadline services=${CAUGHT_UP_SERVICES:-} entry behind="nothing was read" status=1
   if [ -z "$services" ]; then
     for entry in "${SERVICES[@]}"; do services="$services ${entry%%|*}-service"; done
   fi
@@ -475,7 +490,7 @@ caught_up() {
   sleep "${CAUGHT_UP_CONNECT_WAIT:-3}"
   deadline=$(($(date +%s) + bound))
   while [ "$(date +%s)" -lt "$deadline" ]; do
-    behind=$(not_caught_up "$services" 2>&1) || behind="Prometheus gave no answer to go by: $behind"
+    behind=$(not_caught_up "$services" "$topic_partitions" 2>&1) || behind="Prometheus gave no answer to go by: $behind"
     if [ -z "$behind" ]; then
       status=0
       break
@@ -490,48 +505,61 @@ caught_up() {
 
 # What is missing or behind, a line each; nothing once all has caught up. Fails when an answer of Prometheus is not one.
 # A series counts when it was there in the last minute, with its worst value in it. The collector Prometheus reads
-# every node's meters from must have been up; each of [services] and of CAUGHT_UP_SUBSCRIPTIONS must report all three
-# metrics, as must every subscription that reports one of them; and each group (a context's log, a topic) in which a
-# subscription runs must report all its partitions' backlog and progress.
+# every node's meters from must have been up. A running subscription is one name in one group (a context's log, a topic,
+# a command intake) at one incarnation of the topic it reads, of one service: each that reports one of the three metrics
+# must report all of them, backlog and progress in every partition, and none stands in for another. wow.snapshot of each
+# of [services] and each of CAUGHT_UP_SUBSCRIPTIONS must be among them. A log's group reads no topic: its incarnation is
+# empty, which Prometheus gives back as no label. What only a ledger holds (the lost accepted commands, the timers'
+# sends, the skips of the access walk and of the snapshots' rewrites) runs in no partition, so it reports parked alone,
+# which must be 0 all the same. A topic's group must report [topic_partitions] partitions, any other the log's.
 not_caught_up() {
-  local services=$1 up backlog progress parked
+  local services=$1 topic_partitions=${2:-${CAUGHT_UP_PARTITIONS:-64}} up backlog progress parked
   up=$(prom_query 'min_over_time(up{job="otel-collector"}[1m])') || return 1
   backlog=$(prom_query 'max_over_time({__name__=~"wow_subscription_backlog(_ratio)?"}[1m])') || return 1
   progress=$(prom_query 'min_over_time({__name__=~"wow_subscription_progress(_ratio)?"}[1m])') || return 1
   parked=$(prom_query 'max_over_time({__name__=~"wow_subscription_parked_aggregates(_ratio)?"}[1m])') || return 1
   printf '%s\n' "$up" "$backlog" "$progress" "$parked" |
     jq -rs --arg services "$services" --arg subscriptions "${CAUGHT_UP_SUBSCRIPTIONS:-}" \
-      --argjson partitions "${CAUGHT_UP_PARTITIONS:-64}" '
+      --arg collector "${CAUGHT_UP_COLLECTOR_INSTANCE:-otel-collector:8889}" \
+      --argjson partitions "${CAUGHT_UP_PARTITIONS:-64}" --argjson topic_partitions "$topic_partitions" '
       ["backlog", "progress", "parked"] as $metrics
       | {backlog: 0, progress: 1, parked: 0} as $wanted
       | def words: [splits("\\s+") | select(. != "")];
         def series: if .status == "success" and (.data.result | type) == "array" then .data.result[]
           else error("no result in \(tojson[:200])") end
           | .value[1] = (.value[1] | tonumber);
-        def subscription: "\(.metric.service_name)/\(.metric.wow_subscription)";
+        def running: {service: (.service_name // ""), subscription: (.wow_subscription // ""),
+          group: (.wow_group // ""), incarnation: (.wow_incarnation // "")};
+        def named: .service != "" and .subscription != "" and .group != ""
+          and (.incarnation != "" or (.group | test("^(topic|intake):") | not));
+        def shown: "\(.service)/\(.subscription) (\(.group)\(if .incarnation == "" then "" else "#" + .incarnation end))";
+        def reports: if test("^wow\\.(commands\\.accepted|timers\\.sends|access\\.walk|snapshot\\.rewrite(:.+)?)$")
+          then ["parked"] else $metrics end;
       if length != 4 then error("\(length) answers to 4 queries") else . end
       | [.[0] | series] as $up
-      | [range(3) as $n | .[$n + 1] | series + {of: $metrics[$n]}] as $all
-      | ($all | map("\(.of) of \(.metric.service_name)") | unique) as $services_reported
-      | ($all | map("\(.of) of \(subscription)") | unique) as $reported
-      | ($all | map(subscription) + ($subscriptions | words) | unique) as $expected
-      | if $up == [] then "up of the otel-collector target is missing" else empty end,
+      | [range(3) as $n | .[$n + 1] | series | {of: $metrics[$n], metric, value: .value[1], by: (.metric | running)}]
+        as $all
+      | ($all | map(select(.by | named))) as $reported
+      | if any($up[]; .metric.instance == $collector) then empty
+          else "up of the otel-collector target \($collector) is missing" end,
         ($up[] | select(.value[1] != 1) | "the otel-collector target \(.metric.instance // "") was down"),
-        ($all[] | select(.metric.service_name == null or .metric.wow_subscription == null)
-          | "a series of \(.of) names no service or no subscription: \(.metric | tojson)"),
-        (([$services | words[] as $service | $metrics[] | "\(.) of \($service)"] - $services_reported)[]
-          | "\(.) is missing"),
-        (([$expected[] as $subscription | $metrics[] | "\(.) of \($subscription)"] - $reported)[]
-          | "\(.) is missing"),
-        ($all | map(select(.of != "parked")) | group_by([subscription, .metric.wow_group])[] | . as $of
-          | $metrics[:2][] as $metric
-          | [range($partitions) | tostring] - [$of[] | select(.of == $metric) | .metric.wow_partition]
-          | select(. != [])
-          | "\($metric) of \($of[0] | subscription) (\($of[0].metric.wow_group // "its group")) is missing in "
-            + "\(length) of \($partitions) partitions, \(.[:5] | join(", "))"),
-        ($all | map(select(.value[1] != $wanted[.of])) | group_by([.of, subscription])[]
-          | "\(.[0].of) of \(.[0] | subscription) is not \($wanted[.[0].of]) in \(length) series, "
-            + "\([.[].value[1]] | "\(min) to \(max)")")'
+        ($all[] | select(.by | named | not)
+          | "a series of \(.of) names no service, subscription, group or incarnation: \(.metric | tojson)"),
+        ((($services | words | map("\(.)/wow.snapshot")) + ($subscriptions | words)
+            - ($reported | map("\(.by.service)/\(.by.subscription)")) | unique)[] as $missing
+          | $missing | sub("^[^/]*/"; "") | reports[] | "\(.) of \($missing) is missing"),
+        ($reported | group_by(.by)[] | .[0].by as $by | . as $of | $by.subscription | reports[] as $metric
+          | [$of[] | select(.of == $metric) | .metric.wow_partition] as $in
+          | if $in == [] then "\($metric) of \($by | shown) is missing"
+            elif $metric == "parked" then empty
+            else (if $by.group | startswith("topic:") then $topic_partitions else $partitions end) as $count
+              | [range($count) | tostring] - $in
+              | select(. != [])
+              | "\($metric) of \($by | shown) is missing in \(length) of \($count) partitions, \(.[:5] | join(", "))"
+            end),
+        ($reported | map(select(.value != $wanted[.of])) | group_by([.of, .by])[]
+          | "\(.[0].of) of \(.[0].by | shown) is not \($wanted[.[0].of]) in \(length) series, "
+            + "\(map(.value) | "\(min) to \(max)")")'
 }
 
 # The answer of Prometheus to an instant query, through caught_up's port-forward, as it gives it.
@@ -560,14 +588,15 @@ topics() {
   done
 }
 
-# How many partitions Kafka describes [topic] with; fails when it does not say so exactly once.
+# How many partitions Kafka describes [topic] with; fails when it does not say so exactly once, in a number that a shell
+# can compare.
 topic_partitions() {
   local topic=$1 described count
   described=$(kafka_topics --describe --topic "$topic") || fail "Kafka did not describe the topic $topic" || return 1
   # The topic's own line: --topic takes a pattern, whose dots match any character.
   count=$(awk -v topic="$topic" '$1 == "Topic:" && $2 == topic {
     for (field = 3; field < NF; field++) if ($field == "PartitionCount:") print $(field + 1) }' <<<"$described")
-  [[ $count =~ ^[1-9][0-9]*$ ]] ||
+  [[ $count =~ ^[1-9][0-9]{0,8}$ ]] ||
     fail "Kafka describes the topic $topic without one partition count: $described" || return 1
   echo "$count"
 }

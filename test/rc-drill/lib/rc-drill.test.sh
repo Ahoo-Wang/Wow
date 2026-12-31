@@ -119,21 +119,57 @@ under_load_refuses_a_load_that_ends_early() {
     started=$SECONDS
     refused "the load of fault ended ($ended) before its first answered order" under_load fault PT60S
     [ $((SECONDS - started)) -lt 30 ] || wrong "$what: refused only after $((SECONDS - started)) s"
+    what="a load that ends with $ended right after its first order"
+    rm -f "$evidence/e2e/fault.stop"
+    e2e() {
+      sleep 0.3
+      touch "$evidence/e2e/$2/load.started"
+      return "$ended"
+    }
+    refused "the load of fault ended ($ended) right after its first answered order" under_load fault PT60S
+    [ -f "$evidence/e2e/fault.stop" ] || wrong "$what: no stop file for what it left behind"
   done
   [ ! -f "$evidence/operation" ] || wrong "an operation ran without a load"
 }
 
-# The answers of Prometheus when each subscription of <service>|<group>|<subscription> on the standard input has caught
-# up in [partitions] partitions: an object of the four, by what each is.
+under_load_stops_a_load_that_never_starts() {
+  drill
+  checked() { touch "$evidence/operation"; }
+  # One look for the first order, not two minutes of them.
+  seq() { echo 1; }
+  # A load that answers no order, and what it started, which a kill of the load alone does not reach.
+  e2e() {
+    mkdir -p "$evidence/e2e/$2"
+    (
+      while [ ! -f "$evidence/e2e/$2.stop" ]; do sleep 0.05; done
+      touch "$evidence/left"
+    ) >/dev/null 2>&1 &
+    exec sleep 60 >/dev/null 2>&1
+  }
+  what="a load that never starts"
+  refused "the load of fault did not start" under_load fault PT60S
+  [ ! -f "$evidence/operation" ] || wrong "$what: an operation ran without it"
+  for _ in {1..100}; do [ -f "$evidence/left" ] || sleep 0.05; done
+  [ -f "$evidence/left" ] || wrong "$what: what it started was not told to stop"
+}
+
+# The answers of Prometheus when each subscription on the standard input has caught up in [partitions] partitions, one
+# that reads a topic in [topic partitions] (as many unless given): an object of the four, by what each is. A line is
+# <service>|<group>|<subscription>, then |<incarnation> for a group that reads a topic, or |ledger for what only a
+# ledger holds. As Prometheus does, an answer has no label whose value is empty.
 all_caught_up() {
-  jq -Rnc --argjson partitions "$1" '
-    [inputs | split("|") | {service_name: .[0], wow_group: .[1], wow_subscription: .[2]}] as $subscriptions
+  jq -Rnc --argjson partitions "$1" --argjson topic_partitions "${2:-$1}" '
+    [inputs | split("|") | {ledger: (.[3] == "ledger"),
+      metric: ({service_name: .[0], wow_group: .[1], wow_subscription: .[2]}
+        + if .[3] == null or .[3] == "ledger" then {} else {wow_incarnation: .[3]} end)}] as $subscriptions
     | def answer($value): {status: "success", data: {resultType: "vector",
         result: map({metric: ., value: [1767139200, $value]})}};
-      def each_partition: $subscriptions | map(. + {wow_partition: (range($partitions) | tostring)});
+      def count: if .wow_group | startswith("topic:") then $topic_partitions else $partitions end;
+      def each_partition: $subscriptions
+        | map(select(.ledger | not) | .metric | . + {wow_partition: (range(count) | tostring)});
     {up: ([{job: "otel-collector", instance: "otel-collector:8889"}] | answer("1")),
       backlog: (each_partition | answer("0")), progress: (each_partition | answer("1")),
-      parked: ($subscriptions | answer("0"))}'
+      parked: ($subscriptions | map(.metric) | answer("0"))}'
 }
 
 # Prometheus answers with what $answers holds, each query with its own.
@@ -149,9 +185,14 @@ prometheus_answers() {
   }
 }
 
-SUBSCRIPTIONS='eshop-ordering-service|eshop-ordering|snapshot
-eshop-ordering-service|topic:wow.eshop-basket.basket.state|checkout
-eshop-basket-service|eshop-basket|snapshot'
+SUBSCRIPTIONS='eshop-ordering-service|eshop-ordering|wow.snapshot
+eshop-ordering-service|topic:wow.eshop-basket.basket.state|checkout|T1
+eshop-basket-service|eshop-basket|wow.snapshot
+eshop-ordering-service|eshop-ordering|wow.commands.accepted|ledger
+eshop-ordering-service|eshop-ordering|wow.timers.sends|ledger
+eshop-ordering-service|eshop-ordering|wow.access.walk|ledger
+eshop-ordering-service|eshop-ordering|wow.snapshot.rewrite|ledger
+eshop-ordering-service|eshop-ordering|wow.snapshot.rewrite:search|ledger'
 
 caught_up_needs_every_report() {
   drill
@@ -171,44 +212,102 @@ caught_up_needs_every_report() {
     passes not_caught_up "$services"
     [ "$said" = "$why" ] || wrong "$what: said '$said', not '$why'"
   done <<'MODES'
-no collector~.up.data.result = []~up of the otel-collector target is missing
+no collector~.up.data.result = []~up of the otel-collector target otel-collector:8889 is missing
+another collector alone~.up.data.result[0].metric.instance = "other:8889"~up of the otel-collector target otel-collector:8889 is missing
 a collector down~.up.data.result[0].value[1] = "0"~the otel-collector target otel-collector:8889 was down
 one of two collectors down~.up.data.result += [{metric: {instance: "b"}, value: [1, "0"]}]~the otel-collector target b was down
-a partition without a backlog~del(.backlog.data.result[1])~backlog of eshop-ordering-service/snapshot (eshop-ordering) is missing in 1 of 3 partitions, 1
-a partition without a progress~del(.progress.data.result[5])~progress of eshop-ordering-service/checkout (topic:wow.eshop-basket.basket.state) is missing in 1 of 3 partitions, 2
-a partition that is reported twice, and another not~.backlog.data.result[2].metric.wow_partition = "0"~backlog of eshop-ordering-service/snapshot (eshop-ordering) is missing in 1 of 3 partitions, 2
-a subscription without parked aggregates~del(.parked.data.result[1])~parked of eshop-ordering-service/checkout is missing
-a backlog~.backlog.data.result[8].value[1] = "12"~backlog of eshop-basket-service/snapshot is not 0 in 1 series, 12 to 12
-a backlog another node reports of the same partition~.backlog.data.result += [.backlog.data.result[0] | .metric.k8s_pod_name = "b" | .value[1] = "1"]~backlog of eshop-ordering-service/snapshot is not 0 in 1 series, 1 to 1
-a progress below 1~.progress.data.result[0].value[1] = "0.99999"~progress of eshop-ordering-service/snapshot is not 1 in 1 series, 0.99999 to 0.99999
-parked aggregates~.parked.data.result[2].value[1] = "1"~parked of eshop-basket-service/snapshot is not 0 in 1 series, 1 to 1
+a partition without a backlog~del(.backlog.data.result[1])~backlog of eshop-ordering-service/wow.snapshot (eshop-ordering) is missing in 1 of 3 partitions, 1
+a partition without a progress~del(.progress.data.result[5])~progress of eshop-ordering-service/checkout (topic:wow.eshop-basket.basket.state#T1) is missing in 1 of 3 partitions, 2
+a partition that is reported twice, and another not~.backlog.data.result[2].metric.wow_partition = "0"~backlog of eshop-ordering-service/wow.snapshot (eshop-ordering) is missing in 1 of 3 partitions, 2
+a subscription without parked aggregates~del(.parked.data.result[1])~parked of eshop-ordering-service/checkout (topic:wow.eshop-basket.basket.state#T1) is missing
+a backlog~.backlog.data.result[8].value[1] = "12"~backlog of eshop-basket-service/wow.snapshot (eshop-basket) is not 0 in 1 series, 12 to 12
+a backlog another node reports of the same partition~.backlog.data.result += [.backlog.data.result[0] | .metric.k8s_pod_name = "b" | .value[1] = "1"]~backlog of eshop-ordering-service/wow.snapshot (eshop-ordering) is not 0 in 1 series, 1 to 1
+a progress below 1~.progress.data.result[0].value[1] = "0.99999"~progress of eshop-ordering-service/wow.snapshot (eshop-ordering) is not 1 in 1 series, 0.99999 to 0.99999
+parked aggregates~.parked.data.result[2].value[1] = "1"~parked of eshop-basket-service/wow.snapshot (eshop-basket) is not 0 in 1 series, 1 to 1
+a lost accepted command~.parked.data.result[3].value[1] = "1"~parked of eshop-ordering-service/wow.commands.accepted (eshop-ordering) is not 0 in 1 series, 1 to 1
+a timer's send~.parked.data.result[4].value[1] = "1"~parked of eshop-ordering-service/wow.timers.sends (eshop-ordering) is not 0 in 1 series, 1 to 1
+a skip of the access walk~.parked.data.result[5].value[1] = "1"~parked of eshop-ordering-service/wow.access.walk (eshop-ordering) is not 0 in 1 series, 1 to 1
+a skip of a rewrite~.parked.data.result[6].value[1] = "1"~parked of eshop-ordering-service/wow.snapshot.rewrite (eshop-ordering) is not 0 in 1 series, 1 to 1
+a skip of a named store's rewrite~.parked.data.result[7].value[1] = "1"~parked of eshop-ordering-service/wow.snapshot.rewrite:search (eshop-ordering) is not 0 in 1 series, 1 to 1
 MODES
 
-  # A subscription or a service no longer in one of the metrics, or in none.
-  local metric
+  what="the collector under the name the drill gives it"
+  all_caught_up 3 <<<"$SUBSCRIPTIONS" | jq -c '.up.data.result[0].metric.instance = "other:8889"' >"$answers"
+  CAUGHT_UP_COLLECTOR_INSTANCE=other:8889
+  passes not_caught_up "$services"
+  [ -z "$said" ] || wrong "$what: $said"
+  unset CAUGHT_UP_COLLECTOR_INSTANCE
+}
+
+caught_up_needs_every_subscription() {
+  drill
+  prometheus_answers
+  local answers="$evidence/answers.json" metric label
+  local services="eshop-ordering-service eshop-basket-service"
+  local basket="topic:wow.eshop-basket.basket.state" payment="topic:wow.eshop-payment.payment.state"
+  CAUGHT_UP_PARTITIONS=3
+
+  # said_of LINES: not_caught_up says these lines and no other.
+  said_of() {
+    passes not_caught_up "$services"
+    [ "$said" = "$1" ] || wrong "$what: said '$said', not '$1'"
+  }
+
+  # A subscription or a service no longer in one of the metrics, whatever else reports it.
   for metric in backlog progress parked; do
     what="a subscription without $metric"
     all_caught_up 3 <<<"$SUBSCRIPTIONS" |
       jq -c ".$metric.data.result |= map(select(.metric.wow_subscription != \"checkout\"))" >"$answers"
-    passes not_caught_up "$services"
-    [[ $said == "$metric of eshop-ordering-service/checkout is missing"* ]] || wrong "$what: $said"
+    said_of "$metric of eshop-ordering-service/checkout ($basket#T1) is missing"
     what="a service without $metric"
     all_caught_up 3 <<<"$SUBSCRIPTIONS" |
       jq -c ".$metric.data.result |= map(select(.metric.service_name != \"eshop-basket-service\"))" >"$answers"
-    passes not_caught_up "$services"
-    [[ $said == "$metric of eshop-basket-service is missing"* ]] || wrong "$what: $said"
+    said_of "$metric of eshop-basket-service/wow.snapshot (eshop-basket) is missing"
+
+    what="a subscription without $metric in the second of its groups"
+    { echo "$SUBSCRIPTIONS" && echo "eshop-ordering-service|$payment|checkout|T2"; } | all_caught_up 3 >"$evidence/both.json"
+    cp "$evidence/both.json" "$answers"
+    said_of ""
+    jq -c ".$metric.data.result |= map(select(.metric.wow_group != \"$payment\"))" "$evidence/both.json" >"$answers"
+    said_of "$metric of eshop-ordering-service/checkout ($payment#T2) is missing"
+
+    for label in service_name wow_subscription wow_group wow_incarnation; do
+      what="a $metric that does not say its $label"
+      all_caught_up 3 <<<"$SUBSCRIPTIONS" |
+        jq -c "(.$metric.data.result[] | select(.metric.wow_subscription == \"checkout\") | .metric) |= del(.$label)" >"$answers"
+      passes not_caught_up "$services"
+      [[ $said == "a series of $metric names no service, subscription, group or incarnation: {"* ]] || wrong "$what: $said"
+      [[ $said == *"$metric of eshop-ordering-service/checkout ($basket#T1) is missing"* ]] || wrong "$what: $said"
+    done
   done
+
+  what="a backlog of one incarnation of a topic, and a progress of another"
+  all_caught_up 3 <<<"$SUBSCRIPTIONS" |
+    jq -c '(.progress.data.result[] | select(.metric.wow_incarnation == "T1") | .metric.wow_incarnation) = "T0"' >"$answers"
+  said_of "backlog of eshop-ordering-service/checkout ($basket#T0) is missing
+parked of eshop-ordering-service/checkout ($basket#T0) is missing
+progress of eshop-ordering-service/checkout ($basket#T1) is missing"
+
+  # What no metric reports, and only its service or its name in CAUGHT_UP_SUBSCRIPTIONS misses.
   what="a service without any metric"
   grep ordering-service <<<"$SUBSCRIPTIONS" | all_caught_up 3 >"$answers"
-  passes not_caught_up "$services"
-  [ "$(grep -c '^[a-z]* of eshop-basket-service is missing$' <<<"$said")" = 3 ] || wrong "$what: $said"
-  what="a subscription without any metric, which only its name in CAUGHT_UP_SUBSCRIPTIONS misses"
-  grep snapshot <<<"$SUBSCRIPTIONS" | all_caught_up 3 >"$answers"
-  passes not_caught_up "$services"
-  [ -z "$said" ] || wrong "$what: $said"
-  CAUGHT_UP_SUBSCRIPTIONS="eshop-ordering-service/snapshot eshop-ordering-service/checkout"
-  passes not_caught_up "$services"
-  [ "$(grep -c '^[a-z]* of eshop-ordering-service/checkout is missing$' <<<"$said")" = 3 ] || wrong "$what: $said"
+  said_of "backlog of eshop-basket-service/wow.snapshot is missing
+progress of eshop-basket-service/wow.snapshot is missing
+parked of eshop-basket-service/wow.snapshot is missing"
+  what="a service whose snapshots report nothing"
+  grep -v 'eshop-ordering|wow.snapshot$' <<<"$SUBSCRIPTIONS" | all_caught_up 3 >"$answers"
+  said_of "backlog of eshop-ordering-service/wow.snapshot is missing
+progress of eshop-ordering-service/wow.snapshot is missing
+parked of eshop-ordering-service/wow.snapshot is missing"
+  what="a subscription without any metric"
+  CAUGHT_UP_SUBSCRIPTIONS="eshop-ordering-service/checkout eshop-ordering-service/wow.timers.sends"
+  all_caught_up 3 <<<"$SUBSCRIPTIONS" >"$answers"
+  said_of ""
+  grep 'wow.snapshot$' <<<"$SUBSCRIPTIONS" | all_caught_up 3 >"$answers"
+  said_of "backlog of eshop-ordering-service/checkout is missing
+progress of eshop-ordering-service/checkout is missing
+parked of eshop-ordering-service/checkout is missing
+parked of eshop-ordering-service/wow.timers.sends is missing"
 }
 
 caught_up_refuses_an_answer_that_is_none() {
@@ -239,18 +338,23 @@ MODES
   refused "error" not_caught_up "eshop-ordering-service"
 }
 
-caught_up_waits_within_its_bound() {
-  drill
-  local answers="$evidence/answers.json" entry
-  prometheus_answers
+# caught_up's port-forward, which forwards nothing, and no pause before a read.
+port_forwards_nothing() {
   kubectl="$evidence/kubectl"
   printf '#!/bin/sh\nexec sleep 30\n' >"$kubectl"
   chmod +x "$kubectl"
   CAUGHT_UP_CONNECT_WAIT=0
   CAUGHT_UP_POLL_INTERVAL=0
+}
+
+caught_up_waits_within_its_bound() {
+  drill
+  local answers="$evidence/answers.json" entry
+  prometheus_answers
+  port_forwards_nothing
 
   what="every service of the drill, in the log's 64 partitions"
-  for entry in "${SERVICES[@]}"; do echo "${entry%%|*}-service|log|snapshot"; done >"$evidence/subscriptions"
+  for entry in "${SERVICES[@]}"; do echo "${entry%%|*}-service|log|wow.snapshot"; done >"$evidence/subscriptions"
   all_caught_up 64 <"$evidence/subscriptions" >"$answers"
   passes caught_up 60
 
@@ -264,20 +368,65 @@ caught_up_waits_within_its_bound() {
   CAUGHT_UP_CONNECT_WAIT=1
   answers="$evidence/behind.json"
   passes caught_up 60
-  [[ $said == *"1 missing or behind: backlog of eshop-catalog-service/snapshot is not 0"*"caught up: "* ]] ||
+  [[ $said == *"1 missing or behind: backlog of eshop-catalog-service/wow.snapshot (log) is not 0"*"caught up: "* ]] ||
     wrong "$what: $said"
   unset -f sleep
   CAUGHT_UP_CONNECT_WAIT=0
 
   what="a service of the drill that never reports"
   grep -v '^ops-' "$evidence/subscriptions" | all_caught_up 64 >"$answers"
-  refused $'did not catch up within 1s:\nbacklog of ops-service is missing' caught_up 1
+  refused $'did not catch up within 1s:\nbacklog of ops-service/wow.snapshot is missing' caught_up 1
   what="one partition of 64"
   all_caught_up 63 <"$evidence/subscriptions" >"$answers"
   refused "is missing in 1 of 64 partitions, 63" caught_up 1
   what="a Prometheus that does not answer"
   prom_query() { return 7; }
   refused "Prometheus gave no answer to go by" caught_up 1
+}
+
+quiesce_takes_fewer_partitions_of_topics_alone_and_before_it_adds_them_alone() {
+  drill
+  prometheus_answers
+  port_forwards_nothing
+  local answers waits few="$evidence/few.json" many="$evidence/many.json" step added
+  local lacking="is missing in 48 of 64 partitions, 16, 17, 18, 19, 20"
+  local ordering="backlog of eshop-ordering-service/wow.snapshot (eshop-ordering) $lacking"
+  local checkout="backlog of eshop-ordering-service/checkout (topic:wow.eshop-basket.basket.state#T1) $lacking"
+  CAUGHT_UP_SERVICES="eshop-ordering-service eshop-basket-service"
+  all_caught_up 64 16 <<<"$SUBSCRIPTIONS" >"$few"
+  all_caught_up 64 <<<"$SUBSCRIPTIONS" >"$many"
+
+  # quiesce with everything but its two waits left out, each of a second at most, and the topics' step, after which
+  # Prometheus answers with [added].
+  for step in k service patterns search_indices documents_upgrade gateway search_layout; do eval "$step() { :; }"; done
+  waits=$(declare -f caught_up)
+  eval "${waits/#caught_up /waits_for }"
+  caught_up() { waits_for 1 "${@:2}"; }
+  topics() {
+    touch "$evidence/topics-added"
+    answers=$added
+  }
+
+  what="topics of 16 partitions, which their step gives the log's"
+  answers=$few added=$many
+  CAUGHT_UP_TOPIC_PARTITIONS=16
+  passes quiesce 10.0.0-rc.1 10.0.0
+  [ -f "$evidence/topics-added" ] || wrong "$what: the topics' step did not run"
+  what="topics that still have 16 after their step"
+  answers=$few added=$few
+  refused "$checkout" quiesce 10.0.0-rc.1 10.0.0
+
+  rm "$evidence/topics-added"
+  what="topics of 16 partitions that nobody said have fewer"
+  unset CAUGHT_UP_TOPIC_PARTITIONS
+  answers=$few added=$many
+  refused "$checkout" quiesce 10.0.0-rc.1 10.0.0
+  what="a log read in 16 of its 64 partitions, where the topics have 16"
+  CAUGHT_UP_TOPIC_PARTITIONS=16
+  all_caught_up 16 <<<"$SUBSCRIPTIONS" >"$evidence/log.json"
+  answers=$evidence/log.json added=$many
+  refused "$ordering" quiesce 10.0.0-rc.1 10.0.0
+  [ ! -f "$evidence/topics-added" ] || wrong "$what: the topics' step ran before every subscription had caught up"
 }
 
 # Kafka's topics as the case has them in $evidence/topics, <topic> <partitions> a line, and as kafka-topics.sh answers
@@ -352,7 +501,8 @@ topics_stop_at_what_kafka_does_not_do() {
   refused "Kafka did not describe the topic $ordering" topics
   local described
   for described in "" "garbage" "Topic: $ordering PartitionCount: ReplicationFactor: 3" \
-    "Topic: $ordering PartitionCount: 0" "Topic: $ordering PartitionCount: many" "Topic: other.state PartitionCount: 64"; do
+    "Topic: $ordering PartitionCount: 0" "Topic: $ordering PartitionCount: many" "Topic: other.state PartitionCount: 64" \
+    "Topic: $ordering PartitionCount: 99999999999999999999999"; do
     what="a topic described as '$described'"
     instead --describe "echo '$described'"
     refused "without one partition count" topics
@@ -374,11 +524,12 @@ topics_stop_at_what_kafka_does_not_do() {
 INDEX=application/vnd.oci.image.index.v1+json
 SINGLE=application/vnd.oci.image.manifest.v1+json
 
-# The body of a manifest: of the media type $1 (none when empty), with the platforms that follow.
+# The body of a manifest: of the media type $1 (none when empty), with an image's manifest for each platform that follows.
 manifest_of() {
   local type=$1
   shift
-  jq -nc --arg type "$type" '{schemaVersion: 2, manifests: [$ARGS.positional[] | split("/") | {platform: {os: .[0], architecture: .[1]}}]}
+  jq -nc --arg type "$type" --arg image "$SINGLE" '{schemaVersion: 2, manifests: [$ARGS.positional | to_entries[]
+    | {mediaType: $image, digest: "sha256:\("\(.key)" * 64)", platform: (.value | split("/") | {os: .[0], architecture: .[1]})}]}
     + if $type == "" then {} else {mediaType: $type} end' --args "$@"
 }
 
@@ -432,6 +583,8 @@ a content type of any JSON, the body naming the index~registry_answers applicati
 no content type, the body naming the index~registry_answers "" sha256:aaa "\$whole"
 no type anywhere, the body being an index~registry_answers "" sha256:aaa "\$(manifest_of "" linux/amd64 linux/arm64)"
 MODES
+  # The index of the others, a jq update made of it.
+  changed() { registry_answers "$INDEX" sha256:aaa "$(jq -c "$1" <<<"$whole")"; }
   local why
   while IFS='~' read -r what odd why; do
     refused "$why" artifacts 10.0.0
@@ -444,6 +597,14 @@ a Docker manifest of one platform~registry_answers application/vnd.docker.distri
 an index without arm64~registry_answers $INDEX sha256:aaa "\$(manifest_of $INDEX linux/amd64 unknown/unknown)"~not of linux/amd64 and linux/arm64, but of [amd64]
 an index without amd64~registry_answers $INDEX sha256:aaa "\$(manifest_of $INDEX linux/arm64)"~but of [arm64]
 an index of nothing~registry_answers $INDEX sha256:aaa "\$(manifest_of $INDEX)"~but of []
+one manifest that calls itself of both~changed '.manifests |= (.[:1] | map(.platform.architecture = "amd64,arm64"))'~but of [amd64,arm64]
+a platform without a digest~changed 'del(.manifests[1].digest)'~its linux/arm64 is no image manifest with a digest: {"mediaType":"$SINGLE"}
+a platform with a digest cut short~changed '.manifests[0].digest |= .[:-1]'~its linux/amd64 is no image manifest with a digest
+a platform with a digest and more~changed '.manifests[0].digest += "\n"'~its linux/amd64 is no image manifest with a digest
+a platform whose digest is no text~changed '.manifests[0].digest = 1'~its linux/amd64 is no image manifest with a digest
+a platform without a type~changed 'del(.manifests[1].mediaType)'~its linux/arm64 is no image manifest with a digest
+a platform that is an index~changed '.manifests[1].mediaType = "$INDEX"'~its linux/arm64 is no image manifest with a digest
+an empty body~registry_answers $INDEX sha256:aaa ""~no index: it lists no manifests
 no manifests~registry_answers $INDEX sha256:aaa '{}'~no index: it lists no manifests
 manifests that are no list~registry_answers $INDEX sha256:aaa '{"manifests":{"a":{"platform":{"os":"linux","architecture":"amd64"}}}}'~no index: it lists no manifests
 a body that is no JSON~registry_answers $INDEX sha256:aaa '<html>'~no index: it lists no manifests
@@ -546,9 +707,12 @@ CHARTS
 CASES=(
   under_load_waits_for_its_own_load
   under_load_refuses_a_load_that_ends_early
+  under_load_stops_a_load_that_never_starts
   caught_up_needs_every_report
+  caught_up_needs_every_subscription
   caught_up_refuses_an_answer_that_is_none
   caught_up_waits_within_its_bound
+  quiesce_takes_fewer_partitions_of_topics_alone_and_before_it_adds_them_alone
   topics_are_expanded_and_read_back
   topics_stop_at_what_kafka_does_not_do
   artifacts_need_an_index_of_both_platforms

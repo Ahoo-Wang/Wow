@@ -3,7 +3,6 @@
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may obtain a copy at http://www.apache.org/licenses/LICENSE-2.0
  */
-import { createHash } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
 import { ROOT, parseVersion } from './project-version.mjs';
@@ -273,7 +272,8 @@ export function registryReader({
   return {
     /**
      * A tag's (or digest's) manifest: `{ status, digest, mediaType, body }`;
-     * HEAD reads only the digest.
+     * HEAD reads only the digest. The digest is what the registry says, as it
+     * says it: none when it names none, never one computed here.
      */
     async manifest(host, repository, reference, { head = false } = {}) {
       const response = await get(host, repository, `manifests/${reference}`, {
@@ -286,11 +286,9 @@ export function registryReader({
         return { status };
       }
       const mediaType = response.headers.get('content-type')?.split(';')[0];
-      let digest = response.headers.get('docker-content-digest') ?? undefined;
+      const digest = response.headers.get('docker-content-digest') ?? undefined;
       if (head) return { status, digest, mediaType };
-      const text = await response.text();
-      digest ??= `sha256:${createHash('sha256').update(text).digest('hex')}`;
-      return { status, digest, mediaType, body: JSON.parse(text) };
+      return { status, digest, mediaType, body: await response.json() };
     },
 
     /** A blob's JSON (a chart's config), following the registry's redirect. */
@@ -321,6 +319,14 @@ export function indexPlatforms(index) {
     );
 }
 
+/** What is wrong with the `digest` of a manifest a registry answered, if anything. */
+function digestProblem(digest) {
+  if (!digest) return 'answered 200 without a digest';
+  if (!/^sha256:[0-9a-f]{64}$/.test(digest))
+    return `answered 200 with ${JSON.stringify(digest)}, which is no digest`;
+  return undefined;
+}
+
 /**
  * What a floating tag's `read` says: where it `points`, for the log, and what
  * is `wrong` with that, if anything. A tag the version was `given` must point
@@ -334,10 +340,11 @@ function floatingTag(read, { tag, version, digest, given, prerelease }) {
       points: `unread (${read.status})`,
       wrong: `could not be read (${read.status})`,
     };
-  if (!absent && !read.digest)
+  const unnamed = absent ? undefined : digestProblem(read.digest);
+  if (unnamed)
     return {
       points: 'no digest',
-      wrong: 'answered 200 without a digest, so it may point anywhere',
+      wrong: `${unnamed}, so it may point anywhere`,
     };
   const points = absent ? 'none (404)' : read.digest;
   if (given && points !== digest)
@@ -393,10 +400,9 @@ export async function checkImages(plan, reader) {
         );
         continue;
       }
-      if (!read.digest) {
-        problems.push(
-          `${where}: ${image}:${version} answered 200 without a digest`,
-        );
+      const unnamed = digestProblem(read.digest);
+      if (unnamed) {
+        problems.push(`${where}: ${image}:${version} ${unnamed}`);
         continue;
       }
       digests.set(registry.name, read.digest);
@@ -461,6 +467,11 @@ export async function checkChart(version, reader) {
       problems.push(
         `${where}: the chart ${CHART} ${version} is ${read.status === 404 ? 'missing (404)' : `unreadable (${read.status})`}`,
       );
+      continue;
+    }
+    const unnamed = digestProblem(read.digest);
+    if (unnamed) {
+      problems.push(`${where}: ${CHART}:${version} ${unnamed}`);
       continue;
     }
     const config = read.body?.config;

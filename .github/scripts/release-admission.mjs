@@ -635,12 +635,14 @@ export function missingFromNotes(breaking, rawNotes) {
 
 /**
  * What typescript/RELEASE_NOTES_TEMPLATE.md leaves to be filled in, by how each
- * begins, so that one whose hint was edited counts as well. All are in lower
+ * begins, so that one whose hint was edited counts as well, a type or another
+ * placeholder in it included (`<who: users of List<String>>`). All are in lower
  * case but `<PR>`, which a type's parameters (`List<String>`, `Map<K, V>`) are
- * not; a test holds that the template has no other.
+ * not, and which right after a name (`List<PR>`) is one; a test holds that the
+ * template has no other.
  */
 const NOTES_PLACEHOLDER =
-  /<(?:(?:what|who|step|feat\/fix|#PR)\b[^<>]*|(?:old|new) usage|package|PR|version|previous|major|minor|page|change)>/g;
+  /<(?:(?:what|who|step|feat\/fix|#PR)\b(?:[^<>]|<(?:[^<>]|<[^<>]*>)*>)*|(?:old|new) usage|package|(?<!\w<)PR|version|previous|major|minor|page|change)>/g;
 
 /**
  * Every stable release (`x.y.z`, no pre-release suffix) must already have
@@ -739,8 +741,9 @@ export const PATROL = {
 
 /**
  * How patrol.mjs says each question is answered, a line of its own under it: no
- * answer to it. `…` stands for what differs from one patrol to the next. A test
- * holds them to what patrol.mjs writes.
+ * answer to it, however its lines are broken, so it is looked for in a text
+ * whose every whitespace is one space. `…` stands for what differs from one
+ * patrol to the next. A test holds them to what patrol.mjs writes.
  */
 const PATROL_GUIDANCE = [
   'Say why the rule or the Skill failed: missing, wrong, not worth its cost, never read, or read and broken. Each asks for another repair. When nobody raised a `Rule: ` issue since the last patrol, ask the owner what had to be said twice.',
@@ -752,7 +755,8 @@ const PATROL_GUIDANCE = [
 ].map(
   line =>
     new RegExp(
-      `^${line.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace('…', '.*?')}$`,
+      line.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace('…', '.*?'),
+      'g',
     ),
 );
 
@@ -765,10 +769,14 @@ function answerUnder(heading, lines) {
   if (at < 0) return '';
   const under = lines.slice(at + 1);
   const next = under.findIndex(line => line.startsWith('## '));
-  return under
+  const text = under
     .slice(0, next < 0 ? undefined : next)
-    .filter(line => !PATROL_GUIDANCE.some(guidance => guidance.test(line)))
-    .join('\n');
+    .join(' ')
+    .replace(/\s+/g, ' ');
+  return PATROL_GUIDANCE.reduce(
+    (left, guidance) => left.replace(guidance, ' '),
+    text,
+  );
 }
 
 /**

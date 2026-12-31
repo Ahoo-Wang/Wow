@@ -46,12 +46,21 @@ under_load() {
     if [ -f "$started" ] || ! kill -0 "$load" 2>/dev/null; then break; fi
     sleep 1
   done
-  if [ ! -f "$started" ]; then
+  # An operation runs under load only while the load is there: not without its first order, nor after it has ended.
+  if [ ! -f "$started" ] || ! kill -0 "$load" 2>/dev/null; then
+    # What the load started may outlive it, and stops at the file as well.
+    mkdir -p "$evidence/e2e"
+    touch "$stop"
     if kill "$load" 2>/dev/null; then
+      wait "$load" 2>/dev/null || true
       fail "the load of $label did not start"
     else
-      wait "$load" || status=$?
-      fail "the load of $label ended ($status) before its first answered order"
+      wait "$load" 2>/dev/null || status=$?
+      if [ -f "$started" ]; then
+        fail "the load of $label ended ($status) right after its first answered order"
+      else
+        fail "the load of $label ended ($status) before its first answered order"
+      fi
     fi
     return 1
   fi

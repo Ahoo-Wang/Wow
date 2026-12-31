@@ -188,8 +188,8 @@ view-store.view:config.decimals[] view-store.view:config.doubles[]}"
 # EXPLAINED_KINDS explains for its aggregate: a field (aggregate:field, an element's index left out, as compare's summary
 # writes a kind), or anything of an instance 9.x deleted (aggregate:@deleted). A stream the log lacks (MISSING), and a
 # reserved key or an execution that differs, is never explained. Nor is what the log does not show: every part of a
-# DIFFERS line has to read as a difference, and the summary has to count as many instances as the lines name, so a log
-# cut short or empty explains nothing.
+# DIFFERS line has to read as a whole difference, both its values included, and the summary has to count as many
+# instances as the lines name, of the same aggregates, so a log cut short or empty explains nothing.
 compared() {
   local name="$1"
   shift
@@ -203,16 +203,50 @@ compared() {
     exit 1
   fi
   if ! python3 - "$WORK/$name.log" "$EXPLAINED_KINDS" <<'PY'
-import re, sys
+import json, re, sys
 explained = set(sys.argv[2].split())
 unexplained = set()
 differing = set()
-counted = []
+summaries = []
+json_value = json.JSONDecoder().raw_decode
+
+
+def value_at(text, at):
+    """The value compare rendered at [at], "(none)" or JSON, and where it ends; a ValueError when none is whole."""
+    if text.startswith("(none)", at):
+        return None, at + len("(none)")
+    return json_value(text, at)
+
+
+def differences_of(rendered):
+    """The path and the 9.x value of each difference of a line, "<path>: 9.x <value>, V10 <value>" joined by "; "."""
+    differences = []
+    at = 0
+    while True:
+        part = rendered[at:].split("; ", 1)[0]
+        path = re.match(r"(\S.*?): 9\.x ", part)
+        try:
+            if not path:
+                raise ValueError
+            nine_x, end = value_at(rendered, at + path.end())
+            if not rendered.startswith(", V10 ", end):
+                raise ValueError
+            _, end = value_at(rendered, end + len(", V10 "))
+            if end != len(rendered) and not rendered.startswith("; ", end):
+                raise ValueError
+        except ValueError:
+            raise ValueError(f"no difference to read in {part!r}") from None
+        differences.append((path.group(1), nine_x))
+        if end == len(rendered):
+            return differences
+        at = end + len("; ")
+
+
 for line in open(sys.argv[1], encoding="utf-8", errors="replace"):
     line = line.rstrip("\n")
-    summary = re.match(r"^Comparison done: (\d+) instances of \[.*\] differ\.", line)
+    summary = re.match(r"^Comparison done: (\d+) instances of \[(.*)\] differ\.", line)
     if summary:
-        counted.append(int(summary.group(1)))
+        summaries.append((int(summary.group(1)), sorted(summary.group(2).split(", "))))
         continue
     if not line.startswith(("DIFFERS ", "MISSING ", "FAILED ", "Comparison done: ")):
         continue
@@ -222,21 +256,24 @@ for line in open(sys.argv[1], encoding="utf-8", errors="replace"):
         continue
     aggregate, instance, rendered = match.groups()
     differing.add((aggregate, instance))
-    differences = rendered.split("; ")
-    if f"{aggregate}:@deleted" in explained and any(each.startswith("$deleted: 9.x true, ") for each in differences):
+    try:
+        differences = differences_of(rendered)
+    except ValueError as unread:
+        unexplained.add(f"{unread} of {line}")
         continue
-    for difference in differences:
-        # As compare renders one: both sides, "(none)" where one has no such field.
-        field = re.match(r"^(\S.*?): 9\.x .+, V10 .", difference)
-        if not field:
-            unexplained.add(f"no difference to read in {difference!r} of {line}")
-            continue
-        kind = re.sub(r"\[\d+\]", "[]", field.group(1))
+    if f"{aggregate}:@deleted" in explained and any(path == "$deleted" and nine_x is True for path, nine_x in differences):
+        continue
+    for path, _ in differences:
+        kind = re.sub(r"\[\d+\]", "[]", path)
         if f"{aggregate}:{kind}" not in explained:
             unexplained.add(f"{aggregate}:{kind}")
-if not differing or counted != [len(differing)]:
-    summaries = " and ".join(map(str, counted)) or "no"
-    unexplained.add(f"the summary counts {summaries} instances that differ, and the DIFFERS lines name {len(differing)}")
+if not differing or [count for count, _ in summaries] != [len(differing)]:
+    counted = " and ".join(str(count) for count, _ in summaries) or "no"
+    unexplained.add(f"the summary counts {counted} instances that differ, and the DIFFERS lines name {len(differing)}")
+aggregates = sorted({aggregate for aggregate, _ in differing})
+for _, named in summaries:
+    if named != aggregates:
+        unexplained.add(f"the summary names [{', '.join(named)}], and the DIFFERS lines [{', '.join(aggregates)}]")
 if unexplained:
     print("\n".join(sorted(unexplained)[:40]))
     sys.exit(1)
@@ -431,7 +468,7 @@ export_refused() {
   # In this shell, as in exports_nothing: the kind arm's migrate counts its Jobs (KIND_JOBS).
   migrate export --dry-run >"$out" 2>&1 || code=$?
   cat "$out"
-  if grep -q '^Export refused: 9\.x cannot read the V10-only types above, or holds other streams where V10 wrote; nothing was written\.' "$out"; then
+  if grep -q '^Export refused: 9\.x cannot read what is REFUSED above, or keep both streams of a CONFLICT; nothing was written\.' "$out"; then
     refused=true
   fi
   if grep -q '^ *REFUSED the V10 event example\.order\.OrderCreated@2 of example\.order has no 9\.x event in the map (' "$out" &&

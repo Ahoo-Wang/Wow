@@ -73,7 +73,7 @@ data class BookedSetting(
  * - `await` waits until V10 holds every touched view at its version; `states` reads every N-th view that is not
  *   deleted, its version and its state without what one version derives (`id`, V10's `kind`), for `driver compare`.
  *   Both fail on a view the host does not show, and print what it answered: absent, deleted, or a read that failed
- *   (`unread`), which says nothing of the view ([ViewState]).
+ *   (`unread`), which says nothing of the view ([ViewState]). `states` reads nothing of a book that names a view twice.
  *   9.x is read from its snapshots, the only state its view store serves. 9.x saves one after each command and
  *   acknowledges the command's state event whether the save succeeds or not, so a save that fails (a MongoDB
  *   connection reset, say) is dropped, and the view's snapshot stays at the version before until its next command:
@@ -310,6 +310,7 @@ class ViewsDriver(private val args: List<String>, private val concurrency: Int) 
         val endpoints = ViewEndpoints.of(required("version"), required("base"))
         val every = options["sample"]?.toInt() ?: 1
         val views = book().filter { !it.deleted }.filterIndexed { index, _ -> index % every == 0 }
+        if (anyTwice(views)) return FAILED
         val read = endpoints.readStates(views.map { it.ref }).toMutableMap()
         val stale = if (endpoints is ViewEndpoints.NineX) landed(endpoints, views, read) else emptyList()
         stale.forEach { (view, held) ->
@@ -319,14 +320,18 @@ class ViewsDriver(private val args: List<String>, private val concurrency: Int) 
             )
         }
         val staleIds = stale.mapTo(HashSet()) { (view, _) -> view.ref.id }
-        val out = Endpoints.MAPPER.createObjectNode()
+        val present = sortedMapOf<String, ViewState.Present>()
         val missing = sortedMapOf<String, ViewState>()
-        read.toSortedMap().filterKeys { it !in staleIds }.forEach { (id, held) ->
+        for ((id, held) in read) {
             if (held is ViewState.Present) {
-                out.set(id, normalized(held.state).put("version", held.version))
+                present[id] = held
             } else {
                 missing[id] = held
             }
+        }
+        val out = Endpoints.MAPPER.createObjectNode()
+        present.filterKeys { it !in staleIds }.forEach { (id, held) ->
+            out.set(id, normalized(held.state).put("version", held.version))
         }
         if (stale.isNotEmpty()) {
             val listed = out.putObject(Endpoints.STALE)
@@ -339,10 +344,19 @@ class ViewsDriver(private val args: List<String>, private val concurrency: Int) 
         missing.entries.take(MAX_PRINTED).forEach { (id, held) -> System.err.println("MISSING view $id: $held") }
         val unread = missing.values.count { it is ViewState.ReadFailure }
         println(
-            """{"command":"views-states","sampled":${views.size},"read":${views.size - missing.size},""" +
+            """{"command":"views-states","sampled":${views.size},"read":${present.size},""" +
                 """"unread":$unread,"stale":${stale.size}}"""
         )
-        return if (missing.isEmpty()) OK else FAILED
+        return if (present.size == views.size && unread == 0 && missing.isEmpty()) OK else FAILED
+    }
+
+    /** Whether [views] name a view twice, each such view printed: read by id, one of the two would be missing unsaid. */
+    private fun anyTwice(views: List<BookedView>): Boolean {
+        val twice = views.groupingBy { it.ref.id }.eachCount().filterValues { it > 1 }
+        twice.entries.take(MAX_PRINTED).forEach { (id, times) ->
+            System.err.println("DUPLICATE view $id: the book names it $times times")
+        }
+        return twice.isNotEmpty()
     }
 
     /**

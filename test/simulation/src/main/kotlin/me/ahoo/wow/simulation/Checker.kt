@@ -34,7 +34,7 @@ data class Violation(val invariant: String, val message: String, val evidence: L
  *   incarnation) had been told before the take ([CacheChecks]).
  * - **I5** The answer a caller got matches the log:
  *   - a commit names the stream the log holds of the command, a duplicate the request's commit; either was committed
- *     before the answer, for the request and on the aggregate the caller sent;
+ *     before the answer, for the request and on the aggregate the caller sent, whose invocation the history holds;
  *   - busy, not due, an injected failure, a refusal, an unchanged or a contended answer means nothing of that command
  *     committed: an execution fails only where nothing was written, and is answered unknown where the log did not tell;
  *   - a refusal, an unchanged or a contended answer is not given for a request whose commit came before the caller
@@ -124,7 +124,7 @@ object Checker {
                 commit.step >= answer.step ->
                     "which the log committed at step ${commit.step}, after the answer at step ${answer.step}"
                 commit.requestId != answer.requestId -> "which the log holds of the request ${commit.requestId}"
-                sent == null -> null
+                sent == null -> "without a recorded invocation"
                 sent.requestId != answer.requestId -> "though its caller sent the request ${sent.requestId}"
                 sent.aggregate != commit.aggregate ->
                     "which the log holds of ${commit.aggregate}, though its caller sent it to ${sent.aggregate}"

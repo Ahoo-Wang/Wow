@@ -99,23 +99,38 @@ class AcmeSnapshotRetractTest {
     /**
      * Runs [first] and, when it is about to copy its snapshot, [second] on a thread of its own; [first] goes on once
      * [second] has ended or waits for the ref [first] writes. So the two always meet at the copy, however they run.
+     * Neither is waited for longer than [WAIT_MILLIS].
      */
     private fun meetAtTheCopy(first: suspend () -> Unit, second: suspend () -> Unit) {
         val failed = AtomicReference<Throwable>()
         val other = Thread { runBlocking { second() } }
+        // One that never ends fails the test, and does not keep the JVM.
+        other.isDaemon = true
         other.setUncaughtExceptionHandler { _, failure -> failed.set(failure) }
         beforeCopy = {
             // Only the first write is held: the other copies as it comes.
             beforeCopy = {}
             other.start()
-            while (other.state != Thread.State.TERMINATED && !other.waitsForARef()) {
-                Thread.onSpinWait()
+            spinUntil("the second write ended, or waits for the ref the first writes") {
+                other.state == Thread.State.TERMINATED || other.waitsForARef()
             }
         }
         runBlocking { first() }
-        other.join()
+        other.join(WAIT_MILLIS)
+        other.isAlive.assert().describedAs("the second write still runs after $WAIT_MILLIS ms").isFalse()
         other.state.assert().describedAs("the first write copies its snapshot").isEqualTo(Thread.State.TERMINATED)
         failed.get().assert().isNull()
+    }
+
+    /** Spins until [met] holds; fails once [WAIT_MILLIS] have passed without [what]. */
+    private inline fun spinUntil(what: String, met: () -> Boolean) {
+        val started = System.nanoTime()
+        while (!met()) {
+            if (System.nanoTime() - started > WAIT_MILLIS * NANOS_PER_MILLI) {
+                throw AssertionError("Not within $WAIT_MILLIS ms: $what.")
+            }
+            Thread.onSpinWait()
+        }
     }
 
     /** Whether this thread is blocked in a write of a map's entry, which another thread is writing. */
@@ -171,9 +186,7 @@ class AcmeSnapshotRetractTest {
             val saved = snapshot(id, 6)
             val saveJob = async(Dispatchers.Default) { store.save(saved) }
             val retractJob = async(Dispatchers.Default) {
-                while (store.load(saved.ref) == null) {
-                    Thread.onSpinWait()
-                }
+                spinUntil("the save of $id is stored") { store.load(saved.ref) != null }
                 if (store.rebuilds.markStale(saved.ref)) {
                     val stale = store.load(saved.ref)?.tag
                     if (stale != null) {
@@ -191,5 +204,9 @@ class AcmeSnapshotRetractTest {
     private companion object {
         const val RACES = 200
         const val DELETE_RACES = 2000
+
+        /** How long a write is waited for, thousands of times what one takes. */
+        const val WAIT_MILLIS = 5_000L
+        const val NANOS_PER_MILLI = 1_000_000L
     }
 }

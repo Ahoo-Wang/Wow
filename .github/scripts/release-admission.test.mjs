@@ -859,6 +859,18 @@ test('stable release notes hold nothing their template leaves to be filled in', 
       '<previous>',
     ],
     ['Install a `~<major>.<minor>` range', '<major>, <minor>'],
+    // One that names a type, or holds another placeholder, is left over whole.
+    [
+      '**Affects:** <who: users of List<String>>.',
+      '<who: users of List<String>>',
+    ],
+    [
+      '**Affects:** <who: users of Map<String, List<PR>> before <version>>.',
+      '<who: users of Map<String, List<PR>> before <version>>',
+    ],
+    // No type's parameter: nothing it could be of stands right before it.
+    ['- A fix (#<PR>)', '<PR>'],
+    ['- A fix (<PR>), List <PR>', '<PR>'],
   ])
     assert.throws(
       () => requireStableReleaseNotes('10.0.0', `## Highlights\n\n${left}\n`),
@@ -869,6 +881,7 @@ test('stable release notes hold nothing their template leaves to be filled in', 
   // What a page shows in angle brackets otherwise is the notes' own.
   for (const own of [
     '`List<String>`, `Map<K, V>`, `Page<Step>` and `Optional<Change>` (#123)',
+    '`List<PR>`, `Page2<PR>`, `Of_<PR>` and `Map<String, List<PR>>`',
     '`Promise<void>` and `Record<string, unknown>`',
     '<https://wow.ahoo.me/typescript/compatibility#version-ranges>',
     '<details><summary>Steps</summary><a href="https://wow.ahoo.me">docs</a><br></details>',
@@ -1027,6 +1040,19 @@ test('the patrol refuses a week after 7 days and 100 merged fixes, whichever cam
       true,
     ],
     [
+      'nor when what stands under each question was wrapped besides',
+      [
+        patrolled(2, {
+          body: openedPatrol()
+            .replaceAll(PATROL.unanswered, '')
+            .replace(/^(?!## ).+$/gm, line => line.replaceAll(' ', '\n')),
+        }),
+        patrolled(20),
+      ],
+      merged(500, 19),
+      true,
+    ],
+    [
       'only fixes count, and no update of a dependency',
       [patrolled(34)],
       [
@@ -1133,8 +1159,42 @@ test('a patrol answers each question in its own words, not by taking the marks o
           .split(`## ${question}\n\n`)[1]
           .split(`\n\n${PATROL.unanswered}`)[0],
     );
+    // Broken into lines short enough for each to be broken, and into a word a line.
+    const wrapped = guidance.map(text =>
+      text.replace(/(.{1,30})(?: |$)/g, '$1\n').trimEnd(),
+    );
+    const apart = guidance.map(text => text.replaceAll(' ', '\r\n  '));
+    assert.ok(wrapped.every(text => text.includes('\n')));
     let mark = 0;
     for (const [what, body, answered] of [
+      ['its guidance alone, wrapped', each(n => wrapped[n]), false],
+      ['its guidance alone, a word a line', each(n => apart[n]), false],
+      ['its guidance alone, quoted', each(n => `> ${guidance[n]}`), false],
+      [
+        'its guidance in two paragraphs',
+        each(n => guidance[n].replace(' ', '\n\n')),
+        false,
+      ],
+      [
+        'its guidance wrapped as it was opened, every mark taken out',
+        guidance
+          .reduce(
+            (text, line, n) => text.replace(line, () => wrapped[n]),
+            opened,
+          )
+          .replace(marks, ''),
+        false,
+      ],
+      [
+        'every answer under its guidance, wrapped',
+        each(n => `${wrapped[n]}\n\nYes.`),
+        true,
+      ],
+      [
+        'every answer in the last line of its guidance, wrapped',
+        each(n => `${wrapped[n]} Yes.`),
+        true,
+      ],
       ['as it was opened', opened, false],
       ['every mark taken out', opened.replace(marks, ''), false],
       ['its guidance alone', each(n => guidance[n]), false],
@@ -1162,6 +1222,11 @@ test('a patrol answers each question in its own words, not by taking the marks o
           [`a comment under "${question}"`, but('<!-- Yes. -->'), false],
           [`an empty list under "${question}"`, but('- \n\n---'), false],
           [`the guidance under "${question}"`, but(guidance[blank]), false],
+          [
+            `the guidance wrapped under "${question}"`,
+            but(wrapped[blank]),
+            false,
+          ],
           [
             `an answer after the guidance of "${question}"`,
             but(`${guidance[blank]}\n\nNo.`),
