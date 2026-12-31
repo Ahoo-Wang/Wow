@@ -25,7 +25,6 @@ import me.ahoo.wow.runtime.node.ServiceNode
 import me.ahoo.wow.runtime.state.SharedStates
 import me.ahoo.wow.spi.ledger.FailureLedger
 import me.ahoo.wow.spi.log.Append
-import me.ahoo.wow.spi.log.AppendConcurrency
 import me.ahoo.wow.spi.log.AppendOutcome
 import me.ahoo.wow.spi.log.EventLog
 import me.ahoo.wow.spi.log.FilteredTailLog
@@ -176,13 +175,10 @@ class BenchPipeline(private val sections: () -> Map<String, Map<String, Number>>
         val saves: BenchCallTimes = BenchCallTimes(),
     )
 
-    /** [inner], its group appends added to [times]; the optional capabilities the runtime asks a log for passed on. */
+    /** [inner], its group appends added to [times]; its filtered tail, an optional capability, passed on. */
     internal class TimedEventLog(private val inner: EventLog, private val times: BenchCallTimes) :
         EventLog by inner,
-        AppendConcurrency,
         FilteredTailLog {
-        override val catchUpAppendsInFlight: Int get() = (inner as? AppendConcurrency)?.catchUpAppendsInFlight ?: 0
-
         override fun tail(partition: Int, after: Long?, aggregates: Set<String>): Flow<TailSignal> =
             inner.tailFiltered(partition, after, aggregates)
 

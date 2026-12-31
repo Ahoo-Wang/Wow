@@ -34,7 +34,7 @@ import kotlin.time.Duration.Companion.milliseconds
 
 /**
  * Passive mismatch routing hints ([RoutingHintSlot]) on [PartitionedRouter]'s cross-node forwarding slow path and
- * propagation across [me.ahoo.wow.runtime.wait.WaitCoordinator] and [me.ahoo.wow.runtime.wait.CommittedWaitFastPath].
+ * propagation across [me.ahoo.wow.runtime.wait.WaitCoordinator].
  */
 class RoutingHintSlotTest : ClusterTestCase() {
     @Test
@@ -123,13 +123,13 @@ class RoutingHintSlotTest : ClusterTestCase() {
             val expectedSlot = Partitioner.slotOf(TestNode.ref(remoteId))
             val expectedHint = "c=$CONTEXT;s=$expectedSlot;m=${cluster.partitions};o=node-2"
 
-            // COMMITTED-only goes through CommittedWaitFastPath.settleCommittedOnly.
+            // COMMITTED-only goes through WaitCoordinator.settle, the same path as any other wait.
             val committedHint = RoutingHintSlot()
             val committed = withContext(committedHint) { one.deposit(remoteId, wait = WaitPlan.COMMITTED) }
             committed.status.assert().isEqualTo(CommandResult.Status.SUCCEEDED)
             committedHint.value.assert().isEqualTo(expectedHint)
 
-            // Multi-hop (HANDLED/SNAPSHOT) goes through WaitCoordinator.settle.
+            // Multi-hop (HANDLED/SNAPSHOT) goes through WaitCoordinator.settle too.
             val handledHint = RoutingHintSlot()
             val handled = withContext(handledHint) { one.deposit(remoteId, wait = WaitPlan.of(Hop.handled(PROJECTOR))) }
             handled.status.assert().isEqualTo(CommandResult.Status.SUCCEEDED)

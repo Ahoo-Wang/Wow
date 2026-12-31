@@ -30,7 +30,6 @@ import me.ahoo.wow.spi.access.AggregatePage
 import me.ahoo.wow.spi.access.ClaimedLog
 import me.ahoo.wow.spi.log.AggregateTail
 import me.ahoo.wow.spi.log.Append
-import me.ahoo.wow.spi.log.AppendConcurrency
 import me.ahoo.wow.spi.log.AppendOutcome
 import me.ahoo.wow.spi.log.CreationClaim
 import me.ahoo.wow.spi.log.EventLog
@@ -295,14 +294,10 @@ private class TrackedEventLog(
     val activity: StoreActivity,
     private val pressure: StoreWritePressure?,
 ) : EventLog,
-    AppendConcurrency,
     FilteredTailLog {
     override val partitions: Int get() = log.partitions
 
     override val appendsAcrossPartitions: Boolean get() = log.appendsAcrossPartitions
-
-    override val catchUpAppendsInFlight: Int
-        get() = (log as? AppendConcurrency)?.catchUpAppendsInFlight ?: 0
 
     override val accessWalks: AccessWalks? = log.accessWalks?.let { TrackedAccessWalks(it, activity) }
 

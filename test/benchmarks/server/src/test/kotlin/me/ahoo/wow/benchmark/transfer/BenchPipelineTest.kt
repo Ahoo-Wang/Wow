@@ -40,7 +40,6 @@ import me.ahoo.wow.runtime.state.SharedStateOptions
 import me.ahoo.wow.runtime.state.SharedStates
 import me.ahoo.wow.spi.ledger.FailureLedger
 import me.ahoo.wow.spi.log.Append
-import me.ahoo.wow.spi.log.AppendConcurrency
 import me.ahoo.wow.spi.log.AppendOutcome
 import me.ahoo.wow.spi.log.EventLog
 import me.ahoo.wow.spi.log.EventRecord
@@ -136,24 +135,18 @@ class BenchPipelineTest {
     }
 
     @Test
-    fun `a timed log should pass on its burst ceiling and its filtered tail, and none it does not have`(): Unit =
-        runBlocking {
-            val memory = InMemoryEventLog(PARTITIONS)
-            val capable = object : EventLog by memory, AppendConcurrency, FilteredTailLog {
-                override val catchUpAppendsInFlight: Int = 6
-
-                override fun tail(partition: Int, after: Long?, aggregates: Set<String>): Flow<TailSignal> =
-                    flowOf(TailSignal.Advanced.of(LogPosition(partition, 41)))
-            }
-            val timed = BenchPipeline.TimedEventLog(capable, BenchPipeline.BenchCallTimes())
-            timed.catchUpAppendsInFlight.assert().isEqualTo(6)
-            timed.tailFiltered(1, null, setOf("account")).toList().map { it.position }.assert()
-                .containsExactly(LogPosition(1, 41))
-            timed.partitions.assert().isEqualTo(PARTITIONS)
-            timed.appendsAcrossPartitions.assert().isEqualTo(memory.appendsAcrossPartitions)
-
-            BenchPipeline.TimedEventLog(memory, BenchPipeline.BenchCallTimes()).catchUpAppendsInFlight.assert().isZero()
+    fun `a timed log should pass on its filtered tail`(): Unit = runBlocking {
+        val memory = InMemoryEventLog(PARTITIONS)
+        val capable = object : EventLog by memory, FilteredTailLog {
+            override fun tail(partition: Int, after: Long?, aggregates: Set<String>): Flow<TailSignal> =
+                flowOf(TailSignal.Advanced.of(LogPosition(partition, 41)))
         }
+        val timed = BenchPipeline.TimedEventLog(capable, BenchPipeline.BenchCallTimes())
+        timed.tailFiltered(1, null, setOf("account")).toList().map { it.position }.assert()
+            .containsExactly(LogPosition(1, 41))
+        timed.partitions.assert().isEqualTo(PARTITIONS)
+        timed.appendsAcrossPartitions.assert().isEqualTo(memory.appendsAcrossPartitions)
+    }
 
     @Test
     fun `a timed store should pass on every member a store leaves open`() {
