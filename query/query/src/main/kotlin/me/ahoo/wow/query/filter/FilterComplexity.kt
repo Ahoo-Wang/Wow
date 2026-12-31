@@ -13,21 +13,51 @@
 
 package me.ahoo.wow.query.filter
 
+import me.ahoo.wow.api.query.AggregateIdFilter
+import me.ahoo.wow.api.query.AggregateIdsFilter
 import me.ahoo.wow.api.query.AggregationExpression
 import me.ahoo.wow.api.query.AggregationMetric
 import me.ahoo.wow.api.query.AndFilter
+import me.ahoo.wow.api.query.BetweenFilter
+import me.ahoo.wow.api.query.ContainsAllFilter
+import me.ahoo.wow.api.query.ContainsFilter
 import me.ahoo.wow.api.query.DeletionFilter
 import me.ahoo.wow.api.query.DeletionState
+import me.ahoo.wow.api.query.ElementMatchFilter
+import me.ahoo.wow.api.query.EndsWithFilter
 import me.ahoo.wow.api.query.EqualFilter
+import me.ahoo.wow.api.query.ExistsFilter
+import me.ahoo.wow.api.query.ExpressionFilter
 import me.ahoo.wow.api.query.FilterExpression
+import me.ahoo.wow.api.query.GreaterThanFilter
+import me.ahoo.wow.api.query.GreaterThanOrEqualFilter
 import me.ahoo.wow.api.query.HavingExpression
+import me.ahoo.wow.api.query.IdFilter
+import me.ahoo.wow.api.query.IdsFilter
+import me.ahoo.wow.api.query.InFilter
+import me.ahoo.wow.api.query.IsEmptyFilter
+import me.ahoo.wow.api.query.IsEmptyStringFilter
+import me.ahoo.wow.api.query.IsNotEmptyStringFilter
+import me.ahoo.wow.api.query.IsNotNullFilter
+import me.ahoo.wow.api.query.IsNullFilter
+import me.ahoo.wow.api.query.LessThanFilter
+import me.ahoo.wow.api.query.LessThanOrEqualFilter
 import me.ahoo.wow.api.query.MatchAllFilter
+import me.ahoo.wow.api.query.MatchNoneFilter
+import me.ahoo.wow.api.query.NorFilter
 import me.ahoo.wow.api.query.NotEqualFilter
+import me.ahoo.wow.api.query.NotExistsFilter
+import me.ahoo.wow.api.query.NotInFilter
 import me.ahoo.wow.api.query.OrFilter
+import me.ahoo.wow.api.query.OwnerIdFilter
+import me.ahoo.wow.api.query.RelativeTimeFilter
+import me.ahoo.wow.api.query.SearchFilter
+import me.ahoo.wow.api.query.SpaceIdFilter
+import me.ahoo.wow.api.query.StartsWithFilter
+import me.ahoo.wow.api.query.TenantIdFilter
 import me.ahoo.wow.api.query.childFilters
 import me.ahoo.wow.query.resolve.jsonValueOrNull
 import me.ahoo.wow.query.spec.OperatorCost
-import me.ahoo.wow.query.spec.ValueArity
 import me.ahoo.wow.query.spec.spec
 import tools.jackson.databind.JsonNode
 import java.util.ArrayDeque
@@ -55,16 +85,10 @@ internal fun FilterExpression.isMatchAll(): Boolean = spec.matchesAll(this)
 
 /**
  * The number of literal values carried by a multi-value filter node (`IN`, `NOT_IN`, `CONTAINS_ALL`, `IDS`,
- * `AGGREGATE_IDS`: the operators whose [value arity][me.ahoo.wow.query.spec.Arity.values] is a list), or `null`
- * for nodes that do not carry a value list.
+ * `AGGREGATE_IDS`), as the operator's [me.ahoo.wow.query.spec.FilterOperatorSpec.valueCount] states, or `null` for
+ * nodes that do not carry a value list.
  */
-internal fun FilterExpression.valueCount(): Int? = if (spec.arity.values == ValueArity.LIST) {
-    spec.valueCount(
-        this
-    )
-} else {
-    null
-}
+internal fun FilterExpression.valueCount(): Int? = spec.valueCount(this)
 
 /**
  * The number of values [maxFilterValues][me.ahoo.wow.query.admission.QueryBudget.maxFilterValues] bounds in this
@@ -74,6 +98,36 @@ internal fun FilterExpression.budgetedValueCount(): Int? = valueCount() ?: when 
     is EqualFilter -> value.elementCount()
     is NotEqualFilter -> value.elementCount()
     else -> null
+}
+
+/**
+ * The number of values this node keeps in memory: each element of a value list or an array operand
+ * ([budgetedValueCount]), both bounds of a `BETWEEN`, the text of a `SEARCH` and each field it names, the value an
+ * `EXPRESSION` compares and each constant in its expression tree, one for any other node comparing a value, and none
+ * for a node that compares no value of its own. Child filters are not counted.
+ */
+internal fun FilterExpression.carriedValueCount(): Int = when (this) {
+    is InFilter, is NotInFilter, is ContainsAllFilter, is IdsFilter, is AggregateIdsFilter, is EqualFilter,
+    is NotEqualFilter,
+    -> budgetedValueCount() ?: 1
+    is BetweenFilter -> 2
+    is SearchFilter -> 1 + fields.size
+    is ExpressionFilter -> 1 + expression.constantCount()
+    is IdFilter, is AggregateIdFilter, is TenantIdFilter, is OwnerIdFilter, is SpaceIdFilter, is GreaterThanFilter,
+    is GreaterThanOrEqualFilter, is LessThanFilter, is LessThanOrEqualFilter, is ContainsFilter, is StartsWithFilter,
+    is EndsWithFilter,
+    -> 1
+    MatchAllFilter, MatchNoneFilter, is AndFilter, is OrFilter, is NorFilter, is ElementMatchFilter, is DeletionFilter,
+    is IsEmptyFilter, is IsEmptyStringFilter, is IsNotEmptyStringFilter, is IsNullFilter, is IsNotNullFilter,
+    is ExistsFilter, is NotExistsFilter, is RelativeTimeFilter,
+    -> 0
+}
+
+/** The number of constants in this expression tree, whose depth [ExpressionFilter] bounds. */
+private fun AggregationExpression.constantCount(): Int = when (this) {
+    is AggregationExpression.Constant -> 1
+    is AggregationExpression.Binary -> left.constantCount() + right.constantCount()
+    is AggregationExpression.Field, is AggregationExpression.DateDiff -> 0
 }
 
 /**

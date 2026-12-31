@@ -162,24 +162,18 @@ class FilterOperatorSpecTest {
     }
 
     @Test
-    fun `arity counts the values each node carries`() {
-        FilterOperator.entries.forEach { operator ->
-            val spec = operator.spec
-            val count = spec.valueCount(sample(operator))
-            when (spec.arity.values) {
-                ValueArity.NONE -> count.assert().describedAs("$operator values").isEqualTo(0)
-                ValueArity.ONE -> count.assert().describedAs("$operator values").isEqualTo(1)
-                ValueArity.TWO -> count.assert().describedAs("$operator values").isEqualTo(2)
-                ValueArity.LIST -> count.assert().describedAs("$operator values").isEqualTo(1)
-            }
-        }
-        FilterOperator.entries.filter { it.spec.arity.values == ValueArity.LIST }.assert().containsExactlyInAnyOrder(
+    fun `only the list operators count the values of a node`() {
+        val lists = setOf(
             FilterOperator.IDS,
             FilterOperator.AGGREGATE_IDS,
             FilterOperator.IN,
             FilterOperator.NOT_IN,
             FilterOperator.CONTAINS_ALL,
         )
+        FilterOperator.entries.forEach { operator ->
+            operator.spec.valueCount(sample(operator)).assert().describedAs("$operator values")
+                .isEqualTo(if (operator in lists) 1 else null)
+        }
         InFilter(F, listOf(V, V, V)).let { it.spec.valueCount(it) }.assert().isEqualTo(3)
         NotInFilter(F, listOf(V, V)).let { it.spec.valueCount(it) }.assert().isEqualTo(2)
         ContainsAllFilter(F, listOf(V, V)).let { it.spec.valueCount(it) }.assert().isEqualTo(2)

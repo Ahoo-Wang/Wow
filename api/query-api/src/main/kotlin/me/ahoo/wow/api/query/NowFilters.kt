@@ -32,14 +32,6 @@ class RecentDaysFilter @InternalWowApi constructor(
         validateConfiguration()
     }
 
-    /** This RecentDaysFilter with the given values replaced; for Wow's own query rewriting. */
-    @InternalWowApi
-    fun copy(
-        field: QueryField<*> = this.field,
-        days: Int = this.days,
-        timeZone: String? = this.timeZone,
-    ): RecentDaysFilter = RecentDaysFilter(field, days, timeZone)
-
     companion object {
         /** A [RecentDaysFilter] of the given values. */
         @JvmStatic
@@ -66,14 +58,6 @@ class EarlierDaysFilter @InternalWowApi constructor(
         require(days >= 1) { "EARLIER_DAYS days must be greater than zero." }
         validateConfiguration()
     }
-
-    /** This EarlierDaysFilter with the given values replaced; for Wow's own query rewriting. */
-    @InternalWowApi
-    fun copy(
-        field: QueryField<*> = this.field,
-        days: Int = this.days,
-        timeZone: String? = this.timeZone,
-    ): EarlierDaysFilter = EarlierDaysFilter(field, days, timeZone)
 
     companion object {
         /** A [EarlierDaysFilter] of the given values. */
@@ -115,14 +99,6 @@ class BeforeNowFilter @InternalWowApi constructor(
         validateConfiguration()
     }
 
-    /** This BeforeNowFilter with the given values replaced; for Wow's own query rewriting. */
-    @InternalWowApi
-    fun copy(
-        field: QueryField<*> = this.field,
-        offset: String = this.offset,
-        timeZone: String? = this.timeZone,
-    ): BeforeNowFilter = BeforeNowFilter(field, offset, timeZone)
-
     companion object {
         /** A [BeforeNowFilter] of the given values. */
         @JvmStatic
@@ -151,14 +127,6 @@ class AfterNowFilter @InternalWowApi constructor(
     init {
         validateConfiguration()
     }
-
-    /** This AfterNowFilter with the given values replaced; for Wow's own query rewriting. */
-    @InternalWowApi
-    fun copy(
-        field: QueryField<*> = this.field,
-        offset: String = this.offset,
-        timeZone: String? = this.timeZone,
-    ): AfterNowFilter = AfterNowFilter(field, offset, timeZone)
 
     companion object {
         /** A [AfterNowFilter] of the given values. */

@@ -27,13 +27,6 @@ class LastYearFilter @InternalWowApi constructor(
 
     init { validateConfiguration() }
 
-    /** This LastYearFilter with the given values replaced; for Wow's own query rewriting. */
-    @InternalWowApi
-    fun copy(
-        field: QueryField<*> = this.field,
-        timeZone: String? = this.timeZone,
-    ): LastYearFilter = LastYearFilter(field, timeZone)
-
     companion object {
         /** A [LastYearFilter] of the given values. */
         @JvmStatic
@@ -56,13 +49,6 @@ class ThisYearFilter @InternalWowApi constructor(
 
     init { validateConfiguration() }
 
-    /** This ThisYearFilter with the given values replaced; for Wow's own query rewriting. */
-    @InternalWowApi
-    fun copy(
-        field: QueryField<*> = this.field,
-        timeZone: String? = this.timeZone,
-    ): ThisYearFilter = ThisYearFilter(field, timeZone)
-
     companion object {
         /** A [ThisYearFilter] of the given values. */
         @JvmStatic
@@ -84,13 +70,6 @@ class NextYearFilter @InternalWowApi constructor(
     override fun withField(field: QueryField<*>): NextYearFilter = NextYearFilter(field, timeZone)
 
     init { validateConfiguration() }
-
-    /** This NextYearFilter with the given values replaced; for Wow's own query rewriting. */
-    @InternalWowApi
-    fun copy(
-        field: QueryField<*> = this.field,
-        timeZone: String? = this.timeZone,
-    ): NextYearFilter = NextYearFilter(field, timeZone)
 
     companion object {
         /** A [NextYearFilter] of the given values. */

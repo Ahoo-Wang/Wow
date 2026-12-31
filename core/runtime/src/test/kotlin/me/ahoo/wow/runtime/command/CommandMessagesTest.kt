@@ -160,11 +160,25 @@ class CommandMessagesTest {
             .isEqualTo(Transport(trace = trace))
     }
 
-    private fun committed(commandId: String = "c-1", duplicate: Boolean = false): CommandReceipt.Committed<Any> {
+    private fun rejected(commandId: String = "c-1", commandType: String = "stock.item.Reserve") =
+        CommandReceipt.Rejected<Any>(
+            commandId,
+            commandType,
+            ref,
+            ErrorInfo(INSUFFICIENT, "none"),
+            Causation("root", "o-1@3"),
+            execution,
+        )
+
+    private fun committed(
+        commandId: String = "c-1",
+        duplicate: Boolean = false,
+        commandType: String = "stock.item.Reserve",
+    ): CommandReceipt.Committed<Any> {
         val item = ITEM.ref(TENANT, "i-9")
         return CommandReceipt.Committed(
             commandId = commandId,
-            commandType = "stock.item.Reserve",
+            commandType = commandType,
             ref = item,
             version = 2,
             result = CommandResult(
@@ -332,7 +346,7 @@ class CommandMessagesTest {
             receipts.handle(committed("c-2"))
             handled.size.assert().isEqualTo(2)
             assertThrows<IllegalStateException> {
-                runBlocking { receipts.handle(committed("c-3").copyWith(commandType = "stock.item.Gone")) }
+                runBlocking { receipts.handle(committed("c-3", commandType = "stock.item.Gone")) }
             }.message.assert().contains("stock.item.Gone")
         }
 
@@ -460,19 +474,11 @@ class CommandMessagesTest {
         )
         receipts.subscription.name.assert().isEqualTo("wow.receipts.sales")
         receipts.subscription.kind.assert().isEqualTo(FunctionKind.SYSTEM)
-        val rejected = CommandReceipt.Rejected<Any>(
-            "c-1",
-            "stock.item.Reserve",
-            ref,
-            ErrorInfo(INSUFFICIENT, "none"),
-            Causation("root", "o-1@3"),
-            execution,
-        )
-        receipts.handle(rejected)
-        receipts.handle(rejected)
+        receipts.handle(rejected())
+        receipts.handle(rejected())
         handled.assert().containsExactly("c-1" to Reserve::class.java)
         // A ledger command no Manifest declares, refused back to the ops saga that sent it (decision D226).
-        receipts.handle(rejected.copyWith(commandId = "c-ledger", commandType = Ledger.RETRY_PARKED))
+        receipts.handle(rejected(commandId = "c-ledger", commandType = Ledger.RETRY_PARKED))
         handled.last().assert().isEqualTo("c-ledger" to RetryParked::class.java)
         handled.removeLast()
         // No handler takes it: the saga's aggregate parks at once, and the receipt is not remembered, so a retry of the
@@ -480,17 +486,17 @@ class CommandMessagesTest {
         answer = null
         repeat(2) {
             val unhandled = assertThrows<UnhandledReceiptRejectionException> {
-                runBlocking { receipts.handle(rejected.copyWith(commandId = "c-2")) }
+                runBlocking { receipts.handle(rejected(commandId = "c-2")) }
             }
             unhandled.error.code.assert().isEqualTo(INSUFFICIENT)
             unhandled.message.assert().isEqualTo(
                 "OrderSaga.onOrderPlaced in sales takes no rejection of stock.item.Reserve: the derived command c-2 " +
-                    "on ${rejected.ref} was rejected: $INSUFFICIENT none"
+                    "on $ref was rejected: $INSUFFICIENT none"
             )
         }
         handled.size.assert().isEqualTo(3)
         assertThrows<IllegalStateException> {
-            runBlocking { receipts.handle(rejected.copyWith(commandId = "c-3", commandType = "stock.item.Gone")) }
+            runBlocking { receipts.handle(rejected(commandId = "c-3", commandType = "stock.item.Gone")) }
         }
             .message.assert().contains("stock.item.Gone")
     }
@@ -550,21 +556,9 @@ class CommandMessagesTest {
                 receiptHandler(rejected = { _, _ -> listOf("second") }, committed = { _, _ -> listOf("second") })
         }
         val context = io.mockk.mockk<ContextNode>()
-        val rejected = CommandReceipt.Rejected<Any>(
-            "mine",
-            "t",
-            ref,
-            ErrorInfo("e", "m"),
-            Causation("a", "b"),
-            execution
-        )
-        val committed = { id: String -> committed(id) }
         val combined = (first + second).receipts(context)!!
-        combined.rejected(rejected, Reserve::class.java).assert().containsExactly("first")
-        combined.rejected(
-            rejected.copyWith(commandId = "theirs"),
-            Reserve::class.java
-        ).assert().containsExactly("second")
+        combined.rejected(rejected("mine"), Reserve::class.java).assert().containsExactly("first")
+        combined.rejected(rejected("theirs"), Reserve::class.java).assert().containsExactly("second")
         combined.committed(committed("mine"), Reserve::class.java).assert().containsExactly("first")
         combined.committed(committed("theirs"), Reserve::class.java).assert().containsExactly("second")
         (SubscriptionFactory.NONE + second).receipts(context).assert().isNotNull()

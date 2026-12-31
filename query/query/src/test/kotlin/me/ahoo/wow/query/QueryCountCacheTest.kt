@@ -18,11 +18,23 @@ import kotlinx.coroutines.test.runTest
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.aggregate.Scope
 import me.ahoo.wow.api.caller.Caller
+import me.ahoo.wow.api.query.AggregationExpression
+import me.ahoo.wow.api.query.AggregationExpressionOperator
+import me.ahoo.wow.api.query.AndFilter
+import me.ahoo.wow.api.query.BetweenFilter
+import me.ahoo.wow.api.query.ComparisonOperator
 import me.ahoo.wow.api.query.CountQuery
 import me.ahoo.wow.api.query.CountResult
 import me.ahoo.wow.api.query.CrossTenant
+import me.ahoo.wow.api.query.ElementMatchFilter
 import me.ahoo.wow.api.query.EqualFilter
+import me.ahoo.wow.api.query.ExistsFilter
+import me.ahoo.wow.api.query.ExpressionFilter
+import me.ahoo.wow.api.query.FilterExpression
+import me.ahoo.wow.api.query.IdsFilter
+import me.ahoo.wow.api.query.InFilter
 import me.ahoo.wow.api.query.MatchAllFilter
+import me.ahoo.wow.api.query.OrFilter
 import me.ahoo.wow.api.query.PagedQuery
 import me.ahoo.wow.api.query.Pagination
 import me.ahoo.wow.api.query.QueryField
@@ -345,6 +357,84 @@ class QueryCountCacheTest {
         assertThrows<IllegalArgumentException> { QueryCountCacheOptions(ttl = kotlin.time.Duration.ZERO) }
     }
 
+    @Test
+    fun `filters with more than 100 values should not be cached`() {
+        runTest {
+            write("o1", buyer = "buyer-1")
+            val cache = cache()
+            val (gateway, _) = gateway(cache)
+            val buyer = QueryField("state.buyer")
+            val atLimit = InFilter(buyer, (1..100).map { "buyer-$it" })
+            gateway.count(CountQuery(atLimit), QueryCaller.IN_PROCESS).count.assert().isEqualTo(1)
+            gateway.count(CountQuery(atLimit), QueryCaller.IN_PROCESS).count.assert().isEqualTo(1)
+            counted.assert().hasSize(1)
+            cache.size.assert().isEqualTo(1)
+
+            val overLimit = InFilter(buyer, (1..101).map { "buyer-$it" })
+            gateway.count(CountQuery(overLimit), QueryCaller.IN_PROCESS).count.assert().isEqualTo(1)
+            gateway.count(CountQuery(overLimit), QueryCaller.IN_PROCESS).count.assert().isEqualTo(1)
+            counted.assert().hasSize(3)
+            cache.size.assert().isEqualTo(1)
+
+            val nestedOverLimit = AndFilter(
+                listOf(
+                    InFilter(buyer, (1..60).map { "buyer-$it" }),
+                    InFilter(buyer, (61..101).map { "buyer-$it" }),
+                ),
+            )
+            gateway.count(CountQuery(nestedOverLimit), QueryCaller.IN_PROCESS).count.assert().isEqualTo(0)
+            gateway.count(CountQuery(nestedOverLimit), QueryCaller.IN_PROCESS).count.assert().isEqualTo(0)
+            counted.assert().hasSize(5)
+            cache.size.assert().isEqualTo(1)
+        }
+    }
+
+    @Test
+    fun `one expression filter with more than 100 values should not be cached`() {
+        runTest {
+            write("o1")
+            val cache = cache()
+            val (gateway, _) = gateway(cache)
+            // The compared value and 99 constants: 100 values.
+            val atLimit = CountQuery(totalPlusOnes(99))
+            repeat(2) { gateway.count(atLimit, QueryCaller.IN_PROCESS).count.assert().isEqualTo(1) }
+            counted.assert().hasSize(1)
+            cache.size.assert().isEqualTo(1)
+
+            // One constant more: 101 values, counted each time and never kept.
+            val overLimit = CountQuery(totalPlusOnes(100))
+            repeat(2) { gateway.count(overLimit, QueryCaller.IN_PROCESS).count.assert().isEqualTo(1) }
+            counted.assert().hasSize(3)
+            cache.size.assert().isEqualTo(1)
+        }
+    }
+
+    @Test
+    fun `every value a filter carries should count towards what the cache keeps`() {
+        runTest {
+            val buyer = QueryField("state.buyer")
+            val hundred = (1..100).map { "buyer-$it" }
+            val fiftyRanges = List(50) { BetweenFilter(QueryField("state.total"), it, it + 1) }
+
+            suspend fun keeps(filter: FilterExpression): Boolean {
+                val cache = QueryCountCache.of({ checkpoint.get() })
+                cache.count(ManifestFixtures.ORDER, filter, null, QueryCaller.IN_PROCESS, {}) {
+                    CountResult(1, exact = true)
+                }.assert().isEqualTo(CountResult(1, exact = true))
+                return cache.size == 1
+            }
+
+            keeps(IdsFilter(hundred)).assert().isTrue()
+            keeps(IdsFilter(hundred + "one-more")).assert().isFalse()
+            keeps(OrFilter(fiftyRanges)).assert().isTrue()
+            keeps(OrFilter(fiftyRanges + EqualFilter(buyer, "one-more"))).assert().isFalse()
+            keeps(EqualFilter(buyer, hundred + "one-more")).assert().isFalse()
+            keeps(ElementMatchFilter(QueryField("state.lines"), InFilter(QueryField("sku"), hundred + "one-more")))
+                .assert().isFalse()
+            keeps(OrFilter(List(101) { ExistsFilter(buyer) })).assert().isTrue()
+        }
+    }
+
     private companion object {
         fun order(id: String, tenant: String = "tenant", buyer: String = "Alice", version: Int = 1) = SnapshotRecord(
             ref = ManifestFixtures.ORDER.ref(tenant, id),
@@ -355,5 +445,23 @@ class QueryCountCacheTest {
             firstEventTime = 1,
             lastEventTime = 1,
         )
+
+        /** Matches an [order] by its total of 10 plus a one for each of [constants], all in one expression. */
+        fun totalPlusOnes(constants: Int): ExpressionFilter {
+            val ones: List<AggregationExpression> = List(constants) { AggregationExpression.Constant(1.0) }
+            val total = AggregationExpression.Field(QueryField("state.total"))
+            return ExpressionFilter(balancedSum(ones + total), ComparisonOperator.EQ, 10.0 + constants)
+        }
+
+        /** The sum of [terms] as a balanced tree: up to 128 of them stay within an expression's depth of 8. */
+        fun balancedSum(terms: List<AggregationExpression>): AggregationExpression {
+            if (terms.size == 1) return terms.single()
+            val half = terms.size / 2
+            return AggregationExpression.Binary(
+                AggregationExpressionOperator.ADD,
+                balancedSum(terms.take(half)),
+                balancedSum(terms.drop(half)),
+            )
+        }
     }
 }

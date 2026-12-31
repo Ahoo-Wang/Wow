@@ -110,6 +110,45 @@ class AccessRuleJsonTest {
     }
 
     @Test
+    fun `every operator and value type keeps its stored name`() {
+        val operators = mapOf(
+            AccessOperator.EQUAL to "equal",
+            AccessOperator.IN to "in",
+            AccessOperator.STARTS_WITH to "starts-with",
+            AccessOperator.IS_NULL to "is-null",
+            AccessOperator.CONTAINS to "contains",
+            AccessOperator.CONTAINS_ANY to "contains-any",
+            AccessOperator.IS_EMPTY to "is-empty",
+        )
+        operators.keys.assert().isEqualTo(AccessOperator.entries.toSet())
+        operators.forEach { (operator, name) ->
+            val value = when (operator) {
+                AccessOperator.IS_NULL, AccessOperator.IS_EMPTY -> null
+                AccessOperator.IN, AccessOperator.CONTAINS_ANY -> AccessValue.CallerClaims("dept")
+                else -> AccessValue.CallerClaim("dept")
+            }
+            val rule = AccessRule.Comparison("dept", AccessValueType.STRING, operator, value)
+            val json = AccessRuleJson.toCanonicalJson(rule)
+            json.assert().startsWith("""{"attribute":"dept","operator":"$name","type":"comparison",""")
+            AccessRuleJson.fromJson(json).assert().isEqualTo(rule)
+        }
+
+        val valueTypes = mapOf(
+            AccessValueType.STRING to "string",
+            AccessValueType.INT to "int",
+            AccessValueType.LONG to "long",
+            AccessValueType.BOOLEAN to "boolean",
+        )
+        valueTypes.keys.assert().isEqualTo(AccessValueType.entries.toSet())
+        valueTypes.forEach { (valueType, name) ->
+            val rule = AccessRule.Comparison("dept", valueType, AccessOperator.IS_NULL)
+            val json = """{"attribute":"dept","operator":"is-null","type":"comparison","valueType":"$name"}"""
+            AccessRuleJson.toCanonicalJson(rule).assert().isEqualTo(json)
+            AccessRuleJson.fromJson(json).assert().isEqualTo(rule)
+        }
+    }
+
+    @Test
     fun `non-canonical JSON with reordered keys and whitespace yields identical rule and digest`() {
         val pretty = """
             {
@@ -174,6 +213,9 @@ class AccessRuleJsonTest {
             """{"type":"any-of"}""",
             """{"type":"comparison","attribute":"dept","valueType":"unknown","operator":"is-null"}""",
             """{"type":"comparison","attribute":"dept","valueType":"string","operator":"unknown"}""",
+            // A constant's own name is not its stored name.
+            """{"type":"comparison","attribute":"dept","valueType":"STRING","operator":"is-null"}""",
+            """{"type":"comparison","attribute":"dept","valueType":"string","operator":"IS_NULL"}""",
             """{"type":"comparison","attribute":"dept","valueType":"string","operator":"equal","value":{"type":"unknown"}}""",
             """{"type":"comparison","attribute":"dept","valueType":"string","operator":"equal","value":{"type":"caller-claim"}}""",
             """{"type":"comparison","attribute":"dept","valueType":"string","operator":"in","value":{"type":"caller-claims"}}""",

@@ -21,6 +21,7 @@ import me.ahoo.wow.api.access.canonicalAccessRuleJson
 import me.ahoo.wow.api.access.sha256Hex
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.api.annotation.WowSpi
+import me.ahoo.wow.api.wire.WireNames
 import me.ahoo.wow.spi.json.WowJson
 import tools.jackson.core.JacksonException
 import tools.jackson.databind.JsonNode
@@ -155,24 +156,11 @@ object AccessRuleJson {
         }
     }
 
-    private fun parseOperator(wire: String): AccessOperator = when (wire) {
-        "equal" -> AccessOperator.EQUAL
-        "in" -> AccessOperator.IN
-        "starts-with" -> AccessOperator.STARTS_WITH
-        "is-null" -> AccessOperator.IS_NULL
-        "contains" -> AccessOperator.CONTAINS
-        "contains-any" -> AccessOperator.CONTAINS_ANY
-        "is-empty" -> AccessOperator.IS_EMPTY
-        else -> throw IllegalArgumentException("Unknown AccessOperator: $wire.")
-    }
+    private fun parseOperator(wire: String): AccessOperator =
+        requireNotNull(WireNames.entryOf<AccessOperator>(wire)) { "Unknown AccessOperator: $wire." }
 
-    private fun parseValueType(wire: String): AccessValueType = when (wire) {
-        "string" -> AccessValueType.STRING
-        "int" -> AccessValueType.INT
-        "long" -> AccessValueType.LONG
-        "boolean" -> AccessValueType.BOOLEAN
-        else -> throw IllegalArgumentException("Unknown AccessValueType: $wire.")
-    }
+    private fun parseValueType(wire: String): AccessValueType =
+        requireNotNull(WireNames.entryOf<AccessValueType>(wire)) { "Unknown AccessValueType: $wire." }
 
     private fun JsonNode.requireChild(field: String): JsonNode {
         val child = get(field)

@@ -306,12 +306,7 @@ private fun metricsOf(node: JsonNode): List<SemanticMetricDescriptor> {
             ) { "Dataset [$path.$GROUP] must be a non-blank string." }
             it.stringValue()
         }
-        val semantic = entry.get(SEMANTIC)?.let {
-            require(it is ObjectNode) { "Dataset [$path.$SEMANTIC] must be an object." }
-            val parsed = QueryJson.mapper.treeToValue(it, QuerySemanticType::class.java)
-            require(parsed != QuerySemanticType.Unknown) { "Dataset [$path.$SEMANTIC] has an unknown type." }
-            parsed
-        }
+        val semantic = entry.get(SEMANTIC)?.let { semanticOf(it, "Dataset [$path.$SEMANTIC]") }
         SemanticMetricDescriptor(
             name = metricName,
             metric = aggregationMetric,
@@ -532,10 +527,19 @@ private fun ObjectNode.enum(field: String): List<Pair<JsonNode, String?>>? {
 
 private fun ObjectNode.semantic(field: String): DeclarationValue<QuerySemanticType?> {
     val value = get(SEMANTIC) ?: return DeclarationValue.Unset
-    require(value is ObjectNode) { "Query schema [$field.$SEMANTIC] must be an object." }
-    val semantic = QueryJson.mapper.treeToValue(value, QuerySemanticType::class.java)
-    require(semantic != QuerySemanticType.Unknown) { "Query schema [$field.$SEMANTIC] has an unknown type." }
-    return DeclarationValue.Set(semantic)
+    return DeclarationValue.Set(semanticOf(value, "Query schema [$field.$SEMANTIC]"))
+}
+
+/** The semantic type [node] declares, of a field or a metric; [subject] names where it stands in the file. */
+private fun semanticOf(node: JsonNode, subject: String): QuerySemanticType {
+    require(node is ObjectNode) { "$subject must be an object." }
+    val semantic = try {
+        QueryJson.mapper.treeToValue(node, QuerySemanticType::class.java)
+    } catch (error: JacksonException) {
+        throw IllegalArgumentException("$subject is not a valid semantic type.", error)
+    }
+    require(semantic != QuerySemanticType.Unknown) { "$subject has an unknown type." }
+    return semantic
 }
 
 private fun ObjectNode.properties(field: String): DeclarationValue<Map<String, QueryFieldDeclaration>> {

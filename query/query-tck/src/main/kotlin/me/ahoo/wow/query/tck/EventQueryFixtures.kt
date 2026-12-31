@@ -295,11 +295,6 @@ abstract class EventQueryFixtures internal constructor() {
     }
 
     /**
-     * `o1`'s single attribute `region` went from `east` to `west`, then to none, and its multiple `teams` from `[a, b]`
-     * to `[b]`, then to `[]`, each stream as the log holds it; `o2` was appended before the log recorded them; `o3`
-     * declares another attribute only. Every stamped stream holds the built-in `owner` and `space` too.
-     */
-    /**
      * Streams of the aggregates' current attributes, as the stamping keeps every stream of an aggregate: an aggregate's
      * streams share them, other aggregates hold others. `o6` is stamped with nothing: no owner, no space, its declared
      * attributes none or empty, so its `access` holds no value a store indexes, and it is stamped all the same.

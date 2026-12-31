@@ -69,7 +69,7 @@ class HostClickHouseDatasetsTest {
 
     @Test
     fun `the dataset backend should be switched off by its setting, and absent without a client`() {
-        provided(settings = arrayOf("query.enabled" to "false")).assert().isNull()
+        provided(settings = arrayOf("dataset.enabled" to "false")).assert().isNull()
         provided(StoreResources.NONE).assert().isNull()
     }
 

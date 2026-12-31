@@ -458,26 +458,19 @@ class SagaReceiptsTest {
             ),
             partitions = 1,
         )
-        val rejected = CommandReceipt.Rejected<Any>(
+        fun rejectedOf(subscription: String) = CommandReceipt.Rejected<Any>(
             "c-1",
             "shop.cart.RemoveItems",
             cart,
             ErrorInfo(FORBIDDEN, "No."),
             Causation("root", "shop.order/t/o-7@1"),
-            ExecutionId(ORDER.context, "Other.saga", ORDER.ref(TENANT, "o-7"), 1),
+            ExecutionId(ORDER.context, subscription, ORDER.ref(TENANT, "o-7"), 1),
         )
-        rejections.rejected(rejected, RemoveItems::class.java).assert().isNull()
-        rejections.rejected(
-            rejected.copyWith(executionId = rejected.executionId.copyWith(subscription = SAGA)),
-            String::class.java
-        )
-            .assert().isNull()
+        rejections.rejected(rejectedOf("Other.saga"), RemoveItems::class.java).assert().isNull()
+        val ofSaga = rejectedOf(SAGA)
+        rejections.rejected(ofSaga, String::class.java).assert().isNull()
         // The entry point of a receipt from another context (decision D136) takes the same rejection.
-        rejections.rejected(
-            rejected.copyWith(executionId = rejected.executionId.copyWith(subscription = SAGA)),
-            RemoveItems::class.java
-        )
-            .assert().hasSize(1)
+        rejections.rejected(ofSaga, RemoveItems::class.java).assert().hasSize(1)
     }
 
     private companion object {

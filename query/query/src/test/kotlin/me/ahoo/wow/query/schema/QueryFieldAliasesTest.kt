@@ -30,7 +30,6 @@ import me.ahoo.wow.api.query.DeletionState
 import me.ahoo.wow.api.query.ElementMatchFilter
 import me.ahoo.wow.api.query.EqualFilter
 import me.ahoo.wow.api.query.ExpressionFilter
-import me.ahoo.wow.api.query.FilterExpression
 import me.ahoo.wow.api.query.InFilter
 import me.ahoo.wow.api.query.IsNullFilter
 import me.ahoo.wow.api.query.ListQuery
@@ -52,7 +51,9 @@ import org.junit.jupiter.api.assertThrows
 class QueryFieldAliasesTest {
     private val schema = boundSchemaFixture(
         objectFixture(
+            "tenantId" to scalarFixture(),
             "aggregateId" to scalarFixture(),
+            "deleted" to scalarFixture(QueryValueType.BOOLEAN),
             "state" to objectFixture(
                 "buyer" to aliased(objectFixture("name" to scalarFixture()), "state.customer"),
                 "amount" to aliased(scalarFixture(QueryValueType.DECIMAL), "state.total", "state.sum"),
@@ -165,7 +166,7 @@ class QueryFieldAliasesTest {
 
     @Suppress("LongMethod")
     @Test
-    fun `a filter evaluated without admission has every aliased field replaced`() {
+    fun `admission replaces every aliased field of a filter, in logical, element and expression nodes`() {
         val filter = AndFilter(
             listOf(
                 OrFilter(listOf(EqualFilter(QueryField("state.sum"), 1), IsNullFilter(QueryField("state.customer")))),
@@ -190,17 +191,13 @@ class QueryFieldAliasesTest {
                     ComparisonOperator.LT,
                     24.0,
                 ),
-                MatchAllFilter,
-                MatchNoneFilter,
                 AggregateIdFilter("a"),
                 TenantIdFilter("t"),
                 DeletionFilter(DeletionState.ACTIVE),
             ),
         )
 
-        val canonical = filter.withCanonicalFields(schema) as AndFilter
-
-        canonical.assert().isEqualTo(
+        QueryAdmission.Trusted.list(ListQuery(filter), schema).query.filter.assert().isEqualTo(
             AndFilter(
                 listOf(
                     OrFilter(
@@ -227,16 +224,15 @@ class QueryFieldAliasesTest {
                         ComparisonOperator.LT,
                         24.0,
                     ),
-                    MatchAllFilter,
-                    MatchNoneFilter,
                     AggregateIdFilter("a"),
                     TenantIdFilter("t"),
                     DeletionFilter(DeletionState.ACTIVE),
                 ),
             ),
         )
-        canonical.operands.drop(6).zip(filter.operands.drop(6)).forEach { (after, before) ->
-            after.assert().isSameAs(before)
+        // An AND drops the one and collapses to the other, so each constant is admitted on its own.
+        listOf(MatchAllFilter, MatchNoneFilter).forEach { constant ->
+            QueryAdmission.Trusted.list(ListQuery(constant), schema).query.filter.assert().isSameAs(constant)
         }
     }
 
@@ -247,8 +243,6 @@ class QueryFieldAliasesTest {
 
         plain.hasAliases.assert().isFalse()
         QueryAdmission.Trusted.list(query, plain).query.filter.assert().isEqualTo(query.filter)
-        val filter: FilterExpression = EqualFilter(QueryField("state.name"), "x")
-        filter.withCanonicalFields(plain).assert().isSameAs(filter)
         plain.definition.canonical(QueryField("state.name")).assert().isEqualTo(QueryField("state.name"))
     }
 

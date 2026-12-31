@@ -86,7 +86,7 @@ class ClickHouseClientAutoConfigurationTest {
         startHost(
             "wow.clickhouse.endpoint" to "http://127.0.0.1:1",
             "wow.clickhouse.sink.enabled" to "true",
-            "wow.clickhouse.query.enabled" to "false",
+            "wow.clickhouse.dataset.enabled" to "false",
             "wow.clickhouse.ddl" to "none",
             sources = listOf(HostTestApp::class.java, HostClickHouseSinkTest.PublishingManifest::class.java),
         ).use { host ->

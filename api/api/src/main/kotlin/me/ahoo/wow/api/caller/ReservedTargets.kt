@@ -16,6 +16,7 @@ package me.ahoo.wow.api.caller
 import me.ahoo.wow.api.aggregate.Scope
 import me.ahoo.wow.api.annotation.ExperimentalWowApi
 import me.ahoo.wow.api.annotation.InternalWowApi
+import me.ahoo.wow.api.annotation.Poko
 
 /**
  * The targets a service reserves (#7333): those any caller its resolver gives may name in `Wow-Scope` beyond its own
@@ -45,6 +46,7 @@ import me.ahoo.wow.api.annotation.InternalWowApi
  * to Wow.
  */
 @ExperimentalWowApi
+@Poko
 class ReservedTargets @InternalWowApi constructor(val targets: Set<TargetScope>) {
     /**
      * Whether [target], as [caller] names it, is one of these reserved targets (#7564, #9307): the one rule that
@@ -107,12 +109,6 @@ class ReservedTargets @InternalWowApi constructor(val targets: Set<TargetScope>)
         val ownSpace = caller.scope.spaceId ?: return false
         return scope.spaceId == ownSpace && TargetScope.of(scope = Scope(ownerId = scope.ownerId)) in targets
     }
-
-    override fun equals(other: Any?): Boolean = this === other || other is ReservedTargets && targets == other.targets
-
-    override fun hashCode(): Int = targets.hashCode()
-
-    override fun toString(): String = "ReservedTargets(targets=$targets)"
 
     companion object {
         /** The reserved [targets]. */

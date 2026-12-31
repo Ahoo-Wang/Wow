@@ -240,14 +240,17 @@ public final class me/ahoo/wow/query/backend/QueryStreams {
 
 public final class me/ahoo/wow/query/cache/QueryCountCache {
 	public static final field Companion Lme/ahoo/wow/query/cache/QueryCountCache$Companion;
-	public fun <init> (Lme/ahoo/wow/query/cache/SnapshotWriteCheckpoint;Lme/ahoo/wow/query/cache/QueryCountCacheOptions;Lkotlin/jvm/functions/Function0;)V
-	public synthetic fun <init> (Lme/ahoo/wow/query/cache/SnapshotWriteCheckpoint;Lme/ahoo/wow/query/cache/QueryCountCacheOptions;Lkotlin/jvm/functions/Function0;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public final fun clear ()V
 	public final fun getOptions ()Lme/ahoo/wow/query/cache/QueryCountCacheOptions;
 	public final fun getSize ()I
+	public static final fun of (Lme/ahoo/wow/query/cache/SnapshotWriteCheckpoint;)Lme/ahoo/wow/query/cache/QueryCountCache;
+	public static final fun of (Lme/ahoo/wow/query/cache/SnapshotWriteCheckpoint;Lme/ahoo/wow/query/cache/QueryCountCacheOptions;)Lme/ahoo/wow/query/cache/QueryCountCache;
 }
 
 public final class me/ahoo/wow/query/cache/QueryCountCache$Companion {
+	public final fun of (Lme/ahoo/wow/query/cache/SnapshotWriteCheckpoint;)Lme/ahoo/wow/query/cache/QueryCountCache;
+	public final fun of (Lme/ahoo/wow/query/cache/SnapshotWriteCheckpoint;Lme/ahoo/wow/query/cache/QueryCountCacheOptions;)Lme/ahoo/wow/query/cache/QueryCountCache;
+	public static synthetic fun of$default (Lme/ahoo/wow/query/cache/QueryCountCache$Companion;Lme/ahoo/wow/query/cache/SnapshotWriteCheckpoint;Lme/ahoo/wow/query/cache/QueryCountCacheOptions;ILjava/lang/Object;)Lme/ahoo/wow/query/cache/QueryCountCache;
 }
 
 public final class me/ahoo/wow/query/cache/QueryCountCacheOptions {

@@ -455,6 +455,45 @@ class QueryDatasetTest {
         }
     }
 
+    @Test
+    fun `parse wraps malformed semantic types in IllegalArgumentException naming the semantic path`() {
+        val badFieldSemantic = """
+            {
+              "scope": { "tenant": "tenant_id" },
+              "lineage": "none",
+              "fields": {
+                "tenant_id": { "types": ["string"] },
+                "elapsed": {
+                  "types": ["integer"],
+                  "semantic": { "type": "duration", "timeUnit": "MILLIS" }
+                }
+              }
+            }
+        """.trimIndent()
+        val fieldFailure = assertThrows<IllegalArgumentException> { QueryDataset.parse(ORDERS, badFieldSemantic) }
+        fieldFailure.message.assert().contains("elapsed.semantic")
+
+        val badMetricSemantic = """
+            {
+              "scope": { "tenant": "tenant_id" },
+              "lineage": "none",
+              "fields": {
+                "tenant_id": { "types": ["string"] },
+                "elapsed": { "types": ["integer"] }
+              },
+              "metrics": [
+                {
+                  "name": "avg_elapsed",
+                  "metric": { "type": "count", "alias": "avg_elapsed" },
+                  "semantic": { "type": "duration", "timeUnit": "MILLIS" }
+                }
+              ]
+            }
+        """.trimIndent()
+        val metricFailure = assertThrows<IllegalArgumentException> { QueryDataset.parse(ORDERS, badMetricSemantic) }
+        metricFailure.message.assert().contains("metrics[0].semantic")
+    }
+
     private fun files(config: Path) = QueryDatasetFiles(config)
 
     private fun write(config: Path, key: String, json: String) {

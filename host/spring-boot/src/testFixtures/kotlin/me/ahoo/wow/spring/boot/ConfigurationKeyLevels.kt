@@ -159,8 +159,6 @@ class ConfigurationKeyLevels(
                 "wow.clickhouse.sink.deduplication-window" to
                     "ClickHouse table deduplication window persisted at creation",
                 "wow.clickhouse.sink.generation" to "ClickHouse sink generation stored in metadata",
-                "wow.postgres.dataset.data-source" to "PostgreSQL dataset DataSource bean name",
-                "wow.postgres.dataset.schema" to "PostgreSQL dataset schema name",
                 "wow.peer.discovery" to "peer service discovery provider",
                 "wow.peer.services" to "static peer service address map",
                 "wow.peer.dns.name-template" to "DNS SRV peer name template",
@@ -183,15 +181,12 @@ class ConfigurationKeyLevels(
                     "wow.routing" to "command routing policy",
                     "wow.kafka.ddl" to "Kafka topic DDL policy",
                     "wow.clickhouse.ddl" to "ClickHouse schema DDL policy",
-                    "wow.clickhouse.query.settings" to "ClickHouse query execution policy settings",
                     "wow.kafka.offset-gap" to "Kafka offset gap handling policy",
                     "wow.kafka.topics.allow-single-replica" to "durability policy allowing single-replica topics",
                     "wow.kafka.command-intake.enabled" to "feature switch for Kafka command intake",
                     "wow.node.standby" to "standby startup mode policy",
                     "wow.clickhouse.sink.enabled" to "feature switch for ClickHouse sink",
                     "wow.clickhouse.sink.include-client-facts" to "audit policy for client facts in ClickHouse history",
-                    "wow.clickhouse.query.enabled" to "feature switch for ClickHouse dataset queries",
-                    "wow.postgres.dataset.enabled" to "feature switch for PostgreSQL dataset queries",
                     "wow.elasticsearch.refresh" to "Elasticsearch write visibility policy",
                     "wow.http.client-facts.enabled" to "policy for recording HTTP client facts",
                     "wow.http.request-facts" to "policy listing HTTP request headers recorded as facts",
@@ -228,10 +223,6 @@ class ConfigurationKeyLevels(
             BUDGET_BOUND_LEAVES.map { (leaf, note) -> "wow.query.budgets.http.$leaf" to "HTTP $note" } +
                 BUDGET_BOUND_LEAVES.map { (leaf, note) -> "wow.query.budgets.in-process.$leaf" to "in-process $note" } +
                 listOf(
-                    "wow.clickhouse.query.max-offset-window" to
-                        "ClickHouse offset+limit window ceiling advertised and enforced on callers",
-                    "wow.postgres.dataset.max-offset-window" to
-                        "PostgreSQL dataset offset+limit window ceiling advertised and enforced on callers",
                     "wow.query.stream.max-hold" to
                         "SSE stream hold bound ending streams with hold-expired met by callers",
                     "wow.query.unbounded-timeout" to "timeout ceiling for unbounded queries",
@@ -422,6 +413,15 @@ class ConfigurationKeyLevels(
             "wow.cosec.tenant-level.roles" to "wow-cosec ships as experimental in 10.0 (#10488)",
             "wow.http.route-hint.enabled" to "gateway plugin consuming Wow-Route-Hint is not published in 10.0",
             "wow.query.dataset.config-directory" to "dataset files ship as experimental in 10.0 (#10340)",
+            "wow.clickhouse.dataset.enabled" to "dataset backends serve dataset files, experimental in 10.0 (#10340)",
+            "wow.clickhouse.dataset.max-offset-window" to
+                "dataset backends serve dataset files, experimental in 10.0 (#10340)",
+            "wow.clickhouse.dataset.settings" to "dataset backends serve dataset files, experimental in 10.0 (#10340)",
+            "wow.postgres.dataset.data-source" to "dataset backends serve dataset files, experimental in 10.0 (#10340)",
+            "wow.postgres.dataset.enabled" to "dataset backends serve dataset files, experimental in 10.0 (#10340)",
+            "wow.postgres.dataset.max-offset-window" to
+                "dataset backends serve dataset files, experimental in 10.0 (#10340)",
+            "wow.postgres.dataset.schema" to "dataset backends serve dataset files, experimental in 10.0 (#10340)",
             "wow.peers.<context>.datasets" to
                 "routes to a peer the datasets it hosts, whose files (#10340) are experimental in 10.0",
             "wow.bff.datasets.connect-timeout" to "analytics insights service ships as incubating in 10.0 (#10486)",

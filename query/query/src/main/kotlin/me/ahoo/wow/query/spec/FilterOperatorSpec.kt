@@ -106,26 +106,6 @@ enum class OperatorCost {
     EXPENSIVE,
 }
 
-/** How many literal values a filter operator carries. */
-@InternalWowApi
-enum class ValueArity {
-    /** None: presence, empty-string, relative-time, logical and element-scope operators. */
-    NONE,
-
-    /** One value. */
-    ONE,
-
-    /** Two bounds. */
-    TWO,
-
-    /** A list of values, as long as the node makes it. */
-    LIST,
-}
-
-/** The values a filter operator carries; the fields it names follow from its [target][FilterOperatorSpec.target]. */
-@InternalWowApi
-data class Arity(val values: ValueArity)
-
 /** How normalization lowers an operator to the operators backends implement. */
 @InternalWowApi
 sealed interface Lowering {
@@ -144,16 +124,15 @@ sealed interface Lowering {
 }
 
 /**
- * The single source of what a filter operator needs: its target and arity, the storage capability it requires, how
- * its values are checked, what it costs and how normalization lowers it. Validation, entry gates, normalization and
- * backends read this table instead of restating it.
+ * The single source of what a filter operator needs: its target, the storage capability it requires, how its values
+ * are checked, what it costs and how normalization lowers it. Validation, entry gates, normalization and backends read
+ * this table instead of restating it.
  */
 @InternalWowApi
 class FilterOperatorSpec private constructor(
     val operator: FilterOperator,
     val target: OperatorTarget,
     val valueRule: ValueRule,
-    val arity: Arity,
     val systemField: SystemField? = null,
     /** The capability the operator requires in general; [requiredCapability] refines it for one node. */
     val baseCapability: QueryCapability? = null,
@@ -182,15 +161,10 @@ class FilterOperatorSpec private constructor(
 
     fun cost(node: FilterExpression): OperatorCost = nodeCost?.invoke(node.requireOperator()) ?: baseCost
 
-    /** The number of literal values [node] carries, as [Arity.values] counts them. */
-    fun valueCount(node: FilterExpression): Int {
+    /** The length of the value list [node] carries; `null` when the operator carries no list. */
+    fun valueCount(node: FilterExpression): Int? {
         val checked = node.requireOperator()
-        return when (arity.values) {
-            ValueArity.NONE -> 0
-            ValueArity.ONE -> 1
-            ValueArity.TWO -> 2
-            ValueArity.LIST -> checkNotNull(listSize).invoke(checked)
-        }
+        return listSize?.invoke(checked)
     }
 
     /**
@@ -222,10 +196,9 @@ class FilterOperatorSpec private constructor(
                 operator,
                 OperatorTarget.NONE,
                 ValueRule.NONE,
-                NO_ARITY,
                 nodeMatchesAll = { true },
             )
-            FilterOperator.MATCH_NONE -> FilterOperatorSpec(operator, OperatorTarget.NONE, ValueRule.NONE, NO_ARITY)
+            FilterOperator.MATCH_NONE -> FilterOperatorSpec(operator, OperatorTarget.NONE, ValueRule.NONE)
 
             FilterOperator.ID -> system(operator, SystemField.IDENTITY)
             FilterOperator.IDS -> system(operator, SystemField.IDENTITY) { (it as IdsFilter).values.size }
@@ -240,7 +213,6 @@ class FilterOperatorSpec private constructor(
                 operator,
                 OperatorTarget.SYSTEM_FIELD,
                 ValueRule.NONE,
-                Arity(ValueArity.ONE),
                 systemField = SystemField.DELETED,
                 baseCapability = QueryCapability.EXACT_MATCH,
                 nodeMatchesAll = { (it as DeletionFilter).deletionState == DeletionState.ALL },
@@ -250,21 +222,18 @@ class FilterOperatorSpec private constructor(
                 operator,
                 OperatorTarget.LOGICAL,
                 ValueRule.NONE,
-                NO_ARITY,
                 nodeMatchesAll = { node -> (node as AndFilter).operands.all { it.spec.matchesAll(it) } },
             )
             FilterOperator.OR -> FilterOperatorSpec(
                 operator,
                 OperatorTarget.LOGICAL,
                 ValueRule.NONE,
-                NO_ARITY,
                 nodeMatchesAll = { node -> (node as OrFilter).operands.any { it.spec.matchesAll(it) } },
             )
             FilterOperator.NOR -> FilterOperatorSpec(
                 operator,
                 OperatorTarget.LOGICAL,
                 ValueRule.NONE,
-                NO_ARITY,
                 baseCost = OperatorCost.EXPENSIVE
             )
 
@@ -272,7 +241,6 @@ class FilterOperatorSpec private constructor(
                 operator,
                 ValueRule.DOMAIN,
                 QueryCapability.EXACT_MATCH,
-                ValueArity.ONE,
                 nodeCapability = ::equalityCapability,
                 nodeCost = ::equalityCost,
                 lowering = Lowering.Rewrite(::lowerNullEquality),
@@ -281,7 +249,6 @@ class FilterOperatorSpec private constructor(
                 operator,
                 ValueRule.DOMAIN,
                 QueryCapability.EXACT_MATCH,
-                ValueArity.ONE,
                 baseCost = OperatorCost.EXPENSIVE,
                 nodeCapability = ::equalityCapability,
                 lowering = Lowering.Rewrite(::lowerNullEquality),
@@ -290,14 +257,12 @@ class FilterOperatorSpec private constructor(
                 operator,
                 ValueRule.DOMAIN,
                 QueryCapability.EXACT_MATCH,
-                ValueArity.LIST,
                 listSize = { (it as InFilter).values.size },
             )
             FilterOperator.NOT_IN -> field(
                 operator,
                 ValueRule.DOMAIN,
                 QueryCapability.EXACT_MATCH,
-                ValueArity.LIST,
                 baseCost = OperatorCost.EXPENSIVE,
                 listSize = { (it as NotInFilter).values.size },
             )
@@ -305,7 +270,6 @@ class FilterOperatorSpec private constructor(
                 operator,
                 ValueRule.COLLECTION_DOMAIN,
                 QueryCapability.EXACT_MATCH,
-                ValueArity.LIST,
                 listSize = { (it as ContainsAllFilter).values.size },
             )
 
@@ -315,7 +279,6 @@ class FilterOperatorSpec private constructor(
                 operator,
                 ValueRule.NONE,
                 QueryCapability.LITERAL_MATCH,
-                ValueArity.ONE,
                 baseCost = OperatorCost.EXPENSIVE,
             )
 
@@ -323,7 +286,6 @@ class FilterOperatorSpec private constructor(
                 operator,
                 ValueRule.NONE,
                 QueryCapability.LITERAL_MATCH,
-                ValueArity.ONE,
                 nodeCost = ::startsWithCost,
             )
 
@@ -331,21 +293,19 @@ class FilterOperatorSpec private constructor(
             FilterOperator.GTE,
             FilterOperator.LT,
             FilterOperator.LTE,
-            -> field(operator, ValueRule.DOMAIN, QueryCapability.RANGE, ValueArity.ONE)
-            FilterOperator.BETWEEN -> field(operator, ValueRule.DOMAIN, QueryCapability.RANGE, ValueArity.TWO)
+            FilterOperator.BETWEEN,
+            -> field(operator, ValueRule.DOMAIN, QueryCapability.RANGE)
 
             FilterOperator.IS_EMPTY -> field(
                 operator,
                 ValueRule.COLLECTION,
                 QueryCapability.PRESENCE,
-                ValueArity.NONE,
                 baseCost = OperatorCost.EXPENSIVE
             )
             FilterOperator.IS_EMPTY_STRING -> field(
                 operator,
                 ValueRule.SINGLE_STRING,
                 QueryCapability.EXACT_MATCH,
-                ValueArity.NONE,
                 lowering = Lowering.Rewrite { node ->
                     EqualFilter((node as IsEmptyStringFilter).field, EMPTY_STRING)
                 },
@@ -354,7 +314,6 @@ class FilterOperatorSpec private constructor(
                 operator,
                 ValueRule.SINGLE_STRING,
                 QueryCapability.EXACT_MATCH,
-                ValueArity.NONE,
                 baseCost = OperatorCost.EXPENSIVE,
                 // Lowered to IS_NOT_NULL, which asks PRESENCE.
                 loweredCapabilities = setOf(QueryCapability.PRESENCE),
@@ -364,7 +323,7 @@ class FilterOperatorSpec private constructor(
                 },
             )
 
-            FilterOperator.EXISTS -> field(operator, ValueRule.NONE, QueryCapability.PRESENCE, ValueArity.NONE)
+            FilterOperator.EXISTS -> field(operator, ValueRule.NONE, QueryCapability.PRESENCE)
 
             FilterOperator.IS_NULL,
             FilterOperator.IS_NOT_NULL,
@@ -373,7 +332,6 @@ class FilterOperatorSpec private constructor(
                 operator,
                 ValueRule.NONE,
                 QueryCapability.PRESENCE,
-                ValueArity.NONE,
                 baseCost = OperatorCost.EXPENSIVE,
             )
 
@@ -398,7 +356,6 @@ class FilterOperatorSpec private constructor(
                 operator,
                 ValueRule.TEMPORAL,
                 QueryCapability.RANGE,
-                ValueArity.NONE,
                 lowering = Lowering.RelativeTime,
             )
 
@@ -406,7 +363,6 @@ class FilterOperatorSpec private constructor(
                 operator,
                 OperatorTarget.MODEL_OR_FIELDS,
                 ValueRule.NONE,
-                Arity(ValueArity.ONE),
                 baseCapability = QueryCapability.FULL_TEXT_TERMS,
                 nodeCapability = ::searchCapability,
             )
@@ -415,14 +371,12 @@ class FilterOperatorSpec private constructor(
                 operator,
                 ValueRule.ELEMENT_SCOPE,
                 QueryCapability.ELEMENT_SCOPE,
-                ValueArity.NONE,
             )
 
             FilterOperator.EXPRESSION -> FilterOperatorSpec(
                 operator,
                 OperatorTarget.EXPRESSION,
                 ValueRule.NONE,
-                Arity(ValueArity.ONE),
                 baseCost = OperatorCost.EXPENSIVE,
             )
         }
@@ -435,7 +389,6 @@ class FilterOperatorSpec private constructor(
             operator,
             OperatorTarget.SYSTEM_FIELD,
             ValueRule.NONE,
-            Arity(if (listSize == null) ValueArity.ONE else ValueArity.LIST),
             systemField = field,
             baseCapability = QueryCapability.EXACT_MATCH,
             listSize = listSize,
@@ -445,7 +398,6 @@ class FilterOperatorSpec private constructor(
             operator: FilterOperator,
             valueRule: ValueRule,
             capability: QueryCapability,
-            values: ValueArity,
             baseCost: OperatorCost = OperatorCost.NORMAL,
             nodeCost: ((FilterExpression) -> OperatorCost)? = null,
             nodeCapability: ((FilterExpression) -> QueryCapability)? = null,
@@ -456,7 +408,6 @@ class FilterOperatorSpec private constructor(
             operator,
             OperatorTarget.FIELD,
             valueRule,
-            Arity(values),
             baseCapability = capability,
             nodeCapability = nodeCapability,
             baseCost = baseCost,
@@ -504,7 +455,6 @@ class FilterOperatorSpec private constructor(
             return if (node.mode == SearchMode.TERMS) QueryCapability.FULL_TEXT_TERMS else QueryCapability.FULL_TEXT_PHRASE
         }
 
-        private val NO_ARITY = Arity(ValueArity.NONE)
         private const val EMPTY_STRING = ""
 
         // Declared last: building the table reads the helpers and constants above.

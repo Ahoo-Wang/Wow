@@ -14,6 +14,7 @@
 package me.ahoo.wow.api.read
 
 import me.ahoo.wow.api.annotation.InternalWowApi
+import me.ahoo.wow.api.annotation.Poko
 import me.ahoo.wow.api.naming.NameRules
 
 /**
@@ -22,6 +23,7 @@ import me.ahoo.wow.api.naming.NameRules
  * Both [context] and [name] follow the model naming rule (a letter, then letters, digits, `_` and `-`),
  * keeping them unambiguous on the wire and safe as URL path segments.
  */
+@Poko
 class DatasetName @InternalWowApi constructor(val context: String, val name: String) {
     init {
         NameRules.nameProblem(context)?.let { problem ->
@@ -31,11 +33,6 @@ class DatasetName @InternalWowApi constructor(val context: String, val name: Str
             throw IllegalArgumentException("Dataset name \"$name\" $problem.")
         }
     }
-
-    override fun equals(other: Any?): Boolean =
-        this === other || other is DatasetName && context == other.context && name == other.name
-
-    override fun hashCode(): Int = 31 * context.hashCode() + name.hashCode()
 
     override fun toString(): String = "$context.$name"
 

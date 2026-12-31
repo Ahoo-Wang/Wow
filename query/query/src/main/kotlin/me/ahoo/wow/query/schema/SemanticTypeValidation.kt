@@ -21,7 +21,8 @@ import me.ahoo.wow.api.query.QueryValueKind
  * - a [NumericFormat] or a [TimeSpan] is on a numeric field;
  * - a [Reference] is on a string or integer field;
  * - a sibling field a semantic type names ([NumericFormat.Money.currencyField], [Reference.contextNameField],
- *   [Reference.aggregateNameField]) is a single-valued string property of the same object or element;
+ *   [Reference.aggregateNameField], [Reference.tenantField]) is a single-valued string property of the same object or
+ *   element;
  * - nothing declares [QuerySemanticType.Unknown], which only a client reading a newer server's descriptor sees.
  */
 internal fun QueryValueSchema.requireSemanticTypes() = visitSemanticTypes(this, siblings = emptyMap(), path = "")

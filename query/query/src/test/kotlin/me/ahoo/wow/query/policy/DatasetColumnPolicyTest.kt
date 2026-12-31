@@ -43,6 +43,7 @@ import me.ahoo.wow.api.query.SingleQuery
 import me.ahoo.wow.api.query.Sort
 import me.ahoo.wow.api.query.SpaceIdFilter
 import me.ahoo.wow.api.query.TenantIdFilter
+import me.ahoo.wow.api.query.annotation.SensitivityLevel
 import me.ahoo.wow.api.read.DatasetName
 import me.ahoo.wow.manifest.Manifest
 import me.ahoo.wow.query.QueryCaller
@@ -422,5 +423,74 @@ class DatasetColumnPolicyTest {
             runCatching { read(ann) }.exceptionOrNull()!!.message.assert().contains("[region]")
             asked.assert().containsExactly("authorizer", "policy")
         }
+    }
+
+    private fun typedMaskDataset(typedName: DatasetName): QueryDataset = QueryDataset.of(typedName) {
+        tenant("tenant_id")
+        identity("order_id")
+        lineage(QueryDatasetLineage.NONE)
+        storage(InMemoryDatasetStorage.binding("orders_typed"))
+        field("tenant_id") { types(QueryValueType.STRING) }
+        field("order_id") { types(QueryValueType.STRING) }
+        field("note") { types(QueryValueType.STRING) }
+        field("amount") { types(QueryValueType.DECIMAL) }
+        field("vip") { types(QueryValueType.BOOLEAN) }
+        field("code") { types(QueryValueType.STRING, QueryValueType.INTEGER) }
+        field("tags") { items { types(QueryValueType.STRING) } }
+        field("scores") { items { types(QueryValueType.INTEGER) } }
+        field("contact") {
+            property("phone") { types(QueryValueType.STRING) }
+            property("age") { types(QueryValueType.INTEGER) }
+        }
+        field("size") {
+            property("unit") { types(QueryValueType.STRING) }
+            property("width") { types(QueryValueType.INTEGER) }
+        }
+    }
+
+    @Test
+    fun `MASK on non-string columns is treated as REDACT in both records and descriptors`(): Unit = runTest {
+        val nulled = listOf("amount", "vip", "code", "tags", "scores", "size.width")
+        val typedName = DatasetName.of("sales", "orders_typed")
+        val typed = typedMaskDataset(typedName)
+        val storage = InMemoryDatasetStorage().apply {
+            put(
+                "orders_typed",
+                listOf(
+                    WowJson.mapper.readTree(
+                        """{"tenant_id":"t1","order_id":"o1","note":"secret","amount":12.34,"vip":true,"code":"c1",""" +
+                            """"tags":["a"],"scores":[1,2],"contact":{"phone":"555","age":42},""" +
+                            """"size":{"unit":"cm","width":3}}""",
+                    ) as ObjectNode,
+                ),
+            )
+        }
+        val gw = QueryEngine.Builder(Manifest())
+            .datasets(QueryDatasets(listOf(typed)), storage)
+            .datasetPolicyResolvers(
+                listOf(
+                    DatasetPolicyResolver { _, _, _ ->
+                        DatasetPolicyDecision.of(
+                            columnActions = (listOf("note") + nulled + "contact").associateWith { ColumnAction.MASK },
+                        )
+                    },
+                ),
+            )
+            .build().datasets[typedName]!!
+        val row = gw.list(ListQuery(MatchAllFilter), ann).toList().single()
+        row["note"].asString().assert().isEqualTo("***")
+        (nulled + "contact").filterNot { row.at("/${it.replace('.', '/')}").isNull }.assert().isEmpty()
+        row["size"]["unit"].asString().assert().isEqualTo("cm")
+
+        val descriptor = gw.describe(QueryEntry.HTTP, ann)
+        val fields = descriptor.fields.associateBy { it.path }
+        fields.getValue("note").sensitivity!!.level.assert().isEqualTo(SensitivityLevel.DISPLAY)
+        // A child of a masked object is nulled with it, whatever its own type.
+        (nulled + listOf("contact", "contact.phone", "contact.age")).forEach { path ->
+            val sensitivity = fields.getValue(path).sensitivity!!
+            sensitivity.level.assert().describedAs(path).isEqualTo(SensitivityLevel.CONFIDENTIAL)
+            sensitivity.mask.assert().describedAs(path).isNull()
+        }
+        fields.getValue("size.unit").sensitivity.assert().isNull()
     }
 }

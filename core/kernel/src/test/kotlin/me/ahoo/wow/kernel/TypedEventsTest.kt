@@ -43,14 +43,16 @@ class TypedEventsTest {
     private val order = AggregateType("shop", "order")
     private val inventory = AggregateType("inventory", "stock")
 
-    private val stream = StateEvent(
+    private val stream = streamOf(Placed("mug"), Noted("n"), Placed("hat"))
+
+    private fun streamOf(vararg events: Any) = StateEvent(
         ref = order.ref("t", "o-1"),
         version = 4,
         commandId = "c-4",
         requestId = "r-4",
         commandType = "shop.order.Place",
         commitTime = 1,
-        events = listOf(Placed("mug"), Noted("n"), Placed("hat")),
+        events = events.toList(),
         state = "state",
     )
 
@@ -67,8 +69,9 @@ class TypedEventsTest {
         first.assert().isNotEqualTo(StateTypedEvent.of<String, Placed>(stream, 2))
         first.assert().isNotEqualTo(stream)
         first.toString().assert().startsWith("StateTypedEvent(eventIndex=0, event=${Placed::class.java.name}, ")
-        // A copy of a view is a whole stream again.
-        first.copyWith(version = 5).version.assert().isEqualTo(5)
+        // A view answers as the whole stream it is of, not as its one event.
+        first.version.assert().isEqualTo(4)
+        first.events.assert().isEqualTo(stream.events)
         assertThrownBy<IllegalArgumentException> { StateTypedEvent.of<String, Placed>(stream, 3) }
     }
 
@@ -214,7 +217,7 @@ class TypedEventsTest {
     fun `a business key should tell apart the commands of one call of a handler of each event, not of the stream`(): Unit =
         runBlocking {
             // Two Placed of one sku in one commit, each call keying its one command to one target by the sku (#6794).
-            val sameSku = stream.copyWith(events = listOf(Placed("mug"), Noted("n"), Placed("mug")))
+            val sameSku = streamOf(Placed("mug"), Noted("n"), Placed("mug"))
             val warehouse = inventory.ref("t", "w-1")
             fun keyed(item: String) = CommandRequest.builder(warehouse, "reserve $item").requestId(item).build()
             val called = mutableListOf<Command<*>>()

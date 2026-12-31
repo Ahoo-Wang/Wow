@@ -29,13 +29,6 @@ class ThisWeekFilter @InternalWowApi constructor(
         validateConfiguration()
     }
 
-    /** This ThisWeekFilter with the given values replaced; for Wow's own query rewriting. */
-    @InternalWowApi
-    fun copy(
-        field: QueryField<*> = this.field,
-        timeZone: String? = this.timeZone,
-    ): ThisWeekFilter = ThisWeekFilter(field, timeZone)
-
     companion object {
         /** A [ThisWeekFilter] of the given values. */
         @JvmStatic
@@ -60,13 +53,6 @@ class NextWeekFilter @InternalWowApi constructor(
         validateConfiguration()
     }
 
-    /** This NextWeekFilter with the given values replaced; for Wow's own query rewriting. */
-    @InternalWowApi
-    fun copy(
-        field: QueryField<*> = this.field,
-        timeZone: String? = this.timeZone,
-    ): NextWeekFilter = NextWeekFilter(field, timeZone)
-
     companion object {
         /** A [NextWeekFilter] of the given values. */
         @JvmStatic
@@ -90,13 +76,6 @@ class LastWeekFilter @InternalWowApi constructor(
     init {
         validateConfiguration()
     }
-
-    /** This LastWeekFilter with the given values replaced; for Wow's own query rewriting. */
-    @InternalWowApi
-    fun copy(
-        field: QueryField<*> = this.field,
-        timeZone: String? = this.timeZone,
-    ): LastWeekFilter = LastWeekFilter(field, timeZone)
 
     companion object {
         /** A [LastWeekFilter] of the given values. */

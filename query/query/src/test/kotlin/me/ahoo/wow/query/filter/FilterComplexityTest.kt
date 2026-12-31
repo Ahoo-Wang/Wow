@@ -14,6 +14,7 @@
 package me.ahoo.wow.query.filter
 
 import me.ahoo.test.asserts.assert
+import me.ahoo.wow.api.query.AggregateIdFilter
 import me.ahoo.wow.api.query.AggregateIdsFilter
 import me.ahoo.wow.api.query.AggregationExpression
 import me.ahoo.wow.api.query.AggregationExpressionOperator
@@ -24,6 +25,7 @@ import me.ahoo.wow.api.query.BetweenFilter
 import me.ahoo.wow.api.query.ComparisonOperator
 import me.ahoo.wow.api.query.ContainsAllFilter
 import me.ahoo.wow.api.query.ContainsFilter
+import me.ahoo.wow.api.query.DateDiffUnit
 import me.ahoo.wow.api.query.DeletionFilter
 import me.ahoo.wow.api.query.DeletionState
 import me.ahoo.wow.api.query.DerivedExpression
@@ -31,7 +33,10 @@ import me.ahoo.wow.api.query.ElementMatchFilter
 import me.ahoo.wow.api.query.EndsWithFilter
 import me.ahoo.wow.api.query.EqualFilter
 import me.ahoo.wow.api.query.ExistsFilter
+import me.ahoo.wow.api.query.ExpressionFilter
 import me.ahoo.wow.api.query.FilterExpression
+import me.ahoo.wow.api.query.GreaterThanFilter
+import me.ahoo.wow.api.query.GreaterThanOrEqualFilter
 import me.ahoo.wow.api.query.HavingExpression
 import me.ahoo.wow.api.query.IdFilter
 import me.ahoo.wow.api.query.IdsFilter
@@ -41,6 +46,8 @@ import me.ahoo.wow.api.query.IsEmptyStringFilter
 import me.ahoo.wow.api.query.IsNotEmptyStringFilter
 import me.ahoo.wow.api.query.IsNotNullFilter
 import me.ahoo.wow.api.query.IsNullFilter
+import me.ahoo.wow.api.query.LessThanFilter
+import me.ahoo.wow.api.query.LessThanOrEqualFilter
 import me.ahoo.wow.api.query.MatchAllFilter
 import me.ahoo.wow.api.query.MatchNoneFilter
 import me.ahoo.wow.api.query.NorFilter
@@ -48,8 +55,10 @@ import me.ahoo.wow.api.query.NotEqualFilter
 import me.ahoo.wow.api.query.NotExistsFilter
 import me.ahoo.wow.api.query.NotInFilter
 import me.ahoo.wow.api.query.OrFilter
+import me.ahoo.wow.api.query.OwnerIdFilter
 import me.ahoo.wow.api.query.QueryField
 import me.ahoo.wow.api.query.SearchFilter
+import me.ahoo.wow.api.query.SpaceIdFilter
 import me.ahoo.wow.api.query.StartsWithFilter
 import me.ahoo.wow.api.query.StringComparison
 import me.ahoo.wow.api.query.TenantIdFilter
@@ -126,6 +135,76 @@ class FilterComplexityTest {
         EqualFilter(field, value).valueCount().assert().isNull()
         IdFilter("id").valueCount().assert().isNull()
         AndFilter(listOf(InFilter(field, values))).valueCount().assert().isNull()
+    }
+
+    @Test
+    fun `carriedValueCount should count what a node compares and not what its children do`() {
+        val expr = ExpressionFilter(AggregationExpression.Field(field), ComparisonOperator.GT, 1.0)
+        listOf(
+            InFilter(field, values) to 2,
+            NotInFilter(field, values) to 2,
+            ContainsAllFilter(field, values) to 2,
+            IdsFilter(listOf("a", "b", "c")) to 3,
+            AggregateIdsFilter(listOf("a")) to 1,
+            EqualFilter(field, value) to 1,
+            EqualFilter(field, values) to 2,
+            NotEqualFilter(field, null) to 1,
+            BetweenFilter(field, 1, 2) to 2,
+            SearchFilter("text") to 1,
+            SearchFilter("text", setOf(field, QueryField("other"))) to 3,
+            IdFilter("id") to 1,
+            AggregateIdFilter("agg") to 1,
+            TenantIdFilter("tenant") to 1,
+            OwnerIdFilter("owner") to 1,
+            SpaceIdFilter("space") to 1,
+            GreaterThanFilter(field, 1) to 1,
+            GreaterThanOrEqualFilter(field, 1) to 1,
+            LessThanFilter(field, 1) to 1,
+            LessThanOrEqualFilter(field, 1) to 1,
+            ContainsFilter(field, "v") to 1,
+            StartsWithFilter(field, "v") to 1,
+            EndsWithFilter(field, "v") to 1,
+            expr to 1,
+            DeletionFilter(DeletionState.ACTIVE) to 0,
+            MatchAllFilter to 0,
+            MatchNoneFilter to 0,
+            AndFilter(listOf(InFilter(field, values))) to 0,
+            OrFilter(listOf(InFilter(field, values))) to 0,
+            NorFilter(listOf(InFilter(field, values))) to 0,
+            ElementMatchFilter(field, InFilter(field, values)) to 0,
+            IsEmptyFilter(field) to 0,
+            IsEmptyStringFilter(field) to 0,
+            IsNotEmptyStringFilter(field) to 0,
+            IsNullFilter(field) to 0,
+            IsNotNullFilter(field) to 0,
+            ExistsFilter(field) to 0,
+            NotExistsFilter(field) to 0,
+            TodayFilter(field) to 0,
+        ).forEach { (filter, count) ->
+            filter.carriedValueCount().assert().describedAs(filter.toString()).isEqualTo(count)
+        }
+    }
+
+    @Test
+    fun `carriedValueCount should count an expression's compared value and each constant of its tree`() {
+        fun add(left: AggregationExpression, right: AggregationExpression) =
+            AggregationExpression.Binary(AggregationExpressionOperator.ADD, left, right)
+
+        val read = AggregationExpression.Field(field)
+        val one = AggregationExpression.Constant(1.0)
+        val elapsed = AggregationExpression.DateDiff(field, QueryField("other"), DateDiffUnit.DAY)
+        listOf(
+            read to 1,
+            elapsed to 1,
+            add(read, elapsed) to 1,
+            add(read, one) to 2,
+            add(one, elapsed) to 2,
+            // The same constant twice is kept twice.
+            add(add(one, one), add(read, one)) to 4,
+        ).forEach { (expression, count) ->
+            ExpressionFilter(expression, ComparisonOperator.GT, 1.0).carriedValueCount().assert()
+                .describedAs(expression.toString()).isEqualTo(count)
+        }
     }
 
     @Test

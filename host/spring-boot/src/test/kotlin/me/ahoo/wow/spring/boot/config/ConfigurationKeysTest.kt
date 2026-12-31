@@ -173,7 +173,7 @@ class ConfigurationKeysTest {
         // Wow's own transports and Sinks declare theirs in the metadata: Kafka's client properties pass as they are.
         val passed = environment(
             "wow.kafka.properties.linger.ms" to "5",
-            "wow.clickhouse.query.settings.max_threads" to "2",
+            "wow.clickhouse.dataset.settings.max_threads" to "2",
             "wow.clickhouse.sink.include-client-facts" to "true",
         )
         keys.unknown(passed).assert().isEmpty()

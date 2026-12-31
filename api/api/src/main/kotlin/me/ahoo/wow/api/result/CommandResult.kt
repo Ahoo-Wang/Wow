@@ -70,15 +70,6 @@ class FunctionInfo @InternalWowApi constructor(
         require(name.isNotBlank()) { "A function's name is not blank." }
     }
 
-    /** This FunctionInfo with the given fields replaced: Wow's own copy, left out of the ABI. */
-    @InternalWowApi
-    fun copyWith(
-        kind: FunctionKind = this.kind,
-        context: String = this.context,
-        processor: String = this.processor,
-        name: String = this.name,
-    ): FunctionInfo = FunctionInfo(kind, context, processor, name)
-
     companion object {
         /** A FunctionInfo of the given fields; parameters added later come last, with a default. */
         @JvmStatic
@@ -349,18 +340,12 @@ class CommandResult @InternalWowApi constructor(
  *
  * Fields may be added: construct it with [of]; the constructor is internal to Wow.
  */
+@Poko
 class TransformedFrom @InternalWowApi constructor(val command: String, val aggregateId: String? = null) {
     init {
         require(command.isNotBlank()) { "A transformed command names the command it came from." }
         require(aggregateId == null || aggregateId.isNotBlank()) { "An aggregate id, when given, is not blank." }
     }
-
-    override fun equals(other: Any?): Boolean =
-        this === other || other is TransformedFrom && command == other.command && aggregateId == other.aggregateId
-
-    override fun hashCode(): Int = 31 * command.hashCode() + (aggregateId?.hashCode() ?: 0)
-
-    override fun toString(): String = "TransformedFrom(command=$command, aggregateId=$aggregateId)"
 
     companion object {
         /** The request named [command] (its full type name), and gave [aggregateId], null when it gave none. */

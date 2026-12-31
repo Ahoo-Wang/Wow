@@ -18,10 +18,13 @@ import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.aggregate.Scope
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.api.annotation.Poko
+import me.ahoo.wow.api.annotation.WowSpi
 import me.ahoo.wow.api.query.CountResult
 import me.ahoo.wow.api.query.CrossTenant
 import me.ahoo.wow.api.query.FilterExpression
 import me.ahoo.wow.query.QueryCaller
+import me.ahoo.wow.query.filter.carriedValueCount
+import me.ahoo.wow.query.filter.walkFilterNodes
 import kotlin.coroutines.cancellation.CancellationException
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
@@ -32,6 +35,7 @@ import kotlin.time.Duration.Companion.seconds
  * snapshot subscription's progress over the type's partitions; it may move without a write of the type (a write of
  * another type in the same partitions), which only costs a recount.
  */
+@WowSpi
 fun interface SnapshotWriteCheckpoint {
     /** The checkpoint of [type] now, or `null` when it cannot be told: its counts are then not cached. */
     suspend fun of(type: AggregateType): Long?
@@ -80,11 +84,14 @@ class QueryCountCacheOptions @InternalWowApi constructor(
  * - **Validity**: the [checkpoint] of the type, read before counting: an entry is served while the checkpoint still
  *   reads the value it was counted at, and for at most [QueryCountCacheOptions.ttl]. A write that lands while the
  *   count runs moves the checkpoint past the value the entry carries, so the next query counts again.
+ * - **Size**: a query whose filter carries more than 100 values counts without the cache, since an entry's key keeps
+ *   all of them in memory.
  * - **Failure**: when the checkpoint cannot be read, the query counts without the cache.
  *
- * [ticker] reads nanoseconds, monotonic: the time an entry ages by.
+ * The constructor is internal to Wow; [of] builds the cache an application gives. [ticker] reads nanoseconds,
+ * monotonic: the time an entry ages by.
  */
-class QueryCountCache(
+class QueryCountCache @InternalWowApi constructor(
     private val checkpoint: SnapshotWriteCheckpoint,
     val options: QueryCountCacheOptions = QueryCountCacheOptions(),
     private val ticker: () -> Long = System::nanoTime,
@@ -100,7 +107,8 @@ class QueryCountCache(
 
     /**
      * The count of [filter] bounded by [bound] for [caller] on [type]: the cached one while it is valid, otherwise
-     * [count]'s, then cached. [cached] is told whether the count came from the cache.
+     * [count]'s, then cached unless the filter is too large to keep. [cached] is told whether the count came from the
+     * cache.
      */
     internal suspend fun count(
         type: AggregateType,
@@ -110,6 +118,7 @@ class QueryCountCache(
         cached: () -> Unit,
         count: suspend () -> CountResult,
     ): CountResult {
+        if (filter.isTooLargeToCache()) return count()
         val validator = validator(type) ?: return count()
         val key = Key(type, filter, bound, caller.tenantId, caller.crossTenant, caller.principal, caller.scope)
         val now = ticker()
@@ -133,6 +142,15 @@ class QueryCountCache(
         null
     }
 
+    /** Whether this filter carries more than [MAX_CACHED_VALUES] values; the walk stops at the node that passes it. */
+    private fun FilterExpression.isTooLargeToCache(): Boolean {
+        var values = 0L
+        return listOf(this).walkFilterNodes().any { node ->
+            values += node.carriedValueCount()
+            values > MAX_CACHED_VALUES
+        }
+    }
+
     /** Drops every cached count. */
     fun clear(): Unit = synchronized(entries) { entries.clear() }
 
@@ -151,6 +169,18 @@ class QueryCountCache(
     companion object {
         private const val INITIAL_CAPACITY = 16
         private const val LOAD_FACTOR = 0.75f
+
+        /** The most values a filter may carry for its count to be cached. */
+        private const val MAX_CACHED_VALUES = 100
         private val logger = KotlinLogging.logger {}
+
+        /** A cache within [options] of the counts taken while [checkpoint] keeps its value. */
+        @WowSpi
+        @JvmStatic
+        @JvmOverloads
+        fun of(
+            checkpoint: SnapshotWriteCheckpoint,
+            options: QueryCountCacheOptions = QueryCountCacheOptions(),
+        ): QueryCountCache = QueryCountCache(checkpoint, options)
     }
 }

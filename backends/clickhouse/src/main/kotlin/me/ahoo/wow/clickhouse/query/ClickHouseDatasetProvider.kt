@@ -37,8 +37,8 @@ private val logger = KotlinLogging.logger {}
  * the client the Sink's rule gives ([ClickHouseClients.clientOf]): the application's client-v2 [Client] when it has
  * one, which it never closes, else one of `endpoint` and the credentials, which the bindings close when the host
  * closes them. It is available when
- * either is there and `wow.clickhouse.query.enabled` is not `false`. A dataset's bare `table` is in
- * `wow.clickhouse.database`, where the Sink writes; its statements run under `wow.clickhouse.query.settings.*`.
+ * either is there and `wow.clickhouse.dataset.enabled` is not `false`. A dataset's bare `table` is in
+ * `wow.clickhouse.database`, where the Sink writes; its statements run under `wow.clickhouse.dataset.settings.*`.
  *
  * Its bindings tell the engine what the Sink's tables of the node's Manifest (a resource of the application, as the
  * Sink takes it) hold, so a dataset over one inherits its state's protection ([ClickHouseDatasetSources]). Without a
@@ -141,7 +141,7 @@ internal class ClickHouseDatasetProvider : QueryDatasetProvider {
 
         /** Whether the datasets are served over ClickHouse. */
         val ENABLED: ProviderOption.Defaulted<Boolean> = ProviderOption.boolean(
-            "query.enabled",
+            "dataset.enabled",
             "whether the datasets are served over ClickHouse when the endpoint is set or the application has a " +
                 "ClickHouse client.",
             true,
@@ -149,7 +149,7 @@ internal class ClickHouseDatasetProvider : QueryDatasetProvider {
 
         /** How long a table's columns and engine are reused before `system.columns` is read again. */
         val METADATA_TTL: ProviderOption.Defaulted<kotlin.time.Duration> = ProviderOption.duration(
-            "query.metadata-ttl",
+            "dataset.metadata-ttl",
             "how long a dataset table's columns and engine are reused before system.columns is read again.",
             1.minutes,
         )
@@ -159,7 +159,7 @@ internal class ClickHouseDatasetProvider : QueryDatasetProvider {
          * storage bound so only the query budget applies.
          */
         val MAX_OFFSET_WINDOW: ProviderOption.Defaulted<Int> = ProviderOption.int(
-            "query.max-offset-window",
+            "dataset.max-offset-window",
             "the furthest record an offset page may reach (offset + limit); 0 removes the storage bound so only the " +
                 "query budget applies.",
             ClickHouseDatasetOptions.DEFAULT_MAX_OFFSET_WINDOW,
@@ -167,7 +167,7 @@ internal class ClickHouseDatasetProvider : QueryDatasetProvider {
 
         /** The resource settings every dataset statement runs under ([ClickHouseDatasetOptions.settings]). */
         val SETTINGS: ProviderOption<Map<String, String>> = ProviderOption.map(
-            "query.settings",
+            "dataset.settings",
             "resource settings every dataset query runs under, such as max_memory_usage, of those the ClickHouse page " +
                 "lists; any other is refused, and the execution time comes from each query's budget " +
                 "(wow.query.budgets.http.timeout).",

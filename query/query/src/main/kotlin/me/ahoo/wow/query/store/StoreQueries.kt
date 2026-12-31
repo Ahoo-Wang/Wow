@@ -15,6 +15,7 @@ package me.ahoo.wow.query.store
 
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.annotation.InternalWowApi
+import me.ahoo.wow.api.annotation.Poko
 import me.ahoo.wow.api.annotation.WowSpi
 import me.ahoo.wow.query.backend.QueryBindings
 import me.ahoo.wow.query.index.QueryIndexPlan
@@ -177,6 +178,7 @@ interface StoreQueryIndexes {
  * A planned index in none of them is valid. Each list is the store's to state: no field has a default.
  */
 @WowSpi
+@Poko
 class QueryIndexReport(
     val created: List<String>,
     val missing: List<String>,
@@ -184,17 +186,6 @@ class QueryIndexReport(
     val building: List<QueryIndexBuild>,
     val unplanned: List<String>,
 ) {
-    override fun equals(other: Any?): Boolean =
-        this === other ||
-            other is QueryIndexReport && created == other.created && missing == other.missing &&
-            invalid == other.invalid && building == other.building && unplanned == other.unplanned
-
-    override fun hashCode(): Int = listOf(created, missing, invalid, building, unplanned).hashCode()
-
-    override fun toString(): String =
-        "QueryIndexReport(created=$created, missing=$missing, invalid=$invalid, building=$building, " +
-            "unplanned=$unplanned)"
-
     companion object {
         /** Nothing managed, nothing found. */
         @JvmField
@@ -210,23 +201,14 @@ class QueryIndexReport(
  * failed is not a store's: its caller keeps that.
  */
 @WowSpi
+@Poko
 class QueryIndexBuild(
     val name: String,
     val builder: String?,
     val phase: String?,
     val done: Long?,
     val total: Long?,
-) {
-    override fun equals(other: Any?): Boolean =
-        this === other ||
-            other is QueryIndexBuild && name == other.name && builder == other.builder && phase == other.phase &&
-            done == other.done && total == other.total
-
-    override fun hashCode(): Int = listOf(name, builder, phase, done, total).hashCode()
-
-    override fun toString(): String =
-        "QueryIndexBuild(name=$name, builder=$builder, phase=$phase, done=$done, total=$total)"
-}
+)
 
 /**
  * The query settings a store's queries are opened with: [indexDdl], how the indexes the Manifest declares are managed,
