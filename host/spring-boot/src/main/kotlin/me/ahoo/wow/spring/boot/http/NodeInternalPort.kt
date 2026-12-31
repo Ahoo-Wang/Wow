@@ -299,7 +299,8 @@ internal fun defaultClusterMaxConnections(
 /**
  * Dedicated [CallerResolver] for the internal `POST /wow/internal/access/resolve` route, kept distinct from the
  * public port's [CallerResolver] bean so optional identity-header resolvers (such as CoSec's `CoSec-Identity`)
- * never interfere with public caller resolution.
+ * never interfere with public caller resolution. One that returns null leaves the caller to the next, and last to the
+ * host's [CallerResolver].
  */
 @InternalWowApi
 class AccessResolveCallerResolver(val resolver: CallerResolver)
