@@ -73,6 +73,7 @@ class OpsCoSecTest {
             "context" to context,
             "subscription" to SAGA,
             "aggregate" to EntryAggregate(context, "payment", Caller.DEFAULT_TENANT, id),
+            "parkingId" to OpsContract.PARKING,
             "fromVersion" to 2,
             "fromPosition" to null,
             "reason" to "The gateway is unreachable.",
@@ -139,8 +140,7 @@ class OpsCoSecTest {
         val id = ops.publish(entry("shop-viewer", "p-1"))
         val viewer = signedIn("victor", OpsRoles.VIEWER)
         eventually("$id recorded") { ops.get("/ops/parked/$id/state", viewer).status == OK }
-        ops.post("/ops/parked/$id/skip", """{"failedAt":$FAILED_AT}""", viewer)
-            .assertProblem(FORBIDDEN, "wow.auth.forbidden")
+        ops.post("/ops/parked/$id/skip", OpsContract.NAMED, viewer).assertProblem(FORBIDDEN, "wow.auth.forbidden")
     }
 
     @Test

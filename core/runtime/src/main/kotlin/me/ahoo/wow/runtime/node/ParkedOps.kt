@@ -49,8 +49,9 @@ import me.ahoo.wow.spi.subscription.SubscriptionId
  * the owner takes on a scan of the parked entries, and answer [Outcome.REQUESTED]. Marking an entry and applying a spec
  * write the ledger directly: the owner reads them on its next scan.
  *
- * Operator-facing methods accept an optional wall-clock `failedAt` fence (from the HTTP/ops boundary) and translate it
- * once into the entry's exact [ParkingToken] / `parkingId` before invoking internal runners or [ParkedAggregates].
+ * An operator names the parking they act on by its [ParkedAggregate.parkingId], never blank, which each parking has of its
+ * own: one that is not the entry's is refused as [Outcome.STALE], whatever the times of the two. An action that may
+ * leave it out acts on the parking the entry holds.
  */
 @InternalWowApi
 class ParkedOps internal constructor(private val scopes: () -> List<Scope>) {
@@ -136,19 +137,20 @@ class ParkedOps internal constructor(private val scopes: () -> List<Scope>) {
     /**
      * Handles [subscription]'s parked [ref] again from where it is parked, whatever its retry spec says: at once when
      * this node owns its partition and has read it up to there, else by a request to the owner, which a partition
-     * handed off meanwhile also leaves for its next owner. With [failedAt], only the parking at that time
-     * ([ParkedAggregate.failedAt], as the operator saw it): [Outcome.STALE] when the entry was parked at another.
+     * handed off meanwhile also leaves for its next owner. With [parkingId], only that parking
+     * ([ParkedAggregate.parkingId], as the operator saw it): [Outcome.STALE] when the entry holds another.
      * Without, the current parking: a retry only handles the parked streams again.
      */
-    suspend fun retry(subscription: SubscriptionId, ref: AggregateRef, failedAt: Long? = null): Outcome {
+    suspend fun retry(subscription: SubscriptionId, ref: AggregateRef, parkingId: String? = null): Outcome {
+        requireNamed(parkingId)
         val (scope, entry) = locate(subscription, ref) ?: return Outcome.NOT_PARKED
-        if (failedAt != null && entry.failedAt != failedAt) {
+        if (parkingId != null && entry.parkingId != parkingId) {
             return Outcome.STALE
         }
-        val fenced = failedAt != null
+        val fenced = parkingId != null
         val runtime = scope.runner()?.takeIf { it.acts(subscription.name, ref) }
             ?: return request(scope, entry, LedgerRequest.RETRY, fenced)
-        return when (runtime.retry(subscription.name, ref, entry.parkingId.takeIf { fenced })) {
+        return when (runtime.retry(subscription.name, ref, parkingId)) {
             // The partition stopped here since it was asked, or is not read up to the parked entry yet: a scan of its
             // owner retries it once it is.
             RetryOutcome.NOT_HERE -> request(scope, entry, LedgerRequest.RETRY, fenced)
@@ -163,9 +165,9 @@ class ParkedOps internal constructor(private val scopes: () -> List<Scope>) {
     /**
      * Resolves [subscription]'s parked [ref] without handling what was parked: at once when this node owns its
      * partition, has read it up to there and no retry of it runs, else by a request to the owner, never resolved behind
-     * it: a partition handed off meanwhile leaves the request for its next owner. Only the parking at [failedAt]
-     * ([ParkedAggregate.failedAt], as the operator saw it), which a skip must name since it discards what was parked:
-     * [Outcome.STALE] when the entry was parked at another time.
+     * it: a partition handed off meanwhile leaves the request for its next owner. Only the parking [parkingId]
+     * ([ParkedAggregate.parkingId], as the operator saw it), which a skip must name since it discards what was parked:
+     * [Outcome.STALE] when the entry holds another.
      *
      * What it discarded, the parked entry and what was held back behind it by then, is not handled after a restart
      * either (#10763). What the aggregate commits after that is handled as before.
@@ -173,14 +175,15 @@ class ParkedOps internal constructor(private val scopes: () -> List<Scope>) {
      * One that throws may have taken all the same, the ledger's answer lost (#10877): what it discarded is not handled
      * then either, and asked again it answers [Outcome.NOT_PARKED], which is so.
      */
-    suspend fun skip(subscription: SubscriptionId, ref: AggregateRef, failedAt: Long): Outcome {
+    suspend fun skip(subscription: SubscriptionId, ref: AggregateRef, parkingId: String): Outcome {
+        requireNamed(parkingId)
         val (scope, entry) = locate(subscription, ref) ?: return Outcome.NOT_PARKED
-        if (entry.failedAt != failedAt) {
+        if (entry.parkingId != parkingId) {
             return Outcome.STALE
         }
         val runtime = scope.runner()?.takeIf { it.acts(subscription.name, ref) }
             ?: return request(scope, entry, LedgerRequest.SKIP, fenced = true)
-        if (runtime.skip(subscription.name, ref, entry.parkingId)) {
+        if (runtime.skip(subscription.name, ref, parkingId)) {
             return Outcome.RESOLVED
         }
         // A retry of it runs, the partition stopped here since it was asked, or it is not read up to there yet: the
@@ -206,51 +209,59 @@ class ParkedOps internal constructor(private val scopes: () -> List<Scope>) {
     }
 
     /**
-     * Marks [subscription]'s parked [ref] [recoverable]: only the parking at [failedAt] ([ParkedAggregate.failedAt],
-     * as the operator saw it), translated to its [ParkingToken], or whichever is there when null. Null when nothing was
-     * marked: [missed] says whether the aggregate is not parked or parked at another time.
+     * Marks [subscription]'s parked [ref] [recoverable]: only the parking [parkingId] ([ParkedAggregate.parkingId], as
+     * the operator saw it), or whichever is there when null. Null when nothing was marked: [missed] says whether the
+     * aggregate is not parked or holds another parking.
      */
     suspend fun markRecoverable(
         subscription: SubscriptionId,
         ref: AggregateRef,
         recoverable: Recoverable,
-        failedAt: Long? = null,
+        parkingId: String? = null,
     ): ParkedView? {
+        requireNamed(parkingId)
         val (scope, entry) = locate(subscription, ref) ?: return null
-        if (failedAt != null && entry.failedAt != failedAt) {
+        if (parkingId != null && entry.parkingId != parkingId) {
             return null
         }
-        return amend(scope, entry, fenced = failedAt != null) { entries, token ->
+        return amend(scope, entry, fenced = parkingId != null) { entries, token ->
             entries.markRecoverable(token, recoverable)
         }.afterOrNull?.let(scope::view)
     }
 
     /**
      * Applies [spec] to [subscription]'s parked [ref], or its subscription's spec again when null: only to the parking
-     * at [failedAt], as [markRecoverable] marks one. Null when nothing was applied ([missed]).
+     * [parkingId], as [markRecoverable] marks one. Null when nothing was applied ([missed]).
      */
     suspend fun applyRetrySpec(
         subscription: SubscriptionId,
         ref: AggregateRef,
         spec: ParkedRetrySpec?,
-        failedAt: Long? = null,
+        parkingId: String? = null,
     ): ParkedView? {
+        requireNamed(parkingId)
         val (scope, entry) = locate(subscription, ref) ?: return null
-        if (failedAt != null && entry.failedAt != failedAt) {
+        if (parkingId != null && entry.parkingId != parkingId) {
             return null
         }
-        return amend(scope, entry, fenced = failedAt != null) { entries, token ->
+        return amend(scope, entry, fenced = parkingId != null) { entries, token ->
             entries.applyRetrySpec(token, spec)
         }.afterOrNull?.let(scope::view)
     }
 
     /**
-     * Why an operator's change of [subscription]'s [ref] naming the parking at [failedAt] changed nothing:
-     * [Outcome.STALE] when the aggregate is parked at another time, [Outcome.NOT_PARKED] when it is not parked.
+     * Why an operator's change of [subscription]'s [ref] naming the parking [parkingId] changed nothing:
+     * [Outcome.STALE] when the entry holds another, [Outcome.NOT_PARKED] when the aggregate is not parked.
      */
-    suspend fun missed(subscription: SubscriptionId, ref: AggregateRef, failedAt: Long?): Outcome {
+    suspend fun missed(subscription: SubscriptionId, ref: AggregateRef, parkingId: String?): Outcome {
+        requireNamed(parkingId)
         val held = locate(subscription, ref)?.second ?: return Outcome.NOT_PARKED
-        return if (failedAt != null && held.failedAt != failedAt) Outcome.STALE else Outcome.NOT_PARKED
+        return if (parkingId != null && held.parkingId != parkingId) Outcome.STALE else Outcome.NOT_PARKED
+    }
+
+    /** Refuses a [parkingId] that is given and names no parking. */
+    private fun requireNamed(parkingId: String?) {
+        require(parkingId == null || parkingId.isNotBlank()) { "A parking id is never blank." }
     }
 
     /** Leaves [request] for [entry]'s parking, strictly fenced to [entry]'s token when [fenced]. */
@@ -266,7 +277,7 @@ class ParkedOps internal constructor(private val scopes: () -> List<Scope>) {
     }
 
     /**
-     * Applies [op] to [entry]'s token; when unfenced (`failedAt == null`) and [op] loses to a concurrent replacement,
+     * Applies [op] to [entry]'s token; when unfenced (`parkingId == null`) and [op] loses to a concurrent replacement,
      * follows the replacement up to [MAX_UNNAMED_RETRIES] times.
      */
     private suspend fun amend(

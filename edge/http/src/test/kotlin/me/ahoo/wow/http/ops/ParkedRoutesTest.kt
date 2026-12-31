@@ -41,7 +41,9 @@ import me.ahoo.wow.runtime.timer.TimerRunner
 import me.ahoo.wow.spi.StorageUnavailableException
 import me.ahoo.wow.spi.ledger.FailureLedger
 import me.ahoo.wow.spi.ledger.ParkedAggregate
+import me.ahoo.wow.spi.ledger.ParkedAggregates
 import me.ahoo.wow.spi.ledger.ParkedRetrySpec
+import me.ahoo.wow.spi.ledger.token
 import me.ahoo.wow.spi.subscription.SubscriptionId
 import me.ahoo.wow.spi.timer.Timer
 import me.ahoo.wow.spi.timer.TimerChange
@@ -76,6 +78,8 @@ class ParkedRoutesTest : ParkedRoutesFixtures() {
         val first = client.list(""""subscription":"$KEY","limit":2""")
         first.status.assert().isEqualTo(200)
         first.body!!["entries"].toList().map { it["aggregate"]["id"].asString() }.assert().containsExactly("a", "b")
+        first.body!!["entries"].toList().map { it["parkingId"].asString() }.assert()
+            .containsExactly(parkingOf("a"), parkingOf("b"))
         val next = first.body!!["next"].asString()
         val second = client.list(""""subscription":"$KEY","after":"$next"""")
         second.status.assert().isEqualTo(200)
@@ -90,6 +94,7 @@ class ParkedRoutesTest : ParkedRoutesFixtures() {
         body["aggregate"]["name"].asString().assert().isEqualTo("cart")
         body["aggregate"]["tenantId"].asString().assert().isEqualTo(TENANT)
         body["fromVersion"].asInt().assert().isEqualTo(1)
+        body["parkingId"].asString().assert().isEqualTo(parkingOf("a"))
         body["reason"].asString().assert().isEqualTo("a failed")
         body["failedAt"].asLong().assert().isEqualTo(FAILED_AT)
         body["retries"].asInt().assert().isEqualTo(0)
@@ -170,7 +175,7 @@ class ParkedRoutesTest : ParkedRoutesFixtures() {
             val id = "é".repeat(AggregateIdLimits.MAX_LENGTH)
             ledger.replace(
                 null,
-                ParkedAggregate(SubscriptionId("shop", NAME), type.ref(tenant, id), 0, 1, "failed", FAILED_AT),
+                ParkedAggregate.of(ID, type.ref(tenant, id), 0, 1, "failed", FAILED_AT, parkingId = "park-longest"),
             )
             val client = client(other)
             val admin = "root"
@@ -185,7 +190,7 @@ class ParkedRoutesTest : ParkedRoutesFixtures() {
             read.body!!["aggregate"]["tenantId"].asString().assert().isEqualTo(tenant)
             read.body!!["aggregate"]["id"].asString().assert().isEqualTo(id)
             act(OpsPaths.RETRY).status.assert().isEqualTo(202)
-            act(OpsPaths.SKIP, """"failedAt":$FAILED_AT""").status.assert().isEqualTo(202)
+            act(OpsPaths.SKIP, names("park-longest")).status.assert().isEqualTo(202)
             actions.map { it.second.ref }.toSet().assert().containsExactly(type.ref(tenant, id))
         }
 
@@ -210,6 +215,8 @@ class ParkedRoutesTest : ParkedRoutesFixtures() {
         parked.status.assert().isEqualTo(200)
         parked.body!!["outcome"].asString().assert().isEqualTo("parked")
         parked.body!!["entry"]["reason"].asString().assert().isEqualTo("java.lang.IllegalStateException")
+        parked.body["entry"]["parkingId"].asString().assert()
+            .isEqualTo(ledger.parked(ID, type.ref(TENANT, "x"))!!.parkingId)
 
         val remote = client(other)
         val requested = remote.act(OpsPaths.RETRY, "x")
@@ -217,7 +224,7 @@ class ParkedRoutesTest : ParkedRoutesFixtures() {
         requested.body!!["outcome"].asString().assert().isEqualTo("requested")
         requested.body!!["entry"]["request"].asString().assert().isEqualTo("retry")
         // A skip names the parking it discards; without it the skip is refused.
-        val x = """"failedAt":${ledger.parked(SubscriptionId("shop", NAME), type.ref(TENANT, "x"))!!.failedAt}"""
+        val x = names(ledger.parked(ID, type.ref(TENANT, "x"))!!.parkingId)
         remote.act(OpsPaths.SKIP, "x").assertMalformed()
         remote.act(OpsPaths.SKIP, "x", x).body!!["entry"]["request"].asString().assert().isEqualTo("skip")
         ledger.parked(
@@ -253,16 +260,17 @@ class ParkedRoutesTest : ParkedRoutesFixtures() {
     fun `a retry or a skip naming another parking than the entry's is refused as stale`(): Unit = runBlocking {
         park("a")
         val client = client(other)
-        val failedAt = ledger.parked(SubscriptionId("shop", NAME), type.ref(TENANT, "a"))!!.failedAt
         listOf(OpsPaths.RETRY, OpsPaths.SKIP).forEach { action ->
-            val stale = client.act(action, "a", """"failedAt":${failedAt - 1}""")
+            val stale = client.act(action, "a", names("park-seen"))
             stale.status.assert().isEqualTo(409)
             stale.body!!["code"].asString().assert().isEqualTo(FrameworkCodes.LEDGER_STALE)
-            client.act(action, "a", """"failedAt":"yesterday"""").assertMalformed()
+            // It names both: the parking the entry holds and the one the operator saw.
+            stale.body["detail"].asString().assert().contains(parkingOf("a"), "park-seen")
+            client.act(action, "a", """"parkingId":1""").assertMalformed()
         }
         ledger.parked(SubscriptionId("shop", NAME), type.ref(TENANT, "a"))!!.request.assert().isNull()
         // The parking the operator saw: acted on, here a request to the owner.
-        val requested = client.act(OpsPaths.SKIP, "a", """"failedAt":$failedAt""")
+        val requested = client.act(OpsPaths.SKIP, "a", names(parkingOf("a")))
         requested.status.assert().isEqualTo(202)
         ledger.parked(
             SubscriptionId("shop", NAME),
@@ -282,16 +290,97 @@ class ParkedRoutesTest : ParkedRoutesFixtures() {
                 OpsPaths.APPLY_RETRY_SPEC to "\"maxRetries\":0",
             )
             bodies.forEach { (action, body) ->
-                val stale = client.act(action, "a", "$body,\"failedAt\":${before.failedAt - 1}")
+                val stale = client.act(action, "a", "$body,${names("park-seen")}")
                 stale.status.assert().isEqualTo(409)
                 stale.body!!["code"].asString().assert().isEqualTo(FrameworkCodes.LEDGER_STALE)
             }
             ledger.parked(SubscriptionId("shop", NAME), ref).assert().isEqualTo(before)
             bodies.forEach { (action, body) ->
-                client.act(action, "a", "$body,\"failedAt\":${before.failedAt}").status.assert().isEqualTo(200)
+                val changed = client.act(action, "a", "$body,${names(before.parkingId)}")
+                changed.status.assert().isEqualTo(200)
+                changed.body!!["parkingId"].asString().assert().isEqualTo(before.parkingId)
             }
             ledger.parked(SubscriptionId("shop", NAME), ref)!!.recoverable.assert().isEqualTo(Recoverable.UNRECOVERABLE)
         }
+
+    /** Each action, with what its body holds besides the entry's name and its parking. */
+    private val actionMembers = mapOf(
+        OpsPaths.RETRY to "",
+        OpsPaths.SKIP to "",
+        OpsPaths.MARK_RECOVERABLE to """"recoverable":"unrecoverable",""",
+        OpsPaths.APPLY_RETRY_SPEC to """"maxRetries":0,""",
+    )
+
+    @Test
+    fun `an action on a parking resolved and parked again in the same millisecond is stale and changes nothing`(): Unit =
+        runBlocking {
+            val ref = type.ref(TENANT, "a")
+            val client = client(other)
+            park("a", parkingId = "park-first")
+            val seen = client.read("a").body!!
+            ParkedAggregates(ledger).resolve(ledger.parked(ID, ref)!!.token)
+            park("a", version = 2, parkingId = "park-second")
+            val now = client.read("a").body!!
+            now["failedAt"].asLong().assert().describedAs("the two parkings share their time")
+                .isEqualTo(seen["failedAt"].asLong())
+            val standing = ledger.parked(ID, ref)!!
+
+            actionMembers.forEach { (action, members) ->
+                val stale = client.act(action, "a", members + names(seen["parkingId"].asString()))
+                stale.status.assert().describedAs(action).isEqualTo(409)
+                stale.body!!["code"].asString().assert().isEqualTo(FrameworkCodes.LEDGER_STALE)
+            }
+            ledger.parked(ID, ref).assert().isEqualTo(standing)
+            client.act(OpsPaths.SKIP, "a", names(now["parkingId"].asString())).status.assert().isEqualTo(202)
+        }
+
+    @Test
+    fun `an action that names a failure time or a blank parking is refused, and changes nothing`(): Unit = runBlocking {
+        park("a")
+        val client = client(other)
+        val standing = ledger.parked(ID, type.ref(TENANT, "a"))!!
+        actionMembers.forEach { (action, members) ->
+            // The time a parking was named by before: no member of an action any more.
+            val dated = client.act(action, "a", """$members"failedAt":$FAILED_AT""")
+            dated.assertMalformed()
+            dated.body!!["detail"].asString().assert().describedAs(action).contains("failedAt")
+            listOf("", "  ").forEach { blank ->
+                val refused = client.act(action, "a", members + names(blank))
+                refused.assertMalformed()
+                refused.body!!["detail"].asString().assert().describedAs(action).contains("parkingId", "never blank")
+            }
+        }
+        ledger.parked(ID, type.ref(TENANT, "a")).assert().isEqualTo(standing)
+    }
+
+    @Test
+    fun `an action whose parking is null or no string is refused, as leaving it out alone names none`(): Unit =
+        runBlocking {
+            park("a")
+            val client = client(other)
+            val standing = ledger.parked(ID, type.ref(TENANT, "a"))!!
+            actionMembers.forEach { (action, members) ->
+                listOf("null", "1", "true", "[]", "{}").forEach { value ->
+                    val refused = client.act(action, "a", """$members"parkingId":$value""")
+                    refused.assertMalformed()
+                    refused.body!!["detail"].asString().assert().describedAs("$action $value")
+                        .contains("parkingId", "never blank")
+                }
+            }
+            ledger.parked(ID, type.ref(TENANT, "a")).assert().isEqualTo(standing)
+        }
+
+    @Test
+    fun `an action that names no parking rightly is malformed whether or not the entry is parked`() {
+        val client = client(other)
+        actionMembers.forEach { (action, members) ->
+            listOf("\"\"", "\"  \"", "null").forEach { value ->
+                client.act(action, "absent", """$members"parkingId":$value""").assertMalformed()
+            }
+            client.act(action, "absent", members + names("park-seen")).status.assert().describedAs(action)
+                .isEqualTo(404)
+        }
+    }
 
     @Test
     fun `parked timers are listed, retried and skipped by an operator`(): Unit = runBlocking {
@@ -326,8 +415,8 @@ class ParkedRoutesTest : ParkedRoutesFixtures() {
             retried.status.assert().isEqualTo(200)
             retried.body!!["outcome"].asString().assert().isEqualTo("resolved")
             timers.find(type.ref(TENANT, "o-1"), "pay")!!.status.assert().isEqualTo(TimerStatus.PENDING)
-            val parkedAt = client.read("t-2", subscription = subscription).body!!["failedAt"].asLong()
-            val skipped = client.act(OpsPaths.SKIP, "t-2", """"failedAt":$parkedAt""", subscription = subscription)
+            val parkingId = client.read("t-2", subscription = subscription).body!!["parkingId"].asString()
+            val skipped = client.act(OpsPaths.SKIP, "t-2", names(parkingId), subscription = subscription)
             skipped.status.assert().isEqualTo(200)
             skipped.body!!["outcome"].asString().assert().isEqualTo("resolved")
             val remind = timers.find(type.ref(TENANT, "o-1"), "remind")!!

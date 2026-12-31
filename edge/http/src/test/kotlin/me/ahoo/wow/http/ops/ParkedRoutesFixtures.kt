@@ -153,12 +153,19 @@ abstract class ParkedRoutesFixtures {
     /** The ids of the entries a page shows. */
     protected fun Answer.ids(): List<String> = body!!["entries"].toList().map { it["aggregate"]["id"].asString() }
 
-    protected suspend fun park(id: String, version: Int = 1) {
+    /** Parks [id] as [parkingId]. */
+    protected suspend fun park(id: String, version: Int = 1, parkingId: String = parkingOf(id)) {
         ledger.replace(
             null,
-            ParkedAggregate(SubscriptionId("shop", NAME), type.ref(TENANT, id), 0, version, "$id failed", FAILED_AT),
+            ParkedAggregate.of(ID, type.ref(TENANT, id), 0, version, "$id failed", FAILED_AT, parkingId = parkingId),
         )
     }
+
+    /** The parking [park] gives [id]. */
+    protected fun parkingOf(id: String): String = "park-$id"
+
+    /** The member of an action's body that names the parking [parkingId]. */
+    protected fun names(parkingId: String): String = """"parkingId":"$parkingId""""
 
     protected suspend fun append(id: String) {
         val stream = EventStreamRecord(

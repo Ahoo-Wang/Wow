@@ -143,7 +143,7 @@ class IntakeRefusalsObservedTest : CommandIntakeFixtures() {
     private fun ledger(source: String): CommandWire {
         val parked = ITEM.ref(TENANT, "i-parked")
         val target = Ledger.targetOf(STOCK, Ledger.parkedId(STOCK_SERVICE, STOCK, CommandIntake.NAME, parked))
-        return wire(Ledger.RETRY_PARKED, target, RetryParked.of(CommandIntake.NAME, parked)).copyWith(
+        return wire(Ledger.RETRY_PARKED, target, RetryParked.of(CommandIntake.NAME, parked, "park-1")).copyWith(
             causation = Causation("root", "root"),
             replyTo = ReplyTo(source, "OpsSaga.onParked", ORDER.ref(TENANT, "entry-1"), 1, partition = 0),
         )

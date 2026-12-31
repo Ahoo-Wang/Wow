@@ -11,6 +11,7 @@
  * limitations under the License.
  */
 
+import { randomUUID } from "node:crypto";
 import { expect, type APIRequestContext } from "@playwright/test";
 import { DevelopmentCallerHeaders } from "@ahoo-wang/wow-client";
 
@@ -40,6 +41,8 @@ export interface Parked {
   id: string;
   context: string;
   aggregateId: string;
+  /** The parking the entry holds, which its resolution names. */
+  parkingId: string;
 }
 
 function aggregateOf(context: string, id: string) {
@@ -60,12 +63,14 @@ export async function publish(
   skipOnly = false,
 ): Promise<Parked> {
   const failedAt = FAILED_AT + hoursLater * HOUR;
+  const parkingId = randomUUID();
   const answer = await request.post("/testing/ledger/parked", {
     data: {
       service: `${context}-service`,
       context,
       subscription: SAGA,
       aggregate: aggregateOf(context, aggregateId),
+      parkingId,
       fromVersion: 2,
       skipOnly,
       reason,
@@ -83,7 +88,7 @@ export async function publish(
   });
   expect(answer.ok()).toBe(true);
   const { id } = (await answer.json()) as { id: string };
-  return { id, context, aggregateId };
+  return { id, context, aggregateId, parkingId };
 }
 
 /** Publishes that the owning service resolved `entry` with `outcome`. */
@@ -98,7 +103,7 @@ export async function resolve(
       context: entry.context,
       subscription: SAGA,
       aggregate: aggregateOf(entry.context, entry.aggregateId),
-      failedAt: FAILED_AT,
+      parkingId: entry.parkingId,
       outcome,
       resolvedAt: Date.now(),
     },

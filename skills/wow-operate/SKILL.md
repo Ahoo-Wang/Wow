@@ -29,14 +29,14 @@ Otherwise say this Skill does not apply and stop using it.
 - **Respect production safety invariants:**
   - `wow.log.partitions` and command-topic partition counts are fixed once the log and the topic are created.
   - Never run `POST /wow/ops/query-indexes/drop-unplanned` while nodes of two different versions are running side by side.
-  - Never skip a parked entry until you have confirmed its side effects are unnecessary or already compensated (an entry of `wow.transport-sink.<aggregate>` holds versions that other contexts then never get: retry it instead), and always pass `failedAt` so a newer parking is never discarded (`409 wow.ledger.stale` / `ops.parked.stale`).
+  - Never skip a parked entry until you have confirmed its side effects are unnecessary or already compensated (an entry of `wow.transport-sink.<aggregate>` holds versions that other contexts then never get: retry it instead), and always pass the entry's `parkingId` so a newer parking is never discarded (`409 wow.ledger.stale` / `ops.parked.stale`).
   - Back up the event log, checkpoints, leases, failure ledger, reservations and timers together.
 
 ## Modes
 
 **Triage an incident** (node fails to start, readiness/liveness `DOWN`, commands timing out or refused, subscriptions parking/pausing/stalling/lagging, missing partition owners). Collect `/actuator/health/wow`, recent node logs, error codes (`wow.*`), and affected metrics. Isolate whether the fault is startup validation, command backpressure/timeout, a single aggregate (parked), a systemic downstream/store outage (paused partition), a stuck handler (stalled), or lease/network ownership. Propose the smallest safe recovery and verification check.
 
-**Handle parked entries and subscriptions.** Inspect via the Ops Console or `GET /wow/ops/subscriptions` and `POST /wow/ops/parked/list`. Fix the underlying handler or downstream fault first; retry before considering skip; verify stale-parking protection (`failedAt`); check for orphan checkpoints after processor renames.
+**Handle parked entries and subscriptions.** Inspect via the Ops Console or `GET /wow/ops/subscriptions` and `POST /wow/ops/parked/list`. Fix the underlying handler or downstream fault first; retry before considering skip; verify stale-parking protection (`parkingId`); check for orphan checkpoints after processor renames.
 
 **Plan or verify a rolling upgrade, rebuild or replay.** Check minor-version compatibility (`10.N` beside `10.N+1`), two-release rollout order (event revisions, retired events, new command properties, new schedule rules), snapshot `stateRevision` rebuilds vs `generation` renewals, `@Access` / `accessRevision` walks (which stamp ClickHouse's `_state` too, so no rebuild follows), and projection replay via a new subscription name.
 

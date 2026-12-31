@@ -32,10 +32,11 @@ import me.ahoo.wow.api.annotation.Poko
  * [subscription] of [service] parks [aggregate], as its ledger holds it now (`FailureLedger`'s entry with the retry
  * spec it is retried by); the entry's command topic is [context]'s, the context of the subscription.
  *
+ * - [parkingId]: which parking of the aggregate this is, never blank. It alone tells one parking from the next: two may
+ *   share a [failedAt], and a clock may go back between them.
  * - [fromVersion] and [fromPosition]: where the aggregate is parked; [skipOnly] when the entry is never retried, only
  *   skipped (either its source no longer holds what it is parked from, or it records failed detached `accepted`
- *   commands under `wow.commands.accepted`); [reason] and [failedAt] (epoch milliseconds): why and when it last failed,
- *   which also tells one parking of the aggregate from the next.
+ *   commands under `wow.commands.accepted`); [reason] and [failedAt] (epoch milliseconds): why and when it last failed.
  * - [retries] made so far, the last started at [lastRetryAt]; [retrySpec], the spec it is retried by; [nextRetryAt]
  *   the next automatic retry, null when there is none.
  * - [recoverable]: `unknown`, `recoverable` or `unrecoverable`, what an operator marked it; [request]: `retry` or
@@ -56,6 +57,7 @@ class LedgerEntry @InternalWowApi constructor(
     val context: String,
     val subscription: String,
     val aggregate: LedgerAggregate,
+    val parkingId: String,
     val fromVersion: Int,
     val fromPosition: Long? = null,
     val skipOnly: Boolean = false,
@@ -69,8 +71,11 @@ class LedgerEntry @InternalWowApi constructor(
     val status: String,
     val nextRetryAt: Long? = null,
     val recordedAt: Long,
-    val parkingId: String = "",
 ) {
+    init {
+        require(parkingId.isNotBlank()) { "A parking id is never blank." }
+    }
+
     /** This LedgerEntry with the given fields replaced: Wow's own copy, left out of the ABI. */
     @InternalWowApi
     fun copyWith(
@@ -78,6 +83,7 @@ class LedgerEntry @InternalWowApi constructor(
         context: String = this.context,
         subscription: String = this.subscription,
         aggregate: LedgerAggregate = this.aggregate,
+        parkingId: String = this.parkingId,
         fromVersion: Int = this.fromVersion,
         fromPosition: Long? = this.fromPosition,
         skipOnly: Boolean = this.skipOnly,
@@ -91,12 +97,12 @@ class LedgerEntry @InternalWowApi constructor(
         status: String = this.status,
         nextRetryAt: Long? = this.nextRetryAt,
         recordedAt: Long = this.recordedAt,
-        parkingId: String = this.parkingId,
     ): LedgerEntry = LedgerEntry(
         service,
         context,
         subscription,
         aggregate,
+        parkingId,
         fromVersion,
         fromPosition,
         skipOnly,
@@ -110,7 +116,6 @@ class LedgerEntry @InternalWowApi constructor(
         status,
         nextRetryAt,
         recordedAt,
-        parkingId,
     )
 
     @InternalWowApi
@@ -149,10 +154,10 @@ class LedgerRetrySpec @InternalWowApi constructor(
 }
 
 /**
- * [subscription] of [service] no longer parks [aggregate], as of [resolvedAt] (epoch milliseconds): the parking that
- * failed at [failedAt] (null when the service did not know it) came to [outcome]: [RETRIED] (handled again),
- * [SKIPPED], [RESOLVED] (gone from the ledger, by an automatic retry or another node's action) or [NOT_PARKED] (an
- * operator's action found nothing parked).
+ * [subscription] of [service] no longer parks [aggregate] as [parkingId], as of [resolvedAt] (epoch milliseconds): that
+ * parking, whose id is never blank, came to [outcome]: [RETRIED] (handled again), [SKIPPED], [RESOLVED] (gone from the
+ * ledger, by an automatic retry or another node's action) or [NOT_PARKED] (an operator's action found nothing parked).
+ * It ends that parking alone, and says nothing of another one of the aggregate.
  *
  * Fields may be added: construct it with [of]; the constructor is internal to Wow.
  */
@@ -163,11 +168,14 @@ class LedgerResolution @InternalWowApi constructor(
     val context: String,
     val subscription: String,
     val aggregate: LedgerAggregate,
-    val failedAt: Long? = null,
+    val parkingId: String,
     val outcome: String,
     val resolvedAt: Long,
-    val parkingId: String? = null,
 ) {
+    init {
+        require(parkingId.isNotBlank()) { "A parking id is never blank." }
+    }
+
     @InternalWowApi
     companion object {
         const val RETRIED: String = "retried"
@@ -177,21 +185,19 @@ class LedgerResolution @InternalWowApi constructor(
 
         /**
          * [subscription] of [service] in [context] no longer parks [aggregate], as of [resolvedAt]: the parking
-         * [parkingId] that failed at [failedAt] (null when unknown) came to [outcome].
+         * [parkingId] came to [outcome].
          */
         @JvmStatic
-        @JvmOverloads
         fun of(
             service: String,
             context: String,
             subscription: String,
             aggregate: LedgerAggregate,
-            failedAt: Long?,
+            parkingId: String,
             outcome: String,
             resolvedAt: Long,
-            parkingId: String? = null,
         ): LedgerResolution =
-            LedgerResolution(service, context, subscription, aggregate, failedAt, outcome, resolvedAt, parkingId)
+            LedgerResolution(service, context, subscription, aggregate, parkingId, outcome, resolvedAt)
     }
 }
 

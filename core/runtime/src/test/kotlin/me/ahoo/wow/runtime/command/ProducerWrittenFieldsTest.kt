@@ -281,7 +281,7 @@ class ProducerWrittenFieldsTest : CommandIntakeFixtures() {
             id = id,
             requestId = id,
             ref = Ledger.targetOf(STOCK, Ledger.parkedId(STOCK_SERVICE, STOCK, CommandIntake.NAME, parked)),
-            body = ClusterCodec.mapper.valueToTree(RetryParked.of(CommandIntake.NAME, parked)),
+            body = ClusterCodec.mapper.valueToTree(RetryParked.of(CommandIntake.NAME, parked, "park-1")),
             causation = Causation("root-$id", "$entry@2"),
             operator = Operator("alice", TENANT),
             replyTo = ReplyTo(source, "OpsSaga.onParked", entry, 2, partition = 0),

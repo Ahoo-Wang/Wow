@@ -213,6 +213,7 @@ export function ParkedReading({
             ],
             [label("aggregateId"), aggregate?.id],
             [label("aggregateTenant"), aggregate?.tenantId],
+            [label("parkingId"), entry.parkingId],
             [label("fromVersion"), entry.fromVersion],
             [t("position"), entry.fromPosition],
           ]}

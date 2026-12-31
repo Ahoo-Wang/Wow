@@ -82,7 +82,7 @@ describe("the operator's commands", () => {
   it("retry and skip the entry with a reason, waiting for its snapshot", async () => {
     const sent = service(OK);
     await commands().retry(ID, "  The gateway is back. ");
-    await commands().skip(ID, "   ", "1760000000000");
+    await commands().skip(ID, "   ", "park-1");
     expect(
       sent.map(({ url, method }) => [method, decodeURIComponent(url)]),
     ).toEqual([
@@ -90,29 +90,28 @@ describe("the operator's commands", () => {
       ["POST", `/ops/parked/${ID}/skip`],
     ]);
     expect(sent[0].body).toEqual({ reason: "The gateway is back." });
-    // A skip always names its parking, the long written as a JSON number.
-    expect(sent[1].body).toEqual({ failedAt: 1760000000000 });
+    // A skip always names its parking.
+    expect(sent[1].body).toEqual({ parkingId: "park-1" });
     expect(sent[0].headers.get(WowHeaders.WAIT)).toContain("snapshot");
   });
 
   it("name the parking the operator saw", async () => {
     const sent = service(OK);
-    await commands().retry(ID, undefined, "1760000000000");
-    await commands().skip(ID, "done", "1760000000000");
-    // The client writes the long as a JSON number.
-    expect(sent[0].body).toEqual({ failedAt: 1760000000000 });
-    expect(sent[1].body).toEqual({ reason: "done", failedAt: 1760000000000 });
+    await commands().retry(ID, undefined, "park-1");
+    await commands().skip(ID, "done", "park-1");
+    expect(sent[0].body).toEqual({ parkingId: "park-1" });
+    expect(sent[1].body).toEqual({ reason: "done", parkingId: "park-1" });
   });
 
   it("name the parking a mark and a retry spec act on", async () => {
     const sent = service(OK);
-    await commands().markRecoverable(ID, "unrecoverable", "1760000000000");
-    await commands().applyRetrySpec(ID, { maxRetries: 5 }, "1760000000000");
+    await commands().markRecoverable(ID, "unrecoverable", "park-1");
+    await commands().applyRetrySpec(ID, { maxRetries: 5 }, "park-1");
     expect(sent[0].body).toEqual({
       recoverable: "unrecoverable",
-      failedAt: 1760000000000,
+      parkingId: "park-1",
     });
-    expect(sent[1].body).toEqual({ maxRetries: 5, failedAt: 1760000000000 });
+    expect(sent[1].body).toEqual({ maxRetries: 5, parkingId: "park-1" });
   });
 
   it("mark the entry recoverable and apply a retry spec", async () => {
@@ -344,7 +343,7 @@ describe("a command whose outcome is unknown (#9964)", () => {
     const retry = parkedActions(parked, () => true).find(({ id }) => id === "retry")!;
     return Promise.resolve(
       retry.run(
-        { key: ID, data: { state: { status: "exhausted", failedAt: "1" } } },
+        { key: ID, data: { state: { status: "exhausted", parkingId: "1" } } },
         {},
         { signal: new AbortController().signal },
       ),

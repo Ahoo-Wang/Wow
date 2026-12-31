@@ -106,7 +106,7 @@ class MaintenanceSkipsNodeTest {
             backends.opened.getValue(SHOP).snapshots!!.stores.values.single().load(ref).assert().isNotNull()
 
             val again = parked(walk, at = 2L)
-            node.parked.skip(walk, ref, again.failedAt).assert().isEqualTo(ParkedOps.Outcome.RESOLVED)
+            node.parked.skip(walk, ref, again.parkingId).assert().isEqualTo(ParkedOps.Outcome.RESOLVED)
             (ledger.parked(walk, ref) != null).assert().isFalse()
         }
 

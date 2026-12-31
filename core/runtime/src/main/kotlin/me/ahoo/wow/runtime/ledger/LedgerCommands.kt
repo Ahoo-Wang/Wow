@@ -49,9 +49,9 @@ import kotlin.time.Duration
  * Retry and Skip act at once when this node owns the entry's partition, a retry only once the partition is read up to
  * where the aggregate is parked, else leave a request for its owner ([ParkedOps.retry], [ParkedOps.skip]); marking an
  * entry recoverable and applying a retry spec write the ledger.
- * Whatever came of it is published at once, by the node's [LedgerPublisher]: the entry as it now stands, or that it
- * is resolved, also when it was not parked any more, so the ops view of an entry it missed the resolution of catches
- * up.
+ * Whatever came of it is published at once, by the node's [LedgerPublisher]: the entry as it now stands, or that the
+ * parking the command names is resolved, also when it was not parked any more, so the ops view of an entry it missed the
+ * resolution of catches up.
  */
 internal class LedgerCommands(
     private val parked: ParkedOps,
@@ -95,50 +95,35 @@ internal class LedgerCommands(
             )
         }
         // The scans leave the entry to the action, which publishes what came of it.
-        val action = Action(subscription, ref, wire.id)
+        val action = Action(subscription, ref, wire.id, command.parkingId)
         val publisher = publisher() ?: return run(command, action)
         return publisher.acting(subscription, ref) { run(command, action) }
     }
 
     /**
-     * An operator's action, the command [id], on [subscription]'s entry of [ref]: what its outcome is published
-     * under ([LedgerPublisher.parked]'s `answering`).
+     * An operator's action, the command [id], on [subscription]'s entry of [ref], on its parking [parkingId] alone: what
+     * its outcome is published under ([LedgerPublisher.parked]'s and [LedgerPublisher.resolved]'s `answering`).
      */
-    private class Action(val subscription: SubscriptionId, val ref: AggregateRef, val id: String)
+    private class Action(val subscription: SubscriptionId, val ref: AggregateRef, val id: String, val parkingId: String)
 
     private suspend fun run(command: LedgerCommand, action: Action): ErrorInfo? {
         val subscription = action.subscription
         val ref = action.ref
-        // The entry, read before an action may resolve it, and the parking it holds: the one an unnamed action acts on.
-        val current = parked.get(subscription, ref)
-        val held = current?.entry?.failedAt
-        val heldId = current?.entry?.parkingId
-        when (command) {
-            is RetryParked -> {
-                val outcome = parked.retry(subscription, ref, command.failedAt)
-                if (outcome == ParkedOps.Outcome.STALE) {
-                    return stale(action, command, command.failedAt, current)
-                }
-                val parkingId = heldId?.takeIf { command.failedAt == null || command.failedAt == held }
-                settled(action, outcome, LedgerResolution.RETRIED, command.failedAt ?: held, parkingId)
-            }
+        val parkingId = action.parkingId
+        return when (command) {
+            is RetryParked ->
+                settled(command, action, parked.retry(subscription, ref, parkingId), LedgerResolution.RETRIED)
 
-            is SkipParked -> {
-                val outcome = parked.skip(subscription, ref, command.failedAt)
-                if (outcome == ParkedOps.Outcome.STALE) {
-                    return stale(action, command, command.failedAt, current)
-                }
-                val parkingId = heldId?.takeIf { command.failedAt == held }
-                settled(action, outcome, LedgerResolution.SKIPPED, command.failedAt, parkingId)
-            }
-            is MarkParkedRecoverable -> {
-                val view = parked.markRecoverable(subscription, ref, command.recoverable, command.failedAt)
-                return changed(command, command.failedAt, action, current, view)
-            }
+            is SkipParked ->
+                settled(command, action, parked.skip(subscription, ref, parkingId), LedgerResolution.SKIPPED)
+
+            is MarkParkedRecoverable ->
+                changed(command, action, parked.markRecoverable(subscription, ref, command.recoverable, parkingId))
 
             is ApplyParkedRetrySpec -> {
+                val current = parked.get(subscription, ref)
                 if (current == null) {
-                    amended(action, null, command.failedAt, null)
+                    publish(action, null)
                     return null
                 }
                 val spec = try {
@@ -146,88 +131,83 @@ internal class LedgerCommands(
                 } catch (invalid: IllegalArgumentException) {
                     return ErrorInfo(FrameworkCodes.COMMAND_MALFORMED, invalid.message ?: "Not a retry spec.")
                 }
-                val view = parked.applyRetrySpec(subscription, ref, spec, command.failedAt)
-                return changed(command, command.failedAt, action, current, view)
+                changed(command, action, parked.applyRetrySpec(subscription, ref, spec, parkingId))
             }
         }
-        return null
     }
 
     /**
-     * What came of an operator's change by [command], the [action] on the parking at [failedAt]: published as [view]
-     * when it applied; refused as stale when the entry is parked at another time ([ParkedOps.missed]); else published
-     * as not parked, dated with that parking, or, unnamed, the one the entry held.
+     * What came of an operator's change by [command], the [action]: published as [view] when it applied; refused as
+     * stale when the entry holds another parking ([ParkedOps.missed]); else published as not parked.
      */
-    private suspend fun changed(
-        command: LedgerCommand,
-        failedAt: Long?,
-        action: Action,
-        current: ParkedView?,
-        view: ParkedView?,
-    ): ErrorInfo? {
-        if (view == null && parked.missed(action.subscription, action.ref, failedAt) == ParkedOps.Outcome.STALE) {
-            return stale(action, command, failedAt, current)
+    private suspend fun changed(command: LedgerCommand, action: Action, view: ParkedView?): ErrorInfo? {
+        if (view == null && parked.missed(action.subscription, action.ref, action.parkingId) == ParkedOps.Outcome.STALE) {
+            return stale(command, action)
         }
-        val parkingId = current?.entry?.parkingId?.takeIf { failedAt == null || failedAt == current.entry.failedAt }
-        amended(action, view, failedAt ?: current?.entry?.failedAt, parkingId)
+        publish(action, view)
         return null
     }
 
     /**
-     * The refusal of a retry, skip, mark, or retry spec that names a parking ([failedAt]) other than the entry's
-     * [current] one ([ParkedOps.Outcome.STALE]): sent for an entry that was resolved and parked again since, as a
-     * command delivered again, or an operator's action on what the console showed a while ago, would act on events
-     * nobody looked at. Publishes the current entry so ops refreshes to the newer parking immediately (#10711).
+     * The refusal of [command], the [action], that names a parking other than the one the entry holds
+     * ([ParkedOps.Outcome.STALE]): sent for an entry that was resolved and parked again since, as a command delivered
+     * again, or an operator's action on what the console showed a while ago, would act on events nobody looked at.
+     * Publishes the entry as it now stands, so ops refreshes to the newer parking immediately (#10711); one resolved
+     * just now is published as not parked.
      */
-    private suspend fun stale(
-        action: Action,
-        command: LedgerCommand,
-        failedAt: Long?,
-        current: ParkedView?,
-    ): ErrorInfo {
+    private suspend fun stale(command: LedgerCommand, action: Action): ErrorInfo {
         val latest = parked.get(action.subscription, action.ref)
-        latest?.let { publisher()?.parked(it, action.id) }
-        val held = (latest ?: current)?.entry?.failedAt
+        publish(action, latest)
         logger.warn { "Refused the stale ${command.javaClass.simpleName} of ${command.subscription} on ${command.toRef()}." }
+        val entry = "The entry of ${command.subscription} on ${command.toRef()}"
+        val held = latest?.entry?.parkingId
         return ErrorInfo(
             FrameworkCodes.LEDGER_STALE,
-            "The entry of ${command.subscription} on ${command.toRef()} was parked at $held, not at $failedAt: it " +
-                "was resolved and parked again since; read it again before acting on it.",
+            if (held == null) {
+                "$entry held another parking than ${action.parkingId}, resolved since: nothing is parked to act on."
+            } else {
+                "$entry holds the parking $held, not ${action.parkingId}: it was resolved and parked again since; read " +
+                    "it again before acting on it."
+            },
         )
     }
 
     /**
-     * Publishes what came of a retry or a skip, [action]: a resolution dated with the [parking] it resolved, or found
-     * resolved already, so ops resolves that one and not a later one it holds; or the entry as it now stands.
+     * What came of a retry or a skip by [command], the [action], whose [outcome] it was: refused as stale; or published,
+     * as [resolved] when it resolved the parking it names, as not parked when that was resolved already, so ops resolves
+     * that one and not a later one it holds, or else as the entry now stands.
      */
     private suspend fun settled(
+        command: LedgerCommand,
         action: Action,
         outcome: ParkedOps.Outcome,
         resolved: String,
-        parking: Long?,
-        parkingId: String?,
-    ) {
+    ): ErrorInfo? {
+        if (outcome == ParkedOps.Outcome.STALE) {
+            return stale(command, action)
+        }
         logger.info { "Ledger command on ${action.ref} by ${action.subscription}: $outcome." }
-        val publisher = publisher() ?: return
         when (outcome) {
-            ParkedOps.Outcome.RESOLVED ->
-                publisher.resolved(action.subscription, action.ref, resolved, parking, parkingId)
-            ParkedOps.Outcome.NOT_PARKED ->
-                publisher.resolved(action.subscription, action.ref, LedgerResolution.NOT_PARKED, parking, parkingId)
+            ParkedOps.Outcome.RESOLVED -> publishResolved(action, resolved)
+            ParkedOps.Outcome.NOT_PARKED -> publishResolved(action, LedgerResolution.NOT_PARKED)
+            // A retry of its own that resolved it meanwhile left it to this action to publish: it is not parked then.
+            else -> publish(action, parked.get(action.subscription, action.ref))
+        }
+        return null
+    }
 
-            ParkedOps.Outcome.PARKED, ParkedOps.Outcome.REQUESTED, ParkedOps.Outcome.STALE ->
-                parked.get(action.subscription, action.ref)?.let { publisher.parked(it, action.id) }
+    /** Publishes what [action] left: the entry as [view] has it, or, null, that the parking it names is not parked. */
+    private suspend fun publish(action: Action, view: ParkedView?) {
+        if (view == null) {
+            publishResolved(action, LedgerResolution.NOT_PARKED)
+        } else {
+            publisher()?.parked(view, action.id)
         }
     }
 
-    /** Publishes what came of a change, [action]: the entry as [view] has it, or not parked, dated with [parking]. */
-    private suspend fun amended(action: Action, view: ParkedView?, parking: Long?, parkingId: String?) {
-        val publisher = publisher() ?: return
-        if (view == null) {
-            publisher.resolved(action.subscription, action.ref, LedgerResolution.NOT_PARKED, parking, parkingId)
-        } else {
-            publisher.parked(view, action.id)
-        }
+    /** Publishes that the parking [action] names came to [outcome]. */
+    private suspend fun publishResolved(action: Action, outcome: String) {
+        publisher()?.resolved(action.subscription, action.ref, outcome, action.parkingId, answering = action.id)
     }
 
     private companion object {

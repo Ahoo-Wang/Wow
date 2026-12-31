@@ -139,76 +139,90 @@ class ParkedSpec {
     fun `a resolution resolves the entry once, and a late record of its parking changes nothing`() {
         parkedSpec {
             given(ParkedRecorded(ENTRY))
-            // The resolution of an earlier parking of the aggregate.
-            whenCommand(RecordResolved(resolution(failedAt = 50))) { expectUnchanged() }
+            // The resolution of another parking of the aggregate.
+            whenCommand(RecordResolved(resolution(parkingId = "park-0"))) { expectUnchanged() }
             whenCommand(RecordResolved(RESOLUTION)) {
-                expectEvents(ParkedResolved(ParkedResolution.RETRIED, 100, 400))
+                expectEvents(ParkedResolved(ParkedResolution.RETRIED, 400, PARKING))
                 expectState {
                     resolved.assert().isTrue()
                     status.assert().isEqualTo(ParkedStatus.RESOLVED)
                     outcome.assert().isEqualTo(ParkedResolution.RETRIED)
                     resolvedAt.assert().isEqualTo(400L)
+                    parkingId.assert().isEqualTo(PARKING)
+                    resolvedParkingIds.assert().containsExactly(PARKING)
                 }
             }
             whenCommand(RecordResolved(resolution(outcome = ParkedResolution.RESOLVED))) { expectUnchanged() }
             whenCommand(RecordParked(entry("recordedAt" to 500))) { expectUnchanged() }
             whenCommand(Retry()) { expectRejected(ParkedRejections.RESOLVED) }
             // The aggregate parks again: a new parking.
-            val again = entry("failedAt" to 600, "recordedAt" to 610)
+            val again = entry("parkingId" to "park-2", "failedAt" to 600, "recordedAt" to 610)
             whenCommand(RecordParked(again)) {
                 expectEvents(ParkedRecorded(again))
                 expectState {
                     resolved.assert().isFalse()
                     outcome.assert().isNull()
+                    parkingId.assert().isEqualTo("park-2")
+                    resolvedParkingIds.assert().containsExactly(PARKING)
                 }
             }
         }
     }
 
     @Test
-    fun `a resolution of a later parking keeps its time, so that parking's late record does not reopen the entry`() {
+    fun `a parking is opened, replaced and resolved by its id alone, wherever the clocks stand`() {
         parkedSpec {
             given(ParkedRecorded(ENTRY))
-            // The aggregate parked again at 200 and was resolved before the record of that parking arrived.
-            whenCommand(RecordResolved(resolution(failedAt = 200))) {
-                expectEvents(ParkedResolved(ParkedResolution.RETRIED, 200, 400))
+            // Another parking takes the entry's place though its service's clock is behind: it is no late record.
+            val behind = entry("parkingId" to "park-2", "failedAt" to 50, "recordedAt" to 10)
+            whenCommand(RecordParked(behind)) {
+                expectEvents(ParkedRecorded(behind))
                 expectState {
-                    resolved.assert().isTrue()
-                    failedAt.assert().isEqualTo(200L)
+                    parkingId.assert().isEqualTo("park-2")
+                    failedAt.assert().isEqualTo(50L)
                 }
             }
-            whenCommand(RecordParked(entry("failedAt" to 200, "recordedAt" to 210))) { expectUnchanged() }
-            whenCommand(RecordParked(entry("failedAt" to 100, "recordedAt" to 220))) { expectUnchanged() }
+            // The resolution of the first one, dated far after it, ends that one alone.
+            whenCommand(RecordResolved(resolution(parkingId = PARKING, resolvedAt = 9_000))) { expectUnchanged() }
+            whenCommand(RecordResolved(resolution(parkingId = "park-2", resolvedAt = 5))) {
+                expectEvents(ParkedResolved(ParkedResolution.RETRIED, 5, "park-2"))
+            }
+            // Resolved, the entry opens again for a parking dated before all of it.
+            val earlier = entry("parkingId" to "park-3", "failedAt" to 1, "recordedAt" to 2)
+            whenCommand(RecordParked(earlier)) {
+                expectEvents(ParkedRecorded(earlier))
+                expectState { resolved.assert().isFalse() }
+            }
         }
     }
 
     @Test
-    fun `a resolved entry records the resolution of a later parking, and no other`() {
+    fun `a late record of any parking resolved lately changes nothing, however many cycles passed since`() {
         parkedSpec {
-            given(ParkedRecorded(ENTRY), ParkedResolved(ParkedResolution.RETRIED, 100, 400))
-            // Again, of the same parking, of an earlier one, or undated: nothing new.
-            whenCommand(RecordResolved(resolution(failedAt = 100, outcome = ParkedResolution.SKIPPED))) {
-                expectUnchanged()
-            }
-            whenCommand(RecordResolved(resolution(failedAt = 50))) { expectUnchanged() }
-            whenCommand(RecordResolved(resolution(failedAt = null, outcome = ParkedResolution.NOT_PARKED))) {
-                expectUnchanged()
-            }
-            // A later parking's: its time is the bound of the late records from then on.
-            whenCommand(RecordResolved(resolution(failedAt = 300, outcome = ParkedResolution.SKIPPED))) {
-                expectEvents(ParkedResolved(ParkedResolution.SKIPPED, 300, 400))
-                expectState {
-                    failedAt.assert().isEqualTo(300L)
-                    outcome.assert().isEqualTo(ParkedResolution.SKIPPED)
+            val cycles = ParkedState.MAX_RESOLVED_IDS + 2
+            (1..cycles).forEach { cycle ->
+                whenCommand(RecordParked(entry("parkingId" to "cycle-$cycle"))) {
+                    expectEventTypes(ParkedRecorded::class)
+                }
+                whenCommand(RecordResolved(resolution(parkingId = "cycle-$cycle"))) {
+                    expectEventTypes(ParkedResolved::class)
                 }
             }
-            whenCommand(RecordParked(entry("failedAt" to 300, "recordedAt" to 310))) { expectUnchanged() }
-            // A parking even 1 ms after the resolved failure time opens the entry again (#10958).
-            val again = entry("failedAt" to 301, "recordedAt" to 311)
-            whenCommand(RecordParked(again)) {
-                expectEvents(ParkedRecorded(again))
-                expectState { resolved.assert().isFalse() }
+            // The latest are kept, the last one resolved at the end; the first two are forgotten.
+            val kept = (3..cycles).map { "cycle-$it" }
+            kept.forEach { parking ->
+                whenCommand(RecordParked(entry("parkingId" to parking, "failedAt" to 9_000, "recordedAt" to 9_000))) {
+                    expectUnchanged()
+                    expectState { resolvedParkingIds.assert().isEqualTo(kept) }
+                }
             }
+            val next = entry("parkingId" to "cycle-next")
+            whenCommand(RecordParked(next)) {
+                expectEvents(ParkedRecorded(next))
+                expectState { resolvedParkingIds.assert().isEqualTo(kept) }
+            }
+            // While the next one stands, a late record of an earlier one is late still.
+            whenCommand(RecordParked(entry("parkingId" to "cycle-5", "recordedAt" to 9_000))) { expectUnchanged() }
         }
     }
 
@@ -282,41 +296,31 @@ class ParkedSpec {
         parkedSpec {
             given(ParkedRecorded(gone))
             whenCommand(Retry()) { expectRejected(ParkedRejections.SKIP_ONLY) }
-            whenCommand(Retry("try anyway", failedAt = 100)) { expectRejected(ParkedRejections.SKIP_ONLY) }
+            whenCommand(Retry("try anyway", PARKING)) { expectRejected(ParkedRejections.SKIP_ONLY) }
             // Stale parking still fails as stale before skip-only.
-            whenCommand(Retry("old", failedAt = 99)) { expectRejected(ParkedRejections.STALE) }
+            whenCommand(Retry("old", "park-0")) { expectRejected(ParkedRejections.STALE) }
             // Skip, mark and retry spec stay available on a skip-only entry.
-            whenCommand(MarkRecoverable("unrecoverable", failedAt = 100)) {
-                expectEvents(MarkRecoverableRequested("unrecoverable", 100))
+            whenCommand(MarkRecoverable("unrecoverable", PARKING)) {
+                expectEvents(MarkRecoverableRequested("unrecoverable", PARKING))
             }
-            whenCommand(ApplyRetrySpec(maxRetries = 1, failedAt = 100)) {
-                expectEvents(ApplyRetrySpecRequested(maxRetries = 1, failedAt = 100))
+            whenCommand(ApplyRetrySpec(maxRetries = 1, parkingId = PARKING)) {
+                expectEvents(ApplyRetrySpecRequested(maxRetries = 1, parkingId = PARKING))
             }
-            whenCommand(Skip("discard", failedAt = 100)) {
-                expectEvents(SkipRequested("discard", 100))
+            whenCommand(Skip("discard", PARKING)) {
+                expectEvents(SkipRequested("discard", PARKING))
             }
             // Once resolved, resolved takes precedence over skip-only.
-            whenCommand(RecordResolved(resolution(failedAt = 100, outcome = ParkedResolution.SKIPPED))) {
-                expectEvents(ParkedResolved(ParkedResolution.SKIPPED, 100, 400))
+            whenCommand(RecordResolved(resolution(outcome = ParkedResolution.SKIPPED))) {
+                expectEvents(ParkedResolved(ParkedResolution.SKIPPED, 400, PARKING))
             }
             whenCommand(Retry()) { expectRejected(ParkedRejections.RESOLVED) }
             // Parked again without skipOnly: Retry is allowed once more.
-            val again = entry("failedAt" to 500, "recordedAt" to 510, "skipOnly" to false)
+            val again = entry("parkingId" to "park-2", "recordedAt" to 510, "skipOnly" to false)
             whenCommand(RecordParked(again)) {
                 expectEvents(ParkedRecorded(again))
             }
-            whenCommand(Retry("back", failedAt = 500)) {
-                expectEvents(RetryRequested("back", 500))
-            }
-        }
-    }
-
-    @Test
-    fun `a resolution its service did not date resolves the entry`() {
-        parkedSpec {
-            given(ParkedRecorded(ENTRY))
-            whenCommand(RecordResolved(resolution(failedAt = null, outcome = ParkedResolution.NOT_PARKED))) {
-                expectEvents(ParkedResolved(ParkedResolution.NOT_PARKED, null, 400))
+            whenCommand(Retry("back", "park-2")) {
+                expectEvents(RetryRequested("back", "park-2"))
             }
         }
     }
@@ -326,7 +330,7 @@ class ParkedSpec {
         // ParkedState: requested lasts "until the service publishes the entry again". A spec that changes nothing,
         // the one the console sends unchanged, comes back as the same entry, later: the request is done.
         parkedSpec {
-            given(ParkedRecorded(ENTRY), ApplyRetrySpecRequested(failedAt = 100))
+            given(ParkedRecorded(ENTRY), ApplyRetrySpecRequested(parkingId = PARKING))
             whenCommand(RecordParked(entry("recordedAt" to 300))) {
                 expectState { requested.assert().describedAs("the request answered").isNull() }
             }
@@ -337,7 +341,7 @@ class ParkedSpec {
     fun `the same entry, published no later than the one held, leaves the request pending`() {
         // A scan's record sent before the service answered: the same entry, published at or before the one held.
         parkedSpec {
-            given(ParkedRecorded(entry("recordedAt" to 300)), ApplyRetrySpecRequested(failedAt = 100))
+            given(ParkedRecorded(entry("recordedAt" to 300)), ApplyRetrySpecRequested(parkingId = PARKING))
             whenCommand(RecordParked(entry("recordedAt" to 300))) { expectUnchanged() }
             whenCommand(RecordParked(entry("recordedAt" to 200))) { expectUnchanged() }
         }
@@ -349,39 +353,43 @@ class ParkedSpec {
             given(ParkedRecorded(ENTRY))
             // Each names the parking it acts on, the one the entry records.
             whenCommand(Retry("fixed")) {
-                expectEvents(RetryRequested("fixed", 100))
-                expectState { requested.assert().isEqualTo(ParkedState.RETRY) }
+                expectEvents(RetryRequested("fixed", PARKING))
+                expectState {
+                    requested.assert().isEqualTo(ParkedState.RETRY)
+                    requestVersion.assert().isEqualTo(2)
+                }
             }
-            whenCommand(Skip(failedAt = 100)) {
-                expectEvents(SkipRequested(failedAt = 100))
-                expectState { requested.assert().isEqualTo(ParkedState.SKIP) }
+            whenCommand(Skip(parkingId = PARKING)) {
+                expectEvents(SkipRequested(parkingId = PARKING))
+                expectState {
+                    requested.assert().isEqualTo(ParkedState.SKIP)
+                    requestVersion.assert().isEqualTo(3)
+                }
             }
             whenCommand(MarkRecoverable("unrecoverable")) {
-                expectEvents(MarkRecoverableRequested("unrecoverable", 100))
+                expectEvents(MarkRecoverableRequested("unrecoverable", PARKING))
                 expectState { requested.assert().isEqualTo(ParkedState.MARK_RECOVERABLE) }
             }
             whenCommand(MarkRecoverable("maybe")) { expectRejected(ParkedRejections.INVALID) }
-            // A parking the operator saw before the one the entry records now is stale.
-            whenCommand(Retry("fixed", failedAt = 99)) {
-                // Both parkings named as instants an operator reads, never as epoch milliseconds.
-                expectRejected(ParkedRejections.STALE) {
-                    message.assert().contains(
-                        "again at 1970-01-01T00:00:00.100Z",
-                        "parking at 1970-01-01T00:00:00.099Z"
-                    )
+            // A parking the operator saw that the entry does not hold now is stale: both are named.
+            listOf(
+                Retry("fixed", "park-0"),
+                Skip(parkingId = "park-0"),
+                MarkRecoverable("recoverable", "park-0"),
+                ApplyRetrySpec(maxRetries = 3, parkingId = "park-0"),
+            ).forEach { stale ->
+                whenCommand(stale) {
+                    expectRejected(ParkedRejections.STALE) { message.assert().contains(PARKING, "park-0") }
                 }
             }
-            whenCommand(Skip(failedAt = 99)) { expectRejected(ParkedRejections.STALE) }
-            whenCommand(MarkRecoverable("recoverable", failedAt = 99)) { expectRejected(ParkedRejections.STALE) }
-            whenCommand(ApplyRetrySpec(maxRetries = 3, failedAt = 99)) { expectRejected(ParkedRejections.STALE) }
-            whenCommand(MarkRecoverable("recoverable", failedAt = 100)) {
-                expectEvents(MarkRecoverableRequested("recoverable", 100))
+            whenCommand(MarkRecoverable("recoverable", PARKING)) {
+                expectEvents(MarkRecoverableRequested("recoverable", PARKING))
             }
-            whenCommand(ApplyRetrySpec(maxRetries = 3, initialBackoff = "PT1M", claimTtl = "30s", failedAt = 100)) {
-                expectEvents(ApplyRetrySpecRequested(3, "PT1M", "30s", 100))
+            whenCommand(ApplyRetrySpec(3, "PT1M", "30s", PARKING)) {
+                expectEvents(ApplyRetrySpecRequested(3, "PT1M", "30s", PARKING))
                 expectState { requested.assert().isEqualTo(ParkedState.APPLY_RETRY_SPEC) }
             }
-            whenCommand(ApplyRetrySpec()) { expectEvents(ApplyRetrySpecRequested(failedAt = 100)) }
+            whenCommand(ApplyRetrySpec()) { expectEvents(ApplyRetrySpecRequested(parkingId = PARKING)) }
             // Its count and durations are input, refused at admission (ApplyRetrySpecInputTest), not by the entry.
             // The service's next record answers the request.
             whenCommand(RecordParked(entry("request" to "retry", "recordedAt" to 700))) {
@@ -393,23 +401,67 @@ class ParkedSpec {
     @Test
     fun `a retry, a mark and a retry spec that name no parking act on the one the entry holds now`() {
         parkedSpec {
-            // Parked again: the entry holds the parking at 200 now.
-            given(ParkedRecorded(ENTRY), ParkedRecorded(entry("failedAt" to 200, "recordedAt" to 210)))
-            whenCommand(Retry()) { expectEvents(RetryRequested(failedAt = 200)) }
+            // Parked again: the entry holds the second parking now.
+            given(ParkedRecorded(ENTRY), ParkedRecorded(entry("parkingId" to "park-2", "recordedAt" to 210)))
+            whenCommand(Retry()) { expectEvents(RetryRequested(parkingId = "park-2")) }
             whenCommand(MarkRecoverable("unrecoverable")) {
-                expectEvents(MarkRecoverableRequested("unrecoverable", 200))
+                expectEvents(MarkRecoverableRequested("unrecoverable", "park-2"))
             }
             whenCommand(ApplyRetrySpec(maxRetries = 1)) {
-                expectEvents(ApplyRetrySpecRequested(maxRetries = 1, failedAt = 200))
+                expectEvents(ApplyRetrySpecRequested(maxRetries = 1, parkingId = "park-2"))
+            }
+        }
+    }
+
+    @Test
+    fun `an action on a parking resolved and parked again in the same millisecond is stale and requests nothing`() {
+        parkedSpec {
+            given(
+                ParkedRecorded(ENTRY),
+                ParkedResolved(ParkedResolution.RETRIED, 100, PARKING),
+                ParkedRecorded(entry("parkingId" to "park-2")),
+            )
+            listOf(
+                Retry(parkingId = PARKING),
+                Skip(parkingId = PARKING),
+                MarkRecoverable("recoverable", PARKING),
+                ApplyRetrySpec(maxRetries = 0, parkingId = PARKING),
+            ).forEach { stale ->
+                whenCommand(stale) {
+                    expectRejected(ParkedRejections.STALE)
+                    expectState {
+                        failedAt.assert().describedAs("the two parkings share their time").isEqualTo(ENTRY.failedAt)
+                        requested.assert().isNull()
+                    }
+                }
+            }
+        }
+    }
+
+    @Test
+    fun `an action that names a blank parking is invalid, though the host refuses it before`() {
+        parkedSpec {
+            given(ParkedRecorded(ENTRY))
+            listOf("", "  ").flatMap { blank ->
+                listOf(
+                    Retry(parkingId = blank),
+                    Skip(parkingId = blank),
+                    MarkRecoverable("recoverable", blank),
+                    ApplyRetrySpec(maxRetries = 0, parkingId = blank),
+                )
+            }.forEach { command ->
+                whenCommand(command) {
+                    expectRejected(ParkedRejections.INVALID) { message.assert().contains("never blank") }
+                }
             }
         }
     }
 
     @Test
     fun `a history recorded before the requests named their parking no longer loads`() {
-        // A skip request as v10.0.0-alpha.1 to alpha.5 recorded it, a mark as alpha.1 to beta.1 did: no parking.
+        // A skip request as a pre-release recorded it, naming the parking by its time, and a mark that named none.
         val unnamed = listOf(
-            PublishedEvent.of("ops.parked.SkipRequested", 1, """{"reason":"not needed"}"""),
+            PublishedEvent.of("ops.parked.SkipRequested", 1, """{"reason":"not needed","failedAt":100}"""),
             PublishedEvent.of("ops.parked.MarkRecoverableRequested", 1, """{"recoverable":"unrecoverable"}"""),
         )
         unnamed.forEach { requested ->
@@ -418,7 +470,7 @@ class ParkedSpec {
                 givenRecords(requested)
                 whenCommand(RecordParked(entry("recordedAt" to 300))) {
                     expectError<UnreadableEventException> {
-                        message.assert().contains("${requested.name}@1 does not read", "failedAt")
+                        message.assert().contains("${requested.name}@1 does not read", "parkingId")
                     }
                 }
             }
@@ -428,9 +480,9 @@ class ParkedSpec {
     @Test
     fun `a refusal of the owning service is recorded on the entry until the next request (D226)`() {
         parkedSpec {
-            given(ParkedRecorded(ENTRY), RetryRequested("fixed", 100))
-            whenCommand(RecordActionRefused(Ledger.RETRY_PARKED, "wow.auth.forbidden", "Not from the ops saga.")) {
-                expectEvents(ActionRefused(Ledger.RETRY_PARKED, "wow.auth.forbidden", "Not from the ops saga."))
+            given(ParkedRecorded(ENTRY), RetryRequested("fixed", PARKING))
+            whenCommand(refusal(1, "wow.auth.forbidden", "Not from the ops saga.")) {
+                expectEvents(ActionRefused(1, Ledger.RETRY_PARKED, "wow.auth.forbidden", "Not from the ops saga."))
                 expectState {
                     requested.assert().isNull()
                     refusedAction.assert().isEqualTo(Ledger.RETRY_PARKED)
@@ -443,7 +495,7 @@ class ParkedSpec {
                 expectState { refusedAction.assert().isEqualTo(Ledger.RETRY_PARKED) }
             }
             // A new request clears it.
-            whenCommand(Skip(failedAt = 100)) {
+            whenCommand(Skip(parkingId = PARKING)) {
                 expectState {
                     requested.assert().isEqualTo(ParkedState.SKIP)
                     refusedAction.assert().isNull()
@@ -457,12 +509,17 @@ class ParkedSpec {
     @Test
     fun `a refusal of a resolved entry changes nothing`() {
         parkedSpec {
-            given(ParkedRecorded(ENTRY), ParkedResolved(ParkedResolution.RETRIED, 100, 400))
-            whenCommand(RecordActionRefused(Ledger.SKIP_PARKED, "wow.auth.forbidden", "No.")) { expectUnchanged() }
+            given(
+                ParkedRecorded(ENTRY),
+                RetryRequested(parkingId = PARKING),
+                ParkedResolved(ParkedResolution.RETRIED, 400, PARKING),
+            )
+            whenCommand(refusal(1)) { expectUnchanged() }
         }
         // A resolution clears a refusal.
         parkedSpec {
-            given(ParkedRecorded(ENTRY), ActionRefused(Ledger.SKIP_PARKED, "wow.auth.forbidden", "No."))
+            given(ParkedRecorded(ENTRY), RetryRequested(parkingId = PARKING))
+            given(ActionRefused(1, Ledger.RETRY_PARKED, "wow.auth.forbidden", "No."))
             whenCommand(RecordResolved(RESOLUTION)) {
                 expectState { refusedAction.assert().isNull() }
             }
@@ -470,147 +527,129 @@ class ParkedSpec {
     }
 
     @Test
-    fun `parkingId reopens resolved entries on newer failure or later recordedAt while ignoring stale records`() {
-        val first = entry("parkingId" to "park-1", "failedAt" to 100, "recordedAt" to 110)
-        val sameMsNew = entry("parkingId" to "park-2", "failedAt" to 100, "recordedAt" to 401)
+    fun `late refusal of an earlier request must leave a newer pending request intact`() {
         parkedSpec {
-            given(ParkedRecorded(first))
-            whenCommand(RecordResolved(resolution(failedAt = 100, parkingId = "park-1", resolvedAt = 400))) {
-                expectEvents(ParkedResolved(ParkedResolution.RETRIED, 100, 400, "park-1"))
+            given(ParkedRecorded(ENTRY))
+            // Two requests alike, of the same action on the same parking: only their commits tell them apart.
+            whenCommand(Retry()) { expectState { requestVersion.assert().isEqualTo(2) } }
+            whenCommand(Retry()) { expectState { requestVersion.assert().isEqualTo(3) } }
+            // The refusal of the first arrives after the second was made: the history keeps it, the state does not show it.
+            whenCommand(refusal(2, reason = "first refused")) {
+                expectEvents(ActionRefused(2, Ledger.RETRY_PARKED, STALE, "first refused"))
                 expectState {
-                    resolved.assert().isTrue()
-                    parkingId.assert().isEqualTo("park-1")
+                    requested.assert().isEqualTo(ParkedState.RETRY)
+                    refusedAction.assert().isNull()
+                    refusalReason.assert().isNull()
                 }
             }
-            // Late record of the resolved parking is ignored even with a later recordedAt.
-            whenCommand(RecordParked(entry("parkingId" to "park-1", "failedAt" to 100, "recordedAt" to 600))) {
-                expectUnchanged()
+            whenCommand(refusal(3, reason = "second refused")) {
+                expectState {
+                    requested.assert().isNull()
+                    refusedAction.assert().isEqualTo(Ledger.RETRY_PARKED)
+                    refusalReason.assert().isEqualTo("second refused")
+                }
             }
-            // Late record of an earlier parking recorded at or before resolvedAt is ignored.
-            whenCommand(RecordParked(entry("parkingId" to "park-0", "failedAt" to 95, "recordedAt" to 400))) {
-                expectUnchanged()
+        }
+    }
+
+    @Test
+    fun `late refusal of an earlier request says nothing once the service answered the later one`() {
+        parkedSpec {
+            given(ParkedRecorded(ENTRY))
+            whenCommand(Retry()) { expectState { requestVersion.assert().isEqualTo(2) } }
+            whenCommand(Retry()) { expectState { requestVersion.assert().isEqualTo(3) } }
+            whenCommand(RecordParked(entry("retries" to 1, "recordedAt" to 300))) {
+                expectState {
+                    requested.assert().isNull()
+                    requestVersion.assert().isEqualTo(3)
+                }
             }
-            // Equal-failedAt record with recordedAt <= resolvedAt does not reopen.
-            whenCommand(RecordParked(entry("parkingId" to "park-tie", "failedAt" to 100, "recordedAt" to 400))) {
-                expectUnchanged()
+            whenCommand(refusal(2)) {
+                expectEventTypes(ActionRefused::class)
+                expectState {
+                    requested.assert().isNull()
+                    refusedAction.assert().isNull()
+                }
             }
-            // New parking at equal failedAt reopens when recorded strictly after resolvedAt.
-            whenCommand(RecordParked(sameMsNew)) {
-                expectEvents(ParkedRecorded(sameMsNew))
+        }
+    }
+
+    @Test
+    fun `a refusal is shown though the record the service sent with it came first`() {
+        // A stale action's service publishes the entry as it stands, then refuses: the record ends the request, and the
+        // refusal, still of the last one, says why it came to nothing.
+        parkedSpec {
+            given(ParkedRecorded(ENTRY))
+            whenCommand(Retry()) { expectState { requested.assert().isEqualTo(ParkedState.RETRY) } }
+            whenCommand(RecordParked(entry("parkingId" to "park-2", "recordedAt" to 300))) {
+                expectState { requested.assert().isNull() }
+            }
+            whenCommand(refusal(2)) {
+                expectState {
+                    parkingId.assert().isEqualTo("park-2")
+                    refusedAction.assert().isEqualTo(Ledger.RETRY_PARKED)
+                    refusalCode.assert().isEqualTo(STALE)
+                }
+            }
+        }
+    }
+
+    @Test
+    fun `parkingId reopens a resolved entry for another parking and keeps it closed for the one resolved`() {
+        parkedSpec {
+            given(ParkedRecorded(ENTRY))
+            whenCommand(RecordResolved(RESOLUTION)) {
+                expectEvents(ParkedResolved(ParkedResolution.RETRIED, 400, PARKING))
+            }
+            // A late record of the resolved parking is ignored even with a later time (#11187): adopted again under
+            // the id resolved, an entry would read as one.
+            whenCommand(RecordParked(entry("failedAt" to 500, "recordedAt" to 600))) { expectUnchanged() }
+            // Another parking at the same time, recorded at the time of the resolution, opens the entry again (#10958).
+            val sameMs = entry("parkingId" to "park-2", "recordedAt" to 400)
+            whenCommand(RecordParked(sameMs)) {
+                expectEvents(ParkedRecorded(sameMs))
                 expectState {
                     resolved.assert().isFalse()
                     parkingId.assert().isEqualTo("park-2")
+                    failedAt.assert().isEqualTo(ENTRY.failedAt)
                 }
             }
+            // The late resolution of the first one, sent again, leaves the second standing.
+            whenCommand(RecordResolved(resolution(resolvedAt = 9_000))) { expectUnchanged() }
         }
     }
 
     @Test
-    fun `fresh lower-clock or later-failedAt parkingId reopens a resolved entry`() {
-        val first = entry("parkingId" to "park-2", "failedAt" to 100, "recordedAt" to 401)
-        val earlierClockNew = entry("parkingId" to "park-3", "failedAt" to 90, "recordedAt" to 501)
-        val reopenedAfter = entry("parkingId" to "park-4", "failedAt" to 91, "recordedAt" to 600)
+    fun `late resolution with larger failedAt from an earlier parking must never close current parking`() {
+        val standing = entry("parkingId" to "park-b", "failedAt" to 100, "recordedAt" to 110)
         parkedSpec {
-            given(ParkedRecorded(first), ParkedResolved(ParkedResolution.RETRIED, 100, 500, "park-2"))
-            // Fresh parking from a slower clock reopens once recorded strictly after resolvedAt (ops-console.md).
-            whenCommand(RecordParked(earlierClockNew)) {
-                expectEvents(ParkedRecorded(earlierClockNew))
-                expectState {
-                    resolved.assert().isFalse()
-                    parkingId.assert().isEqualTo("park-3")
-                    failedAt.assert().isEqualTo(90L)
-                }
+            // Its service's clock went back after the earlier parking, which failed, and ended, later by that clock.
+            given(ParkedRecorded(entry("parkingId" to "park-a", "failedAt" to 200, "recordedAt" to 210)))
+            whenCommand(RecordParked(standing)) { expectEvents(ParkedRecorded(standing)) }
+            whenCommand(RecordResolved(resolution(parkingId = "park-a", resolvedAt = 250))) {
+                expectUnchanged()
+                expectState { parkingId.assert().isEqualTo("park-b") }
             }
-            whenCommand(RecordResolved(resolution(failedAt = 90, parkingId = "park-3", resolvedAt = 600))) {
-                expectEvents(ParkedResolved(ParkedResolution.RETRIED, 90, 600, "park-3"))
-            }
-            // New parking with strictly later failedAt reopens even when recordedAt == resolvedAt.
-            whenCommand(RecordParked(reopenedAfter)) {
-                expectEvents(ParkedRecorded(reopenedAfter))
-                expectState {
-                    resolved.assert().isFalse()
-                    parkingId.assert().isEqualTo("park-4")
-                    failedAt.assert().isEqualTo(91L)
-                }
+            whenCommand(RecordResolved(resolution(parkingId = "park-b", resolvedAt = 120))) {
+                expectEvents(ParkedResolved(ParkedResolution.RETRIED, 120, "park-b"))
             }
         }
     }
 
-    @Test
-    fun `#11187 an entry adopted again after its resolution reopens by its own id and time, not by the first one's`() {
-        val adopted = entry("parkingId" to "park-1", "failedAt" to 100, "recordedAt" to 110)
-        parkedSpec {
-            given(ParkedRecorded(adopted), ParkedResolved(ParkedResolution.RETRIED, 100, 400, "park-1"))
-            // Adopted again under the id resolved, it would read as a late record of that parking, however late.
-            whenCommand(RecordParked(entry("parkingId" to "park-1", "failedAt" to 100, "recordedAt" to 500))) {
-                expectUnchanged()
-            }
-            // Its own id and a later time reopen the entry, by a clock behind the resolution's too.
-            val again = entry("parkingId" to "park-2", "failedAt" to 101, "recordedAt" to 400)
-            whenCommand(RecordParked(again)) {
-                expectEvents(ParkedRecorded(again))
-                expectState {
-                    resolved.assert().isFalse()
-                    parkingId.assert().isEqualTo("park-2")
-                }
-            }
-        }
-    }
-
-    @Test
-    fun `#11187 the time an entry was adopted again bounds the late records of the parkings before it`() {
-        val adopted = entry("parkingId" to "park-1", "failedAt" to 100, "recordedAt" to 110)
-        val again = entry("parkingId" to "park-2", "failedAt" to 410, "recordedAt" to 420)
-        parkedSpec {
-            given(ParkedRecorded(adopted), ParkedResolved(ParkedResolution.RETRIED, 100, 400, "park-1"))
-            whenCommand(RecordParked(again)) {
-                expectEvents(ParkedRecorded(again))
-                expectState { failedAt.assert().isEqualTo(410L) }
-            }
-            // A late resolution of the first one leaves it standing.
-            whenCommand(RecordResolved(resolution(failedAt = 100, parkingId = "park-1", resolvedAt = 430))) {
-                expectUnchanged()
-            }
-            whenCommand(RecordResolved(resolution(failedAt = 410, parkingId = "park-2", resolvedAt = 500))) {
-                expectEvents(ParkedResolved(ParkedResolution.RETRIED, 410, 500, "park-2"))
-            }
-            // Resolved, it is reopened by neither the first one nor the member's before it, recorded by then.
-            listOf("park-1" to 100, "park-0" to 99).forEach { (id, at) ->
-                whenCommand(RecordParked(entry("parkingId" to id, "failedAt" to at, "recordedAt" to 450))) {
-                    expectUnchanged()
-                }
-            }
-        }
-    }
-
-    @Test
-    fun `stale resolutions with a different parkingId do not resolve a standing newer parking`() {
-        val standing = entry("parkingId" to "park-2", "failedAt" to 200, "recordedAt" to 400)
-        parkedSpec {
-            given(ParkedRecorded(standing))
-            // Equal failedAt and resolvedAt <= recordedAt does not resolve standing park-2.
-            whenCommand(RecordResolved(resolution(failedAt = 200, parkingId = "park-1", resolvedAt = 400))) {
-                expectUnchanged()
-            }
-            // Earlier failedAt does not resolve standing park-2 even when resolvedAt > recordedAt.
-            whenCommand(RecordResolved(resolution(failedAt = 100, parkingId = "park-1", resolvedAt = 490))) {
-                expectUnchanged()
-            }
-            // Missing failedAt with a different parkingId is also rejected as stale.
-            whenCommand(RecordResolved(resolution(failedAt = null, parkingId = "park-1", resolvedAt = 490))) {
-                expectUnchanged()
-            }
-            // Resolution naming park-2 resolves it.
-            whenCommand(RecordResolved(resolution(failedAt = 200, parkingId = "park-2", resolvedAt = 500))) {
-                expectEvents(ParkedResolved(ParkedResolution.RETRIED, 200, 500, "park-2"))
-            }
-        }
-    }
+    /** The owning service's refusal of the request the entry's commit [requestVersion] recorded, a retry. */
+    private fun refusal(requestVersion: Int, code: String = STALE, reason: String = "No.") =
+        RecordActionRefused(requestVersion, Ledger.RETRY_PARKED, code, reason)
 
     companion object {
         const val SUBSCRIPTION = "PaymentGatewaySaga.onPaymentRequested"
         val AGGREGATE = EntryAggregate("eshop-payment", "payment", "(0)", "alice-1")
         val ID = Ledger.parkedId("eshop-payment-service", "eshop-payment", SUBSCRIPTION, AGGREGATE.toRef())
+
+        /** The parking of [ENTRY]. */
+        const val PARKING = "park-1"
+
+        /** The code an owning service refuses an action on another parking with. */
+        private const val STALE = "wow.ledger.stale"
 
         /**
          * The fields of the entry the tests record. A [ParkedEntry] is a wire record whose constructor is Wow's own
@@ -621,6 +660,7 @@ class ParkedSpec {
             "context" to "eshop-payment",
             "subscription" to SUBSCRIPTION,
             "aggregate" to AGGREGATE,
+            "parkingId" to PARKING,
             "fromVersion" to 1,
             "reason" to "java.net.ConnectException: The gateway is down.",
             "failedAt" to 100,
@@ -638,9 +678,8 @@ class ParkedSpec {
 
         val ENTRY = entry()
         fun resolution(
-            failedAt: Long? = 100,
+            parkingId: String = PARKING,
             outcome: String = ParkedResolution.RETRIED,
-            parkingId: String? = null,
             resolvedAt: Long = 400,
         ): ParkedResolution =
             ParkedResolution(
@@ -648,10 +687,9 @@ class ParkedSpec {
                 context = "eshop-payment",
                 subscription = SUBSCRIPTION,
                 aggregate = AGGREGATE,
-                failedAt = failedAt,
+                parkingId = parkingId,
                 outcome = outcome,
                 resolvedAt = resolvedAt,
-                parkingId = parkingId,
             )
 
         val RESOLUTION = resolution()

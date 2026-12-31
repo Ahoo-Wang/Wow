@@ -346,10 +346,9 @@ class RuntimeValuesTest {
         val context: String,
         val subscription: String,
         val aggregate: LedgerAggregate,
-        val failedAt: Long?,
+        val parkingId: String,
         val outcome: String,
         val resolvedAt: Long,
-        val parkingId: String? = null,
     )
 
     private data class TransformedFromBefore(val command: String, val aggregateId: String?)
@@ -359,8 +358,8 @@ class RuntimeValuesTest {
         val spec = LedgerRetrySpec.of(3, "PT1M", "PT2M", true)
         sameJson(spec, RetrySpecBefore(3, "PT1M", "PT2M", true))
         val aggregate = LedgerAggregate("sales", "order", "t-1", "o-1")
-        val resolution = LedgerResolution.of("svc", "sales", "s", aggregate, null, LedgerResolution.SKIPPED, 9)
-        sameJson(resolution, ResolutionBefore("svc", "sales", "s", aggregate, null, LedgerResolution.SKIPPED, 9))
+        val resolution = LedgerResolution.of("svc", "sales", "s", aggregate, "park-1", LedgerResolution.SKIPPED, 9)
+        sameJson(resolution, ResolutionBefore("svc", "sales", "s", aggregate, "park-1", LedgerResolution.SKIPPED, 9))
         val transformed = TransformedFrom.of("sales.order.Import", "o-1")
         sameJson(transformed, TransformedFromBefore("sales.order.Import", "o-1"))
     }

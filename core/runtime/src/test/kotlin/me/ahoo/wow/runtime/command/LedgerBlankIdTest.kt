@@ -75,9 +75,10 @@ class LedgerBlankIdTest : CommandIntakeFixtures() {
         val broken = reserve("c-broken-ledger", BREAKING, item = "i-broken-ledger")
         val ledger = stockBackends.backends(STOCK).ledger
         eventually { ledger.parked(INTAKE, broken.ref) != null }
+        val parkingId = ledger.parked(INTAKE, broken.ref)!!.parkingId
         stock.broken = false
         LoggedEvents.of<CommandIntake>().use { logged ->
-            send(ledgerWire("l-accepted", source = Ledger.OPS_CONTEXT, parked = broken.ref)) { it.put("id", "") }
+            send(ledgerWire("l-accepted", Ledger.OPS_CONTEXT, broken.ref, parkingId)) { it.put("id", "") }
             eventually { ledger.parked(INTAKE, broken.ref) == null }
             stock.decided.assert().contains(broken.id)
             logged.messages.filter { it.startsWith("Settling") }.assert().isEmpty()
@@ -110,14 +111,19 @@ class LedgerBlankIdTest : CommandIntakeFixtures() {
         topics.messages(RECEIPTS).map { CommandMessages.rejectedOf(EnvelopeCodec.decode(it.value)).commandId }
 
     /** A `wow.ledger.RetryParked` of [parked], from the saga of [source]: refused unless [source] is the ops context. */
-    private fun ledgerWire(id: String, source: String = SALES, parked: AggregateRef = parkedItem): CommandWire {
+    private fun ledgerWire(
+        id: String,
+        source: String = SALES,
+        parked: AggregateRef = parkedItem,
+        parkingId: String = "park-1",
+    ): CommandWire {
         val entry = AggregateType(source, "parked").ref(TENANT, "entry-1")
         return CommandWire(
             type = Ledger.RETRY_PARKED,
             id = id,
             requestId = id,
             ref = Ledger.targetOf(STOCK, Ledger.parkedId(STOCK_SERVICE, STOCK, CommandIntake.NAME, parked)),
-            body = ClusterCodec.mapper.valueToTree(RetryParked.of(CommandIntake.NAME, parked)),
+            body = ClusterCodec.mapper.valueToTree(RetryParked.of(CommandIntake.NAME, parked, parkingId)),
             causation = Causation("root-$id", "$entry@2"),
             replyTo = ReplyTo(source, "OpsSaga.onParked", entry, 2, partition = 0),
         )

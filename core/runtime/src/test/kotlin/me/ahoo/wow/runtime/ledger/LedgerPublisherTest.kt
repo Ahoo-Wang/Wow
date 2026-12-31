@@ -241,17 +241,17 @@ class LedgerPublisherTest {
         }
 
     @Test
-    fun `an entry sent again is the same request, and one back to an earlier content a new one`(): Unit = runBlocking {
+    fun `an entry's confirmation is a new request, and so is one back to an earlier content`(): Unit = runBlocking {
         parkAll("x1")
         publisher.scan()
         // Immediate follow-up scan skips unchanged delivered entry.
         publisher.scan()
         sent.size.assert().isEqualTo(1)
-        // One-shot confirmation re-sends under the same requestId with a new command id.
+        // The one-shot confirmation sends the entry once more, under a request ops cannot have taken yet.
         clock.advance(LedgerPublisher.CONFIRM_DELAY)
         publisher.scan()
         val (first, again) = sent
-        again.requestId.assert().isEqualTo(first.requestId)
+        again.requestId.assert().isNotEqualTo(first.requestId)
         again.id.assert().isNotEqualTo(first.id)
         ops.markRecoverable(ID, cart("x1"), Recoverable.UNRECOVERABLE)
         publisher.scan()
@@ -259,7 +259,7 @@ class LedgerPublisherTest {
             .assert().isEqualTo("unrecoverable")
         ops.markRecoverable(ID, cart("x1"), Recoverable.UNKNOWN)
         publisher.scan()
-        sent.map { it.requestId }.toSet().size.assert().isEqualTo(3)
+        sent.map { it.requestId }.toSet().size.assert().isEqualTo(4)
         runtime.stop()
     }
 
@@ -268,18 +268,15 @@ class LedgerPublisherTest {
         parkAll("x1", "x2")
         publisher.scan()
         sent.clear()
-        ops.skip(
-            ID,
-            cart("x1"),
-            ledger.parked(SubscriptionId("shop", NAME), cart("x1"))!!.failedAt
-        ).assert().isEqualTo(ParkedOps.Outcome.RESOLVED)
+        val parkingId = ledger.parked(ID, cart("x1"))!!.parkingId
+        ops.skip(ID, cart("x1"), parkingId).assert().isEqualTo(ParkedOps.Outcome.RESOLVED)
         publisher.scan()
         val resolved = sent.single { it.type == "ops.parked.RecordResolved" }
         val record = ClusterCodec.mapper.treeToValue(resolved.record, LedgerResolution::class.java)
         record.outcome.assert().isEqualTo(LedgerResolution.RESOLVED)
         record.aggregate.id.assert().isEqualTo("x1")
         record.context.assert().isEqualTo("shop")
-        record.failedAt.assert().isNotNull()
+        record.parkingId.assert().isEqualTo(parkingId)
         // The node hands the partitions off: x2 is still parked, and its new owner publishes it.
         runtime.stop()
         sent.clear()
@@ -294,11 +291,8 @@ class LedgerPublisherTest {
         parkAll("x1")
         publisher.scan()
         sent.clear()
-        ops.skip(
-            ID,
-            cart("x1"),
-            ledger.parked(SubscriptionId("shop", NAME), cart("x1"))!!.failedAt
-        ).assert().isEqualTo(ParkedOps.Outcome.RESOLVED)
+        ops.skip(ID, cart("x1"), ledger.parked(ID, cart("x1"))!!.parkingId).assert()
+            .isEqualTo(ParkedOps.Outcome.RESOLVED)
         publisher.acting(ID, cart("x1")) {
             publisher.acting(ID, cart("x1")) { publisher.scan() }
             publisher.scan()
@@ -318,20 +312,16 @@ class LedgerPublisherTest {
             sent.single().record,
             LedgerEntry::class.java
         ).context.assert().isEqualTo("shop")
-        publisher.resolved(ID, cart("x1"), LedgerResolution.RETRIED)
+        publisher.resolved(ID, cart("x1"), LedgerResolution.RETRIED, entry.parkingId)
         val known = ClusterCodec.mapper.treeToValue(sent.last().record, LedgerResolution::class.java)
-        known.failedAt.assert().isEqualTo(entry.failedAt)
+        known.parkingId.assert().isEqualTo(entry.parkingId)
         known.context.assert().isEqualTo("shop")
         known.outcome.assert().isEqualTo(LedgerResolution.RETRIED)
-        // An entry it never published: its subscription's context.
-        publisher.resolved(ID, cart("y1"), LedgerResolution.NOT_PARKED)
+        // An entry it never published: its subscription's context, and the parking the action names.
+        publisher.resolved(SubscriptionId("sales", NAME), cart("y2"), LedgerResolution.NOT_PARKED, "park-2")
         val unknown = ClusterCodec.mapper.treeToValue(sent.last().record, LedgerResolution::class.java)
-        unknown.failedAt.assert().isNull()
-        unknown.context.assert().isEqualTo("shop")
-        publisher.resolved(SubscriptionId("sales", NAME), cart("y2"), LedgerResolution.SKIPPED, failedAt = 3)
-        val sales = ClusterCodec.mapper.treeToValue(sent.last().record, LedgerResolution::class.java)
-        sales.failedAt.assert().isEqualTo(3L)
-        sales.context.assert().isEqualTo("sales")
+        unknown.parkingId.assert().isEqualTo("park-2")
+        unknown.context.assert().isEqualTo("sales")
         runtime.stop()
     }
 
@@ -383,15 +373,19 @@ class LedgerPublisherTest {
             }
         }
 
-    /** A publisher whose first send of a resolution fails, as a broker down for a moment; the others are [sent]. */
-    private fun failingOnce(): Pair<LedgerPublisher, AtomicLong> {
+    /** What a publisher of these tests could not send. */
+    private val refused = CopyOnWriteArrayList<CommandWire>()
+
+    /** A publisher whose first send of a resolution is [refused], as a broker down for a moment; others are [sent]. */
+    private fun failingOnce(confirm: Duration = LedgerPublisher.CONFIRM_DELAY): Pair<LedgerPublisher, AtomicLong> {
         val attempts = AtomicLong()
         return LedgerPublisher(SERVICE, LedgerPublishing(), ops, { wire ->
             if (wire.type == "ops.parked.RecordResolved" && attempts.incrementAndGet() == 1L) {
+                refused += wire
                 error("The broker is down.")
             }
             sent += wire
-        }, clock) to attempts
+        }, clock, confirm = confirm) to attempts
     }
 
     private fun resolutions(): List<CommandWire> = sent.filter { it.type == "ops.parked.RecordResolved" }
@@ -403,7 +397,7 @@ class LedgerPublisherTest {
             val (publisher, attempts) = failingOnce()
             parkAll("x1")
             publisher.scan()
-            ops.skip(ID, cart("x1"), ledger.parked(SubscriptionId("shop", NAME), cart("x1"))!!.failedAt)
+            ops.skip(ID, cart("x1"), ledger.parked(ID, cart("x1"))!!.parkingId)
             publisher.scan()
             resolutions().assert().isEmpty()
             publisher.scan()
@@ -421,42 +415,36 @@ class LedgerPublisherTest {
             val (publisher, attempts) = failingOnce()
             parkAll("x1")
             publisher.scan()
-            val parked = checkNotNull(ledger.parked(SubscriptionId("shop", NAME), cart("x1")))
-            val failedAt = parked.failedAt
-            val parkingId = parked.parkingId
-            ops.skip(ID, cart("x1"), failedAt)
-            publisher.resolved(ID, cart("x1"), LedgerResolution.SKIPPED, failedAt, parkingId)
+            val parkingId = checkNotNull(ledger.parked(ID, cart("x1"))).parkingId
+            ops.skip(ID, cart("x1"), parkingId)
+            publisher.resolved(ID, cart("x1"), LedgerResolution.SKIPPED, parkingId, answering = "c-1")
             resolutions().assert().isEmpty()
             repeat(3) { publisher.scan() }
             attempts.get().assert().isEqualTo(2L)
             val record = ClusterCodec.mapper.treeToValue(resolutions().single().record, LedgerResolution::class.java)
             record.outcome.assert().isEqualTo(LedgerResolution.SKIPPED)
-            record.failedAt.assert().isEqualTo(failedAt)
             record.parkingId.assert().isEqualTo(parkingId)
             // The same request as the one that failed: the ops aggregate takes it once, whichever arrives.
-            resolutions().single().requestId.assert().isEqualTo(
-                LedgerPublisher(SERVICE, LedgerPublishing(), ops, { sent += it }, clock).let {
-                    it.resolved(ID, cart("x1"), LedgerResolution.SKIPPED, failedAt, parkingId)
-                    sent.last().requestId
-                },
-            )
+            resolutions().single().requestId.assert().isEqualTo(refused.single().requestId)
             runtime.stop()
         }
 
     @Test
-    fun `an unsent resolution of a parking is dropped once the aggregate is parked again`(): Unit = runBlocking {
-        val (publisher, attempts) = failingOnce()
+    fun `an unsent resolution of a parking is sent though ops surely holds a later one`(): Unit = runBlocking {
+        val (publisher, attempts) = failingOnce(confirm = Duration.ZERO)
         parkAll("x1")
         publisher.scan()
-        ops.skip(ID, cart("x1"), ledger.parked(SubscriptionId("shop", NAME), cart("x1"))!!.failedAt)
-        publisher.resolved(ID, cart("x1"), LedgerResolution.SKIPPED)
-        // x1's next version fails too: the new parking is published, and supersedes the resolution of the last one.
+        val parkingId = ledger.parked(ID, cart("x1"))!!.parkingId
+        ops.skip(ID, cart("x1"), parkingId)
+        publisher.resolved(ID, cart("x1"), LedgerResolution.SKIPPED, parkingId)
+        // x1's next version fails too: the new parking is published, and the resolution of the last one all the same.
         appender.append("x1")
         eventually { ledger.parked(SubscriptionId("shop", NAME), cart("x1")) != null }
         sent.clear()
         repeat(2) { publisher.scan() }
-        attempts.get().assert().isEqualTo(1L)
-        sent.map { it.type }.toSet().assert().containsExactly("ops.parked.RecordParked")
+        attempts.get().assert().isEqualTo(2L)
+        sent.map { it.type }.assert().containsExactly("ops.parked.RecordParked", "ops.parked.RecordResolved")
+        resolutions().single().record["parkingId"].asString().assert().isEqualTo(parkingId)
         runtime.stop()
     }
 
@@ -520,7 +508,7 @@ class LedgerPublisherTest {
             gated.open.assert().isFalse()
             gated.scan()
             gated.parked(ops.list(ID).entries.first())
-            gated.resolved(ID, cart("x1"), LedgerResolution.RESOLVED)
+            gated.resolved(ID, cart("x1"), LedgerResolution.RESOLVED, "park-1")
             sent.assert().isEmpty()
             gated.refresh { deployed.get() }
             sent.assert().isEmpty()
@@ -635,7 +623,6 @@ class LedgerPublisherTest {
             resolved.assert().hasSize(1)
             resolved.single().outcome.assert().isEqualTo(LedgerResolution.RESOLVED)
             resolved.single().aggregate.id.assert().isEqualTo("i-1")
-            resolved.single().failedAt.assert().isEqualTo(parkedEntry.failedAt)
             resolved.single().parkingId.assert().isEqualTo(parkedEntry.parkingId)
             webhookNotices.size.assert().isEqualTo(noticesBeforeRetry)
         } finally {

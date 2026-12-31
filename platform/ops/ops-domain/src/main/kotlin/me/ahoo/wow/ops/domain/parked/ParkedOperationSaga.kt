@@ -60,8 +60,8 @@ class ParkedOperationSaga {
         val command = when (val requested = event.events.lastOrNull()) {
             // Each names the parking the operator acted on, which the entry recorded with the request: the owning
             // service refuses it when it holds another.
-            is RetryRequested -> RetryParked.of(subscription, owner, name, tenantId, id, requested.failedAt)
-            is SkipRequested -> SkipParked.of(subscription, owner, name, tenantId, id, requested.failedAt)
+            is RetryRequested -> RetryParked.of(subscription, owner, name, tenantId, id, requested.parkingId)
+            is SkipRequested -> SkipParked.of(subscription, owner, name, tenantId, id, requested.parkingId)
             // Its value was checked when the operator asked ([Parked]): one of the mark's wire names.
             is MarkRecoverableRequested -> MarkParkedRecoverable.of(
                 subscription,
@@ -69,10 +69,10 @@ class ParkedOperationSaga {
                 name,
                 tenantId,
                 id,
+                requested.parkingId,
                 checkNotNull(WireNames.entryOf<Recoverable>(requested.recoverable)) {
                     "Not a recoverable: '${requested.recoverable}'."
                 },
-                requested.failedAt,
             )
             is ApplyRetrySpecRequested -> ApplyParkedRetrySpec.of(
                 subscription,
@@ -80,10 +80,10 @@ class ParkedOperationSaga {
                 name,
                 tenantId,
                 id,
+                requested.parkingId,
                 requested.maxRetries,
                 requested.initialBackoff,
                 requested.claimTtl,
-                requested.failedAt,
             )
 
             else -> return null
@@ -91,9 +91,16 @@ class ParkedOperationSaga {
         return command.toCommandRequest(to = Ledger.targetOf(state.context, event.ref.id))
     }
 
-    /** The owning service refused a command this saga sent for the entry: the entry records the refusal. */
+    /**
+     * The owning service refused a command this saga sent for the entry: the entry records the refusal, of the request
+     * the commit the command was derived from records.
+     */
     @OnRejected
     fun onActionRejected(rejected: CommandReceipt.Rejected<*>): CommandRequest<RecordActionRefused> =
-        RecordActionRefused(rejected.commandType, rejected.error.code, rejected.error.message)
-            .toCommandRequest(to = rejected.source)
+        RecordActionRefused(
+            rejected.executionId.version,
+            rejected.commandType,
+            rejected.error.code,
+            rejected.error.message,
+        ).toCommandRequest(to = rejected.source)
 }

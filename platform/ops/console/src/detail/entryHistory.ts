@@ -142,7 +142,8 @@ function recorded(
       kind: cut ? "recorded" : "parked",
       facts: { ...facts, reason: entry.reason },
     };
-  if (entry.failedAt !== last.failedAt)
+  // Two parkings may share a millisecond: only the parking tells them apart.
+  if (entry.parkingId !== last.parkingId)
     return { kind: "parkedAgain", facts: { ...facts, reason: entry.reason } };
   if ((entry.retries ?? 0) > (last.retries ?? 0))
     return { kind: "retried", facts };

@@ -70,6 +70,7 @@ abstract class OpsContract {
         failedAt: Long = FAILED_AT,
         reason: String = "The gateway is unreachable.",
         skipOnly: Boolean = false,
+        parkingId: String = PARKING,
     ): ParkedEntry = WowJson.mapper.convertValue(
         // A ledger entry is a wire record whose constructor is Wow's own (decision D216): read it from its JSON.
         mapOf(
@@ -77,6 +78,7 @@ abstract class OpsContract {
             "context" to context,
             "subscription" to subscription,
             "aggregate" to EntryAggregate(context, "payment", Caller.DEFAULT_TENANT, id),
+            "parkingId" to parkingId,
             "fromVersion" to 2,
             "fromPosition" to null,
             "skipOnly" to skipOnly,
@@ -88,6 +90,22 @@ abstract class OpsContract {
             "recordedAt" to failedAt + 1,
         ),
         ParkedEntry::class.java,
+    )
+
+    /** That [id]'s parking [parkingId] of [context] came to [outcome], as its service publishes it. */
+    private fun resolution(
+        context: String,
+        id: String,
+        outcome: String,
+        parkingId: String = PARKING
+    ) = ParkedResolution(
+        service = "$context-service",
+        context = context,
+        subscription = SAGA,
+        aggregate = EntryAggregate(context, "payment", Caller.DEFAULT_TENANT, id),
+        parkingId = parkingId,
+        outcome = outcome,
+        resolvedAt = FAILED_AT + HOUR,
     )
 
     /** The snapshot of entry [id], or null while ops has none. */
@@ -130,6 +148,7 @@ abstract class OpsContract {
         detail["service"].asString().assert().isEqualTo("$context-service")
         detail["subscription"].asString().assert().isEqualTo(SAGA)
         detail["aggregate"]["id"].asString().assert().isEqualTo("p-1")
+        detail["parkingId"].asString().assert().isEqualTo(PARKING)
         detail["reason"].asString().assert().contains("unreachable")
         detail["retrySpec"]["maxRetries"].asInt().assert().isEqualTo(3)
         // A viewer reads the entries too. A caller of another tenant holding an ops role, a platform role, reads none
@@ -159,29 +178,64 @@ abstract class OpsContract {
                 RetryParked.of(
                     SAGA,
                     EntryAggregate(context, "payment", Caller.DEFAULT_TENANT, "p-1").toRef(),
-                    FAILED_AT
+                    PARKING
                 ),
             )
 
         // The owning service retried it and publishes that it is resolved.
-        ops.resolve(
-            ParkedResolution(
-                "$context-service",
-                context,
-                SAGA,
-                EntryAggregate(context, "payment", Caller.DEFAULT_TENANT, "p-1"),
-                FAILED_AT,
-                ParkedResolution.RETRIED,
-                FAILED_AT + HOUR,
-            ),
-        )
+        ops.resolve(resolution(context, "p-1", ParkedResolution.RETRIED))
         eventually("$id resolved") { state(id)!!["status"].asString() == ParkedStatus.RESOLVED }
         state(id)!!["outcome"].asString().assert().isEqualTo(ParkedResolution.RETRIED)
         query(and(eq("state.context", context), eq("state.status", ParkedStatus.RESOLVED))).assertOk().ids.assert()
             .containsExactly(id)
         // Nothing is parked to act on any more.
-        ops.post("/ops/parked/$id/skip", """{"failedAt":$FAILED_AT}""", Who.OPERATOR)
-            .assertProblem(CONFLICT, ParkedRejections.RESOLVED)
+        ops.post("/ops/parked/$id/skip", NAMED, Who.OPERATOR).assertProblem(CONFLICT, ParkedRejections.RESOLVED)
+    }
+
+    @Test
+    fun `an action on a parking resolved and parked again in the same millisecond should be stale, sending nothing`() {
+        val context = context()
+        val id = ops.publish(entry(context, "p-1"))
+        eventually("$id recorded") { state(id) != null }
+        ops.resolve(resolution(context, "p-1", ParkedResolution.RETRIED))
+        eventually("$id resolved") { state(id)!!["status"].asString() == ParkedStatus.RESOLVED }
+        // The aggregate parks again, at the same time to the millisecond: the entry holds another parking.
+        ops.publish(entry(context, "p-1", parkingId = "park-2"))
+        eventually("$id parked again") { state(id)!!["parkingId"].asString() == "park-2" }
+        state(id)!!["failedAt"].asLong().assert().isEqualTo(FAILED_AT)
+
+        ACTIONS.forEach { (action, members) ->
+            ops.post("/ops/parked/$id/$action", "{$members\"parkingId\":\"$PARKING\"}", Who.OPERATOR)
+                .assertProblem(CONFLICT, ParkedRejections.STALE)
+        }
+        state(id)!!["requested"]?.takeUnless { it.isNull }.assert().isNull()
+        // Then a skip that names it: the one command the owning context receives is that skip, of that parking.
+        ops.post("/ops/parked/$id/skip", """{"parkingId":"park-2"}""", Who.OPERATOR).assertOk()
+        eventually("the skip sent to $context") { ops.ledgerCommands(context).isNotEmpty() }
+        val skip = ops.ledgerCommands(context).single()
+        skip.type.assert().isEqualTo(Ledger.SKIP_PARKED)
+        WowJson.mapper.treeToValue(skip.body, SkipParked::class.java).parkingId.assert().isEqualTo("park-2")
+    }
+
+    @Test
+    fun `an action that names a failure time or a blank parking should be refused, recording and sending nothing`() {
+        val context = context()
+        val id = ops.publish(entry(context, "p-1"))
+        eventually("$id recorded") { state(id) != null }
+
+        ACTIONS.forEach { (action, members) ->
+            // The time a parking was named by before: no member of an action any more.
+            ops.post("/ops/parked/$id/$action", "{$members\"failedAt\":$FAILED_AT}", Who.OPERATOR)
+                .assertProblem(BAD_REQUEST, FrameworkCodes.COMMAND_MALFORMED)
+            listOf("", "  ").forEach { blank ->
+                ops.post("/ops/parked/$id/$action", "{$members\"parkingId\":\"$blank\"}", Who.OPERATOR)
+                    .assertProblem(BAD_REQUEST, FrameworkCodes.COMMAND_INVALID)
+                    .json["violations"].values().map { it["path"].asString() }
+                    .assert().describedAs(action).containsExactly("parkingId")
+            }
+        }
+        state(id)!!["requested"]?.takeUnless { it.isNull }.assert().isNull()
+        ops.ledgerCommands(context).assert().isEmpty()
     }
 
     @Test
@@ -204,9 +258,39 @@ abstract class OpsContract {
         refused["refusalReason"].asString().assert().isEqualTo("Taken from the ops context's saga alone.")
         refused["requested"]?.takeUnless { it.isNull }.assert().isNull()
         // The operator may ask again, which clears the refusal.
-        ops.post("/ops/parked/$id/skip", """{"failedAt":$FAILED_AT}""", Who.OPERATOR).assertOk()
+        ops.post("/ops/parked/$id/skip", NAMED, Who.OPERATOR).assertOk()
         state(id)!!["refusedAction"]?.takeUnless { it.isNull }.assert().isNull()
     }
+
+    @Test
+    fun `the refusal of an earlier request that comes late should leave the later one alike pending`() {
+        val context = context()
+        val id = ops.publish(entry(context, "p-1"))
+        eventually("$id recorded") { state(id) != null }
+
+        // Two requests of the same action on the same parking, which the owning service refuses in the other order.
+        repeat(2) { ops.post("/ops/parked/$id/retry", NAMED, Who.OPERATOR).assertOk() }
+        eventually("both retries sent to $context") { ops.ledgerCommands(context).size == 2 }
+        val (first, second) = ops.ledgerCommands(context).sortedBy { it.replyTo!!.version }
+        ops.refuse(first, FrameworkCodes.LEDGER_STALE, "The first.")
+        eventually("the first refusal in the history") { eventsOf(id).count { it == ACTION_REFUSED } == 1 }
+        state(id)!!.let {
+            it["requested"].asString().assert().isEqualTo(ParkedState.RETRY)
+            it["refusedAction"]?.takeUnless { action -> action.isNull }.assert().isNull()
+        }
+
+        ops.refuse(second, FrameworkCodes.LEDGER_STALE, "The second.")
+        eventually("the second refusal shown") { state(id)!!["refusalReason"]?.asString() == "The second." }
+        state(id)!!["requested"]?.takeUnless { it.isNull }.assert().isNull()
+        eventsOf(id).count { it == ACTION_REFUSED }.assert().isEqualTo(2)
+    }
+
+    /** The names of the events of entry [id], oldest first, each commit's one. */
+    private fun eventsOf(id: String): List<String> = ops.post(
+        "/ops/parked/events/query",
+        """{"kind":"list","filter":${eq("aggregateId", id)}}""",
+        Who.OPERATOR,
+    ).assertOk().json["list"].values().map { stream -> stream["events"].values().single()["name"].asString() }
 
     @Test
     fun `skip, mark-recoverable and apply-retry-spec should go back as the ledger's commands of the same name`() {
@@ -221,7 +305,7 @@ abstract class OpsContract {
             """{"maxRetries":5,"initialBackoff":"1m"}""",
             Who.OPERATOR
         ).assertOk()
-        ops.post("/ops/parked/$id/skip", """{"reason":"Refunded by hand.","failedAt":$FAILED_AT}""", Who.OPERATOR)
+        ops.post("/ops/parked/$id/skip", """{"reason":"Refunded by hand.","parkingId":"$PARKING"}""", Who.OPERATOR)
             .assertOk()
         eventually("three commands sent to $context") { ops.ledgerCommands(context).size == 3 }
         val sent = ops.ledgerCommands(context).associateBy { it.type }
@@ -231,20 +315,20 @@ abstract class OpsContract {
             MarkParkedRecoverable::class.java,
         )
             .assert()
-            .isEqualTo(MarkParkedRecoverable.of(SAGA, aggregate.toRef(), Recoverable.UNRECOVERABLE, FAILED_AT))
+            .isEqualTo(MarkParkedRecoverable.of(SAGA, aggregate.toRef(), PARKING, Recoverable.UNRECOVERABLE))
         WowJson.mapper.treeToValue(sent.getValue(Ledger.APPLY_PARKED_RETRY_SPEC).body, ApplyParkedRetrySpec::class.java)
             .assert()
             .isEqualTo(
                 ApplyParkedRetrySpec.of(
                     SAGA,
                     aggregate.toRef(),
+                    PARKING,
                     maxRetries = 5,
                     initialBackoff = "1m",
-                    failedAt = FAILED_AT,
                 ),
             )
         WowJson.mapper.treeToValue(sent.getValue(Ledger.SKIP_PARKED).body, SkipParked::class.java)
-            .assert().isEqualTo(SkipParked.of(SAGA, aggregate.toRef(), FAILED_AT))
+            .assert().isEqualTo(SkipParked.of(SAGA, aggregate.toRef(), PARKING))
 
         // An invalid argument is the entry's rejection, and sends nothing.
         ops.post("/ops/parked/$id/mark-recoverable", """{"recoverable":"maybe"}""", Who.OPERATOR)
@@ -269,7 +353,7 @@ abstract class OpsContract {
             .assertProblem(BAD_REQUEST, FrameworkCodes.COMMAND_MALFORMED)
         state(id)!!["requested"]?.takeUnless { it.isNull }.assert().isNull()
         // Then a skip that names it: the one command the owning context receives is that skip.
-        ops.post("/ops/parked/$id/skip", """{"failedAt":$FAILED_AT}""", Who.OPERATOR).assertOk()
+        ops.post("/ops/parked/$id/skip", NAMED, Who.OPERATOR).assertOk()
         eventually("the skip sent to $context") { ops.ledgerCommands(context).isNotEmpty() }
         ops.ledgerCommands(context).map { it.type }.assert().containsExactly(Ledger.SKIP_PARKED)
     }
@@ -288,11 +372,10 @@ abstract class OpsContract {
         )
         eventually("$id recorded") { state(id) != null }
 
-        ops.post("/ops/parked/$id/retry", """{"failedAt":$FAILED_AT}""", Who.OPERATOR)
-            .assertProblem(CONFLICT, ParkedRejections.SKIP_ONLY)
+        ops.post("/ops/parked/$id/retry", NAMED, Who.OPERATOR).assertProblem(CONFLICT, ParkedRejections.SKIP_ONLY)
         state(id)!!["requested"]?.takeUnless { it.isNull }.assert().isNull()
 
-        ops.post("/ops/parked/$id/skip", """{"failedAt":$FAILED_AT}""", Who.OPERATOR).assertOk()
+        ops.post("/ops/parked/$id/skip", NAMED, Who.OPERATOR).assertOk()
         eventually("the skip sent to $context") { ops.ledgerCommands(context).isNotEmpty() }
         ops.ledgerCommands(context).map { it.type }.assert().containsExactly(Ledger.SKIP_PARKED)
     }
@@ -331,12 +414,7 @@ abstract class OpsContract {
 
         // The history: the entry's own event streams, oldest first.
         ops.post("/ops/parked/$first/retry", """{"reason":"The gateway is back."}""", Who.OPERATOR).assertOk()
-        val history = ops.post(
-            "/ops/parked/events/query",
-            """{"kind":"list","filter":${eq("aggregateId", first)}}""",
-            Who.OPERATOR,
-        ).assertOk().json["list"].values().map { stream -> stream["events"].values().single()["name"].asString() }
-        history.assert().containsExactly("ops.parked.ParkedRecorded", "ops.parked.RetryRequested")
+        eventsOf(first).assert().containsExactly("ops.parked.ParkedRecorded", "ops.parked.RetryRequested")
     }
 
     @Test
@@ -349,17 +427,8 @@ abstract class OpsContract {
         query(eq("state.context", context), Who.NOBODY).assertProblem(UNAUTHORIZED, "wow.auth.unauthenticated")
         ops.post("/ops/parked/$id/retry", "{}", Who.NOBODY).assertProblem(UNAUTHORIZED, "wow.auth.unauthenticated")
         ops.post("/ops/parked/$id/retry", "{}", Who.VIEWER).assertProblem(FORBIDDEN, "wow.auth.forbidden")
-        ops.post("/ops/parked/$id/skip", """{"failedAt":$FAILED_AT}""", Who.VIEWER)
-            .assertProblem(FORBIDDEN, "wow.auth.forbidden")
-        val resolution = ParkedResolution(
-            "$context-service",
-            context,
-            SAGA,
-            EntryAggregate(context, "payment", Caller.DEFAULT_TENANT, "p-1"),
-            FAILED_AT,
-            ParkedResolution.RESOLVED,
-            FAILED_AT + 1,
-        )
+        ops.post("/ops/parked/$id/skip", NAMED, Who.VIEWER).assertProblem(FORBIDDEN, "wow.auth.forbidden")
+        val resolution = resolution(context, "p-1", ParkedResolution.RESOLVED)
         val forged = WowJson.mapper.writeValueAsString(RecordResolved(resolution))
         // The records are internal commands (X-63): the public port serves none of their routes, as an unknown path.
         listOf(
@@ -419,6 +488,19 @@ abstract class OpsContract {
         const val QUERY = "/ops/parked/snapshot/query"
         const val SAGA = "PaymentGatewaySaga.onPaymentRequested"
         const val FAILED_AT = 1_760_000_000_000L
+
+        /** The parking of an entry a test does not park again, and the body of an action that names it. */
+        const val PARKING = "park-1"
+        const val NAMED = """{"parkingId":"$PARKING"}"""
+
+        /** Each action on an entry, with the members its body holds besides the parking. */
+        private val ACTIONS = mapOf(
+            "retry" to "",
+            "skip" to "",
+            "mark-recoverable" to "\"recoverable\":\"unrecoverable\",",
+            "apply-retry-spec" to "\"maxRetries\":1,",
+        )
+        private const val ACTION_REFUSED = "ops.parked.ActionRefused"
         const val HOUR = 3_600_000L
         const val BAD_REQUEST = 400
         const val UNPROCESSABLE = 422

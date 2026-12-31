@@ -211,8 +211,8 @@ class CrossContextParkedRetryTest : CommandIntakeFixtures() {
             notices.filter { it.kind == ParkedNotice.Kind.EXHAUSTED }.assert().hasSize(1)
 
             // An operator can skip the parked entry on the deriving subscription.
-            val failedAt = ledger.parked(SAGA_SUBSCRIPTION, order)!!.failedAt
-            sales.parked.skip(SAGA_SUBSCRIPTION, order, failedAt).assert().isEqualTo(ParkedOps.Outcome.RESOLVED)
+            val parkingId = ledger.parked(SAGA_SUBSCRIPTION, order)!!.parkingId
+            sales.parked.skip(SAGA_SUBSCRIPTION, order, parkingId).assert().isEqualTo(ParkedOps.Outcome.RESOLVED)
             (ledger.parked(SAGA_SUBSCRIPTION, order) != null).assert().isFalse()
         }
 
@@ -383,9 +383,9 @@ class CrossContextParkedRetryTest : CommandIntakeFixtures() {
             notices.filter { it.kind == ParkedNotice.Kind.EXHAUSTED }.assert().isEmpty()
 
             // An operator can skip both entries via ParkedOps.
-            sales.parked.skip(RECEIPTS_SUBSCRIPTION, compOrder, compView.entry.failedAt)
+            sales.parked.skip(RECEIPTS_SUBSCRIPTION, compOrder, compView.entry.parkingId)
                 .assert().isEqualTo(ParkedOps.Outcome.RESOLVED)
-            sales.parked.skip(RECEIPTS_SUBSCRIPTION, goneOrder, goneView.entry.failedAt)
+            sales.parked.skip(RECEIPTS_SUBSCRIPTION, goneOrder, goneView.entry.parkingId)
                 .assert().isEqualTo(ParkedOps.Outcome.RESOLVED)
             (ledger.parked(RECEIPTS_SUBSCRIPTION, compOrder) != null).assert().isFalse()
             (ledger.parked(RECEIPTS_SUBSCRIPTION, goneOrder) != null).assert().isFalse()

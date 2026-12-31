@@ -139,6 +139,7 @@ class OpsServerTest {
                     context = "shop",
                     subscription = "OrderProjection",
                     aggregate = EntryAggregate("shop", "order", "t1", "order-1"),
+                    parkingId = OpsContract.PARKING,
                     fromVersion = 1,
                     reason = "java.io.IOException: downstream timeout",
                     failedAt = 1_700_000_000_000L,

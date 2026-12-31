@@ -374,7 +374,7 @@ class InvisibilityResponseParityTest {
             RouteCheck("POST ops parked/skip", 404) { n ->
                 n.opsPost(
                     "${OpsPaths.PARKED}/${OpsPaths.SKIP}",
-                    """{"subscription":"$CONTEXT.sub","context":"$CONTEXT","aggregate":"cart","tenantId":"$TENANT","id":"$targetId","failedAt":1}""",
+                    """{"subscription":"$CONTEXT.sub","context":"$CONTEXT","aggregate":"cart","tenantId":"$TENANT","id":"$targetId","parkingId":"park-1"}""",
                     caller,
                     headers,
                 )

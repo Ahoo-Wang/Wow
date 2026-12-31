@@ -67,7 +67,7 @@ import kotlin.time.Duration.Companion.seconds
 
 /**
  * An operator's route does what its request asks, or nothing (#10441, #10442). Dropped, a misspelt filter ran a job for
- * every aggregate, a misspelt `failedAt` skipped the check that an entry is still the parking the operator saw, and a
+ * every aggregate, a misspelt `parkingId` skipped the check that an entry is still the parking the operator saw, and a
  * tenant named in `Wow-Scope` ran the job for every tenant. The caller is an operator who may act across scopes, whom
  * the authorizer allows everything.
  */
@@ -87,15 +87,20 @@ class OperatorRequestsTest {
             "Now" to "\"2026-10-20T06:00:00Z\"",
         ),
         Row(LIST, """"limit":10""", "subscripton" to "\"$KEY\""),
-        Row("${OpsPaths.PARKED}/${OpsPaths.ENTRY}", ENTRY, "failedAt" to "$FAILED_AT"),
+        Row("${OpsPaths.PARKED}/${OpsPaths.ENTRY}", ENTRY, "parkingId" to "\"$PARKING_ID\""),
         Row(
             "${OpsPaths.PARKED}/${OpsPaths.MARK_RECOVERABLE}",
             """$ENTRY,"recoverable":"unrecoverable"""",
-            "failed_at" to "1",
+            "parking_id" to "\"$PARKING_ID\"",
         ),
         Row("${OpsPaths.PARKED}/${OpsPaths.APPLY_RETRY_SPEC}", ENTRY, "maxRetry" to "0"),
-        Row("${OpsPaths.PARKED}/${OpsPaths.RETRY}", ENTRY, "failedat" to "1"),
-        Row("${OpsPaths.PARKED}/${OpsPaths.SKIP}", """$ENTRY,"failedAt":$FAILED_AT""", "recoverable" to "\"unknown\""),
+        // The time a parking was named by before: no member of an action any more.
+        Row("${OpsPaths.PARKED}/${OpsPaths.RETRY}", ENTRY, "failedAt" to "$FAILED_AT"),
+        Row(
+            "${OpsPaths.PARKED}/${OpsPaths.SKIP}",
+            """$ENTRY,"parkingId":"$PARKING_ID"""",
+            "recoverable" to "\"unknown\"",
+        ),
         Row(DROP, """"aggregate":"shop.cart"""", "tenantId" to "\"$TENANT\""),
         Row(OpsPaths.SUBSCRIPTIONS, null),
     )
@@ -176,7 +181,8 @@ class OperatorRequestsTest {
                 delay(5)
             }
         }
-        ledger.replace(null, ParkedAggregate(SubscriptionId("shop", NAME), cart, 0, 1, "c-1 failed", FAILED_AT))
+        val id = SubscriptionId("shop", NAME)
+        ledger.replace(null, ParkedAggregate.of(id, cart, 0, 1, "c-1 failed", FAILED_AT, parkingId = PARKING_ID))
     }
 
     @AfterEach
@@ -253,6 +259,7 @@ class OperatorRequestsTest {
         const val NAME = "CartProjector.onAdded"
         const val KEY = "shop.$NAME"
         const val FAILED_AT = 1_700_000_000_000L
+        const val PARKING_ID = "park-1"
         const val LIST = "${OpsPaths.PARKED}/${OpsPaths.LIST}"
         const val DROP = "${OpsPaths.QUERY_INDEXES}/${OpsPaths.DROP_UNPLANNED}"
         const val RUN = """"context":"shop","job":"sweep","now":"2026-10-20T06:00:00Z""""

@@ -92,6 +92,9 @@ class TimerSkipStaleTest : TimerRunnerFixtures() {
 
     private suspend fun parkedAt(): Long? = ledger.parked(id, order("o-1"))?.failedAt
 
+    /** The parking the entry holds, as an operator names it. */
+    private suspend fun parkingId(): String = ledger.parked(id, order("o-1"))!!.parkingId
+
     @Test
     fun `a skip of a parking that a retry resolved, the timer parked again since, is stale and cancels nothing`(): Unit =
         runTimerTest {
@@ -101,11 +104,12 @@ class TimerSkipStaleTest : TimerRunnerFixtures() {
             runner.startPartition(0)
             awaitUntil { status("pay").status == TimerStatus.PARKED && parkedAt() != null }
             val f1 = parkedAt()!!
+            val p1 = parkingId()
 
             // The operator's skip of F1, held once `locate` has read the entry.
             armed.set(true)
             val ops = ParkedOps { listOf(ParkedOps.Scope.of(testGroup("group"), runner, 1)) }
-            val skipping = async(OperatorSkip()) { ops.skip(id, order("o-1"), f1) }
+            val skipping = async(OperatorSkip()) { ops.skip(id, order("o-1"), p1) }
             withTimeout(10.seconds) { readHeld.await() }
 
             // Meanwhile a retry resolves F1, and the timer, sent again, fails again and parks its target at F2.
@@ -120,7 +124,7 @@ class TimerSkipStaleTest : TimerRunnerFixtures() {
             // The parking at F2 stands: the timer is still parked, its entry still there, for the operator to read.
             status("pay").status.assert().isEqualTo(TimerStatus.PARKED)
             parkedAt().assert().isEqualTo(f2)
-            ops.skip(id, order("o-1"), f2).assert().isEqualTo(ParkedOps.Outcome.RESOLVED)
+            ops.skip(id, order("o-1"), parkingId()).assert().isEqualTo(ParkedOps.Outcome.RESOLVED)
             status("pay").outcome.assert().isEqualTo(TimerOutcomes.SKIPPED)
         }
 
@@ -131,11 +135,11 @@ class TimerSkipStaleTest : TimerRunnerFixtures() {
         val runner = TimerRunner(SHOP, store, gated, firer, loop(maxAttempts = 1)).also { runners += it }
         runner.startPartition(0)
         awaitUntil { status("pay").status == TimerStatus.PARKED && parkedAt() != null }
-        val f1 = parkedAt()!!
+        val p1 = parkingId()
 
         armed.set(true)
         val ops = ParkedOps { listOf(ParkedOps.Scope.of(testGroup("group"), runner, 1)) }
-        val skipping = async(OperatorSkip()) { ops.skip(id, order("o-1"), f1) }
+        val skipping = async(OperatorSkip()) { ops.skip(id, order("o-1"), p1) }
         withTimeout(10.seconds) { readHeld.await() }
 
         // Meanwhile a retry resolves F1, and the timer, sent again, fires.
@@ -158,11 +162,12 @@ class TimerSkipStaleTest : TimerRunnerFixtures() {
         runner.startPartition(0)
         awaitUntil { status("pay").status == TimerStatus.PARKED && parkedAt() != null }
         val f1 = parkedAt()!!
+        val p1 = parkingId()
 
         // Hold the skip AFTER TimerRunner.skip already passed its ledger.parked check, right before store.settle!
         armSettle.set(true)
         val ops = ParkedOps { listOf(ParkedOps.Scope.of(testGroup("group"), runner, 1)) }
-        val skipping = async(OperatorSkip()) { ops.skip(id, order("o-1"), f1) }
+        val skipping = async(OperatorSkip()) { ops.skip(id, order("o-1"), p1) }
         withTimeout(10.seconds) { settleHeld.await() }
 
         // Meanwhile retry resolves F1, and the timer fails again and parks at F2.
@@ -249,10 +254,11 @@ class TimerSkipStaleTest : TimerRunnerFixtures() {
             runner.startPartition(0)
             awaitUntil { status("pay").status == TimerStatus.PARKED && parkedAt() != null }
             val f1 = parkedAt()!!
+            val p1 = parkingId()
 
             armed.set(true)
             val ops = ParkedOps { listOf(ParkedOps.Scope.of(testGroup("group"), runner, 1)) }
-            val retrying = async(OperatorSkip()) { ops.retry(id, order("o-1"), f1) }
+            val retrying = async(OperatorSkip()) { ops.retry(id, order("o-1"), p1) }
             withTimeout(10.seconds) { readHeld.await() }
 
             clock.advance(1.seconds)
@@ -267,9 +273,10 @@ class TimerSkipStaleTest : TimerRunnerFixtures() {
 
             // Retrying with F2 resolves it; a subsequent fenced retry of F2 finds NOT_PARKED.
             answers.remove("pay")
-            ops.retry(id, order("o-1"), f2).assert().isEqualTo(ParkedOps.Outcome.RESOLVED)
+            val p2 = parkingId()
+            ops.retry(id, order("o-1"), p2).assert().isEqualTo(ParkedOps.Outcome.RESOLVED)
             awaitUntil { status("pay").status == TimerStatus.FIRED }
-            ops.retry(id, order("o-1"), f2).assert().isEqualTo(ParkedOps.Outcome.NOT_PARKED)
+            ops.retry(id, order("o-1"), p2).assert().isEqualTo(ParkedOps.Outcome.NOT_PARKED)
         }
 
     @Test
@@ -280,11 +287,11 @@ class TimerSkipStaleTest : TimerRunnerFixtures() {
             val runner = TimerRunner(SHOP, store, gated, firer, loop(maxAttempts = 1)).also { runners += it }
             runner.startPartition(0)
             awaitUntil { status("pay").status == TimerStatus.PARKED && parkedAt() != null }
-            val f1 = parkedAt()!!
+            val p1 = parkingId()
 
             armed.set(true)
             val ops = ParkedOps { listOf(ParkedOps.Scope.of(testGroup("group"), runner, 1)) }
-            val retrying = async(OperatorSkip()) { ops.retry(id, order("o-1"), f1) }
+            val retrying = async(OperatorSkip()) { ops.retry(id, order("o-1"), p1) }
             withTimeout(10.seconds) { readHeld.await() }
 
             answers.remove("pay")

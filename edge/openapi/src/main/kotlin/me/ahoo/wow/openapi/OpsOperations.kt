@@ -147,7 +147,7 @@ internal class OpsOperations(private val errors: ErrorResponses) {
                 responses = ok(
                     objectSchema(
                         properties = mapOf(
-                            "entries" to array(type("object")),
+                            "entries" to array(parkedEntrySchema()),
                             "next" to nullable(type("string")),
                         ),
                         required = listOf("entries"),
@@ -163,7 +163,7 @@ internal class OpsOperations(private val errors: ErrorResponses) {
                 operationId = "wow.ops.parked.entry",
                 summary = "Inspect a single parked entry.",
                 requestBody = requiredBody(parkedKeySchema()),
-                responses = ok(type("object")) + parkedEntryErrors,
+                responses = ok(parkedEntrySchema()) + parkedEntryErrors,
             ),
             false,
         )
@@ -183,7 +183,7 @@ internal class OpsOperations(private val errors: ErrorResponses) {
             ops(
                 operationId = "wow.ops.parked.retry",
                 summary = "Retry a parked entry.",
-                requestBody = requiredBody(parkedKeySchema(extra = mapOf("failedAt" to epochMillisSchema()))),
+                requestBody = requiredBody(parkedKeySchema(extra = mapOf("parkingId" to parkingIdSchema()))),
                 responses = actionResponses,
             ),
             false,
@@ -196,8 +196,8 @@ internal class OpsOperations(private val errors: ErrorResponses) {
                 summary = "Skip a parked entry.",
                 requestBody = requiredBody(
                     parkedKeySchema(
-                        extra = mapOf("failedAt" to epochMillisSchema()),
-                        extraRequired = listOf("failedAt")
+                        extra = mapOf("parkingId" to parkingIdSchema()),
+                        extraRequired = listOf("parkingId")
                     ),
                 ),
                 responses = actionResponses,
@@ -219,20 +219,13 @@ internal class OpsOperations(private val errors: ErrorResponses) {
                 requestBody = requiredBody(
                     parkedKeySchema(
                         extra = mapOf(
-                            "failedAt" to epochMillisSchema(),
-                            "recoverable" to obj(
-                                "type" to "string",
-                                "enum" to listOf(
-                                    Recoverable.RECOVERABLE,
-                                    Recoverable.UNRECOVERABLE,
-                                    Recoverable.UNKNOWN,
-                                ).map(WireNames::of),
-                            ),
+                            "parkingId" to parkingIdSchema(),
+                            "recoverable" to recoverableSchema(),
                         ),
                         extraRequired = listOf("recoverable"),
                     ),
                 ),
-                responses = ok(type("object")) + parkedActionErrors,
+                responses = ok(changedEntrySchema()) + parkedActionErrors,
             ),
             false,
         )
@@ -245,14 +238,14 @@ internal class OpsOperations(private val errors: ErrorResponses) {
                 requestBody = requiredBody(
                     parkedKeySchema(
                         extra = mapOf(
-                            "failedAt" to epochMillisSchema(),
+                            "parkingId" to parkingIdSchema(),
                             "maxRetries" to obj("type" to "integer", "minimum" to 0),
                             "initialBackoff" to stringSchema("Duration string (e.g. 1m, PT1M)."),
                             "claimTtl" to stringSchema("Duration string (e.g. 2m, PT2M)."),
                         ),
                     ),
                 ),
-                responses = ok(type("object")) + parkedActionErrors,
+                responses = ok(changedEntrySchema()) + parkedActionErrors,
             ),
             false,
         )
@@ -394,9 +387,52 @@ internal class OpsOperations(private val errors: ErrorResponses) {
         properties = mapOf(
             // No shared wire enum in :api/:manifest (owned by :http's parked ops response).
             "outcome" to obj("type" to "string", "enum" to listOf("resolved", "parked", "requested")),
-            "entry" to type("object"),
+            "entry" to parkedEntrySchema(),
         ),
         required = listOf("outcome"),
+    )
+
+    /** A parked entry as the routes write it to a caller that may read it (`viewOf` of :http). */
+    private fun parkedEntrySchema(): Map<String, Any?> = objectSchema(parkedEntryProperties(), PARKED_ENTRY_REQUIRED)
+
+    /**
+     * What a change of an entry answers: the entry as it left it, or, to a caller that may not read it, what the request
+     * named of it alone, its subscription and its aggregate.
+     */
+    private fun changedEntrySchema(): Map<String, Any?> =
+        objectSchema(parkedEntryProperties(), listOf("subscription", "aggregate"))
+
+    private fun parkedEntryProperties(): Map<String, Map<String, Any?>> = mapOf(
+        "subscription" to stringSchema("Subscription key (<context>.<name>)."),
+        "service" to stringSchema("Service of the subscription's checkpoint group."),
+        "group" to stringSchema("Checkpoint group the subscription runs in, by its name within the service."),
+        "incarnation" to stringSchema("Incarnation of the topic the subscription reads; absent when it reads none."),
+        "aggregate" to aggregateRefSchema(),
+        "parkingId" to parkingIdSchema(),
+        "fromVersion" to type("integer"),
+        "fromPosition" to nullable(obj("type" to "integer", "format" to "int64")),
+        "reason" to stringSchema("Why the aggregate parked."),
+        "failedAt" to epochMillisSchema("Epoch milliseconds of the parked failure."),
+        "retries" to type("integer"),
+        "lastRetryAt" to nullable(epochMillisSchema("Epoch milliseconds the last automatic retry started at.")),
+        "retrySpec" to objectSchema(
+            properties = mapOf(
+                "maxRetries" to type("integer"),
+                "initialBackoff" to stringSchema("Duration in ISO 8601 (e.g. PT1M)."),
+                "claimTtl" to stringSchema("Duration in ISO 8601 (e.g. PT2M)."),
+                "applied" to type("boolean"),
+            ),
+            required = listOf("maxRetries", "initialBackoff", "claimTtl", "applied"),
+        ),
+        "recoverable" to recoverableSchema(),
+        "request" to nullable(stringSchema("Operator's request that waits for the partition's owner: retry or skip.")),
+        "status" to stringSchema("Whether it is retried automatically: scheduled, exhausted or unrecoverable."),
+        "nextRetryAt" to nullable(epochMillisSchema("Epoch milliseconds the next automatic retry is due at.")),
+    )
+
+    private fun recoverableSchema(): Map<String, Any?> = obj(
+        "type" to "string",
+        "enum" to listOf(Recoverable.RECOVERABLE, Recoverable.UNRECOVERABLE, Recoverable.UNKNOWN).map(WireNames::of),
     )
 
     private fun subscriptionsResponseSchema(): Map<String, Any?> = objectSchema(
@@ -420,10 +456,34 @@ internal class OpsOperations(private val errors: ErrorResponses) {
     private fun stringSchema(description: String): Map<String, Any?> =
         obj("type" to "string", "description" to description)
 
-    private fun epochMillisSchema(): Map<String, Any?> =
-        obj("type" to "integer", "format" to "int64", "description" to "Epoch milliseconds of the parked failure.")
+    private fun epochMillisSchema(description: String): Map<String, Any?> =
+        obj("type" to "integer", "format" to "int64", "description" to description)
+
+    /** The id of one parking of an entry: a string that is not blank. */
+    private fun parkingIdSchema(): Map<String, Any?> = obj(
+        "type" to "string",
+        "minLength" to 1,
+        "pattern" to "\\S",
+        "description" to "Id of one parking of the entry, never blank: resolved and parked again, the entry has another.",
+    )
 
     private companion object {
         const val GET = "GET"
+
+        /** The members every parked entry has, to a caller that may read it. */
+        val PARKED_ENTRY_REQUIRED = listOf(
+            "subscription",
+            "service",
+            "group",
+            "aggregate",
+            "parkingId",
+            "fromVersion",
+            "reason",
+            "failedAt",
+            "retries",
+            "retrySpec",
+            "recoverable",
+            "status",
+        )
     }
 }

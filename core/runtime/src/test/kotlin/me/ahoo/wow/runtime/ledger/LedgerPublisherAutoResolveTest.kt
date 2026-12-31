@@ -99,11 +99,12 @@ class LedgerPublisherAutoResolveTest {
             told.start(setOf(0, 1))
             try {
                 eventually { ledger.list(ID).size == 2 }
+                val parkingId = ledger.parked(ID, cart("x1"))!!.parkingId
                 broken.set(false)
                 publisher.acting(ID, cart("x1")) {
                     told.retry(NAME, cart("x1")).assert().isEqualTo(RetryOutcome.RESOLVED)
                     sent.assert().isEmpty()
-                    publisher.resolved(ID, cart("x1"), LedgerResolution.RETRIED)
+                    publisher.resolved(ID, cart("x1"), LedgerResolution.RETRIED, parkingId, answering = "c-1")
                 }
                 sent.single().record["outcome"].asString().assert().isEqualTo(LedgerResolution.RETRIED)
                 // Without an action on it, its resolution is published by the time the retry is answered.
@@ -269,6 +270,8 @@ class LedgerPublisherAutoResolveTest {
                 sent += wire
             },
             clock,
+            // Ops surely holds a parking once its first record is delivered.
+            confirm = Duration.ZERO,
         )
         appender.append("x1")
         told.start(setOf(0, 1))
@@ -282,13 +285,14 @@ class LedgerPublisherAutoResolveTest {
             isolated.scan()
             resolutions().map { it.record["aggregate"]["id"].asString() }.assert().containsExactly("x1")
 
-            // Stale parkingId resolution must neither send a stale resolution nor evict a newer parking from published.
+            // The resolution of another parking ends that one alone, which ops passes over, and evicts no newer one.
             val newer = ParkedAggregate.of(ID, cart("x2"), 0, 1, "new", 2_000L, parkingId = "park-2")
             isolated.parked(ParkedView(newer, spec, testGroup("group")))
             sent.clear()
             isolated.resolvedAutomatic(newer.copyWith(parkingId = "park-1"))
-            resolutions().assert().isEmpty()
+            resolutions().map { it.record["parkingId"].asString() }.assert().containsExactly("park-1")
             // Re-scanning an absent entry reconciles newer (park-2) because park-1 did not evict park-2 from published.
+            sent.clear()
             isolated.scan()
             resolutions().map { it.record["parkingId"].asString() }.assert().containsExactly("park-2")
         } finally {
@@ -297,7 +301,7 @@ class LedgerPublisherAutoResolveTest {
     }
 
     @Test
-    fun `a resolution that finds a scan running is published by that scan unless an action or a newer parking stands (#10656)`():
+    fun `a resolution that finds a scan running is published by that scan unless an action stands (#10656)`():
         Unit = runBlocking {
         appender.append("x1")
         runtime.start(setOf(0, 1))
@@ -311,7 +315,7 @@ class LedgerPublisherAutoResolveTest {
                 release.await()
             }
             sent += wire
-        }, clock)
+        }, clock, confirm = Duration.ZERO)
         val gone = ParkedAggregate.of(ID, cart("gone"), 0, 1, "broken", 1_000L, parkingId = "park-gone")
         val acted = ParkedAggregate.of(ID, cart("acted"), 0, 1, "broken", 1_000L, parkingId = "park-acted")
         val newer = ParkedAggregate.of(ID, cart("again"), 0, 1, "broken", 2_000L, parkingId = "park-2")
@@ -330,7 +334,7 @@ class LedgerPublisherAutoResolveTest {
                 scan.join()
             }
             resolutions().map { it.record["parkingId"].asString() }.assert()
-                .containsExactlyInAnyOrder("park-gone", "park-2")
+                .containsExactlyInAnyOrder("park-gone", "park-1", "park-2")
             sent.clear()
             stalling.scan()
             sent.assert().isEmpty()

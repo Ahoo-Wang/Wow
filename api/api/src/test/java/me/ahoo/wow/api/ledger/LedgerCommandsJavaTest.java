@@ -29,14 +29,15 @@ class LedgerCommandsJavaTest {
 
     @Test
     void buildsTheCommandsFromPlainFieldsOrARef() {
-        RetryParked retry = RetryParked.of("OrderSaga.onPlaced", "sales", "order", "tenant", "o-1");
-        assertThat(retry).isEqualTo(RetryParked.of("OrderSaga.onPlaced", ref));
+        RetryParked retry = RetryParked.of("OrderSaga.onPlaced", "sales", "order", "tenant", "o-1", "park-1");
+        assertThat(retry).isEqualTo(RetryParked.of("OrderSaga.onPlaced", ref, "park-1"));
         assertThat(retry.toRef()).isEqualTo(ref);
-        assertThat(SkipParked.of("s", ref, 1L).getAggregate()).isEqualTo("order");
-        assertThat(MarkParkedRecoverable.of("s", ref, Recoverable.RECOVERABLE).getRecoverable())
+        assertThat(retry.getParkingId()).isEqualTo("park-1");
+        assertThat(SkipParked.of("s", ref, "park-1").getAggregate()).isEqualTo("order");
+        assertThat(MarkParkedRecoverable.of("s", ref, "park-1", Recoverable.RECOVERABLE).getRecoverable())
             .isEqualTo(Recoverable.RECOVERABLE);
-        assertThat(ApplyParkedRetrySpec.of("s", ref).getInitialBackoff()).isNull();
-        assertThat(ApplyParkedRetrySpec.of("s", ref, 3).getMaxRetries()).isEqualTo(3);
+        assertThat(ApplyParkedRetrySpec.of("s", ref, "park-1").getInitialBackoff()).isNull();
+        assertThat(ApplyParkedRetrySpec.of("s", ref, "park-1", 3).getMaxRetries()).isEqualTo(3);
     }
 
     @Test

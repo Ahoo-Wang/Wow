@@ -39,6 +39,7 @@ import me.ahoo.wow.spi.ledger.ParkedRetrySpec
 import me.ahoo.wow.spi.ledger.token
 import me.ahoo.wow.spi.subscription.SubscriptionId
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.assertThrows
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.time.Duration.Companion.hours
 import kotlin.time.Duration.Companion.seconds
@@ -83,8 +84,8 @@ class ParkedOpsTest {
         failing.set(false)
         ops.retry(ID, cart("x1")).assert().isEqualTo(ParkedOps.Outcome.RESOLVED)
         ops.retry(ID, cart("x1")).assert().isEqualTo(ParkedOps.Outcome.NOT_PARKED)
-        val x2 = ledger.parked(ID, cart("x2"))!!.failedAt
-        ops.skip(ID, cart("x2"), x2 + 1).assert().isEqualTo(ParkedOps.Outcome.STALE)
+        val x2 = ledger.parked(ID, cart("x2"))!!.parkingId
+        ops.skip(ID, cart("x2"), "another").assert().isEqualTo(ParkedOps.Outcome.STALE)
         ops.skip(ID, cart("x2"), x2).assert().isEqualTo(ParkedOps.Outcome.RESOLVED)
         ops.skip(ID, cart("x2"), x2).assert().isEqualTo(ParkedOps.Outcome.NOT_PARKED)
         handled.assert().containsExactly("x1@1")
@@ -114,20 +115,33 @@ class ParkedOpsTest {
             ParkedAggregates(inner).repark(first.token, ParkedAggregate.of(ID, ref, 0, 1, "failed again", FIRST + 1))
         }
 
-        ops.skip(ID, ref, FIRST).assert().isEqualTo(ParkedOps.Outcome.STALE)
+        ops.skip(ID, ref, first.parkingId).assert().isEqualTo(ParkedOps.Outcome.STALE)
 
         inner.parked(ID, ref)!!.request.assert().isNull()
     }
 
     @Test
-    fun `an operator's change that applied nothing is told stale only when the entry is parked at another time`():
+    fun `an operator's change that applied nothing is told stale only when the entry holds another parking`():
         Unit = runBlocking {
         val ref = cart("x1")
-        ops.missed(ID, ref, FIRST).assert().isEqualTo(ParkedOps.Outcome.NOT_PARKED)
-        ParkedAggregates(ledger).park(ParkedAggregate.of(ID, ref, 0, 1, "broken", FIRST))
-        ops.missed(ID, ref, FIRST + 1).assert().isEqualTo(ParkedOps.Outcome.STALE)
-        ops.missed(ID, ref, FIRST).assert().isEqualTo(ParkedOps.Outcome.NOT_PARKED)
+        ops.missed(ID, ref, "park-1").assert().isEqualTo(ParkedOps.Outcome.NOT_PARKED)
+        ParkedAggregates(ledger).park(ParkedAggregate.of(ID, ref, 0, 1, "broken", FIRST, parkingId = "park-1"))
+        ops.missed(ID, ref, "park-2").assert().isEqualTo(ParkedOps.Outcome.STALE)
+        ops.missed(ID, ref, "park-1").assert().isEqualTo(ParkedOps.Outcome.NOT_PARKED)
         ops.missed(ID, ref, null).assert().isEqualTo(ParkedOps.Outcome.NOT_PARKED)
+    }
+
+    @Test
+    fun `an action that names a blank parking is refused before the ledger is read`(): Unit = runBlocking {
+        val unread = ParkedOps { error("No action on a blank parking reads the ledger.") }
+        val ref = cart("x1")
+        listOf("", "  ").forEach { blank ->
+            assertThrows<IllegalArgumentException> { unread.skip(ID, ref, blank) }
+            assertThrows<IllegalArgumentException> { unread.retry(ID, ref, blank) }
+            assertThrows<IllegalArgumentException> { unread.markRecoverable(ID, ref, Recoverable.UNKNOWN, blank) }
+            assertThrows<IllegalArgumentException> { unread.applyRetrySpec(ID, ref, null, blank) }
+            assertThrows<IllegalArgumentException> { unread.missed(ID, ref, blank) }
+        }
     }
 
     @Test
@@ -135,11 +149,11 @@ class ParkedOpsTest {
         park("x1")
         ops.retry(ID, cart("x1")).assert().isEqualTo(ParkedOps.Outcome.REQUESTED)
         ledger.parked(ID, cart("x1"))!!.request.assert().isEqualTo(LedgerRequest.RETRY)
-        ops.skip(ID, cart("x1"), ledger.parked(ID, cart("x1"))!!.failedAt).assert()
+        ops.skip(ID, cart("x1"), ledger.parked(ID, cart("x1"))!!.parkingId).assert()
             .isEqualTo(ParkedOps.Outcome.REQUESTED)
         ops.get(ID, cart("x1"))!!.entry.request.assert().isEqualTo(LedgerRequest.SKIP)
         ops.retry(ID, cart("absent")).assert().isEqualTo(ParkedOps.Outcome.NOT_PARKED)
-        ops.skip(ID, cart("absent"), 0).assert().isEqualTo(ParkedOps.Outcome.NOT_PARKED)
+        ops.skip(ID, cart("absent"), "park-1").assert().isEqualTo(ParkedOps.Outcome.NOT_PARKED)
     }
 
     @Test
@@ -220,7 +234,8 @@ class ParkedOpsTest {
         both.get(shopSnapshot, item)!!.entry.reason.assert().isEqualTo("in the shop's")
         both.get(stockSnapshot, item)!!.context.assert().isEqualTo("stock")
         both.list(stockSnapshot).entries.map { it.entry.reason }.assert().containsExactly("in the stock's")
-        both.skip(stockSnapshot, item, 0).assert().isEqualTo(ParkedOps.Outcome.REQUESTED)
+        both.skip(stockSnapshot, item, stock.parked(stockSnapshot, item)!!.parkingId).assert()
+            .isEqualTo(ParkedOps.Outcome.REQUESTED)
         stock.parked(stockSnapshot, item)!!.request.assert().isEqualTo(LedgerRequest.SKIP)
         shop.parked(shopSnapshot, item)!!.request.assert().isNull()
         both.get(SubscriptionId("other", "wow.snapshot"), item).assert().isNull()
@@ -325,8 +340,8 @@ class ParkedOpsTest {
         marked.entry.recoverable.assert().isEqualTo(Recoverable.UNRECOVERABLE)
         marked.entry.failedAt.assert().isEqualTo(FIRST + 1)
 
-        // 2) Same-ms repark advanced failedAt, so a stale fenced skip at FIRST is rejected.
-        ops.skip(ID, ref, FIRST).assert().isEqualTo(ParkedOps.Outcome.STALE)
+        // 2) The entry holds another parking now, so a stale skip naming the first one is refused.
+        ops.skip(ID, ref, first.parkingId).assert().isEqualTo(ParkedOps.Outcome.STALE)
 
         // 3) applyRetrySpec racing F2 -> F3 lands on F3.
         val customSpec = ParkedRetrySpec(maxRetries = 5)
@@ -348,6 +363,44 @@ class ParkedOpsTest {
         ops.markRecoverable(ID, ref, Recoverable.RECOVERABLE).assert().isNull()
         ops.retry(ID, ref).assert().isEqualTo(ParkedOps.Outcome.NOT_PARKED)
     }
+
+    @Test
+    fun `same-millisecond re-parking after resolve must refuse stale actions targeting the first parking`(): Unit =
+        runBlocking {
+            val ledger = InMemoryFailureLedger()
+            val runtime = SubscriptionRuntime(
+                testGroup("group"),
+                log,
+                InMemoryCheckpointStore(),
+                ledger,
+                listOf(subscription),
+                options,
+            )
+            val ops = ParkedOps { listOf(ParkedOps.Scope.of(runtime)) }
+            val ref = cart("same-ms")
+            val first = ParkedAggregate.of(ID, ref, 0, 1, "first", FIRST, parkingId = "park-a")
+            val second = ParkedAggregate.of(ID, ref, 0, 2, "second", FIRST, parkingId = "park-b")
+
+            // Park A, resolve A (simulating successful retry), then park B in the exact same millisecond.
+            ParkedAggregates(ledger).park(first)
+            ParkedAggregates(ledger).resolve(first.token)
+            ParkedAggregates(ledger).park(second)
+            val held = ledger.parked(ID, ref)!!
+            held.parkingId.assert().isEqualTo("park-b")
+            held.failedAt.assert().describedAs("the two parkings share their time").isEqualTo(first.failedAt)
+
+            // Every action targeting A must be refused as STALE and leave B untouched.
+            ops.skip(ID, ref, "park-a").assert().isEqualTo(ParkedOps.Outcome.STALE)
+            ops.retry(ID, ref, "park-a").assert().isEqualTo(ParkedOps.Outcome.STALE)
+            ops.markRecoverable(ID, ref, Recoverable.UNRECOVERABLE, "park-a").assert().isNull()
+            ops.applyRetrySpec(ID, ref, ParkedRetrySpec(maxRetries = 0), "park-a").assert().isNull()
+            ops.missed(ID, ref, "park-a").assert().isEqualTo(ParkedOps.Outcome.STALE)
+            ledger.parked(ID, ref).assert().isEqualTo(held)
+            // One targeting B is taken.
+            ops.markRecoverable(ID, ref, Recoverable.UNRECOVERABLE, "park-b")!!.entry.recoverable.assert()
+                .isEqualTo(Recoverable.UNRECOVERABLE)
+            ops.skip(ID, ref, "park-b").assert().isEqualTo(ParkedOps.Outcome.REQUESTED)
+        }
 
     @Test
     fun `unfenced ops return null or NOT_PARKED when continuous replacement exhausts retries`(): Unit = runBlocking {

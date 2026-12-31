@@ -277,7 +277,7 @@ internal abstract class DurableDerivingParkFixtures : CommandIntakeFixtures() {
     /** Skips what parks the order, as an operator does; returns what remains of the parking. */
     protected suspend fun ServiceNode.skipOrder(): ParkedAggregate {
         val parking = checkNotNull(ledger.parked(SAGA, order))
-        parked.skip(SAGA, order, parking.failedAt).assert().isEqualTo(ParkedOps.Outcome.RESOLVED)
+        parked.skip(SAGA, order, parking.parkingId).assert().isEqualTo(ParkedOps.Outcome.RESOLVED)
         return checkNotNull(row()).also { it.parked.assert().isFalse() }
     }
 

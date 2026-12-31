@@ -52,77 +52,82 @@ class ParkedOperationSagaTest {
         sagaSpec(handlers) {
             recorded()
             // The parking the operator acted on goes with it, for the owning service to refuse another.
-            whenEvent(RetryRequested(failedAt = 100), by = Retry::class) {
-                expectCommand(RetryParked.of(ParkedSpec.SUBSCRIPTION, ParkedSpec.AGGREGATE.toRef(), 100), to = target)
+            whenEvent(RetryRequested(parkingId = SEEN), by = Retry::class) {
+                expectCommand(RetryParked.of(ParkedSpec.SUBSCRIPTION, ParkedSpec.AGGREGATE.toRef(), SEEN), to = target)
                 expectDeterministic()
             }
-            whenEvent(SkipRequested("not needed", 100), by = Skip::class) {
-                expectCommand(SkipParked.of(ParkedSpec.SUBSCRIPTION, ParkedSpec.AGGREGATE.toRef(), 100), to = target)
+            whenEvent(SkipRequested("not needed", SEEN), by = Skip::class) {
+                expectCommand(SkipParked.of(ParkedSpec.SUBSCRIPTION, ParkedSpec.AGGREGATE.toRef(), SEEN), to = target)
             }
         }
 
     @Test
-    fun `a mark and a retry spec carry what the operator asked`() = sagaSpec(handlers) {
-        recorded()
-        whenEvent(MarkRecoverableRequested("recoverable", 100), by = MarkRecoverable::class) {
-            expectCommand(
-                MarkParkedRecoverable.of(
-                    ParkedSpec.SUBSCRIPTION,
-                    ParkedSpec.AGGREGATE.toRef(),
-                    Recoverable.RECOVERABLE,
-                    failedAt = 100,
-                ),
-                to = target
-            )
-        }
-        whenEvent(ApplyRetrySpecRequested(1, "PT1M", null, 100), by = ApplyRetrySpec::class) {
-            expectCommand(
-                ApplyParkedRetrySpec.of(ParkedSpec.SUBSCRIPTION, ParkedSpec.AGGREGATE.toRef(), 1, "PT1M", null, 100),
-                to = target,
-            )
-        }
-    }
-
-    @Test
-    fun `a mark and a retry spec carry the parking the operator acted on`() = sagaSpec(handlers) {
+    fun `a mark and a retry spec carry what the operator asked, on the parking they acted on`() = sagaSpec(handlers) {
         recorded()
         val ref = ParkedSpec.AGGREGATE.toRef()
-        whenEvent(MarkRecoverableRequested("unrecoverable", failedAt = 100), by = MarkRecoverable::class) {
+        whenEvent(MarkRecoverableRequested("recoverable", SEEN), by = MarkRecoverable::class) {
             expectCommand(
-                MarkParkedRecoverable.of(ParkedSpec.SUBSCRIPTION, ref, Recoverable.UNRECOVERABLE, failedAt = 100),
+                MarkParkedRecoverable.of(ParkedSpec.SUBSCRIPTION, ref, SEEN, Recoverable.RECOVERABLE),
                 to = target,
             )
         }
-        whenEvent(ApplyRetrySpecRequested(maxRetries = 2, failedAt = 100), by = ApplyRetrySpec::class) {
+        whenEvent(MarkRecoverableRequested("unrecoverable", SEEN), by = MarkRecoverable::class) {
             expectCommand(
-                ApplyParkedRetrySpec.of(ParkedSpec.SUBSCRIPTION, ref, maxRetries = 2, failedAt = 100),
+                MarkParkedRecoverable.of(ParkedSpec.SUBSCRIPTION, ref, SEEN, Recoverable.UNRECOVERABLE),
+                to = target,
+            )
+        }
+        whenEvent(ApplyRetrySpecRequested(1, "PT1M", null, SEEN), by = ApplyRetrySpec::class) {
+            expectCommand(
+                ApplyParkedRetrySpec.of(ParkedSpec.SUBSCRIPTION, ref, SEEN, 1, "PT1M", null),
+                to = target,
+            )
+        }
+        whenEvent(ApplyRetrySpecRequested(maxRetries = 5, parkingId = SEEN), by = ApplyRetrySpec::class) {
+            expectCommand(
+                ApplyParkedRetrySpec.of(ParkedSpec.SUBSCRIPTION, ref, SEEN, 5, null, null),
                 to = target,
             )
         }
     }
 
     @Test
-    fun `a command the owning service refuses is recorded on the entry (D226)`() = sagaSpec(handlers) {
-        val parked = recorded()
-        whenEvent(RetryRequested(failedAt = 100), by = Retry::class) {
-            val retry = commands.single()
-            whenRejected(
-                retry,
-                FrameworkCodes.AUTH_FORBIDDEN,
-                "Not from the ops saga.",
-                commandType = Ledger.RETRY_PARKED,
-            ) {
-                expectCommand(
-                    RecordActionRefused(Ledger.RETRY_PARKED, FrameworkCodes.AUTH_FORBIDDEN, "Not from the ops saga."),
-                    to = parked.ref,
-                )
+    fun `a command the owning service refuses is recorded on the entry, by the request it was derived from (D226)`() =
+        sagaSpec(handlers) {
+            val parked = recorded()
+            // The entry's history is one commit, so the first request is its second and the next its third: each refusal
+            // names its own, whichever comes back first.
+            listOf(2, 3).forEach { requestVersion ->
+                whenEvent(RetryRequested(parkingId = SEEN), by = Retry::class) {
+                    val retry = commands.single()
+                    whenRejected(
+                        retry,
+                        FrameworkCodes.AUTH_FORBIDDEN,
+                        "Not from the ops saga.",
+                        commandType = Ledger.RETRY_PARKED,
+                    ) {
+                        expectCommand(
+                            RecordActionRefused(
+                                requestVersion,
+                                Ledger.RETRY_PARKED,
+                                FrameworkCodes.AUTH_FORBIDDEN,
+                                "Not from the ops saga.",
+                            ),
+                            to = parked.ref,
+                        )
+                    }
+                }
             }
         }
-    }
 
     @Test
     fun `a record of the service sends nothing back`() = sagaSpec(handlers) {
         givenAggregate(parkedModel(), ParkedSpec.ID)
         whenEvent(ParkedRecorded(ParkedSpec.ENTRY), by = RecordParked::class) { expectNoCommand() }
+    }
+
+    private companion object {
+        /** The parking the operator saw and acted on, as the entry recorded it with the request. */
+        const val SEEN = "park-1"
     }
 }

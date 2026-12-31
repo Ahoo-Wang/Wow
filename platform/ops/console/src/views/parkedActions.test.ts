@@ -45,7 +45,7 @@ function row(key: string, status: string, recoverable = "unknown"): RecordRow {
     key,
     data: {
       aggregateId: key,
-      state: { status, recoverable, failedAt: "1760000000000" },
+      state: { status, recoverable, parkingId: `park-${key}` },
     },
   } as RecordRow;
 }
@@ -116,7 +116,7 @@ describe("the operator's actions", () => {
           status: "unrecoverable",
           recoverable: "unknown",
           skipOnly: true,
-          failedAt: "1760000000000",
+          parkingId: "park-1",
         },
       },
     } as RecordRow;
@@ -128,7 +128,7 @@ describe("the operator's actions", () => {
           status: "resolved",
           recoverable: "unknown",
           skipOnly: true,
-          failedAt: "1760000000000",
+          parkingId: "park-1",
         },
       },
     } as RecordRow;
@@ -160,27 +160,41 @@ describe("the operator's actions", () => {
     );
   });
 
-  it("skip only a parking the row shows, which the skip names", async () => {
-    const unnamed = {
-      key: "unnamed",
-      data: { aggregateId: "unnamed", state: { status: "exhausted" } },
-    } as RecordRow;
+  it("act only on a parking the row shows, which each of them names", async () => {
+    const holding = (key: string, parking: Record<string, unknown>) =>
+      ({
+        key,
+        data: { aggregateId: key, state: { status: "exhausted", ...parking } },
+      }) as RecordRow;
     const sent = commands();
-    const harness = actionHarness(parkedActions(sent, () => true), [...ROWS, unnamed]);
-    expect(harness.state("skip", "unnamed")).toMatchObject({
-      available: false,
-      reason: text("parkedActions.noParking"),
-    });
-    // The other actions act on the parking the entry holds.
-    expect(harness.state("retry", "unnamed").available).toBe(true);
-    expect(harness.bulk("skip", ["exhausted", "unnamed"]).able).toEqual([
-      "exhausted",
+    const harness = actionHarness(parkedActions(sent, () => true), [
+      ...ROWS,
+      // When it failed names no parking: two may share the millisecond.
+      holding("unnamed", { failedAt: "1760000000000" }),
+      holding("blank", { parkingId: "  " }),
     ]);
+    // None is sent without one: it would act on whichever parking the entry
+    // holds by then.
+    const input = { recoverable: "recoverable" };
+    for (const id of harness.ids) {
+      for (const key of ["unnamed", "blank"]) {
+        expect(harness.state(id, key)).toMatchObject({
+          available: false,
+          reason: text("parkedActions.noParking"),
+        });
+        await expect(harness.run(id, key, input)).rejects.toThrow();
+      }
+      expect(
+        harness.bulk(id, ["exhausted", "unnamed", "blank"], input).able,
+      ).toEqual(["exhausted"]);
+    }
+    for (const command of Object.values(sent))
+      expect(command).not.toHaveBeenCalled();
     await harness.run("skip", "exhausted", { reason: "by hand" });
     expect(sent.skip).toHaveBeenCalledWith(
       "exhausted",
       "by hand",
-      "1760000000000",
+      "park-exhausted",
     );
   });
 
@@ -235,7 +249,7 @@ describe("the operator's actions", () => {
             subscription,
             aggregate: { id: "order-42" },
             status,
-            failedAt: "1760000000000",
+            parkingId: "park-1",
           },
         },
       }) as RecordRow;
@@ -292,22 +306,60 @@ describe("the operator's actions", () => {
     expect(sent.retry).toHaveBeenCalledWith(
       "exhausted",
       "back",
-      "1760000000000",
+      "park-exhausted",
     );
     expect(sent.skip).toHaveBeenCalledWith(
       "exhausted",
       undefined,
-      "1760000000000",
+      "park-exhausted",
     );
     expect(sent.markRecoverable).toHaveBeenCalledWith(
       "exhausted",
       "unrecoverable",
-      "1760000000000",
+      "park-exhausted",
     );
     expect(sent.applyRetrySpec).toHaveBeenCalledWith(
       "exhausted",
       { maxRetries: 5, initialBackoff: "2m" },
-      "1760000000000",
+      "park-exhausted",
+    );
+  });
+
+  it("name the parking as the row shows it, never trimmed", async () => {
+    const sent = commands();
+    const harness = actionHarness(
+      parkedActions(sent, () => true),
+      [
+        {
+          key: "padded",
+          data: {
+            aggregateId: "padded",
+            state: {
+              status: "exhausted",
+              recoverable: "unknown",
+              parkingId: " park-1 ",
+            },
+          },
+        } as RecordRow,
+      ],
+    );
+    await harness.run("retry", "padded", {});
+    await harness.run("skip", "padded", {});
+    await harness.run("markRecoverable", "padded", {
+      recoverable: "unrecoverable",
+    });
+    await harness.run("applyRetrySpec", "padded", { maxRetries: 5 });
+    expect(sent.retry).toHaveBeenCalledWith("padded", undefined, " park-1 ");
+    expect(sent.skip).toHaveBeenCalledWith("padded", undefined, " park-1 ");
+    expect(sent.markRecoverable).toHaveBeenCalledWith(
+      "padded",
+      "unrecoverable",
+      " park-1 ",
+    );
+    expect(sent.applyRetrySpec).toHaveBeenCalledWith(
+      "padded",
+      { maxRetries: 5 },
+      " park-1 ",
     );
   });
 
@@ -439,7 +491,7 @@ describe("what the console checks before the service would refuse it", () => {
         expect(sent.applyRetrySpec).toHaveBeenCalledWith(
           "exhausted",
           { maxRetries: 1, initialBackoff: "PT1.5M", claimTtl: "soon" },
-          "1760000000000",
+          "park-exhausted",
         );
         unmount();
       }

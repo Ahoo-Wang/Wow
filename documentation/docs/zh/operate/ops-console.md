@@ -11,7 +11,7 @@ description: 部署 ops 服务，把每个服务的失败台账与静态拓扑�
 
 - **精准排障与外科手术式处置**——跨服务聚类失败、查看精确停放版本与错误摘要，对单个或批量聚合执行重试、跳过或动态调整退避策略；
 - **可视化全链路服务拓扑**——实时浏览同步上来的 L1 跨上下文协作地图，并下钻至 L2 聚合/处理器级因果链；
-- **高并发下安全防误操作**——基于 `failedAt` 乐观锁校验，绝不会误跳过运维未曾查看的新事件或修改已过期的停放记录。
+- **高并发下安全防误操作**——每个动作都指明它针对哪一次停放（`parkingId`），绝不会误跳过运维未曾查看的新事件或修改已过期的停放记录。
 
 ## 它们怎样协作 {#how-it-fits-together}
 
@@ -36,7 +36,7 @@ sequenceDiagram
   - 分区属主节点每 10 秒扫描一次到期重试（`wow.subscription.parked.scan-interval`）。
   - 默认策略：最多重试 `10` 次（`max-retries`）、首次退避 `3m`（`initial-backoff`，此后每次翻倍）、认领租期 `2m`（`claim-ttl`，防止分区迁移时重复触发重试，不中断在途执行）。可按订阅覆盖 `wow.subscriptions.[<context>.<processor.function>].parked.*`（[停放的聚合](../guide/failures#parked-aggregates)）。
   - ops 服务本身不执行重试，只负责全局聚合展示与向所属服务下发运维指令。
-- **服务自动向 ops 发布台账。** 服务在聚合停放、重试耗尽、重试成功解决条目、执行运维动作后以及每 30 秒一次的扫描（`wow.ops.publish.interval`）中补发新增、变更、已解决与未确认条目。若解决记录因服务崩溃或 broker 不可用而丢失，该条目在 ops 中仍显示为停放，对它执行任一运维动作即可关闭。新增或变更条目会在 5 分钟后再确认一次（以修复短时跨节点时钟偏差），未变且已送达的条目按 24 小时错峰对账重发。ops 从不自发自身上下文条目，ops 自身的停放条目请直接通过其 `/wow/ops/parked` 路由查看。
+- **服务自动向 ops 发布台账。** 服务在聚合停放、重试耗尽、重试成功解决条目、执行运维动作后以及每 30 秒一次的扫描（`wow.ops.publish.interval`）中补发新增、变更、已解决与未确认条目。未能送达的解决记录会一直重发到 ops 收下为止。仍有两种罕见情况会让已解决的条目在 ops 中继续显示为停放：告知过 ops 这次停放的节点在送出解决记录之前全部停止；或分区换属主后，新属主在自己的发布器扫描列出某次停放之前，就（因排队中的跳过或一次重试）结束了这次停放。对这样的条目执行一次运维动作即可干净关闭：所属服务会答复它已不再持有该次停放，不会重新处理任何事件。新增或变更条目会在 5 分钟后再确认一次（以修复短时跨节点时钟偏差），未变且已送达的条目按 24 小时错峰对账重发。ops 从不自发自身上下文条目，ops 自身的停放条目请直接通过其 `/wow/ops/parked` 路由查看。
   - 默认 `wow.ops.publish.enabled: auto`：只要传输层存在 ops 命令主题（启动时及每 `wow.kafka.topics.partition-refresh-interval` 即 30 秒检查一次），即自动开启发布并记录 `ops takes the failure ledger now: <service> publishes it (the ops publication).`（主题消失时记录 `ops does not take the failure ledger: <service> stops publishing it.`）。当 `auto` 发现主题缺席后重现时，存量条目会立即重发；若仅重建 ops 数据库或在两次检查间隙重建了主题，自动追平最多需 24 小时，重启所属服务可立即补发。
   - 无主题传输时 `auto` 静默不发；`true` 强制发布（无传输则拒启）；`false` 彻底关闭。
 - **所属服务执行 `wow.ledger.*` 系统命令。** 运维人员在控制台下发动作后，ops Saga 通过所属服务的命令主题投递 `wow.ledger.*` 命令，由所属服务操作本地台账并回传新状态或拒绝结果。
@@ -54,7 +54,7 @@ ops 服务中每条记录对应“某订阅下的一个停放聚合”，共有�
 | `scheduled` | 已停放；所属服务正按指数退避自动重试 |
 | `exhausted` | 自动重试次数已耗尽，等待运维人工介入 |
 | `unrecoverable` | 已被标记为不值得自动重试，或属于仅可跳过（`skipOnly`，错误类型 `skip-only`——来源已不再保留停放位置，或记录的是无命令主题、未保存命令体的 `accepted` 失败命令 `wow.commands.accepted`） |
-| `resolved` | 已解除停放（重试成功或已跳过）。仅在 ops 历史中留存；`parkingId`（并兼容 `failedAt`）记录最近一次已解决停放，旧停放迟到记录不会重开它，新的停放会重新打开 |
+| `resolved` | 已解除停放（重试成功或已跳过）。仅在 ops 历史中留存；条目记住最近 16 个已解决的 `parkingId`，旧停放的迟到记录不会重开它，新的停放会重新打开 |
 
 ## 部署 {#deploy-it}
 
@@ -110,7 +110,7 @@ wow:
   - **重试**（填原因）：从停放版本起按序重放该聚合所有未处理事件（含后续新事件）。仅可跳过的条目不提供重试，ops 以 `409 ops.parked.skip-only` 拒绝。
   - **跳过**（填原因）：越过停放事件——仅在确认无需该副作用或已另行补偿时使用。对于 `wow.transport-sink.<aggregate>` 的条目，其他服务永远收不到被跳过的版本且大多无法察觉这个缺口（[Kafka](./kafka#topics)）；尽量避免跳过它，若必须跳过，先列出被扣下的版本，从各服务 Manifest 基线的 `source.context` 与 `source.aggregates`（`source.aggregates` 为空时匹配 `source.context` 的全部聚合）找出所有 Wow 读取方，连同主题 ACL 中列出的外部消费者一并通知核查。
   - **标记为可恢复** 与 **应用重试规格**（最大重试次数、首次退避与认领租期，时长支持 `PT3M`、`3m`、`1h 30m`；表单自行拒绝非法次数；服务端以 `400 wow.command.invalid` 或 `wow.command.malformed` 拒绝非法的次数与时长，表单随之带回并标出被拒绝的字段）。
-  - **过期停放防护：** 控制台动作均绑定当前展示的 `failedAt`。若聚合其间已解决并再次停放，ops 返回 `ops.parked.stale`、所属服务返回 `wow.ledger.stale`。直调 ops 跳过接口**必须**传入 `{"failedAt": <纪元毫秒>}`（缺失返回 `400 wow.command.malformed`）；重试、标记与规格接口可省略。
+  - **过期停放防护：** 控制台动作均指明当前展示的停放（`parkingId`，条目详情中可见）。每次停放各有其 `parkingId`，重试失败后的再次停放也不例外；若聚合其间再次停放，ops 返回 `ops.parked.stale`、所属服务返回 `wow.ledger.stale`。直调 ops 跳过接口**必须**传入 `{"parkingId": "<条目的 parkingId>"}`（缺失返回 `400 wow.command.malformed`）；`retry`、`mark-recoverable` 与 `apply-retry-spec` 可省略。空白的 `parkingId` 以 `400 wow.command.invalid` 拒绝。
 - **拓扑（`/#/topology`）：** 基于 ops 定期拉取的 `Manifest` 快照（`POST /ops/topology/snapshot/query`）绘制交互式静态限界上下文拓扑，并通过 `GET /ops/topology-reads` 展示各上下文的读取新鲜度：
   - **L1 上下文协作地图：** 呈现全部上下文、读取状态徽标及跨上下文连线（事件流、异步命令 `derives`、同步调用 `calls`、回执、定时调度，以及按类引用的命令与系统命令（`wow.*`）对应的未指明上下文占位），右侧面板查看契约详情与上次读取时间；最近一次读取失败且当前无已加载上下文时，页面提示状态未知而非空引导。
   - **L2 上下文内部拓扑：** 点击「展开内部」查看按对端分组的流入/流出边界（含命令回执，支持一键跳转对端）、聚合卡片（命令 → `produces` → 事件）、`SAGA`/`Projection`/`Reactor` 处理器、搜索（展示前 12 项并标明其余未显示数量）、图层筛选（按钮标明关闭项数，且区分“被图层隐藏”与“确实为空”），选中任意节点即高亮处理器级因果链。
@@ -125,7 +125,7 @@ wow:
   - `POST /wow/ops/parked/list`（`{"subscription", "after", "limit"}`，均可选）
   - `POST /wow/ops/parked/entry`
   - `POST /wow/ops/parked/retry`、`/skip`、`/mark-recoverable`、`/apply-retry-spec`
-  - 请求体以 `{"subscription": "<context>.<processor.function>", "context": "…", "aggregate": "…", "tenantId": "…", "id": "…"}` 定位条目并附带动作参数（`failedAt`、`recoverable`、重试规格）。未知字段及 `Wow-Scope` 均以 `400` 拒绝（租户写在 `tenantId` 中，列表返回调用方可达的全部租户）。
+  - 请求体以 `{"subscription": "<context>.<processor.function>", "context": "…", "aggregate": "…", "tenantId": "…", "id": "…"}` 定位条目并附带动作参数（`parkingId`，返回的每个条目都带有它；`recoverable`；重试规格）。未知字段及 `Wow-Scope` 均以 `400` 拒绝（租户写在 `tenantId` 中，列表返回调用方可达的全部租户）。
   - 由 `CommandAuthorizer` 按 `wow.ledger.Read` 与 `wow.ledger.*` 授权（未配置授权器时全部返回 `403` 并启动告警），并在询问授权器前先受限于该聚合自身的所有者、空间与 `AccessPolicy` 边界（[授权命令](./security#authorize-commands)）。涉及 `SYSTEM`/`SHARDED` 全租户任务的条目需具备跨作用域权限（[涉及所有租户的动作](./security#whole-service-actions)）。本节点未承载的其他上下文聚合条目无法在此处执行动作，受 `AccessPolicy` 约束但尚无可读状态的条目也不会在此处显示——此类条目请通过 Ops 服务处理。
 - **订阅状态视图（`GET /wow/ops/subscriptions`）：** 只读展示服务全部订阅——键、组信息（`service`、`group` 为 `<context>` / `topic:<topic>` / `intake:<context>` 及可选 `incarnation`）、来源（`log`/`topic`）、停放数、各分区位点/头部/积压、`paused`/`throttled`/`stalled`（`stalledFor` 为 ISO-8601 时长，不含聚合 ID）及孤儿检查点（`orphans`）。需跨租户调用方（否则 `403`），按路由 `wow:ops.subscriptions` 授权。
 - **按需立即触发定时任务与定时器（`POST /wow/ops/schedules/run-job`、`POST /wow/ops/schedules/fire-timer`）：**
@@ -143,7 +143,7 @@ wow:
 
 **本地台账动作的语义与并发规则：**
 
-- **`failedAt` 乐观校验：** `skip` **必填** `{"failedAt": <纪元毫秒>}`（缺失返 `400`）；`mark-recoverable` 与 `apply-retry-spec` 可选携带（ops 控制台始终携带）；`retry` 可省略。若条目已重新停放则返回 `409 wow.ledger.stale`，执行前原子复检确保绝不误丢新停放。等待分区属主处理的挂起请求会在聚合以新时间重新停放时自动作废（仅因重平衡换分区且时间不变时保留）。
+- **`parkingId` 校验：** `skip` **必填** `{"parkingId": "<条目的 parkingId>"}`（缺失返 `400`）；`retry`、`mark-recoverable` 与 `apply-retry-spec` 可选携带（ops 控制台始终携带）；空白或为 `null` 的一律返 `400`。它从条目读得（`/list` 与 `/entry` 均返回）。若条目已重新停放则返回 `409 wow.ledger.stale`，执行前原子复检确保绝不误丢新停放。等待分区属主处理的挂起请求会在聚合以新的 `parkingId` 重新停放时自动作废（同一次停放仅换分区时保留）。
 - **同步执行与异步排队：** 由分区属主节点直接执行时返回 `200`（`resolved`/`parked`）；落在非属主节点或分区迁移途中时，或属主尚未消费到停放版本（且条目并非仅可跳过、主题仍保留该偏移量）时，返回 `202`（`requested`）排队等待属主下次扫描（默认 10 秒）执行。属主执行前以 `claimTtl`（默认 2 分钟）认领，宕机过期后由新属主接手。`mark-recoverable` 与 `apply-retry-spec` 立即落盘。
 - **租约过期竞态下不丢事件：** 即使卡顿的旧属主在分区易主后完成了重试或跳过，被拦下的事件也不会丢失——节点在推进检查点前已把拦下区间写入台账，新属主在下一事件到来或扫描时会察觉停放消失，告警后重新停放并重放（至少一次语义；迟到的跳过可能被撤销并重放；源已丢失的保持停放待跳过；仅可跳过条目直接清除）。
 - **严禁手工删除台账行——务必使用跳过：** 手工删行会导致被拦事件无人处理，只能等到下一事件或至多 30 次扫描（约 5 分钟）才被察觉补救；若节点在此之前停机或移交分区，事件将永久丢失。

@@ -153,9 +153,11 @@ class EshopLedgerOpsTest {
         // Only an operator acts on it.
         ops.post("/ops/parked/$id/retry", "{}", VIEWER).status.assert().isEqualTo(FORBIDDEN)
 
-        // The gateway is back: an operator retries the entry from ops, and the owning service retries it.
+        // The gateway is back: an operator retries the parking ops shows, and the owning service retries it.
         outage.delete()
-        val retried = ops.post("/ops/parked/$id/retry", """{"reason":"The gateway is back."}""", OPERATOR)
+        val parkingId = entry["parkingId"].asString()
+        val retry = """{"reason":"The gateway is back.","parkingId":"$parkingId"}"""
+        val retried = ops.post("/ops/parked/$id/retry", retry, OPERATOR)
         retried.status.assert().describedAs(retried.body).isEqualTo(OK)
         eventually(
             "the entry resolved in the ops view"

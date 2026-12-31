@@ -88,7 +88,15 @@ class ParkedRoutesBehindCoSecTest {
         val partition = Partitioner.partitionOf(ref, log.partitions)
         ledger.replace(
             null,
-            ParkedAggregate(SubscriptionId(CONTEXT, NAME), ref, partition, 1, "failed", FAILED_AT),
+            ParkedAggregate.of(
+                SubscriptionId(CONTEXT, NAME),
+                ref,
+                partition,
+                1,
+                "failed",
+                FAILED_AT,
+                parkingId = PARKING_ID,
+            ),
         )
     }
 
@@ -140,7 +148,7 @@ class ParkedRoutesBehindCoSecTest {
             retry.status.value().assert().describedAs(retry.responseBody).isEqualTo(200)
             json.readTree(retry.responseBody)["outcome"].asString().assert().isEqualTo("resolved")
             // Run here, or asked of the partition's owner: the entry is skipped, or holds the operator's request.
-            val skip = act(OpsPaths.SKIP, tenant, skipped, """"failedAt":$FAILED_AT""")
+            val skip = act(OpsPaths.SKIP, tenant, skipped, """"parkingId":"$PARKING_ID"""")
             skip.status.value().assert().describedAs(skip.responseBody).isIn(200, 202)
             ledger.parked(SubscriptionId(CONTEXT, NAME), CART.ref(tenant, skipped))?.request
                 .assert().isIn(null, LedgerRequest.SKIP)
@@ -178,6 +186,7 @@ class ParkedRoutesBehindCoSecTest {
         const val NAME = "CartProjector.onAdded"
         const val OPERATOR = "ops.operator"
         const val FAILED_AT = 1_700_000_000_000L
+        const val PARKING_ID = "park-1"
         val CART = AggregateType(CONTEXT, "cart")
     }
 }

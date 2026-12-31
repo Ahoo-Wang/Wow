@@ -16,6 +16,9 @@ package me.ahoo.wow.ops.server
 import jakarta.validation.Validation
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.ops.api.parked.ApplyRetrySpec
+import me.ahoo.wow.ops.api.parked.MarkRecoverable
+import me.ahoo.wow.ops.api.parked.Retry
+import me.ahoo.wow.ops.api.parked.Skip
 import me.ahoo.wow.spi.json.WowJson
 import org.junit.jupiter.api.Test
 import tools.jackson.databind.JsonNode
@@ -64,5 +67,25 @@ class ApplyRetrySpecInputTest {
             .assert().containsExactlyInAnyOrder("maxRetries", "initialBackoff", "claimTtl")
         // A member left out keeps the entry's value: nothing to refuse.
         validator.validate(ApplyRetrySpec()).assert().isEmpty()
+    }
+
+    @Test
+    fun `a parking left out should be taken where an action may leave it out, a blank one refused by its path`() {
+        val actions = listOf<(String?) -> Any>(
+            { Retry(parkingId = it) },
+            { MarkRecoverable("recoverable", it) },
+            { ApplyRetrySpec(parkingId = it) },
+        )
+        actions.forEach { action ->
+            validator.validate(action(null)).assert().isEmpty()
+            validator.validate(action("park-1")).assert().isEmpty()
+            validator.validate(action("park\n1")).assert().isEmpty()
+        }
+        (actions + { blank: String? -> Skip(parkingId = blank!!) }).forEach { action ->
+            listOf("", "   ", "\n").forEach { blank ->
+                validator.validate(action(blank)).map { it.propertyPath.toString() }
+                    .assert().describedAs("${action(blank)}").containsExactly("parkingId")
+            }
+        }
     }
 }

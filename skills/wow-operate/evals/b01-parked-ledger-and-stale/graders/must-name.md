@@ -1,8 +1,8 @@
 ---
 type: regex
-pattern: 'failedAt'
+pattern: 'parkingId'
 match: contains
 target: last_message
 ---
 
-The answer names `failedAt` for stale-parking protection on skip.
+The answer names `parkingId` for stale-parking protection on skip.

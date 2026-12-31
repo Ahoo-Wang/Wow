@@ -45,13 +45,14 @@ class ParkedRoutesAccessTest : ParkedRoutesFixtures() {
         OpsPaths.APPLY_RETRY_SPEC to """"maxRetries":2,""",
     )
 
-    /** [action] on the parking at [failedAt] of the entry of the same name. */
-    private fun WebTestClient.change(action: String, failedAt: Long = FAILED_AT): Answer =
-        act(action, action, """${changes.getValue(action)}"failedAt":$failedAt""")
+    /** [action] on the parking [parkingId] of the entry of the same name. */
+    private fun WebTestClient.change(action: String, parkingId: String = parkingOf(action)): Answer =
+        act(action, action, changes.getValue(action) + names(parkingId))
 
-    /** Asserts that nothing [answer] says tells what the entry holds. */
+    /** Asserts that nothing [answer] says tells what the entry holds, which parking it is included. */
     private fun assertTellsNothing(answer: Answer) {
-        "${answer.body}".assert().doesNotContain("failed", "fromVersion", "retrySpec", "\"status\"", "$FAILED_AT")
+        "${answer.body}".assert()
+            .doesNotContain("failed", "fromVersion", "retrySpec", "\"status\"", "$FAILED_AT", "park-")
     }
 
     /** Asserts that [answer] is a 200 that names the entry of [id] as the request did, and holds no other member. */
@@ -78,10 +79,11 @@ class ParkedRoutesAccessTest : ParkedRoutesFixtures() {
             client.read(OpsPaths.RETRY).status.assert().isEqualTo(403)
 
             changes.keys.forEach { action ->
-                val stale = client.change(action, failedAt = 1)
+                val stale = client.change(action, parkingId = "seen-1")
                 stale.status.assert().describedAs(action).isEqualTo(409)
-                stale.body!!["detail"].asString().assert().contains("was not parked at 1")
-                    .doesNotContain("$FAILED_AT")
+                // It says the parking the caller named again, not the one the entry holds.
+                stale.body!!["detail"].asString().assert().contains("does not hold the parking seen-1")
+                    .doesNotContain("$FAILED_AT", parkingOf(action))
             }
             listOf(OpsPaths.RETRY, OpsPaths.SKIP).forEach { action ->
                 val answer = client.change(action)
@@ -126,7 +128,7 @@ class ParkedRoutesAccessTest : ParkedRoutesFixtures() {
             asked.last().assert().isEqualTo(OpsPaths.READ)
             // Refused for itself, it is asked nothing more.
             actions.clear()
-            client.act(action, action, """"failedAt":$FAILED_AT""", user = "mallory").status.assert().isEqualTo(403)
+            client.act(action, action, names(parkingOf(action)), user = "mallory").status.assert().isEqualTo(403)
             actions.map { it.second.type.name }.assert().containsExactly(asked.first())
         }
     }
@@ -172,7 +174,7 @@ class ParkedRoutesAccessTest : ParkedRoutesFixtures() {
             park("a")
             ledger.replace(
                 null,
-                ParkedAggregate(SubscriptionId("shop", NAME), type.ref("other", "b"), 0, 1, "b failed", FAILED_AT),
+                ParkedAggregate.of(ID, type.ref("other", "b"), 0, 1, "b failed", FAILED_AT, parkingId = parkingOf("b")),
             )
             ledger.replace(
                 null,
@@ -216,12 +218,12 @@ class ParkedRoutesAccessTest : ParkedRoutesFixtures() {
                     it.set("X-User", "root")
                     it.set("X-Admin", "true")
                     it.set("Content-Type", "application/json")
-                }.bodyValue("""{${named("b", "other")},"failedAt":$FAILED_AT}""").answer()
+                }.bodyValue("""{${named("b", "other")},${names(parkingOf("b"))}}""").answer()
                 .status.assert().isEqualTo(202)
         }
 
     @Test
-    fun `actions never return entry details or stale failedAt to a caller that may change but not read`(): Unit =
+    fun `actions never return entry details or the parking held to a caller that may change but not read`(): Unit =
         runBlocking {
             park("w-1")
             val writeOnly = WebTestClient.bindToRouterFunction(
@@ -246,9 +248,10 @@ class ParkedRoutesAccessTest : ParkedRoutesFixtures() {
                 it.retrySpec!!.maxRetries.assert().isEqualTo(2)
             }
 
-            val stale = writeOnly.act(OpsPaths.SKIP, "w-1", """"failedAt":1""")
+            val stale = writeOnly.act(OpsPaths.SKIP, "w-1", names("seen-1"))
             stale.status.assert().isEqualTo(409)
-            stale.body!!["detail"].asString().assert().doesNotContain(FAILED_AT.toString())
+            stale.body!!["detail"].asString().assert().contains("seen-1")
+                .doesNotContain(FAILED_AT.toString(), parkingOf("w-1"))
 
             val retried = writeOnly.act(OpsPaths.RETRY, "w-1")
             retried.status.assert().isEqualTo(202)
@@ -278,7 +281,7 @@ class ParkedRoutesAccessTest : ParkedRoutesFixtures() {
             val acts = mapOf(
                 OpsPaths.ENTRY to "",
                 OpsPaths.RETRY to "",
-                // Refused for what it names before what it leaves out is told: a skip takes its failedAt.
+                // Refused for what it names before what it leaves out is told: a skip takes its parkingId.
                 OpsPaths.SKIP to "",
                 OpsPaths.MARK_RECOVERABLE to """"recoverable":"unrecoverable"""",
                 OpsPaths.APPLY_RETRY_SPEC to """"maxRetries":0""",

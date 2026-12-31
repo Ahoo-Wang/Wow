@@ -140,10 +140,10 @@ class HostParkedOpsAuthorizationTest {
             // Bob sees his own account.
             val bobEntry = host.post("${OpsPaths.PARKED}/${OpsPaths.ENTRY}", bobEntryBody, bob)
             bobEntry.status.assert().isEqualTo(200)
-            val bobFailedAt = bobEntry.body!!["failedAt"].asLong()
+            val bobParkingId = bobEntry.body!!["parkingId"].asString()
             host.post(
                 "${OpsPaths.PARKED}/${OpsPaths.SKIP}",
-                bobEntryBody.dropLast(1) + ""","failedAt":$bobFailedAt}""",
+                bobEntryBody.dropLast(1) + ""","parkingId":"$bobParkingId"}""",
                 alice,
             ).status.assert().isEqualTo(404)
         }

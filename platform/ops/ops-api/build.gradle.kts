@@ -12,4 +12,6 @@ dependencies {
     wowContract(project(":ops-domain"))
     // The commands' Jakarta constraints, which the host checks at admission (decision D106).
     api("jakarta.validation:jakarta.validation-api")
+    // WowJson, which reads the stored events: the tests hold what an event refuses to its JSON too.
+    testImplementation("me.ahoo.wow:wow-test")
 }

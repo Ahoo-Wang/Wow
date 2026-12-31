@@ -85,38 +85,73 @@ class LedgerTest {
     }
 
     @Test
-    fun `the commands name the entry they act on, in plain fields`() {
-        val commands: List<LedgerCommand> = listOf(
-            RetryParked.of("s", ref),
-            SkipParked.of("s", ref, 1),
-            MarkParkedRecoverable.of("s", ref, Recoverable.RECOVERABLE),
-            ApplyParkedRetrySpec.of("s", ref, maxRetries = 3),
-        )
+    fun `the commands name the entry and the parking they act on, in plain fields`() {
+        val commands: List<LedgerCommand> = commandsOn("park-1")
         commands.map { it.subscription to it.toRef() }.toSet().assert().containsExactly("s" to ref)
-        commands.map { listOf(it.context, it.aggregate, it.tenantId, it.id) }.toSet().assert()
-            .containsExactly(listOf("eshop-payment", "payment", "(0)", "alice-1"))
-        RetryParked.of("s", "eshop-payment", "payment", "(0)", "alice-1").assert().isEqualTo(RetryParked.of("s", ref))
-        ApplyParkedRetrySpec.of("s", ref).initialBackoff.assert().isNull()
+        commands.map { listOf(it.context, it.aggregate, it.tenantId, it.id, it.parkingId) }.toSet().assert()
+            .containsExactly(listOf("eshop-payment", "payment", "(0)", "alice-1", "park-1"))
+        RetryParked.of("s", "eshop-payment", "payment", "(0)", "alice-1", "park-1").assert()
+            .isEqualTo(RetryParked.of("s", ref, "park-1"))
+        SkipParked.of("s", "eshop-payment", "payment", "(0)", "alice-1", "park-1").assert()
+            .isEqualTo(SkipParked.of("s", ref, "park-1"))
+        MarkParkedRecoverable.of("s", "eshop-payment", "payment", "(0)", "alice-1", "park-1", Recoverable.UNKNOWN)
+            .assert().isEqualTo(MarkParkedRecoverable.of("s", ref, "park-1", Recoverable.UNKNOWN))
+        ApplyParkedRetrySpec.of("s", "eshop-payment", "payment", "(0)", "alice-1", "park-1", claimTtl = "2m").assert()
+            .isEqualTo(ApplyParkedRetrySpec.of("s", ref, "park-1", claimTtl = "2m"))
+        ApplyParkedRetrySpec.of("s", ref, "park-1").initialBackoff.assert().isNull()
     }
+
+    @Test
+    fun `a command, an entry and a resolution never name a blank parking`() {
+        listOf("", "   ").forEach { blank ->
+            assertThrownBy<IllegalArgumentException> { RetryParked.of("s", ref, blank) }
+            assertThrownBy<IllegalArgumentException> { SkipParked.of("s", ref, blank) }
+            assertThrownBy<IllegalArgumentException> { MarkParkedRecoverable.of("s", ref, blank, Recoverable.UNKNOWN) }
+            assertThrownBy<IllegalArgumentException> { ApplyParkedRetrySpec.of("s", ref, blank) }
+            assertThrownBy<IllegalArgumentException> { entry(blank) }
+            assertThrownBy<IllegalArgumentException> { resolution(blank) }
+        }
+        entry("park-1").copyWith(recordedAt = 3L).parkingId.assert().isEqualTo("park-1")
+        resolution("park-1").parkingId.assert().isEqualTo("park-1")
+    }
+
+    private fun commandsOn(parkingId: String): List<LedgerCommand> = listOf(
+        RetryParked.of("s", ref, parkingId),
+        SkipParked.of("s", ref, parkingId),
+        MarkParkedRecoverable.of("s", ref, parkingId, Recoverable.RECOVERABLE),
+        ApplyParkedRetrySpec.of("s", ref, parkingId, maxRetries = 3),
+    )
+
+    private fun entry(parkingId: String): LedgerEntry = LedgerEntry(
+        service = "eshop-payment-service",
+        context = "eshop-payment",
+        subscription = "PaymentGatewaySaga.onPaymentRequested",
+        aggregate = LedgerAggregate.of(ref),
+        parkingId = parkingId,
+        fromVersion = 1,
+        reason = "down",
+        failedAt = 1L,
+        retrySpec = LedgerRetrySpec.of(3, "PT1M", "PT2M"),
+        status = "scheduled",
+        recordedAt = 2L,
+    )
+
+    private fun resolution(parkingId: String): LedgerResolution = LedgerResolution.of(
+        service = "eshop-payment-service",
+        context = "eshop-payment",
+        subscription = "PaymentGatewaySaga.onPaymentRequested",
+        aggregate = LedgerAggregate.of(ref),
+        parkingId = parkingId,
+        outcome = LedgerResolution.RETRIED,
+        resolvedAt = 2L,
+    )
 
     @Test
     fun `a ledger entry's default recoverable mark spells the wire name of Recoverable-UNKNOWN (#9186)`() {
         val spelled = WireNames.of(Recoverable.UNKNOWN)
         spelled.assert().isEqualTo("unknown")
         LedgerEntry.UNKNOWN.assert().isEqualTo(spelled)
-        val entry = LedgerEntry(
-            service = "eshop-payment-service",
-            context = "eshop-payment",
-            subscription = "PaymentGatewaySaga.onPaymentRequested",
-            aggregate = LedgerAggregate.of(ref),
-            fromVersion = 1,
-            reason = "down",
-            failedAt = 1L,
-            retrySpec = LedgerRetrySpec.of(3, "PT1M", "PT2M"),
-            status = "scheduled",
-            recordedAt = 2L,
-        )
-        entry.recoverable.assert().isEqualTo(spelled)
+        entry("park-1").recoverable.assert().isEqualTo(spelled)
         WireNames.of(Recoverable.RECOVERABLE).assert().isEqualTo("recoverable")
         WireNames.of(Recoverable.UNRECOVERABLE).assert().isEqualTo("unrecoverable")
     }

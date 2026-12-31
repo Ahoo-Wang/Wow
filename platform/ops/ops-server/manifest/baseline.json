@@ -13,7 +13,7 @@
       "description" : "One service's parked entry, as its failure ledger publishes it, and an operator's actions on it",
       "state" : {
         "schema" : "#/$defs/ops.parked",
-        "fingerprint" : "be48aa9fec27a5e1"
+        "fingerprint" : "f75631a31dd75e0c"
       },
       "snapshot" : {
         "enabled" : true
@@ -670,7 +670,7 @@
           "type" : "string"
         }
       },
-      "required" : [ "aggregate", "context", "failedAt", "fromVersion", "reason", "recordedAt", "retrySpec", "service", "status", "subscription" ],
+      "required" : [ "aggregate", "context", "failedAt", "fromVersion", "parkingId", "reason", "recordedAt", "retrySpec", "service", "status", "subscription" ],
       "x-wow-class" : "me.ahoo.wow.ops.api.parked.ParkedEntry"
     },
     "ops.ParkedResolution" : {
@@ -682,15 +682,11 @@
         "context" : {
           "type" : "string"
         },
-        "failedAt" : {
-          "type" : [ "integer", "null" ],
-          "format" : "int64"
-        },
         "outcome" : {
           "type" : "string"
         },
         "parkingId" : {
-          "type" : [ "string", "null" ]
+          "type" : "string"
         },
         "resolvedAt" : {
           "type" : "integer",
@@ -703,7 +699,7 @@
           "type" : "string"
         }
       },
-      "required" : [ "aggregate", "context", "outcome", "resolvedAt", "service", "subscription" ],
+      "required" : [ "aggregate", "context", "outcome", "parkingId", "resolvedAt", "service", "subscription" ],
       "x-wow-class" : "me.ahoo.wow.ops.api.parked.ParkedResolution"
     },
     "ops.TopologyAggregate" : {
@@ -1040,7 +1036,7 @@
           "type" : [ "string", "null" ]
         },
         "parkingId" : {
-          "type" : [ "string", "null" ]
+          "type" : "string"
         },
         "reason" : {
           "type" : "string"
@@ -1067,6 +1063,10 @@
         "request" : {
           "type" : [ "string", "null" ]
         },
+        "requestVersion" : {
+          "type" : [ "integer", "null" ],
+          "format" : "int32"
+        },
         "requested" : {
           "type" : [ "string", "null" ]
         },
@@ -1079,6 +1079,12 @@
           "format" : "int64",
           "x-wow-temporal" : {
             "unit" : "milliseconds"
+          }
+        },
+        "resolvedParkingIds" : {
+          "type" : "array",
+          "items" : {
+            "type" : "string"
           }
         },
         "retries" : {
@@ -1101,7 +1107,7 @@
           "type" : "string"
         }
       },
-      "required" : [ "aggregate", "context", "errorType", "failedAt", "fromVersion", "reason", "recordedAt", "recoverable", "resolved", "retries", "retrySpec", "service", "skipOnly", "status", "subscription" ],
+      "required" : [ "aggregate", "context", "errorType", "failedAt", "fromVersion", "parkingId", "reason", "recordedAt", "recoverable", "resolved", "resolvedParkingIds", "retries", "retrySpec", "service", "skipOnly", "status", "subscription" ],
       "x-wow-class" : "me.ahoo.wow.ops.domain.parked.ParkedState"
     },
     "ops.parked.ActionRefused" : {
@@ -1115,9 +1121,13 @@
         },
         "reason" : {
           "type" : "string"
+        },
+        "requestVersion" : {
+          "type" : "integer",
+          "format" : "int32"
         }
       },
-      "required" : [ "action", "code", "reason" ],
+      "required" : [ "action", "code", "reason", "requestVersion" ],
       "title" : "An action was refused",
       "x-wow-class" : "me.ahoo.wow.ops.api.parked.ActionRefused"
     },
@@ -1127,10 +1137,6 @@
         "claimTtl" : {
           "type" : [ "string", "null" ]
         },
-        "failedAt" : {
-          "type" : [ "integer", "null" ],
-          "format" : "int64"
-        },
         "initialBackoff" : {
           "type" : [ "string", "null" ]
         },
@@ -1138,6 +1144,10 @@
           "type" : [ "integer", "null" ],
           "format" : "int32",
           "minimum" : 0
+        },
+        "parkingId" : {
+          "type" : [ "string", "null" ],
+          "pattern" : ".*\\S.*"
         }
       },
       "title" : "Apply a retry spec to a parked entry",
@@ -1149,28 +1159,27 @@
         "claimTtl" : {
           "type" : [ "string", "null" ]
         },
-        "failedAt" : {
-          "type" : "integer",
-          "format" : "int64"
-        },
         "initialBackoff" : {
           "type" : [ "string", "null" ]
         },
         "maxRetries" : {
           "type" : [ "integer", "null" ],
           "format" : "int32"
+        },
+        "parkingId" : {
+          "type" : "string"
         }
       },
-      "required" : [ "failedAt" ],
+      "required" : [ "parkingId" ],
       "title" : "A retry spec was requested",
       "x-wow-class" : "me.ahoo.wow.ops.api.parked.ApplyRetrySpecRequested"
     },
     "ops.parked.MarkRecoverable" : {
       "type" : "object",
       "properties" : {
-        "failedAt" : {
-          "type" : [ "integer", "null" ],
-          "format" : "int64"
+        "parkingId" : {
+          "type" : [ "string", "null" ],
+          "pattern" : ".*\\S.*"
         },
         "recoverable" : {
           "type" : "string"
@@ -1183,15 +1192,14 @@
     "ops.parked.MarkRecoverableRequested" : {
       "type" : "object",
       "properties" : {
-        "failedAt" : {
-          "type" : "integer",
-          "format" : "int64"
+        "parkingId" : {
+          "type" : "string"
         },
         "recoverable" : {
           "type" : "string"
         }
       },
-      "required" : [ "failedAt", "recoverable" ],
+      "required" : [ "parkingId", "recoverable" ],
       "title" : "A recoverable mark was requested",
       "x-wow-class" : "me.ahoo.wow.ops.api.parked.MarkRecoverableRequested"
     },
@@ -1209,22 +1217,18 @@
     "ops.parked.ParkedResolved" : {
       "type" : "object",
       "properties" : {
-        "failedAt" : {
-          "type" : [ "integer", "null" ],
-          "format" : "int64"
-        },
         "outcome" : {
           "type" : "string"
         },
         "parkingId" : {
-          "type" : [ "string", "null" ]
+          "type" : "string"
         },
         "resolvedAt" : {
           "type" : "integer",
           "format" : "int64"
         }
       },
-      "required" : [ "outcome", "resolvedAt" ],
+      "required" : [ "outcome", "parkingId", "resolvedAt" ],
       "title" : "A parked entry was resolved",
       "x-wow-class" : "me.ahoo.wow.ops.api.parked.ParkedResolved"
     },
@@ -1239,9 +1243,13 @@
         },
         "reason" : {
           "type" : "string"
+        },
+        "requestVersion" : {
+          "type" : "integer",
+          "format" : "int32"
         }
       },
-      "required" : [ "action", "code", "reason" ],
+      "required" : [ "action", "code", "reason", "requestVersion" ],
       "title" : "Record an action the owning service refused",
       "x-wow-class" : "me.ahoo.wow.ops.api.parked.RecordActionRefused"
     },
@@ -1270,9 +1278,9 @@
     "ops.parked.Retry" : {
       "type" : "object",
       "properties" : {
-        "failedAt" : {
-          "type" : [ "integer", "null" ],
-          "format" : "int64"
+        "parkingId" : {
+          "type" : [ "string", "null" ],
+          "pattern" : ".*\\S.*"
         },
         "reason" : {
           "type" : [ "string", "null" ]
@@ -1284,45 +1292,43 @@
     "ops.parked.RetryRequested" : {
       "type" : "object",
       "properties" : {
-        "failedAt" : {
-          "type" : "integer",
-          "format" : "int64"
+        "parkingId" : {
+          "type" : "string"
         },
         "reason" : {
           "type" : [ "string", "null" ]
         }
       },
-      "required" : [ "failedAt" ],
+      "required" : [ "parkingId" ],
       "title" : "A retry was requested",
       "x-wow-class" : "me.ahoo.wow.ops.api.parked.RetryRequested"
     },
     "ops.parked.Skip" : {
       "type" : "object",
       "properties" : {
-        "failedAt" : {
-          "type" : "integer",
-          "format" : "int64"
+        "parkingId" : {
+          "type" : "string",
+          "minLength" : 1
         },
         "reason" : {
           "type" : [ "string", "null" ]
         }
       },
-      "required" : [ "failedAt" ],
+      "required" : [ "parkingId" ],
       "title" : "Skip a parked entry",
       "x-wow-class" : "me.ahoo.wow.ops.api.parked.Skip"
     },
     "ops.parked.SkipRequested" : {
       "type" : "object",
       "properties" : {
-        "failedAt" : {
-          "type" : "integer",
-          "format" : "int64"
+        "parkingId" : {
+          "type" : "string"
         },
         "reason" : {
           "type" : [ "string", "null" ]
         }
       },
-      "required" : [ "failedAt" ],
+      "required" : [ "parkingId" ],
       "title" : "A skip was requested",
       "x-wow-class" : "me.ahoo.wow.ops.api.parked.SkipRequested"
     },

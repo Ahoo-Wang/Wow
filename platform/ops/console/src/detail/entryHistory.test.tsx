@@ -35,6 +35,7 @@ function entry(extra: Record<string, unknown> = {}) {
     context: "shop",
     subscription: "Saga.onEvent",
     aggregate: { context: "shop", name: "payment", tenantId: "(0)", id: "p-1" },
+    parkingId: "park-1",
     fromVersion: 2,
     reason: "java.net.ConnectException",
     failedAt: AT,
@@ -95,12 +96,17 @@ const STREAMS: EventStream[] = [
   stream(7, "RetryRequested", { reason: "The gateway is back." }, "alice"),
   stream(8, "ParkedRecorded", {
     entry: entry({
+      parkingId: "park-2",
       failedAt: AT + 1,
       reason:
         "me.ahoo.wow.kernel.HandlerTimeoutException: timed out after 10000 ms",
     }),
   }),
-  stream(9, "ParkedResolved", { outcome: "retried", resolvedAt: AT + 2 }),
+  stream(9, "ParkedResolved", {
+    outcome: "retried",
+    resolvedAt: AT + 2,
+    parkingId: "park-2",
+  }),
   stream(10, "SomethingNew", {}),
 ];
 
@@ -155,9 +161,21 @@ describe("an entry's history", () => {
     expect(byVersion[1].at).toBe(AT + 60_000);
   });
 
+  it("tells two parkings of one millisecond apart, and one parking read twice", () => {
+    const again = (extra: Record<string, unknown>) =>
+      historyOf([
+        stream(1, "ParkedRecorded", { entry: entry() }),
+        stream(2, "ParkedRecorded", { entry: entry(extra) }),
+      ]).find((item) => item.version === 2)?.kind;
+    expect(again({ parkingId: "park-2" })).toBe("parkedAgain");
+    // When it failed does not name a parking.
+    expect(again({ failedAt: AT + 1 })).toBe("updated");
+  });
+
   it("reads an owning service's refusal of the last request (D226)", () => {
     const [refused] = historyOf([
       stream(8, "ActionRefused", {
+        requestVersion: 7,
         action: "wow.ledger.RetryParked",
         code: "wow.auth.forbidden",
         reason: "Taken from the ops context's saga alone.",

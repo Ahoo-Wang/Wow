@@ -139,12 +139,10 @@ class LedgerPublisherReconcileTest {
             day2Total.assert().isEqualTo(4)
             day2Counts.count { it > 0 }.assert().isGreaterThanOrEqualTo(2)
 
-            // Initial + 5m confirm share the restart-stable base requestId; each 24h drift period gets its own bucket id.
+            // The 5m confirm is a request of its own, as each 24h drift period is under its bucket id.
             val x2Sends = sent.filter { it.record["aggregate"]["id"].asString() == "x2" }
             x2Sends.size.assert().isEqualTo(4) // initial + 5m confirm + day-1 drift + day-2 drift
-            x2Sends[1].requestId.assert().isEqualTo(x2Sends[0].requestId)
-            x2Sends[2].requestId.assert().isNotEqualTo(x2Sends[0].requestId)
-            x2Sends[3].requestId.assert().isNotEqualTo(x2Sends[2].requestId)
+            x2Sends.map { it.requestId }.distinct().size.assert().isEqualTo(4)
             x2Sends.map { it.id }.distinct().size.assert().isEqualTo(4)
         } finally {
             runtime.stop()
@@ -195,7 +193,7 @@ class LedgerPublisherReconcileTest {
                 clock.advance(30.seconds)
                 publisher.scan()
                 sent.size.assert().isEqualTo(2)
-                sent[1].requestId.assert().isEqualTo(sent[0].requestId)
+                sent[1].requestId.assert().isNotEqualTo(sent[0].requestId)
                 ClusterCodec.mapper.treeToValue(sent[1].record, LedgerEntry::class.java)
                     .recordedAt.assert().isGreaterThanOrEqualTo(heldRecordedAt)
                 accepted.size.assert().isEqualTo(1)
@@ -231,7 +229,7 @@ class LedgerPublisherReconcileTest {
                 clock.advance(1.minutes)
                 publisher.scan()
                 sent.size.assert().isEqualTo(2)
-                // Confirmation carries the entry's plain deterministic requestId (different from the operator answer).
+                // The confirmation is a request of its own, not the operator answer's again.
                 sent[1].requestId.assert().isNotEqualTo(sent[0].requestId)
                 clock.advance(10.minutes)
                 publisher.scan()
@@ -334,36 +332,42 @@ class LedgerPublisherReconcileTest {
             publisher.scan()
             sent.assert().isEmpty()
 
-            // Broker recovers: scan delivers the pending answer and releases ownership tracking.
+            // Broker recovers: scan delivers the pending answer, and tracks the entry until ops surely holds it.
             fail.set(false)
             publisher.scan()
             sent.size.assert().isEqualTo(1)
 
-            // Subsequent scan does not re-send or track the unowned entry.
+            // Its confirmation delivered, tracking is the owner's: later scans do not re-send or track the unowned entry.
             clock.advance(24.hours)
             publisher.scan()
-            sent.size.assert().isEqualTo(1)
-
-            // Second case: entry was already delivered (sentAt != null), partition moved away (non-owner),
-            // and a new operator answer fails (pendingAnswer != null): scan retries across failures and releases on delivery.
-            runtime.start(setOf(0, 1))
+            sent.size.assert().isEqualTo(2)
+            clock.advance(24.hours)
             publisher.scan()
             sent.size.assert().isEqualTo(2)
+
+            // Second case: entry was already delivered (sentAt != null), partition moved away (non-owner),
+            // and a new operator answer fails (pendingAnswer != null): scan retries across failures until it is delivered.
+            runtime.start(setOf(0, 1))
+            publisher.scan()
+            sent.size.assert().isEqualTo(3)
             runtime.stop()
             fail.set(true)
             publisher.parked(view, answering = "cmd-2")
-            sent.size.assert().isEqualTo(2)
+            sent.size.assert().isEqualTo(3)
             // Retried answer fails again on the next scan: stays in published.
             publisher.scan()
-            sent.size.assert().isEqualTo(2)
-            // Broker recovers: scan delivers the pending answer with cmd-2's requestId and drops tracking.
+            sent.size.assert().isEqualTo(3)
+            // Broker recovers: scan delivers the pending answer with cmd-2's requestId.
             fail.set(false)
             publisher.scan()
-            sent.size.assert().isEqualTo(3)
-            sent[2].requestId.assert().isNotEqualTo(sent[1].requestId)
-            clock.advance(24.hours)
-            publisher.scan()
-            sent.size.assert().isEqualTo(3)
+            sent.size.assert().isEqualTo(4)
+            sent[3].requestId.assert().isNotEqualTo(sent[2].requestId)
+            // Then the confirmation, and nothing after it.
+            repeat(2) {
+                clock.advance(24.hours)
+                publisher.scan()
+                sent.size.assert().isEqualTo(5)
+            }
         } finally {
             runtime.stop()
         }
@@ -391,7 +395,7 @@ class LedgerPublisherReconcileTest {
 
             // Gate closes: x2 resolves while closed, x1 stays parked.
             publisher.refresh { false }
-            ops.skip(ID, cart("x2"), backingLedger.parked(ID, cart("x2"))!!.failedAt)
+            ops.skip(ID, cart("x2"), backingLedger.parked(ID, cart("x2"))!!.parkingId)
                 .assert().isEqualTo(ParkedOps.Outcome.RESOLVED)
             clock.advance(30.seconds)
 
@@ -742,11 +746,12 @@ class LedgerPublisherReconcileTest {
             clock.advance(1.minutes)
             restarted.publish(parking, answering = "cmd-2")
             (sent[1].requestId in committed).assert().isFalse()
-            // The confirmation is the answer's request again: ops passes over it.
+            // Nor does the confirmation, which is a request of its own.
             clock.advance(5.minutes)
             restarted.publish(parking)
             sent.size.assert().isEqualTo(3)
-            sent[2].requestId.assert().isEqualTo(sent[1].requestId)
+            (sent[2].requestId in committed).assert().isFalse()
+            sent[2].requestId.assert().isNotEqualTo(sent[1].requestId)
 
             // Nor does the answer of a node that knows nothing of the entry, since another one published it.
             publisher().publish(parking, answering = "cmd-3")

@@ -142,10 +142,11 @@ object Ledger {
 
 /**
  * A system command of the ledger: an operator's action on [subscription]'s entry of the parked
- * aggregate [id] of [tenantId], of the aggregate type [aggregate] of [context]. Its fields are plain values, so any
- * operations tool, not only Wow's own, writes its JSON: `{"subscription": ..., "context": ..., "aggregate": ...,
- * "tenantId": ..., "id": ...}`. A caller sends it as the system command its name says ([Ledger.COMMANDS]), which a
- * service's call permits must list explicitly (`wow.ledger.*`).
+ * aggregate [id] of [tenantId], of the aggregate type [aggregate] of [context], and on the one parking [parkingId] of it
+ * alone. Its fields are plain values, so any operations tool, not only Wow's own, writes its JSON:
+ * `{"subscription": ..., "context": ..., "aggregate": ..., "tenantId": ..., "id": ..., "parkingId": ...}`. A caller
+ * sends it as the system command its name says ([Ledger.COMMANDS]), which a service's call permits must list explicitly
+ * (`wow.ledger.*`).
  *
  * Cases may be added in a minor release, so a `when` over it keeps an `else` branch.
  */
@@ -155,6 +156,14 @@ sealed interface LedgerCommand {
     val aggregate: String
     val tenantId: String
     val id: String
+
+    /**
+     * The parking acted on: the entry's `parkingId`, as the caller saw it, never blank. Each parking of an aggregate has
+     * an id of its own, whatever the clocks say, so the owning service refuses the action as
+     * [me.ahoo.wow.api.result.FrameworkCodes.LEDGER_STALE] when the entry it holds is another parking: resolved and
+     * parked again since.
+     */
+    val parkingId: String
 
     /** The parked aggregate this names. */
     fun toRef(): AggregateRef = AggregateType(context, aggregate).ref(tenantId, id)
@@ -172,41 +181,38 @@ class RetryParked @InternalWowApi constructor(
     override val aggregate: String,
     override val tenantId: String,
     override val id: String,
-    /**
-     * When the entry acted on was parked (epoch milliseconds, the entry's `failedAt`), as the caller saw it: the owning
-     * service refuses the action as [me.ahoo.wow.api.result.FrameworkCodes.LEDGER_STALE] when the entry it holds was
-     * parked at another time, resolved and parked again since. Null acts on the entry it holds, whatever its parking: a
-     * retry only handles the parked streams again, so acting on the current parking loses nothing.
-     */
-    val failedAt: Long? = null,
+    override val parkingId: String,
 ) : LedgerCommand {
+    init {
+        require(parkingId.isNotBlank()) { "A parking id is never blank." }
+    }
+
     companion object {
         /** A RetryParked of the given fields; parameters added later come last, with a default. */
         @JvmStatic
-        @JvmOverloads
         fun of(
             subscription: String,
             context: String,
             aggregate: String,
             tenantId: String,
             id: String,
-            failedAt: Long? = null,
-        ): RetryParked = RetryParked(subscription, context, aggregate, tenantId, id, failedAt)
+            parkingId: String,
+        ): RetryParked = RetryParked(subscription, context, aggregate, tenantId, id, parkingId)
 
-        /** A RetryParked of [subscription]'s entry of [ref], of the parking at [failedAt] when given. */
+        /** A RetryParked of [subscription]'s entry of [ref], of the parking [parkingId]. */
         @JvmStatic
-        @JvmOverloads
         fun of(
             subscription: String,
             ref: AggregateRef,
-            failedAt: Long? = null,
+            parkingId: String,
         ): RetryParked =
-            RetryParked(subscription, ref.type.context, ref.type.name, ref.tenantId, ref.id, failedAt)
+            RetryParked(subscription, ref.type.context, ref.type.name, ref.tenantId, ref.id, parkingId)
     }
 }
 
 /**
- * Resolves the entry without handling what was parked ([Ledger.SKIP_PARKED]).
+ * Resolves the entry without handling what was parked ([Ledger.SKIP_PARKED]). A skip discards what was parked, so it
+ * discards the parking it names, never one nobody looked at.
  *
  * Fields may be added: construct one with [of]; the constructor is internal to Wow.
  */
@@ -217,14 +223,12 @@ class SkipParked @InternalWowApi constructor(
     override val aggregate: String,
     override val tenantId: String,
     override val id: String,
-    /**
-     * When the entry skipped was parked (epoch milliseconds, the entry's `failedAt`), as the caller saw it: the owning
-     * service refuses the skip as [me.ahoo.wow.api.result.FrameworkCodes.LEDGER_STALE] when the entry it holds was
-     * parked at another time, resolved and parked again since. Required: a skip discards what was parked, so it names
-     * the parking it discards, never one nobody looked at.
-     */
-    val failedAt: Long,
+    override val parkingId: String,
 ) : LedgerCommand {
+    init {
+        require(parkingId.isNotBlank()) { "A parking id is never blank." }
+    }
+
     companion object {
         /** A SkipParked of the given fields; parameters added later come last, with a default. */
         @JvmStatic
@@ -234,17 +238,17 @@ class SkipParked @InternalWowApi constructor(
             aggregate: String,
             tenantId: String,
             id: String,
-            failedAt: Long,
-        ): SkipParked = SkipParked(subscription, context, aggregate, tenantId, id, failedAt)
+            parkingId: String,
+        ): SkipParked = SkipParked(subscription, context, aggregate, tenantId, id, parkingId)
 
-        /** A SkipParked of [subscription]'s entry of [ref], of the parking at [failedAt]. */
+        /** A SkipParked of [subscription]'s entry of [ref], of the parking [parkingId]. */
         @JvmStatic
         fun of(
             subscription: String,
             ref: AggregateRef,
-            failedAt: Long,
+            parkingId: String,
         ): SkipParked =
-            SkipParked(subscription, ref.type.context, ref.type.name, ref.tenantId, ref.id, failedAt)
+            SkipParked(subscription, ref.type.context, ref.type.name, ref.tenantId, ref.id, parkingId)
     }
 }
 
@@ -262,47 +266,42 @@ class MarkParkedRecoverable @InternalWowApi constructor(
     override val aggregate: String,
     override val tenantId: String,
     override val id: String,
+    override val parkingId: String,
     val recoverable: Recoverable,
-    /**
-     * When the entry acted on was parked (epoch milliseconds, the entry's `failedAt`), as the caller saw it: the owning
-     * service refuses the action as [me.ahoo.wow.api.result.FrameworkCodes.LEDGER_STALE] when the entry it holds was
-     * parked at another time, and the check is made in the ledger's own write. Null acts on whichever parking the entry
-     * holds: a caller that leaves it out accepts acting on a parking it may not have seen; the ops console always sends
-     * it.
-     */
-    val failedAt: Long? = null,
 ) : LedgerCommand {
+    init {
+        require(parkingId.isNotBlank()) { "A parking id is never blank." }
+    }
+
     companion object {
         /** A MarkParkedRecoverable of the given fields; parameters added later come last, with a default. */
         @JvmStatic
-        @JvmOverloads
         fun of(
             subscription: String,
             context: String,
             aggregate: String,
             tenantId: String,
             id: String,
+            parkingId: String,
             recoverable: Recoverable,
-            failedAt: Long? = null,
         ): MarkParkedRecoverable =
-            MarkParkedRecoverable(subscription, context, aggregate, tenantId, id, recoverable, failedAt)
+            MarkParkedRecoverable(subscription, context, aggregate, tenantId, id, parkingId, recoverable)
 
-        /** A MarkParkedRecoverable of [subscription]'s entry of [ref], parked at [failedAt], [recoverable]. */
+        /** A MarkParkedRecoverable of [subscription]'s entry of [ref], of the parking [parkingId], [recoverable]. */
         @JvmStatic
-        @JvmOverloads
         fun of(
             subscription: String,
             ref: AggregateRef,
+            parkingId: String,
             recoverable: Recoverable,
-            failedAt: Long? = null,
         ): MarkParkedRecoverable = MarkParkedRecoverable(
             subscription,
             ref.type.context,
             ref.type.name,
             ref.tenantId,
             ref.id,
+            parkingId,
             recoverable,
-            failedAt,
         )
     }
 }
@@ -321,18 +320,15 @@ class ApplyParkedRetrySpec @InternalWowApi constructor(
     override val aggregate: String,
     override val tenantId: String,
     override val id: String,
+    override val parkingId: String,
     val maxRetries: Int? = null,
     val initialBackoff: String? = null,
     val claimTtl: String? = null,
-    /**
-     * When the entry acted on was parked (epoch milliseconds, the entry's `failedAt`), as the caller saw it: the owning
-     * service refuses the action as [me.ahoo.wow.api.result.FrameworkCodes.LEDGER_STALE] when the entry it holds was
-     * parked at another time, and the check is made in the ledger's own write. Null acts on whichever parking the entry
-     * holds: a caller that leaves it out accepts acting on a parking it may not have seen; the ops console always sends
-     * it.
-     */
-    val failedAt: Long? = null,
 ) : LedgerCommand {
+    init {
+        require(parkingId.isNotBlank()) { "A parking id is never blank." }
+    }
+
     companion object {
         /** An ApplyParkedRetrySpec of the given fields; parameters added later come last, with a default. */
         @JvmStatic
@@ -343,24 +339,24 @@ class ApplyParkedRetrySpec @InternalWowApi constructor(
             aggregate: String,
             tenantId: String,
             id: String,
+            parkingId: String,
             maxRetries: Int? = null,
             initialBackoff: String? = null,
             claimTtl: String? = null,
-            failedAt: Long? = null,
         ): ApplyParkedRetrySpec = ApplyParkedRetrySpec(
             subscription,
             context,
             aggregate,
             tenantId,
             id,
+            parkingId,
             maxRetries,
             initialBackoff,
             claimTtl,
-            failedAt,
         )
 
         /**
-         * An ApplyParkedRetrySpec of [subscription]'s entry of [ref], parked at [failedAt], [maxRetries],
+         * An ApplyParkedRetrySpec of [subscription]'s entry of [ref], of the parking [parkingId], [maxRetries],
          * [initialBackoff], [claimTtl].
          */
         @JvmStatic
@@ -368,10 +364,10 @@ class ApplyParkedRetrySpec @InternalWowApi constructor(
         fun of(
             subscription: String,
             ref: AggregateRef,
+            parkingId: String,
             maxRetries: Int? = null,
             initialBackoff: String? = null,
             claimTtl: String? = null,
-            failedAt: Long? = null,
         ): ApplyParkedRetrySpec =
             ApplyParkedRetrySpec(
                 subscription,
@@ -379,10 +375,10 @@ class ApplyParkedRetrySpec @InternalWowApi constructor(
                 ref.type.name,
                 ref.tenantId,
                 ref.id,
+                parkingId,
                 maxRetries,
                 initialBackoff,
                 claimTtl,
-                failedAt,
             )
     }
 }

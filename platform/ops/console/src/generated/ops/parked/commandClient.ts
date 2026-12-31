@@ -3,7 +3,6 @@
 import { CommandClient, type CommandOptions, type CommandResult, type CommandResultStream, type WowClientOptions } from '@ahoo-wang/wow-client';
 import { OpsManifest } from '../manifest.js';
 import type { ApplyRetrySpec, MarkRecoverable, Retry, Skip } from '../types.js';
-import { ParkedAggregate } from './aggregate.js';
 
 /** Sends the commands of `ops.parked` by its service's routes (`OpsManifest`). Each method answers the result its wait plan ends with, as `CommandClient.wait` does: the server's default plan unless the options give one, `{ wait: WaitPlan.ACCEPTED }` to answer once it is accepted. A rejected command rejects with a `CommandRejectedError`; anything else that did not succeed with a `WowProblemError`. */
 export class ParkedCommandClient {
@@ -12,14 +11,7 @@ export class ParkedCommandClient {
 
   /** @param options - How the service is reached */
   constructor(options?: WowClientOptions) {
-    this.commands = new CommandClient(options, {
-      manifest: OpsManifest, textNumbers: {
-        'ops.parked.ApplyRetrySpec': ParkedAggregate.textNumbers.commands['ops.parked.ApplyRetrySpec'],
-        'ops.parked.MarkRecoverable': ParkedAggregate.textNumbers.commands['ops.parked.MarkRecoverable'],
-        'ops.parked.Retry': ParkedAggregate.textNumbers.commands['ops.parked.Retry'],
-        'ops.parked.Skip': ParkedAggregate.textNumbers.commands['ops.parked.Skip'],
-      }
-    });
+    this.commands = new CommandClient(options, { manifest: OpsManifest });
   }
 
   /**
