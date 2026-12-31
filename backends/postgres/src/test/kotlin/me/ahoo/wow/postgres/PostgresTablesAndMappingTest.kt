@@ -51,9 +51,9 @@ class PostgresTablesAndMappingTest {
         first.length.assert().isLessThanOrEqualTo(PostgresIdentifiers.MAX_LENGTH)
         second.length.assert().isLessThanOrEqualTo(PostgresIdentifiers.MAX_LENGTH)
         first.assert().isNotEqualTo(second)
-        // Trims trailing underscores before appending the `_<8 hex>` digest.
-        val trailingUnderscores = "a".repeat(52) + "___" + "z".repeat(20)
-        PostgresIdentifiers.limited(trailingUnderscores).assert().doesNotContain("__")
+        // Trims the underscores at the cut, at 52 characters, before the `__0<8 hex>` marker and digest.
+        val trailingUnderscores = "a".repeat(50) + "___" + "z".repeat(20)
+        PostgresIdentifiers.limited(trailingUnderscores).assert().matches("a{50}__0[0-9a-f]{8}")
     }
 
     @Test

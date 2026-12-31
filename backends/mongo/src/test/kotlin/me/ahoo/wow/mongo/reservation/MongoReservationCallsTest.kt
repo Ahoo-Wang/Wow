@@ -38,6 +38,7 @@ import me.ahoo.wow.mongo.MongoSharding
 import me.ahoo.wow.mongo.recordedFormats
 import me.ahoo.wow.spi.Ddl
 import me.ahoo.wow.spi.reservation.ReservationScope
+import me.ahoo.wow.spi.store.StorageNames
 import org.bson.BsonDocument
 import org.bson.Document
 import org.bson.conversions.Bson
@@ -60,6 +61,9 @@ class MongoReservationCallsTest {
         every { withReadConcern(ReadConcern.LINEARIZABLE) } returns majority
     }
 
+    /** The collections the stores opened but the format records. */
+    private val opened = mutableSetOf<String>()
+
     private fun row(text: String) = Document("reservation", text)
 
     private fun store(hello: Document = Document("setName", "rs")): MongoReservationStore {
@@ -68,7 +72,7 @@ class MongoReservationCallsTest {
             every { withWriteConcern(any()) } answers { self as MongoDatabase }
             every { withReadPreference(any()) } answers { self as MongoDatabase }
             every { withTimeout(any(), any()) } answers { self as MongoDatabase }
-            every { getCollection(any()) } returns collection
+            every { getCollection(any()) } answers { collection.also { opened += firstArg<String>() } }
             every { getCollection(MongoFormat.COLLECTION) } returns recordedFormats(NAME)
             every { runCommand(any<Bson>()) } returns hello
         }
@@ -93,6 +97,13 @@ class MongoReservationCallsTest {
         replicated.read(scope, digest, majority = true).assert().isEqualTo("linearizable")
         store(Document("msg", "isdbgrid")).read(scope, digest, majority = true).assert().isEqualTo("linearizable")
         store(Document()).read(scope, digest, majority = true).assert().isEqualTo("plain")
+    }
+
+    @Test
+    fun `the collection is of a kind the start checks for names two aggregates would share`(): Unit = runBlocking {
+        store().read(scope, digest)
+        opened.assert().containsExactly(NAME)
+        StorageNames.AGGREGATE_KINDS.assert().contains(NAME.substringBefore("__"))
     }
 
     @Test

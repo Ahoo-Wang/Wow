@@ -12,7 +12,7 @@
     "prefixed_snapshot_alias" : "prod_cluster_wow_snapshot__shop__order",
     "prefixed_events_alias" : "prod_cluster_wow_events__shop__order",
     "prefixed_snapshot_tables" : "prod_cluster_wow_snapshot_table",
-    "cut_name_hash" : "wow_snapshot__very_long_bounded_context_name__extremel_75f07a2e"
+    "cut_name_hash" : "wow_snapshot__very_long_bounded_context_name__extrem__075f07a2e"
   },
   "document_ids" : {
     "snapshot_id" : "2:t1:ord-1",

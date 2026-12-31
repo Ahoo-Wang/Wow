@@ -41,6 +41,7 @@ import me.ahoo.wow.spi.log.EventStreamRecord
 import me.ahoo.wow.spi.log.Partitioner
 import me.ahoo.wow.spi.reservation.ReservationScope
 import me.ahoo.wow.spi.snapshot.SnapshotRecord
+import me.ahoo.wow.spi.store.StorageNames
 import me.ahoo.wow.spi.subscription.SubscriptionId
 import me.ahoo.wow.spi.timer.Timer
 import me.ahoo.wow.spi.timer.TimerChange
@@ -169,6 +170,44 @@ class PostgresDerivedNamesTest {
         name.assert().endsWith(suffix)
         name.length.assert().isLessThanOrEqualTo(PostgresIdentifiers.MAX_LENGTH)
     }
+
+    @Test
+    fun `derived constraint or index hash collisions refuse the second table and keep the first intact`(): Unit =
+        runBlocking {
+            PostgresFixture.isolated("derived_hash_clash").use { pool ->
+                val context = "shop"
+                // Distinct shortened log tables whose derived pkey/version_key/request_key share one 32-bit hash.
+                val firstLogAgg = "a".repeat(50) + "61471"
+                val secondLogAgg = "a".repeat(50) + "65191"
+                val logTables = PostgresEventLogTables(context)
+                val firstLogTable = logTables.aggregate(firstLogAgg)
+                val secondLogTable = logTables.aggregate(secondLogAgg)
+                firstLogTable.base.assert().isNotEqualTo(secondLogTable.base)
+                firstLogTable.primaryKey.assert().isEqualTo(secondLogTable.primaryKey)
+
+                val log = PostgresEventLog(pool, context, PARTITIONS).also { it.createSchema() }
+                val firstLogRef = AggregateType(context, firstLogAgg).ref("t", "id-1")
+                log.append(stream(firstLogRef, "req-1")).assert().isInstanceOf(AppendOutcome.Committed::class.java)
+                assertThrows<Exception> { log.createTable(secondLogAgg) }
+                log.read(firstLogRef).toList().single().ref.assert().isEqualTo(firstLogRef)
+
+                // Distinct unshortened snapshot tables and primary keys whose shortened __owner_ix collides.
+                val firstSnapAgg = "a".repeat(24) + "0000058627"
+                val secondSnapAgg = "a".repeat(24) + "0000075421"
+                val firstSnapTable = PostgresSnapshotTables(context, firstSnapAgg)
+                val secondSnapTable = PostgresSnapshotTables(context, secondSnapAgg)
+                firstSnapTable.base.assert().isNotEqualTo(secondSnapTable.base)
+                firstSnapTable.primaryKey.assert().isNotEqualTo(secondSnapTable.primaryKey)
+                firstSnapTable.ownerIndex.assert().isEqualTo(secondSnapTable.ownerIndex)
+
+                val snapshots = PostgresSnapshotStore(pool, context)
+                val firstSnapRef = AggregateType(context, firstSnapAgg).ref("t", "s-1")
+                snapshots.save(snapshot(firstSnapRef)).written.assert().isTrue()
+                assertThrows<IllegalStateException> { snapshots.createTable(secondSnapAgg) }
+                    .message.assert().contains(secondSnapTable.ownerIndex)
+                checkNotNull(snapshots.load(firstSnapRef)).ref.assert().isEqualTo(firstSnapRef)
+            }
+        }
 
     @Test
     fun `a table name held by a non-table relation is refused before writing any format or registry row`(): Unit =
@@ -305,6 +344,11 @@ class PostgresDerivedNamesTest {
                     PostgresLeaseStore.MEMBERS_TABLE,
                     PostgresDatabaseLife.TABLE,
                 )
+
+                // A table named by a context is of a kind the start checks for names two aggregates would share.
+                tables.filter { "__" in it }.map { it.substringBefore("__") }.toSet().assert()
+                    .contains(PostgresEventLogTables.PREFIX)
+                    .isSubsetOf(StorageNames.AGGREGATE_KINDS + StorageNames.CONTEXT_KINDS)
 
                 tables.forEach { table ->
                     val pk = primaryKeyOf(pool, table)

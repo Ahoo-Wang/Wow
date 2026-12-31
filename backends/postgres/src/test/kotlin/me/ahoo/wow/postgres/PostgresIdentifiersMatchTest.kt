@@ -14,7 +14,10 @@
 package me.ahoo.wow.postgres
 
 import me.ahoo.test.asserts.assert
+import me.ahoo.wow.postgres.reservation.PostgresReservationTables
+import me.ahoo.wow.postgres.snapshot.PostgresSnapshotTables
 import me.ahoo.wow.postgres.timer.PostgresTimerTables
+import me.ahoo.wow.spi.store.StorageNames
 import org.junit.jupiter.api.Test
 
 /** Unit tests for [PostgresIdentifiers.scanPrefix] and [PostgresIdentifiers.matchesContext]. */
@@ -36,12 +39,14 @@ class PostgresIdentifiersMatchTest {
 
     @Test
     fun `boundary-length and truncated contexts match both untruncated and hashed tables without false positives`() {
-        listOf(41, 42, 43, 44, 49, 50).forEach { length ->
+        // With `wow_timer__`, a context of 41 characters ends at the cut of a shortened name, at 52.
+        listOf(38, 39, 40, 41, 42, 43, 44, 49, 50).forEach { length ->
             val context = "c".repeat(length - 1) + "z"
             val tables = PostgresTimerTables(context)
             val shortTable = PostgresIdentifiers.of("wow_timer", context, "order")
             val longTable = PostgresIdentifiers.of("wow_timer", context, "very-long-aggregate-name-" + "a".repeat(30))
-            val sibling = PostgresIdentifiers.of("wow_timer", "$context-x", "order")
+            val shortSibling = PostgresIdentifiers.of("wow_timer", "$context-x", "order")
+            val longSibling = PostgresIdentifiers.of("wow_timer", "$context-x", "a".repeat(60))
 
             shortTable.startsWith(tables.scanPrefix).assert()
                 .describedAs("length=$length shortTable=$shortTable scanPrefix=${tables.scanPrefix}").isTrue()
@@ -51,16 +56,21 @@ class PostgresIdentifiersMatchTest {
                 .describedAs("length=$length shortTable=$shortTable").isTrue()
             tables.matchesContext(longTable).assert()
                 .describedAs("length=$length longTable=$longTable").isTrue()
-            if (length < 43) {
-                // For context length >= 43, "$context-x" truncates to the exact same 43-char context prefix + 8-hex hash.
-                tables.matchesContext(sibling).assert()
-                    .describedAs("length=$length sibling=$sibling").isFalse()
+            if (length <= 43) {
+                // Up to 43 characters, "$context-x__order" fits whole and stays distinct from "$context".
+                tables.matchesContext(shortSibling).assert()
+                    .describedAs("length=$length shortSibling=$shortSibling").isFalse()
+            }
+            if (length <= 39) {
+                // From 40 characters on, "$context-x" is cut before its `x`: a shortened table of either reads the same.
+                tables.matchesContext(longSibling).assert()
+                    .describedAs("length=$length longSibling=$longSibling").isFalse()
             }
         }
 
         val longContext = "l".repeat(50)
         val longTables = PostgresTimerTables(longContext)
-        longTables.matchesContext("wow_timer__${"l".repeat(43)}_notahash").assert().isFalse()
+        longTables.matchesContext("wow_timer__${"l".repeat(41)}__0notahash").assert().isFalse()
         longTables.matchesContext("wow_timer__other__order").assert().isFalse()
     }
 
@@ -87,5 +97,21 @@ class PostgresIdentifiersMatchTest {
         listOf("wow_log__my_shop_cart__order", "wow_log__myxshop__order", "wow_log__my_shop2__order").forEach { other ->
             PostgresIdentifiers.matchesContext(prefix, "my-shop", other).assert().describedAs(other).isFalse()
         }
+    }
+
+    @Test
+    fun `every table named by a context is of a kind the start checks for names two aggregates would share`() {
+        listOf(
+            PostgresEventLogTables("shop").aggregate("order").base,
+            PostgresSnapshotTables("shop", "order").base,
+            PostgresTimerTables("shop").aggregate("order").base,
+            PostgresReservationTables("shop", "order").name,
+        ).forEach { table ->
+            table.assert().endsWith("__shop__order")
+            StorageNames.AGGREGATE_KINDS.assert().contains(table.substringBefore("__"))
+        }
+        PostgresEventLogTables("shop").partitionsBase.assert().endsWith("__shop")
+        StorageNames.CONTEXT_KINDS.assert()
+            .contains(PostgresEventLogTables("shop").partitionsBase.substringBefore("__"))
     }
 }

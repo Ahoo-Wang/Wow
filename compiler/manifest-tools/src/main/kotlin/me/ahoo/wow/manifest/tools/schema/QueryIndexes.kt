@@ -18,7 +18,7 @@ import me.ahoo.wow.api.query.annotation.QueryIndex
 import me.ahoo.wow.manifest.Schema
 import me.ahoo.wow.manifest.Schemas
 import me.ahoo.wow.spi.json.query.SnapshotFields
-import java.security.MessageDigest
+import me.ahoo.wow.spi.store.StorageNames
 
 /**
  * The query indexes an aggregate state declares with `@QueryIndex`, written to the root of the state
@@ -37,9 +37,9 @@ import java.security.MessageDigest
  *   it is the store's: a date string (`format: date-time`) is refused at the start on PostgreSQL and MongoDB, where it
  *   only exists, and indexed on Elasticsearch.
  * - An empty `name` is derived: `ix_<aggregate>_<keys>`, each in snake case with its dots as `_` (and `_desc` for a
- *   descending key); one longer than 63
- *   characters, PostgreSQL's identifier limit, keeps its first 54 and appends `_` and 8 hex digits of the SHA-256 of
- *   the whole name. Names are unique within a bounded context.
+ *   descending key); one longer than 63 characters, PostgreSQL's identifier limit, is shortened as every storage name
+ *   is ([StorageNames.limited]: `__0` and 8 hex digits of the SHA-256 of the whole name). Names are unique within a
+ *   bounded context.
  * - A state class whose schema declares indexes is the state of one aggregate only, which the derived names name.
  */
 internal object QueryIndexes {
@@ -50,8 +50,6 @@ internal object QueryIndexes {
         SnapshotFields.OPERATOR,
         SnapshotFields.FIRST_OPERATOR,
     )
-    const val MAX_NAME_LENGTH = 63
-    private const val HASH_LENGTH = 8
     private const val STATE_PREFIX = "state."
     private const val ACCESS_PREFIX = "${SnapshotFields.ACCESS}."
     private const val MAX_SCHEMA_DEPTH = 64
@@ -118,14 +116,13 @@ internal object QueryIndexes {
         }
     }
 
-    /** The derived name of an index of [aggregate] on [keys] (with [descending] keys noted): at most [MAX_NAME_LENGTH] characters. */
+    /**
+     * The derived name of an index of [aggregate] on [keys] (with [descending] keys noted), within
+     * [StorageNames.MAX_LENGTH]. A whole one holds no `__`, so no shortened one is another index's whole name.
+     */
     fun defaultName(aggregate: String, keys: List<String>, descending: Set<String> = emptySet()): String {
         val parts = keys.map { if (it in descending) "$it desc" else it }
-        val name = (listOf("ix", aggregate) + parts).joinToString("_") { it.snakeCase() }
-        if (name.length <= MAX_NAME_LENGTH) return name
-        val digest = MessageDigest.getInstance("SHA-256").digest(name.toByteArray())
-        val hash = digest.joinToString("") { "%02x".format(it) }.take(HASH_LENGTH)
-        return name.take(MAX_NAME_LENGTH - HASH_LENGTH - 1).trimEnd('_') + "_" + hash
+        return StorageNames.limited((listOf("ix", aggregate) + parts).joinToString("_") { it.snakeCase() })
     }
 
     private fun String.snakeCase(): String =

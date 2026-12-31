@@ -123,7 +123,7 @@ class MongoLogCollectionsTest : MongoLogFixtures() {
         log.append(stream("a", 1, aggregate = long)).assert().isEqualTo(AppendOutcome.Conflict(1))
         val name = MongoNames.of("wow_log", context, long.name)
         name.length.assert().isEqualTo(MongoNames.MAX_LENGTH)
-        name.assert().startsWith(collection(context, "a").take(MongoNames.MAX_LENGTH - 9))
+        name.assert().startsWith(collection(context, "a").take(MongoNames.MAX_LENGTH - 11))
         MongoNames.limited(collection(context, "a".repeat(80)) + "x")
             .assert().isNotEqualTo(MongoNames.limited(collection(context, "a".repeat(80)) + "y"))
         MongoLogFixture.client.getDatabase(MongoLogFixture.DATABASE).listCollectionNames().toList()

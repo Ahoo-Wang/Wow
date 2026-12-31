@@ -27,6 +27,7 @@ import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
 import me.ahoo.test.asserts.assertThrownBy
 import me.ahoo.wow.api.aggregate.AggregateType
+import me.ahoo.wow.api.naming.NameRules
 import me.ahoo.wow.query.schema.QueryModelRef
 import me.ahoo.wow.query.store.StoreQueries
 import me.ahoo.wow.query.store.StoreQueryOptions
@@ -34,6 +35,7 @@ import me.ahoo.wow.spi.StorageBusyException
 import me.ahoo.wow.spi.StorageRefusedException
 import me.ahoo.wow.spi.StorageUnavailableException
 import me.ahoo.wow.spi.config.WowConfigurationException
+import me.ahoo.wow.spi.store.StorageNames
 import me.ahoo.wow.spi.store.StoreConfig
 import me.ahoo.wow.spi.store.StoreProvider
 import me.ahoo.wow.spi.store.StoreResources
@@ -157,6 +159,32 @@ class ElasticsearchStoreProviderTest {
         long.length.assert().isEqualTo(ElasticsearchNames.MAX_LENGTH)
         long.assert().isNotEqualTo(names.snapshots("c".repeat(40), "a".repeat(39) + "b"))
         ElasticsearchNames.documentId(AggregateType("ctx", "order").ref("t:1", "a")).assert().isEqualTo("3:t:1:a")
+    }
+
+    @Test
+    fun `a shortened index is no other aggregate's whole one, behind an index prefix or not`() {
+        // The kinds the start checks for names two aggregates would share.
+        StorageNames.AGGREGATE_KINDS.assert().contains(ElasticsearchNames.SNAPSHOT, ElasticsearchNames.EVENTS)
+
+        val context = "very-long-bounded-context-name"
+        val long = "extremely_long_aggregate_root_identifier_name"
+        listOf("" to "", "prod-cluster" to "prod_cluster_").forEach { (prefix, before) ->
+            val names = ElasticsearchNames(prefix)
+            listOf<(String) -> String>({ names.snapshots(context, it) }, { names.events(context, it) }).forEach { of ->
+                val shortened = of(long)
+                shortened.assert().startsWith(before)
+                    .matches(".*__0[0-9a-f]{8}").hasSize(before.length + ElasticsearchNames.MAX_LENGTH)
+                // What follows the context is no aggregate's name; what would be, with a single `_`, is another index.
+                val cut = shortened.substringAfter("very_long_bounded_context_name__")
+                NameRules.isAggregateName(cut).assert().isFalse()
+                val lookalike = cut.replace("__", "_")
+                NameRules.isAggregateName(lookalike).assert().isTrue()
+                of(lookalike).assert().endsWith("__$lookalike").isNotEqualTo(shortened)
+            }
+        }
+        // An aggregate of this name once took the index above, when the hash was joined by a single `_`.
+        ElasticsearchNames().snapshots(context, "extremel_75f07a2e").assert()
+            .isNotEqualTo(ElasticsearchNames().snapshots(context, long))
     }
 
     @Test

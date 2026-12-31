@@ -92,14 +92,29 @@ class MongoTimerRegistryLossTest {
                 MongoTimerStore(client, database, base, PARTITIONS, ddl = ddl).createSchema()
             }
 
-            // A long context whose truncated prefix matches a sibling ignores the sibling's unrecorded collection.
-            val longBase = "l${MongoLogFixture.newContext("long").replace('-', '_')}".padEnd(41, 'x')
-            val longSibling = "$longBase-other"
+            // A long context whose truncated prefix matches a sibling ignores the sibling's unrecorded collection, whose
+            // name is whole: a shortened one of either would read the same.
+            val longBase = "l${MongoLogFixture.newContext("long").replace('-', '_')}".padEnd(42, 'x')
+            val longSibling = "$longBase-o"
             val siblingStore = MongoTimerStore(client, database, longSibling, PARTITIONS).also { it.createSchema() }
             siblingStore.put(timer(AggregateType(longSibling, "order").ref("t", "ls-1"))).assert().isTrue()
             deleteRegistryDocs(longSibling)
             MongoTimerStore(client, database, longBase, PARTITIONS, ddl = Ddl.AUTO).createSchema()
             restoreRegistryDoc(longSibling, "order", siblingStore.collectionName("order"))
+
+            // When a sibling's shortened collection lands on the same 52-char cut and its registry doc is lost, startup
+            // conservatively refuses rather than risking missed timers.
+            val cutBase = "c${MongoLogFixture.newContext("cut").replace('-', '_')}".padEnd(41, 'x')
+            val cutSibling = "$cutBase-other"
+            val cutSiblingStore = MongoTimerStore(client, database, cutSibling, PARTITIONS).also { it.createSchema() }
+            val cutSiblingCollection = cutSiblingStore.collectionName("order")
+            cutSiblingStore.put(timer(AggregateType(cutSibling, "order").ref("t", "cs-1"))).assert().isTrue()
+            deleteRegistryDocs(cutSibling)
+            assertThrownBy<IllegalStateException> {
+                MongoTimerStore(client, database, cutBase, PARTITIONS, ddl = Ddl.AUTO).createSchema()
+            }.message().contains(cutSiblingCollection, MongoTimerStore.REGISTRY)
+            restoreRegistryDoc(cutSibling, "order", cutSiblingCollection)
+            MongoTimerStore(client, database, cutBase, PARTITIONS, ddl = Ddl.AUTO).createSchema()
         }
 
     @Test

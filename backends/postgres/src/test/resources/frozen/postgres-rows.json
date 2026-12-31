@@ -153,11 +153,11 @@
   },
   "limited_identifiers" : {
     "short_log_table" : "wow_log__shop__order",
-    "long_log_table" : "wow_log__very_long_bounded_context_name__extremely_lon_fefcb381",
-    "long_version_key" : "wow_log__very_long_bounded_context_name_585720f0__version_key",
-    "long_request_key" : "wow_log__very_long_bounded_context_name_585720f0__request_key",
-    "long_shape_check" : "wow_log__very_long_bounded_context_name__extrem_585720f0__shape",
-    "long_owner_ix" : "wow_snapshot__very_long_bounded_context_name_b26d55bd__owner_ix",
-    "long_space_ix" : "wow_snapshot__very_long_bounded_context_name_b26d55bd__space_ix"
+    "long_log_table" : "wow_log__very_long_bounded_context_name__extremely_l__0fefcb381",
+    "long_version_key" : "wow_log__very_long_bounded_context_name__09da73f4f__version_key",
+    "long_request_key" : "wow_log__very_long_bounded_context_name__09da73f4f__request_key",
+    "long_shape_check" : "wow_log__very_long_bounded_context_name__extr__09da73f4f__shape",
+    "long_owner_ix" : "wow_snapshot__very_long_bounded_context_na__0f0b26846__owner_ix",
+    "long_space_ix" : "wow_snapshot__very_long_bounded_context_na__0f0b26846__space_ix"
   }
 }

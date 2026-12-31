@@ -229,7 +229,7 @@
         "version" : 1
       }
     } ],
-    "wow_snapshot__shop__extremely_long_aggregate_name_for_1e90431a--1" : [ {
+    "wow_snapshot__shop__extremely_long_aggregate_name_fo__01e90431a--1" : [ {
       "_id" : "2:t1:ln-1",
       "_source" : {
         "access" : { },
@@ -483,7 +483,7 @@
       }
     } ],
     "wow_snapshot_table--1" : [ {
-      "_id" : "wow_snapshot__shop__extremely_long_aggregate_name_for_1e90431a",
+      "_id" : "wow_snapshot__shop__extremely_long_aggregate_name_fo__01e90431a",
       "_source" : {
         "access_schema" : "v1-long",
         "backfilled" : true,

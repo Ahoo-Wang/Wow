@@ -92,6 +92,13 @@ class StorageNamesTest {
             Arguments.of("a", listOf("__b"), "the aggregate a.__b is not a name: a name starts with a letter"),
             Arguments.of("a", listOf(""), "the aggregate a. is not a name: a name starts with a letter"),
             Arguments.of("a", listOf("1cart"), "the aggregate a.1cart is not a name: a name starts with a letter"),
+            // A shortened storage name ends in `__0` and its hash: no whole one does while no part starts with a digit.
+            Arguments.of(
+                "a",
+                listOf("0a1b2c3d"),
+                "the aggregate a.0a1b2c3d is not a name: a name starts with a letter",
+            ),
+            Arguments.of("0shop", listOf("order"), "context name \"0shop\" is not valid"),
             Arguments.of("a", listOf("cart.v1"), "the aggregate a.cart.v1 is not a name: a name starts with a letter"),
             Arguments.of("a", listOf("my cart"), "the aggregate a.my cart is not a name: a name starts with a letter"),
             Arguments.of(
