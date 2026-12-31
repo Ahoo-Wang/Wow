@@ -55,15 +55,20 @@ function removeSharedFavorites(): void {
   }
 }
 
-/** The favorites kept under `key`, and whether they were marked since read. */
+/**
+ * The favorites kept under `key`, and whether they were marked since read.
+ * `epoch` goes up with each change of caller: one who comes back is not in
+ * the turn they left.
+ */
 interface HeldFavorites {
   readonly key: string | null;
+  readonly epoch: number;
   readonly favorites: ReadonlySet<string>;
   readonly dirty: boolean;
 }
 
-function heldFor(key: string | null): HeldFavorites {
-  return { key, favorites: readFavorites(key), dirty: false };
+function heldFor(key: string | null, epoch: number): HeldFavorites {
+  return { key, epoch, favorites: readFavorites(key), dirty: false };
 }
 
 /**
@@ -77,13 +82,14 @@ export function useFavoriteDatasets(
   toggleFavorite(id: string): void;
 } {
   const key = caller && favoritesKey(caller);
-  const [held, setHeld] = useState(() => heldFor(key));
+  const [held, setHeld] = useState(() => heldFor(key, 0));
   // Read while rendering, not in an effect: no frame shows another caller's.
   let current = held;
   if (held.key !== key) {
-    current = heldFor(key);
+    current = heldFor(key, held.epoch + 1);
     setHeld(current);
   }
+  const { epoch } = current;
 
   useEffect(removeSharedFavorites, []);
   // Written once drawn: React may run the state updater twice, or for a
@@ -97,18 +103,19 @@ export function useFavoriteDatasets(
     (id: string) => {
       if (key === null) return;
       setHeld((latest) => {
-        // A press on what was drawn for an earlier caller marks nothing.
-        if (latest.key !== key) return latest;
+        // A press on what was drawn for an earlier caller marks nothing, nor
+        // on what was drawn for this one before another was in between.
+        if (latest.key !== key || latest.epoch !== epoch) return latest;
         const next = new Set(latest.favorites);
         if (next.has(id)) {
           next.delete(id);
         } else {
           next.add(id);
         }
-        return { key, favorites: next, dirty: true };
+        return { key, epoch, favorites: next, dirty: true };
       });
     },
-    [key],
+    [key, epoch],
   );
 
   return { favorites: current.favorites, toggleFavorite };

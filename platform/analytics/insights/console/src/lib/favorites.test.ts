@@ -113,6 +113,29 @@ describe("useFavoriteDatasets", () => {
     expect(kept(BOB)).toBeNull();
   });
 
+  it.each([
+    ["another caller", BOB],
+    ["nobody", null],
+  ])(
+    "marks nothing by a toggle drawn before %s was in between, though its caller is back",
+    (_who, between) => {
+      const { result, toggle, favorites, rerender } = drawn(ALICE);
+      toggle("orders.sales");
+      const earlier = result.current.toggleFavorite;
+      rerender({ caller: between });
+      rerender({ caller: ALICE });
+      expect(favorites()).toEqual(["orders.sales"]);
+      act(() => earlier("orders.sales"));
+      act(() => earlier("inventory.stock"));
+      expect(favorites()).toEqual(["orders.sales"]);
+      expect(kept(ALICE)).toEqual(["orders.sales"]);
+      // The toggle drawn since marks as ever.
+      toggle("inventory.stock");
+      expect(favorites()).toEqual(["orders.sales", "inventory.stock"]);
+      expect(kept(ALICE)).toEqual(["orders.sales", "inventory.stock"]);
+    },
+  );
+
   it("returns the same favorites and toggle while nothing changed", () => {
     const { result, toggle, rerender } = drawn(ALICE);
     toggle("orders.sales");

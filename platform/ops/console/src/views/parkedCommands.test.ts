@@ -17,6 +17,7 @@ import {
   CommandResultStatus,
   WowHeaders,
   WowProblemError,
+  WowRequestError,
 } from "@ahoo-wang/wow-client";
 import { commandResultOf } from "@ahoo-wang/wow-client/testing";
 import { isUnknownOutcome, problemText } from "@ahoo-wang/wow-console-kit";
@@ -695,7 +696,6 @@ describe("a command whose outcome is unknown (#9964)", () => {
   });
 
   it("is still unknown after a press under its request id that a busy node did not take", async () => {
-    const BUSY = ANSWERED(429, { code: "wow.command.busy", retry: "same-request" });
     const { answers, ids, sentAre } = heldService();
     const parked = commands();
     const first = settled(parked.retry(ID, undefined, "1"));
@@ -715,6 +715,131 @@ describe("a command whose outcome is unknown (#9964)", () => {
     await sentAre(4);
     answers[3](REFUSED(400, "wow.command.invalid", "accepted")());
     expect(await refused).toMatchObject({ code: "wow.command.unknown" });
+    expect(new Set(ids).size).toBe(1);
+  });
+
+  const BUSY = ANSWERED(429, { code: "wow.command.busy", retry: "same-request" });
+
+  /** Presses Retry on the parking, and waits until `held` has it as its `count`th. */
+  async function pressedAs(
+    count: number,
+    parked: ReturnType<typeof commands>,
+    held: ReturnType<typeof heldService>,
+  ) {
+    const outcome = settled(parked.retry(ID, undefined, "1"));
+    await held.sentAre(count);
+    // In a tuple, or the caller would wait for the outcome itself.
+    return [outcome] as const;
+  }
+
+  it("keeps the id of the press that may have been carried out, not of one that a busy node did not take", async () => {
+    const held = heldService();
+    const { answers, ids } = held;
+    const parked = commands();
+    const [busy] = await pressedAs(1, parked, held);
+    const [lost] = await pressedAs(2, parked, held);
+    answers[0](BUSY());
+    expect(await busy).toMatchObject({ code: "wow.command.busy" });
+    answers[1](LOST());
+    expect(isUnknownOutcome(await lost)).toBe(true);
+
+    const [third] = await pressedAs(3, parked, held);
+    expect(ids[1]).not.toBe(ids[0]);
+    expect(ids[2]).toBe(ids[1]);
+    // It says nothing of the lost press.
+    answers[2](REFUSED(403, "wow.auth.forbidden", "accepted")());
+    expect(await third).toMatchObject({ code: "wow.command.unknown" });
+  });
+
+  it.each([
+    ["loses its answer", LOST, { code: "wow.command.unknown" }],
+    ["meets a busy node", BUSY, { code: "wow.command.busy" }],
+    [
+      "is refused before it is taken",
+      REFUSED(403, "wow.auth.forbidden", "accepted"),
+      { code: "wow.auth.forbidden" },
+    ],
+  ])(
+    "does not keep again an id that one press settled when another under it %s",
+    async (_what, answer, told) => {
+      const held = heldService();
+      const { answers, ids } = held;
+      const parked = commands();
+      const [first] = await pressedAs(1, parked, held);
+      answers[0](LOST());
+      await first;
+      const [quick] = await pressedAs(2, parked, held);
+      const [slow] = await pressedAs(3, parked, held);
+      answers[1](OK());
+      await quick;
+      answers[2](answer());
+      // Told as it came: what became of the command is known.
+      expect(await slow).toMatchObject(told);
+
+      const [next] = await pressedAs(4, parked, held);
+      expect(new Set(ids.slice(0, 3)).size).toBe(1);
+      expect(ids[3]).not.toBe(ids[0]);
+      answers[3](REFUSED(403, "wow.auth.forbidden", "accepted")());
+      expect(await next).toMatchObject({ code: "wow.auth.forbidden" });
+    },
+  );
+
+  it("does not keep again an id settled after another press's took its place", async () => {
+    const held = heldService();
+    const { answers, ids } = held;
+    const parked = commands();
+    const [busy] = await pressedAs(1, parked, held);
+    const [lost] = await pressedAs(2, parked, held);
+    answers[0](BUSY());
+    await busy;
+    // Two presses under the busy one's id, before the lost one's replaces it.
+    const [quick] = await pressedAs(3, parked, held);
+    const [slow] = await pressedAs(4, parked, held);
+    answers[1](LOST());
+    await lost;
+    answers[2](OK());
+    await quick;
+    const [fifth] = await pressedAs(5, parked, held);
+    answers[4](OK());
+    await fifth;
+    answers[3](LOST());
+    await slow;
+
+    const [next] = await pressedAs(6, parked, held);
+    answers[5](OK());
+    await next;
+    expect(ids.slice(2, 5)).toEqual([ids[0], ids[0], ids[1]]);
+    expect([ids[0], ids[1]]).not.toContain(ids[5]);
+  });
+
+  it.each([
+    ["no press before it", []],
+    ["a press whose answer was lost", [LOST]],
+  ])("is not opened by a request the client refused to send, after %s", async (_what, before) => {
+    const answers = [...before, REFUSED(403, "wow.auth.forbidden", "accepted")];
+    const sent = service(() => answers.shift()!());
+    const fetcher = new Fetcher({ baseURL: "http://ops.test" });
+    const parked = parkedCommands(fetcher);
+    for (let made = 0; made < before.length; made += 1) await pressed(parked);
+    fetcher.interceptors.request.use({
+      name: "refuses",
+      order: 0,
+      intercept: () => {
+        throw new WowRequestError("Nothing was sent.");
+      },
+    });
+    const refused = await settled(parked.retry(ID, undefined, "1"));
+    expect(refused).toBeInstanceOf(WowRequestError);
+    expect(isUnknownOutcome(refused)).toBe(false);
+    expect(sent).toHaveLength(before.length);
+    fetcher.interceptors.request.eject("refuses");
+
+    // As unknown as it was before.
+    const next = await settled(parked.retry(ID, undefined, "1"));
+    expect(next).toMatchObject({
+      code: before.length === 0 ? "wow.auth.forbidden" : "wow.command.unknown",
+    });
+    const ids = sent.map(({ headers }) => headers.get(WowHeaders.REQUEST_ID));
     expect(new Set(ids).size).toBe(1);
   });
 

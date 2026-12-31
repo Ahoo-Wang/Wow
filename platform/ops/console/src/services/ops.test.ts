@@ -26,7 +26,11 @@ import {
 import { CallerChangedError } from "@/views/parkedCommands.ts";
 import { createOpsServices } from "./ops.ts";
 import { accessToken } from "@ahoo-wang/wow-console-kit/testing";
-import { DevelopmentCallerHeaders, WowHeaders } from "@ahoo-wang/wow-client";
+import {
+  DevelopmentCallerHeaders,
+  isWowRequestError,
+  WowHeaders,
+} from "@ahoo-wang/wow-client";
 import { commandResultOf } from "@ahoo-wang/wow-client/testing";
 
 /** The ops service, answering every request with `status` (and `body`). */
@@ -561,30 +565,193 @@ describe("the ops services", () => {
     }
   });
 
-  it("sends a request with the pair a sibling renewed, ahead of its broadcast", async () => {
-    const fetch = service(200);
-    const now = Math.floor(Date.now() / 1000);
-    const tokens = new TokenStorage();
-    tokens.signIn(expiredPair());
-    const callers = new CallerStore(null, tokens);
-    const services = createOpsServices(tokens, callers);
-    const sibling = new TokenStorage();
-    const renewed = accessToken({ sub: "sso-user" }, now + 600);
-    try {
-      sibling.signIn({
-        accessToken: renewed,
-        refreshToken: accessToken({ sub: "sso-user" }, now + 3600),
-      });
-      // The broadcast is still on its way.
-      expect(tokens.get()?.access.token).not.toBe(renewed);
-      await services.history("p-1");
-      expect(sent(fetch)).toMatchObject({ Authorization: `Bearer ${renewed}` });
-      expect(callers.get()?.user).toBe("sso-user");
-      expect(callers.signedOut()).toBeNull();
-    } finally {
-      sibling.destroy();
-      tokens.destroy();
+  describe("where another tab signed in as bob, its broadcast still on the way", () => {
+    const ENTRY = "payment-service:Saga.onEvent:eshop-payment.payment:(0):p-1";
+
+    /** A pair of `sub`, its access token live for `seconds`. */
+    function pairOf(sub: string, seconds: number) {
+      const now = Math.floor(Date.now() / 1000);
+      return {
+        accessToken: accessToken({ sub }, now + seconds),
+        refreshToken: accessToken({ sub }, now + 3600),
+      };
     }
+
+    /** Stores `pair` as another tab does, and never tells this one. */
+    function storeUntold(pair: { accessToken: string; refreshToken: string }) {
+      const otherTab = new TokenStorage({ sharedAcrossTabs: false });
+      otherTab.signIn(pair);
+      otherTab.destroy();
+    }
+
+    const DONE = JSON.stringify(
+      commandResultOf({
+        type: { context: "ops", name: "parked" },
+        tenantId: "(0)",
+        id: ENTRY,
+      }),
+    );
+
+    type Services = ReturnType<typeof createOpsServices>;
+
+    it.each([
+      [
+        "a removal of a topology",
+        (services: Services) => services.topology.remove("orders"),
+      ],
+      [
+        "a command on a parked entry",
+        (services: Services) => services.commands.retry(ENTRY, undefined, "1"),
+      ],
+      [
+        "one that waits before its credentials are put on",
+        (services: Services) => {
+          services.fetcher.interceptors.request.use({
+            name: "waits",
+            order: AUTHORIZATION_REQUEST_INTERCEPTOR_ORDER - 2,
+            intercept: async () => {
+              storeUntold(pairOf("bob", 900));
+              await Promise.resolve();
+            },
+          });
+          return services.topology.remove("orders");
+        },
+      ],
+    ])("sends alice's request with alice's token: %s", async (_what, send) => {
+      const fetch = service(200, DONE);
+      const tokens = new TokenStorage();
+      const alices = pairOf("alice", 600);
+      tokens.signIn(alices);
+      const callers = new CallerStore(null, tokens);
+      const services = createOpsServices(tokens, callers);
+      const bobs = pairOf("bob", 600);
+      try {
+        storeUntold(bobs);
+        await send(services);
+        expect(fetch).toHaveBeenCalledTimes(1);
+        expect(sent(fetch)).toMatchObject({
+          Authorization: `Bearer ${alices.accessToken}`,
+          [WowHeaders.REQUEST_ID]: expect.stringMatching(/\S/) as string,
+        });
+        expect(callers.get()?.user).toBe("alice");
+      } finally {
+        tokens.destroy();
+      }
+    });
+
+    it("stops alice's request once her token has expired, and keeps bob's pair", async () => {
+      const fetch = service(200, DONE);
+      const now = Date.now();
+      const tokens = new TokenStorage();
+      tokens.signIn(pairOf("alice", 60));
+      const callers = new CallerStore(null, tokens);
+      const services = createOpsServices(tokens, callers);
+      expect(callers.get()?.user).toBe("alice");
+      vi.useFakeTimers({ now: now + 120_000, toFake: ["Date"] });
+      const bobs = pairOf("bob", 600);
+      try {
+        storeUntold(bobs);
+        await expect(services.topology.remove("orders")).rejects.toThrow();
+        expect(fetch).not.toHaveBeenCalled();
+        // The refusal reads what is stored before it drops anything.
+        expect(tokens.reload()?.token).toEqual(bobs);
+        expect(callers.get()).toMatchObject({ user: "bob", via: "cosec" });
+        expect(callers.signedOut()).toBeNull();
+        // What is asked from here on is bob's.
+        await services.topology.remove("orders");
+        expect(sent(fetch)).toMatchObject({
+          Authorization: `Bearer ${bobs.accessToken}`,
+        });
+      } finally {
+        vi.useRealTimers();
+        tokens.destroy();
+      }
+    });
+  });
+
+  describe("a command stopped because its token has expired", () => {
+    const ENTRY = "payment-service:Saga.onEvent:eshop-payment.payment:(0):p-1";
+    /** A refusal before the command is taken: it says nothing of a press before it. */
+    const FORBIDDEN = () =>
+      new Response(
+        JSON.stringify({ status: 403, code: "wow.auth.forbidden", retry: "none" }),
+        { status: 403, headers: { "Content-Type": "application/problem+json" } },
+      );
+    const LOST = () =>
+      new Response("{", {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      });
+
+    /**
+     * Presses Retry with a live token for each of `before`, once more with a
+     * token that expires on the way, and once with it renewed, answered
+     * `FORBIDDEN`.
+     */
+    async function pressAround(before: (() => Response)[]) {
+      const answers = [...before, FORBIDDEN];
+      const fetch = vi.fn(async () => answers.shift()!());
+      vi.stubGlobal("fetch", fetch);
+      const start = Date.now();
+      const pairAt = (from: number) => ({
+        accessToken: accessToken({ sub: "alice" }, Math.floor(from / 1000) + 60),
+        refreshToken: accessToken({ sub: "alice" }, Math.floor(from / 1000) + 3600),
+      });
+      const tokens = new TokenStorage();
+      tokens.signIn(pairAt(start));
+      const callers = new CallerStore(null, tokens);
+      const { commands, fetcher } = createOpsServices(tokens, callers);
+      // The request id of every press, of one that is never sent too.
+      const ids: unknown[] = [];
+      fetcher.interceptors.request.use({
+        name: "request-ids",
+        order: -Number.MAX_SAFE_INTEGER,
+        intercept: (exchange) =>
+          void ids.push(exchange.ensureRequestHeaders()[WowHeaders.REQUEST_ID]),
+      });
+      const press = () =>
+        commands.retry(ENTRY, undefined, "1").then(
+          () => undefined,
+          (thrown: unknown) => thrown,
+        );
+      try {
+        for (let made = 0; made < before.length; made += 1) await press();
+        // Alice's press: her token expires before it is put on the request.
+        expect(callers.get()?.user).toBe("alice");
+        const pending = press();
+        vi.useFakeTimers({ now: start + 120_000, toFake: ["Date"] });
+        const stopped = await pending;
+        expect(fetch).toHaveBeenCalledTimes(before.length);
+        tokens.signIn(pairAt(start + 120_000));
+        const next = await press();
+        expect(fetch).toHaveBeenCalledTimes(before.length + 1);
+        return { stopped, next, ids };
+      } finally {
+        vi.useRealTimers();
+        tokens.destroy();
+      }
+    }
+
+    it("is a failure, not an unknown outcome, and keeps no request id", async () => {
+      const { stopped, next, ids } = await pressAround([]);
+      expect(isWowRequestError(stopped)).toBe(true);
+      expect((stopped as Error).message).toContain("expired");
+      expect(isUnknownOutcome(stopped)).toBe(false);
+      expect(ids).toHaveLength(2);
+      expect(ids[0]).toMatch(/\S/);
+      expect(ids[1]).not.toBe(ids[0]);
+      // Nothing went before it, so the refusal is told as it is.
+      expect(next).toMatchObject({ code: "wow.auth.forbidden" });
+    });
+
+    it("leaves the request id of an earlier press, and that its outcome is unknown", async () => {
+      const { stopped, next, ids } = await pressAround([LOST]);
+      expect(isWowRequestError(stopped)).toBe(true);
+      expect(isUnknownOutcome(stopped)).toBe(false);
+      expect(ids).toHaveLength(3);
+      expect(new Set(ids).size).toBe(1);
+      expect(next).toMatchObject({ code: "wow.command.unknown" });
+    });
   });
 
   describe("where the refresh token is live by the clock, but inside earlyPeriod", () => {

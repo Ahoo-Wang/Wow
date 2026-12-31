@@ -303,8 +303,10 @@ export class ConsoleCallerStore {
   /**
    * Signs in with the CoSec access token `accessToken`; `false`, and nothing
    * changed, when it is not one or has expired: it is judged before it is
-   * stored, where it would replace a pair other CoSec front ends share. The
-   * console cannot refresh it: the user signs in again.
+   * stored, where it would replace a pair other CoSec front ends share, and
+   * once more when all is written. The caller read then is the one in force,
+   * so that `true` always names one. The console cannot refresh the token: the
+   * user signs in again.
    */
   signIn(accessToken: string): boolean {
     if (!this.tokens) return false;
@@ -312,16 +314,23 @@ export class ConsoleCallerStore {
     if (!payload?.sub || isTokenExpired(payload, this.tokens.earlyPeriod))
       return false;
     const previous = this.tokens.reload();
+    const previousHeaders = this.headers;
     this.tokens.signIn({ accessToken, refreshToken: accessToken });
-    if (!tokenCaller(this.tokens, this.tokenDefaultTenant)) {
-      // It expired since it was judged: what it replaced is put back.
-      if (previous) this.tokens.set(previous);
+    this.keep(null);
+    const next = tokenCaller(this.tokens, this.tokenDefaultTenant);
+    if (!next) {
+      // It expired since it was judged: what it replaced is put back, unless
+      // another front end stored a token meanwhile, which is then in force.
+      this.keep(previousHeaders);
+      if (accessOf(this.tokens.reload()) !== accessToken) this.tokensChanged();
+      else if (previous) this.tokens.set(previous);
       else this.tokens.signOut();
       return false;
     }
-    this.keep(null);
     this.why = null;
-    this.changed();
+    this.observedToken = accessToken;
+    this.caller = next;
+    this.notify();
     return true;
   }
 

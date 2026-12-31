@@ -31,6 +31,7 @@ import {
   type TokenRefresher,
   type TokenStorage,
 } from "@ahoo-wang/cosec-fetcher";
+import { WowRequestError } from "@ahoo-wang/wow-client";
 
 /**
  * The console holds a token the enterprise's CoSec issued, and the platform
@@ -91,7 +92,8 @@ export class SignOutOnUnauthorized implements ResponseInterceptor {
  * access token and a live refresh token: the console has no refresh endpoint,
  * so it must neither send the expired token nor delete the refresh token that
  * a sibling CoSec front end on the same origin can still use. `onUnauthorized`
- * is given an exchange without a response, which tells it from a 401.
+ * is given an exchange without a response, which tells it from a 401. Nothing
+ * was sent, which the error thrown says by its type.
  */
 function stopExpiredRefreshable(
   exchange: FetchExchange,
@@ -100,16 +102,20 @@ function stopExpiredRefreshable(
 ): void {
   if (!token?.isRefreshNeeded || !hasLiveRefreshToken(token)) return;
   onUnauthorized(exchange);
-  throw new Error("The CoSec access token has expired; sign in again.");
+  throw new WowRequestError(
+    "The CoSec access token has expired; sign in again.",
+  );
 }
 
 /**
  * Stops a request before the CoSec client puts an expired pair on it
- * ({@link stopExpiredRefreshable}), judged by what is stored now: a sibling
- * may have renewed the pair, its broadcast still on the way. The client is
- * told never to refresh, which could only fail here (`noRefresh`), even where
- * the token expires right after. A request that brings an `Authorization` of
- * its own does not carry the pair, and goes on.
+ * ({@link stopExpiredRefreshable}), judged by the pair this page knows of,
+ * which is the one the client would put on it. What another tab stored since
+ * is not read ahead of its broadcast: it may be another caller's, and would
+ * go out on a request that this caller made. The client is told never to
+ * refresh, which could only fail here (`noRefresh`), even where the token
+ * expires right after. A request that brings an `Authorization` of its own
+ * does not carry the pair, and goes on.
  */
 class RejectExpiredRefreshableToken implements RequestInterceptor {
   readonly name = "ConsoleRejectExpiredRefreshableToken";
@@ -128,7 +134,7 @@ class RejectExpiredRefreshableToken implements RequestInterceptor {
     )
       return;
     exchange.attributes?.set(IGNORE_REFRESH_TOKEN_ATTRIBUTE_KEY, true);
-    stopExpiredRefreshable(exchange, this.tokens.reload(), this.onUnauthorized);
+    stopExpiredRefreshable(exchange, this.tokens.get(), this.onUnauthorized);
   }
 }
 

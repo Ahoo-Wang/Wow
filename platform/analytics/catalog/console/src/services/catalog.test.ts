@@ -20,6 +20,7 @@ import { SOURCES } from "@/views/sources.ts";
 import { createCatalogServices } from "./catalog.ts";
 import { accessToken } from "@ahoo-wang/wow-console-kit/testing";
 import { DevelopmentCallerHeaders } from "@ahoo-wang/wow-client";
+import { commandResultOf } from "@ahoo-wang/wow-client/testing";
 
 /** The catalog, answering every request with `status` (and `body`). */
 function service(status: number, body = status === 200 ? '{"datasets":[]}' : "{}") {
@@ -279,6 +280,34 @@ describe("the catalog services", () => {
     await expect(
       noRefresh.refresh({ accessToken: "a", refreshToken: "a" }),
     ).rejects.toThrow("sign in again");
+  });
+
+  it("send an approval with its caller's token, though another tab signed in as somebody else since", async () => {
+    const fetch = service(
+      200,
+      JSON.stringify(
+        commandResultOf({
+          type: { context: "analytics-catalog", name: "source" },
+          tenantId: "(0)",
+          id: "s-1",
+        }),
+      ),
+    );
+    const tokens = new TokenStorage();
+    const callers = new CallerStore(null, tokens);
+    const services = createCatalogServices(tokens, callers);
+    const aliceToken = accessToken({ sub: "alice" });
+    const bobToken = accessToken({ sub: "bob" });
+    callers.signIn(aliceToken);
+    // Stores the token where this tab does, and never tells it.
+    const otherTab = new TokenStorage({ sharedAcrossTabs: false });
+    otherTab.signIn({ accessToken: bobToken, refreshToken: bobToken });
+    await services.commands.approveSource("s-1", 3);
+    expect(fetch).toHaveBeenCalledTimes(1);
+    expect(sent(fetch)).toMatchObject({ Authorization: `Bearer ${aliceToken}` });
+    expect(callers.get()?.user).toBe("alice");
+    otherTab.destroy();
+    tokens.destroy();
   });
 
   it("keep the next caller signed in when an earlier caller's request answers 401 (#10137)", async () => {
