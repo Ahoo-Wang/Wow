@@ -37,8 +37,9 @@ import java.util.concurrent.CompletableFuture
 
 /**
  * Verifies [ElasticsearchAggregationPager] root-group page sizing (#10646): each page after the first probe is capped
- * by the remaining caller limit, at the rows the buckets seen so far held, and grows by at most 2x from the previous
- * page so a narrow first group followed by wide groups cannot blow up `search.max_buckets`.
+ * by the remaining caller limit, at the rows the buckets of the previous page held, and not by it when they held none;
+ * and it grows by at most 2x from the previous page so a narrow first group followed by wide groups cannot blow up
+ * `search.max_buckets`.
  */
 internal class ElasticsearchAggregationPagerTest : ElasticsearchAggregationCompilerFixtures() {
     private fun rootElementPlan(): ElasticsearchAggregationPlan {
@@ -101,20 +102,43 @@ internal class ElasticsearchAggregationPagerTest : ElasticsearchAggregationCompi
         requestedSizes: MutableList<Int>,
     ): ElasticsearchAsyncClient {
         val queue = ArrayDeque(responses)
-        return mockk(relaxed = true) {
-            every { openPointInTime(any<OpenPointInTimeRequest>()) } returns
-                CompletableFuture.completedFuture(
-                    OpenPointInTimeResponse.of {
-                        it.id("pit-1").shards { s -> s.total(1).successful(1).failed(0) }
-                    },
-                )
-            every { closePointInTime(any<ClosePointInTimeRequest>()) } returns
-                CompletableFuture.completedFuture(ClosePointInTimeResponse.of { it.succeeded(true).numFreed(1) })
-            every { search(any<SearchRequest>(), Map::class.java) } answers {
-                val request = firstArg<SearchRequest>()
-                requestedSizes += checkNotNull(request.aggregations()[ROOT_AGGREGATION]?.composite()?.size())
-                CompletableFuture.completedFuture(queue.removeFirst())
-            }
+        return mockPagerClient(requestedSizes) { queue.removeFirst() }
+    }
+
+    /** A client that answers each search with what [respond] gives for the size of its outer composite. */
+    private fun mockPagerClient(
+        requestedSizes: MutableList<Int>,
+        respond: (Int) -> SearchResponse<Map<*, *>>,
+    ): ElasticsearchAsyncClient = mockk(relaxed = true) {
+        every { openPointInTime(any<OpenPointInTimeRequest>()) } returns
+            CompletableFuture.completedFuture(
+                OpenPointInTimeResponse.of {
+                    it.id("pit-1").shards { s -> s.total(1).successful(1).failed(0) }
+                },
+            )
+        every { closePointInTime(any<ClosePointInTimeRequest>()) } returns
+            CompletableFuture.completedFuture(ClosePointInTimeResponse.of { it.succeeded(true).numFreed(1) })
+        every { search(any<SearchRequest>(), Map::class.java) } answers {
+            val request = firstArg<SearchRequest>()
+            val size = checkNotNull(request.aggregations()[ROOT_AGGREGATION]?.composite()?.size())
+            requestedSizes += size
+            CompletableFuture.completedFuture(respond(size))
+        }
+    }
+
+    /**
+     * Pages customers as a composite does: each search gets as many of the next ones as it asks for, and none after the
+     * last. Customer `c<n>` holds one row where [kept] says so at `n`; elsewhere the element filters leave it empty.
+     */
+    private fun customerPages(kept: List<Boolean>): (Int) -> SearchResponse<Map<*, *>> {
+        var next = 0
+        return { size ->
+            val page = next until minOf(next + size, kept.size)
+            next += page.count()
+            rootPageResponse(
+                page.map { rootBucket("c$it", if (kept[it]) listOf("s1") else emptyList()) },
+                afterCustomer = page.lastOrNull()?.let { "c$it" },
+            )
         }
     }
 
@@ -167,8 +191,8 @@ internal class ElasticsearchAggregationPagerTest : ElasticsearchAggregationCompi
         runBlocking {
             // Limit is 3, and most customers keep no order:
             // Page 1: probe size = 1, no row -> nothing tells the yield.
-            // Page 2: 2x prev = 2, 1 row of 3 customers seen -> remaining = 2, which should take 6 customers.
-            // Page 3: min(2x prev = 4, 6) = 4, 1 row -> 2 rows of 7 customers, remaining = 1, which should take 4.
+            // Page 2: 2x prev = 2, 1 row of its 2 customers -> remaining = 2, which should take 4 customers.
+            // Page 3: min(2x prev = 4, 4) = 4, 1 row of its 4 customers -> remaining = 1, which should take 4.
             // Page 4: min(2x prev = 8, 4) = 4, reaches limit 3; its second row is one too many.
             val kept = listOf("s1")
             val responses = listOf(
@@ -192,6 +216,43 @@ internal class ElasticsearchAggregationPagerTest : ElasticsearchAggregationCompi
             rows.map { it.path("customer").asString() }.assert().containsExactly("c3", "c7", "d1")
             sizes.assert().containsExactly(1, 2, 4, 4)
         }
+
+    @Test
+    fun `a long run of empty root groups after dense ones should double the pages, not stall them`(): Unit =
+        runBlocking {
+            // 999 customers of one row, then 10,000 the element filters leave empty, for a limit of 1000:
+            // Pages 1 to 9: 1, 2, 4, ... 256, 511 rows -> remaining = 489.
+            // Page 10: min(2x prev = 512, 489) = 489, 488 rows and the first empty customer -> remaining = 1, which
+            // should take 2 at that page's yield.
+            // Page 11: 2, no row -> nothing tells the yield, so each page after it doubles, up to the capacity.
+            val sizes = mutableListOf<Int>()
+            val client = mockPagerClient(sizes, customerPages(List(999) { true } + List(10_000) { false }))
+            val pager = ElasticsearchAggregationPager(client, "test", batchSize = 10_000)
+
+            val rows = pager.execute(rootElementPlan(), GroupWindow.First(1000), timeout = null).toList()
+
+            rows.size.assert().isEqualTo(999)
+            sizes.size.assert().isLessThanOrEqualTo(25)
+            sizes.take(10).assert().containsExactly(1, 2, 4, 8, 16, 32, 64, 128, 256, 489)
+            sizes.drop(10).assert()
+                .containsExactly(2, 4, 8, 16, 32, 64, 128, 256, 512, 1024, 2048, 4096, 8192, 10_000)
+        }
+
+    @Test
+    fun `sparse root groups after dense ones should be paged at their own yield`(): Unit = runBlocking {
+        // 990 customers of one row, then one row in every 500 customers, for a limit of 1000: the last 10 rows take
+        // 5000 customers, which a yield that still counted the dense ones would page little more than 10 at a time.
+        val sizes = mutableListOf<Int>()
+        val client = mockPagerClient(sizes, customerPages(List(990) { true } + List(10_000) { it % 500 == 499 }))
+        val pager = ElasticsearchAggregationPager(client, "test", batchSize = 10_000)
+
+        val rows = pager.execute(rootElementPlan(), GroupWindow.First(1000), timeout = null).toList()
+
+        rows.size.assert().isEqualTo(1000)
+        // The tenth sparse row: customer 990 + 4999.
+        rows.last().path("customer").asString().assert().isEqualTo("c5989")
+        sizes.size.assert().isLessThanOrEqualTo(25)
+    }
 
     @Test
     fun `a limit of one root row should end with the probe that holds it`(): Unit = runBlocking {
@@ -222,14 +283,18 @@ internal class ElasticsearchAggregationPagerTest : ElasticsearchAggregationCompi
     }
 
     @Test
-    fun `the root groups wanted should be those the missing rows take at the yield seen`() {
-        wantedRootBuckets(limit = null, seen = 5, fetched = 5).assert().isNull()
-        wantedRootBuckets(limit = 10, seen = 5, fetched = 0).assert().isNull()
-        wantedRootBuckets(limit = 10, seen = 4, fetched = 4).assert().isEqualTo(6)
+    fun `the root groups wanted should be those the missing rows take at the yield of the last page`() {
+        wantedRootBuckets(limit = null, fetched = 5, lastBuckets = 5, lastRows = 5).assert().isNull()
+        // Before the first page, and after a page without a row, however many rows came before it.
+        wantedRootBuckets(limit = 10, fetched = 0, lastBuckets = 0, lastRows = 0).assert().isNull()
+        wantedRootBuckets(limit = 1000, fetched = 999, lastBuckets = 1, lastRows = 0).assert().isNull()
+        wantedRootBuckets(limit = 10, fetched = 4, lastBuckets = 2, lastRows = 2).assert().isEqualTo(6)
         // Groups of several rows each: the next ones may hold one each.
-        wantedRootBuckets(limit = 10, seen = 1, fetched = 4).assert().isEqualTo(6)
-        wantedRootBuckets(limit = 10, seen = 7, fetched = 2).assert().isEqualTo(28)
-        wantedRootBuckets(limit = 3, seen = 7, fetched = 2).assert().isEqualTo(4)
-        wantedRootBuckets(limit = Int.MAX_VALUE, seen = Long.MAX_VALUE, fetched = 1).assert().isEqualTo(Int.MAX_VALUE)
+        wantedRootBuckets(limit = 10, fetched = 4, lastBuckets = 1, lastRows = 4).assert().isEqualTo(6)
+        wantedRootBuckets(limit = 10, fetched = 2, lastBuckets = 7, lastRows = 2).assert().isEqualTo(28)
+        wantedRootBuckets(limit = 3, fetched = 2, lastBuckets = 7, lastRows = 2).assert().isEqualTo(4)
+        wantedRootBuckets(limit = 1000, fetched = 991, lastBuckets = 352, lastRows = 1).assert().isEqualTo(3168)
+        wantedRootBuckets(limit = Int.MAX_VALUE, fetched = 1, lastBuckets = Int.MAX_VALUE, lastRows = 1)
+            .assert().isEqualTo(Int.MAX_VALUE)
     }
 }

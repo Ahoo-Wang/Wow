@@ -206,7 +206,7 @@ internal class ElasticsearchAggregationPager(
         limit: Int?,
         timeout: Duration?,
     ): RootPage {
-        val wanted = wantedRootBuckets(limit, previous.seen, previous.fetched)
+        val wanted = wantedRootBuckets(limit, previous.fetched, previous.buckets, previous.rows.size)
         val size = rootPageSize(previous.size, previous.widest, capacity, wanted)
         val aggregation = plan.rootAggregation(previous.afterKey, size, capacity)
         val response = search(plan, pit, aggregation, timeout)
@@ -218,7 +218,7 @@ internal class ElasticsearchAggregationPager(
             rows = rows,
             afterKey = composite.afterKey(),
             size = size,
-            seen = previous.seen + buckets.size,
+            buckets = buckets.size,
             fetched = previous.fetched + rows.size,
             widest = max(previous.widest, groups.maxOfOrNull { it.size } ?: 0),
             exhausted = buckets.isEmpty(),
@@ -447,14 +447,15 @@ internal class ElasticsearchAggregationPager(
 
     /**
      * One page of outer buckets, and what sizes the next one ([rootPageSize]): the [size] this one asked for, zero
-     * before the first; the outer buckets [seen] and the rows [fetched] so far; and [widest], the most element groups
-     * one outer bucket has held. [exhausted] says the outer composite has no more buckets.
+     * before the first; the count of outer [buckets] it returned and the [rows] they held, which tell its yield; the
+     * rows [fetched] so far; and [widest], the most element groups one outer bucket has held on any page. [exhausted]
+     * says the outer composite has no more buckets.
      */
     private class RootPage(
         val rows: List<ObjectNode> = emptyList(),
         val afterKey: Map<String, FieldValue> = emptyMap(),
         val size: Int = 0,
-        val seen: Long = 0L,
+        val buckets: Int = 0,
         val fetched: Long = 0L,
         val widest: Int = 0,
         val exhausted: Boolean = false,
@@ -477,7 +478,8 @@ internal class ElasticsearchAggregationPager(
  * How many outer buckets the next page of root groups asks for, at least one. The first page, of no [previousSize],
  * probes one. A later one asks for as many as fit [capacity] at the [widest] seen, at most twice as many as the page
  * before, so that narrow groups followed by wide ones do not pass `search.max_buckets` (#10646), and for no more than
- * [wanted] ([wantedRootBuckets]).
+ * [wanted] ([wantedRootBuckets]). Without a [wanted], as after a page that held no row, only the first two bound it,
+ * so the pages double through a run of groups the element filters leave empty.
  */
 internal fun rootPageSize(previousSize: Int, widest: Int, capacity: Int, wanted: Int?): Int {
     if (previousSize == 0) return 1
@@ -487,15 +489,17 @@ internal fun rootPageSize(previousSize: Int, widest: Int, capacity: Int, wanted:
 }
 
 /**
- * The outer buckets that should hold the rows still missing to [limit], when the [seen] ones held [fetched]: at least
- * one for each row, and more where the element filters leave many of them without one. Null when nothing tells: without
- * a limit, or before the first row.
+ * The outer buckets that should hold the rows still missing to [limit] after the [fetched] ones, at the yield of the
+ * page before, whose [lastBuckets] held [lastRows]: at least one for each row, and more where the element filters leave
+ * many of them without one. Only that page tells, not the ones before it: dense groups would hide for thousands of
+ * pages that the groups after them are empty. Null when nothing tells: without a limit, before the first page, or after
+ * a page without a row.
  */
-internal fun wantedRootBuckets(limit: Int?, seen: Long, fetched: Long): Int? {
-    if (limit == null || fetched == 0L) return null
+internal fun wantedRootBuckets(limit: Int?, fetched: Long, lastBuckets: Int, lastRows: Int): Int? {
+    if (limit == null || lastRows <= 0) return null
     val remaining = (limit - fetched).coerceAtLeast(1L).toDouble()
     // In doubles, whose product does not overflow, and whose conversion stops at the largest Int.
-    return maxOf(remaining, ceil(remaining * seen / fetched)).toInt()
+    return maxOf(remaining, ceil(remaining * lastBuckets / lastRows)).toInt()
 }
 
 internal fun nestedAggregationName(index: Int): String = "__wow_element_$index"

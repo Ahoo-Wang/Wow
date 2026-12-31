@@ -17,7 +17,7 @@ import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.query.schema.QueryViolation
 
 /**
- * Shared offset-pagination window bound checks used across query admission and SQL backends.
+ * Shared offset-pagination window bound checks used during query admission.
  */
 @InternalWowApi
 object PageWindows {
@@ -29,19 +29,6 @@ object PageWindows {
         val window = index.toLong() * size
         if (window > max) {
             throw QueryViolation.SizeOutOfRange("Storage", "page window", window, null, max, PAGINATION).rejection()
-        }
-    }
-
-    /**
-     * Validates that [window]'s `offset + limit` does not exceed [maxOffsetWindow], throwing
-     * [QueryViolation.SizeOutOfRange] without overflowing `Long`.
-     */
-    fun requireOffsetWindow(window: PageWindow.Offset, maxOffsetWindow: Int?) {
-        val max = maxOffsetWindow?.toLong() ?: return
-        val limit = window.limit.toLong()
-        if (window.offset > max - limit) {
-            val end = if (window.offset <= Long.MAX_VALUE - limit) window.offset + limit else Long.MAX_VALUE
-            throw QueryViolation.SizeOutOfRange("Storage", "page window", end, null, max, PAGINATION).rejection()
         }
     }
 }

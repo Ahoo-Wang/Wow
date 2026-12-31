@@ -58,26 +58,16 @@ import me.ahoo.wow.api.query.Sort
 import me.ahoo.wow.api.query.SpaceIdFilter
 import me.ahoo.wow.api.query.StartsWithFilter
 import me.ahoo.wow.api.query.TenantIdFilter
-import me.ahoo.wow.query.backend.PageWindow
-import me.ahoo.wow.query.backend.PageWindows
 import me.ahoo.wow.query.backend.toBigDecimalOrNull
 import me.ahoo.wow.query.schema.QueryViolation
 
 /**
  * Pure dataset query planning helpers shared across SQL dataset backends (PostgreSQL and ClickHouse):
  * - float-column dependency analysis and top-level `AND` float/non-float conjunct splitting;
- * - IEEE-754 single-precision (`Float32`) operand coercion with range and underflow refusal;
- * - offset pagination window bound validation.
+ * - IEEE-754 single-precision (`Float32`) operand coercion with range and underflow refusal.
  */
 @InternalWowApi
 object DatasetFloatPlan {
-    /**
-     * Validates that [window]'s `offset + limit` does not exceed [maxOffsetWindow].
-     * Delegates to [PageWindows.requireOffsetWindow] while ClickHouse still calls it here.
-     */
-    fun requireOffsetWindow(window: PageWindow.Offset, maxOffsetWindow: Int?) =
-        PageWindows.requireOffsetWindow(window, maxOffsetWindow)
-
     /**
      * Coerces [operand] to the finite IEEE-754 32-bit float nearest it. Refuses any non-finite value, value outside
      * `Float`'s finite range, or non-zero value that rounds to `0f` as [QueryViolation.StorageUnsupported].
