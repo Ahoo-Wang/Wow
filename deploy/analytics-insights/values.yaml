@@ -13,7 +13,8 @@ ports:
 replicas: 2
 # A platform of its own: the platform's internal ports and its MongoDB admit the
 # pods of wow-platform, and the portal needs neither. Its two upstreams admit it
-# by its service label (deploy/analytics-catalog, deploy/view-store).
+# by its service label when installed with their values-insights.yaml
+# (deploy/analytics-catalog/values-insights.yaml, deploy/view-store/values-insights.yaml).
 partOf: wow-insights
 config:
   SPRING_PROFILES_ACTIVE: cosec
@@ -46,6 +47,8 @@ resources:
     memory: 512Mi
 networkPolicy:
   public:
+    # The upstreams believe the CoSec-Identity this portal relays: their statement that only trusted callers reach them
+    # (their values-insights.yaml) rests on the gateway alone reaching this port.
     onlyGateway: true
     from:
       - podSelector:

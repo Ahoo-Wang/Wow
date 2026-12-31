@@ -6,6 +6,7 @@
 #     -f platform/analytics/catalog/server/build/wow/helm/values.yaml -f deploy/analytics-catalog/values.yaml
 #
 # values-postgres.yaml after these puts the service on PostgreSQL instead.
+# values-insights.yaml after these admits the Insights portal (deploy/analytics-insights) to the public port too.
 image:
   # The released image, tagged with the chart's version (the Wow version) unless image.tag says otherwise; or one built from this repository (README.md).
   repository: ahoowang/wow-analytics-catalog-server
@@ -35,7 +36,8 @@ config:
   OTEL_EXPORTER_OTLP_PROTOCOL: http/protobuf
   OTEL_INSTRUMENTATION_MICROMETER_ENABLED: "true"
   # The public port sits behind the CoSec gateway (enforced by networkPolicy.public), which overwrites
-  # X-Forwarded-For with the client's address.
+  # X-Forwarded-For with the client's address. Stated here because the chart sets it by itself only with
+  # onlyGateway: true, which values-insights.yaml turns off.
   SERVER_REQUEST_HEADER_FORWARDED_STRATEGY: web-server
 # The database's connection: secret.yaml, an example to replace.
 envFrom:
@@ -64,7 +66,3 @@ networkPolicy:
       - podSelector:
           matchLabels:
             app.kubernetes.io/component: gateway
-      # Also admit the gateway-fronted Insights BFF (deploy/analytics-insights/values.yaml) in this namespace.
-      - podSelector:
-          matchLabels:
-            wow.ahoo.me/service: analytics-insights-service

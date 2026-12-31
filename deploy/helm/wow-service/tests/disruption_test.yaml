@@ -5,6 +5,7 @@ templates:
 set:
   service.name: eshop-ordering-service
   image.repository: ghcr.io/example/eshop-ordering-server
+  networkPolicy.public.gatewayNamespace: gateway
 tests:
   - it: lets a voluntary disruption take one node at a time, and a node that is not ready be evicted
     template: templates/pdb.yaml
@@ -48,3 +49,22 @@ tests:
       - equal:
           path: automountServiceAccountToken
           value: false
+
+  - it: refuses onlyGateway with a LoadBalancer public Service when pdb.yaml is rendered alone
+    template: templates/pdb.yaml
+    set:
+      networkPolicy.public.onlyGateway: true
+      publicService.type: LoadBalancer
+    asserts:
+      - failedTemplate:
+          errorPattern: "publicService.type is LoadBalancer"
+
+  - it: refuses invalid values on pdb.yaml even when the budget is disabled
+    template: templates/pdb.yaml
+    set:
+      podDisruptionBudget.enabled: false
+      networkPolicy.public.onlyGateway: true
+      publicService.type: LoadBalancer
+    asserts:
+      - failedTemplate:
+          errorPattern: "publicService.type is LoadBalancer"

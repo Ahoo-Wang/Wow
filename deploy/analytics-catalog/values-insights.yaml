@@ -1,0 +1,23 @@
+# The analytics-catalog service behind the Insights portal (deploy/analytics-insights) as well as the gateway: pass it
+# after values.yaml, before or after values-postgres.yaml. The portal relays the CoSec-Identity its own gateway
+# forwarded, so the service has two callers to believe: the public port admits the portal's pods too, and the statement
+# to CoSec is that only trusted callers reach it, no longer that the gateway alone does.
+config:
+  # True while `from` below admits the gateway's and the portal's pods alone, and the portal admits its gateway alone
+  # (deploy/analytics-insights/values.yaml). The chart checks none of a statement made in config, and it stays in effect
+  # with networkPolicy.enabled: false: keep the NetworkPolicies on, publicService.type ClusterIP and the metrics off the
+  # HTTP port, since whatever else reaches that port can claim any identity.
+  COSEC_PIPELINE_IDENTITY_ONLYTRUSTEDCALLERSCANREACH: "true"
+networkPolicy:
+  public:
+    # Not the gateway alone: the portal's pods reach the port too.
+    onlyGateway: false
+    # Helm replaces this list whole: a `from` of your own (a gateway in another namespace, say) goes in a values file
+    # passed after this one, with both entries.
+    from:
+      - podSelector:
+          matchLabels:
+            app.kubernetes.io/component: gateway
+      - podSelector:
+          matchLabels:
+            wow.ahoo.me/service: analytics-insights-service

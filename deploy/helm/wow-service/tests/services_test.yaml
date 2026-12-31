@@ -4,6 +4,7 @@ templates:
 set:
   service.name: eshop-ordering-service
   image.repository: ghcr.io/example/eshop-ordering-server
+  networkPolicy.public.gatewayNamespace: gateway
 tests:
   - it: serves the public port as the service's name
     documentSelector:
@@ -54,3 +55,18 @@ tests:
           path: spec.selector
           value:
             app.kubernetes.io/name: eshop-ordering-service
+
+  - it: refuses onlyGateway with a LoadBalancer public Service when rendered alone
+    set:
+      networkPolicy.public.onlyGateway: true
+      publicService.type: LoadBalancer
+    asserts:
+      - failedTemplate:
+          errorPattern: "publicService.type is LoadBalancer"
+
+  - it: refuses the default unnamed gateway namespace when rendered alone
+    set:
+      networkPolicy.public.gatewayNamespace: ""
+    asserts:
+      - failedTemplate:
+          errorPattern: "networkPolicy.public.from\\[0\\] names the gateway's namespace as \"\""
