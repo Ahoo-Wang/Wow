@@ -680,6 +680,7 @@ The task is cached: the same values, namespace and Wow version render the same b
 | --- | --- |
 | No values named | `generateWowKubernetes renders the wow-service chart with the deployment's values, which the build names: wow { kubernetes { values.from("deploy/<service>/values.yaml") } }.` |
 | No namespace | `generateWowKubernetes renders the service for the namespace it is deployed to, which the chart derives from (…): set wow { kubernetes { namespace = "<namespace>" } }.` |
+| A namespace that is not a DNS label | `wow { kubernetes { namespace } } must be a DNS label (1-63 lowercase alphanumeric characters or '-', starting and ending with an alphanumeric character), was "Shop".` |
 | A values file that does not exist | `wow { kubernetes { values.from(…) } } names "…/deploy/eshop-basket/valeus.yaml", which does not exist: correct the path in values.from(…), or remove it.` |
 | A value the schema refuses | `Helm refused to render the wow-service chart:`, then the chart's own message, such as `additional properties 'replicaz' not allowed` |
 
@@ -798,6 +799,13 @@ wow {
     }
 }
 ```
+
+`generateWowDockerfile` fails the build, naming the setting, when the Dockerfile would not keep a value as written:
+
+- `applicationName`: anything but `[A-Za-z0-9._-]+`;
+- `baseImage`: blank, or with whitespace, a control character, a backslash, `$` or a quote;
+- `javaOpts`: with a newline, a double quote, a backslash, `$` or a control character other than a tab;
+- `appJarPatterns`: an entry that is not a file name glob of `[A-Za-z0-9._*?+-]` and `${APP_NAME}`.
 
 Build the image from the service module directory after `./gradlew :<server>:installDist`:
 

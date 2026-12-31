@@ -97,6 +97,7 @@ internal abstract class GenerateKubernetes @Inject constructor(private val exec:
             "$name renders the service for the namespace it is deployed to, which the chart derives from (whether a " +
                 "peer is in another namespace, the autoscaler's query): set wow { kubernetes { namespace = \"<namespace>\" } }.",
         )
+        validateNamespace(namespace)
         val release = serviceOf(generatedValues.get().asFile)
         val chart = extractChart(File(temporaryDir, "chart"))
         val arguments = listOf("template", release, chart.path, "--namespace", namespace) +
@@ -149,7 +150,7 @@ internal abstract class GenerateKubernetes @Inject constructor(private val exec:
                 appendLine("# the chart derives from: render for that namespace instead.")
                 appendLine("apiVersion: kustomize.config.k8s.io/v1beta1")
                 appendLine("kind: Kustomization")
-                appendLine("namespace: $namespace")
+                appendLine("namespace: \"$namespace\"")
                 appendLine("resources:")
                 objects.map { it.file }.sorted().forEach { appendLine("  - $it") }
             },
@@ -162,6 +163,9 @@ internal abstract class GenerateKubernetes @Inject constructor(private val exec:
     companion object {
         private const val CHART = "/me/ahoo/wow/gradle/helm/wow-service.zip"
         private const val KUSTOMIZATION = "kustomization.yaml"
+
+        /** An RFC 1123 DNS label, which Kubernetes requires the name of a namespace to be. */
+        private val NAMESPACE = Regex("""[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?""")
         private val KIND = Regex("""(?m)^kind:\s*(\S+)\s*$""")
         private val NAME = Regex("""(?m)^metadata:\s*\n(?:[ ]{2}.*\n)*?[ ]{2}name:\s*"?([^"\s]+)"?\s*$""")
         private val SERVICE = Regex("""(?m)^service:\s*\n(?:[ ]{2}.*\n)*?[ ]{2}name:\s*"([^"]+)"\s*$""")
@@ -189,6 +193,15 @@ internal abstract class GenerateKubernetes @Inject constructor(private val exec:
             val kind = checkNotNull(KIND.find(document)) { "Helm rendered an object without a kind:\n$document" }
             val name = checkNotNull(NAME.find(document)) { "Helm rendered an object without a name:\n$document" }
             return Rendered("${kind.groupValues[1].lowercase()}-${name.groupValues[1]}.yaml", document + "\n")
+        }
+
+        private fun validateNamespace(namespace: String) {
+            if (!NAMESPACE.matches(namespace)) {
+                throw GradleException(
+                    "wow { kubernetes { namespace } } must be a DNS label (1-63 lowercase alphanumeric characters or " +
+                        "'-', starting and ending with an alphanumeric character), was \"$namespace\".",
+                )
+            }
         }
 
         /** [file], a values file the build names; a failure naming it and the line to correct when it does not exist. */

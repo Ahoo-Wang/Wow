@@ -83,6 +83,9 @@ internal abstract class GenerateDockerfile : DefaultTask() {
         const val SNAPSHOT_JAR_PATTERN = "*-SNAPSHOT*.jar"
         private const val APP_NAME_JAR_PATTERN = "\${APP_NAME}-*.jar"
         private val APPLICATION_NAME_PATTERN = Regex("""[A-Za-z0-9._-]+""")
+
+        /** What `ARG BASE_IMAGE=…` keeps as written: no whitespace, control character, escape, variable or quote. */
+        private val BASE_IMAGE_PATTERN = Regex("""[^\p{Z}\p{Cc}\\$"']+""")
         private val APP_JAR_PATTERN = Regex("""(?:[A-Za-z0-9._*?+-]|\$\{APP_NAME\})+""")
 
         internal fun defaultAppJarPatterns(service: String, applicationName: String): List<String> = buildList {
@@ -187,18 +190,21 @@ internal abstract class GenerateDockerfile : DefaultTask() {
         }
 
         private fun validateBaseImage(image: String): String {
-            if (image.isBlank() || image.any(Char::isWhitespace)) {
+            if (!BASE_IMAGE_PATTERN.matches(image)) {
                 throw GradleException(
-                    "wow { docker { baseImage } } must be a non-blank image reference without whitespace, was \"$image\".",
+                    "wow { docker { baseImage } } must be a non-blank image reference without whitespace, control " +
+                        "characters, backslashes, dollar signs or quotes, was \"$image\".",
                 )
             }
             return image
         }
 
+        /** [opts], as `ENV JAVA_OPTS="…"` keeps them: a backslash escapes there, and a dollar sign expands a variable. */
         private fun validateJavaOpts(opts: String): String {
-            if ('\n' in opts || '\r' in opts || '"' in opts) {
+            if (opts.any { it in "\"\\\$" || (it.isISOControl() && it != '\t') }) {
                 throw GradleException(
-                    "wow { docker { javaOpts } } must not contain newlines or double quotes.",
+                    "wow { docker { javaOpts } } must not contain newlines, double quotes, backslashes, dollar signs " +
+                        "or control characters other than tabs.",
                 )
             }
             return opts.trim()

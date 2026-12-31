@@ -180,6 +180,124 @@ class GenerateDockerfileTest {
     }
 
     @Test
+    fun `javaOpts should refuse backslashes and dollar signs`() {
+        val project = project()
+        val extension = project.extensions.getByType(WowServiceExtension::class.java)
+        val task = task(project)
+
+        listOf(
+            "-Xmx512m\\",
+            "-Dpath=C:\\app",
+            "-Dhome=\$WORK_HOME",
+            "-Dhome=\${WORK_HOME}",
+        ).forEach { invalid ->
+            extension.docker { it.javaOpts.set(invalid) }
+            assertThrows<GradleException> { task.generate() }.message.assert().contains("javaOpts")
+        }
+    }
+
+    @Test
+    fun `baseImage should refuse dockerfile-significant characters and control characters`() {
+        val project = project()
+        val extension = project.extensions.getByType(WowServiceExtension::class.java)
+        val task = task(project)
+
+        listOf(
+            "eclipse-temurin:25-jre-noble\\",
+            "eclipse-temurin:\$TAG",
+            "eclipse-temurin:\${TAG}",
+            "\"eclipse-temurin:25\"",
+            "'eclipse-temurin:25'",
+            "eclipse-temurin:25\u0000",
+        ).forEach { invalid ->
+            extension.docker { it.baseImage.set(invalid) }
+            assertThrows<GradleException> { task.generate() }.message.assert().contains("baseImage")
+        }
+    }
+
+    @Test
+    fun `javaOpts should refuse control characters and say which characters it refuses`() {
+        val project = project()
+        val extension = project.extensions.getByType(WowServiceExtension::class.java)
+        val task = task(project)
+
+        listOf(
+            "-Xmx512m\n",
+            "-Xmx512m\r-Xms256m",
+            "-Xmx512m\u0000",
+            "-Xmx512m\u001b[0m",
+            "-Xmx512m\u007f",
+            "-Xmx512m\u0085",
+        ).forEach { invalid ->
+            extension.docker { it.javaOpts.set(invalid) }
+            assertThrows<GradleException> { task.generate() }.message.assert().isEqualTo(
+                "wow { docker { javaOpts } } must not contain newlines, double quotes, backslashes, dollar signs or " +
+                    "control characters other than tabs.",
+            )
+        }
+        task.outputFile.get().asFile.exists().assert().isFalse()
+    }
+
+    @Test
+    fun `javaOpts should keep flags, spaces and tabs as written`() {
+        val project = project()
+        val extension = project.extensions.getByType(WowServiceExtension::class.java)
+        val task = task(project)
+
+        listOf(
+            "-Xms256m -Xmx512m",
+            "-Xms256m\t-Xmx512m",
+            "-Dfile=/opt/app/a_b.txt -Dlist=a,b;c -Dquoted='x' -Dratio=50%",
+        ).forEach { valid ->
+            extension.docker { it.javaOpts.set(" $valid\t") }
+            task.generate()
+            task.outputFile.get().asFile.readLines().assert().contains("ENV JAVA_OPTS=\"$valid\"")
+        }
+    }
+
+    @Test
+    fun `baseImage should refuse blanks and whitespace and say which characters it refuses`() {
+        val project = project()
+        val extension = project.extensions.getByType(WowServiceExtension::class.java)
+        val task = task(project)
+
+        listOf(
+            "",
+            "   ",
+            "eclipse-temurin:25\n",
+            "eclipse-temurin:25\tAS",
+            "eclipse-temurin:25\u00a0",
+            "eclipse-temurin:25\u0085",
+        ).forEach { invalid ->
+            extension.docker { it.baseImage.set(invalid) }
+            assertThrows<GradleException> { task.generate() }.message.assert().isEqualTo(
+                "wow { docker { baseImage } } must be a non-blank image reference without whitespace, control " +
+                    "characters, backslashes, dollar signs or quotes, was \"$invalid\".",
+            )
+        }
+        task.outputFile.get().asFile.exists().assert().isFalse()
+    }
+
+    @Test
+    fun `baseImage should accept references with a registry, a port, a tag and a digest`() {
+        val project = project()
+        val extension = project.extensions.getByType(WowServiceExtension::class.java)
+        val task = task(project)
+
+        listOf(
+            "eclipse-temurin",
+            "eclipse-temurin:25-jre-noble",
+            "registry.example.com:5000/org/app:1.0",
+            "example.com/jdk:25@sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+            "[::1]:5000/jdk:25",
+        ).forEach { valid ->
+            extension.docker { it.baseImage.set(valid) }
+            task.generate()
+            task.outputFile.get().asFile.readLines().assert().contains("ARG BASE_IMAGE=$valid")
+        }
+    }
+
+    @Test
     fun `invalid appJarPatterns should fail with clear messages`() {
         val project = project()
         val extension = project.extensions.getByType(WowServiceExtension::class.java)
