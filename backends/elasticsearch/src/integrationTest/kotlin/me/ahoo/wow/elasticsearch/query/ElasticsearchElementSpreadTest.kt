@@ -36,7 +36,6 @@ import me.ahoo.wow.api.query.Sort
 import me.ahoo.wow.elasticsearch.ElasticsearchFixture
 import me.ahoo.wow.elasticsearch.awaitElasticsearch
 import me.ahoo.wow.elasticsearch.snapshot.ElasticsearchSnapshotDocuments
-import me.ahoo.wow.elasticsearch.snapshot.ElasticsearchSnapshotStore
 import me.ahoo.wow.query.admission.QueryAdmission
 import me.ahoo.wow.query.backend.GroupWindow
 import me.ahoo.wow.query.backend.QueryBackend
@@ -111,8 +110,7 @@ class ElasticsearchElementSpreadTest {
 
     private val schema: QueryModelSchema by lazy {
         runBlocking {
-            val store = ElasticsearchFixture.store().snapshots(type.context) as ElasticsearchSnapshotStore
-            store.createIndex(type.name)
+            val store = ElasticsearchFixture.snapshots(type)
             val context = QuerySchemaContext(QueryModelRef.Snapshot(type))
             val provider = DefaultQueryModelSchemaProvider(
                 context,

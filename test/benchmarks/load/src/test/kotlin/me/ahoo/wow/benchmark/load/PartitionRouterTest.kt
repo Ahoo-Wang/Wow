@@ -52,7 +52,7 @@ class PartitionRouterTest {
         PartitionRouter.DEFAULT_TENANT.assert().isEqualTo(Caller.DEFAULT_TENANT)
 
         val wowAssignment = Hrw.assignment(nodeIds, partitions)
-        val perPartitionOwners = (0 until partitions).map { router.ownerIndexOfPartition(it) }
+        val perPartitionOwners = PartitionRouter.hrwAssignment(nodeIds, partitions)
         perPartitionOwners.count { it == 0 }.assert().isEqualTo(22)
         perPartitionOwners.count { it == 1 }.assert().isEqualTo(21)
         perPartitionOwners.count { it == 2 }.assert().isEqualTo(21)
@@ -67,7 +67,6 @@ class PartitionRouterTest {
             val wowOwner = requireNotNull(wowAssignment[wowPartition])
 
             router.partitionOf(id).assert().isEqualTo(wowPartition)
-            router.ownerNodeId(id).assert().isEqualTo(wowOwner)
             router.ownerIndex(id).assert().isEqualTo(nodeIds.indexOf(wowOwner))
         }
     }
@@ -94,22 +93,15 @@ class PartitionRouterTest {
             for (nodes in nodeSets) {
                 val router = PartitionRouter(nodeIds = nodes, partitions = partitions)
                 val wowAssignment = Hrw.assignment(nodes, partitions)
+                val owners = PartitionRouter.hrwAssignment(nodes, partitions)
                 for (partition in 0 until partitions) {
-                    nodes[router.ownerIndexOfPartition(partition)].assert().isEqualTo(wowAssignment[partition])
+                    nodes[owners[partition]].assert().isEqualTo(wowAssignment[partition])
                 }
                 for (id in sampleIds) {
                     val ref = accountType.ref(Caller.DEFAULT_TENANT, id)
                     val wowPartition = Partitioner.partitionOf(ref, partitions)
                     val wowOwner = requireNotNull(Hrw.owner(wowPartition, nodes, partitions))
-                    PartitionRouter.partitionOf(
-                        TransferApi.CONTEXT,
-                        TransferApi.AGGREGATE,
-                        Caller.DEFAULT_TENANT,
-                        id,
-                        partitions,
-                    ).assert().isEqualTo(wowPartition)
                     router.partitionOf(id).assert().isEqualTo(wowPartition)
-                    router.ownerNodeId(id).assert().isEqualTo(wowOwner)
                     router.ownerIndex(id).assert().isEqualTo(nodes.indexOf(wowOwner))
                 }
             }

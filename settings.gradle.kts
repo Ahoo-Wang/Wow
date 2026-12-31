@@ -310,6 +310,10 @@ if (!prebuiltPublication) {
     // The quickstart (decision D217): the sample the quickstart page shows, one module, its domain and its server.
     include(":quickstart")
     project(":quickstart").projectDir = file("examples/quickstart")
+    // The load generator of the end-to-end architecture benchmark (decision D224): a JVM of its own that depends on no
+    // Wow module, so it drives the 9.x (built from `v10-9x-baseline`, D262) and the 10.x servers alike over HTTP.
+    include(":benchmark-load")
+    project(":benchmark-load").projectDir = file("test/benchmarks/load")
     // The 10.x side of the end-to-end architecture benchmark (decision D224): the twin benchmark domain
     // and its server on Wow modules only. Never published.
     include(":benchmark-server")
@@ -327,10 +331,3 @@ if (!prebuiltPublication) {
     project(":spi-consumer").projectDir = file("test/spi-consumer")
 }
 //endregion
-
-if (!prebuiltPublication) {
-    // The load generator of the end-to-end architecture benchmark (decision D224): a JVM of its own that depends on no
-    // Wow module, so it drives the 9.x (built from `v10-9x-baseline`, D262) and the 10.x servers alike over HTTP.
-    include(":benchmark-load")
-    project(":benchmark-load").projectDir = file("test/benchmarks/load")
-}

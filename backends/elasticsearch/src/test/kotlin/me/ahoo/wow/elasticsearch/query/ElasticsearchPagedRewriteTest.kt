@@ -297,11 +297,13 @@ class ElasticsearchPagedRewriteTest {
         assertThrows<IllegalStateException> {
             ElasticsearchPagedRewrite(mockClient(emptyList(), refreshFailed = 1)).rewrite(INDEX)
         }
-        assertThrows<IllegalStateException> {
-            ElasticsearchPagedRewrite(mockClient(listOf(pageOf(emptyList(), timedOut = true)))).rewrite(INDEX)
+        assertThrows<StorageUnavailableException> {
+            val pages = List(ElasticsearchPagedRewrite.MAX_TRANSIENT_ATTEMPTS) { pageOf(emptyList(), timedOut = true) }
+            ElasticsearchPagedRewrite(mockClient(pages), pause = {}).rewrite(INDEX)
         }
-        assertThrows<IllegalStateException> {
-            ElasticsearchPagedRewrite(mockClient(listOf(pageOf(emptyList(), failedShards = 1)))).rewrite(INDEX)
+        assertThrows<StorageUnavailableException> {
+            val pages = List(ElasticsearchPagedRewrite.MAX_TRANSIENT_ATTEMPTS) { pageOf(emptyList(), failedShards = 1) }
+            ElasticsearchPagedRewrite(mockClient(pages), pause = {}).rewrite(INDEX)
         }
         val noSortHit = Hit.of<ObjectNode> { it.index(INDEX).id("d1").source(nodes.objectNode()) }
         assertThrows<IllegalStateException> {
@@ -556,6 +558,10 @@ class ElasticsearchPagedRewriteTest {
 
     private fun page(vararg docs: Long) = answered(pageOf(docs.map { hitOf("d$it", it) }))
 
+    /** A page of [docs] that Elasticsearch answered `200`, though it did not search all of them. */
+    private fun incomplete(vararg docs: Long, pitId: String = "pit-next", timedOut: Boolean = false, failed: Int = 0) =
+        answered(pageOf(docs.map { hitOf("d$it", it) }, pitId, timedOut, failed))
+
     private fun written(vararg docs: Int) = answered(bulkOf(*docs.map { bulkItem("d$it", 200) }.toTypedArray()))
 
     private val threePages get() = listOf(page(1, 2), page(3, 4), page(5))
@@ -641,6 +647,30 @@ class ElasticsearchPagedRewriteTest {
     }
 
     @Test
+    fun `a page whose search ended incomplete is read again from where it was, none of it written (#10646)`(): Unit =
+        runBlocking {
+            listOf(
+                incomplete(3, pitId = "pit-moved", timedOut = true),
+                incomplete(3, pitId = "pit-moved", failed = 1),
+            ).forEach { unfinished ->
+                val scan = Scan(
+                    searches = listOf(page(1, 2), unfinished, page(3, 4), page(5)),
+                    bulks = listOf(written(1, 2), written(3, 4), written(5)),
+                )
+
+                scan.run().assert().isEqualTo(PagedRewriteResult(updated = 5))
+
+                val cursors = scan.searched.map { search -> search.searchAfter().map { it.longValue() } }
+                cursors.assert().containsExactly(emptyList(), listOf(2L), listOf(2L), listOf(4L))
+                // The retry reads the point in time the incomplete answer named last.
+                scan.searched.map { it.pit()?.id() }.assert()
+                    .containsExactly("pit-1", "pit-next", "pit-moved", "pit-next")
+                scan.writtenIds.assert().containsExactly(listOf("d1", "d2"), listOf("d3", "d4"), listOf("d5"))
+                scan.pauses.assert().containsExactly(100L)
+            }
+        }
+
+    @Test
     fun `a last refresh that fails for now is asked for again, without another scan`(): Unit = runBlocking {
         val scan = Scan(
             searches = threePages,
@@ -666,9 +696,11 @@ class ElasticsearchPagedRewriteTest {
             }
         }
 
-        val reading = Scan(searches = listOf(failed(IOException("connection reset"))), bulks = emptyList())
-        reading.stopped().assert().isEqualTo(PagedRewriteResult(completed = false))
-        reading.searched.assert().hasSize(1)
+        listOf(incomplete(1, timedOut = true), failed(IOException("connection reset"))).forEach { unread ->
+            val reading = Scan(searches = listOf(unread), bulks = emptyList())
+            reading.stopped().assert().isEqualTo(PagedRewriteResult(completed = false))
+            reading.searched.assert().hasSize(1)
+        }
 
         // Each document is a request of its own: the one after the failed one is not sent.
         val writing = Scan(
@@ -710,6 +742,12 @@ class ElasticsearchPagedRewriteTest {
         assertThrows<StorageUnavailableException> { unread.run() }
         unread.searched.assert().hasSize(attempts)
         unread.pauses.assert().isEqualTo(backoff)
+
+        val unfinished = Scan(listOf(incomplete(1, failed = 1)), emptyList())
+        assertThrows<StorageUnavailableException> { unfinished.run() }
+            .message.assert().contains(INDEX, "timedOut=false", "failedShards=1")
+        unfinished.searched.assert().hasSize(attempts)
+        unfinished.pauses.assert().isEqualTo(backoff)
     }
 
     @Test

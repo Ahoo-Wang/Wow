@@ -13,6 +13,9 @@
 
 package me.ahoo.wow.elasticsearch
 
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.withTimeout
 import me.ahoo.wow.spi.observation.Observer
 import me.ahoo.wow.spi.redacted
 import me.ahoo.wow.spi.store.ServerVersionCheck
@@ -30,35 +33,13 @@ import kotlin.time.Duration.Companion.seconds
  * `DEBUG`.
  */
 internal object ElasticsearchServerVersion {
-    /** Documented minimum Elasticsearch major version (`documentation/docs/en/operate/elasticsearch.md`). */
-    const val MIN_MAJOR: Int = 9
-
-    /** Documented minimum Elasticsearch minor version (`documentation/docs/en/operate/elasticsearch.md`). */
-    const val MIN_MINOR: Int = 5
-
-    /** Human-readable minimum version string shown in startup warnings. */
+    /** The documented minimum version, as startup warnings show it. */
     const val MIN_VERSION: String = "9.5"
 
     /** Upper bound on the startup version probe so an unreachable server never stalls startup. */
     val PROBE_TIMEOUT: Duration = 5.seconds
 
-    private val VERSION_PATTERN = Regex("^(\\d+)\\.(\\d+)(?:\\.(\\d+))?")
     private val log = LoggerFactory.getLogger(ElasticsearchServerVersion::class.java)
-
-    internal data class Parsed(val major: Int, val minor: Int)
-
-    /** Parses the leading `major.minor` numbers from an Elasticsearch version string (e.g. `9.5.6`, `9.5.0-rc1`); null if unrecognized. */
-    fun parse(raw: String?): Parsed? {
-        val text = raw?.trim().takeUnless { it.isNullOrEmpty() } ?: return null
-        val match = VERSION_PATTERN.find(text) ?: return null
-        val major = match.groupValues[1].toIntOrNull() ?: return null
-        val minor = match.groupValues[2].toIntOrNull() ?: return null
-        return Parsed(major, minor)
-    }
-
-    /** Whether [version] meets or exceeds the documented minimum Elasticsearch version ([MIN_MAJOR].[MIN_MINOR]). */
-    fun isSupported(version: Parsed): Boolean =
-        version.major > MIN_MAJOR || (version.major == MIN_MAJOR && version.minor >= MIN_MINOR)
 
     /** Formats the startup warning for an unsupported Elasticsearch version. */
     fun warningMessage(detected: String, storeName: String): String =
@@ -91,33 +72,13 @@ internal object ElasticsearchServerVersion {
         observer: Observer = Observer.NONE,
         read: suspend () -> String?,
     ) {
-        val raw = ServerVersionCheck.probeSuspend(
+        ServerVersionCheck.check(
+            subject = "Elasticsearch server for store $storeName",
             target = storeName,
             observer = observer,
-            timeout = timeout,
-            onFailure = { failure ->
-                log.debug("Unable to probe Elasticsearch server version for store {}.", storeName, failure.redacted())
-            },
-            onTimeout = { timedOut ->
-                log.debug(
-                    "Timed out probing Elasticsearch server version for store {} after {}.",
-                    storeName,
-                    timeout,
-                    timedOut.redacted(),
-                )
-            },
-            read = read,
-        ) ?: return
-        val parsed = parse(raw)
-        if (parsed == null) {
-            log.debug("Unrecognized Elasticsearch server version [{}] for store {}.", raw, storeName)
-            return
-        }
-        val detected = raw.trim()
-        if (!isSupported(parsed)) {
-            log.warn(warningMessage(detected, storeName))
-        } else {
-            log.debug("Elasticsearch server for store {} reports supported version {}.", storeName, detected)
-        }
+            minimum = MIN_VERSION,
+            ensureActive = { currentCoroutineContext().ensureActive() },
+            debug = { msg, err -> if (err != null) log.debug(msg, err.redacted()) else log.debug(msg) },
+        ) { withTimeout(timeout) { read() } }?.let { detected -> log.warn(warningMessage(detected, storeName)) }
     }
 }

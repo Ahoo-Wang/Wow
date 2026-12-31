@@ -134,10 +134,10 @@ class PostgresSentAppendTest {
         private val single = PostgresLogAppender(dataSource, logRows, mockk(relaxed = true), catalog, typeRefusals)
         private val group = PostgresLogGroupAppender(single, dataSource, tables, logRows, catalog, typeRefusals)
 
-        fun append(append: Append): AppendOutcome = single.append(0, append.stream, null, null, unreachedDeadline())
+        fun append(append: Append): AppendOutcome = single.append(0, append.stream, null, unreachedDeadline())
 
         fun appendAll(streams: List<Append>): List<AppendOutcome> =
-            group.appendAll(IntArray(streams.size), streams, null, unreachedDeadline())
+            group.appendAll(IntArray(streams.size), streams, unreachedDeadline())
     }
 
     /** What [database] answers for a stream alone, and for the two of a group. */

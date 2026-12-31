@@ -20,6 +20,9 @@ import me.ahoo.test.asserts.assert
 import me.ahoo.wow.elasticsearch.events.ElasticsearchEventSinks
 import me.ahoo.wow.spi.Ddl
 import me.ahoo.wow.spi.config.WowConfigurationException
+import me.ahoo.wow.spi.store.StoreConfig
+import me.ahoo.wow.spi.store.StoreProvider
+import me.ahoo.wow.spi.store.StoreResources
 import me.ahoo.wow.tck.containers.WowContainers
 import org.apache.hc.core5.http.HttpHost
 import org.junit.jupiter.api.AfterEach
@@ -33,6 +36,7 @@ import tools.jackson.databind.JsonNode
 import tools.jackson.databind.json.JsonMapper
 import tools.jackson.databind.node.ObjectNode
 import java.net.ServerSocket
+import java.util.ServiceLoader
 import java.util.UUID
 
 /** The application's Elasticsearch client at an address where nothing listens: a cluster that is down. */
@@ -161,7 +165,16 @@ class ElasticsearchEventsIndexStartTest {
 
     /** The settings and mappings `ddl: auto` creates an events index with, as Elasticsearch answers them. */
     private fun definition(): ObjectNode {
-        val sink = ElasticsearchEventSinks.of(client, "made$run", Ddl.AUTO).sinkOf(BANK, "account")
+        val store = ServiceLoader.load(StoreProvider::class.java).first { it.type == "elasticsearch" }.open(
+            StoreConfig.of(
+                "made",
+                "elasticsearch",
+                Ddl.AUTO,
+                options = mapOf("index-prefix" to "made$run"),
+                resources = StoreResources.of(mapOf("elasticsearch" to client)),
+            ),
+        )
+        val sink = ElasticsearchEventSinks.of(store).sinkOf(BANK, "account")
         runBlocking { sink.prepare() }
         val response = client.performRequest(Request("GET", "/${sink.index}"))
         val made = mapper.readTree(response.entity.content).values().single()

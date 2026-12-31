@@ -158,7 +158,7 @@ internal class ElasticsearchQueryBackend(
     /** A search_after window, without a point in time; each row's position is its hit's native sort values. */
     private suspend fun keysetPage(query: AdmittedQuery<Queryable<*>>, window: PageWindow.Keyset): BackendPage {
         val queryable = query.query
-        val sort = ElasticsearchSortCompiler.compileCursor(queryable.sort, query)
+        val sort = ElasticsearchSortCompiler.compile(queryable.sort, query)
 
         val after = window.after?.values?.map { value -> value?.let { it as FieldValue } ?: FieldValue.NULL }
         var userCursor = after != null

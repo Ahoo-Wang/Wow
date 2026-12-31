@@ -101,34 +101,6 @@ class ElasticsearchServerVersionTest {
     }
 
     @Test
-    fun `parse handles standard, prerelease, snapshot, and invalid strings`() {
-        ElasticsearchServerVersion.parse("9.5.6").assert().isEqualTo(ElasticsearchServerVersion.Parsed(9, 5))
-        ElasticsearchServerVersion.parse("9.5.0").assert().isEqualTo(ElasticsearchServerVersion.Parsed(9, 5))
-        ElasticsearchServerVersion.parse("9.5.0-rc1").assert().isEqualTo(ElasticsearchServerVersion.Parsed(9, 5))
-        ElasticsearchServerVersion.parse("9.5.0-SNAPSHOT").assert().isEqualTo(ElasticsearchServerVersion.Parsed(9, 5))
-        ElasticsearchServerVersion.parse("9.4.9").assert().isEqualTo(ElasticsearchServerVersion.Parsed(9, 4))
-        ElasticsearchServerVersion.parse("8.17.2").assert().isEqualTo(ElasticsearchServerVersion.Parsed(8, 17))
-        ElasticsearchServerVersion.parse("10.0.0").assert().isEqualTo(ElasticsearchServerVersion.Parsed(10, 0))
-
-        ElasticsearchServerVersion.parse(null).assert().isNull()
-        ElasticsearchServerVersion.parse("").assert().isNull()
-        ElasticsearchServerVersion.parse("   ").assert().isNull()
-        ElasticsearchServerVersion.parse("9").assert().isNull()
-        ElasticsearchServerVersion.parse("unknown").assert().isNull()
-        ElasticsearchServerVersion.parse("99999999999999999999.5").assert().isNull()
-        ElasticsearchServerVersion.parse("9.99999999999999999999").assert().isNull()
-    }
-
-    @Test
-    fun `isSupported checks documented minimum Elasticsearch 9_5`() {
-        ElasticsearchServerVersion.isSupported(ElasticsearchServerVersion.Parsed(8, 17)).assert().isFalse()
-        ElasticsearchServerVersion.isSupported(ElasticsearchServerVersion.Parsed(9, 4)).assert().isFalse()
-        ElasticsearchServerVersion.isSupported(ElasticsearchServerVersion.Parsed(9, 5)).assert().isTrue()
-        ElasticsearchServerVersion.isSupported(ElasticsearchServerVersion.Parsed(9, 6)).assert().isTrue()
-        ElasticsearchServerVersion.isSupported(ElasticsearchServerVersion.Parsed(10, 0)).assert().isTrue()
-    }
-
-    @Test
     fun `check warns below minimum, logs debug at or above minimum, degrades on timeout or error, and rethrows cancellation`() {
         val belowEvents = captureLogs {
             ElasticsearchServerVersion.check("search") { "9.4.2" }

@@ -62,7 +62,7 @@ class PostgresLogUniqueKeyClassificationTest {
             every { connection.prepareStatement(match { it.endsWith(orderTable.append) }) } returns failingInsert
 
             val appender = appenderFor(connection)
-            appender.appendIn(connection, orderTable, 0, stream("o-1", 1, "req-1"), null, null, unreachedDeadline())
+            appender.appendIn(connection, orderTable, 0, stream("o-1", 1, "req-1"), null, unreachedDeadline())
                 .assert().isInstanceOf(AppendOutcome.Unknown::class.java)
         }
     }
@@ -85,7 +85,7 @@ class PostgresLogUniqueKeyClassificationTest {
         every { connection.prepareStatement(orderTable.currentVersion) } returns versionQuery
 
         val appender = appenderFor(connection)
-        appender.appendIn(connection, orderTable, 0, stream("o-1", 1, "req-1"), null, null, unreachedDeadline())
+        appender.appendIn(connection, orderTable, 0, stream("o-1", 1, "req-1"), null, unreachedDeadline())
             .assert().isEqualTo(AppendOutcome.Conflict(3))
     }
 
@@ -105,7 +105,7 @@ class PostgresLogUniqueKeyClassificationTest {
             val connection = groupConnection(groupFailure = failure, failCatalog = failCatalog)
             val groups = groupAppenderFor(connection)
             val entries = listOf(Append.of(stream("o-1", 1, "req-1")), Append.of(stream("o-2", 1, "req-2")))
-            val outcomes = groups.appendAll(intArrayOf(0, 0), entries, null, unreachedDeadline())
+            val outcomes = groups.appendAll(intArrayOf(0, 0), entries, unreachedDeadline())
             outcomes.forEach { it.assert().isInstanceOf(AppendOutcome.Unknown::class.java) }
         }
     }
@@ -118,7 +118,7 @@ class PostgresLogUniqueKeyClassificationTest {
         val connection = groupConnection(groupFailure = failure, singleSequences = listOf(10L, 11L))
         val groups = groupAppenderFor(connection)
         val entries = listOf(Append.of(stream("o-1", 1, "req-1")), Append.of(stream("o-2", 1, "req-2")))
-        val outcomes = groups.appendAll(intArrayOf(0, 0), entries, null, unreachedDeadline())
+        val outcomes = groups.appendAll(intArrayOf(0, 0), entries, unreachedDeadline())
         outcomes.assert().containsExactly(
             AppendOutcome.Committed(LogPosition(0, 10L)),
             AppendOutcome.Committed(LogPosition(0, 11L)),

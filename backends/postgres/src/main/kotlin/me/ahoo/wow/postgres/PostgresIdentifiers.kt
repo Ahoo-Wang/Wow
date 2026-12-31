@@ -13,83 +13,36 @@
 
 package me.ahoo.wow.postgres
 
-import me.ahoo.wow.api.naming.NameRules
-import java.security.MessageDigest
+import me.ahoo.wow.spi.store.StorageNames
 
 /**
- * Names of the database objects this module creates: per-context tables (`wow_log_partition__<context>`), per-aggregate
- * tables (`wow_log__<context>__<aggregate>`, `wow_snapshot__<context>__<aggregate>`) and the names derived from them.
+ * Names of the database objects this module creates, as [StorageNames] makes them: per-context tables
+ * (`wow_log_partition__<context>`), per-aggregate tables (`wow_log__<context>__<aggregate>`,
+ * `wow_snapshot__<context>__<aggregate>`) and the names derived from them.
  */
 internal object PostgresIdentifiers {
     /** PostgreSQL's identifier limit, in bytes; the names here are ASCII. */
-    const val MAX_LENGTH = 63
-    private const val HASH_LENGTH = 8
-    private const val TRUNCATED_BASE_LENGTH = MAX_LENGTH - HASH_LENGTH - 1
-    private val HEX_HASH = Regex("[0-9a-f]{$HASH_LENGTH}")
+    const val MAX_LENGTH = StorageNames.MAX_LENGTH
 
-    /** [name] as a part of a storage name: the one fold of every store, [NameRules.storagePart]. */
-    fun part(name: String): String = NameRules.storagePart(name)
+    /** [StorageNames.part]. */
+    fun part(name: String): String = StorageNames.part(name)
 
-    /** `<prefix>__<context>`, [context] as [part] makes it, within [MAX_LENGTH] as [limited] makes it. */
-    fun of(prefix: String, context: String): String = limited(prefix + "__" + part(context))
+    /** The per-context table of [context] under [prefix]: [StorageNames.of]. */
+    fun of(prefix: String, context: String): String = StorageNames.of(prefix, context)
 
-    /** `<prefix>__<context>__<aggregate>`, each part as [part] makes it, within [MAX_LENGTH] as [limited] makes it. */
-    fun of(prefix: String, context: String, aggregate: String): String =
-        limited(prefix + "__" + part(context) + "__" + part(aggregate))
+    /** The table of [aggregate] in [context] under [prefix]: [StorageNames.of]. */
+    fun of(prefix: String, context: String, aggregate: String): String = StorageNames.of(prefix, context, aggregate)
 
-    /**
-     * The shortest prefix shared by every table of [context] under [prefix] (`of(prefix, context, aggregate)`),
-     * whether untruncated or cut and hashed at [MAX_LENGTH]: used to scan `pg_class` before [matchesContext].
-     */
-    fun scanPrefix(prefix: String, context: String): String {
-        val raw = "${prefix}__${part(context)}__"
-        return if (raw.length < TRUNCATED_BASE_LENGTH) {
-            raw
-        } else {
-            "${prefix}__${part(context)}".take(TRUNCATED_BASE_LENGTH).trimEnd('_')
-        }
-    }
+    /** What `pg_class` is scanned by for the tables of [context] before [matchesContext]: [StorageNames.scanPrefix]. */
+    fun scanPrefix(prefix: String, context: String): String = StorageNames.scanPrefix(prefix, context)
 
-    /**
-     * Whether [name] has the shape of a per-aggregate table of [context] under [prefix] (`of(prefix, context, ...)`),
-     * including a long name cut and hashed at [MAX_LENGTH].
-     */
-    fun matchesContext(prefix: String, context: String, name: String): Boolean {
-        val raw = "${prefix}__${part(context)}__"
-        if (name.startsWith(raw)) return true
-        if (raw.length < TRUNCATED_BASE_LENGTH) return false
-        val truncated = truncatedPrefix(prefix, context)
-        return name.startsWith(truncated) && HEX_HASH.matches(name.removePrefix(truncated))
-    }
+    /** Whether [name] is a per-aggregate table of [context] under [prefix]: [StorageNames.matchesContext]. */
+    fun matchesContext(prefix: String, context: String, name: String): Boolean =
+        StorageNames.matchesContext(prefix, context, name)
 
-    private fun truncatedPrefix(prefix: String, context: String): String =
-        "${prefix}__${part(context)}".take(TRUNCATED_BASE_LENGTH).trimEnd('_') + "_"
+    /** [name] within [MAX_LENGTH]: [StorageNames.limited]. */
+    fun limited(name: String): String = StorageNames.limited(name)
 
-    /**
-     * [name] within [MAX_LENGTH]: a longer one is cut and gets `_` and the first 8 hex digits of the SHA-256 of the
-     * whole name (the rule `manifest-tools` derives index names by), so two long names that share a prefix stay
-     * distinct, where PostgreSQL would silently truncate both to the same identifier.
-     */
-    fun limited(name: String): String = limitedTo(name, MAX_LENGTH)
-
-    /**
-     * `<base>__<suffix>` within [MAX_LENGTH]: `__<suffix>` is kept whole and only [base] is cut and hashed when the
-     * joined name would pass [MAX_LENGTH], so a derived index or constraint name keeps its suffix and never takes the
-     * shape of a base table name.
-     */
-    fun limited(base: String, suffix: String): String {
-        require(suffix.isNotEmpty() && "__" !in suffix) {
-            "A derived identifier suffix must be non-empty and contain no '__': $suffix."
-        }
-        val tail = "__$suffix"
-        return limitedTo(base, MAX_LENGTH - tail.length) + tail
-    }
-
-    private fun limitedTo(name: String, maxLength: Int): String {
-        require(maxLength > HASH_LENGTH + 1) { "Identifier budget $maxLength is too small." }
-        if (name.length <= maxLength) return name
-        val digest = MessageDigest.getInstance("SHA-256").digest(name.toByteArray())
-        val hash = digest.joinToString("") { "%02x".format(it) }.take(HASH_LENGTH)
-        return name.take(maxLength - HASH_LENGTH - 1).trimEnd('_') + "_" + hash
-    }
+    /** The index or constraint [suffix] of the table [base], within [MAX_LENGTH]: [StorageNames.limited]. */
+    fun limited(base: String, suffix: String): String = StorageNames.limited(base, suffix)
 }

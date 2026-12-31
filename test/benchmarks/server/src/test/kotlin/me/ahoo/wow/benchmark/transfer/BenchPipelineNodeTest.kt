@@ -50,7 +50,8 @@ import kotlin.time.Duration.Companion.seconds
  */
 @OptIn(InternalWowApi::class)
 class BenchPipelineNodeTest {
-    private fun node(): ServiceNode {
+    /** The node's stores timed as the server's are ([BenchPipeline.TimedStore]), into [times]. */
+    private fun node(times: BenchPipeline.BenchStoreTimes): ServiceNode {
         val loader = Thread.currentThread().contextClassLoader
         val providers = ModelProvider.load(loader)
         return ServiceNode(
@@ -61,11 +62,13 @@ class BenchPipelineNodeTest {
             manifest = ManifestLoader(loader, WowJson.mapper).load(ServiceInfo(SERVICE), providers),
             backends = { _ ->
                 ContextBackends(
-                    log = InMemoryEventLog(PARTITIONS),
+                    log = BenchPipeline.TimedEventLog(InMemoryEventLog(PARTITIONS), times.appends),
                     checkpoints = InMemoryCheckpointStore(),
                     leases = InMemoryLeaseStore(),
                     ledger = InMemoryFailureLedger(),
-                    snapshots = SnapshotTargets.single(InMemorySnapshotStore()),
+                    snapshots = SnapshotTargets.single(
+                        BenchPipeline.TimedSnapshotStore(InMemorySnapshotStore(), times.saves),
+                    ),
                 )
             },
             channel = { _, _ -> error("A single node forwards nothing.") },
@@ -86,23 +89,19 @@ class BenchPipelineNodeTest {
     @Test
     fun `a started node's line should have every section, its calls and the hand-off's deliveries counted`(): Unit =
         runBlocking {
-            val node = node()
+            val times = BenchPipeline.BenchStoreTimes()
+            val node = node(times)
             node.start()
             try {
-                val pipeline = BenchPipeline.of(StaticListableBeanFactory(mapOf("node" to node)))
-                // The first read starts the append queue's counts: the commands below are counted.
-                sections(pipeline)
+                val pipeline = BenchPipeline.of(StaticListableBeanFactory(mapOf("node" to node, "times" to times)))
                 repeat(COMMANDS) { node.gateway.execute(open(it)) }
 
-                // The tails deliver after the commits return, a call is clocked once its committer is free, after its
-                // callers resumed, and a snapshot is written after its entry reached the subscription: all waited for,
-                // then whatever the line says is held.
+                // The tails deliver after the commits return, and a snapshot is written after its entry reached the
+                // subscription: all waited for, then whatever the line says is held.
                 fun count(section: String, field: String) =
                     sections(pipeline)?.path(section)?.path(field)?.asLong() ?: 0L
                 withTimeoutOrNull(10.seconds) {
-                    while (count("handoff", "delivered") == 0L || count("appendClock", "calls") == 0L ||
-                        count("snapshotClock", "calls") == 0L
-                    ) {
+                    while (count("handoff", "delivered") == 0L || count("snapshotClock", "calls") == 0L) {
                         delay(10)
                     }
                 }
@@ -122,19 +121,36 @@ class BenchPipelineNodeTest {
                 line.path("appendCalls").path("calls").asLong().assert().isGreaterThan(0L)
                 line.path("appendCalls").path("streams").asLong().assert().isGreaterThanOrEqualTo(COMMANDS.toLong())
                 line.path("handoff").path("delivered").asLong().assert().isGreaterThan(0L)
-                // The kernel's in-memory log marks none of the steps only a store's log sees.
-                line.path("appendClock").path("calls").asLong().assert().isGreaterThan(0L)
-                line.path("appendClock").path("marked").asLong().assert().isZero()
-                // The snapshot subscription's writes, each of at least one snapshot; the in-memory store marks none.
+                line.path("appendDepth").has("handedStreams").assert().isTrue()
+                line.path("appendClock").path("calls").asLong().assert()
+                    .isEqualTo(line.path("appendCalls").path("calls").asLong())
+                line.path("appendClock").has("call").assert().isTrue()
+                // The snapshot subscription's writes, each of at least one snapshot.
                 val snapshots = line.path("snapshotClock")
                 snapshots.path("calls").asLong().assert().isGreaterThan(0L)
-                snapshots.path("saves").asLong().assert().isGreaterThanOrEqualTo(snapshots.path("snapshots").asLong())
                 snapshots.path("snapshots").asLong().assert().isGreaterThanOrEqualTo(snapshots.path("calls").asLong())
-                snapshots.path("marked").asLong().assert().isZero()
+                listOf("call", "writing").forEach { snapshots.has(it).assert().describedAs(it).isTrue() }
             } finally {
                 node.stop()
             }
         }
+
+    @Test
+    fun `a node whose stores nobody times should leave their calls out of its line`(): Unit = runBlocking {
+        val node = node(BenchPipeline.BenchStoreTimes())
+        node.start()
+        try {
+            val pipeline = BenchPipeline.of(StaticListableBeanFactory(mapOf("node" to node)))
+            node.gateway.execute(open(0))
+            val line = checkNotNull(sections(pipeline))
+            line.has("appendDepth").assert().isTrue()
+            listOf("appendCalls", "appendClock", "snapshotClock").forEach { section ->
+                line.has(section).assert().describedAs(section).isFalse()
+            }
+        } finally {
+            node.stop()
+        }
+    }
 
     private companion object {
         const val SERVICE = "benchmark"

@@ -120,8 +120,8 @@ class ClientPoolTest {
         try {
             buildClient(Options.parse(emptyList()), executor).use { single ->
                 single.clients.size.assert().isEqualTo(1)
-                (single.pick() === single.http).assert().isTrue()
-                (single.pick() === single.http).assert().isTrue()
+                (single.pick() === single.clients[0]).assert().isTrue()
+                (single.pick() === single.clients[0]).assert().isTrue()
                 (single.pinned(0) === single).assert().isTrue()
                 (single.pinned(99) === single).assert().isTrue()
             }
@@ -143,10 +143,10 @@ class ClientPoolTest {
                 for (i in 0 until 10) {
                     val view = pooled.pinned(i)
                     view.clients.size.assert().isEqualTo(1)
-                    (view.http === pooled.clients[i % 4]).assert().isTrue()
+                    (view.clients[0] === pooled.clients[i % 4]).assert().isTrue()
                     (view === pooled.pinned(i + 4)).assert().isTrue()
                 }
-                (pooled.pinned(-1L).http === pooled.clients[3]).assert().isTrue()
+                (pooled.pinned(-1L).clients[0] === pooled.clients[3]).assert().isTrue()
             }
 
             // High client counts (24 and 32) have no artificial upper cap and close cleanly.

@@ -30,18 +30,16 @@ import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
 import me.ahoo.test.asserts.assertThrownBy
 import me.ahoo.wow.api.aggregate.AggregateType
-import me.ahoo.wow.api.schedule.Misfire
 import me.ahoo.wow.mongo.MongoFormat
 import me.ahoo.wow.mongo.MongoRules
-import me.ahoo.wow.mongo.UnknownStoredValues
 import me.ahoo.wow.mongo.recordedFormats
 import me.ahoo.wow.spi.Ddl
+import me.ahoo.wow.spi.store.UnknownStoredValues
 import org.bson.Document
 import org.bson.conversions.Bson
 import org.junit.jupiter.api.Test
 import org.slf4j.LoggerFactory
 import tools.jackson.core.JacksonException
-import tools.jackson.databind.exc.InvalidFormatException
 
 /** How the timer store names a stored rule it cannot read. */
 class MongoTimerRulesTest {
@@ -69,31 +67,6 @@ class MongoTimerRulesTest {
     fun `any other failure should name the rule itself`() {
         val rule = Document.parse("""{"type":"at"}""")
         MongoTimerStore.unreadable(failureOf(rule), rule).assert().isEqualTo("rule" to rule.toJson())
-    }
-
-    @Test
-    fun `unreadableForWarning never leaks raw rule JSON or secret text on malformed rules`() {
-        val secret = "mg-timer-secret-612"
-        val badType = Document.parse("""{"type":"mg_timer_future_101","secret":"$secret"}""")
-        MongoRules.unreadableForWarning(failureOf(badType), "rule").assert()
-            .isEqualTo("rule.type" to "mg_timer_future_101")
-
-        val badMisfire = Document.parse(
-            """{"type":"cron","expression":"0 0 * * * *","timeZone":"UTC","misfire":"mg_timer_misfire_101"}""",
-        )
-        MongoRules.unreadableForWarning(failureOf(badMisfire), "rule").assert()
-            .isEqualTo("rule.misfire" to "mg_timer_misfire_101")
-
-        val badValue = Document.parse("""{"type":"at","epochMillis":"$secret"}""")
-        val (field, value) = MongoRules.unreadableForWarning(failureOf(badValue), "rule")
-        field.assert().startsWith("rule")
-        value.assert().isNotBlank()
-        value.contains(secret).assert().isFalse()
-
-        val missing = Document.parse("""{"type":"at","secret":"$secret"}""")
-        val (missingField, missingValue) = MongoRules.unreadableForWarning(failureOf(missing), "rule")
-        missingField.assert().isEqualTo("rule")
-        missingValue.contains(secret).assert().isFalse()
     }
 
     private fun timerDoc(id: String, rule: Any, status: String, dueAt: Long): Document = Document()
@@ -220,24 +193,6 @@ class MongoTimerRulesTest {
                 logger.detachAppender(appender)
             }
         }
-
-    @Test
-    fun `unreadableForWarning handles empty, named, and indexed paths with enum, non-enum, and null targets`() {
-        val emptyPathEnum = InvalidFormatException.from(null, "bad enum", "FUTURE_POLICY", Misfire::class.java)
-        MongoRules.unreadableForWarning(emptyPathEnum, "rule").assert().isEqualTo("rule" to "FUTURE_POLICY")
-
-        val namedPathNonEnum = InvalidFormatException.from(null, "bad long", "secret-val", Long::class.java).apply {
-            prependPath(Any(), "epochMillis")
-        }
-        MongoRules.unreadableForWarning(namedPathNonEnum, "rule").assert()
-            .isEqualTo("rule.epochMillis" to "InvalidFormatException")
-
-        val indexedPathNullTarget = InvalidFormatException.from(null, "bad item", "secret-item", null).apply {
-            prependPath(listOf<Any>(), 0)
-        }
-        MongoRules.unreadableForWarning(indexedPathNullTarget, "rule").assert()
-            .isEqualTo("rule.0" to "InvalidFormatException")
-    }
 
     @Test
     fun `probeLimitOf caps multi-partition probes without overflowing and always admits at least perPartition`() {

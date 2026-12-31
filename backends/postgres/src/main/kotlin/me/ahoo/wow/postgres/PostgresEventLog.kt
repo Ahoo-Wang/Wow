@@ -14,7 +14,6 @@
 package me.ahoo.wow.postgres
 
 import kotlinx.coroutines.CoroutineDispatcher
-import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
 import me.ahoo.wow.api.aggregate.AggregateRef
@@ -46,7 +45,6 @@ import me.ahoo.wow.spi.log.TailPacer
 import me.ahoo.wow.spi.log.TailSignal
 import me.ahoo.wow.spi.log.requireChains
 import me.ahoo.wow.spi.observation.Observer
-import me.ahoo.wow.spi.store.StoreCallMarks
 import javax.sql.DataSource
 
 /**
@@ -114,7 +112,7 @@ class PostgresEventLog(
     /** How long a tail reads nothing behind its partition's counter before it warns ([TailStall]). */
     private val stallWarning = options.stallWarning
 
-    /** The bound of each append, all of it ([PostgresAppendDeadline]). */
+    /** The bound of each append ([PostgresAppendDeadline]). */
     private val appendMillis = options.appendTimeout.inWholeMilliseconds
 
     private val tables = PostgresEventLogTables(context)
@@ -176,40 +174,29 @@ class PostgresEventLog(
      */
     fun createTable(aggregateName: String) = catalog.createTable(aggregateName)
 
-    override suspend fun append(stream: EventStreamRecord, transport: ByteArray?): AppendOutcome =
-        appendOne(stream, transport, null)
-
-    /** [stream] alone, or a group's of one stream: they are answered alike. */
-    private suspend fun appendOne(
-        stream: EventStreamRecord,
-        transport: ByteArray?,
-        marks: StoreCallMarks?,
-    ): AppendOutcome {
+    /** [stream] alone, or a group's of one stream ([appendAll]): they are answered alike. */
+    override suspend fun append(stream: EventStreamRecord, transport: ByteArray?): AppendOutcome {
         // From the call's start: its wait for a thread and a connection counts.
         val deadline = PostgresAppendDeadline(appendMillis)
         return dispatcher.jdbc {
-            marks?.onThread()
             require(stream.ref.type.context == context) { "${stream.ref} is not in context $context." }
             val partition = Partitioner.partitionOf(stream.ref, partitions)
-            appender.append(partition, stream, transport, marks, deadline)
+            appender.append(partition, stream, transport, deadline)
                 .also { if (it is AppendOutcome.Committed) pacer.committed(partition) }
-                .also { marks?.released() }
         }
     }
 
     /**
      * Group commit: [PostgresLogGroupAppender.appendAll]. Each stream of an aggregate type whose table the store cannot
-     * make sure of, or that was not sent, is [AppendOutcome.Unwritable], as [append] answers it. A call clocked by the
-     * append queue ([StoreCallMarks] in its context) is marked from its entry to its connection given back.
+     * make sure of, or that was not sent, is [AppendOutcome.Unwritable], as [append] answers it.
      */
     override suspend fun appendAll(streams: List<Append>): List<AppendOutcome> {
-        val marks = currentCoroutineContext()[StoreCallMarks]?.apply { entered() }
         if (streams.isEmpty()) {
             return emptyList()
         }
         if (streams.size == 1) {
             val only = streams[0]
-            return listOf(appendOne(only.stream, only.transport, marks))
+            return listOf(append(only.stream, only.transport))
         }
         val deadline = PostgresAppendDeadline(appendMillis)
         for (i in streams.indices) {
@@ -220,8 +207,7 @@ class PostgresEventLog(
         requireChains(streams)
         val parts = IntArray(streams.size) { Partitioner.partitionOf(streams[it].stream.ref, partitions) }
         return dispatcher.jdbc {
-            marks?.onThread()
-            groups.appendAll(parts, streams, marks, deadline).also { marks?.released() }
+            groups.appendAll(parts, streams, deadline)
         }.also { outcomes ->
             notifyCommitted(parts, outcomes)
         }

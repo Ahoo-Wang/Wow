@@ -51,7 +51,6 @@ class PartitionAppendQueueMergeTest {
             val log = HeldLog(InMemoryEventLog(PARTITIONS), held = 2)
             val options = AppendQueueOptions(maxBatch = 1, mergers = 2, mergeMax = 512, shareFloor = 0)
             val queue = PartitionAppendQueue(log, options)
-            val counts = queue.counts()
             try {
                 // Both committers held, each in its first call: partition 0's, then partition 1's.
                 val held = (0..1).map { partition ->
@@ -61,7 +60,7 @@ class PartitionAppendQueueMergeTest {
                 // The other partitions' groups handed in turn, so their order in the channel is known.
                 val rest = (2 until PARTITIONS).map { partition ->
                     append(queue, refIn(partition))
-                        .also { eventually(5.seconds) { counts.handedGroups == partition - 1 } }
+                        .also { eventually(5.seconds) { queue.handedStreams == partition - 1 } }
                 }
                 log.release(0)
                 eventually(5.seconds) { log.calls.size == 4 }
@@ -82,14 +81,13 @@ class PartitionAppendQueueMergeTest {
     fun `a committer of two takes every group handed while no more than the floor waits`(): Unit = runBlocking {
         val log = HeldLog(InMemoryEventLog(PARTITIONS), held = 2)
         val queue = PartitionAppendQueue(log, AppendQueueOptions(maxBatch = 1, mergers = 2, mergeMax = 512))
-        val counts = queue.counts()
         try {
             val held = (0..1).map { partition ->
                 append(queue, refIn(partition)).also { eventually(5.seconds) { log.entered.get() == partition + 1 } }
             }
             val rest = (2 until PARTITIONS).map { partition ->
                 append(queue, refIn(partition))
-                    .also { eventually(5.seconds) { counts.handedGroups == partition - 1 } }
+                    .also { eventually(5.seconds) { queue.handedStreams == partition - 1 } }
             }
             log.release(0)
             eventually(5.seconds) { log.calls.size == 2 }
@@ -115,19 +113,52 @@ class PartitionAppendQueueMergeTest {
     fun `a lone committer takes every group handed`(): Unit = runBlocking {
         val log = HeldLog(InMemoryEventLog(PARTITIONS), held = 1)
         val queue = PartitionAppendQueue(log, AppendQueueOptions(maxBatch = 1, mergers = 1, mergeMax = 512))
-        val counts = queue.counts()
         try {
             val first = append(queue, refIn(0))
             eventually(5.seconds) { log.entered.get() == 1 }
             val rest = (1 until PARTITIONS).map { partition ->
-                append(queue, refIn(partition)).also { eventually(5.seconds) { counts.handedGroups == partition } }
+                append(queue, refIn(partition)).also { eventually(5.seconds) { queue.handedStreams == partition } }
             }
             log.release(0)
             (listOf(first) + rest).forEach { it.await().assert().isInstanceOf(AppendOutcome.Committed::class.java) }
             // Certain: one committer, held until all seven groups were handed: no one to leave a share to.
             log.calls.map { it.size }.assert().containsExactly(1, PARTITIONS - 1)
+            queue.handedStreams.assert().isZero()
         } finally {
             log.release(0)
+            queue.close()
+        }
+    }
+
+    @Test
+    fun `a queue that does not merge hands no stream, each lane calling the log itself`(): Unit = runBlocking {
+        val calls = CopyOnWriteArrayList<Int>()
+        val entered = CompletableDeferred<Unit>()
+        val release = CompletableDeferred<Unit>()
+        val memory = InMemoryEventLog(PARTITIONS)
+        val log = object : EventLog by memory {
+            override val appendsAcrossPartitions: Boolean = false
+
+            override suspend fun appendAll(streams: List<Append>): List<AppendOutcome> {
+                calls += streams.size
+                entered.complete(Unit)
+                release.await()
+                return memory.appendAll(streams)
+            }
+        }
+        val queue = PartitionAppendQueue(log)
+        try {
+            queue.merging.assert().isFalse()
+            val appended = append(queue, refIn(0))
+            entered.await()
+            // Certain: the lane is in the log's call, held, so its stream is neither queued nor handed.
+            queue.queued.assert().isZero()
+            queue.handedStreams.assert().isZero()
+            release.complete(Unit)
+            appended.await().assert().isInstanceOf(AppendOutcome.Committed::class.java)
+            calls.assert().containsExactly(1)
+        } finally {
+            release.complete(Unit)
             queue.close()
         }
     }

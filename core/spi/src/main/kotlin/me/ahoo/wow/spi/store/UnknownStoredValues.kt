@@ -11,16 +11,21 @@
  * limitations under the License.
  */
 
-package me.ahoo.wow.mongo
+package me.ahoo.wow.spi.store
 
-import org.slf4j.LoggerFactory
+import me.ahoo.wow.api.annotation.InternalWowApi
 import java.util.concurrent.ConcurrentHashMap
 
 /**
  * Warns once per stored value this version of Wow does not know, naming the column and the value, not once per row or
- * per read: a value a later version wrote, which the store reads as it can and keeps as it is, for a node that knows it.
+ * per read: a value a later version wrote, which the store reads as it can and keeps as it is, for a node that knows
+ * it. [where] is what holds it, as the warning names it (`the timers`).
  */
-internal class UnknownStoredValues(private val where: String) {
+@InternalWowApi
+class UnknownStoredValues(
+    private val where: String,
+    private val logWarning: (String) -> Unit,
+) {
     private val warned: MutableSet<String> = ConcurrentHashMap.newKeySet()
 
     /** The `column=value`s warned of so far. */
@@ -30,18 +35,11 @@ internal class UnknownStoredValues(private val where: String) {
     fun warn(column: String, value: String): Boolean {
         val first = warned.add("$column=$value")
         if (first) {
-            log.warn(
-                "{}'s {} holds {}, a value this version of Wow does not know (a later version's): it is read as it can " +
-                    "be and kept as it is.",
-                where,
-                column,
-                value,
+            logWarning(
+                "$where's $column holds $value, a value this version of Wow does not know (a later version's): " +
+                    "it is read as it can be and kept as it is.",
             )
         }
         return first
-    }
-
-    private companion object {
-        val log = LoggerFactory.getLogger(UnknownStoredValues::class.java)
     }
 }

@@ -26,7 +26,6 @@ import com.mongodb.client.model.UpdateOneModel
 import com.mongodb.client.model.UpdateOptions
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
-import kotlinx.coroutines.currentCoroutineContext
 import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.annotation.InternalWowApi
@@ -57,8 +56,6 @@ import me.ahoo.wow.spi.snapshot.SnapshotSaveOutcome
 import me.ahoo.wow.spi.snapshot.SnapshotStore
 import me.ahoo.wow.spi.snapshot.SnapshotTable
 import me.ahoo.wow.spi.snapshot.SnapshotTag
-import me.ahoo.wow.spi.store.HeldStoreCallMarks
-import me.ahoo.wow.spi.store.StoreCallMarks
 import org.bson.BsonDocument
 import org.bson.BsonMaximumSizeExceededException
 import org.bson.BsonString
@@ -222,47 +219,33 @@ class MongoSnapshotStore(
      * state cannot be BSON, is [SnapshotSaveOutcome.Failed] alone. A type whose collection cannot be made sure of
      * (missing under `ddl: validate`, a format or an index the store does not hold) fails its own snapshots, each as
      * its [save] would; MongoDB unavailable, or this node's client closed, is thrown for the whole call.
-     *
-     * A write the snapshot subscription clocks ([StoreCallMarks] in its context) is marked from its entry to its work
-     * done: sent at its first `bulkWrite`, its documents built, and read after its last round. The driver checks a
-     * connection out within each command, so the call has none of its own: it is marked acquired once on its thread.
      */
     @Suppress("TooGenericExceptionCaught") // Whatever making sure of one type's schema throws is that type's (typeOwn).
-    override suspend fun saveAll(snapshots: List<SnapshotRecord>): List<SnapshotSaveOutcome> {
-        val marks = currentCoroutineContext()[StoreCallMarks]?.apply { entered() }
-        return dispatcher.mongo {
-            marks?.onThread()
-            marks?.acquired()
+    override suspend fun saveAll(snapshots: List<SnapshotRecord>): List<SnapshotSaveOutcome> =
+        dispatcher.mongo {
             snapshots.forEach { require(it.ref.type.context == context) { "${it.ref} is not in context $context." } }
             val outcomes = arrayOfNulls<SnapshotSaveOutcome>(snapshots.size)
             val refused = HashMap<String, RuntimeException>()
-            HeldStoreCallMarks.hold(marks)
-            try {
-                SnapshotSaveOutcome.rounds(snapshots).forEach { round ->
-                    round.groupBy { snapshots[it].ref.type.name }.forEach { (aggregate, indexes) ->
-                        // A type whose collection this call could not make sure of fails alone, as its save would.
-                        val collection = try {
-                            refused[aggregate]?.let { throw it }
-                            collectionOf(aggregate)
-                        } catch (failure: RuntimeException) {
-                            refused[aggregate] = typeOwn(failure)
-                            indexes.forEach { outcomes[it] = SnapshotSaveOutcome.Failed(failure) }
-                            return@forEach
-                        }
-                        if (collection == null) {
-                            indexes.forEach { outcomes[it] = SnapshotSaveOutcome.of(false) }
-                        } else {
-                            saveRound(collection, indexes, snapshots, outcomes, marks)
-                        }
+            SnapshotSaveOutcome.rounds(snapshots).forEach { round ->
+                round.groupBy { snapshots[it].ref.type.name }.forEach { (aggregate, indexes) ->
+                    // A type whose collection this call could not make sure of fails alone, as its save would.
+                    val collection = try {
+                        refused[aggregate]?.let { throw it }
+                        collectionOf(aggregate)
+                    } catch (failure: RuntimeException) {
+                        refused[aggregate] = typeOwn(failure)
+                        indexes.forEach { outcomes[it] = SnapshotSaveOutcome.Failed(failure) }
+                        return@forEach
+                    }
+                    if (collection == null) {
+                        indexes.forEach { outcomes[it] = SnapshotSaveOutcome.of(false) }
+                    } else {
+                        saveRound(collection, indexes, snapshots, outcomes)
                     }
                 }
-                marks?.read()
-            } finally {
-                HeldStoreCallMarks.release(marks)
             }
-            outcomes.map { checkNotNull(it) }.also { marks?.released() }
+            outcomes.map { checkNotNull(it) }
         }
-    }
 
     /** Saves the [indexes] of [batch], of distinct refs of the collection [snapshots], into [outcomes]. */
     private fun saveRound(
@@ -270,7 +253,6 @@ class MongoSnapshotStore(
         indexes: List<Int>,
         batch: List<SnapshotRecord>,
         outcomes: Array<SnapshotSaveOutcome?>,
-        marks: StoreCallMarks?,
     ) {
         val written = ArrayList<Int>(indexes.size)
         val upserts = ArrayList<UpdateOneModel<Document>>(indexes.size)
@@ -293,7 +275,6 @@ class MongoSnapshotStore(
             return
         }
         val again = try {
-            marks?.sent()
             snapshots.bulkWrite(upserts, UNORDERED)
             emptyList()
         } catch (tooLarge: BsonMaximumSizeExceededException) {

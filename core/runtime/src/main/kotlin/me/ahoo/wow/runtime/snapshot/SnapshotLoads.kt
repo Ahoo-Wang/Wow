@@ -41,14 +41,11 @@ import me.ahoo.wow.spi.snapshot.SnapshotStore
  *   ([StorageUnavailableException]: on MongoDB and PostgreSQL a timeout or a lost connection) fails the batch at once. The
  *   leader's own cancellation is never retried and puts its batch back ([LeaderBatches]); a cancellation the store met
  *   while the leader runs is the store's failure, never the waiting lanes' own cancellation.
- * - **Counted** in [counts] when something reads them: each call's loads and the call ([SnapshotWriteCounts.loaded]).
  */
 internal class SnapshotLoads(
     private val store: SnapshotStore,
     maxBatch: Int,
     inFlight: Int,
-    /** The counts to add each call to, when something read them; null until then. */
-    private val counts: () -> SnapshotWriteCounts? = { null },
 ) : LeaderBatches<SnapshotRecord?, SnapshotLoads.Load>(maxBatch, inFlight, inFlight, retireBelow = 0) {
     init {
         require(maxBatch >= 1) { "A snapshot load batch holds at least one ref." }
@@ -61,7 +58,7 @@ internal class SnapshotLoads(
     override suspend fun writeBatch(batch: List<Load>) {
         val refs = batch.mapTo(LinkedHashSet()) { it.ref }
         val found = try {
-            store.loadAll(refs).also { counts()?.loaded(refs.size) }
+            store.loadAll(refs)
         } catch (unavailable: StorageUnavailableException) {
             currentCoroutineContext().ensureActive()
             batch.forEach { it.fail(unavailable) }
@@ -94,10 +91,7 @@ internal class SnapshotLoads(
                 Result.failure(failing)
             } else {
                 try {
-                    Result.success(store.load(ref)).also {
-                        counts()?.loaded(1)
-                        failedInRow = 0
-                    }
+                    Result.success(store.load(ref)).also { failedInRow = 0 }
                 } catch (failure: Exception) {
                     currentCoroutineContext().ensureActive()
                     failedInRow++

@@ -90,27 +90,6 @@ class ElasticsearchSortCompilerTest {
     }
 
     @Test
-    fun `logical aliases of metadata sorts should retain native missing policy`() {
-        listOf("_score", "_doc", "_shard_doc").forEach { physical ->
-            val logical = QueryField("rank")
-            val metadataSchema = nativeSchema(
-                model = QueryModel.SNAPSHOT,
-                capabilities = emptySet(),
-                fields = mapOf(logical to fieldSchema(QueryCapability.SORT to QueryField(physical))),
-            )
-            Sort.Direction.entries.forEach { direction ->
-                val actual = ElasticsearchSortCompiler.compile(
-                    listOf(Sort(logical, direction)),
-                    metadataSchema
-                ).single().field()
-                actual.field().assert().isEqualTo(physical)
-                actual.order().assert().isEqualTo(ElasticsearchSortCompiler.run { direction.toSortOrder() })
-                actual.missing().assert().isNull()
-            }
-        }
-    }
-
-    @Test
     fun `cursor sort should use its own physical binding`() {
         val logical = QueryField("rank")
         val schema = nativeSchema(
@@ -130,9 +109,8 @@ class ElasticsearchSortCompilerTest {
     }
 
     @Test
-    fun `cursor sort should reject missing capability special metadata and duplicate physical fields`() {
+    fun `cursor sort should reject a missing capability and duplicate physical fields`() {
         val unsupported = QueryField("unsupported")
-        val special = QueryField("special")
         val first = QueryField("first")
         val second = QueryField("second")
         val schema = nativeSchema(
@@ -140,7 +118,6 @@ class ElasticsearchSortCompilerTest {
             capabilities = emptySet(),
             fields = mapOf(
                 unsupported to fieldSchema(QueryCapability.SORT to QueryField("ordinary")),
-                special to fieldSchema(QueryCapability.CURSOR_SORT to QueryField("_score")),
                 first to fieldSchema(QueryCapability.CURSOR_SORT to QueryField("shared")),
                 second to fieldSchema(QueryCapability.CURSOR_SORT to QueryField("shared")),
                 IDENTITY to fieldSchema(QueryCapability.CURSOR_SORT to IDENTITY),
@@ -149,7 +126,6 @@ class ElasticsearchSortCompilerTest {
 
         listOf(
             listOf(Sort(unsupported, Sort.Direction.ASC)),
-            listOf(Sort(special, Sort.Direction.ASC)),
             listOf(Sort(first, Sort.Direction.ASC), Sort(second, Sort.Direction.DESC)),
         ).forEach { sort ->
             assertThrows<QuerySchemaValidationException> {

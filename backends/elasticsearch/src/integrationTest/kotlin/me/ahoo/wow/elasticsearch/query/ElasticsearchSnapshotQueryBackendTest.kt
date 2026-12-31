@@ -15,7 +15,6 @@ package me.ahoo.wow.elasticsearch.query
 
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.elasticsearch.ElasticsearchFixture
-import me.ahoo.wow.elasticsearch.snapshot.ElasticsearchSnapshotStore
 import me.ahoo.wow.query.backend.QueryBackend
 import me.ahoo.wow.query.backend.QueryBackendBinding
 import me.ahoo.wow.query.schema.BeanQuerySchemaSource
@@ -45,8 +44,7 @@ class ElasticsearchSnapshotQueryBackendTest : QueryBackendSpec() {
     private val queries = ElasticsearchSnapshotQueries(ElasticsearchFixture.client, ElasticsearchFixture.names)
 
     override suspend fun store(snapshots: List<SnapshotRecord>) {
-        val store = ElasticsearchFixture.store().snapshots(type.context) as ElasticsearchSnapshotStore
-        store.createIndex(type.name)
+        val store = ElasticsearchFixture.snapshots(type)
         val context = QuerySchemaContext(QueryModelRef.Snapshot(type))
         DefaultQueryModelSchemaProvider(
             context,

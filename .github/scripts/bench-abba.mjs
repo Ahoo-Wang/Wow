@@ -9,8 +9,8 @@
 // backend and step, the table gives each arm's throughput a sweep, its median against the first arm's (the ratio of
 // the medians, and the lowest over the highest to the highest over the lowest), each arm's own spread (its sweeps'
 // range over their median, the band a ratio must clear), the refused share, p50 and p99; then, from the nodes'
-// `bench-pipeline` lines over the step's measured window, the append calls a second and the streams a call, the
-// append clock's call and statement, the lanes' groups waiting, and the subscriptions' widest window.
+// `bench-pipeline` lines over the step's measured window, the append calls a second, the streams a call and a call's
+// time, the snapshot writes' the same, the lanes' streams waiting for a call, and the subscriptions' widest window.
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -127,10 +127,9 @@ export function pipelineLines(log) {
 
 /**
  * The pipeline over a step's measured window ([endedAt] less its [seconds]): the append calls a second and the
- * streams a call, the append clock's call and statement in milliseconds a call, the snapshot writes' clock (snapshots a
- * write, a write's call and statement, the leaders writing, mean), on MongoDB each clock's statement less the driver's
- * commands (its own work around them, a commanded call's), the lanes' groups waiting (mean) and the subscriptions'
- * widest window (largest); empty without two lines in the window.
+ * streams a call, the append clock's call in milliseconds, the snapshot writes' clock (snapshots a write, a write's
+ * call, the leaders writing, mean), the lanes' streams waiting for a call (mean) and the subscriptions' widest window
+ * (largest); empty without two lines in the window.
  */
 export function pipelineOf(lines, endedAt, seconds) {
   if (!Number.isFinite(endedAt)) return {};
@@ -145,20 +144,6 @@ export function pipelineOf(lines, endedAt, seconds) {
   const calls = delta('appendCalls', 'calls');
   const clocked = delta('appendClock', 'calls');
   const writes = delta('snapshotClock', 'calls');
-  const meanOf = values => {
-    const numbers = values.filter(Number.isFinite);
-    return numbers.length
-      ? numbers.reduce((a, b) => a + b, 0) / numbers.length
-      : NaN;
-  };
-  // A clock's statement less its driver's commands, a commanded call's (MongoDB's), in milliseconds.
-  const driver = clock =>
-    (delta(clock, 'statement') - delta(clock, 'command')) /
-    delta(clock, 'commanded') /
-    1000;
-  const waiting = within
-    .map(line => line.sections.appendDepth?.handedGroups)
-    .filter(Number.isFinite);
   const windows = within.flatMap(line =>
     Object.values(line.sections.windowMax ?? {}),
   );
@@ -166,18 +151,14 @@ export function pipelineOf(lines, endedAt, seconds) {
     callsPerSecond: calls / span,
     streamsPerCall: delta('appendCalls', 'streams') / calls,
     callMs: delta('appendClock', 'call') / clocked / 1000,
-    statementMs: delta('appendClock', 'statement') / clocked / 1000,
-    appendDriverMs: driver('appendClock'),
     snapshotsPerWrite: delta('snapshotClock', 'snapshots') / writes,
     writeCallMs: delta('snapshotClock', 'call') / writes / 1000,
-    writeStatementMs: delta('snapshotClock', 'statement') / writes / 1000,
-    writeDriverMs: driver('snapshotClock'),
-    leadersWriting: meanOf(
+    leadersWriting: average(
       within.map(line => line.sections.snapshotClock?.writing),
     ),
-    groupsWaiting: waiting.length
-      ? waiting.reduce((a, b) => a + b, 0) / waiting.length
-      : NaN,
+    streamsWaiting: average(
+      within.map(line => line.sections.appendDepth?.handedStreams),
+    ),
     windowMax: windows.length ? Math.max(...windows) : NaN,
   };
 }
@@ -342,16 +323,12 @@ export function rowsOf(sessions, order = [], host = []) {
           callsPerSecond: mean('callsPerSecond'),
           streamsPerCall: mean('streamsPerCall'),
           callMs: mean('callMs'),
-          statementMs: mean('statementMs'),
-          appendDriverMs: mean('appendDriverMs'),
           snapshotsPerWrite: mean('snapshotsPerWrite'),
           writeCallMs: mean('writeCallMs'),
-          writeStatementMs: mean('writeStatementMs'),
-          writeDriverMs: mean('writeDriverMs'),
           leadersWriting: mean('leadersWriting'),
           storeCores: average(runs.map(step => step.storeCores)),
           kafkaCores: average(runs.map(step => step.kafkaCores)),
-          groupsWaiting: mean('groupsWaiting'),
+          streamsWaiting: mean('streamsWaiting'),
           windowMax: Math.max(
             ...runs
               .map(step => step.pipeline.windowMax)
@@ -410,8 +387,8 @@ export function tableOf(rows, profile = '') {
     lines.push(
       `## ${backend}`,
       '',
-      '| Clients | Arm | Throughput a sweep (/s) | × first arm (median, range) | Own spread | Refused (most) | p50 ms | p99 ms | Calls/s | Streams/call | Call ms | Statement ms | Driver ms | Snapshots/write | Write call ms | Write statement ms | Write driver ms | Leaders writing | Groups waiting | Widest window | Store cores | Kafka cores | Foreign cores (mean, worst second) |',
-      '| ---: | --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |',
+      '| Clients | Arm | Throughput a sweep (/s) | × first arm (median, range) | Own spread | Refused (most) | p50 ms | p99 ms | Calls/s | Streams/call | Call ms | Snapshots/write | Write call ms | Leaders writing | Streams waiting | Widest window | Store cores | Kafka cores | Foreign cores (mean, worst second) |',
+      '| ---: | --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |',
     );
     const columns = lines.at(-2).split(' | ').length;
     for (const row of rows.filter(each => each.backend === backend)) {
@@ -428,9 +405,8 @@ export function tableOf(rows, profile = '') {
         `| ${num(row.concurrency)} | ${row.arm} | ${row.throughputs.map(value => num(value)).join(', ')} | ${ratio} | ` +
           `${Number.isFinite(row.spread) ? `${num(row.spread * 100, 1)}%` : '-'} | ${num(row.refused * 100, 2)}% | ` +
           `${num(row.p50, 1)} | ${num(row.p99, 1)} | ${num(row.callsPerSecond)} | ${num(row.streamsPerCall, 1)} | ` +
-          `${num(row.callMs, 2)} | ${num(row.statementMs, 2)} | ${num(row.appendDriverMs, 2)} | ` +
-          `${num(row.snapshotsPerWrite, 1)} | ${num(row.writeCallMs, 2)} | ${num(row.writeStatementMs, 2)} | ` +
-          `${num(row.writeDriverMs, 2)} | ${num(row.leadersWriting, 2)} | ${num(row.groupsWaiting, 1)} | ` +
+          `${num(row.callMs, 2)} | ${num(row.snapshotsPerWrite, 1)} | ${num(row.writeCallMs, 2)} | ` +
+          `${num(row.leadersWriting, 2)} | ${num(row.streamsWaiting, 1)} | ` +
           `${Number.isFinite(row.windowMax) && row.windowMax >= 0 ? num(row.windowMax) : '-'} | ` +
           `${num(row.storeCores, 2)} | ${num(row.kafkaCores, 2)} | ` +
           `${row.foreign >= 0 ? `${num(row.foreign, 2)}, ${num(row.foreignWorst, 2)}${row.foreign >= DISTURBED_CORES ? ' (disturbed)' : ''}` : '-'} |`,
@@ -438,7 +414,7 @@ export function tableOf(rows, profile = '') {
     }
     lines.push(
       '',
-      `An arm's ratio counts only where its range clears both arms' own spreads; the pipeline columns are each sweep's mean over the step's measured window; Driver ms is a MongoDB call's statement less the driver's own command time (its work around the commands). A step whose window had ${DISTURBED_CORES} or more foreign cores on average (the host's processes other than the benchmark's) is disturbed: run it again; its worst second is printed beside the mean.`,
+      `An arm's ratio counts only where its range clears both arms' own spreads; the pipeline columns are each sweep's mean over the step's measured window. A step whose window had ${DISTURBED_CORES} or more foreign cores on average (the host's processes other than the benchmark's) is disturbed: run it again; its worst second is printed beside the mean.`,
       '',
     );
   }

@@ -80,8 +80,10 @@ class SnapshotClockSkewTest : SnapshotSubscriptionFixtures() {
 
     @Test
     fun `skewed commits are snapshotted from their shared views, and complete their waits`(): Unit = runBlocking {
-        val live = subscription()
-        val counts = live.writeCounts()
+        // The store and the log of the subscription alone, apart from the loads and reads of the commands.
+        val ownStore = RecordingStore(store)
+        val ownLog = RecordingLog(log)
+        val live = SnapshotSubscription("shop", listOf(counter), ownStore, skewed, ownLog, codec)
         val started = start(live)
         val executor = Executor(skewed, views = live.views)
         val coordinator = WaitCoordinator(executor, registry, started, signals, origin, WaitOptions())
@@ -93,7 +95,8 @@ class SnapshotClockSkewTest : SnapshotSubscriptionFixtures() {
             assertStored(last, firstTime = 1_000L)
         }
         // Each is written from its view: the subscription loaded no snapshot and read no log.
-        listOf(counts.loads, counts.tails).assert().containsExactly(0L, 0L)
+        ownStore.loads.get().assert().isZero()
+        ownLog.reads.assert().isEmpty()
     }
 
     @Test

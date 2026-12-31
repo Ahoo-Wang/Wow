@@ -17,6 +17,7 @@ import kotlinx.coroutines.CancellationException
 import me.ahoo.wow.query.dataset.DatasetColumnSpec
 import me.ahoo.wow.query.dataset.DatasetJoinAccessMode
 import me.ahoo.wow.query.dataset.DatasetSchemaBinding
+import me.ahoo.wow.query.dataset.ExpiringSingleFlight
 import me.ahoo.wow.query.dataset.QueryDataset
 import me.ahoo.wow.query.schema.AbsentValues
 import me.ahoo.wow.query.schema.AggregationSupport
@@ -46,7 +47,7 @@ import me.ahoo.wow.query.schema.SupportMode
  */
 internal class PostgresDatasetSchemaAdapter(
     private val dataset: QueryDataset,
-    private val metadata: PostgresDatasetTableMetadata,
+    private val metadata: ExpiringSingleFlight<PostgresDatasetTable>,
     private val maxOffsetWindow: Int? = PostgresDatasetOptions.DEFAULT_MAX_OFFSET_WINDOW,
 ) : QueryStorageAdapter {
     override suspend fun facts(logicalSchema: LogicalQuerySchema): QueryStorageFacts = resolved {
@@ -59,7 +60,7 @@ internal class PostgresDatasetSchemaAdapter(
             ).rejection()
         }
         val table = try {
-            metadata.table()
+            metadata.get()
         } catch (missing: PostgresTableMissingException) {
             throw missing.unavailable()
         }

@@ -29,35 +29,15 @@ import javax.sql.DataSource
  * `DEBUG`.
  */
 internal object PostgresServerVersion {
-    /** Documented minimum PostgreSQL major version (`documentation/docs/en/operate/postgresql.md`). */
-    const val MIN_MAJOR: Int = 15
-
-    /** Documented minimum PostgreSQL minor version (`documentation/docs/en/operate/postgresql.md`). */
-    const val MIN_MINOR: Int = 0
-
-    /** Human-readable minimum version string shown in startup warnings. */
+    /** The documented minimum version, as startup warnings show it. */
     const val MIN_VERSION: String = "15"
 
     /** Read-only query returning PostgreSQL's `server_version` parameter (e.g. `17.0 (Debian ...)`). */
     const val VERSION_QUERY: String = "SELECT current_setting('server_version')"
 
-    private val VERSION_PATTERN = Regex("^(?:PostgreSQL\\s+)?(\\d+)(?:\\.(\\d+))?", RegexOption.IGNORE_CASE)
+    /** `server_version` as a server writes it: `17.0 (Debian ...)`, and `18beta1` before a release. */
+    val VERSION_PATTERN: Regex = Regex("^(?:PostgreSQL\\s+)?(\\d+)(?:\\.(\\d+))?", RegexOption.IGNORE_CASE)
     private val log = LoggerFactory.getLogger(PostgresServerVersion::class.java)
-
-    internal data class Parsed(val major: Int, val minor: Int)
-
-    /** Parses the leading major (and optional minor) numbers from a PostgreSQL version string; null if unrecognized. */
-    fun parse(raw: String?): Parsed? {
-        val text = raw?.trim().takeUnless { it.isNullOrEmpty() } ?: return null
-        val match = VERSION_PATTERN.find(text) ?: return null
-        val major = match.groupValues[1].toIntOrNull() ?: return null
-        val minor = match.groupValues[2].takeIf(String::isNotEmpty)?.let { it.toIntOrNull() ?: return null } ?: 0
-        return Parsed(major, minor)
-    }
-
-    /** Whether [version] meets or exceeds the documented minimum PostgreSQL version ([MIN_MAJOR].[MIN_MINOR]). */
-    fun isSupported(version: Parsed): Boolean =
-        version.major > MIN_MAJOR || (version.major == MIN_MAJOR && version.minor >= MIN_MINOR)
 
     /** Formats the startup warning for an unsupported PostgreSQL version. */
     fun warningMessage(detected: String, storeName: String): String =
@@ -92,24 +72,14 @@ internal object PostgresServerVersion {
      * [read] that fails is told to [observer].
      */
     fun check(storeName: String, observer: Observer = Observer.NONE, read: () -> String?) {
-        val raw = ServerVersionCheck.probe(
+        ServerVersionCheck.check(
+            subject = "PostgreSQL server for store $storeName",
             target = storeName,
             observer = observer,
-            onFailure = { failure ->
-                log.debug("Unable to probe PostgreSQL server version for store {}.", storeName, failure.redacted())
-            },
+            minimum = MIN_VERSION,
+            pattern = VERSION_PATTERN,
+            debug = { msg, err -> if (err != null) log.debug(msg, err.redacted()) else log.debug(msg) },
             read = read,
-        ) ?: return
-        val parsed = parse(raw)
-        if (parsed == null) {
-            log.debug("Unrecognized PostgreSQL server version [{}] for store {}.", raw, storeName)
-            return
-        }
-        val detected = raw.trim()
-        if (!isSupported(parsed)) {
-            log.warn(warningMessage(detected, storeName))
-        } else {
-            log.debug("PostgreSQL server for store {} reports supported version {}.", storeName, detected)
-        }
+        )?.let { detected -> log.warn(warningMessage(detected, storeName)) }
     }
 }

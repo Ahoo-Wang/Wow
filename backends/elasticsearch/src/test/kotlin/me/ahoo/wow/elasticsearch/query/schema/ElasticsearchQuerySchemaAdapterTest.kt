@@ -360,16 +360,20 @@ class ElasticsearchQuerySchemaAdapterTest {
     }
 
     @Test
-    fun `metadata capabilities require explicit logical declaration and never include cursor`() {
-        val schema =
-            bind(
-                logical("_score" to scalar(QueryValueType.DECIMAL), "_id" to scalar(QueryValueType.STRING)),
-                TypeMapping.of { it }
-            )
-        schema.path("_score", QueryCapability.SORT).assert().isEqualTo("_score")
-        schema.field(QueryField("_score"))!!.bindings.assert().doesNotContainKey(QueryCapability.CURSOR_SORT)
-        schema.field(QueryField("_score"))!!.projectionField.assert().isNull()
-        schema.path("_id", QueryCapability.EXACT_MATCH).assert().isEqualTo("_id")
+    fun `a path named as a metadata field of a document should bind nothing`() {
+        val schema = bind(
+            logical(
+                "_id" to scalar(QueryValueType.STRING),
+                "_score" to scalar(QueryValueType.DECIMAL),
+                "_doc" to scalar(QueryValueType.INTEGER),
+                "_shard_doc" to scalar(QueryValueType.INTEGER),
+            ),
+            TypeMapping.of { it },
+        )
+        schema.path("_id", QueryCapability.EXACT_MATCH).assert().isNull()
+        listOf("_score", "_doc", "_shard_doc").forEach { path ->
+            schema.path(path, QueryCapability.SORT).assert().describedAs(path).isNull()
+        }
     }
 
     @Test

@@ -35,6 +35,7 @@ import me.ahoo.wow.elasticsearch.query.withTimeout
 import me.ahoo.wow.query.backend.GroupWindow
 import tools.jackson.databind.node.ObjectNode
 import java.time.Duration
+import kotlin.math.ceil
 import kotlin.math.max
 import kotlin.math.min
 
@@ -187,10 +188,10 @@ internal class ElasticsearchAggregationPager(
     ): Flow<ObjectNode> {
         val capacity = plan.pageSize(null, 0)
         val rows = pointInTime.use(timeout) { pit ->
-            var page = searchRootPage(plan, pit, RootPage(), capacity, timeout)
+            var page = searchRootPage(plan, pit, RootPage(), capacity, limit, timeout)
             page.rows.forEach { emit(it) }
             while (!page.shouldStop(limit)) {
-                page = searchRootPage(plan, pit, page, capacity, timeout)
+                page = searchRootPage(plan, pit, page, capacity, limit, timeout)
                 page.rows.forEach { emit(it) }
             }
         }
@@ -202,10 +203,11 @@ internal class ElasticsearchAggregationPager(
         pit: ElasticsearchPointInTime.Session,
         previous: RootPage,
         capacity: Int,
+        limit: Int?,
         timeout: Duration?,
     ): RootPage {
-        // The first page probes one outer bucket; later pages hold as many as fit at the widest seen.
-        val size = if (previous.probed) (capacity / previous.widest.coerceAtLeast(1)).coerceIn(1, capacity) else 1
+        val wanted = wantedRootBuckets(limit, previous.seen, previous.fetched)
+        val size = rootPageSize(previous.size, previous.widest, capacity, wanted)
         val aggregation = plan.rootAggregation(previous.afterKey, size, capacity)
         val response = search(plan, pit, aggregation, timeout)
         val composite = response.aggregations().getValue(ROOT_AGGREGATION).composite()
@@ -215,9 +217,10 @@ internal class ElasticsearchAggregationPager(
         return RootPage(
             rows = rows,
             afterKey = composite.afterKey(),
+            size = size,
+            seen = previous.seen + buckets.size,
             fetched = previous.fetched + rows.size,
             widest = max(previous.widest, groups.maxOfOrNull { it.size } ?: 0),
-            probed = true,
             exhausted = buckets.isEmpty(),
         )
     }
@@ -443,15 +446,17 @@ internal class ElasticsearchAggregationPager(
     }
 
     /**
-     * One page of outer buckets: [widest] is the most element groups one outer bucket has held so far, which sizes
-     * the next page once [probed], and [exhausted] says the outer composite has no more buckets.
+     * One page of outer buckets, and what sizes the next one ([rootPageSize]): the [size] this one asked for, zero
+     * before the first; the outer buckets [seen] and the rows [fetched] so far; and [widest], the most element groups
+     * one outer bucket has held. [exhausted] says the outer composite has no more buckets.
      */
     private class RootPage(
         val rows: List<ObjectNode> = emptyList(),
         val afterKey: Map<String, FieldValue> = emptyMap(),
-        val fetched: Int = 0,
+        val size: Int = 0,
+        val seen: Long = 0L,
+        val fetched: Long = 0L,
         val widest: Int = 0,
-        val probed: Boolean = false,
         val exhausted: Boolean = false,
     ) {
         fun shouldStop(limit: Int?): Boolean =
@@ -466,6 +471,31 @@ internal class ElasticsearchAggregationPager(
         fun shouldStop(limit: Int?): Boolean =
             afterKey.isEmpty() || rows.isEmpty() || (limit != null && fetched >= limit)
     }
+}
+
+/**
+ * How many outer buckets the next page of root groups asks for, at least one. The first page, of no [previousSize],
+ * probes one. A later one asks for as many as fit [capacity] at the [widest] seen, at most twice as many as the page
+ * before, so that narrow groups followed by wide ones do not pass `search.max_buckets` (#10646), and for no more than
+ * [wanted] ([wantedRootBuckets]).
+ */
+internal fun rootPageSize(previousSize: Int, widest: Int, capacity: Int, wanted: Int?): Int {
+    if (previousSize == 0) return 1
+    val fit = capacity / widest.coerceAtLeast(1)
+    val grown = if (previousSize > capacity / 2) capacity else previousSize * 2
+    return minOf(fit, grown, wanted ?: Int.MAX_VALUE).coerceAtLeast(1)
+}
+
+/**
+ * The outer buckets that should hold the rows still missing to [limit], when the [seen] ones held [fetched]: at least
+ * one for each row, and more where the element filters leave many of them without one. Null when nothing tells: without
+ * a limit, or before the first row.
+ */
+internal fun wantedRootBuckets(limit: Int?, seen: Long, fetched: Long): Int? {
+    if (limit == null || fetched == 0L) return null
+    val remaining = (limit - fetched).coerceAtLeast(1L).toDouble()
+    // In doubles, whose product does not overflow, and whose conversion stops at the largest Int.
+    return maxOf(remaining, ceil(remaining * seen / fetched)).toInt()
 }
 
 internal fun nestedAggregationName(index: Int): String = "__wow_element_$index"

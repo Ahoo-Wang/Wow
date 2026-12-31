@@ -34,7 +34,6 @@ import me.ahoo.wow.spi.log.AppendOutcome
 import me.ahoo.wow.spi.log.EventStreamRecord
 import me.ahoo.wow.spi.log.LogPosition
 import me.ahoo.wow.spi.log.Partitioner
-import me.ahoo.wow.spi.store.StoreCallMarks
 import org.bson.Document
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.time.Duration.Companion.minutes
@@ -127,22 +126,15 @@ internal class MongoLogAppender(
      * one this log saw last when its version fits, else the aggregate's latest, read. A version already taken by
      * another node since is the version key's to refuse.
      */
-    fun previousOf(
-        collection: AggregateCollection,
-        stream: EventStreamRecord,
-        deadline: AppendDeadline,
-        marks: StoreCallMarks? = null,
-    ): Long? {
+    fun previousOf(collection: AggregateCollection, stream: EventStreamRecord, deadline: AppendDeadline): Long? {
         if (stream.version == 1) return 0
         lastSequences[stream.ref]?.takeIf { it.version == stream.version - 1 }?.let { return it.sequence }
-        val looking = if (marks == null) 0L else System.nanoTime()
         val latest = deadline.of(collection.committed).find(lookups.refFilter(stream.ref))
             .sort(Sorts.descending(VERSION))
             .projection(PREVIOUS_PROJECTION)
             .limit(1)
             .first()
-        marks?.lookedUp(System.nanoTime() - looking)
-        latest ?: return null
+            ?: return null
         lastSequences[stream.ref] = LastSequence(latest.getInteger(VERSION), latest.getLong(SEQUENCE))
         return latest.getLong(SEQUENCE).takeIf { latest.getInteger(VERSION) == stream.version - 1 }
     }

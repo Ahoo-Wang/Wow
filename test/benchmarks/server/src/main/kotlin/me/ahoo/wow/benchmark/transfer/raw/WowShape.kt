@@ -86,7 +86,7 @@ class WowShape<S : AutoCloseable>(
         val handedAt = System.nanoTime()
     }
 
-    /** The calls' times (CallTimes): an append call and a save call, taken to answered, and a batch's wait. */
+    /** The calls' times (CallTimes): an append call and a save call, taken to answered, and a command's wait. */
     private val times = CallTimes()
 
     private val lock = ReentrantLock()
@@ -172,7 +172,7 @@ class WowShape<S : AutoCloseable>(
         while (true) {
             val batches = take() ?: return
             val takenAt = System.nanoTime()
-            batches.forEach { times.add(APPEND_GAP, takenAt - it.handedAt) }
+            batches.forEach { batch -> repeat(batch.pendings.size) { times.add(APPEND_GAP, takenAt - batch.handedAt) } }
             val taken = batches.flatMap { it.pendings }
             appendCalls.incrementAndGet()
             appendPartitions.addAndGet(batches.size.toLong())
@@ -308,8 +308,8 @@ class WowShape<S : AutoCloseable>(
         const val SAVES_PER_APPEND = "savesPerAppend"
 
         /**
-         * The calls' times' names (CallTimes): an append call, its batches taken to their callers answered; a batch's
-         * wait, handed to taken; a save call, taken to answered.
+         * The calls' times' names (CallTimes): an append call, its batches taken to their callers answered; a command's
+         * wait, its batch handed to taken, as Wow's is read (`wowCalls`); a save call, taken to answered.
          */
         const val APPEND_CALL = "appendCall"
         const val APPEND_GAP = "appendGap"

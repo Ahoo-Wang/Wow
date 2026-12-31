@@ -14,15 +14,10 @@
 package me.ahoo.wow.elasticsearch.events
 
 import co.elastic.clients.elasticsearch._types.Refresh
-import co.elastic.clients.transport.rest5_client.low_level.Rest5Client
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.annotation.InternalWowApi
-import me.ahoo.wow.elasticsearch.ElasticsearchNames
 import me.ahoo.wow.elasticsearch.ElasticsearchStore
-import me.ahoo.wow.elasticsearch.ElasticsearchStoreProvider.Companion.TYPE
-import me.ahoo.wow.spi.Ddl
 import me.ahoo.wow.spi.store.Store
-import me.ahoo.wow.spi.store.StoreConfig
 import java.util.concurrent.ConcurrentHashMap
 
 /**
@@ -67,25 +62,6 @@ class ElasticsearchEventSinks internal constructor(private val store: Elasticsea
             require(generation >= 1) { "A sink generation is 1 or more, not $generation." }
             return if (generation == 1) PROCESSOR else "$PROCESSOR@$generation"
         }
-
-        /**
-         * The Sinks of the cluster [restClient] reaches, their indices named with [indexPrefix] as a store's
-         * `index-prefix` names them, made sure of as [ddl] says: a tool's, outside a host's stores.
-         */
-        @JvmStatic
-        @JvmOverloads
-        fun of(
-            restClient: Rest5Client,
-            indexPrefix: String = "",
-            ddl: Ddl = Ddl.AUTO
-        ): ElasticsearchEventSinks =
-            ElasticsearchEventSinks(
-                ElasticsearchStore(
-                    StoreConfig(TYPE, TYPE, ddl),
-                    restClient,
-                    ElasticsearchNames(indexPrefix),
-                ),
-            )
 
         /** The Sinks of [store], a store of type `elasticsearch`. */
         @JvmStatic

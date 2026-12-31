@@ -57,6 +57,7 @@ import me.ahoo.wow.api.query.MatchAllFilter
 import me.ahoo.wow.elasticsearch.ElasticsearchFailures
 import me.ahoo.wow.elasticsearch.ElasticsearchIndices
 import me.ahoo.wow.elasticsearch.ElasticsearchNames
+import me.ahoo.wow.elasticsearch.ignoringMalformed
 import me.ahoo.wow.elasticsearch.query.ElasticsearchEventQueries
 import me.ahoo.wow.query.admission.QueryAdmission
 import me.ahoo.wow.query.backend.countBounded
@@ -121,7 +122,7 @@ class ElasticsearchRemovedDestinationTest {
         val definition = CreateIndexRequest.of { it.withJson(parser, mapper).index(concrete) }
         val state = IndexState.of { s ->
             s.aliases(alias) { pair -> pair.isWriteIndex(true) }
-                .settings(definition.settings())
+                .settings(ignoringMalformed())
         }
         val getResponse = mockk<GetIndexResponse> { every { indices() } returns mapOf(concrete to state) }
         val mappingResponse = mockk<GetMappingResponse> {

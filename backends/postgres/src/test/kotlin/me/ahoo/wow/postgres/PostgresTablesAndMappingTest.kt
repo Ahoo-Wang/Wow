@@ -253,15 +253,6 @@ class PostgresTablesAndMappingTest {
             .contains("LEFT JOIN LATERAL")
     }
 
-    @Test
-    fun `UnknownStoredValues warns once per column and value pair`() {
-        val unknown = UnknownStoredValues("test_table")
-        unknown.warn("status", "FUTURE").assert().isTrue()
-        unknown.warn("status", "FUTURE").assert().isFalse()
-        unknown.warn("status", "OTHER").assert().isTrue()
-        unknown.seen.assert().containsExactlyInAnyOrder("status=FUTURE", "status=OTHER")
-    }
-
     private fun snapshot(type: AggregateType, tenantId: String, id: String) = SnapshotRecord(
         ref = type.ref(tenantId, id),
         version = 1,

@@ -154,7 +154,7 @@ class ElasticsearchSnapshotQueriesTest {
             ),
         ).toList().single().path("count").longValue().assert().isEqualTo(0L)
         // Created since: a query admitted against the provisional schema is refused.
-        store.createIndex(type.name)
+        store.prepare(type)
         runCatching { backend.list(QueryAdmission.Trusted.list(ListQuery(MatchAllFilter), schema)).toList() }
             .exceptionOrNull().assert().isInstanceOf(QuerySchemaUnavailableException::class.java)
         runCatching { backend.paged(QueryAdmission.Trusted.paged(PagedQuery(MatchAllFilter), schema)) }
@@ -216,7 +216,7 @@ class ElasticsearchSnapshotQueriesTest {
 
     @Test
     fun `validate reports the missing fields and those mapped otherwise, none touches nothing`(): Unit = runBlocking {
-        store.createIndex(type.name)
+        store.prepare(type)
         ElasticsearchFixture.client.indices().putMapping(
             PutMappingRequest.of {
                 it.index(index)
@@ -246,7 +246,7 @@ class ElasticsearchSnapshotQueriesTest {
     fun `startup maps the declared access attributes by their kinds, and validate reports those the index lacks`():
         Unit = runBlocking {
         // #7475: an index no snapshot of which holds a value of them, which dynamic mapping leaves unmapped.
-        store.createIndex(type.name)
+        store.prepare(type)
         val validating = queries(Ddl.VALIDATE)
         validating.indexes.manage(type, QueryIndexPlan.of(schema(validating, ACCESS), emptyList())).missing
             .assert().contains(*ACCESS_FIELDS)

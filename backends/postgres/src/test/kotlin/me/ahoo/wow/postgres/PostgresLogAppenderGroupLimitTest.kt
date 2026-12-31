@@ -108,7 +108,7 @@ class PostgresLogAppenderGroupLimitTest {
         val statements = CopyOnWriteArrayList<String>()
         val groupSizes = CopyOnWriteArrayList<Int>()
         val outcomes = recordingGroupAppender(statements, groupSizes)
-            .appendAll(IntArray(streams.size), streams, null, unreachedDeadline())
+            .appendAll(IntArray(streams.size), streams, unreachedDeadline())
 
         outcomes.assert().hasSize(streams.size)
         outcomes.forEach { it.assert().isInstanceOf(AppendOutcome.Committed::class.java) }
@@ -142,7 +142,7 @@ class PostgresLogAppenderGroupLimitTest {
         val group = (1..CHAIN).map { Append.of(stream("a-$it", 1)) } +
             listOf(Append.of(stream("c", 1)), Append.of(stream("c", 2)))
 
-        val outcomes = groupAppender(dataSource).appendAll(IntArray(group.size), group, null, unreachedDeadline())
+        val outcomes = groupAppender(dataSource).appendAll(IntArray(group.size), group, unreachedDeadline())
 
         outcomes.assert().hasSize(group.size)
         // Not a conflict behind an aggregate's first, which would have its caller decide again and wait again.

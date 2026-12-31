@@ -19,7 +19,6 @@ import co.elastic.clients.elasticsearch._types.FieldValue
 import co.elastic.clients.elasticsearch._types.query_dsl.Query
 import co.elastic.clients.elasticsearch._types.query_dsl.QueryBuilders.bool
 import co.elastic.clients.elasticsearch._types.query_dsl.QueryBuilders.exists
-import co.elastic.clients.elasticsearch._types.query_dsl.QueryBuilders.ids
 import co.elastic.clients.elasticsearch._types.query_dsl.QueryBuilders.multiMatch
 import co.elastic.clients.elasticsearch._types.query_dsl.QueryBuilders.nested
 import co.elastic.clients.elasticsearch._types.query_dsl.QueryBuilders.prefix
@@ -141,20 +140,6 @@ class ElasticsearchFilterCompilerTest {
         assertQuery(
             ElasticsearchFilterCompiler.compileAdmitted(SpaceIdFilter("space-1")),
             term { it.field(SnapshotFields.SPACE_ID).value("space-1") },
-        )
-    }
-
-    @Test
-    fun `generic document id predicates should preserve exact id queries`() {
-        assertQuery(
-            ElasticsearchFilterCompiler.compileAdmitted(EqualFilter(QueryField("_id"), json("id-1"))),
-            ids { it.values("id-1") },
-        )
-        assertQuery(
-            ElasticsearchFilterCompiler.compileAdmitted(
-                InFilter(QueryField("_id"), listOf(json("id-1"), json("id-2")))
-            ),
-            ids { it.values("id-1", "id-2") },
         )
     }
 
@@ -363,15 +348,6 @@ class ElasticsearchFilterCompilerTest {
     }
 
     @Test
-    fun `document id shortcut stays outside nested queries`() {
-        val query = ElasticsearchFilterCompiler.compileAdmitted(
-            ElementMatchFilter(QueryField("state.items"), EqualFilter(QueryField("_id"), json("line-1"))),
-        )
-
-        query.nested().query().term().field().assert().isEqualTo("storage.items._id")
-    }
-
-    @Test
     fun `containsAll deduplicates values before setting minimumShouldMatch and enforces max terms count`() {
         val tags = QueryField("state.tags")
         assertQuery(
@@ -419,7 +395,6 @@ class ElasticsearchFilterCompilerTest {
                     SnapshotFields.OWNER_ID,
                     SnapshotFields.SPACE_ID,
                     SnapshotFields.DELETED,
-                    "_id",
                     "state.name",
                     "state.number",
                     "state.native",
@@ -480,10 +455,6 @@ class ElasticsearchFilterCompilerTest {
                 put(
                     QueryField("state.items.access.region"),
                     nativeBindings(QueryField("storage.items.access.region"), QueryCapability.PRESENCE),
-                )
-                put(
-                    QueryField("state.items._id"),
-                    nativeBindings(QueryField("storage.items._id"), QueryCapability.EXACT_MATCH),
                 )
             },
             semanticTypes = mapOf(QueryField("state.time") to Temporal.Date, QueryField("state.day") to Temporal.Date),

@@ -38,7 +38,6 @@ import me.ahoo.wow.mongo.MongoRules
 import me.ahoo.wow.mongo.MongoShards
 import me.ahoo.wow.mongo.MongoTimeouts
 import me.ahoo.wow.mongo.MongoUniqueKeys
-import me.ahoo.wow.mongo.UnknownStoredValues
 import me.ahoo.wow.mongo.conditionalUpsert
 import me.ahoo.wow.mongo.forEachClosing
 import me.ahoo.wow.mongo.mapClosing
@@ -47,6 +46,7 @@ import me.ahoo.wow.mongo.mongo
 import me.ahoo.wow.mongo.timer.MongoTimerMerge.DueRow
 import me.ahoo.wow.spi.Ddl
 import me.ahoo.wow.spi.VirtualThreads
+import me.ahoo.wow.spi.json.UnreadableJson
 import me.ahoo.wow.spi.log.Partitioner
 import me.ahoo.wow.spi.schema.EnsuredOnce
 import me.ahoo.wow.spi.timer.Timer
@@ -519,8 +519,7 @@ class MongoTimerStore(
 
     /**
      * The timer of [document], or null for one whose rule or status this version cannot read (a later version's), which
-     * a read of many timers skips, leaving it for a node that can, and warns of once per value without quoting raw rule
-     * text. The rule is decoded once.
+     * a read of many timers skips, leaving it for a node that can, and warns of once per value ([UnreadableJson]).
      */
     internal fun readableTimerOf(document: Document, aggregate: String): Timer? {
         val stored = document.get(RULE) as? Document ?: run {
@@ -530,7 +529,7 @@ class MongoTimerStore(
         val rule = try {
             MongoRules.of(stored)
         } catch (failure: JacksonException) {
-            val (field, value) = MongoRules.unreadableForWarning(failure, RULE)
+            val (field, value) = UnreadableJson.forWarning(failure, RULE)
             unknown.warn(field, value)
             return null
         }
@@ -605,7 +604,7 @@ class MongoTimerStore(
         const val FORMAT = 1
 
         /** The rule values of a later version this JVM's timer stores read, each warned of once. */
-        internal val unknown = UnknownStoredValues("the timers")
+        internal val unknown = MongoRules.unknownValues("the timers")
 
         /**
          * The field and the value of [rule], a stored rule, that [failure] says this version cannot read: a later

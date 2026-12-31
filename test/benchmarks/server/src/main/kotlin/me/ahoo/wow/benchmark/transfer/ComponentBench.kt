@@ -92,7 +92,7 @@ fun main(args: Array<String>) {
     } finally {
         context.close()
     }
-    val json = toJson(result + ("backend" to backend))
+    val json = jsonOf(result + ("backend" to backend))
     File(out, "component.json").writeText(json + "\n")
     println(json)
     exitProcess(exitStatus(result))
@@ -241,17 +241,6 @@ class ComponentRun(
         /** The load generator's account ids, so a component run and an end-to-end run share their keys. */
         fun accountId(index: Int): String = "acc-%07d".format(index)
     }
-}
-
-/** [value] as JSON: maps, lists, strings, numbers, booleans and nulls. */
-fun toJson(value: Any?): String = when (value) {
-    null -> "null"
-    is String -> "\"" + value.replace("\\", "\\\\").replace("\"", "\\\"") + "\""
-    is Double -> if (value.isFinite()) value.toString() else "null"
-    is Number, is Boolean -> value.toString()
-    is Map<*, *> -> value.entries.joinToString(",", "{", "}") { "${toJson(it.key.toString())}:${toJson(it.value)}" }
-    is Iterable<*> -> value.joinToString(",", "[", "]") { toJson(it) }
-    else -> toJson(value.toString())
 }
 
 /**

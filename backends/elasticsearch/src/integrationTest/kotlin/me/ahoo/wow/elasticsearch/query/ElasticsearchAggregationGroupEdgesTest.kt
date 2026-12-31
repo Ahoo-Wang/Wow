@@ -30,7 +30,6 @@ import me.ahoo.wow.api.query.GreaterThanFilter
 import me.ahoo.wow.api.query.QueryField
 import me.ahoo.wow.api.query.Sort
 import me.ahoo.wow.elasticsearch.ElasticsearchFixture
-import me.ahoo.wow.elasticsearch.snapshot.ElasticsearchSnapshotStore
 import me.ahoo.wow.query.admission.QueryAdmission
 import me.ahoo.wow.query.backend.aggregate
 import me.ahoo.wow.query.memory.InMemoryQueryStorage
@@ -113,8 +112,7 @@ class ElasticsearchAggregationGroupEdgesTest {
 
     private val schema: QueryModelSchema by lazy {
         runBlocking {
-            val store = ElasticsearchFixture.store().snapshots(type.context) as ElasticsearchSnapshotStore
-            store.createIndex(type.name)
+            val store = ElasticsearchFixture.snapshots(type)
             val context = QuerySchemaContext(QueryModelRef.Snapshot(type))
             val provider = DefaultQueryModelSchemaProvider(
                 context,

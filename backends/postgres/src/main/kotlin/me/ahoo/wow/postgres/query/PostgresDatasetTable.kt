@@ -13,10 +13,8 @@
 
 package me.ahoo.wow.postgres.query
 
-import me.ahoo.wow.query.dataset.ExpiringSingleFlight
 import me.ahoo.wow.query.error.QueryExecutionException
 import me.ahoo.wow.query.schema.QuerySchemaUnavailableException
-import java.time.Duration
 
 /** The family of a PostgreSQL column's type: what decides its capabilities, SQL comparison and JSON output. */
 internal enum class PostgresDatasetTypeFamily {
@@ -163,28 +161,6 @@ internal class PostgresDatasetTable(
 internal class PostgresTableMissingException(val schema: String, val table: String) :
     RuntimeException("PostgreSQL relation [$schema.$table] does not exist.") {
     fun unavailable(): QuerySchemaUnavailableException = QuerySchemaUnavailableException(message ?: toString(), this)
-}
-
-/**
- * A PostgreSQL relation's metadata, [load]ed from `pg_catalog` at most once per [ttl] via [ExpiringSingleFlight].
- *
- * Callers finding no fresh metadata share one in-flight load; failed loads are not cached so subsequent reads after
- * DDL changes recover immediately, and cancelling the leading caller leaves the load to any waiter.
- */
-internal class PostgresDatasetTableMetadata(
-    ttl: Duration,
-    clock: () -> Long = System::nanoTime,
-    load: suspend () -> PostgresDatasetTable,
-) {
-    private val cache = ExpiringSingleFlight(ttl, clock, load)
-
-    /** The relation metadata, reloaded once [ttl] has elapsed since the previous load or after [invalidate]. */
-    suspend fun table(): PostgresDatasetTable = cache.get()
-
-    /** Marks the cached metadata expired so the next [table] call reloads from `pg_catalog` immediately. */
-    fun invalidate() {
-        cache.invalidate()
-    }
 }
 
 /** Double-quotes a PostgreSQL identifier, escaping embedded double quotes and rejecting NUL characters. */

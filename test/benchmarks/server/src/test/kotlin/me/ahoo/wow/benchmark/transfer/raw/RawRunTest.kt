@@ -17,17 +17,10 @@ import me.ahoo.test.asserts.assert
 import org.assertj.core.api.Assertions.within
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 
 class RawRunTest {
-    @Test
-    fun `a flush's units are groups of the statement's size`() {
-        groupsOf(10, 4).assert().containsExactly(4, 4, 2)
-        groupsOf(14, 9).assert().containsExactly(9, 5)
-        groupsOf(3, 4).assert().containsExactly(3)
-        assertThrows<IllegalArgumentException> { groupsOf(0, 4) }
-    }
-
     @Test
     fun `a percentile is of the sorted values, 0 without any`() {
         percentile(longArrayOf(5, 1, 3, 2, 4), 50.0).assert().isEqualTo(3)
@@ -99,18 +92,55 @@ class RawRunTest {
     @Test
     fun `a bench-pipeline line is read as its JSON tree, a field by its section, null when it has none`() {
         val line = WowWindow.sectionsOf(
-            "{\"t\":3,\"appendDepth\":{\"queued\":0,\"handedGroups\":2}," +
+            "{\"t\":3,\"appendDepth\":{\"queued\":0,\"handedStreams\":2}," +
                 "\"appendCalls\":{\"calls\":40,\"streams\":600},\"pool\":{\"active\":4,\"waiting\":1,\"max\":10}," +
-                "\"appendClock\":{\"calls\":200,\"call\":700000,\"statement\":620000}}",
+                "\"appendClock\":{\"calls\":40,\"call\":140000}}",
         )!!
         WowWindow.field(line, "appendCalls", "calls").assert().isEqualTo(40.0)
         WowWindow.field(line, "appendCalls", "streams").assert().isEqualTo(600.0)
         WowWindow.field(line, "pool", "waiting").assert().isEqualTo(1.0)
-        WowWindow.field(line, "appendClock", "statement").assert().isEqualTo(620000.0)
+        WowWindow.field(line, "appendClock", "call").assert().isEqualTo(140000.0)
+        WowWindow.field(line, "appendDepth", "handedStreams").assert().isEqualTo(2.0)
         WowWindow.field(line, "appendDepth", "calls").assert().isNull()
         WowWindow.field(line, "window", "x").assert().isNull()
         WowWindow.sectionsOf("not json").assert().isNull()
         WowWindow.sectionsOf(null).assert().isNull()
+    }
+
+    @Test
+    fun `wow's window gives its log call's mean time, its streams a second and those waiting for a committer`() {
+        val lines = AtomicInteger()
+        // Every line, 10 more calls of 3 ms each and 150 more streams, 6 of them waiting.
+        val window = WowWindow(
+            pipeline = {
+                val line = lines.incrementAndGet()
+                "{\"t\":$line,\"appendDepth\":{\"queued\":0,\"handedStreams\":6}," +
+                    "\"appendCalls\":{\"calls\":${line * 10},\"streams\":${line * 150}}," +
+                    "\"appendClock\":{\"calls\":${line * 10},\"call\":${line * 30_000}}}"
+            },
+            saves = { 0L },
+        )
+        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(30)
+        while (lines.get() < 7 && System.nanoTime() < deadline) Thread.sleep(10)
+        val read = window.stop()
+        read[WowWindow.CLOCK_CALL]!!.assert().isEqualTo(3.0, within(1e-9))
+        read[WowWindow.HANDED_STREAMS]!!.assert().isEqualTo(6.0, within(1e-9))
+        read[WowWindow.APPEND_STREAMS_PER_SECOND_ALL]!!.assert().isGreaterThan(0.0)
+        read["${WowWindow.FIRST} ${WowWindow.COMMANDS_PER_APPEND}"]!!.assert().isEqualTo(15.0, within(1e-9))
+    }
+
+    @Test
+    fun `a stream's mean wait for a committer is the streams waiting over those taken a second`() {
+        val window = mapOf(
+            WowWindow.CLOCK_CALL to 3.5,
+            WowWindow.APPEND_STREAMS_PER_SECOND_ALL to 12_000.0,
+            WowWindow.HANDED_STREAMS to 24.0,
+        )
+        wowCalls(window).assert()
+            .isEqualTo(mapOf("${WowShape.APPEND_CALL}Ms" to 3.5, "${WowShape.APPEND_GAP}Ms" to 2.0))
+        wowCalls(window - WowWindow.APPEND_STREAMS_PER_SECOND_ALL).assert()
+            .isEqualTo(mapOf("${WowShape.APPEND_CALL}Ms" to 3.5))
+        wowCalls(emptyMap()).assert().isEmpty()
     }
 
     @Test

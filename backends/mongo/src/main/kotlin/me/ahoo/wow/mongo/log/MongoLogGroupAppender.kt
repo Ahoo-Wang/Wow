@@ -36,7 +36,6 @@ import me.ahoo.wow.spi.log.EventLog
 import me.ahoo.wow.spi.log.EventStreamRecord
 import me.ahoo.wow.spi.log.LogPosition
 import me.ahoo.wow.spi.log.notAppendedAfter
-import me.ahoo.wow.spi.store.StoreCallMarks
 import org.bson.BsonMaximumSizeExceededException
 import org.bson.Document
 import org.bson.RawBsonDocument
@@ -79,22 +78,13 @@ internal class MongoLogGroupAppender(
      * are not appended once one did not commit ([EventLog.appendAll]). The sequences no stream took get their
      * placeholders with one write per collection.
      *
-     * [marks], when the call is clocked: sent once every stream's document is built and sequenced, before the first
-     * insert, and read after the last insert or placeholder; the streams appended again alone after it are its release.
      * [exact] when the group's commands run without their partitions' leases ([MongoSequencer.allocate]). Every round
      * trip of the call, its streams appended again alone included, is within [deadline], the call's.
      */
-    fun appendGroup(
-        streams: List<Append>,
-        marks: StoreCallMarks?,
-        exact: Boolean,
-        deadline: AppendDeadline,
-    ): List<AppendOutcome> {
+    fun appendGroup(streams: List<Append>, exact: Boolean, deadline: AppendDeadline): List<AppendOutcome> {
         val outcomes = arrayOfNulls<AppendOutcome>(streams.size)
-        val members = prepare(streams, outcomes, marks, exact, deadline)
-        marks?.sent()
+        val members = prepare(streams, outcomes, exact, deadline)
         insertMembers(members, outcomes, deadline)
-        marks?.read()
         val sent = members.filter { it.sent }.mapTo(HashSet()) { it.index }
         // A member whose position was taken (its block sealed), one after it of its aggregate, or one an insert cut in
         // batches surely did not write, has no outcome yet: it is appended again, alone, in order, unless one of its
@@ -128,7 +118,6 @@ internal class MongoLogGroupAppender(
     private fun prepare(
         streams: List<Append>,
         outcomes: Array<AppendOutcome?>,
-        marks: StoreCallMarks?,
         exact: Boolean,
         deadline: AppendDeadline,
     ): List<Member> {
@@ -145,12 +134,12 @@ internal class MongoLogGroupAppender(
                 }
                 val collection = collections.of(stream.ref.type)
                 val partition = lookups.partitionOf(stream.ref)
-                val document = encode(partition, stream, transport, marks).getOrElse {
+                val document = single.encode(partition, stream, transport).getOrElse {
                     outcomes[index] = AppendOutcome.Rejected(it)
                     failed[stream.ref] = notAppendedAfter(stream, AppendOutcome.Rejected(it))
                     return@forEachIndexed
                 }
-                val after = previous[stream.ref] ?: single.previousOf(collection, stream, deadline, marks) ?: run {
+                val after = previous[stream.ref] ?: single.previousOf(collection, stream, deadline) ?: run {
                     val conflict = AppendOutcome.Conflict(lookups.currentVersion(collection, stream.ref, deadline))
                     outcomes[index] = single.duplicateOr(collection, stream, conflict, deadline)
                     failed[stream.ref] = notAppendedAfter(stream, checkNotNull(outcomes[index]))
@@ -521,17 +510,6 @@ internal class MongoLogGroupAppender(
             byCollection.forEach { (collection, gaps) -> placeholders.fillAll(collection, gaps, deadline) }
             byCollection.clear()
         }
-    }
-
-    /** [encode], its time added to [marks] when the call is clocked. */
-    private fun encode(
-        partition: Int,
-        stream: EventStreamRecord,
-        transport: ByteArray?,
-        marks: StoreCallMarks?,
-    ): Result<Document> {
-        val started = if (marks == null) 0L else System.nanoTime()
-        return single.encode(partition, stream, transport).also { marks?.encoded(System.nanoTime() - started) }
     }
 }
 

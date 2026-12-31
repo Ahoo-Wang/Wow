@@ -20,20 +20,16 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.TestCoroutineScheduler
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
-import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.postgres.snapshot.PostgresSnapshotStore
-import me.ahoo.wow.spi.log.Append
-import me.ahoo.wow.spi.log.AppendOutcome
 import me.ahoo.wow.spi.log.EventLog
 import me.ahoo.wow.spi.log.EventRecord
 import me.ahoo.wow.spi.log.EventStreamRecord
 import me.ahoo.wow.spi.log.LogEntry
 import me.ahoo.wow.spi.log.SnapshotTailReader
 import me.ahoo.wow.spi.snapshot.SnapshotStore
-import me.ahoo.wow.spi.store.StoreCallMarks
 import me.ahoo.wow.tck.log.EventLogSpec
 import org.junit.jupiter.api.Test
 import java.lang.reflect.InvocationTargetException
@@ -227,27 +223,7 @@ class PostgresEventLogTest : EventLogSpec() {
         }
     }
 
-    @Test
-    fun `a clocked append should mark each instant only the log sees, in order`(): Unit = runBlocking {
-        val context = PostgresFixture.newContext()
-        val log = createLog(context, CLOCKED_PARTITIONS)
-        val type = AggregateType(context, "order")
-        // A group commit across partitions, and a single stream's call.
-        val calls = listOf(listOf("a", "b", "c", "d"), listOf("e"))
-        calls.forEach { ids ->
-            val marks = StoreCallMarks()
-            val outcomes = withContext(marks) {
-                log.appendAll(ids.map { Append.of(stream(it, 1, aggregate = type), null) })
-            }
-            outcomes.forEach { it.assert().isInstanceOf(AppendOutcome.Committed::class.java) }
-            marks.marked.assert().describedAs("$ids").isTrue()
-            listOf(marks.taken, marks.entered, marks.onThread, marks.acquired, marks.sent, marks.read, marks.released)
-                .zipWithNext().forEach { (earlier, later) -> later.assert().isGreaterThanOrEqualTo(earlier) }
-        }
-    }
-
     private companion object {
-        const val CLOCKED_PARTITIONS = 4
         const val IDLE_POLLS = 12
         const val COMMITS = 5
 

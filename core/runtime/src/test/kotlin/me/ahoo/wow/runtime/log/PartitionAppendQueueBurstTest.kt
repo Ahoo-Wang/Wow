@@ -165,7 +165,6 @@ class PartitionAppendQueueBurstTest {
                 AppendQueueOptions(maxBatch = 2, mergers = 2, mergeMax = 64, shareFloor = 2),
                 Dispatchers.Default.limitedParallelism(1),
             )
-            val counts = queue.counts()
             try {
                 // Hold the two base mergers first.
                 val held = (0..1).map { partition ->
@@ -189,9 +188,8 @@ class PartitionAppendQueueBurstTest {
 
                 // All burst mergers retire cleanly back to the steady count once the queue drains.
                 eventually(5.seconds) { queue.activeMergerCount == 2 }
-                counts.handedGroups.assert().isEqualTo(0)
-                counts.handedStreams.assert().isEqualTo(0)
-                counts.streams.assert().isEqualTo((2 + (PARTITIONS - 2) * 2).toLong())
+                queue.handedStreams.assert().isEqualTo(0)
+                log.calls.sumOf { it.size }.assert().isEqualTo(2 + (PARTITIONS - 2) * 2)
                 log.maxCalls.get().assert().isEqualTo(6)
                 log.maxPerPartition.get().assert().isEqualTo(1)
 
@@ -252,7 +250,6 @@ class PartitionAppendQueueBurstTest {
             log,
             AppendQueueOptions(maxBatch = 1, mergers = 2, mergeMax = 64, shareFloor = 0),
         )
-        val counts = queue.counts()
         try {
             val held = (0..1).map { partition ->
                 append(queue, refIn(partition))
@@ -261,7 +258,7 @@ class PartitionAppendQueueBurstTest {
             // Partition 2 hands first, then partition 3 brings queuedStreams to 2 (>= wakeFloor * 2), waking both burst
             // mergers: one takes partition 2 (held) and the second takes partition 3 (throws immediately).
             val p2 = append(queue, refIn(2))
-            eventually(5.seconds) { counts.handedGroups == 1 }
+            eventually(5.seconds) { queue.handedStreams == 1 }
             val p3 = async(Dispatchers.Default) { runCatching { queue.append(stream(refIn(3))) } }
             eventually(5.seconds) { p3.isCompleted }
             p3.await().exceptionOrNull()?.message.assert().isEqualTo("burst failure")
@@ -285,7 +282,6 @@ class PartitionAppendQueueBurstTest {
             log,
             AppendQueueOptions(maxBatch = 1, mergers = 2, mergeMax = 2, shareFloor = 0),
         )
-        val counts = queue.counts()
         try {
             val held = (0..1).map { partition ->
                 append(queue, refIn(partition))
@@ -295,7 +291,7 @@ class PartitionAppendQueueBurstTest {
             // Wait until all burst mergers are in-flight and every backlog append has been enqueued and handed off,
             // so close() never races ahead of an un-enqueued producer coroutine.
             eventually(5.seconds) {
-                log.inFlight.get() == 6 && counts.streams + counts.handedStreams == PARTITIONS.toLong()
+                log.inFlight.get() == 6 && log.enteredStreams.get() + queue.handedStreams == PARTITIONS
             }
 
             val closing = async(Dispatchers.Default) { queue.close() }
@@ -381,6 +377,9 @@ class PartitionAppendQueueBurstTest {
         AppendConcurrency {
         override val appendsAcrossPartitions: Boolean = true
         val inFlight = AtomicInteger()
+
+        /** The streams of every call entered, held or not. */
+        val enteredStreams = AtomicInteger()
         val maxCalls = AtomicInteger()
         val maxPerPartition = AtomicInteger()
         private val perPartition = List(delegate.partitions) { AtomicInteger() }
@@ -396,6 +395,7 @@ class PartitionAppendQueueBurstTest {
         }
 
         override suspend fun appendAll(streams: List<Append>): List<AppendOutcome> {
+            enteredStreams.addAndGet(streams.size)
             val parts = streams.map { Partitioner.partitionOf(it.stream.ref, partitions) }.toSet()
             maxCalls.accumulateAndGet(inFlight.incrementAndGet(), ::maxOf)
             parts.forEach { maxPerPartition.accumulateAndGet(perPartition[it].incrementAndGet(), ::maxOf) }

@@ -50,7 +50,6 @@ import me.ahoo.wow.api.query.Sort
 import me.ahoo.wow.api.query.StartsWithFilter
 import me.ahoo.wow.api.query.StringComparison
 import me.ahoo.wow.elasticsearch.ElasticsearchFixture
-import me.ahoo.wow.elasticsearch.snapshot.ElasticsearchSnapshotStore
 import me.ahoo.wow.query.admission.QueryAdmission
 import me.ahoo.wow.query.backend.aggregate
 import me.ahoo.wow.query.backend.list
@@ -97,8 +96,7 @@ class ElasticsearchQueryFeaturesTest {
 
     private val schema: QueryModelSchema by lazy {
         runBlocking {
-            val store = ElasticsearchFixture.store().snapshots(type.context) as ElasticsearchSnapshotStore
-            store.createIndex(type.name)
+            val store = ElasticsearchFixture.snapshots(type)
             val context = QuerySchemaContext(QueryModelRef.Snapshot(type))
             val provider = DefaultQueryModelSchemaProvider(
                 context,
@@ -595,8 +593,7 @@ class ElasticsearchQueryFeaturesTest {
 
     private suspend fun typedAnyFixture(): Pair<me.ahoo.wow.query.backend.QueryBackend, QueryModelSchema> {
         val typed = AggregateType(ElasticsearchFixture.newContext(), "typed_any")
-        val store = ElasticsearchFixture.store().snapshots(typed.context) as ElasticsearchSnapshotStore
-        store.createIndex(typed.name)
+        val store = ElasticsearchFixture.snapshots(typed)
         val declaration = querySchema {
             field("state.placedAt") {
                 types(QueryValueType.STRING)

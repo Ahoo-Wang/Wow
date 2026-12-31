@@ -63,8 +63,7 @@ class ElasticsearchSnapshotAccessPresenceTest {
 
     @Test
     fun `each write of a snapshot records the attributes it holds, an empty one among them`(): Unit = runBlocking {
-        val store = ElasticsearchFixture.store().snapshots(type.context) as ElasticsearchSnapshotStore
-        store.createIndex(type.name)
+        val store = ElasticsearchFixture.snapshots(type)
         store.save(snapshot(1, mapOf("department" to "sales", "sharedWith" to listOf("bob"))))
         presence().assert().isEqualTo(setOf("department", "sharedWith"))
         // Rewritten with the set emptied: still present.
@@ -78,8 +77,7 @@ class ElasticsearchSnapshotAccessPresenceTest {
     @Test
     fun `each write of a snapshot records the attributes it declares, a null one and the walk's rewrite too`(): Unit =
         runBlocking {
-            val store = ElasticsearchFixture.store().snapshots(type.context) as ElasticsearchSnapshotStore
-            store.createIndex(type.name)
+            val store = ElasticsearchFixture.snapshots(type)
             store.save(snapshot(1, mapOf("department" to null)))
             declared().assert().isEqualTo(setOf("department"))
             // #7370: the access walk rewrites the snapshot with the attribute its model declared since, null.

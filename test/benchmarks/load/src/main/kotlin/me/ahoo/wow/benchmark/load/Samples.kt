@@ -178,13 +178,6 @@ object Samples {
         return mapOf("cpuSeconds" to (utime + stime) / clockTicks, "rssMb" to rss * pageKb / KB_PER_MB)
     }
 
-    /** Parses `VmRSS` (in kB) from `/proc/<pid>/status`, or null when absent/unparseable. */
-    fun procStatusVmRssKb(status: String): Long? = status.lineSequence()
-        .firstNotNullOfOrNull { line ->
-            if (!line.startsWith("VmRSS:")) return@firstNotNullOfOrNull null
-            line.substringAfter(':').trim().split(Regex("\\s+")).firstOrNull()?.toLongOrNull()
-        }
-
     /** One container's fallback snapshot from `docker stats --no-stream` (`dstats|<name>|<cpu%>|<mem>|<net>|<block>`). */
     data class DockerStatsSnapshot(
         val name: String,

@@ -13,6 +13,8 @@
 
 package me.ahoo.wow.benchmark.transfer.raw
 
+import me.ahoo.wow.benchmark.load.execute
+import me.ahoo.wow.benchmark.transfer.jsonOf
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.atomic.AtomicReference
@@ -58,12 +60,6 @@ fun percentile(values: LongArray, percentile: Double): Long {
     values.sort()
     val rank = (percentile / PERCENT * values.size).toInt().coerceIn(0, values.size - 1)
     return values[rank]
-}
-
-/** The groups of [units] a statement or call each: groups of at most [perGroup], in order. */
-fun groupsOf(units: Int, perGroup: Int): List<Int> {
-    require(units >= 1 && perGroup >= 1) { "A flush holds a unit, a group one." }
-    return List((units + perGroup - 1) / perGroup) { minOf(perGroup, units - it * perGroup) }
 }
 
 /**
@@ -578,16 +574,6 @@ private fun ceilingMap(step: RawStep): Map<String, Any?> = mapOf(
     "connections" to step.connections,
     "unitsPerSecond" to step.unitsPerSecond,
 )
-
-/** [value] as JSON text: maps, lists, numbers (a non-finite one null), booleans, null and strings. */
-fun jsonOf(value: Any?): String = when (value) {
-    null -> "null"
-    is Double -> if (value.isFinite()) value.toString() else "null"
-    is Number, is Boolean -> value.toString()
-    is Map<*, *> -> value.entries.joinToString(",", "{", "}") { (k, v) -> "${jsonOf(k.toString())}:${jsonOf(v)}" }
-    is List<*> -> value.joinToString(",", "[", "]") { jsonOf(it) }
-    else -> "\"" + value.toString().replace("\\", "\\\\").replace("\"", "\\\"").replace("\n", "\\n") + "\""
-}
 
 /** The name of a window's opening edge, as its edge reads are told it. */
 const val EDGE_BEFORE = "Before"

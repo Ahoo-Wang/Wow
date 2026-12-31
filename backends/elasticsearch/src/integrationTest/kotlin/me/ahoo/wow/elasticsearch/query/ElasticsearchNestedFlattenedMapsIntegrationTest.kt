@@ -256,7 +256,7 @@ class ElasticsearchNestedFlattenedMapsIntegrationTest {
 
     @Test
     fun `a map in a list's items should be filtered inside each item`(): Unit = runBlocking {
-        store.createIndex(type.name)
+        store.prepare(type)
         val snapshots = snapshots()
         saveLines()
 
@@ -306,7 +306,7 @@ class ElasticsearchNestedFlattenedMapsIntegrationTest {
 
     @Test
     fun `a map in a list within a list should be filtered inside each item of both`(): Unit = runBlocking {
-        store.createIndex(type.name)
+        store.prepare(type)
         val snapshots = snapshots()
         saveLines()
 
@@ -341,7 +341,7 @@ class ElasticsearchNestedFlattenedMapsIntegrationTest {
 
     @Test
     fun `presence should be refused on the capped map Wow maps, which misses an over-long value`(): Unit = runBlocking {
-        store.createIndex(type.name)
+        store.prepare(type)
         val snapshots = snapshots()
         mapped(snapshotIndex, "state.lines").kind.assert().isEqualTo(Property.Kind.Nested)
         mapped(snapshotIndex, "state.lines.attrs").run {
@@ -362,7 +362,7 @@ class ElasticsearchNestedFlattenedMapsIntegrationTest {
 
     @Test
     fun `presence should be answered on a map its index keeps uncapped, of numbers too`(): Unit = runBlocking {
-        store.createIndex(type.name)
+        store.prepare(type)
         ElasticsearchFixture.client.indices().putMapping(
             PutMappingRequest.of { it.index(snapshotIndex).withJson(StringReader(UNCAPPED_LINES)) },
         ).await()

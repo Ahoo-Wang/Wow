@@ -44,8 +44,8 @@ import java.io.StringReader
 
 /**
  * No query of the `events` model is ordered by relevance (#7300): the model binds no field to one of Elasticsearch's
- * metadata fields (`_score`, `_doc`, `_shard_doc`), the only fields its adapter lets a sort read a score by, even when
- * an event's body names them. So the searches of several body paths that admission splits by the events declaring
+ * metadata fields (`_score`, `_doc`, `_shard_doc`), the only fields a sort could read a score by, even when an event's
+ * body names them. So the searches of several body paths that admission splits by the events declaring
  * them (`DeclaredBodies`) order nothing differently than the one search they came from.
  */
 class ElasticsearchEventsRelevanceTest {

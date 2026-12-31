@@ -117,7 +117,7 @@ class ElasticsearchSnapshotStoreTest : SnapshotStoreSpec() {
         none.load(ref).assert().isNull()
         none.loadAll(listOf(ref, ref2)).assert().isEmpty()
         // Created once, a validating store reads it.
-        (ElasticsearchFixture.store().snapshots(context) as ElasticsearchSnapshotStore).createIndex("aggregate")
+        ElasticsearchFixture.snapshots(AggregateType(context, "aggregate"))
         validating.load(ref).assert().isNull()
         validating.loadAll(listOf(ref, ref2)).assert().isEmpty()
     }
@@ -325,7 +325,7 @@ class ElasticsearchSnapshotStoreTest : SnapshotStoreSpec() {
     }
 
     override suspend fun refusedTypeStore(context: String, made: String): SnapshotStore {
-        (ElasticsearchFixture.store().snapshots(context) as ElasticsearchSnapshotStore).createIndex(made)
+        ElasticsearchFixture.snapshots(AggregateType(context, made))
         return ElasticsearchFixture.store(Ddl.VALIDATE).snapshots(context)
     }
 
@@ -496,9 +496,10 @@ class ElasticsearchSnapshotStoreTest : SnapshotStoreSpec() {
     fun `a write that returned is read back by id at once at the default refresh, before any search sees it`(): Unit =
         runBlocking {
             val context = ElasticsearchFixture.newContext()
-            val opened = ElasticsearchStoreProvider().open(ElasticsearchFixture.config(options = emptyMap()))
-            val store = (opened as ElasticsearchStore).snapshots(context) as ElasticsearchSnapshotStore
-            store.createIndex("aggregate")
+            val store = ElasticsearchFixture.snapshots(
+                AggregateType(context, "aggregate"),
+                ElasticsearchFixture.store(options = emptyMap()),
+            )
             val index = ElasticsearchFixture.names.snapshots(context, "aggregate")
             // No refresh runs on its own: only a real-time read can see what is written next.
             ElasticsearchFixture.client.indices().putSettings {
@@ -528,9 +529,9 @@ class ElasticsearchSnapshotStoreTest : SnapshotStoreSpec() {
     fun `the longest id the rule takes, behind a long tenant, is saved and read back by its bounded document id`(): Unit =
         runBlocking {
             val context = ElasticsearchFixture.newContext()
-            val store = createStore(context) as ElasticsearchSnapshotStore
-            store.createIndex("aggregate")
             val type = AggregateType(context, "aggregate")
+            val store = createStore(context) as ElasticsearchSnapshotStore
+            store.prepare(type)
             // 512 bytes of id behind 64 characters of tenant: more than the 512 bytes Elasticsearch takes in an _id.
             val tenant = "t".repeat(LONG_TENANT)
             val ids = listOf("购".repeat(170) + "xx", "😀".repeat(128), "x".repeat(256))

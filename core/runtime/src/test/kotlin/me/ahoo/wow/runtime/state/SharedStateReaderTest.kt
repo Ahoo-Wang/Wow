@@ -63,6 +63,9 @@ class SharedStateReaderTest {
     private class CountingLog(private val delegate: EventLog = InMemoryEventLog()) : EventLog by delegate {
         var streamsRead = 0
 
+        /** The reads made, each a rebuild's one. */
+        var reads = 0
+
         /** Runs as each stream commits, before the append returns: where the log hands a commit over (D249). */
         var onCommitted: suspend (EventStreamRecord) -> Unit = {}
 
@@ -70,8 +73,10 @@ class SharedStateReaderTest {
         var refuse: AppendOutcome? = null
         var appended: EventStreamRecord? = null
 
-        override fun read(ref: AggregateRef, fromVersion: Int, toVersion: Int): Flow<EventStreamRecord> =
-            delegate.read(ref, fromVersion, toVersion).onEach { streamsRead++ }
+        override fun read(ref: AggregateRef, fromVersion: Int, toVersion: Int): Flow<EventStreamRecord> {
+            reads++
+            return delegate.read(ref, fromVersion, toVersion).onEach { streamsRead++ }
+        }
 
         override suspend fun append(stream: EventStreamRecord, transport: ByteArray?): AppendOutcome {
             appended = stream
@@ -105,10 +110,7 @@ class SharedStateReaderTest {
         name: String = PROJECTION,
         views: SharedStates = this.views,
         snapshots: SnapshotStore? = this.snapshots,
-    ) = SharedStateReader(name, models, kernel, codec, views, snapshots) { logReads++ }
-
-    /** The reads of the log the readers made for a rebuild, as each tells it. */
-    private var logReads = 0
+    ) = SharedStateReader(name, models, kernel, codec, views, snapshots)
 
     private suspend fun add(vararg items: String, executor: Executor = this.executor): CommandOutcome.Committed {
         val id = "c-${items.joinToString("-")}"
@@ -270,10 +272,11 @@ class SharedStateReaderTest {
             add("plum", executor = elsewhere)
             val entry = stream(3)
             log.streamsRead = 0
+            log.reads = 0
             reader().read(entry).items().assert().containsExactlyInAnyOrder("snapshot", "plum")
             // Stream 2 proves the stored snapshot and stream 3 evolves it; stream 1 is not read.
             log.streamsRead.assert().isEqualTo(2)
-            logReads.assert().isEqualTo(1)
+            log.reads.assert().isEqualTo(1)
             // The rebuilt state is shared: the other reader finds it as a view.
             views.at(ref, 3)!!.items().assert().containsExactlyInAnyOrder("snapshot", "plum")
         }
@@ -300,10 +303,11 @@ class SharedStateReaderTest {
             )
             val entry = stream(4)
             log.streamsRead = 0
+            log.reads = 0
             reader().read(entry).items().assert().containsExactlyInAnyOrder("snapshot", "plum", "mango")
             // Stream 2 proves the stored snapshot, then versions 3 and 4 are folded; version 1 is not read.
             log.streamsRead.assert().isEqualTo(3)
-            logReads.assert().isEqualTo(1)
+            log.reads.assert().isEqualTo(1)
         }
 
     @Test
@@ -317,10 +321,11 @@ class SharedStateReaderTest {
             snapshots.save(fitting.copyWith(schemaFingerprint = "another schema"))
             val entry = stream(2)
             log.streamsRead = 0
+            log.reads = 0
             reader().read(entry).items().assert().containsExactly("apple", "pear")
             // No base: the log replayed from version 1, as without a snapshot.
             log.streamsRead.assert().isEqualTo(2)
-            logReads.assert().isEqualTo(1)
+            log.reads.assert().isEqualTo(1)
         }
 
     @Test

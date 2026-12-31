@@ -105,7 +105,7 @@ class ElasticsearchScheduleStorageAndQueryTest {
 
     @Test
     fun `hundreds of keys should add no field and refuse no snapshot (#10752)`(): Unit = runBlocking {
-        store.createIndex(type.name)
+        store.prepare(type)
         fieldCount().assert().isEqualTo(FIELDS)
         val outcomes = (0 until SNAPSHOTS)
             .map { n -> snapshot("o-$n", mapOf("remind-$n" to ScheduleRule.After.of(1_000))) }

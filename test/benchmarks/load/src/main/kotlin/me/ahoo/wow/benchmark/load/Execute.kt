@@ -41,9 +41,8 @@ sealed interface CommandOutcome {
  * Runs [command] and gives back its standard output, or null when it fails or does not answer within
  * [timeoutSeconds] (#9119). See [executeOutcome] for the bounding and termination semantics.
  *
- * Keep it textually parallel with its copies (#9119): the load generator's (`test/benchmarks/load`), the benchmark
- * server's (`test/benchmarks/server`, `raw`) and the soak's (`examples/eshop/e2e`, `soakTest`), each in `Execute.kt`.
- * No module is shared by the three without a new dependency.
+ * The benchmark server uses it too. Keep it textually parallel with its one copy (#9119), the soak's `Execute.kt`
+ * (`examples/eshop/e2e`, `soakTest`): the examples depend on no benchmark.
  */
 fun execute(vararg command: String, timeoutSeconds: Long = 30): String? =
     (executeOutcome(*command, timeoutSeconds = timeoutSeconds) as? CommandOutcome.Ok)?.output

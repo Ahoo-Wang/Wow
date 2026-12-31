@@ -41,6 +41,7 @@ import me.ahoo.wow.postgres.query.PostgresDatasetNullability.NULLABLE
 import me.ahoo.wow.query.admission.AdmittedQuery
 import me.ahoo.wow.query.admission.QueryAdmission
 import me.ahoo.wow.query.backend.GroupWindow
+import me.ahoo.wow.query.dataset.ExpiringSingleFlight
 import me.ahoo.wow.query.dataset.QueryDataset
 import me.ahoo.wow.query.dataset.QueryDatasets
 import me.ahoo.wow.query.schema.QueryModelCompiler
@@ -97,7 +98,7 @@ class PostgresDatasetTemporalBoundsTest {
     private val schema: QueryModelSchema = runBlocking {
         val adapter = PostgresDatasetSchemaAdapter(
             dataset,
-            PostgresDatasetTableMetadata(Duration.ofMinutes(1)) { table },
+            ExpiringSingleFlight(Duration.ofMinutes(1)) { table },
         )
         val compiler = QueryModelCompiler.of(datasets = QueryDatasets(listOf(dataset)))
         compiler.compile(QuerySchemaContext(QueryModelRef.Dataset(dataset.name)), adapter).schema()

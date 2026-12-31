@@ -18,8 +18,6 @@ import tools.jackson.databind.node.ObjectNode
 import java.io.File
 import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
-import java.util.concurrent.Executors
-import java.util.concurrent.Semaphore
 import java.util.concurrent.atomic.AtomicLong
 import kotlin.random.Random
 
@@ -114,11 +112,11 @@ class ViewsDriver(private val args: List<String>, private val concurrency: Int) 
         val users = options["users"]?.toInt() ?: (views / VIEWS_PER_USER).coerceAtLeast(1)
         val stats = Stats()
         val book = ConcurrentHashMap<String, BookedView>()
-        val viewsFailed = parallel(0 until views, stats::countFailure) { index ->
+        val viewsFailed = parallel(0 until views, concurrency, stats::countFailure) { index ->
             lifecycle(endpoints, index, tenants, users, stats)?.let { book[it.ref.id] = it }
         }
         val settings = ConcurrentHashMap<String, BookedSetting>()
-        val preferencesFailed = parallel(0 until users, stats::countFailure) { index ->
+        val preferencesFailed = parallel(0 until users, concurrency, stats::countFailure) { index ->
             val setting = BookedSetting(tenant(index, tenants), user(index), definition(index), 0, false)
             val outcome = endpoints.setPreferences(
                 setting.tenant,
@@ -129,7 +127,7 @@ class ViewsDriver(private val args: List<String>, private val concurrency: Int) 
             stats.count(outcome)
             if (outcome.ok) settings[setting.key()] = setting.copy(version = outcome.version ?: 1)
         }
-        val wordingsFailed = parallel(0 until tenants, stats::countFailure) { index ->
+        val wordingsFailed = parallel(0 until tenants, concurrency, stats::countFailure) { index ->
             DATASETS.forEach { dataset ->
                 val setting = BookedSetting("t$index", ViewEndpoints.SHARED, dataset, 0, false)
                 val outcome = endpoints.setWording(setting.tenant, dataset, wording(setting.tenant, dataset, 0))
@@ -225,7 +223,7 @@ class ViewsDriver(private val args: List<String>, private val concurrency: Int) 
             .sorted()
         private val sequence = AtomicLong()
 
-        fun create(count: Int): Long = parallel(0 until count, stats::countFailure) { index ->
+        fun create(count: Int): Long = parallel(0 until count, concurrency, stats::countFailure) { index ->
             val owner = user(0)
             val title = "New view $index"
             val outcome = endpoints.create(
@@ -241,7 +239,7 @@ class ViewsDriver(private val args: List<String>, private val concurrency: Int) 
 
         fun rename(seconds: Long): Long {
             val deadline = System.nanoTime() + seconds * NANOS_PER_SECOND
-            return parallel(0 until concurrency, stats::countFailure) { worker ->
+            return parallel(0 until concurrency, concurrency, stats::countFailure) { worker ->
                 val random = Random(worker * WORKER_SEED + System.nanoTime())
                 while (System.nanoTime() < deadline && personal.isNotEmpty()) {
                     renameOne(personal[random.nextInt(personal.size)])
@@ -345,7 +343,7 @@ class ViewsDriver(private val args: List<String>, private val concurrency: Int) 
         val touched = readViews(File(required("touched")))
         val mismatched = ConcurrentHashMap<String, String>()
         val stats = Stats()
-        val thrown = parallel(touched.indices, stats::countFailure) { index ->
+        val thrown = parallel(touched.indices, concurrency, stats::countFailure) { index ->
             val view = touched[index]
             val outcome = endpoints.rename(view.ref, "${view.title} (9.x again)")
             stats.count(outcome)
@@ -372,7 +370,7 @@ class ViewsDriver(private val args: List<String>, private val concurrency: Int) 
         val mismatched = ConcurrentHashMap<String, String>()
         val stats = Stats()
         val live = booked.filterNot { it.cleared }
-        val thrown = parallel(live.indices, stats::countFailure) { index ->
+        val thrown = parallel(live.indices, concurrency, stats::countFailure) { index ->
             val setting = live[index]
             val outcome = if (setting.owner == ViewEndpoints.SHARED) {
                 endpoints.setWording(
@@ -416,65 +414,6 @@ class ViewsDriver(private val args: List<String>, private val concurrency: Int) 
         remove("kind")
     }
 
-    private fun parallel(
-        range: Iterable<Int>,
-        onFailure: (Exception) -> Unit,
-        task: (Int) -> Unit,
-    ): Long {
-        val permits = Semaphore(concurrency)
-        val failures = AtomicLong()
-        Executors.newVirtualThreadPerTaskExecutor().use { executor ->
-            range.forEach { index ->
-                permits.acquire()
-                executor.submit {
-                    try {
-                        task(index)
-                    } catch (failure: Exception) {
-                        failures.incrementAndGet()
-                        onFailure(failure)
-                        System.err.println("task $index failed: $failure")
-                    } finally {
-                        permits.release()
-                    }
-                }
-            }
-        }
-        return failures.get()
-    }
-
-    /** The commands a run sent, applied and failed, and how fast. */
-    private class Stats {
-        val sent = AtomicLong()
-        val failed = AtomicLong()
-        private val errors = ConcurrentHashMap<String, AtomicLong>()
-        private val started = System.nanoTime()
-
-        fun count(outcome: Outcome) {
-            sent.incrementAndGet()
-            if (!outcome.ok) {
-                failed.incrementAndGet()
-                errors.computeIfAbsent(outcome.error.orEmpty().take(ERROR_KEY)) { AtomicLong() }.incrementAndGet()
-            }
-        }
-
-        fun countFailure(failure: Exception) {
-            sent.incrementAndGet()
-            failed.incrementAndGet()
-            errors.computeIfAbsent(failure.toString().take(ERROR_KEY)) { AtomicLong() }.incrementAndGet()
-        }
-
-        fun json(command: String, extra: String): String {
-            val seconds = (System.nanoTime() - started).toDouble() / NANOS_PER_SECOND
-            val errorList = errors.entries.sortedByDescending { it.value.get() }.take(MAX_PRINTED)
-                .joinToString(",") { (error, count) ->
-                    val sanitized = error.replace("\\", "\\\\").replace("\"", "'").replace('\n', ' ').replace('\r', ' ')
-                    "\"$sanitized\":${count.get()}"
-                }
-            return """{"command":"$command",$extra,"commands":${sent.get()},"failed":${failed.get()},""" +
-                """"seconds":${"%.1f".format(Locale.ROOT, seconds)},"perSecond":${"%.0f".format(Locale.ROOT, sent.get() / seconds)},"errors":{$errorList}}"""
-        }
-    }
-
     private companion object {
         const val OK = 0
         const val FAILED = 1
@@ -494,9 +433,6 @@ class ViewsDriver(private val args: List<String>, private val concurrency: Int) 
         const val POLL_MILLIS = 200L
         const val STALE_WAIT_SECONDS = 30L
         const val STALE_POLL_MILLIS = 1_000L
-        const val MAX_PRINTED = 20
-        const val ERROR_KEY = 120
-        const val NANOS_PER_SECOND = 1_000_000_000L
         const val NANOS_PER_MILLI = 1_000_000L
         val KINDS = listOf("record", "analysis")
         val DATASETS = listOf("orders", "carts", "payments")

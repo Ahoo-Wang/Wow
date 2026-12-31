@@ -26,16 +26,18 @@ import me.ahoo.wow.postgres.PostgresEnsuredTables
 import me.ahoo.wow.postgres.PostgresFailures
 import me.ahoo.wow.postgres.PostgresFormat
 import me.ahoo.wow.postgres.PostgresSchema
-import me.ahoo.wow.postgres.UnknownStoredValues
 import me.ahoo.wow.postgres.autoCommitted
 import me.ahoo.wow.postgres.jdbc
 import me.ahoo.wow.spi.Ddl
 import me.ahoo.wow.spi.VirtualThreads
+import me.ahoo.wow.spi.json.UnreadableJson
 import me.ahoo.wow.spi.json.WowJson
+import me.ahoo.wow.spi.store.UnknownStoredValues
 import me.ahoo.wow.spi.timer.Timer
 import me.ahoo.wow.spi.timer.TimerChange
 import me.ahoo.wow.spi.timer.TimerStatus
 import me.ahoo.wow.spi.timer.TimerStore
+import org.slf4j.LoggerFactory
 import tools.jackson.core.JacksonException
 import tools.jackson.databind.exc.InvalidFormatException
 import tools.jackson.databind.exc.InvalidTypeIdException
@@ -465,7 +467,7 @@ class PostgresTimerStore(
         val rule = try {
             reader.readValue(text, ScheduleRule::class.java)
         } catch (failure: JacksonException) {
-            val (field, value) = unreadableForWarning(failure)
+            val (field, value) = UnreadableJson.forWarning(failure, "rule")
             unknown.warn(field, value)
             return null
         }
@@ -537,7 +539,10 @@ class PostgresTimerStore(
         const val OPERATOR_ID = 19
 
         /** The rule values of a later version this JVM's timer stores read, each warned of once. */
-        internal val unknown = UnknownStoredValues("the timers")
+        internal val unknown = UnknownStoredValues(
+            "the timers",
+            LoggerFactory.getLogger(UnknownStoredValues::class.java)::warn,
+        )
 
         /**
          * The field and the value of [text], a stored rule, that [failure] says this version cannot read: a later
@@ -549,21 +554,6 @@ class PostgresTimerStore(
                 failure.path.joinToString(".", prefix = "rule.") { it.propertyName ?: "${it.index}" } to
                     "${failure.value}"
             else -> "rule" to text
-        }
-
-        /**
-         * The field and the value of a stored rule for WARN logs, without quoting raw rule text: a later version's rule
-         * type (`rule.type`), an unknown enumeration value (`rule.misfire`), or the exception's simple name.
-         */
-        fun unreadableForWarning(failure: JacksonException): Pair<String, String> = when (failure) {
-            is InvalidTypeIdException -> "rule.type" to failure.typeId.toString()
-            is InvalidFormatException -> {
-                val path = failure.path.joinToString(".") { it.propertyName ?: "${it.index}" }
-                val field = if (path.isEmpty()) "rule" else "rule.$path"
-                val value = if (failure.targetType?.isEnum == true) "${failure.value}" else failure.javaClass.simpleName
-                field to value
-            }
-            else -> "rule" to failure.javaClass.simpleName
         }
 
         /** The due read's order: the due time, then the timer's id by code point, as `COLLATE "C"` compares it. */

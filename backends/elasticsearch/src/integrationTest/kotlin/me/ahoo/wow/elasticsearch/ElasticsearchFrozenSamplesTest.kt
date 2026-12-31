@@ -21,6 +21,7 @@ import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.future.await
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
+import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.query.AndFilter
 import me.ahoo.wow.api.query.ContainsAllFilter
 import me.ahoo.wow.api.query.ElementMatchFilter
@@ -164,9 +165,8 @@ class ElasticsearchFrozenSamplesTest {
         expected: ExpectedElasticsearchSample,
     ) {
         val names = ElasticsearchNames(prefix)
-        val snapshots = store.snapshots(CONTEXT) as ElasticsearchSnapshotStore
-        snapshots.createIndex(AGGREGATE)
-        snapshots.createIndex(LONG_NAME_AGGREGATE)
+        val snapshots = ElasticsearchFixture.snapshots(AggregateType(CONTEXT, AGGREGATE), store)
+        snapshots.prepare(AggregateType(CONTEXT, LONG_NAME_AGGREGATE))
         val sink = ElasticsearchEventSinks.of(store).sinkOf(CONTEXT, AGGREGATE)
         sink.prepare()
 
@@ -243,9 +243,8 @@ class ElasticsearchFrozenSamplesTest {
                 .isEqualTo(expected.expectedRewriteMeta)
 
             val store = openStore(prefix, Ddl.AUTO)
-            val snapshots = store.snapshots(CONTEXT) as ElasticsearchSnapshotStore
-            snapshots.createIndex(AGGREGATE)
-            snapshots.createIndex(LONG_NAME_AGGREGATE)
+            val snapshots = ElasticsearchFixture.snapshots(AggregateType(CONTEXT, AGGREGATE), store)
+            snapshots.prepare(AggregateType(CONTEXT, LONG_NAME_AGGREGATE))
             val sink = ElasticsearchEventSinks.of(store).sinkOf(CONTEXT, AGGREGATE)
             sink.prepare()
 

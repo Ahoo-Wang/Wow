@@ -30,9 +30,9 @@ import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.schedule.ScheduleRule
 import me.ahoo.wow.mongo.MongoFormat
 import me.ahoo.wow.mongo.MongoSharding
-import me.ahoo.wow.mongo.UnknownStoredValues
 import me.ahoo.wow.mongo.recordedFormats
 import me.ahoo.wow.spi.Ddl
+import me.ahoo.wow.spi.store.UnknownStoredValues
 import org.bson.Document
 import org.bson.conversions.Bson
 import org.junit.jupiter.api.Test

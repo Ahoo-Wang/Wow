@@ -173,21 +173,6 @@ class SnapshotLoadsTest {
     }
 
     @Test
-    fun `each call should count its loads and itself once the counts are read`(): Unit = runBlocking {
-        val counts = SnapshotWriteCounts()
-        val store = HeldStore(stored("a", "b", "c"))
-        val loads = SnapshotLoads(store, maxBatch = 8, inFlight = 1, counts = { counts })
-        val first = async(Dispatchers.Default) { loads.load(ref("a")) }
-        eventually { store.inFlight.get() == 1 }
-        val rest = listOf("b", "c").map { id -> async(Dispatchers.Default) { loads.load(ref(id)) } }
-        eventually { loads.waiting == 2 }
-        store.release()
-        first.await()
-        rest.awaitAll()
-        listOf(counts.loads, counts.loadCalls).assert().containsExactly(3L, 2L)
-    }
-
-    @Test
     fun `a load whose caller is cancelled while it waits should leave, the others read`(): Unit = runBlocking {
         val store = HeldStore(stored("a", "b", "c"))
         val loads = SnapshotLoads(store, maxBatch = 8, inFlight = 1)

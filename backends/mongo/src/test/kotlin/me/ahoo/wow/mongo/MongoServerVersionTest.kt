@@ -92,21 +92,7 @@ class MongoServerVersionTest {
     }
 
     @Test
-    fun `parse and extractVersion handle standard, rc, versionArray, and invalid values`() {
-        MongoServerVersion.parse("8.0.4").assert().isEqualTo(MongoServerVersion.Parsed(8, 0))
-        MongoServerVersion.parse("7.0.0").assert().isEqualTo(MongoServerVersion.Parsed(7, 0))
-        MongoServerVersion.parse("7.0.0-rc0").assert().isEqualTo(MongoServerVersion.Parsed(7, 0))
-        MongoServerVersion.parse("6.0.19").assert().isEqualTo(MongoServerVersion.Parsed(6, 0))
-        MongoServerVersion.parse("7.0").assert().isEqualTo(MongoServerVersion.Parsed(7, 0))
-
-        MongoServerVersion.parse(null).assert().isNull()
-        MongoServerVersion.parse("").assert().isNull()
-        MongoServerVersion.parse("   ").assert().isNull()
-        MongoServerVersion.parse("7").assert().isNull()
-        MongoServerVersion.parse("unknown").assert().isNull()
-        MongoServerVersion.parse("99999999999999999999.0").assert().isNull()
-        MongoServerVersion.parse("7.99999999999999999999").assert().isNull()
-
+    fun `extractVersion reads the version, or the versionArray in its place`() {
         MongoServerVersion.extractVersion(Document("version", "8.0.4")).assert().isEqualTo("8.0.4")
         MongoServerVersion.extractVersion(Document("versionArray", listOf(6, 0, 19, 0))).assert().isEqualTo("6.0.19")
         MongoServerVersion.extractVersion(Document("versionArray", listOf(7, 0))).assert().isEqualTo("7.0")
@@ -114,15 +100,6 @@ class MongoServerVersionTest {
         MongoServerVersion.extractVersion(Document("versionArray", listOf("bad", 0))).assert().isNull()
         MongoServerVersion.extractVersion(Document("versionArray", listOf(7, "bad"))).assert().isNull()
         MongoServerVersion.extractVersion(Document()).assert().isNull()
-    }
-
-    @Test
-    fun `isSupported checks documented minimum MongoDB 7_0`() {
-        MongoServerVersion.isSupported(MongoServerVersion.Parsed(6, 0)).assert().isFalse()
-        MongoServerVersion.isSupported(MongoServerVersion.Parsed(6, 9)).assert().isFalse()
-        MongoServerVersion.isSupported(MongoServerVersion.Parsed(7, 0)).assert().isTrue()
-        MongoServerVersion.isSupported(MongoServerVersion.Parsed(7, 3)).assert().isTrue()
-        MongoServerVersion.isSupported(MongoServerVersion.Parsed(8, 0)).assert().isTrue()
     }
 
     @Test

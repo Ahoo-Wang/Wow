@@ -19,7 +19,6 @@ import co.elastic.clients.elasticsearch._types.FieldValue
 import co.elastic.clients.elasticsearch._types.query_dsl.Query
 import co.elastic.clients.elasticsearch._types.query_dsl.QueryBuilders.bool
 import co.elastic.clients.elasticsearch._types.query_dsl.QueryBuilders.exists
-import co.elastic.clients.elasticsearch._types.query_dsl.QueryBuilders.ids
 import co.elastic.clients.elasticsearch._types.query_dsl.QueryBuilders.matchAll
 import co.elastic.clients.elasticsearch._types.query_dsl.QueryBuilders.matchNone
 import co.elastic.clients.elasticsearch._types.query_dsl.QueryBuilders.multiMatch
@@ -50,8 +49,7 @@ import me.ahoo.wow.query.schema.Temporal
 
 /**
  * Compiles admitted filters to Elasticsearch queries. Every field, system fields included, compiles at the physical
- * path its admission resolved; a root exact match on `_id` becomes an `ids` query, and a condition on a schedule a
- * `nested` query of its key's entry ([leaf]).
+ * path its admission resolved, and a condition on a schedule becomes a `nested` query of its key's entry ([leaf]).
  */
 internal object ElasticsearchFilterCompiler {
     /**
@@ -82,7 +80,7 @@ internal object ElasticsearchFilterCompiler {
         }
     }
 
-    /** [nested]: inside a nested query, where the document id is not addressable by `_id`. */
+    /** [nested]: inside a nested query, where no field of the root document can be read. */
     @Suppress("CyclomaticComplexMethod", "LongMethod")
     private fun compileNormalized(
         filter: FilterExpression,
@@ -91,10 +89,14 @@ internal object ElasticsearchFilterCompiler {
     ): Query = when (filter) {
         MatchAllFilter -> matchAll { it }
         MatchNoneFilter -> matchNone { it }
-        is IdFilter -> exactEqual(admitted.systemPath(filter), filter.value, nested)
-        is IdsFilter -> exactIn(admitted.systemPath(filter), filter.values, nested)
-        is AggregateIdFilter -> exactEqual(admitted.systemPath(filter), filter.value, nested)
-        is AggregateIdsFilter -> exactIn(admitted.systemPath(filter), filter.values, nested)
+        is IdFilter -> term {
+            it.field(admitted.systemPath(filter)).value(filter.value)
+        }
+        is IdsFilter -> exactIn(admitted.systemPath(filter), filter.values)
+        is AggregateIdFilter -> term {
+            it.field(admitted.systemPath(filter)).value(filter.value)
+        }
+        is AggregateIdsFilter -> exactIn(admitted.systemPath(filter), filter.values)
         is TenantIdFilter -> term {
             it.field(admitted.systemPath(filter)).value(filter.value)
         }
@@ -127,13 +129,8 @@ internal object ElasticsearchFilterCompiler {
             it.mustNot(filter.operands.map { operand -> compileNormalized(operand, admitted, nested) })
         }
         is EqualFilter -> {
-            val field = admitted.physicalPath(filter.field)
-            if (field.addressesDocumentId(nested)) {
-                ids { it.values(filter.value.requiredOperandValue().toString()) }
-            } else {
-                val value = admitted.operand(filter.field, filter.value).fieldValue()
-                admitted.leaf(filter.field) { path -> term { it.field(path).value(value) } }
-            }
+            val value = admitted.operand(filter.field, filter.value).fieldValue()
+            admitted.leaf(filter.field) { path -> term { it.field(path).value(value) } }
         }
         is NotEqualFilter -> bool {
             it.mustNot(compileNormalized(EqualFilter(filter.field, filter.value), admitted, nested))
@@ -154,14 +151,9 @@ internal object ElasticsearchFilterCompiler {
         is StartsWithFilter -> admitted.literal(filter.field, filter.value, filter.stringComparison, false, true)
         is EndsWithFilter -> admitted.literal(filter.field, filter.value, filter.stringComparison, true, false)
         is InFilter -> {
-            val field = admitted.physicalPath(filter.field)
-            if (field.addressesDocumentId(nested)) {
-                ids { it.values(filter.values.map { value -> value.requiredOperandValue().toString() }) }
-            } else {
-                requireTermsCount(filter.values.size, filter.field)
-                val values = filter.values.map { value -> admitted.operand(filter.field, value).fieldValue() }
-                admitted.leaf(filter.field) { path -> terms { it.field(path).terms { terms -> terms.value(values) } } }
-            }
+            requireTermsCount(filter.values.size, filter.field)
+            val values = filter.values.map { value -> admitted.operand(filter.field, value).fieldValue() }
+            admitted.leaf(filter.field) { path -> terms { it.field(path).terms { terms -> terms.value(values) } } }
         }
         is NotInFilter -> bool {
             it.mustNot(compileNormalized(InFilter(filter.field, filter.values), admitted, nested))
@@ -265,28 +257,15 @@ internal object ElasticsearchFilterCompiler {
 
     private const val IGNORED_FIELD = "_ignored"
 
-    /** Inside a nested query the document id is not addressable by `_id`. */
-    private fun String.addressesDocumentId(nested: Boolean): Boolean = !nested && this == DOCUMENT_ID_FIELD
-
-    private fun exactEqual(path: String, value: String, nested: Boolean): Query =
-        if (path.addressesDocumentId(nested)) {
-            ids { it.values(value) }
-        } else {
-            term { it.field(path).value(value) }
-        }
-
-    private fun exactIn(path: String, values: List<String>, nested: Boolean): Query =
-        if (path.addressesDocumentId(nested)) {
-            ids { it.values(values) }
-        } else {
-            requireTermsCount(values.size, null)
-            terms { it.field(path).terms { terms -> terms.value(values.map(FieldValue::of)) } }
-        }
+    private fun exactIn(path: String, values: List<String>): Query {
+        requireTermsCount(values.size, null)
+        return terms { it.field(path).terms { terms -> terms.value(values.map(FieldValue::of)) } }
+    }
 
     /**
      * Refuses a `terms` or `terms_set` query of more than [MAX_TERMS_COUNT] values here, before any request, as the
      * storage's limit ([QueryViolation.StorageUnsupported]), where Elasticsearch would fail the search
-     * (`query_shard_exception`, #7915). An `ids` query has no such limit.
+     * (`query_shard_exception`, #7915).
      */
     private fun requireTermsCount(count: Int, field: QueryField<*>?) {
         if (count > MAX_TERMS_COUNT) {
@@ -303,7 +282,6 @@ internal object ElasticsearchFilterCompiler {
      */
     const val MAX_TERMS_COUNT: Int = 65_536
 
-    private const val DOCUMENT_ID_FIELD = "_id"
     private const val DATE_BEYOND_MILLIS = "date operands beyond the epoch milliseconds a long holds"
 
     /**

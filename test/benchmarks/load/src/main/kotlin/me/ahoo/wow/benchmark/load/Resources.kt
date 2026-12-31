@@ -871,15 +871,6 @@ class Resources(
             "the published stream in the warm-up and the measured phase (its rates, series and lags there)",
         )
 
-        /** Parses `model name` from Linux `/proc/cpuinfo`, or null when absent. */
-        fun parseProcCpuInfo(text: String): String? = parseLinuxCpuInfo(text)
-
-        /** Parses `MemTotal` from Linux `/proc/meminfo` as whole GiB (rounded to nearest), or null when absent. */
-        fun parseProcMemInfoGb(text: String): Long? = parseLinuxMemInfoGb(text)
-
-        /** Parses `PRETTY_NAME` from Linux `/etc/os-release`, or null when absent. */
-        fun parseOsRelease(text: String): String? = parseLinuxOsRelease(text)
-
         /** Where the run happened (machine, commit, JVM), as far as the machine tells. */
         fun environment(
             repository: File?,

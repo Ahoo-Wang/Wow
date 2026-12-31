@@ -235,7 +235,7 @@ class ElasticsearchIndicesTest {
             val defined = mapper.jsonProvider().createParser(StringReader(ElasticsearchSnapshotIndex.DEFINITION))
                 .use { parser -> CreateIndexRequest.of { it.withJson(parser, mapper).index(concrete) } }
             val state = IndexState.of { s ->
-                s.aliases(alias) { it.isWriteIndex(true) }.settings(defined.settings())
+                s.aliases(alias) { it.isWriteIndex(true) }.settings(ignoringMalformed())
             }
             val indices = mockk<ElasticsearchIndicesAsyncClient> {
                 every {

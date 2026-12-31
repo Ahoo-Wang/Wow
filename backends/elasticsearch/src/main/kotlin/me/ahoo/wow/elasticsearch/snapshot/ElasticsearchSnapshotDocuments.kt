@@ -18,19 +18,19 @@ import me.ahoo.wow.api.aggregate.Scope
 import me.ahoo.wow.api.schedule.ScheduleRule
 import me.ahoo.wow.elasticsearch.ElasticsearchAccessPresence
 import me.ahoo.wow.elasticsearch.ElasticsearchOperators
-import me.ahoo.wow.elasticsearch.UnknownStoredValues
 import me.ahoo.wow.elasticsearch.renamePath
 import me.ahoo.wow.query.schema.QueryPathTemplate
 import me.ahoo.wow.spi.access.AccessValues
+import me.ahoo.wow.spi.json.UnreadableJson
 import me.ahoo.wow.spi.json.WowJson
 import me.ahoo.wow.spi.json.query.SnapshotFields
 import me.ahoo.wow.spi.snapshot.SnapshotRecord
 import me.ahoo.wow.spi.snapshot.SnapshotSaveDecision
 import me.ahoo.wow.spi.snapshot.SnapshotTag
+import me.ahoo.wow.spi.store.UnknownStoredValues
+import org.slf4j.LoggerFactory
 import tools.jackson.core.JacksonException
 import tools.jackson.databind.JsonNode
-import tools.jackson.databind.exc.InvalidFormatException
-import tools.jackson.databind.exc.InvalidTypeIdException
 import tools.jackson.databind.node.JsonNodeFactory
 import tools.jackson.databind.node.ObjectNode
 
@@ -96,7 +96,10 @@ internal object ElasticsearchSnapshotDocuments {
     private val reader = WowJson.readerBuilder().build()
 
     /** The schedule values of a later version this JVM's Elasticsearch snapshot stores read, each warned of once. */
-    internal val unknown = UnknownStoredValues("the snapshots")
+    internal val unknown = UnknownStoredValues(
+        "the snapshots",
+        LoggerFactory.getLogger(UnknownStoredValues::class.java)::warn,
+    )
 
     /** [path], a logical path of the snapshot model, where the document stores it. */
     fun physical(path: QueryPathTemplate): QueryPathTemplate =
@@ -208,7 +211,7 @@ internal object ElasticsearchSnapshotDocuments {
                 // The rule alone, so that a failure's path names the rule's field and not the entry it is in.
                 reader.treeToValue(rule, ScheduleRule::class.java)
             } catch (failure: JacksonException) {
-                val (field, value) = unreadableSchedule(failure)
+                val (field, value) = UnreadableJson.forWarning(failure, SCHEDULES)
                 return unreadable(field, value)
             }
         }
@@ -219,22 +222,6 @@ internal object ElasticsearchSnapshotDocuments {
     private fun unreadable(field: String, value: String): Nothing? {
         unknown.warn(field, value)
         return null
-    }
-
-    /**
-     * The field and value of a stored snapshot's schedules that [failure] says this version cannot read, for WARN logs
-     * without quoting raw rule text: a later version's rule type (`schedules.type`), an unknown enumeration value
-     * (`schedules.misfire`), or the exception's simple name.
-     */
-    fun unreadableSchedule(failure: JacksonException): Pair<String, String> = when (failure) {
-        is InvalidTypeIdException -> "$SCHEDULES.type" to failure.typeId.toString()
-        is InvalidFormatException -> {
-            val path = failure.path.joinToString(".") { it.propertyName ?: "${it.index}" }
-            val field = if (path.isEmpty()) SCHEDULES else "$SCHEDULES.$path"
-            val value = if (failure.targetType?.isEnum == true) "${failure.value}" else failure.javaClass.simpleName
-            field to value
-        }
-        else -> SCHEDULES to failure.javaClass.simpleName
     }
 
     /** The version of the snapshot [document] holds. */

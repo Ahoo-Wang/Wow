@@ -166,10 +166,6 @@ class RemoteTelemetryTest {
         snapshot.samples["node-1"].assert().isEqualTo(mapOf("cpuSeconds" to 5.0, "rssMb" to 256.0))
         snapshot.missing["node-2"].assert().isEqualTo("/proc/99/stat could not be read")
         snapshot.missing["node-3"].assert().isEqualTo("/proc/100/stat could not be parsed")
-
-        val vmRss = Samples.procStatusVmRssKb("Name:\tjava\nVmPeak:\t1000000 kB\nVmRSS:\t  524288 kB\n")
-        vmRss.assert().isEqualTo(524_288L)
-        Samples.procStatusVmRssKb("Name:\tjava\n").assert().isNull()
     }
 
     @Test

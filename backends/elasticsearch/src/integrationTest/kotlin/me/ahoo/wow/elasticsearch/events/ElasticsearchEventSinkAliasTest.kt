@@ -46,7 +46,7 @@ class ElasticsearchEventSinkAliasTest {
         ),
     )
 
-    private fun sink(ddl: Ddl) = ElasticsearchEventSinks.of(ElasticsearchFixture.restClient, ddl = ddl)
+    private fun sink(ddl: Ddl) = ElasticsearchEventSinks.of(ElasticsearchFixture.store(ddl, options = emptyMap()))
         .sinkOf(type.context, type.name)
 
     private suspend fun exists(name: String): Boolean =

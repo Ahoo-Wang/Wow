@@ -302,7 +302,6 @@ class PostgresHotPathAllocationsTest {
                 Append(stream(orderType, "o-2", 1)),
                 Append(stream(orderType, "o-3", 1)),
             ),
-            null,
             deadline,
         )
         singleArrOut.all { it is AppendOutcome.Committed }.assert().isTrue()
@@ -318,7 +317,6 @@ class PostgresHotPathAllocationsTest {
                 Append(stream(cartType, "c-1", 1)),
                 Append(stream(orderType, "o-2", 1)),
             ),
-            null,
             deadline,
         )
         multiArrOut.all { it is AppendOutcome.Committed }.assert().isTrue()
@@ -328,7 +326,6 @@ class PostgresHotPathAllocationsTest {
         val multiPlainOut = f.groups.appendAll(
             intArrayOf(0, 1),
             listOf(Append(stream(orderType, "o-1", 1)), Append(stream(cartType, "c-1", 1))),
-            null,
             deadline,
         )
         multiPlainOut.all { it is AppendOutcome.Committed }.assert().isTrue()
@@ -348,7 +345,6 @@ class PostgresHotPathAllocationsTest {
                 Append(stream(orderType, "o-2", 1)),
                 Append(stream(orderType, "o-3", 1)),
             ),
-            null,
             deadline,
         )
         singlePartArrOut.all { it is AppendOutcome.Committed }.assert().isTrue()
@@ -364,7 +360,6 @@ class PostgresHotPathAllocationsTest {
         val singlePartMultiPlain = f.groups.appendAll(
             intArrayOf(3, 3),
             listOf(Append(stream(orderType, "o-1", 1)), Append(stream(cartType, "c-1", 1))),
-            null,
             deadline,
         )
         singlePartMultiPlain.all { it is AppendOutcome.Committed }.assert().isTrue()
@@ -385,7 +380,6 @@ class PostgresHotPathAllocationsTest {
                 Append(stream(orderType, "o-1", 2)),
                 Append(stream(cartType, "c-1", 1)),
             ),
-            null,
             deadline,
         )
         (multiSameOut[0] is AppendOutcome.Conflict).assert().isTrue()
@@ -397,7 +391,6 @@ class PostgresHotPathAllocationsTest {
         val mixedOut = f.groups.appendAll(
             intArrayOf(0, 1),
             listOf(Append(stream(orderType, "o-1", 1)), Append(stream(cartType, "c-1", 1))),
-            null,
             deadline,
         )
         (mixedOut[0] is AppendOutcome.Committed).assert().isTrue()
@@ -448,7 +441,7 @@ class PostgresHotPathAllocationsTest {
         val refusals = PostgresTypeRefusals(tables, catalog)
         val appender = PostgresLogAppender(dataSource, logRows, lookups, catalog, refusals)
 
-        val outcome = appender.append(0, stream(orderType, "o-1", 1), null, null, PostgresAppendDeadline(10_000L))
+        val outcome = appender.append(0, stream(orderType, "o-1", 1), null, PostgresAppendDeadline(10_000L))
         (outcome as AppendOutcome.Committed).position.sequence.assert().isEqualTo(99L)
         calls.assert().isEqualTo(2)
     }

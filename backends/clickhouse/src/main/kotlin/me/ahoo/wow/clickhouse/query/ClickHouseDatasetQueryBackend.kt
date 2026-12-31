@@ -34,7 +34,6 @@ import me.ahoo.wow.query.backend.PageWindow
 import me.ahoo.wow.query.backend.QueryBackend
 import me.ahoo.wow.query.backend.RebuildingAware
 import me.ahoo.wow.query.backend.RebuildingTracker
-import me.ahoo.wow.query.dataset.DatasetFloatPlan
 import me.ahoo.wow.query.dataset.QueryDataset
 import me.ahoo.wow.query.schema.QueryModelRef
 import tools.jackson.databind.node.ObjectNode
@@ -59,8 +58,6 @@ internal class ClickHouseDatasetQueryBackend internal constructor(
     private val relations: ClickHouseDatasetRelations,
     /** The current access records of the aggregate the dataset is bound to; null for a dataset bound to none. */
     private val access: ClickHouseDatasetAccess? = null,
-    /** The furthest record an offset page may reach (`offset + limit`); `null` removes the storage bound. */
-    private val maxOffsetWindow: Int? = ClickHouseDatasetOptions.DEFAULT_MAX_OFFSET_WINDOW,
     /** Cold-start status shared with [ClickHouseQuerySchemaAdapter] for known Sink tables; null for other tables. */
     private val coldStart: ColdStartStatus? = null,
 ) : QueryBackend, RebuildingAware {
@@ -135,7 +132,6 @@ internal class ClickHouseDatasetQueryBackend internal constructor(
     }
 
     override suspend fun page(query: AdmittedQuery<Queryable<*>>, window: PageWindow): BackendPage {
-        if (window is PageWindow.Offset) DatasetFloatPlan.requireOffsetWindow(window, maxOffsetWindow)
         val relation = relationOrMissing(query) ?: return emptyPage(window)
         val select = ClickHouseRecordCompiler(
             dataset,

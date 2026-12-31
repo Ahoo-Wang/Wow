@@ -104,7 +104,7 @@ class ElasticsearchIndexStateAndBudgetTest {
     @Test
     fun `a field mapped otherwise stays reported on every node once the missing ones are mapped (#10756)`(): Unit =
         runBlocking {
-            store.createIndex(type.name)
+            store.prepare(type)
             put(snapshots, """{"state":{"properties":{"a":{"type":"keyword"}}}}""")
             val plan = plan(MISMATCHED)
             val nodes = listOf(node(), node())
@@ -130,7 +130,7 @@ class ElasticsearchIndexStateAndBudgetTest {
     @Test
     fun `fields that fit the limit exactly are mapped, and one field less of room refuses them all (#10757)`(): Unit =
         runBlocking {
-            store.createIndex(type.name)
+            store.prepare(type)
             val plan = plan(WIDE)
             val before = mapping(snapshots)
             before.fieldLimit.assert().isEqualTo(DEFAULT_TOTAL_FIELDS_LIMIT)

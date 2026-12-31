@@ -38,6 +38,7 @@ import me.ahoo.wow.postgres.query.PostgresDatasetNullability.NULLABLE
 import me.ahoo.wow.query.admission.QueryAdmission
 import me.ahoo.wow.query.dataset.DatasetAccessSourceRole
 import me.ahoo.wow.query.dataset.DatasetJoinAccessMode
+import me.ahoo.wow.query.dataset.ExpiringSingleFlight
 import me.ahoo.wow.query.dataset.QueryDataset
 import me.ahoo.wow.query.dataset.QueryDatasetAccessSource
 import me.ahoo.wow.query.dataset.QueryDatasets
@@ -84,7 +85,7 @@ class PostgresDatasetAccessPlanTest {
         }
 
     private fun schemaOf(dataset: QueryDataset, table: PostgresDatasetTable = baseTable): QueryModelSchema {
-        val adapter = PostgresDatasetSchemaAdapter(dataset, PostgresDatasetTableMetadata(Duration.ZERO) { table })
+        val adapter = PostgresDatasetSchemaAdapter(dataset, ExpiringSingleFlight(Duration.ZERO) { table })
         val compiler = QueryModelCompiler.of(datasets = QueryDatasets(listOf(dataset)))
         return runBlocking {
             compiler.compile(QuerySchemaContext(QueryModelRef.Dataset(dataset.name)), adapter).schema()
