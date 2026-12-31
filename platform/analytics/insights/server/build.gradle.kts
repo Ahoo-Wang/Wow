@@ -38,6 +38,12 @@ dependencies {
     testImplementation("org.springframework:spring-test")
 }
 
+tasks.named<Test>("test") {
+    inputs.file(rootProject.file("edge/client/src/test/resources/same-origin-paths.json"))
+        .withPropertyName("sameOriginPaths")
+        .withPathSensitivity(PathSensitivity.RELATIVE)
+}
+
 tasks.named<JavaExec>("run") {
     systemProperty("spring.profiles.include", "dev")
 }

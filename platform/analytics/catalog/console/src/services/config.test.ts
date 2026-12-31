@@ -11,6 +11,8 @@
  * limitations under the License.
  */
 
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { TokenStorage } from "@ahoo-wang/cosec-fetcher";
 import {
   defaultRecordConfig,
@@ -114,6 +116,61 @@ describe("loadConsoleConfig", () => {
       message: "GET /console-config.json: unreadable",
     });
     expect((error as Error).cause).toBeUndefined();
+  });
+
+  it("matches the shared cross-language same-origin paths fixture", async () => {
+    const table = JSON.parse(
+      readFileSync(
+        resolve(
+          import.meta.dirname,
+          "../../../../../../edge/client/src/test/resources/same-origin-paths.json",
+        ),
+        "utf8",
+      ),
+    ) as {
+      readonly cases: readonly {
+        readonly what: string;
+        readonly value: string;
+        readonly allowed: boolean;
+      }[];
+    };
+    expect(table.cases.length).toBeGreaterThan(0);
+    for (const row of table.cases) {
+      const body = JSON.stringify({
+        viewStore: { enabled: true, basePath: row.value },
+      });
+      const reading = loadConsoleConfig(
+        vi.fn(async () => jsonResponse(200, body)),
+      );
+      if (row.allowed) {
+        await expect(reading, row.what).resolves.toEqual({
+          viewStore: {
+            enabled: true,
+            basePath: row.value.replace(/\/+$/, ""),
+          },
+        });
+      } else {
+        await expect(reading, row.what).rejects.toMatchObject({
+          failure: "unreadable",
+          message: "GET /console-config.json: unreadable",
+        });
+      }
+    }
+    for (const rawControl of ["\n/api", "\t/api", "/api\r", "\u0000"]) {
+      await expect(
+        loadConsoleConfig(
+          vi.fn(async () =>
+            jsonResponse(
+              200,
+              JSON.stringify({
+                viewStore: { enabled: true, basePath: rawControl },
+              }),
+            ),
+          ),
+        ),
+        `raw control char ${JSON.stringify(rawControl)}`,
+      ).rejects.toMatchObject({ failure: "unreadable" });
+    }
   });
 
   it("gives up after the request timeout", async () => {

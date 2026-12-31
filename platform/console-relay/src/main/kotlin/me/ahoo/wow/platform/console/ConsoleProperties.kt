@@ -38,23 +38,16 @@ class ConsoleProperties(
         var timeout: Duration = DEFAULT_TIMEOUT,
     ) {
         /**
-         * Validated and normalized browser path prefix: empty or starting with `/` with trailing slashes removed, never
-         * an absolute or protocol-relative URL so browser credentials remain same-origin.
+         * Validated and normalized browser path prefix: empty or a path [isSameOriginPath] accepts, with trailing slashes
+         * removed, so browser credentials remain same-origin. A control character is refused wherever it stands, before
+         * trimming could drop one at either end.
          */
         fun normalizedBasePath(): String {
             val trimmed = basePath.trim()
-            if (trimmed.isEmpty()) return ""
-            require(
-                trimmed.startsWith("/") &&
-                    !trimmed.startsWith("//") &&
-                    !trimmed.contains("://") &&
-                    !trimmed.contains('\\') &&
-                    !trimmed.contains('?') &&
-                    !trimmed.contains('#') &&
-                    trimmed.none { it.isWhitespace() || it.isISOControl() },
-            ) {
+            require(basePath.none { it.isISOControl() } && (trimmed.isEmpty() || isSameOriginPath(trimmed))) {
                 "Invalid $PREFIX.view-store.base-path: " +
-                    "must be empty or a same-origin path starting with '/'; " +
+                    "must be empty or a same-origin path starting with a single '/', without a dot segment, " +
+                    "'://', '?', '#', '\\', whitespace, or a control character (including a trailing line break); " +
                     "the value is not shown, as it may hold a credential."
             }
             return trimmed.trimEnd('/')
@@ -112,5 +105,22 @@ class ConsoleProperties(
 
     companion object {
         const val PREFIX: String = "wow.console"
+
+        private const val FORBIDDEN_PATH_CHARS = "?#\\"
+
+        /** A `.` or `..` segment, its dots percent-encoded or not, with or without `;` matrix parameters. */
+        private val DOT_SEGMENT = Regex("""/(?:\.|%2e){1,2}(?:[/;]|$)""", RegexOption.IGNORE_CASE)
+
+        /**
+         * Whether [path] stays on the origin it is read against: it starts with a single `/` and holds no `.` or `..`
+         * segment (percent-encoded or with matrix parameters included), `://`, `?`, `#`, `\`, whitespace, or ISO control
+         * character. The TypeScript clients hold the same rule; the shared table `same-origin-paths.json` keeps them equal.
+         */
+        fun isSameOriginPath(path: String): Boolean =
+            path.startsWith("/") &&
+                !path.startsWith("//") &&
+                !path.contains("://") &&
+                path.none { it in FORBIDDEN_PATH_CHARS || it.isWhitespace() || it.isISOControl() } &&
+                !DOT_SEGMENT.containsMatchIn(path)
     }
 }

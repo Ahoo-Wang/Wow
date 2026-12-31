@@ -12,6 +12,12 @@ dependencies {
     integrationTestImplementation(sourceSets["test"].output)
 }
 
+tasks.named<Test>("test") {
+    inputs.file(rootProject.file("edge/client/src/test/resources/same-origin-paths.json"))
+        .withPropertyName("sameOriginPaths")
+        .withPathSensitivity(PathSensitivity.RELATIVE)
+}
+
 // The console relay's integration suite (ConsoleViewStoreRelayIntegrationTest) runs against the view store service of
 // this build, in a JVM of its own, as the view store contract job runs it.
 val viewStoreLib = rootDir.resolve("platform/view-store/view-store-server/build/install/view-store-server/lib")

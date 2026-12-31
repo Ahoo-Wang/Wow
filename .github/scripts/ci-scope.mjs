@@ -207,6 +207,12 @@ export const KOTLIN_EXTERNAL_INPUTS = new Map([
     'documentation/docs/zh/reference/query-language.md',
     [':query', ':query-tck', ':spi-consumer'],
   ],
+  // The same-origin path table lies beside the client parity tables, but no
+  // test of `:client`, its own module, reads it.
+  [
+    'edge/client/src/test/resources/same-origin-paths.json',
+    [':console-relay', ':analytics-insights-server'],
+  ],
 ]);
 // Cross-module JVM test resource directories whose consumers do not depend on
 // the owning module in Gradle's project graph: changing any file under a prefix
@@ -278,18 +284,20 @@ const APP_CONFIG_KEYS_PATH =
   /^(?:examples|platform)\/.+\.(?:ya?ml|properties|tpl)$/;
 // OPS_CONSOLE_PATH: the console, the ops service (its Manifest the console's
 // client is generated from, its routes the suite runs against), the workspace
-// packages and files the console builds with, and the workflow itself.
+// packages and files the console builds with, the same-origin path table its
+// tests read, and the workflow itself.
 const OPS_CONSOLE = 'opsConsole';
 const OPS_CONSOLE_PATH =
-  /^(?:platform\/(?:ops|console-kit|console-relay)\/|typescript\/wow-(?:client|generator|view-engine|view-store)\/|(?:package\.json|pnpm-lock\.yaml|pnpm-workspace\.yaml|tsconfig\.base\.json)$|\.github\/workflows\/ci\.yml$)/;
+  /^(?:platform\/(?:ops|console-kit|console-relay)\/|edge\/client\/src\/test\/resources\/same-origin-paths\.json$|typescript\/wow-(?:client|generator|view-engine|view-store)\/|(?:package\.json|pnpm-lock\.yaml|pnpm-workspace\.yaml|tsconfig\.base\.json)$|\.github\/workflows\/ci\.yml$)/;
 // ci.yml's catalog-console jobs: the analytics catalog console's lint, types,
 // tests and build, and its end-to-end suite against the catalog server it is
 // served by, as the ops-console jobs do the ops console's. Decided
 // apart from RULES, by CATALOG_CONSOLE_PATH: the console, the catalog service,
-// the shared console kit and relay, the workspace packages and files the console builds with, and the workflow.
+// the shared console kit and relay, the workspace packages and files the console builds with, the same-origin path
+// table its tests read, and the workflow.
 const CATALOG_CONSOLE = 'catalogConsole';
 const CATALOG_CONSOLE_PATH =
-  /^(?:platform\/(?:analytics\/catalog|console-kit|console-relay)\/|typescript\/wow-(?:client|generator|view-engine|view-store)\/|(?:package\.json|pnpm-lock\.yaml|pnpm-workspace\.yaml|tsconfig\.base\.json)$|\.github\/workflows\/ci\.yml$)/;
+  /^(?:platform\/(?:analytics\/catalog|console-kit|console-relay)\/|edge\/client\/src\/test\/resources\/same-origin-paths\.json$|typescript\/wow-(?:client|generator|view-engine|view-store)\/|(?:package\.json|pnpm-lock\.yaml|pnpm-workspace\.yaml|tsconfig\.base\.json)$|\.github\/workflows\/ci\.yml$)/;
 const INSIGHTS_CONSOLE = 'insightsConsole';
 const INSIGHTS_CONSOLE_PATH =
   /^(?:platform\/(?:analytics\/insights|console-kit|console-relay)\/|typescript\/wow-(?:client|view-engine|view-store)\/|(?:package\.json|pnpm-lock\.yaml|pnpm-workspace\.yaml|tsconfig\.base\.json)$|\.github\/workflows\/ci\.yml$)/;
@@ -441,8 +449,11 @@ const RULES = [
   [/^api\/manifest\/src\/test\/resources\/framework-errors\.json$/, [SDK]],
   // The shared client parity tables under edge/client/src/test/resources/:
   // :client tests and wow-client tests both read them, so a change reruns both.
+  // The JVM readers of same-origin-paths.json are other modules
+  // (KOTLIN_EXTERNAL_INPUTS), and the consoles' tests read it too
+  // (OPS_CONSOLE_PATH, CATALOG_CONSOLE_PATH).
   [
-    /^edge\/client\/src\/test\/resources\/(?:settled-commands|command-answers|retry-backoff|path-segments)\.json$/,
+    /^edge\/client\/src\/test\/resources\/(?:settled-commands|command-answers|retry-backoff|path-segments|same-origin-paths)\.json$/,
     [SDK],
   ],
   // The Manifest's own JSON Schema (ManifestSchema of :manifest): wow-client's
@@ -658,7 +669,7 @@ const UNIT_RULES = [
     match => [match[1]],
   ],
   [
-    /^(?:api\/manifest\/src\/test\/resources\/framework-errors\.json|edge\/client\/src\/test\/resources\/(?:settled-commands|command-answers|retry-backoff|path-segments)\.json|api\/query-api\/src\/main\/kotlin\/me\/ahoo\/wow\/api\/query\/\w+\.kt)$/,
+    /^(?:api\/manifest\/src\/test\/resources\/framework-errors\.json|edge\/client\/src\/test\/resources\/(?:settled-commands|command-answers|retry-backoff|path-segments|same-origin-paths)\.json|api\/query-api\/src\/main\/kotlin\/me\/ahoo\/wow\/api\/query\/\w+\.kt)$/,
     () => ['wow-client'],
   ],
   [

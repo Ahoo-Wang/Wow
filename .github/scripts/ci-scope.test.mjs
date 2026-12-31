@@ -21,6 +21,7 @@ import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import {
   jvmShards,
+  KOTLIN_EXTERNAL_INPUTS,
   KOTLIN_TS_FIXTURES,
   scopes,
   union,
@@ -1285,10 +1286,32 @@ test('the unit matrix reruns a package and the packages built on it', () => {
     'edge/client/src/test/resources/command-answers.json',
     'edge/client/src/test/resources/retry-backoff.json',
     'edge/client/src/test/resources/path-segments.json',
+    'edge/client/src/test/resources/same-origin-paths.json',
   ]) {
     assert.deepEqual(unitPackages([shared]), ['wow-client']);
     assert.deepEqual(on([shared]), ['sdk']);
     assert.ok(scopes([shared]).jvm);
+  }
+  // The same-origin paths table is also read by the console config tests and
+  // the platform JVM modules (:console-relay and :analytics-insights-server).
+  {
+    const sameOrigin = 'edge/client/src/test/resources/same-origin-paths.json';
+    assert.equal(scopes([sameOrigin]).opsConsole, true);
+    assert.equal(scopes([sameOrigin]).catalogConsole, true);
+    const expectedShards = new Set([
+      ...jvmShards(['platform/console-relay/src/test/resources/check.txt'])
+        .checkShards,
+      ...jvmShards([
+        'platform/analytics/insights/server/src/test/resources/check.txt',
+      ]).checkShards,
+    ]);
+    const actualShards = new Set(jvmShards([sameOrigin]).checkShards);
+    for (const shard of expectedShards) {
+      assert.ok(
+        actualShards.has(shard),
+        `${sameOrigin} must select check shard ${shard}`,
+      );
+    }
   }
   // The sources of :query-api, a directory wow-client's wowConformance.test.ts
   // reads whole, rerun wow-client and run the JVM jobs.
@@ -2010,6 +2033,29 @@ test('every external fixture read by Kotlin tests is declared as a portable Grad
       problems.push(
         `${buildPath} (${proj}:${taskName}) must declare documentation/docs/{en,zh}/reference/query-language.md as a RELATIVE Gradle test input`,
       );
+    }
+  }
+
+  // 6. Cross-language same-origin paths table read by :console-relay and :analytics-insights-server tests
+  {
+    const fixture = 'edge/client/src/test/resources/same-origin-paths.json';
+    const projects = KOTLIN_EXTERNAL_INPUTS.get(fixture);
+    assert.ok(
+      projects && projects.length > 0,
+      `KOTLIN_EXTERNAL_INPUTS must list readers of ${fixture}`,
+    );
+    for (const proj of projects) {
+      const { buildPath, blocks } = readInputBlocks(proj, 'test');
+      const declared = blocks.some(
+        block =>
+          block.includes(`"${fixture}"`) &&
+          block.includes('PathSensitivity.RELATIVE'),
+      );
+      if (!declared) {
+        problems.push(
+          `${buildPath} (${proj}:test) must declare ${fixture} as a RELATIVE Gradle test input`,
+        );
+      }
     }
   }
 

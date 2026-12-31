@@ -1,0 +1,325 @@
+{
+  "about": "Cross-language same-origin path acceptance table shared by Kotlin (ConsoleProperties and DatasetBffRoutes) and TypeScript (@ahoo-wang/wow-client datasetPath and @ahoo-wang/wow-console-kit config): requires a path starting with a single '/', refusing relative or absolute URLs, a second leading slash ('//'), scheme markers ('://'), '.' and '..' segments and their '%2e' spellings (case-insensitive, including with ';' matrix parameters), '?', '#', backslashes ('\\'), Unicode whitespace, and ISO control characters (U+0000-U+001F, U+007F-U+009F).",
+  "cases": [
+    {
+      "what": "relative path without leading slash",
+      "value": "wow/dataset/shop/orders/query",
+      "allowed": false
+    },
+    {
+      "what": "absolute https URL",
+      "value": "https://elsewhere.example/wow/dataset/shop/orders/query",
+      "allowed": false
+    },
+    {
+      "what": "absolute http URL",
+      "value": "http://elsewhere.example/vs",
+      "allowed": false
+    },
+    {
+      "what": "uppercase scheme without double slash",
+      "value": "HTTP:/elsewhere.example/q",
+      "allowed": false
+    },
+    {
+      "what": "protocol-relative second leading slash",
+      "value": "//elsewhere.example/q",
+      "allowed": false
+    },
+    {
+      "what": "root double slash",
+      "value": "//",
+      "allowed": false
+    },
+    {
+      "what": "embedded scheme marker",
+      "value": "/foo://bar",
+      "allowed": false
+    },
+    {
+      "what": "single dot segment",
+      "value": "/.",
+      "allowed": false
+    },
+    {
+      "what": "double dot segment",
+      "value": "/..",
+      "allowed": false
+    },
+    {
+      "what": "nested single dot segment",
+      "value": "/api/./orders",
+      "allowed": false
+    },
+    {
+      "what": "nested double dot segment",
+      "value": "/api/../admin",
+      "allowed": false
+    },
+    {
+      "what": "trailing single dot segment",
+      "value": "/api/.",
+      "allowed": false
+    },
+    {
+      "what": "trailing double dot segment",
+      "value": "/api/..",
+      "allowed": false
+    },
+    {
+      "what": "lowercase percent-encoded single dot",
+      "value": "/%2e/admin",
+      "allowed": false
+    },
+    {
+      "what": "uppercase percent-encoded single dot",
+      "value": "/%2E/admin",
+      "allowed": false
+    },
+    {
+      "what": "lowercase percent-encoded double dot",
+      "value": "/%2e%2e/admin",
+      "allowed": false
+    },
+    {
+      "what": "uppercase percent-encoded double dot",
+      "value": "/%2E%2E/admin",
+      "allowed": false
+    },
+    {
+      "what": "mixed-case percent-encoded double dot",
+      "value": "/api/%2e%2E/admin",
+      "allowed": false
+    },
+    {
+      "what": "dot then percent-encoded dot",
+      "value": "/api/.%2e/admin",
+      "allowed": false
+    },
+    {
+      "what": "percent-encoded dot then dot",
+      "value": "/api/%2E./admin",
+      "allowed": false
+    },
+    {
+      "what": "trailing lowercase percent-encoded single dot",
+      "value": "/api/%2e",
+      "allowed": false
+    },
+    {
+      "what": "trailing lowercase percent-encoded double dot",
+      "value": "/api/%2e%2e",
+      "allowed": false
+    },
+    {
+      "what": "single dot segment with matrix parameter",
+      "value": "/api/.;v=1/orders",
+      "allowed": false
+    },
+    {
+      "what": "double dot segment with matrix parameter",
+      "value": "/api/..;jsessionid=1/admin",
+      "allowed": false
+    },
+    {
+      "what": "percent-encoded double dot with matrix parameter",
+      "value": "/api/%2e%2e;x=1/admin",
+      "allowed": false
+    },
+    {
+      "what": "trailing double dot segment with matrix parameter",
+      "value": "/api/..;x=1",
+      "allowed": false
+    },
+    {
+      "what": "query string starting with question mark",
+      "value": "/api/orders?x=1",
+      "allowed": false
+    },
+    {
+      "what": "bare question mark",
+      "value": "?q=1",
+      "allowed": false
+    },
+    {
+      "what": "fragment starting with hash",
+      "value": "/api/orders#frag",
+      "allowed": false
+    },
+    {
+      "what": "leading backslash after slash",
+      "value": "/\\elsewhere.example/q",
+      "allowed": false
+    },
+    {
+      "what": "embedded backslash",
+      "value": "/api\\orders",
+      "allowed": false
+    },
+    {
+      "what": "ASCII NUL control character",
+      "value": "/api\u0000/orders",
+      "allowed": false
+    },
+    {
+      "what": "ASCII BEL control character",
+      "value": "/api\u0007/orders",
+      "allowed": false
+    },
+    {
+      "what": "ASCII tab control character",
+      "value": "/\t/elsewhere.example/q",
+      "allowed": false
+    },
+    {
+      "what": "ASCII LF control character",
+      "value": "/api\n/orders",
+      "allowed": false
+    },
+    {
+      "what": "ASCII CR control character",
+      "value": "/api\r/orders",
+      "allowed": false
+    },
+    {
+      "what": "ASCII US control character (0x1f)",
+      "value": "/api\u001f/orders",
+      "allowed": false
+    },
+    {
+      "what": "ASCII DEL control character (0x7f)",
+      "value": "/api\u007f/orders",
+      "allowed": false
+    },
+    {
+      "what": "C1 control character (0x80)",
+      "value": "/api\u0080/orders",
+      "allowed": false
+    },
+    {
+      "what": "C1 NEL control character (0x85)",
+      "value": "/api\u0085/orders",
+      "allowed": false
+    },
+    {
+      "what": "C1 APC control character (0x9f)",
+      "value": "/api\u009f/orders",
+      "allowed": false
+    },
+    {
+      "what": "embedded space",
+      "value": "/api path",
+      "allowed": false
+    },
+    {
+      "what": "embedded no-break space (U+00A0)",
+      "value": "/api\u00a0path",
+      "allowed": false
+    },
+    {
+      "what": "embedded line separator (U+2028)",
+      "value": "/api\u2028path",
+      "allowed": false
+    },
+    {
+      "what": "embedded ideographic space (U+3000)",
+      "value": "/api\u3000path",
+      "allowed": false
+    },
+    {
+      "what": "embedded U+FEFF, which is not Unicode whitespace",
+      "value": "/api\ufeffpath",
+      "allowed": true
+    },
+    {
+      "what": "leading U+FEFF before slash",
+      "value": "\ufeff/api",
+      "allowed": false
+    },
+    {
+      "what": "bare U+FEFF",
+      "value": "\ufeff",
+      "allowed": false
+    },
+    {
+      "what": "trailing U+FEFF after path",
+      "value": "/api\ufeff",
+      "allowed": true
+    },
+    {
+      "what": "trailing U+FEFF after dot segment",
+      "value": "/api/.\ufeff",
+      "allowed": true
+    },
+    {
+      "what": "root slash",
+      "value": "/",
+      "allowed": true
+    },
+    {
+      "what": "simple prefix",
+      "value": "/api/v1",
+      "allowed": true
+    },
+    {
+      "what": "prefix with trailing slash",
+      "value": "/api/v1/",
+      "allowed": true
+    },
+    {
+      "what": "standard dataset query path",
+      "value": "/wow/dataset/shop/orders/query",
+      "allowed": true
+    },
+    {
+      "what": "gateway-rewritten dataset query path",
+      "value": "/api/datasets/ordering/wow/dataset/shop/orders/query",
+      "allowed": true
+    },
+    {
+      "what": "triple dot segment",
+      "value": "/api/.../orders",
+      "allowed": true
+    },
+    {
+      "what": "dots inside segment name",
+      "value": "/api/v1..2/orders",
+      "allowed": true
+    },
+    {
+      "what": "leading dot in segment name",
+      "value": "/api/.well-known/orders",
+      "allowed": true
+    },
+    {
+      "what": "trailing dot in segment name",
+      "value": "/api/orders./query",
+      "allowed": true
+    },
+    {
+      "what": "percent-encoded dot inside normal segment",
+      "value": "/api/v1%2e0/orders",
+      "allowed": true
+    },
+    {
+      "what": "three percent-encoded dots",
+      "value": "/api/%2e%2e%2e/orders",
+      "allowed": true
+    },
+    {
+      "what": "double-encoded dot segment",
+      "value": "/api/%252e%252e/orders",
+      "allowed": true
+    },
+    {
+      "what": "internal empty segment",
+      "value": "/gw/up-1/a//b",
+      "allowed": true
+    },
+    {
+      "what": "percent-encoded space in segment",
+      "value": "/api/my%20path/query",
+      "allowed": true
+    }
+  ]
+}
