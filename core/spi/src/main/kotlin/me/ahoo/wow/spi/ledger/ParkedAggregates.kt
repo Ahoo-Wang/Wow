@@ -298,7 +298,6 @@ class ParkedAggregates(private val ledger: FailureLedger) {
      * Restates why [token]'s entry is parked and its retry state while it matches [token] (revision required), keeping
      * its `parkingId` and any standing operator request and clearing the schedule.
      */
-    @Suppress("LongParameterList")
     suspend fun restate(
         token: ParkingToken,
         reason: String,

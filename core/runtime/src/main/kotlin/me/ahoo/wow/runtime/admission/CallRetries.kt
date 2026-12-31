@@ -56,7 +56,6 @@ internal fun AggregateModel<*>.commandNamed(name: String): CommandType? =
  * - Adding or removing a [CommandTransformer] across a rolling upgrade, or dropping a transformer's input type, is
  *   outside form-refusal proof.
  */
-@Suppress("LongParameterList")
 internal class CallRetries(
     private val registry: ModelRegistry,
     private val transformed: Set<String>,

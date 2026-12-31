@@ -181,7 +181,6 @@ class QueryFieldDeclaration @InternalWowApi constructor(
     )
 
     /** [copy] with the names [removed] it removes. */
-    @Suppress("LongParameterList")
     internal fun copyRemoving(
         removed: Set<String>,
         title: DeclarationValue<String?> = this.title,

@@ -262,7 +262,6 @@ private fun Comparison.findPlainSurvivor(
     nowReads.className != null && bodyClass == nowReads.className
 }
 
-@Suppress("LongParameterList")
 private fun Comparison.resolvePlainSurvivorBody(
     path: String,
     oldIsUnion: Boolean,
@@ -342,7 +341,6 @@ private fun Comparison.transitionPlainToUnion(
     }
 }
 
-@Suppress("LongParameterList")
 private fun Comparison.carryPlainNamesToUnion(
     path: String,
     keyword: String,
@@ -422,7 +420,6 @@ private fun shouldCompareNested(targetName: String, settled: Set<String>, newRea
     return !read.computed && !read.givenUp && read.by.isNotEmpty()
 }
 
-@Suppress("LongParameterList")
 private fun Comparison.compareNestedProperty(
     path: String,
     oldName: String,
@@ -447,7 +444,6 @@ private fun Comparison.compareNestedProperty(
     lostNames.merge(nested.lostNames)
 }
 
-@Suppress("LongParameterList")
 private fun Comparison.recordSubtypeTarget(
     subtypePath: String,
     event: EventRead,

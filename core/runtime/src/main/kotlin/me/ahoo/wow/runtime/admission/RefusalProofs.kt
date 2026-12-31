@@ -165,7 +165,6 @@ internal class RefusalProofs(private val creations: CreationIds) {
     }
 
     /** Proves [refused] for a service's own call when locatable (assigned or id-less creation); else leaves [refused]. */
-    @Suppress("LongParameterList")
     suspend fun admitIfLocatable(
         model: AggregateModel<*>,
         type: me.ahoo.wow.kernel.CommandType,
@@ -184,7 +183,6 @@ internal class RefusalProofs(private val creations: CreationIds) {
     }
 
     /** Refuses or proves an invalid job name / sharded job problem at step 7 of [CommandGateway]. */
-    @Suppress("LongParameterList")
     suspend fun jobRefusal(
         job: Boolean,
         sharded: ShardedJobs.Entry?,

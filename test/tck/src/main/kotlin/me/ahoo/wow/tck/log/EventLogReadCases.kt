@@ -324,7 +324,6 @@ abstract class EventLogReadCases internal constructor() : EventLogEntryCases() {
         }
     }
 
-    @Suppress("LongParameterList")
     private suspend fun assertReadsExposeHole(
         reader: EventLog,
         ref: AggregateRef,

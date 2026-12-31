@@ -73,7 +73,6 @@ class LedgerEntry @InternalWowApi constructor(
 ) {
     /** This LedgerEntry with the given fields replaced: Wow's own copy, left out of the ABI. */
     @InternalWowApi
-    @Suppress("LongParameterList")
     fun copyWith(
         service: String = this.service,
         context: String = this.context,

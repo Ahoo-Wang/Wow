@@ -116,7 +116,6 @@ internal class ClickHouseAccessPlan(
             )
         }
 
-        @Suppress("LongParameterList")
         private fun buildMaskedPlan(
             dataset: QueryDataset,
             admitted: AdmittedQuery<*>,

@@ -28,7 +28,7 @@ internal data class BoundJoins(
 
 /** Binds dataset joins in declaration order, enforcing tenant isolation, rollup key coverage, and join access modes. */
 internal object DatasetJoinBinder {
-    @Suppress("CyclomaticComplexMethod", "LongMethod", "LongParameterList")
+    @Suppress("CyclomaticComplexMethod", "LongMethod")
     fun bindJoins(
         definition: DatasetDefinition,
         subject: BoundSource?,
@@ -181,7 +181,6 @@ internal object DatasetJoinBinder {
      * a tenantless [subject], or when no key pairs [source]'s tenant column with a non-tenantless bound left relation's
      * tenant column (leaving unbound left sides unchecked until they bind).
      */
-    @Suppress("LongParameterList")
     private fun partialTenantProblem(
         join: DatasetJoin,
         source: BoundSource,

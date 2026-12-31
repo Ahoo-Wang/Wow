@@ -78,7 +78,6 @@ internal object SnapshotSaveMatrix {
     private fun storedEpochsFor(incomingEpoch: Int): List<Int> =
         if (incomingEpoch == 0) listOf(0, 1) else listOf(1, 2, 3)
 
-    @Suppress("LongParameterList")
     private fun existingCell(
         type: AggregateType,
         id: String,

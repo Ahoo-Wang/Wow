@@ -112,7 +112,7 @@ internal object DatasetRollupBinder {
      * The [rollups] that bind, by alias; [onSensitive] is told of each whose unnests, group keys, metrics or filters
      * read a sensitive value of its source, whether it binds or not.
      */
-    @Suppress("CyclomaticComplexMethod", "LongMethod", "LongParameterList")
+    @Suppress("CyclomaticComplexMethod", "LongMethod")
     fun bindRollups(
         rollups: List<DatasetRollup>,
         sources: Map<String, SourceState?>,
@@ -161,7 +161,7 @@ internal object DatasetRollupBinder {
         return bound
     }
 
-    @Suppress("CyclomaticComplexMethod", "LongMethod", "LongParameterList")
+    @Suppress("CyclomaticComplexMethod", "LongMethod")
     private fun bindRollupBody(
         rollup: DatasetRollup,
         source: BoundSource,
@@ -319,7 +319,7 @@ internal object DatasetRollupBinder {
         return BoundRollup(source, keys, metrics, filters, rollupUnnests.values.toList(), complete = valid)
     }
 
-    @Suppress("CyclomaticComplexMethod", "LongMethod", "LongParameterList")
+    @Suppress("CyclomaticComplexMethod", "LongMethod")
     private fun bindRollupMetric(
         metric: me.ahoo.wow.analytics.catalog.api.dataset.DatasetRollupMetric,
         source: BoundSource,
@@ -457,7 +457,6 @@ internal object DatasetRollupBinder {
         )
     }
 
-    @Suppress("LongParameterList")
     private fun resolveRollupExpression(
         expr: DatasetExpression,
         source: BoundSource,
@@ -496,7 +495,6 @@ internal object DatasetRollupBinder {
         return ok
     }
 
-    @Suppress("LongParameterList")
     private fun parseRollupRef(
         text: String,
         source: BoundSource,

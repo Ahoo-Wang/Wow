@@ -428,7 +428,6 @@ private fun Changes.compareTransformsTo(path: String, baseline: List<String>?, c
  * does, at the same revision, a stored name read otherwise, or a field added that an older node leaves out ([EventRead]).
  * A raised revision reads its records through its `@Upgrade`s, which the compiler requires from each earlier one.
  */
-@Suppress("LongParameterList") // Event comparison needs both aggregates for events-query field sharing (#10390).
 private fun Changes.compareEvent(
     path: String,
     baselineAggregate: AggregateManifest,
@@ -469,7 +468,6 @@ private fun Changes.compareEvent(
     }
 }
 
-@Suppress("LongParameterList") // Revision classification reports published-stream and events-query impact (#10390).
 private fun Changes.classifyEventChanges(
     path: String,
     baselineAggregate: AggregateManifest,

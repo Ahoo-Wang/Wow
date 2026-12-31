@@ -193,7 +193,6 @@ class ParkedAggregate @InternalWowApi constructor(
 
     /** This ParkedAggregate with the given fields replaced: Wow's own copy, left out of the ABI. */
     @InternalWowApi
-    @Suppress("LongParameterList")
     fun copyWith(
         subscription: SubscriptionId = this.subscription,
         ref: AggregateRef = this.ref,
@@ -271,7 +270,6 @@ class ParkedAggregate @InternalWowApi constructor(
         /** A ParkedAggregate of the given fields; parameters added later come last, with a default. */
         @JvmStatic
         @JvmOverloads
-        @Suppress("LongParameterList")
         fun of(
             subscription: SubscriptionId,
             ref: AggregateRef,

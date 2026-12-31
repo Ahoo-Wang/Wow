@@ -170,7 +170,6 @@ class ShardedJobs private constructor(
          * counts in the error's extensions and sanitized reasons in its message; otherwise (none took, or all took
          * while a later wait failed) unknown outcomes precede failures, and failures precede rejections (#10419).
          */
-        @Suppress("LongParameterList")
         internal fun aggregate(
             parent: Command<*>,
             shards: List<Command<*>>,
@@ -238,7 +237,6 @@ class ShardedJobs private constructor(
          * instances through [execute] and emits the aggregated result back on the job's ref. Any non-fatal failure
          * from a shard becomes that shard's FAILED result before results are combined (#6817, #10419).
          */
-        @Suppress("LongParameterList")
         internal suspend fun dispatch(
             coordinator: WaitCoordinator,
             admission: Admission.Admitted,
@@ -278,7 +276,7 @@ class ShardedJobs private constructor(
          * cancellations included, while propagating the caller's own cancellation and fatal errors) into that shard's
          * FAILED result at [fallbackHop] so sibling commits stay visible (#6817, #10419).
          */
-        @Suppress("LongParameterList", "TooGenericExceptionCaught")
+        @Suppress("TooGenericExceptionCaught")
         internal suspend fun runShards(
             parent: Command<*>,
             shards: List<Command<*>>,

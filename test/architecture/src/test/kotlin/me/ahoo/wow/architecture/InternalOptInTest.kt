@@ -21,8 +21,7 @@ import java.io.File
 
 /**
  * The applications of the Wow modules build on their public API alone (review R2.5-7): no build or file opts in to
- * `InternalWowApi`; only the benchmark server's instrument of the node's queues and its tuning seam are on
- * [BENCHMARK_INSTRUMENTS].
+ * `InternalWowApi`; only the declarations [ALLOWED] documents, each with its reason, may opt in on themselves.
  */
 class InternalOptInTest {
     private val repositoryRoot: File =
@@ -158,10 +157,9 @@ class InternalOptInTest {
             "test/benchmarks/server/src/main/kotlin/me/ahoo/wow/benchmark/transfer/BenchTuning.kt"
 
         /**
-         * The benchmark server's instrument of the node's queues, off unless a run asks for it: the rule keeps an
-         * application on the public API, and the benchmark's measured application still is; this class only reads the
-         * node it measures (its append queue's counts, its hand-off logs, its subscriptions' positions) and calls
-         * nothing on its write path. The one class, so a change to those types breaks it alone.
+         * The benchmark server's two instruments, each off unless a run asks for it, so the application it measures
+         * stays on the public API: `BenchPipeline` reads the node's queues, hand-off logs and subscriptions' positions;
+         * `BenchTuning` sets the append queue's and snapshot writes' counts through `NodeOptionsCustomizer`.
          */
         val BENCHMARK_INSTRUMENTS: Map<String, String> = mapOf(
             "$BENCH_PIPELINE#BenchPipeline" to "a never-published benchmark instrument reading the node's queues",

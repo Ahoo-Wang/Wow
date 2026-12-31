@@ -235,7 +235,6 @@ internal class SchemaConsistencyCheck(
             }
     }
 
-    @Suppress("LongParameterList")
     private fun walkFields(
         current: Class<*>,
         instance: Any,
@@ -258,7 +257,6 @@ internal class SchemaConsistencyCheck(
         }
     }
 
-    @Suppress("LongParameterList")
     private fun walkGetters(
         current: Class<*>,
         instance: Any,

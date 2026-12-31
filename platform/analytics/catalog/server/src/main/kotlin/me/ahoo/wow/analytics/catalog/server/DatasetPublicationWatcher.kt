@@ -245,7 +245,6 @@ class DatasetPublicationWatcher(
         false
     }
 
-    @Suppress("LongParameterList") // Carries the row's resolved state into one isolated put.
     private fun put(
         name: DatasetName,
         serving: DatasetArtifact,

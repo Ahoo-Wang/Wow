@@ -107,7 +107,6 @@ internal object DatasetUnnestPlan {
      * `ARRAY JOIN`s, and another text would have [DatasetExposure] find that a view published before reads its sources
      * otherwise, though its rows are the same.
      */
-    @Suppress("LongParameterList")
     fun planExtractions(
         sources: Map<String, BoundSource>,
         expansions: Map<String, List<UnnestStep>>,
@@ -175,7 +174,6 @@ internal object DatasetUnnestPlan {
         }
     }
 
-    @Suppress("LongParameterList")
     private fun extractionFor(
         key: ExtractionKey,
         sourceAlias: String,

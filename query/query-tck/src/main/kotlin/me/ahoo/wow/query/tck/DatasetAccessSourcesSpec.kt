@@ -428,7 +428,6 @@ abstract class DatasetAccessSourcesSpec {
         ),
     )
 
-    @Suppress("LongParameterList")
     private fun fixtureRow(
         id: String,
         amount: Long,

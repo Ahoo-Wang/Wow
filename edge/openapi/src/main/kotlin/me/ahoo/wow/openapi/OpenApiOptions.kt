@@ -96,7 +96,6 @@ class OpenApiOptions @InternalWowApi constructor(
         /** An [OpenApiOptions] of the given fields; parameters added later come last, with a default. */
         @JvmStatic
         @JvmOverloads
-        @Suppress("LongParameterList")
         fun of(
             title: String = DEFAULT_TITLE,
             servers: List<String> = emptyList(),

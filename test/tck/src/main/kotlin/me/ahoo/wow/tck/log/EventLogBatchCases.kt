@@ -306,7 +306,7 @@ abstract class EventLogBatchCases internal constructor() : EventLogReadCases() {
         )
     }
 
-    @Suppress("LongParameterList", "LongMethod")
+    @Suppress("LongMethod")
     private suspend fun assertAtomicDisconnect(
         streams: List<Pair<EventStreamRecord, ByteArray?>>,
         afterTail: Long?,

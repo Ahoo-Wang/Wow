@@ -62,7 +62,6 @@ internal class DeclaredTypeCollector(
     private val seenObjects = IdentityHashMap<Node.Object, MutableSet<Boolean>>()
     private val wrapped = EnteredValues()
 
-    @Suppress("LongParameterList")
     fun walk(
         node: Node,
         path: String,
@@ -145,7 +144,6 @@ internal class DeclaredTypeCollector(
         }
     }
 
-    @Suppress("LongParameterList")
     private fun walkObject(
         owner: Node.Object,
         path: String,
@@ -171,7 +169,6 @@ internal class DeclaredTypeCollector(
         }
     }
 
-    @Suppress("LongParameterList")
     private fun recordIfDeclared(
         type: JavaType,
         path: String,
@@ -225,7 +222,6 @@ internal class DeclaredTypeCollector(
         }
     }
 
-    @Suppress("LongParameterList")
     private fun walkDeclared(
         node: Node.Declared,
         path: String,

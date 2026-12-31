@@ -331,7 +331,6 @@ internal fun requirePlaced(topic: String, parked: ParkedAggregate, partition: In
  * [fromPosition] is lost fails with [UnrecoverableException] so [ParkedRetryRun] marks the entry skip-only instead of
  * silently dropping it; mid-scan gaps past an intact [fromPosition] are rethrown as retriable.
  */
-@Suppress("LongParameterList")
 internal fun topicRetryEntries(
     topic: String,
     source: PartitionedSource,

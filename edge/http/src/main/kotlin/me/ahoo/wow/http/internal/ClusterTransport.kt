@@ -62,7 +62,6 @@ internal interface ClusterTransport : AutoCloseable {
      * Posts [body] to [path] on [address] ([endpoints]) by [deadline] (plus [grace]), invoking [release] once the
      * underlying stream/connection slot is free.
      */
-    @Suppress("LongParameterList")
     suspend fun post(
         action: String,
         address: String,

@@ -349,7 +349,6 @@ object DistributedFinal {
             return parsePrimary(allowStringLiteral)
         }
 
-        @Suppress("ReturnCount") // One branch per grammar production.
         private fun parsePrimary(allowStringLiteral: Boolean): Boolean {
             skipWhitespace()
             if (pos >= text.length || startsComment(pos)) return false

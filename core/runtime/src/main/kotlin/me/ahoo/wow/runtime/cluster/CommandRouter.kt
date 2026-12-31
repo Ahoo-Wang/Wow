@@ -196,7 +196,7 @@ class PartitionedRouter(
      * busy when [peer] has its most forwards in flight; withdrawn or busy when it was not sent by its deadline; an
      * unknown outcome when it may have reached [peer].
      */
-    @Suppress("TooGenericExceptionCaught", "LongParameterList") // Whatever fails before the send degrades to Local.
+    @Suppress("TooGenericExceptionCaught") // Whatever fails before the send degrades to Local.
     private suspend fun forward(
         ownership: PartitionOwnership,
         peer: Member,
@@ -306,7 +306,7 @@ class PartitionedRouter(
      * [ClusterChannel.answerGrace] after it: its settlement; null when it surely did not arrive or was refused before
      * its deadline; withdrawn or busy when it was not sent by then or refused after it; else unknown.
      */
-    @Suppress("TooGenericExceptionCaught", "LongParameterList") // A failure after the send leaves the outcome unknown.
+    @Suppress("TooGenericExceptionCaught") // A failure after the send leaves the outcome unknown.
     private suspend fun send(
         ownership: PartitionOwnership,
         peer: Member,
@@ -403,7 +403,6 @@ class PartitionedRouter(
      * ([ResultCodes.WAIT_TIMEOUT]), else answered busy, as a full lane answers ([ResultCodes.BUSY]): it committed
      * nothing, and a retry with the same request id runs it.
      */
-    @Suppress("LongParameterList")
     private fun late(
         model: AggregateModel<*>,
         command: Command<*>,
@@ -423,7 +422,6 @@ class PartitionedRouter(
                 "not executed.",
         )
 
-    @Suppress("LongParameterList")
     private fun notStarted(
         model: AggregateModel<*>,
         command: Command<*>,

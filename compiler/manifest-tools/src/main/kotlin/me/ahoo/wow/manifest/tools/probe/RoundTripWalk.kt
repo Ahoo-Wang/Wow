@@ -41,7 +41,6 @@ internal class RoundTripWalk(
     fun walk(model: WrittenModel, path: String) =
         walkNode(model, model.root, path, checkMapKeys = true, readBack = true, probeJsonKeys = true, property = null)
 
-    @Suppress("LongParameterList")
     private fun walkNode(
         model: WrittenModel,
         node: Node,
@@ -65,7 +64,6 @@ internal class RoundTripWalk(
         }
     }
 
-    @Suppress("LongParameterList")
     private fun walkUnion(
         model: WrittenModel,
         node: Node.Union,
@@ -101,7 +99,6 @@ internal class RoundTripWalk(
         }
     }
 
-    @Suppress("LongParameterList")
     private fun walkMap(
         model: WrittenModel,
         node: Node.Map,
@@ -122,7 +119,6 @@ internal class RoundTripWalk(
         walkNode(model, node.value, "$path{}", checkMapKeys, readBack, probeJsonKeys, property)
     }
 
-    @Suppress("LongParameterList")
     private fun walkWrapped(
         model: WrittenModel,
         node: Node.Declared,

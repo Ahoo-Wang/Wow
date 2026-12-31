@@ -91,7 +91,6 @@ internal object WrittenModelRefusals {
      * events, and commands (regardless of [declared], exempting write-only service route responses), and read-side
      * refusals (unreadable values and map keys without a `KeyDeserializer`) on service route [requests] (#9321).
      */
-    @Suppress("LongParameterList")
     fun requireSupported(
         all: Collection<Class<*>>,
         statesAndEvents: Collection<Class<*>>,
@@ -385,7 +384,6 @@ internal object WrittenModelRefusals {
             }
         }
 
-        @Suppress("LongParameterList")
         private fun walkContainer(
             model: WrittenModel,
             unreadable: Boolean,

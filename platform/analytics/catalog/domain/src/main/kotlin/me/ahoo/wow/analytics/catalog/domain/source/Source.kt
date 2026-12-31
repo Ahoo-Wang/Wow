@@ -306,7 +306,6 @@ class Source(private val state: SourceState) {
      * them wrote of such a table claims its rows whatever its rule: they are a Wow table's, whose owners and spaces an
      * analyst's description of them does not know.
      */
-    @Suppress("LongParameterList")
     private suspend fun claims(
         catalog: WarehouseCatalog,
         database: String,

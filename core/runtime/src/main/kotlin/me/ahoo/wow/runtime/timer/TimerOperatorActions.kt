@@ -97,7 +97,7 @@ internal class TimerOperatorActions(private val runner: TimerRunner) {
         Result.failure(failure)
     }
 
-    @Suppress("LongMethod", "LongParameterList", "TooGenericExceptionCaught")
+    @Suppress("LongMethod", "TooGenericExceptionCaught")
     private suspend fun executeClaimedFire(
         owner: AggregateRef,
         key: String,

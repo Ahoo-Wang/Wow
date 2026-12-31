@@ -172,7 +172,6 @@ class OpsConfiguration {
     companion object {
         private const val DEFAULT_SERVICE = "ops-service"
 
-        @Suppress("LongParameterList")
         internal fun newTopologyReader(
             manifest: ObjectProvider<Manifest>,
             client: ObjectProvider<WowClient>,

@@ -154,7 +154,6 @@ class QueryTargets(
      * which each caller states (the identity of [recheck] already acts in the target); a check of no [ref] opens none.
      * A caller that may act across scopes names any target, and is asked nothing more.
      */
-    @Suppress("LongParameterList")
     private fun check(
         caller: Caller,
         target: TargetScope?,

@@ -219,7 +219,6 @@ internal object BaselineGate {
         else -> uncompared?.lostNames ?: LostNames.EMPTY
     }
 
-    @Suppress("LongParameterList")
     private fun writeRecordReport(
         report: File,
         baseline: File,
@@ -287,7 +286,6 @@ internal object BaselineGate {
         }
     }
 
-    @Suppress("LongParameterList") // The two sides, what they are read with, and how far to compare them.
     private fun compareForRecord(
         existing: Baseline?,
         recorded: Baseline,
@@ -411,7 +409,6 @@ internal object BaselineGate {
             "generator revision's, $compared; review the diff."
     }
 
-    @Suppress("LongParameterList") // The two sides, what they are read with, and what a failure names.
     private fun compareForGate(
         recorded: Baseline,
         built: Baseline,

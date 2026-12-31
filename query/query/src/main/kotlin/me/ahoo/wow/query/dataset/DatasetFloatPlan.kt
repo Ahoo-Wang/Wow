@@ -187,7 +187,6 @@ object DatasetFloatPlan {
         is AggregationMetric.Count, is AggregationMetric.Derived -> emptyList()
     }
 
-    @Suppress("LongParameterList")
     private fun <C : Any> collectFilter(
         filter: FilterExpression,
         columnOf: (QueryField<*>) -> C,
@@ -228,7 +227,6 @@ object DatasetFloatPlan {
         }
     }
 
-    @Suppress("LongParameterList")
     private fun <C : Any> collectExpression(
         expression: AggregationExpression,
         columnOf: (QueryField<*>) -> C,

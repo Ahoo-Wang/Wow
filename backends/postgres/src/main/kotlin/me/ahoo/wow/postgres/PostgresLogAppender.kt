@@ -145,7 +145,6 @@ internal class PostgresLogAppender(
      * [stream]'s statement on [table], [sending] told as it is sent. A failure that ran nothing ([ranNothing]) is thrown
      * for the caller to answer; any other is the stream's outcome.
      */
-    @Suppress("LongParameterList")
     fun appendIn(
         connection: Connection,
         table: AggregateLogTable,

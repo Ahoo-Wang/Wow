@@ -268,7 +268,6 @@ internal object DeclaredTypeProbe {
             outcome
         }
 
-    @Suppress("LongParameterList", "ReturnCount")
     private fun probe(
         target: Target.Type,
         sample: Sample,
@@ -354,7 +353,6 @@ internal object DeclaredTypeProbe {
         else -> false
     }
 
-    @Suppress("LongParameterList", "ReturnCount")
     private fun verifyFidelity(
         target: Target.Type,
         probeType: JavaType,
@@ -422,7 +420,6 @@ internal object DeclaredTypeProbe {
         return DeclaredTypeFidelity.mismatchOutcome(trusted, unprobedKey, unprobedLabel)
     }
 
-    @Suppress("LongParameterList", "ReturnCount")
     private fun handleFailure(
         failure: Throwable,
         sample: Sample,
@@ -472,7 +469,6 @@ internal object DeclaredTypeProbe {
     }
 
     /** The result of a failure that a sibling or the owner may have caused, or `null` to judge the property itself. */
-    @Suppress("LongParameterList")
     private fun ownerFailureResult(
         failure: Throwable,
         sample: Sample,
@@ -492,7 +488,6 @@ internal object DeclaredTypeProbe {
             ?.let { ProbeResult(Outcome.Unprobed(unprobedKey, unprobedLabel, it), sample) }
     }
 
-    @Suppress("LongParameterList")
     private fun isSyntheticFormatRejection(
         failure: Throwable,
         sample: Sample,
@@ -524,7 +519,6 @@ internal object DeclaredTypeProbe {
         )
     }
 
-    @Suppress("LongParameterList")
     private fun classifyFailureOutcome(
         failure: Throwable,
         sample: Sample,

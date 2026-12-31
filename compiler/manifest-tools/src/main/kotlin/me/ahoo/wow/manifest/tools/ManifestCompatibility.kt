@@ -243,7 +243,6 @@ object ManifestCompatibility {
         untold,
     ).report
 
-    @Suppress("LongParameterList") // Both sides, peer contracts, baseline state, and comparison options.
     internal fun compareForBaseline(
         baseline: Manifest,
         current: Manifest,

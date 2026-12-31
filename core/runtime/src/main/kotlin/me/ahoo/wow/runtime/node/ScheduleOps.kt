@@ -164,7 +164,7 @@ class ScheduleOps internal constructor(
     fun jobScopeOf(context: String, job: String): JobScope? =
         handlers(context).firstOrNull { it.job?.name == job }?.job?.scope
 
-    @Suppress("LongParameterList", "TooGenericExceptionCaught")
+    @Suppress("TooGenericExceptionCaught")
     private suspend fun runInstance(
         context: ContextNode,
         bindings: List<ProcessorBinding<*>>,
@@ -198,7 +198,7 @@ class ScheduleOps internal constructor(
      * executes the committed `JobTicked` through its own subscription with full deduplication against regular ticks
      * (#8995, #9026).
      */
-    @Suppress("LongParameterList", "TooGenericExceptionCaught")
+    @Suppress("TooGenericExceptionCaught")
     private suspend fun runDueSlotTick(
         context: ContextNode,
         runner: TimerRunner,
@@ -316,7 +316,7 @@ class ScheduleOps internal constructor(
      * Runs every handler bound to [job] once in-process on a synthetic tick, leaving the tick timer unmoved: used for
      * runs with `now`, filters, slots not due yet, or instances without a PENDING tick timer.
      */
-    @Suppress("LongParameterList", "TooGenericExceptionCaught")
+    @Suppress("TooGenericExceptionCaught")
     private suspend fun runInProcess(
         context: ContextNode,
         runner: TimerRunner?,
@@ -482,7 +482,6 @@ class ScheduleOps internal constructor(
         filter = filter,
     )
 
-    @Suppress("LongParameterList")
     private fun syntheticTickEvent(
         context: ContextNode,
         job: ScheduleJob,
@@ -523,7 +522,6 @@ class ScheduleOps internal constructor(
         )
     }
 
-    @Suppress("LongParameterList")
     private suspend fun dispatchDerivedCommands(
         binding: ProcessorBinding<*>,
         executionId: me.ahoo.wow.api.subscribe.ExecutionId,

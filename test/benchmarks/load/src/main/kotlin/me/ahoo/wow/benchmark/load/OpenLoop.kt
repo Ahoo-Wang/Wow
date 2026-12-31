@@ -166,7 +166,6 @@ class OpenLoop(
      * Runs [activePacers] phase-staggered pacer threads sharing [start] and atomic in-flight accounting, stopping all
      * pacers cleanly on interruption or failure before returning.
      */
-    @Suppress("LongParameterList")
     private fun runSharded(
         activePacers: Int,
         total: Long,
@@ -229,7 +228,6 @@ class OpenLoop(
      * Dispatches operations `shard, shard + stride, ...` under `< total` at exact global timestamps
      * `start + (op * interval).toLong()`, eliminating cumulative drift across pacers.
      */
-    @Suppress("LongParameterList")
     private fun paceShard(
         shard: Int,
         stride: Int,
@@ -281,7 +279,6 @@ class OpenLoop(
         }
     }
 
-    @Suppress("LongParameterList")
     private fun dispatchOp(
         op: Long,
         offset: Long,

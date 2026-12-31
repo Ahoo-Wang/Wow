@@ -84,7 +84,6 @@ internal object GivenMemberProbe {
         }
     }
 
-    @Suppress("ReturnCount")
     private fun roundTripsKotlinByEffect(
         type: JavaType,
         ctor: KFunction<Any>,
@@ -108,7 +107,6 @@ internal object GivenMemberProbe {
         return null
     }
 
-    @Suppress("ReturnCount")
     private fun roundTripsKotlinParam(
         type: JavaType,
         parameter: KParameter,
@@ -134,7 +132,6 @@ internal object GivenMemberProbe {
         }
     }
 
-    @Suppress("ReturnCount")
     private fun roundTripsJava(
         type: JavaType,
         name: String,

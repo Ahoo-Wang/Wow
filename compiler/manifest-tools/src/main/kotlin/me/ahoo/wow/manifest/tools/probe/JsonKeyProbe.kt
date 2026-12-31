@@ -79,7 +79,6 @@ internal object JsonKeyProbe {
      * when a `@JsonKey` type cannot be sampled, cannot contextualize a property key codec, or an explicit key reader
      * rejects every synthetic probe text.
      */
-    @Suppress("ReturnCount")
     fun mismatch(
         map: Node.Map,
         property: Node.Property?,
@@ -230,7 +229,6 @@ internal object JsonKeyProbe {
         return null
     }
 
-    @Suppress("ReturnCount")
     private fun probeEnum(rawKey: Class<*>, ctx: Context): String? {
         val constants = rawKey.enumConstants.orEmpty()
         for (constant in constants) {
@@ -250,7 +248,7 @@ internal object JsonKeyProbe {
         return null
     }
 
-    @Suppress("ReturnCount", "CyclomaticComplexMethod")
+    @Suppress("CyclomaticComplexMethod")
     private fun probeConcrete(
         instanceType: JavaType,
         ctx: Context,
@@ -304,7 +302,6 @@ internal object JsonKeyProbe {
         return null
     }
 
-    @Suppress("ReturnCount")
     private fun hasExplicitKeyReader(
         wireKeyType: JavaType,
         reader: JsonMapper,
@@ -349,7 +346,6 @@ internal object JsonKeyProbe {
             exec.parameterTypes[0] == String::class.java
     }
 
-    @Suppress("ReturnCount")
     private fun probeOneSample(
         sample: Sample,
         instanceType: JavaType,
@@ -390,7 +386,6 @@ internal object JsonKeyProbe {
         return if (mismatch != null) SampleVerdict.Refused(mismatch) else SampleVerdict.Passed
     }
 
-    @Suppress("ReturnCount")
     private fun verifyValuePreservation(
         original: Any,
         readBack: Any,
@@ -419,7 +414,6 @@ internal object JsonKeyProbe {
         return verifyMultiFieldChanges(original, written, instanceType, fields, changedFields, ctx)
     }
 
-    @Suppress("LongParameterList", "ReturnCount")
     private fun verifyMultiFieldChanges(
         original: Any,
         written: String,

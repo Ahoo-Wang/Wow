@@ -110,7 +110,6 @@ internal class PartitionJobs(
          * the commands of each partition are those of the instances that lie in it, a SHARDED job's one per partition.
          * Its sends run in [coroutines], ids from [ids].
          */
-        @Suppress("LongParameterList") // What the node has: its name, its models, its options and its ids.
         fun of(
             node: String,
             context: String,
