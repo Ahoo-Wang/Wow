@@ -41,7 +41,7 @@ import org.junit.jupiter.api.Test
 /**
  * The dataset listing under a reserved target of another tenant than the caller's (#8499): it lists the datasets the
  * target opens and leaves out one whose rows are a governed aggregate's whose policy does not hold the caller to the
- * target's owner, as a query of that dataset is refused, instead of refusing the whole listing.
+ * target's owner, as a query of that dataset is answered 404, instead of refusing the whole listing.
  */
 class DatasetListingReservedTargetTest {
     private val sales = DatasetName.of(CONTEXT, "sales")

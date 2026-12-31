@@ -30,6 +30,7 @@ import me.ahoo.wow.runtime.admission.CommandAuthorizer
 import me.ahoo.wow.runtime.admission.CommandTransformer
 import me.ahoo.wow.spring.boot.query.QueryProperties
 import me.ahoo.wow.spring.boot.security.DevelopmentCallerResolver
+import me.ahoo.wow.viewstore.domain.ViewApps
 import me.ahoo.wow.viewstore.domain.preferences.ViewPreferencesState
 import me.ahoo.wow.viewstore.domain.preferences.ViewPreferencesStateAccess
 import me.ahoo.wow.viewstore.domain.view.SharedBoardReferences
@@ -53,12 +54,14 @@ import org.springframework.core.env.Environment
  * The view store's beans: its callers, its write rules, its derived ids, its access policies and the application its
  * reads need, the board lookup, the system views and the handlers of its own routes.
  *
- * Its access policies: a view, preferences or a wording is read by its owner, in its space, within the caller's
- * application ([ViewStateAccess.APP_ID] and the others' `appId`), and changed by its owner in its space (the default
- * rule, which a policy replaces, so each says so); its commands keep to the application in the domain, whose
- * rejections (`APP_REQUIRED`, `view-store.not-found`) the view store's clients read. A dataset wording belongs to its
- * tenant: no owner is compared. Preferences and a wording are kept to the caller's exact space, those of no space for
- * a caller that names none (#8976). A read without an application is refused ([ViewStoreApps]).
+ * Its access policies: a view, preferences or a wording is read and changed by its owner, in its space (the default
+ * rule, which a policy replaces, so each says so), within the caller's application ([ViewStateAccess.APP_ID] and the
+ * others' `appId`), named as the domain stores it ([ViewApps.appOf]). So what a caller may not see is answered exactly
+ * like something that does not exist, to a read and to a command that creates nothing. A derived command has no caller
+ * for a policy to ask, whether a topic or another service's call brings it: the domain's own check keeps it to the
+ * application it carries, and refuses it without one. A dataset wording belongs to its tenant: no owner is compared.
+ * Preferences and a wording are kept to the caller's exact space, those of no space for a caller that names none
+ * (#8976). A caller's read ([ViewStoreApps]) or write ([ViewStoreAuthorizer]) without an application is refused.
  *
  * Its callers: CoSec's, the user, its roles and the app of its scope, which the edge's resolver reads from the
  * security context CoSec put on the request, which the `cosec` profile has CoSec's gateway mode read from the identity
@@ -102,34 +105,31 @@ class ViewStoreConfiguration {
     // region access
     @Bean
     fun viewAccess(): AccessPolicy<ViewState> = accessPolicy {
-        read { caller -> allOf(ViewStateAccess.APP_ID eq caller.app, ownerAndSpace(caller)) }
-        write { caller -> ownerAndSpace(caller) }
+        readWrite { caller -> allOf(ViewStateAccess.APP_ID eq ViewApps.appOf(caller), ownerAndSpace(caller)) }
     }
 
     /** Preferences are one per space: a caller sees one stream of a definition, the one whose id it derives. */
     @Bean
     fun preferencesAccess(): AccessPolicy<ViewPreferencesState> = accessPolicy {
-        read { caller ->
+        readWrite { caller ->
             allOf(
-                ViewPreferencesStateAccess.APP_ID eq caller.app,
+                ViewPreferencesStateAccess.APP_ID eq ViewApps.appOf(caller),
                 ownerAndSpace(caller),
                 exactSpace(ViewPreferencesStateAccess.SPACE, caller),
             )
         }
-        write { caller -> allOf(ownerAndSpace(caller), exactSpace(ViewPreferencesStateAccess.SPACE, caller)) }
     }
 
     /** A wording is one per space, as preferences are: a caller sees one stream of a dataset. */
     @Bean
     fun wordingAccess(): AccessPolicy<DatasetWordingState> = accessPolicy {
-        read { caller ->
+        readWrite { caller ->
             allOf(
-                DatasetWordingStateAccess.APP_ID eq caller.app,
+                DatasetWordingStateAccess.APP_ID eq ViewApps.appOf(caller),
                 ownerAndSpace(caller),
                 exactSpace(DatasetWordingStateAccess.SPACE, caller),
             )
         }
-        write { caller -> allOf(ownerAndSpace(caller), exactSpace(DatasetWordingStateAccess.SPACE, caller)) }
     }
 
     /** The aggregates of [caller]'s exact space, or of none when it names none (the default rule then compares none). */

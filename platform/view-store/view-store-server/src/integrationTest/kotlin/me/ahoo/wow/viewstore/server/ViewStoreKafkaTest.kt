@@ -20,6 +20,7 @@ import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.aggregate.Scope
 import me.ahoo.wow.api.annotation.InternalWowApi
+import me.ahoo.wow.api.annotation.WowSpi
 import me.ahoo.wow.api.caller.Caller
 import me.ahoo.wow.api.caller.Operator
 import me.ahoo.wow.api.decide.Causation
@@ -45,7 +46,9 @@ import me.ahoo.wow.tck.containers.WowContainers
 import me.ahoo.wow.test.server.eventually
 import me.ahoo.wow.viewstore.api.ViewStoreContext
 import me.ahoo.wow.viewstore.api.view.CreateView
+import me.ahoo.wow.viewstore.api.view.RenameView
 import me.ahoo.wow.viewstore.api.view.ShareView
+import me.ahoo.wow.viewstore.api.wording.ClearDatasetWording
 import me.ahoo.wow.viewstore.domain.ViewStoreRejections
 import org.apache.kafka.clients.admin.Admin
 import org.apache.kafka.clients.admin.AdminClientConfig
@@ -53,6 +56,8 @@ import org.apache.kafka.clients.admin.NewTopic
 import org.junit.jupiter.api.AfterAll
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.TestInstance
+import tools.jackson.databind.JsonNode
+import tools.jackson.databind.node.ObjectNode
 import java.util.UUID
 
 /**
@@ -64,7 +69,8 @@ import java.util.UUID
  * - a caller's request that context's service relays is decided by the view store's authorizer, by the roles the
  *   relaying service vouches for (#7739).
  */
-@OptIn(InternalWowApi::class) // writes the commands to the view store's topic as another context's node does
+// Writes the commands to the view store's topic, and reads their receipts, as another context's node does.
+@OptIn(InternalWowApi::class, WowSpi::class)
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
 class ViewStoreKafkaTest {
     private val kafka = WowContainers.kafka
@@ -159,6 +165,33 @@ class ViewStoreKafkaTest {
         eventually("the view the relayed request shares") { views(Who.user("carol").shared, definition).isNotEmpty() }
     }
 
+    @Test
+    fun `a relayed request from another application should come back as one for a missing id`() {
+        val definition = "orders-${UUID.randomUUID()}"
+        val bob = Who.user(BOB_ID, null, ViewStoreRoles.SHARED_WRITER)
+        val viewId = store.post(
+            "/view-store/view/create-view",
+            """{"definitionId":"$definition","title":"Bob's","config":$RECORD_JSON}""",
+            bob,
+        ).assertOk().id
+        val wordingId = store.post(
+            "/view-store/dataset_wording/set-dataset-wording",
+            """{"dataset":"$definition","title":"Orders"}""",
+            bob,
+        ).assertOk().id
+        val view = AggregateType(ViewStoreContext.NAME, "view").ref(Caller.DEFAULT_TENANT, viewId)
+        val wording = AggregateType(ViewStoreContext.NAME, "dataset_wording").ref(Caller.DEFAULT_TENANT, wordingId)
+
+        for ((ref, body) in listOf(view to RenameView("Taken"), wording to ClearDatasetWording(definition))) {
+            val missing = ref.type.ref(ref.tenantId, "missing-${UUID.randomUUID()}")
+            val refused = errorOf(relayed(ref, SHARED_WRITER, body, OTHER_APP), ref)
+            refused["code"].asString().assert().describedAs("${ref.type}").isEqualTo(FrameworkCodes.AGGREGATE_NOT_FOUND)
+            refused.assert().describedAs("${ref.type}")
+                .isEqualTo(errorOf(relayed(missing, SHARED_WRITER, body, OTHER_APP), missing))
+        }
+        views(bob, definition).single()["state"]["title"].asString().assert().isEqualTo("Bob's")
+    }
+
     /** A command the saga [SAGA] of [OTHER_CONTEXT] derived, with where its receipt goes. */
     private inner class Derived(val command: Command<CreateView>, val replyTo: ReplyTo) {
         /** Sends it as the saga's node does, for the commit's tenant. */
@@ -187,32 +220,38 @@ class ViewStoreKafkaTest {
     }
 
     /**
-     * Bob's request to share [view], with the [roles] the relaying service vouches for, written as that service's node
-     * relays a caller's request; the id of its command. The relay waits for its outcome over the internal port; a
-     * reply to [OTHER_CONTEXT] stands in for that wait here, so the test reads a refusal.
+     * Bob's request in the application [app] to do [body], sharing it unless given, to the aggregate [ref], with the
+     * [roles] the relaying service vouches for, written as that service's node relays a caller's request; the id of its
+     * command. The relay waits for its outcome over the internal port; a reply to [OTHER_CONTEXT] stands in for that
+     * wait here, so the test reads a refusal.
      */
-    private fun relayed(view: AggregateRef, roles: List<String>): String {
+    private fun relayed(
+        ref: AggregateRef,
+        roles: List<String>,
+        body: Any = ShareView,
+        app: String = Who.APP,
+    ): String {
         val bob = Caller.of(
             scope = Scope(BOB_ID),
             subject = BOB_ID,
-            attributes = mapOf(Caller.APP to listOf(Who.APP)),
+            attributes = mapOf(Caller.APP to listOf(app)),
             roles = roles,
         )
         val id = UUID.randomUUID().toString()
         val command = Command(
             id = id,
             requestId = id,
-            ref = view,
-            body = ShareView,
+            ref = ref,
+            body = body,
             scope = bob.scope,
-            headers = mapOf(RequestFacts.APP_ID to Who.APP),
+            headers = mapOf(RequestFacts.APP_ID to app),
             operator = bob.toOperator(),
             caller = bob,
         )
         val wire = ClusterCodec.wire(
-            "${view.type}.ShareView",
+            "${ref.type}.${body.javaClass.simpleName}",
             command,
-            ReplyTo(OTHER_CONTEXT, "relay", view, 1, partition = 0),
+            ReplyTo(OTHER_CONTEXT, "relay", ref, 1, partition = 0),
             actingTenant = Caller.DEFAULT_TENANT,
             relayed = true,
         )
@@ -228,6 +267,12 @@ class ViewStoreKafkaTest {
             receipt != null
         }
         return checkNotNull(receipt)
+    }
+
+    /** The error of the receipt of the command [id], sent to [ref], with the id of [ref] taken out. */
+    private fun errorOf(id: String, ref: AggregateRef): JsonNode {
+        val error = receiptOf(id).payload["error"].deepCopy() as ObjectNode
+        return error.put("message", error["message"].asString().replace(ref.id, "<id>"))
     }
 
     private fun receipts(): List<Envelope> = runBlocking {
@@ -247,7 +292,9 @@ class ViewStoreKafkaTest {
     private companion object {
         const val ALICE_ID = "alice"
         const val BOB_ID = "bob"
+        const val OTHER_APP = "other-console"
         val ALICE = Who.user(ALICE_ID)
+        val SHARED_WRITER = listOf(ViewStoreRoles.SHARED_WRITER)
 
         /** The context that sends the view store commands, and its saga. */
         const val OTHER_CONTEXT = "orders"

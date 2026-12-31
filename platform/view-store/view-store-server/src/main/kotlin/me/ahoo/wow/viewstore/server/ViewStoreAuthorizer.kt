@@ -22,6 +22,8 @@ import me.ahoo.wow.spi.auth.Authorization
 import me.ahoo.wow.viewstore.api.ViewStoreContext
 import me.ahoo.wow.viewstore.api.ViewStoreContract
 import me.ahoo.wow.viewstore.api.view.ShareView
+import me.ahoo.wow.viewstore.domain.ViewApps
+import me.ahoo.wow.viewstore.domain.ViewStoreRejections
 
 /**
  * Who writes what in the view store, the 9.x gateway's write rules:
@@ -48,6 +50,11 @@ import me.ahoo.wow.viewstore.api.view.ShareView
  * - Preferences and a wording are written in the caller's own space alone, as [PreferencesTarget] and the wording's
  *   targets derive their ids from it (#8976): a cross-scope caller's `Wow-Scope` naming another space would write
  *   under an id the domain does not derive.
+ * - Every write is made in an application ([ViewApps.appOf]). A caller without one is refused with
+ *   `view-store.app-required`, after the scope and role checks above and before the aggregate is loaded, so the answer
+ *   is the same whether or not the aggregate exists. Two are exempt from this check of the caller: an operational
+ *   command, which needs no application, and a service identity ([Caller.service]), whose call carries its application
+ *   in the call's facts, which the domain checks.
  */
 class ViewStoreAuthorizer : CommandAuthorizer {
     /** It decides Wow's operational commands: [ViewStoreRoles.SYSTEM_WRITER] sends them. */
@@ -55,20 +62,27 @@ class ViewStoreAuthorizer : CommandAuthorizer {
 
     override suspend fun authorize(caller: Caller, action: CommandAction): Authorization {
         refusal(caller, action)?.let { return Authorization.Denied.of(it) }
-        val role = when {
-            action.isOperational -> ViewStoreRoles.SYSTEM_WRITER
-            action.ref.type.name == ViewStoreContract.DatasetWording.NAME -> ViewStoreRoles.SHARED_WRITER
-            action.scope.ownerId == ViewStoreContext.SHARED_OWNER_ID -> ViewStoreRoles.SHARED_WRITER
-            action.scope.ownerId == ViewStoreContext.SYSTEM_OWNER_ID -> ViewStoreRoles.SYSTEM_WRITER
-            // A user's own view shared: published to (shared) by the saga, whose move no authorizer checks (#6920).
-            action.commandIs<ShareView>() -> ViewStoreRoles.SHARED_WRITER
-            else -> return Authorization.Allowed
+        val role = roleOf(action)
+        return when {
+            role != null && !caller.hasRole(role) ->
+                Authorization.Denied.of("${nameOf(caller)} may not ${action.type.name}: it needs $role.")
+
+            !action.isOperational && !caller.service && ViewApps.appOf(caller) == null ->
+                Authorization.Denied.of(APP_REQUIRED_MESSAGE, ViewStoreRejections.APP_REQUIRED)
+
+            else -> Authorization.Allowed
         }
-        return if (caller.hasRole(role)) {
-            Authorization.Allowed
-        } else {
-            Authorization.Denied.of("${nameOf(caller)} may not ${action.type.name}: it needs $role.")
-        }
+    }
+
+    /** The role [action] needs, or null for a user's write of what is its own. */
+    private fun roleOf(action: CommandAction): String? = when {
+        action.isOperational -> ViewStoreRoles.SYSTEM_WRITER
+        action.ref.type.name == ViewStoreContract.DatasetWording.NAME -> ViewStoreRoles.SHARED_WRITER
+        action.scope.ownerId == ViewStoreContext.SHARED_OWNER_ID -> ViewStoreRoles.SHARED_WRITER
+        action.scope.ownerId == ViewStoreContext.SYSTEM_OWNER_ID -> ViewStoreRoles.SYSTEM_WRITER
+        // A user's own view shared: published to (shared) by the saga, whose move no authorizer checks (#6920).
+        action.commandIs<ShareView>() -> ViewStoreRoles.SHARED_WRITER
+        else -> null
     }
 
     /** Why [action] is refused to [caller] whatever its roles, or null when its roles decide. */
@@ -122,5 +136,8 @@ class ViewStoreAuthorizer : CommandAuthorizer {
     private companion object {
         /** The aggregates whose ids the view store derives from the caller's space ([PreferencesTarget]). */
         val SPACED = setOf(ViewStoreContract.ViewPreferences.NAME, ViewStoreContract.DatasetWording.NAME)
+
+        /** What [ViewApps.appRequired] says: the answer reads the same wherever a write is refused for it. */
+        const val APP_REQUIRED_MESSAGE = "The request's CoSec scope has no application."
     }
 }
