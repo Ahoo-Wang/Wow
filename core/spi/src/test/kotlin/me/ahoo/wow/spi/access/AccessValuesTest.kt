@@ -18,6 +18,7 @@ import me.ahoo.test.asserts.assertThrownBy
 import me.ahoo.wow.api.aggregate.Scope
 import me.ahoo.wow.spi.json.WowJson
 import org.junit.jupiter.api.Test
+import java.math.BigInteger
 
 /** The one form every record stores an aggregate's access attributes in. */
 class AccessValuesTest {
@@ -159,10 +160,10 @@ class AccessValuesTest {
         // Out-of-range integers (outside 64-bit signed Long) are refused instead of silently wrapping (#9789).
         listOf("9223372036854775808", "-9223372036854775809", "18446744073709551617").forEach { huge ->
             assertThrownBy<IllegalArgumentException> { AccessValues.parse("""{"big":$huge}""") }
-                .hasMessageContaining("big", "64-bit signed integer")
+                .hasMessageContainingAll("big", "64-bit Long range")
         }
         assertThrownBy<IllegalArgumentException> { AccessValues.parse("""{"list":[1,9223372036854775808]}""") }
-            .hasMessageContaining("list", "64-bit signed integer")
+            .hasMessageContainingAll("list", "64-bit Long range")
         assertThrownBy<IllegalArgumentException> { AccessValues.text(mapOf("bad" to listOf(0.5))) }
         assertThrownBy<IllegalArgumentException> { AccessValues.parse("""{"arr":[[1]]}""") }.hasMessageContaining("arr")
         assertThrownBy<IllegalArgumentException> { AccessValues.parse(""""not-object"""") }
@@ -174,5 +175,71 @@ class AccessValuesTest {
         AccessValues.hasDeclaredNames(mapOf("owner" to "alice", "region" to "east"), setOf("region")).assert().isTrue()
         AccessValues.hasDeclaredNames(mapOf("owner" to "alice", "region" to "east"), emptySet()).assert().isFalse()
         AccessValues.hasDeclaredNames(mapOf("owner" to "alice"), setOf("region")).assert().isFalse()
+    }
+
+    @Test
+    fun `an integer outside a Long is refused from a tree as from text, never quoting it`() {
+        val outside = listOf("9223372036854775808", "-9223372036854775809", "18446744073709551658")
+        outside.forEach { value ->
+            listOf("""{"level":$value}""", """{"level":[42,$value]}""").forEach { json ->
+                listOf<(String) -> Any?>(
+                    { AccessValues.of(WowJson.mapper.readTree(it)) },
+                    AccessValues::parse,
+                ).forEach { read ->
+                    val error = assertThrownBy<IllegalArgumentException> { read(json) }
+                        .hasMessageContainingAll("level", "64-bit Long range")
+                    error.hasMessageNotContaining(value.removePrefix("-"))
+                }
+            }
+            val written = AccessValues.json(mapOf("level" to BigInteger(value)))
+            assertThrownBy<IllegalArgumentException> { AccessValues.of(written) }
+                .hasMessageContainingAll("level", "64-bit Long range")
+                .hasMessageNotContaining(value.removePrefix("-"))
+        }
+    }
+
+    @Test
+    fun `an integer a Long holds is read from a tree whatever node holds it`() {
+        val node = WowJson.mapper.createObjectNode()
+            .put("short", 2.toShort())
+            .put("int", 7)
+            .put("long", 3L)
+            .put("max", BigInteger.valueOf(Long.MAX_VALUE))
+            .put("min", BigInteger.valueOf(Long.MIN_VALUE))
+        AccessValues.of(node).assert().isEqualTo(
+            mapOf("short" to 2L, "int" to 7L, "long" to 3L, "max" to Long.MAX_VALUE, "min" to Long.MIN_VALUE),
+        )
+        AccessValues.of(AccessValues.json(mapOf("big" to BigInteger.valueOf(99L)))).assert()
+            .isEqualTo(mapOf("big" to 99L))
+    }
+
+    @Test
+    fun `a JSON tree and JSON text read access attributes alike or refuse in the same words`() {
+        val values = listOf(
+            "9223372036854775808",
+            "-9223372036854775809",
+            "18446744073709551658",
+            "${Long.MAX_VALUE}",
+            "${Long.MIN_VALUE}",
+            "0.5",
+            "1.0",
+            "1e2",
+            "\"a\"",
+            "true",
+            "null",
+            "{\"a\":1}",
+            "[[1]]",
+            "[]",
+            "[null]",
+            "[\"b\",2,true,2,null]",
+            "[1,9223372036854775808]",
+        )
+        fun outcome(read: () -> Any?) = runCatching(read).fold({ it to null }, { it.javaClass to it.message })
+        values.map { """{"v":$it}""" }.forEach { json ->
+            outcome { AccessValues.of(WowJson.mapper.readTree(json)) }
+                .assert()
+                .describedAs(json)
+                .isEqualTo(outcome { AccessValues.parse(json) })
+        }
     }
 }

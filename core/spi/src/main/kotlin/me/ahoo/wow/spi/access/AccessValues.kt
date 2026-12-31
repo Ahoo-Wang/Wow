@@ -61,7 +61,8 @@ object AccessValues {
 
     /**
      * The attributes [node], a JSON object of them, holds, in this form: an integral number as a `Long`, an array as
-     * its distinct values in order; null when [node] is absent or JSON null.
+     * its distinct values in order; null when [node] is absent or JSON null. An integral number outside the 64-bit
+     * `Long` range is refused with an [IllegalArgumentException] naming the attribute, never quoting the value.
      */
     fun of(node: JsonNode?): Map<String, Any?>? {
         if (node == null || node.isNull || node.isMissingNode) {
@@ -74,8 +75,8 @@ object AccessValues {
     }
 
     /**
-     * [values], attributes a store's driver decoded (a number of any integral class, a collection of values), in
-     * this form.
+     * [values], attributes a store's driver decoded (a number of any integral class up to `Long`, a collection of
+     * values), in this form.
      */
     fun normalized(values: Map<String, *>): Map<String, Any?> {
         val access = LinkedHashMap<String, Any?>(values.size * 2)
@@ -287,10 +288,7 @@ object AccessValues {
         JsonToken.VALUE_STRING -> parser.string
         JsonToken.VALUE_NUMBER_INT ->
             if (parser.numberType == JsonParser.NumberType.BIG_INTEGER) {
-                throw IllegalArgumentException(
-                    "The access attribute $name holds an integer outside 64-bit Long range: " +
-                        "a string, an integer or a boolean is required.",
-                )
+                throw outsideLong(name)
             } else {
                 parser.longValue
             }
@@ -334,7 +332,7 @@ object AccessValues {
 
     private fun scalarOf(name: String, value: JsonNode): Any = when {
         value.isString -> value.asString()
-        value.isIntegralNumber -> value.longValue()
+        value.isIntegralNumber -> if (value.canConvertToLong()) value.longValue() else throw outsideLong(name)
         value.isBoolean -> value.booleanValue()
         else -> throw IllegalArgumentException(
             "The access attribute $name holds a JSON ${value.nodeType}: a string, an integer or a boolean is required.",
@@ -350,6 +348,15 @@ object AccessValues {
                 "required.",
         )
     }
+
+    /**
+     * The refusal of an integer outside 64-bit signed `Long`, shared by tree and text readers without quoting the
+     * value.
+     */
+    private fun outsideLong(name: String): IllegalArgumentException = IllegalArgumentException(
+        "The access attribute $name holds an integer outside 64-bit Long range: " +
+            "a string, an integer or a boolean is required.",
+    )
 
     private fun rank(value: Any): Int = when (value) {
         is Boolean -> 0
