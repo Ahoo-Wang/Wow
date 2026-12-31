@@ -252,7 +252,7 @@ class SubscriptionRuntime internal constructor(
         partitions.forEach(source::requirePartition)
         val root = SupervisorJob()
         val scope = CoroutineScope(context + root + fatals.contextOf(Component.SUBSCRIPTION, shown().display))
-        val run = Running(root, scope, ParkedAtStart(source, ledger, scope), ReadOutages({ shown().display }))
+        val run = Running(root, scope, ParkedAtStart(source, ledger), ReadOutages({ shown().display }))
         var started = false
         try {
             // Before the checkpoints: a crash between the two reads then costs one restart, and hides no loss.

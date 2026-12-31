@@ -48,10 +48,9 @@ import kotlin.time.Duration.Companion.minutes
 import java.util.concurrent.Executor as JavaExecutor
 
 /**
- * Every command execution site in [WaitCoordinator]'s `executions` scope ([CommittedWaitFastPath], [WaitCoordinator]
- * `settle`, [InheritedWaits.call], and [RelayedSends.sendThrough]) records fatal [VirtualMachineError]s on [NodeFatals]
- * whether the waiter is active, timed out, or cancelled, while leaving non-fatal [StackOverflowError] unrecorded
- * (#11135).
+ * Every command execution site in [WaitCoordinator]'s `executions` scope ([WaitCoordinator] `settle`,
+ * [InheritedWaits.call], and [RelayedSends.sendThrough]) records fatal [VirtualMachineError]s on [NodeFatals] whether
+ * the waiter is active, timed out, or cancelled, while leaving non-fatal [StackOverflowError] unrecorded (#11135).
  */
 class WaitFatalsTest : WaitCoordinatorFixtures() {
     private val multiHop = WaitPlan.of(Hop.accepted("shop"), Hop.committed("shop")).within(1.minutes)
@@ -168,7 +167,7 @@ class WaitFatalsTest : WaitCoordinatorFixtures() {
     }
 
     @Test
-    fun `COMMITTED fast path records fatal error when waiter is active, timed out, cancelled, or pre-cancelled`(): Unit =
+    fun `COMMITTED-only wait records fatal error when active, timed out, cancelled, or pre-cancelled`(): Unit =
         runBlocking {
             verifyActiveRouterFatal { it.execute(order, place("o-1", wait = committedOneMin)) }
             verifyTimedOutRouterFatal { it.execute(order, place("o-2", wait = committedOneMin)) }
@@ -322,7 +321,7 @@ class WaitFatalsTest : WaitCoordinatorFixtures() {
         logger.addAppender(appender)
         try {
             verifyCancelledRouterError(
-                { StackOverflowError("fast-so") },
+                { StackOverflowError("committed-so") },
                 { it.execute(order, place("so-1", wait = committedOneMin)) },
                 fatals,
             )
@@ -362,6 +361,7 @@ class WaitFatalsTest : WaitCoordinatorFixtures() {
             fatals.isFatal.assert().isFalse()
             events.assert().isEmpty()
             val warns = appender.list.filter { it.level == Level.WARN }.map { it.formattedMessage }
+            warns.any { "so-1" in it }.assert().describedAs("warns=$warns").isTrue()
             warns.any { "so-2" in it }.assert().describedAs("warns=$warns").isTrue()
             warns.any { "so-3" in it }.assert().describedAs("warns=$warns").isTrue()
         } finally {

@@ -60,7 +60,7 @@ internal class ParkedSkipRun(private val worker: SubscriptionWorker) {
             Result.failure(failure)
         } finally {
             // Settled before the skip answers: an entry taken once it has is handled, never held back as a parked one.
-            worker.queued.dispatch(synchronized(worker) { settleLocked(ref, done) })
+            synchronized(worker) { settleLocked(ref, done) }
         }
         val cancelled = outcome.exceptionOrNull() as? CancellationException
         when {
@@ -131,13 +131,13 @@ internal class ParkedSkipRun(private val worker: SubscriptionWorker) {
 
     /**
      * Called under the monitor: the skip of [ref] came to [done], null when its parking stands. What it did not discard
-     * of the entries held back goes to the lane. Returns what [AggregateLanes.dispatch] takes.
+     * of the entries held back goes to the lane.
      */
-    private fun settleLocked(ref: AggregateRef, done: Done?): Any? {
+    private fun settleLocked(ref: AggregateRef, done: Done?) {
         worker.parking.skipped(ref, done != null, done?.removed)
-        if (done == null) return null
+        if (done == null) return
         worker.parking.discard(ref, done.range)
-        return worker.heldEntries.releaseLocked(ref, done.range?.through)
+        worker.heldEntries.releaseLocked(ref, done.range?.through)
     }
 
     /** A parking ended by a skip: the [range] it discarded, if any, and the entry [removed], as the ledger held it. */

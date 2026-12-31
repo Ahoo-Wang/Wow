@@ -38,7 +38,6 @@ import me.ahoo.wow.spi.snapshot.SnapshotRecord
 import me.ahoo.wow.spi.snapshot.SnapshotSaveOutcome
 import me.ahoo.wow.spi.snapshot.SnapshotStore
 import org.junit.jupiter.api.Test
-import org.junit.jupiter.api.assertThrows
 import kotlin.time.Duration.Companion.seconds
 
 /**
@@ -158,38 +157,7 @@ class LeaderBatchesTest {
         }
 
     @Test
-    fun `ResultSlot wakes without select on pre-completed values, pre-signaled lead, failures, and cancellation`() =
-        runTest {
-            val preEnded = LeaderBatches.ResultSlot<String?>()
-            preEnded.isCompleted.assert().isFalse()
-            preEnded.complete(null).assert().isTrue()
-            preEnded.complete("ignored").assert().isFalse()
-            preEnded.isCompleted.assert().isTrue()
-            preEnded.awaitWake().assert().isFalse()
-            preEnded.getCompleted().assert().isNull()
-
-            val preLead = LeaderBatches.ResultSlot<Int>()
-            preLead.signalLead()
-            preLead.awaitWake().assert().isTrue()
-            preLead.complete(42).assert().isTrue()
-            preLead.getCompleted().assert().isEqualTo(42)
-
-            val failed = LeaderBatches.ResultSlot<Int>()
-            val waiter = async(start = CoroutineStart.UNDISPATCHED) { failed.awaitWake() }
-            failed.completeExceptionally(IllegalStateException("batch-failed")).assert().isTrue()
-            waiter.await().assert().isFalse()
-            assertThrows<IllegalStateException> { failed.getCompleted() }.message.assert().isEqualTo("batch-failed")
-
-            val cancelled = LeaderBatches.ResultSlot<Int>()
-            val parked = async(start = CoroutineStart.UNDISPATCHED) { cancelled.awaitWake() }
-            parked.cancelAndJoin()
-            // After cancellation unregisters the continuation, a subsequent signal still completes cleanly.
-            cancelled.complete(7).assert().isTrue()
-            cancelled.getCompleted().assert().isEqualTo(7)
-        }
-
-    @Test
-    fun `concurrent followers and multi-committer handovers settle every request without select`(): Unit = runBlocking {
+    fun `concurrent followers and multi-committer handovers settle every request`(): Unit = runBlocking {
         val backing = InMemorySnapshotStore()
         val type = AggregateType("shop", "counter")
         val writes = SnapshotWrites(backing, maxBatch = 8, committers = 4, catchUp = 4)

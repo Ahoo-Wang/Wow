@@ -109,7 +109,6 @@ object RawThrowableLogRules {
         "core/runtime/src/main/kotlin/me/ahoo/wow/runtime/timer/TimerRunner.kt" to 2,
         "core/runtime/src/main/kotlin/me/ahoo/wow/runtime/timer/TimersSubscription.kt" to 2,
         "core/runtime/src/main/kotlin/me/ahoo/wow/runtime/wait/AcceptedCommands.kt" to 8,
-        "core/runtime/src/main/kotlin/me/ahoo/wow/runtime/wait/CommittedWaitFastPath.kt" to 1,
         "core/runtime/src/main/kotlin/me/ahoo/wow/runtime/wait/InheritedWaits.kt" to 3,
         "core/runtime/src/main/kotlin/me/ahoo/wow/runtime/wait/LocalExecution.kt" to 6,
         "core/runtime/src/main/kotlin/me/ahoo/wow/runtime/wait/RelayedSends.kt" to 2,

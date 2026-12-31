@@ -14,11 +14,23 @@
 package me.ahoo.wow.runtime.wait
 
 import me.ahoo.wow.api.annotation.InternalWowApi
+import me.ahoo.wow.spi.wait.WaitContext
 import java.util.concurrent.Future
 import java.util.concurrent.ScheduledExecutorService
 import java.util.concurrent.ScheduledThreadPoolExecutor
 import java.util.concurrent.ThreadLocalRandom
 import java.util.concurrent.TimeUnit
+import kotlin.coroutines.AbstractCoroutineContextElement
+import kotlin.coroutines.CoroutineContext
+
+/**
+ * Deadline (epoch millis) after which a command still queued behind a busy aggregate lane or not yet forwarded over
+ * the cluster channel is withdrawn rather than started (#11185), even without a [WaitContext] (and never shortened by
+ * an upstream [WaitContext.deadline], #7787; a command whose lane is free runs per `ExecutorTest`).
+ */
+internal class ExecutionDeadline(val at: Long) : AbstractCoroutineContextElement(Key) {
+    companion object Key : CoroutineContext.Key<ExecutionDeadline>
+}
 
 /**
  * Where a [WaitCoordinator] ends its waits at their deadlines, apart from their waiters: the half of its dependency on

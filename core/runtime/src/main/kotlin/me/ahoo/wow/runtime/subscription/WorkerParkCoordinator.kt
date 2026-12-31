@@ -188,7 +188,6 @@ internal class WorkerParkCoordinator(private val worker: SubscriptionWorker) {
         parkingId: String?,
         leasedUntil: Long?,
     ): RetryOutcome {
-        var dispatchAction: Any? = null
         val result = synchronized(worker) {
             if (worker.abandoned) return RetryOutcome.NOT_HERE
             if (parkingId != null && entry != null && entry.parkingId != parkingId) {
@@ -199,16 +198,13 @@ internal class WorkerParkCoordinator(private val worker: SubscriptionWorker) {
                 if (entry.skipOnly) {
                     return RetryOutcome.PARKED
                 }
-                val (queuedResult, action) =
-                    queueRetryLocked(ref, entry, acceptGaps, parkingId, leasedUntil = leasedUntil)
-                dispatchAction = action
-                queuedResult
+                queueRetryLocked(ref, entry, acceptGaps, parkingId, leasedUntil = leasedUntil)
             }
         }
-        worker.queued.dispatch(dispatchAction)
         return awaitRetryOutcome(result, parkingId)
     }
 
+    /** Called under the monitor: queues a retry of [ref] from [entry], before what its lane holds; its result. */
     private fun queueRetryLocked(
         ref: AggregateRef,
         entry: ParkedAggregate,
@@ -216,10 +212,11 @@ internal class WorkerParkCoordinator(private val worker: SubscriptionWorker) {
         parkingId: String?,
         replay: Boolean = false,
         leasedUntil: Long? = null,
-    ): Pair<CompletableDeferred<RetryOutcome>, Any?> {
+    ): Deferred<RetryOutcome> {
         val item = LaneItem.Retry(entry, CompletableDeferred(), acceptGaps, replay, parkingId, leasedUntil)
         worker.parking.retrying(ref, item.result, worker.source.ordinalOf(entry), entry.parkingId)
-        return item.result to worker.enqueueLocked(ref, item, first = true)
+        worker.enqueue(ref, item, first = true)
+        return item.result
     }
 
     private suspend fun awaitRetryOutcome(result: Deferred<RetryOutcome>, parkingId: String?): RetryOutcome {
@@ -277,13 +274,11 @@ internal class WorkerParkCoordinator(private val worker: SubscriptionWorker) {
             synchronized(worker) { worker.parking.dueAgain(ref) }
             return null
         }
-        val (result, dispatchAction) = synchronized(worker) {
+        return synchronized(worker) {
             // Retried or skipped meanwhile, as an operator asked, it is not replayed.
             if (worker.abandoned || worker.parking.heldOf(ref)?.state !== held.state) return null
             queueRetryLocked(ref, held.entry, acceptGaps = false, parkingId = held.entry.parkingId, replay = true)
         }
-        worker.queued.dispatch(dispatchAction)
-        return result
     }
 
     /**
@@ -365,13 +360,11 @@ internal class WorkerParkCoordinator(private val worker: SubscriptionWorker) {
      * [skipped], null for none ([putBack]).
      */
     private fun clear(holder: ParkStates.Held, skipped: SkippedRange?) {
-        var dispatchAction: Any? = null
         synchronized(worker) {
             if (!worker.parking.cleared(holder)) return
             worker.parking.discard(holder.ref, skipped)
-            dispatchAction = worker.heldEntries.releaseLocked(holder.ref, skipped?.through)
+            worker.heldEntries.releaseLocked(holder.ref, skipped?.through)
         }
-        worker.queued.dispatch(dispatchAction)
         val why = if (skipped != null) {
             "a skip took it, whose answer did not come here. It is not replayed"
         } else {
@@ -386,17 +379,15 @@ internal class WorkerParkCoordinator(private val worker: SubscriptionWorker) {
 
     /** Ends [ref]'s parking without handling what it held back ([ParkedSkipRun]). */
     suspend fun skip(ref: AggregateRef, parkingId: String? = null): Boolean {
-        var dispatchAction: Any? = null
         val result = synchronized(worker) {
             if (worker.abandoned) return false
             if (!worker.parking.skipping(ref)) {
                 return false
             }
             val item = LaneItem.Skip(CompletableDeferred(), parkingId)
-            dispatchAction = worker.enqueueLocked(ref, item, first = true)
+            worker.enqueue(ref, item, first = true)
             item.result
         }
-        worker.queued.dispatch(dispatchAction)
         return result.await()
     }
 

@@ -58,25 +58,23 @@ internal class HeldEntries(private val worker: SubscriptionWorker) {
     /**
      * Called under the monitor, as it stops holding [ref] back though nothing handled what waits: it goes to the
      * aggregate's lane, in the partition's order with what is queued there. What a skip discarded, taken through the
-     * sequence [skipped], completes instead (null for none). Returns what [AggregateLanes.dispatch] takes.
+     * sequence [skipped], completes instead (null for none).
      */
-    fun releaseLocked(ref: AggregateRef, skipped: Long?): Any? {
+    fun releaseLocked(ref: AggregateRef, skipped: Long?) {
         val waited = waiting.remove(ref).orEmpty()
-        if (worker.abandoned) return null
+        if (worker.abandoned) return
         skipped?.let { through -> waited.forEach { if (it.slot.sequence <= through) completeLocked(it) } }
-        // Only the first opens the lane, if it has none.
-        return waited.filterNot { it.slot.done }.sortedBy { it.slot.sequence }.mapNotNull {
+        waited.filterNot { it.slot.done }.sortedBy { it.slot.sequence }.forEach {
             queueLocked(ref, LaneItem.Live(it.entry, it.slot, it.gap))
-        }.firstOrNull()
+        }
     }
 
     /** Called under the monitor: queues [item] in [ref]'s lane before the first live entry that comes after it. */
-    private fun queueLocked(ref: AggregateRef, item: LaneItem.Live): Any? {
-        val queued = worker.queued.itemsLocked(ref) ?: return worker.enqueueLocked(ref, item, first = false)
+    private fun queueLocked(ref: AggregateRef, item: LaneItem.Live) {
+        val queued = worker.queued.itemsLocked(ref) ?: return worker.enqueue(ref, item, first = false)
         val later = queued.indexOfFirst { it is LaneItem.Live && it.slot.sequence > item.slot.sequence }
         queued.add(if (later < 0) queued.size else later, item)
         worker.holds.queued(ref)
-        return null
     }
 
     /** Tells the ledger of [entries], what waits for [ref], and completes them. Returns whether others wait by then. */

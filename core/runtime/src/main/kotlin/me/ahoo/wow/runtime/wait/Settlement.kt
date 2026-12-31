@@ -13,15 +13,22 @@
 
 package me.ahoo.wow.runtime.wait
 
+import io.github.oshai.kotlinlogging.KotlinLogging
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.api.decide.Command
 import me.ahoo.wow.api.decide.Rejection
 import me.ahoo.wow.api.result.CommandResult
 import me.ahoo.wow.api.result.FunctionInfo
+import me.ahoo.wow.api.result.Hop
+import me.ahoo.wow.api.result.Stage
+import me.ahoo.wow.kernel.AggregateModel
 import me.ahoo.wow.kernel.CommandOutcome
 import me.ahoo.wow.kernel.isSettlingRejection
 import me.ahoo.wow.runtime.CommandBusyException
+import me.ahoo.wow.spi.observation.ObservedEvent
+import me.ahoo.wow.spi.observation.Observer
 import me.ahoo.wow.spi.wait.WaitContext
+import java.time.Clock
 
 /**
  * Writes the commands admitted on a node to a command topic instead of executing them there: the topic router's
@@ -95,3 +102,68 @@ internal fun Settlement.busyOf(command: Command<*>): CommandBusyException? =
     committed.error?.takeIf { committed.status == CommandResult.Status.FAILED && it.code == ResultCodes.BUSY }?.let {
         CommandBusyException(command.ref, command.id, it.message)
     }
+
+/**
+ * The message of a wait that timed out at [hop]: the command's outcome is known once it reached COMMITTED, however
+ * the wait learned it (its own settlement, or a signal of the node that ran it); before, it is not.
+ */
+internal fun waitTimedOutMessage(hop: Hop): String = if (hop.stage >= Stage.COMMITTED) {
+    "The wait timed out after reaching $hop."
+} else {
+    "The wait timed out at $hop, before the command's outcome was known."
+}
+
+/**
+ * Hands [settlement] to this wait at [now]: the hops reached at once, then its commit; the deadline's end if withdrawn.
+ */
+internal fun Waiting.offer(settlement: Settlement, now: Long) {
+    if (isWithdrawn(settlement)) {
+        // Withdrawn because the deadline passed: the wait ends as the deadline ends it,
+        // whichever of the lane's timer and the deadline thread fired first.
+        expire(now, ::waitTimedOutMessage)
+        return
+    }
+    // The later hops it reached at once first: a duplicate's commit then ends the wait (WaitState). As one, so the
+    // hop that the commit lets apply is not held for its grace in between.
+    if (settlement.reached.isEmpty()) {
+        offer(settlement.committed)
+    } else {
+        offerAll(settlement.reached + settlement.committed)
+    }
+}
+
+/**
+ * Whether [settlement] is a command withdrawn because its wait's deadline passed before it ran or before it was
+ * forwarded: FAILED with [ResultCodes.WAIT_TIMEOUT] at COMMITTED, nothing committed.
+ */
+internal fun isWithdrawn(settlement: Settlement): Boolean =
+    settlement.committed.status == CommandResult.Status.FAILED &&
+        settlement.committed.error?.code == ResultCodes.WAIT_TIMEOUT
+
+/**
+ * The settlement of [command] whose wait's deadline passed before its execution was handed off: FAILED with
+ * [ResultCodes.WAIT_TIMEOUT] at COMMITTED, nothing committed, as that of a command withdrawn from its lane's queue.
+ */
+internal fun notStartedSettlement(
+    model: AggregateModel<*>,
+    command: Command<*>,
+    clock: Clock,
+    observer: Observer,
+): Settlement {
+    waitLogger.debug {
+        "Command ${command.id} on ${command.ref} was not started: its wait ended before its execution was " +
+            "handed off. It is withdrawn."
+    }
+    observer.observed(ObservedEvent.Refused(command.ref.type, ResultCodes.WAIT_TIMEOUT))
+    val function = commandFunction(model, command)
+    val hop = Hop.committed(command.ref.type.context)
+    return Settlement(
+        reachedResult(command, function, hop, clock.millis()).failed(
+            ResultCodes.WAIT_TIMEOUT,
+            "The wait timed out before command ${command.id} on ${command.ref} started; it was withdrawn, not " +
+                "executed.",
+        ),
+    )
+}
+
+private val waitLogger = KotlinLogging.logger(WaitCoordinator::class.java.name)

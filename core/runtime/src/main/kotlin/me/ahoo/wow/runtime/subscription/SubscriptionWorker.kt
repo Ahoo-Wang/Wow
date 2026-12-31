@@ -375,7 +375,6 @@ internal class SubscriptionWorker(
 
     @Suppress("CyclomaticComplexMethod")
     private fun admitOrSkip(entry: SourcedEntry, takes: Boolean, waitsHere: Boolean, fastSkipOnly: Boolean): Boolean {
-        var dispatchAction: Any? = null
         var signalParked = false
         var shouldSignal = false
         synchronized(this) {
@@ -409,7 +408,7 @@ internal class SubscriptionWorker(
                 when {
                     held -> heldEntries.addLocked(LaneItem.Live(entry, slot))
                     skipped -> completeLocked(slot)
-                    else -> dispatchAction = enqueueLocked(entry.stream.ref, LaneItem.Live(entry, slot, gap), false)
+                    else -> enqueue(entry.stream.ref, LaneItem.Live(entry, slot, gap), first = false)
                 }
                 skipped && !copy
             }
@@ -419,7 +418,6 @@ internal class SubscriptionWorker(
             }
         }
         if (shouldSignal) lanes.launch { hops.signal(entry, Result.success(HandledEntry.NOTHING), signalParked) }
-        queued.dispatch(dispatchAction)
         return true
     }
 
@@ -445,11 +443,10 @@ internal class SubscriptionWorker(
     internal fun parkedInLaneLocked(entry: SourcedEntry): Boolean =
         parking.holdsInLane(entry.stream.ref, source.ordinalOf(entry))
 
-    /** Called under the monitor: queues [item] and returns the dispatch action to run after releasing the monitor. */
-    internal fun enqueueLocked(ref: AggregateRef, item: LaneItem, first: Boolean): Any? {
-        val action = queued.enqueueLocked(ref, item, first)
+    /** Called under the monitor: queues [item] in [ref]'s lane, [first] or last. */
+    internal fun enqueue(ref: AggregateRef, item: LaneItem, first: Boolean) {
+        queued.enqueue(ref, item, first)
         holds.queued(ref)
-        return action
     }
 
     /** Called under the monitor: rejects an entry whose broker leader epoch regressed below `readCursor.leaderEpoch`. */

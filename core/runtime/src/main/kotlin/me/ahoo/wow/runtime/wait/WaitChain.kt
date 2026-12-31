@@ -29,9 +29,6 @@ internal sealed interface CheckedPlan
  * names its context, a null one being the type's context.
  */
 internal class WaitChain private constructor(val hops: List<Hop>) : CheckedPlan {
-    /** Whether this chain waits for COMMITTED alone, so no subscription ever signals it. */
-    val isCommittedOnly: Boolean get() = hops.size == 1 && hops[0].stage == Stage.COMMITTED
-
     /** A plan that is not a chain the runtime can follow, and why. */
     class Invalid(val reason: String) : CheckedPlan
 

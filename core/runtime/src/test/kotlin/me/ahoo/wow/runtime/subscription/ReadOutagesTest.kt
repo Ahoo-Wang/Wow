@@ -431,7 +431,7 @@ class ReadOutagesTest {
         val run = Running(
             root,
             kotlinx.coroutines.CoroutineScope(StandardTestDispatcher(testScheduler) + root),
-            ParkedAtStart(LogSource(InMemoryEventLog(1)), InMemoryFailureLedger(), this),
+            ParkedAtStart(LogSource(InMemoryEventLog(1)), InMemoryFailureLedger()),
             outages,
         )
         val flush = CheckpointFlush(

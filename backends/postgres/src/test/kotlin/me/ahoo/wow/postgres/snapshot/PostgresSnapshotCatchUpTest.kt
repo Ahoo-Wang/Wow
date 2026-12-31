@@ -15,12 +15,14 @@ package me.ahoo.wow.postgres.snapshot
 
 import io.mockk.mockk
 import me.ahoo.test.asserts.assert
+import me.ahoo.wow.postgres.PostgresTimeouts
 import org.junit.jupiter.api.Test
 import javax.sql.DataSource
 
 /**
  * [PostgresSnapshotStore.catchUpWritesInFlight]: a quarter of the pool, capped at 8, never below the steady count (2),
- * and staying at 2 when the pool size is unknown so a small pool is not starved.
+ * and staying at 2 when the pool size is unknown so a small pool is not starved. The pool's size is read through
+ * [PostgresTimeouts.timed] wrappers.
  */
 class PostgresSnapshotCatchUpTest {
     @Test
@@ -65,6 +67,14 @@ class PostgresSnapshotCatchUpTest {
         PostgresSnapshotStore.catchUpOf(10, 10).assert().isEqualTo(10)
         PostgresSnapshotStore.catchUpOf(32, 10).assert().isEqualTo(10)
         PostgresSnapshotStore.catchUpOf(100, 10).assert().isEqualTo(10)
+    }
+
+    @Test
+    fun `timed data source wrappers should still expose the pool size to the snapshot store`() {
+        val timed = PostgresTimeouts.timed(PooledDataSource(32))
+        val nested = PostgresTimeouts.timed(timed, PostgresTimeouts.DDL)
+        PostgresSnapshotStore(timed, "shop").catchUpWritesInFlight.assert().isEqualTo(8)
+        PostgresSnapshotStore(nested, "shop").catchUpWritesInFlight.assert().isEqualTo(8)
     }
 
     /** A DataSource exposing HikariCP's `getMaximumPoolSize()` without opening connections. */

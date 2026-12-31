@@ -13,14 +13,12 @@
 
 package me.ahoo.wow.runtime.subscription
 
-import kotlinx.coroutines.CancellableContinuation
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
-import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.selects.select
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.yield
-import java.util.concurrent.atomic.AtomicReferenceFieldUpdater
-import kotlin.coroutines.resume
 import kotlin.time.ComparableTimeMark
 import kotlin.time.Duration
 import kotlin.time.TimeSource
@@ -110,6 +108,7 @@ internal abstract class LeaderBatches<R, W : LeaderBatches.Request<R>>(
     protected open fun refusal(request: W): Throwable? = null
 
     /** Writes [request] with the requests waiting with it; its result. A refused request fails at once. */
+    @OptIn(ExperimentalCoroutinesApi::class) // getCompleted: ended by then, and await may throw a copy of a failure.
     protected suspend fun submit(request: W): R {
         val leads = synchronized(this) {
             refusal(request)?.let {
@@ -148,7 +147,11 @@ internal abstract class LeaderBatches<R, W : LeaderBatches.Request<R>>(
 
     /** Waits until [request] is ended, false, or handed the lead, true. */
     private suspend fun awaitLead(request: W): Boolean = try {
-        request.result.awaitWake()
+        select<Boolean> {
+            // Joined, not awaited: a failed result is [submit]'s to throw.
+            request.result.onJoin { false }
+            request.lead.onAwait { true }
+        }
     } catch (cancelled: CancellationException) {
         synchronized(this) {
             request.withdrawn = true
@@ -323,7 +326,7 @@ internal abstract class LeaderBatches<R, W : LeaderBatches.Request<R>>(
         leaders++
         next.leads = true
         gathering = true
-        next.result.signalLead()
+        next.lead.complete(Unit)
     }
 
     /**
@@ -341,82 +344,16 @@ internal abstract class LeaderBatches<R, W : LeaderBatches.Request<R>>(
         } else {
             next.leads = true
             gathering = true
-            next.result.signalLead()
-        }
-    }
-
-    /**
-     * Single-consumer result and wake slot for a [Request], replacing two [CompletableDeferred]s and `select{}` with
-     * one volatile outcome and one atomic wake slot.
-     */
-    class ResultSlot<R> internal constructor() {
-        @Volatile
-        private var outcome: Any? = PENDING
-
-        @Volatile
-        private var wakeState: Any? = null
-
-        val isCompleted: Boolean get() = outcome !== PENDING
-
-        fun complete(value: R): Boolean = finish(value)
-
-        fun completeExceptionally(exception: Throwable): Boolean = finish(Failed(exception))
-
-        private fun finish(value: Any?): Boolean {
-            if (!OUTCOME.compareAndSet(this, PENDING, value)) {
-                return false
-            }
-            signal(ENDED)
-            return true
-        }
-
-        internal fun signalLead() {
-            signal(LEAD)
-        }
-
-        private fun signal(terminal: Any) {
-            val previous = WAKE_STATE.getAndSet(this, terminal)
-            if (previous is CancellableContinuation<*>) {
-                @Suppress("UNCHECKED_CAST")
-                (previous as CancellableContinuation<Boolean>).resume(terminal === LEAD)
-            }
-        }
-
-        /** Waits until this slot is handed the lead (true) or completed (false). */
-        internal suspend fun awaitWake(): Boolean = suspendCancellableCoroutine { cont ->
-            if (WAKE_STATE.compareAndSet(this, null, cont)) {
-                cont.invokeOnCancellation { WAKE_STATE.compareAndSet(this, cont, null) }
-            } else {
-                cont.resume(wakeState === LEAD)
-            }
-        }
-
-        /** Returns the completed outcome (re-throwing a failure). Called only once [isCompleted] is true. */
-        @Suppress("UNCHECKED_CAST")
-        internal fun getCompleted(): R {
-            val value = outcome
-            if (value is Failed) {
-                throw value.cause
-            }
-            return value as R
-        }
-
-        private class Failed(val cause: Throwable)
-
-        private companion object {
-            val PENDING = Any()
-            val LEAD = Any()
-            val ENDED = Any()
-            val OUTCOME: AtomicReferenceFieldUpdater<ResultSlot<*>, Any> =
-                AtomicReferenceFieldUpdater.newUpdater(ResultSlot::class.java, Any::class.java, "outcome")
-            val WAKE_STATE: AtomicReferenceFieldUpdater<ResultSlot<*>, Any> =
-                AtomicReferenceFieldUpdater.newUpdater(ResultSlot::class.java, Any::class.java, "wakeState")
+            next.lead.complete(Unit)
         }
     }
 
     /** A lane's request: its [result], once its batch was written. */
     abstract class Request<R> {
-        val result: ResultSlot<R> = ResultSlot()
+        val result = CompletableDeferred<R>()
+
+        /** Completed when this request, waiting, is handed the lead. */
+        internal val lead = CompletableDeferred<Unit>()
 
         /** What this request counts toward a batch's [maxBatch]. */
         open val size: Int get() = 1

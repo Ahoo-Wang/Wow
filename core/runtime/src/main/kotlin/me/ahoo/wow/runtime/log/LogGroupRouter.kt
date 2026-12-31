@@ -24,7 +24,6 @@ import me.ahoo.wow.spi.StorageUnavailableException
 import me.ahoo.wow.spi.access.AccessWalks
 import me.ahoo.wow.spi.log.AggregateTail
 import me.ahoo.wow.spi.log.Append
-import me.ahoo.wow.spi.log.AppendConcurrency
 import me.ahoo.wow.spi.log.AppendOutcome
 import me.ahoo.wow.spi.log.CreationClaim
 import me.ahoo.wow.spi.log.EventLog
@@ -52,8 +51,7 @@ import me.ahoo.wow.spi.log.notAppendedAfter
 internal class LogGroupRouter(
     private val default: EventLog,
     private val groups: Map<AggregateType, EventLog>
-) : EventLog,
-    AppendConcurrency {
+) : EventLog {
     init {
         groups.values.forEach {
             require(it.partitions == default.partitions) {
@@ -67,11 +65,6 @@ internal class LogGroupRouter(
     /** Each group's share of a call goes to that group's log: across partitions when every group's log takes them. */
     override val appendsAcrossPartitions: Boolean
         get() = default.appendsAcrossPartitions && groups.values.all { it.appendsAcrossPartitions }
-
-    /** Bounded by the smallest group ceiling so burst appends never exceed any log group's pool budget. */
-    override val catchUpAppendsInFlight: Int
-        get() = (listOf(default) + groups.values)
-            .minOf { (it as? AppendConcurrency)?.catchUpAppendsInFlight ?: 0 }
 
     override val accessWalks: AccessWalks?
         get() = throw UnsupportedOperationException(

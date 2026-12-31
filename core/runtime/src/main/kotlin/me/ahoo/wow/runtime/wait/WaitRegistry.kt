@@ -76,69 +76,7 @@ class WaitRegistry {
      */
     @InternalWowApi
     fun signalAll(signals: List<WaitSignal>) {
-        when (signals.size) {
-            0 -> return
-            1 -> {
-                val single = signals[0]
-                waits[single.waitId]?.offer(single.result)
-                return
-            }
-            2 -> {
-                val first = signals[0]
-                val second = signals[1]
-                if (first.waitId == second.waitId) {
-                    waits[first.waitId]?.offerPair(first.result, second.result)
-                } else {
-                    waits[first.waitId]?.offer(first.result)
-                    waits[second.waitId]?.offer(second.result)
-                }
-                return
-            }
-        }
-        val grouped = LinkedHashMap<String, Any>(signals.size)
-        for (signal in signals) {
-            val id = signal.waitId
-            when (val existing = grouped[id]) {
-                null -> grouped[id] = signal.result
-                is CommandResult -> grouped[id] = ArrayList<CommandResult>(2).apply {
-                    add(existing)
-                    add(signal.result)
-                }
-                is MutableList<*> -> {
-                    @Suppress("UNCHECKED_CAST")
-                    (existing as MutableList<CommandResult>).add(signal.result)
-                }
-            }
-        }
-        for ((waitId, entry) in grouped) {
-            val waiting = waits[waitId] ?: continue
-            if (entry is CommandResult) {
-                waiting.offer(entry)
-            } else {
-                @Suppress("UNCHECKED_CAST")
-                waiting.offerAll(entry as List<CommandResult>)
-            }
-        }
-    }
-
-    /**
-     * Reserves a slot against [max] for a local COMMITTED-only wait that receives no asynchronous subscription signals,
-     * avoiding map entry and [Waiting] channel allocation while enforcing [WaitOptions.maxRegistered] and [size].
-     */
-    internal fun tryReserve(max: Int): Boolean {
-        var count = registered.get()
-        while (count < max) {
-            if (registered.compareAndSet(count, count + 1)) {
-                return true
-            }
-            count = registered.get()
-        }
-        return false
-    }
-
-    /** Releases a slot reserved by [tryReserve]. */
-    internal fun releaseReservation() {
-        registered.decrementAndGet()
+        signals.groupBy { it.waitId }.forEach { (waitId, own) -> waits[waitId]?.offerAll(own.map { it.result }) }
     }
 
     /**
@@ -223,14 +161,6 @@ internal class Waiting(private val waitId: String, private val state: WaitState,
     private var closed = false
 
     fun offer(result: CommandResult): Boolean = synchronized(this) { publish(state.offer(result)).also { hold() } }
-
-    fun offerPair(first: CommandResult, second: CommandResult) {
-        synchronized(this) {
-            publish(state.offer(first))
-            publish(state.offer(second))
-            hold()
-        }
-    }
 
     /**
      * Offers [results] in their order, as one: a settlement's hops reached at once and its commit, or the signals sent

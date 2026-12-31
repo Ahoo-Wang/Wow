@@ -552,6 +552,61 @@ class PartitionAppendQueueTest {
     }
 
     @Test
+    fun `close while groups wait for a committer commits them all`(): Unit = runBlocking {
+        val log = GatedLog(InMemoryEventLog(PARTITIONS), acrossPartitions = true)
+        val queue = PartitionAppendQueue(log, AppendQueueOptions(maxBatch = 1, mergeMax = 2, shareFloor = 0))
+        val held = enqueued { queue.append(stream(refIn(0), 1)) }
+        withTimeout(5.seconds) { log.entered.await() }
+        val waiting = (1 until PARTITIONS).map { partition ->
+            enqueued { queue.append(stream(refIn(partition), 1)) }
+        }
+        val closing = enqueued { queue.close() }
+        log.release.complete(Unit)
+        withTimeout(5.seconds) { closing.await() }
+        (listOf(held) + waiting).awaitAll().forEach {
+            it.assert().isInstanceOf(AppendOutcome.Committed::class.java)
+        }
+        queue.handedStreams.assert().isZero()
+    }
+
+    @Test
+    fun `single append fast path should handle cancellation and unwritable outcomes`(): Unit = runBlocking {
+        val cause = IllegalStateException("table missing")
+        val log = object : EventLog by InMemoryEventLog(PARTITIONS) {
+            override val appendsAcrossPartitions: Boolean = true
+            val entered = CompletableDeferred<Unit>()
+            val gate = CompletableDeferred<Unit>()
+
+            override suspend fun appendAll(streams: List<Append>): List<AppendOutcome> {
+                if (streams.any { it.stream.ref.id == "unwritable" }) {
+                    return streams.map { AppendOutcome.Unwritable.of(cause) }
+                }
+                entered.complete(Unit)
+                gate.await()
+                return streams.map { AppendOutcome.Committed.of(LogPosition(0, 1)) }
+            }
+        }
+        val queue = PartitionAppendQueue(log, AppendQueueOptions(maxBatch = 1, mergers = 1, mergeMax = 4))
+        try {
+            val refused = queue.append(stream(type.ref("tenant", "unwritable"), 1)) as AppendOutcome.Unwritable
+            refused.cause.assert().isSameAs(cause)
+
+            val first = async(Dispatchers.Default) { queue.append(stream(refIn(0), 1)) }
+            withTimeout(5.seconds) { log.entered.await() }
+            val cancelled = async(Dispatchers.Default) { queue.append(stream(refIn(0, from = 3_000), 1)) }
+            eventually(5.seconds) { queue.queued == 1 }
+            cancelled.cancel()
+            assertThrows<CancellationException> { cancelled.await() }
+
+            log.gate.complete(Unit)
+            first.await().assert().isInstanceOf(AppendOutcome.Committed::class.java)
+        } finally {
+            log.gate.complete(Unit)
+            queue.close()
+        }
+    }
+
+    @Test
     fun `groups merge exactly when the log takes several partitions a call`(): Unit = runBlocking {
         val across = RecordingLog(InMemoryEventLog(PARTITIONS), appendsAcrossPartitions = true)
         PartitionAppendQueue(across, AppendQueueOptions()).apply { merging.assert().isTrue() }.close()

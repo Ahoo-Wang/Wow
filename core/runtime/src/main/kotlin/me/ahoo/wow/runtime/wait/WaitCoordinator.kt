@@ -149,20 +149,6 @@ class WaitCoordinator(
     private val inherited =
         InheritedWaits(router, local, signals, directory, deadlines, options, clock, observer, executions)
 
-    /** Fast path for local COMMITTED-only waits and detached ACCEPTED executions. */
-    private val committedFastPath = CommittedWaitFastPath(
-        registry,
-        router,
-        options,
-        clock,
-        observer,
-        deadlines,
-        executions,
-        origin,
-        ::executeHere,
-        accepted,
-    )
-
     /** Wakes sleeping detached retries and ledger waits during node shutdown. */
     internal fun stopDetached() = accepted.stop()
 
@@ -197,19 +183,8 @@ class WaitCoordinator(
      * for that.
      */
     suspend fun execute(model: AggregateModel<*>, command: Command<*>): CommandResult = withContext(executionContext) {
-        val relay = topicRouter?.takeIf { it.routes(command.ref.type) }?.relayOf(model)
-        val function = commandFunction(model, command)
-        if (relay == null) {
-            val checked = checkPlan(command)
-            if (checked is WaitChain && checked.isCommittedOnly) {
-                return@withContext committedFastPath.runCommittedOnly(model, command, function, checked)
-            }
-            var last: CommandResult? = null
-            runChecked(model, command, function, null, null, checked) { last = it }
-            return@withContext checkNotNull(last) { "The wait of ${command.id} ended without a result." }
-        }
         var last: CommandResult? = null
-        run(model, command, function, relay, null) { last = it }
+        run(model, command, null) { last = it }
         checkNotNull(last) { "The wait of ${command.id} ended without a result." }
     }
 
@@ -321,17 +296,7 @@ class WaitCoordinator(
         relay: CommandRelay?,
         streamed: StreamedWait?,
         results: suspend (CommandResult) -> Unit,
-    ) {
-        val checked = checkPlan(command)
-        if (isDirectCommitted(relay, streamed, checked)) {
-            results(committedFastPath.runCommittedOnly(checkNotNull(model), command, function, checked as WaitChain))
-            return
-        }
-        runChecked(model, command, function, relay, streamed, checked, results = results)
-    }
-
-    private fun isDirectCommitted(relay: CommandRelay?, streamed: StreamedWait?, checked: CheckedPlan): Boolean =
-        relay == null && streamed == null && checked is WaitChain && checked.isCommittedOnly
+    ) = runChecked(model, command, function, relay, streamed, checkPlan(command), results = results)
 
     @Suppress("LongMethod") // One wait from admission to its end, the command topic's branch included.
     private suspend fun runChecked(
@@ -457,13 +422,17 @@ class WaitCoordinator(
         val topic = topicRouter?.takeIf { it.routes(command.ref.type) }
         if (topic == null) {
             // In the admission's trace, which the detached execution continues.
-            committedFastPath.launchDetached(model, command, scope, currentCoroutineContext().traceContext)
+            scope.launch(currentCoroutineContext().traceContext) { runDetached(model, command) }
             return reachedResult(command, function, hop, clock.millis())
         }
         val deadline = clock.millis() + minOf(command.wait.timeout, options.maxTimeout).inWholeMilliseconds
         return relayed.sendThrough(topic.relayOf(model), command, function, null, deadline)
             ?: reachedResult(command, function, hop, clock.millis())
     }
+
+    /** Executes [command], answered at ACCEPTED, with no wait, retried and parked as [accepted] says (#10414). */
+    private suspend fun runDetached(model: AggregateModel<*>, command: Command<*>) =
+        accepted.run(model, command) { router.route(model, command, null) { executeHere(model, command, null) } }
 
     /** As [settle], for an event stream, its settlement handed to [waiting]: an execution that throws ends it ([StreamedWait]), a fatal one fails it. */
     @Suppress("TooGenericExceptionCaught") // Whatever the execution threw, a streamed wait ends with a result.
@@ -523,8 +492,8 @@ class WaitCoordinator(
     /**
      * Routes and executes [command], or settles it as [known]; logs its outcome when its waiter has gone ([taken]
      * already set). The hand-off to [executions] is a suspension: past the wait's deadline the command is not started,
-     * but withdrawn ([notStarted]), as one still waiting in its lane at the deadline is; a [known] one has nothing to
-     * start, nor to withdraw.
+     * but withdrawn ([notStartedSettlement]), as one still waiting in its lane at the deadline is; a [known] one has
+     * nothing to start, nor to withdraw.
      */
     @Suppress("TooGenericExceptionCaught") // What the execution throws is the waiter's, or logged once it has gone.
     private suspend fun routeReporting(
@@ -538,7 +507,7 @@ class WaitCoordinator(
             if (known != null) {
                 local.settled(command, known.function, wait, known.outcome)
             } else if (wait.deadline <= clock.millis()) {
-                committedFastPath.notStarted(model, command)
+                notStartedSettlement(model, command, clock, observer)
             } else {
                 router.route(model, command, wait) { executeHere(model, command, wait) }
             }

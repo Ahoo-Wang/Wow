@@ -46,7 +46,6 @@ object SwallowerRules {
     val SILENT_LOOPS: Map<Pair<String, String>, String> = mapOf(
         ("$RUNTIME/health/NodeHealth.kt" to "dispatcher tick") to "marks a time, which the liveness reads",
         ("$RUNTIME/health/NodeHealth.kt" to "drivers tick") to "marks a time, which the liveness reads",
-        ("$RUNTIME/log/PartitionAppendQueue.kt" to "append burst merger") to "a failed append is its caller's",
         ("$RUNTIME/log/PartitionAppendQueue.kt" to "append lane \$partition") to "a failed append is its caller's",
         ("$RUNTIME/log/PartitionAppendQueue.kt" to "append merger") to "a failed append is its caller's",
         ("$RUNTIME/node/NodeLifecycle.kt" to "decisions' watch") to

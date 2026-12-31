@@ -24,7 +24,6 @@ import me.ahoo.wow.spi.observation.ObservedEvent
 import me.ahoo.wow.spi.observation.Observer
 import me.ahoo.wow.spi.subscription.CheckpointGroup
 import java.time.Clock
-import java.util.concurrent.atomic.AtomicLong
 
 /**
  * How many handlings one subscription runs at once on one side (live entries or parked retries, [PartitionThrottles])
@@ -48,15 +47,9 @@ internal class PartitionThrottle(
     private val observer: Observer = Observer.NONE,
     private val scope: String = "",
 ) {
-    /** Guarded by the monitor for writes; volatile so [succeeded] fast-paths without locking. */
-    @Volatile
+    /** Guarded by the monitor, as is everything below. */
     private var limit = max
-
-    /**
-     * Packs `(fastLimit: Int, running: Int)` into one atomic word: `fastLimit` equals [limit] while [waiting] is empty
-     * and [SLOW_PATH] while waiters exist, so uncontended [acquire] and [release] complete with one CAS and no monitor.
-     */
-    private val counters = AtomicLong(pack(max, 0))
+    private var running = 0
     private var since: Long? = null
     private val waiting = ArrayDeque<CompletableDeferred<Unit>>()
 
@@ -66,16 +59,14 @@ internal class PartitionThrottle(
             since?.let { ThrottledPartition(group, subscription, partition, limit, it) }
         }
 
-    /** Non-suspending lock-free fast path: acquires a slot when room is available and no waiter is queued. */
-    fun tryAcquireFast(): Boolean {
-        var current = counters.get()
-        while (unpackRunning(current) < unpackLimit(current)) {
-            if (counters.compareAndSet(current, pack(unpackLimit(current), unpackRunning(current) + 1))) {
-                return true
-            }
-            current = counters.get()
+    /** Takes room under the limit without waiting, true, when there is some and no attempt waits for it. */
+    fun tryAcquireFast(): Boolean = synchronized(this) {
+        if (running < limit && waiting.isEmpty()) {
+            running++
+            true
+        } else {
+            false
         }
-        return false
     }
 
     /**
@@ -83,24 +74,9 @@ internal class PartitionThrottle(
      * taking nothing: the attempt is given up.
      */
     suspend fun acquire(stop: Deferred<Unit>): Boolean {
-        if (tryAcquireFast()) {
-            return true
-        }
         val turn = synchronized(this) {
-            var current = counters.get()
-            var markedSlow = false
-            while (!markedSlow) {
-                val running = unpackRunning(current)
-                if (waiting.isEmpty() && running < limit) {
-                    if (counters.compareAndSet(current, pack(limit, running + 1))) {
-                        return true
-                    }
-                } else {
-                    markedSlow = counters.compareAndSet(current, pack(SLOW_PATH, running))
-                }
-                if (!markedSlow) {
-                    current = counters.get()
-                }
+            if (tryAcquireFast()) {
+                return true
             }
             CompletableDeferred<Unit>().also { waiting.addLast(it) }
         }
@@ -121,31 +97,16 @@ internal class PartitionThrottle(
 
     /** Leaves the wait for [turn]: the room handed over as it left is passed on. */
     private fun leave(turn: CompletableDeferred<Unit>) {
-        val granted = synchronized(this) {
-            val removed = waiting.remove(turn)
-            if (removed && waiting.isEmpty()) {
-                updateFastLimitLocked(limit)
-            }
-            !removed
-        }
+        val granted = synchronized(this) { !waiting.remove(turn) }
         if (granted) {
             release()
         }
     }
 
     /** Gives back the room [acquire] took, to the longest waiter while there is room under the limit. */
-    fun release() {
-        var current = counters.get()
-        while (unpackLimit(current) != SLOW_PATH) {
-            if (counters.compareAndSet(current, pack(unpackLimit(current), unpackRunning(current) - 1))) {
-                return
-            }
-            current = counters.get()
-        }
-        synchronized(this) {
-            adjustRunningLocked(-1, if (waiting.isEmpty()) limit else SLOW_PATH)
-            grantLocked()
-        }
+    fun release() = synchronized(this) {
+        running--
+        grant()
     }
 
     /** [ref]'s downstream pushed back: the limit halves, down to the minimum. */
@@ -153,14 +114,10 @@ internal class PartitionThrottle(
         // The limit it entered at, taken under the monitor: a success on another handling may lift the throttle before
         // the line is written, and the state read then is gone.
         val entered = synchronized(this) {
-            val nextLimit = (limit / 2).coerceAtLeast(options.minConcurrency.coerceAtMost(max))
-            limit = nextLimit
-            if (waiting.isEmpty()) {
-                updateFastLimitLocked(nextLimit)
-            }
-            if (since == null && nextLimit < max) {
+            limit = (limit / 2).coerceAtLeast(options.minConcurrency.coerceAtMost(max))
+            if (since == null && limit < max) {
                 since = clock.millis()
-                nextLimit
+                limit
             } else {
                 null
             }
@@ -177,18 +134,14 @@ internal class PartitionThrottle(
 
     /** An attempt succeeded: the limit rises by half again, back to the in-flight bound. */
     fun succeeded() {
-        if (limit >= max) {
-            return
-        }
         val left = synchronized(this) {
             if (limit >= max) {
                 return
             }
             // Nothing held back: the backlog the limit protected the downstream from is gone.
-            val nextLimit = if (waiting.isEmpty()) max else (limit + (limit / 2).coerceAtLeast(1)).coerceAtMost(max)
-            limit = nextLimit
-            grantLocked()
-            if (nextLimit >= max) {
+            limit = if (waiting.isEmpty()) max else (limit + (limit / 2).coerceAtLeast(1)).coerceAtMost(max)
+            grant()
+            if (limit >= max) {
                 since.also { since = null }
             } else {
                 null
@@ -202,33 +155,11 @@ internal class PartitionThrottle(
     }
 
     /** Called under the monitor: hands the room under the limit to the longest waiters. */
-    private fun grantLocked() {
-        while (waiting.isNotEmpty() && unpackRunning(counters.get()) < limit) {
-            val next = waiting.removeFirst()
-            val nextFastLimit = if (waiting.isEmpty()) limit else SLOW_PATH
-            adjustRunningLocked(1, nextFastLimit)
+    private fun grant() {
+        while (running < limit) {
+            val next = waiting.removeFirstOrNull() ?: return
+            running++
             next.complete(Unit)
-        }
-        if (waiting.isEmpty()) {
-            updateFastLimitLocked(limit)
-        }
-    }
-
-    private fun updateFastLimitLocked(fastLimit: Int) {
-        var current = counters.get()
-        while (unpackLimit(current) != fastLimit) {
-            if (counters.compareAndSet(current, pack(fastLimit, unpackRunning(current)))) {
-                return
-            }
-            current = counters.get()
-        }
-    }
-
-    private fun adjustRunningLocked(delta: Int, fastLimit: Int) {
-        var updated = false
-        while (!updated) {
-            val current = counters.get()
-            updated = counters.compareAndSet(current, pack(fastLimit, unpackRunning(current) + delta))
         }
     }
 }
@@ -247,14 +178,3 @@ data class ThrottledPartition(
 )
 
 private val logger = KotlinLogging.logger {}
-
-private const val SLOW_PATH = -1
-private const val SHIFT_BITS = 32
-private const val LOW_MASK = 0xFFFF_FFFFL
-
-private fun pack(fastLimit: Int, running: Int): Long =
-    (fastLimit.toLong() shl SHIFT_BITS) or (running.toLong() and LOW_MASK)
-
-private fun unpackLimit(packed: Long): Int = (packed ushr SHIFT_BITS).toInt()
-
-private fun unpackRunning(packed: Long): Int = packed.toInt()

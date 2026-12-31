@@ -14,11 +14,6 @@
 package me.ahoo.wow.runtime.subscription
 
 import io.github.oshai.kotlinlogging.KotlinLogging
-import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.CompletableDeferred
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.isActive
-import kotlinx.coroutines.launch
 import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.spi.Fatals
 import me.ahoo.wow.spi.ledger.DueCursor
@@ -40,30 +35,13 @@ import me.ahoo.wow.spi.subscription.SubscriptionId
  * memory grows neither with what the entries carry besides, nor with those of an earlier incarnation of the topic
  * (#10717).
  *
- * The run owns each probe of which subscriptions hold any parked entry: it runs in the run's [scope], whichever start
- * asks first, so a start that fails for a reason of its own cancels only its own wait, and the other starts get the
- * probe's answer or its own failure.
+ * Each start reads the ledger on its own, so one that stalls, fails or is cancelled holds no other back.
  */
 internal class ParkedAtStart(
     private val source: EntrySource,
     private val ledger: FailureLedger,
-    private val scope: CoroutineScope,
 ) {
     private val entries = ParkedAggregates(ledger)
-
-    /**
-     * Serializes leader-follower coalescing of concurrent [FailureLedger.parkedSubscriptions] probes across a
-     * startup/rebalance wave while keeping each partition's own [FailureLedger.due] read independent so one stalled
-     * partition never head-of-line blocks other partitions.
-     */
-    private val probeLock = Any()
-    private var probeRunning = false
-    private var pendingProbe: PendingProbe? = null
-
-    private class PendingProbe {
-        val subscriptions = LinkedHashSet<SubscriptionId>()
-        val result = CompletableDeferred<Set<SubscriptionId>>()
-    }
 
     /**
      * Each of [subscriptions]' parked aggregates in [partitions], by subscription and partition, with the entry each is
@@ -73,9 +51,8 @@ internal class ParkedAtStart(
      * skip-only, its reason saying why after the one it parked for, and its skip drops nothing this incarnation's
      * partitions hold.
      *
-     * Coalesces concurrent startup probes through [FailureLedger.parkedSubscriptions] and skips per-subscription
-     * [FailureLedger.due] queries for subscriptions with nothing parked, while each caller's own partition `due` reads
-     * stay isolated.
+     * Only the subscriptions that hold any entry ([FailureLedger.parkedSubscriptions]) are read with
+     * [FailureLedger.due]; one subscription in one partition is read at once, without asking that first.
      */
     suspend fun parkedIn(
         subscriptions: Collection<Subscription>,
@@ -169,84 +146,14 @@ internal class ParkedAtStart(
         if (subscriptions.size == 1 && partitions.size == 1) {
             return subscriptions.toSet()
         }
-        val activeIds = probeParkedSubscriptions(subscriptions.map { it.id })
+        val activeIds = try {
+            ledger.parkedSubscriptions(subscriptions.map { it.id })
+        } catch (@Suppress("TooGenericExceptionCaught") failure: Exception) {
+            // A fatal error leaves as itself: a node's first reconcile only logs a start that fails with an exception.
+            Fatals.fatalIn(failure)?.let { throw it }
+            throw failure
+        }
         return subscriptions.filterTo(HashSet(activeIds.size)) { it.id in activeIds }
-    }
-
-    /**
-     * Probes [ledger] for which [subscriptionIds] hold any parked entries using leader-follower coalescing: starts
-     * immediately when idle (zero delay), while callers arriving during an in-flight probe share the next strictly
-     * fresh probe whose query starts after every participating caller arrived.
-     */
-    private suspend fun probeParkedSubscriptions(
-        subscriptionIds: Collection<SubscriptionId>,
-    ): Set<SubscriptionId> {
-        var toLaunch: PendingProbe? = null
-        val wait = synchronized(probeLock) {
-            if (!probeRunning) {
-                probeRunning = true
-                PendingProbe().also { probe ->
-                    probe.subscriptions.addAll(subscriptionIds)
-                    toLaunch = probe
-                }.result
-            } else {
-                val probe = pendingProbe ?: PendingProbe().also { pendingProbe = it }
-                probe.subscriptions.addAll(subscriptionIds)
-                probe.result
-            }
-        }
-        toLaunch?.let { launchProbe(it) }
-        return wait.await()
-    }
-
-    private fun launchProbe(first: PendingProbe) {
-        val job = scope.launch {
-            var current: PendingProbe? = first
-            while (current != null) {
-                val probe = current
-                try {
-                    probe.result.complete(ledger.parkedSubscriptions(probe.subscriptions))
-                } catch (cancelled: CancellationException) {
-                    probe.result.completeExceptionally(cancelled)
-                    if (!scope.isActive) {
-                        cancelPendingProbe(cancelled)
-                        throw cancelled
-                    }
-                } catch (@Suppress("TooGenericExceptionCaught") failure: Throwable) {
-                    val fatal = Fatals.fatalIn(failure)
-                    probe.result.completeExceptionally(fatal ?: failure)
-                    if (fatal != null) {
-                        throw fatal
-                    }
-                }
-                current = nextPendingProbe()
-            }
-        }
-        job.invokeOnCompletion { cause ->
-            if (cause != null) {
-                first.result.completeExceptionally(cause)
-                cancelPendingProbe(cause)
-            }
-        }
-    }
-
-    private fun nextPendingProbe(): PendingProbe? = synchronized(probeLock) {
-        val next = pendingProbe
-        if (next != null) {
-            pendingProbe = null
-            next
-        } else {
-            probeRunning = false
-            null
-        }
-    }
-
-    private fun cancelPendingProbe(cause: Throwable) {
-        val orphaned = synchronized(probeLock) {
-            probeRunning = false
-            pendingProbe.also { pendingProbe = null }
-        }
-        orphaned?.result?.completeExceptionally(cause)
     }
 
     private companion object {

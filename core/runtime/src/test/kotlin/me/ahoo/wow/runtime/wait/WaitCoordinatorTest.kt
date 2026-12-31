@@ -13,9 +13,6 @@
 
 package me.ahoo.wow.runtime.wait
 
-import io.mockk.every
-import io.mockk.mockk
-import kotlinx.coroutines.CancellableContinuation
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.async
@@ -40,11 +37,13 @@ import me.ahoo.wow.runtime.Executor
 import me.ahoo.wow.runtime.carrying
 import me.ahoo.wow.runtime.cluster.CommandRouter
 import me.ahoo.wow.runtime.committed
+import me.ahoo.wow.runtime.health.NodeFatals
 import me.ahoo.wow.runtime.overflown
 import me.ahoo.wow.runtime.subscription.eventually
 import me.ahoo.wow.spi.StorageUnavailableException
 import me.ahoo.wow.spi.log.EventStreamRecord
 import me.ahoo.wow.spi.observation.ObservedEvent
+import me.ahoo.wow.spi.observation.ObservedEvent.Fatal.Component
 import me.ahoo.wow.spi.observation.Observer
 import me.ahoo.wow.spi.wait.Origin
 import org.junit.jupiter.api.Test
@@ -459,7 +458,7 @@ class WaitCoordinatorTest : WaitCoordinatorFixtures() {
     }
 
     @Test
-    fun `COMMITTED fast path preserves execute and stream parity and releases registry reservation`(): Unit =
+    fun `a COMMITTED-only wait answers alike from execute and stream, and leaves the registry`(): Unit =
         runBlocking {
             started()
             val executed = coordinator.execute(order, place("o-fast-1", wait = WaitPlan.COMMITTED))
@@ -473,7 +472,7 @@ class WaitCoordinatorTest : WaitCoordinatorFixtures() {
             streamed.single().hop.assert().isEqualTo(Hop.committed("shop"))
             registry.size.assert().isZero()
 
-            // Duplicate request on COMMITTED fast path still returns SUCCEEDED with duplicate = true.
+            // A duplicate request still returns SUCCEEDED with duplicate = true.
             val dupCmd = place("o-fast-3", requestId = "r-fast-dup", wait = WaitPlan.COMMITTED)
             coordinator.execute(order, dupCmd).status.assert().isEqualTo(CommandResult.Status.SUCCEEDED)
             val dupResult = coordinator.execute(order, dupCmd)
@@ -511,7 +510,7 @@ class WaitCoordinatorTest : WaitCoordinatorFixtures() {
             (inflightFailure is CancellationException).assert().describedAs("$inflightFailure").isTrue()
             registry.size.assert().isZero()
 
-            // 2. Pre-closed coordinator fails immediately on COMMITTED fast path and releases slot.
+            // 2. Pre-closed coordinator fails a COMMITTED wait immediately and releases its slot.
             val preClosedFailure = withTimeout(5.seconds) {
                 runCatching { closing.execute(order, place("o-close-2", wait = WaitPlan.COMMITTED)) }.exceptionOrNull()
             }
@@ -520,7 +519,7 @@ class WaitCoordinatorTest : WaitCoordinatorFixtures() {
         }
 
     @Test
-    fun `COMMITTED fast path handles immediate completion and immediate failure`(): Unit = runBlocking {
+    fun `a COMMITTED-only wait handles an execution that completes or fails at once`(): Unit = runBlocking {
         val unconfined = WaitCoordinator(
             Executor(Kernel(log)),
             registry,
@@ -535,7 +534,7 @@ class WaitCoordinatorTest : WaitCoordinatorFixtures() {
         fast.status.assert().isEqualTo(CommandResult.Status.SUCCEEDED)
         registry.size.assert().isZero()
 
-        // Truly synchronous router completes CommittedState BEFORE await() runs (covers immediate delivery path).
+        // A truly synchronous router completes the execution before the wait awaits it.
         val syncSuccess = WaitCoordinator(
             Executor(Kernel(log)),
             registry,
@@ -572,7 +571,7 @@ class WaitCoordinatorTest : WaitCoordinatorFixtures() {
     }
 
     @Test
-    fun `COMMITTED fast path propagates fatal errors and logs late failures after timeout`(): Unit = runBlocking {
+    fun `a COMMITTED-only wait throws its execution's error, and outlives a late one`(): Unit = runBlocking {
         val gate = CompletableDeferred<Unit>()
         val entered = CompletableDeferred<Unit>()
         val fatal = AssertionError("fatal boom")
@@ -626,114 +625,31 @@ class WaitCoordinatorTest : WaitCoordinatorFixtures() {
     }
 
     @Test
-    fun `CommittedState routes pre-cancelled late outcomes and rejects duplicate completions`() {
-        val cmd = place("o-state-1", wait = WaitPlan.COMMITTED)
-        val settlement = Settlement(reachedResult(cmd, commandFunction(order, cmd), Hop.committed("shop"), 0L))
-
-        val dupState = CommittedState()
-        dupState.complete(settlement).assert().isTrue()
-        dupState.complete(settlement).assert().isFalse()
-
-        val cancelled = mockk<CancellableContinuation<Settlement?>>(relaxed = true) {
-            every { isActive } returns false
-            every { isCancelled } returns true
-        }
-        val lateValues = mutableListOf<Any>()
-        for (pre in listOf(
-            settlement,
-            CommittedFailure(IllegalStateException("late ex")),
-            CommittedFailure(CancellationException("late cancel")),
-        )) {
-            val st = CommittedState()
-            st.complete(pre).assert().isTrue()
-            st.await(cancelled) { lateValues += it }
-        }
-        lateValues.size.assert().isEqualTo(3)
-
-        var active = true
-        val cancellingWaiter = mockk<CancellableContinuation<Settlement?>>(relaxed = true) {
-            every { isActive } answers { active }
-            every { isCancelled } answers { !active }
-        }
-        val st2 = CommittedState()
-        st2.await(cancellingWaiter) {}
-        active = false
-        st2.complete(settlement).assert().isFalse()
-
-        // Active continuation receiving pre-stored settlement resumes immediately without suspending.
-        var resumed: Settlement? = null
-        val activeCont = mockk<CancellableContinuation<Settlement?>>(relaxed = true) {
-            every { isActive } returns true
-            every { isCancelled } returns false
-            every { resumeWith(any()) } answers { resumed = firstArg<Result<Settlement?>>().getOrNull() }
-        }
-        val st3 = CommittedState()
-        st3.complete(settlement).assert().isTrue()
-        st3.await(activeCont) {}
-        (resumed === settlement).assert().isTrue()
-
-        // Waiter cancelled mid-resume reports false so caller handles late outcome.
-        var midCancelled = false
-        val racingWaiter = mockk<CancellableContinuation<Settlement?>>(relaxed = true) {
-            every { isActive } returns true
-            every { isCancelled } answers { midCancelled }
-            every { resumeWith(any()) } answers { midCancelled = true }
-        }
-        val st4 = CommittedState()
-        st4.await(racingWaiter) {}
-        st4.complete(settlement).assert().isFalse()
-    }
-
-    @Test
-    fun `handleLateCommitted logs settlement and exception, ignores cancellation, and rethrows fatal Throwable`() {
-        val fastPath = CommittedWaitFastPath(
-            registry,
-            CommandRouter.LOCAL,
-            WaitOptions(),
-            java.time.Clock.systemUTC(),
-            Observer.NONE,
-            WaitDeadlines.SHARDED,
-            kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob()),
-            origin,
-            { _, _, _ -> error("not called") },
-            AcceptedCommands("shop", { null }),
-        )
-        val cmd = place("o-late-1", wait = WaitPlan.COMMITTED)
-        val settlement = Settlement(reachedResult(cmd, commandFunction(order, cmd), Hop.committed("shop"), 0L))
-        fastPath.handleLateCommitted(cmd, settlement)
-        fastPath.handleLateCommitted(cmd, CommittedFailure(IllegalStateException("late")))
-        fastPath.handleLateCommitted(cmd, CommittedFailure(CancellationException("cancelled")))
-        val fatalErr = AssertionError("late fatal")
-        assertThrows<AssertionError> {
-            fastPath.handleLateCommitted(cmd, CommittedFailure(fatalErr))
-        }
-    }
-
-    @Test
-    fun `COMMITTED fast path rethrows late fatal Error after waiter timed out`(): Unit = runBlocking {
-        val uncaught = CompletableDeferred<Throwable>()
-        val handler = kotlinx.coroutines.CoroutineExceptionHandler { _, t -> uncaught.complete(t) }
+    fun `a late fatal error of a COMMITTED-only wait that timed out is recorded by the node`(): Unit = runBlocking {
+        val fatals = NodeFatals("node-1")
         val fatalGate = CompletableDeferred<Unit>()
         val fatalEntered = CompletableDeferred<Unit>()
-        val lateFatal = AssertionError("late fatal")
         val fatalCoord = WaitCoordinator(
             Executor(Kernel(log)),
             registry,
             runtime,
             LocalSignalSender(origin.node, registry),
             origin,
-            executionContext = kotlinx.coroutines.Dispatchers.Default + handler,
+            executionContext = kotlinx.coroutines.Dispatchers.Default + fatals.contextOf(Component.EXECUTOR, "shop"),
             router = CommandRouter { _, _, _, _ ->
                 fatalEntered.complete(Unit)
                 fatalGate.await()
-                throw lateFatal
+                throw OutOfMemoryError("late fatal")
             },
         )
         val timed = fatalCoord.execute(order, place("o-late-fatal", wait = WaitPlan.COMMITTED.within(50.milliseconds)))
         timed.error!!.code.assert().isEqualTo(ResultCodes.WAIT_TIMEOUT)
         fatalEntered.await()
+        fatals.isFatal.assert().isFalse()
         fatalGate.complete(Unit)
-        (withTimeout(5.seconds) { uncaught.await() } === lateFatal).assert().isTrue()
+        withTimeout(5.seconds) { fatalCoord.join() }
+        fatals.first!!.error.assert().isEqualTo(OutOfMemoryError::class.java.name)
+        registry.size.assert().isZero()
         fatalCoord.close()
     }
 }

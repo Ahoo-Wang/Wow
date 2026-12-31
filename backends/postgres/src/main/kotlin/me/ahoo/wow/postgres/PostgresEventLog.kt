@@ -19,7 +19,6 @@ import kotlinx.coroutines.flow.flow
 import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.annotation.InternalWowApi
-import me.ahoo.wow.postgres.query.maximumPoolSize
 import me.ahoo.wow.postgres.snapshot.PostgresSnapshotStore
 import me.ahoo.wow.spi.VirtualThreads
 import me.ahoo.wow.spi.access.AccessStamp
@@ -30,7 +29,6 @@ import me.ahoo.wow.spi.access.AggregatePage
 import me.ahoo.wow.spi.access.ClaimedLog
 import me.ahoo.wow.spi.log.AggregateTail
 import me.ahoo.wow.spi.log.Append
-import me.ahoo.wow.spi.log.AppendConcurrency
 import me.ahoo.wow.spi.log.AppendOutcome
 import me.ahoo.wow.spi.log.CreationClaim
 import me.ahoo.wow.spi.log.EventLog
@@ -100,7 +98,6 @@ class PostgresEventLog(
     /** The node's observer, told of a check of the log's start that failed. */
     private val observer: Observer = Observer.NONE,
 ) : EventLog,
-    AppendConcurrency,
     FilteredTailLog {
     init {
         // First, before PostgreSQL is asked anything: a count that is not valid is refused when the log is built.
@@ -232,14 +229,6 @@ class PostgresEventLog(
 
     /** A group may hold streams of several partitions. */
     override val appendsAcrossPartitions: Boolean get() = true
-
-    /**
-     * Merged appends in flight while the queue is behind: a quarter of the connection pool, capped at
-     * [CATCH_UP_APPENDS_IN_FLIGHT] (8) and never below [STEADY_APPENDS_IN_FLIGHT] (2). Staying at 2 on small
-     * (`<= 11`) or unknown pools keeps small databases unchanged while letting production pools (e.g. 32 connections)
-     * scale merged append calls across PostgreSQL cores.
-     */
-    override val catchUpAppendsInFlight: Int get() = catchUpOf(dataSource.maximumPoolSize())
 
     override fun read(ref: AggregateRef, fromVersion: Int, toVersion: Int): Flow<EventStreamRecord> =
         aggregateReads.read(ref, fromVersion, toVersion)
@@ -398,22 +387,5 @@ class PostgresEventLog(
     internal companion object {
         /** The partitions of a new log that is given no count. */
         const val DEFAULT_PARTITIONS: Int = 64
-
-        /** The steady merged appends in flight: matches the append queue's default steady mergers (2). */
-        const val STEADY_APPENDS_IN_FLIGHT: Int = 2
-
-        /** [catchUpAppendsInFlight] with a pool of 32 connections or more. */
-        const val CATCH_UP_APPENDS_IN_FLIGHT: Int = 8
-
-        /** The share of the pool merged appends may hold under backlog: one in four. */
-        const val POOL_SHARE: Int = 4
-
-        /**
-         * Merged appends allowed under backlog for a pool of [maxConnections] (null: unknown): a quarter of it,
-         * capped at [CATCH_UP_APPENDS_IN_FLIGHT] and never below [steady].
-         */
-        fun catchUpOf(maxConnections: Int?, steady: Int = STEADY_APPENDS_IN_FLIGHT): Int =
-            maxConnections?.let { maxOf(steady, minOf(CATCH_UP_APPENDS_IN_FLIGHT, it / POOL_SHARE)) }
-                ?: steady
     }
 }
