@@ -27,6 +27,7 @@ import me.ahoo.wow.spi.StorageUnavailableException
 import me.ahoo.wow.spi.config.WowConfigurationException
 import me.ahoo.wow.viewstore.api.ViewStoreContract
 import tools.jackson.databind.node.ObjectNode
+import java.util.concurrent.atomic.AtomicReference
 
 /**
  * The views' snapshots as the view store reads them for itself: as stored, their configs being free-form, and as
@@ -51,17 +52,23 @@ internal class ViewSnapshots(private val queries: () -> NodeQueryApi?) {
      * What [read] finds, in one query or several. Nothing found while the snapshots are rebuilding or behind may be
      * there all the same, so it is refused, unless [allowEmpty] says that the caller has another answer. What is found
      * is answered however fresh it is, and so is nothing where the node cannot tell ([ReadFreshness.UNKNOWN]).
+     *
+     * [freshness] is told once of an answered read, the worst of its queries' ([ReadFreshness.worse]), which may run in
+     * parallel; of a refused one, or one that queried nothing, it is told nothing.
      */
     suspend fun <R> found(
         allowEmpty: suspend () -> Boolean = { false },
+        freshness: FreshnessListener = FreshnessListener { },
         read: suspend RowQueries<ObjectNode>.() -> List<R>,
     ): List<R> {
-        var freshness = ReadFreshness.CURRENT
-        val result = rows { observed -> freshness = worse(freshness, observed) }.read()
-        val missing = freshness == ReadFreshness.REBUILDING || freshness == ReadFreshness.BEHIND
+        val worst = AtomicReference<ReadFreshness?>(null)
+        val result = rows { told -> worst.updateAndGet { current -> current?.worse(told) ?: told } }.read()
+        val observed = worst.get() ?: return result
+        val missing = observed == ReadFreshness.REBUILDING || observed == ReadFreshness.BEHIND
         if (result.isEmpty() && missing && !allowEmpty()) {
-            throw StorageUnavailableException("View snapshots are ${freshness.wire}; retry once caught up.")
+            throw StorageUnavailableException("View snapshots are ${observed.wire}; retry once caught up.")
         }
+        freshness.read(observed)
         return result
     }
 
@@ -104,12 +111,5 @@ internal class ViewSnapshots(private val queries: () -> NodeQueryApi?) {
 
         const val QUERY_ENABLED = "wow.query.enabled"
         const val MEMORY_QUERIES = "wow.query.memory.enabled"
-
-        /** From the freshness that says the least is missing to the one that says the most is. */
-        val PRECEDENCE =
-            listOf(ReadFreshness.CURRENT, ReadFreshness.UNKNOWN, ReadFreshness.BEHIND, ReadFreshness.REBUILDING)
-
-        fun worse(one: ReadFreshness, other: ReadFreshness): ReadFreshness =
-            if (PRECEDENCE.indexOf(other) > PRECEDENCE.indexOf(one)) other else one
     }
 }

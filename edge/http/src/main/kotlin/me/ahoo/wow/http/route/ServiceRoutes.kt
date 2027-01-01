@@ -20,8 +20,10 @@ import me.ahoo.wow.api.caller.Caller
 import me.ahoo.wow.api.caller.TargetScope
 import me.ahoo.wow.api.client.CommandClient
 import me.ahoo.wow.api.problem.WowProblemException
+import me.ahoo.wow.api.read.FreshnessListener
 import me.ahoo.wow.api.read.Queries
 import me.ahoo.wow.api.read.QueryApi
+import me.ahoo.wow.api.read.ReadFreshness
 import me.ahoo.wow.api.result.FrameworkCodes
 import me.ahoo.wow.api.result.Violation
 import me.ahoo.wow.api.route.RouteCall
@@ -65,6 +67,7 @@ import tools.jackson.databind.DeserializationFeature
 import tools.jackson.databind.JsonNode
 import tools.jackson.databind.ObjectReader
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicReference
 import kotlin.reflect.KClass
 import kotlin.reflect.KType
 import kotlin.reflect.javaType
@@ -129,7 +132,8 @@ class ServiceRoutes(
  * Answers a call of a service route: the caller authenticated, refused if it carries `Wow-Call` (the public port's
  * rule) or names another scope it may not act in, then asked of the authorizers ([ServiceRouteAuthorizer.allOf]),
  * then the route's handler called with the parameters read from the request. Its answer is written as JSON, `Unit` as
- * `204 No Content`; a [RouteRefusal] is the problem of its code, `422` unless the context's (or the framework's)
+ * `204 No Content`, either with the worst freshness it reported ([RouteCall.freshness]) in `Wow-Freshness`, which no
+ * refusal carries; a [RouteRefusal] is the problem of its code, `422` unless the context's (or the framework's)
  * table says otherwise, and a domain code the route does not list is logged once; a parameter that does not read is
  * `400 wow.route.malformed`, its violation naming the parameter. Any other failure of the handler is the route's
  * caller's to answer ([me.ahoo.wow.http.problem.FailureProblems], in the route's context): a [WowProblemException],
@@ -186,8 +190,18 @@ internal class ServiceRouteHandling(
             checkQuery(request, route)
             handler.handle(call, Parameters(request, body))
         }
-        if (answer == null || answer == Unit) return ServerResponse.noContent().buildAndAwait()
-        return jsonBytesResponse(HttpStatus.OK, HttpJson.write(answer))
+        val observed = call.observed
+        if (answer == null || answer == Unit) {
+            val noContent = ServerResponse.noContent()
+            observed?.let { noContent.header(WowHeaders.FRESHNESS, it.wire) }
+            return noContent.buildAndAwait()
+        }
+        return jsonBytesResponse(
+            HttpStatus.OK,
+            HttpJson.write(answer),
+            extraHeaderName = observed?.let { WowHeaders.FRESHNESS },
+            extraHeaderValue = observed?.wire,
+        )
     }
 
     /**
@@ -312,7 +326,8 @@ internal class ServiceRouteHandling(
      * (a type whose tenant is fixed refuses a target naming another). Its commands are sent as [caller] in
      * the [target] its `Wow-Scope` named ([RouteCallCommands]): admission records the caller as their operator, in its
      * own tenant, acting elsewhere, and asks the caller itself whether it may act there (#7526). A command with no
-     * request id of its own takes the call's next of [requests], derived from [requestId] (#8973).
+     * request id of its own takes the call's next of [requests], derived from [requestId] (#8973). The worst of what it
+     * reports to [freshness] is [observed], which its answer carries in `Wow-Freshness`.
      */
     private class Call(
         override val caller: Caller,
@@ -342,6 +357,16 @@ internal class ServiceRouteHandling(
                 acting,
                 target,
             )
+
+        /** The worst freshness reported so far, by queries the handler may run in parallel; null for none. */
+        private val worst = AtomicReference<ReadFreshness?>(null)
+
+        /** What the answer's `Wow-Freshness` says; null when the handler reported nothing, and the answer has none. */
+        val observed: ReadFreshness? get() = worst.get()
+
+        override val freshness: FreshnessListener = FreshnessListener { reported ->
+            worst.updateAndGet { current -> current?.worse(reported) ?: reported }
+        }
     }
 
     /** The request's parameters, read as their route's function asks. */

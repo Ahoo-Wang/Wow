@@ -37,11 +37,18 @@ internal class ServiceRouteOperations(
                 "schema" to schemas.inlineInput(parameter.schema),
             )
         }
-        val noBody = obj("204" to obj("description" to "The route answers no body."))
+        // Its answers alone may carry Wow-Freshness, optional: a refusal has none.
+        val headers = OpenApiParameters.routeFreshness()
+        val noBody = obj("204" to obj("description" to "The route answers no body.", "headers" to headers))
         val post = route.route.method == POST
         val answer = route.response?.let { response ->
-            obj("200" to obj("description" to "The route's answer.", "content" to json(schemas.inline(response)))) +
-                if (route.responseOptional) noBody else emptyMap()
+            obj(
+                "200" to obj(
+                    "description" to "The route's answer.",
+                    "headers" to headers,
+                    "content" to json(schemas.inline(response)),
+                ),
+            ) + if (route.responseOptional) noBody else emptyMap()
         } ?: noBody
         return obj(
             "tags" to listOf(context.name),

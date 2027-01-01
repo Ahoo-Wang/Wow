@@ -17,7 +17,11 @@ package me.ahoo.wow.viewstore.server
 
 import io.mockk.every
 import io.mockk.mockk
-import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.flow.asFlow
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
@@ -34,10 +38,12 @@ import me.ahoo.wow.query.read.QueryNotServedException
 import me.ahoo.wow.query.schema.QueryModelRef
 import me.ahoo.wow.spi.StorageUnavailableException
 import me.ahoo.wow.spi.config.WowConfigurationException
+import me.ahoo.wow.spi.json.WowJson
 import me.ahoo.wow.viewstore.api.ViewStoreContract
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import tools.jackson.databind.node.ObjectNode
+import java.util.concurrent.ConcurrentLinkedQueue
 
 /** [ViewSnapshots]: the worst freshness of a read decides, and a node that serves no snapshot query does not start. */
 class ViewSnapshotsTest {
@@ -90,23 +96,71 @@ class ViewSnapshotsTest {
         listOf(
             listOf(ReadFreshness.BEHIND, ReadFreshness.CURRENT) to "behind",
             listOf(ReadFreshness.UNKNOWN, ReadFreshness.BEHIND) to "behind",
-            listOf(ReadFreshness.REBUILDING, ReadFreshness.BEHIND) to "rebuilding",
-            listOf(ReadFreshness.BEHIND, ReadFreshness.REBUILDING, ReadFreshness.UNKNOWN) to "rebuilding",
+            listOf(ReadFreshness.UNKNOWN, ReadFreshness.REBUILDING) to "rebuilding",
+            listOf(ReadFreshness.REBUILDING, ReadFreshness.BEHIND) to "behind",
+            listOf(ReadFreshness.BEHIND, ReadFreshness.REBUILDING, ReadFreshness.UNKNOWN) to "behind",
         ).forEach { (observed, worst) ->
             assertThrows<StorageUnavailableException> { none(observed) }.message.assert()
-                .describedAs(observed.toString()).contains(worst)
+                .describedAs(observed.toString()).isEqualTo("View snapshots are $worst; retry once caught up.")
         }
         none(listOf(ReadFreshness.CURRENT, ReadFreshness.UNKNOWN)).assert().isEmpty()
     }
 
+    @Test
+    fun `an answered read should tell the worst freshness of its queries, once`(): Unit = runBlocking {
+        listOf(
+            listOf(ReadFreshness.CURRENT) to ReadFreshness.CURRENT,
+            listOf(ReadFreshness.CURRENT, ReadFreshness.UNKNOWN) to ReadFreshness.UNKNOWN,
+            listOf(ReadFreshness.REBUILDING, ReadFreshness.UNKNOWN) to ReadFreshness.REBUILDING,
+            listOf(ReadFreshness.REBUILDING, ReadFreshness.BEHIND) to ReadFreshness.BEHIND,
+            listOf(ReadFreshness.BEHIND, ReadFreshness.REBUILDING) to ReadFreshness.BEHIND,
+        ).forEach { (observed, worst) ->
+            // One that found a view, and one that found none where the caller has another answer.
+            val told = mutableListOf<ReadFreshness>()
+            found(observed, row = WowJson.mapper.createObjectNode()) { told += it }.assert().hasSize(observed.size)
+            found(observed, allowEmpty = true) { told += it }.assert().isEmpty()
+            told.assert().describedAs(observed.toString()).containsExactly(worst, worst)
+        }
+    }
+
+    @Test
+    fun `a refused read should tell no freshness, nor should one that queried nothing`(): Unit = runBlocking {
+        val told = mutableListOf<ReadFreshness>()
+        listOf(ReadFreshness.REBUILDING, ReadFreshness.BEHIND).forEach { freshness ->
+            assertThrows<StorageUnavailableException> { found(listOf(freshness)) { told += it } }
+        }
+        found(emptyList()) { told += it }.assert().isEmpty()
+        told.assert().isEmpty()
+    }
+
+    @Test
+    fun `queries of one read run in parallel should tell the worst of them`(): Unit = runBlocking {
+        val told = mutableListOf<ReadFreshness>()
+        val observed = List(QUERIES_IN_PARALLEL) { ReadFreshness.entries[it % ReadFreshness.entries.size] }
+        found(observed, allowEmpty = true, parallel = true) { told += it }.assert().isEmpty()
+        told.assert().containsExactly(ReadFreshness.BEHIND)
+    }
+
     /** What is found by a read of a query for each freshness of [observed], none of which finds a row. */
-    private suspend fun none(observed: List<ReadFreshness>): List<ObjectNode> {
+    private suspend fun none(observed: List<ReadFreshness>): List<ObjectNode> = found(observed) { }
+
+    /**
+     * What is found by a read of a query for each freshness of [observed], one after another or in [parallel], each of
+     * which finds [row], or none when it is null; what the read tells goes to [freshness].
+     */
+    private suspend fun found(
+        observed: List<ReadFreshness>,
+        row: ObjectNode? = null,
+        allowEmpty: Boolean = false,
+        parallel: Boolean = false,
+        freshness: FreshnessListener,
+    ): List<ObjectNode> {
         var listener = FreshnessListener { }
-        val answers = observed.iterator()
+        val answers = ConcurrentLinkedQueue(observed)
         val rows = mockk<RowQueries<ObjectNode>> {
             every { list(any<ListQuery>()) } answers {
-                listener.read(answers.next())
-                emptyFlow()
+                listener.read(answers.remove())
+                listOfNotNull(row).asFlow()
             }
         }
         val asTrusted = mockk<TrustedQueries>()
@@ -116,12 +170,20 @@ class ViewSnapshotsTest {
         }
         every { asTrusted.snapshots(ViewStoreContract.View.TYPE).dynamic(ObjectNode::class.java) } returns rows
         val api = mockk<NodeQueryApi> { every { trusted() } returns asTrusted }
-        return ViewSnapshots { api }.found {
-            observed.flatMap { list(listQuery { limit(1) }).toList() }
+        val one = listQuery { limit(1) }
+        return ViewSnapshots { api }.found({ allowEmpty }, freshness) {
+            val queries = this
+            if (parallel) {
+                coroutineScope { observed.map { async(Dispatchers.Default) { queries.list(one).toList() } }.awaitAll() }
+                    .flatten()
+            } else {
+                observed.flatMap { queries.list(one).toList() }
+            }
         }
     }
 
     private companion object {
+        const val QUERIES_IN_PARALLEL = 64
         const val MEMORY_KEY = "wow.query.memory.enabled"
     }
 }

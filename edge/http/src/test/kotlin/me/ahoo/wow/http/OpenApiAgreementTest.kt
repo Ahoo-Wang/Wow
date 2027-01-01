@@ -31,6 +31,7 @@ import me.ahoo.wow.api.query.CountQuery
 import me.ahoo.wow.api.query.CountResult
 import me.ahoo.wow.api.read.DatasetName
 import me.ahoo.wow.api.read.FreshnessSignal
+import me.ahoo.wow.api.read.ReadFreshness
 import me.ahoo.wow.api.result.FrameworkCodes
 import me.ahoo.wow.api.route.RouteCall
 import me.ahoo.wow.api.route.RouteRefusal
@@ -214,6 +215,12 @@ class OpenApiAgreementTest {
         /** The response it lists for [status], resolved, or null. */
         fun response(status: Int): JsonNode? = described["responses"][status.toString()]?.let(::resolve)
 
+        /** The `Wow-Freshness` it declares, resolved, by the status of each response that has one. */
+        fun freshnessHeaders(): Map<String, JsonNode> = described["responses"].properties()
+            .mapNotNull { (status, response) ->
+                resolve(response).path("headers")[WowHeaders.FRESHNESS]?.let { status to resolveHeader(it) }
+            }.toMap()
+
         val uri: String = path.replace("{id}", idOf(path, command)).replace("{context}", CONTEXT)
             .replace("{dataset}", "sales")
             .replace("{day}", "mon")
@@ -289,6 +296,10 @@ class OpenApiAgreementTest {
     private fun resolve(response: JsonNode): JsonNode =
         response["\$ref"]?.asString()?.let { document["components"]["responses"][it.substringAfterLast('/')] }
             ?: response
+
+    /** [header] itself, or the shared one of `components.headers` it refers to. */
+    private fun resolveHeader(header: JsonNode): JsonNode =
+        header["\$ref"]?.asString()?.let { document["components"]["headers"][it.substringAfterLast('/')] } ?: header
 
     private fun codesOf(response: JsonNode): List<String> =
         response.path("x-wow-error-codes").values().map { it.asString() }
@@ -626,12 +637,9 @@ class OpenApiAgreementTest {
         rebuilding = true
         val before = unlisted.size
         try {
-            val described = operations.filter { operation ->
-                operation.described["responses"].properties().any { (_, response) ->
-                    resolve(response).path("headers").has(WowHeaders.FRESHNESS)
-                }
-            }.map { it.name }
-            described.assert().containsExactlyInAnyOrder(
+            val (routes, queries) = operations.filter { it.freshnessHeaders().isNotEmpty() }
+                .partition { it.path in SERVICE_ROUTES }
+            queries.map { it.name }.assert().containsExactlyInAnyOrder(
                 "POST /$CONTEXT/cart/snapshot/query",
                 "GET /$CONTEXT/cart/snapshot/query",
                 "POST /$CONTEXT/cart/events/query",
@@ -639,6 +647,27 @@ class OpenApiAgreementTest {
                 "POST /wow/dataset/{context}/{dataset}/query",
                 "GET /wow/dataset/{context}/{dataset}/query",
             )
+            // Every answer of a query or a descriptor carries it: the shared header, required.
+            queries.forEach { operation ->
+                operation.freshnessHeaders().filterKeys { it == "200" || it == "304" }.values.assert()
+                    .describedAs(operation.name).isNotEmpty().allMatch { it.path("required").asBoolean(false) }
+            }
+            // A service route's carries it only when its handler reports one: optional, and on its answers alone.
+            routes.associate { it.name to it.freshnessHeaders().keys }.assert().isEqualTo(
+                mapOf(
+                    "GET /$CONTEXT/summaries/{day}" to setOf("200"),
+                    "POST /$CONTEXT/notes" to setOf("204"),
+                ),
+            )
+            routes.flatMap { it.freshnessHeaders().values }.forEach { header ->
+                header.path("required").asBoolean(false).assert().isFalse()
+                header["schema"].assert()
+                    .isEqualTo(document["components"]["headers"][WowHeaders.FRESHNESS]["schema"])
+            }
+            routes.forEach { operation ->
+                val answer = operation.send("as it is, its freshness reported")
+                answer.headers.getFirst(WowHeaders.FRESHNESS).assert().describedAs(operation.name).isEqualTo("current")
+            }
             operations.filter { it.streamedQuery || it.path.endsWith("/query") }.forEach { operation ->
                 val expected = if ("/events/" in operation.path) "current" else "rebuilding"
                 val answer = operation.send("while rebuilding")
@@ -723,13 +752,17 @@ class OpenApiAgreementTest {
     private fun handler(name: String): ServiceRouteHandler = object : ServiceRouteHandler {
         override val context: String = CONTEXT
         override val name: String = name
-        override suspend fun handle(call: RouteCall, request: RouteRequest): Any? = when (name) {
-            SUMMARY -> when (val day = request.path("day", String::class)) {
-                "closed" -> throw RouteRefusal("shop.closed", "The day is closed.")
-                "failing" -> error("The route failed.")
-                else -> mapOf("day" to day, "requestId" to call.requestId)
+        override suspend fun handle(call: RouteCall, request: RouteRequest): Any? {
+            // Before every answer and every refusal alike: the answers carry it as declared, and no refusal does.
+            call.freshness.read(ReadFreshness.CURRENT)
+            return when (name) {
+                SUMMARY -> when (val day = request.path("day", String::class)) {
+                    "closed" -> throw RouteRefusal("shop.closed", "The day is closed.")
+                    "failing" -> error("The route failed.")
+                    else -> mapOf("day" to day, "requestId" to call.requestId)
+                }
+                else -> request.body<Note>(typeOf<Note>()).let { Unit }
             }
-            else -> request.body<Note>(typeOf<Note>()).let { Unit }
         }
     }
 

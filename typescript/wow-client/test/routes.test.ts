@@ -14,6 +14,7 @@
 import type { Fetcher } from '@ahoo-wang/fetcher';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
+  type ReadFreshness,
   requestIdOf,
   WowHeaders,
   WowProblemError,
@@ -27,6 +28,7 @@ import {
 } from '../src/routes.js';
 import {
   BASE_URL,
+  hangUntilAborted,
   jsonResponse,
   stubFetch,
   testFetcher,
@@ -307,6 +309,222 @@ describe('ServiceRoutes', () => {
       });
       expect(read).toEqual([[expect.stringContaining('shop.closed'), true]]);
       expectStatusOnly(failure, 'read-before');
+    });
+  });
+
+  describe('onFreshness', () => {
+    const SUMMARY = { path: { day: 'mon' } };
+    const NOTE = { body: { text: 'hi' } };
+
+    const routesOf = (fetcher: Fetcher = testFetcher()) =>
+      new ServiceRoutes({ fetcher }, { manifest: MANIFEST });
+
+    /** The headers of an answer of `freshness`, or of none when it is undefined. */
+    function headersOf(freshness: string | undefined, type?: string) {
+      const headers: Record<string, string> = {};
+      if (type !== undefined) headers['Content-Type'] = type;
+      if (freshness !== undefined) headers[WowHeaders.FRESHNESS] = freshness;
+      return headers;
+    }
+
+    /** What `call` fails with; it is expected to. */
+    const failureOf = (call: Promise<unknown>) =>
+      call.then(
+        () => 'resolved',
+        (error: unknown) => error,
+      );
+
+    /** A body whose text is given once `release` is called, and not before. */
+    function heldBody(text: string) {
+      let release!: () => void;
+      const body = new ReadableStream<Uint8Array>({
+        start(controller) {
+          controller.enqueue(new TextEncoder().encode(text.slice(0, 1)));
+          release = () => {
+            controller.enqueue(new TextEncoder().encode(text.slice(1)));
+            controller.close();
+          };
+        },
+      });
+      return { body, release: () => release() };
+    }
+
+    /** Each `Wow-Freshness` of an answer, with what it is told as. */
+    const TOLD: Array<[string | undefined, ReadFreshness]> = [
+      ['current', 'current'],
+      ['unknown', 'unknown'],
+      ['rebuilding', 'rebuilding'],
+      ['behind', 'behind'],
+      [undefined, 'unknown'],
+      ['future-value', 'unknown'],
+    ];
+
+    it.each(TOLD)(
+      'tells the Wow-Freshness %s of a 200 and of a 204 once, as %s, before the call resolves',
+      async (header, told) => {
+        const events: string[] = [];
+        const onFreshness = (freshness: ReadFreshness) => {
+          events.push(freshness);
+        };
+        stubFetch(
+          () =>
+            new Response('{"total":3}', {
+              status: 200,
+              headers: headersOf(header, 'application/json'),
+            }),
+        );
+        const answer = await routesOf()
+          .call('shop', 'summary', SUMMARY, { onFreshness })
+          .finally(() => events.push('resolved'));
+        expect(answer).toEqual({ total: 3 });
+        expect(events).toEqual([told, 'resolved']);
+
+        events.length = 0;
+        stubFetch(
+          () => new Response(null, { status: 204, headers: headersOf(header) }),
+        );
+        const none = await routesOf()
+          .call('shop', 'addNote', NOTE, { onFreshness })
+          .finally(() => events.push('resolved'));
+        expect(none).toBeUndefined();
+        expect(events).toEqual([told, 'resolved']);
+      },
+    );
+
+    it('tells nothing until the whole body is read', async () => {
+      const { body, release } = heldBody('{"total":3}');
+      stubFetch(
+        () =>
+          new Response(body, {
+            status: 200,
+            headers: headersOf('behind', 'application/json'),
+          }),
+      );
+      const fetcher = testFetcher();
+      const headed = new Promise<void>(resolve =>
+        fetcher.interceptors.response.use({
+          name: 'head-watcher',
+          order: 0,
+          intercept: () => resolve(),
+        }),
+      );
+      const onFreshness = vi.fn();
+      const pending = routesOf(fetcher).call('shop', 'summary', SUMMARY, {
+        onFreshness,
+      });
+      await headed;
+      // The head is there, and a turn of the event loop for what follows it.
+      await new Promise(resolve => setTimeout(resolve, 0));
+      expect(onFreshness).not.toHaveBeenCalled();
+      release();
+      await expect(pending).resolves.toEqual({ total: 3 });
+      expect(onFreshness.mock.calls).toEqual([['behind']]);
+    });
+
+    it.each([409, 422])('tells nothing of a %i refusal', async status => {
+      const onFreshness = vi.fn();
+      stubFetch(
+        () =>
+          new Response(
+            JSON.stringify({
+              type: 'urn:wow:error:shop.closed',
+              title: 'Closed',
+              status,
+              code: 'shop.closed',
+            }),
+            {
+              status,
+              headers: headersOf('current', 'application/problem+json'),
+            },
+          ),
+      );
+      const calls = [
+        routesOf().call('shop', 'summary', SUMMARY, { onFreshness }),
+        routesOf().call('shop', 'addNote', NOTE, { onFreshness }),
+      ];
+      for (const failure of await Promise.all(calls.map(failureOf))) {
+        expect(failure).toBeInstanceOf(WowProblemError);
+        expect((failure as WowProblemError).code).toBe('shop.closed');
+      }
+      expect(onFreshness).not.toHaveBeenCalled();
+    });
+
+    const cutOff = () =>
+      new ReadableStream({
+        start: controller => controller.error(new Error('The body was cut.')),
+      });
+
+    it.each([
+      ['a 200 whose body is no JSON', 200, () => 'not json'],
+      ['a 200 whose body is lost', 200, cutOff],
+      ['a 422 whose body is lost', 422, cutOff],
+    ] as Array<[string, number, () => BodyInit]>)(
+      'tells nothing of %s',
+      async (_, status, body) => {
+        const onFreshness = vi.fn();
+        stubFetch(
+          () =>
+            new Response(body(), {
+              status,
+              headers: headersOf('current', 'application/json'),
+            }),
+        );
+        const failure = await failureOf(
+          routesOf().call('shop', 'addNote', NOTE, {
+            requestId: 'lost',
+            onFreshness,
+          }),
+        );
+        expect(failure).toBeInstanceOf(Error);
+        expect(requestIdOf(failure)).toBe('lost');
+        expect(onFreshness).not.toHaveBeenCalled();
+      },
+    );
+
+    it('tells nothing of a call aborted before its answer', async () => {
+      const onFreshness = vi.fn();
+      const { requests } = stubFetch(hangUntilAborted);
+      const abort = new AbortController();
+      const pending = failureOf(
+        routesOf().call('shop', 'summary', SUMMARY, {
+          signal: abort.signal,
+          onFreshness,
+        }),
+      );
+      await vi.waitFor(() => expect(requests).toHaveLength(1));
+      abort.abort(new Error('The caller left.'));
+      expect(await pending).toMatchObject({ name: 'AbortError' });
+      expect(onFreshness).not.toHaveBeenCalled();
+    });
+
+    it('tells nothing of a call aborted in the body of its 200', async () => {
+      const onFreshness = vi.fn();
+      const abort = new AbortController();
+      const { fetcher } = await serve((_, response) => {
+        response.writeHead(200, {
+          ...headersOf('current', 'application/json'),
+          'Content-Length': '200',
+        });
+        // The rest of the body never comes.
+        response.write('{"total":');
+      });
+      const headed = new Promise<void>(resolve =>
+        fetcher.interceptors.response.use({
+          name: 'head-watcher',
+          order: 0,
+          intercept: () => resolve(),
+        }),
+      );
+      const pending = failureOf(
+        routesOf(fetcher).call('shop', 'summary', SUMMARY, {
+          signal: abort.signal,
+          onFreshness,
+        }),
+      );
+      await headed;
+      abort.abort(new Error('The caller left.'));
+      expect(await pending).toMatchObject({ name: 'AbortError' });
+      expect(onFreshness).not.toHaveBeenCalled();
     });
   });
 

@@ -141,6 +141,68 @@ class ServiceRouteOpenApiTest {
         answers("ping").assert().containsExactly("204")
     }
 
+    /** The `Wow-Freshness` [response] declares, or null. */
+    @Suppress("UNCHECKED_CAST")
+    private fun freshness(response: Map<String, Any?>): Map<String, Any?>? {
+        val headers = response["headers"] as Map<String, Map<String, Any?>>?
+        return headers?.get("Wow-Freshness")
+    }
+
+    @Test
+    fun `a route's answers should declare Wow-Freshness as optional, and its refusals none`() {
+        listOf("find", "get", "ping").forEach { name ->
+            answers(name).forEach { status ->
+                val header = checkNotNull(freshness(responses(name).getValue(status))) {
+                    "$name $status declares no Wow-Freshness."
+                }
+                // Written inline: the shared header is required, as a query's answers always carry it.
+                header.keys.assert().describedAs("$name $status").containsExactly("description", "schema")
+                header["description"].toString().assert().contains("Present when the route reports read freshness")
+                header["schema"].assert().isEqualTo(
+                    mapOf("type" to "string", "enum" to listOf("current", "rebuilding", "behind", "unknown")),
+                )
+            }
+        }
+        listOf("find", "get", "ping", "open", "reserve", "lookup").forEach { name ->
+            refusals(name).forEach { (status, ref) ->
+                freshness(component(ref)).assert().describedAs("$name $status").isNull()
+            }
+        }
+    }
+
+    @Test
+    @Suppress("UNCHECKED_CAST")
+    fun `a service route's Wow-Freshness should be optional beside the required one of the queries and datasets`() {
+        val combined = ManifestOpenApi.write(
+            OpenApiFixtures.MANIFEST.copyWith(
+                contexts = OpenApiFixtures.MANIFEST.contexts.map { context ->
+                    context.copyWith(
+                        routes = listOf(
+                            ServiceRouteManifest(
+                                name = "lastOrder",
+                                route = RouteManifest("GET", "/shop/last-order"),
+                                response = Manifest.refSchema("sample.Item"),
+                                responseOptional = true,
+                            ),
+                        ),
+                    )
+                },
+            ),
+            OpenApiOptions.of(datasets = true),
+        )
+        OpenApiChecks.check(combined)
+        val combinedPaths = combined["paths"] as Map<String, Map<String, Map<String, Any?>>>
+        val combinedHeaders = (combined["components"] as Map<String, Map<String, Map<String, Any?>>>)
+            .getValue("headers")
+        combinedHeaders.getValue("Wow-Freshness")["required"].assert().isEqualTo(true)
+        val routeResponses = combinedPaths.getValue("/shop/last-order").getValue("get")["responses"]
+            as Map<String, Map<String, Any?>>
+        listOf("200", "204").forEach { status ->
+            val header = checkNotNull(freshness(routeResponses.getValue(status))) { "lastOrder $status" }
+            header.assert().describedAs(status).doesNotContainKey("\$ref").doesNotContainKey("required")
+        }
+    }
+
     /** #7063: a service route's operation carries its context's tag, which the document declares, as every tag. */
     @Test
     fun `every tag an operation carries should be one the document declares, a context's service routes among them`() {

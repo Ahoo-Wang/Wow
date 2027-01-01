@@ -15,6 +15,7 @@ package me.ahoo.wow.viewstore.server
 
 import kotlinx.coroutines.flow.toList
 import me.ahoo.wow.api.query.dsl.listQuery
+import me.ahoo.wow.api.read.FreshnessListener
 import me.ahoo.wow.api.read.NodeQueryApi
 import me.ahoo.wow.spi.json.WowJson
 import me.ahoo.wow.viewstore.api.SystemView
@@ -38,11 +39,19 @@ class QueriedViewReads(
 ) : ViewReads {
     private val snapshots = ViewSnapshots(queries)
 
-    override suspend fun systemViews(tenantId: String, appId: String, definitionId: String?): List<SystemView> =
-        systemViews.systemViews(tenantId, appId, definitionId)
+    override suspend fun systemViews(
+        tenantId: String,
+        appId: String,
+        definitionId: String?,
+        freshness: FreshnessListener,
+    ): List<SystemView> = systemViews.systemViews(tenantId, appId, definitionId, freshness)
 
-    override suspend fun systemView(tenantId: String, appId: String, id: String): SystemView? =
-        systemViews.systemView(tenantId, appId, id)
+    override suspend fun systemView(
+        tenantId: String,
+        appId: String,
+        id: String,
+        freshness: FreshnessListener,
+    ): SystemView? = systemViews.systemView(tenantId, appId, id, freshness)
 
     override suspend fun savedViews(
         tenantId: String,
@@ -50,6 +59,7 @@ class QueriedViewReads(
         id: String,
         owners: Set<String>,
         spaceId: String?,
+        freshness: FreshnessListener,
     ): List<ViewEntry> {
         val query = listQuery {
             filter {
@@ -64,8 +74,11 @@ class QueriedViewReads(
             limit(owners.size)
         }
         // A system view opens though the snapshots are behind. For any other id, a view the caller may not see and one
-        // that is not there are refused alike.
-        return snapshots.found(allowEmpty = { systemViews.systemView(tenantId, appId, id) != null }) {
+        // that is not there are refused alike. That check tells no freshness: the route reads the system view after it.
+        return snapshots.found(
+            allowEmpty = { systemViews.systemView(tenantId, appId, id) != null },
+            freshness = freshness,
+        ) {
             list(query).toList().map { it.toEntry() }
         }
     }

@@ -28,7 +28,8 @@ import me.ahoo.wow.viewstore.domain.ViewStoreRejections
 
 /**
  * The view store's own reads, in the caller's tenant and application ([me.ahoo.wow.api.caller.Caller.app]; refused
- * with `view-store.app-required` without one), through [reads].
+ * with `view-store.app-required` without one), through [reads]. Each tells its call how fresh the snapshots it read are
+ * ([RouteCall.freshness]).
  */
 class ViewStoreRoutes(private val reads: ViewReads) {
     /** The system views of the caller's tenant and application, of [definitionId] when it is given and not blank. */
@@ -38,7 +39,9 @@ class ViewStoreRoutes(private val reads: ViewReads) {
         errors = [ViewStoreRejections.APP_REQUIRED],
     )
     suspend fun systemViews(call: RouteCall, @RouteQuery definitionId: String?): SystemViewList =
-        SystemViewList.of(reads.systemViews(call.tenantId, call.appId(), definitionId?.ifBlank { null }))
+        SystemViewList.of(
+            reads.systemViews(call.tenantId, call.appId(), definitionId?.ifBlank { null }, call.freshness),
+        )
 
     /**
      * The view [id] as the caller reads it: its own personal view, else a shared view of its tenant, else a system
@@ -67,10 +70,10 @@ class ViewStoreRoutes(private val reads: ViewReads) {
         val saved = if (owners.isEmpty()) {
             emptyList()
         } else {
-            reads.savedViews(call.tenantId, appId, id, owners, call.scope.spaceId)
+            reads.savedViews(call.tenantId, appId, id, owners, call.scope.spaceId, call.freshness)
         }
         return PRECEDENCE.firstNotNullOfOrNull { scope -> saved.firstOrNull { it.scope == scope } }
-            ?: reads.systemView(call.tenantId, appId, id)?.toEntry()
+            ?: reads.systemView(call.tenantId, appId, id, call.freshness)?.toEntry()
             ?: throw RouteRefusal(ViewStoreRejections.NOT_FOUND, "View [$id] is not found.")
     }
 

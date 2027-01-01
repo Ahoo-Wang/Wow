@@ -15,6 +15,7 @@ package me.ahoo.wow.test
 
 import io.mockk.every
 import io.mockk.mockk
+import io.mockk.verify
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
@@ -31,6 +32,7 @@ import me.ahoo.wow.api.problem.RetryAdvice
 import me.ahoo.wow.api.problem.WowProblemException
 import me.ahoo.wow.api.read.Queries
 import me.ahoo.wow.api.read.QueryApi
+import me.ahoo.wow.api.read.ReadFreshness
 import me.ahoo.wow.api.result.CommandResult
 import me.ahoo.wow.api.result.FrameworkCodes
 import me.ahoo.wow.api.route.RouteCall
@@ -77,6 +79,19 @@ class RouteCallsTest {
         assertThrows<IllegalStateException> { call.queries }.message.assert().contains("routeCall(queries = ...)")
         assertThrows<IllegalStateException> { call.commands }.message.assert().contains("answeringCommandClient")
         routeCall().caller.assert().isEqualTo(Caller.ANONYMOUS)
+    }
+
+    @Test
+    fun `a route call takes the freshness a handler reports, given nothing for it`() {
+        val call = routeCall()
+        // Unlike its queries and commands, which a test gives: each freshness is taken, as often as it is reported.
+        repeat(2) { ReadFreshness.entries.forEach(call.freshness::read) }
+        // A handler hands it to its queries as it is.
+        val observing: Queries = mockk()
+        every { answered.observing(any()) } returns observing
+        val reading = routeCall(queries = queries)
+        reading.queries.observing(reading.freshness).assert().isSameAs(observing)
+        verify(exactly = 1) { answered.observing(reading.freshness) }
     }
 
     @Test

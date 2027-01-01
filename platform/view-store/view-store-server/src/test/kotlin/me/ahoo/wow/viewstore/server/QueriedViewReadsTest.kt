@@ -29,6 +29,7 @@ import me.ahoo.wow.api.query.IdFilter
 import me.ahoo.wow.api.query.ListQuery
 import me.ahoo.wow.api.query.SpaceIdFilter
 import me.ahoo.wow.api.query.TenantIdFilter
+import me.ahoo.wow.api.read.FreshnessListener
 import me.ahoo.wow.api.read.NodeQueryApi
 import me.ahoo.wow.api.read.Positioned
 import me.ahoo.wow.api.read.ReadFreshness
@@ -181,8 +182,61 @@ class QueriedViewReadsTest {
         reads(freshness).savedViews("t1", "console", "v-none", setOf("alice"), spaceId = null).assert().isEmpty()
     }
 
-    /** A route call of the user `alice` in the application the reads above name. */
-    private fun call(): RouteCall {
+    @ParameterizedTest
+    @EnumSource(ReadFreshness::class)
+    fun `each read should tell how fresh the snapshots it answers from are`(
+        freshness: ReadFreshness,
+    ): Unit = runBlocking {
+        val reads = reads(freshness, snapshotRow("v1", "alice"), snapshotRow("kept", ViewStoreContext.SYSTEM_OWNER_ID))
+        val told = mutableListOf<ReadFreshness>()
+        val listener = FreshnessListener { told += it }
+        reads.savedViews("t1", "console", "v1", setOf("alice"), spaceId = null, listener).assert().hasSize(1)
+        told.assert().containsExactly(freshness)
+        // None of a system view's id is saved: the check that lets it pass tells nothing of its own.
+        listOf("all", "kept").forEachIndexed { index, id ->
+            reads.savedViews("t1", "console", id, setOf("alice"), spaceId = null, listener).assert().isEmpty()
+            told.assert().describedAs(id).hasSize(index + 2)
+        }
+        listOf("all", "kept").forEach { id ->
+            reads.systemView("t1", "console", id, listener)!!.id.assert().isEqualTo(id)
+        }
+        reads.systemViews("t1", "console", null, listener).map { it.id }.assert().containsExactly("all", "kept")
+        told.assert().hasSize(6).containsOnly(freshness)
+    }
+
+    @ParameterizedTest
+    @EnumSource(ReadFreshness::class)
+    fun `a view read by its route should tell the call how fresh its snapshots are, saved or system`(
+        freshness: ReadFreshness,
+    ): Unit = runBlocking {
+        val reads = reads(freshness, snapshotRow("v1", "alice"), snapshotRow("kept", ViewStoreContext.SYSTEM_OWNER_ID))
+        // A saved view is answered by one read; a system view after the saved views are found to hold none.
+        mapOf("v1" to 1, "all" to 2, "kept" to 2).forEach { (id, queried) ->
+            val told = mutableListOf<ReadFreshness>()
+            ViewStoreRoutes(reads).view(call { told += it }, id).id.assert().isEqualTo(id)
+            told.assert().describedAs(id).hasSize(queried).containsOnly(freshness)
+        }
+        val told = mutableListOf<ReadFreshness>()
+        ViewStoreRoutes(reads).systemViews(call { told += it }, null).views.assert().hasSize(2)
+        told.assert().containsExactly(freshness)
+    }
+
+    @ParameterizedTest
+    @EnumSource(ReadFreshness::class, names = ["REBUILDING", "BEHIND"])
+    fun `a read refused as unavailable should tell no freshness`(freshness: ReadFreshness): Unit = runBlocking {
+        val reads = reads(freshness)
+        val told = mutableListOf<ReadFreshness>()
+        val listener = FreshnessListener { told += it }
+        assertThrows<StorageUnavailableException> {
+            reads.savedViews("t1", "console", "v-none", setOf("alice"), spaceId = null, listener)
+        }
+        assertThrows<StorageUnavailableException> { reads.systemView("t1", "console", "v-none", listener) }
+        assertThrows<StorageUnavailableException> { ViewStoreRoutes(reads).view(call(listener), "v-none") }
+        told.assert().isEmpty()
+    }
+
+    /** A route call of the user `alice` in the application the reads above name, its freshness told to [listener]. */
+    private fun call(listener: FreshnessListener = FreshnessListener { }): RouteCall {
         val alice = Caller.of(
             tenantId = "t1",
             scope = Scope(ownerId = "alice"),
@@ -192,6 +246,7 @@ class QueriedViewReadsTest {
             every { caller } returns alice
             every { tenantId } returns alice.tenantId
             every { scope } returns alice.scope
+            every { freshness } returns listener
         }
     }
 

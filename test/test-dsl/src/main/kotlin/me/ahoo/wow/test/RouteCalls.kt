@@ -29,6 +29,7 @@ import me.ahoo.wow.api.client.CommandRequest
 import me.ahoo.wow.api.decide.Command
 import me.ahoo.wow.api.problem.RetryAdvice
 import me.ahoo.wow.api.problem.WowProblemException
+import me.ahoo.wow.api.read.FreshnessListener
 import me.ahoo.wow.api.read.Queries
 import me.ahoo.wow.api.read.QueryApi
 import me.ahoo.wow.api.result.CommandResult
@@ -170,6 +171,9 @@ private class TestRouteCall(
             target,
             requests,
         )
+
+    /** Takes what the handler reports and keeps none of it: no answer is written that would carry it. */
+    override val freshness: FreshnessListener = FreshnessListener { }
 
     /**
      * Admits [target] for [caller] as a service route does (`QueryTargets.acting`): only a cross-scope caller or a

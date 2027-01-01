@@ -16,6 +16,7 @@ package me.ahoo.wow.viewstore.server.system
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.toList
 import me.ahoo.wow.api.query.dsl.listQuery
+import me.ahoo.wow.api.read.FreshnessListener
 import me.ahoo.wow.api.read.NodeQueryApi
 import me.ahoo.wow.spi.json.WowJson
 import me.ahoo.wow.viewstore.api.SystemView
@@ -45,19 +46,35 @@ class StoredSystemViews(
 ) {
     private val snapshots = ViewSnapshots(queries)
 
-    /** Every system view of [tenantId] and [appId], of [definitionId] when it is given: the configured first. */
-    suspend fun systemViews(tenantId: String, appId: String, definitionId: String? = null): List<SystemView> {
+    /**
+     * Every system view of [tenantId] and [appId], of [definitionId] when it is given: the configured first.
+     * [freshness] is told how fresh the snapshots are, which may miss a stored one.
+     */
+    suspend fun systemViews(
+        tenantId: String,
+        appId: String,
+        definitionId: String? = null,
+        freshness: FreshnessListener = FreshnessListener { },
+    ): List<SystemView> {
         val configuredViews = configured.systemViews(tenantId, appId)
             .filter { definitionId == null || it.definitionId == definitionId }
-        val stored = stored(appId, definitionId, null, allowEmpty = { true })
+        val stored = stored(appId, definitionId, null, freshness, allowEmpty = { true })
         val storedIds = stored.mapTo(HashSet()) { it.id }
         return configuredViews.filterNot { it.id in storedIds } + stored
     }
 
-    /** System view [id] of [tenantId] and [appId]: the stored one, else the configured one; null when neither is. */
-    suspend fun systemView(tenantId: String, appId: String, id: String): SystemView? {
+    /**
+     * System view [id] of [tenantId] and [appId]: the stored one, else the configured one; null when neither is.
+     * [freshness] is told how fresh the snapshots are, of a configured one too: they may miss the one stored over it.
+     */
+    suspend fun systemView(
+        tenantId: String,
+        appId: String,
+        id: String,
+        freshness: FreshnessListener = FreshnessListener { },
+    ): SystemView? {
         val fallback = configured.systemViews(tenantId, appId).firstOrNull { it.id == id }
-        return stored(appId, null, id, allowEmpty = { fallback != null }).firstOrNull() ?: fallback
+        return stored(appId, null, id, freshness, allowEmpty = { fallback != null }).firstOrNull() ?: fallback
     }
 
     /** The stored views read; none of them, where the snapshots may miss one, is refused unless [allowEmpty]. */
@@ -65,6 +82,7 @@ class StoredSystemViews(
         appId: String,
         definitionId: String?,
         id: String?,
+        freshness: FreshnessListener,
         allowEmpty: suspend () -> Boolean,
     ): List<SystemView> {
         val query = listQuery {
@@ -81,7 +99,7 @@ class StoredSystemViews(
             }
         }
         // Streamed, a page after another to the last one: a list stops at its limit without a word.
-        return snapshots.found(allowEmpty) { stream(query).map { it.row.toSystemView() }.toList() }
+        return snapshots.found(allowEmpty, freshness) { stream(query).map { it.row.toSystemView() }.toList() }
     }
 
     @Suppress("UNCHECKED_CAST")

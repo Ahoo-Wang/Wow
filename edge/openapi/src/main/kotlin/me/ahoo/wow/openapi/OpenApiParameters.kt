@@ -249,6 +249,19 @@ internal object OpenApiParameters {
         ),
     )
 
+    /**
+     * The `Wow-Freshness` of a service route's answer, written inline and optional: the shared one of [headers] is
+     * required, as every query answer carries it, where a route's carries it only when its handler reports one.
+     */
+    fun routeFreshness(): Map<String, Any?> = obj(
+        Http.FRESHNESS_HEADER to obj(
+            "description" to "How fresh the data behind the route's answer is, the worst of what it read " +
+                "(`current` < `unknown` < `rebuilding` < `behind`). Present when the route reports read freshness; " +
+                "absent otherwise.",
+            "schema" to obj("type" to "string", "enum" to Http.FRESHNESS_VALUES),
+        ),
+    )
+
     /** A whole number from [value], which the read parses as an `Int` (`StateHandler.number`): at most its maximum. */
     private fun minimum(value: Int): Map<String, Any?> =
         obj("type" to "integer", "format" to "int32", "minimum" to value, "maximum" to Int.MAX_VALUE)

@@ -25,6 +25,7 @@ import me.ahoo.wow.api.annotation.WowSpi
 import me.ahoo.wow.api.query.AndFilter
 import me.ahoo.wow.api.query.IdFilter
 import me.ahoo.wow.api.query.ListQuery
+import me.ahoo.wow.api.read.FreshnessListener
 import me.ahoo.wow.api.read.NodeQueryApi
 import me.ahoo.wow.api.read.Positioned
 import me.ahoo.wow.api.read.ReadFreshness
@@ -160,6 +161,39 @@ class SystemViewsTest {
         val configured = systemViews(emptyList(), listOf(entry("all")), freshness)
         configured.systemView("t1", "app", "other").assert().isNull()
         configured.systemViews("t1", "app").map { it.id }.assert().containsExactly("all")
+    }
+
+    @ParameterizedTest
+    @EnumSource(ReadFreshness::class)
+    fun `an answered read should tell how fresh the snapshots are, a configured view's as a stored one's`(
+        freshness: ReadFreshness,
+    ): Unit = runBlocking {
+        val told = mutableListOf<ReadFreshness>()
+        val listener = FreshnessListener { told += it }
+        // The configured view answers for itself, and the snapshots may miss one stored over it all the same.
+        val configured = systemViews(emptyList(), listOf(entry("all")), freshness)
+        configured.systemView("t1", "app", "all", listener)!!.source.assert().isEqualTo(SystemViewSource.CONFIGURED)
+        told.assert().containsExactly(freshness)
+        configured.systemViews("t1", "app", freshness = listener).map { it.id }.assert().containsExactly("all")
+        told.assert().containsExactly(freshness, freshness)
+
+        val stored = systemViews(listOf(row("kept")), freshness = freshness)
+        stored.systemView("t1", "app", "kept", listener)!!.source.assert().isEqualTo(SystemViewSource.STORED)
+        stored.systemViews("t1", "app", "orders", listener).map { it.id }.assert().containsExactly("kept")
+        // A list that finds none is an answer too.
+        systemViews(emptyList(), freshness = freshness).systemViews("t1", "app", null, listener).assert().isEmpty()
+        told.assert().hasSize(5).containsOnly(freshness)
+    }
+
+    @ParameterizedTest
+    @EnumSource(ReadFreshness::class, names = ["REBUILDING", "BEHIND"])
+    fun `a refused read should tell no freshness`(freshness: ReadFreshness): Unit = runBlocking {
+        val told = mutableListOf<ReadFreshness>()
+        val configured = systemViews(emptyList(), listOf(entry("all")), freshness)
+        assertThrows<StorageUnavailableException> {
+            configured.systemView("t1", "app", "other", FreshnessListener { told += it })
+        }
+        told.assert().isEmpty()
     }
 
     @Test

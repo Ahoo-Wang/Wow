@@ -170,6 +170,9 @@ interface QueryManifest {
 }
 
 // @public
+type ReadFreshness = 'current' | 'rebuilding' | 'behind' | 'unknown';
+
+// @public
 interface RequestOptions {
     readonly attributes?: Readonly<Record<string, unknown>> | ReadonlyMap<string, unknown>;
     readonly headers?: Readonly<Record<string, string>>;
@@ -277,6 +280,7 @@ export interface ServiceRouteNumbers {
 
 // @public
 export interface ServiceRouteOptions extends RequestOptions {
+    readonly onFreshness?: (freshness: ReadFreshness) => void;
     readonly requestId?: string;
 }
 

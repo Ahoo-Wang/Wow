@@ -21,6 +21,7 @@
  */
 
 import type { TextNumbers } from './exactJson.js';
+import { type ReadFreshness, readFreshnessOf } from './freshness.js';
 import {
   type Call,
   newRequestId,
@@ -60,6 +61,15 @@ export interface ServiceRouteOptions extends RequestOptions {
    * with a {@link WowRequestError} before anything is sent.
    */
   readonly requestId?: string;
+  /**
+   * Called once per successful answer, `200` or `204`, with the parsed
+   * `Wow-Freshness` header: the worst freshness of what the route read, or
+   * `'unknown'` when the header is absent, as for a route that reports none,
+   * or unrecognized. It is called after the whole answer is read and before
+   * the call resolves, and never on a failure: a refusal, a lost or malformed
+   * body, or an abort.
+   */
+  readonly onFreshness?: (freshness: ReadFreshness) => void;
 }
 
 /**
@@ -120,8 +130,8 @@ export class ServiceRoutes {
    * @param context - The bounded context whose route it is
    * @param name - The route's name in the Manifest
    * @param call - Its path variables, query parameters and body
-   * @param options - The request id, scope or space to act in, headers and
-   *   cancellation
+   * @param options - The request id, scope or space to act in, headers,
+   *   cancellation and freshness observer
    * @throws TypeError when the Manifest lists no such route, or a path
    *   variable is missing
    */
@@ -155,13 +165,16 @@ export class ServiceRoutes {
         requireRefusalBody: route.method.toUpperCase() !== 'GET',
         options,
       });
-      return answer.response.status === 204
-        ? undefined
-        : await answer.json<T>().catch((error: unknown) => {
-            // The route was called: no error of its body is a refusal to send,
-            // nor one an abort left, which `withRequestId` tells as an abort.
-            throw sentFailure(error);
-          });
+      const value =
+        answer.response.status === 204
+          ? undefined
+          : await answer.json<T>().catch((error: unknown) => {
+              // The route was called: no error of its body is a refusal to send,
+              // nor one an abort left, which `withRequestId` tells as an abort.
+              throw sentFailure(error);
+            });
+      options.onFreshness?.(readFreshnessOf(answer.response));
+      return value;
     });
   }
 }

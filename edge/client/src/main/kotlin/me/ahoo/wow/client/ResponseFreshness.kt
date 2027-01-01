@@ -51,8 +51,8 @@ internal fun freshnessOf(headers: HttpHeaders): ReadFreshness =
  * element emitted of it, or when the stream completes in it without one. An answer that gave no element and did not
  * complete the stream, cut, malformed or refused, reports nothing: nobody was given anything of it.
  *
- * A later answer is reported only when it is worse than any reported so far ([rank]): whoever reads the stream is told
- * the worst of what it read, and not that a part of it was fresher.
+ * A later answer is reported only when it is worse than any reported so far ([ReadFreshness.worse]): whoever reads the
+ * stream is told the worst of what it read, and not that a part of it was fresher.
  */
 internal class StreamFreshnessReporter(private val report: (ReadFreshness) -> Unit) {
     /** The freshness of the answer being read, until it is told. */
@@ -77,17 +77,9 @@ internal class StreamFreshnessReporter(private val report: (ReadFreshness) -> Un
     private fun tell() {
         val next = pending ?: return
         pending = null
-        if (told?.let { rank(next) <= rank(it) } == true) return
+        if (told?.let { it.worse(next) == it } == true) return
         told = next
         report(next)
-    }
-
-    /** How bad [freshness] is for a reader, the worst last; the order the enum declares its cases in says nothing. */
-    private fun rank(freshness: ReadFreshness): Int = when (freshness) {
-        ReadFreshness.CURRENT -> 0
-        ReadFreshness.UNKNOWN -> 1
-        ReadFreshness.REBUILDING -> 2
-        ReadFreshness.BEHIND -> 3
     }
 }
 

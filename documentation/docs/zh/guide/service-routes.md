@@ -50,7 +50,7 @@ fun storefront(): Storefront = Storefront()
 | --- | --- |
 | 与路径变量同名（`{categoryId}`） | 对应路径段（`String`、`Int`、`Long`、`Double`、`Boolean` 或枚举；不可为空） |
 | 标注 `@RouteQuery` | 同名或 `@RouteQuery(name)` 指定的查询参数（支持同上类型；可空即选填，非空即必填） |
-| `RouteCall` | 调用上下文：已认证调用方、生效租户/作用域、请求 ID，以及已绑定作用域的 `call.queries` / `call.commands` |
+| `RouteCall` | 调用上下文：已认证调用方、生效租户/作用域、请求 ID、已绑定作用域的 `call.queries` / `call.commands`，以及用于报告[应答新鲜度](#report-freshness)的 `call.freshness` |
 | 唯一其余参数（`POST`/`PUT`/`PATCH`） | JSON 请求体（[见下文](#bodies)） |
 
 编译期禁止声明 Kotlin 默认参数值（绑定代码总会传入全部参数）；可选查询参数或接受 JSON `null` 的请求体请声明为可空并在函数内赋予默认值（`limit ?: 20`）。
@@ -131,6 +131,18 @@ suspend fun quote(call: RouteCall, request: QuoteRequest): Quote {
 
 **脱敏注意事项：** Wow 按处理函数返回值原样序列化输出，**不会**按响应 schema 自动脱敏（即使返回类型标注了 `@Sensitive`，Manifest 与 OpenAPI 仍会输出 `x-wow-sensitive`）。通过 `call.queries` 读取的数据已按调用方自动脱敏；若处理函数自行构造数据或读取外部存储，请自行脱敏或省略敏感字段（[脱敏与可见性](../reference/masking-and-visibility)）。
 
+### 报告应答的新鲜度 {#report-freshness}
+
+把 `call.freshness` 传给应答所读的查询，边缘层就会告诉调用方这些数据有多新：
+
+```kotlin
+val queries = call.queries.observing(call.freshness)
+```
+
+- **取最差的值：** 无论查询是先后执行还是并行执行，边缘层都保留报告过的最差新鲜度（`current` < `unknown` < `rebuilding` < `behind`），并写入 `200` 或 `204` 的 [`Wow-Freshness`](../reference/http#responses)。
+- **不报告就没有该响应头：** 没有报告的路由，其应答不带 `Wow-Freshness`，这并不说明数据有多新。`state()` 读取已提交的状态，不报告新鲜度（[查询](./queries)）。拒绝与失败都不携带该响应头，无论之前报告过什么。
+- **其他读取：** 以其他方式读取的数据，可以自行报告一个值：`call.freshness.read(ReadFreshness.UNKNOWN)`。
+
 ## 拒绝与错误码 {#refusals-and-error-codes}
 
 处理函数抛出 `RouteRefusal(code, message, extensions)` 拒绝请求，使用上下文级的完整 `@ErrorCode` 常量：
@@ -191,6 +203,7 @@ object Refusals {
 - `operationId` 为 `<context>.<name>`（如 `eshop-catalog.listing`），上下文作为 tag，路由名作为 summary，KDoc 作为 description。
 - 参数涵盖路径变量、查询参数以及路由读取的请求头（`Wow-Scope`、`Wow-Request-Id` 与 `Wow-Space` / `CoSec-Space-Id`），带请求体的路由包含必填 `requestBody`。
 - 响应包含 `200`（带 schema）、`204`（`responseOptional` 路由在 `200` 旁列出，`Unit` 路由仅列出 `204`）、框架状态码（`400` 含 `wow.route.malformed`/`wow.request.malformed`、`401`、`403`、`406`，带请求体路由另含 `413`/`415`）以及 `errors` 中各错误码对应的状态码（仅列出该路由自身错误码，未声明状态默认 `422`）。`x-wow-route.errors` 同样记录路由错误码。
+- 每条路由的 `200` 与 `204` 都把 `Wow-Freshness` 列为可选响应头，因为文档无从得知哪些路由会[报告它](#report-freshness)；拒绝响应不列出。在查询与数据集响应上，该响应头是必有的。
 
 ## 生成的 TypeScript 客户端 {#the-generated-typescript-client}
 
@@ -216,6 +229,16 @@ await expect(refused).rejects.toMatchObject({
 ```
 
 `BigDecimal` 字段在生成客户端中序列化为字符串（`ProductListing.price: string`）。每个生成方法（及 `ServiceRoutes.call`）最后一个参数均为 `ServiceRouteOptions`（含 `requestId` 对应 `Wow-Request-Id`）。未传时客户端自动生成 UUIDv7（`newRequestId`）并在出错时保留在错误对象上（`requestIdOf(error)` / `WowProblemError.requestId`），收到 `retry: 'same-request'` 时传入 `{ requestId: requestIdOf(error) }` 即可安全重试。
+
+`ServiceRouteOptions.onFreshness` 用于观测应答的 [`Wow-Freshness`](#report-freshness)。每个成功应答（`200` 或 `204`）调用一次，时机在整个应答读完之后、调用返回结果之前；响应头缺失或无法识别时传入 `'unknown'`，失败时从不调用：
+
+```ts
+await catalog.routes.listing("mug", {
+  onFreshness: freshness => {
+    if (freshness !== "current") console.warn(`The listing is ${freshness}.`);
+  },
+});
+```
 
 ## 测试路由 {#test-a-route}
 
