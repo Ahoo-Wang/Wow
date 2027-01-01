@@ -107,7 +107,6 @@ export async function runSubmitSafely(
             'The submission was stopped after it was sent: whether it took is unknown.',
         });
       }, ABORT_SETTLE_GRACE_MS);
-      (timer as { unref?: () => void }).unref?.();
     };
     onAbort = startGrace;
     if (signal.aborted) startGrace();
