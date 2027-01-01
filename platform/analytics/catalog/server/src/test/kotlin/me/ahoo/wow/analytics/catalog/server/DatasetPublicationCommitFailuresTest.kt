@@ -17,8 +17,18 @@ package me.ahoo.wow.analytics.catalog.server
 
 import io.mockk.every
 import io.mockk.mockk
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.analytics.catalog.api.AnalyticsCatalogContext
 import me.ahoo.wow.analytics.catalog.api.AnalyticsCatalogContract
@@ -48,14 +58,17 @@ import me.ahoo.wow.query.dataset.QueryDatasetChange
 import me.ahoo.wow.query.dataset.QueryDatasetListener
 import me.ahoo.wow.query.dataset.QueryDatasets
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.assertThrows
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.EnumSource
 import org.junit.jupiter.params.provider.ValueSource
 import org.springframework.boot.health.contributor.Status
+import java.io.IOException
 import java.time.Clock
 import java.time.Duration
 import java.time.Instant
 import java.time.ZoneOffset
+import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * What becomes of a publication a listener of the node's datasets, such as its gateways, fails to commit
@@ -426,6 +439,127 @@ class DatasetPublicationCommitFailuresTest {
         watcher.refused.assert().isEqualTo(why)
     }
 
+    /** A watcher of [datasets] whose every read answers the snapshot [read] gives, or none when it is null. */
+    private fun watching(
+        datasets: QueryDatasets,
+        read: suspend () -> Snapshot<DatasetState>?,
+    ): DatasetPublicationWatcher {
+        val unbounded = mockk<TrustedQueries>()
+        every { unbounded.observing(any()) } answers {
+            firstArg<FreshnessListener>().read(ReadFreshness.CURRENT)
+            unbounded
+        }
+        every { unbounded.snapshots(DatasetState::class.java).list(any()) } answers {
+            flow { read()?.let { emit(it) } }
+        }
+        val queries = mockk<NodeQueryApi> { every { trusted().unbounded() } returns unbounded }
+        return DatasetPublicationWatcher(
+            { queries },
+            datasets,
+            Duration.ofSeconds(5),
+            Duration.ofMinutes(5),
+            testCatalogServerLaunch,
+            clock,
+        )
+    }
+
+    @Test
+    fun `a sync that failed should not hide that the one after it succeeded`(): Unit = runBlocking {
+        val releaseFirst = CompletableDeferred<Unit>()
+        val reads = AtomicInteger(0)
+        val served = QueryDatasets()
+        val ordered = watching(served) {
+            if (reads.incrementAndGet() == 1) {
+                releaseFirst.await()
+                throw IOException("secret store outage")
+            }
+            orders(1)
+        }
+        withTimeout(WAIT_MS) {
+            val failed = async(start = CoroutineStart.UNDISPATCHED) {
+                assertThrows<IOException> { ordered.sync() }
+            }
+            // Unconfined, it goes on as soon as the first lets it, and ends before the first says any more.
+            val succeeded = async(Dispatchers.Unconfined) { ordered.sync() }
+            reads.get().assert().isEqualTo(1)
+            releaseFirst.complete(Unit)
+            failed.await()
+            succeeded.await().assert().isEqualTo(1)
+        }
+        reads.get().assert().isEqualTo(2)
+        served[ORDERS].assert().isNotNull()
+        ordered.synced.assert().isTrue()
+        ordered.lastError.assert().isNull()
+    }
+
+    @Test
+    fun `a sync that fails should record what it failed with, a cancellation that is not its caller's too`(): Unit =
+        runBlocking {
+            listOf(IOException("secret store outage"), CancellationException("secret timeout")).forEach { failure ->
+                val failing = watching(QueryDatasets()) { throw failure }
+                assertThrows<Exception> { failing.sync() }
+                failing.lastError.assert().isEqualTo(failure.javaClass.name)
+            }
+
+            // Its caller's own says nothing of the read.
+            val reading = CompletableDeferred<Unit>()
+            val cancelled = watching(QueryDatasets()) {
+                reading.complete(Unit)
+                awaitCancellation()
+            }
+            val sync = launch { cancelled.sync() }
+            withTimeout(WAIT_MS) {
+                reading.await()
+                sync.cancelAndJoin()
+            }
+            cancelled.lastError.assert().isNull()
+        }
+
+    @Test
+    fun `concurrent sync calls serialize so overlapping retirement and republish never lose dataset tracking`(): Unit =
+        runBlocking {
+            val enteredFirst = CompletableDeferred<Unit>()
+            val releaseFirst = CompletableDeferred<Unit>()
+            val reads = AtomicInteger(0)
+            val concurrentDatasets = QueryDatasets()
+            val concurrentWatcher = watching(concurrentDatasets) {
+                when (reads.incrementAndGet()) {
+                    1 -> orders(1)
+                    2 -> {
+                        enteredFirst.complete(Unit)
+                        releaseFirst.await()
+                        orders(1, retired = true)
+                    }
+                    3 -> orders(2)
+                    else -> null
+                }
+            }
+
+            concurrentWatcher.sync().assert().isEqualTo(1)
+            concurrentDatasets[ORDERS].assert().isNotNull()
+
+            now += 5_000
+            withTimeout(WAIT_MS) {
+                val retireSync = async(Dispatchers.Default) { concurrentWatcher.sync() }
+                enteredFirst.await()
+                // It runs here until it has to wait: were it not for the first, it would be done by now.
+                val republishSync = async(start = CoroutineStart.UNDISPATCHED) { concurrentWatcher.sync() }
+                republishSync.isCompleted.assert().isFalse()
+                reads.get().assert().isEqualTo(2)
+                releaseFirst.complete(Unit)
+                retireSync.await().assert().isEqualTo(1)
+                republishSync.await().assert().isEqualTo(1)
+            }
+
+            concurrentDatasets[ORDERS]!!.storage["table"].asString().assert()
+                .isEqualTo("wow_datasets.ds_shop_orders_v2")
+
+            // A subsequent full reconcile returning empty must still know orders is tracked and remove it.
+            now += RECONCILE
+            concurrentWatcher.sync().assert().isEqualTo(1)
+            concurrentDatasets[ORDERS].assert().isNull()
+        }
+
     private companion object {
         val ORDERS: DatasetName = DatasetName.of("shop", "orders")
         val FAILURE: String = IllegalStateException::class.java.name
@@ -435,5 +569,8 @@ class DatasetPublicationCommitFailuresTest {
 
         /** How long after a full read the next one is due. */
         val RECONCILE: Long = Duration.ofMinutes(5).toMillis()
+
+        /** How long syncs that wait for each other may take before the test gives them up. */
+        const val WAIT_MS: Long = 10_000L
     }
 }

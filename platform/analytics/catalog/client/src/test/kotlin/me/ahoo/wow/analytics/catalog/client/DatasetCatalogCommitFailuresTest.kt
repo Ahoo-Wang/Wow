@@ -447,22 +447,25 @@ class DatasetCatalogCommitFailuresTest {
         )
         subscriber.sync().assert().isEqualTo(1)
 
-        // First withdrawal refused in prepare: must not throw/abort feed, must keep dataset tracked, other dataset applied.
+        // First withdrawal refused in prepare: must not throw/abort feed, must not keep the dataset served, must keep the
+        // removal tracked as not followed, other dataset applied.
         refuseRemove.set(true)
         currentFeed = listOf(publication("orders", status = "RETIRED"), publication("items"))
         now.addAndGet(5_000L)
         subscriber.sync().assert().isEqualTo(1)
         datasets[DatasetName.of("shop", "items")].assert().isNotNull()
-        datasets[DatasetName.of("shop", "orders")].assert().isNotNull()
+        datasets[DatasetName.of("shop", "orders")].assert().isNull()
         subscriber.refused.keys.assert().containsExactly(DatasetName.of("shop", "orders"))
+        subscriber.failedCommits.keys.assert().containsExactly(DatasetName.of("shop", "orders"))
 
-        // Once listener accepts removal, next sync retries and removes the dataset cleanly.
+        // Once listener accepts removal, next sync makes it again and every listener follows it.
         refuseRemove.set(false)
         currentFeed = emptyList()
         now.addAndGet(5_000L)
         subscriber.sync().assert().isEqualTo(1)
         datasets[DatasetName.of("shop", "orders")].assert().isNull()
         subscriber.refused.assert().isEmpty()
+        subscriber.failedCommits.assert().isEmpty()
     }
 
     @Test

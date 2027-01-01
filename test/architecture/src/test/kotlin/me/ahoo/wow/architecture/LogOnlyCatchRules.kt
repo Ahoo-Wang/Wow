@@ -316,6 +316,12 @@ object LogOnlyCatchRules {
                 RecordedIn.HEALTH,
                 "SinkPreparationLifecycle resolves and prepares each target again, surfacing failures in sinks health",
             ),
+        ("$CATALOG_CLIENT_MAIN/DatasetCatalogSubscriber.kt" to "pollOnce") to
+            AllowedSite(
+                1,
+                RecordedIn.HEALTH,
+                "sync() sets DatasetCatalogSubscriber.degraded under its lock before it throws; datasetCatalogHealth",
+            ),
         ("$CATALOG_CLIENT_MAIN/DatasetCatalogSubscriber.kt" to "stop") to
             AllowedSite(
                 1,
@@ -343,8 +349,12 @@ object LogOnlyCatchRules {
                 "look() marks every configured database failing in HealthSnapshot before throwing; " +
                     "with none configured there is nothing to watch",
             ),
-        ("$CATALOG_SERVER_MAIN/DatasetPublicationWatcher.kt" to "withhold") to
-            AllowedSite(1, RecordedIn.HEALTH, "caller records dataset in refused map surfaced by publications health"),
+        ("$CATALOG_SERVER_MAIN/DatasetPublicationWatcher.kt" to "start") to
+            AllowedSite(
+                1,
+                RecordedIn.HEALTH,
+                "sync() sets DatasetPublicationWatcher.lastError under its lock before it throws; datasetPublications",
+            ),
         ("$QUERY_MAIN/QueryGateway.kt" to "unlessUnavailable") to
             AllowedSite(3, RecordedIn.REPLY, "describes without the stored schema; a query of the model answers the 503"),
         ("$QUERY_MAIN/cache/QueryCountCache.kt" to "validator") to

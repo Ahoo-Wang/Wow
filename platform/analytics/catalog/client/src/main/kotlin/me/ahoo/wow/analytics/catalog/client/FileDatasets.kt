@@ -13,7 +13,6 @@
 
 package me.ahoo.wow.analytics.catalog.client
 
-import io.github.oshai.kotlinlogging.KotlinLogging
 import me.ahoo.wow.api.read.DatasetName
 import me.ahoo.wow.query.dataset.QueryDataset
 import me.ahoo.wow.query.dataset.QueryDatasets
@@ -23,15 +22,17 @@ import me.ahoo.wow.query.dataset.QueryDatasets
  * name both declare, the [precedence] says which is served.
  */
 internal class FileDatasets(declared: Collection<QueryDataset>, private val precedence: DatasetPrecedence) {
-    private val byName: Map<DatasetName, QueryDataset> = declared.associateBy { it.name }
+    constructor(datasets: QueryDatasets, precedence: DatasetPrecedence) : this(
+        datasets.all.map { datasets.declaredOf(it.name) ?: it },
+        precedence,
+    )
+
+    private val byName: Map<DatasetName, QueryDataset> =
+        declared.associate { it.name to it.withStorage(it.storage.deepCopy()) }
     private val skipped = HashSet<DatasetName>()
 
-    /** Serves under [name] in [datasets] what the files declare, which may be nothing; whether what is served changed. */
-    fun restore(name: DatasetName, datasets: QueryDatasets): Boolean {
-        val file = byName[name] ?: return datasets.remove(name)
-        datasets.put(file)
-        return true
-    }
+    /** What the files declare under [name], or null. */
+    operator fun get(name: DatasetName): QueryDataset? = byName[name]
 
     /** Whether the catalog's publication of [name] is skipped, the file's dataset served (`file-first`). */
     fun skips(name: DatasetName): Boolean = precedence == DatasetPrecedence.FILE_FIRST && name in byName
@@ -43,16 +44,16 @@ internal class FileDatasets(declared: Collection<QueryDataset>, private val prec
             "(wow.query.dataset.precedence=reject-conflict)."
     }
 
-    /** Says that the catalog's publication of [name] is skipped: once while it stands, not at every poll. */
-    fun saySkipped(name: DatasetName) {
-        if (skipped.add(name)) {
-            logger.warn {
-                "Dataset [$name] is declared in dataset files (precedence=file-first); skipping catalog publication."
-            }
-        }
+    /** Takes the catalog's publication of [name] for skipped; whether it was not already, to be said once it stands. */
+    fun skip(name: DatasetName): Boolean = skipped.add(name)
+
+    /** No publication of [name] stands to be skipped: the next one is said again. */
+    fun unskip(name: DatasetName) {
+        skipped.remove(name)
     }
 
-    private companion object {
-        private val logger = KotlinLogging.logger {}
+    /** No publication but those of [names] stands to be skipped. */
+    fun retainSkipped(names: Set<DatasetName>) {
+        skipped.retainAll(names)
     }
 }

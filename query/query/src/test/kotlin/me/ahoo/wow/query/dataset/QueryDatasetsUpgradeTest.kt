@@ -16,6 +16,7 @@
 package me.ahoo.wow.query.dataset
 
 import io.mockk.mockk
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
@@ -377,5 +378,278 @@ class QueryDatasetsUpgradeTest {
         datasets.failedCommits.assert().isEmpty()
         removed.get().assert().isEqualTo(1)
         datasets.remove(orders).assert().isFalse()
+    }
+
+    @Test
+    fun `a listener cannot refuse a removal in prepare and remaining listeners still commit while failure is tracked for retry`() {
+        val datasets = QueryDatasets(listOf(dataset("orders")))
+        var refusePrepare = true
+        val firstRemoved = AtomicInteger(0)
+        val secondRemoved = AtomicInteger(0)
+        datasets.listen(
+            object : QueryDatasetListener {
+                override fun validate(change: QueryDatasetChange) {
+                    if (refusePrepare && change is QueryDatasetChange.Removed) {
+                        error("refuse removal in prepare")
+                    }
+                }
+
+                override fun apply(change: QueryDatasetChange) {
+                    if (change is QueryDatasetChange.Removed) firstRemoved.incrementAndGet()
+                }
+            },
+        )
+        datasets.listen(
+            object : QueryDatasetListener {
+                override fun apply(change: QueryDatasetChange) {
+                    if (change is QueryDatasetChange.Removed) secondRemoved.incrementAndGet()
+                }
+            },
+        )
+
+        val orders = DatasetName.of("shop", "orders")
+        datasets.remove(orders).assert().isTrue()
+        datasets[orders].assert().isNull()
+        firstRemoved.get().assert().isEqualTo(0)
+        secondRemoved.get().assert().isEqualTo(1)
+        datasets.commitFailures.assert().isEqualTo(1L)
+        datasets.failedCommits.assert().isEqualTo(mapOf(orders to IllegalStateException::class.java.name))
+
+        refusePrepare = false
+        datasets.remove(orders).assert().isTrue()
+        firstRemoved.get().assert().isEqualTo(1)
+        secondRemoved.get().assert().isEqualTo(2)
+        datasets.failedCommits.assert().isEmpty()
+        datasets.remove(orders).assert().isFalse()
+    }
+
+    /** Throws what [thrown] gives of a change, before it is made, and keeps the changes it followed. */
+    private class Throwing(var thrown: (QueryDatasetChange) -> Throwable? = { null }) : QueryDatasetListener {
+        val followed = mutableListOf<String>()
+
+        override fun validate(change: QueryDatasetChange) {
+            thrown(change)?.let { throw it }
+        }
+
+        override fun apply(change: QueryDatasetChange) {
+            followed += change::class.simpleName!!
+        }
+    }
+
+    @Test
+    fun `a non-fatal error refuses no removal either, and each refusal is counted`() {
+        val datasets = QueryDatasets(listOf(dataset("orders")))
+        val orders = DatasetName.of("shop", "orders")
+        datasets.listen(Throwing { NotImplementedError("first") })
+        datasets.listen(Throwing { IllegalStateException("second") })
+        val last = Throwing().also(datasets::listen)
+
+        datasets.remove(orders).assert().isTrue()
+        datasets[orders].assert().isNull()
+        last.followed.assert().containsExactly("Removed")
+        datasets.commitFailures.assert().isEqualTo(2L)
+        datasets.failedCommits.assert().isEqualTo(mapOf(orders to NotImplementedError::class.java.name))
+    }
+
+    @Test
+    fun `a cancellation or a fatal error while a removal is prepared is thrown, and nothing changed`() {
+        val datasets = QueryDatasets(listOf(dataset("orders")))
+        val orders = DatasetName.of("shop", "orders")
+        val first = Throwing().also(datasets::listen)
+        val second = Throwing().also(datasets::listen)
+        val cancelled = CancellationException("cancelled")
+        val fatal = OutOfMemoryError("fatal")
+
+        second.thrown = { cancelled }
+        assertThrows<CancellationException> { datasets.remove(orders) }.assert().isSameAs(cancelled)
+        second.thrown = { IllegalStateException("wrapped", fatal) }
+        assertThrows<OutOfMemoryError> { datasets.remove(orders) }.assert().isSameAs(fatal)
+        datasets[orders].assert().isNotNull()
+        first.followed.assert().isEmpty()
+        datasets.commitFailures.assert().isZero()
+        datasets.failedCommits.assert().isEmpty()
+
+        // Nothing of either is owed: the removal is made once, and is then none.
+        second.thrown = { null }
+        datasets.remove(orders).assert().isTrue()
+        datasets.remove(orders).assert().isFalse()
+        first.followed.assert().containsExactly("Removed")
+    }
+
+    @Test
+    fun `a removal is owed while a refused put does not replace it, and no more once a put is accepted`() {
+        val datasets = QueryDatasets(listOf(dataset("orders")))
+        val orders = DatasetName.of("shop", "orders")
+        val listener = Throwing { change ->
+            IllegalStateException("removal").takeIf { change is QueryDatasetChange.Removed }
+        }
+        datasets.listen(listener)
+        datasets.remove(orders).assert().isTrue()
+
+        listener.thrown = { IllegalArgumentException("put") }
+        assertThrows<IllegalArgumentException> { datasets.put(dataset("orders")) }
+        datasets[orders].assert().isNull()
+        datasets.failedCommits.assert().isEqualTo(mapOf(orders to IllegalStateException::class.java.name))
+        listener.thrown = { null }
+        datasets.remove(orders).assert().isTrue()
+        listener.followed.assert().containsExactly("Removed")
+
+        datasets.put(dataset("orders"))
+        listener.thrown = { change -> IllegalStateException("removal").takeIf { change is QueryDatasetChange.Removed } }
+        datasets.remove(orders).assert().isTrue()
+        listener.thrown = { null }
+        datasets.put(dataset("orders"))
+        datasets.failedCommits.assert().isEmpty()
+        datasets[orders].assert().isNotNull()
+        // The removal the put replaced is owed no more: this one is of the dataset put, and the only one.
+        datasets.remove(orders).assert().isTrue()
+        datasets.remove(orders).assert().isFalse()
+        listener.followed.assert().containsExactly("Removed", "Added", "Added", "Removed")
+    }
+
+    @Test
+    fun `a fatal error part-way through the commits of a removal leaves it to be made again`() {
+        val datasets = QueryDatasets(listOf(dataset("orders")))
+        val orders = DatasetName.of("shop", "orders")
+        val fatal = OutOfMemoryError("fatal")
+        var failing = true
+        datasets.listen(
+            object : QueryDatasetListener {
+                override fun apply(change: QueryDatasetChange) {
+                    if (failing) throw fatal
+                }
+            },
+        )
+        val last = Throwing().also(datasets::listen)
+
+        assertThrows<OutOfMemoryError> { datasets.remove(orders) }.assert().isSameAs(fatal)
+        datasets[orders].assert().isNull()
+        last.followed.assert().isEmpty()
+        datasets.commitFailures.assert().isZero()
+        datasets.stateOf(orders).assert().isEqualTo(null to OutOfMemoryError::class.java.name)
+        datasets.failedCommits.assert().isEqualTo(mapOf(orders to OutOfMemoryError::class.java.name))
+
+        failing = false
+        datasets.remove(orders).assert().isTrue()
+        last.followed.assert().containsExactly("Removed")
+        datasets.failedCommits.assert().isEmpty()
+        datasets.remove(orders).assert().isFalse()
+    }
+
+    @Test
+    fun `a reentrant listener removing the same dataset during its removal callback does not recurse`() {
+        val datasets = QueryDatasets(listOf(dataset("orders")))
+        val orders = DatasetName.of("shop", "orders")
+        val calls = AtomicInteger(0)
+        val reentrantResult = AtomicBoolean(true)
+        datasets.listen(
+            object : QueryDatasetListener {
+                override fun apply(change: QueryDatasetChange) {
+                    if (change is QueryDatasetChange.Removed) {
+                        calls.incrementAndGet()
+                        reentrantResult.set(datasets.remove(change.dataset.name))
+                    }
+                }
+            },
+        )
+
+        datasets.remove(orders).assert().isTrue()
+        calls.get().assert().isEqualTo(1)
+        reentrantResult.get().assert().isFalse()
+        datasets[orders].assert().isNull()
+        datasets.failedCommits.assert().isEmpty()
+    }
+
+    /** Throws what [thrown] gives once a change is made, and keeps the changes it followed. */
+    private class Failing(var thrown: Throwable?) : QueryDatasetListener {
+        val followed = mutableListOf<String>()
+
+        override fun apply(change: QueryDatasetChange) {
+            thrown?.let { throw it }
+            followed += change::class.simpleName!!
+        }
+    }
+
+    @Test
+    fun `a cancellation while a change is committed is a failed commit, which is counted and made again`() {
+        val datasets = QueryDatasets()
+        val orders = DatasetName.of("shop", "orders")
+        val cancelled = CancellationException("commit cancelled")
+        val failure = mapOf(orders to CancellationException::class.java.name)
+        val first = Failing(cancelled).also(datasets::listen)
+        val second = Failing(null).also(datasets::listen)
+
+        datasets.put(dataset("orders"))
+        datasets[orders].assert().isNotNull()
+        second.followed.assert().containsExactly("Added")
+        datasets.commitFailures.assert().isEqualTo(1L)
+        datasets.failedCommits.assert().isEqualTo(failure)
+        first.thrown = null
+        datasets.put(dataset("orders"))
+        first.followed.assert().containsExactly("Replaced")
+        datasets.failedCommits.assert().isEmpty()
+
+        first.thrown = cancelled
+        datasets.remove(orders).assert().isTrue()
+        datasets[orders].assert().isNull()
+        datasets.commitFailures.assert().isEqualTo(2L)
+        datasets.failedCommits.assert().isEqualTo(failure)
+        first.thrown = null
+        datasets.remove(orders).assert().isTrue()
+        first.followed.assert().containsExactly("Replaced", "Removed")
+        second.followed.assert().containsExactly("Added", "Replaced", "Removed", "Removed")
+        datasets.failedCommits.assert().isEmpty()
+        datasets.remove(orders).assert().isFalse()
+    }
+
+    @Test
+    fun `a fatal error a cancellation holds is thrown, whether a removal is prepared or a change is committed`() {
+        val orders = DatasetName.of("shop", "orders")
+        val fatal = OutOfMemoryError("fatal")
+        val cancelled = CancellationException("cancelled").apply { addSuppressed(fatal) }
+
+        val preparing = QueryDatasets(listOf(dataset("orders")))
+        preparing.listen(Throwing { cancelled })
+        assertThrows<OutOfMemoryError> { preparing.remove(orders) }.assert().isSameAs(fatal)
+        preparing[orders].assert().isNotNull()
+
+        // Direct add, replace, and put must also unwrap a fatal error suppressed on a prepare cancellation.
+        val directAdd = QueryDatasets()
+        directAdd.listen(Throwing { cancelled })
+        assertThrows<OutOfMemoryError> { directAdd.add(dataset("orders")) }.assert().isSameAs(fatal)
+        directAdd[orders].assert().isNull()
+
+        assertThrows<OutOfMemoryError> { preparing.replace(dataset("orders", table = "db.orders_v2")) }
+            .assert().isSameAs(fatal)
+        assertThrows<OutOfMemoryError> { preparing.put(dataset("orders", table = "db.orders_v2")) }
+            .assert().isSameAs(fatal)
+        preparing[orders]!!.storage["table"].asString().assert().isEqualTo("db.orders")
+
+        val put = { datasets: QueryDatasets -> datasets.put(dataset("orders")) }
+        val remove = { datasets: QueryDatasets ->
+            datasets.remove(orders)
+            Unit
+        }
+        listOf(put, remove).forEach { change ->
+            val committing = QueryDatasets(listOf(dataset("orders")))
+            committing.listen(Failing(cancelled))
+            assertThrows<OutOfMemoryError> { change(committing) }.assert().isSameAs(fatal)
+            committing.commitFailures.assert().isZero()
+        }
+    }
+
+    @Test
+    fun `a dataset is asked for as it was put, whatever its lineage has served`() {
+        val datasets = QueryDatasets()
+        val orders = DatasetName.of("shop", "orders")
+        datasets.resolveLineage { it.withUnavailable("resolved") }
+        datasets.declaredOf(orders).assert().isNull()
+
+        val put = dataset("orders")
+        datasets.put(put)
+        datasets[orders]!!.unavailable.assert().isEqualTo("resolved")
+        datasets.declaredOf(orders).assert().isSameAs(put)
+        datasets.remove(orders)
+        datasets.declaredOf(orders).assert().isNull()
     }
 }

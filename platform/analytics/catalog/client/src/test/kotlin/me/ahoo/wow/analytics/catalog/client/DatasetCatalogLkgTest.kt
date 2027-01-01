@@ -25,6 +25,7 @@ import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.annotation.ExperimentalWowApi
 import me.ahoo.wow.api.annotation.WowSpi
 import me.ahoo.wow.api.read.DatasetName
+import me.ahoo.wow.query.dataset.QueryDataset
 import me.ahoo.wow.query.dataset.QueryDatasetChange
 import me.ahoo.wow.query.dataset.QueryDatasetListener
 import me.ahoo.wow.query.dataset.QueryDatasets
@@ -32,10 +33,12 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import org.junit.jupiter.api.io.TempDir
 import org.junit.jupiter.params.ParameterizedTest
+import org.junit.jupiter.params.provider.EnumSource
 import org.junit.jupiter.params.provider.ValueSource
 import org.slf4j.LoggerFactory
 import org.springframework.boot.health.contributor.Status
 import java.io.IOException
+import java.net.ConnectException
 import java.nio.file.Files
 import java.nio.file.Path
 import java.time.Clock
@@ -174,11 +177,12 @@ class DatasetCatalogLkgTest {
             store.load()!!.datasets.assert().hasSize(1)
 
             subscriber.sync().assert().isEqualTo(0)
-            datasets[orders].assert().isNotNull()
+            datasets[orders].assert().isNull()
             store.load()!!.datasets.assert().isEmpty()
 
-            // Published again, unchanged: it is one to serve after a restart.
-            subscriber.sync().assert().isEqualTo(0)
+            // Published again, unchanged: it is served again, and is one to serve after a restart.
+            subscriber.sync().assert().isEqualTo(1)
+            datasets[orders].assert().isNotNull()
             store.load()!!.datasets.assert().hasSize(1)
         }
 
@@ -316,9 +320,16 @@ class DatasetCatalogLkgTest {
 
         /** How many publications of the full feed name no dataset. */
         var unnamed = 0
+
+        /** The publications of any answer this node cannot read. */
+        var unread: List<UnreadPublication> = emptyList()
         var changed: List<Publication> = emptyList()
 
+        /** Whether the catalog is not reached at all. */
+        var down = false
+
         override suspend fun fetch(since: Long?): CatalogFeedReading.Read {
+            if (down) throw ConnectException("refused")
             val listed = if (since == null) all ?: throw IOException("returned HTTP 503") else changed
             return CatalogFeedReading.Read(
                 feed = PublicationFeed(
@@ -326,24 +337,29 @@ class DatasetCatalogLkgTest {
                     incremental = since != null,
                     datasets = listed,
                 ),
+                unread = unread,
                 unnamed = if (since == null) unnamed else 0,
             )
         }
     }
 
-    /** A node whose every poll asks for the full feed first, over the copy of `orders` and `items` saved in a folder. */
-    private inner class CopiedNode(tempDir: Path) {
+    /**
+     * A node whose every poll asks for the full feed first, over the copy of `orders` and `items` saved in a folder.
+     * The catalog's datasets replace those of its [files].
+     */
+    private inner class CopiedNode(tempDir: Path, files: List<QueryDataset> = emptyList()) {
         private val options = DatasetCatalogOptions(
             endpoint = "http://catalog",
             reconcileInterval = Duration.ZERO,
             lkgPath = tempDir.resolve("lkg.json"),
+            precedence = DatasetPrecedence.CATALOG_FIRST,
         )
         private val store = DatasetCatalogLkgStore(DatasetCatalogLkgStore.pathFor(options.lkgPath!!, options))
 
         /** What the listener throws of a change before it is made, and once it is. */
         var refuses: (QueryDatasetChange) -> Exception? = { null }
         var fails: (QueryDatasetChange) -> Exception? = { null }
-        val datasets = QueryDatasets().apply {
+        val datasets = QueryDatasets(files).apply {
             listen(
                 object : QueryDatasetListener {
                     override fun validate(change: QueryDatasetChange) {
@@ -371,6 +387,21 @@ class DatasetCatalogLkgTest {
         fun saved(): Map<String, Int> = store.load()!!.datasets.associate { it.dataset to it.catalogVersion }
 
         fun served(): List<String> = datasets.all.map { it.name.name }
+
+        /** This node's subscription, started again over [restarted], its files' datasets, while the catalog is down. */
+        suspend fun restartedOver(restarted: QueryDatasets): DatasetCatalogSubscriber =
+            DatasetCatalogSubscriber(restarted, options, testCatalogLaunch, failingClient, fixedClock).also {
+                it.initialSync()
+                it.servingLkg.assert().isTrue()
+            }
+    }
+
+    private val orders = DatasetName.of("shop", "orders")
+
+    private fun fileOrders(): QueryDataset = QueryDataset.of(orders) {
+        tenant("tenant_id")
+        title("From File")
+        field("tenant_id") {}
     }
 
     @ParameterizedTest
@@ -510,5 +541,186 @@ class DatasetCatalogLkgTest {
         } finally {
             logger.detachAppender(appender)
         }
+    }
+
+    @Test
+    fun `catalog-first unreadable publication stays withheld across LKG cold-start restart until retired`(
+        @TempDir tempDir: Path,
+    ): Unit = runBlocking {
+        val options = canaryOptions(tempDir.resolve("catalog-first-unread-lkg.json"))
+            .copy(precedence = DatasetPrecedence.CATALOG_FIRST)
+        val reads = ArrayDeque(
+            listOf(
+                CatalogFeedReading.Read(canaryFeed()),
+                CatalogFeedReading.Read(
+                    PublicationFeed(channel = options.channel, cursor = 43L, incremental = true),
+                    unread = listOf(UnreadPublication(orders, "unsupported schema")),
+                ),
+            ),
+        )
+        val onlineDatasets = QueryDatasets(listOf(fileOrders()))
+        val online = DatasetCatalogSubscriber(
+            onlineDatasets,
+            options,
+            launch = testCatalogLaunch,
+            client = CatalogFeedClient { reads.removeFirst() },
+            clock = fixedClock,
+        )
+        online.sync().assert().isEqualTo(1)
+        onlineDatasets[orders]!!.unavailable.assert().isNull()
+        onlineDatasets[orders]!!.title.assert().isNull()
+
+        online.sync().assert().isEqualTo(1)
+        onlineDatasets[orders]!!.unavailable.assert().isEqualTo(DatasetCatalogSubscriber.UNREADABLE_PUBLICATION)
+        online.appliedCount.assert().isZero()
+        online.refused.keys.assert().containsExactly(orders)
+
+        // Restart during catalog outage: LKG must keep orders unavailable instead of serving the local file live.
+        val restartedDatasets = QueryDatasets(listOf(fileOrders()))
+        var unreachable = true
+        val recoveryFeed = PublicationFeed(
+            channel = options.channel,
+            cursor = 44L,
+            incremental = false,
+            datasets = canaryFeed().datasets.map { it.copy(status = STATUS_RETIRED) },
+        )
+        val restarted = DatasetCatalogSubscriber(
+            restartedDatasets,
+            options,
+            launch = testCatalogLaunch,
+            client = CatalogFeedClient {
+                if (unreachable) throw IOException("catalog down")
+                CatalogFeedReading.Read(recoveryFeed)
+            },
+            clock = fixedClock,
+        )
+        restarted.initialSync()
+        restarted.servingLkg.assert().isTrue()
+        restartedDatasets[orders]!!.unavailable.assert().isEqualTo(DatasetCatalogSubscriber.UNREADABLE_PUBLICATION)
+        // It reports what the node did before it: no publication applied, and why.
+        restarted.appliedCount.assert().isZero()
+        restarted.refused.keys.assert().containsExactly(orders)
+
+        // Once the catalog returns and retires orders, the local file dataset is restored.
+        unreachable = false
+        restarted.sync().assert().isEqualTo(1)
+        restartedDatasets[orders]!!.unavailable.assert().isNull()
+        restartedDatasets[orders]!!.title.assert().isEqualTo("From File")
+        restarted.refused.assert().isEmpty()
+    }
+
+    /** What a listener keeps a withheld dataset from: being shown unavailable, or leaving where it takes none. */
+    enum class Kept { UNCOMMITTED, DROP_REFUSED, DROP_UNCOMMITTED }
+
+    private fun CopiedNode.hinder(kept: Kept) {
+        val hindrance = IllegalStateException("hindered")
+        refuses = { change ->
+            val removed = change is QueryDatasetChange.Removed
+            val dropped = !removed && change.dataset.unavailable != null && kept != Kept.UNCOMMITTED
+            hindrance.takeIf { dropped || removed && kept == Kept.DROP_REFUSED }
+        }
+        fails = { hindrance.takeIf { kept != Kept.DROP_REFUSED } }
+    }
+
+    @ParameterizedTest
+    @EnumSource(Kept::class)
+    fun `catalog-first keeps a withheld dataset's file from a restart, though a listener has yet to follow`(
+        kept: Kept,
+        @TempDir tempDir: Path,
+    ): Unit = runBlocking {
+        listOf(PublicationNews.UNAVAILABLE, PublicationNews.UNDECODABLE, PublicationNews.UNREAD).forEach { news ->
+            val node = CopiedNode(tempDir.resolve(news.name), listOf(fileOrders()))
+            node.catalog.all = listOfNotNull(PublicationNews.V1.publication)
+            node.subscriber.sync().assert().describedAs("$news").isEqualTo(1)
+
+            node.hinder(kept)
+            node.catalog.all = listOfNotNull(news.publication)
+            if (news == PublicationNews.UNREAD) {
+                node.catalog.unread = listOf(UnreadPublication(orders, "unsupported schema"))
+            }
+            node.subscriber.sync().assert().describedAs("$news").isEqualTo(0)
+            node.subscriber.failedCommits.keys.assert().describedAs("$news").containsExactly(orders)
+
+            val restarted = QueryDatasets(listOf(fileOrders()))
+            val offline = node.restartedOver(restarted)
+            restarted[orders]!!.unavailable.assert().describedAs("$news").isNotNull()
+            offline.appliedCount.assert().describedAs("$news").isEqualTo(if (news == PublicationNews.UNREAD) 0 else 1)
+            (orders in offline.refused).assert().describedAs("$news").isEqualTo(news != PublicationNews.UNAVAILABLE)
+        }
+    }
+
+    @Test
+    fun `catalog-first restarts with the publication a listener has yet to follow, not with the file's dataset`(
+        @TempDir tempDir: Path,
+    ): Unit = runBlocking {
+        val node = CopiedNode(tempDir, listOf(fileOrders()))
+        node.hinder(Kept.UNCOMMITTED)
+        node.catalog.all = listOfNotNull(PublicationNews.V2.publication)
+        node.subscriber.sync().assert().isEqualTo(0)
+        node.saved().assert().isEqualTo(mapOf("orders" to 2))
+
+        val restarted = QueryDatasets(listOf(fileOrders()))
+        node.restartedOver(restarted).appliedCount.assert().isEqualTo(1)
+        restarted[orders]!!.title.assert().isEqualTo(conformanceTitle(2))
+    }
+
+    @Test
+    fun `a copy that holds a publication that did not read should be written again as the changes come`(
+        @TempDir tempDir: Path,
+    ): Unit = runBlocking {
+        val node = CopiedNode(tempDir)
+        node.save(
+            PublicationUpdate.Unreadable(orders, "unsupported schema").saved()!!,
+            shopPublication("items"),
+        )
+        node.subscriber.initialSync()
+        node.subscriber.appliedCount.assert().isEqualTo(1)
+        node.subscriber.refused.keys.assert().containsExactly(orders)
+
+        node.catalog.changed = listOf(shopPublication("lines"))
+        node.subscriber.sync().assert().isEqualTo(1)
+        node.saved().assert().isEqualTo(mapOf("orders" to 0, "items" to 1, "lines" to 1))
+        node.restartedOver(QueryDatasets()).refused.keys.assert().containsExactly(orders)
+    }
+
+    @Test
+    fun `an initial sync that fails once the node has synced should not bring back an older copy`(
+        @TempDir tempDir: Path,
+    ): Unit = runBlocking {
+        val node = CopiedNode(tempDir)
+        // One publication names no dataset, so what the node serves is not saved over the copy.
+        node.catalog.all = listOf(shopPublication("orders", version = 2))
+        node.catalog.unnamed = 1
+        node.subscriber.sync().assert().isEqualTo(1)
+        node.saved().assert().isEqualTo(mapOf("orders" to 1, "items" to 1))
+
+        node.catalog.down = true
+        node.subscriber.initialSync()
+        node.served().assert().containsExactly("orders")
+        node.datasets[orders]!!.title.assert().isEqualTo("orders v2")
+        node.subscriber.servingLkg.assert().isFalse()
+        node.subscriber.degraded.assert().isEqualTo(DatasetCatalogSubscriber.DEGRADED_CATALOG_UNREACHABLE)
+        datasetCatalogHealth(node.subscriber).status.assert().isEqualTo(Status("DEGRADED"))
+    }
+
+    @Test
+    fun `a valid publication carrying the unreadable message text round-trips through LKG as published`(
+        @TempDir tempDir: Path,
+    ): Unit = runBlocking {
+        val node = CopiedNode(tempDir)
+        val validUnavailable = shopPublication("orders", version = 2)
+            .copy(unavailable = DatasetCatalogSubscriber.UNREADABLE_PUBLICATION)
+        node.catalog.all = listOf(validUnavailable)
+        node.subscriber.sync().assert().isEqualTo(1)
+        node.subscriber.appliedCount.assert().isEqualTo(1)
+        node.subscriber.refused.assert().isEmpty()
+
+        val restartedDatasets = QueryDatasets()
+        val restarted = node.restartedOver(restartedDatasets)
+        restarted.appliedCount.assert().isEqualTo(1)
+        restarted.refused.assert().isEmpty()
+        restartedDatasets[orders]!!.unavailable.assert().isEqualTo(DatasetCatalogSubscriber.UNREADABLE_PUBLICATION)
+        restartedDatasets[orders]!!.title.assert().isEqualTo("orders v2")
+        node.saved().assert().isEqualTo(mapOf("orders" to 2))
     }
 }

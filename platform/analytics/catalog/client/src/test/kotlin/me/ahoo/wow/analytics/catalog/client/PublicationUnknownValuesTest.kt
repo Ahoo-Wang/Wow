@@ -33,6 +33,7 @@ import java.lang.reflect.Modifier
 import java.nio.file.Path
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicReference
+import java.util.jar.JarFile
 import kotlin.io.path.isDirectory
 import kotlin.io.path.listDirectoryEntries
 import kotlin.io.path.nameWithoutExtension
@@ -89,6 +90,16 @@ class PublicationUnknownValuesTest {
             subscriber.sync()
             datasets[orders].assert().isNull()
         }
+    }
+
+    @Test
+    fun `a node that does not know a copy's word for an unread publication withholds the dataset for its protection`() {
+        val orders = DatasetName.of("shop", "orders")
+        val saved = PublicationUpdate.Unreadable(orders, "unsupported schema").saved()!!
+        saved.datasetName.assert().isEqualTo(orders)
+        saved.unavailable.assert().isEqualTo(PublicationApplier.UNREADABLE_PUBLICATION)
+        // Every member is one each version reads, and the scope says neither a tenant nor that there is none.
+        withheld(saved).protection.assert().isTrue()
     }
 
     @Test
@@ -274,11 +285,24 @@ class PublicationUnknownValuesTest {
      */
     private fun unknownAwareClasses(): Set<Class<out UnknownAware>> {
         val base = UnknownAware::class.java
-        val classes = Path.of(base.protectionDomain.codeSource.location.toURI())
-            .resolve(base.packageName.replace('.', '/'))
-        check(classes.isDirectory()) { "The module's classes are read from a directory, not $classes." }
-        return classes.listDirectoryEntries("*.class")
-            .map { Class.forName("${base.packageName}.${it.nameWithoutExtension}", false, base.classLoader) }
+        val location = Path.of(base.protectionDomain.codeSource.location.toURI())
+        val packagePath = base.packageName.replace('.', '/')
+        val simpleNames = if (location.isDirectory()) {
+            val classes = location.resolve(packagePath)
+            check(classes.isDirectory()) { "The module's classes are read from a directory, not $classes." }
+            classes.listDirectoryEntries("*.class").map { it.nameWithoutExtension }
+        } else {
+            val prefix = "$packagePath/"
+            JarFile(location.toFile()).use { jar ->
+                jar.entries().asSequence()
+                    .map { it.name }
+                    .filter { it.startsWith(prefix) && it.endsWith(".class") && '/' !in it.removePrefix(prefix) }
+                    .map { it.removePrefix(prefix).removeSuffix(".class") }
+                    .toList()
+            }
+        }
+        return simpleNames
+            .map { Class.forName("${base.packageName}.$it", false, base.classLoader) }
             .filter { base.isAssignableFrom(it) && !Modifier.isAbstract(it.modifiers) }
             .mapTo(LinkedHashSet()) { it.asSubclass(base) }
     }
