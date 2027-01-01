@@ -40,7 +40,9 @@ import me.ahoo.wow.spi.log.EventLog
 import me.ahoo.wow.spi.log.EventStreamRecord
 import me.ahoo.wow.spi.observation.SnapshotRejected
 import me.ahoo.wow.spi.snapshot.SnapshotRecord
+import me.ahoo.wow.spi.snapshot.SnapshotSaveDecision
 import me.ahoo.wow.spi.snapshot.SnapshotStore
+import me.ahoo.wow.spi.snapshot.StoredHead
 
 /**
  * The built-in `wow.snapshot` subscription of one bounded [context]: keeps the latest
@@ -57,8 +59,9 @@ import me.ahoo.wow.spi.snapshot.SnapshotStore
  *   partitions share one queue and its committers, at most the store's [SnapshotStore.writesInFlight] writes at once,
  *   as the log's appends merge across partitions: a write carries what any partition handed meanwhile. Each entry's
  *   handling, and so its wait signal and checkpoint, ends only once the write that covers it has returned: its snapshot
- *   is then in the store, durable at the latest with the checkpoint saved after it. A snapshot the store fails parks
- *   only its own aggregate.
+ *   is then in the store, durable at the latest with the checkpoint saved after it, or the store refused it for a
+ *   reason that still held when the row was read again ([requireRefusalStands]). A snapshot the store fails parks only
+ *   its own aggregate.
  * - **Batched loads**: an entry without a view loads its aggregate's snapshot with the loads waiting with it, one
  *   [SnapshotStore.loadAll] of at most [writeBatch] ([SnapshotLoads]), at most the store's steady writes in flight at
  *   once.
@@ -70,18 +73,20 @@ import me.ahoo.wow.spi.snapshot.SnapshotStore
  *   schedules the kernel's after the stream, its last event time and operator the stream's, its first event time and
  *   first operator those of the aggregate's first stream. The kernel reloads a deleted aggregate from it as such.
  * - **Idempotent**: [SnapshotStore.save] only ever replaces a lower version, so a replay or an old owner running
- *   alongside the new one never moves a snapshot back. When the store already holds a verified snapshot at the
- *   stream's version (or a higher version), nothing is rebuilt or saved and the subscription passes the aggregate's
- *   views up to that version. An unverified higher stored version is remembered only to skip earlier entries; once
- *   the log reaches that version, the stored snapshot is checked against the log and rewritten in place on a
- *   same-version mismatch (such as a snapshot left behind after restoring the log to an earlier backup).
+ *   alongside the new one never moves a snapshot back. When the store already holds the stream's own snapshot, or one
+ *   of a higher version, nothing is rebuilt or saved, and the subscription passes the aggregate's views up to the
+ *   stream's version. It remembers that version, never the higher one: the log has not confirmed it, and a rebuild may
+ *   move it back, so each later entry asks the store again. Once the log reaches the stored version, the stored
+ *   snapshot is checked against the log and rewritten in place on a same-version mismatch (such as a snapshot left
+ *   behind after restoring the log to an earlier backup).
  * - **What it remembers of the store ends with a partition**: a snapshot this subscription wrote may be lost with a
  *   crash of the store ([me.ahoo.wow.spi.store.CoveredSnapshots]), and the partition then starts again from a
  *   checkpoint before it. So whenever the runtime stops a partition, for whatever reason, everything remembered is
  *   forgotten, and a write or a load under way then, of any partition, does not bring its own back ([LruMap.putIn]).
  * - **A parked aggregate's retry** ([SubscribedEntry.retried]) is behind the checkpoint, which covers its snapshot no
- *   more: the entry is always written, whatever this subscription or the store holds, by itself and durably
- *   ([SnapshotWrites]), before the retry takes the parking off the ledger.
+ *   more: the entry is always offered to the store, whatever this subscription remembers or the store holds, by itself
+ *   and durably ([SnapshotWrites]), before the retry takes the parking off the ledger. The store may refuse it for what
+ *   it holds, as it may any other.
  *
  * - **Snapshot targets**: the subscription writes one [store], the target it is [name]d after
  *   ([SnapshotTargets.subscriptionOf]); a context with several targets runs one per store, each with its own
@@ -209,9 +214,9 @@ class SnapshotSubscription(
             return
         }
         val held = heldFor(entry)
-        if (held != null && held.covers(version)) {
-            // A view recorded after this subscription wrote its version, without one, is never written again;
-            // an unverified higher stored version is still checked once the log reaches it.
+        if (held != null && held.version >= version) {
+            // A view recorded after this subscription wrote its version, without one, is never written again.
+            requireMembership("Model membership is not held; deferring snapshot pass until a heartbeat succeeds.")
             reader.pass(ref, held.version)
             return
         }
@@ -231,7 +236,7 @@ class SnapshotSubscription(
         // A retried entry's row of another history is no base, and the refused save tells of it.
         val state = entry.state(stored?.takeUnless { diverges(it, stream) })
         val first = known ?: state.first ?: firstOf(ref)
-        save(snapshotOf(model, stream, state, first), stream, partition, entry.retried, generation, stored)
+        save(snapshotOf(model, stream, state, first), stream, partition, entry.retried, generation)
     }
 
     /** Whether [stored] is of [stream]'s version, but of another history than the log's. */
@@ -266,22 +271,12 @@ class SnapshotSubscription(
         known: FirstCommit?,
         generation: Long,
     ) {
-        if (!membershipHeld()) {
-            throw StorageUnavailableException(
-                "Model membership is not held; deferring snapshot pass until a heartbeat succeeds.",
-            )
-        }
+        requireMembership("Model membership is not held; deferring snapshot pass until a heartbeat succeeds.")
         // The node that wrote it may have ended before it marked the table, or wrote at a lower epoch.
         writes.tableMarks.passing(stored, epochOf?.invoke(ref.type) ?: 0)
-        // Save is version-guarded (no-op while stored.version >= version); remember stored.version to skip
-        // reloading on earlier entries, keeping higher versions unverified until the log reaches them.
-        remember(
-            ref,
-            firstOf(stored, stream) ?: known,
-            stored.version,
-            generation,
-            verified = stored.version == stream.version,
-        )
+        requireMembership("Model membership lapsed while passing stored snapshot; refusing checkpoint advancement.")
+        // The entry's version, not a higher stored one: a rebuild may move that row back before the log reaches it.
+        remember(ref, firstOf(stored, stream) ?: known, stream.version, generation)
     }
 
     /**
@@ -312,10 +307,12 @@ class SnapshotSubscription(
     )
 
     /**
-     * Saves [snapshot] with the saves waiting, of any partition, or [alone] and durably: written or not, the store then
-     * holds its version or a later one (a version-guarded save). When the store itself refuses the save (never when
-     * coalesced into a higher version of the same batch), checks whether the stored row is a same-version mismatch from
-     * a lost history, tells of it, and rewrites it in place from the log.
+     * Saves [snapshot] with the saves waiting, of any partition, or [alone] and durably. One written, or coalesced into
+     * a higher version of the same batch, asks nothing more of the store. When the store itself refuses the save, the
+     * row is read again, a retried entry's too: a same-version mismatch from a lost history is told of and rewritten in
+     * place from the log, or marked stale for the rebuild under a higher claim epoch ([rewriteMismatch]), and any other
+     * refusal must still stand ([requireRefusalStands]) before the entry passes. What is remembered is [snapshot]'s own
+     * version, whatever version the row holds.
      */
     private suspend fun save(
         snapshot: SnapshotRecord,
@@ -323,20 +320,49 @@ class SnapshotSubscription(
         partition: Int?,
         alone: Boolean,
         generation: Long,
-        loadedStored: SnapshotRecord? = null,
     ) {
-        val outcome = writes.saveOutcome(snapshot, partition, alone)
-        if (outcome == SnapshotWriteOutcome.REFUSED &&
-            (loadedStored == null || loadedStored.version <= snapshot.version)
-        ) {
+        if (writes.saveOutcome(snapshot, partition, alone) == SnapshotWriteOutcome.REFUSED) {
             val stored = loads.load(snapshot.ref)
             if (stored != null && diverges(stored, stream)) {
                 told(snapshot.ref, SnapshotRejected.Reason.DIVERGED)
                 rewriteMismatch(snapshot, stream, stored, generation)
                 return
             }
+            requireRefusalStands(snapshot, stored)
         }
         remember(snapshot.ref, FirstCommit.of(snapshot), snapshot.version, generation)
+    }
+
+    /**
+     * Returns only when the store, which holds [stored] now (null, no row), would still leave it untouched
+     * ([SnapshotSaveDecision.Keep]), and model membership is held. The entry then passes without writing: for a row of
+     * its version or later, for one of a newer state revision already marked stale at least up to [snapshot]'s version,
+     * or for a table recorded removed, whose record is read only when the row is missing. A mismatch under a higher
+     * claim epoch comes here once its row is marked stale for the rebuild ([markHigherEpochMismatch]).
+     *
+     * A row deleted or moved back meanwhile, as a rebuild does with one ahead of a restored log, would leave the
+     * aggregate without this snapshot or without a stale mark covering it: that fails as the store unavailable, so the
+     * subscription retries the entry as on any systemic failure instead of passing the checkpoint over it.
+     */
+    private suspend fun requireRefusalStands(snapshot: SnapshotRecord, stored: SnapshotRecord?) {
+        val ref = snapshot.ref
+        if (stored == null) {
+            if (store.rebuilds.table(ref.type)?.removed != true) {
+                throw StorageUnavailableException(
+                    "The store holds no snapshot of $ref after refusing version ${snapshot.version}; trying it again.",
+                )
+            }
+        } else {
+            val head = StoredHead(stored.version, stored.stateRevision, stored.epoch, stored.staleVersion)
+            val incoming = epochOf?.invoke(ref.type)?.let { snapshot.copyWith(epoch = it) } ?: snapshot
+            if (SnapshotSaveDecision.decide(head, incoming) !is SnapshotSaveDecision.Keep) {
+                throw StorageUnavailableException(
+                    "The snapshot of $ref at version ${stored.version} no longer keeps out " +
+                        "version ${snapshot.version}; trying it again.",
+                )
+            }
+        }
+        requireMembership("Model membership lapsed after a refused snapshot save; refusing checkpoint advancement.")
     }
 
     /**
@@ -396,10 +422,12 @@ class SnapshotSubscription(
         }
         if (store.rebuilds.markStale(ref)) {
             SnapshotTableMarks.markTable(store.rebuilds, ref.type)
+            // Some row was marked, perhaps one a rebuild moved back since the mismatch was read.
+            requireRefusalStands(snapshot, loads.load(ref))
+        } else {
+            // No row to mark: deleted since it was read, unless the table was removed.
+            requireRefusalStands(snapshot, null)
         }
-        requireMembership(
-            "Model membership lapsed while marking mismatched snapshot stale; refusing checkpoint advancement.",
-        )
         remember(ref, FirstCommit.of(snapshot), snapshot.version, generation)
     }
 
@@ -412,23 +440,24 @@ class SnapshotSubscription(
         val ref = snapshot.ref
         val reloaded = loads.load(ref)
         return when {
-            reloaded == null -> {
+            reloaded == null || reloaded.version < snapshot.version -> {
+                requireRefusalStands(snapshot, reloaded)
                 remember(ref, FirstCommit.of(snapshot), snapshot.version, generation)
                 null
             }
             reloaded.version > snapshot.version -> {
-                remember(ref, null, reloaded.version, generation, verified = false)
+                writes.tableMarks.passing(reloaded, ownEpoch ?: 0)
+                requireMembership(RELOAD_LAPSED)
+                remember(ref, FirstCommit.of(snapshot), snapshot.version, generation)
                 null
             }
-            reloaded.version == snapshot.version && kernel.snapshotMatches(reloaded, stream) -> {
+            kernel.snapshotMatches(reloaded, stream) -> {
                 writes.tableMarks.passing(reloaded, ownEpoch ?: 0)
+                requireMembership(RELOAD_LAPSED)
                 remember(ref, FirstCommit.of(reloaded), reloaded.version, generation)
                 null
             }
-            reloaded.version == snapshot.version -> reloaded
-            else -> throw StorageUnavailableException(
-                "Snapshot of $ref moved from version ${snapshot.version} to ${reloaded.version} during mismatch rewrite.",
-            )
+            else -> reloaded
         }
     }
 
@@ -439,25 +468,20 @@ class SnapshotSubscription(
     }
 
     /**
-     * The store holds [ref] at [version] or later: this subscription is done with its views up to [version], and
-     * remembers it unless a partition stopped since the [generation] its write began in. [verified] is true only when
-     * this subscription wrote [version] or proved the stored snapshot matches the log at [version].
+     * The store has nothing left to take of [ref] up to [version], the handled entry's: it holds that version or later,
+     * or it refuses it for a row of a newer state revision, which a rebuild rewrites, or for a table recorded removed.
+     * This subscription is done with its views up to [version], and remembers it unless a partition stopped since the
+     * [generation] its write began in. A higher version the store holds is never given here: the log has not confirmed
+     * it, and once a rebuild moved it back, the entries up to it would pass without a snapshot of them stored. [first]
+     * is null when nothing read so far tells of the aggregate's first stream.
      */
-    private fun remember(
-        ref: AggregateRef,
-        first: FirstCommit?,
-        version: Int,
-        generation: Long,
-        verified: Boolean = true,
-    ) {
-        written.putIn(generation, ref, Written(first, version, verified))
+    private fun remember(ref: AggregateRef, first: FirstCommit?, version: Int, generation: Long) {
+        written.putIn(generation, ref, Written(first, version))
         reader.pass(ref, version)
     }
 
-    /** What this subscription knows the store holds of an aggregate: a lower bound of the stored version. */
-    private class Written(val first: FirstCommit?, val version: Int, val verified: Boolean = true) {
-        fun covers(entryVersion: Int): Boolean = version > entryVersion || (version == entryVersion && verified)
-    }
+    /** The last handled [version] of an aggregate, and the [first] commit known with it, as [remember] tells. */
+    private class Written(val first: FirstCommit?, val version: Int)
 
     /** What this subscription remembers for [entry]: nothing for a retried one, which is written whatever was. */
     private fun heldFor(entry: SubscribedEntry): Written? = if (entry.retried) null else written[entry.ref]
@@ -474,6 +498,8 @@ class SnapshotSubscription(
 
     internal companion object {
         private const val MAX_MISMATCH_REWRITES = 3
+        private const val RELOAD_LAPSED =
+            "Model membership lapsed during snapshot mismatch reload; refusing checkpoint advancement."
         private val logger = KotlinLogging.logger {}
         private val OWN = setOf(SystemSubscriptions.SNAPSHOT)
         private val QUERIED = setOf(SystemSubscriptions.QUERYABLE)
