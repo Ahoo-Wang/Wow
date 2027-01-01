@@ -268,7 +268,7 @@ A plain field's aggregation is computed in the stored decimals, except where a b
 
 | Computed | In the stored decimals | In doubles |
 | --- | --- | --- |
-| A plain field's `sum`, `avg`, `min` and `max` | memory, PostgreSQL (decimals and integers), MongoDB (bounded integers, plus `min` and `max`; `sum` and `avg` on decimals and unbounded integers round to 34-digit `decimal128`), Elasticsearch (32-bit integers), ClickHouse (integers up to 32 bits; `sum`, `min` and `max` on `Decimal` and wider integers) | Elasticsearch (decimals and non-32-bit integers), PostgreSQL (float columns' `sum` and `avg`), ClickHouse (`avg` on `Decimal` and integers wider than 32 bits; float columns' `sum` and `avg`) |
+| A plain field's `sum`, `avg`, `min` and `max` | memory, PostgreSQL (decimals and integers), MongoDB (bounded integers, plus `min` and `max`; `sum` and `avg` on decimals and unbounded integers round to 34-digit `decimal128`), Elasticsearch (32-bit integers' `min` and `max`), ClickHouse (`sum`, `min` and `max` on `Decimal` and integers) | Elasticsearch (decimals and non-32-bit integers; 32-bit integers' `sum` and `avg`), PostgreSQL (float columns' `sum` and `avg`), ClickHouse (`avg` on `Decimal` and integers; float columns' `sum` and `avg`) |
 | A `having` comparison of a metric: a sum of 2^53 + 1 is past 2^53 and equals the operand `9007199254740993` | memory, PostgreSQL (decimals and integers), MongoDB, ClickHouse (a count, or an integer or `Decimal` column's `sum`, `min` or `max`), and a count on every backend, each against the number the operand's text spells | Elasticsearch's `sum`, `avg`, `min` and `max`, and every metric computed in doubles (PostgreSQL: a float column's metric; ClickHouse: an `avg`, a float column's metric), each against the operand's double |
 | A `histogram` key over a plain field: 10.50 at an `interval` of 0.07 is 10.50 | memory, PostgreSQL (decimals and integers), MongoDB, ClickHouse (a `Decimal` or integer column) | Elasticsearch, PostgreSQL (a float column), ClickHouse (a float column) |
 
@@ -280,8 +280,9 @@ Declared `analysis.rounding` entries by backend:
 | PostgreSQL | `double` | `sum`, `avg` | Float dataset columns |
 | MongoDB | `decimal128` | `sum`, `avg` | Decimals and unbounded integers |
 | Elasticsearch | `double` | `sum`, `avg`, `min`, `max` | Decimals and non-32-bit integers |
+| Elasticsearch | `double` | `sum`, `avg` | 32-bit integers |
 | ClickHouse | `double` | `sum`, `avg` | Float dataset columns |
-| ClickHouse | `double` | `avg` | `Decimal` and integers wider than 32 bits |
+| ClickHouse | `double` | `avg` | `Decimal` and integers |
 
 In addition to the backend-specific plain-field entries above, every backend publishes `"double"` entries in `analysis.rounding` for every offered `stddev`, `variance`, and `percentile` (per field or dynamic pattern) and for `expression` (when `analysis.expressions` is `true`) and `derived` (when `"derived"` is in `analysis.metrics`) with `fields: []`.
 

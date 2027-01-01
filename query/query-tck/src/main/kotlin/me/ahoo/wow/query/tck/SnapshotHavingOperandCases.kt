@@ -86,7 +86,6 @@ abstract class SnapshotHavingOperandCases internal constructor() : SnapshotValue
             RoundingFieldKind.INT32,
             fixture.schema.field(version)?.rounding.orEmpty(),
         )
-        fixture.schema.field(version)?.rounding.orEmpty().assert().isEmpty()
         RoundingContract.assertRounding(
             fixture.schema,
             AMOUNT,
@@ -113,7 +112,7 @@ abstract class SnapshotHavingOperandCases internal constructor() : SnapshotValue
             version,
             rowFor("I", version),
             RoundingContract.INT32_EXACT,
-            setOf(NumericArithmetic.DOUBLE, NumericArithmetic.DECIMAL128),
+            emptySet(),
         )
     }
 

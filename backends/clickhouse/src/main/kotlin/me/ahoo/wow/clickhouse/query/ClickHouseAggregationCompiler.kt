@@ -51,10 +51,9 @@ import java.time.Duration
  * compares a metric as ClickHouse computed it (exactly or in doubles), and a NULL metric satisfies no comparison, as
  * the protocol says. A metric is its
  * exact value or the query fails: SUM and AVG of an integer column up to 128 bits and of a `Decimal` of up to 38 digits
- * never wrap (a 256-bit column keeps its own width, ClickHouse's widest), and a metric computed in floating point that left the double range fails
- * the statement instead of reaching the result as the `NULL` an empty set has.
- * Windows and dense fill are the core's (`StorageSupport` RESIDUAL): they never
- * arrive here.
+ * never wrap (256-bit integer SUM is refused and AVG widens to `Float64`), and a metric computed in floating point
+ * that left the double range fails the statement instead of reaching the result as `NULL`.
+ * Windows and dense fill are the core's (`StorageSupport` RESIDUAL): they never arrive here.
  */
 internal class ClickHouseAggregationCompiler(
     private val admitted: AdmittedQuery<AggregationQuery>,
@@ -77,6 +76,7 @@ internal class ClickHouseAggregationCompiler(
         admitted.query.filter,
         postConditions = { compiler -> ClickHouseFloatGuards.datePresenceConditions(query, compiler) },
         postFloatGuards = { _, compiler -> ClickHouseFloatGuards.groupGuards(query, compiler) },
+        postPredicateGuards = { _, compiler -> ClickHouseEpochBounds.dateGroupGuards(query, admitted, compiler) },
     )
     private val filters = ClickHouseFilterCompiler(
         admitted,
@@ -110,6 +110,8 @@ internal class ClickHouseAggregationCompiler(
                 if (metric !is AggregationMetric.Derived) add("${metric(metric)} AS ${metricNames[index]}")
             }
             rowsName?.let { add("count() AS $it") }
+            // Ungrouped derived-only summaries (e.g. Derived(Constant(7))) still need one aggregating inner column.
+            if (isEmpty()) add("count() AS ${plan.effectiveTable.ownName("__rows", aliases)}")
         }
         val outer = buildList {
             query.groupBy.zip(groupNames) { group, name -> add("$name AS ${ClickHouseSql.identifier(group.alias)}") }
@@ -157,7 +159,7 @@ internal class ClickHouseAggregationCompiler(
 
     private fun group(group: AggregationGroup): String = when (group) {
         is AggregationGroup.Terms -> group.expression?.let { TypedColumn.canonicalFloat64(filters.expression(it)) } ?: run {
-            val column = filters.column(checkNotNull(group.field))
+            val column = filters.columnOf(checkNotNull(group.field)).compared
             group.missingKey?.let { "ifNull($column, ${parameters.bind(it, "String")})" } ?: column
         }
         is AggregationGroup.Histogram -> group.expression?.let { histogram(filters.expression(it), group.interval) }
@@ -400,6 +402,13 @@ internal class ClickHouseAggregationCompiler(
         val scale = column.widenedScale
         return when {
             scale != null -> "toDecimal256($native, $scale)"
+            column.family == ClickHouseTypeFamily.INTEGER && column.bits() >= MAX_BITS -> when (function) {
+                AggregationFunction.SUM -> throw QueryViolation.StorageUnsupported(
+                    "SUM of a 256-bit integer column",
+                    field,
+                ).rejection()
+                else -> "toFloat64($native)"
+            }
             column.family == ClickHouseTypeFamily.INTEGER && column.bits() > NARROW_BITS -> accumulated(column, native)
             else -> floatWidened()
         }
@@ -574,16 +583,9 @@ internal class ClickHouseAggregationCompiler(
         /** `Int64`, `UInt128`: the digits of an integer type are its bits. */
         fun TypedColumn.bits(): Int = baseType.filter(Char::isDigit).toInt()
 
-        /**
-         * An integer [column]'s [input] widened to twice the bits ClickHouse sums it in, its own: 128 for a 64-bit
-         * column, 256 for a 128-bit one, where one row can already be at the edge of the sum's type. A 256-bit column
-         * has no wider type and keeps its own.
-         */
-        fun accumulated(column: TypedColumn, input: String): String = when {
-            column.bits() <= NATIVE_BITS -> "toInt128($input)"
-            column.bits() < MAX_BITS -> "toInt256($input)"
-            else -> input
-        }
+        /** Widens an integer column of 64 or 128 bits to twice its width so SUM and AVG never wrap. */
+        fun accumulated(column: TypedColumn, input: String): String =
+            if (column.bits() <= NATIVE_BITS) "toInt128($input)" else "toInt256($input)"
 
         fun AggregationFunction.native(): String = when (this) {
             AggregationFunction.SUM -> "sum"

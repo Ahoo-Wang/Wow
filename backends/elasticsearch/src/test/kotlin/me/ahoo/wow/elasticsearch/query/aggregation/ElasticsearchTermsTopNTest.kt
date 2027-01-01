@@ -39,13 +39,16 @@ class ElasticsearchTermsTopNTest {
     @Test
     fun `a native top-N orders by the metric's bucket path, then by the key`() {
         order { count("m") }.assert().containsExactly("_count" to SortOrder.Desc, "_key" to SortOrder.Asc)
-        // A filtered count orders by its filter aggregation's documents, under the metric's own name.
+        // A filtered count orders by its internal filter aggregation so aliases like _count/_key never collide.
         order { count("m") { "deleted" eq false } }.assert()
-            .containsExactly("m" to SortOrder.Desc, "_key" to SortOrder.Asc)
+            .containsExactly(metricFilterAggregationName("m") to SortOrder.Desc, "_key" to SortOrder.Asc)
         order { distinctCount("state.value", "m") }.assert()
-            .containsExactly("m" to SortOrder.Desc, "_key" to SortOrder.Asc)
+            .containsExactly(metricAggregationName("m") to SortOrder.Desc, "_key" to SortOrder.Asc)
         order { distinctCount("state.value", "m") { "deleted" eq false } }.assert()
-            .containsExactly("${metricFilterAggregationName("m")}>m" to SortOrder.Desc, "_key" to SortOrder.Asc)
+            .containsExactly(
+                "${metricFilterAggregationName("m")}>${metricAggregationName("m")}" to SortOrder.Desc,
+                "_key" to SortOrder.Asc,
+            )
     }
 
     @Test

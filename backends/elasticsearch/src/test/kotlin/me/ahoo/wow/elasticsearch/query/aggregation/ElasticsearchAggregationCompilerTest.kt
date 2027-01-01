@@ -376,7 +376,7 @@ internal class ElasticsearchAggregationCompilerTest : ElasticsearchAggregationCo
             schema,
         )
         val derived = plan.metrics.last() as ElasticsearchAggregationMetric.Derived
-        derived.bucketsPath["v0"].assert().isEqualTo("sd.value")
-        derived.bucketsPath["v1"].assert().isEqualTo("v.value")
+        derived.bucketsPath["v0"].assert().isEqualTo("__wow_m_sd.value")
+        derived.bucketsPath["v1"].assert().isEqualTo("__wow_m_v.value")
     }
 }

@@ -265,12 +265,17 @@ internal class ClickHouseFilterCompiler(
         if (typed.temporal) return "toDateTime64($column, ${typed.scale}, 'UTC')"
         val epoch = admitted.field(field).temporal as? Temporal.Epoch
             ?: throw QueryExecutionException("Field [${field.path}] stores no instant.")
-        val raw = "toInt64($column)"
         val perUnit = epoch.timeUnit.toNanos(1)
         val millis = when {
-            epoch.timeUnit == TimeUnit.MILLISECONDS -> raw
-            perUnit > NANOS_PER_MILLI -> "$raw * ${perUnit / NANOS_PER_MILLI}"
+            epoch.timeUnit == TimeUnit.MILLISECONDS -> "toInt64($column)"
+            perUnit > NANOS_PER_MILLI -> "toInt64($column) * ${perUnit / NANOS_PER_MILLI}"
+            epoch.timeUnit == TimeUnit.NANOSECONDS && typed.baseType !in INT64_FITTING_TYPES -> {
+                val wide = "toInt128($column)"
+                val divisor = NANOS_PER_MILLI / perUnit
+                "toInt64(intDiv($wide, $divisor) - toInt128($wide < 0 AND modulo($wide, $divisor) != 0))"
+            }
             else -> {
+                val raw = "toInt64($column)"
                 val divisor = NANOS_PER_MILLI / perUnit
                 "intDiv($raw, $divisor) - toInt64($raw < 0 AND modulo($raw, $divisor) != 0)"
             }
@@ -494,6 +499,8 @@ internal class ClickHouseFilterCompiler(
         private const val NANO_DIGITS = 9
         private const val MILLI_DIGITS = 3
         private const val NANOS_PER_MILLI = 1_000_000L
+        private val INT64_FITTING_TYPES: Set<String> =
+            setOf("Int8", "UInt8", "Int16", "UInt16", "Int32", "UInt32", "Int64")
 
         /** The digits a `Decimal256` holds, and so an `Int256`'s too (76 of its 77). */
         private const val MAX_DECIMAL_DIGITS = 76

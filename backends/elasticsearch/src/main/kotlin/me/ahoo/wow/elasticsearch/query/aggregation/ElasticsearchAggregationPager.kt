@@ -356,14 +356,15 @@ internal class ElasticsearchAggregationPager(
     @Suppress("LongMethod", "CyclomaticComplexMethod") // One exhaustive branch per metric type.
     private fun ElasticsearchAggregationPlan.metricAggregations(): Map<String, Aggregation> = buildMap {
         metrics.forEach { metric ->
+            val aggName = metricAggregationName(metric.alias)
             when (metric) {
                 is ElasticsearchAggregationMetric.Count -> metric.filter?.let { filter ->
-                    put(metric.alias, Aggregation.of { builder -> builder.filter(filter) })
+                    put(metricFilterAggregationName(metric.alias), Aggregation.of { builder -> builder.filter(filter) })
                 }
 
                 is ElasticsearchAggregationMetric.Any -> putMetricAggregations(
                     metric,
-                    metric.alias to if (metric.tieKey.isEmpty()) {
+                    aggName to if (metric.tieKey.isEmpty()) {
                         Aggregation.of { builder -> builder.terms { terms -> terms.field(metric.field).size(1) } }
                     } else {
                         firstHit(metric.field, metric.epochMillis, metric.tieKey.map { it to SortOrder.Asc })
@@ -372,7 +373,7 @@ internal class ElasticsearchAggregationPager(
 
                 is ElasticsearchAggregationMetric.Numeric -> putMetricAggregations(
                     metric,
-                    metric.alias to Aggregation.of { builder ->
+                    aggName to Aggregation.of { builder ->
                         when (metric.function) {
                             AggregationFunction.SUM -> builder.sum { it.field(metric.field) }
                             AggregationFunction.AVG -> builder.avg { it.field(metric.field) }
@@ -387,18 +388,18 @@ internal class ElasticsearchAggregationPager(
                     },
                 )
 
-                is ElasticsearchAggregationMetric.Edge -> putMetricAggregations(metric, metric.alias to metric.topHit())
+                is ElasticsearchAggregationMetric.Edge -> putMetricAggregations(metric, aggName to metric.topHit())
 
                 is ElasticsearchAggregationMetric.DistinctCount -> putMetricAggregations(
                     metric,
-                    metric.alias to Aggregation.of { builder ->
+                    aggName to Aggregation.of { builder ->
                         builder.cardinality { it.field(metric.field).precisionThreshold(DISTINCT_COUNT_PRECISION) }
                     },
                 )
 
                 is ElasticsearchAggregationMetric.Percentile -> putMetricAggregations(
                     metric,
-                    metric.alias to Aggregation.of { builder ->
+                    aggName to Aggregation.of { builder ->
                         builder.percentiles {
                             it.field(metric.field)
                                 .percents(listOf(metric.percentile))
@@ -411,7 +412,7 @@ internal class ElasticsearchAggregationPager(
                 )
 
                 is ElasticsearchAggregationMetric.Derived -> put(
-                    metric.alias,
+                    aggName,
                     Aggregation.of { builder ->
                         builder.bucketScript { bucketScript ->
                             bucketScript.bucketsPath { it.dict(metric.bucketsPath) }
@@ -507,6 +508,8 @@ internal fun nestedAggregationName(index: Int): String = "__wow_element_$index"
 internal fun filterAggregationName(index: Int): String = "__wow_element_filter_$index"
 
 internal fun metricFilterAggregationName(alias: String): String = "__wow_metric_filter_$alias"
+
+internal fun metricAggregationName(alias: String): String = "__wow_m_$alias"
 
 /**
  * Publishes a metric's aggregations directly, or nested under one filter aggregation

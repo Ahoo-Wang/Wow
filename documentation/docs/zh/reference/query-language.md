@@ -268,7 +268,7 @@ outline: deep
 
 | 计算 | 按存储的十进制数 | 按双精度 |
 | --- | --- | --- |
-| 普通字段的 `sum`、`avg`、`min` 和 `max` | 内存、PostgreSQL（十进制数与整数）、MongoDB（有界整数及 `min`、`max`；十进制数与无界整数的 `sum` 与 `avg` 舍入到 34 位 `decimal128`）、Elasticsearch（32 位整数）、ClickHouse（32 位及以下整数；`Decimal` 列与更宽整数的 `sum`、`min`、`max`） | Elasticsearch（十进制数与非 32 位整数）、PostgreSQL（浮点列的 `sum` 与 `avg`）、ClickHouse（`Decimal` 列与超过 32 位整数的 `avg`；浮点列的 `sum` 与 `avg`） |
+| 普通字段的 `sum`、`avg`、`min` 和 `max` | 内存、PostgreSQL（十进制数与整数）、MongoDB（有界整数及 `min`、`max`；十进制数与无界整数的 `sum` 与 `avg` 舍入到 34 位 `decimal128`）、Elasticsearch（32 位整数的 `min` 与 `max`）、ClickHouse（`Decimal` 列与整数的 `sum`、`min`、`max`） | Elasticsearch（十进制数与非 32 位整数；32 位整数的 `sum` 与 `avg`）、PostgreSQL（浮点列的 `sum` 与 `avg`）、ClickHouse（`Decimal` 列与整数的 `avg`；浮点列的 `sum` 与 `avg`） |
 | 指标的 `having` 比较：2^53 + 1 的和大于 2^53，并等于操作数 `9007199254740993` | 内存、PostgreSQL（十进制数与整数）、MongoDB、ClickHouse（计数，或整数列、`Decimal` 列的 `sum`、`min`、`max`），以及每个后端上的计数，各自与操作数文本所写的数比较 | Elasticsearch 的 `sum`、`avg`、`min`、`max`，以及每个按双精度计算的指标（PostgreSQL：浮点列的指标；ClickHouse：`avg`、浮点列的指标），各自与操作数的双精度值比较 |
 | 普通字段上 `histogram` 的键：10.50 在 `interval` 为 0.07 时是 10.50 | 内存、PostgreSQL（十进制数与整数）、MongoDB、ClickHouse（`Decimal` 或整数列） | Elasticsearch、PostgreSQL（浮点列）、ClickHouse（浮点列） |
 
@@ -280,8 +280,9 @@ outline: deep
 | PostgreSQL | `double` | `sum`、`avg` | 浮点数据集列 |
 | MongoDB | `decimal128` | `sum`、`avg` | 十进制数与无界整数 |
 | Elasticsearch | `double` | `sum`、`avg`、`min`、`max` | 十进制数与非 32 位整数 |
+| Elasticsearch | `double` | `sum`、`avg` | 32 位整数 |
 | ClickHouse | `double` | `sum`、`avg` | 浮点数据集列 |
-| ClickHouse | `double` | `avg` | `Decimal` 列与超过 32 位的整数 |
+| ClickHouse | `double` | `avg` | `Decimal` 列与整数 |
 
 除上表列出的后端特定普通字段舍入项外，每个后端还会在 `analysis.rounding` 中以 `double` 声明凡提供的每字段或动态模式的 `stddev`、`variance`、`percentile`，以及在允许算式（`analysis.expressions` 为 `true`）或派生指标（`analysis.metrics` 包含 `"derived"`）时声明 `fields: []` 的 `expression` 与 `derived`。
 

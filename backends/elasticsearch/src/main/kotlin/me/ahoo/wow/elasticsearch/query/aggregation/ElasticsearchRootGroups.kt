@@ -184,7 +184,8 @@ internal fun Aggregate.keyedBuckets(alias: String, size: Int, complete: Boolean 
     val buckets = when {
         isSterms || isLterms || isDterms -> termsBuckets(alias, size, complete)
         isUmterms -> emptyList()
-        isHistogram -> histogram().buckets().array().map { KeyedBucket(it.key(), it.docCount(), it.aggregations()) }
+        isHistogram -> histogram().buckets().array()
+            .map { KeyedBucket(it.key() + 0.0, it.docCount(), it.aggregations()) }
         isDateHistogram -> dateHistogram().buckets().array()
             .map { KeyedBucket(it.key(), it.docCount(), it.aggregations()) }
 
@@ -210,7 +211,7 @@ private fun Aggregate.termsBuckets(alias: String, size: Int, complete: Boolean):
             KeyedBucket(it.keyAsString()?.toBooleanStrictOrNull() ?: it.key(), it.docCount(), it.aggregations())
         }
 
-        else -> dterms().buckets().array().map { KeyedBucket(it.key(), it.docCount(), it.aggregations()) }
+        else -> dterms().buckets().array().map { KeyedBucket(it.key() + 0.0, it.docCount(), it.aggregations()) }
     }
 }
 
