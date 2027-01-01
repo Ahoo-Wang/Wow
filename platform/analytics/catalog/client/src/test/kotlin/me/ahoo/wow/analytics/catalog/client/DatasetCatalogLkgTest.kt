@@ -174,11 +174,12 @@ class DatasetCatalogLkgTest {
             store.load()!!.datasets.assert().hasSize(1)
 
             subscriber.sync().assert().isEqualTo(0)
-            datasets[orders].assert().isNotNull()
+            datasets[orders].assert().isNull()
             store.load()!!.datasets.assert().isEmpty()
 
-            // Published again, unchanged: it is one to serve after a restart.
-            subscriber.sync().assert().isEqualTo(0)
+            // Published again, unchanged: it is served again, and is one to serve after a restart.
+            subscriber.sync().assert().isEqualTo(1)
+            datasets[orders].assert().isNotNull()
             store.load()!!.datasets.assert().hasSize(1)
         }
 

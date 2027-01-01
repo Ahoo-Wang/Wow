@@ -75,6 +75,8 @@ dependencies {
     testImplementation(libs.cosec.testkit)
     // The generator of the configuration metadata of the service's own keys.
     testImplementation(testFixtures(project(":spring-boot")))
+    // What becomes of a publication the node's datasets refuse or fail to follow, the same here as on a subscriber.
+    testImplementation(testFixtures(project(":analytics-catalog-client")))
     // The catalog on ClickHouse in a container (decision D196).
     integrationTestImplementation(sourceSets["test"].output)
     integrationTestImplementation("me.ahoo.wow:wow-tck-containers")

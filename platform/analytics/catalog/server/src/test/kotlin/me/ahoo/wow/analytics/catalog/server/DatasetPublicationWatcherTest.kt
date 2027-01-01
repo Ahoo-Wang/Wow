@@ -46,6 +46,7 @@ import me.ahoo.wow.analytics.catalog.api.dataset.DatasetSensitivity
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetSource
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetStatus
 import me.ahoo.wow.analytics.catalog.api.dataset.PublishedDatasetAccessSource
+import me.ahoo.wow.analytics.catalog.client.PublicationApplier
 import me.ahoo.wow.analytics.catalog.domain.dataset.DatasetState
 import me.ahoo.wow.api.aggregate.Scope
 import me.ahoo.wow.api.annotation.ExperimentalWowApi
@@ -163,9 +164,9 @@ class DatasetPublicationWatcherTest {
             datasets[DatasetName.of("shop", "orders")].assert().isNull()
         }
 
-    /** What the watcher warns of while [block] runs. */
+    /** What the watcher's applier of publications warns of while [block] runs. */
     private suspend fun warnings(block: suspend () -> Unit): List<String> {
-        val logger = LoggerFactory.getLogger(DatasetPublicationWatcher::class.java) as Logger
+        val logger = LoggerFactory.getLogger(PublicationApplier::class.java) as Logger
         val appender = ListAppender<ILoggingEvent>().apply { start() }
         logger.addAppender(appender)
         try {
@@ -364,14 +365,15 @@ class DatasetPublicationWatcherTest {
             rows = listOf(row("flaky", 1, at = now), row("sticky", 1, at = now))
             watcher.sync().assert().isEqualTo(1)
             watcher.refused.assert().isEqualTo(mapOf(flaky to "listener refused put"))
-            // Full reconcile with `flaky` gone and `sticky`'s removal refused: `flaky` clears, `sticky` stays refused.
+            // Full reconcile with `flaky` gone and `sticky`'s removal refused: `flaky` clears, and `sticky` leaves all the
+            // same, listed until its listener follows.
             rejectRemove = true
             now += Duration.ofMinutes(5).toMillis()
             rows = emptyList()
             watcher.sync().assert().isEqualTo(0)
-            datasets[sticky].assert().isNotNull()
-            watcher.refused.assert().isEqualTo(mapOf(sticky to "listener refused remove"))
-            // Once the refusal clears, the next full reconcile removes `sticky` and accepts `flaky`.
+            datasets[sticky].assert().isNull()
+            watcher.refused.assert().isEqualTo(mapOf(sticky to IllegalStateException::class.java.name))
+            // Once the refusal clears, the next full reconcile has `sticky`'s removal followed and accepts `flaky`.
             rejectPut = false
             rejectRemove = false
             now += Duration.ofMinutes(5).toMillis()
@@ -531,7 +533,8 @@ class DatasetPublicationWatcherTest {
             watcher.sync().assert().isEqualTo(1)
             datasets[orders].assert().isNotNull()
 
-            // When both unavailable put and fallback remove fail, applied keeps the entry so a later retirement retries removal.
+            // When both unavailable put and fallback remove are refused, the dataset leaves all the same, and its removal is
+            // owed so a later retirement makes it again.
             rejectRemove = true
             now += 1_000
             val unreadableAccess = listOf(
@@ -545,10 +548,11 @@ class DatasetPublicationWatcherTest {
             )
             rows = listOf(row("orders", 2, at = now, accessSources = unreadableAccess))
             watcher.sync().assert().isEqualTo(0)
-            datasets[orders].assert().isNotNull()
+            datasets[orders].assert().isNull()
             watcher.refused.keys.assert().containsExactly(orders)
+            watcher.failedCommits.keys.assert().containsExactly(orders)
 
-            // Once removal succeeds, retiring removes the dataset cleanly.
+            // Once the listener follows removals, retiring has it follow this one.
             rejectRemove = false
             now += 1_000
             rows = listOf(row("orders", 2, at = now, retired = true))

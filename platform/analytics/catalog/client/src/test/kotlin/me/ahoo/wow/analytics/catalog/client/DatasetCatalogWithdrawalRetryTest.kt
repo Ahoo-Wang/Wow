@@ -225,7 +225,8 @@ class DatasetCatalogWithdrawalRetryTest {
         hinder(hindrance) { it is QueryDatasetChange.Removed }
         feed = listOf(undecodable(version = 2))
         subscriber.poll().assert().isEqualTo(0)
-        // Not taken for withheld: the node, or a listener, may serve what was served before.
+        // Not taken for withheld: a listener may serve what was served before.
+        datasets[orders].assert().isNull()
         subscriber.appliedCount.assert().isEqualTo(0)
         subscriber.refused.keys.assert().containsExactly(orders)
 
@@ -298,7 +299,7 @@ class DatasetCatalogWithdrawalRetryTest {
         val withheld = undecodable(version = 2)
         feed = listOf(withheld)
         keepFromDropping(subscriber, hindrance)
-        // What the node, or a listener, may serve still is not what a restart serves.
+        // What a listener may serve still is not what a restart serves.
         saved(lkg).assert().isEmpty()
         subscriber.poll().assert().isEqualTo(0)
         saved(lkg).assert().isEmpty()
@@ -375,14 +376,18 @@ class DatasetCatalogWithdrawalRetryTest {
         subscriber.sync()
         feed = listOf(undecodable(version = 2))
         keepFromDropping(subscriber, Hindrance.PREPARE)
-        datasets[orders]!!.title.assert().isEqualTo("orders v1")
+        datasets[orders].assert().isNull()
+        subscriber.failedCommits.keys.assert().containsExactly(orders)
 
+        // The drop is made again in the sync that refuses the publication after it, which is what is listed then.
         refuses = { it !is QueryDatasetChange.Removed }
         feed = listOf(shopPublication(version = 3))
-        subscriber.poll().assert().isEqualTo(0)
-        feed = emptyList()
         subscriber.poll().assert().isEqualTo(1)
+        subscriber.failedCommits.assert().isEmpty()
+        feed = emptyList()
+        subscriber.poll().assert().isEqualTo(0)
         datasets[orders].assert().isNull()
+        subscriber.refused.assert().isEqualTo(mapOf(orders to "refused"))
     }
 
     /** What the feed has the node do with the dataset `orders` it serves. */
@@ -462,5 +467,54 @@ class DatasetCatalogWithdrawalRetryTest {
             subscriber.poll().assert().isEqualTo(1)
             datasets[orders].assert().isNotNull()
             subscriber.refused.assert().isEmpty()
+        }
+
+    @Test
+    fun `explicit unavailable publication refused in prepare should remove dataset rather than keeping older version served`(): Unit =
+        runBlocking {
+            val datasets = listened()
+            val subscriber = following(datasets)
+            feed = listOf(shopPublication(version = 1))
+            subscriber.sync().assert().isEqualTo(1)
+            datasets[orders]!!.unavailable.assert().isNull()
+
+            refuses = unavailable
+            feed = listOf(shopPublication(version = 1).copy(status = "NEEDS_REVISION", unavailable = "needs revision"))
+            subscriber.poll().assert().isEqualTo(1)
+            datasets[orders].assert().isNull()
+            subscriber.refused.keys.assert().containsExactly(orders)
+        }
+
+    @Test
+    fun `pending removal should still be retried while replacement publication keeps failing prepare`(): Unit =
+        runBlocking {
+            val datasets = listened()
+            val listenerRemovals = mutableListOf<DatasetName>()
+            datasets.listen(
+                object : QueryDatasetListener {
+                    override fun apply(change: QueryDatasetChange) {
+                        if (change is QueryDatasetChange.Removed) listenerRemovals += change.dataset.name
+                    }
+                },
+            )
+            val subscriber = following(datasets)
+            feed = listOf(shopPublication(version = 1))
+            subscriber.sync().assert().isEqualTo(1)
+
+            fails = { it is QueryDatasetChange.Removed }
+            feed = listOf(shopPublication(version = 1, status = STATUS_RETIRED))
+            subscriber.poll().assert().isEqualTo(0)
+            subscriber.failedCommits.keys.assert().containsExactly(orders)
+
+            // Removal listener stops failing, while replacement v2 fails prepare repeatedly.
+            fails = { false }
+            refuses = { it !is QueryDatasetChange.Removed }
+            listenerRemovals.clear()
+            feed = listOf(shopPublication(version = 2))
+            subscriber.poll()
+            datasets[orders].assert().isNull()
+            subscriber.failedCommits.assert().isEmpty()
+            listenerRemovals.assert().containsExactly(orders)
+            subscriber.refused.keys.assert().containsExactly(orders)
         }
 }

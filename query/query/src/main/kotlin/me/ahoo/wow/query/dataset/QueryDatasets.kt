@@ -14,6 +14,7 @@
 package me.ahoo.wow.query.dataset
 
 import io.github.oshai.kotlinlogging.KotlinLogging
+import kotlinx.coroutines.CancellationException
 import me.ahoo.wow.api.annotation.ExperimentalWowApi
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.api.annotation.Poko
@@ -74,23 +75,29 @@ sealed interface QueryDatasetChange {
 
 /**
  * Follows the changes of [QueryDatasets]: every listener prepares a change before any commits it, so a listener that
- * cannot follow a change (a gateway that cannot be built, a name an aggregate takes) refuses it for all of them.
+ * cannot follow a dataset that joins or is replaced (a gateway that cannot be built, a name an aggregate takes) refuses
+ * it for all of them. None can refuse a [QueryDatasetChange.Removed]: the dataset leaves, and the others follow.
  */
 @ExperimentalWowApi
 interface QueryDatasetListener {
-    /** Refuses [change] by throwing; nothing has changed yet. */
+    /**
+     * Refuses [change] by throwing; nothing has changed yet. A refusal of a [QueryDatasetChange.Removed] keeps no
+     * dataset: it counts as a failure to commit the removal, which is made again when the name is removed again. A
+     * cancellation and a fatal error refuse nothing: they end the change, a removal too, before anything changed.
+     */
     fun validate(change: QueryDatasetChange) = Unit
 
     /**
-     * Follows [change], which every listener accepted and the datasets already show. A [QueryDatasetChange.Removed] may
-     * come again: a removal a listener failed to commit is made again for every listener when the name is removed again.
+     * Follows [change], which the datasets already show. A [QueryDatasetChange.Removed] may come again: a removal a
+     * listener refused or failed to commit is made again for every listener when the name is removed again. So a
+     * [QueryDatasetChange.Added] may come for a name whose removal this listener did not follow, and still holds.
      */
     fun apply(change: QueryDatasetChange)
 
     /**
      * Two-phase Prepare-Commit hook: validates [change] and prepares any fallible state before [QueryDatasets] commits
      * the swap, returning an infallible commit action invoked right after the swap. Defaults to calling [validate]
-     * and returning `{ apply(change) }`.
+     * and returning `{ apply(change) }`. What it throws means what it does of [validate].
      */
     fun prepare(change: QueryDatasetChange): () -> Unit {
         validate(change)
@@ -104,7 +111,8 @@ interface QueryDatasetListener {
  * follow it through [listen].
  *
  * The engine serving them gives each dataset its source's protection ([QueryDatasetLineage], one-shot
- * [resolveLineage]): lineage resolution runs outside the lock, and mutations commit via two-phase Prepare-Commit.
+ * [resolveLineage]): lineage resolution runs outside the lock, and mutations commit via two-phase Prepare-Commit. A
+ * listener may refuse a dataset that joins or is replaced, and never one that leaves ([remove]).
  */
 @ExperimentalWowApi
 class QueryDatasets(datasets: Collection<QueryDataset> = emptyList()) {
@@ -125,7 +133,7 @@ class QueryDatasets(datasets: Collection<QueryDataset> = emptyList()) {
     private val commitFailuresTotal = AtomicLong(0)
     private val failedCommitsByDataset = ConcurrentHashMap<DatasetName, String>()
 
-    /** The removed datasets whose removal a listener failed to commit, for [remove] to make again; under the lock. */
+    /** The removed datasets whose removal a listener has yet to follow, for [remove] to make again; under the lock. */
     private val unfollowedRemovals = HashMap<DatasetName, QueryDataset>()
 
     init {
@@ -136,17 +144,19 @@ class QueryDatasets(datasets: Collection<QueryDataset> = emptyList()) {
         get() = byName.values
 
     /**
-     * Total number of non-fatal [QueryDatasetListener] commit-phase failures observed on this registry.
-     * Commit failures are isolated so remaining listeners still commit, and recorded here and in [failedCommits]
-     * so health checks and metrics can inspect them rather than relying on logs alone.
+     * Total number of non-fatal [QueryDatasetListener] commit-phase failures observed on this registry, a removal
+     * refused in the prepare phase included. Commit failures are isolated so remaining listeners still commit, and
+     * recorded here and in [failedCommits] so health checks and metrics can inspect them rather than relying on logs
+     * alone.
      */
     @InternalWowApi
     val commitFailures: Long
         get() = commitFailuresTotal.get()
 
     /**
-     * Datasets whose most recent mutation suffered a non-fatal [QueryDatasetListener] commit-phase failure, mapped to
-     * the value-free failure class name. Cleared for a dataset once a subsequent mutation of it commits cleanly.
+     * Datasets whose most recent mutation suffered a non-fatal [QueryDatasetListener] commit-phase failure, or whose
+     * removal one refused in the prepare phase, mapped to the value-free failure class name. Cleared for a dataset once
+     * a subsequent mutation of it commits cleanly.
      */
     @InternalWowApi
     val failedCommits: Map<DatasetName, String>
@@ -187,15 +197,16 @@ class QueryDatasets(datasets: Collection<QueryDataset> = emptyList()) {
     }
 
     /**
-     * Removes the dataset of [name]; `false` when there is none. A removal a listener failed to commit
-     * ([failedCommits]) is made again, `true` too, until every listener follows it or the name is served anew.
+     * Removes the dataset of [name], whatever a listener says of it; `false` when there is none. A removal a listener
+     * refused or failed to commit ([failedCommits]) is made again, `true` too, until every listener follows it or the
+     * name is served anew. A cancellation or a fatal error a listener prepares it with is thrown, and nothing changed.
      */
     fun remove(name: DatasetName): Boolean {
         check(this !== NONE) { "QueryDatasets.NONE never changes." }
         return synchronized(this) {
             val dataset = byName[name] ?: unfollowedRemovals[name] ?: return@synchronized false
             val change = QueryDatasetChange.Removed(dataset)
-            commitPrepared(change, declared - name, byName - name)
+            commitPrepared(change, prepareRemoval(change), declared - name, byName - name)
             true
         }
     }
@@ -257,7 +268,9 @@ class QueryDatasets(datasets: Collection<QueryDataset> = emptyList()) {
                 } else {
                     val change = buildChange(resolved)
                     val name = dataset.name
-                    commitPrepared(change, declared + (name to dataset), byName + (name to resolved))
+                    // Every listener prepares before anything changes: one that refuses it leaves all as it was.
+                    val commits = listeners.toList().map { it.prepare(change) }
+                    commitPrepared(change, commits, declared + (name to dataset), byName + (name to resolved))
                     true
                 }
             }
@@ -265,17 +278,42 @@ class QueryDatasets(datasets: Collection<QueryDataset> = emptyList()) {
         }
     }
 
-    /** Two-phase Prepare-Commit: prepares every listener before mutating maps, then swaps and commits infallibly. */
+    /**
+     * What each listener does of [change], a removal, once it is made. None keeps the dataset: one that refuses it
+     * commits by failing with its refusal. A cancellation and a fatal error are no refusal, and pass.
+     */
+    @Suppress("TooGenericExceptionCaught") // A listener may refuse with anything; no refusal keeps a dataset served.
+    private fun prepareRemoval(change: QueryDatasetChange.Removed): List<() -> Unit> =
+        listeners.toList().map { listener ->
+            try {
+                listener.prepare(change)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (refusal: Throwable) {
+                Fatals.fatalIn(refusal)?.let { throw it }
+                failingWith(refusal)
+            }
+        }
+
+    private fun failingWith(refusal: Throwable): () -> Unit = { throw refusal }
+
+    /** The commit of a [change] every listener prepared: swaps the maps, then has each run its part of [commits]. */
     @Suppress("TooGenericExceptionCaught") // Commit phase is infallible; one listener must not block others.
     private fun commitPrepared(
         change: QueryDatasetChange,
+        commits: List<() -> Unit>,
         nextDeclared: Map<DatasetName, QueryDataset>,
         nextByName: Map<DatasetName, QueryDataset>,
     ) {
-        val snapshot = listeners.toList()
-        val commits = snapshot.map { it.prepare(change) }
+        val name = change.dataset.name
         byName = nextByName
         declared = nextDeclared
+        // Before any listener commits, so that a fatal error, which ends the commits part-way, leaves the removal owed.
+        if (change is QueryDatasetChange.Removed) {
+            unfollowedRemovals[name] = change.dataset
+        } else {
+            unfollowedRemovals.remove(name)
+        }
         var failed: String? = null
         commits.forEach { commit ->
             try {
@@ -284,18 +322,13 @@ class QueryDatasets(datasets: Collection<QueryDataset> = emptyList()) {
                 Fatals.fatalIn(failure)?.let { throw it }
                 commitFailuresTotal.incrementAndGet()
                 if (failed == null) failed = failure.javaClass.name
-                logger.error(failure) { "A QueryDatasetListener failed during commit for ${change.dataset.name}." }
+                logger.error(failure) { "A QueryDatasetListener failed during commit for $name." }
             }
         }
-        val name = change.dataset.name
         if (failed != null) {
             failedCommitsByDataset[name] = failed
         } else {
             failedCommitsByDataset.remove(name)
-        }
-        if (failed != null && change is QueryDatasetChange.Removed) {
-            unfollowedRemovals[name] = change.dataset
-        } else {
             unfollowedRemovals.remove(name)
         }
     }

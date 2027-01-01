@@ -343,8 +343,6 @@ object LogOnlyCatchRules {
                 "look() marks every configured database failing in HealthSnapshot before throwing; " +
                     "with none configured there is nothing to watch",
             ),
-        ("$CATALOG_SERVER_MAIN/DatasetPublicationWatcher.kt" to "withhold") to
-            AllowedSite(1, RecordedIn.HEALTH, "caller records dataset in refused map surfaced by publications health"),
         ("$QUERY_MAIN/QueryGateway.kt" to "unlessUnavailable") to
             AllowedSite(3, RecordedIn.REPLY, "describes without the stored schema; a query of the model answers the 503"),
         ("$QUERY_MAIN/cache/QueryCountCache.kt" to "validator") to
