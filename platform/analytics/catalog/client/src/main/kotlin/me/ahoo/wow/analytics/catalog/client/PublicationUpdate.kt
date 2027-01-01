@@ -52,6 +52,30 @@ sealed interface PublicationUpdate {
     data class Retired(override val name: DatasetName) : PublicationUpdate
 }
 
+/**
+ * What a copy to start from holds of this update, which [savedUpdate] reads back; null for a dataset that is published
+ * no more. One that does not read is saved by its name alone, unavailable: a node that does not know it for that cannot
+ * decode it, as its scope names no tenant, and serves the dataset unavailable too.
+ */
+internal fun PublicationUpdate.saved(): Publication? = when (this) {
+    is PublicationUpdate.Published -> publication
+    is PublicationUpdate.Unreadable -> Publication(
+        name = "$name",
+        context = name.context,
+        dataset = name.name,
+        unavailable = PublicationApplier.UNREADABLE_PUBLICATION,
+    )
+    is PublicationUpdate.Retired -> null
+}
+
+/** The update this publication of a copy was [saved] of. No catalog says of its own that a node cannot read it. */
+internal fun Publication.savedUpdate(): PublicationUpdate =
+    if (unavailable == PublicationApplier.UNREADABLE_PUBLICATION) {
+        PublicationUpdate.Unreadable(datasetName, "it did not read when this copy was saved")
+    } else {
+        PublicationUpdate.Published(this)
+    }
+
 /** What a [PublicationApplier] made of a [PublicationUpdate]. */
 @InternalWowApi
 enum class PublicationOutcome {

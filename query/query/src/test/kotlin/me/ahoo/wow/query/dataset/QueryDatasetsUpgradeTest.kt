@@ -532,44 +532,84 @@ class QueryDatasetsUpgradeTest {
         datasets.remove(orders).assert().isFalse()
     }
 
+    /** Throws what [thrown] gives once a change is made, and keeps the changes it followed. */
+    private class Failing(var thrown: Throwable?) : QueryDatasetListener {
+        val followed = mutableListOf<String>()
+
+        override fun apply(change: QueryDatasetChange) {
+            thrown?.let { throw it }
+            followed += change::class.simpleName!!
+        }
+    }
+
     @Test
-    fun `a cancellation during the commit of a removal propagates, runs remaining listeners, and remains retryable`() {
-        val datasets = QueryDatasets(listOf(dataset("orders")))
+    fun `a cancellation while a change is committed is a failed commit, which is counted and made again`() {
+        val datasets = QueryDatasets()
         val orders = DatasetName.of("shop", "orders")
         val cancelled = CancellationException("commit cancelled")
-        var cancelCommit = true
-        val firstRemoved = AtomicInteger(0)
-        val secondRemoved = AtomicInteger(0)
-        datasets.listen(
-            object : QueryDatasetListener {
-                override fun apply(change: QueryDatasetChange) {
-                    if (change is QueryDatasetChange.Removed) {
-                        if (cancelCommit) throw cancelled
-                        firstRemoved.incrementAndGet()
-                    }
-                }
-            },
-        )
-        datasets.listen(
-            object : QueryDatasetListener {
-                override fun apply(change: QueryDatasetChange) {
-                    if (change is QueryDatasetChange.Removed) secondRemoved.incrementAndGet()
-                }
-            },
-        )
+        val failure = mapOf(orders to CancellationException::class.java.name)
+        val first = Failing(cancelled).also(datasets::listen)
+        val second = Failing(null).also(datasets::listen)
 
-        assertThrows<CancellationException> { datasets.remove(orders) }.assert().isSameAs(cancelled)
-        datasets[orders].assert().isNull()
-        firstRemoved.get().assert().isEqualTo(0)
-        secondRemoved.get().assert().isEqualTo(1)
-        datasets.commitFailures.assert().isZero()
-        datasets.failedCommits.assert().isEqualTo(mapOf(orders to CancellationException::class.java.name))
+        datasets.put(dataset("orders"))
+        datasets[orders].assert().isNotNull()
+        second.followed.assert().containsExactly("Added")
+        datasets.commitFailures.assert().isEqualTo(1L)
+        datasets.failedCommits.assert().isEqualTo(failure)
+        first.thrown = null
+        datasets.put(dataset("orders"))
+        first.followed.assert().containsExactly("Replaced")
+        datasets.failedCommits.assert().isEmpty()
 
-        cancelCommit = false
+        first.thrown = cancelled
         datasets.remove(orders).assert().isTrue()
-        firstRemoved.get().assert().isEqualTo(1)
-        secondRemoved.get().assert().isEqualTo(2)
+        datasets[orders].assert().isNull()
+        datasets.commitFailures.assert().isEqualTo(2L)
+        datasets.failedCommits.assert().isEqualTo(failure)
+        first.thrown = null
+        datasets.remove(orders).assert().isTrue()
+        first.followed.assert().containsExactly("Replaced", "Removed")
+        second.followed.assert().containsExactly("Added", "Replaced", "Removed", "Removed")
         datasets.failedCommits.assert().isEmpty()
         datasets.remove(orders).assert().isFalse()
+    }
+
+    @Test
+    fun `a fatal error a cancellation holds is thrown, whether a removal is prepared or a change is committed`() {
+        val orders = DatasetName.of("shop", "orders")
+        val fatal = OutOfMemoryError("fatal")
+        val cancelled = CancellationException("cancelled").apply { addSuppressed(fatal) }
+
+        val preparing = QueryDatasets(listOf(dataset("orders")))
+        preparing.listen(Throwing { cancelled })
+        assertThrows<OutOfMemoryError> { preparing.remove(orders) }.assert().isSameAs(fatal)
+        preparing[orders].assert().isNotNull()
+
+        val put = { datasets: QueryDatasets -> datasets.put(dataset("orders")) }
+        val remove = { datasets: QueryDatasets ->
+            datasets.remove(orders)
+            Unit
+        }
+        listOf(put, remove).forEach { change ->
+            val committing = QueryDatasets(listOf(dataset("orders")))
+            committing.listen(Failing(cancelled))
+            assertThrows<OutOfMemoryError> { change(committing) }.assert().isSameAs(fatal)
+            committing.commitFailures.assert().isZero()
+        }
+    }
+
+    @Test
+    fun `a dataset is asked for as it was put, whatever its lineage has served`() {
+        val datasets = QueryDatasets()
+        val orders = DatasetName.of("shop", "orders")
+        datasets.resolveLineage { it.withUnavailable("resolved") }
+        datasets.declaredOf(orders).assert().isNull()
+
+        val put = dataset("orders")
+        datasets.put(put)
+        datasets[orders]!!.unavailable.assert().isEqualTo("resolved")
+        datasets.declaredOf(orders).assert().isSameAs(put)
+        datasets.remove(orders)
+        datasets.declaredOf(orders).assert().isNull()
     }
 }

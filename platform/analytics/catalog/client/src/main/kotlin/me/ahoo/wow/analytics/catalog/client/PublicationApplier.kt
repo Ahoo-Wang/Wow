@@ -22,6 +22,21 @@ import me.ahoo.wow.query.dataset.QueryDatasets
 import me.ahoo.wow.spi.Fatals
 import me.ahoo.wow.spi.redacted
 
+/** Why the publication of [version] is not served as it is; 0 for a change that is of no version. */
+internal data class Refusal(val version: Int, val reason: String)
+
+/**
+ * What the datasets are to have under a name, for [update], the newest word on it they took: [shown], or nothing when
+ * that is null, and [why] it is not served as published, null when it is. [since] is why a publication after [update]
+ * was refused: it is listed, and changes nothing else.
+ */
+internal data class Wanted(
+    val update: PublicationUpdate,
+    val shown: QueryDataset?,
+    val why: Refusal?,
+    val since: Refusal? = null,
+)
+
 /**
  * Keeps a node's datasets in step with a catalog's publications, for whoever reads them: a node that polls the feed
  * ([DatasetCatalogSubscriber]), or the catalog itself. The listeners of the datasets, such as the node's gateways, may
@@ -36,7 +51,11 @@ import me.ahoo.wow.spi.redacted
  *   its dataset or not, until every listener follows it or the datasets accept another in its place. A publication they
  *   refuse takes its place no more than one never published.
  *
- * A cancellation and a fatal error are no refusal: they end the pass, and the change they met is neither made nor owed.
+ * It keeps what each dataset is to be, and compares that with the datasets themselves at every pass: whatever else
+ * changed one it follows, the pass puts it right.
+ *
+ * A cancellation and a fatal error a listener meets before a change is made are no refusal: they end the pass, and the
+ * change is neither made nor owed. A cancellation once it is made is a failure to commit it, like any other.
  * It is not thread-safe: one pass at a time. [refused] and [appliedCount] may be read from any thread.
  */
 @InternalWowApi
@@ -44,34 +63,48 @@ class PublicationApplier internal constructor(private val datasets: QueryDataset
     /** An applier that leaves every dataset [datasets] has now, a dataset file's, in place of a publication's. */
     constructor(datasets: QueryDatasets) : this(datasets, FileDatasets(datasets.all, DatasetPrecedence.FILE_FIRST))
 
-    private val states = PublicationStates()
+    /** What is the catalog's, and what it retired that the datasets have yet to follow. */
+    private val wanted = LinkedHashMap<DatasetName, Wanted>()
+    private val refusals = LinkedHashMap<DatasetName, Refusal>()
 
     /**
      * Why the newest publication of each dataset listed is not served as published; for one without such a reason, the
      * class of the failure of the listener that has yet to follow it, or its removal.
      */
-    val refused: Map<DatasetName, String> get() = states.refused
+    @Volatile
+    var refused: Map<DatasetName, String> = emptyMap()
+        private set
 
     /** How many publications are in force, served or withheld, each followed by every listener. */
-    val appliedCount: Int get() = states.publicationCount
-
-    /** The publications in force, which a copy to start from holds: none of a dataset that is to leave. */
-    internal val publications: List<Publication> get() = states.publications
-
-    /** Moves whenever [publications] do. */
-    internal val revision: Long get() = states.revision
-
-    /** Whether a publication is owed, whose newest one a full answer has; a removal or a drop asks for none. */
-    internal val awaitsPublication: Boolean get() = states.owed.values.any { it is Owed.Update && !it.dropped }
-
-    /** Whether [publication] is in force, served or withheld. */
-    internal fun holds(publication: Publication): Boolean =
-        states.standing[publication.datasetName]?.publication == publication
+    @Volatile
+    var appliedCount: Int = 0
+        private set
 
     /**
-     * Follows [updates], the newest word on each dataset they name, and makes again every change still owed of the
-     * others; how many of them changed what the node serves. When they are [complete], every dataset there is, one they
-     * leave out leaves. [made] is told what came of each, of those made again and of those that leave too.
+     * The publications in force, which a copy to start from holds ([saved]): none of a dataset that is to leave, and
+     * one a listener has yet to follow only where the dataset files declare its name too, as a restart would serve
+     * theirs in its place.
+     */
+    internal val publications: List<Publication>
+        get() {
+            val failed = datasets.failedCommits
+            return wanted.filterKeys { it !in failed || files[it] != null }.values.mapNotNull { it.update.saved() }
+        }
+
+    /** Whether a publication is owed, whose newest one a full answer has; a removal or a drop asks for none. */
+    internal val awaitsPublication: Boolean
+        get() {
+            val failed = datasets.failedCommits
+            return wanted.any { (name, next) ->
+                next.update !is PublicationUpdate.Retired && next.shown != null && name in failed
+            }
+        }
+
+    /**
+     * Follows [updates], the newest word on each dataset they name, and makes again whatever the datasets do not have
+     * as it is to be of the others; how many of them changed what the node serves. When they are [complete], every
+     * dataset there is, one they leave out leaves. [made] is told what came of each, of those made again and of those
+     * that leave too.
      */
     fun pass(
         updates: Collection<PublicationUpdate>,
@@ -80,37 +113,56 @@ class PublicationApplier internal constructor(private val datasets: QueryDataset
     ): Int {
         var changes = 0
         val listed = HashSet<DatasetName>()
-        // The datasets whose newest word took the place of what was owed of them, or is owed itself.
-        val superseded = HashSet<DatasetName>()
+        // The datasets whose newest word is what they are to be, and was made in this pass.
+        val taken = HashSet<DatasetName>()
+        fun tell(update: PublicationUpdate, outcome: PublicationOutcome) {
+            if (outcome in CHANGES) changes++
+            made(update, outcome)
+        }
         fun follow(update: PublicationUpdate) {
             val outcome = apply(update)
-            if (outcome != PublicationOutcome.REFUSED) superseded += update.name
-            if (outcome in CHANGES) changes++
-            made(update, outcome)
+            if (outcome != PublicationOutcome.REFUSED) taken += update.name
+            tell(update, outcome)
         }
-        val (retired, published) = updates.partition { it is PublicationUpdate.Retired }
-        published.forEach { update ->
-            listed += update.name
-            follow(update)
-        }
-        // Published too, a dataset is not withdrawn.
-        retired.forEach { update -> if (listed.add(update.name)) follow(update) }
-        if (complete) (states.names - listed).forEach { name -> follow(PublicationUpdate.Retired(name)) }
-        states.owed.filterKeys { it !in superseded }.forEach { (name, owed) ->
-            val (update, outcome) = makeAgain(name, owed)
-            if (outcome in CHANGES) changes++
-            made(update, outcome)
-        }
-        if (complete) {
-            files.retainSkipped(listed)
-            states.retainListed(listed + states.names + datasets.failedCommits.keys)
+        try {
+            val (retired, published) = updates.partition { it is PublicationUpdate.Retired }
+            published.forEach { update ->
+                listed += update.name
+                follow(update)
+            }
+            // Published too, a dataset is not withdrawn.
+            retired.forEach { update -> if (listed.add(update.name)) follow(update) }
+            if (complete) (wanted.keys - listed).forEach { name -> follow(PublicationUpdate.Retired(name)) }
+            wanted.filter { (name, next) -> name !in taken && !followed(name, next) }
+                .forEach { (name, next) -> tell(next.update, make(name, next)) }
+            if (complete) {
+                files.retainSkipped(listed)
+                refusals.keys.retainAll(listed + wanted.keys + datasets.failedCommits.keys)
+            }
+        } finally {
+            publishCounts()
         }
         return changes
     }
 
-    private fun apply(update: PublicationUpdate): PublicationOutcome {
+    private fun publishCounts() {
+        val failed = datasets.failedCommits
+        appliedCount = wanted.count { (name, next) -> next.update is PublicationUpdate.Published && name !in failed }
+        refused = refusals.mapValues { (_, refusal) -> refusal.reason }
+    }
+
+    private fun apply(update: PublicationUpdate): PublicationOutcome = when (update) {
+        is PublicationUpdate.Retired -> retire(update)
+        is PublicationUpdate.Published -> standing(update) ?: show(update)
+        is PublicationUpdate.Unreadable -> standing(update) ?: show(update)
+    }
+
+    /**
+     * What comes of [update] where nothing is to be worked out of it, as the dataset files declare its name or it was
+     * taken before; null where it is new.
+     */
+    private fun standing(update: PublicationUpdate): PublicationOutcome? {
         val name = update.name
-        if (update is PublicationUpdate.Retired) return retire(name)
         if (files.skips(name)) {
             if (files.skip(name)) {
                 logger.warn {
@@ -123,181 +175,129 @@ class PublicationApplier internal constructor(private val datasets: QueryDataset
             list(name, Refusal(update.version, conflict))
             return PublicationOutcome.REFUSED
         }
-        val standing = states.standing[name]
-        if (standing?.update == update && stands(name, standing)) {
-            // Refused still for what it is withheld for, whatever was refused under its name since.
-            list(name, standing.withheld)
-            return PublicationOutcome.UNCHANGED
-        }
-        return show(update, newer = null)
+        // What it is to be stays as it was worked out, and refused for that alone, whatever was refused since.
+        return wanted[name]?.takeIf { it.update == update }?.let { make(name, it.copy(since = null)) }
     }
 
-    /** Whether the datasets have [standing] of [name] as this applier left it: others may change them too. */
-    private fun stands(name: DatasetName, standing: Standing): Boolean {
-        if (name in datasets.failedCommits) return false
-        val current = datasets[name]
-        return when {
-            standing.dropped -> current == null
-            standing.unavailable != null -> current?.unavailable == standing.unavailable
-            else -> current != null && current.unavailable == null
-        }
-    }
-
-    private fun retire(name: DatasetName): PublicationOutcome {
+    private fun retire(update: PublicationUpdate.Retired): PublicationOutcome {
+        val name = update.name
         files.unskip(name)
-        if (name in states.names) {
-            return leave(name, fileShown = (states.owed[name] as? Owed.Leave)?.fileShown == true, newer = null)
-        }
+        if (name in wanted) return make(name, Wanted(update, shown = files[name], why = null))
         if (name !in datasets.failedCommits) list(name, null)
         return PublicationOutcome.UNCHANGED
     }
 
-    /** Makes [owed] of [name] again, and what it is of; what was refused since is listed still. */
-    private fun makeAgain(name: DatasetName, owed: Owed): Pair<PublicationUpdate, PublicationOutcome> = when (owed) {
-        is Owed.Leave -> PublicationUpdate.Retired(name) to leave(name, owed.fileShown, owed.newer)
-        is Owed.Update -> {
-            val withheld = owed.withheld
-            val outcome = if (owed.dropped && withheld != null) {
-                drop(owed.update, withheld, cause = null, newer = owed.newer)
-            } else {
-                show(owed.update, owed.newer)
-            }
-            owed.update to outcome
-        }
+    private fun show(update: PublicationUpdate.Unreadable): PublicationOutcome {
+        val name = update.name
+        val dataset = unavailable(name, PublicationStorage(), update.unavailable)
+        val why = Refusal(update.version, "its publication does not read: ${update.reason}")
+        return make(name, Wanted(update, dataset, why), update.cause)
     }
 
-    /** Has the datasets show [update]: its dataset, or an unavailable one where this node cannot decode or read it. */
-    private fun show(update: PublicationUpdate, newer: Refusal?): PublicationOutcome = when (update) {
-        is PublicationUpdate.Retired -> leave(update.name, fileShown = false, newer = newer)
-        is PublicationUpdate.Published -> showPublished(update, newer)
-        is PublicationUpdate.Unreadable -> {
-            val why = Refusal(update.version, "its publication does not read: ${update.reason}")
-            val name = update.name
-            if (name !in datasets.failedCommits && datasets[name]?.unavailable == update.unavailable) {
-                // Shown as it is to be already, for another publication.
-                states.stand(name, Standing(update, why, dropped = false, unavailable = update.unavailable))
-                list(name, newer ?: why, update.cause)
-                PublicationOutcome.UNCHANGED
-            } else {
-                put(update, unavailable(name, PublicationStorage(), update.unavailable), why, update.cause, newer)
-            }
-        }
-    }
-
-    private fun showPublished(update: PublicationUpdate.Published, newer: Refusal?): PublicationOutcome {
+    private fun show(update: PublicationUpdate.Published): PublicationOutcome {
         val publication = update.publication
         return when (val decoded = PublicationCodec.decode(publication)) {
-            is DecodedPublication.Servable -> put(update, decoded.dataset, why = null, cause = null, newer = newer)
+            is DecodedPublication.Servable -> make(update.name, Wanted(update, decoded.dataset, why = null))
             is DecodedPublication.Withheld -> {
                 Fatals.fatalIn(decoded.cause)?.let { throw it }
                 val reason = publication.unavailable?.takeIf(String::isNotBlank)
                     ?: if (decoded.protection) UNREADABLE_PROTECTION else UNREADABLE_PUBLICATION
                 val dataset = unavailable(update.name, publication.storage, reason)
-                put(update, dataset, Refusal(update.version, decoded.reason), decoded.cause, newer)
+                make(update.name, Wanted(update, dataset, Refusal(update.version, decoded.reason)), decoded.cause)
             }
         }
     }
 
-    /** The dataset served under [name], or one of [storage] alone where none is, answering every query with [reason]. */
+    /** The dataset put under [name], or one of [storage] alone where none is, answering every query with [reason]. */
     private fun unavailable(name: DatasetName, storage: PublicationStorage, reason: String): QueryDataset =
-        datasets[name]?.withUnavailable(reason) ?: PublicationCodec.unavailable(name, storage, reason)
+        datasets.declaredOf(name)?.withUnavailable(reason) ?: PublicationCodec.unavailable(name, storage, reason)
 
-    /** Puts [dataset], what [update] is served as, or withheld as for [why]. */
-    private fun put(
-        update: PublicationUpdate,
-        dataset: QueryDataset,
-        why: Refusal?,
-        cause: Throwable?,
-        newer: Refusal?,
-    ): PublicationOutcome {
-        val name = update.name
-        val refusal = refusalOf { datasets.put(dataset) }
-        if (refusal != null) {
-            return if (dataset.unavailable == null) {
-                keep(update, refusal, newer)
-            } else {
-                // What was served before may protect less than the publication asks for.
-                drop(update, why ?: Refusal(update.version, reasonOf(refusal)), cause ?: refusal, newer)
+    /**
+     * Whether the datasets have [name] as it is to be, and every listener followed. They are asked each time, as others
+     * may change them too, and for the dataset as it was put: its lineage may have another served.
+     */
+    private fun followed(name: DatasetName, next: Wanted): Boolean =
+        datasets.declaredOf(name) == next.shown && name !in datasets.failedCommits
+
+    /**
+     * Has the datasets be what [next] says of [name], the one place that changes them. [cause] is that of why it is
+     * withheld, for the log alone.
+     */
+    private fun make(name: DatasetName, next: Wanted, cause: Throwable? = null): PublicationOutcome {
+        if (followed(name, next)) return settle(name, next, changed = false, cause = cause)
+        val shown = next.shown ?: return settle(name, next, changed = datasets.remove(name), cause = cause)
+        val refusal = refusalOf { datasets.put(shown) } ?: return settle(name, next, changed = true, cause = cause)
+        val leaving = next.update is PublicationUpdate.Retired
+        return when {
+            !leaving && shown.unavailable != null -> {
+                // What was served before may protect less than the publication asks for: nothing is, in its place.
+                logger.warn { "Dataset [$name] cannot be served unavailable: it is not served." }
+                val why = next.why ?: Refusal(next.update.version, reasonOf(refusal))
+                make(name, next.copy(shown = null, why = why), cause ?: refusal)
             }
+            // Shown already: a listener has yet to follow.
+            datasets.declaredOf(name) == shown -> settle(name, next, changed = false, refusal = refusal)
+            leaving -> {
+                datasets.remove(name)
+                settle(name, next, changed = false, refusal = refusal)
+            }
+            // Accepted before, and changed by another since: it is still what is to be served.
+            wanted[name]?.update == next.update -> settle(name, next, changed = false, refusal = refusal)
+            else -> refuse(name, next, refusal)
         }
-        val failure = datasets.failedCommits[name]
-        if (failure != null) {
-            states.owe(name, Owed.Update(update, why, dropped = false, newer = newer))
-            list(name, newer ?: why ?: Refusal(update.version, failure), cause)
-            return PublicationOutcome.OWED
-        }
-        states.stand(name, Standing(update, why, dropped = false, unavailable = dataset.unavailable))
-        list(name, newer ?: why, cause)
-        return if (why == null) PublicationOutcome.SERVED else PublicationOutcome.WITHHELD
-    }
-
-    /** Leaves what is served, or owed, under the name of [update], whose dataset a listener refused. */
-    private fun keep(update: PublicationUpdate, refusal: Throwable, newer: Refusal?): PublicationOutcome {
-        val name = update.name
-        val why = Refusal(update.version, reasonOf(refusal))
-        val owed = states.owed[name]
-        if (owed is Owed.Update && owed.update == update) {
-            // What is owed itself: the datasets have it, and a listener has yet to follow.
-            states.owe(name, owed.copy(newer = newer))
-            list(name, newer ?: why, refusal)
-            return PublicationOutcome.OWED
-        }
-        if (owed != null) states.owe(name, owed.refusedSince(why))
-        list(name, why, refusal)
-        return PublicationOutcome.REFUSED
-    }
-
-    /** Serves nothing in place of [update], withheld for [why], as a listener refuses its dataset unavailable too. */
-    private fun drop(update: PublicationUpdate, why: Refusal, cause: Throwable?, newer: Refusal?): PublicationOutcome {
-        val name = update.name
-        val removed = datasets.remove(name)
-        list(name, newer ?: why, cause)
-        if (name in datasets.failedCommits) {
-            states.owe(name, Owed.Update(update, why, dropped = true, newer = newer))
-            return PublicationOutcome.OWED
-        }
-        states.stand(name, Standing(update, why, dropped = true, unavailable = null))
-        if (!removed) return PublicationOutcome.REFUSED
-        logger.warn { "Dataset [$name] cannot be served unavailable: it is not served." }
-        return PublicationOutcome.WITHHELD
     }
 
     /**
-     * Takes the catalog's dataset of [name] away, for the dataset files' one where they declare it; [fileShown] says
-     * that the datasets have that one already. Where a listener refuses it, nothing is served in its place.
+     * Keeps [next] as what [name] is to be, or forgets the name once its dataset left and every listener followed. It
+     * is owed while a listener does not follow: it refused it with [refusal], or failed to commit it.
      */
-    private fun leave(name: DatasetName, fileShown: Boolean, newer: Refusal?): PublicationOutcome {
-        val file = files[name]
-        val refusal = file?.let { refusalOf { datasets.put(it) } }
-        val restored = file != null && refusal == null
-        val shown = restored || (file != null && fileShown)
-        val removed = !shown && datasets.remove(name)
-        val failure = datasets.failedCommits[name]
-        if (refusal == null && failure == null) {
-            states.forget(name)
-            list(name, newer)
-            return if (restored || removed) PublicationOutcome.LEFT else PublicationOutcome.UNCHANGED
+    private fun settle(
+        name: DatasetName,
+        next: Wanted,
+        changed: Boolean,
+        refusal: Throwable? = null,
+        cause: Throwable? = refusal,
+    ): PublicationOutcome {
+        val failure = refusal?.let(::reasonOf) ?: datasets.failedCommits[name]
+        val leaving = next.update is PublicationUpdate.Retired
+        if (leaving && failure == null) wanted.remove(name) else wanted[name] = next
+        list(name, next.since ?: next.why ?: failure?.let { Refusal(next.update.version, it) }, cause)
+        return when {
+            failure != null -> PublicationOutcome.OWED
+            !changed -> PublicationOutcome.UNCHANGED
+            leaving -> PublicationOutcome.LEFT
+            next.why == null -> PublicationOutcome.SERVED
+            else -> PublicationOutcome.WITHHELD
         }
-        states.owe(name, Owed.Leave(fileShown = shown, newer = newer))
-        list(name, newer ?: Refusal(0, refusal?.let(::reasonOf) ?: failure.orEmpty()), refusal)
-        return PublicationOutcome.OWED
     }
 
+    /** Leaves what [name] is to be as it was before [next], whose dataset a listener refused with [refusal]. */
+    private fun refuse(name: DatasetName, next: Wanted, refusal: Throwable): PublicationOutcome {
+        val since = Refusal(next.update.version, reasonOf(refusal))
+        wanted[name]?.let { before -> wanted[name] = before.copy(since = since) }
+        list(name, since, refusal)
+        return PublicationOutcome.REFUSED
+    }
+
+    /** Lists [name] for [refusal], or no more when it is null; one it was not listed for before is logged. */
     private fun list(name: DatasetName, refusal: Refusal?, cause: Throwable? = null) {
-        if (!states.list(name, refusal) || refusal == null) return
+        val before = if (refusal == null) refusals.remove(name) else refusals.put(name, refusal)
+        if (refusal == null || refusal == before) return
         val change = if (refusal.version > 0) "its version ${refusal.version}" else "its last change"
         logger.warn(cause?.redacted()) { "Dataset [$name] of the catalog: $change is refused: ${refusal.reason}" }
     }
 
     /**
      * What a listener refuses [change] of the datasets with, whatever it throws, or null when none does: one dataset
-     * does not stop the others. A cancellation and a fatal error are no refusal, and pass.
+     * does not stop the others. A cancellation and a fatal error are no refusal, and pass: the fatal error first, where
+     * a cancellation holds one.
      */
     @Suppress("TooGenericExceptionCaught") // A listener may refuse with anything.
     private inline fun refusalOf(change: () -> Unit): Throwable? = try {
         change()
         null
     } catch (cancelled: CancellationException) {
+        Fatals.fatalIn(cancelled)?.let { throw it }
         throw cancelled
     } catch (refusal: Throwable) {
         Fatals.fatalIn(refusal)?.let { throw it }

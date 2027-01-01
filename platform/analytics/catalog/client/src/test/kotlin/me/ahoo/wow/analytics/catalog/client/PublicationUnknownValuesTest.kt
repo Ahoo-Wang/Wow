@@ -93,6 +93,16 @@ class PublicationUnknownValuesTest {
     }
 
     @Test
+    fun `a node that does not know a copy's word for an unread publication withholds the dataset for its protection`() {
+        val orders = DatasetName.of("shop", "orders")
+        val saved = PublicationUpdate.Unreadable(orders, "unsupported schema").saved()!!
+        saved.datasetName.assert().isEqualTo(orders)
+        saved.unavailable.assert().isEqualTo(PublicationApplier.UNREADABLE_PUBLICATION)
+        // Every member is one each version reads, and the scope says neither a tenant nor that there is none.
+        withheld(saved).protection.assert().isTrue()
+    }
+
+    @Test
     fun `an access source takes the narrowest reading of what it does not say or this node does not know`() {
         listOf(
             sourceOf(),

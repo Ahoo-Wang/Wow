@@ -81,31 +81,34 @@ class PublicationApplierConformanceTest : PublicationConformance() {
     }
 
     @Test
-    fun `what a copy holds should be the publications in force, and its revision move with them alone`() {
+    fun `what a copy holds should be the publications in force, each read back as the update it was saved of`() {
         val applier = PublicationApplier(listened())
         applier.follow(PublicationNews.V1).assert().containsExactly(PublicationOutcome.SERVED)
         versions(applier).assert().containsExactly(1)
         applier.appliedCount.assert().isEqualTo(1)
-        applier.holds(PublicationNews.V1.publication!!).assert().isTrue()
-        applier.holds(PublicationNews.V2.publication!!).assert().isFalse()
-        val first = applier.revision
+        val first = applier.publications
+        first.single().savedUpdate().assert().isEqualTo(updateOf(PublicationNews.V1))
 
         applier.follow(PublicationNews.V1).assert().containsExactly(PublicationOutcome.UNCHANGED)
         refuses = { IllegalStateException("refused") }
         applier.follow(PublicationNews.V2).assert().containsExactly(PublicationOutcome.REFUSED)
-        applier.revision.assert().isEqualTo(first)
-        versions(applier).assert().containsExactly(1)
+        applier.publications.assert().isEqualTo(first)
+        applier.appliedCount.assert().isEqualTo(1)
 
-        // A publication withheld is in force; one that could not be read saves an unavailable placeholder so
-        // catalog-first cold-start restarts do not resurrect local file datasets, while appliedCount stays zero.
+        // A publication withheld is in force; one that could not be read is saved as such, and counts for none.
         refuses = { null }
         applier.follow(PublicationNews.UNDECODABLE).assert().containsExactly(PublicationOutcome.WITHHELD)
         versions(applier).assert().containsExactly(2)
-        applier.revision.assert().isGreaterThan(first)
+        applier.appliedCount.assert().isEqualTo(1)
+        applier.publications.single().savedUpdate().assert().isEqualTo(updateOf(PublicationNews.UNDECODABLE))
         applier.follow(PublicationNews.UNREAD).assert().containsExactly(PublicationOutcome.WITHHELD)
-        applier.publications.map { it.unavailable }.assert()
-            .containsExactly(PublicationApplier.UNREADABLE_PUBLICATION)
         applier.appliedCount.assert().isZero()
+        val unread = applier.publications.single().savedUpdate() as PublicationUpdate.Unreadable
+        unread.name.assert().isEqualTo(CONFORMANCE_DATASET)
+        unread.unavailable.assert().isEqualTo(PublicationApplier.UNREADABLE_PUBLICATION)
+        // What is saved of one read back is the same: a restart does not change the copy.
+        unread.saved().assert().isEqualTo(applier.publications.single())
+        PublicationUpdate.Retired(CONFORMANCE_DATASET).saved().assert().isNull()
     }
 
     @Test
@@ -177,8 +180,12 @@ class PublicationApplierConformanceTest : PublicationConformance() {
                 refuses = { cancelled }
                 assertThrows<CancellationException> { applier.follow(news) }.assert().describedAs("$news")
                     .isSameAs(cancelled)
-                refuses = { IllegalStateException("wrapped", fatal) }
-                assertThrows<OutOfMemoryError> { applier.follow(news) }.assert().describedAs("$news").isSameAs(fatal)
+                val holding = CancellationException("cancelled").apply { addSuppressed(fatal) }
+                listOf(IllegalStateException("wrapped", fatal), holding).forEach { thrown ->
+                    refuses = { thrown }
+                    assertThrows<OutOfMemoryError> { applier.follow(news) }.assert()
+                        .describedAs("$news: $thrown").isSameAs(fatal)
+                }
                 // Neither made nor owed.
                 refuses = { null }
                 applier.follow().assert().describedAs("$news").isEmpty()
@@ -256,5 +263,103 @@ class PublicationApplierConformanceTest : PublicationConformance() {
 
         applier.follow(PublicationNews.UNREAD)
         datasets[CONFORMANCE_DATASET].assert().isNull()
+    }
+
+    /** The dataset titled as [version], put by another component than the applier. */
+    private fun external(version: Int): QueryDataset = titled(conformanceTitle(version))
+
+    private fun titled(title: String): QueryDataset = QueryDataset.of(CONFORMANCE_DATASET) {
+        tenant("tenant_id")
+        title(title)
+        field("tenant_id") {}
+    }
+
+    @Test
+    fun `an earlier version another put back should be replaced, whether the next pass lists the dataset or not`() {
+        listOf(listOf(PublicationNews.V2), emptyList()).forEach { news ->
+            val datasets = listened()
+            val applier = PublicationApplier(datasets)
+            applier.follow(PublicationNews.V2)
+            datasets.put(external(1))
+            applier.follow(*news.toTypedArray()).assert().describedAs("$news")
+                .containsExactly(PublicationOutcome.SERVED)
+            datasets[CONFORMANCE_DATASET]!!.title.assert().describedAs("$news").isEqualTo(conformanceTitle(2))
+            applier.follow().assert().describedAs("$news").isEmpty()
+        }
+
+        // One withheld is so again though no pass lists it: shown unavailable, or not at all.
+        val unavailable = { change: QueryDatasetChange ->
+            IllegalStateException("no unavailable")
+                .takeIf { change !is QueryDatasetChange.Removed && change.dataset.unavailable != null }
+        }
+        listOf<(QueryDatasetChange) -> Throwable?>({ null }, unavailable).forEach { refusing ->
+            refuses = refusing
+            val datasets = listened()
+            val applier = PublicationApplier(datasets)
+            applier.follow(PublicationNews.UNREAD)
+            val withheld = datasets[CONFORMANCE_DATASET]?.unavailable
+            datasets.put(external(1))
+            applier.follow().assert().containsExactly(PublicationOutcome.WITHHELD)
+            datasets[CONFORMANCE_DATASET]?.unavailable.assert().isEqualTo(withheld)
+            datasets.all.filter { it.unavailable == null }.assert().isEmpty()
+        }
+    }
+
+    @Test
+    fun `a version another component put back should leave with a retired dataset whose file a listener refuses`() {
+        val datasets = listened(titled("From File"))
+        val applier = PublicationApplier(datasets, FileDatasets(datasets.all, DatasetPrecedence.CATALOG_FIRST))
+        val file = { change: QueryDatasetChange ->
+            IllegalStateException("file").takeIf { change.dataset.title == "From File" }
+        }
+        applier.follow(PublicationNews.V1)
+        fails = file
+        applier.follow(PublicationNews.RETIRED).assert().containsExactly(PublicationOutcome.OWED)
+        datasets[CONFORMANCE_DATASET]!!.title.assert().isEqualTo("From File")
+
+        fails = { null }
+        refuses = file
+        datasets.put(external(1))
+        applier.follow().assert().containsExactly(PublicationOutcome.OWED)
+        datasets[CONFORMANCE_DATASET].assert().isNull()
+        applier.awaitsPublication.assert().isFalse()
+
+        refuses = { null }
+        applier.follow().assert().containsExactly(PublicationOutcome.LEFT)
+        datasets[CONFORMANCE_DATASET]!!.title.assert().isEqualTo("From File")
+    }
+
+    @Test
+    fun `a publication a listener refuses to serve again should be listed until it takes it, and no longer`() {
+        val datasets = listened()
+        val applier = PublicationApplier(datasets)
+        applier.follow(PublicationNews.V2)
+        datasets.put(external(1))
+        refuses = { IllegalStateException("not now") }
+        applier.follow().assert().containsExactly(PublicationOutcome.OWED)
+        applier.follow(PublicationNews.V2).assert().containsExactly(PublicationOutcome.OWED)
+        applier.refused.assert().isEqualTo(mapOf(CONFORMANCE_DATASET to "not now"))
+
+        refuses = { null }
+        applier.follow().assert().containsExactly(PublicationOutcome.SERVED)
+        datasets[CONFORMANCE_DATASET]!!.title.assert().isEqualTo(conformanceTitle(2))
+        applier.refused.assert().isEmpty()
+    }
+
+    @Test
+    fun `a dataset its lineage has served as another should be taken for what was put`() {
+        val datasets = listened()
+        datasets.resolveLineage { it.withStorage(it.storage.deepCopy().put("resolved", true)) }
+        val applier = PublicationApplier(datasets)
+        mapOf(
+            PublicationNews.V1 to PublicationOutcome.SERVED,
+            PublicationNews.UNDECODABLE to PublicationOutcome.WITHHELD,
+            PublicationNews.UNREAD to PublicationOutcome.WITHHELD,
+        ).forEach { (news, outcome) ->
+            applier.follow(news).assert().describedAs("$news").containsExactly(outcome)
+            datasets[CONFORMANCE_DATASET]!!.storage.has("resolved").assert().describedAs("$news").isTrue()
+            applier.follow(news).assert().describedAs("$news").containsExactly(PublicationOutcome.UNCHANGED)
+            applier.follow().assert().describedAs("$news").isEmpty()
+        }
     }
 }

@@ -48,8 +48,9 @@ import java.time.Clock
  * - Applies what it read through [PublicationApplier], as the catalog's own nodes do: a dataset whose newest publication
  *   is unavailable, or cannot be read or decoded, is served unavailable (withdrawn if a listener refuses that too)
  *   until a servable one arrives, and a listener's refusal of a servable one leaves what was served before. What a
- *   listener has yet to follow is made again at every sync and is not saved as served; of these, only a publication
- *   asks for a full feed.
+ *   listener has yet to follow is made again at every sync; of these, only a publication asks for a full feed. It is
+ *   saved only where a dataset file declares the name too, which a restart would serve in its place; a publication that
+ *   does not read is saved as one that does not.
  * - Takes only an answer of the feed it asked for: one that is no feed ([CatalogFeedReading]), one of another channel, or
  *   an incremental one where it asked for all fails the poll, and what is served and saved stays as it was. An answer,
  *   full or incremental, with a publication that names no dataset removes nothing for being absent, saves nothing (the
@@ -68,15 +69,20 @@ internal class DatasetCatalogSubscriber(
 
     private val applier = PublicationApplier(datasets, FileDatasets(datasets.all, options.precedence))
 
-    // The applier's revision the LKG snapshot has; null before the first is written, and after a write that failed.
-    private var savedRevision: Long? = null
+    // The applier's publications the LKG snapshot has; null before the first is written, and after a write that failed.
+    private var savedPublications: List<Publication>? = null
 
     // Whether an answer left out what it did not name, or this node does not serve all the copy it started from, and no
     // full answer named all since: such a set is not one to save.
     private var partial = false
+
+    // Held by one sync at a time, until what came of it is recorded: the last one to end says what the health is. It is
+    // not reentrant: what is named `...Locked` runs under it.
     private val syncMutex = Mutex()
     private var cursor: Long = 0L
     private var lastFullSync: Long = 0L
+
+    @Volatile
     private var job: Job? = null
 
     @Volatile
@@ -116,22 +122,32 @@ internal class DatasetCatalogSubscriber(
 
     /**
      * Runs the initial startup sync; when the catalog endpoint is unreachable and a valid LKG snapshot exists on disk,
-     * applies the LKG snapshot and marks [degraded] as [DEGRADED_CATALOG_UNREACHABLE].
+     * applies the LKG snapshot, [degraded] as [DEGRADED_CATALOG_UNREACHABLE]. No other sync comes between the two, and
+     * a node that has synced already keeps what it has: the copy may be older.
      */
     @Suppress("TooGenericExceptionCaught") // Cold-start outage falls back to LKG snapshot when present.
     suspend fun initialSync() {
-        try {
-            sync()
-        } catch (cancelled: CancellationException) {
-            throw cancelled
-        } catch (failure: Exception) {
-            Fatals.fatalIn(failure)?.let { throw it }
-            handleColdStartOutage(failure)
+        syncMutex.withLock {
+            try {
+                syncLocked()
+            } catch (cancelled: CancellationException) {
+                rethrowIfFatal(cancelled)
+                throw cancelled
+            } catch (failure: Exception) {
+                rethrowIfFatal(failure)
+                handleColdStartOutageLocked(failure)
+            }
         }
     }
 
-    private suspend fun handleColdStartOutage(failure: Exception) {
-        degraded = DEGRADED_CATALOG_UNREACHABLE
+    private suspend fun handleColdStartOutageLocked(failure: Exception) {
+        if (synced) {
+            logger.warn {
+                "Analytics catalog unreachable (${failure.javaClass.name}); the datasets synced before stay served " +
+                    "(degraded=$DEGRADED_CATALOG_UNREACHABLE)."
+            }
+            return
+        }
         val store = lkg
         val snapshot = store?.let { runInterruptible(VirtualThreads.dispatcher) { it.load() } }
         if (snapshot != null && snapshot.channel != options.channel) {
@@ -160,10 +176,23 @@ internal class DatasetCatalogSubscriber(
 
     /**
      * Polls the catalog feed: in full at first, every `reconcileInterval` and after an answer that did not name each of
-     * its datasets, and incrementally otherwise, also where the full feed is due and refused ([fetchAll]). Returns the
-     * changes applied.
+     * its datasets, and incrementally otherwise, also where the full feed is due and refused. Returns the changes
+     * applied. A failure is thrown, and recorded in [degraded] until a sync succeeds.
      */
-    suspend fun sync(): Int = syncMutex.withLock {
+    suspend fun sync(): Int = syncMutex.withLock { syncLocked() }
+
+    @Suppress("TooGenericExceptionCaught") // Any failure of a sync is health until one succeeds.
+    private suspend fun syncLocked(): Int = try {
+        pollFeedLocked()
+    } catch (failure: Exception) {
+        Fatals.fatalIn(failure)?.let { throw it }
+        // The caller's own cancellation is no failure of the catalog's; any other is one.
+        currentCoroutineContext().ensureActive()
+        degraded = DEGRADED_CATALOG_UNREACHABLE
+        throw failure
+    }
+
+    private suspend fun pollFeedLocked(): Int {
         val now = clock.millis()
         val due = fullSyncDue(now)
         val all = if (due) fetchAll() else null
@@ -191,8 +220,8 @@ internal class DatasetCatalogSubscriber(
         lkgSavedAt = null
         // The full feed is due still when the catalog refused it.
         degraded = if (incomplete) DEGRADED_FEED_INCOMPLETE else DEGRADED_CATALOG_UNREACHABLE.takeIf { lastFullSync == 0L }
-        if (reconciled || applier.revision != savedRevision) persistLkg(now)
-        changes
+        if (reconciled || applier.publications != savedPublications) persistLkg(now)
+        return changes
     }
 
     private fun fullSyncDue(now: Long): Boolean = lastFullSync == 0L ||
@@ -219,13 +248,13 @@ internal class DatasetCatalogSubscriber(
         unnamed.forEach { _ ->
             logger.warn { "An LKG snapshot publication names no valid dataset; it is left out." }
         }
-        val skipped = HashSet<DatasetName>()
-        applier.pass(named.map(::updateOf), complete = false) { update, outcome ->
-            if (outcome == PublicationOutcome.SKIPPED) skipped += update.name
+        var whole = unnamed.isEmpty()
+        applier.pass(named.map(Publication::savedUpdate), complete = false) { _, outcome ->
+            if (outcome == PublicationOutcome.REFUSED || outcome == PublicationOutcome.OWED) whole = false
         }
-        if (unnamed.isNotEmpty() || named.any { it.datasetName !in skipped && !applier.holds(it) }) partial = true
+        if (!whole) partial = true
         // The copy has all of what this node serves: it is written again once that changes.
-        savedRevision = applier.revision
+        savedPublications = applier.publications
         cursor = maxOf(cursor, snapshot.cursor)
     }
 
@@ -238,27 +267,32 @@ internal class DatasetCatalogSubscriber(
     @Suppress("TooGenericExceptionCaught") // LKG write failure must not break live serving.
     private suspend fun persistLkg(now: Long) {
         val store = lkg?.takeUnless { partial } ?: return
-        val revision = applier.revision
+        val publications = applier.publications
         // Until it is written: a write that fails is made again at the next sync.
-        savedRevision = null
+        savedPublications = null
         val snapshot = LkgSnapshot(
             channel = options.channel,
             cursor = cursor,
             savedAt = now,
-            datasets = applier.publications,
+            datasets = publications,
         )
         try {
             runInterruptible(VirtualThreads.dispatcher) { store.save(snapshot) }
-            savedRevision = revision
+            savedPublications = publications
             lkgPersistFailure = null
         } catch (cancelled: CancellationException) {
+            rethrowIfFatal(cancelled)
             throw cancelled
         } catch (failure: Exception) {
-            Fatals.fatalIn(failure)?.let { throw it }
+            rethrowIfFatal(failure)
             currentCoroutineContext().ensureActive()
             lkgPersistFailure = failure.javaClass.name
             logger.warn(failure) { "Failed to write dataset catalog LKG snapshot to [${store.path}]." }
         }
+    }
+
+    private fun rethrowIfFatal(failure: Throwable) {
+        Fatals.fatalIn(failure)?.let { throw it }
     }
 
     @Suppress("TooGenericExceptionCaught") // Poll retries on next interval without crashing host.
@@ -266,15 +300,17 @@ internal class DatasetCatalogSubscriber(
         try {
             sync()
         } catch (failure: Exception) {
-            currentCoroutineContext().ensureActive()
             Fatals.fatalIn(failure)?.let { throw it }
-            degraded = DEGRADED_CATALOG_UNREACHABLE
+            currentCoroutineContext().ensureActive()
+            // The sync recorded it in `degraded`, in its turn: a later one may have succeeded since.
             logger.warn(failure) {
                 "Analytics catalog publication sync failed; retrying in ${options.pollInterval}."
             }
         }
     }
 
+    /** Runs the initial sync, then the polls. Another start waits for it, and so does a [stop]. */
+    @Synchronized
     override fun start() {
         if (isRunning) return
         runBlocking { initialSync() }
@@ -285,6 +321,7 @@ internal class DatasetCatalogSubscriber(
         }
     }
 
+    @Synchronized
     override fun stop() {
         val activeJob = job
         activeJob?.cancel()

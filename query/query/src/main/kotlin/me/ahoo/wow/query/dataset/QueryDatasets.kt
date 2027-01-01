@@ -88,9 +88,12 @@ interface QueryDatasetListener {
     fun validate(change: QueryDatasetChange) = Unit
 
     /**
-     * Follows [change], which the datasets already show. A [QueryDatasetChange.Removed] may come again: a removal a
-     * listener refused or failed to commit is made again for every listener when the name is removed again. So a
-     * [QueryDatasetChange.Added] may come for a name whose removal this listener did not follow, and still holds.
+     * Follows [change], which the datasets already show. Whatever it throws but a fatal error, a cancellation too, is a
+     * failure to commit: the change stands, and the other listeners follow it.
+     *
+     * A [QueryDatasetChange.Removed] may come again: a removal a listener refused or failed to commit is made again for
+     * every listener when the name is removed again. So a [QueryDatasetChange.Added] may come for a name whose removal
+     * this listener did not follow, and still holds.
      */
     fun apply(change: QueryDatasetChange)
 
@@ -144,10 +147,10 @@ class QueryDatasets(datasets: Collection<QueryDataset> = emptyList()) {
         get() = byName.values
 
     /**
-     * Total number of non-fatal [QueryDatasetListener] commit-phase failures observed on this registry, a removal
-     * refused in the prepare phase included. Commit failures are isolated so remaining listeners still commit, and
-     * recorded here and in [failedCommits] so health checks and metrics can inspect them rather than relying on logs
-     * alone.
+     * Total number of non-fatal [QueryDatasetListener] commit-phase failures observed on this registry, a cancellation
+     * and a removal refused in the prepare phase included. Commit failures are isolated so remaining listeners still
+     * commit, and recorded here and in [failedCommits] so health checks and metrics can inspect them rather than
+     * relying on logs alone.
      */
     @InternalWowApi
     val commitFailures: Long
@@ -163,6 +166,10 @@ class QueryDatasets(datasets: Collection<QueryDataset> = emptyList()) {
         get() = failedCommitsByDataset.toMap()
 
     operator fun get(name: DatasetName): QueryDataset? = byName[name]
+
+    /** The dataset of [name] as it was put, before its lineage gave it its source's protection. */
+    @InternalWowApi
+    fun declaredOf(name: DatasetName): QueryDataset? = declared[name]
 
     /**
      * Follows every later change; the datasets already here are [all]. Returns an [AutoCloseable] handle whose
@@ -280,7 +287,8 @@ class QueryDatasets(datasets: Collection<QueryDataset> = emptyList()) {
 
     /**
      * What each listener does of [change], a removal, once it is made. None keeps the dataset: one that refuses it
-     * commits by failing with its refusal. A cancellation and a fatal error are no refusal, and pass.
+     * commits by failing with its refusal. A cancellation and a fatal error are no refusal, and pass: the fatal error
+     * first, where a cancellation holds one.
      */
     @Suppress("TooGenericExceptionCaught") // A listener may refuse with anything; no refusal keeps a dataset served.
     private fun prepareRemoval(change: QueryDatasetChange.Removed): List<() -> Unit> =
@@ -288,6 +296,7 @@ class QueryDatasets(datasets: Collection<QueryDataset> = emptyList()) {
             try {
                 listener.prepare(change)
             } catch (cancelled: CancellationException) {
+                Fatals.fatalIn(cancelled)?.let { throw it }
                 throw cancelled
             } catch (refusal: Throwable) {
                 Fatals.fatalIn(refusal)?.let { throw it }
@@ -315,27 +324,23 @@ class QueryDatasets(datasets: Collection<QueryDataset> = emptyList()) {
             unfollowedRemovals.remove(name)
         }
         var failed: String? = null
-        var cancelled: CancellationException? = null
-        commits.forEach { commit ->
+        for (commit in commits) {
             try {
                 commit()
-            } catch (cancellation: CancellationException) {
-                if (cancelled == null) cancelled = cancellation
             } catch (failure: Throwable) {
                 Fatals.fatalIn(failure)?.let { throw it }
+                // A cancellation too: no commit suspends, so it is not the caller's, and the change is made already.
                 commitFailuresTotal.incrementAndGet()
                 if (failed == null) failed = failure.javaClass.name
                 logger.error(failure) { "A QueryDatasetListener failed during commit for $name." }
             }
         }
-        val recordedFailure = failed ?: cancelled?.javaClass?.name
-        if (recordedFailure != null) {
-            failedCommitsByDataset[name] = recordedFailure
+        if (failed != null) {
+            failedCommitsByDataset[name] = failed
         } else {
             failedCommitsByDataset.remove(name)
             unfollowedRemovals.remove(name)
         }
-        cancelled?.let { throw it }
     }
 
     /** The profile of [context]'s model: the dataset's own for [QueryModel.DATASET], the built-in one otherwise. */

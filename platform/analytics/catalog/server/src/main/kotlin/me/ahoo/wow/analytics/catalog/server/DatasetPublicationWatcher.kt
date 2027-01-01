@@ -129,22 +129,25 @@ class DatasetPublicationWatcher(
     /**
      * Reads the datasets changed since the last read, or all of them when a reconcile is due; the changes applied. A
      * failure is thrown, and recorded in [lastError] until a read succeeds; a due reconcile that could not be made
-     * though the changes were read is recorded alone.
+     * though the changes were read is recorded alone. One read is made at a time, until what came of it is recorded:
+     * the last one to end says what [lastError] is.
      */
-    suspend fun sync(): Int = try {
-        syncChanges()
-    } catch (cancelled: CancellationException) {
-        throw cancelled
-    } catch (
-        @Suppress("TooGenericExceptionCaught") // Any failure of a read is health until one succeeds.
-        failure: Exception,
-    ) {
-        rethrowIfFatal(failure)
-        lastError = failure.javaClass.name
-        throw failure
+    suspend fun sync(): Int = syncMutex.withLock {
+        try {
+            syncLocked()
+        } catch (
+            @Suppress("TooGenericExceptionCaught") // Any failure of a read is health until one succeeds.
+            failure: Exception,
+        ) {
+            rethrowIfFatal(failure)
+            // The caller's own cancellation is no failure of the read; any other is one.
+            currentCoroutineContext().ensureActive()
+            lastError = failure.javaClass.name
+            throw failure
+        }
     }
 
-    private suspend fun syncChanges(): Int = syncMutex.withLock {
+    private suspend fun syncLocked(): Int {
         val now = clock.millis()
         val due = lastFull == 0L || now - lastFull >= reconcileInterval.toMillis()
         val all = if (due) readAll() else null
@@ -162,7 +165,7 @@ class DatasetPublicationWatcher(
         if (due) lastFull = if (all != null) now else 0L
         lastSuccess = now
         lastError = if (due && all == null) StorageUnavailableException::class.java.name else null
-        changes
+        return changes
     }
 
     /** Every dataset; null while some may be missing ([DatasetSnapshots.complete]), once the node has read them all. */
@@ -195,6 +198,7 @@ class DatasetPublicationWatcher(
                 ),
             )
         } catch (cancelled: CancellationException) {
+            rethrowIfFatal(cancelled)
             throw cancelled
         } catch (
             @Suppress("TooGenericExceptionCaught") // One artifact that makes no publication stops no other dataset.
@@ -242,10 +246,9 @@ class DatasetPublicationWatcher(
                     @Suppress("TooGenericExceptionCaught") // Any failure of a read is tried again at the next.
                     failure: Exception,
                 ) {
-                    currentCoroutineContext().ensureActive()
                     rethrowIfFatal(failure)
-                    // A cancellation that is not this loop's own too, which sync() lets through unrecorded.
-                    lastError = failure.javaClass.name
+                    currentCoroutineContext().ensureActive()
+                    // The sync recorded it in `lastError`, in its turn: a later one may have succeeded since.
                     logger.warn(failure) { "The datasets' publications could not be read; tried again in $interval." }
                 }
             }

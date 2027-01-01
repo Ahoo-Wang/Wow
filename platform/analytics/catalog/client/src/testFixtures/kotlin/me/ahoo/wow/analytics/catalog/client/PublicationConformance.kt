@@ -13,6 +13,7 @@
 
 package me.ahoo.wow.analytics.catalog.client
 
+import kotlinx.coroutines.CancellationException
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.read.DatasetName
 import me.ahoo.wow.query.dataset.QueryDataset
@@ -109,8 +110,14 @@ abstract class PublicationConformance {
     /** A host over [datasets], those of the dataset files now, whose publications replace them when [catalogFirst]. */
     protected abstract fun host(datasets: QueryDatasets, catalogFirst: Boolean): PublicationHost
 
-    /** When a listener stands in the way of a change: before it is made, or once it is. */
-    private enum class Phase { PREPARE, COMMIT }
+    /**
+     * When a listener stands in the way of a change: before it is made, or once it is, where a cancellation it throws
+     * is a failure like any other.
+     */
+    private enum class Phase { PREPARE, COMMIT, COMMIT_CANCELLED }
+
+    /** The phases a change is made in, which the listener has yet to follow. */
+    private val madePhases = listOf(Phase.COMMIT, Phase.COMMIT_CANCELLED)
 
     /** The changes a listener stands in the way of. */
     private enum class Kind(val matches: (QueryDatasetChange) -> Boolean) {
@@ -173,27 +180,32 @@ abstract class PublicationConformance {
     }
 
     private fun rows(): List<Row> =
-        servable() + WITHHELD.flatMap(::withheld) + leaving() + Phase.entries.flatMap(::replaced) + unavailableReplaced() +
-            restored() + Phase.entries.map(::neitherRestoredNorGone) + WITHHELD.map(::restoredAfterWithheld)
+        servable() + madePhases.flatMap(::uncommitted) + WITHHELD.flatMap(::withheld) + leaving() +
+            Phase.entries.flatMap(::replaced) + madePhases.flatMap(::unavailableReplaced) + restored() +
+            Phase.entries.map(::neitherRestoredNorGone) + WITHHELD.map(::restoredAfterWithheld)
 
-    private fun servable(): List<Row> {
-        val uncommitted = Phase.COMMIT of Kind.PUT
+    private fun servable(): List<Row> = listOf(
+        row(
+            "a publication is served until a complete read mentions it no more",
+            step(PublicationNews.V2, Shown.V2, 1),
+            step(PublicationNews.NOTHING, Shown.V2, 0),
+            step(PublicationNews.NOTHING, Shown.ABSENT, 1, PublicationRead.COMPLETE),
+        ),
+        row(
+            "a publication refused leaves the one before it served",
+            step(PublicationNews.V2, Shown.V1, 0, hindered = Phase.PREPARE of Kind.PUT, refused = true),
+            step(PublicationNews.NOTHING, Shown.V1, 0, refused = true),
+            step(PublicationNews.V1, Shown.V1, 0),
+            step(PublicationNews.V2, Shown.V2, 1),
+        ),
+    )
+
+    /** What becomes of a publication that is made, and that a listener does not follow in [phase]. */
+    private fun uncommitted(phase: Phase): List<Row> {
+        val uncommitted = phase of Kind.PUT
         return listOf(
             row(
-                "a publication is served until a complete read mentions it no more",
-                step(PublicationNews.V2, Shown.V2, 1),
-                step(PublicationNews.NOTHING, Shown.V2, 0),
-                step(PublicationNews.NOTHING, Shown.ABSENT, 1, PublicationRead.COMPLETE),
-            ),
-            row(
-                "a publication refused leaves the one before it served",
-                step(PublicationNews.V2, Shown.V1, 0, hindered = Phase.PREPARE of Kind.PUT, refused = true),
-                step(PublicationNews.NOTHING, Shown.V1, 0, refused = true),
-                step(PublicationNews.V1, Shown.V1, 0),
-                step(PublicationNews.V2, Shown.V2, 1),
-            ),
-            row(
-                "a publication not committed is put again until it is",
+                "a publication not committed in $phase is put again until it is",
                 unfollowed(PublicationNews.V2, Shown.V2, uncommitted),
                 unfollowed(PublicationNews.NOTHING, Shown.V2, uncommitted),
                 unfollowed(PublicationNews.NOTHING, Shown.V2, uncommitted, PublicationRead.FULL_REFUSED),
@@ -201,19 +213,19 @@ abstract class PublicationConformance {
                 step(PublicationNews.NOTHING, Shown.V2, 0),
             ),
             row(
-                "a publication not committed leaves once it is retired",
+                "a publication not committed in $phase leaves once it is retired",
                 unfollowed(PublicationNews.V2, Shown.V2, uncommitted),
                 step(PublicationNews.RETIRED, Shown.ABSENT, 1),
                 step(PublicationNews.NOTHING, Shown.ABSENT, 0),
             ),
             row(
-                "a publication not committed leaves once a complete read mentions it no more",
+                "a publication not committed in $phase leaves once a complete read mentions it no more",
                 unfollowed(PublicationNews.V2, Shown.V2, uncommitted),
                 step(PublicationNews.NOTHING, Shown.ABSENT, 1, PublicationRead.COMPLETE),
                 step(PublicationNews.NOTHING, Shown.ABSENT, 0),
             ),
             row(
-                "a publication not committed is put again while the one after it is refused",
+                "a publication not committed in $phase is put again while the one after it is refused",
                 unfollowed(PublicationNews.V2, Shown.V2, uncommitted),
                 step(PublicationNews.V3, Shown.V2, 1, hindered = Phase.PREPARE of Kind.PUT_V3, refused = true),
                 step(PublicationNews.V3, Shown.V2, 0, hindered = Phase.PREPARE of Kind.PUT_V3, refused = true),
@@ -243,7 +255,6 @@ abstract class PublicationConformance {
             ),
         )
         val madeAgain = QUIET.flatMap { quiet ->
-            val uncommitted = Phase.COMMIT of Kind.PUT
             val neither = Phase.entries.map { phase ->
                 val hindered = unavailableRefused + (phase of Kind.REMOVAL)
                 row(
@@ -254,13 +265,17 @@ abstract class PublicationConformance {
                     step(PublicationNews.NOTHING, Shown.ABSENT, 0, refused = true),
                 )
             }
-            neither + row(
-                "$news not committed is put again by $quiet reads",
-                unfollowed(news, Shown.UNAVAILABLE, uncommitted),
-                unfollowed(PublicationNews.NOTHING, Shown.UNAVAILABLE, uncommitted, quiet),
-                step(PublicationNews.NOTHING, Shown.UNAVAILABLE, 1, quiet, refused = listed),
-                step(PublicationNews.NOTHING, Shown.UNAVAILABLE, 0, refused = listed),
-            )
+            val uncommitted = madePhases.map { phase ->
+                val hindered = phase of Kind.PUT
+                row(
+                    "$news not committed in $phase is put again by $quiet reads",
+                    unfollowed(news, Shown.UNAVAILABLE, hindered),
+                    unfollowed(PublicationNews.NOTHING, Shown.UNAVAILABLE, hindered, quiet),
+                    step(PublicationNews.NOTHING, Shown.UNAVAILABLE, 1, quiet, refused = listed),
+                    step(PublicationNews.NOTHING, Shown.UNAVAILABLE, 0, refused = listed),
+                )
+            }
+            neither + uncommitted
         }
         return served + madeAgain
     }
@@ -329,12 +344,12 @@ abstract class PublicationConformance {
         )
     }
 
-    private fun unavailableReplaced(): List<Row> = WITHHELD.map { news ->
+    private fun unavailableReplaced(phase: Phase): List<Row> = WITHHELD.map { news ->
         val servableRefused = Phase.PREPARE of Kind.PUT_SERVABLE
         row(
-            "$news not committed is put again while every publication after it is refused",
-            unfollowed(news, Shown.UNAVAILABLE, Phase.COMMIT of Kind.PUT),
-            unfollowed(PublicationNews.V3, Shown.UNAVAILABLE, servableRefused + (Phase.COMMIT of Kind.PUT_UNAVAILABLE)),
+            "$news not committed in $phase is put again while every publication after it is refused",
+            unfollowed(news, Shown.UNAVAILABLE, phase of Kind.PUT),
+            unfollowed(PublicationNews.V3, Shown.UNAVAILABLE, servableRefused + (phase of Kind.PUT_UNAVAILABLE)),
             step(PublicationNews.V3, Shown.UNAVAILABLE, 1, hindered = servableRefused, refused = true),
             step(PublicationNews.V3, Shown.UNAVAILABLE, 0, hindered = servableRefused, refused = true),
             step(PublicationNews.V3, Shown.V3, 1),
@@ -344,28 +359,28 @@ abstract class PublicationConformance {
     /** What becomes of a dataset file's dataset that the catalog's replaced, once that one leaves. */
     private fun restored(): List<Row> {
         val fileRefused = Phase.PREPARE of Kind.PUT_FILE
-        val uncommitted = Phase.COMMIT of Kind.PUT_FILE
         val hindered = gone.flatMap { (news, read) ->
             PublicationRead.entries.flatMap { quiet ->
-                listOf(
+                val uncommitted = madePhases.map { phase ->
+                    val unfollowedFile = phase of Kind.PUT_FILE
                     row(
-                        "$news by a $read read leaves nothing while the file's is refused, which $quiet reads put again",
-                        step(news, Shown.ABSENT, 0, read, fileRefused, refused = true),
-                        step(PublicationNews.NOTHING, Shown.ABSENT, 0, quiet, fileRefused, refused = true),
-                        step(PublicationNews.NOTHING, Shown.FILE, 1, quiet),
-                        step(PublicationNews.NOTHING, Shown.FILE, 0),
-                        catalogFirst = true,
-                    ),
-                    row(
-                        "$news by a $read read shows the file's though not committed, which $quiet reads put again",
-                        unfollowed(news, Shown.FILE, uncommitted, read),
-                        unfollowed(PublicationNews.NOTHING, Shown.FILE, uncommitted, quiet),
+                        "$news by a $read read shows the file's, not committed in $phase, which $quiet reads put again",
+                        unfollowed(news, Shown.FILE, unfollowedFile, read),
+                        unfollowed(PublicationNews.NOTHING, Shown.FILE, unfollowedFile, quiet),
                         // Shown already, the file's dataset stays, though a listener takes it no more.
                         unfollowed(PublicationNews.NOTHING, Shown.FILE, fileRefused, quiet),
                         step(PublicationNews.NOTHING, Shown.FILE, 1, quiet),
                         step(PublicationNews.NOTHING, Shown.FILE, 0),
                         catalogFirst = true,
-                    ),
+                    )
+                }
+                uncommitted + row(
+                    "$news by a $read read leaves nothing while the file's is refused, which $quiet reads put again",
+                    step(news, Shown.ABSENT, 0, read, fileRefused, refused = true),
+                    step(PublicationNews.NOTHING, Shown.ABSENT, 0, quiet, fileRefused, refused = true),
+                    step(PublicationNews.NOTHING, Shown.FILE, 1, quiet),
+                    step(PublicationNews.NOTHING, Shown.FILE, 0),
+                    catalogFirst = true,
                 )
             }
         }
@@ -419,6 +434,7 @@ abstract class PublicationConformance {
         override fun validate(change: QueryDatasetChange) = check(!hinders(change, Phase.PREPARE)) { "refused" }
 
         override fun apply(change: QueryDatasetChange) {
+            if (hinders(change, Phase.COMMIT_CANCELLED)) throw CancellationException("cancelled")
             check(!hinders(change, Phase.COMMIT)) { "failed" }
             val dataset = change.dataset
             if (change is QueryDatasetChange.Removed) held.remove(dataset.name) else held[dataset.name] = dataset
