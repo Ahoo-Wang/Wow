@@ -242,6 +242,7 @@ class AggregateTimersSpecTest {
             events = events.map { codec.encode(model, it) },
             scope = Scope.NONE,
             operator = null,
+            appendId = "append-$version",
         )
         val timers = AggregateTimers(model, ref, codec, emptyList())
         timers.record(stream(1, ScheduleSet("expire", ScheduleRule.after(30.minutes), ref, expireType, body)))

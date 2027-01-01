@@ -697,6 +697,7 @@ class NodeSubscriptionHealthTest : NodeHealthFixtures() {
                 commitTime = 0L,
                 scope = Scope.NONE,
                 events = listOf(EventRecord.of("$BANK.account.Deposited", 1, """{"amount":1}""")),
+                appendId = "append-$version",
             ),
         )
     }

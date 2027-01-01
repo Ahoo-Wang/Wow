@@ -90,6 +90,7 @@ class RejectedStreamHopsTest {
             Scope.NONE,
             causation = causation,
             headers = EventStreamRecord.rejectionHeaders(rejection),
+            appendId = "append-${command.requestId}",
         )
     }
 

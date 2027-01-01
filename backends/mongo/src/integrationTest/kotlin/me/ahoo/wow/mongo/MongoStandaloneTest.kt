@@ -72,6 +72,7 @@ class MongoStandaloneTest {
                     firstEventTime = 1,
                     lastEventTime = 1,
                     epoch = 1,
+                    appendId = "append-1",
                 )
                 snapshots.save(v1).assert().isEqualTo(SnapshotSaveOutcome.Written)
                 snapshots.markStale(v1.ref).assert().isTrue()

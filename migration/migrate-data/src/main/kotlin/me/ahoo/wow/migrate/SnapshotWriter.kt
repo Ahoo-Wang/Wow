@@ -409,6 +409,7 @@ internal class SnapshotWriter(
                     state.scope,
                     first.commitTime,
                     last.commitTime,
+                    last.appendId,
                     state.deleted,
                     last.operator,
                     first.operator,

@@ -68,7 +68,16 @@ class StatePointReadRoutesTest {
             items = version
             this.note = note.orEmpty()
         }
-        val snapshot = codec.snapshotOf(cartModel, ref, state, version, Scope("alice"), 1000L, 1000L * version)
+        val snapshot = codec.snapshotOf(
+            cartModel,
+            ref,
+            state,
+            version,
+            Scope("alice"),
+            1000L,
+            1000L * version,
+            appendId = "append-${ref.id}-$version",
+        )
         if (note == null) {
             snapshots.save(snapshot)
         } else {

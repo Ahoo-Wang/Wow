@@ -566,6 +566,7 @@ class KernelBatchSettlementTest {
                     commitTime = 1L,
                     events = listOf(EventRecord("example.cart.ItemAdded", 1, """{"productId":"x","quantity":1}""")),
                     scope = Scope.NONE,
+                    appendId = "append-other",
                 ),
             )
         }

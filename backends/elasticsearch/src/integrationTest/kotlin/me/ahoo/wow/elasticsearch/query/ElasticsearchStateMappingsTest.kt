@@ -111,6 +111,7 @@ class ElasticsearchStateMappingsTest {
         state = state,
         firstEventTime = 1,
         lastEventTime = 1,
+        appendId = "append-1",
     )
 
     @Test

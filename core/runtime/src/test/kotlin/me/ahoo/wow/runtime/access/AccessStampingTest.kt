@@ -68,6 +68,7 @@ class AccessStampingTest {
         events = listOf(EventRecord("office.document.Edited", 1, "{}")),
         scope = Scope("alice"),
         access = access,
+        appendId = "append-$version",
     )
 
     private fun stamping(log: Recording, batch: Int = AccessStampOptions.DEFAULT_STAMP_BATCH) =

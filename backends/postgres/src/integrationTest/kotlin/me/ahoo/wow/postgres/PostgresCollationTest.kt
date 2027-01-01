@@ -17,6 +17,7 @@ import com.zaxxer.hikari.HikariConfig
 import com.zaxxer.hikari.HikariDataSource
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
+import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.aggregate.Scope
 import me.ahoo.wow.api.schedule.ScheduleRule
@@ -85,6 +86,7 @@ class PostgresCollationTest {
         commitTime = 1L,
         events = listOf(EventRecord("${type.context}.${type.name}.Created", 1, "{}")),
         scope = Scope.NONE,
+        appendId = "append-$tenant-$id",
     )
 
     @Test
@@ -118,9 +120,7 @@ class PostgresCollationTest {
         val type = AggregateType(context, "order")
         val owner = type.ref("t", "o-1")
         PostgresEventLog(icu, context, 1).also { it.createSchema() }.append(stream(type, "t", "o-1"))
-        PostgresSnapshotStore(icu, context).save(
-            SnapshotRecord(owner, 1, "fingerprint", "{}", firstEventTime = 1L, lastEventTime = 1L),
-        )
+        PostgresSnapshotStore(icu, context).save(icuSnapshot(owner))
         val scope = ReservationScope.of(type, "t", "name")
         PostgresReservationStore(icu).replace(scope, scope.digestOf("k"), null, "row")
         PostgresTimerStore(icu, context).also { it.createSchema() }.put(
@@ -151,7 +151,7 @@ class PostgresCollationTest {
                 }
             }
         }
-        indexed.map { it.first }.toSet().assert().contains(
+        val expected = setOf(
             "wow_format",
             "wow_log_aggregate",
             "wow_timer_aggregate",
@@ -165,8 +165,19 @@ class PostgresCollationTest {
             PostgresReservationTables(context, "order").name,
             PostgresTimerTables(context).aggregate("order").base,
         )
+        indexed.map { it.first }.toSet().assert().containsAll(expected)
         indexed.filter { it.third != "C" }.assert().isEmpty()
     }
+
+    private fun icuSnapshot(owner: AggregateRef) = SnapshotRecord(
+        owner,
+        1,
+        "fingerprint",
+        "{}",
+        firstEventTime = 1L,
+        lastEventTime = 1L,
+        appendId = "append-1",
+    )
 
     private companion object {
         const val DATABASE = "wow_icu"

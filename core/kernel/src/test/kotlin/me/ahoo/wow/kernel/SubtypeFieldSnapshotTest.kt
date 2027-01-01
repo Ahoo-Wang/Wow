@@ -338,6 +338,7 @@ class SubtypeFieldSnapshotTest {
             last.scope,
             first.commitTime,
             last.commitTime,
+            appendId = last.appendId,
             operator = last.operator,
             firstOperator = first.operator,
             access = olderCodec.accessOf(newer, state),
@@ -517,6 +518,7 @@ class SubtypeFieldSnapshotTest {
                 last.scope,
                 first.commitTime,
                 last.commitTime,
+                appendId = last.appendId,
                 operator = last.operator,
                 firstOperator = first.operator,
                 access = codec.accessOf(model, state),
@@ -531,6 +533,7 @@ class SubtypeFieldSnapshotTest {
                 last.scope,
                 first.commitTime,
                 last.commitTime,
+                appendId = last.appendId,
                 operator = last.operator,
                 firstOperator = first.operator,
             )

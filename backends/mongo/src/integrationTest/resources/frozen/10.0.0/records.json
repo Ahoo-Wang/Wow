@@ -402,6 +402,7 @@
         "$numberInt" : "1"
       },
       "aggregate_id" : "ord-open-1",
+      "append_id" : "append-open-1",
       "causation" : {
         "causation_id" : "shop.cart/t1/c-open@1",
         "correlation_id" : "corr-open-1"
@@ -479,6 +480,7 @@
         "$numberInt" : "1"
       },
       "aggregate_id" : "ord-1",
+      "append_id" : "append-1",
       "causation" : {
         "causation_id" : "shop.cart/t1/c-1@1",
         "correlation_id" : "corr-1"
@@ -561,6 +563,7 @@
         "$numberInt" : "2"
       },
       "aggregate_id" : "ord-1",
+      "append_id" : "append-2",
       "causation" : {
         "causation_id" : "shop.payment/t1/p-1@1",
         "correlation_id" : "corr-2"
@@ -707,6 +710,7 @@
         "$numberInt" : "1"
       },
       "aggregate_id" : "ord-sealed-2",
+      "append_id" : "append-sealed-1",
       "command_id" : "cmd-sealed-1",
       "command_type" : "shop.order.Place",
       "commit_time" : {
@@ -763,6 +767,7 @@
         "$numberLong" : "6755399441055745"
       },
       "aggregate_id" : "ord-min-5",
+      "append_id" : "append-min-1",
       "command_id" : "cmd-min-1",
       "command_type" : "shop.order.Audit",
       "commit_time" : {
@@ -799,6 +804,7 @@
         "$numberLong" : "6755399441055746"
       },
       "aggregate_id" : "ord-rej-3",
+      "append_id" : "append-rej-1",
       "command_id" : "cmd-rej-1",
       "command_type" : "shop.order.Pay",
       "commit_time" : {
@@ -1012,6 +1018,7 @@
       },
       "access_null" : [ "nullableAttr" ],
       "aggregate_id" : "ord-1",
+      "append_id" : "append-2",
       "claim_epoch" : {
         "$numberInt" : "2"
       },
@@ -1088,6 +1095,7 @@
         "vip" : false
       },
       "aggregate_id" : "ord-2",
+      "append_id" : "append-1",
       "claim_epoch" : {
         "$numberInt" : "3"
       },
@@ -1136,6 +1144,7 @@
       },
       "access" : { },
       "aggregate_id" : "ord-min-5",
+      "append_id" : "append-1",
       "claim_epoch" : {
         "$numberInt" : "1"
       },

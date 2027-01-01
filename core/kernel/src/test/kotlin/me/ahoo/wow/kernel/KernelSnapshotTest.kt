@@ -90,6 +90,7 @@ class KernelSnapshotTest {
                 third.stream.scope,
                 firstEventTime = first.stream.commitTime,
                 lastEventTime = third.stream.commitTime,
+                appendId = third.stream.appendId,
             ),
         )
     }
@@ -150,13 +151,18 @@ class KernelSnapshotTest {
         sixth.stream.scope.assert().isEqualTo(owned)
         // A matching snapshot at the head carries the scope without replaying earlier streams.
         snapshots.save(
-            snapshots.load(ref)!!.copyWith(version = 6, scope = owned, lastEventTime = sixth.stream.commitTime)
+            snapshots.load(ref)!!.copyWith(
+                version = 6,
+                scope = owned,
+                lastEventTime = sixth.stream.commitTime,
+                appendId = sixth.stream.appendId,
+            )
         )
         log.streamsRead = 0
         val seventh = send(kernel, AddItem("apple", 1)) as CommandOutcome.Committed
         seventh.stream.scope.assert().isEqualTo(owned)
         log.streamsRead.assert().isEqualTo(1)
-        // A snapshot whose scope disagrees with the log's stream at its version is ignored and replayed from the log.
+        // A snapshot of another append than the log's stream at its version is ignored and replayed from the log.
         val marked = Scope("from-snapshot", null)
         snapshots.save(
             snapshots.load(ref)!!.copyWith(version = 7, scope = marked, lastEventTime = seventh.stream.commitTime)
@@ -177,6 +183,7 @@ class KernelSnapshotTest {
                 head.stream.scope,
                 first.stream.commitTime,
                 head.stream.commitTime,
+                appendId = head.stream.appendId,
             ),
         )
         log.streamsRead = 0
@@ -449,7 +456,16 @@ class KernelSnapshotTest {
         tag(replaying, "a")
         val second = tag(replaying, "b")
         snapshots.save(
-            codec.snapshotOf(tagsModel, tagsRef, second.state as TagsState, 2, second.stream.scope, 0, 0),
+            codec.snapshotOf(
+                tagsModel,
+                tagsRef,
+                second.state as TagsState,
+                2,
+                second.stream.scope,
+                0,
+                0,
+                appendId = second.stream.appendId,
+            ),
         )
         // The snapshot holds the tags, which the state does not take back: it is refused.
         assertThrows<IllegalArgumentException> { codec.decodeState(tagsModel, snapshots.load(tagsRef)!!.state) }
@@ -479,7 +495,16 @@ class KernelSnapshotTest {
     @Test
     fun `the writer side records the version, scope, times and fingerprint`() {
         val state = CartState("cart-1").apply { owner = "ahoo" }
-        val snapshot = codec.snapshotOf(cartModel, ref, state, 7, owned, firstEventTime = 1, lastEventTime = 5)
+        val snapshot = codec.snapshotOf(
+            cartModel,
+            ref,
+            state,
+            7,
+            owned,
+            firstEventTime = 1,
+            lastEventTime = 5,
+            appendId = "append-7",
+        )
         snapshot.version.assert().isEqualTo(7)
         snapshot.scope.assert().isEqualTo(owned)
         snapshot.firstEventTime.assert().isEqualTo(1)

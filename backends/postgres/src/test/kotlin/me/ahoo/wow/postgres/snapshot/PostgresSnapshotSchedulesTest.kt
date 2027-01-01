@@ -78,6 +78,7 @@ class PostgresSnapshotSchedulesTest {
             every { getString(prefix + "schedules") } answers { rows[index].schedules }
             every { getInt(prefix + "state_revision") } answers { 1 }
             every { getInt(prefix + "claim_epoch") } answers { 0 }
+            every { getString(prefix + "append_id") } answers { "append-${rows[index].version}" }
             every { getInt(prefix + "stale_version") } answers { 0 }
             every { wasNull() } answers { true }
         }
@@ -205,6 +206,7 @@ class PostgresSnapshotSchedulesTest {
                 commitTime = 50L,
                 events = listOf(EventRecord("shop.order.Ev", 1, "{}")),
                 scope = Scope.NONE,
+                appendId = "append-5",
             )
         }
 

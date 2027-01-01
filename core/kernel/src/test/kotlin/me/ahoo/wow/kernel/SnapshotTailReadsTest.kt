@@ -77,7 +77,8 @@ class SnapshotTailReadsTest {
                 "shop.cart.Add",
                 0,
                 listOf(EventRecord.of("shop.cart.Added", 1, "{}")),
-                Scope.NONE
+                Scope.NONE,
+                appendId = "append-1",
             ),
         )
     }
@@ -98,6 +99,7 @@ class SnapshotTailReadsTest {
             scope = Scope.NONE,
             firstEventTime = 0,
             lastEventTime = 0,
+            appendId = "append-1",
         )
         stored.save(snap)
         val loaded = SnapshotTailReads(memory, { null }, observer).read(ref, snapshots, 2, NONE_DISCARDED)

@@ -30,6 +30,7 @@ class SnapshotNewestTest {
             deleted = false,
             firstEventTime = 100L,
             lastEventTime = 200L,
+            appendId = "append-2",
         )
         val found = SnapshotNewest.Found.of(snapshot)
         found.snapshot.assert().isEqualTo(snapshot)

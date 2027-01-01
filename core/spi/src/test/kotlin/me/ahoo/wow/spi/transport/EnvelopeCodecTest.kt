@@ -69,6 +69,7 @@ class EnvelopeCodecTest {
         headers = mapOf("app" to "web"),
         operator = Operator("alice", "t0", actedElsewhere = true),
         transport = Transport(wait, mapOf("traceparent" to "00-1-2-01")),
+        appendId = "append-2",
     )
 
     @Test
@@ -93,8 +94,8 @@ class EnvelopeCodecTest {
         value["type"].stringValue().assert().isEqualTo("shop.order")
         val payload = value["payload"]
         payload.properties().map { it.key }.assert().containsExactly(
-            "ref", "version", "commandId", "requestId", "commandType", "commitTime", "events", "state", "scope",
-            "deleted", "access", "accessVersion", "accessEpoch", "causation", "headers", "operator",
+            "ref", "version", "commandId", "requestId", "commandType", "commitTime", "appendId", "events", "state",
+            "scope", "deleted", "access", "accessVersion", "accessEpoch", "causation", "headers", "operator",
         )
         payload["operator"].properties().map { it.key }.assert().containsExactly("id", "tenantId", "actedElsewhere")
         payload["events"][0]["body"]["amount"].isNumber.assert().isTrue()
@@ -115,6 +116,54 @@ class EnvelopeCodecTest {
         value["payload"]["state"].isNull.assert().isTrue()
         value["transport"].isNull.assert().isTrue()
         EnvelopeCodec.stateEventOf(EnvelopeCodec.encode(EnvelopeCodec.stateEvent(record))).assert().isEqualTo(record)
+    }
+
+    @Test
+    fun `a state event should name the append of its commit, and one that names none be refused by the field`() {
+        val written = EnvelopeCodec.stateEvent(record())
+        written.payload["appendId"].stringValue().assert().isEqualTo(record().appendId)
+        EnvelopeCodec.stateEventOf(EnvelopeCodec.encode(written)).appendId.assert().isEqualTo(record().appendId)
+        unnamed(written).forEach { payload ->
+            assertThrows<IllegalArgumentException> {
+                EnvelopeCodec.stateEventOf(Envelope(written.kind, written.id, written.type, payload))
+            }.message.assert().contains("appendId")
+        }
+    }
+
+    /** [written]'s payload with no append named: the field missing, null, not a text, or a text that says nothing. */
+    private fun unnamed(written: Envelope): List<ObjectNode> {
+        val payload = written.payload as ObjectNode
+        return listOf(
+            payload.deepCopy().apply { remove("appendId") },
+            payload.deepCopy().putNull("appendId"),
+            payload.deepCopy().put("appendId", 7),
+            payload.deepCopy().put("appendId", ""),
+            payload.deepCopy().put("appendId", " "),
+        )
+    }
+
+    /** The id is whatever text the producer of the message wrote: an error that quoted it would carry it into a log. */
+    @Test
+    fun `the refusal of a state event that names no append should quote nothing of the envelope's id`() {
+        val written = EnvelopeCodec.stateEvent(record())
+        unnamed(written).forEach { payload ->
+            assertThrows<IllegalArgumentException> {
+                EnvelopeCodec.stateEventOf(Envelope(written.kind, "secret-canary\ninjected", written.type, payload))
+            }.message.assert().contains("appendId").doesNotContain("secret-canary", "injected", "\n")
+        }
+    }
+
+    /** No record is made without one, so its field is blanked behind its constructor: the wire holds by itself. */
+    @Test
+    fun `a record that names no append should be written into no envelope and no message`() {
+        val record = record()
+        StateEventRecord::class.java.getDeclaredField("appendId").apply { isAccessible = true }.set(record, " ")
+        listOf<() -> Any>(
+            { EnvelopeCodec.stateEvent(record) },
+            { EnvelopeCodec.placed(record, partitions = 4) },
+        ).forEach { write ->
+            assertThrows<IllegalArgumentException> { write() }.message.assert().contains(record.id, "appendId")
+        }
     }
 
     @Test
@@ -238,6 +287,7 @@ class EnvelopeCodecTest {
                 commandType = "shop.order.Place",
                 commitTime = 1L,
                 events = listOf(StateEventPayload("shop.order.Placed", 1, tree("""{"items":[]}"""))),
+                appendId = "append-1",
             )
         }
         val texts = record(
@@ -438,6 +488,8 @@ class EnvelopeCodecTest {
         assertThrows<IllegalArgumentException> { record().copyWith(version = 0) }
         assertThrows<IllegalArgumentException> { record().copyWith(commandId = " ") }
         assertThrows<IllegalArgumentException> { record().copyWith(commandType = "") }
+        val blankAppend = assertThrows<IllegalArgumentException> { record().copyWith(appendId = " ") }
+        blankAppend.message.assert().contains("appendId")
         assertThrows<IllegalArgumentException> { PublishedState(0, "f1", tree("{}")) }
         assertThrows<IllegalArgumentException> { PublishedState(1, " ", tree("{}")) }
         assertThrows<IllegalArgumentException> { StateEventPayload("", 1, tree("{}")) }

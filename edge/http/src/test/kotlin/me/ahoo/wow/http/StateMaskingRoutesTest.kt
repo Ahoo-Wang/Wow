@@ -50,7 +50,16 @@ class StateMaskingRoutesTest {
                 note = SECRET
             }
             node.http.snapshots.save(
-                EventCodec().snapshotOf(cartModel, cartType.ref(TENANT, "c-1"), state, 2, Scope("alice"), 1L, 2L)
+                EventCodec().snapshotOf(
+                    cartModel,
+                    cartType.ref(TENANT, "c-1"),
+                    state,
+                    2,
+                    Scope("alice"),
+                    1L,
+                    2L,
+                    appendId = "append-2",
+                )
             )
         }
         node.storage.save(
@@ -63,6 +72,7 @@ class StateMaskingRoutesTest {
                 deleted = false,
                 firstEventTime = 1L,
                 lastEventTime = 2L,
+                appendId = "append-2",
             ),
         )
         return node

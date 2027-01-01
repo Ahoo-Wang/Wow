@@ -94,6 +94,7 @@ class StandingFirstCheckpointTest {
             commitTime = sequence,
             events = listOf(EventRecord(ADDED, 1, "{}")),
             scope = Scope.NONE,
+            appendId = "append-$sequence",
         ),
         transport = null,
         leaderEpoch = epoch,

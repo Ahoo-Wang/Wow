@@ -100,6 +100,7 @@ class ProtocolSamplesTest {
             scope = Scope("u-42"),
             headers = mapOf(RequestFacts.APP_ID to "teller-app"),
             operator = operator,
+            appendId = "019a00d8-ce80-7c5e-9b3a-4f1d2e6a8c07",
         )
         check("state-event", EnvelopeCodec.placed(record, 1).value)
     }
@@ -119,6 +120,7 @@ class ProtocolSamplesTest {
             scope = Scope("u-42"),
             headers = mapOf(RequestFacts.APP_ID to "teller-app") + EventStreamRecord.rejectionHeaders(rejection),
             operator = operator,
+            appendId = "019a00d8-d268-7c5e-9b3a-4f1d2e6a8c07",
         )
         check("rejection-state-event", EnvelopeCodec.placed(record, 1).value)
     }

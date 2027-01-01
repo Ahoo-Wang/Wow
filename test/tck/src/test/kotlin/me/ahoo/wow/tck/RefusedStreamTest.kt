@@ -77,6 +77,7 @@ class RefusedStreamTest {
                     operator,
                     access,
                     accessVersion,
+                    appendId = appendId,
                 )
             }
             refused.assert().isEqualTo(expected)

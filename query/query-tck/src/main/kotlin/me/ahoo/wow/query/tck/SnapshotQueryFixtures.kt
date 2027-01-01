@@ -152,6 +152,7 @@ abstract class SnapshotQueryFixtures internal constructor() {
         operator = operator,
         firstOperator = firstOperator,
         schedules = schedules,
+        appendId = "append-$version",
     )
 
     /** Five orders over two tenants, one deleted, one with access attributes: the records most tests read. */

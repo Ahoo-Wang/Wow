@@ -226,7 +226,7 @@ class PostgresSnapshotStoreTest : SnapshotStoreSpec() {
             }
         }
         columns.takeLast(CHANGED_BY_EVERY_SAVE).assert()
-            .containsExactly("version", "last_event_time", "operator", "state")
+            .containsExactly("version", "last_event_time", "append_id", "operator", "state")
     }
 
     private fun execute(sql: String) {
@@ -550,6 +550,6 @@ class PostgresSnapshotStoreTest : SnapshotStoreSpec() {
     private companion object {
         const val BATCH = 20
         const val FIRST_LOADS = 32
-        const val CHANGED_BY_EVERY_SAVE = 4
+        const val CHANGED_BY_EVERY_SAVE = 5
     }
 }

@@ -21,6 +21,7 @@ import me.ahoo.wow.api.annotation.WowSpi
 import me.ahoo.wow.api.caller.Operator
 import me.ahoo.wow.api.decide.Causation
 import me.ahoo.wow.spi.json.WowJson
+import me.ahoo.wow.spi.log.AppendIds
 import me.ahoo.wow.spi.log.EventStreamRecord
 import me.ahoo.wow.spi.log.Transport
 import tools.jackson.databind.JsonNode
@@ -121,6 +122,8 @@ class StateEventPayload private constructor(
  * - [imported] marks a commit migrate-data imported from 9.x, at or before the context's cut-over
  *   ([me.ahoo.wow.spi.subscription.ImportCutover]): 9.x already acted on it, so a peer's saga or reactor passes over
  *   it, while a projection or a sink takes it. False for every commit a V10 service made.
+ * - [appendId] is the stream's ([EventStreamRecord.appendId]): the append that wrote the commit, for Wow's own checks.
+ *   A reader deduplicates by [id].
  *
  * Fields may be added: construct one with [of]; the constructor is internal to Wow.
  */
@@ -145,12 +148,14 @@ class StateEventRecord @InternalWowApi constructor(
     val imported: Boolean = false,
     val accessVersion: Int? = if (access == null) null else version,
     val accessEpoch: Int = 0,
+    val appendId: String = AppendIds.next(),
 ) {
     init {
         require(version >= 1) { "A committed version starts at 1." }
         require(commandId.isNotBlank()) { "A state event names its command." }
         require(commandType.isNotBlank()) { "A state event names the type of its command." }
         require(accessEpoch >= 0) { "An access epoch is never negative." }
+        require(appendId.isNotBlank()) { "A state event names the append of its commit: its appendId is blank." }
         require(state == null || state.version == version) {
             "The state of $ref@$version is of version ${state?.version}."
         }
@@ -204,6 +209,7 @@ class StateEventRecord @InternalWowApi constructor(
         imported: Boolean = this.imported,
         accessVersion: Int? = this.accessVersion,
         accessEpoch: Int = this.accessEpoch,
+        appendId: String = this.appendId,
     ): StateEventRecord =
         StateEventRecord(
             ref,
@@ -224,6 +230,7 @@ class StateEventRecord @InternalWowApi constructor(
             imported,
             accessVersion,
             accessEpoch,
+            appendId = appendId,
         )
 
     /**
@@ -241,7 +248,10 @@ class StateEventRecord @InternalWowApi constructor(
         /** The identity of [ref]'s commit at [version]: `ref@version`. */
         fun idOf(ref: AggregateRef, version: Int): String = "$ref@$version"
 
-        /** A StateEventRecord of the given fields; parameters added later come last, with a default. */
+        /**
+         * A StateEventRecord of the given fields; parameters added later come last, with a default. [appendId] has
+         * none: it is that of the stream the record is of.
+         */
         @JvmStatic
         @JvmOverloads
         fun of(
@@ -263,6 +273,7 @@ class StateEventRecord @InternalWowApi constructor(
             imported: Boolean = false,
             accessVersion: Int? = if (access == null) null else version,
             accessEpoch: Int = 0,
+            appendId: String,
         ): StateEventRecord =
             StateEventRecord(
                 ref,
@@ -283,6 +294,7 @@ class StateEventRecord @InternalWowApi constructor(
                 imported,
                 accessVersion,
                 accessEpoch,
+                appendId = appendId,
             )
     }
 }

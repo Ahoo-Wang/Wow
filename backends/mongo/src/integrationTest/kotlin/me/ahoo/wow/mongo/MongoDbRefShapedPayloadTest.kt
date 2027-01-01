@@ -74,21 +74,16 @@ class MongoDbRefShapedPayloadTest {
                 events = singleEvents,
                 scope = Scope.NONE,
                 headers = headers,
+                appendId = "append-1",
             )
             (log.append(singleStream) is AppendOutcome.Committed).assert().isTrue()
 
             // Also cover appendAll (group appender path).
             val refBatch = type.ref("tenant-1", "o-batch")
             val batchStream = EventStreamRecord.of(
-                ref = refBatch,
-                version = 1,
-                commandId = "cmd-batch",
-                requestId = "req-batch",
-                commandType = "$context.order.Record",
-                commitTime = 2_000L,
-                events = listOf(EventRecord.of("BatchRecorded", 1, payloads[0])),
-                scope = Scope.NONE,
-                headers = headers,
+                refBatch, 1, "cmd-batch", "req-batch", "$context.order.Record", 2_000L,
+                listOf(EventRecord.of("BatchRecorded", 1, payloads[0])), Scope.NONE,
+                headers = headers, appendId = "append-1",
             )
             val batchOutcomes = log.appendAll(listOf(Append.of(batchStream)))
             (batchOutcomes.single() is AppendOutcome.Committed).assert().isTrue()
@@ -145,6 +140,7 @@ class MongoDbRefShapedPayloadTest {
                     state = state,
                     firstEventTime = 1_000L,
                     lastEventTime = 2_000L,
+                    appendId = "append-1",
                 ),
             ).written.assert().isTrue()
 

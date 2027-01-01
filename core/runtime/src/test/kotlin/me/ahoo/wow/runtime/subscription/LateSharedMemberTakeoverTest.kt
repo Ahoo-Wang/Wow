@@ -154,6 +154,7 @@ class LateSharedMemberTakeoverTest {
         commitTime = 1_000L + version,
         events = listOf(EventRecord("sales.order.OrderPlaced", version, "{}")),
         scope = Scope.NONE,
+        appendId = "append-${ref.id}-$version",
     )
 
     /** o-1 to o-5 at their first versions: positions 1 to 5. */

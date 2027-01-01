@@ -175,6 +175,7 @@ class LogReadBoundsNodeTest {
                     second.scope,
                     first.commitTime,
                     second.commitTime,
+                    appendId = second.appendId,
                     operator = second.operator,
                 ),
             )

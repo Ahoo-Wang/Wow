@@ -79,6 +79,7 @@ class ElasticsearchLargeBulkTest {
                         state = stateJson,
                         firstEventTime = 1L,
                         lastEventTime = 1L,
+                        appendId = "append-1",
                     )
                 }
 
@@ -112,6 +113,7 @@ class ElasticsearchLargeBulkTest {
                         commandType = "$context.large_event.Record",
                         commitTime = 1_000L + i,
                         events = listOf(StateEventPayload.of("$context.large_event.Recorded", 1, bodyNode)),
+                        appendId = "append-1",
                     )
                 }
 
@@ -154,6 +156,7 @@ class ElasticsearchLargeBulkTest {
                         scope = Scope("alice"),
                         access = initialAccess,
                         accessVersion = version,
+                        appendId = "append-$version",
                     )
                 },
             )
@@ -223,6 +226,7 @@ class ElasticsearchLargeBulkTest {
             state = state,
             firstEventTime = 1L,
             lastEventTime = 1L,
+            appendId = "append-1",
         )
         val small1 = snap("s-1", """{"ok":true}""")
         val huge = snap("s-huge", """{"blob":"$incompressibleTwoMiB"}""")
@@ -259,6 +263,7 @@ class ElasticsearchLargeBulkTest {
             commandType = "$context.capped_event.Record",
             commitTime = 1_000L,
             events = listOf(StateEventPayload.of("$context.capped_event.Recorded", 1, WowJson.mapper.readTree(body))),
+            appendId = "append-1",
         )
         val small1 = rec("e-1", """{"ok":true}""")
         val huge = rec("e-huge", """{"blob":"$incompressibleTwoMiB"}""")

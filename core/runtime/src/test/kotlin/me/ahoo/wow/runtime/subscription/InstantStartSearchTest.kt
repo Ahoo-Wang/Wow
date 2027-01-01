@@ -138,7 +138,19 @@ class InstantStartSearchTest {
         val n = (log.head(0) ?: 0L) + 1
         val id = generateSequence(0) { it + 1 }.map { "a$n-$it" }.first { source.partitionOf(cart(it)) == 0 }
         val events = listOf(EventRecord(ADDED, 1, "{}"))
-        log.append(EventStreamRecord(cart(id), 1, "c-$n", "r-$n", "$CART.Act", n * 1_000, events, Scope.NONE))
+        log.append(
+            EventStreamRecord(
+                cart(id),
+                1,
+                "c-$n",
+                "r-$n",
+                "$CART.Act",
+                n * 1_000,
+                events,
+                Scope.NONE,
+                appendId = "append-$n",
+            ),
+        )
     }
 
     private fun subscription(name: String, from: StartFrom = StartFrom.END) =

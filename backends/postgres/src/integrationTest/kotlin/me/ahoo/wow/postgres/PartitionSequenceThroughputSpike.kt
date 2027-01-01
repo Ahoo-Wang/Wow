@@ -119,6 +119,7 @@ class PartitionSequenceThroughputSpike {
         commitTime = System.currentTimeMillis(),
         events = listOf(EventRecord("$type.Happened", 1, PAYLOAD)),
         scope = Scope.NONE,
+        appendId = "append-$index",
     )
 
     /** One aggregate type, `aggregate`, or [count] of them, `aggregate0` and on. */
@@ -222,8 +223,8 @@ class PartitionSequenceThroughputSpike {
             PostgresFixture.dataSource.connection.use { connection ->
                 connection.prepareStatement(
                     "INSERT INTO \"wow_log__${context.replace('-', '_')}__aggregate\" (partition, sequence, tenant_id, " +
-                        "aggregate_id, version, command_id, request_id, command_type, commit_time, events, headers) " +
-                        "VALUES (0, ?, ?, ?, ?, ?, ?, ?, ?, '[]'::jsonb, '{}')",
+                        "aggregate_id, version, command_id, request_id, command_type, commit_time, append_id, events, " +
+                        "headers) VALUES (0, ?, ?, ?, ?, ?, ?, ?, ?, ?, '[]'::jsonb, '{}')",
                 ).use { insert ->
                     insert.setLong(1, stream.requestId.removePrefix("r-").toLong())
                     insert.setString(2, stream.ref.tenantId)
@@ -233,6 +234,7 @@ class PartitionSequenceThroughputSpike {
                     insert.setString(6, stream.requestId)
                     insert.setString(7, stream.commandType)
                     insert.setLong(8, stream.commitTime)
+                    insert.setString(9, stream.appendId)
                     insert.executeUpdate()
                 }
             }

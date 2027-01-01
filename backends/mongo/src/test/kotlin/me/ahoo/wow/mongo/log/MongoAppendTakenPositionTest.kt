@@ -114,6 +114,7 @@ class MongoAppendTakenPositionTest {
         commandType = "CreateOrder",
         commitTime = 1_000L,
         events = listOf(EventRecord("Created", 1, "{}")),
+        appendId = "append-$id",
     )
 
     private fun alone(): AppendOutcome =

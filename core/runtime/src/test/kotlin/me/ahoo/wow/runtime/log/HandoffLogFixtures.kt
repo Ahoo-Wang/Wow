@@ -82,6 +82,7 @@ abstract class HandoffLogFixtures {
             commitTime = 1L,
             events = listOf(EventRecord("bank.account.Deposited", 1, """{"amount":$version}""")),
             scope = Scope.NONE,
+            appendId = "append-${ref.id}-$version",
         )
     }
 

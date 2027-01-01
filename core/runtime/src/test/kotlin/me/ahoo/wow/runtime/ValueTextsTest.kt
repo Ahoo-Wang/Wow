@@ -79,6 +79,7 @@ class ValueTextsTest {
             events = listOf(EventRecord.of("shop.locker.Locked", 1, "{}")),
             scope = Scope("alice"),
             access = mapOf("owner" to "alice", "space" to null, "region" to "north-7"),
+            appendId = "append-1",
         )
         SubscribedEntry(stream, null, emptyList()).toString().assert().doesNotContain("north-7")
             .contains("access=[owner, space, region]")

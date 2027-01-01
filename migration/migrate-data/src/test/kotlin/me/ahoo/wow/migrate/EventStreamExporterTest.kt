@@ -109,7 +109,8 @@ class EventStreamExporterTest {
         progress.already.assert().isEqualTo(8)
         progress.done.assert().isTrue()
         progress.render().assert().contains("3 streams exported to 9.x, 8 already there")
-        target.written.map { converter.convert(it) }.toSet().assert().isEqualTo(written.toSet())
+        target.written.map { converter.convert(it).copyWith(appendId = "") }.toSet()
+            .assert().isEqualTo(written.map { it.copyWith(appendId = "") }.toSet())
         exporter().verify(scan).all { it.passed }.assert().isTrue()
         exporter().verify(scan).map { it.render() }.assert()
             .contains("EQUAL example-service.order <- example.order: V10 5 streams, 9.x 5 streams")
@@ -319,7 +320,8 @@ class EventStreamExporterTest {
             progress.exported.assert().isEqualTo(3)
             progress.already.assert().isEqualTo(8)
             checkpoints.load().exportOf(NineXExample.CONTEXT)!!.already.assert().isEqualTo(8)
-            target.written.map { converter.convert(it) }.toSet().assert().isEqualTo(written.toSet())
+            target.written.map { converter.convert(it).copyWith(appendId = "") }.toSet()
+                .assert().isEqualTo(written.map { it.copyWith(appendId = "") }.toSet())
             exporter().verify(scan).all { it.passed }.assert().isTrue()
 
             exporter(ExportOptions(pageSize = 2, restart = true)).export(exporter().scan(NineXExample.CONTEXT)).also {

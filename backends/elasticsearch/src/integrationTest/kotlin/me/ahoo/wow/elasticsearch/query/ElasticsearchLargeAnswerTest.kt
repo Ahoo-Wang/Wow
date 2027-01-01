@@ -125,6 +125,7 @@ class ElasticsearchLargeAnswerTest {
                     state = """{"name":"$id","note":"${"x".repeat(SNAPSHOT_BYTES)}"}""",
                     firstEventTime = 1,
                     lastEventTime = 1,
+                    appendId = "append-1",
                 )
             },
         )

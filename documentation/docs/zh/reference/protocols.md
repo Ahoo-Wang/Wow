@@ -66,6 +66,7 @@ JSON 示例由 Wow 自己写出：一个测试对每个示例编码，线上形�
 | `commandId`、`requestId` | 产生它的命令，以及该命令的幂等键。 |
 | `commandType` | 那条命令的类型名。请求 ID 用于另一种已知命令类型或另一个聚合时被拒绝（滚动升级 `@Alias` 改名期间若任一侧命令名未知且不同，则返回 `503 wow.command.unknown`）；在同一聚合上用于同一类型时，无论命令体是什么都按重试回答（不比较命令体，也不保存其摘要）。 |
 | `commitTime` | 提交的时间。 |
+| `appendId` | 写入它的那次追加：每次决策各有一个，同一次追加的重试沿用。`migrate-data` 由 9.x 的流推导，所以重新导入得到同一个。它供 Wow 自己核对：一次提交是不是本节点的，一份快照或一个 Sink 的标记是不是这份日志的历史。读者仍按 `ref@version` 去重。永不为空；任何查询都不显示它。 |
 | `events` | 每个事件的 `name`、`revision` 和 `body`（事件的数据），按顺序。设置或取消的定时也在其中，即系统事件 `wow.schedule.ScheduleSet` 和 `wow.schedule.ScheduleCancelled`；`ScheduleSet` 的 `command` 是所定时命令的命令体，一个 JSON 对象。 |
 | `scope` | 这次提交之后聚合的所有者和空间。 |
 | `access` | 聚合的访问属性（`owner` 与 `space` 也在其中）：先是这次提交之后的值，之后随属性变化保持为当前值；未盖章的流为 null。 |
@@ -109,7 +110,7 @@ JSON 示例由 Wow 自己写出：一个测试对每个示例编码，线上形�
 - **`operator_id`、`operator_tenant_id`、`operator_acted_elsewhere`**：展开后的 `operator` 列。
 - **`access_as_of_epoch`**：`accessEpoch` 的存储列名。
 - **`events`、`headers`、`key_changes`、`transport`、`access`**：`events` 与 `access` 为 `jsonb`，`headers` 与 `key_changes` 为 JSON `text`，`transport` 为不透明 UTF-8 JSON `bytea`。
-- **`...__shape` `CHECK` 约束**：强制每一行要么是作废行（`partition = -1` 且七个必需事实列全为 `NULL`），要么是事件流行（`partition >= 0` 且 `aggregate_id`、`version`、`command_id`、`command_type`、`commit_time`、`events`、`headers` 均非空）；可选列（`owner_id`、`space_id`、`correlation_id`、`causation_id`、`key_changes`、`transport`、`operator_*`、`access`、`access_version`、`access_as_of_epoch`）均可为 `NULL`。
+- **`...__shape` `CHECK` 约束**：强制每一行要么是作废行（`partition = -1` 且八个必需事实列全为 `NULL`），要么是事件流行（`partition >= 0` 且 `aggregate_id`、`version`、`command_id`、`command_type`、`commit_time`、`events`、`headers`、`append_id` 均非空）；可选列（`owner_id`、`space_id`、`correlation_id`、`causation_id`、`key_changes`、`transport`、`operator_*`、`access`、`access_version`、`access_as_of_epoch`）均可为 `NULL`。
 
 ### MongoDB {#stored-log-mongodb}
 
@@ -340,10 +341,11 @@ Wow 写入 Kafka 的每条消息都是一个信封。
 | `staleVersion` | 存储层在保存未能覆盖该行或写入了不完整快照时设置的只读过时标记；干净时为 null。重建在重写至不低于该版本时将其清除。 |
 | `scope`、`access`、`deleted` | 截至最后一次提交，聚合的所有者和空间、声明的访问属性和删除标记。 |
 | `firstEventTime`、`lastEventTime` | 它第一次和最后一次提交的时间。 |
+| `appendId` | 它最后一次提交的 `appendId`。与日志在该版本的提交不同的快照，来自日志丢失的历史，不会被使用；没有它的快照被拒绝。它供 Wow 自己核对：读者仍按 `ref@version` 去重。 |
 | `operator`、`firstOperator` | 它最后一次和第一次提交的操作人。 |
 | `schedules` | 它保持的定时，每条规则按它的键。 |
 
-`snapshot` 查询模型把它们作为系统字段读取，并展开为：`tenantId`、`aggregateId`、`version`、`ownerId`、`spaceId`、`deleted`、`access`、`firstEventTime`、`lastEventTime`、`operator`、`firstOperator`、`schedules` 和 `state`；`schemaFingerprint`、`stateRevision`、`epoch` 和 `staleVersion` 不在其中。
+`snapshot` 查询模型把它们作为系统字段读取，并展开为：`tenantId`、`aggregateId`、`version`、`ownerId`、`spaceId`、`deleted`、`access`、`firstEventTime`、`lastEventTime`、`operator`、`firstOperator`、`schedules` 和 `state`；`schemaFingerprint`、`stateRevision`、`epoch`、`staleVersion` 和 `appendId` 不在其中。
 
 ## 分区 {#partitioning}
 

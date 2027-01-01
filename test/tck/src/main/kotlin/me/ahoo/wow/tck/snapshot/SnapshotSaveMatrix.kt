@@ -230,5 +230,6 @@ internal object SnapshotSaveMatrix {
         lastEventTime = 100L + version,
         stateRevision = stateRevision,
         epoch = epoch,
+        appendId = "append-$version",
     )
 }

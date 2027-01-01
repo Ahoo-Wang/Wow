@@ -157,6 +157,7 @@ class StaleSnapshotRefreshesTest {
                     committed.stream.scope,
                     committed.first!!.eventTime,
                     committed.stream.commitTime,
+                    appendId = committed.stream.appendId,
                 )
                 memory.save(change(snapshot)).written.assert().isTrue()
             }
@@ -320,7 +321,7 @@ class StaleSnapshotRefreshesTest {
     @Test
     fun `a diverged or undecodable snapshot is rewritten immediately without waiting for a commit`(): Unit =
         runBlocking {
-            val divergedRef = stored { it.copyWith(lastEventTime = it.lastEventTime + 999L) }
+            val divergedRef = stored { it.copyWith(appendId = "append-lost") }
             val maintenance = maintenance().apply { prepare() }
             maintenance.refresh(divergedRef).assert().isTrue()
             val fixedDiverged = memory.load(divergedRef)!!
@@ -347,6 +348,7 @@ class StaleSnapshotRefreshesTest {
             committed.stream.scope,
             committed.first!!.eventTime,
             committed.stream.commitTime,
+            appendId = committed.stream.appendId,
         )
     }
 
@@ -369,7 +371,7 @@ class StaleSnapshotRefreshesTest {
 
     @Test
     fun `a diverged snapshot is written from the log, though the state replayed does not decode`(): Unit = runBlocking {
-        assertWrittenOnce { it.copyWith(lastEventTime = it.lastEventTime + 999L) }
+        assertWrittenOnce { it.copyWith(appendId = "append-lost") }
     }
 
     @Test

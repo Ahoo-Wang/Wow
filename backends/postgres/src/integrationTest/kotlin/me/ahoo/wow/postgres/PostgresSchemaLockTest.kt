@@ -87,6 +87,7 @@ class PostgresSchemaLockTest {
                             """{"id":"order-1"}""",
                             firstEventTime = 1L,
                             lastEventTime = 1L,
+                            appendId = "append-1",
                         ),
                     ).written.assert().isTrue()
                     saving.load(ref)?.version.assert().isEqualTo(1)

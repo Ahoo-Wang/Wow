@@ -77,6 +77,7 @@ class HostStateReadsTest {
         val lost = stored.copyWith(
             state = state.put("balance", LOST).toString(),
             lastEventTime = stored.lastEventTime + 1,
+            appendId = "lost-history-append",
         )
         snapshots.rebuilds.rewrite(lost, stored.tag).assert().isTrue()
 

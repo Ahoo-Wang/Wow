@@ -53,6 +53,17 @@ class InMemoryEventLogContextsTest {
     }
 
     @Test
+    fun `a stream that names no append should be refused before anything is written`(): Unit = runBlocking {
+        val log = InMemoryEventLog(partitions = 1)
+        listOf("", " ").forEach { blank ->
+            assertThrows<IllegalArgumentException> { log.append(stream(orders, "o-1").copyWith(appendId = blank)) }
+                .message.assert().contains("${orders.ref("tenant", "o-1")}@1", "appendId")
+        }
+        log.head(0).assert().isNull()
+        log.append(stream(orders, "o-1")).assert().isInstanceOf(AppendOutcome.Committed::class.java)
+    }
+
+    @Test
     fun `an aggregate outside a tenant should be one its type has a stream of in another, and no void`(): Unit =
         runBlocking {
             val log = InMemoryEventLog(partitions = 4)
@@ -78,5 +89,6 @@ class InMemoryEventLogContextsTest {
         commitTime = 1_700_000_000_000L,
         events = listOf(EventRecord("${type.context}.${type.name}.Acted", 1, "{}")),
         scope = Scope("owner", "space"),
+        appendId = "append-$id",
     )
 }

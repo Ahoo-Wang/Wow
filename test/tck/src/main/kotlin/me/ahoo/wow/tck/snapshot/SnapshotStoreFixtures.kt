@@ -85,6 +85,7 @@ abstract class SnapshotStoreFixtures internal constructor() {
         operator = operator,
         firstOperator = firstOperator,
         schedules = schedules,
+        appendId = "append-$version",
     )
 
     /**

@@ -89,7 +89,7 @@ class KernelStateReadsTest {
             ModelRegistry(emptyList()),
             mapOf(CONTEXT to KernelStateReads.ContextReads(Kernel(InMemoryEventLog(partitions = 1)), snapshots)),
         )
-        snapshots.save(EventCodec().snapshotOf(cartModel, cart, Cart(), 1, Scope.NONE, 1L, 1L))
+        snapshots.save(EventCodec().snapshotOf(cartModel, cart, Cart(), 1, Scope.NONE, 1L, 1L, appendId = "append-1"))
         partial.latest(cart).assert().isNull()
         partial.at(cart, 1).assert().isNull()
         partial.at(cart, Instant.MAX).assert().isNull()
@@ -113,7 +113,7 @@ class KernelStateReadsTest {
 
     @Test
     fun `the latest state keeps a decimal exact (D122)`(): Unit = runBlocking {
-        val snapshot = EventCodec().snapshotOf(cartModel, cart, Cart(), 1, Scope.NONE, 1L, 1L)
+        val snapshot = EventCodec().snapshotOf(cartModel, cart, Cart(), 1, Scope.NONE, 1L, 1L, appendId = "append-1")
         snapshots.save(snapshot.copyWith(state = """{"items":1,"price":2.50}"""))
         val price = reads.latest(cart)!!.state["price"]
         price.decimalValue().assert().isEqualTo(BigDecimal("2.50"))
@@ -131,7 +131,8 @@ class KernelStateReadsTest {
             read.state["items"].asInt().assert().isEqualTo(3)
         }
         // Once a snapshot is written, it is the state read, even behind the log's head (D69).
-        snapshots.save(EventCodec().snapshotOf(cartModel, cart, Cart().apply { items = 1 }, 1, Scope.NONE, 1L, 1L))
+        val cartOne = Cart().apply { items = 1 }
+        snapshots.save(EventCodec().snapshotOf(cartModel, cart, cartOne, 1, Scope.NONE, 1L, 1L, appendId = "append-1"))
         reads.latest(cart)!!.let { read ->
             read.version.assert().isEqualTo(1)
             read.state["items"].asInt().assert().isEqualTo(1)
@@ -162,6 +163,7 @@ class KernelStateReadsTest {
                 Scope("alice"),
                 500L,
                 2000L,
+                appendId = "append-2",
                 operator = Operator.of("op-2", "t"),
                 firstOperator = first,
             ),
@@ -221,6 +223,7 @@ class KernelStateReadsTest {
                 Scope("alice"),
                 7L,
                 2000L,
+                appendId = "append-2",
                 operator = Operator.of("op-2", "t"),
             ),
         )
@@ -251,6 +254,7 @@ class KernelStateReadsTest {
                     Scope("alice"),
                     1000L,
                     2000L,
+                    appendId = "append-2",
                     operator = Operator.of("op-2", "t"),
                 ),
             )
@@ -298,6 +302,7 @@ class KernelStateReadsTest {
                     commitTime = 2000L,
                     events = listOf(EventCodec().encode(cartModel, ItemAdded(5))),
                     scope = Scope("alice", null),
+                    appendId = "append-late",
                 ),
             )
             read.await()!!.state["items"].asInt().assert().isEqualTo(6)
@@ -311,7 +316,8 @@ class KernelStateReadsTest {
     @OptIn(ExperimentalCoroutinesApi::class)
     fun `waiting on a snapshot beyond its log warns once instead of once per poll (#7647)`(): Unit = runTest {
         // Case 1: snapshot exists, log holds none of its streams.
-        snapshots.save(EventCodec().snapshotOf(cartModel, cart, Cart().apply { items = 1 }, 1, Scope.NONE, 1L, 1L))
+        val cartOne = Cart().apply { items = 1 }
+        snapshots.save(EventCodec().snapshotOf(cartModel, cart, cartOne, 1, Scope.NONE, 1L, 1L, appendId = "append-1"))
         val emptyLogLoads = AtomicInteger()
         val countedEmpty = object : SnapshotStore by snapshots {
             override suspend fun load(ref: AggregateRef): SnapshotRecord? =
@@ -324,7 +330,8 @@ class KernelStateReadsTest {
         }
         // Case 2: snapshot is ahead of the log's highest committed version (v2 snapshot, v1 in log).
         addItems(1)
-        snapshots.save(EventCodec().snapshotOf(cartModel, cart, Cart().apply { items = 2 }, 2, Scope.NONE, 1L, 2L))
+        val cartTwo = Cart().apply { items = 2 }
+        snapshots.save(EventCodec().snapshotOf(cartModel, cart, cartTwo, 2, Scope.NONE, 1L, 2L, appendId = "append-2"))
         val aheadLoads = AtomicInteger()
         val countedAhead = object : SnapshotStore by snapshots {
             override suspend fun load(ref: AggregateRef): SnapshotRecord? =
@@ -356,18 +363,18 @@ class KernelStateReadsTest {
         // No snapshot to catch up from: its latest state is its log already; nothing is replayed.
         counted.caughtUp(cart).assert().isEqualTo(StateReads.CatchUp.NoSnapshot)
         gated.get().assert().isZero()
-        snapshots.save(
-            EventCodec().snapshotOf(
-                cartModel,
-                cart,
-                Cart().apply { items = 3 },
-                2,
-                Scope("alice"),
-                1L,
-                2000L,
-                operator = Operator.of("op-2", "t"),
-            ),
+        fun cartSnap(items: Int, version: Int, time: Long) = EventCodec().snapshotOf(
+            cartModel,
+            cart,
+            Cart().apply { this.items = items },
+            version,
+            Scope("alice"),
+            1L,
+            time,
+            "append-$version",
+            operator = Operator.of("op-$version", "t"),
         )
+        snapshots.save(cartSnap(3, 2, 2000L))
         (counted.caughtUp(cart) as StateReads.CatchUp.Head).state.let { head ->
             head.version.assert().isEqualTo(3)
             head.state["items"].asInt().assert().isEqualTo(6)
@@ -376,25 +383,24 @@ class KernelStateReadsTest {
         }
         gated.get().assert().isEqualTo(1)
         // At the head already, it reads the head again; past the bound it is refused.
-        snapshots.save(
-            EventCodec().snapshotOf(
-                cartModel,
-                cart,
-                Cart().apply { items = 6 },
-                3,
-                Scope("alice"),
-                1L,
-                3000L,
-                operator = Operator.of("op-3", "t"),
-            ),
-        )
+        snapshots.save(cartSnap(6, 3, 3000L))
         (counted.caughtUp(cart) as StateReads.CatchUp.Head).state.version.assert().isEqualTo(3)
         addItems(6, from = 4)
         (runCatching { counted.caughtUp(cart) }.exceptionOrNull() as StateReplayLimitException).limit
             .assert().isEqualTo(2)
         // A snapshot whose log holds none of its streams: the replay under the gate reaches Missing (never NoSnapshot).
         val unlogged = cart.type.ref("t", "c-2")
-        snapshots.save(EventCodec().snapshotOf(cartModel, unlogged, Cart(), 2, Scope.NONE, 1L, 2000L))
+        val unloggedSnap = EventCodec().snapshotOf(
+            cartModel,
+            unlogged,
+            Cart(),
+            2,
+            Scope.NONE,
+            1L,
+            2000L,
+            appendId = "append-2",
+        )
+        snapshots.save(unloggedSnap)
         counted.caughtUp(unlogged).assert().isEqualTo(StateReads.CatchUp.Missing)
         gated.get().assert().isEqualTo(3)
         counted.caughtUp(AggregateType("billing", "cart").ref("t", "c-1")).assert()
@@ -429,7 +435,8 @@ class KernelStateReadsTest {
         }
         gated.assert().containsExactly(cart, cart, cart, cart)
         // A snapshot is read without a replay.
-        snapshots.save(EventCodec().snapshotOf(cartModel, cart, Cart().apply { items = 1 }, 1, Scope.NONE, 1L, 1L))
+        val cartOne = Cart().apply { items = 1 }
+        snapshots.save(EventCodec().snapshotOf(cartModel, cart, cartOne, 1, Scope.NONE, 1L, 1L, appendId = "append-1"))
         refusing.latest(cart)!!.version.assert().isEqualTo(1)
         gated.assert().hasSize(4)
         ReplayGate.OPEN.toString().assert().isEqualTo("ReplayGate.OPEN")
@@ -466,6 +473,7 @@ class KernelStateReadsTest {
                 Scope("alice"),
                 1000L,
                 2000L,
+                appendId = "append-2",
                 operator = Operator.of("op-2", "t"),
             ),
         )
@@ -572,6 +580,7 @@ class KernelStateReadsTest {
                     events = listOf(EventCodec().encode(cartModel, ItemAdded(version))),
                     scope = Scope("alice", null),
                     operator = Operator.of("op-$version", "t"),
+                    appendId = "append-$version",
                 ),
             )
         }

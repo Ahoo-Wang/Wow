@@ -43,6 +43,7 @@ class InMemorySnapshotRetractTest {
         firstEventTime = 1_000L,
         lastEventTime = lastEventTime,
         epoch = epoch,
+        appendId = "append-$version",
     )
 
     @Test

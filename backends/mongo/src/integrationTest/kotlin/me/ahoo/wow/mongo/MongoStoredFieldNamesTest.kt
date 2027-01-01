@@ -184,6 +184,7 @@ class MongoStoredFieldNamesTest {
             operator = operator,
             access = mapOf("owner" to scope.ownerId, "space" to scope.spaceId, "region" to "eu", "customTag" to "vip"),
             accessVersion = 1,
+            appendId = "append-1",
         )
         (log.append(stream) is AppendOutcome.Committed).assert().isTrue()
 
@@ -202,6 +203,7 @@ class MongoStoredFieldNamesTest {
                 operator = operator,
                 firstOperator = firstOperator,
                 schedules = mapOf("remind" to ScheduleRule.At.of(3_000L)),
+                appendId = "append-1",
             ),
         ).written.assert().isTrue()
         snapshots.markStale(ref).assert().isTrue()

@@ -37,6 +37,7 @@ class AppendChainTest {
             0L,
             listOf(EventRecord.of("ctx.agg.Acted", 1, "{}")),
             Scope.NONE,
+            appendId = "append-$version",
         )
     )
 

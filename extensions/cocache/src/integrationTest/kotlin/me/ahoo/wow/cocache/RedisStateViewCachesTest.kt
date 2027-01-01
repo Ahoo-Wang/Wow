@@ -228,8 +228,13 @@ class RedisStateViewCachesTest {
     @Test
     fun `a partition's last commit should stay named in Redis until the type's keys are deleted`() = runBlocking<Unit> {
         val prefix = "cocache:wow.shop.order:"
-        val last = CommitMark(order.ref("t", "o-1"), 3, 1_766_400_000_000, "c-3", LogPosition(PARTITION, 7))
-        val earlier = last.copy(version = 2, commandId = "c-2", position = LogPosition(PARTITION, 6))
+        val last = CommitMark(order.ref("t", "o-1"), 3, "append-3", LogPosition(PARTITION, 7), "c-3")
+        val earlier = last.copy(
+            version = 2,
+            appendId = "append-2",
+            position = LogPosition(PARTITION, 6),
+            commandId = "c-2",
+        )
         val restarted = second.writerOf(RedisOrderView::class.java).marks
         writer.marks.put(last)
         writer.marks.put(earlier)

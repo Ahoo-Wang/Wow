@@ -57,6 +57,7 @@ class UndeclaredStateRoutesTest {
                         commitTime = 1000L * version,
                         events = listOf(codec.encode(cartModel, ItemAdded("apple", 1))),
                         scope = Scope("alice", null),
+                        appendId = "append-$version",
                     ),
                 )
             }
@@ -69,6 +70,7 @@ class UndeclaredStateRoutesTest {
                     scope = Scope("alice"),
                     firstEventTime = 1000L,
                     lastEventTime = 2000L,
+                    appendId = "append-2",
                     access = emptyMap(),
                     leftOut = emptySet(),
                 ),

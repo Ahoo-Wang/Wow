@@ -465,6 +465,7 @@ class UncoveredHopWaitTest {
         events = listOf(EventRecord("$type.Acted", 1, "{}")),
         scope = Scope.NONE,
         headers = headers,
+        appendId = "append-of-$id",
     )
 
     private companion object {

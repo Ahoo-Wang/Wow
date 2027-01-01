@@ -67,7 +67,7 @@ class AggregateModelTest {
         }
         raised.stateRevision.assert().isEqualTo(3)
         val ref = raised.type.ref("tenant", "c-1")
-        EventCodec().snapshotOf(raised, ref, Cart("c-1"), 1, Scope.NONE, 0, 0)
+        EventCodec().snapshotOf(raised, ref, Cart("c-1"), 1, Scope.NONE, 0, 0, appendId = "append-1")
             .stateRevision.assert().isEqualTo(3)
         assertThrows<IllegalArgumentException> {
             aggregate<Cart>("shop", "cart") {

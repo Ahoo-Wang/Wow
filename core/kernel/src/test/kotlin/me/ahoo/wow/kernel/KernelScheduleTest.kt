@@ -466,6 +466,7 @@ class KernelScheduleTest {
             deleted.stream.scope,
             NOW,
             NOW,
+            appendId = deleted.stream.appendId,
             schedules = state.schedules,
         )
         snapshot.schedules.assert().isEqualTo(state.schedules)
@@ -577,7 +578,8 @@ class KernelScheduleTest {
                 "test.order.Pay",
                 NOW,
                 emptyList(),
-                me.ahoo.wow.api.aggregate.Scope.NONE
+                me.ahoo.wow.api.aggregate.Scope.NONE,
+                appendId = "append-1",
             )
         }.exceptionOrNull().assert().isInstanceOf(IllegalArgumentException::class.java)
     }

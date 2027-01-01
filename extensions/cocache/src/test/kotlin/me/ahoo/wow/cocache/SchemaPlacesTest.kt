@@ -171,6 +171,7 @@ class SchemaPlacesTest {
             WowJson.mapper.readTree("""{"name":"Ann","phone":"$phone","secret":"s3cr3t"}"""),
             state?.let { StateJson.sensitivityFingerprint(it) },
         ),
+        appendId = "append-$version",
     )
 
     @Test

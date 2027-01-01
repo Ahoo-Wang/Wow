@@ -70,6 +70,7 @@ class PostgresSnapshotPendingTest {
                 lastEventTime = 0,
                 stateRevision = if (pending(index)) 1 else 2,
                 epoch = if (pending(index)) 1 else 2,
+                appendId = "append-1",
             )
         }
         store.saveAll(snapshots.shuffled(Random(SNAPSHOTS))).assert().allMatch { it.written }

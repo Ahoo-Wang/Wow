@@ -57,6 +57,7 @@ class ElasticsearchSnapshotStoreBulkTest {
         state = """{"note":"${"a".repeat(payloadSize)}"}""",
         firstEventTime = 1,
         lastEventTime = 1,
+        appendId = "append-$version",
     )
 
     private fun bulkItem(index: String, id: String, status: Int, errorType: String? = null): BulkResponseItem =

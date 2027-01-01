@@ -139,6 +139,7 @@ class MongoReadPointTest {
                 commitTime = 1_700_000_000_000L,
                 events = listOf(EventRecord("shop.order.Placed", 1, "{}")),
                 scope = Scope.NONE,
+                appendId = "append-1",
             ),
             transport = null,
         )

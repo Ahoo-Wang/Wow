@@ -55,6 +55,7 @@ class MongoSnapshotSchedulesTest {
         .append(MongoSnapshotStore.DELETED, false)
         .append(MongoSnapshotStore.FIRST_EVENT_TIME, 10L)
         .append(MongoSnapshotStore.LAST_EVENT_TIME, 20L)
+        .append(MongoSnapshotStore.APPEND_ID, "append-1")
         .append(MongoSnapshotStore.ACCESS, Document())
         .append(MongoSnapshotStore.STATE_REVISION, 1)
         .apply { if (schedules != null) append(MongoSnapshotStore.SCHEDULES, schedules) }

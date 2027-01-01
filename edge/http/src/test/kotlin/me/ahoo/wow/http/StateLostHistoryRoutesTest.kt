@@ -36,7 +36,16 @@ class StateLostHistoryRoutesTest {
     private fun snapshot(version: Int = 3) = runBlocking {
         val cart = Cart().apply { items = version }
         node.snapshots.save(
-            EventCodec().snapshotOf(cartModel, ref, cart, version, Scope("alice"), 1000L, 1000L * version),
+            EventCodec().snapshotOf(
+                cartModel,
+                ref,
+                cart,
+                version,
+                Scope("alice"),
+                1000L,
+                1000L * version,
+                appendId = "append-${ref.id}-$version",
+            ),
         )
     }
 

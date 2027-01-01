@@ -248,6 +248,11 @@
           "aggregate_id" : {
             "type" : "keyword"
           },
+          "append_id" : {
+            "doc_values" : false,
+            "index" : false,
+            "type" : "keyword"
+          },
           "claim_epoch" : {
             "type" : "integer"
           },
@@ -422,6 +427,11 @@
             }
           },
           "aggregate_id" : {
+            "type" : "keyword"
+          },
+          "append_id" : {
+            "doc_values" : false,
+            "index" : false,
             "type" : "keyword"
           },
           "claim_epoch" : {

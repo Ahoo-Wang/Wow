@@ -101,6 +101,7 @@ class PartitionJobsTest {
             0L,
             listOf(EventRecord("JobEnabled", 1, "{}")),
             Scope.NONE,
+            appendId = "append-${command.requestId}",
         ),
         LogPosition(0, 1),
         Any(),

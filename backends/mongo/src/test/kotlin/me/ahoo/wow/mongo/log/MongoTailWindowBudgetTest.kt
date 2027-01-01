@@ -110,6 +110,7 @@ class MongoTailWindowBudgetTest {
                 keyChanges = keyChanges,
                 access = access,
                 scope = Scope.NONE,
+                appendId = "append-1",
             ),
             transport = transport,
         )

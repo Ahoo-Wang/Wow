@@ -42,6 +42,7 @@ class SnapshotSaveDecisionTest {
         stateRevision = stateRevision,
         epoch = epoch,
         staleVersion = staleVersion,
+        appendId = "append-$version",
     )
 
     @Test

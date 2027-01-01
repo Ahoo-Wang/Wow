@@ -304,12 +304,8 @@ internal class PendingState(private val stream: EventStreamRecord, val view: Ser
     /** The pending view of the aggregate's stream before this one, appended in the same batch. */
     var earlier: PendingState? = null
 
-    /** Whether [committed] is this very append: the same command, request and commit time at the same version. */
-    fun isOf(committed: EventStreamRecord): Boolean =
-        committed.version == stream.version &&
-            committed.commandId == stream.commandId &&
-            committed.requestId == stream.requestId &&
-            committed.commitTime == stream.commitTime
+    /** Whether [committed] is this very append ([EventStreamRecord.appendId]), not another of its request. */
+    fun isOf(committed: EventStreamRecord): Boolean = committed.appendId == stream.appendId
 }
 
 internal class SharedStateEntry(

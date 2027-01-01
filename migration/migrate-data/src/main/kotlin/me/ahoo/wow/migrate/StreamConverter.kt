@@ -19,6 +19,7 @@ import me.ahoo.wow.api.aggregate.Scope
 import me.ahoo.wow.api.decide.Causation
 import me.ahoo.wow.api.lifecycle.Lifecycle
 import me.ahoo.wow.spi.access.AccessValues
+import me.ahoo.wow.spi.id.DerivedIds
 import me.ahoo.wow.spi.json.WowJson
 import me.ahoo.wow.spi.log.EventRecord
 import me.ahoo.wow.spi.log.EventStreamRecord
@@ -31,6 +32,9 @@ import tools.jackson.databind.node.ObjectNode
  * - **Identity.** The ref is the mapped aggregate type with the 9.x tenant and aggregate id; the version, command id,
  *   request id (the command id when 9.x recorded none) and commit time (the 9.x `createTime`) are kept. The 9.x stream
  *   id has no V10 field.
+ * - **Append.** The [EventStreamRecord.appendId] is derived from the stream's 9.x identity alone ([appendIdOf]), so a
+ *   run started again, a second conversion for a check and a rewritten request id ([InstanceAppends]) all name one
+ *   append, and a snapshot of an import goes with the log of the next one of the same store.
  * - **Scope.** The 9.x owner and space, blank read as none, narrowed by the V10 aggregate's ownership
  *   (a `TENANT` aggregate records no owner). A stream that transfers the owner or the space carries the new one, as V10
  *   records the scope after the commit: by the lifecycle transfers it writes, mapped or composed
@@ -75,6 +79,19 @@ internal class StreamConverter(
         return if (writtenAt == stream.createTime) mapped else mapped + (EventStreamRecord.WRITTEN_AT to "$writtenAt")
     }
 
+    /** The append the import writes [stream] by: a name-based UUID of its 9.x aggregate, instance, version and id. */
+    private fun appendIdOf(stream: NineXStream): String = DerivedIds.uuidOf(
+        DerivedIds.encoded(
+            "migrate-append",
+            stream.aggregate.context,
+            stream.aggregate.name,
+            stream.aggregateId.tenantId,
+            stream.aggregateId.id,
+            stream.version.toString(),
+            stream.id,
+        ),
+    )
+
     /** The V10 stream the import appends for [stream]. */
     fun convert(stream: NineXStream): EventStreamRecord = converted(stream).first
 
@@ -116,6 +133,7 @@ internal class StreamConverter(
             causation = Causation(correlationId, correlationId),
             headers = headersOf(aggregate, stream) + filled.orEmpty(),
             operator = NineXOperators.operatorOf(stream.header, tenantId),
+            appendId = appendIdOf(stream),
         )
         if (!plan.keepsNul) refuseNul(stream, record, converted, subject)
         refuseLong(aggregate, stream, record, converted, subject)

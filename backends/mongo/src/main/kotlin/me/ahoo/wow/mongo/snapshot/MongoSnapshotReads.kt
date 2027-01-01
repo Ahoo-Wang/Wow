@@ -25,6 +25,7 @@ import me.ahoo.wow.mongo.MongoOperators
 import me.ahoo.wow.mongo.MongoRules
 import me.ahoo.wow.mongo.snapshot.MongoSnapshotStore.Companion.ACCESS
 import me.ahoo.wow.mongo.snapshot.MongoSnapshotStore.Companion.AGGREGATE_ID
+import me.ahoo.wow.mongo.snapshot.MongoSnapshotStore.Companion.APPEND_ID
 import me.ahoo.wow.mongo.snapshot.MongoSnapshotStore.Companion.CLAIM_EPOCH
 import me.ahoo.wow.mongo.snapshot.MongoSnapshotStore.Companion.DELETED
 import me.ahoo.wow.mongo.snapshot.MongoSnapshotStore.Companion.FIRST_EVENT_TIME
@@ -46,6 +47,7 @@ import me.ahoo.wow.mongo.snapshot.MongoSnapshotStore.Companion.VERSION
 import me.ahoo.wow.mongo.snapshot.MongoSnapshotStore.Companion.keyOf
 import me.ahoo.wow.spi.access.AccessValues
 import me.ahoo.wow.spi.json.UnreadableJson
+import me.ahoo.wow.spi.log.AppendIds
 import me.ahoo.wow.spi.snapshot.SnapshotRecord
 import me.ahoo.wow.spi.snapshot.StoredHead
 import me.ahoo.wow.spi.store.UnknownStoredValues
@@ -146,11 +148,14 @@ internal object MongoSnapshotReads {
     }
 
     /**
-     * The snapshot of [document], or null when its schedules hold a rule or misfire this version of Wow cannot read
-     * (a later version's): warned of once per value and skipped whole so the caller replays from the log instead of
-     * poisoning a batch or overwriting the schedule.
+     * The snapshot of [document]: refused first when it names no append, then null when its schedules hold a rule or
+     * misfire this version of Wow cannot read (a later version's): warned of once per value and skipped whole so the
+     * caller replays from the log instead of poisoning a batch or overwriting the schedule.
      */
     fun snapshotOf(type: AggregateType, document: Document): SnapshotRecord? {
+        val appendId = AppendIds.stored(document[APPEND_ID] as? String, APPEND_ID) {
+            "The snapshot of $type/${document[TENANT_ID]}/${document[AGGREGATE_ID]}"
+        }
         val schedules = document.get(SCHEDULES, Document::class.java)?.let { stored ->
             try {
                 stored.keys.associateWith { key ->
@@ -182,6 +187,7 @@ internal object MongoSnapshotReads {
             stateRevision = document.getInteger(STATE_REVISION),
             epoch = (document[CLAIM_EPOCH] as Number?)?.toInt() ?: 0,
             staleVersion = (document[STALE_VERSION] as Number?)?.toInt(),
+            appendId = appendId,
         )
     }
 }

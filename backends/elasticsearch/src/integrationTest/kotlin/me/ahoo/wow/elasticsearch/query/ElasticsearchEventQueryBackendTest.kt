@@ -101,6 +101,7 @@ class ElasticsearchEventQueryBackendTest : EventQueryBackendSpec() {
             access = stream.access,
             accessEpoch = stream.accessEpoch,
             transport = transport?.let(TransportCodec::decode),
+            appendId = stream.appendId,
         )
     }
 }

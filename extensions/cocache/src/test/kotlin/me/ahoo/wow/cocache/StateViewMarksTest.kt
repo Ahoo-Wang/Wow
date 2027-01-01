@@ -16,6 +16,7 @@ package me.ahoo.wow.cocache
 import io.mockk.mockk
 import kotlinx.coroutines.runBlocking
 import me.ahoo.cocache.api.SuspendingVersionedCache
+import me.ahoo.cocache.api.Versioned
 import me.ahoo.cocache.core.CacheRuntime
 import me.ahoo.cocache.core.CoCacheFactory
 import me.ahoo.cocache.core.clock.ManualClock
@@ -30,6 +31,7 @@ import me.ahoo.wow.spi.sink.CommitMark
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import tools.jackson.databind.JsonNode
+import tools.jackson.databind.node.ObjectNode
 import java.time.Duration
 
 /** The commits the shared cache of a type names, one for each partition of the log (#10449). */
@@ -47,9 +49,9 @@ class StateViewMarksTest {
     private fun markAt(sequence: Long, partition: Int = 0, id: String = "o-1") = CommitMark(
         ORDER.ref("t", id),
         version = sequence.toInt(),
-        commitTime = 1_000 + sequence,
-        commandId = "c-$sequence",
+        appendId = "append-$sequence",
         position = LogPosition(partition, sequence),
+        commandId = "c-$sequence",
     )
 
     @Test
@@ -129,6 +131,30 @@ class StateViewMarksTest {
                 CoCacheFactory(it).create(spec).putIfNewer(MarkKey(0), RawStateCodec.decode("{}".toByteArray()), 9)
             }
             assertThrows<StorageUnavailableException> { runBlocking { sink.markIn(0) } }
+        }
+    }
+
+    /** One of a release candidate, by the commit's time, and one whose append is no name. */
+    @Test
+    fun `a mark that names no append should be refused by that name, with what clears it`() {
+        val named = StateViewMarks.treeOf(markAt(5)) as ObjectNode
+        StateViewMarks.markOf(MarkKey(0), Versioned(named, 5)).assert().isEqualTo(markAt(5))
+        val unnamed = listOf(
+            named.deepCopy().apply { remove("appendId") }.put("commitTime", 1_005L),
+            named.deepCopy().putNull("appendId"),
+            named.deepCopy().put("appendId", 5),
+            named.deepCopy().put("appendId", " "),
+        )
+        unnamed.forEachIndexed { index, held ->
+            StateViewMarks.markOf(MarkKey(0), Versioned(held, 5)).assert().isNull()
+            runtimeOn(backend).use {
+                val spec = StateViewCaches.rawSpecOf(ORDER) { mockk() }
+                CoCacheFactory(it).create(spec).putIfNewer(MarkKey(index), held, 5)
+            }
+            sinkOn(runtimeOn(backend)) { sink ->
+                assertThrows<StorageUnavailableException> { runBlocking { sink.markIn(index) } }.message.assert()
+                    .contains("commit:$index", "appendId", "delete the keys cocache:wow.shop.order:*")
+            }
         }
     }
 

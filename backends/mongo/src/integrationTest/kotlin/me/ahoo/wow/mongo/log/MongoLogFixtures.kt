@@ -72,6 +72,7 @@ open class MongoLogFixtures {
         headers = headers,
         operator = operator,
         access = access,
+        appendId = "append-$requestId",
     )
 
     /** The streams [log] tails from the start of partition 0 within the stall grace and a margin, by sequence. */
@@ -89,6 +90,7 @@ open class MongoLogFixtures {
         1,
         listOf(EventRecord("${ref.type}.Acted", 1, "{}")),
         Scope.NONE,
+        appendId = "append-${ref.id}",
     )
 
     protected fun group(context: String, vararg ids: String): List<Append> =

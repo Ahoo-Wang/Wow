@@ -116,6 +116,7 @@ object QueryFixtures {
         firstEventTime = T0 - DAY,
         lastEventTime = lastEventTime,
         access = access,
+        appendId = "append-$version",
     )
 
     /** Six orders whose values cover nulls, missing fields, unicode, wildcards, arrays and inexact decimals. */

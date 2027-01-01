@@ -31,6 +31,7 @@ import me.ahoo.wow.spi.access.ClaimedLog
 import me.ahoo.wow.spi.log.AggregateTail
 import me.ahoo.wow.spi.log.Append
 import me.ahoo.wow.spi.log.AppendConcurrency
+import me.ahoo.wow.spi.log.AppendIds
 import me.ahoo.wow.spi.log.AppendOutcome
 import me.ahoo.wow.spi.log.CreationClaim
 import me.ahoo.wow.spi.log.EventLog
@@ -176,6 +177,7 @@ class PostgresEventLog(
 
     /** [stream] alone, or a group's of one stream ([appendAll]): they are answered alike. */
     override suspend fun append(stream: EventStreamRecord, transport: ByteArray?): AppendOutcome {
+        AppendIds.require(stream)
         // From the call's start: its wait for a thread and a connection counts.
         val deadline = PostgresAppendDeadline(appendMillis)
         return dispatcher.jdbc {

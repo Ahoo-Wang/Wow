@@ -131,6 +131,7 @@ class MongoAppendAllRefusedTypeTest {
             first.commitTime,
             first.events,
             first.scope,
+            appendId = "append-${first.requestId}-2",
         )
     }
 

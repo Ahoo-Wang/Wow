@@ -33,7 +33,8 @@ class AggregateTailTest {
         "ctx.agg.Act",
         0L,
         listOf(EventRecord.of("ctx.agg.Acted", 1, "{}")),
-        Scope.NONE
+        Scope.NONE,
+        appendId = "append-1",
     )
 
     @Test

@@ -49,6 +49,7 @@ class PostgresNotNullColumnsTest {
                 commitTime = 1L,
                 events = listOf(EventRecord("$context.order.Created", 1, "{}")),
                 scope = Scope.NONE,
+                appendId = "append-1",
             ),
         )
         val log = PostgresEventLogTables(context).aggregate(type.name)

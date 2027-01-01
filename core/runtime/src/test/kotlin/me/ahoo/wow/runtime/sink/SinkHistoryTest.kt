@@ -21,6 +21,7 @@ import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.aggregate.Scope
 import me.ahoo.wow.api.caller.Caller
 import me.ahoo.wow.api.result.WaitPlan
+import me.ahoo.wow.kernel.memory.InMemoryEventLog
 import me.ahoo.wow.manifest.PublishedManifest
 import me.ahoo.wow.runtime.LoggedEvents
 import me.ahoo.wow.runtime.admission.CommandBody
@@ -172,6 +173,21 @@ class SinkHistoryTest {
         without.stop()
         assertThrows<LostHistoryException> { node(restored).start() }.message.assert().contains(ids[3])
     }
+
+    /** The same command at the same version in the same millisecond: only its append tells it from the lost commit. */
+    @Test
+    fun `a log that holds the named command and time of another append is refused, and its own is not`(): Unit =
+        runBlocking {
+            val log = filled()
+            val again = InMemoryEventLog(PARTITIONS)
+            (0 until PARTITIONS).forEach { partition ->
+                log.tail(partition).take(2).toList().map { it.stream }.forEach { stream ->
+                    again.append(if (stream.ref.id == ids[3]) stream.copyWith(appendId = "append-again") else stream)
+                }
+            }
+            SinkHistory(SINK, destination, again).lost().map { it.mark.ref.id }.assert().containsExactly(ids[3])
+            SinkHistory(SINK, destination, log).lost().assert().isEmpty()
+        }
 
     @Test
     fun `a log that holds every named commit starts, and only a destination that names none at all is not known`(): Unit =

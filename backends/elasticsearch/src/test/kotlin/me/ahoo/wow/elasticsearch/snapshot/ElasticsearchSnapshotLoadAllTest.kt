@@ -63,6 +63,7 @@ class ElasticsearchSnapshotLoadAllTest {
         state = """{"id":"$id"}""",
         firstEventTime = 10L,
         lastEventTime = 20L,
+        appendId = "append-$version",
     )
 
     private fun emptyIndices(): ElasticsearchIndicesAsyncClient = mockk {

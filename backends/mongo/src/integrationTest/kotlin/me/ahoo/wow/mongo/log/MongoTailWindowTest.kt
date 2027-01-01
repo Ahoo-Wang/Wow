@@ -57,6 +57,7 @@ class MongoTailWindowTest {
         commitTime = 1L,
         events = listOf(EventRecord("${type.context}.${type.name}.Created", 1, "{}")),
         scope = Scope.NONE,
+        appendId = "append-${type.name}-$id",
     )
 
     @Test

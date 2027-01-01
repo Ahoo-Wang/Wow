@@ -156,6 +156,7 @@ class BrokenHistoryTest {
             c2.stream.scope,
             firstEventTime = c1.stream.commitTime,
             lastEventTime = c2.stream.commitTime,
+            appendId = c2.stream.appendId,
             operator = c2.stream.operator,
             firstOperator = alice,
         )
@@ -483,6 +484,7 @@ class BrokenHistoryTest {
             s.v3.scope,
             firstEventTime = s.v1.commitTime,
             lastEventTime = s.v3.commitTime,
+            appendId = s.v3.appendId,
             operator = s.v3.operator,
             firstOperator = alice,
         )

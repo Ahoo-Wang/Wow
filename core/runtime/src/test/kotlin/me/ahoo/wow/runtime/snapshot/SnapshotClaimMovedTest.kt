@@ -157,7 +157,18 @@ class SnapshotClaimMovedTest {
         maintenance.prepare()
         val ref = commit("a", 3)
         val table3 = claimAt(store, 3)
-        store.save(codec.snapshotOf(model(3), ref, Counter(), 1, Scope.NONE, 0, 0).copyWith(epoch = table3.epoch))
+        store.save(
+            codec.snapshotOf(
+                model(3),
+                ref,
+                Counter(),
+                1,
+                Scope.NONE,
+                0,
+                0,
+                appendId = "append-1",
+            ).copyWith(epoch = table3.epoch),
+        )
             .written.assert().isTrue()
         maintenance.rebuildForTest(ref)
         store.load(ref)!!.stateRevision.assert().isEqualTo(3)
@@ -201,7 +212,9 @@ class SnapshotClaimMovedTest {
         Unit = runBlocking {
         val store = HookedStore()
         listOf("a", "b").forEach { id ->
-            commit(id).also { store.save(codec.snapshotOf(model(1), it, Counter(), 1, Scope.NONE, 0, 0)) }
+            commit(id).also {
+                store.save(codec.snapshotOf(model(1), it, Counter(), 1, Scope.NONE, 0, 0, appendId = "append-1"))
+            }
         }
         val options = SnapshotOptions(
             maintenanceInterval = 1.hours,
@@ -229,7 +242,9 @@ class SnapshotClaimMovedTest {
         Unit = runBlocking {
         val store = HookedStore()
         val a = commit("a")
-        store.save(codec.snapshotOf(model(1), a, Counter(), 1, Scope.NONE, 0, 0)).written.assert().isTrue()
+        store.save(
+            codec.snapshotOf(model(1), a, Counter(), 1, Scope.NONE, 0, 0, appendId = "append-1"),
+        ).written.assert().isTrue()
         val three = maintenance(3, store, node = "node-3")
         three.membership.heartbeat()
         var during: suspend () -> Unit = {}

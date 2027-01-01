@@ -64,7 +64,16 @@ class KernelHistoryTest {
         send(AddItem("pear", 2), 3000)
         send(AddItem("apple", 3), 4000)
         log.streamsRead = 0
-        return codec.snapshotOf(cartModel, ref, second.state as CartState, 2, owned, 1000, 2000)
+        return codec.snapshotOf(
+            cartModel,
+            ref,
+            second.state as CartState,
+            2,
+            owned,
+            1000,
+            2000,
+            appendId = second.stream.appendId,
+        )
     }
 
     private fun millis(value: Long): Instant = Instant.ofEpochMilli(value)
@@ -256,6 +265,7 @@ class KernelHistoryTest {
                         commitTime = 1000L * version,
                         events = listOf(event),
                         scope = Scope.NONE,
+                        appendId = "append-$version",
                     ),
                 )
             }
@@ -295,6 +305,7 @@ class KernelHistoryTest {
                 commitTime = at,
                 events = listOf(EventRecord("example.counter.Counted", revision, payload)),
                 scope = Scope.NONE,
+                appendId = "append-$version",
             ),
         )
     }

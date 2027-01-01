@@ -51,6 +51,7 @@ class PostgresSnapshotRetractRaceTest {
         firstEventTime = 1_000L,
         lastEventTime = 1_000L + version,
         epoch = 1,
+        appendId = "append-$version",
     )
 
     /** Stores version 10 of [ref], marked stale, and gives the tag a retract of it names. */

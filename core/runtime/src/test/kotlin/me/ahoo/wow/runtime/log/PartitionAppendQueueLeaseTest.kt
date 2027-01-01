@@ -59,6 +59,7 @@ class PartitionAppendQueueLeaseTest {
         commitTime = 1L,
         events = listOf(EventRecord("bank.Deposited", 1, """{"amount":1}""")),
         scope = Scope.NONE,
+        appendId = "append-${ref.id}-$version",
     )
 
     @Test

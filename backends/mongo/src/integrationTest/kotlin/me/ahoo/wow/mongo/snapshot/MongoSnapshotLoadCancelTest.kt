@@ -63,7 +63,15 @@ class MongoSnapshotLoadCancelTest {
             val store = MongoSnapshotStore(client, "load_cancel", CONTEXT).also { it.createCollection("account") }
             val ref = AggregateType(CONTEXT, "account").ref("tenant", "a-1")
             store.save(
-                SnapshotRecord.of(ref, 1, "fingerprint", "{}", firstEventTime = 0, lastEventTime = 0)
+                SnapshotRecord.of(
+                    ref,
+                    1,
+                    "fingerprint",
+                    "{}",
+                    firstEventTime = 0,
+                    lastEventTime = 0,
+                    appendId = "append-1",
+                )
             ).written.assert().isTrue()
             store.load(ref)?.version.assert().isEqualTo(1)
             inUse.get().assert().isZero()

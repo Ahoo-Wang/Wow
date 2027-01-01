@@ -44,6 +44,7 @@ class ElasticsearchEventSinkAliasTest {
         events = listOf(
             StateEventPayload("${type.context}.${type.name}.Acted", 1, WowJson.mapper.readTree("""{"n":1}""")),
         ),
+        appendId = "append-$version",
     )
 
     private fun sink(ddl: Ddl) = ElasticsearchEventSinks.of(ElasticsearchFixture.store(ddl, options = emptyMap()))

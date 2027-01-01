@@ -131,7 +131,9 @@ class SnapshotMaintenanceFailuresTest {
         ids.map { id ->
             val ref = type.ref("tenant", id)
             kernel.execute(model(1), Command("c-$id", "r-$id", ref, Add(1)))
-            stores.forEach { it.save(codec.snapshotOf(model(1), ref, Counter(), 1, Scope.NONE, 0, 0)) }
+            stores.forEach {
+                it.save(codec.snapshotOf(model(1), ref, Counter(), 1, Scope.NONE, 0, 0, appendId = "append-1"))
+            }
             ref
         }
 

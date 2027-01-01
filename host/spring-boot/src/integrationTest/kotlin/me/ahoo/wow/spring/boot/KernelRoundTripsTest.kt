@@ -251,6 +251,7 @@ abstract class KernelRoundTripsSpec {
                     fourth.stream.scope,
                     first.stream.commitTime,
                     fourth.stream.commitTime,
+                    appendId = fourth.stream.appendId,
                     operator = fourth.stream.operator,
                     firstOperator = first.stream.operator,
                 ),

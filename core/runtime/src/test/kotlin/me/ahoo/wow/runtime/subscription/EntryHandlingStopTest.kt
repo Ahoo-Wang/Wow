@@ -90,6 +90,7 @@ class EntryHandlingStopTest {
             0L,
             listOf(EventRecord(ADDED, 1, "{}")),
             Scope.NONE,
+            appendId = "append-1",
         ),
         null,
     )

@@ -315,6 +315,7 @@ class PostgresAggregateReadsTest : PostgresLogFixtures() {
         firstEventTime = 1L,
         lastEventTime = version.toLong(),
         access = emptyMap(),
+        appendId = "append-$version",
     )
 
     /** [target], recording the statement of each `prepareStatement` of its connections in [prepared]. */

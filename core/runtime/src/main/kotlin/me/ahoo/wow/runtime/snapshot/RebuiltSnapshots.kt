@@ -112,6 +112,7 @@ internal class RebuiltSnapshots(private val kernel: Kernel, private val codec: E
             state.scope,
             first.commitTime,
             last.commitTime,
+            last.appendId,
             state.deleted,
             last.operator,
             first.operator,

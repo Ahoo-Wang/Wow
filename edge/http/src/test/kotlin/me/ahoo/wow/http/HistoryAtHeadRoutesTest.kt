@@ -139,7 +139,7 @@ class HistoryAtHeadRoutesTest {
             if (replay == 2) {
                 node.log.append(added(ref, 4))
                 val state = Cart().apply { items = 4 }
-                node.snapshots.save(EventCodec().snapshotOf(cartModel, ref, state, 4, Scope("alice"), 1000L, 4000L))
+                node.snapshots.save(EventCodec().snapshotOf(cartModel, ref, state, 4, Scope("alice"), 1000L, 4000L, appendId = "append-${ref.id}-4"))
             }
         }
         val answer = node.get("/shop/cart/c-1/state?at=1970-01-01T00:00:05Z")

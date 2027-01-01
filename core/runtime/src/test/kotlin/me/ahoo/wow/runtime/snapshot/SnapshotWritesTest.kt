@@ -40,7 +40,15 @@ class SnapshotWritesTest {
     private val type = AggregateType("shop", "counter")
 
     private fun snapshot(id: String, version: Int = 1) =
-        SnapshotRecord(type.ref("t", id), version, "f", """{"id":"$id"}""", firstEventTime = 0, lastEventTime = 0)
+        SnapshotRecord(
+            type.ref("t", id),
+            version,
+            "f",
+            """{"id":"$id"}""",
+            firstEventTime = 0,
+            lastEventTime = 0,
+            appendId = "append-$version",
+        )
 
     /**
      * Records each batch it is given; while [gate] is set, a batch waits for it first. [failAll] fails a whole call,

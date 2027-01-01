@@ -157,6 +157,7 @@ class ElasticsearchRewriteFreshnessTest {
                 state = """{"title":"Earlier"}""",
                 firstEventTime = 1,
                 lastEventTime = 1,
+                appendId = "append-1",
             ),
         ).written.assert().isTrue()
         ElasticsearchFixture.client.indices().refresh { it.index(index) }.get()
@@ -181,6 +182,7 @@ class ElasticsearchRewriteFreshnessTest {
                             WowJson.mapper.readTree("""{"note":"Earlier"}"""),
                         ),
                     ),
+                    appendId = "append-1",
                 ),
             ),
         )

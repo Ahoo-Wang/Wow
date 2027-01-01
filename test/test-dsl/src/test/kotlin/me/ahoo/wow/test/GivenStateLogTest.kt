@@ -42,6 +42,7 @@ class GivenStateLogTest {
         commitTime = 1L,
         events = listOf(EventRecord("shop.cart.Acted", 1, "{}")),
         scope = Scope.NONE,
+        appendId = "append-$requestId",
     )
 
     @Test

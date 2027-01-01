@@ -64,6 +64,7 @@ class StaleSnapshotSubscriptionTest : SnapshotSubscriptionFixtures() {
                 events = listOf(codec.encode(counter, Added(1))),
                 scope = Scope.NONE,
                 operator = elsewhereOp,
+                appendId = "append-elsewhere-r-$version",
             ),
             null,
         )
@@ -114,6 +115,7 @@ class StaleSnapshotSubscriptionTest : SnapshotSubscriptionFixtures() {
                 Scope.NONE,
                 firstEventTime = now - 9_000L,
                 lastEventTime = now - 3_000L,
+                appendId = "append-lost",
                 operator = lostCreator,
                 firstOperator = lostCreator,
             ),
@@ -162,6 +164,7 @@ class StaleSnapshotSubscriptionTest : SnapshotSubscriptionFixtures() {
                 Scope.NONE,
                 firstEventTime = now - 9_000L,
                 lastEventTime = now - 3_000L,
+                appendId = "append-lost",
                 operator = lostCreator,
                 firstOperator = lostCreator,
             ),
@@ -235,6 +238,7 @@ class StaleSnapshotSubscriptionTest : SnapshotSubscriptionFixtures() {
                     Scope.NONE,
                     firstEventTime = now - 9_000L,
                     lastEventTime = now - 3_000L,
+                    appendId = "append-lost",
                     operator = lostCreator,
                     firstOperator = lostCreator,
                 ),
@@ -282,6 +286,7 @@ class StaleSnapshotSubscriptionTest : SnapshotSubscriptionFixtures() {
                     Scope.NONE,
                     firstEventTime = now - 9_000L,
                     lastEventTime = now - 3_000L,
+                    appendId = "append-lost",
                     operator = lostCreator,
                     firstOperator = lostCreator,
                 ),
@@ -327,22 +332,26 @@ class StaleSnapshotSubscriptionTest : SnapshotSubscriptionFixtures() {
             }
         }
         val writes = SnapshotWrites(gatedStore, maxBatch = 8, committers = 1)
-        val blocker = async {
-            writes.saveOutcome(
-                codec.snapshotOf(counter, ref("blocker"), Counter(), 1, Scope.NONE, now, now),
-            )
+        fun counterSnap(id: String, total: Int, version: Int, append: String): SnapshotRecord {
+            val state = Counter().apply { this.total = total }
+            return codec.snapshotOf(counter, ref(id), state, version, Scope.NONE, now, now, append)
         }
+        val blocker = async { writes.saveOutcome(counterSnap("blocker", 0, 1, "append-blocker")) }
         firstStarted.await()
         // Queue v1 and v2 of the same aggregate while the single committer is busy so v1 coalesces into v2.
-        val v1 = async {
-            writes.saveOutcome(
-                codec.snapshotOf(counter, ref("a"), Counter().apply { total = 1 }, 1, Scope.NONE, now, now),
-                partition = 0,
-            )
-        }
+        val v1 = async { writes.saveOutcome(counterSnap("a", 1, 1, "append-1"), partition = 0) }
         val v2 = async {
             writes.saveOutcome(
-                codec.snapshotOf(counter, ref("a"), Counter().apply { total = 2 }, 2, Scope.NONE, now, now),
+                codec.snapshotOf(
+                    counter,
+                    ref("a"),
+                    Counter().apply { total = 2 },
+                    2,
+                    Scope.NONE,
+                    now,
+                    now,
+                    appendId = "append-2",
+                ),
                 partition = 0,
             )
         }
@@ -388,6 +397,7 @@ class StaleSnapshotSubscriptionTest : SnapshotSubscriptionFixtures() {
                     Scope.NONE,
                     firstEventTime = now - 9_000L,
                     lastEventTime = now - 3_000L,
+                    appendId = "append-lost",
                     operator = lostCreator,
                     firstOperator = lostCreator,
                 ).copyWith(epoch = 2),
@@ -417,6 +427,7 @@ class StaleSnapshotSubscriptionTest : SnapshotSubscriptionFixtures() {
         Scope.NONE,
         firstEventTime = now - 9_000L,
         lastEventTime = now - 3_000L,
+        appendId = "append-lost",
         operator = lostCreator,
         firstOperator = lostCreator,
     )
@@ -633,6 +644,7 @@ class StaleSnapshotSubscriptionTest : SnapshotSubscriptionFixtures() {
         Scope.NONE,
         firstEventTime = now - 9_000L,
         lastEventTime = now - 3_000L,
+        appendId = "append-lost",
         operator = lostCreator,
         firstOperator = lostCreator,
     )

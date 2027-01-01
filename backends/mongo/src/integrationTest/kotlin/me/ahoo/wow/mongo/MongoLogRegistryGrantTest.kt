@@ -274,6 +274,7 @@ class MongoLogRegistryGrantTest {
             1,
             listOf(EventRecord("${ref.type}.Acted", 1, "{}")),
             Scope.NONE,
+            appendId = "append-$id",
         )
     }
 

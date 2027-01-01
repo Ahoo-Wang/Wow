@@ -80,6 +80,7 @@ class MongoEventQueryPartitionTest {
         commitTime = version.toLong(),
         events = listOf(EventRecord("${type.context}.order.Changed", 1, "{}")),
         scope = Scope.NONE,
+        appendId = "append-$aggregate-$version",
     )
 
     /** Appends [VERSIONS] streams to each of [AGGREGATES] aggregates. */

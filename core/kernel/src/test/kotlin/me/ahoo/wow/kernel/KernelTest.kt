@@ -393,7 +393,7 @@ class KernelTest {
         // Another command carrying the same request id commits the slot first, say the caller's retry elsewhere.
         val racing = object : EventLog by log {
             override suspend fun append(stream: EventStreamRecord, transport: ByteArray?): AppendOutcome {
-                log.append(stream.copyWith(commandId = "elsewhere"), transport)
+                log.append(stream.copyWith(commandId = "elsewhere", appendId = "append-elsewhere"), transport)
                 return AppendOutcome.Unknown(IllegalStateException("timeout"))
             }
         }
@@ -420,10 +420,10 @@ class KernelTest {
     fun `a duplicate the backend reports of another append of the request stays a duplicate`() = runTest {
         val log = InMemoryEventLog()
         Kernel(log).execute(cartModel, command(CreateCart("ahoo")))
-        // The request's earlier append committed the slot at another time: this attempt is its duplicate.
+        // The request's earlier append committed the slot: this attempt is its duplicate.
         val earlier = object : EventLog by log {
             override suspend fun append(stream: EventStreamRecord, transport: ByteArray?): AppendOutcome {
-                val committed = stream.copyWith(commitTime = stream.commitTime - 1)
+                val committed = stream.copyWith(appendId = "append-earlier")
                 log.append(committed, transport)
                 return AppendOutcome.AlreadyCommitted(committed)
             }
@@ -441,7 +441,7 @@ class KernelTest {
         val racing = object : EventLog by log {
             override suspend fun append(stream: EventStreamRecord, transport: ByteArray?): AppendOutcome {
                 appends++
-                log.append(stream.copyWith(commandId = "elsewhere"), transport)
+                log.append(stream.copyWith(commandId = "elsewhere", appendId = "append-elsewhere"), transport)
                 return AppendOutcome.Conflict(stream.version)
             }
         }

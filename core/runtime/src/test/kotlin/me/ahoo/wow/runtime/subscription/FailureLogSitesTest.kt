@@ -366,6 +366,7 @@ class FailureLogSitesTest {
             commitTime = 0L,
             events = listOf(EventRecord(ADDED, 1, "{}")),
             scope = Scope.NONE,
+            appendId = "append-1",
         ),
         Transport(WaitContext("w-1", origin, listOf(hop), Long.MAX_VALUE)),
         message = message,

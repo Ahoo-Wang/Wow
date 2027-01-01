@@ -322,6 +322,7 @@ internal object PostgresFrozenSamplesFixture {
             """{"hold":"hold-1","reserved":[{"namespace":"order-no","digest":"$ORDER_NO_DIGEST"},""" +
                 """{"namespace":"sys-lock","digest":"$SYSTEM_LOCK_DIGEST","system":true}]}""",
         ),
+        appendId = "append-1",
     )
 
     private fun streamV2Literal(): EventStreamRecord = EventStreamRecord(
@@ -359,6 +360,7 @@ internal object PostgresFrozenSamplesFixture {
         keyChanges = KeyChanges.ofText(
             """{"released":[{"namespace":"order-no","digest":"$ORDER_NO_OLD_DIGEST"}]}""",
         ),
+        appendId = "append-2",
     )
 
     private fun minimalStreamLiteral(): EventStreamRecord = EventStreamRecord(
@@ -383,6 +385,7 @@ internal object PostgresFrozenSamplesFixture {
         accessVersion = null,
         accessEpoch = 0,
         keyChanges = null,
+        appendId = "append-min-1",
     )
 
     private fun rejectionStreamLiteral(): EventStreamRecord = EventStreamRecord(
@@ -406,6 +409,7 @@ internal object PostgresFrozenSamplesFixture {
         access = null,
         accessVersion = null,
         accessEpoch = 0,
+        appendId = "append-rej-1",
     )
 
     private fun activeSnapshotLiteral(): SnapshotRecord = SnapshotRecord.of(
@@ -433,6 +437,7 @@ internal object PostgresFrozenSamplesFixture {
         deleted = false,
         stateRevision = 2,
         epoch = 2,
+        appendId = "append-2",
     )
 
     private fun deletedSnapshotLiteral(): SnapshotRecord = SnapshotRecord.of(
@@ -450,6 +455,7 @@ internal object PostgresFrozenSamplesFixture {
         deleted = true,
         stateRevision = 2,
         epoch = 3,
+        appendId = "append-1",
     )
 
     private fun minimalSnapshotLiteral(): SnapshotRecord = SnapshotRecord.of(
@@ -467,6 +473,7 @@ internal object PostgresFrozenSamplesFixture {
         deleted = false,
         stateRevision = 1,
         epoch = 1,
+        appendId = "append-1",
     )
 
     private fun pendingCronTimerLiteral(): Timer = Timer(

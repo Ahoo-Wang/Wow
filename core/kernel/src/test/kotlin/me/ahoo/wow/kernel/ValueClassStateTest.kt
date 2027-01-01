@@ -110,7 +110,16 @@ class ValueClassStateTest {
     private suspend fun snapshotOf(state: Order, version: Int): SnapshotRecord {
         val streams = log.read(ref).toList()
         val last = streams.first { it.version == version }
-        return codec.snapshotOf(model, ref, state, version, last.scope, streams.first().commitTime, last.commitTime)
+        return codec.snapshotOf(
+            model,
+            ref,
+            state,
+            version,
+            last.scope,
+            streams.first().commitTime,
+            last.commitTime,
+            appendId = last.appendId,
+        )
     }
 
     @Test

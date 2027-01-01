@@ -173,6 +173,7 @@ class PostgresReadsReplicaIntegrationTest {
             lastEventTime = 1_000L + version,
             stateRevision = 1,
             epoch = 1,
+            appendId = "append-$version",
         )
 
     private fun primaryContainer(network: Network): GenericContainer<*> = GenericContainer(WowContainers.POSTGRES_IMAGE)

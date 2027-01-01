@@ -53,6 +53,7 @@ class ElasticsearchSnapshotRemovedTableTest {
         firstEventTime = 1L,
         lastEventTime = version.toLong(),
         access = emptyMap(),
+        appendId = "append-$version",
     )
 
     private suspend fun makeIndex() =

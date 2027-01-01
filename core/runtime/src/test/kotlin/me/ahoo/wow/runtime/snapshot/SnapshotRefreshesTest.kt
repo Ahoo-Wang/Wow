@@ -344,6 +344,7 @@ class SnapshotRefreshesTest {
                     committed.stream.scope,
                     committed.first!!.eventTime,
                     committed.stream.commitTime,
+                    appendId = committed.stream.appendId,
                 )
                 memory.save(stored(snapshot)).written.assert().isTrue()
             }

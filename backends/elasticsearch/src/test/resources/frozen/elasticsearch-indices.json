@@ -140,6 +140,11 @@
           "type" : "object",
           "dynamic" : false
         },
+        "append_id" : {
+          "type" : "keyword",
+          "index" : false,
+          "doc_values" : false
+        },
         "schema_fingerprint" : {
           "type" : "keyword",
           "index" : false,
@@ -322,6 +327,11 @@
         "properties" : {
           "tenant_id" : {
             "type" : "keyword"
+          },
+          "append_id" : {
+            "type" : "keyword",
+            "doc_values" : false,
+            "index" : false
           },
           "access" : {
             "type" : "object",

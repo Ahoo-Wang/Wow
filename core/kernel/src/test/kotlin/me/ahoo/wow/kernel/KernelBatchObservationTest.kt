@@ -323,6 +323,7 @@ class KernelBatchObservationTest {
                     commitTime = 1L,
                     events = listOf(EventRecord("example.cart.ItemAdded", 1, """{"productId":"b","quantity":1}""")),
                     scope = Scope.NONE,
+                    appendId = "append-other",
                 ),
             )
             observer.ended.clear()

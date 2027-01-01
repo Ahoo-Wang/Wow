@@ -80,6 +80,7 @@ class ElasticsearchScheduleStorageAndQueryTest {
         firstEventTime = 1,
         lastEventTime = 1,
         schedules = schedules,
+        appendId = "append-1",
     )
 
     private suspend fun fieldCount(): Int =
@@ -282,7 +283,7 @@ class ElasticsearchScheduleStorageAndQueryTest {
         const val SHIP_TIME = "schedules.ship.epochMillis"
 
         /** The fields of a snapshot index that maps no state and holds no access attribute. */
-        const val FIELDS = 33
+        const val FIELDS = 34
         const val SNAPSHOTS = 400
         const val BATCH = 20
 

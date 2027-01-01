@@ -478,6 +478,33 @@ abstract class SnapshotTableCases internal constructor() : SnapshotStoreFixtures
         fresh.rebuild.table(asked)?.removed.assert().isEqualTo(fresh.rebuild.table(unasked)?.removed)
     }
 
+    /** By it a snapshot is told from one of a history the log lost: a store that lost it would have both agree. */
+    @Test
+    fun `the append a snapshot names is given back by every read, whatever wrote it`(): Unit = runBlocking {
+        val store = createStore()
+        fun named(id: String, version: Int, append: String) =
+            snapshot(id, version).copyWith(epoch = 1, appendId = append)
+        val saved = named("saved", 3, "append-saved")
+        val batched = named("batched", 3, "append-batched")
+        store.save(saved).assert().isEqualTo(SnapshotSaveOutcome.Written)
+        store.saveAll(listOf(batched)).assert().containsExactly(SnapshotSaveOutcome.Written)
+        store.load(saved.ref).assertSameAs(saved)
+        val loadedAll = store.loadAll(listOf(saved.ref, batched.ref))
+        loadedAll[saved.ref].assertSameAs(saved)
+        loadedAll[batched.ref].assertSameAs(batched)
+        // The same version of another history, in place: verify every field reads back unchanged.
+        val rewritten = named("saved", 3, "append-rewritten")
+        store.rebuild.rewrite(rewritten, checkNotNull(store.load(saved.ref)).tag).assert().isTrue()
+        store.load(saved.ref).assertSameAs(rewritten)
+        val later = named("batched", 4, "append-later").copyWith(lastEventTime = 1_800_000_000_000L)
+        store.saveAll(listOf(later)).assert().containsExactly(SnapshotSaveOutcome.Written)
+        val newest = store.rebuild.newest(type)
+        if (newest is SnapshotNewest.Found) newest.snapshot.assertSameAs(later)
+        store.rebuild.markStale(batched.ref).assert().isTrue()
+        store.rebuild.retract(batched.ref, checkNotNull(store.load(batched.ref)).tag, batched).assert().isTrue()
+        store.load(batched.ref).assertSameAs(batched.copyWith(staleVersion = batched.version))
+    }
+
     /** [tag] with each of its four fields changed in turn. */
     private fun mismatched(tag: SnapshotTag): List<SnapshotTag> {
         val stale = checkNotNull(tag.staleVersion)

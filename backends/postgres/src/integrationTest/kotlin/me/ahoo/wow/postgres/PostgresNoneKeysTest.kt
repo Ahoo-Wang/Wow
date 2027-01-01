@@ -110,6 +110,7 @@ class PostgresNoneKeysTest {
             commitTime = version.toLong(),
             events = listOf(EventRecord("$type.Acted", 1, "{}")),
             scope = Scope.NONE,
+            appendId = "append-$requestId",
         )
 
     private fun idOnPartition(type: AggregateType, partition: Int, partitions: Int): String =
@@ -430,6 +431,7 @@ class PostgresNoneKeysTest {
                     Scope.NONE,
                     firstEventTime = 1L,
                     lastEventTime = 1L,
+                    appendId = "append-1",
                 ),
             )
         }

@@ -28,7 +28,7 @@ class SnapshotStoreSaveAllTest {
     private val b = snapshotOf("b")
 
     private fun snapshotOf(id: String): SnapshotRecord =
-        SnapshotRecord(type.ref("t", id), 1, "f", "{}", firstEventTime = 0, lastEventTime = 0)
+        SnapshotRecord(type.ref("t", id), 1, "f", "{}", firstEventTime = 0, lastEventTime = 0, appendId = "append-1")
 
     /** A store whose save of `a` throws [failure]. */
     private class Failing(private val failure: Throwable) : SnapshotStore {

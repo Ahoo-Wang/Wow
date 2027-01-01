@@ -47,7 +47,8 @@ import java.util.concurrent.ConcurrentHashMap
  * tables of the database, keyed by the table's name (`COLLATE "C"`).
  *
  * A save rewrites its aggregate's row, and the table is laid out for that update to stay small: the columns a save
- * seldom changes come first and those every save changes last (`version`, `last_event_time`, `operator`, `state`).
+ * seldom changes come first and those every save changes last (`version`, `last_event_time`, `append_id`, `operator`,
+ * `state`).
  * PostgreSQL logs an update that stays on its page as the new row less the bytes it shares with the old one at its
  * start and end, so the unchanged columns cost the log nothing. The fixed-width ones lead, the widest first, so the
  * row needs no padding before the text columns.
@@ -90,6 +91,7 @@ internal class PostgresSnapshotTables(context: String, aggregate: String) {
             stale_version integer,
             version integer NOT NULL,
             last_event_time bigint NOT NULL,
+            append_id text NOT NULL,
             operator jsonb,
             state jsonb NOT NULL,
             CONSTRAINT "$primaryKey" PRIMARY KEY (${KEY.joinToString()})
@@ -122,6 +124,7 @@ internal class PostgresSnapshotTables(context: String, aggregate: String) {
             schedules = excluded.schedules,
             state_revision = excluded.state_revision,
             claim_epoch = excluded.claim_epoch,
+            append_id = excluded.append_id,
             stale_version = CASE WHEN stored.stale_version > excluded.version THEN stored.stale_version
                 ELSE excluded.stale_version END
         WHERE $guard
@@ -222,7 +225,7 @@ internal class PostgresSnapshotTables(context: String, aggregate: String) {
         UPDATE $snapshot AS stored SET version = ?, schema_fingerprint = ?, state = ?::jsonb, owner_id = ?,
             space_id = ?, deleted = ?, first_event_time = ?, last_event_time = ?, access = ?::jsonb,
             operator = ?::jsonb, first_operator = ?::jsonb, schedules = ?::jsonb, state_revision = ?, claim_epoch = ?,
-            stale_version = CASE WHEN stored.stale_version > ? THEN stored.stale_version ELSE ? END
+            append_id = ?, stale_version = CASE WHEN stored.stale_version > ? THEN stored.stale_version ELSE ? END
         WHERE tenant_id = ? AND aggregate_id = ? AND version = ? AND claim_epoch = ? AND schema_fingerprint = ?
             AND stale_version IS NOT DISTINCT FROM ? AND ? >= version
     """.trimIndent()
@@ -519,31 +522,33 @@ internal class PostgresSnapshotTables(context: String, aggregate: String) {
             "schedules" to "text",
             "state_revision" to "integer",
             "claim_epoch" to "integer",
+            "append_id" to "text",
             "stale_version" to "integer",
         )
 
         const val PREFIX = "wow_snapshot"
 
         /** The parameters of one snapshot's row. */
-        const val ROW_PARAMETERS = 17
+        const val ROW_PARAMETERS = 18
 
         /** How many snapshots one statement saves at most: under the protocol's 65,535 parameters. */
         const val MAX_ROWS = 1_000
 
-        private const val ROW = "(?, ?, ?, ?, ?::jsonb, ?, ?, ?, ?, ?, ?::jsonb, ?::jsonb, ?::jsonb, ?::jsonb, ?, ?, ?)"
+        private const val ROW =
+            "(?, ?, ?, ?, ?::jsonb, ?, ?, ?, ?, ?, ?::jsonb, ?::jsonb, ?::jsonb, ?::jsonb, ?, ?, ?, ?)"
 
         private const val TYPED_ROW = "(?::text, ?::text, ?::integer, ?::text, ?::jsonb, ?::text, ?::text, " +
             "?::boolean, ?::bigint, ?::bigint, ?::jsonb, ?::jsonb, ?::jsonb, ?::jsonb, ?::integer, ?::integer, " +
-            "?::integer)"
+            "?::text, ?::integer)"
 
         private const val ARRAY_PARAMS = "?::text[], ?::text[], ?::integer[], ?::text[], ?::jsonb[], ?::text[], " +
             "?::text[], ?::boolean[], ?::bigint[], ?::bigint[], ?::jsonb[], ?::jsonb[], ?::jsonb[], ?::jsonb[], " +
-            "?::integer[], ?::integer[], ?::integer[]"
+            "?::integer[], ?::integer[], ?::text[], ?::integer[]"
 
         /** The columns a save writes, in the order of its parameters. */
         private const val SAVED = "tenant_id, aggregate_id, version, schema_fingerprint, state, owner_id, space_id, " +
             "deleted, first_event_time, last_event_time, access, operator, first_operator, schedules, state_revision, " +
-            "claim_epoch, stale_version"
+            "claim_epoch, append_id, stale_version"
 
         /** The columns of [SAVED] a settle takes from the snapshot as they are: all but the key and the stale mark. */
         private val SETTLED: List<String> = SAVED.split(", ") - KEY.toSet() - "stale_version"

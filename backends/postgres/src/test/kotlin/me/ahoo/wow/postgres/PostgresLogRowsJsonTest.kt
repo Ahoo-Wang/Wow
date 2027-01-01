@@ -153,6 +153,7 @@ class PostgresLogRowsJsonTest {
             every { getString("access") } returns null
             every { getInt("access_version") } returns 0
             every { getInt("access_as_of_epoch") } returns 0
+            every { getString("append_id") } returns "append-2"
             every { wasNull() } returns true
         }
 
@@ -173,6 +174,7 @@ class PostgresLogRowsJsonTest {
                 access = null,
                 accessVersion = null,
                 keyChanges = KeyChanges.of(reserved = listOf(ReservationKey("order-no", DIGEST)), hold = "h-1"),
+                appendId = "append-2",
             ),
         )
     }

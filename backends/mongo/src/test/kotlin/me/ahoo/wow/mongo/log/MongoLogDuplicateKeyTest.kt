@@ -209,6 +209,7 @@ class MongoLogDuplicateKeyTest {
         commandType = "CreateOrder",
         commitTime = 1_000L,
         events = listOf(EventRecord("Created", 1, "{}")),
+        appendId = "append-$requestId",
     )
 
     private companion object {

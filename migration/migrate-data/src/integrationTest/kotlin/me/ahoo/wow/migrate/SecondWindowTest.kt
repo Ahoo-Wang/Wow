@@ -20,7 +20,10 @@ import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.migrate.example.NineXExample
 import me.ahoo.wow.mongo.log.MongoEventLog
+import me.ahoo.wow.spi.log.AppendIds
+import me.ahoo.wow.spi.log.AppendOutcome
 import me.ahoo.wow.spi.log.EventRecord
+import me.ahoo.wow.spi.log.EventStreamRecord
 import me.ahoo.wow.tck.containers.WowContainers
 import org.bson.types.ObjectId
 import org.junit.jupiter.api.Test
@@ -96,19 +99,23 @@ class SecondWindowTest {
         }
     }
 
-    /** V10 commits version 5 of the order, by [command]. */
-    private fun v10Writes(command: String, event: EventRecord): Unit = runBlocking {
+    /**
+     * V10 commits version 5 of the order, by [command], in an append of its own: at [commitTime], or, when null, a
+     * second after version 4.
+     */
+    private fun v10Writes(command: String, event: EventRecord, commitTime: Long? = null): EventStreamRecord {
         val last = converter.convert(NineXExample.stream("order-stream-v4.json"))
-        log.append(
-            last.copyWith(
-                version = 5,
-                commandId = command,
-                requestId = command,
-                commandType = "example.order.PayOrder",
-                commitTime = last.commitTime + 1_000,
-                events = listOf(event),
-            ),
+        val written = last.copyWith(
+            version = 5,
+            commandId = command,
+            requestId = command,
+            commandType = "example.order.PayOrder",
+            commitTime = commitTime ?: (last.commitTime + 1_000),
+            events = listOf(event),
+            appendId = AppendIds.next(),
         )
+        runBlocking { log.append(written) }.assert().isInstanceOf(AppendOutcome.Committed::class.java)
+        return written
     }
 
     @Test
@@ -156,6 +163,25 @@ class SecondWindowTest {
         NineXMongoStore.insert(nineX, NineXMongoStore.received(v5, System.currentTimeMillis()))
         ok("import")
         versions(orderRef).assert().containsExactly(1, 2, 3, 4, 5, 6)
+        ok("compare")
+    }
+
+    /**
+     * The import reads V10's own commit back from its 9.x copy, and derives another append id for it than the one V10
+     * gave it: by its command it is the same commit, passed over and written once.
+     */
+    @Test
+    fun `cutting over again after a rollback by export passes over what V10 wrote itself`() {
+        firstWindow()
+        val paid = EventRecord("example.order.OrderPaid", 1, """{"amount":12.50,"paid":true}""")
+        val written = v10Writes("v10-pay", paid, commitTime = System.currentTimeMillis())
+        ok("export")
+        ok("import")
+        output.toString().assert().contains("were already in the log")
+        versions(orderRef).assert().containsExactly(1, 2, 3, 4, 5)
+        val held = runBlocking { log.read(orderRef, fromVersion = 5).toList() }.single()
+        held.commandId.assert().isEqualTo("v10-pay")
+        held.appendId.assert().isEqualTo(written.appendId)
         ok("compare")
     }
 

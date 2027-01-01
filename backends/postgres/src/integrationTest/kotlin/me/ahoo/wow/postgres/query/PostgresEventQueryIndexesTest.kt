@@ -99,6 +99,7 @@ class PostgresEventQueryIndexesTest {
             events = listOf(EventRecord("${type.context}.order.Created", 1, "{}")),
             scope = scope,
             access = access.takeUnless { n % UNSTAMPED == 0 },
+            appendId = "append-$n",
         )
     }
 

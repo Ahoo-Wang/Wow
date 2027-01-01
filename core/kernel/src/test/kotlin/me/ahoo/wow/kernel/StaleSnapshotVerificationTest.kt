@@ -117,6 +117,7 @@ class StaleSnapshotVerificationTest {
                 third.stream.scope,
                 firstEventTime = 1_000L,
                 lastEventTime = third.stream.commitTime,
+                appendId = third.stream.appendId,
                 operator = third.stream.operator,
                 firstOperator = alice,
             )
@@ -153,6 +154,7 @@ class StaleSnapshotVerificationTest {
                     third.stream.scope,
                     firstEventTime = 1_000L,
                     lastEventTime = third.stream.commitTime,
+                    appendId = third.stream.appendId,
                     operator = third.stream.operator,
                     firstOperator = alice,
                 ),
@@ -211,6 +213,7 @@ class StaleSnapshotVerificationTest {
             owned,
             firstEventTime = 1_000L,
             lastEventTime = 2_000L,
+            appendId = "append-2",
             operator = alice,
             firstOperator = alice,
         )
@@ -362,6 +365,7 @@ class StaleSnapshotVerificationTest {
             third.stream.scope,
             firstEventTime = 1_000L,
             lastEventTime = third.stream.commitTime,
+            appendId = third.stream.appendId,
             operator = third.stream.operator,
             firstOperator = alice,
         )
@@ -385,7 +389,7 @@ class StaleSnapshotVerificationTest {
     }
 
     @Test
-    fun `snapshotMatches checks ref, version, commitTime, scope, and operator`(): Unit = runTest {
+    fun `snapshotMatches checks the ref, the version and the append alone`(): Unit = runTest {
         val restored = restoredBehind(stale = false)
         val third = send(restored.kernel, AddItem("plum", 5), operator = alice) as CommandOutcome.Committed
         val stream = third.stream
@@ -397,6 +401,7 @@ class StaleSnapshotVerificationTest {
             stream.scope,
             firstEventTime = 1_000L,
             lastEventTime = stream.commitTime,
+            appendId = stream.appendId,
             operator = stream.operator,
             firstOperator = alice,
         )
@@ -404,10 +409,12 @@ class StaleSnapshotVerificationTest {
         restored.kernel.snapshotMatches(matching.copyWith(ref = cartModel.type.ref("tenant", "other")), stream)
             .assert().isFalse()
         restored.kernel.snapshotMatches(matching.copyWith(version = 2), stream).assert().isFalse()
+        restored.kernel.snapshotMatches(matching.copyWith(appendId = "append-lost"), stream).assert().isFalse()
+        // What two histories may share, or a store may give back in another form, says nothing either way.
         restored.kernel.snapshotMatches(matching.copyWith(lastEventTime = stream.commitTime + 1), stream)
-            .assert().isFalse()
-        restored.kernel.snapshotMatches(matching.copyWith(scope = Scope("bob", null)), stream).assert().isFalse()
-        restored.kernel.snapshotMatches(matching.copyWith(operator = bob), stream).assert().isFalse()
+            .assert().isTrue()
+        restored.kernel.snapshotMatches(matching.copyWith(scope = Scope("bob", null)), stream).assert().isTrue()
+        restored.kernel.snapshotMatches(matching.copyWith(operator = bob), stream).assert().isTrue()
 
         // Kernel.fromSnapshot verifies & evolves an already-decoded snapshot and rejects invalid ref/until.
         val decoded = restored.kernel.snapshotState(cartModel, matching)!!

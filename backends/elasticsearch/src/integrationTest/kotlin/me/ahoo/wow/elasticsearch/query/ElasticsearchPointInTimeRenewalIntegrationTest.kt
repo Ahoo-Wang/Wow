@@ -102,6 +102,7 @@ class ElasticsearchPointInTimeRenewalIntegrationTest {
                     schemaFingerprint = "v1",
                     firstEventTime = 1_000L + index,
                     lastEventTime = 1_000L + index,
+                    appendId = "append-1",
                 ),
             )
         }

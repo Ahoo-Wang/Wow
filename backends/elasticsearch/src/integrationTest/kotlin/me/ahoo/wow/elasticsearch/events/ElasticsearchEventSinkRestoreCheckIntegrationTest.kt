@@ -48,6 +48,7 @@ class ElasticsearchEventSinkRestoreCheckIntegrationTest {
                 StateEventPayload.of("shop.order.Placed", 1, WowJson.mapper.readTree("""{"n":$version}""")),
             ),
             scope = Scope.NONE,
+            appendId = "append-$commandId",
         )
 
     private fun checkpoints(

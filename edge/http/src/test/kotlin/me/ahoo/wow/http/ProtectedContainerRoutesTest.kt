@@ -91,6 +91,7 @@ class ProtectedContainerRoutesTest {
                 deleted = false,
                 firstEventTime = 1000L,
                 lastEventTime = 1001L,
+                appendId = "append-1",
             ),
         )
     }
@@ -141,6 +142,7 @@ class ProtectedContainerRoutesTest {
                     Scope("alice"),
                     1L,
                     2L,
+                    appendId = "append-1",
                     access = emptyMap(),
                     leftOut = emptySet(),
                 ),

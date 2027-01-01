@@ -208,6 +208,7 @@ class ElasticsearchStoredFieldNamesTest {
                 operator = operator,
                 firstOperator = firstOperator,
                 schedules = mapOf("remind" to ScheduleRule.At.of(3_000L)),
+                appendId = "append-1",
             ),
         ).written.assert().isTrue()
         snapshots.markStale(ref).assert().isTrue()
@@ -229,6 +230,7 @@ class ElasticsearchStoredFieldNamesTest {
                     operator = operator,
                     access = mapOf("region" to null, "customTag" to "vip"),
                     accessVersion = 1,
+                    appendId = "append-1",
                 ),
             ),
         )
@@ -248,6 +250,7 @@ class ElasticsearchStoredFieldNamesTest {
             "last_event_time",
             "operator",
             "first_operator",
+            "append_id",
             "schema_fingerprint",
             "state_revision",
             "claim_epoch",

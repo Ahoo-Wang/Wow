@@ -212,7 +212,8 @@ internal class PostgresSnapshotRebuilds(
         fun retractOf(table: String): String = """
             UPDATE $table SET version = ?, schema_fingerprint = ?, state = ?::jsonb, owner_id = ?, space_id = ?,
                 deleted = ?, first_event_time = ?, last_event_time = ?, access = ?::jsonb, operator = ?::jsonb,
-                first_operator = ?::jsonb, schedules = ?::jsonb, state_revision = ?, claim_epoch = ?, stale_version = ?
+                first_operator = ?::jsonb, schedules = ?::jsonb, state_revision = ?, claim_epoch = ?,
+                append_id = ?, stale_version = ?
             $TAGGED AND ? < version AND claim_epoch <= ?
         """.trimIndent()
 

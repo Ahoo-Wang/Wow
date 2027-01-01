@@ -141,6 +141,7 @@ class PostgresSnapshotRebuildsTest {
         lastEventTime = 1_000L + version,
         stateRevision = 3,
         epoch = epoch,
+        appendId = "append-$version",
     )
 
     private val ref = type.ref("t1", "a")
@@ -167,15 +168,48 @@ class PostgresSnapshotRebuildsTest {
         rebuilds.retract(ref, stale, snapshot("a", 5)).assert().isTrue()
         val update = sent.single()
         update.sql.assert().startsWith("UPDATE $table SET version = ?")
-        update.sql.count { it == '?' }.assert().isEqualTo(23)
-        update.parameters.keys.toList().assert().isEqualTo((1..23).toList())
+        update.sql.count { it == '?' }.assert().isEqualTo(24)
+        update.parameters.keys.toList().assert().isEqualTo((1..24).toList())
         update.parameters.values.take(3).assert().containsExactly(5, "fp-5", """{"v":5}""")
-        // The state revision, the claim epoch and the mark written; the key and the tag; the version and epoch guards.
+        // The state revision, the claim epoch, the append and the mark written; the key and the tag; the version and
+        // epoch guards.
         update.parameters.values.drop(12).assert()
-            .containsExactly(3, 2, 5, "t1", "a", 10, 2, "fp-10", 12, 5, 2)
+            .containsExactly(3, 2, "append-5", 5, "t1", "a", 10, 2, "fp-10", 12, 5, 2)
 
         changed = 0
         rebuilds.retract(ref, stale, snapshot("a", 5)).assert().isFalse()
+    }
+
+    /** Both take their parameters from one binding, by place: a column set out of its order would hold another's value. */
+    @Test
+    fun `a retract and a rewrite set each column to the field of its name`(): Unit = runBlocking {
+        val lower = snapshot("a", 5)
+        rebuilds.retract(ref, stale, lower).assert().isTrue()
+        val rewrite = Sent(PostgresSnapshotTables(type.context, type.name).rewrite)
+        PostgresSnapshotBindings.bindRewrite(statementOf(rewrite), lower, stale)
+        listOf(sent.single(), rewrite).forEach { update ->
+            val columns = SET_COLUMN.findAll(update.sql.substringBefore("WHERE")).map { it.groupValues[1] }.toList()
+            val written = columns.withIndex().associate { (place, column) -> column to update.parameters[place + 1] }
+            written.filterKeys { it != "stale_version" }.assert().describedAs(update.sql).isEqualTo(
+                mapOf(
+                    "version" to 5,
+                    "schema_fingerprint" to "fp-5",
+                    "state" to lower.state,
+                    "owner_id" to null,
+                    "space_id" to null,
+                    "deleted" to false,
+                    "first_event_time" to 1_000L,
+                    "last_event_time" to 1_005L,
+                    "access" to "{}",
+                    "operator" to null,
+                    "first_operator" to null,
+                    "schedules" to null,
+                    "state_revision" to 3,
+                    "claim_epoch" to 2,
+                    "append_id" to "append-5",
+                ),
+            )
+        }
     }
 
     @Test
@@ -275,5 +309,8 @@ class PostgresSnapshotRebuildsTest {
     private companion object {
         /** Above 2^53: a time read as a double would not tell it from the next. */
         const val CUTOFF = 9_007_199_254_740_992L
+
+        /** A column an update sets to a parameter of its own. */
+        val SET_COLUMN = Regex("(\\w+) = \\?")
     }
 }

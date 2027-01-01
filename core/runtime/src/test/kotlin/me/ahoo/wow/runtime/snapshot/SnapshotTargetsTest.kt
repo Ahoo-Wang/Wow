@@ -51,6 +51,7 @@ class SnapshotTargetsTest {
         state = "{}",
         firstEventTime = 0,
         lastEventTime = 0,
+        appendId = "append-$version",
     )
 
     @Test
@@ -171,6 +172,7 @@ class SnapshotTargetsTest {
         commitTime = 0,
         events = listOf(EventRecord("$type.Done", 1, "{}")),
         scope = Scope.NONE,
+        appendId = "append-1",
     )
 
     private class FakeStore(name: String, override val location: Any) : Store(StoreConfig(name, "fake")) {

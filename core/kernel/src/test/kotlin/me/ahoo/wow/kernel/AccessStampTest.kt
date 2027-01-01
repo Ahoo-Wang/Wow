@@ -139,5 +139,6 @@ class AccessStampTest {
         events = listOf(EventRecord("store.shelf.Stocked", 1, "{}")),
         scope = Scope("alice"),
         access = access,
+        appendId = "append-1",
     )
 }

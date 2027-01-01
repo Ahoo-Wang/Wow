@@ -204,5 +204,6 @@ class PostgresLogUniqueKeyClassificationTest {
         commitTime = version.toLong(),
         events = listOf(EventRecord("$context.order.Acted", 1, "{}")),
         scope = Scope.NONE,
+        appendId = "append-$requestId",
     )
 }

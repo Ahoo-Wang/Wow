@@ -70,6 +70,7 @@ class LogGroupRouterTest {
             commitTime = commitTime,
             events = listOf(EventRecord("${ref.type}.Acted", 1, "{}")),
             scope = Scope.NONE,
+            appendId = "append-$resolvedRequestId",
         )
     }
 
@@ -135,6 +136,19 @@ class LogGroupRouterTest {
         router.appendAll(listOf(Append.of(stream(orders.ref("t", "o-2"))))).single().assert()
             .isInstanceOf(AppendOutcome.Committed::class.java)
         grouped.read(invoices.ref("t", "i-2")).toList().assert().hasSize(1)
+    }
+
+    @Test
+    fun `a stream that names no append in one group leaves nothing of the call in another's log`(): Unit = runBlocking {
+        val order = stream(orders.ref("t", "o-1"))
+        listOf("", "   ").forEach { blank ->
+            val invoice = stream(invoices.ref("t", "i-1")).copyWith(appendId = blank)
+            assertThrows<IllegalArgumentException> { router.appendAll(listOf(order, invoice).map { Append.of(it) }) }
+                .message.assert().contains("${invoice.ref}@1", "appendId")
+            default.read(order.ref).toList().assert().isEmpty()
+            grouped.read(invoice.ref).toList().assert().isEmpty()
+        }
+        router.appendAll(listOf(Append.of(order))).single().assert().isInstanceOf(AppendOutcome.Committed::class.java)
     }
 
     @Test

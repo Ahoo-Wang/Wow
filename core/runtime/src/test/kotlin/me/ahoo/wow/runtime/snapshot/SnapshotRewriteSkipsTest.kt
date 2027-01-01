@@ -151,7 +151,7 @@ class SnapshotRewriteSkipsTest {
         .map { (id, amount) ->
             val ref = type.ref("tenant", id)
             kernel.execute(model(1), Command("c-$id", "r-$id", ref, Add(amount)))
-            store.save(codec.snapshotOf(model(1), ref, Counter(), 1, Scope.NONE, 0, 0))
+            store.save(codec.snapshotOf(model(1), ref, Counter(), 1, Scope.NONE, 0, 0, appendId = "append-1"))
             ref
         }
 
@@ -382,6 +382,7 @@ class SnapshotRewriteSkipsTest {
             ),
         ),
         scope = Scope.NONE,
+        appendId = "append-rebuild",
     )
 
     @Test
@@ -394,7 +395,7 @@ class SnapshotRewriteSkipsTest {
             placements = mapOf(type to SnapshotPlacement(store = "main", copy = "search")),
         )
         val (_, b, _) = stored(mainStore)
-        searchStore.save(codec.snapshotOf(model(1), b, Counter(), 1, Scope.NONE, 0, 0))
+        searchStore.save(codec.snapshotOf(model(1), b, Counter(), 1, Scope.NONE, 0, 0, appendId = "append-1"))
         val skipsByStore = mapOf(
             "main" to skipsOf(Work.SNAPSHOT_REWRITE, MaintenanceSkips.snapshotRewriteOf("main", "main")),
             "search" to skipsOf(Work.SNAPSHOT_REWRITE, MaintenanceSkips.snapshotRewriteOf("search", "main")),

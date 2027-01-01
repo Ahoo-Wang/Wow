@@ -66,6 +66,7 @@ class SharedSagaTakeoverTest {
                     commitTime = 1_000L + idx,
                     events = listOf(EventRecord("sales.order.OrderPlaced", 1, "{}")),
                     scope = Scope.NONE,
+                    appendId = "append-$idx",
                 ),
             )
             ref

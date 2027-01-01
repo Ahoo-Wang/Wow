@@ -33,6 +33,7 @@ class RecentRequestsTest {
         0L,
         listOf(EventRecord.of("example.cart.ItemAdded", 1, "{}")),
         Scope.NONE,
+        appendId = "append-$version",
     )
 
     private fun key(version: Int) = CommittedRequest.of(stream(version))

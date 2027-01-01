@@ -136,6 +136,7 @@ class SnapshotRetractRebuildTest {
             last.stream.scope,
             last.first!!.eventTime,
             last.stream.commitTime,
+            appendId = last.stream.appendId,
         )
         return ref to snapshot
     }
@@ -274,6 +275,7 @@ class SnapshotRetractRebuildTest {
             epoch = 1,
             lastEventTime = divV1.lastEventTime + 999L,
             state = """{"total":99,"dept":"sales"}""",
+            appendId = "lost-history-append",
         )
         store.save(badDiv).written.assert().isTrue()
         store.save(goodV1.copyWith(epoch = 1)).written.assert().isTrue()

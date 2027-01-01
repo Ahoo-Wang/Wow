@@ -157,7 +157,18 @@ class SnapshotFinalMarkTest {
     private suspend fun stored(store: SnapshotStore, id: String, amount: Int, revision: Int, epoch: Int = 0): AggregateRef {
         val ref = type.ref("tenant", id)
         kernel.execute(model(1), Command("c-$id", "r-$id", ref, Add(amount)))
-        store.save(codec.snapshotOf(model(revision), ref, Counter(), 1, Scope.NONE, 0, 0).copyWith(epoch = epoch))
+        store.save(
+            codec.snapshotOf(
+                model(revision),
+                ref,
+                Counter(),
+                1,
+                Scope.NONE,
+                0,
+                0,
+                appendId = "append-1",
+            ).copyWith(epoch = epoch),
+        )
         return ref
     }
 

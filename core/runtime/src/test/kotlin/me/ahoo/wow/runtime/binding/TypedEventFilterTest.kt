@@ -71,6 +71,7 @@ class TypedEventFilterTest {
         commitTime = 1L,
         events = events.map { (name, revision) -> EventRecord(name, revision, "{}") },
         scope = Scope.NONE,
+        appendId = "append-1",
     )
 
     @Test

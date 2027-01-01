@@ -313,6 +313,7 @@ public abstract class me/ahoo/wow/tck/log/EventLogReadCases : me/ahoo/wow/tck/lo
 
 public abstract class me/ahoo/wow/tck/log/EventLogRecordCases : me/ahoo/wow/tck/log/EventLogFixtures {
 	public final fun a bare stream reads back the same from the tail and by version ()V
+	public final fun a group with a stream that names no append is refused before anything of it is written ()V
 	public final fun a payload with a NUL character reads back as appended, or is rejected, never unknown ()V
 	public final fun a stream of another bounded context is refused before anything of it is written ()V
 	public final fun a stream reads back exactly as appended ()V
@@ -322,6 +323,7 @@ public abstract class me/ahoo/wow/tck/log/EventLogRecordCases : me/ahoo/wow/tck/
 	public final fun payload numbers read back exactly as appended ()V
 	public final fun scope, causation, headers and operator read back as appended, absent ones too ()V
 	public final fun the access attributes read back as appended, none and not stamped told apart ()V
+	public final fun the append that wrote a commit is given back by every read ()V
 	public final fun the keys a commit reserved and released are given back by every read, with no transport ()V
 	public final fun the lookup by aggregate type returns facts only, as appended ()V
 	public final fun the schedule system events read back as appended, alone or with the events ()V
@@ -490,6 +492,7 @@ public abstract class me/ahoo/wow/tck/snapshot/SnapshotTableCases : me/ahoo/wow/
 	public final fun concurrent first replaces leave one record, which every reader sees ()V
 	public final fun retract lowers version and keeps row stale at that version only when stale tag matches ()V
 	public final fun retract with null snapshot deletes row only when stale tag matches ()V
+	public final fun the append a snapshot names is given back by every read, whatever wrote it ()V
 	public final fun two nodes that find a table removed at once should both serve it no more, a node after them writing nothing ()V
 	public final fun two renewals at once should reset the record once, the later replace refused ()V
 }

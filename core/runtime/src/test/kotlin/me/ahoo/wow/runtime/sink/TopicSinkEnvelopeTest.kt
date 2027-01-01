@@ -79,6 +79,7 @@ class TopicSinkEnvelopeTest {
         events = events,
         state = state,
         access = access,
+        appendId = "append-3",
     )
 
     @Test

@@ -73,6 +73,7 @@ class IncompleteSnapshotMetricsTest {
             replayed.state.scope,
             replayed.first.commitTime,
             replayed.last.commitTime,
+            appendId = replayed.last.appendId,
             replayed.state.deleted,
             replayed.last.operator,
             replayed.first.operator,

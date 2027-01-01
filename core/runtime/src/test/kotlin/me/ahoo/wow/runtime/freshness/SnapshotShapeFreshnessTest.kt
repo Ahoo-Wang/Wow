@@ -625,6 +625,7 @@ class SnapshotShapeFreshnessTest {
         lastEventTime = 1_000L,
         stateRevision = 1,
         epoch = 1,
+        appendId = "append-${ref.id}",
     )
 
     private suspend fun advanceCheckpoint(
@@ -660,6 +661,7 @@ class SnapshotShapeFreshnessTest {
                         body = """{"title":"$title"}""",
                     ),
                 ),
+                appendId = "append-${ref.id}",
             ),
         )
         check(outcome is me.ahoo.wow.spi.log.AppendOutcome.Committed)

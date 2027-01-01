@@ -233,6 +233,7 @@ fun recordOf(
         },
         deleted = state == null,
         headers = headers,
+        appendId = "append-$version",
     )
 
 /** The state masks of a node whose types mask nothing, as a test context without the query side declares them. */

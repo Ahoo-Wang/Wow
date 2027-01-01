@@ -64,6 +64,7 @@ class ElasticsearchSnapshotPendingTest {
             lastEventTime = 1,
             stateRevision = revision,
             epoch = epoch,
+            appendId = "append-$version",
         )
 
     @Test

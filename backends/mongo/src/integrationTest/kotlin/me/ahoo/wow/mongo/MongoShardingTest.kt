@@ -395,6 +395,7 @@ class MongoShardingTest {
         commitTime = 1L,
         events = listOf(EventRecord("${type.context}.order.Created", 1, "{}")),
         scope = Scope.NONE,
+        appendId = "append-$id",
     )
 
     private fun timer(owner: AggregateRef) = Timer(
@@ -417,6 +418,7 @@ class MongoShardingTest {
         state = "{}",
         firstEventTime = 1L,
         lastEventTime = 1L,
+        appendId = "append-$version",
     )
 
     /** One aggregate id per partition of [type], probing lazily until all [PARTITIONS] are covered. */

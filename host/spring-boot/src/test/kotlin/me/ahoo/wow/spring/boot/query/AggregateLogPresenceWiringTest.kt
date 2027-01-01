@@ -223,5 +223,6 @@ class AggregateLogPresenceWiringTest {
         commitTime = 1_760_000_000_000L,
         scope = Scope.NONE,
         events = listOf(EventRecord.of(eventName, 1, body)),
+        appendId = "append-$commandId",
     )
 }

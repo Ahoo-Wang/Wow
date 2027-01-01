@@ -267,9 +267,10 @@ class EventCodec(val mapper: JsonMapper = DEFAULT_MAPPER) {
     /**
      * The snapshot of [state], which folds [ref]'s event streams up to [version], none of their fields left out;
      * [scope] is the aggregate's, the scope of the last of them, and [firstEventTime] and [lastEventTime] are the
-     * commit times of the first and the last. [deleted] and [schedules] are the aggregate's after them, evolved by the lifecycle
-     * and schedule events; a state the kernel loaded holds them ([CachedState]). [operator] and [firstOperator] are the
-     * operators of the last and the first of them.
+     * commit times of the first and the last. [appendId] is that of the last, by which the snapshot is told from one of
+     * a history the log lost ([SnapshotRecord.appendId]). [deleted] and [schedules] are the aggregate's after them,
+     * evolved by the lifecycle and schedule events; a state the kernel loaded holds them ([CachedState]). [operator]
+     * and [firstOperator] are the operators of the last and the first of them.
      */
     fun <S : Any> snapshotOf(
         model: AggregateModel<S>,
@@ -279,6 +280,7 @@ class EventCodec(val mapper: JsonMapper = DEFAULT_MAPPER) {
         scope: Scope,
         firstEventTime: Long,
         lastEventTime: Long,
+        appendId: String,
         deleted: Boolean = false,
         operator: Operator? = null,
         firstOperator: Operator? = null,
@@ -292,6 +294,7 @@ class EventCodec(val mapper: JsonMapper = DEFAULT_MAPPER) {
         scope,
         firstEventTime,
         lastEventTime,
+        appendId,
         deleted,
         operator,
         firstOperator,
@@ -315,6 +318,7 @@ class EventCodec(val mapper: JsonMapper = DEFAULT_MAPPER) {
         scope: Scope,
         firstEventTime: Long,
         lastEventTime: Long,
+        appendId: String,
         deleted: Boolean = false,
         operator: Operator? = null,
         firstOperator: Operator? = null,
@@ -339,6 +343,7 @@ class EventCodec(val mapper: JsonMapper = DEFAULT_MAPPER) {
             schedules = schedules,
             access = access,
             epoch = epoch,
+            appendId = appendId,
         )
     }
 

@@ -37,6 +37,7 @@ class EventStreamRecordTest {
         listOf(EventRecord.of("ctx.agg.Acted", 1, "{}")),
         Scope.NONE,
         access = access,
+        appendId = "append-1",
     )
 
     @Test
@@ -50,7 +51,8 @@ class EventStreamRecordTest {
             "ctx.agg.Act",
             0L,
             listOf(event),
-            Scope.NONE
+            Scope.NONE,
+            appendId = "append-1",
         )
 
         listOf(event.toString(), stream.toString()).forEach {

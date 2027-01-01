@@ -98,6 +98,7 @@ class MongoPrimaryReadPreferenceTest {
         commitTime = 1L,
         events = listOf(EventRecord("$context.Created", 1, """{"total":$total}""")),
         scope = Scope.NONE,
+        appendId = "append-1",
     )
 
     private fun sampleSnapshot(ref: AggregateRef, total: Int) = SnapshotRecord.of(
@@ -107,6 +108,7 @@ class MongoPrimaryReadPreferenceTest {
         state = """{"total":$total}""",
         firstEventTime = 1L,
         lastEventTime = 1L,
+        appendId = "append-1",
     )
 
     @Test

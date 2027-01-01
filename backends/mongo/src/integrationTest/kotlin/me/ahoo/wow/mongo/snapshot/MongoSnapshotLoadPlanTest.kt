@@ -135,6 +135,7 @@ class MongoSnapshotLoadPlanTest {
         state = """{"total":42}""",
         firstEventTime = 100L,
         lastEventTime = 300L,
+        appendId = "append-3",
     )
 
     private fun assertReplicaSetFastPath(

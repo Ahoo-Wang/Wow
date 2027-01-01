@@ -69,6 +69,7 @@ class MongoAccessNullMarkerTest {
         firstEventTime = 0,
         lastEventTime = version.toLong(),
         access = access,
+        appendId = "append-$version",
     )
 
     private fun marker(collection: MongoCollection<Document>, id: String): List<String>? =

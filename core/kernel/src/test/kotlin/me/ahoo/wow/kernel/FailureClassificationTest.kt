@@ -335,6 +335,7 @@ class FailureClassificationTest {
                 commitTime = 1L,
                 events = listOf(record),
                 scope = Scope.NONE,
+                appendId = "append-$id",
             ),
         )
         return checkNotNull(runCatching { Kernel(log, codec = codec).stateAt(model, ref, 1) }.exceptionOrNull())

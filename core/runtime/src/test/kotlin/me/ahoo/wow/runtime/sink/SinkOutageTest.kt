@@ -419,7 +419,7 @@ class SinkOutageTest {
                         throw CancellationException("spurious client cancel")
                     }
                     if (partition == 1) {
-                        return CommitMark(ORDER.ref(TENANT, "missing"), 1, 1L, "cmd-1", LogPosition(1, 1))
+                        return CommitMark(ORDER.ref(TENANT, "missing"), 1, "append-1", LogPosition(1, 1), "cmd-1")
                     }
                     return null
                 }
@@ -449,7 +449,7 @@ class SinkOutageTest {
                 throw StorageUnavailableException("log down")
         }
         val destination = ProbedDestination().apply {
-            marks[0] = CommitMark(ORDER.ref(TENANT, "o-1"), 1, 1L, "cmd-1", LogPosition(0, 1))
+            marks[0] = CommitMark(ORDER.ref(TENANT, "o-1"), 1, "append-1", LogPosition(0, 1), "cmd-1")
         }
         val history = SinkHistory(SINK, destination, failingLog)
         LoggedEvents.of<SinkSubscription>().use { sinkLogs ->

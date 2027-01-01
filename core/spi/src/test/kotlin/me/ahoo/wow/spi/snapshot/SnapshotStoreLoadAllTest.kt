@@ -31,7 +31,7 @@ class SnapshotStoreLoadAllTest {
         override suspend fun save(snapshot: SnapshotRecord): SnapshotSaveOutcome = SnapshotSaveOutcome.Written
 
         override suspend fun load(ref: AggregateRef): SnapshotRecord? = ref.takeIf { it in held }
-            ?.let { SnapshotRecord(it, 1, "f", "{}", firstEventTime = 0, lastEventTime = 0) }
+            ?.let { SnapshotRecord(it, 1, "f", "{}", firstEventTime = 0, lastEventTime = 0, appendId = "append-1") }
             .also { asked += ref }
     }
 

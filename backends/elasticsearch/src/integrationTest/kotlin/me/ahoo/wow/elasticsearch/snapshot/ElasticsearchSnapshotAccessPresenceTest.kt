@@ -42,6 +42,7 @@ class ElasticsearchSnapshotAccessPresenceTest {
         firstEventTime = 0,
         lastEventTime = version.toLong(),
         access = access,
+        appendId = "append-$version",
     )
 
     /** The attributes the document holds as present, or under [field] as declared. */

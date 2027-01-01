@@ -111,6 +111,7 @@ abstract class ReservationHoldsSpec {
             events = listOf(EventRecord("$context.user.Acted", 1, "{}")),
             scope = Scope.NONE,
             keyChanges = KeyChanges.of(reserved, released, hold.id.takeIf { reserved.isNotEmpty() }),
+            appendId = "append-${hold.requestId}",
         ),
     )
 

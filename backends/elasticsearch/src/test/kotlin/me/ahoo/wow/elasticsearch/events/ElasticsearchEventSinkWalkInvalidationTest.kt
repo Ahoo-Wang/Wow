@@ -54,6 +54,7 @@ class ElasticsearchEventSinkWalkInvalidationTest {
         access = access(department),
         accessVersion = version,
         accessEpoch = epoch,
+        appendId = "append-$version",
     )
 
     /** Another node's walk stamped the stream at [version] with [department] and [epoch]. */

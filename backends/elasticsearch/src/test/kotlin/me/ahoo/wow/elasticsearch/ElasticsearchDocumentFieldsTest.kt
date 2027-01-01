@@ -43,6 +43,7 @@ class ElasticsearchDocumentFieldsTest {
         access = mapOf("region" to "eu"),
         accessVersion = accessVersion,
         accessEpoch = accessEpoch,
+        appendId = "append-3",
     )
 
     @Test
@@ -71,25 +72,20 @@ class ElasticsearchDocumentFieldsTest {
     fun `snapshot documents store snake_case fields and translate back to camelCase query records`() {
         val type = AggregateType("shop", "order")
         val snapshot = SnapshotRecord.of(
-            ref = type.ref("tenant", "o-1"),
-            version = 3,
-            schemaFingerprint = "fp",
-            state = """{"title":"Book"}""",
-            scope = Scope("owner-1", "space-1"),
+            type.ref("tenant", "o-1"), 3, "fp", """{"title":"Book"}""", Scope("owner-1", "space-1"),
+            firstEventTime = 10L, lastEventTime = 20L,
             access = mapOf("region" to null, "tier" to "gold"),
-            firstEventTime = 10L,
-            lastEventTime = 20L,
             operator = Operator.of("u-2", "t-2", actedElsewhere = true),
             firstOperator = Operator.of("u-1", "t-1", actedElsewhere = false),
             schedules = mapOf("remind" to ScheduleRule.At.of(30L)),
-            stateRevision = 2,
-            epoch = 5,
+            stateRevision = 2, epoch = 5, appendId = "append-3",
         )
         val doc = ElasticsearchSnapshotDocuments.document(snapshot, staleVersion = 4)
         doc.path("tenant_id").asString().assert().isEqualTo("tenant")
         doc.path("aggregate_id").asString().assert().isEqualTo("o-1")
         doc.path("first_event_time").longValue().assert().isEqualTo(10L)
         doc.path("last_event_time").longValue().assert().isEqualTo(20L)
+        doc.path("append_id").asString().assert().isEqualTo("append-3")
         doc.path("schema_fingerprint").asString().assert().isEqualTo("fp")
         doc.path("state_revision").intValue().assert().isEqualTo(2)
         doc.path("claim_epoch").intValue().assert().isEqualTo(5)
@@ -148,6 +144,7 @@ class ElasticsearchDocumentFieldsTest {
                 access = mapOf("region" to "eu"),
                 accessVersion = 2,
                 accessEpoch = 4,
+                appendId = "append-3",
             ),
         )
         eventDoc.path("command_id").asString().assert().isEqualTo("c-1")

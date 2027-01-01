@@ -47,12 +47,20 @@ interface MarkingSink : Sink {
     suspend fun markIn(partition: Int): CommitMark?
 }
 
-/** The commit a [MarkingSink]'s destination names: the stream of [ref] at [version], at [position] in the log. */
+/**
+ * The commit a [MarkingSink]'s destination names: the stream of [ref] at [version], written by the append [appendId]
+ * ([me.ahoo.wow.spi.log.EventStreamRecord.appendId]) at [position] in the log. The log holds the commit when its stream
+ * at that version names the same append; [commandId] is what an operator is told of one it does not hold.
+ */
 @InternalWowApi
 data class CommitMark(
     val ref: AggregateRef,
     val version: Int,
-    val commitTime: Long,
-    val commandId: String,
+    val appendId: String,
     val position: LogPosition,
-)
+    val commandId: String,
+) {
+    init {
+        require(appendId.isNotBlank()) { "A commit mark names its append: its appendId is blank." }
+    }
+}

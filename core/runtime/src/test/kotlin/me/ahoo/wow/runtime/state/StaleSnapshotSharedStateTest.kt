@@ -94,6 +94,7 @@ class StaleSnapshotSharedStateTest {
                     events = listOf(codec.encode(bagModel, Packed(listOf(item)))),
                     scope = scope,
                     operator = Operator.of("op-$version", "t"),
+                    appendId = "append-$version",
                 ),
             )
         }
@@ -108,6 +109,7 @@ class StaleSnapshotSharedStateTest {
         scope,
         firstEventTime = 500L,
         lastEventTime = 9_000L,
+        appendId = "append-lost",
         operator = Operator.of("op-3", "t"),
         firstOperator = Operator.of("lost-creator", "t"),
     )
@@ -120,6 +122,7 @@ class StaleSnapshotSharedStateTest {
         scope,
         firstEventTime = 1_000L,
         lastEventTime = 3_000L,
+        appendId = "append-3",
         operator = Operator.of("op-3", "t"),
         firstOperator = Operator.of("op-1", "t"),
     )
@@ -323,6 +326,7 @@ class StaleSnapshotSharedStateTest {
                         events = listOf(codec.encode(bagModel, Packed(listOf("i-$version")))),
                         scope = scope,
                         operator = Operator.of("op-$version", "t"),
+                        appendId = "append-$version",
                     ),
                 )
             }
@@ -345,6 +349,7 @@ class StaleSnapshotSharedStateTest {
                 scope,
                 firstEventTime = 500L,
                 lastEventTime = 99_000L,
+                appendId = "append-lost",
                 operator = Operator.of("op-7", "t"),
             )
             val snapshots = InMemorySnapshotStore().apply { save(staleAtSeven) }
@@ -373,6 +378,7 @@ class StaleSnapshotSharedStateTest {
                     events = listOf(codec.encode(bagModel, Packed(listOf("i-$version")))),
                     scope = scope,
                     operator = Operator.of("op-$version", "t"),
+                    appendId = "append-$version",
                 ),
             )
         }
@@ -384,6 +390,7 @@ class StaleSnapshotSharedStateTest {
             scope,
             firstEventTime = 500L,
             lastEventTime = 999_999L,
+            appendId = "append-lost",
             operator = Operator.of("op-${total - 1}", "t"),
         )
         val snapshots = InMemorySnapshotStore().apply { save(staleNearHead) }

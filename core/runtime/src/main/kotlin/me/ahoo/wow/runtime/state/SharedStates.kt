@@ -44,8 +44,8 @@ import kotlin.time.TimeSource
  * - **Expecting**: the log hands a commit to this node's subscriptions as it commits,
  *   before the executor can record it. So the executor first [expect]s the state of the stream it is about to
  *   append, a pending view of the aggregate, and [recordCommitted] then makes it a view; a reader handed the commit meanwhile
- *   gets the pending view ([get] by stream) only for that very append, the same command, request and commit time at
- *   the same version: the entry it holds proves that append committed. The lane [forget]s it whatever the outcome, so
+ *   gets the pending view ([get] by stream) only for that very append, which the stream's `appendId` alone decides:
+ *   the entry it holds proves that append committed. The lane [forget]s it whatever the outcome, so
  *   an append that did not commit (or whose outcome is unknown) leaves nothing behind. An aggregate has a pending
  *   view for each stream its lane is appending: one, or the streams of a batch.
  * - **Reading**: a view is used only for the exact version it was taken at ([get]), never taken away: every reader

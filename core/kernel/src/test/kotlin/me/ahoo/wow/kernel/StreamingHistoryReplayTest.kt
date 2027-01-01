@@ -154,16 +154,7 @@ class StreamingHistoryReplayTest {
             val atEvolve = ArrayList<Int>()
             val snapshots = InMemorySnapshotStore()
             snapshots.save(
-                SnapshotRecord.of(
-                    ref = ref,
-                    version = 5,
-                    state = "{}",
-                    stateRevision = 99,
-                    schemaFingerprint = "stale",
-                    scope = Scope.NONE,
-                    firstEventTime = 0,
-                    lastEventTime = 0,
-                ),
+                SnapshotRecord.of(ref, 5, "stale", "{}", Scope.NONE, firstEventTime = 0, lastEventTime = 0, stateRevision = 99, appendId = "append-5"),
             )
             val kernel = Kernel(log = countingLog(backing, emitted), snapshots = snapshots)
             val outcome = kernel.execute(
@@ -238,6 +229,7 @@ class StreamingHistoryReplayTest {
             own.scope,
             firstEventTime = own.commitTime,
             lastEventTime = own.commitTime,
+            appendId = own.appendId,
             operator = own.operator,
         )
         return InMemorySnapshotStore().apply { save(snapshot) }

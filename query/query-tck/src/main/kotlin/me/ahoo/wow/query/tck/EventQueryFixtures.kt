@@ -227,6 +227,7 @@ abstract class EventQueryFixtures internal constructor() {
         scope = scope,
         operator = operator,
         access = access,
+        appendId = "append-$id-request-$version",
     )
 
     /** An event of this test's [type] named [name] (prefixed as the log stores it). */

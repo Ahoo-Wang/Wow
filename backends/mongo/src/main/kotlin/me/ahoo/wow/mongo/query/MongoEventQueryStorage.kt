@@ -26,6 +26,7 @@ import me.ahoo.wow.mongo.MongoDatabases
 import me.ahoo.wow.mongo.MongoNames
 import me.ahoo.wow.mongo.MongoOperators
 import me.ahoo.wow.mongo.log.MongoEventLog
+import me.ahoo.wow.mongo.log.MongoLogDocuments
 import me.ahoo.wow.mongo.log.committed
 import me.ahoo.wow.query.backend.CachedQueryBindings
 import me.ahoo.wow.query.backend.QueryBackendBinding
@@ -107,8 +108,8 @@ class MongoEventQueryStorage @JvmOverloads constructor(
  * A stream document `MongoEventLog` writes, as the `events` model reads it: each system field
  * of a stream a top-level field under its stored name ([PHYSICAL]), the operator the document `{id, tenant_id,
  * acted_elsewhere}` or absent, the access attributes the document `access` or absent when not stamped,
- * and the events the array `events`, each `{name, revision, body}`, as a record names them. The position, causation,
- * headers, key changes and transport are never part of a record.
+ * and the events the array `events`, each `{name, revision, body}`, as a record names them. The position, append id,
+ * causation, headers, key changes and transport are never part of a record.
  *
  * Its [tieBreakers] stay null, so a list or an offset page ends its sort with the admitted model's
  * ([me.ahoo.wow.query.admission.AdmittedQuery.tieBreakers]): `(aggregate_id, version)` under a pinned tenant,
@@ -147,12 +148,14 @@ internal object MongoEventDocuments : MongoQueryDocuments {
     private val nodes: JsonNodeFactory = JsonNodeFactory.instance
 
     /**
-     * The log's own fields of a stream: its position, causation, headers, the keys its commit reserved and released, the
-     * version and the tenant-scoped keys of its access attributes, and its transport bytes.
+     * The log's own fields of a stream: its position, the id of the append that wrote it, causation, headers, the keys
+     * its commit reserved and released, the version and the tenant-scoped keys of its access attributes, and its
+     * transport bytes.
      */
     override val unread: List<String> = listOf(
         MongoEventLog.PARTITION,
         MongoEventLog.SEQUENCE,
+        MongoLogDocuments.APPEND_ID,
         MongoEventLog.CAUSATION,
         MongoEventLog.HEADERS,
         MongoEventLog.KEY_CHANGES,

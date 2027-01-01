@@ -89,6 +89,7 @@ class PartialSnapshotAccessTest {
                 events = listOf(EventRecord(MOVED, 1, body)),
                 scope = scope,
                 access = access?.let { AccessValues.ofStream(it, scope) },
+                appendId = "append-$id",
             ),
         )
         return log.read(ref(id)).first()

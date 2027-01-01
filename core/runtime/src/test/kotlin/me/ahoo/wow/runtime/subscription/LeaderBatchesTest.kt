@@ -88,7 +88,15 @@ class LeaderBatchesTest {
         }
 
         fun snapshot(id: String) =
-            SnapshotRecord(type.ref("t", id), 1, "f", "{}", firstEventTime = 0, lastEventTime = 0)
+            SnapshotRecord(
+                type.ref("t", id),
+                1,
+                "f",
+                "{}",
+                firstEventTime = 0,
+                lastEventTime = 0,
+                appendId = "append-1",
+            )
     }
 
     /** A leader and a follower taken into one batch, held in the write; the follower then, or not, the leader cancelled. */

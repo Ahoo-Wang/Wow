@@ -43,7 +43,15 @@ class SnapshotStoreRouterLoadAllTest {
     private val other = Recording()
     private val router = SnapshotStoreRouter(own, mapOf(order to other))
 
-    private fun snapshot(ref: AggregateRef) = SnapshotRecord(ref, 1, "f", "{}", firstEventTime = 0, lastEventTime = 0)
+    private fun snapshot(ref: AggregateRef) = SnapshotRecord(
+        ref,
+        1,
+        "f",
+        "{}",
+        firstEventTime = 0,
+        lastEventTime = 0,
+        appendId = "append-1",
+    )
 
     @Test
     fun `each distinct ref should be loaded from its type's store, the answers merged`(): Unit = runBlocking {

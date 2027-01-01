@@ -133,6 +133,7 @@ class KernelStateReadsAccessTest {
             Scope("alice"),
             1L,
             1L,
+            appendId = "append-1",
             access = mapOf("department" to "legal"),
             leftOut = emptySet(),
         )
@@ -216,15 +217,16 @@ class KernelStateReadsAccessTest {
         runBlocking {
             val ref = notes.type.ref("t", "n-2")
             kernel.execute(notes, Command("c-n-2", "r-n-2", ref, Write("hello"), scope = Scope("alice")))
-            val committed = kernel.streamAt(ref, 1)!!.commitTime
+            val committed = kernel.streamAt(ref, 1)!!
             val snapshot = codec.snapshotOf(
                 notes,
                 ref,
                 """{"id":"n-2","text":"stored"}""",
                 1,
                 Scope("alice"),
-                committed,
-                committed,
+                committed.commitTime,
+                committed.commitTime,
+                appendId = committed.appendId,
                 access = emptyMap(),
                 leftOut = emptySet(),
             ).copyWith(stateRevision = 2, schemaFingerprint = "earlier")
@@ -240,8 +242,7 @@ class KernelStateReadsAccessTest {
         runBlocking {
             listOf("d-8", "d-9").forEach { id ->
                 val stored = stored(id, textOf(id, department = "boom"))
-                val committed = kernel.streamAt(stored.ref, 1)!!.commitTime
-                val snapshot = stored.copyWith(firstEventTime = committed, lastEventTime = committed)
+                val snapshot = stored.copyWith(appendId = kernel.streamAt(stored.ref, 1)!!.appendId)
                 snapshots.save(snapshot)
                 assertThrows<IllegalStateException> { reads.latest(snapshot.ref) }
                 // A snapshot at the version, which its stream proves: read as the latest is.
@@ -278,6 +279,7 @@ class KernelStateReadsAccessTest {
             Scope("alice"),
             1L,
             2L,
+            appendId = boom.appendId,
             access = mapOf("department" to "legal"),
             leftOut = emptySet(),
         )
@@ -306,6 +308,7 @@ class KernelStateReadsAccessTest {
                     Scope("alice"),
                     1L,
                     1L,
+                    appendId = "append-1",
                     access = emptyMap(),
                     leftOut = emptySet(),
                 ),

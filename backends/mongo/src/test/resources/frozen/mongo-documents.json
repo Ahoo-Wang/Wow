@@ -71,6 +71,7 @@
     "commit_time" : {
       "$numberLong" : "1760950800000"
     },
+    "append_id" : "append-2",
     "events" : [ {
       "name" : "shop.order.Paid",
       "revision" : {
@@ -248,6 +249,7 @@
         "last_event_time" : {
           "$numberLong" : "1760950800000"
         },
+        "append_id" : "append-4",
         "access" : {
           "region" : "eu",
           "missingAttr" : null

@@ -94,5 +94,6 @@ class MongoClosingClientTest {
         0L,
         listOf(EventRecord.of("$context.cart.Added", 1, "{}")),
         Scope.NONE,
+        appendId = "append-1",
     )
 }

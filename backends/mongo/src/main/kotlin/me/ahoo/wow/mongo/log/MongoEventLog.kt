@@ -39,6 +39,7 @@ import me.ahoo.wow.spi.access.AggregatePage
 import me.ahoo.wow.spi.access.ClaimedLog
 import me.ahoo.wow.spi.log.AggregateTail
 import me.ahoo.wow.spi.log.Append
+import me.ahoo.wow.spi.log.AppendIds
 import me.ahoo.wow.spi.log.AppendOutcome
 import me.ahoo.wow.spi.log.CreationClaim
 import me.ahoo.wow.spi.log.EventLog
@@ -305,6 +306,7 @@ class MongoEventLog(
      * other failure that surely wrote nothing ([MongoFailures.wroteNothing]), is [AppendOutcome.Unwritable].
      */
     override suspend fun append(stream: EventStreamRecord, transport: ByteArray?): AppendOutcome {
+        AppendIds.require(stream)
         val exact = withoutLease()
         return dispatcher.mongo {
             writable(listOf(Append.of(stream, transport))) {
@@ -355,18 +357,15 @@ class MongoEventLog(
      * on with the other types. A failure that surely wrote nothing leaves the streams it kept from the store
      * [AppendOutcome.Unwritable] with it, and the others their outcomes.
      *
-     * Per collection, a group the store refuses nothing of is one insert. With a refusal, the streams of the other
-     * aggregates that insert did not reach take at most two more (each aggregate's next stream unordered, then its
-     * later ones ordered), so at most three inserts of streams, and each refusal in a later ordered insert two more;
-     * the placeholders then take one write more.
+     * Per collection, a group the store refuses nothing of is one insert. With a refusal, the streams it did not reach
+     * take at most two more (each aggregate's next stream unordered, then its later ones ordered), so at most three
+     * inserts, and each refusal in a later ordered insert two more; the placeholders then take one write more.
      */
     override suspend fun appendAll(streams: List<Append>): List<AppendOutcome> {
         if (streams.size <= 1) {
             return streams.map { append(it.stream, it.transport) }
         }
-        require(streams.all { it.stream.ref.type.context == context }) {
-            "A group commit appends streams of $context."
-        }
+        require(streams.all { it.stream.ref.type.context == context }) { "A group commit appends streams of $context." }
         requireChains(streams)
         val exact = withoutLease()
         return dispatcher.mongo {

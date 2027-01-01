@@ -66,6 +66,7 @@ The event stream is the fact: the events one command produced, committed by one 
 | `commandId`, `requestId` | The command that produced it and its idempotency key. |
 | `commandType` | The type name of that command. A request id reused with another known command type, or on another aggregate, is refused (an unknown name on either side when the names differ during a rolling upgrade with `@Alias` answers `503 wow.command.unknown`); with the same type on the same aggregate, it is answered as a retry whatever its body (the body is not compared, and no digest of it is stored). |
 | `commitTime` | When it was committed. |
+| `appendId` | The append that wrote it: an id of its own for each decision, which a retry of that append keeps. `migrate-data` derives it from the 9.x stream, so an import run again gives the same one. It is for Wow's own checks: whether a commit is a node's own, and whether a snapshot or a sink's mark is of this log's history. A reader still deduplicates by `ref@version`. Never blank; no query shows it. |
 | `events` | Each event's `name`, `revision` and `body`, its data, in order. Schedules set or cancelled are among them, as the system events `wow.schedule.ScheduleSet` and `wow.schedule.ScheduleCancelled`; a `ScheduleSet` holds the scheduled command's body in `command`, a JSON object. |
 | `scope` | The aggregate's owner and space after this commit. |
 | `access` | The aggregate's access attributes, `owner` and `space` among them: those after this commit, then kept current as they change; null for a stream not stamped. |
@@ -109,7 +110,7 @@ Columns and constraints beyond the logical event stream:
 - **`operator_id`, `operator_tenant_id`, `operator_acted_elsewhere`**: the flattened `operator` columns.
 - **`access_as_of_epoch`**: the stored column name for `accessEpoch`.
 - **`events`, `headers`, `key_changes`, `transport`, `access`**: `events` and `access` are `jsonb`, `headers` and `key_changes` are JSON `text`, and `transport` is opaque UTF-8 JSON `bytea`.
-- **`...__shape` `CHECK` constraint**: enforces that every row is either a void (`partition = -1` with all seven required fact columns `NULL`) or a stream (`partition >= 0` with `aggregate_id`, `version`, `command_id`, `command_type`, `commit_time`, `events`, and `headers` non-null); optional columns (`owner_id`, `space_id`, `correlation_id`, `causation_id`, `key_changes`, `transport`, `operator_*`, `access`, `access_version`, and `access_as_of_epoch`) may be `NULL`.
+- **`...__shape` `CHECK` constraint**: enforces that every row is either a void (`partition = -1` with all eight required fact columns `NULL`) or a stream (`partition >= 0` with `aggregate_id`, `version`, `command_id`, `command_type`, `commit_time`, `events`, `headers`, and `append_id` non-null); optional columns (`owner_id`, `space_id`, `correlation_id`, `causation_id`, `key_changes`, `transport`, `operator_*`, `access`, `access_version`, and `access_as_of_epoch`) may be `NULL`.
 
 ### MongoDB {#stored-log-mongodb}
 
@@ -340,10 +341,11 @@ A snapshot is the latest state of one aggregate with its metadata, as the snapsh
 | `staleVersion` | Read-only mark set by the store when a save could not replace the row or left it incomplete; null when clean. A rebuild clears it when rewriting at or above that version. |
 | `scope`, `access`, `deleted` | The aggregate's owner and space, its declared access attributes and its deletion mark, as of the last commit. |
 | `firstEventTime`, `lastEventTime` | The commit times of its first and last commits. |
+| `appendId` | The `appendId` of its last commit. A snapshot whose own is not that of the log's commit at its version is of a history the log lost, and is not used; one without it is refused. For Wow's own checks: a reader still deduplicates by `ref@version`. |
 | `operator`, `firstOperator` | The operators of its last and first commits. |
 | `schedules` | The schedules it keeps, each rule by its key. |
 
-The `snapshot` query model reads them as its system fields, flattened: `tenantId`, `aggregateId`, `version`, `ownerId`, `spaceId`, `deleted`, `access`, `firstEventTime`, `lastEventTime`, `operator`, `firstOperator`, `schedules` and `state`; `schemaFingerprint`, `stateRevision`, `epoch` and `staleVersion` are not among them.
+The `snapshot` query model reads them as its system fields, flattened: `tenantId`, `aggregateId`, `version`, `ownerId`, `spaceId`, `deleted`, `access`, `firstEventTime`, `lastEventTime`, `operator`, `firstOperator`, `schedules` and `state`; `schemaFingerprint`, `stateRevision`, `epoch`, `staleVersion` and `appendId` are not among them.
 
 ## Partitioning
 

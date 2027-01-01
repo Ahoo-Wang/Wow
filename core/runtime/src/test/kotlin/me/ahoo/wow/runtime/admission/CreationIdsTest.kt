@@ -70,6 +70,7 @@ class CreationIdsTest {
                 commitTime = 1L,
                 events = listOf(EventRecord("shop.order.Opened", 1, "{}")),
                 scope = scope,
+                appendId = "append-$requestId",
             ),
             null,
         )
@@ -235,6 +236,7 @@ class CreationIdsTest {
                     commitTime = 1L,
                     events = listOf(EventRecord("shop.order.Opened", 1, "{}")),
                     scope = Scope("alice", "s-1"),
+                    appendId = "append-1",
                 ),
                 null,
             )
@@ -399,6 +401,7 @@ class CreationIdsTest {
                 commitTime = 1L,
                 events = listOf(EventRecord("shop.order.Opened", 1, "{}")),
                 scope = scope,
+                appendId = "append-1",
             ),
             null,
         )

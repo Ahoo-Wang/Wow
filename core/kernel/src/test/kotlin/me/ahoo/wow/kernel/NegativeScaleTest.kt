@@ -232,6 +232,7 @@ class NegativeScaleTest {
             committed.stream.scope,
             first.commitTime,
             committed.stream.commitTime,
+            appendId = committed.stream.appendId,
         )
         snapshots.save(snapshot.copyWith(state = jsonb(snapshot.state)))
     }
@@ -370,6 +371,7 @@ class NegativeScaleTest {
             stream.scope,
             stream.commitTime,
             stream.commitTime,
+            appendId = stream.appendId,
         )
         snapshots.save(snapshot.copyWith(state = jsonb(snapshot.state)))
         for (node in listOf(caching, replaying, loading)) {

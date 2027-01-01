@@ -209,6 +209,7 @@ class MongoStoreRegistryTest {
         1,
         listOf(EventRecord("${ref.type}.Acted", 1, "{}")),
         me.ahoo.wow.api.aggregate.Scope.NONE,
+        appendId = "append-${ref.id}",
     )
 
     private fun timer(ref: AggregateRef) = Timer(

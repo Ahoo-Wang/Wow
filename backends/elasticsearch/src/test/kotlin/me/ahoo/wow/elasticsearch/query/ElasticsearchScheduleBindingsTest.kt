@@ -89,6 +89,7 @@ class ElasticsearchScheduleBindingsTest {
         firstEventTime = 10L,
         lastEventTime = 20L,
         schedules = schedules,
+        appendId = "append-1",
     )
 
     private fun json(text: String): JsonNode = WowJson.mapper.readTree(text)
@@ -119,7 +120,7 @@ class ElasticsearchScheduleBindingsTest {
         schedules.properties().keys.assert().containsExactlyInAnyOrder("key", "rule")
 
         val mapping = ElasticsearchIndexMapping.from("orders", typeMapping)
-        mapping.fieldCount.assert().isEqualTo(33)
+        mapping.fieldCount.assert().isEqualTo(34)
         mapping.fields.filterKeys { it == "schedules" || it.startsWith("schedules.") }.mapValues { it.value.kind }
             .assert().isEqualTo(
                 mapOf(

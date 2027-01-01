@@ -79,6 +79,7 @@ class SnapshotRefusedRebuildMarkTest {
         lastEventTime = version.toLong(),
         stateRevision = revision,
         epoch = epoch,
+        appendId = "append-$version",
     )
 
     @Test

@@ -93,6 +93,7 @@ class SubscriptionStartTest {
                     n * 1_000L,
                     listOf(EventRecord("shop.cart.Added", 1, "{}")),
                     Scope.NONE,
+                    appendId = "append-$n",
                 ),
             )
         }
@@ -131,6 +132,7 @@ class SubscriptionStartTest {
                 second * 1_000L,
                 listOf(EventRecord("shop.cart.Added", 1, "{}")),
                 Scope.NONE,
+                appendId = "append-$id-$version",
             ),
         )
     }
@@ -196,6 +198,7 @@ class SubscriptionStartTest {
                     listOf(EventRecord("shop.cart.Added", 1, "{}")),
                     Scope.NONE,
                     headers = mapOf(EventStreamRecord.WRITTEN_AT to "4000"),
+                    appendId = "append-imported",
                 ),
             )
             appendAt("c", 1, 5)

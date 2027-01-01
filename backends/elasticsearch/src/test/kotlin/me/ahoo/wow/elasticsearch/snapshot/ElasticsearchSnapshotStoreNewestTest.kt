@@ -113,6 +113,7 @@ class ElasticsearchSnapshotStoreNewestTest {
         deleted = false,
         firstEventTime = 100L,
         lastEventTime = 300L,
+        appendId = "append-3",
     )
 
     private fun mockClient(

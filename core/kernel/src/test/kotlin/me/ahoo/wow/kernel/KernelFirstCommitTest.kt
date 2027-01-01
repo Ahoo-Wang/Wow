@@ -72,6 +72,7 @@ class KernelFirstCommitTest {
                 Scope.NONE,
                 firstEventTime = first.eventTime,
                 lastEventTime = replayed.stream.commitTime,
+                appendId = replayed.stream.appendId,
                 firstOperator = creator,
             ),
         )

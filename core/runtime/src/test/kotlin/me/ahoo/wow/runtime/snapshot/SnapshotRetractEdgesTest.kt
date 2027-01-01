@@ -297,5 +297,6 @@ class SnapshotRetractEdgesTest {
         commitTime = 0L,
         events = listOf(EventRecord(SnapshotRebuilds.SNAPSHOT_REBUILD_REQUESTED, 1, """{"ids":["$id"]}""")),
         scope = Scope.NONE,
+        appendId = "append-rebuild",
     )
 }

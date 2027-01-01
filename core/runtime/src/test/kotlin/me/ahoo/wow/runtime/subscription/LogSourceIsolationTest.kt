@@ -72,6 +72,7 @@ class LogSourceIsolationTest {
         commitTime = 0L,
         events = listOf(EventRecord(ADDED, 1, "{}")),
         scope = Scope.NONE,
+        appendId = "append-$id-$version",
     )
 
     @Test

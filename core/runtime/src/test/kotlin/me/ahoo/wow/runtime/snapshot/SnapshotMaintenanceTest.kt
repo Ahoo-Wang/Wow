@@ -233,7 +233,7 @@ class SnapshotMaintenanceTest {
     fun `only the holder of the rebuild lease rewrites a table`(): Unit = runBlocking {
         val store = InMemorySnapshotStore()
         val ref = commit("a")
-        store.save(codec.snapshotOf(model(1), ref, Counter(), 1, Scope.NONE, 0, 0))
+        store.save(codec.snapshotOf(model(1), ref, Counter(), 1, Scope.NONE, 0, 0, appendId = "append-1"))
         val maintenance = maintenance(2, store)
         maintenance.prepare()
         val epoch = checkNotNull(store.table(type)).epoch
@@ -293,7 +293,9 @@ class SnapshotMaintenanceTest {
         runBlocking {
             val store = RecordingStore()
             val refs = listOf("a", "b", "c").map { id ->
-                commit(id).also { store.save(codec.snapshotOf(model(1), it, Counter(), 1, Scope.NONE, 0, 0)) }
+                commit(id).also {
+                    store.save(codec.snapshotOf(model(1), it, Counter(), 1, Scope.NONE, 0, 0, appendId = "append-1"))
+                }
             }
             val one = SnapshotOptions(
                 maintenanceInterval = 1.hours,
@@ -328,7 +330,9 @@ class SnapshotMaintenanceTest {
         Unit = runBlocking {
         val store = RecordingStore()
         val (a, b, c) = listOf("a", "b", "c").map { id ->
-            commit(id).also { store.save(codec.snapshotOf(model(1), it, Counter(), 1, Scope.NONE, 0, 0)) }
+            commit(id).also {
+                store.save(codec.snapshotOf(model(1), it, Counter(), 1, Scope.NONE, 0, 0, appendId = "append-1"))
+            }
         }
         // One run passes the whole table, a page a snapshot.
         val options = SnapshotOptions(
@@ -356,7 +360,9 @@ class SnapshotMaintenanceTest {
         runBlocking {
             val store = RecordingStore()
             val (a, b) = listOf("a", "b").map { id ->
-                commit(id).also { store.save(codec.snapshotOf(model(1), it, Counter(), 1, Scope.NONE, 0, 0)) }
+                commit(id).also {
+                    store.save(codec.snapshotOf(model(1), it, Counter(), 1, Scope.NONE, 0, 0, appendId = "append-1"))
+                }
             }
             val options = SnapshotOptions(
                 maintenanceInterval = 1.hours,
@@ -386,7 +392,9 @@ class SnapshotMaintenanceTest {
         runBlocking {
             val store = RecordingStore()
             listOf("a", "b").forEach { id ->
-                commit(id).also { store.save(codec.snapshotOf(model(1), it, Counter(), 1, Scope.NONE, 0, 0)) }
+                commit(id).also {
+                    store.save(codec.snapshotOf(model(1), it, Counter(), 1, Scope.NONE, 0, 0, appendId = "append-1"))
+                }
             }
             val options = SnapshotOptions(
                 maintenanceInterval = 1.hours,
@@ -445,7 +453,9 @@ class SnapshotMaintenanceTest {
     /** A store of snapshots a, b and c at revision 1, and a maintenance of revision 2 rebuilding it a page a snapshot. */
     private suspend fun rebuildingAPageASnapshot(store: RecordingStore): SnapshotMaintenance {
         listOf("a", "b", "c").forEach { id ->
-            commit(id).also { store.save(codec.snapshotOf(model(1), it, Counter(), 1, Scope.NONE, 0, 0)) }
+            commit(id).also {
+                store.save(codec.snapshotOf(model(1), it, Counter(), 1, Scope.NONE, 0, 0, appendId = "append-1"))
+            }
         }
         val options = SnapshotOptions(
             maintenanceInterval = 1.hours,
@@ -493,7 +503,18 @@ class SnapshotMaintenanceTest {
                     val current = checkNotNull(store.memory.table(type))
                     val next = current.claimed(3, "")
                     store.memory.replace(type, current, next)
-                    store.save(codec.snapshotOf(model(3), d, Counter(), 1, Scope.NONE, 0, 0).copyWith(epoch = next.epoch))
+                    store.save(
+                        codec.snapshotOf(
+                            model(3),
+                            d,
+                            Counter(),
+                            1,
+                            Scope.NONE,
+                            0,
+                            0,
+                            appendId = "append-1",
+                        ).copyWith(epoch = next.epoch),
+                    )
                 }
             }
             maintenance.maintain()

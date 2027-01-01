@@ -92,6 +92,7 @@ class MongoHistogramDoubleEdgesTest {
                 state = """{"amount":$rawDoubleValue}""",
                 firstEventTime = 1L,
                 lastEventTime = 1L,
+                appendId = "append-1",
             )
             store.save(exactRecord).written.assert().isTrue()
 

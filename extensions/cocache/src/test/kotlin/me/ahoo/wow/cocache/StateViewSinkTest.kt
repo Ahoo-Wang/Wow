@@ -74,6 +74,7 @@ class StateViewSinkTest {
         events = listOf(StateEventPayload.of("Changed", 1, WowJson.mapper.readTree("{}"))),
         state = state?.let { PublishedState.of(version, schemaFingerprint, WowJson.mapper.readTree(it)) },
         deleted = deleted,
+        appendId = "append-$version",
     )
 
     @Test
@@ -191,6 +192,7 @@ class StateViewSinkTest {
             state.scope,
             1,
             1,
+            appendId = "append-1",
             access = emptyMap(),
             leftOut = state.leftOut,
         )
@@ -212,6 +214,7 @@ class StateViewSinkTest {
                     commitTime = 1,
                     events = listOf(EventRecord("shop.order.OrderPlaced", 1, """{"item":"book","quantity":7}""")),
                     scope = Scope.NONE,
+                    appendId = "append-1",
                 ),
             )
             val row = olderSnapshotOf(log, ref)

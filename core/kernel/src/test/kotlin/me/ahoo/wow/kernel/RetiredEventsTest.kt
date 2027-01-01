@@ -167,7 +167,16 @@ class RetiredEventsTest {
         // A snapshot rebuilt from the log, then a command on the aggregate loaded from it.
         val snapshots = InMemorySnapshotStore()
         snapshots.save(
-            codec.snapshotOf(cartModel, ref, replayed.state as CartState, replayed.version, replayed.scope, 1, 3),
+            codec.snapshotOf(
+                cartModel,
+                ref,
+                replayed.state as CartState,
+                replayed.version,
+                replayed.scope,
+                1,
+                3,
+                appendId = log.appendIdAt(ref, replayed.version),
+            ),
         )
         snapshots.load(ref)!!.version.assert().isEqualTo(3)
         val outcome = Kernel(log, codec, snapshots = snapshots, clock = { 0L })
