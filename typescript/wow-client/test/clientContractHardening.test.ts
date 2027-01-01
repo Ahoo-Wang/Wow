@@ -1587,6 +1587,19 @@ describe('3. concurrent DescribedQueryClient.describe() ordering', () => {
         ['names no fields', () => jsonResponse({ model: QueryModels.DATASET })],
         ['names no model', () => jsonResponse({ fields: [] })],
         ['is no JSON', () => new Response('<html>', { status: 200 })],
+        [
+          'breaks while its body is read',
+          () =>
+            new Response(
+              new ReadableStream<Uint8Array>({
+                start(controller) {
+                  controller.enqueue(new TextEncoder().encode('{"model":'));
+                  controller.error(new TypeError('terminated'));
+                },
+              }),
+              { status: 200, headers: { 'Content-Type': 'application/json' } },
+            ),
+        ],
       ] as [string, () => Response][]
     ).flatMap(([what, newer]) =>
       ORDERS.map(([when, order]) => [what, when, newer, order] as const),
@@ -1650,6 +1663,105 @@ describe('3. concurrent DescribedQueryClient.describe() ordering', () => {
       expect(describes()).toBe(3);
     },
   );
+
+  it.each([
+    ['200 head first', true],
+    ['404 first', false],
+  ])(
+    'waits for an in-flight describe before falling back to unmarked reads when a prefetch gets 404 (%s)',
+    async (_label, headFirst) => {
+      const describeHead = deferred<Response>();
+      const describeBody = deferred<void>();
+      const prefetch = deferred<Response>();
+      const body200 = new Response(
+        new ReadableStream<Uint8Array>({
+          async start(controller) {
+            await describeBody.promise;
+            controller.enqueue(
+              new TextEncoder().encode(
+                JSON.stringify(
+                  datasetDescriptor(
+                    [
+                      { path: 'id', types: [QueryValueTypes.STRING] },
+                      { path: 'member', types: [QueryValueTypes.INTEGER] },
+                    ],
+                    'v1',
+                  ),
+                ),
+              ),
+            );
+            controller.close();
+          },
+        }),
+        {
+          status: 200,
+          headers: { 'Content-Type': 'application/json', ETag: '"v1"' },
+        },
+      );
+      const { orders, lists } = dataset(describeHead.promise, prefetch.promise);
+      const describing = orders.describe();
+      const listing = orders.list(ALL);
+      if (headFirst) {
+        describeHead.resolve(body200);
+        await Promise.resolve();
+        await Promise.resolve();
+        prefetch.resolve(unserved());
+      } else {
+        prefetch.resolve(unserved());
+        await Promise.resolve();
+        await Promise.resolve();
+        describeHead.resolve(body200);
+      }
+      await Promise.resolve();
+      await Promise.resolve();
+      // Must not send POST unmarked while describe() is still in flight.
+      expect(lists()).toBe(0);
+      describeBody.resolve();
+      await describing;
+      expect((await listing).list).toEqual(EXACT);
+    },
+  );
+
+  it('still allows concurrent lists on a genuinely unserved gateway once all in-flight describes return 404', async () => {
+    const first = deferred<Response>();
+    const second = deferred<Response>();
+    const { orders } = dataset(first.promise, second.promise);
+    const listA = orders.list(ALL);
+    const listB = orders.list(ALL);
+    first.resolve(unserved());
+    await Promise.resolve();
+    second.resolve(unserved());
+    const [a, b] = await Promise.all([listA, listB]);
+    expect(a.list).toEqual([{ id: 'o-1', member: 9007199254740992 }]);
+    expect(b.list).toEqual([{ id: 'o-1', member: 9007199254740992 }]);
+  });
+
+  it('aborts a list waiting on an in-flight describe immediately when its own signal aborts', async () => {
+    const slow = deferred<Response>();
+    const prefetch = deferred<Response>();
+    const { orders, lists } = dataset(slow.promise, prefetch.promise);
+    const describing = orders.describe().catch(() => undefined);
+    const ac = new AbortController();
+    const reason = new Error('caller-stopped');
+    const waiting = deferred<void>();
+    const origAdd = ac.signal.addEventListener.bind(ac.signal);
+    let listens = 0;
+    ac.signal.addEventListener = ((
+      ...args: Parameters<AbortSignal['addEventListener']>
+    ) => {
+      origAdd(...args);
+      // 1st listener is fetcher's; 2nd is waitSettled's once prefetch 404s.
+      if (++listens === 2) waiting.resolve();
+    }) as AbortSignal['addEventListener'];
+    const listing = failureOf(orders.list(ALL, { signal: ac.signal }));
+    prefetch.resolve(unserved());
+    await waiting.promise;
+    ac.abort(reason);
+    expect(await listing).toBe(reason);
+    expect(lists()).toBe(0);
+    slow.resolve(descriptorOf('v1', true));
+    await describing;
+  });
 
   it('rejects a list aborted with an uncoded 404 of another request as it reads the descriptor, though another describe read it', async () => {
     const { orders, describes, lists } = dataset(

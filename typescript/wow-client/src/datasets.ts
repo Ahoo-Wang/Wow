@@ -33,7 +33,7 @@ import {
   type WowClientOptions,
   WowHeaders,
 } from './http.js';
-import { QueryModelClient } from './queries.js';
+import { ON_DESCRIBE_ANSWER, QueryModelClient } from './queries.js';
 import { invalidQueryAnswer, readQueryJson } from './queryAnswers.js';
 import type { ShapeField } from './streams.js';
 import type { DatasetEntry, DatasetList } from './wire.js';
@@ -285,22 +285,31 @@ class DescribedQueryClient<R, FIELDS extends string> extends QueryModelClient<
   private answered = 0;
   /** Whether a describe was ever answered 200 or 304, one that cannot be read too. */
   private served = false;
+  /** Describes currently in flight, settled once each finishes. */
+  private readonly inflight = new Set<Promise<void>>();
 
   override async describe(
     version?: string,
     options?: QueryOptions,
   ): Promise<DescriptorResult> {
     let freshness: ReadFreshness | undefined;
-    const inner =
-      options?.onFreshness === undefined
+    const inner = {
+      ...(options?.onFreshness === undefined
         ? options
         : {
             ...withoutFreshness(options),
             onFreshness: (value: ReadFreshness) => {
               freshness = value;
             },
-          };
+          }),
+      [ON_DESCRIBE_ANSWER]: () => this.foundServed(),
+    } as QueryOptions;
     const turn = ++this.asked;
+    let settle!: () => void;
+    const pending = new Promise<void>(resolve => {
+      settle = resolve;
+    });
+    this.inflight.add(pending);
     let result: DescriptorResult;
     try {
       result = await super.describe(version, inner);
@@ -308,15 +317,16 @@ class DescribedQueryClient<R, FIELDS extends string> extends QueryModelClient<
       // The caller's own reason, which may be another request's 404.
       if (options?.signal?.aborted) throw error;
       // Not served before any describe was answered: read without marks, and
-      // do not ask again. Once one was, a 304 or one that cannot be read too, a
+      // do not ask again. Once one was, a 304 or one whose head arrived too, a
       // failed re-read keeps what is known. Its turn is not counted: an earlier
       // one may still bring marks.
-      if (unreadable(error)) this.foundServed();
-      else if (unserved(error) && !this.served && this.described === null)
+      if (unserved(error) && !this.served && this.described === null)
         this.described = undefined;
       throw error;
+    } finally {
+      this.inflight.delete(pending);
+      settle();
     }
-    this.foundServed();
     if (result.notModified) {
       if (turn > this.answered) {
         this.answered = turn;
@@ -367,8 +377,16 @@ class DescribedQueryClient<R, FIELDS extends string> extends QueryModelClient<
   ): Promise<TextNumbers | undefined> {
     // Each read before the first descriptor reads it, in the read's own
     // scope and cancelled by its own signal, without firing the query's onFreshness.
-    // Again when a later describe answered first and left the marks unknown.
-    while (this.described === null) {
+    // Again when a later describe answered first and left the marks unknown,
+    // and never before any concurrent describe still in flight has settled.
+    while (
+      this.described === null ||
+      (this.described === undefined && this.inflight.size > 0)
+    ) {
+      if (this.described === undefined) {
+        await waitSettled(this.inflight, options?.signal);
+        continue;
+      }
       try {
         const read = await this.describe(undefined, withoutFreshness(options));
         if (read.notModified) {
@@ -380,11 +398,46 @@ class DescribedQueryClient<R, FIELDS extends string> extends QueryModelClient<
       } catch (error) {
         // The caller's own reason, which may be another request's 404.
         if (options?.signal?.aborted) throw error;
+        // Wait for any concurrent describe still in flight before giving up.
+        if (
+          unserved(error) &&
+          this.described === null &&
+          this.inflight.size > 0
+        ) {
+          await waitSettled(this.inflight, options?.signal);
+          continue;
+        }
         // Marks a describe left unknown stay so: to read without would round.
         if (!unserved(error) || this.described === null) throw error;
       }
     }
     return this.described ?? undefined;
+  }
+}
+
+/**
+ * Waits until every promise in `inflight` settles, or rejects at once with
+ * `signal`'s reason if it aborts first.
+ */
+async function waitSettled(
+  inflight: ReadonlySet<Promise<void>>,
+  signal: AbortSignal | undefined,
+): Promise<void> {
+  if (signal?.aborted) throw signal.reason;
+  const all = Promise.allSettled([...inflight]);
+  if (signal === undefined) {
+    await all;
+    return;
+  }
+  let onAbort!: () => void;
+  const aborted = new Promise<never>((_, reject) => {
+    onAbort = () => reject(signal.reason);
+    signal.addEventListener('abort', onAbort, { once: true });
+  });
+  try {
+    await Promise.race([all, aborted]);
+  } finally {
+    signal.removeEventListener('abort', onAbort);
   }
 }
 
@@ -402,17 +455,6 @@ function unserved(error: unknown): boolean {
     (error.status === 404 || error.status === 405) &&
     error.code === undefined
   );
-}
-
-/**
- * Whether a descriptor read failed for a 200 that holds no descriptor, as
- * `QueryModelClient.describe` says in its own words: something serves the
- * descriptor. A 502 of a gateway or a service, under the same code too, says
- * others.
- */
-function unreadable(error: unknown): boolean {
-  const words = invalidQueryAnswer('describe', '').message;
-  return error instanceof WowProblemError && error.message.startsWith(words);
 }
 
 /**

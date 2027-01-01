@@ -76,6 +76,9 @@ import {
   type StreamResumeOptions,
 } from './queryStreams.js';
 
+/** Internal hook invoked as soon as a describe response head (200 or 304) arrives. */
+export const ON_DESCRIBE_ANSWER = Symbol('onDescribeAnswer');
+
 /** How a list is streamed: the query's options, and how it resumes. */
 export interface StreamOptions extends QueryOptions {
   /** How the stream resumes (decision D253); `false` never resumes it. */
@@ -443,6 +446,9 @@ export class QueryModelClient<R, FIELDS extends string = string> {
       options,
       notModified: true,
     });
+    (options as { [ON_DESCRIBE_ANSWER]?: () => void } | undefined)?.[
+      ON_DESCRIBE_ANSWER
+    ]?.();
     const tag = entityTag(answer.response);
     if (answer.response.status === 304) {
       options?.onFreshness?.(readFreshnessOf(answer.response));
