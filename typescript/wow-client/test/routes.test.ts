@@ -568,31 +568,75 @@ describe('ServiceRoutes', () => {
       expect(onFreshness).not.toHaveBeenCalled();
     });
 
-    it('answers a 200 whose whole body came before the abort, and tells its freshness', async () => {
-      stubFetch(
+    it.each([
+      [
+        'a buffered 200',
         () =>
           new Response('{"total":3}', {
             status: 200,
             headers: headersOf('behind', 'application/json'),
           }),
-      );
-      const abort = new AbortController();
-      const fetcher = testFetcher();
-      fetcher.interceptors.response.use({
-        name: 'leaving',
-        order: 0,
-        intercept: () => abort.abort(new Error('The caller left.')),
-      });
-      const onFreshness = vi.fn();
-      await expect(
-        routesOf(fetcher).call('shop', 'summary', SUMMARY, {
-          signal: abort.signal,
-          onFreshness,
-        }),
-      ).resolves.toEqual({ total: 3 });
-      expect(abort.signal.aborted).toBe(true);
-      expect(onFreshness.mock.calls).toEqual([['behind']]);
-    });
+      ],
+      [
+        'a 200 whose remaining body completes in a microtask after abort',
+        () => {
+          const encoder = new TextEncoder();
+          let pulled = false;
+          return new Response(
+            new ReadableStream<Uint8Array>({
+              start(controller) {
+                controller.enqueue(encoder.encode('{'));
+              },
+              pull(controller) {
+                if (pulled) return;
+                pulled = true;
+                queueMicrotask(() => {
+                  controller.enqueue(encoder.encode('"total":3}'));
+                  controller.close();
+                });
+              },
+            }),
+            {
+              status: 200,
+              headers: headersOf('behind', 'application/json'),
+            },
+          );
+        },
+      ],
+      [
+        'a 204',
+        () =>
+          new Response(null, {
+            status: 204,
+            headers: headersOf('behind'),
+          }),
+      ],
+    ] as Array<[string, () => Response]>)(
+      'rejects with AbortError and tells nothing when aborted on headers of %s',
+      async (_, respond) => {
+        stubFetch(() => respond());
+        const abort = new AbortController();
+        const left = new Error('The caller left.');
+        const fetcher = testFetcher();
+        fetcher.interceptors.response.use({
+          name: 'leaving',
+          order: 0,
+          intercept: () => abort.abort(left),
+        });
+        const onFreshness = vi.fn();
+        const failure = await failureOf(
+          routesOf(fetcher).call('shop', 'summary', SUMMARY, {
+            requestId: 'aborted-on-head',
+            signal: abort.signal,
+            onFreshness,
+          }),
+        );
+        expect(failure).not.toBe(left);
+        expect(failure).toMatchObject({ name: 'AbortError', cause: left });
+        expect(requestIdOf(failure)).toBe('aborted-on-head');
+        expect(onFreshness).not.toHaveBeenCalled();
+      },
+    );
 
     it('reads the exact numbers of a 200 whose call has a signal, and tells its freshness', async () => {
       const WIDE = '9007199254740993';

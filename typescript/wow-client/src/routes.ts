@@ -169,6 +169,12 @@ export class ServiceRoutes {
         options,
       });
       try {
+        if (options.signal?.aborted) {
+          answer.response.body
+            ?.cancel(options.signal.reason)
+            .catch(() => undefined);
+          throw options.signal.reason;
+        }
         const value =
           answer.response.status === 204
             ? undefined
