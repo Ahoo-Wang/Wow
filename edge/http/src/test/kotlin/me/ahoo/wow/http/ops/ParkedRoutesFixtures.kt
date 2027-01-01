@@ -66,7 +66,13 @@ abstract class ParkedRoutesFixtures {
         retry = RetryPolicy(maxAttempts = 1, initialBackoff = 1.milliseconds, maxBackoff = 1.milliseconds),
         parked = ParkedRetryOptions(ParkedRetrySpec(3, 1.hours, 1.minutes), scanInterval = 1.hours),
     )
-    protected val failing = Subscription(NAME, SubscriptionFilter("shop")) { error("${it.ref.id} is broken") }
+
+    @Volatile
+    protected var fails: (String) -> Boolean = { true }
+
+    protected val failing = Subscription(NAME, SubscriptionFilter("shop")) {
+        if (fails(it.ref.id)) error("${it.ref.id} is broken")
+    }
 
     /** The node that runs every partition. */
     protected val owner =

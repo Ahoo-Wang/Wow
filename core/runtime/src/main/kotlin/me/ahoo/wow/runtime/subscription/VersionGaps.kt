@@ -19,6 +19,7 @@ import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.takeWhile
 import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.kernel.AggregateOwnFailure
+import me.ahoo.wow.kernel.NonContiguousHistoryException
 import me.ahoo.wow.spi.ledger.ParkedAggregate
 import me.ahoo.wow.spi.log.VersionPages
 import java.util.TreeMap
@@ -60,26 +61,55 @@ internal class VersionGaps {
          */
         fun isGapPark(parked: ParkedAggregate): Boolean = parked.reason.startsWith(GAP_REASON)
 
+        /**
+         * Whether [parked] is parked at a version the log lost that was not owed, one of those an operator skipped: its
+         * reason is a [LogHistoryGapException]'s that says so. A retry passes over that version once the log holds it
+         * again, where any other version an aggregate is parked at is handled.
+         */
+        fun isSkippedHistoryPark(parked: ParkedAggregate): Boolean =
+            parked.reason.startsWith(HISTORY_REASON) && LogHistoryGapException.NOT_OWED in parked.reason
+
         /** How a gap park's reason starts: the class name of [VersionGapException]. */
         private val GAP_REASON: String = VersionGapException::class.java.name
+
+        /** How the reason of a park at a break in the log starts: the class name of [LogHistoryGapException]. */
+        private val HISTORY_REASON: String = LogHistoryGapException::class.java.name
     }
 }
 
 /**
- * Where a retry's walk stopped: the failing [entry], its [failure] (a [VersionGapException] or the handler's), and
- * [position], the lowest source position among the entries the walk did not handle.
+ * Where a retry's walk stopped: the failing [entry], null when the log ended before one it holds, its [failure] (a
+ * [VersionGapException], a [LogHistoryGapException], or the handler's), and [position], the lowest source position
+ * among the entries the walk did not handle.
  */
-internal class RetryStopped(
-    val entry: SourcedEntry,
-    val failure: Throwable,
-    val position: Long?,
-)
+internal class RetryStopped(val entry: SourcedEntry?, val failure: Throwable, val position: Long?) {
+    /** The version the aggregate is parked from again: the one a gap or a break in the log names, else [entry]'s. */
+    val from: Int = when (failure) {
+        is VersionGapException -> failure.missing
+        is LogHistoryGapException -> failure.from
+        else -> checkNotNull(entry) { "Only a break in the log stops a walk at no entry." }.stream.version
+    }
+
+    /** Whether it stopped at a version the source did not give, every entry before it handled: no handler failed. */
+    val atGap: Boolean get() = failure is VersionGapException || failure is LogHistoryGapException
+
+    /**
+     * This stop, at an entry handled before the walk stopped at [gap]: in a topic, from [gap]'s position when that is
+     * lower, since a later version may lie before this entry and is not handled yet.
+     */
+    fun notPast(gap: RetryStopped): RetryStopped =
+        RetryStopped(entry, failure, listOfNotNull(position, gap.position).minOrNull())
+}
 
 /**
  * How a retry walks [parked]'s entries as a stream without materializing the aggregate's whole history:
  *
  * - On a non-contiguous source (the context's log, or a command or receipts topic), entries are handled as emitted,
  *   holding nothing beyond the backend's current page or broker poll batch, and stopping the flow on the first failure.
+ *   The log ([EntrySource.holdsHistory]) gives every version once: the walk stops where one is missing or comes twice
+ *   ([LogHistoryGapException]), and where the log ends before an entry it is known to hold ([endedBefore],
+ *   [endedEarly]). So does an operator's retry, and one at a version an operator skipped: a skip says not to handle a
+ *   version, never that the log may lose it. What was skipped only decides whether the version is still owed ([owes]).
  * - On a contiguous source (a state topic, [contiguous] true), in-order entries are handled as emitted with nothing
  *   buffered; entries ahead of the expected version are held in a reorder window of at most [windowSize]
  *   ([RETRY_WINDOW]) distinct versions of this aggregate (keeping the lowest-offset copy of any duplicate version), so
@@ -98,13 +128,27 @@ internal class RetryWalk(
     private val subscription: String,
     /** Whether the retry passes over an entry instead of handling it. */
     private val passes: (SourcedEntry) -> Boolean,
+    /**
+     * Whether a version the log's history breaks at is still to be handled once the log is whole again, asked with its
+     * sequence, or, for one the log lost, the lowest it can have ([broken]).
+     */
+    private val owes: (Int, Long) -> Boolean,
     private val windowSize: Int = RETRY_WINDOW,
 ) {
     /** Whether a missing initial expected version before any entry is handled is a real gap (a gap park). */
     private val strictFirst: Boolean = contiguous && VersionGaps.isGapPark(parked)
 
-    /** The next version expected on a contiguous source (starts at [parked]'s `fromVersion`). */
-    private var expected: Int = parked.fromVersion
+    /** The version the walk starts at. No break in the log parks the aggregate below it: that was handled. */
+    private val start: Int = parked.fromVersion
+
+    /** The next version expected on a contiguous source, or in the log; past [Int.MAX_VALUE] once that one came. */
+    private var expected: Long = start.toLong()
+
+    /** [expected] as a version. */
+    private val nextVersion: Int get() = versionOf(expected)
+
+    /** The version after the last one the log gave in the read that runs, null before the first ([brokenAt]). */
+    private var due: Long? = null
 
     /** Out-of-order versions ahead of [expected], keyed by version, keeping the earliest (lowest-offset) copy. */
     private val window = TreeMap<Int, SourcedEntry>()
@@ -133,12 +177,62 @@ internal class RetryWalk(
         handle: suspend (SourcedEntry) -> Throwable?,
     ): RetryStopped? {
         var stopped: RetryStopped? = null
+        due = null
         entries.takeWhile { entry ->
-            stopped = stepDirect(entry, handle)
+            stopped = brokenAt(entry) ?: stepDirect(entry, handle)
             stopped == null
         }.collect()
         return stopped
     }
+
+    /**
+     * Where the log's history breaks at [entry]: a version before it is missing, or its own came already. Null when it
+     * does not, or the source is not the log. The first read starts at the version the aggregate is parked from. A read
+     * on starts at the last entry read, which comes again: its first entry is only held not to lie past what the walk
+     * expects. Each later entry of a read follows the one before it.
+     */
+    private fun brokenAt(entry: SourcedEntry): RetryStopped? {
+        if (!source.holdsHistory) return null
+        val version = entry.stream.version.toLong()
+        val next = due ?: if (last == null) expected else minOf(version, expected)
+        if (version != next) return broken(next, entry)
+        due = version + 1
+        expected = maxOf(expected, version + 1)
+        return null
+    }
+
+    /**
+     * Where the log ended too early, asked once a read of it ended with nothing stopping the walk: before the version
+     * the aggregate is parked from, before the entry its parking held back at the sequence [heldThrough] (0 for none),
+     * or before the last version its parking covers, [coveredThrough] (0 for none). Null when it did not, or the source
+     * is not the log. A log that ends inside what an operator skipped is not asked about: nothing it lost is owed.
+     */
+    fun endedBefore(heldThrough: Long, coveredThrough: Int = 0): RetryStopped? {
+        if (!source.holdsHistory) return null
+        val read = lastSequence
+        return if (read == null || read < heldThrough || expected <= coveredThrough) endedEarly() else null
+    }
+
+    /** That the log ended before an entry it is known to hold: the walk stops at the next version it expects. */
+    fun endedEarly(): RetryStopped = broken(expected, entry = null)
+
+    /**
+     * The log gave [entry], or ended (null), where the version [next] was due. A version that came twice is told by its
+     * own sequence; one the log lost lies past the last entry read, as an aggregate's sequences rise with its versions.
+     */
+    private fun broken(next: Long, entry: SourcedEntry?): RetryStopped {
+        val actual = entry?.stream?.version
+        val from = versionOf(minOf(next, actual?.toLong() ?: next)).coerceAtLeast(start)
+        val sequence = if (actual == from) entry.position.sequence else (lastSequence ?: 0L) + 1L
+        return RetryStopped(
+            entry,
+            LogHistoryGapException(from, next, actual, owes(from, sequence)),
+            entry?.let(source::sourcePosition),
+        )
+    }
+
+    /** [next], a version that may lie past the last there is, as one: the last then. */
+    private fun versionOf(next: Long): Int = next.coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
 
     private suspend fun stepDirect(
         entry: SourcedEntry,
@@ -193,7 +287,7 @@ internal class RetryWalk(
             return null
         }
         val version = entry.stream.version
-        val target = expected
+        val target = nextVersion
         if (version == target) {
             return handleAndDrain(entry, handle)
         }
@@ -235,7 +329,7 @@ internal class RetryWalk(
     ): RetryStopped? {
         while (window.isNotEmpty()) {
             val first = window.firstEntry().value
-            val target = expected
+            val target = nextVersion
             if (first.stream.version > target && missingIsGap()) {
                 if (!acceptGaps) {
                     return RetryStopped(first, VersionGapException(target), lowestPosition(barrier))
@@ -257,7 +351,7 @@ internal class RetryWalk(
     }
 
     private suspend fun drainContiguous(handle: suspend (SourcedEntry) -> Throwable?): RetryStopped? {
-        while (window.isNotEmpty() && window.firstKey() == expected) {
+        while (window.isNotEmpty() && window.firstKey() == nextVersion) {
             val next = window.pollFirstEntry().value
             handleEntry(next, handle)?.let { return it }
         }
@@ -278,7 +372,7 @@ internal class RetryWalk(
             return RetryStopped(entry, failure, lowestPosition(entry, extra))
         }
         recordHandled(ordinal, entry)
-        expected = entry.stream.version + 1
+        expected = entry.stream.version + 1L
         return null
     }
 
@@ -331,6 +425,35 @@ internal class VersionGapException(val missing: Int) :
     companion object {
         /** What names the failure in its parked reason. */
         const val CODE: String = "wow.subscription.version-gap"
+    }
+}
+
+/**
+ * The log broke its own history as a retry read it: it gave the version [actual], or ended (null), where [expected] was
+ * due. The aggregate is parked again at [from], and stays so until the log is whole again or an operator skips it.
+ *
+ * It is the walk's alone, apart from the kernel's [NonContiguousHistoryException]: a handler may fail with that one
+ * about another aggregate, which parks its own at the entry it handled.
+ *
+ * Its message is made of versions alone, so its [reason] holds no value and does not go through `FailureReasons`, as
+ * an [UnrecoverableException]'s does not. The reason also keeps whether [from] was still [owed] as the retry stopped,
+ * which the parking has no field for ([VersionGaps.isSkippedHistoryPark]): what told it, the version the parking stood
+ * at and those it covered, goes as the aggregate is parked again.
+ */
+internal class LogHistoryGapException(val from: Int, val expected: Long, val actual: Int?, val owed: Boolean) :
+    IllegalStateException(
+        "expected version $expected of the log, got ${actual ?: "none"}; version $from ${if (owed) OWED else NOT_OWED}",
+    ),
+    AggregateOwnFailure {
+    /** What the parking records: the class name first, as every reason. */
+    val reason: String get() = "${javaClass.name}: $message"
+
+    companion object {
+        /** Says that the retry handles the version once the log is whole. */
+        const val OWED: String = "is still owed, and handled once the log is whole"
+
+        /** Says that nothing but the version's loss parked the aggregate there. A stored reason is told by it. */
+        const val NOT_OWED: String = "is not owed, and passed over where an operator skipped it"
     }
 }
 

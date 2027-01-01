@@ -191,14 +191,18 @@ class ParkedRoutesTest : ParkedRoutesFixtures() {
 
     @Test
     fun `retry and skip run on the owner and are requests elsewhere`(): Unit = runBlocking {
-        park("gone")
+        append("mended")
         append("x")
         owner.start(setOf(0, 1))
-        eventually { ledger.parked(SubscriptionId("shop", NAME), type.ref(TENANT, "x")) != null }
+        eventually {
+            ledger.parked(SubscriptionId("shop", NAME), type.ref(TENANT, "mended")) != null &&
+                ledger.parked(SubscriptionId("shop", NAME), type.ref(TENANT, "x")) != null
+        }
+        fails = { it == "x" }
         val local = client(owner)
 
-        // Nothing of "gone" is in the log: retrying it handles nothing and resolves it.
-        val resolved = local.act(OpsPaths.RETRY, "gone")
+        // "mended" is in the log and its handler now succeeds: retrying it handles it and resolves the parking.
+        val resolved = local.act(OpsPaths.RETRY, "mended")
         resolved.status.assert().isEqualTo(200)
         resolved.body!!["outcome"].asString().assert().isEqualTo("resolved")
         resolved.body!!.has("entry").assert().isFalse()
@@ -241,7 +245,7 @@ class ParkedRoutesTest : ParkedRoutesFixtures() {
             OpsCommands.SKIP,
             OpsCommands.RETRY,
         )
-        actions.first().second.ref.assert().isEqualTo(type.ref(TENANT, "gone"))
+        actions.first().second.ref.assert().isEqualTo(type.ref(TENANT, "mended"))
         actions.first().second.scope.assert().isEqualTo(Scope("alice"))
     }
 
