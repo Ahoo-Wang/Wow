@@ -143,6 +143,55 @@ class ViewStoreFreshnessTest {
     }
 
     @Test
+    fun `every view answered should carry how fresh the snapshots it was read from are`() {
+        val stored = create(ADMIN.system)
+        val shared = create(CAROL.shared)
+        val personal = create(BOB)
+        FreshnessSignal.entries.forEach { signal ->
+            freshness.signal = signal
+            val expected = signal.freshness.wire
+            val listed = store.get("/view-store/system-views", BOB).assertOk()
+            listed.header(WowHeaders.FRESHNESS).assert().describedAs(signal.name).isEqualTo(expected)
+            listed.json["views"].values().map { it["id"].asString() }.assert().describedAs(signal.name)
+                .contains("all", stored)
+            // None listed is as fresh as the snapshots that hold none.
+            val none = store.get("/view-store/system-views?definitionId=none", BOB).assertOk()
+            none.json["views"].size().assert().describedAs(signal.name).isEqualTo(0)
+            none.header(WowHeaders.FRESHNESS).assert().describedAs(signal.name).isEqualTo(expected)
+            // The configured view too: the snapshots may miss one stored over it.
+            mapOf("all" to "system", stored to "system", shared to "shared", personal to "personal")
+                .forEach { (id, scope) ->
+                    val view = store.get("/view-store/views/$id", BOB).assertOk()
+                    view.json["id"].asString().assert().isEqualTo(id)
+                    view.json["scope"].asString().assert().describedAs("$id, $signal").isEqualTo(scope)
+                    view.header(WowHeaders.FRESHNESS).assert().describedAs("$id, $signal").isEqualTo(expected)
+                }
+        }
+        // As the wire says it, whatever the signals are: each of the four was answered above.
+        FreshnessSignal.entries.map { it.freshness.wire }.toSet().assert()
+            .containsExactlyInAnyOrder("current", "unknown", "rebuilding", "behind")
+    }
+
+    @Test
+    fun `no refusal should carry a freshness, whatever the snapshots' is`() {
+        fun assertNone(path: String, who: Who, status: Int, code: String) =
+            store.get(path, who).assertProblem(status, code).header(WowHeaders.FRESHNESS).assert()
+                .describedAs("$path, ${freshness.signal}").isNull()
+        FreshnessSignal.entries.forEach { signal ->
+            freshness.signal = signal
+            if (signal == FreshnessSignal.CURRENT || signal == FreshnessSignal.UNKNOWN) {
+                assertNone("/view-store/views/v-none", BOB, NOT_FOUND, "view-store.not-found")
+            } else {
+                // It may be there, and the snapshots miss it.
+                assertNone("/view-store/views/v-none", BOB, UNAVAILABLE, STORAGE_UNAVAILABLE)
+            }
+            listOf("/view-store/system-views", "/view-store/views/all").forEach { path ->
+                assertNone(path, BOB.withoutApp, BAD_REQUEST, "view-store.app-required")
+            }
+        }
+    }
+
+    @Test
     fun `a claim refused while behind should commit nothing, and succeed under its request id once caught up`() {
         val view = create(CAROL.shared)
         fun version(): Int = store.get("/view-store/view/$view/state", CAROL.shared).assertOk().json["version"].asInt()
@@ -166,6 +215,7 @@ class ViewStoreFreshnessTest {
     private companion object {
         const val UNAVAILABLE = 503
         const val NOT_FOUND = 404
+        const val BAD_REQUEST = 400
         const val STORAGE_UNAVAILABLE = "wow.storage.unavailable"
         const val RECORD =
             """{"kind":"record","filter":{"op":"and","children":[]},"sort":[],"table":{"columns":[{"field":"id"}]},"card":{"title":"id","fields":[]}}"""

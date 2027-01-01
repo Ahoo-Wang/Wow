@@ -13,23 +13,35 @@
 
 package me.ahoo.wow.viewstore.domain.view
 
+import me.ahoo.wow.api.read.FreshnessListener
 import me.ahoo.wow.viewstore.api.SystemView
 import me.ahoo.wow.viewstore.api.ViewEntry
 
 /**
  * The view store's reads of views that [ViewStoreRoutes] answers: the snapshot queries and the configured system
  * views, kept behind this port so the domain does not depend on the query stack. The service binds it. Every read is
- * of one application: a view another application wrote reads as none.
+ * of one application: a view another application wrote reads as none. Each tells its `freshness` listener how fresh the
+ * snapshots it read are, whatever it found in them, and nothing when it fails.
  */
 interface ViewReads {
     /**
      * The system views of [tenantId] and [appId], configured and stored, of [definitionId] when it is given; a stored
      * one wins over a configured one with the same id.
      */
-    suspend fun systemViews(tenantId: String, appId: String, definitionId: String? = null): List<SystemView>
+    suspend fun systemViews(
+        tenantId: String,
+        appId: String,
+        definitionId: String? = null,
+        freshness: FreshnessListener = FreshnessListener { },
+    ): List<SystemView>
 
     /** System view [id] of [tenantId] and [appId]: the stored one, else the configured one; null when neither is. */
-    suspend fun systemView(tenantId: String, appId: String, id: String): SystemView?
+    suspend fun systemView(
+        tenantId: String,
+        appId: String,
+        id: String,
+        freshness: FreshnessListener = FreshnessListener { },
+    ): SystemView?
 
     /** The saved views [id] of [tenantId] and [appId] that one of [owners] owns in [spaceId] when given, not deleted. */
     suspend fun savedViews(
@@ -38,5 +50,6 @@ interface ViewReads {
         id: String,
         owners: Set<String>,
         spaceId: String?,
+        freshness: FreshnessListener = FreshnessListener { },
     ): List<ViewEntry>
 }

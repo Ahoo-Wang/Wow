@@ -16,7 +16,8 @@ package me.ahoo.wow.api.read
 import me.ahoo.wow.api.wire.WireNames
 
 /**
- * How fresh the data behind a query answer is, carried by every query response and descriptor in
+ * How fresh the data behind a query answer is, carried by every query response and descriptor, and by the answer of a
+ * service route that reports it ([RouteCall.freshness][me.ahoo.wow.api.route.RouteCall.freshness]), in
  * [WowHeaders.FRESHNESS][me.ahoo.wow.api.wire.WowHeaders.FRESHNESS]:
  *
  * - [CURRENT]: the projections or sinks feeding the read are caught up (within the node's lag window), have no
@@ -42,6 +43,22 @@ enum class ReadFreshness {
     /** The lowercase wire token written in `Wow-Freshness`. */
     val wire: String
         get() = WireNames.of(this)
+
+    /**
+     * The worse of this and [other] for a reader, which is what an answer read from both is:
+     * [CURRENT] < [UNKNOWN] < [REBUILDING] < [BEHIND], the worst last. The order the cases are declared in says nothing
+     * of it. Whichever of the two is asked, the answer is the same, and a freshness with itself is itself.
+     */
+    fun worse(other: ReadFreshness): ReadFreshness = if (other.badness > badness) other else this
+
+    /** How bad this is for a reader, the worst the highest. */
+    private val badness: Int
+        get() = when (this) {
+            CURRENT -> 0
+            UNKNOWN -> 1
+            REBUILDING -> 2
+            BEHIND -> 3
+        }
 
     companion object {
         /**

@@ -70,6 +70,7 @@ class ServiceRouteParametersTest {
             override val requestId: String = "r1"
             override val commands: me.ahoo.wow.api.client.CommandClient get() = error("no commands")
             override val queries: me.ahoo.wow.api.read.Queries get() = error("no queries")
+            override val freshness: me.ahoo.wow.api.read.FreshnessListener = me.ahoo.wow.api.read.FreshnessListener { }
         }
 
         object NullBody : me.ahoo.wow.kernel.route.RouteRequest {

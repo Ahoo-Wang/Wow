@@ -5789,6 +5789,15 @@
         "responses" : {
           "200" : {
             "description" : "The route's answer.",
+            "headers" : {
+              "Wow-Freshness" : {
+                "description" : "How fresh the data behind the route's answer is, the worst of what it read (`current` < `unknown` < `rebuilding` < `behind`). Present when the route reports read freshness; absent otherwise.",
+                "schema" : {
+                  "type" : "string",
+                  "enum" : [ "current", "rebuilding", "behind", "unknown" ]
+                }
+              }
+            },
             "content" : {
               "application/json" : {
                 "schema" : {
@@ -5854,6 +5863,15 @@
         "responses" : {
           "200" : {
             "description" : "The route's answer.",
+            "headers" : {
+              "Wow-Freshness" : {
+                "description" : "How fresh the data behind the route's answer is, the worst of what it read (`current` < `unknown` < `rebuilding` < `behind`). Present when the route reports read freshness; absent otherwise.",
+                "schema" : {
+                  "type" : "string",
+                  "enum" : [ "current", "rebuilding", "behind", "unknown" ]
+                }
+              }
+            },
             "content" : {
               "application/json" : {
                 "schema" : {
@@ -5863,7 +5881,16 @@
             }
           },
           "204" : {
-            "description" : "The route answers no body."
+            "description" : "The route answers no body.",
+            "headers" : {
+              "Wow-Freshness" : {
+                "description" : "How fresh the data behind the route's answer is, the worst of what it read (`current` < `unknown` < `rebuilding` < `behind`). Present when the route reports read freshness; absent otherwise.",
+                "schema" : {
+                  "type" : "string",
+                  "enum" : [ "current", "rebuilding", "behind", "unknown" ]
+                }
+              }
+            }
           },
           "400" : {
             "$ref" : "#/components/responses/wow.route.400"
@@ -5921,6 +5948,15 @@
         "responses" : {
           "200" : {
             "description" : "The route's answer.",
+            "headers" : {
+              "Wow-Freshness" : {
+                "description" : "How fresh the data behind the route's answer is, the worst of what it read (`current` < `unknown` < `rebuilding` < `behind`). Present when the route reports read freshness; absent otherwise.",
+                "schema" : {
+                  "type" : "string",
+                  "enum" : [ "current", "rebuilding", "behind", "unknown" ]
+                }
+              }
+            },
             "content" : {
               "application/json" : {
                 "schema" : {

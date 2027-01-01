@@ -16,7 +16,11 @@ package me.ahoo.wow.viewstore.domain.view
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.aggregate.Scope
+import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.api.caller.Caller
+import me.ahoo.wow.api.read.FreshnessListener
+import me.ahoo.wow.api.read.ReadFreshness
+import me.ahoo.wow.api.route.RouteCall
 import me.ahoo.wow.api.route.RouteRefusal
 import me.ahoo.wow.kernel.Dependencies
 import me.ahoo.wow.kernel.ModelProvider
@@ -43,20 +47,42 @@ class ViewStoreRoutesTest {
         requestId = "r1",
     )
 
-    /** Reads over [saved], by owner, and [system]: what each read was asked is kept in [asked]. */
+    /** [call], what its handler reports to its `freshness` told to [freshness]. */
+    @OptIn(InternalWowApi::class)
+    private class Observed(call: RouteCall, override val freshness: FreshnessListener) : RouteCall by call
+
+    /**
+     * Reads over [saved], by owner, and [system]: what each read was asked is kept in [asked]. The saved views'
+     * snapshots are [savedFreshness] and the system views' [systemFreshness], told to who reads them; null tells none.
+     */
     private class Reads(
         private val saved: Map<String, ViewEntry> = emptyMap(),
         private val system: List<SystemView> = emptyList(),
+        private val savedFreshness: ReadFreshness? = null,
+        private val systemFreshness: ReadFreshness? = null,
     ) : ViewReads {
         val asked = mutableListOf<String>()
 
-        override suspend fun systemViews(tenantId: String, appId: String, definitionId: String?): List<SystemView> {
+        override suspend fun systemViews(
+            tenantId: String,
+            appId: String,
+            definitionId: String?,
+            freshness: FreshnessListener,
+        ): List<SystemView> {
             asked += "systemViews($tenantId, $appId, $definitionId)"
+            systemFreshness?.let(freshness::read)
             return system.filter { definitionId == null || it.definitionId == definitionId }
         }
 
-        override suspend fun systemView(tenantId: String, appId: String, id: String): SystemView? =
-            system.firstOrNull { it.id == id }
+        override suspend fun systemView(
+            tenantId: String,
+            appId: String,
+            id: String,
+            freshness: FreshnessListener,
+        ): SystemView? {
+            systemFreshness?.let(freshness::read)
+            return system.firstOrNull { it.id == id }
+        }
 
         override suspend fun savedViews(
             tenantId: String,
@@ -64,8 +90,10 @@ class ViewStoreRoutesTest {
             id: String,
             owners: Set<String>,
             spaceId: String?,
+            freshness: FreshnessListener,
         ): List<ViewEntry> {
             asked += "savedViews($tenantId, $appId, $id, $owners, $spaceId)"
+            savedFreshness?.let(freshness::read)
             return saved.filterKeys { it in owners }.values.filter { it.id == id }
         }
     }
@@ -206,6 +234,42 @@ class ViewStoreRoutesTest {
             "systemViews($TENANT, $APP, null)",
             "systemViews($TENANT, $APP, other)",
         )
+    }
+
+    /** What [read] reports to its call, read by alice. */
+    private fun told(read: suspend (RouteCall) -> Any?): List<ReadFreshness> {
+        val told = mutableListOf<ReadFreshness>()
+        runBlocking { read(Observed(call("alice"), FreshnessListener { told += it })) }
+        return told
+    }
+
+    @Test
+    fun `the system views should tell their call how fresh the snapshots are`() {
+        ReadFreshness.entries.forEach { freshness ->
+            val routes = ViewStoreRoutes(Reads(system = listOf(system), systemFreshness = freshness))
+            told { routes.systemViews(it, null) }.assert().containsExactly(freshness)
+            // None listed is an answer too, and as fresh as the snapshots it was not found in.
+            told { routes.systemViews(it, "other") }.assert().containsExactly(freshness)
+        }
+    }
+
+    @Test
+    fun `a view should tell its call the freshness of every read it took`() {
+        fun routes(saved: Map<String, ViewEntry>) =
+            ViewStoreRoutes(Reads(saved, listOf(system), ReadFreshness.REBUILDING, ReadFreshness.BEHIND))
+        // A saved view found takes one read, a system view the saved views' and its own.
+        told { routes(mapOf("alice" to personal)).view(it, ID) }.assert().containsExactly(ReadFreshness.REBUILDING)
+        told { routes(mapOf(ViewStoreContext.SHARED_OWNER_ID to shared)).view(it, ID) }
+            .assert().containsExactly(ReadFreshness.REBUILDING)
+        told { routes(emptyMap()).view(it, ID) }
+            .assert().containsExactly(ReadFreshness.REBUILDING, ReadFreshness.BEHIND)
+    }
+
+    @Test
+    fun `a read that tells no freshness should leave its call told nothing`() {
+        val routes = ViewStoreRoutes(Reads(system = listOf(system)))
+        told { routes.systemViews(it, null) }.assert().isEmpty()
+        told { routes.view(it, ID) }.assert().isEmpty()
     }
 
     @Test

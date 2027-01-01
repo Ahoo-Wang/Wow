@@ -17,6 +17,7 @@ import me.ahoo.wow.api.aggregate.Scope
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.api.caller.Caller
 import me.ahoo.wow.api.client.CommandClient
+import me.ahoo.wow.api.read.FreshnessListener
 import me.ahoo.wow.api.read.Queries
 
 /**
@@ -99,4 +100,15 @@ interface RouteCall {
      * peer's over HTTP, never more.
      */
     val queries: Queries
+
+    /**
+     * Where the handler reports how fresh the data behind its answer is. It passes this listener to the queries the
+     * answer is read from ([Queries.observing]), such as `call.queries.observing(call.freshness)`, or reports the
+     * freshness of a query to it itself.
+     *
+     * The edge keeps the worst value reported ([me.ahoo.wow.api.read.ReadFreshness.worse]), by queries run one after
+     * another or in parallel, and writes it in `Wow-Freshness` on the route's `200` or `204`. It sends no such header
+     * when nothing was reported, which says nothing of how fresh the answer is, nor on a refusal or a failure.
+     */
+    val freshness: FreshnessListener
 }

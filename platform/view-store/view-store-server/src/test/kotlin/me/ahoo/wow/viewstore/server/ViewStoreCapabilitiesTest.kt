@@ -20,6 +20,7 @@ import me.ahoo.wow.api.annotation.ExperimentalWowApi
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.api.caller.Caller
 import me.ahoo.wow.api.client.CommandClient
+import me.ahoo.wow.api.read.FreshnessListener
 import me.ahoo.wow.api.read.Queries
 import me.ahoo.wow.api.route.RouteCall
 import me.ahoo.wow.api.wire.DevelopmentHeaders
@@ -290,6 +291,7 @@ class ViewStoreCapabilitiesTest {
             override val requestId: String = "req-1"
             override val commands: CommandClient get() = error("unused")
             override val queries: Queries get() = error("unused")
+            override val freshness: FreshnessListener = FreshnessListener { }
         }
         val caps = runBlocking { route.capabilities(call) }
         caps.limits.maxPageSize.assert().isEqualTo(42)

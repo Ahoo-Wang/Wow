@@ -29,6 +29,7 @@ import me.ahoo.wow.api.query.IdFilter
 import me.ahoo.wow.api.query.ListQuery
 import me.ahoo.wow.api.query.SpaceIdFilter
 import me.ahoo.wow.api.query.TenantIdFilter
+import me.ahoo.wow.api.read.FreshnessListener
 import me.ahoo.wow.api.read.NodeQueryApi
 import me.ahoo.wow.api.read.Positioned
 import me.ahoo.wow.api.read.ReadFreshness
@@ -181,8 +182,100 @@ class QueriedViewReadsTest {
         reads(freshness).savedViews("t1", "console", "v-none", setOf("alice"), spaceId = null).assert().isEmpty()
     }
 
-    /** A route call of the user `alice` in the application the reads above name. */
-    private fun call(): RouteCall {
+    @ParameterizedTest
+    @EnumSource(ReadFreshness::class)
+    fun `each read should tell how fresh the snapshots it answers from are`(
+        freshness: ReadFreshness,
+    ): Unit = runBlocking {
+        val reads = reads(freshness, snapshotRow("v1", "alice"), snapshotRow("kept", ViewStoreContext.SYSTEM_OWNER_ID))
+        val told = mutableListOf<ReadFreshness>()
+        val listener = FreshnessListener { told += it }
+        reads.savedViews("t1", "console", "v1", setOf("alice"), spaceId = null, listener).assert().hasSize(1)
+        told.assert().containsExactly(freshness)
+        // None of a system view's id is saved: where one may be missed, the check that lets it pass tells its own too.
+        listOf("all", "kept").forEach { id ->
+            told.clear()
+            reads.savedViews("t1", "console", id, setOf("alice"), spaceId = null, listener).assert().isEmpty()
+            told.assert().describedAs(id).hasSize(if (mayMiss(freshness)) 2 else 1).containsOnly(freshness)
+        }
+        listOf("all", "kept").forEach { id ->
+            told.clear()
+            reads.systemView("t1", "console", id, listener)!!.id.assert().isEqualTo(id)
+            told.assert().describedAs(id).containsExactly(freshness)
+        }
+        told.clear()
+        reads.systemViews("t1", "console", null, listener).map { it.id }.assert().containsExactly("all", "kept")
+        told.assert().containsExactly(freshness)
+    }
+
+    /** Whether snapshots of [freshness] are known to miss some views, so that none found is checked or refused. */
+    private fun mayMiss(freshness: ReadFreshness): Boolean =
+        freshness == ReadFreshness.REBUILDING || freshness == ReadFreshness.BEHIND
+
+    @ParameterizedTest
+    @EnumSource(ReadFreshness::class)
+    fun `a view read by its route should tell the call how fresh its snapshots are, saved or system`(
+        freshness: ReadFreshness,
+    ): Unit = runBlocking {
+        val reads = reads(freshness, snapshotRow("v1", "alice"), snapshotRow("kept", ViewStoreContext.SYSTEM_OWNER_ID))
+        // A saved view is answered by one read; a system view after the saved views are found to hold none, and where
+        // they may miss one, after the check that lets it pass.
+        val systemReads = if (mayMiss(freshness)) 3 else 2
+        mapOf("v1" to 1, "all" to systemReads, "kept" to systemReads).forEach { (id, queried) ->
+            val told = mutableListOf<ReadFreshness>()
+            ViewStoreRoutes(reads).view(call { told += it }, id).id.assert().isEqualTo(id)
+            told.assert().describedAs(id).hasSize(queried).containsOnly(freshness)
+        }
+        val told = mutableListOf<ReadFreshness>()
+        ViewStoreRoutes(reads).systemViews(call { told += it }, null).views.assert().hasSize(2)
+        told.assert().containsExactly(freshness)
+    }
+
+    @ParameterizedTest
+    @EnumSource(ReadFreshness::class, names = ["REBUILDING", "BEHIND"])
+    fun `a read refused as unavailable should tell no freshness`(freshness: ReadFreshness): Unit = runBlocking {
+        val reads = reads(freshness)
+        val told = mutableListOf<ReadFreshness>()
+        val listener = FreshnessListener { told += it }
+        assertThrows<StorageUnavailableException> {
+            reads.savedViews("t1", "console", "v-none", setOf("alice"), spaceId = null, listener)
+        }
+        assertThrows<StorageUnavailableException> { reads.systemView("t1", "console", "v-none", listener) }
+        assertThrows<StorageUnavailableException> { ViewStoreRoutes(reads).view(call(listener), "v-none") }
+        told.assert().isEmpty()
+    }
+
+    /** The reads of a node that holds no stored view, whose snapshots are as [each] says at one read after another. */
+    private fun readsInTurn(vararg each: ReadFreshness): QueriedViewReads {
+        val turns = each.map { viewQueries(rowsOf(), it) }.iterator()
+        return QueriedViewReads(StoredSystemViews(configured) { turns.next() }) { turns.next() }
+    }
+
+    @Test
+    fun `a system view read by its route should tell the worst of its reads, the check's among them`(): Unit =
+        runBlocking {
+            // The saved views, the check that lets the system view pass, and the read of the system view.
+            val reads = readsInTurn(ReadFreshness.REBUILDING, ReadFreshness.BEHIND, ReadFreshness.CURRENT)
+            val told = mutableListOf<ReadFreshness>()
+            ViewStoreRoutes(reads).view(call { told += it }, "all").id.assert().isEqualTo("all")
+            told.assert().containsExactly(ReadFreshness.REBUILDING, ReadFreshness.BEHIND, ReadFreshness.CURRENT)
+            told.reduce { worst, next -> worst.worse(next) }.assert().isEqualTo(ReadFreshness.BEHIND)
+        }
+
+    @ParameterizedTest
+    @EnumSource(ReadFreshness::class)
+    fun `a view refused as unavailable should tell nothing of the check that found no system view`(
+        checked: ReadFreshness,
+    ): Unit = runBlocking {
+        val told = mutableListOf<ReadFreshness>()
+        assertThrows<StorageUnavailableException> {
+            ViewStoreRoutes(readsInTurn(ReadFreshness.REBUILDING, checked)).view(call { told += it }, "v-none")
+        }
+        told.assert().isEmpty()
+    }
+
+    /** A route call of the user `alice` in the application the reads above name, its freshness told to [listener]. */
+    private fun call(listener: FreshnessListener = FreshnessListener { }): RouteCall {
         val alice = Caller.of(
             tenantId = "t1",
             scope = Scope(ownerId = "alice"),
@@ -192,6 +285,7 @@ class QueriedViewReadsTest {
             every { caller } returns alice
             every { tenantId } returns alice.tenantId
             every { scope } returns alice.scope
+            every { freshness } returns listener
         }
     }
 

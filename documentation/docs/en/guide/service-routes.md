@@ -50,7 +50,7 @@ Parameters bind automatically by role:
 | --- | --- |
 | Matching a path variable (`{categoryId}`) | That path segment (`String`, `Int`, `Long`, `Double`, `Boolean`, or enum; non-nullable) |
 | Annotated `@RouteQuery` | Query parameter of the parameter's name or `@RouteQuery(name)` (same scalar/enum types; nullable = optional, non-nullable = required) |
-| `RouteCall` | Call context: authenticated caller, active tenant/scope, request id, and scoped `call.queries` / `call.commands` |
+| `RouteCall` | Call context: authenticated caller, active tenant/scope, request id, scoped `call.queries` / `call.commands`, and `call.freshness` to report [how fresh the answer is](#report-freshness) |
 | Single remaining parameter (`POST`, `PUT`, `PATCH`) | Request body ([below](#bodies)) |
 
 Kotlin default parameter values are disallowed at compile time (the binding always supplies every argument); make optional query parameters or JSON-`null` bodies nullable and apply defaults in code (`limit ?: 20`).
@@ -131,6 +131,18 @@ For example, `listing` returns `204` for unpublished or hidden products, which t
 
 **Important on masking:** Wow serializes a service route's return value as-is and does **not** automatically mask it by response schema (even if the return type carries `@Sensitive`, which still emits `x-wow-sensitive` in Manifest/OpenAPI). Values read via `call.queries` are already masked for the caller; if your handler constructs data or reads external stores, mask or omit sensitive fields yourself ([Masking and Visibility](../reference/masking-and-visibility)).
 
+### Report how fresh the answer is {#report-freshness}
+
+Pass `call.freshness` to the queries the answer is read from, and the edge tells the caller how fresh that data is:
+
+```kotlin
+val queries = call.queries.observing(call.freshness)
+```
+
+- **The worst value wins:** The edge keeps the worst freshness reported, by queries run one after another or in parallel (`current` < `unknown` < `rebuilding` < `behind`), and writes it in [`Wow-Freshness`](../reference/http#responses) on the `200` or `204`.
+- **No report, no header:** A route that reports nothing answers without `Wow-Freshness`, which says nothing of how fresh its data is. `state()` reads committed state and reports none ([Queries](./queries)). No refusal or failure carries the header, whatever was reported before it.
+- **Other reads:** For data read by other means, report a value yourself: `call.freshness.read(ReadFreshness.UNKNOWN)`.
+
 ## Refusals and error codes
 
 Throw `RouteRefusal(code, message, extensions)` using full context-level `@ErrorCode` constants:
@@ -191,6 +203,7 @@ Compatibility checks compare routes by name against the baseline ([Compatibility
 - `operationId` is `<context>.<name>` (`eshop-catalog.listing`), tagged by context, with name as summary and KDoc as description.
 - Parameters include path/query params plus headers (`Wow-Scope`, `Wow-Request-Id`, and `Wow-Space` / `CoSec-Space-Id`), and a required `requestBody` when applicable.
 - Responses include `200` (with schema), `204` (alongside `200` for `responseOptional`, or alone for `Unit`), framework statuses (`400` with `wow.route.malformed` / `wow.request.malformed`, `401`, `403`, `406`, plus `413`/`415` for body routes), and each status in `errors` scoped solely to that route's codes (`422` default). `x-wow-route.errors` also lists the route's codes.
+- Every route's `200` and `204` list `Wow-Freshness` as an optional header, since the document cannot tell which routes [report it](#report-freshness); its refusals list none. On query answers and their descriptors (`GET /wow/dataset` excluded) the header is required.
 
 ## The generated TypeScript client
 
@@ -216,6 +229,16 @@ await expect(refused).rejects.toMatchObject({
 ```
 
 `BigDecimal` fields serialize as strings (`ProductListing.price: string`). Every generated method (and `ServiceRoutes.call`) accepts `ServiceRouteOptions` last (including `requestId` for `Wow-Request-Id`). When omitted, the client generates a UUIDv7 (`newRequestId`) and attaches it to errors (`requestIdOf(error)` / `WowProblemError.requestId`), so callers retrying `retry: 'same-request'` pass `{ requestId: requestIdOf(error) }`.
+
+`ServiceRouteOptions.onFreshness` observes the answer's [`Wow-Freshness`](#report-freshness). It is called once per successful answer (`200` or `204`), after the whole answer is read and before the call resolves, with `'unknown'` when the header is absent or unrecognized, and never on a failure:
+
+```ts
+await catalog.routes.listing("mug", {
+  onFreshness: freshness => {
+    if (freshness !== "current") console.warn(`The listing is ${freshness}.`);
+  },
+});
+```
 
 ## Test a route
 

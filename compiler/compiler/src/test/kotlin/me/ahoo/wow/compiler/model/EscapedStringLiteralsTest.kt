@@ -22,6 +22,7 @@ import me.ahoo.wow.api.aggregate.Scope
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.api.caller.Caller
 import me.ahoo.wow.api.client.CommandClient
+import me.ahoo.wow.api.read.FreshnessListener
 import me.ahoo.wow.api.read.Queries
 import me.ahoo.wow.api.route.RouteCall
 import me.ahoo.wow.compiler.model.source.ModelProviderSource
@@ -53,6 +54,7 @@ class EscapedStringLiteralsTest {
         override val requestId: String = "r1"
         override val commands: CommandClient get() = error("unused")
         override val queries: Queries get() = error("unused")
+        override val freshness: FreshnessListener = FreshnessListener { }
     }
 
     @Test
