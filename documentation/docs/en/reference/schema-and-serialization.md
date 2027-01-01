@@ -71,7 +71,28 @@ Wow writes a state into snapshots, shared cluster states, and published state ev
 - **Sample-instance probing:** the build instantiates states and held values with sample values (invoking constructors, `init` blocks, initializers, getters, and setters — avoid reading clocks, registries, or system properties in initializers). When an instance cannot be constructed (e.g. strict constructor validation), Jackson-invisible members with no reaching accessor/creator/`@JsonAnySetter` and getter-only `transient` fields are still refused; other unprobable members emit a single build warning per class (shown when `generateWowManifestFragment` runs, not on Gradle cache hits).
 - **Mutable collections in `val`:** for a `val` holding a `MutableSet`, `ArrayList`, `LongArray`, etc., the probe inserts an element and fails if the serialized JSON does not change (e.g. private or `@JsonIgnore` `val`). Use a public `val`, a `var` with `private set`, a read-only type (`Set<String>`, `List`) for constants, or `by lazy` for derived caches. A public getter exposing the collection (`val items: List<Item> get() = lines`) builds, but its snapshot does not match on reload so the kernel falls back to log replay; a getter exposing only a derived count (`val open get() = reserved.size - released.size`) cannot protect the collection. Unprobable cases (Java `final` fields, collections inside `AtomicReference` / `by lazy` / non-written objects, platform-inferred `Collections.synchronizedSet(…)`, or unconstructible classes) emit a warning and risk snapshot loss.
 
+### Values a filter or a nested container loses
+
+- **`@JsonInclude(CUSTOM)` filters** (`valueFilter`, `contentFilter`): a value a filter leaves out reads back as the one the class gives the property when the JSON has none, so a filter that leaves out any other value loses it. On states, events, and commands, the build gives each filter the values it can make of the property (the default, `null`, every enum constant and subtype, the constants the value's class names of itself, empty and zero values, and others), writes and reads back an instance holding each one left out, and compares it field by field, whatever an `equals` passes over. A filter that loses one fails the build; a filter that leaves out the default alone (`UNKNOWN`, `Contact.EMPTY`) passes, `internal` or not. Where no instance can be made, or the filter leaves out none of the values made, the build warns.
+- **The same check at commit:** a commit whose event, state, or scheduled command holds a value a filter would lose fails with nothing appended, naming the class, the property, and the filter, never the value. Stored history is still read: only what is committed on it is checked.
+- **Nested nullable containers:** a constructor parameter whose container holds another with nullable contents (`List<List<String?>>`, `Map<String, List<Int?>>`), and a generic container given a nullable argument (`Page<String?>` of `class Page<T>(val items: List<T>)`), stop the build in states, events, commands, and route requests: Jackson refuses a `null` at every level when the first takes none, so a value holding one is written and never read again. Make the nested type non-null, or hold the inner container in a class of its own (`List<Row>` of `Row(val cells: List<String?>)`). A `List<String?>`, a `var` of the class body, and a property with a deserializer of its own read their nulls back and build. `schemaOverrides` lets none through.
+
 ## Custom serializers, value types, and unsupported shapes
+
+### Shapes only a service route may hold
+
+A state, an event, or a command that holds one of these, at any depth, stops the build. Each has a plain equivalent:
+
+| Shape | Write instead |
+| --- | --- |
+| A flattened member: `@JsonUnwrapped` | A nested object, or its fields in the class that holds it |
+| An open object: `@JsonAnyGetter`, `@JsonAnySetter`, `@JsonAppend` | A `Map` property |
+| A reference wrapper: `Optional`, `OptionalInt`, `OptionalLong`, `OptionalDouble`, `AtomicReference`, and their subclasses | A nullable value, `T?` |
+
+- A service route's own request and response may hold them.
+- A schema declared of the class or the property that holds a shape excuses it. A flattened member is its owner's shape: a schema of the member, or of its class, excuses nothing.
+- The plain equivalent moves the value in the JSON: an event already stored needs a new `@Revision` with an `@Upgrade`, a state a raised `stateRevision`.
+- The rules of this page on any-setters, references, and unwrapped members hold for a route's payload, and for a class so excused.
 
 ### Custom serializers and `@JsonValue` {#custom-serializers-and-jsonvalue}
 
@@ -121,7 +142,7 @@ wow {
 
 - **Built-in scalars described automatically:** `Year` (integer), `YearMonth`, `MonthDay`, `ZoneOffset`, `TimeZone`, `Locale`, `Currency`, `URL` (strings), `ByteArray` (Base64), `kotlin.time.Duration` and `java.time.Duration` (ISO-8601), standard dates/times/numbers/UUIDs, and `Month` (enum). See [JSON Values](./json-values).
 - **Other non-object platform types** (`Charset`, `Path`, `AtomicLong`, value class over `kotlin.time.Duration`) stop the build — declare a `schemaOverrides` entry or store them as `String`.
-- **References:** `Optional<X>`, `AtomicReference<X>`, `Ref<T> : AtomicReference<T>`, and primitive optionals (`OptionalInt`, `OptionalLong`, `OptionalDouble`) are described as their referent (nullable). Fixed/wrapped references (`class CardRef : AtomicReference<Card>()`), references with non-referent type parameters, nested references, payloads that are themselves references, references as map keys, and `@JsonUnwrapped` references stop the build.
+- **References:** in a service route's payload ([elsewhere refused](#shapes-only-a-service-route-may-hold)), `Optional<X>`, `AtomicReference<X>`, `Ref<T> : AtomicReference<T>`, and primitive optionals (`OptionalInt`, `OptionalLong`, `OptionalDouble`) are described as their referent (nullable). Fixed/wrapped references (`class CardRef : AtomicReference<Card>()`), references with non-referent type parameters, nested references, payloads that are themselves references, references as map keys, and `@JsonUnwrapped` references stop the build.
 - **Jackson trees:** Jackson 3 `tools.jackson.databind` `ObjectNode` (`{"type":"object"}`), `ArrayNode`, and `JsonNode` (`{}`) need no declaration. Jackson 2 `com.fasterxml.jackson.databind.JsonNode` is refused (even with an override) because Jackson 3 serializes it as a bean of its getters.
 - **Unsigned value classes and raw `@JsonValue` members:** a Kotlin `value class` over `UInt`, `ULong`, `UShort`, or `UByte` (nullable forms do not round-trip either), and any `@JsonValue` member returning non-null `UInt`, `ULong`, `UShort`, `UByte`, or `kotlin.time.Duration` — or a value class over one (nullable or not) — are **always refused** (even with `schemaOverrides`), because Jackson writes their raw JVM value (`UInt.MAX_VALUE` as `-1`, a duration as Kotlin's internal `Long`) which Wow's JSON refuses to read back as those types. Use the unsigned/duration type directly, return one of the five types as nullable (`UInt?`, `ULong?`, `UShort?`, `UByte?`, or `kotlin.time.Duration?`, which Kotlin boxes and writes properly — not a value class over one), or wrap `Long`/`String`.
 - **Dashed Kotlin property names** (`` val `card-id` ``): refused in states, events, commands, and service route responses unless annotated `@get:JsonProperty("card-id")` (or renamed without a dash using `@JsonProperty("card-id")`, or `@JvmField`), because `jackson-module-kotlin` cuts getter names at the first dash.
@@ -174,7 +195,7 @@ Some value classes build and still lose a `null` or an empty `Optional` they hol
 
 ### `@JsonUnwrapped` rules {#jsonunwrapped-rules}
 
-Unwrapped properties are flattened directly into the enclosing object's `properties` (with `prefix`/`suffix`, without `allOf`):
+A state, an event, or a command may not hold an unwrapped member ([above](#shapes-only-a-service-route-may-hold)) unless a schema is declared of the class that holds it. Where one may stand, its properties are flattened directly into the enclosing object's `properties` (with `prefix`/`suffix`, without `allOf`):
 
 - **Wire-name collisions:** if an unwrapped member writes a wire property name already declared by the enclosing object or another unwrapped member, the build stops — rename one of them or add `prefix`/`suffix`.
 - **Declared schema of an unwrapped class:** a `schemaOverrides` entry of the member's class must be a flat object schema: its `properties` and `required`, directly or through a `$ref` to a class or an `allOf` of such schemas, which are written into the enclosing object. One that uses `anyOf` or `oneOf`, or refers to no class of the build or to itself, stops the build naming the member and the entry.

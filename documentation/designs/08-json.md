@@ -10,6 +10,8 @@
 - **命令体里不认识的属性是 `null`，看它从哪里来。** 从命令主题与节点间的转发来的，当作没有：那是较新的节点写的，丢了也不少什么；含 `@JsonUnwrapped` 成员、经构造函数读的对象同样按缺失处理。从端口来的，公开端口与别的服务同步调用的内部端口都算，照样拒绝：可能是拼错了名字，本想清空一个值。守 `UnknownNullBodiesTest`。
 - **Wow 自己的枚举写成小写短横线**（`catch-up`），读也只认这一种。新的枚举要登记进 `WowEnums`，漏了就照 Jackson 写成常量名。领域的枚举照领域自己的写法，所以不设全局的命名策略。守 `WowJsonTest` `WireSpellingTest`。
 - **键与值自己读不回的，构建时拒绝。** 多态子类型的 `@JsonValue` 又答多态值，或可能写出裸 `null` 的，类型 ID 没处放，连路由的应答也拒，声明 schema 不放行；状态、事件、命令与路由请求里映射键的 `@JsonKey` 写出后读不回同一个键的也拒（只写路由应答除外），无法抽样探测的构建告警。守 `JsonValueAndJsonKeyRoundTripRefusalsTest`。
+- **嵌套容器里的 `null`，读不回的构建时拒绝。** Kotlin 模块只看构造参数第一层的类型，Jackson 又把这一个答案用到每一层，所以 `List<List<T?>>` 与 `Page<T?>` 写得出、读不回。这是读取方的事，只问 Jackson 建出的反序列化器，不看写法：属性或类自带序列化器的照查。只在读取方确实拒绝时才拒，类体的 `var` 读得回就放行；请求体里没人查的位置写在文档站。守 `NullContentsTest` `RequestNullElementsTest`。
+- **过滤器会丢的值，提交前拒绝。** `@JsonInclude(CUSTOM)` 省略的值读回不同，日志就不是当时的决定。构建试不到的值由内核在追加前查，问的是 Jackson 自己，不模仿它的规则：整个值照存的样子写一遍，再关掉所有 `CUSTOM` 标注写一遍，两份文本相同就没有省略；不同就把存的那份读回，等于原值，或等于另一份读回的值，才放行。后一条不能少：时区的区域名、`Any` 里的类本来就读不回，不是过滤器丢的。负标度改成整数后再查一次，存的是改后的值。能证明没有过滤器的类只多查一次表，其余的每次提交多写一遍。重放不查，否则改了过滤器，旧历史就读不了。守 `CustomInclusionsTest` `CustomInclusionLossTest` `CustomInclusionCommitTest` `SameValuesTest`。
 
 ### 数字按原样往返，存不准就拒绝
 

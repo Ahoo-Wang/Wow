@@ -71,7 +71,28 @@ outline: deep
 - **样本实例探测**：构建期会用样本值构造状态及其嵌套对象执行真实往返（会运行构造函数、`init` 块、属性初始化器与访问器——请勿在初始化器中读取时钟、注册表或系统属性）。若因构造函数校验严格而无法构造样本实例，Jackson 完全不可见且无访问器/创建器/`@JsonAnySetter` 触及的成员及只写不读的 `transient` 字段仍会被拒绝；其余无法探测的成员会按类输出一条构建警告（仅在任务实际执行时打印，命中 Gradle 缓存时不打印）。
 - **`val` 中的可变集合**：对于持有 `MutableSet`、`ArrayList`、`LongArray` 等可变容器的 `val`，构建会向样本集合插入元素，若序列化 JSON 无变化（例如私有或 `@JsonIgnore` 的 `val`）则构建失败。请改为公开 `val` 或 `var`（配 `private set`）；常量使用只读接口（`Set<String>`、`List`），派生缓存使用 `by lazy`。通过公开 getter 暴露底层集合（`val items: List<Item> get() = lines`）虽能通过构建，但快照加载不匹配时会回退为日志重放；仅暴露计数（`val open get() = reserved.size - released.size`）则无法防止快照静默丢失数据。无法确切探测的情形（Java `final` 字段、`AtomicReference`/`by lazy`/未写出对象内的集合、Java 推断类型如 `Collections.synchronizedSet(…)`、无法构造的类）会输出警告。
 
+### 过滤器与嵌套容器会丢失的值 {#values-a-filter-or-a-nested-container-loses}
+
+- **`@JsonInclude(CUSTOM)` 过滤器**（`valueFilter`、`contentFilter`）：过滤器省略的值，读回时变成 JSON 缺少该属性时类给出的值，因此省略任何其他值都会丢值。对状态、事件和命令，构建会把能构造出的值（默认值、`null`、每个枚举常量与子类型、值的类自己命名的常量、空值与零值等）逐一交给过滤器，把持有被省略值的实例写出再读回，并逐字段比较，不受 `equals` 忽略的成员影响。会丢值的过滤器使构建失败；只省略默认值的过滤器（`UNKNOWN`、`Contact.EMPTY`）可以通过，是否 `internal` 都一样。无法构造实例，或过滤器没有省略任何构造出的值时，构建告警。
+- **提交时同样检查**：提交的事件、状态或定时命令若持有过滤器会丢失的值，该提交失败且不追加任何内容；消息只写明类、属性与过滤器，不写值。已存储的历史照常读取，只检查在其上新提交的内容。
+- **嵌套的可空容器**：构造函数参数的容器里还有内容可空的容器（`List<List<String?>>`、`Map<String, List<Int?>>`），或给泛型容器传入可空实参（`class Page<T>(val items: List<T>)` 的 `Page<String?>`），在状态、事件、命令与路由请求中都会中止构建：第一层不接受 `null` 时，Jackson 在每一层都拒绝 `null`，这样的值写得出、却再也读不回。请让内层类型不可空，或用单独的类持有内层容器（`List<Row>`，其中 `Row(val cells: List<String?>)`）。`List<String?>`、类体中的 `var`，以及带有自己反序列化器的属性能读回其中的 `null`，可以构建。`schemaOverrides` 一律不放行。
+
 ## 自定义序列化器、值类型与受限结构 {#custom-serializers-value-types-and-unsupported-shapes}
+
+### 只有服务路由可以持有的形状 {#shapes-only-a-service-route-may-hold}
+
+状态、事件或命令在任意深度持有下列形状时，构建中止。每种都有普通的等价写法：
+
+| 形状 | 改写为 |
+| --- | --- |
+| 展开成员：`@JsonUnwrapped` | 嵌套对象，或把它的字段写进持有它的类 |
+| 开放对象：`@JsonAnyGetter`、`@JsonAnySetter`、`@JsonAppend` | `Map` 属性 |
+| 引用包装：`Optional`、`OptionalInt`、`OptionalLong`、`OptionalDouble`、`AtomicReference` 及其子类 | 可空值 `T?` |
+
+- 服务路由自己的请求与响应可以持有它们。
+- 为持有该形状的类或属性声明 schema 即可放行。展开成员是其宿主的形状：为该成员或它的类声明 schema 不起作用。
+- 普通写法会改变值在 JSON 中的位置：已存储的事件需要新的 `@Revision` 和 `@Upgrade`，状态需要提升 `stateRevision`。
+- 本页关于 any-setter、引用类型与展开成员的规则，适用于路由载荷以及如此放行的类。
 
 ### 自定义序列化器与 `@JsonValue` {#custom-serializers-and-jsonvalue}
 
@@ -121,7 +142,7 @@ wow {
 
 - **自动描述的常用标量**：`Year`（整数）、`YearMonth`、`MonthDay`、`ZoneOffset`、`TimeZone`、`Locale`、`Currency`、`URL`（字符串）、`ByteArray`（Base64）、`kotlin.time.Duration` 与 `java.time.Duration`（ISO-8601）、标准日期/时间/数值/UUID 以及 `Month`（枚举）。完整列表见[JSON 值](./json-values)。
 - **其他非对象平台类型**（`Charset`、`Path`、`AtomicLong`、包装 `kotlin.time.Duration` 的值类）会中止构建——请声明 `schemaOverrides` 或改用 `String`。
-- **引用类型**：`Optional<X>`、`AtomicReference<X>`、`Ref<T> : AtomicReference<T>` 及基本类型可选值（`OptionalInt`/`OptionalLong`/`OptionalDouble`）按其引用目标（可空）描述。固定/包装目标的引用子类（`class CardRef : AtomicReference<Card>()`）、含非目标类型参数的引用、嵌套引用、自身即引用的载荷、作为 Map 键的引用及 `@JsonUnwrapped` 引用均会被拒绝。
+- **引用类型**：在服务路由载荷中（[其他位置拒绝](#shapes-only-a-service-route-may-hold)），`Optional<X>`、`AtomicReference<X>`、`Ref<T> : AtomicReference<T>` 及基本类型可选值（`OptionalInt`/`OptionalLong`/`OptionalDouble`）按其引用目标（可空）描述。固定/包装目标的引用子类（`class CardRef : AtomicReference<Card>()`）、含非目标类型参数的引用、嵌套引用、自身即引用的载荷、作为 Map 键的引用及 `@JsonUnwrapped` 引用均会被拒绝。
 - **Jackson 树**：Jackson 3 `tools.jackson.databind` 的 `ObjectNode`（`{"type":"object"}`）、`ArrayNode` 与 `JsonNode`（`{}`）无需声明。Jackson 2 `com.fasterxml.jackson.databind.JsonNode` 一律拒绝（即使声明了 `schemaOverrides`），因为 Jackson 3 会按其 getter 把它写成普通 bean。
 - **无符号数值的值类与原始 `@JsonValue` 成员**：包装 `UInt`、`ULong`、`UShort`、`UByte` 的 Kotlin `value class`（可空形式同样无法往返），以及返回非空 `UInt`、`ULong`、`UShort`、`UByte` 或 `kotlin.time.Duration`——或其值类包装（无论是否可空）——的 `@JsonValue` 成员**一律拒绝**（即使声明了 `schemaOverrides`），因为 Jackson 会写出它们的 JVM 底层原始值（`UInt.MAX_VALUE` 写成 `-1`，`Duration` 写成 Kotlin 内部 `Long`），Wow 的 JSON 按这些类型读回时会拒绝。请直接使用无符号/时长类型、将 `@JsonValue` 返回类型声明为这五种类型自身的可空形式（`UInt?`、`ULong?`、`UShort?`、`UByte?` 或 `kotlin.time.Duration?`，Kotlin 会装箱并正确写出，不包括它们的值类包装），或改用包装 `Long`/`String`。
 - **含连字符的 Kotlin 属性名**（`` val `card-id` ``）：在状态、事件、命令及服务路由响应中，除非标注 `@get:JsonProperty("card-id")`（或改用无连字符属性名配 `@JsonProperty("card-id")`，或 `@JvmField`），否则构建失败——`jackson-module-kotlin` 会在第一个 `-` 处截断 getter 名称。
@@ -174,7 +195,7 @@ Value classes that Wow's JSON writes and does not read back as the same value, o
 
 ### `@JsonUnwrapped` 规则 {#jsonunwrapped-rules}
 
-展开成员的属性会连同 `prefix`/`suffix` 直接展平进外层对象的 `properties`（不再套 `allOf`）：
+状态、事件和命令不得持有展开成员（[见上文](#shapes-only-a-service-route-may-hold)），除非为持有它的类声明了 schema。允许出现之处，其属性会连同 `prefix`/`suffix` 直接展平进外层对象的 `properties`（不再套 `allOf`）：
 
 - **线上属性名冲突**：展开成员写出的线上属性名若与外层对象或其他展开成员已声明的属性名重名，则构建失败——请重命名其中之一或添加 `prefix`/`suffix`。
 - **展开类的声明 schema**：为展开成员的类声明的 `schemaOverrides` 必须是扁平对象 schema：直接写出 `properties` 与 `required`，或经由指向某个类的 `$ref`、由此类 schema 组成的 `allOf` 写出，它们都会并入外层对象。若使用 `anyOf` 或 `oneOf`，或所引用的不是构建中的类、或引用了自身，则构建失败，并指明该成员与声明。

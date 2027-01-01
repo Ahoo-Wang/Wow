@@ -44,7 +44,7 @@ build/generated/ksp/main/
 
 - **普通 Bean 与集合**：KSP 自动展开普通应用 Bean 和集合元素字段（用于 `elementMatch { }`）。类的 `Sequence` 属性会触发编译错误（请改用 `List` 或 `Set`）。
 - **自定义查询叶节点**：若某类型或属性由自定义 Jackson 序列化器写为标量或不透明结构，可在 `build.gradle.kts` 中通过 `wow { queryLeaves.add("com.example.Audience") }` 或 `"com.example.Order#extra"` 终止展开（所有 `schemaOverrides` 键自动成为查询叶节点）。
-- **展开属性与多态状态**：`@JsonUnwrapped` 字段及列出多个 `@JsonSubTypes` 的状态类不生成常量，请用字符串路径（`"state.city" eq "Paris"`）或 `QueryField.of<String>("state.note")` 查询。
+- **多态状态**：列出多个 `@JsonSubTypes` 的状态类不生成常量，请用字符串路径（`"state.city" eq "Paris"`）或 `QueryField.of<String>("state.note")` 查询。`@JsonUnwrapped` 成员的字段也一样，而状态只有在[声明了 schema](../reference/schema-and-serialization#shapes-only-a-service-route-may-hold) 时才能持有这种成员。
 - **Schema 交叉校验**：`generateWowManifestFragment` 会核对每个生成的常量是否存在于编译后的状态 schema 中，不匹配则构建失败。
 
 完整的 KSP Bean 遍历、`@JsonIgnore`/`@JsonNaming`/`@JsonAnyGetter` 规则见[Schema 内省与序列化规则](../reference/schema-and-serialization#query-field-stateproperties-generation-and-queryleaves)。

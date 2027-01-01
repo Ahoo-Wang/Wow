@@ -57,7 +57,10 @@ internal object WrappedValues {
 
     /** The node of [value], a value of an any-getter among them; null where its type grows without end. */
     fun entryOf(model: WrittenModel, value: Node.Later): Node? =
-        if (depthOf(value.type) > DEEPEST) null else model.laterAt(value)
+        if (isTooDeep(value.type)) null else model.laterAt(value)
+
+    /** Whether the type arguments of [type] nest deeper than a walk goes on into: those of a type that grows do. */
+    fun isTooDeep(type: JavaType): Boolean = depthOf(type) > DEEPEST
 
     /**
      * The `@JsonAnyGetter` entry value of [owner] that Jackson's own `@JsonAnySetter` reads back as that type: null

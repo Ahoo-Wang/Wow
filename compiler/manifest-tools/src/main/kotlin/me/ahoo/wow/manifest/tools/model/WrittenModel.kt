@@ -14,6 +14,7 @@
 package me.ahoo.wow.manifest.tools.model
 
 import com.fasterxml.jackson.annotation.JsonFormat
+import com.fasterxml.jackson.annotation.JsonInclude
 import me.ahoo.wow.manifest.ContractShapes.Shape
 import me.ahoo.wow.spi.json.StateJson
 import tools.jackson.databind.JavaType
@@ -241,7 +242,8 @@ internal sealed interface WrittenNode {
      * with the annotations Jackson merges on it (null for one not written); [members] every member Jackson holds for
      * it, to write it or to read it; [aliases] the other names it is read under (`@JsonAlias`); [format] the format its
      * `@JsonFormat`, or the writer's own for its value's class, gives it when that sets a shape or a pattern (null
-     * otherwise); [parameter] the creator's parameter it is read by, null for none.
+     * otherwise); [parameter] the creator's parameter it is read by, null for none; [customFilters] the filters that
+     * decide which values it, or an entry of it, is not written for ([Suppressed.CUSTOM]).
      */
     data class Property(
         val name: String,
@@ -273,6 +275,7 @@ internal sealed interface WrittenNode {
         val aliases: Set<String> = emptySet(),
         val format: JsonFormat.Value? = null,
         val parameter: CreatorParameter? = null,
+        val customFilters: CustomFilters = CustomFilters.NONE,
     ) {
         /** Whether the reader reads it and the writer writes none of it. */
         val writeOnly: Boolean get() = read != null && !written
@@ -326,6 +329,30 @@ internal sealed interface WrittenNode {
      * or those a filter of its own (`JsonInclude.Include.CUSTOM`) decides.
      */
     enum class Suppressed { NEVER, NULL, ABSENT, EMPTY, DEFAULT, CUSTOM }
+
+    /**
+     * The filters of a property's `@JsonInclude(CUSTOM)`: [value] of its value, [content] of what its value contains;
+     * each null where that inclusion is another.
+     */
+    data class CustomFilters(val value: CustomFilter?, val content: CustomFilter?) {
+        companion object {
+            val NONE = CustomFilters(null, null)
+
+            /** The filters [inclusion], a property's merged one, leaves values out by; none where it names no such one. */
+            fun of(inclusion: JsonInclude.Value?): CustomFilters {
+                if (inclusion == null) return NONE
+                fun filter(include: JsonInclude.Include?, type: Class<*>?): CustomFilter? =
+                    if (include == JsonInclude.Include.CUSTOM) CustomFilter(type) else null
+                return CustomFilters(
+                    filter(inclusion.valueInclusion, inclusion.valueFilter),
+                    filter(inclusion.contentInclusion, inclusion.contentFilter),
+                )
+            }
+        }
+    }
+
+    /** One filter, by its class; [type] is null where the mark names none, which leaves out a `null` alone. */
+    data class CustomFilter(val type: Class<*>?)
 
     /**
      * An unwrapped property's [prefix] and [suffix], as `@JsonUnwrapped` gives them, and whether its value may be null,

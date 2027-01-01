@@ -25,6 +25,14 @@ import java.util.IdentityHashMap
 import me.ahoo.wow.manifest.tools.model.WrittenNode as Node
 
 /**
+ * The key a schema of [property] is declared by in `wow { schemaOverrides }`, `Class#property`; null for one that takes
+ * none: a platform class's, and an unwrapped one, which writes no value under its own name.
+ */
+internal fun overrideKeyOf(property: Node.Property): String? = property.declaring
+    ?.takeIf { property.unwrapped == null && WrittenShapes.isOwn(it) }
+    ?.let { "${it.name}#${property.internalName}" }
+
+/**
  * The build's closed-world and round-trip refusals over [WrittenModel] (#7850 item 3, #7959):
  *
  * - **Unsupported contract shapes (escape hatch `wow { schemaOverrides }`):** `@JsonView`, `@JsonFilter`,
@@ -265,10 +273,7 @@ internal object WrittenModelRefusals {
             if (raw.name in declared) return
             checkObjectShapes(owner, raw, path)
             for (property in owner.properties) {
-                val propKey = property.declaring
-                    ?.takeIf { property.unwrapped == null && WrittenShapes.isOwn(it) }
-                    ?.let { "${it.name}#${property.internalName}" }
-                if (propKey != null && propKey in declared) continue
+                if (overrideKeyOf(property) in declared) continue
                 val childPath = "$path.${property.name}"
                 checkPropertyShapes(property, raw, childPath)
                 if (property.written) {
@@ -447,10 +452,7 @@ internal object WrittenModelRefusals {
         }
 
         private fun walkProperty(model: WrittenModel, raw: Class<*>, property: Node.Property, path: String) {
-            val propKey = property.declaring
-                ?.takeIf { property.unwrapped == null && WrittenShapes.isOwn(it) }
-                ?.let { "${it.name}#${property.internalName}" }
-            if (propKey != null && propKey in declared) return
+            if (overrideKeyOf(property) in declared) return
             val valueType = property.node.type.rawClass.name
             if (valueType in declared) return
             val childPath = "$path.${property.name}"

@@ -24,6 +24,7 @@ import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.query.QueryField
 import me.ahoo.wow.api.query.SnapshotProperties
 import me.ahoo.wow.manifest.copyWith
+import me.ahoo.wow.manifest.tools.schema.SchemaIntrospector
 import me.ahoo.wow.manifest.tools.schema.StateQueryFields
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
@@ -36,6 +37,7 @@ import tools.jackson.databind.ValueSerializer
 import tools.jackson.databind.annotation.JsonNaming
 import tools.jackson.databind.annotation.JsonSerialize
 import java.io.File
+import java.util.function.Consumer
 
 // Values a module declares the schema of, each written as a JSON value of another kind than an object.
 class CausesText(private val raw: String) {
@@ -217,9 +219,8 @@ class StateQueryFieldsCausesTest {
         val fragment = File(dir, "fragment.json")
         ManifestJson.write(SchemaIntrospectorFixtures.stateFragment(CausesOpenSecretState::class.java), fragment)
         // Since #9180 UnwrittenReads refuses the unwritten property inside an @JsonAnyGetter state during completion.
-        assertThrows<IllegalStateException> {
-            ManifestTools.completeFragment(fragment, File(dir, "completed.json"), OVERRIDES)
-        }.message.assert().contains("States whose classes read a value Wow's JSON leaves out", "pin, a setter of")
+        assertThrows<IllegalStateException> { describe(fragment, File(dir, "completed.json")) }
+            .message.assert().contains("States whose classes read a value Wow's JSON leaves out", "pin, a setter of")
 
         // StateQueryFields' own remedy for a property Jackson reads and does not write still names having it written.
         val manifest = SchemaIntrospectorFixtures.stateFragment(CausesOpenSecretState::class.java).copyWith(
@@ -242,9 +243,7 @@ class StateQueryFieldsCausesTest {
     fun `each refused constant names its cause and its remedy`(@TempDir dir: File) {
         val fragment = File(dir, "fragment.json")
         ManifestJson.write(SchemaIntrospectorFixtures.stateFragment(CausesState::class.java), fragment)
-        val refused = assertThrows<IllegalStateException> {
-            ManifestTools.completeFragment(fragment, File(dir, "completed.json"), OVERRIDES)
-        }
+        val refused = assertThrows<IllegalStateException> { describe(fragment, File(dir, "completed.json")) }
         val state = CausesState::class.java.name
         val line = CausesLine::class.java.name
         val message = refused.message.orEmpty()
@@ -316,6 +315,13 @@ class StateQueryFieldsCausesTest {
                 "which leaves the state no constant of its own and changes nothing",
         )
     }
+
+    /**
+     * Completes [fragment] without the refusal a build asks first (`UnsupportedShapesTest`): its states hold an
+     * any-getter or an unwrapped member, which a build lets no state hold, and the cause of each is still told here.
+     */
+    private fun describe(fragment: File, output: File) =
+        ManifestTools.completeFragment(fragment, output, OVERRIDES, Consumer {}, SchemaIntrospector::complete)
 
     private fun name(value: String): String = "me.ahoo.wow.manifest.tools.Causes$value"
 

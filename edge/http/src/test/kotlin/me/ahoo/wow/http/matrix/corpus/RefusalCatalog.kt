@@ -40,6 +40,8 @@ internal object RefusalCatalog {
     private const val DISPLAY = "SensitivityLevel.DISPLAY"
     private const val CONFIDENTIAL = "SensitivityLevel.CONFIDENTIAL"
     private const val WRITE_ONLY = "JsonProperty(access = JsonProperty.Access.WRITE_ONLY)"
+    private const val FLATTENED = "is a member flattened into its owner by @JsonUnwrapped"
+    private const val OPEN_OBJECT = "is an object open to names its class does not declare"
     private const val VALUE_CLASS = "@JvmInline @Sensitive($CONFIDENTIAL) value class Code(val value: String)"
     private const val NAMED_IN_WRAPPER =
         "@JsonTypeInfo(use = JsonTypeInfo.Id.NAME, include = JsonTypeInfo.As.WRAPPER_OBJECT)"
@@ -162,7 +164,7 @@ internal object RefusalCatalog {
             "R19",
             "sensitive values among an any-getter's entries",
             Refused.STATE,
-            "Sensitive values among the entries of an any-getter",
+            OPEN_OBJECT,
             """
                 data class Card(val holder: String, @field:Sensitive($CONFIDENTIAL) val number: String)
 
@@ -247,20 +249,20 @@ internal object RefusalCatalog {
     private val shapes: List<Refusal> = listOf(
         Refusal(
             "R13",
-            "a Kotlin unwrapped member that may be null",
+            "a Kotlin unwrapped member",
             Refused.STATE,
-            "Unwrapped members that may be null",
+            FLATTENED,
             """
                 data class Home(val street: String)
 
-                data class Root(val note: String, @field:JsonUnwrapped val home: Home?)
+                data class Root(val note: String, @field:JsonUnwrapped val home: Home)
             """,
         ),
         Refusal(
             "R14",
-            "a Java unwrapped member, which may always be null",
+            "a Java unwrapped member",
             Refused.STATE,
-            "Unwrapped members that may be null",
+            FLATTENED,
             "data class Home(val street: String)",
             java = """
                 import com.fasterxml.jackson.annotation.JsonCreator;

@@ -16,6 +16,8 @@ package me.ahoo.wow.kernel.schedule
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.result.FrameworkCodes
 import me.ahoo.wow.api.schedule.SetSchedule
+import me.ahoo.wow.kernel.CustomInclusions
+import me.ahoo.wow.kernel.SettledCommands
 import me.ahoo.wow.spi.json.CommandBodyJson
 import me.ahoo.wow.spi.json.WowJson
 import tools.jackson.core.JacksonException
@@ -42,12 +44,13 @@ import tools.jackson.databind.node.ObjectNode
  *
  * The sender is told what the stored command would not hold, by its path and never by its value, and the schedule is
  * refused: a write-only value that is not null; a value the two writings do not pair (an identity a generator gives
- * at each writing, a class written as an array, whose computed item does not pair either); and a stored tree its
- * class does not read back. A value the class keeps no property of, a constructor parameter with no property among
- * them, is held by neither writing (#7684): it is left out where the class reads without it, and the schedule refused
- * where it does not. A command that cannot be written is refused as well. A command that is itself a schedule has its
- * command, a tree, go through [set] in turn. The rule is of the values a class marks: a value a command's class holds
- * as raw JSON (a `JsonNode` property) is stored as given.
+ * at each writing, a class written as an array, whose computed item does not pair either); a value a filter of its
+ * class leaves out and the read does not give back ([CustomInclusions]); and a stored tree its class does not read back.
+ * A value the class keeps no property of, a constructor parameter with no property among them, is held by neither
+ * writing (#7684): it is left out where the class reads without it, and the schedule refused where it does not. A
+ * command that cannot be written is refused as well. A command that is itself a schedule has its command, a tree, go
+ * through [set] in turn. The rule is of the values a class marks: a value a command's class holds as raw JSON (a
+ * `JsonNode` property) is stored as given.
  *
  * A refusal is the sender's: a decide function's or a processor's mistake ([me.ahoo.wow.kernel.EventCodec.commandBody]),
  * a `SetSchedule`'s rejection ([me.ahoo.wow.kernel.KernelLifecycle]), `wow.command.invalid` but where its command does
@@ -62,7 +65,7 @@ internal object ScheduledCommands {
     class Stored(val body: ObjectNode) : Outcome
 
     /** Why a schedule does not store its command, and the [code] its target rejects a `SetSchedule` with. */
-    class Refused(val code: String, val message: String) : Outcome
+    class Refused(val code: String, val message: String, val stateLoss: Boolean = false) : Outcome
 
     /**
      * How a schedule's command is read into its class, as its timer reads it when it fires (the runtime's stored
@@ -71,6 +74,13 @@ internal object ScheduledCommands {
     private val READER: JsonMapper = WowJson.readerBuilder()
         .disable(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES)
         .build()
+
+    /**
+     * What the filters (`@JsonInclude(CUSTOM)`) of a command lose, its write-only properties' among them, where [READER]
+     * reads it.
+     */
+    private val INCLUSIONS: CustomInclusions =
+        CustomInclusions(WowJson.builder().addModule(SettledCommands.WriteOnlyToo).build(), READER)
 
     /**
      * [command], of the command type [type] a schedule sends to an aggregate of [target], as the schedule stores it,
@@ -111,6 +121,10 @@ internal object ScheduledCommands {
         problemOf(type, stored)?.let { return Refused(FrameworkCodes.COMMAND_INVALID, it) }
         // An object: the two writings of the command pair at its root, or it is refused above.
         val tree = stored.tree as ObjectNode
+        // Before the tree is read: one that lacks what its class requires does not read, and the filter is why.
+        INCLUSIONS.lossOf(held, WowJson.mapper.writeValueAsString(tree))?.let { loss ->
+            return Refused(FrameworkCodes.COMMAND_INVALID, loss, stateLoss = true)
+        }
         try {
             READER.treeToValue(tree, held.javaClass)
         } catch (failure: RuntimeException) {

@@ -294,8 +294,7 @@ internal object AnySetterValues {
         if (hasKeyFilter(reading, setter)) {
             return "@JsonAnySetter of ${target.readerClass.name} filters entry keys"
         }
-        val base = if (setter is AnnotatedMethod) setter.getParameterType(setter.parameterCount - 1) else setter.type
-        val resolved = reading.annotationIntrospector.refineDeserializationType(reading.config, setter, base)
+        val resolved = readTypeOf(reading, setter)
         val keyType = keyTypeOf(setter, resolved)
         if (keyType != null && keyType.rawClass !in ALLOWED_MAP_KEYS) {
             return "@JsonAnySetter of ${target.readerClass.name} takes key type ${keyType.toCanonical()}"
@@ -319,6 +318,22 @@ internal object AnySetterValues {
         else -> resolved.keyType
     }
 
+    /** What [setter], an any-setter, is given, as its marks refine it: an entry's value by a method, else them all. */
+    private fun readTypeOf(reading: DeserializationContext, setter: AnnotatedMember): JavaType {
+        val base = if (setter is AnnotatedMethod) setter.getParameterType(setter.parameterCount - 1) else setter.type
+        return reading.annotationIntrospector.refineDeserializationType(reading.config, setter, base)
+    }
+
+    /** The type that the value of each entry [setter], an any-setter, takes is read as; null where its type says none. */
+    fun anyValueTypeOf(reading: DeserializationContext, setter: AnnotatedMember): JavaType? = attempt {
+        val resolved = readTypeOf(reading, setter)
+        if (setter !is AnnotatedMethod && !isJsonNodeContainer(resolved) && resolved.contentType == null) {
+            null
+        } else {
+            valueTypeOf(reading, setter, resolved)
+        }
+    }
+
     private fun valueTypeOf(reading: DeserializationContext, setter: AnnotatedMember, resolved: JavaType): JavaType =
         when {
             setter is AnnotatedMethod -> resolved
@@ -333,7 +348,8 @@ internal object AnySetterValues {
         return parameter.upperBounds.all { KotlinMembers.takesNull(it) }
     }
 
-    private fun anyValueKTypeOf(ownerType: JavaType, setter: AnnotatedMember): KType? {
+    /** The Kotlin type of [anyValueTypeOf], as the class that declares [setter] says it; null for a Java class's. */
+    fun anyValueKTypeOf(ownerType: JavaType, setter: AnnotatedMember): KType? {
         if (!setter.declaringClass.isAnnotationPresent(Metadata::class.java)) return null
         val kType = when (setter) {
             is AnnotatedMethod -> (setter.annotated as Method).kotlinFunction?.valueParameters?.lastOrNull()?.type

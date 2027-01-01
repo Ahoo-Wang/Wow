@@ -51,8 +51,8 @@ internal enum class Omission {
     NON_EMPTY,
 }
 
-/** Where the class that holds the marked properties stands in the payload. */
-internal enum class Nesting { ROOT, OBJECT, LIST, MAP, UNWRAPPED }
+/** Where the class that holds the marked properties stands in the payload; the build refuses it unwrapped (R13, R14). */
+internal enum class Nesting { ROOT, OBJECT, LIST, MAP }
 
 /** How the payload holds that class as one of an interface's subtypes, by where the type id is written. */
 internal enum class Poly { NONE, PROPERTY, WRAPPER_OBJECT }
@@ -111,7 +111,7 @@ internal data class CorpusCase(
 
     /**
      * Whether every class the payload reaches is one the masks can prove a state's own JSON conforms by, once nothing
-     * of it is marked: final classes of strings, no union, no unwrapping and no value type.
+     * of it is marked: final classes of strings, no union and no value type.
      */
     val isFastPathShaped: Boolean
         get() = kind == Kind.SENSITIVE && container == Container.SCALAR && poly == Poly.NONE &&
@@ -140,9 +140,7 @@ internal data class CorpusCase(
 private class Exclusion(val why: String, val holds: CorpusCase.() -> Boolean)
 
 private val EXCLUSIONS: List<Exclusion> = listOf(
-    Exclusion("a payload has one class at its root, and Jackson unwraps no value with a type id") {
-        (nesting == Nesting.ROOT || nesting == Nesting.UNWRAPPED) && poly != Poly.NONE
-    },
+    Exclusion("a payload has one class at its root") { nesting == Nesting.ROOT && poly != Poly.NONE },
     Exclusion("@Sensitive has no parameter target") { place == Place.PARAM && kind == Kind.SENSITIVE },
     Exclusion("only a Kotlin constructor's property takes a @param: mark") {
         place == Place.PARAM && form != Form.KOTLIN_DATA

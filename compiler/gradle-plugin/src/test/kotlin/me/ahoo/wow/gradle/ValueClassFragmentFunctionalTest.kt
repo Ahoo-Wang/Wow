@@ -90,7 +90,11 @@ class ValueClassFragmentFunctionalTest {
             .withPluginClasspath()
             .withArguments(":unwrapped:${WowPlugin.GENERATE_FRAGMENT_TASK}", "--offline", "--stacktrace")
             .buildAndFail()
-        unwrapped.output.assert().contains("Jackson does not unwrap", "DeptId")
+        unwrapped.output.assert().contains(
+            "office.F17State.dept",
+            "is a member flattened into its owner by @JsonUnwrapped",
+            "take @JsonUnwrapped off",
+        )
         unwrapped.output.assert().doesNotContain("box-impl")
     }
 
