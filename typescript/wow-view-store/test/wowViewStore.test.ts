@@ -2337,5 +2337,32 @@ describe('the V10 WowViewStore, a write’s revision and retry, and its list', (
     await runMidFlightAbort((signal, onFreshness) =>
       store.getPreferences('orders', { signal, onFreshness }),
     );
+
+    // Malformed preferences snapshot rejects without delivering onFreshness.
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(
+        async () =>
+          new Response(
+            JSON.stringify({
+              list: [{ version: 1, state: {} }],
+              limited: false,
+            }),
+            {
+              headers: {
+                'Content-Type': 'application/json',
+                [WowHeaders.FRESHNESS]: 'current',
+              },
+            },
+          ),
+      ),
+    );
+    const malformedReported: ReadFreshness[] = [];
+    await expect(
+      store.getPreferences('orders', {
+        onFreshness: level => malformedReported.push(level),
+      }),
+    ).rejects.toMatchObject({ name: 'ViewStoreError', code: 'UNAVAILABLE' });
+    expect(malformedReported).toEqual([]);
   });
 });

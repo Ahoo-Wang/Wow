@@ -54,7 +54,6 @@ import {
   AddressSyncContext,
   CLEAN_ADDRESS_SYNC,
   hasOmittedAddressState,
-  isSafeKey,
   parseAddressViews,
   readAddressViews,
   readHeldViewState,
@@ -368,7 +367,7 @@ export function useAddressedViewState({
         current.omittedFromAddress ||
         current.droppedAddressInput ||
         current.pendingAddressSync ||
-        current.expectedSearch !== null
+        current.expectedPath !== null
           ? CLEAN_ADDRESS_SYNC
           : current,
       );
@@ -380,7 +379,7 @@ export function useAddressedViewState({
         current.omittedFromAddress === next.omittedFromAddress &&
         current.droppedAddressInput === next.droppedAddressInput &&
         current.pendingAddressSync === next.pendingAddressSync &&
-        current.expectedSearch === next.expectedSearch
+        current.expectedPath === next.expectedPath
           ? current
           : next,
       );
@@ -458,7 +457,7 @@ export function useAddressedViewState({
         omittedFromAddress,
         droppedAddressInput: keepDropped,
         pendingAddressSync,
-        expectedSearch: written.search,
+        expectedPath: written.path,
       });
       if (
         written.search === activePending.targetSearch &&
@@ -487,7 +486,7 @@ export function useAddressedViewState({
         omittedFromAddress,
         droppedAddressInput: keepDropped,
         pendingAddressSync: false,
-        expectedSearch: written.search,
+        expectedPath: written.path,
       });
       return;
     }
@@ -496,7 +495,7 @@ export function useAddressedViewState({
       omittedFromAddress,
       droppedAddressInput: keepDropped,
       pendingAddressSync,
-      expectedSearch: written.search,
+      expectedPath: written.path,
     });
     pendingWrite.current = {
       targetSearch: written.search,
@@ -584,6 +583,6 @@ function hydrateFromAddress({
     omittedFromAddress: hasOmittedAddressState(location, viewKey),
     droppedAddressInput,
     pendingAddressSync: false,
-    expectedSearch: location.search,
+    expectedPath: `${location.pathname}${location.search}`,
   };
 }

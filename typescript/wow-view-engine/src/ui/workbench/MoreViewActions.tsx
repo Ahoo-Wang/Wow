@@ -126,8 +126,8 @@ export function MoreViewActions({
     }
     if (
       addressSync.pendingAddressSync ||
-      (addressSync.expectedSearch !== null &&
-        copiedSearchOf(window.location.href) !== addressSync.expectedSearch)
+      (addressSync.expectedPath !== null &&
+        !copiedAddressMatches(window.location.href, addressSync.expectedPath))
     ) {
       say(messages.label('label.header.link-failed'));
       return;
@@ -230,10 +230,28 @@ export function MoreViewActions({
   );
 }
 
-/** Extracts the query string from a browser URL, supporting both path and hash routers. */
-function copiedSearchOf(href: string): string {
+/**
+ * Whether `href` matches the synced router path and query string, supporting
+ * path routers (including mounted basenames) and hash routers even when the
+ * outer document URL carries its own query string.
+ */
+function copiedAddressMatches(href: string, expectedPath: string): boolean {
+  const q = expectedPath.indexOf('?');
+  const expectedPathname = q < 0 ? expectedPath : expectedPath.slice(0, q);
+  const expectedSearch = q < 0 ? '' : expectedPath.slice(q);
   const url = new URL(href);
-  if (url.search) return url.search;
-  const hashQuery = url.hash.indexOf('?');
-  return hashQuery < 0 ? '' : url.hash.slice(hashQuery);
+  let pathname = url.pathname;
+  let search = url.search;
+  if (url.hash.startsWith('#/')) {
+    const hashRoute = url.hash.slice(1);
+    const hq = hashRoute.indexOf('?');
+    pathname = hq < 0 ? hashRoute : hashRoute.slice(0, hq);
+    search = hq < 0 ? '' : hashRoute.slice(hq);
+  }
+  const pathMatches =
+    pathname === expectedPathname ||
+    (expectedPathname.length > 1 &&
+      expectedPathname.startsWith('/') &&
+      pathname.endsWith(expectedPathname));
+  return pathMatches && search === expectedSearch;
 }

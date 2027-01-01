@@ -327,6 +327,24 @@ describe('view-store freshness propagation and UI notices (#11756)', () => {
       }),
     ).rejects.toThrow();
     expect(querySpy).not.toHaveBeenCalled();
+
+    // useOpenView forwards the host opening().signal so aborting it inside
+    // opening().onFreshness cancels the open without starting a query.
+    const hostController = new AbortController();
+    const { result, unmount } = renderHook(() =>
+      useOpenView(engine, 'orders-1', {
+        opening: () => ({
+          signal: hostController.signal,
+          onFreshness: () => {
+            hostController.abort();
+          },
+        }),
+      }),
+    );
+    await waitFor(() => expect(result.current.status).toBe('error'));
+    expect(result.current.runtime).toBeNull();
+    expect(querySpy).not.toHaveBeenCalled();
+    unmount();
     engine.dispose();
   });
 

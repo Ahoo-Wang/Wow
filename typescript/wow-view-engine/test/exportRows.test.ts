@@ -697,5 +697,69 @@ describe('exporting every row the applied config matches', () => {
       }).exportRows();
       expect('changed' in cursor).toBe(false);
     });
+
+    it('snapshots a mutable host Date clock at export start so midnight drift cannot split pages across days', async () => {
+      const sharedClock = new Date('2026-04-01T23:59:59Z');
+      const env = testEnvironment(sharedClock);
+      const seenFilters: unknown[] = [];
+      const source = testSource({
+        paged: vi.fn((query: PagedQuery) => {
+          seenFilters.push(query.filter);
+          const index = query.pagination?.index ?? 1;
+          // Mutate the shared Date across midnight after page 1 is requested.
+          if (index === 1) {
+            sharedClock.setTime(new Date('2026-04-02T00:05:00Z').getTime());
+            return Promise.resolve({
+              total: 3,
+              exact: true,
+              list: orders(2, 1),
+            });
+          }
+          return Promise.resolve({ total: 3, exact: true, list: orders(1, 3) });
+        }),
+      });
+      const definition = ordersDefinition({
+        fields: [
+          ...ordersDefinition().fields,
+          { name: 'createdAt', label: 'Created', kind: 'datetime' },
+        ],
+      });
+      const runtime = new RecordDataViewRuntime({
+        id: 'export-mutable-clock',
+        definition,
+        config: recordConfig({
+          pageSize: 2,
+          filter: {
+            op: 'and',
+            children: [
+              {
+                field: 'createdAt',
+                operator: FilterOperator.BETWEEN,
+                value: { type: 'preset', preset: 'today' },
+              },
+            ],
+          },
+        }),
+        title: 'Today',
+        scope: 'personal',
+        kinds: builtinFieldKindRegistry,
+        limits: { ...DEFAULT_RUNTIME_LIMITS, maxPageSize: 2 },
+        environment: {
+          ...env.environment,
+          now: () => sharedClock,
+          timeZone: 'UTC',
+        },
+        source: recordSource(source),
+        runner: new RequestRunner(DEFAULT_RUNTIME_LIMITS),
+        labels: testLabels(),
+      });
+
+      const exported = await runtime.exportRows();
+      expect(seenFilters).toHaveLength(2);
+      expect(seenFilters[1]).toEqual(seenFilters[0]);
+      expect(exported.rows.map(r => r.id)).toEqual(['o-1', 'o-2', 'o-3']);
+      expect(exported.total).toBe(3);
+      runtime.dispose();
+    });
   });
 });

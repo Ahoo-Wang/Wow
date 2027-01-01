@@ -136,15 +136,15 @@ export interface AddressSyncStatus {
   readonly droppedAddressInput: boolean;
   /** A filter/sort sync to the router address has not yet committed to `router.location`. */
   readonly pendingAddressSync: boolean;
-  /** Query string expected in the copied URL when address sync is active; `null` when off. */
-  readonly expectedSearch: string | null;
+  /** Path + query expected in the copied URL when address sync is active; `null` when off. */
+  readonly expectedPath: string | null;
 }
 
 export const CLEAN_ADDRESS_SYNC: AddressSyncStatus = {
   omittedFromAddress: false,
   droppedAddressInput: false,
   pendingAddressSync: false,
-  expectedSearch: null,
+  expectedPath: null,
 };
 
 export const AddressSyncContext =

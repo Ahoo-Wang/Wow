@@ -209,12 +209,15 @@ export function useOpenView(
     const opening = new AbortController();
 
     const opensOn = latestOpening.current?.(instanceId);
+    const signal = opensOn?.signal
+      ? AbortSignal.any([opening.signal, opensOn.signal])
+      : opening.signal;
     let reportedFreshness: ReadFreshness | undefined;
     void engine
       .open(instanceId, {
         ...opensOn,
         scopeFilter: latestScope.current,
-        signal: opening.signal,
+        signal,
         onFreshness: reported => {
           reportedFreshness = reported;
           if (!cancelled) opensOn?.onFreshness?.(reported);

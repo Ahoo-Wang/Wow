@@ -432,6 +432,42 @@ describe('shared URL filter warnings and copy-link safety', () => {
       );
       expect(writeText).not.toHaveBeenCalled();
 
+      // Even with the SAME query string on a DIFFERENT pathname, Copy link refuses!
+      window.history.replaceState(
+        null,
+        '',
+        `/customers${router.state.location.search}`,
+      );
+      fireEvent.click(
+        screen.getByRole('button', { name: 'More view actions' }),
+      );
+      fireEvent.click(
+        await screen.findByRole('menuitem', { name: 'Copy link' }),
+      );
+      await waitFor(() =>
+        expect(
+          document.querySelector('[data-slot="more-said"]')?.textContent,
+        ).toMatch(/could not be copied/i),
+      );
+      expect(writeText).not.toHaveBeenCalled();
+
+      // Under a hash router with an outer document query string, matching hash route succeeds!
+      window.history.replaceState(
+        null,
+        '',
+        `/app?lang=en#/orders${router.state.location.search}`,
+      );
+      fireEvent.click(
+        screen.getByRole('button', { name: 'More view actions' }),
+      );
+      fireEvent.click(
+        await screen.findByRole('menuitem', { name: 'Copy link' }),
+      );
+      await waitFor(() => expect(screen.getByText('Link copied')).toBeTruthy());
+      expect(copied).toHaveLength(1);
+      expect(copied[0]).toContain('#/orders?views=');
+      copied.length = 0;
+
       // Once browser URL matches router location, Copy link copies the exact filtered URL.
       window.history.replaceState(
         null,
