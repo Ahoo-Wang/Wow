@@ -65,7 +65,7 @@ The git pre-push script `scripts/pre-push.sh` runs what takes seconds, the forma
 - `medium`: wrong on an edge path, or a contract or a screen that misleads;
 - `low`: the rest, such as texts, diagnostics or a test's own defect.
 
-The body carries `Review: deep <commit> <findings of medium or above> <link>`, `Review: quick …` or `Review: none <why>`. PR Safety computes the level from lines and paths and refuses a lower one. Raise it yourself when you know what a path does not show; only a pure move, rename or comment may lower it: `Review: none only a move`, `only a rename` or `only comments`. The patrol reads each. Dependency bots are exempt.
+The body carries `Review: deep <commit> <findings of medium or above> <link>`, `Review: quick …` or `Review: none <why>`. PR Safety computes the level from lines and paths and refuses a lower one. Raise it yourself when you know what a path does not show; only a pure move, rename or comment may lower it: `Review: none only a move`, `only a rename` or `only comments`. The patrol reads each. Dependency bots are exempt for lines that only change a version, a digest or a commit pin.
 
 - The reader gets the rule and the commit, never the author's conclusions or list of places. A session you start yourself counts.
 - Post the report on the pull request or in its body, with what was read and found sound, and a line for each finding: fixed, with a test that was red before; not a defect, and why; or outside this change, with its issue. The line of a deep review, or one that counts a finding, ends with the link to it, or "below".

@@ -36,6 +36,19 @@ const DONE = {
   stateReason: 'COMPLETED',
 };
 const file = (path, additions = 1) => ({ path, additions, deletions: 0 });
+/** A file as GitHub's REST API gives it, one line of it changed. */
+const modified = (filename, was, now) => ({
+  filename,
+  status: 'modified',
+  additions: 1,
+  deletions: 1,
+  patch: `@@ -1 +1 @@\n-${was}\n+${now}`,
+});
+const PIN = modified(
+  '.github/workflows/ci.yml',
+  `      - uses: actions/checkout@${'a'.repeat(40)} # v7.0.0`,
+  `      - uses: actions/checkout@${'b'.repeat(40)} # v7.0.1`,
+);
 
 /** The issue that a patrol opens, or undefined; `asked` collects the questions. */
 function opened({
@@ -224,6 +237,7 @@ test('the issue lists what the patrol reads, by number', () => {
         },
       ],
       8: [{ filename: 'codecov.yml', additions: 1, deletions: 1 }],
+      9: [PIN],
     },
   });
   const sections = body
@@ -275,6 +289,50 @@ test('the issue lists what the patrol reads, by number', () => {
     asked.some(question => question.includes('/pulls/8/files')),
     'gh gives 100 files of a pull request, and the rest is asked for',
   );
+  assert.ok(
+    asked.some(question => question.includes('/pulls/9/files')),
+    'gh gives no patch, which tells the pins of a bot',
+  );
+});
+
+test("a dependency bot's pull request is listed unless it only moves pins, a fork's of that name always", () => {
+  const lowered = 'Lowered review levels';
+  const largest = 'The largest that asked for a deep, a quick and no review';
+  const checks = 'Changes of CI, a build, a limit or an exception list';
+  const command = modified(PIN.filename, '      - run: a', '      - run: b');
+  const limit = modified('renovate.json', '  "a": 1', '  "a": 2');
+  const lockfile = modified('pnpm-lock.yaml', '  a: 1.0.0', '  a: 1.0.1');
+  const comments = { body: 'Review: none only comments' };
+  const fork = { isCrossRepository: true };
+  for (const [what, files, about, expected] of [
+    ['a pin', [PIN], {}, []],
+    ['a command', [command], comments, [lowered, checks]],
+    ['a pin and a limit', [PIN, limit], {}, [largest, checks]],
+    ['a lockfile', [lockfile], {}, [largest]],
+    ["a fork's pin", [PIN], fork, [largest, checks]],
+  ])
+    for (const headRefName of ['renovate/x', 'dependabot/x']) {
+      const { body } = opened({
+        pulls: [
+          pull(1, {
+            headRefName,
+            files: files.map(({ filename }) => file(filename)),
+            ...about,
+          }),
+          ...FIXES,
+        ],
+        files: { 1: files },
+      });
+      assert.deepEqual(
+        body
+          .split('\n## ')
+          .slice(-7)
+          .filter(text => /^- #1\b/m.test(text))
+          .map(text => text.split('\n')[0]),
+        expected,
+        `${what} on ${headRefName}`,
+      );
+    }
 });
 
 // As GitHub answers: one row a run, with the conclusion of its last attempt.
@@ -360,6 +418,7 @@ test('each patrol puts its row under those of the patrols before', () => {
       }),
       pull(3, { headRefName: 'renovate/x', title: 'feat: x' }),
     ],
+    files: { 3: [PIN] },
   });
   assert.deepEqual(rows(first), [
     RESULTS.first,

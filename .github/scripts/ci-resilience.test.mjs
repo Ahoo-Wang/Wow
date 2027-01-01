@@ -1186,22 +1186,50 @@ test('nightly.yml runs minimum-supported PostgreSQL and MongoDB integration test
   const minDb = nightlyJobs['minimum-databases'];
   assert.ok(minDb, 'nightly.yml must define a minimum-databases job');
   assert.match(minDb.body, /WOW_TEST_NO_RETRY:\s*'true'/);
-  assert.match(
-    minDb.body,
-    new RegExp(`-Dwow-test\\.postgres\\.image=postgres:${postgresMin}-alpine`),
+  // Each module runs on its own database: the image stands right below the module in the matrix, but for the comment
+  // Renovate reads, which workflowJobs leaves out.
+  const images = {
+    postgres: `postgres:${postgresMin}\\.\\d+-alpine@sha256:[0-9a-f]{64}`,
+    mongo: `mongo:${mongoMin.replace('.', '\\.')}\\.\\d+@sha256:[0-9a-f]{64}`,
+  };
+  for (const [module, image] of Object.entries(images))
+    assert.match(
+      minDb.body,
+      new RegExp(`^ +module: ${module}\\n +image: ${image}$`, 'm'),
+      `${module} runs on its own minimum image`,
+    );
+  for (const field of ['database', 'module', 'image'])
+    assert.equal(
+      minDb.body.match(new RegExp(`^ +(?:- )?${field}: `, 'gm')).length,
+      Object.keys(images).length,
+      `one ${field} for each entry of the matrix`,
+    );
+  // One step takes both from the matrix and runs the tests on them: an `env` of another step reaches no command here.
+  const [step, ...others] = minDb.steps.filter(text =>
+    text.includes('":$MODULE:integrationTest"'),
   );
-  assert.match(
-    minDb.body,
-    new RegExp(
-      `-Dwow-test\\.mongo\\.image=mongo:${mongoMin.replace('.', '\\.')}`,
-    ),
-  );
-  assert.match(
-    minDb.body,
-    /:postgres:integrationTest|\$MODULE:integrationTest/,
-  );
-  assert.match(minDb.body, /module:\s*postgres/);
-  assert.match(minDb.body, /module:\s*mongo/);
+  assert.ok(step, 'a step of minimum-databases runs the integration tests');
+  assert.deepEqual(others, [], 'and no other does');
+  assert.match(step, /^ +MODULE: \$\{\{ matrix\.module \}\}$/m);
+  assert.match(step, /^ +IMAGE: \$\{\{ matrix\.image \}\}$/m);
+  // The words behind `./gradlew`, up to a comment or the next command.
+  const command =
+    /^ +(?:run: )?\.\/gradlew((?: +(?!#)(?:"[^"\n]*"|'[^'\n]*'|[^\s"';&|])+)+)/m;
+  const word = /(?:"[^"]*"|'[^']*'|[^\s"'])+/g;
+  const gradleArguments = text => {
+    const words = command.exec(text.replace(/ *\\\n */g, ' '))?.[1];
+    return words?.match(word) ?? [];
+  };
+  const image = '"-Dwow-test.$MODULE.image=${IMAGE%%:*}@${IMAGE##*@}"';
+  for (const argument of ['":$MODULE:integrationTest"', image])
+    assert.ok(
+      gradleArguments(step).includes(argument),
+      `./gradlew takes ${argument}`,
+    );
+  for (const before of ['# ', '; echo ', '&& echo ', '| echo ']) {
+    const text = step.replace(image, () => `${before}${image}`);
+    assert.ok(!gradleArguments(text).includes(image), `behind ${before}`);
+  }
 });
 
 test('soak.yml fails a soak that passed without a report that shows every invariant kept, and only that one', () => {

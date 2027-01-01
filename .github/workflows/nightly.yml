@@ -97,10 +97,12 @@ jobs:
         include:
           - database: PostgreSQL 15
             module: postgres
-            override: -Dwow-test.postgres.image=postgres:15-alpine
+            # renovate: datasource=docker
+            image: postgres:15.20-alpine@sha256:9b8a3e9df409af98166c2faa940273f65a7a09fe4d5639c12027106aaaf3f8c1
           - database: MongoDB 7.0
             module: mongo
-            override: -Dwow-test.mongo.image=mongo:7.0
+            # renovate: datasource=docker
+            image: mongo:7.0.50@sha256:2e7d41a1f44c2298ee549ab9be485f1e09fc80864b39d55b2a738d7bd8651208
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -125,8 +127,9 @@ jobs:
       - name: Integration tests on ${{ matrix.database }}
         env:
           MODULE: ${{ matrix.module }}
-          OVERRIDE: ${{ matrix.override }}
-        run: ./gradlew ":$MODULE:integrationTest" "$OVERRIDE" "-Pwow.test.java=25" "-Porg.gradle.java.installations.fromEnv=JAVA_HOME_25_X64" --stacktrace
+          IMAGE: ${{ matrix.image }}
+        # Testcontainers takes `<name>@<digest>`, with no tag beside it.
+        run: ./gradlew ":$MODULE:integrationTest" "-Dwow-test.$MODULE.image=${IMAGE%%:*}@${IMAGE##*@}" "-Pwow.test.java=25" "-Porg.gradle.java.installations.fromEnv=JAVA_HOME_25_X64" --stacktrace
       - name: Upload the test reports
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
