@@ -59,7 +59,16 @@ internal object WowSchemas {
     const val DATASET_LIST: String = "wow.DatasetList"
     const val MANIFEST: String = "wow.Manifest"
     const val SYSTEM_EVENT: String = "wow.SystemEvent"
-    const val UNKNOWN_EVENT: String = "wow.UnknownEvent"
+
+    /** The names of every framework system event described by [SYSTEM_EVENT]. */
+    val SYSTEM_EVENT_NAMES: List<String> = listOf(
+        "wow.lifecycle.AggregateDeleted",
+        "wow.lifecycle.AggregateRestored",
+        "wow.lifecycle.OwnerTransferred",
+        "wow.lifecycle.SpaceTransferred",
+        "wow.schedule.ScheduleSet",
+        "wow.schedule.ScheduleCancelled",
+    )
 
     /** The body of a `POST` service route that takes none: `{}`, sent for the type a `POST` takes (#7331). */
     val NO_BODY: Map<String, Any?> = obj(
@@ -240,7 +249,6 @@ internal object WowSchemas {
             listOf("name", "revision", "body"),
         ),
         SYSTEM_EVENT to systemEvent(),
-        UNKNOWN_EVENT to unknownEvent(),
         DATASET_ENTRY to objectSchema(
             mapOf(
                 "name" to STRING,
@@ -532,16 +540,5 @@ internal object WowSchemas {
     private fun committedSystemEvent(name: String, body: Map<String, Any?>): Map<String, Any?> = objectSchema(
         linkedMapOf("name" to constString(name), "revision" to INTEGER, "body" to body),
         listOf("name", "revision", "body"),
-    )
-
-    private fun unknownEvent(): Map<String, Any?> = objectSchema(
-        linkedMapOf(
-            "name" to STRING,
-            "revision" to INTEGER,
-            "body" to obj("type" to "null"),
-        ),
-        listOf("name", "revision", "body"),
-        "An event this node's Manifest does not know at its stored revision (an unknown event name or a newer " +
-            "revision written during a rolling upgrade): its body is masked to `null`.",
     )
 }

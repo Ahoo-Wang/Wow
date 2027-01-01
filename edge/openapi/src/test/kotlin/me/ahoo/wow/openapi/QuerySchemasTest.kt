@@ -324,7 +324,7 @@ class QuerySchemasTest {
     }
 
     @Test
-    fun `event unions should allow unknown names and newer revisions with null body during rolling upgrades`() {
+    fun `event unions should allow unknown names and newer revisions with null body while keeping known events strict`() {
         val (written, streamSchema, traceSchema) = eventUnionSchemas()
         val rollingStreamJson = """{"aggregateId":"c-1","tenantId":"t","version":2,"commitTime":2,"commandId":"cmd",
             "requestId":"req","commandType":"shop.cart.PutItem","ownerId":null,"spaceId":null,"operator":null,
@@ -335,14 +335,24 @@ class QuerySchemasTest {
                 {"name":"wow.lifecycle.OwnerTransferred","revision":1,"body":{"ownerId":"u-1"}}
             ]}"""
         validateInline(written, streamSchema, rollingStreamJson).assert().isEmpty()
-        validateInline(
-            written,
-            streamSchema,
+        // Reject: newer revision with non-null body, known domain event at known revision with null body,
+        // and known system event with null body.
+        listOf(
             rollingStreamJson.replace(
                 """{"name":"shop.cart.ItemAdded","revision":2,"body":null}""",
                 """{"name":"shop.cart.ItemAdded","revision":2,"body":{}}""",
             ),
-        ).assert().isNotEmpty()
+            rollingStreamJson.replace(
+                """{"name":"shop.cart.ItemAdded","revision":1,"body":{}}""",
+                """{"name":"shop.cart.ItemAdded","revision":1,"body":null}""",
+            ),
+            rollingStreamJson.replace(
+                """{"name":"wow.lifecycle.OwnerTransferred","revision":1,"body":{"ownerId":"u-1"}}""",
+                """{"name":"wow.lifecycle.OwnerTransferred","revision":1,"body":null}""",
+            ),
+        ).forEach { invalid ->
+            validateInline(written, streamSchema, invalid).assert().describedAs(invalid).isNotEmpty()
+        }
 
         val traceJson = """{"ref":{"type":{"context":"shop","name":"cart"},"tenantId":"t","id":"c-1"},
             "commits":[{"aggregateId":"c-1","tenantId":"t","version":1,"commitTime":1,"commandId":"cmd",
@@ -356,24 +366,22 @@ class QuerySchemasTest {
                 ]}],
             "next":null}"""
         validateInline(written, traceSchema, traceJson).assert().isEmpty()
-        validateInline(
-            written,
-            traceSchema,
+        listOf(
             traceJson.replace(
                 """{"name":"shop.cart.ItemAdded","revision":2,"body":null}""",
                 """{"name":"shop.cart.ItemAdded","revision":2,"body":{}}""",
             ),
-        ).assert().isNotEmpty()
-        OpenApiChecks.validate(
-            written,
-            WowSchemas.UNKNOWN_EVENT,
-            """{"name":"shop.cart.AddedOnNewerNode","revision":2,"body":null}""",
-        ).assert().isEmpty()
-        OpenApiChecks.validate(
-            written,
-            WowSchemas.UNKNOWN_EVENT,
-            """{"name":"shop.cart.AddedOnNewerNode","revision":2,"body":{}}""",
-        ).assert().isNotEmpty()
+            traceJson.replace(
+                """{"name":"shop.cart.ItemAdded","revision":1,"body":{}}""",
+                """{"name":"shop.cart.ItemAdded","revision":1,"body":null}""",
+            ),
+            traceJson.replace(
+                """{"name":"wow.schedule.ScheduleCancelled","revision":1,"body":{"key":"k"}}""",
+                """{"name":"wow.schedule.ScheduleCancelled","revision":1,"body":null}""",
+            ),
+        ).forEach { invalid ->
+            validateInline(written, traceSchema, invalid).assert().describedAs(invalid).isNotEmpty()
+        }
     }
 
     @Suppress("UNCHECKED_CAST")

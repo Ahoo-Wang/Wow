@@ -585,6 +585,7 @@ class OpenApiAgreementTest {
                 "an authorizer that is rate-limited" to {
                     AgreementQueryError(FrameworkCodes.REQUEST_RATE_LIMITED, "Authorization could not be decided.")
                 },
+                "a catalog authorizer that fails unexpectedly" to { IllegalStateException("The authorizer failed.") },
                 "a catalog storage that is down" to { StorageUnavailableException("The storage is unavailable.") },
             )
         }
@@ -597,21 +598,24 @@ class OpenApiAgreementTest {
             "a query past its timeout" to { QueryTimeoutException(java.time.Duration.ofSeconds(1)) },
             "a store's bulkhead that is full" to { QueryBusyException("store", 1) },
         )
-        val remoteSource = listOf<Pair<String, () -> Throwable>>(
-            "a governed source authorizer that is unavailable" to {
-                AgreementQueryError(FrameworkCodes.AUTH_UNAVAILABLE, "Source authorizer unavailable.")
+        val datasetAuth = listOf<Pair<String, () -> Throwable>>(
+            "a dataset authorizer that is unavailable" to {
+                AgreementQueryError(FrameworkCodes.AUTH_UNAVAILABLE, "Authorizer unavailable.")
             },
-            "a governed source peer that is unavailable" to {
-                AgreementQueryError(FrameworkCodes.PEER_UNAVAILABLE, "Source peer unavailable.")
+            "a dataset authorization peer that is unavailable" to {
+                AgreementQueryError(FrameworkCodes.PEER_UNAVAILABLE, "Authorization peer unavailable.")
             },
-        ).takeIf { operation.path.startsWith(WowPaths.DATASETS) && operation.streamedQuery }.orEmpty()
+            "a dataset authorizer that is rate-limited" to {
+                AgreementQueryError(FrameworkCodes.REQUEST_RATE_LIMITED, "Authorizer rate limited.")
+            },
+        ).takeIf { operation.path.startsWith(WowPaths.DATASETS) }.orEmpty()
         // A model's query is refused so too: a snapshot table removed (#7317), or a snapshot or log table the store's
         // query-data-source does not see (#10345).
         val refusable = operation.path.startsWith(WowPaths.DATASETS) || operation.streamedQuery
         val dataset = listOf<Pair<String, () -> Throwable>>(
             "a dataset not queryable now" to { QueryDatasetUnavailableException(SALES, "needs revision") },
         ).takeIf { refusable }.orEmpty()
-        return (if (operation.streamedQuery) queried else described) + remoteSource + dataset
+        return (if (operation.streamedQuery) queried else described) + datasetAuth + dataset
     }
 
     @Test

@@ -124,9 +124,10 @@ internal class CommandOperations(
 
     /**
      * The description of [command] by a route that names its aggregate's id ([byId]) or not: by none, one that
-     * declares [CommandManifest.idProperty] reads the id from that body property (generating one on creation only when
-     * the property is omitted or null); one of an aggregate whose id is its owner's ([owned]) acts on the caller's own
-     * aggregate; otherwise the server chooses the id or a transformer finds the aggregate.
+     * declares [CommandManifest.idProperty] reads the id from that decoded property (or computes it on the service when
+     * `readOnly`), generating an id on creation only when that property admits `null` and evaluates to `null`; one of
+     * an aggregate whose id is its owner's ([owned]) acts on the caller's own aggregate; otherwise the server chooses
+     * the id or a transformer finds the aggregate.
      */
     private fun commandDescription(
         type: String,
@@ -154,30 +155,32 @@ internal class CommandOperations(
     private fun unaddressedDescription(command: CommandManifest, owned: Boolean): String {
         val idProperty = command.idProperty
         return when {
-            idProperty != null && !command.mounted ->
-                if (command.creation != Creation.NONE && idPropertyOptionalOrNullable(command, idProperty)) {
-                    "The aggregate id is taken from the body's `$idProperty` property; when omitted or " +
-                        "null, an id is generated."
-                } else {
-                    "The aggregate id is taken from the body's `$idProperty` property."
-                }
-
+            idProperty != null && !command.mounted -> idPropertyDescription(command, idProperty)
             owned && !command.mounted -> OWN
             else -> "The request names no aggregate id: the server chooses it, or the transformer finds the aggregate."
         }
     }
 
-    /** Whether [idProperty] in [command]'s schema may be omitted or `null`. */
-    private fun idPropertyOptionalOrNullable(command: CommandManifest, idProperty: String): Boolean {
-        val root = Schemas(manifest.defs).at(command.schema) ?: return false
-        val layers = root.layers()
-        val property = layers.firstNotNullOfOrNull { it.properties[idProperty] } ?: return false
-        val required = layers.any { idProperty in it.required }
-        if (!required) return true
-        return property.layers().any { layer ->
+    private fun idPropertyDescription(command: CommandManifest, idProperty: String): String {
+        val property = idPropertySchema(command, idProperty)
+        val computed = property?.layers()?.any { it.words.readOnly } == true
+        val nullable = property?.layers()?.any { layer ->
             JsonType.NULL in layer.types || layer.alternatives.any { it.isNullAlternative }
+        } == true
+        val base = if (computed) {
+            "The aggregate id is computed by the service from the command (`$idProperty`)"
+        } else {
+            "The aggregate id is taken from the body's `$idProperty` property"
+        }
+        return if (command.creation != Creation.NONE && nullable) {
+            "$base; when its value is null, an id is generated."
+        } else {
+            "$base."
         }
     }
+
+    private fun idPropertySchema(command: CommandManifest, idProperty: String) =
+        Schemas(manifest.defs).at(command.schema)?.layers()?.firstNotNullOfOrNull { it.properties[idProperty] }
 
     /**
      * The `{id}` parameter when the route addresses an aggregate by id ([byId]), and the headers every command route

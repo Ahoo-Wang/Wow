@@ -243,11 +243,12 @@ class DatasetListingAuthorizationTest {
     }
 
     @Test
-    fun `GET wow dataset returns 503 and 429 on undecided authorization and storage outages matching OpenAPI`() {
+    fun `GET wow dataset returns 503, 429, and 500 on undecided authorization and failures matching OpenAPI`() {
         var mode = FrameworkCodes.AUTH_UNAVAILABLE
         val authorizer = ReadAuthorizer { _, _ ->
             when (mode) {
                 FrameworkCodes.STORAGE_UNAVAILABLE -> throw StorageUnavailableException("storage down for sales")
+                FrameworkCodes.QUERY_FAILED -> throw IllegalStateException("unexpected failure for sales")
                 else -> Authorization.Denied.of("pdp down for sales", mode)
             }
         }
@@ -260,19 +261,22 @@ class DatasetListingAuthorizationTest {
             Triple(FrameworkCodes.PEER_UNAVAILABLE, 503, "wow.datasets.503"),
             Triple(FrameworkCodes.STORAGE_UNAVAILABLE, 503, "wow.datasets.503"),
             Triple(FrameworkCodes.REQUEST_RATE_LIMITED, 429, "wow.datasets.429"),
+            Triple(FrameworkCodes.QUERY_FAILED, 500, "wow.datasets.500"),
         ).forEach { (code, expectedStatus, component) ->
             mode = code
             val answer = node.get(WowPaths.DATASETS, "alice")
             answer.status.assert().describedAs(code).isEqualTo(expectedStatus)
             answer.body!!["code"].asString().assert().describedAs(code).isEqualTo(code)
             answer.body["detail"].asString().assert().describedAs(code).doesNotContain("sales")
-            answer.headers.getFirst("Retry-After").assert().describedAs(code).isNotNull()
+            if (expectedStatus != 500) {
+                answer.headers.getFirst("Retry-After").assert().describedAs(code).isNotNull()
+            }
 
             listResponses[expectedStatus.toString()]["\$ref"].asString().assert()
                 .isEqualTo("#/components/responses/$component")
             val documented = openApi["components"]["responses"][component]
             documented["x-wow-error-codes"].values().map { it.asString() }.assert().contains(code)
-            documented["headers"].has("Retry-After").assert().isTrue()
+            documented.path("headers").has("Retry-After").assert().isEqualTo(expectedStatus != 500)
         }
     }
 
@@ -298,52 +302,71 @@ class DatasetListingAuthorizationTest {
         }
     }
 
+    private fun documentedCodes(openApi: tools.jackson.databind.JsonNode, method: String, status: String): List<String> {
+        val ref = openApi["paths"]["/wow/dataset/{context}/{dataset}/query"][method]["responses"][status]["\$ref"]
+            .asString().substringAfterLast('/')
+        return openApi["components"]["responses"][ref]["x-wow-error-codes"].values().map { it.asString() }
+    }
+
+    private fun assertDocumentedDatasetFailure(
+        openApi: tools.jackson.databind.JsonNode,
+        method: String,
+        answer: Answer,
+        code: String,
+        status: Int,
+        label: String,
+    ) {
+        answer.status.assert().describedAs(label).isEqualTo(status)
+        answer.body!!["code"].asString().assert().describedAs(label).isEqualTo(code)
+        answer.headers.getFirst("Retry-After").assert().describedAs(label).isNotNull()
+        val listed = documentedCodes(openApi, method, status.toString())
+        listed.assert().describedAs(label).contains(code)
+        listed.count { it == code }.assert().describedAs(label).isEqualTo(1)
+    }
+
     @Test
-    fun `remote governed dataset POST 503s and GET descriptor attribution match OpenAPI with and without filterCodes`() {
+    fun `remote governed dataset POST and GET descriptor 503 and 429 match OpenAPI with and without filterCodes`() {
         var remoteCode = FrameworkCodes.PEER_UNAVAILABLE
+        var describeDeny: String? = null
         val resolver = DatasetAccessSourceResolver { _, _, _ ->
             SourceAccessDecision(false, AccessPredicate.Denied, denyCode = remoteCode, undecided = true)
         }
-        val queryPath = "/wow/dataset/{context}/{dataset}/query"
-
+        val authorizer = ReadAuthorizer { _, read ->
+            describeDeny?.takeIf { read.operation == QueryType.DESCRIBE }
+                ?.let { Authorization.Denied.of("authorizer failed", it) } ?: Authorization.Allowed
+        }
+        val failures = listOf(
+            FrameworkCodes.PEER_UNAVAILABLE to 503,
+            FrameworkCodes.AUTH_UNAVAILABLE to 503,
+            FrameworkCodes.REQUEST_RATE_LIMITED to 429,
+        )
         listOf(
             emptyList(),
             listOf(FrameworkCodes.REQUEST_RATE_LIMITED, FrameworkCodes.AUTH_UNAVAILABLE),
         ).forEach { filters ->
             val node = buildNode(
                 listOf(remoteGovernedDataset()),
-                ReadAuthorizer.ALLOW_ALL,
+                authorizer,
                 sourceResolver = resolver,
                 options = WowHttpOptions(filterCodes = filters),
             )
             val openApi = node.get(WowPaths.OPENAPI, "alice").body!!
-            val post503Ref = openApi["paths"][queryPath]["post"]["responses"]["503"]["\$ref"].asString()
-                .substringAfterLast('/')
-            val post503Codes = openApi["components"]["responses"][post503Ref]["x-wow-error-codes"]
-                .values().map { it.asString() }
-            val get503Ref = openApi["paths"][queryPath]["get"]["responses"]["503"]["\$ref"].asString()
-                .substringAfterLast('/')
-            val get503Codes = openApi["components"]["responses"][get503Ref]["x-wow-error-codes"]
-                .values().map { it.asString() }
-
-            listOf(FrameworkCodes.PEER_UNAVAILABLE, FrameworkCodes.AUTH_UNAVAILABLE).forEach { code ->
+            describeDeny = null
+            failures.forEach { (code, status) ->
                 remoteCode = code
                 val queried = node.post(
                     "/wow/dataset/$CONTEXT/sales/query",
                     """{"kind":"list","filter":{"op":"match-all"}}""",
                     "alice",
                 )
-                queried.status.assert().describedAs("$code filters=$filters").isEqualTo(503)
-                queried.body!!["code"].asString().assert().isEqualTo(code)
-                queried.headers.getFirst("Retry-After").assert().isNotNull()
-                post503Codes.assert().describedAs("filters=$filters").contains(code)
-                post503Codes.count { it == code }.assert().describedAs("$code filters=$filters").isEqualTo(1)
+                assertDocumentedDatasetFailure(openApi, "post", queried, code, status, "POST $code filters=$filters")
             }
-
             node.get("/wow/dataset/$CONTEXT/sales/query", "alice").status.assert().isEqualTo(200)
-            get503Codes.assert().describedAs("filters=$filters").doesNotContain(FrameworkCodes.PEER_UNAVAILABLE)
-            (FrameworkCodes.AUTH_UNAVAILABLE in get503Codes).assert().describedAs("filters=$filters")
-                .isEqualTo(FrameworkCodes.AUTH_UNAVAILABLE in filters)
+            failures.forEach { (code, status) ->
+                describeDeny = code
+                val described = node.get("/wow/dataset/$CONTEXT/sales/query", "alice")
+                assertDocumentedDatasetFailure(openApi, "get", described, code, status, "GET $code filters=$filters")
+            }
         }
     }
 }

@@ -1227,7 +1227,40 @@
                               }, {
                                 "$ref" : "#/components/schemas/wow.SystemEvent"
                               }, {
-                                "$ref" : "#/components/schemas/wow.UnknownEvent"
+                                "type" : "object",
+                                "description" : "A known event at a revision newer than this node's Manifest knows (written during a rolling upgrade): its body is masked to `null`.",
+                                "properties" : {
+                                  "name" : {
+                                    "type" : "string",
+                                    "enum" : [ "eshop-inventory.stock.ReservationCommitted", "eshop-inventory.stock.ReservationReleased", "eshop-inventory.stock.StockReceived", "eshop-inventory.stock.StockReserved" ]
+                                  },
+                                  "revision" : {
+                                    "type" : "integer",
+                                    "exclusiveMinimum" : 1
+                                  },
+                                  "body" : {
+                                    "type" : "null"
+                                  }
+                                },
+                                "required" : [ "name", "revision", "body" ]
+                              }, {
+                                "type" : "object",
+                                "description" : "An event name this node's Manifest does not know (written by a newer node during a rolling upgrade): its body is masked to `null`.",
+                                "properties" : {
+                                  "name" : {
+                                    "type" : "string",
+                                    "not" : {
+                                      "enum" : [ "eshop-inventory.stock.ReservationCommitted", "eshop-inventory.stock.ReservationReleased", "eshop-inventory.stock.StockReceived", "eshop-inventory.stock.StockReserved", "wow.lifecycle.AggregateDeleted", "wow.lifecycle.AggregateRestored", "wow.lifecycle.OwnerTransferred", "wow.lifecycle.SpaceTransferred", "wow.schedule.ScheduleSet", "wow.schedule.ScheduleCancelled" ]
+                                    }
+                                  },
+                                  "revision" : {
+                                    "type" : "integer"
+                                  },
+                                  "body" : {
+                                    "type" : "null"
+                                  }
+                                },
+                                "required" : [ "name", "revision", "body" ]
                               } ]
                             }
                           }
@@ -1318,12 +1351,7 @@
                           "$ref" : "#/components/schemas/wow.Snapshot",
                           "properties" : {
                             "state" : {
-                              "anyOf" : [ {
-                                "$ref" : "#/components/schemas/eshop-inventory.stock"
-                              }, {
-                                "type" : "object",
-                                "description" : "A partial projection of the aggregate's state when the query specifies `projection`."
-                              } ]
+                              "$ref" : "#/components/schemas/eshop-inventory.stockProjection"
                             }
                           }
                         }
@@ -1338,12 +1366,7 @@
                           "$ref" : "#/components/schemas/wow.Snapshot",
                           "properties" : {
                             "state" : {
-                              "anyOf" : [ {
-                                "$ref" : "#/components/schemas/eshop-inventory.stock"
-                              }, {
-                                "type" : "object",
-                                "description" : "A partial projection of the aggregate's state when the query specifies `projection`."
-                              } ]
+                              "$ref" : "#/components/schemas/eshop-inventory.stockProjection"
                             }
                           }
                         }
@@ -1358,12 +1381,7 @@
                           "$ref" : "#/components/schemas/wow.Snapshot",
                           "properties" : {
                             "state" : {
-                              "anyOf" : [ {
-                                "$ref" : "#/components/schemas/eshop-inventory.stock"
-                              }, {
-                                "type" : "object",
-                                "description" : "A partial projection of the aggregate's state when the query specifies `projection`."
-                              } ]
+                              "$ref" : "#/components/schemas/eshop-inventory.stockProjection"
                             }
                           }
                         }
@@ -1373,12 +1391,7 @@
                     "$ref" : "#/components/schemas/wow.Snapshot",
                     "properties" : {
                       "state" : {
-                        "anyOf" : [ {
-                          "$ref" : "#/components/schemas/eshop-inventory.stock"
-                        }, {
-                          "type" : "object",
-                          "description" : "A partial projection of the aggregate's state when the query specifies `projection`."
-                        } ]
+                        "$ref" : "#/components/schemas/eshop-inventory.stockProjection"
                       }
                     }
                   }, {
@@ -1399,12 +1412,7 @@
                     "$ref" : "#/components/schemas/wow.Snapshot",
                     "properties" : {
                       "state" : {
-                        "anyOf" : [ {
-                          "$ref" : "#/components/schemas/eshop-inventory.stock"
-                        }, {
-                          "type" : "object",
-                          "description" : "A partial projection of the aggregate's state when the query specifies `projection`."
-                        } ]
+                        "$ref" : "#/components/schemas/eshop-inventory.stockProjection"
                       }
                     }
                   },
@@ -1664,7 +1672,40 @@
                                 }, {
                                   "$ref" : "#/components/schemas/wow.SystemEvent"
                                 }, {
-                                  "$ref" : "#/components/schemas/wow.UnknownEvent"
+                                  "type" : "object",
+                                  "description" : "A known event at a revision newer than this node's Manifest knows (written during a rolling upgrade): its body is masked to `null`.",
+                                  "properties" : {
+                                    "name" : {
+                                      "type" : "string",
+                                      "enum" : [ "eshop-inventory.stock.ReservationCommitted", "eshop-inventory.stock.ReservationReleased", "eshop-inventory.stock.StockReceived", "eshop-inventory.stock.StockReserved" ]
+                                    },
+                                    "revision" : {
+                                      "type" : "integer",
+                                      "exclusiveMinimum" : 1
+                                    },
+                                    "body" : {
+                                      "type" : "null"
+                                    }
+                                  },
+                                  "required" : [ "name", "revision", "body" ]
+                                }, {
+                                  "type" : "object",
+                                  "description" : "An event name this node's Manifest does not know (written by a newer node during a rolling upgrade): its body is masked to `null`.",
+                                  "properties" : {
+                                    "name" : {
+                                      "type" : "string",
+                                      "not" : {
+                                        "enum" : [ "eshop-inventory.stock.ReservationCommitted", "eshop-inventory.stock.ReservationReleased", "eshop-inventory.stock.StockReceived", "eshop-inventory.stock.StockReserved", "wow.lifecycle.AggregateDeleted", "wow.lifecycle.AggregateRestored", "wow.lifecycle.OwnerTransferred", "wow.lifecycle.SpaceTransferred", "wow.schedule.ScheduleSet", "wow.schedule.ScheduleCancelled" ]
+                                      }
+                                    },
+                                    "revision" : {
+                                      "type" : "integer"
+                                    },
+                                    "body" : {
+                                      "type" : "null"
+                                    }
+                                  },
+                                  "required" : [ "name", "revision", "body" ]
                                 } ]
                               }
                             }
@@ -1754,7 +1795,40 @@
                                 }, {
                                   "$ref" : "#/components/schemas/wow.SystemEvent"
                                 }, {
-                                  "$ref" : "#/components/schemas/wow.UnknownEvent"
+                                  "type" : "object",
+                                  "description" : "A known event at a revision newer than this node's Manifest knows (written during a rolling upgrade): its body is masked to `null`.",
+                                  "properties" : {
+                                    "name" : {
+                                      "type" : "string",
+                                      "enum" : [ "eshop-inventory.stock.ReservationCommitted", "eshop-inventory.stock.ReservationReleased", "eshop-inventory.stock.StockReceived", "eshop-inventory.stock.StockReserved" ]
+                                    },
+                                    "revision" : {
+                                      "type" : "integer",
+                                      "exclusiveMinimum" : 1
+                                    },
+                                    "body" : {
+                                      "type" : "null"
+                                    }
+                                  },
+                                  "required" : [ "name", "revision", "body" ]
+                                }, {
+                                  "type" : "object",
+                                  "description" : "An event name this node's Manifest does not know (written by a newer node during a rolling upgrade): its body is masked to `null`.",
+                                  "properties" : {
+                                    "name" : {
+                                      "type" : "string",
+                                      "not" : {
+                                        "enum" : [ "eshop-inventory.stock.ReservationCommitted", "eshop-inventory.stock.ReservationReleased", "eshop-inventory.stock.StockReceived", "eshop-inventory.stock.StockReserved", "wow.lifecycle.AggregateDeleted", "wow.lifecycle.AggregateRestored", "wow.lifecycle.OwnerTransferred", "wow.lifecycle.SpaceTransferred", "wow.schedule.ScheduleSet", "wow.schedule.ScheduleCancelled" ]
+                                      }
+                                    },
+                                    "revision" : {
+                                      "type" : "integer"
+                                    },
+                                    "body" : {
+                                      "type" : "null"
+                                    }
+                                  },
+                                  "required" : [ "name", "revision", "body" ]
                                 } ]
                               }
                             }
@@ -1844,7 +1918,40 @@
                                 }, {
                                   "$ref" : "#/components/schemas/wow.SystemEvent"
                                 }, {
-                                  "$ref" : "#/components/schemas/wow.UnknownEvent"
+                                  "type" : "object",
+                                  "description" : "A known event at a revision newer than this node's Manifest knows (written during a rolling upgrade): its body is masked to `null`.",
+                                  "properties" : {
+                                    "name" : {
+                                      "type" : "string",
+                                      "enum" : [ "eshop-inventory.stock.ReservationCommitted", "eshop-inventory.stock.ReservationReleased", "eshop-inventory.stock.StockReceived", "eshop-inventory.stock.StockReserved" ]
+                                    },
+                                    "revision" : {
+                                      "type" : "integer",
+                                      "exclusiveMinimum" : 1
+                                    },
+                                    "body" : {
+                                      "type" : "null"
+                                    }
+                                  },
+                                  "required" : [ "name", "revision", "body" ]
+                                }, {
+                                  "type" : "object",
+                                  "description" : "An event name this node's Manifest does not know (written by a newer node during a rolling upgrade): its body is masked to `null`.",
+                                  "properties" : {
+                                    "name" : {
+                                      "type" : "string",
+                                      "not" : {
+                                        "enum" : [ "eshop-inventory.stock.ReservationCommitted", "eshop-inventory.stock.ReservationReleased", "eshop-inventory.stock.StockReceived", "eshop-inventory.stock.StockReserved", "wow.lifecycle.AggregateDeleted", "wow.lifecycle.AggregateRestored", "wow.lifecycle.OwnerTransferred", "wow.lifecycle.SpaceTransferred", "wow.schedule.ScheduleSet", "wow.schedule.ScheduleCancelled" ]
+                                      }
+                                    },
+                                    "revision" : {
+                                      "type" : "integer"
+                                    },
+                                    "body" : {
+                                      "type" : "null"
+                                    }
+                                  },
+                                  "required" : [ "name", "revision", "body" ]
                                 } ]
                               }
                             }
@@ -1929,7 +2036,40 @@
                           }, {
                             "$ref" : "#/components/schemas/wow.SystemEvent"
                           }, {
-                            "$ref" : "#/components/schemas/wow.UnknownEvent"
+                            "type" : "object",
+                            "description" : "A known event at a revision newer than this node's Manifest knows (written during a rolling upgrade): its body is masked to `null`.",
+                            "properties" : {
+                              "name" : {
+                                "type" : "string",
+                                "enum" : [ "eshop-inventory.stock.ReservationCommitted", "eshop-inventory.stock.ReservationReleased", "eshop-inventory.stock.StockReceived", "eshop-inventory.stock.StockReserved" ]
+                              },
+                              "revision" : {
+                                "type" : "integer",
+                                "exclusiveMinimum" : 1
+                              },
+                              "body" : {
+                                "type" : "null"
+                              }
+                            },
+                            "required" : [ "name", "revision", "body" ]
+                          }, {
+                            "type" : "object",
+                            "description" : "An event name this node's Manifest does not know (written by a newer node during a rolling upgrade): its body is masked to `null`.",
+                            "properties" : {
+                              "name" : {
+                                "type" : "string",
+                                "not" : {
+                                  "enum" : [ "eshop-inventory.stock.ReservationCommitted", "eshop-inventory.stock.ReservationReleased", "eshop-inventory.stock.StockReceived", "eshop-inventory.stock.StockReserved", "wow.lifecycle.AggregateDeleted", "wow.lifecycle.AggregateRestored", "wow.lifecycle.OwnerTransferred", "wow.lifecycle.SpaceTransferred", "wow.schedule.ScheduleSet", "wow.schedule.ScheduleCancelled" ]
+                                }
+                              },
+                              "revision" : {
+                                "type" : "integer"
+                              },
+                              "body" : {
+                                "type" : "null"
+                              }
+                            },
+                            "required" : [ "name", "revision", "body" ]
                           } ]
                         }
                       }
@@ -2025,7 +2165,40 @@
                           }, {
                             "$ref" : "#/components/schemas/wow.SystemEvent"
                           }, {
-                            "$ref" : "#/components/schemas/wow.UnknownEvent"
+                            "type" : "object",
+                            "description" : "A known event at a revision newer than this node's Manifest knows (written during a rolling upgrade): its body is masked to `null`.",
+                            "properties" : {
+                              "name" : {
+                                "type" : "string",
+                                "enum" : [ "eshop-inventory.stock.ReservationCommitted", "eshop-inventory.stock.ReservationReleased", "eshop-inventory.stock.StockReceived", "eshop-inventory.stock.StockReserved" ]
+                              },
+                              "revision" : {
+                                "type" : "integer",
+                                "exclusiveMinimum" : 1
+                              },
+                              "body" : {
+                                "type" : "null"
+                              }
+                            },
+                            "required" : [ "name", "revision", "body" ]
+                          }, {
+                            "type" : "object",
+                            "description" : "An event name this node's Manifest does not know (written by a newer node during a rolling upgrade): its body is masked to `null`.",
+                            "properties" : {
+                              "name" : {
+                                "type" : "string",
+                                "not" : {
+                                  "enum" : [ "eshop-inventory.stock.ReservationCommitted", "eshop-inventory.stock.ReservationReleased", "eshop-inventory.stock.StockReceived", "eshop-inventory.stock.StockReserved", "wow.lifecycle.AggregateDeleted", "wow.lifecycle.AggregateRestored", "wow.lifecycle.OwnerTransferred", "wow.lifecycle.SpaceTransferred", "wow.schedule.ScheduleSet", "wow.schedule.ScheduleCancelled" ]
+                                }
+                              },
+                              "revision" : {
+                                "type" : "integer"
+                              },
+                              "body" : {
+                                "type" : "null"
+                              }
+                            },
+                            "required" : [ "name", "revision", "body" ]
                           } ]
                         }
                       }
@@ -2894,22 +3067,6 @@
           },
           "required" : [ "name", "revision", "body" ]
         } ]
-      },
-      "wow.UnknownEvent" : {
-        "type" : "object",
-        "description" : "An event this node's Manifest does not know at its stored revision (an unknown event name or a newer revision written during a rolling upgrade): its body is masked to `null`.",
-        "properties" : {
-          "name" : {
-            "type" : "string"
-          },
-          "revision" : {
-            "type" : "integer"
-          },
-          "body" : {
-            "type" : "null"
-          }
-        },
-        "required" : [ "name", "revision", "body" ]
       },
       "wow.DatasetEntry" : {
         "type" : "object",
@@ -6409,6 +6566,29 @@
           }
         },
         "required" : [ "available", "onHand", "reservations" ]
+      },
+      "eshop-inventory.stockProjection" : {
+        "type" : "object",
+        "properties" : {
+          "available" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "onHand" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "reservations" : {
+            "type" : "object",
+            "additionalProperties" : {
+              "type" : "integer",
+              "format" : "int32"
+            },
+            "propertyNames" : {
+              "type" : "string"
+            }
+          }
+        }
       },
       "eshop-inventory.stock.CommitReservation" : {
         "type" : "object",

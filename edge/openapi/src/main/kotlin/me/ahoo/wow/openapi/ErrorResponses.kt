@@ -336,11 +336,12 @@ internal class ErrorResponses(
          * The codes a dataset query answers: a query's, `wow.query.busy` among them (the host runs a dataset's queries
          * under the datasets' bulkhead, as a model's under its store's) and `wow.query.dataset-unavailable`, a dataset
          * served but not queryable now; `wow.query.dataset-not-found`, one not served to the caller; and
-         * `wow.auth.unavailable` and `wow.peer.unavailable`, when a governed source's authorizer or owning service
-         * cannot decide access.
+         * `wow.request.rate-limited`, `wow.auth.unavailable`, and `wow.peer.unavailable`, when the dataset's
+         * authorizer/policy or a governed source's authorizer or owning service cannot decide access.
          */
         val DATASET_QUERY: List<String> = QUERY +
             FrameworkCodes.QUERY_DATASET_NOT_FOUND +
+            FrameworkCodes.REQUEST_RATE_LIMITED +
             FrameworkCodes.AUTH_UNAVAILABLE +
             FrameworkCodes.PEER_UNAVAILABLE
 
@@ -357,25 +358,32 @@ internal class ErrorResponses(
         )
 
         /**
-         * The codes a dataset's descriptor answers: a model's, and the dataset's own: not served to the caller, or
-         * served but not queryable now. A `Wow-Scope` that does not parse is the public port's
-         * `wow.request.malformed`, as on every route ([PUBLIC]). Unlike a dataset query, a descriptor does not evaluate
-         * governed-source access policies, so it does not attribute remote source resolution's `wow.peer.unavailable`
-         * (or `wow.auth.unavailable` unless the host configures [OpenApiOptions.filterCodes]).
+         * The codes a dataset's descriptor answers: a model's, the dataset's own (`wow.query.dataset-unavailable`,
+         * `wow.query.dataset-not-found`), and dataset-level undecided authorization or policy refusals
+         * (`wow.request.rate-limited`, `wow.auth.unavailable`, `wow.peer.unavailable`). A `Wow-Scope` that does not
+         * parse is the public port's `wow.request.malformed`, as on every route ([PUBLIC]). Unlike a dataset query, a
+         * descriptor does not evaluate governed-source access policies, so its wording attributes undecided codes to
+         * dataset-level authorization/policy checks alone.
          */
-        val DATASET_DESCRIPTOR: List<String> = DESCRIPTOR + FrameworkCodes.QUERY_DATASET_UNAVAILABLE +
-            FrameworkCodes.QUERY_DATASET_NOT_FOUND
+        val DATASET_DESCRIPTOR: List<String> = DESCRIPTOR +
+            FrameworkCodes.QUERY_DATASET_UNAVAILABLE +
+            FrameworkCodes.QUERY_DATASET_NOT_FOUND +
+            FrameworkCodes.REQUEST_RATE_LIMITED +
+            FrameworkCodes.AUTH_UNAVAILABLE +
+            FrameworkCodes.PEER_UNAVAILABLE
 
         /**
          * The codes the dataset list answers: a `Wow-Scope` that does not parse among the public port's ([PUBLIC]),
-         * `wow.query.invalid` for an unsupported or malformed query parameter (#7528), and undecided authorization or
-         * policy failures (`wow.request.rate-limited`, `wow.auth.unavailable`, `wow.peer.unavailable`) or unavailable
-         * storage (`wow.storage.unavailable`), which fail visibly rather than omitting datasets (#11752).
+         * `wow.query.invalid` for an unsupported or malformed query parameter (#7528), `wow.query.failed` when an
+         * authorizer or policy fails unexpectedly, and undecided authorization or policy refusals
+         * (`wow.request.rate-limited`, `wow.auth.unavailable`, `wow.peer.unavailable`) or unavailable storage
+         * (`wow.storage.unavailable`), which fail visibly rather than omitting datasets (#11752).
          */
         val DATASET_LIST: List<String> = listOf(
             FrameworkCodes.AUTH_UNAUTHENTICATED,
             FrameworkCodes.AUTH_FORBIDDEN,
             FrameworkCodes.QUERY_INVALID,
+            FrameworkCodes.QUERY_FAILED,
             FrameworkCodes.REQUEST_RATE_LIMITED,
             FrameworkCodes.AUTH_UNAVAILABLE,
             FrameworkCodes.PEER_UNAVAILABLE,
@@ -435,13 +443,25 @@ internal class ErrorResponses(
                 "names a scope it may not act in.",
         )
 
-        /** Route-kind overrides where a framework code's default wording names CoSec alone. */
+        /** Route-kind overrides where a framework code's default wording names CoSec alone or needs narrow scope. */
         private val KIND_WORDS: Map<String, Map<String, String>> = mapOf(
             "dataset-query" to mapOf(
-                FrameworkCodes.AUTH_UNAVAILABLE to "An authorizer could not decide whether the request or a governed " +
-                    "dataset source may proceed; nothing was done, so it may be sent again.",
-                FrameworkCodes.PEER_UNAVAILABLE to "A governed dataset source's owning service could not be reached " +
-                    "or did not answer in time; nothing was done, so the request may be sent again.",
+                FrameworkCodes.AUTH_UNAVAILABLE to "An authorizer or dataset policy could not decide whether the " +
+                    "request or a governed dataset source may proceed; nothing was done, so it may be sent again.",
+                FrameworkCodes.PEER_UNAVAILABLE to "A governed dataset source's owning service or policy peer could " +
+                    "not be reached or did not answer in time; nothing was done, so the request may be sent again.",
+                FrameworkCodes.REQUEST_RATE_LIMITED to "An authorizer, dataset policy, governed source, or rate " +
+                    "limiter refused the request for a rate limit; nothing was done, so it may be sent again after " +
+                    "Retry-After.",
+            ),
+            "dataset-descriptor" to mapOf(
+                FrameworkCodes.AUTH_UNAVAILABLE to "An authorizer or dataset policy could not decide whether the " +
+                    "caller may describe this dataset; nothing was done, so the request may be sent again.",
+                FrameworkCodes.PEER_UNAVAILABLE to "An upstream service could not be reached while authorizing this " +
+                    "dataset descriptor; nothing was done, so the request may be sent again.",
+                FrameworkCodes.REQUEST_RATE_LIMITED to "An authorizer, dataset policy, or rate limiter refused this " +
+                    "dataset descriptor request for a rate limit; nothing was done, so it may be sent again after " +
+                    "Retry-After.",
             ),
             "datasets" to mapOf(
                 FrameworkCodes.AUTH_UNAVAILABLE to "An authorizer or dataset policy could not decide whether the " +

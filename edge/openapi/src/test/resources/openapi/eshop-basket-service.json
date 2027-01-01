@@ -2059,7 +2059,40 @@
                               }, {
                                 "$ref" : "#/components/schemas/wow.SystemEvent"
                               }, {
-                                "$ref" : "#/components/schemas/wow.UnknownEvent"
+                                "type" : "object",
+                                "description" : "A known event at a revision newer than this node's Manifest knows (written during a rolling upgrade): its body is masked to `null`.",
+                                "properties" : {
+                                  "name" : {
+                                    "type" : "string",
+                                    "enum" : [ "eshop-basket.basket.BasketCheckedOut", "eshop-basket.basket.BasketCleared", "eshop-basket.basket.BasketItemAdded", "eshop-basket.basket.BasketItemQuantityChanged", "eshop-basket.basket.BasketItemRemoved" ]
+                                  },
+                                  "revision" : {
+                                    "type" : "integer",
+                                    "exclusiveMinimum" : 1
+                                  },
+                                  "body" : {
+                                    "type" : "null"
+                                  }
+                                },
+                                "required" : [ "name", "revision", "body" ]
+                              }, {
+                                "type" : "object",
+                                "description" : "An event name this node's Manifest does not know (written by a newer node during a rolling upgrade): its body is masked to `null`.",
+                                "properties" : {
+                                  "name" : {
+                                    "type" : "string",
+                                    "not" : {
+                                      "enum" : [ "eshop-basket.basket.BasketCheckedOut", "eshop-basket.basket.BasketCleared", "eshop-basket.basket.BasketItemAdded", "eshop-basket.basket.BasketItemQuantityChanged", "eshop-basket.basket.BasketItemRemoved", "wow.lifecycle.AggregateDeleted", "wow.lifecycle.AggregateRestored", "wow.lifecycle.OwnerTransferred", "wow.lifecycle.SpaceTransferred", "wow.schedule.ScheduleSet", "wow.schedule.ScheduleCancelled" ]
+                                    }
+                                  },
+                                  "revision" : {
+                                    "type" : "integer"
+                                  },
+                                  "body" : {
+                                    "type" : "null"
+                                  }
+                                },
+                                "required" : [ "name", "revision", "body" ]
                               } ]
                             }
                           }
@@ -2323,7 +2356,40 @@
                               }, {
                                 "$ref" : "#/components/schemas/wow.SystemEvent"
                               }, {
-                                "$ref" : "#/components/schemas/wow.UnknownEvent"
+                                "type" : "object",
+                                "description" : "A known event at a revision newer than this node's Manifest knows (written during a rolling upgrade): its body is masked to `null`.",
+                                "properties" : {
+                                  "name" : {
+                                    "type" : "string",
+                                    "enum" : [ "eshop-basket.basket.BasketCheckedOut", "eshop-basket.basket.BasketCleared", "eshop-basket.basket.BasketItemAdded", "eshop-basket.basket.BasketItemQuantityChanged", "eshop-basket.basket.BasketItemRemoved" ]
+                                  },
+                                  "revision" : {
+                                    "type" : "integer",
+                                    "exclusiveMinimum" : 1
+                                  },
+                                  "body" : {
+                                    "type" : "null"
+                                  }
+                                },
+                                "required" : [ "name", "revision", "body" ]
+                              }, {
+                                "type" : "object",
+                                "description" : "An event name this node's Manifest does not know (written by a newer node during a rolling upgrade): its body is masked to `null`.",
+                                "properties" : {
+                                  "name" : {
+                                    "type" : "string",
+                                    "not" : {
+                                      "enum" : [ "eshop-basket.basket.BasketCheckedOut", "eshop-basket.basket.BasketCleared", "eshop-basket.basket.BasketItemAdded", "eshop-basket.basket.BasketItemQuantityChanged", "eshop-basket.basket.BasketItemRemoved", "wow.lifecycle.AggregateDeleted", "wow.lifecycle.AggregateRestored", "wow.lifecycle.OwnerTransferred", "wow.lifecycle.SpaceTransferred", "wow.schedule.ScheduleSet", "wow.schedule.ScheduleCancelled" ]
+                                    }
+                                  },
+                                  "revision" : {
+                                    "type" : "integer"
+                                  },
+                                  "body" : {
+                                    "type" : "null"
+                                  }
+                                },
+                                "required" : [ "name", "revision", "body" ]
                               } ]
                             }
                           }
@@ -2414,12 +2480,7 @@
                           "$ref" : "#/components/schemas/wow.Snapshot",
                           "properties" : {
                             "state" : {
-                              "anyOf" : [ {
-                                "$ref" : "#/components/schemas/eshop-basket.basket"
-                              }, {
-                                "type" : "object",
-                                "description" : "A partial projection of the aggregate's state when the query specifies `projection`."
-                              } ]
+                              "$ref" : "#/components/schemas/eshop-basket.basketProjection"
                             }
                           }
                         }
@@ -2434,12 +2495,7 @@
                           "$ref" : "#/components/schemas/wow.Snapshot",
                           "properties" : {
                             "state" : {
-                              "anyOf" : [ {
-                                "$ref" : "#/components/schemas/eshop-basket.basket"
-                              }, {
-                                "type" : "object",
-                                "description" : "A partial projection of the aggregate's state when the query specifies `projection`."
-                              } ]
+                              "$ref" : "#/components/schemas/eshop-basket.basketProjection"
                             }
                           }
                         }
@@ -2454,12 +2510,7 @@
                           "$ref" : "#/components/schemas/wow.Snapshot",
                           "properties" : {
                             "state" : {
-                              "anyOf" : [ {
-                                "$ref" : "#/components/schemas/eshop-basket.basket"
-                              }, {
-                                "type" : "object",
-                                "description" : "A partial projection of the aggregate's state when the query specifies `projection`."
-                              } ]
+                              "$ref" : "#/components/schemas/eshop-basket.basketProjection"
                             }
                           }
                         }
@@ -2469,12 +2520,7 @@
                     "$ref" : "#/components/schemas/wow.Snapshot",
                     "properties" : {
                       "state" : {
-                        "anyOf" : [ {
-                          "$ref" : "#/components/schemas/eshop-basket.basket"
-                        }, {
-                          "type" : "object",
-                          "description" : "A partial projection of the aggregate's state when the query specifies `projection`."
-                        } ]
+                        "$ref" : "#/components/schemas/eshop-basket.basketProjection"
                       }
                     }
                   }, {
@@ -2495,12 +2541,7 @@
                     "$ref" : "#/components/schemas/wow.Snapshot",
                     "properties" : {
                       "state" : {
-                        "anyOf" : [ {
-                          "$ref" : "#/components/schemas/eshop-basket.basket"
-                        }, {
-                          "type" : "object",
-                          "description" : "A partial projection of the aggregate's state when the query specifies `projection`."
-                        } ]
+                        "$ref" : "#/components/schemas/eshop-basket.basketProjection"
                       }
                     }
                   },
@@ -2777,7 +2818,40 @@
                                 }, {
                                   "$ref" : "#/components/schemas/wow.SystemEvent"
                                 }, {
-                                  "$ref" : "#/components/schemas/wow.UnknownEvent"
+                                  "type" : "object",
+                                  "description" : "A known event at a revision newer than this node's Manifest knows (written during a rolling upgrade): its body is masked to `null`.",
+                                  "properties" : {
+                                    "name" : {
+                                      "type" : "string",
+                                      "enum" : [ "eshop-basket.basket.BasketCheckedOut", "eshop-basket.basket.BasketCleared", "eshop-basket.basket.BasketItemAdded", "eshop-basket.basket.BasketItemQuantityChanged", "eshop-basket.basket.BasketItemRemoved" ]
+                                    },
+                                    "revision" : {
+                                      "type" : "integer",
+                                      "exclusiveMinimum" : 1
+                                    },
+                                    "body" : {
+                                      "type" : "null"
+                                    }
+                                  },
+                                  "required" : [ "name", "revision", "body" ]
+                                }, {
+                                  "type" : "object",
+                                  "description" : "An event name this node's Manifest does not know (written by a newer node during a rolling upgrade): its body is masked to `null`.",
+                                  "properties" : {
+                                    "name" : {
+                                      "type" : "string",
+                                      "not" : {
+                                        "enum" : [ "eshop-basket.basket.BasketCheckedOut", "eshop-basket.basket.BasketCleared", "eshop-basket.basket.BasketItemAdded", "eshop-basket.basket.BasketItemQuantityChanged", "eshop-basket.basket.BasketItemRemoved", "wow.lifecycle.AggregateDeleted", "wow.lifecycle.AggregateRestored", "wow.lifecycle.OwnerTransferred", "wow.lifecycle.SpaceTransferred", "wow.schedule.ScheduleSet", "wow.schedule.ScheduleCancelled" ]
+                                      }
+                                    },
+                                    "revision" : {
+                                      "type" : "integer"
+                                    },
+                                    "body" : {
+                                      "type" : "null"
+                                    }
+                                  },
+                                  "required" : [ "name", "revision", "body" ]
                                 } ]
                               }
                             }
@@ -2884,7 +2958,40 @@
                                 }, {
                                   "$ref" : "#/components/schemas/wow.SystemEvent"
                                 }, {
-                                  "$ref" : "#/components/schemas/wow.UnknownEvent"
+                                  "type" : "object",
+                                  "description" : "A known event at a revision newer than this node's Manifest knows (written during a rolling upgrade): its body is masked to `null`.",
+                                  "properties" : {
+                                    "name" : {
+                                      "type" : "string",
+                                      "enum" : [ "eshop-basket.basket.BasketCheckedOut", "eshop-basket.basket.BasketCleared", "eshop-basket.basket.BasketItemAdded", "eshop-basket.basket.BasketItemQuantityChanged", "eshop-basket.basket.BasketItemRemoved" ]
+                                    },
+                                    "revision" : {
+                                      "type" : "integer",
+                                      "exclusiveMinimum" : 1
+                                    },
+                                    "body" : {
+                                      "type" : "null"
+                                    }
+                                  },
+                                  "required" : [ "name", "revision", "body" ]
+                                }, {
+                                  "type" : "object",
+                                  "description" : "An event name this node's Manifest does not know (written by a newer node during a rolling upgrade): its body is masked to `null`.",
+                                  "properties" : {
+                                    "name" : {
+                                      "type" : "string",
+                                      "not" : {
+                                        "enum" : [ "eshop-basket.basket.BasketCheckedOut", "eshop-basket.basket.BasketCleared", "eshop-basket.basket.BasketItemAdded", "eshop-basket.basket.BasketItemQuantityChanged", "eshop-basket.basket.BasketItemRemoved", "wow.lifecycle.AggregateDeleted", "wow.lifecycle.AggregateRestored", "wow.lifecycle.OwnerTransferred", "wow.lifecycle.SpaceTransferred", "wow.schedule.ScheduleSet", "wow.schedule.ScheduleCancelled" ]
+                                      }
+                                    },
+                                    "revision" : {
+                                      "type" : "integer"
+                                    },
+                                    "body" : {
+                                      "type" : "null"
+                                    }
+                                  },
+                                  "required" : [ "name", "revision", "body" ]
                                 } ]
                               }
                             }
@@ -2991,7 +3098,40 @@
                                 }, {
                                   "$ref" : "#/components/schemas/wow.SystemEvent"
                                 }, {
-                                  "$ref" : "#/components/schemas/wow.UnknownEvent"
+                                  "type" : "object",
+                                  "description" : "A known event at a revision newer than this node's Manifest knows (written during a rolling upgrade): its body is masked to `null`.",
+                                  "properties" : {
+                                    "name" : {
+                                      "type" : "string",
+                                      "enum" : [ "eshop-basket.basket.BasketCheckedOut", "eshop-basket.basket.BasketCleared", "eshop-basket.basket.BasketItemAdded", "eshop-basket.basket.BasketItemQuantityChanged", "eshop-basket.basket.BasketItemRemoved" ]
+                                    },
+                                    "revision" : {
+                                      "type" : "integer",
+                                      "exclusiveMinimum" : 1
+                                    },
+                                    "body" : {
+                                      "type" : "null"
+                                    }
+                                  },
+                                  "required" : [ "name", "revision", "body" ]
+                                }, {
+                                  "type" : "object",
+                                  "description" : "An event name this node's Manifest does not know (written by a newer node during a rolling upgrade): its body is masked to `null`.",
+                                  "properties" : {
+                                    "name" : {
+                                      "type" : "string",
+                                      "not" : {
+                                        "enum" : [ "eshop-basket.basket.BasketCheckedOut", "eshop-basket.basket.BasketCleared", "eshop-basket.basket.BasketItemAdded", "eshop-basket.basket.BasketItemQuantityChanged", "eshop-basket.basket.BasketItemRemoved", "wow.lifecycle.AggregateDeleted", "wow.lifecycle.AggregateRestored", "wow.lifecycle.OwnerTransferred", "wow.lifecycle.SpaceTransferred", "wow.schedule.ScheduleSet", "wow.schedule.ScheduleCancelled" ]
+                                      }
+                                    },
+                                    "revision" : {
+                                      "type" : "integer"
+                                    },
+                                    "body" : {
+                                      "type" : "null"
+                                    }
+                                  },
+                                  "required" : [ "name", "revision", "body" ]
                                 } ]
                               }
                             }
@@ -3093,7 +3233,40 @@
                           }, {
                             "$ref" : "#/components/schemas/wow.SystemEvent"
                           }, {
-                            "$ref" : "#/components/schemas/wow.UnknownEvent"
+                            "type" : "object",
+                            "description" : "A known event at a revision newer than this node's Manifest knows (written during a rolling upgrade): its body is masked to `null`.",
+                            "properties" : {
+                              "name" : {
+                                "type" : "string",
+                                "enum" : [ "eshop-basket.basket.BasketCheckedOut", "eshop-basket.basket.BasketCleared", "eshop-basket.basket.BasketItemAdded", "eshop-basket.basket.BasketItemQuantityChanged", "eshop-basket.basket.BasketItemRemoved" ]
+                              },
+                              "revision" : {
+                                "type" : "integer",
+                                "exclusiveMinimum" : 1
+                              },
+                              "body" : {
+                                "type" : "null"
+                              }
+                            },
+                            "required" : [ "name", "revision", "body" ]
+                          }, {
+                            "type" : "object",
+                            "description" : "An event name this node's Manifest does not know (written by a newer node during a rolling upgrade): its body is masked to `null`.",
+                            "properties" : {
+                              "name" : {
+                                "type" : "string",
+                                "not" : {
+                                  "enum" : [ "eshop-basket.basket.BasketCheckedOut", "eshop-basket.basket.BasketCleared", "eshop-basket.basket.BasketItemAdded", "eshop-basket.basket.BasketItemQuantityChanged", "eshop-basket.basket.BasketItemRemoved", "wow.lifecycle.AggregateDeleted", "wow.lifecycle.AggregateRestored", "wow.lifecycle.OwnerTransferred", "wow.lifecycle.SpaceTransferred", "wow.schedule.ScheduleSet", "wow.schedule.ScheduleCancelled" ]
+                                }
+                              },
+                              "revision" : {
+                                "type" : "integer"
+                              },
+                              "body" : {
+                                "type" : "null"
+                              }
+                            },
+                            "required" : [ "name", "revision", "body" ]
                           } ]
                         }
                       }
@@ -3206,7 +3379,40 @@
                           }, {
                             "$ref" : "#/components/schemas/wow.SystemEvent"
                           }, {
-                            "$ref" : "#/components/schemas/wow.UnknownEvent"
+                            "type" : "object",
+                            "description" : "A known event at a revision newer than this node's Manifest knows (written during a rolling upgrade): its body is masked to `null`.",
+                            "properties" : {
+                              "name" : {
+                                "type" : "string",
+                                "enum" : [ "eshop-basket.basket.BasketCheckedOut", "eshop-basket.basket.BasketCleared", "eshop-basket.basket.BasketItemAdded", "eshop-basket.basket.BasketItemQuantityChanged", "eshop-basket.basket.BasketItemRemoved" ]
+                              },
+                              "revision" : {
+                                "type" : "integer",
+                                "exclusiveMinimum" : 1
+                              },
+                              "body" : {
+                                "type" : "null"
+                              }
+                            },
+                            "required" : [ "name", "revision", "body" ]
+                          }, {
+                            "type" : "object",
+                            "description" : "An event name this node's Manifest does not know (written by a newer node during a rolling upgrade): its body is masked to `null`.",
+                            "properties" : {
+                              "name" : {
+                                "type" : "string",
+                                "not" : {
+                                  "enum" : [ "eshop-basket.basket.BasketCheckedOut", "eshop-basket.basket.BasketCleared", "eshop-basket.basket.BasketItemAdded", "eshop-basket.basket.BasketItemQuantityChanged", "eshop-basket.basket.BasketItemRemoved", "wow.lifecycle.AggregateDeleted", "wow.lifecycle.AggregateRestored", "wow.lifecycle.OwnerTransferred", "wow.lifecycle.SpaceTransferred", "wow.schedule.ScheduleSet", "wow.schedule.ScheduleCancelled" ]
+                                }
+                              },
+                              "revision" : {
+                                "type" : "integer"
+                              },
+                              "body" : {
+                                "type" : "null"
+                              }
+                            },
+                            "required" : [ "name", "revision", "body" ]
                           } ]
                         }
                       }
@@ -3793,22 +3999,6 @@
           },
           "required" : [ "name", "revision", "body" ]
         } ]
-      },
-      "wow.UnknownEvent" : {
-        "type" : "object",
-        "description" : "An event this node's Manifest does not know at its stored revision (an unknown event name or a newer revision written during a rolling upgrade): its body is masked to `null`.",
-        "properties" : {
-          "name" : {
-            "type" : "string"
-          },
-          "revision" : {
-            "type" : "integer"
-          },
-          "body" : {
-            "type" : "null"
-          }
-        },
-        "required" : [ "name", "revision", "body" ]
       },
       "wow.DatasetEntry" : {
         "type" : "object",
@@ -7302,6 +7492,22 @@
         },
         "required" : [ "productId", "quantity", "unitPrice" ]
       },
+      "eshop-basket.BasketItemProjection" : {
+        "type" : "object",
+        "properties" : {
+          "productId" : {
+            "type" : "string"
+          },
+          "quantity" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "unitPrice" : {
+            "type" : "number",
+            "format" : "decimal"
+          }
+        }
+      },
       "eshop-basket.OrderItem" : {
         "type" : "object",
         "properties" : {
@@ -7350,6 +7556,21 @@
           }
         },
         "required" : [ "checkouts", "items" ]
+      },
+      "eshop-basket.basketProjection" : {
+        "type" : "object",
+        "properties" : {
+          "checkouts" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "items" : {
+            "type" : "array",
+            "items" : {
+              "$ref" : "#/components/schemas/eshop-basket.BasketItemProjection"
+            }
+          }
+        }
       },
       "eshop-basket.basket.AddBasketItem" : {
         "type" : "object",

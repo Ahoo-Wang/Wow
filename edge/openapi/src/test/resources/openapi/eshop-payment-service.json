@@ -1340,7 +1340,40 @@
                               }, {
                                 "$ref" : "#/components/schemas/wow.SystemEvent"
                               }, {
-                                "$ref" : "#/components/schemas/wow.UnknownEvent"
+                                "type" : "object",
+                                "description" : "A known event at a revision newer than this node's Manifest knows (written during a rolling upgrade): its body is masked to `null`.",
+                                "properties" : {
+                                  "name" : {
+                                    "type" : "string",
+                                    "enum" : [ "eshop-payment.payment.PaymentChargedBack", "eshop-payment.payment.PaymentFailed", "eshop-payment.payment.PaymentRefunded", "eshop-payment.payment.PaymentRequested", "eshop-payment.payment.PaymentSucceeded" ]
+                                  },
+                                  "revision" : {
+                                    "type" : "integer",
+                                    "exclusiveMinimum" : 1
+                                  },
+                                  "body" : {
+                                    "type" : "null"
+                                  }
+                                },
+                                "required" : [ "name", "revision", "body" ]
+                              }, {
+                                "type" : "object",
+                                "description" : "An event name this node's Manifest does not know (written by a newer node during a rolling upgrade): its body is masked to `null`.",
+                                "properties" : {
+                                  "name" : {
+                                    "type" : "string",
+                                    "not" : {
+                                      "enum" : [ "eshop-payment.payment.PaymentChargedBack", "eshop-payment.payment.PaymentFailed", "eshop-payment.payment.PaymentRefunded", "eshop-payment.payment.PaymentRequested", "eshop-payment.payment.PaymentSucceeded", "wow.lifecycle.AggregateDeleted", "wow.lifecycle.AggregateRestored", "wow.lifecycle.OwnerTransferred", "wow.lifecycle.SpaceTransferred", "wow.schedule.ScheduleSet", "wow.schedule.ScheduleCancelled" ]
+                                    }
+                                  },
+                                  "revision" : {
+                                    "type" : "integer"
+                                  },
+                                  "body" : {
+                                    "type" : "null"
+                                  }
+                                },
+                                "required" : [ "name", "revision", "body" ]
                               } ]
                             }
                           }
@@ -1431,12 +1464,7 @@
                           "$ref" : "#/components/schemas/wow.Snapshot",
                           "properties" : {
                             "state" : {
-                              "anyOf" : [ {
-                                "$ref" : "#/components/schemas/eshop-payment.payment"
-                              }, {
-                                "type" : "object",
-                                "description" : "A partial projection of the aggregate's state when the query specifies `projection`."
-                              } ]
+                              "$ref" : "#/components/schemas/eshop-payment.paymentProjection"
                             }
                           }
                         }
@@ -1451,12 +1479,7 @@
                           "$ref" : "#/components/schemas/wow.Snapshot",
                           "properties" : {
                             "state" : {
-                              "anyOf" : [ {
-                                "$ref" : "#/components/schemas/eshop-payment.payment"
-                              }, {
-                                "type" : "object",
-                                "description" : "A partial projection of the aggregate's state when the query specifies `projection`."
-                              } ]
+                              "$ref" : "#/components/schemas/eshop-payment.paymentProjection"
                             }
                           }
                         }
@@ -1471,12 +1494,7 @@
                           "$ref" : "#/components/schemas/wow.Snapshot",
                           "properties" : {
                             "state" : {
-                              "anyOf" : [ {
-                                "$ref" : "#/components/schemas/eshop-payment.payment"
-                              }, {
-                                "type" : "object",
-                                "description" : "A partial projection of the aggregate's state when the query specifies `projection`."
-                              } ]
+                              "$ref" : "#/components/schemas/eshop-payment.paymentProjection"
                             }
                           }
                         }
@@ -1486,12 +1504,7 @@
                     "$ref" : "#/components/schemas/wow.Snapshot",
                     "properties" : {
                       "state" : {
-                        "anyOf" : [ {
-                          "$ref" : "#/components/schemas/eshop-payment.payment"
-                        }, {
-                          "type" : "object",
-                          "description" : "A partial projection of the aggregate's state when the query specifies `projection`."
-                        } ]
+                        "$ref" : "#/components/schemas/eshop-payment.paymentProjection"
                       }
                     }
                   }, {
@@ -1512,12 +1525,7 @@
                     "$ref" : "#/components/schemas/wow.Snapshot",
                     "properties" : {
                       "state" : {
-                        "anyOf" : [ {
-                          "$ref" : "#/components/schemas/eshop-payment.payment"
-                        }, {
-                          "type" : "object",
-                          "description" : "A partial projection of the aggregate's state when the query specifies `projection`."
-                        } ]
+                        "$ref" : "#/components/schemas/eshop-payment.paymentProjection"
                       }
                     }
                   },
@@ -1794,7 +1802,40 @@
                                 }, {
                                   "$ref" : "#/components/schemas/wow.SystemEvent"
                                 }, {
-                                  "$ref" : "#/components/schemas/wow.UnknownEvent"
+                                  "type" : "object",
+                                  "description" : "A known event at a revision newer than this node's Manifest knows (written during a rolling upgrade): its body is masked to `null`.",
+                                  "properties" : {
+                                    "name" : {
+                                      "type" : "string",
+                                      "enum" : [ "eshop-payment.payment.PaymentChargedBack", "eshop-payment.payment.PaymentFailed", "eshop-payment.payment.PaymentRefunded", "eshop-payment.payment.PaymentRequested", "eshop-payment.payment.PaymentSucceeded" ]
+                                    },
+                                    "revision" : {
+                                      "type" : "integer",
+                                      "exclusiveMinimum" : 1
+                                    },
+                                    "body" : {
+                                      "type" : "null"
+                                    }
+                                  },
+                                  "required" : [ "name", "revision", "body" ]
+                                }, {
+                                  "type" : "object",
+                                  "description" : "An event name this node's Manifest does not know (written by a newer node during a rolling upgrade): its body is masked to `null`.",
+                                  "properties" : {
+                                    "name" : {
+                                      "type" : "string",
+                                      "not" : {
+                                        "enum" : [ "eshop-payment.payment.PaymentChargedBack", "eshop-payment.payment.PaymentFailed", "eshop-payment.payment.PaymentRefunded", "eshop-payment.payment.PaymentRequested", "eshop-payment.payment.PaymentSucceeded", "wow.lifecycle.AggregateDeleted", "wow.lifecycle.AggregateRestored", "wow.lifecycle.OwnerTransferred", "wow.lifecycle.SpaceTransferred", "wow.schedule.ScheduleSet", "wow.schedule.ScheduleCancelled" ]
+                                      }
+                                    },
+                                    "revision" : {
+                                      "type" : "integer"
+                                    },
+                                    "body" : {
+                                      "type" : "null"
+                                    }
+                                  },
+                                  "required" : [ "name", "revision", "body" ]
                                 } ]
                               }
                             }
@@ -1901,7 +1942,40 @@
                                 }, {
                                   "$ref" : "#/components/schemas/wow.SystemEvent"
                                 }, {
-                                  "$ref" : "#/components/schemas/wow.UnknownEvent"
+                                  "type" : "object",
+                                  "description" : "A known event at a revision newer than this node's Manifest knows (written during a rolling upgrade): its body is masked to `null`.",
+                                  "properties" : {
+                                    "name" : {
+                                      "type" : "string",
+                                      "enum" : [ "eshop-payment.payment.PaymentChargedBack", "eshop-payment.payment.PaymentFailed", "eshop-payment.payment.PaymentRefunded", "eshop-payment.payment.PaymentRequested", "eshop-payment.payment.PaymentSucceeded" ]
+                                    },
+                                    "revision" : {
+                                      "type" : "integer",
+                                      "exclusiveMinimum" : 1
+                                    },
+                                    "body" : {
+                                      "type" : "null"
+                                    }
+                                  },
+                                  "required" : [ "name", "revision", "body" ]
+                                }, {
+                                  "type" : "object",
+                                  "description" : "An event name this node's Manifest does not know (written by a newer node during a rolling upgrade): its body is masked to `null`.",
+                                  "properties" : {
+                                    "name" : {
+                                      "type" : "string",
+                                      "not" : {
+                                        "enum" : [ "eshop-payment.payment.PaymentChargedBack", "eshop-payment.payment.PaymentFailed", "eshop-payment.payment.PaymentRefunded", "eshop-payment.payment.PaymentRequested", "eshop-payment.payment.PaymentSucceeded", "wow.lifecycle.AggregateDeleted", "wow.lifecycle.AggregateRestored", "wow.lifecycle.OwnerTransferred", "wow.lifecycle.SpaceTransferred", "wow.schedule.ScheduleSet", "wow.schedule.ScheduleCancelled" ]
+                                      }
+                                    },
+                                    "revision" : {
+                                      "type" : "integer"
+                                    },
+                                    "body" : {
+                                      "type" : "null"
+                                    }
+                                  },
+                                  "required" : [ "name", "revision", "body" ]
                                 } ]
                               }
                             }
@@ -2008,7 +2082,40 @@
                                 }, {
                                   "$ref" : "#/components/schemas/wow.SystemEvent"
                                 }, {
-                                  "$ref" : "#/components/schemas/wow.UnknownEvent"
+                                  "type" : "object",
+                                  "description" : "A known event at a revision newer than this node's Manifest knows (written during a rolling upgrade): its body is masked to `null`.",
+                                  "properties" : {
+                                    "name" : {
+                                      "type" : "string",
+                                      "enum" : [ "eshop-payment.payment.PaymentChargedBack", "eshop-payment.payment.PaymentFailed", "eshop-payment.payment.PaymentRefunded", "eshop-payment.payment.PaymentRequested", "eshop-payment.payment.PaymentSucceeded" ]
+                                    },
+                                    "revision" : {
+                                      "type" : "integer",
+                                      "exclusiveMinimum" : 1
+                                    },
+                                    "body" : {
+                                      "type" : "null"
+                                    }
+                                  },
+                                  "required" : [ "name", "revision", "body" ]
+                                }, {
+                                  "type" : "object",
+                                  "description" : "An event name this node's Manifest does not know (written by a newer node during a rolling upgrade): its body is masked to `null`.",
+                                  "properties" : {
+                                    "name" : {
+                                      "type" : "string",
+                                      "not" : {
+                                        "enum" : [ "eshop-payment.payment.PaymentChargedBack", "eshop-payment.payment.PaymentFailed", "eshop-payment.payment.PaymentRefunded", "eshop-payment.payment.PaymentRequested", "eshop-payment.payment.PaymentSucceeded", "wow.lifecycle.AggregateDeleted", "wow.lifecycle.AggregateRestored", "wow.lifecycle.OwnerTransferred", "wow.lifecycle.SpaceTransferred", "wow.schedule.ScheduleSet", "wow.schedule.ScheduleCancelled" ]
+                                      }
+                                    },
+                                    "revision" : {
+                                      "type" : "integer"
+                                    },
+                                    "body" : {
+                                      "type" : "null"
+                                    }
+                                  },
+                                  "required" : [ "name", "revision", "body" ]
                                 } ]
                               }
                             }
@@ -2110,7 +2217,40 @@
                           }, {
                             "$ref" : "#/components/schemas/wow.SystemEvent"
                           }, {
-                            "$ref" : "#/components/schemas/wow.UnknownEvent"
+                            "type" : "object",
+                            "description" : "A known event at a revision newer than this node's Manifest knows (written during a rolling upgrade): its body is masked to `null`.",
+                            "properties" : {
+                              "name" : {
+                                "type" : "string",
+                                "enum" : [ "eshop-payment.payment.PaymentChargedBack", "eshop-payment.payment.PaymentFailed", "eshop-payment.payment.PaymentRefunded", "eshop-payment.payment.PaymentRequested", "eshop-payment.payment.PaymentSucceeded" ]
+                              },
+                              "revision" : {
+                                "type" : "integer",
+                                "exclusiveMinimum" : 1
+                              },
+                              "body" : {
+                                "type" : "null"
+                              }
+                            },
+                            "required" : [ "name", "revision", "body" ]
+                          }, {
+                            "type" : "object",
+                            "description" : "An event name this node's Manifest does not know (written by a newer node during a rolling upgrade): its body is masked to `null`.",
+                            "properties" : {
+                              "name" : {
+                                "type" : "string",
+                                "not" : {
+                                  "enum" : [ "eshop-payment.payment.PaymentChargedBack", "eshop-payment.payment.PaymentFailed", "eshop-payment.payment.PaymentRefunded", "eshop-payment.payment.PaymentRequested", "eshop-payment.payment.PaymentSucceeded", "wow.lifecycle.AggregateDeleted", "wow.lifecycle.AggregateRestored", "wow.lifecycle.OwnerTransferred", "wow.lifecycle.SpaceTransferred", "wow.schedule.ScheduleSet", "wow.schedule.ScheduleCancelled" ]
+                                }
+                              },
+                              "revision" : {
+                                "type" : "integer"
+                              },
+                              "body" : {
+                                "type" : "null"
+                              }
+                            },
+                            "required" : [ "name", "revision", "body" ]
                           } ]
                         }
                       }
@@ -2223,7 +2363,40 @@
                           }, {
                             "$ref" : "#/components/schemas/wow.SystemEvent"
                           }, {
-                            "$ref" : "#/components/schemas/wow.UnknownEvent"
+                            "type" : "object",
+                            "description" : "A known event at a revision newer than this node's Manifest knows (written during a rolling upgrade): its body is masked to `null`.",
+                            "properties" : {
+                              "name" : {
+                                "type" : "string",
+                                "enum" : [ "eshop-payment.payment.PaymentChargedBack", "eshop-payment.payment.PaymentFailed", "eshop-payment.payment.PaymentRefunded", "eshop-payment.payment.PaymentRequested", "eshop-payment.payment.PaymentSucceeded" ]
+                              },
+                              "revision" : {
+                                "type" : "integer",
+                                "exclusiveMinimum" : 1
+                              },
+                              "body" : {
+                                "type" : "null"
+                              }
+                            },
+                            "required" : [ "name", "revision", "body" ]
+                          }, {
+                            "type" : "object",
+                            "description" : "An event name this node's Manifest does not know (written by a newer node during a rolling upgrade): its body is masked to `null`.",
+                            "properties" : {
+                              "name" : {
+                                "type" : "string",
+                                "not" : {
+                                  "enum" : [ "eshop-payment.payment.PaymentChargedBack", "eshop-payment.payment.PaymentFailed", "eshop-payment.payment.PaymentRefunded", "eshop-payment.payment.PaymentRequested", "eshop-payment.payment.PaymentSucceeded", "wow.lifecycle.AggregateDeleted", "wow.lifecycle.AggregateRestored", "wow.lifecycle.OwnerTransferred", "wow.lifecycle.SpaceTransferred", "wow.schedule.ScheduleSet", "wow.schedule.ScheduleCancelled" ]
+                                }
+                              },
+                              "revision" : {
+                                "type" : "integer"
+                              },
+                              "body" : {
+                                "type" : "null"
+                              }
+                            },
+                            "required" : [ "name", "revision", "body" ]
                           } ]
                         }
                       }
@@ -2810,22 +2983,6 @@
           },
           "required" : [ "name", "revision", "body" ]
         } ]
-      },
-      "wow.UnknownEvent" : {
-        "type" : "object",
-        "description" : "An event this node's Manifest does not know at its stored revision (an unknown event name or a newer revision written during a rolling upgrade): its body is masked to `null`.",
-        "properties" : {
-          "name" : {
-            "type" : "string"
-          },
-          "revision" : {
-            "type" : "integer"
-          },
-          "body" : {
-            "type" : "null"
-          }
-        },
-        "required" : [ "name", "revision", "body" ]
       },
       "wow.DatasetEntry" : {
         "type" : "object",
@@ -6321,6 +6478,30 @@
           }
         },
         "required" : [ "amount", "orderId", "status" ]
+      },
+      "eshop-payment.paymentProjection" : {
+        "type" : "object",
+        "properties" : {
+          "amount" : {
+            "type" : "number",
+            "format" : "decimal"
+          },
+          "disputeId" : {
+            "type" : [ "string", "null" ]
+          },
+          "orderId" : {
+            "type" : "string"
+          },
+          "reason" : {
+            "type" : [ "string", "null" ]
+          },
+          "status" : {
+            "$ref" : "#/components/schemas/eshop-payment.PaymentStatus"
+          },
+          "transactionId" : {
+            "type" : [ "string", "null" ]
+          }
+        }
       },
       "eshop-payment.payment.ChargebackNotified" : {
         "type" : "object",
