@@ -50,7 +50,10 @@ import java.util.concurrent.atomic.AtomicReference
  * An interface or an open class whose subtypes nothing lists counts as holding no filter, unlike in [NegativeScales]:
  * every class that holds one would pay for it, and the JSON of such a value does not name its class.
  */
-internal class CustomInclusions(private val mapper: JsonMapper) {
+internal class CustomInclusions(
+    private val writer: JsonMapper,
+    private val reader: JsonMapper = writer,
+) {
     private val roots = ConcurrentHashMap<Class<*>, Plan>()
     private val plans = ConcurrentHashMap<JavaType, Plan>()
     private val members = ConcurrentHashMap<JavaType, List<Member>>()
@@ -61,13 +64,13 @@ internal class CustomInclusions(private val mapper: JsonMapper) {
      */
     fun requireHeld(value: Any) {
         if (planFor(value.javaClass) !== Plan.None) {
-            Walk(value).visit(value, mapper.constructType(value.javaClass), depth = 0)
+            Walk(value).visit(value, writer.constructType(value.javaClass), depth = 0)
         }
     }
 
     /** How a value of the class [type] is walked: [Plan.None] where it can hold no filter. */
     fun planFor(type: Class<*>): Plan =
-        roots[type] ?: roots.computeIfAbsent(type) { planAt(mapper.constructType(it)) }
+        roots[type] ?: roots.computeIfAbsent(type) { planAt(writer.constructType(it)) }
 
     private fun planAt(type: JavaType): Plan = plans[type] ?: plans.computeIfAbsent(type, ::planOf)
 
@@ -75,16 +78,19 @@ internal class CustomInclusions(private val mapper: JsonMapper) {
         if (Reach().isAt(type)) planWithin(type) else Plan.None
     } catch (_: JacksonException) {
         // Jackson keeps a serializer it failed to resolve, half built. The value's own writing tells what is wrong.
-        mapper.clearCaches()
+        writer.clearCaches()
         Plan.None
     }
 
     private fun planWithin(type: JavaType): Plan {
         if (type.isContainerType || type.isReferenceType) return Plan.Items(type.contentType)
         insideOf(type)?.let { return it }
-        val walked = membersOf(type).map { Plan.Step(it, Reach().isBelow(it)) }
-            .filter { it.goesOn || it.member.value != null || it.member.content != null }
-        return if (walked.isEmpty()) Plan.None else Plan.Bean(walked)
+        val anyEntries = anyEntriesOf(type)?.takeIf { Reach().isAt(it.contentType) }
+        val walked = membersOf(type).map { member ->
+            val listed = Reach().hasListedBelow(member)
+            Plan.Step(member, listed || Reach().isDirectBelow(member), listed)
+        }.filter { it.goesOn || it.member.value != null || it.member.content != null }
+        return if (walked.isEmpty() && anyEntries == null) Plan.None else Plan.Bean(walked, anyEntries)
     }
 
     /** How a value of [type] gives the one written in its place: a value class's, a `@JsonValue` class's; else null. */
@@ -92,26 +98,36 @@ internal class CustomInclusions(private val mapper: JsonMapper) {
         val raw = type.rawClass
         if (raw.isAnnotationPresent(JvmInline::class.java)) {
             val field = raw.declaredFields.first { !Modifier.isStatic(it.modifiers) }
-            val held = mapper.typeFactory.resolveMemberType(field.genericType, type.bindings)
+            val held = writer.typeFactory.resolveMemberType(field.genericType, type.bindings)
             return Plan.Inside(held) { if (field.trySetAccessible()) field.get(it) else null }
         }
         if (StateJson.isPlatform(raw)) return null
-        val accessor = mapper._serializationContext().introspectBeanDescription(type).findJsonValueAccessor() ?: return null
+        val accessor = writer._serializationContext().introspectBeanDescription(type).findJsonValueAccessor()
+            ?: return null
         accessor.fixAccess(true)
         return Plan.Inside(accessor.type) { accessor.getValue(it) }
     }
 
     private fun membersOf(type: JavaType): List<Member> = members[type] ?: members.computeIfAbsent(type, ::describe)
 
-    /** The properties of [type] that [mapper] writes and may read back; none of a class it writes otherwise. */
+    /** The properties of [type] that [writer] writes and may read back; none of a class it writes otherwise. */
     private fun describe(type: JavaType): List<Member> {
-        val context = mapper._serializationContext()
+        val context = writer._serializationContext()
         val serializer = context.findValueSerializer(type) as? BeanSerializerBase ?: return emptyList()
         val computed = context.introspectBeanDescription(type).findProperties()
             .filter { it.isComputed() }.mapTo(HashSet()) { it.name }
         return serializer.properties().asSequence().filterIsInstance<BeanPropertyWriter>()
             .filterNot { it is AnyGetterWriter || it is VirtualBeanPropertyWriter || it.name in computed }
             .map { memberOf(it, context) }.toList()
+    }
+
+    /** The `@JsonAnyGetter` map entries of [type], when its writer writes one; null otherwise. */
+    private fun anyEntriesOf(type: JavaType): AnyEntries? {
+        val context = writer._serializationContext()
+        if (context.findValueSerializer(type) !is BeanSerializerBase) return null
+        val accessor = context.introspectBeanDescription(type).findAnyGetter() ?: return null
+        val content = accessor.type.contentType ?: return null
+        return AnyEntries(accessor, content)
     }
 
     private fun memberOf(writer: BeanPropertyWriter, context: SerializationContext): Member {
@@ -145,8 +161,8 @@ internal class CustomInclusions(private val mapper: JsonMapper) {
         /** It can hold no filter. */
         data object None : Plan
 
-        /** An object, by those of its members that have a filter or lead to one. */
-        class Bean(val steps: List<Step>) : Plan
+        /** An object, by those of its members that have a filter or lead to one, and any-getter entries if reachable. */
+        class Bean(val steps: List<Step>, val anyEntries: AnyEntries? = null) : Plan
 
         /** A container or a reference of values of the type [content]. */
         class Items(val content: JavaType) : Plan
@@ -154,8 +170,23 @@ internal class CustomInclusions(private val mapper: JsonMapper) {
         /** One written as the value [read] gives, of the type [type]. */
         class Inside(val type: JavaType, val read: (Any) -> Any?) : Plan
 
-        /** A [member]; [goesOn] where what it holds can hold a filter. */
-        class Step(val member: Member, val goesOn: Boolean)
+        /** A [member]; [goesOn] where what it holds can hold a filter, [hasListedSubtypes] when via `@JsonSubTypes`. */
+        class Step(val member: Member, val goesOn: Boolean, val hasListedSubtypes: Boolean = false)
+    }
+
+    /** An open object's `@JsonAnyGetter` entries, whose values are declared as [contentType]. */
+    internal class AnyEntries(private val accessor: AnnotatedMember, val contentType: JavaType) {
+        init {
+            accessor.fixAccess(true)
+        }
+
+        /** What the any-getter reads of [bean]; [UNREAD] where the getter fails, of which its writing tells. */
+        @Suppress("TooGenericExceptionCaught")
+        fun of(bean: Any): Any? = try {
+            accessor.getValue(bean)
+        } catch (_: Exception) {
+            UNREAD
+        }
     }
 
     /** A property [writer] writes, with the filter of its [value] and of what that contains, each null for none. */
@@ -186,7 +217,7 @@ internal class CustomInclusions(private val mapper: JsonMapper) {
 
     /** Whether a type can hold a filter: each type is looked at once, whichever way leads to it. */
     private inner class Reach {
-        private val context = mapper._serializationContext()
+        private val context = writer._serializationContext()
         private val config = context.config
         private val introspector = context.annotationIntrospector
         private val met = HashSet<JavaType>()
@@ -207,14 +238,23 @@ internal class CustomInclusions(private val mapper: JsonMapper) {
         private fun isWithin(type: JavaType): Boolean {
             if (type.isAbstract) return false
             insideOf(type)?.let { return isAt(it.type) }
+            if (anyEntriesOf(type)?.let { isAt(it.contentType) } == true) return true
             return membersOf(type).any { it.value != null || it.content != null || isBelow(it) }
         }
 
         /** Whether what [member] holds can, where it is written by its class and by no serializer of its own. */
-        fun isBelow(member: Member): Boolean {
+        fun isBelow(member: Member): Boolean = isDirectBelow(member) || hasListedBelow(member)
+
+        fun isDirectBelow(member: Member): Boolean {
             val accessor = member.accessor
             if (accessor != null && isWrittenByItsOwn(accessor)) return false
-            return isAt(member.type) || accessor?.let { listedOn(it) }.orEmpty().any(::isAt)
+            return isAt(member.type)
+        }
+
+        fun hasListedBelow(member: Member): Boolean {
+            val accessor = member.accessor ?: return false
+            if (isWrittenByItsOwn(accessor)) return false
+            return listedOn(accessor, member.type).any(::isAt)
         }
 
         /** Converters as [NegativeScales] tells them: one the Kotlin module gives to box a value class is no class. */
@@ -224,34 +264,56 @@ internal class CustomInclusions(private val mapper: JsonMapper) {
                 introspector.findContentSerializer(config, accessor) != null ||
                 introspector.findSerializationContentConverter(config, accessor) != null
 
-        /** The subtypes [type] lists or, sealed, permits. */
+        /** The subtypes [type] lists or, sealed, permits, keeping any generic type arguments [type] binds. */
         private fun subtypesOf(type: JavaType): List<JavaType> =
             introspector.findSubtypes(config, context.introspectClassAnnotations(type)).orEmpty()
                 .map { it.type }.filter { it != type.rawClass && type.rawClass.isAssignableFrom(it) }
-                .map { mapper.constructType(it) }
+                .map { specialize(type, it) }
 
-        /** The subtypes the property itself lists. */
-        private fun listedOn(accessor: AnnotatedMember): List<JavaType> =
-            introspector.findSubtypes(config, accessor).orEmpty().map { mapper.constructType(it.type) }
+        /** The subtypes the property itself lists, specialized against the base element type. */
+        private fun listedOn(accessor: AnnotatedMember, memberType: JavaType): List<JavaType> {
+            val base = elementTypeOf(memberType)
+            return introspector.findSubtypes(config, accessor).orEmpty().map { specialize(base, it.type) }
+        }
+
+        private fun elementTypeOf(type: JavaType): JavaType {
+            var current = type
+            while (current.isContainerType || current.isReferenceType) {
+                current = current.contentType ?: break
+            }
+            return current
+        }
+
+        private fun specialize(base: JavaType, sub: Class<*>): JavaType = try {
+            writer.typeFactory.constructSpecializedType(base, sub)
+        } catch (_: IllegalArgumentException) {
+            writer.constructType(sub)
+        }
     }
 
     /** One look at [root]: each object of it once, so one its parts refer back to ends it. */
     private inner class Walk(private val root: Any) {
         private val seen = Collections.newSetFromMap(IdentityHashMap<Any, Boolean>())
-        private val rootReads by lazy(LazyThreadSafetyMode.NONE) {
-            roundTrip(root, mapper.constructType(root.javaClass)) != null
+        private val rootBack by lazy(LazyThreadSafetyMode.NONE) {
+            roundTrip(root, writer.constructType(root.javaClass))
         }
 
-        fun visit(value: Any?, declared: JavaType, depth: Int) {
+        fun visit(value: Any?, declared: JavaType, depth: Int, forceContainers: Boolean = false) {
             // Nothing deeper is ever written.
             if (value == null || value === UNREAD || depth > StreamWriteConstraints.DEFAULT_MAX_DEPTH) return
             val type = typeOf(value, declared)
             when (val plan = planAt(type)) {
-                Plan.None -> Unit
-                is Plan.Items -> itemsOf(value).forEach { visit(it, plan.content, depth + 1) }
-                is Plan.Inside -> visit(plan.read(value), plan.type, depth + 1)
+                Plan.None -> if (forceContainers && (type.isContainerType || type.isReferenceType)) {
+                    visitItems(value, type.contentType, depth, forceContainers = true)
+                }
+                is Plan.Items -> visitItems(value, plan.content, depth, forceContainers)
+                is Plan.Inside -> visit(plan.read(value), plan.type, depth + 1, forceContainers)
                 is Plan.Bean -> if (seen.add(value)) visitObject(value, type, plan, depth)
             }
+        }
+
+        private fun visitItems(value: Any, content: JavaType?, depth: Int, forceContainers: Boolean) {
+            if (content != null) itemsOf(value).forEach { visit(it, content, depth + 1, forceContainers) }
         }
 
         private fun visitObject(owner: Any, type: JavaType, plan: Plan.Bean, depth: Int) {
@@ -263,17 +325,20 @@ internal class CustomInclusions(private val mapper: JsonMapper) {
                 member.omitting(held)?.let { filter ->
                     if (!isHeld(owner, back, member, held)) throw Misuse.State(lost(type, member, filter))
                 }
-                if (step.goesOn) visit(held, member.type, depth + 1)
+                if (step.goesOn) visit(held, member.type, depth + 1, forceContainers = step.hasListedSubtypes)
+            }
+            plan.anyEntries?.let { entries ->
+                itemsOf(entries.of(owner)).forEach { visit(it, entries.contentType, depth + 1) }
             }
         }
 
         /**
-         * Whether [back], what the JSON of [owner] alone gives, holds what [member] held. An object that is not read
-         * alone is asked for within its root: lost with a root that does not read either, and let through otherwise,
-         * since nothing tells which object of the one is which of the other.
+         * Whether [back], what the JSON of [owner] alone gives, holds what [member] held. When a nested object cannot
+         * be read alone, preservation must be proven by comparing the reconstructed [root] field by field; otherwise
+         * the commit is refused.
          */
         private fun isHeld(owner: Any, back: Any?, member: Member, held: Any?): Boolean = if (back == null) {
-            owner !== root && rootReads
+            owner !== root && rootBack?.let { SameValues().areSame(root, it) } == true
         } else {
             SameValues().areSame(held, member.of(back))
         }
@@ -289,16 +354,16 @@ internal class CustomInclusions(private val mapper: JsonMapper) {
     private fun typeOf(value: Any, declared: JavaType): JavaType {
         if (declared.rawClass == value.javaClass || declared.isContainerType || declared.isReferenceType) return declared
         return try {
-            mapper.typeFactory.constructSpecializedType(declared, value.javaClass)
+            writer.typeFactory.constructSpecializedType(declared, value.javaClass)
         } catch (_: IllegalArgumentException) {
             // Its class binds the arguments otherwise than it is declared: its own type still has its properties.
-            mapper.constructType(value.javaClass)
+            writer.constructType(value.javaClass)
         }
     }
 
     /** What reading the JSON of [value] gives; null where it is not written or does not read. */
     private fun roundTrip(value: Any, type: JavaType): Any? = try {
-        mapper.readerFor(type).readValue<Any?>(mapper.writerFor(type).writeValueAsString(value))
+        reader.readerFor(type).readValue<Any?>(writer.writerFor(type).writeValueAsString(value))
     } catch (_: JacksonException) {
         null
     } catch (_: IllegalArgumentException) {

@@ -59,6 +59,75 @@ class CustomInclusionsTest {
         override fun hashCode(): Int = 0
     }
 
+    /** Leaves `linkedMapOf("a" to 1, "b" to 2)` out. */
+    internal class DefaultMapFilter {
+        override fun equals(other: Any?): Boolean = other == mapOf("a" to 1, "b" to 2)
+        override fun hashCode(): Int = 0
+    }
+
+    /** Leaves `setOf(Role.BUYER, Role.SELLER)` out. */
+    internal class DefaultSetFilter {
+        override fun equals(other: Any?): Boolean = other == setOf(Role.BUYER, Role.SELLER)
+        override fun hashCode(): Int = 0
+    }
+
+    data class NamedNone(
+        @get:JsonInclude(JsonInclude.Include.CUSTOM, valueFilter = NoneText::class)
+        val label: String = "some",
+    )
+
+    data class DefaultMapHolder(
+        @get:JsonInclude(JsonInclude.Include.CUSTOM, valueFilter = DefaultMapFilter::class)
+        val entries: Map<String, Int> = linkedMapOf("a" to 1, "b" to 2),
+    )
+
+    data class DefaultSetHolder(
+        @get:JsonInclude(JsonInclude.Include.CUSTOM, valueFilter = DefaultSetFilter::class)
+        val roles: Set<Role> = linkedSetOf(Role.BUYER, Role.SELLER),
+    )
+
+    @JsonTypeInfo(use = JsonTypeInfo.Id.NAME, property = "kind")
+    sealed interface Envelope<T>
+    data class Wrap<T>(val item: T) : Envelope<T>
+    data class InGenericEnvelope(val envelope: Envelope<Lossy>)
+
+    class ThrowingAnyEntries {
+        @JsonAnyGetter
+        fun entries(): Map<String, NamedNone> = error("unreadable any-getter")
+    }
+
+    class OpenAnyEntries {
+        private val backing: MutableMap<String, NamedNone> = linkedMapOf()
+
+        @JsonAnyGetter
+        fun entries(): Map<String, NamedNone> = backing
+
+        @com.fasterxml.jackson.annotation.JsonAnySetter
+        fun put(key: String, value: NamedNone) {
+            backing[key] = value
+        }
+    }
+
+    class PreservingParent private constructor(val child: ChildOnlyUnreadable) {
+        companion object {
+            @JvmStatic
+            @JsonCreator
+            fun create(child: Map<String, Any?>): PreservingParent =
+                PreservingParent(ChildOnlyUnreadable.of(if ("role" in child) Role.BUYER else Role.UNKNOWN))
+        }
+    }
+
+    interface ListedItem
+    data class ListedNamed(val inner: NamedNone) : ListedItem
+    data class ListedContainer(
+        @get:JsonTypeInfo(use = JsonTypeInfo.Id.NAME, property = "kind")
+        @get:JsonSubTypes(JsonSubTypes.Type(ListedNamed::class, name = "named"))
+        val items: List<ListedItem>,
+        @get:JsonTypeInfo(use = JsonTypeInfo.Id.NAME, property = "kind")
+        @get:JsonSubTypes(JsonSubTypes.Type(ListedNamed::class, name = "named"))
+        val byKey: Map<String, ListedItem> = emptyMap(),
+    )
+
     /** Its filter leaves out what its class gives on construction. */
     data class Kept(
         val id: String,
@@ -381,14 +450,42 @@ class CustomInclusionsTest {
         FieldOnly("v", whole).touch().assert().isEqualTo("v")
         refusal(FieldOnly("v", lost)).assert().contains("${Lossy::class.java.name}#role")
         inclusions.requireHeld(ReadableParent.create(emptyMap()))
-        inclusions.requireHeld(
+        refusal(
             ReadableParent::class.java.getDeclaredConstructor(ChildOnlyUnreadable::class.java)
+                .apply { isAccessible = true }.newInstance(ChildOnlyUnreadable.of(Role.UNKNOWN)),
+        ).assert().contains("${ChildOnlyUnreadable::class.java.name}#role")
+        inclusions.requireHeld(
+            PreservingParent::class.java.getDeclaredConstructor(ChildOnlyUnreadable::class.java)
                 .apply { isAccessible = true }.newInstance(ChildOnlyUnreadable.of(Role.UNKNOWN)),
         )
         refusal(UnreadableParent(ChildOnlyUnreadable.of(Role.UNKNOWN))).assert()
             .contains("${ChildOnlyUnreadable::class.java.name}#role")
         refusal(ChildOnlyUnreadable.of(Role.UNKNOWN)).assert()
             .contains("${ChildOnlyUnreadable::class.java.name}#role")
+    }
+
+    @Test
+    fun `polymorphic containers, generic envelopes, open entries, and reordered defaults should be checked`() {
+        val lost = Lossy("a", Role.UNKNOWN)
+        val whole = Lossy("a")
+        refusal(InGenericEnvelope(Wrap(lost))).assert().contains("${Lossy::class.java.name}#role")
+        inclusions.requireHeld(InGenericEnvelope(Wrap(whole)))
+
+        val okListed = ListedNamed(NamedNone("some"))
+        refusal(ListedContainer(listOf(ListedNamed(NamedNone("none"))))).assert()
+            .contains("${NamedNone::class.java.name}#label", NoneText::class.java.name)
+        refusal(ListedContainer(emptyList(), mapOf("k" to ListedNamed(NamedNone("none"))))).assert()
+            .contains("${NamedNone::class.java.name}#label", NoneText::class.java.name)
+        inclusions.requireHeld(ListedContainer(listOf(okListed), mapOf("k" to okListed)))
+
+        val openLost = OpenAnyEntries().apply { put("a", NamedNone("none")) }
+        val openOk = OpenAnyEntries().apply { put("a", NamedNone("some")) }
+        refusal(openLost).assert().contains("${NamedNone::class.java.name}#label", NoneText::class.java.name)
+        inclusions.requireHeld(openOk)
+        inclusions.requireHeld(ThrowingAnyEntries())
+
+        inclusions.requireHeld(DefaultMapHolder(linkedMapOf("b" to 2, "a" to 1)))
+        inclusions.requireHeld(DefaultSetHolder(linkedSetOf(Role.SELLER, Role.BUYER)))
 
         SameValues().areSame(null, "a").assert().isFalse()
         SameValues().areSame("a", null).assert().isFalse()
@@ -397,7 +494,13 @@ class CustomInclusionsTest {
         SameValues().areSame(BigDecimal("5.00"), "5").assert().isFalse()
         SameValues().areSame("a", 1).assert().isFalse()
         SameValues().areSame(listOf("a"), listOf("a", "b")).assert().isFalse()
-        SameValues().areSame(mapOf("a" to 1), mapOf("a" to 1)).assert().isTrue()
+        SameValues().areSame(linkedMapOf("a" to 1, "b" to 2), linkedMapOf("b" to 2, "a" to 1)).assert().isTrue()
+        SameValues().areSame(linkedMapOf("a" to 1), linkedMapOf("a" to 1, "b" to 2)).assert().isFalse()
+        SameValues().areSame(linkedMapOf("a" to 1), linkedMapOf("a" to 2)).assert().isFalse()
+        SameValues().areSame(linkedMapOf("a" to 1), linkedMapOf("b" to 1)).assert().isFalse()
+        SameValues().areSame(linkedSetOf("a", "b"), linkedSetOf("b", "a")).assert().isTrue()
+        SameValues().areSame(linkedSetOf("a"), linkedSetOf("a", "b")).assert().isFalse()
+        SameValues().areSame(linkedSetOf("a"), linkedSetOf("b")).assert().isFalse()
         SameValues().areSame(Optional.of("a"), Optional.of("a")).assert().isTrue()
         SameValues().areSame(arrayOf("a"), arrayOf("a")).assert().isTrue()
         SameValues().areSame(arrayOf("a"), arrayOf("b")).assert().isFalse()

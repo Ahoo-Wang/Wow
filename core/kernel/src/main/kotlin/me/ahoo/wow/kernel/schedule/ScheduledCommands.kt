@@ -13,14 +13,22 @@
 
 package me.ahoo.wow.kernel.schedule
 
+import com.fasterxml.jackson.annotation.JsonProperty
 import me.ahoo.wow.api.aggregate.AggregateType
+import me.ahoo.wow.api.decide.Misuse
 import me.ahoo.wow.api.result.FrameworkCodes
 import me.ahoo.wow.api.schedule.SetSchedule
+import me.ahoo.wow.kernel.CustomInclusions
 import me.ahoo.wow.spi.json.CommandBodyJson
+import me.ahoo.wow.spi.json.StateJson
 import me.ahoo.wow.spi.json.WowJson
 import tools.jackson.core.JacksonException
 import tools.jackson.databind.DeserializationFeature
+import tools.jackson.databind.cfg.MapperConfig
+import tools.jackson.databind.introspect.Annotated
+import tools.jackson.databind.introspect.NopAnnotationIntrospector
 import tools.jackson.databind.json.JsonMapper
+import tools.jackson.databind.module.SimpleModule
 import tools.jackson.databind.node.ObjectNode
 
 /**
@@ -62,7 +70,7 @@ internal object ScheduledCommands {
     class Stored(val body: ObjectNode) : Outcome
 
     /** Why a schedule does not store its command, and the [code] its target rejects a `SetSchedule` with. */
-    class Refused(val code: String, val message: String) : Outcome
+    class Refused(val code: String, val message: String, val stateLoss: Boolean = false) : Outcome
 
     /**
      * How a schedule's command is read into its class, as its timer reads it when it fires (the runtime's stored
@@ -71,6 +79,30 @@ internal object ScheduledCommands {
     private val READER: JsonMapper = WowJson.readerBuilder()
         .disable(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES)
         .build()
+
+    /** Writes a command including its write-only properties so `@JsonInclude(CUSTOM)` filters on them are checked. */
+    private val BODY_WRITER: JsonMapper = WowJson.builder()
+        .addModule(
+            object : SimpleModule("wow-scheduled-custom-inclusions") {
+                override fun setupModule(context: SetupContext) {
+                    super.setupModule(context)
+                    context.insertAnnotationIntrospector(
+                        object : NopAnnotationIntrospector() {
+                            override fun findPropertyAccess(
+                                config: MapperConfig<*>,
+                                ann: Annotated,
+                            ): JsonProperty.Access? = JsonProperty.Access.READ_WRITE.takeIf {
+                                ann.getAnnotation(JsonProperty::class.java)?.access == JsonProperty.Access.WRITE_ONLY
+                            }
+                        },
+                    )
+                }
+            },
+        )
+        .build()
+
+    /** Checks `@JsonInclude(CUSTOM)` filters across command properties (including write-only) against [READER]. */
+    private val BODY_INCLUSIONS: CustomInclusions = CustomInclusions(BODY_WRITER, READER)
 
     /**
      * [command], of the command type [type] a schedule sends to an aggregate of [target], as the schedule stores it,
@@ -115,6 +147,14 @@ internal object ScheduledCommands {
             READER.treeToValue(tree, held.javaClass)
         } catch (failure: RuntimeException) {
             return Refused(FrameworkCodes.COMMAND_INVALID, unreadable(type, failure))
+        }
+        try {
+            BODY_INCLUSIONS.requireHeld(held)
+            if (mapper !== StateJson.mapper && mapper !== WowJson.mapper) {
+                CustomInclusions(mapper, READER).requireHeld(held)
+            }
+        } catch (lost: Misuse.State) {
+            return Refused(FrameworkCodes.COMMAND_INVALID, lost.message.orEmpty(), stateLoss = true)
         }
         return Stored(tree)
     }

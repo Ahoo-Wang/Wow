@@ -20,7 +20,11 @@ import me.ahoo.wow.manifest.tools.model.WrittenModel
 import me.ahoo.wow.manifest.tools.model.WrittenModels
 import me.ahoo.wow.spi.json.StateJson
 import me.ahoo.wow.spi.json.WowJson
+import java.util.Optional
+import java.util.concurrent.atomic.AtomicReference
+import kotlin.reflect.KClass
 import kotlin.reflect.KType
+import kotlin.reflect.full.primaryConstructor
 import me.ahoo.wow.manifest.tools.model.WrittenNode as Node
 
 /**
@@ -78,11 +82,17 @@ internal object NullContents {
             if (property.read == null || isReadByItsOwn(property)) return false
             if (property.refusesNullContent) {
                 val type = KotlinHolder(owner.type.rawClass, owner.kotlinType).typeOf(property.members)
-                nullIn(property.node, type, depth = 0)?.let { content ->
+                nullIn(type, depth = 0)?.let { content ->
                     found += "$path (${owner.type.rawClass.name}#${property.internalName}: $type holds $content)"
                 }
             }
             return true
+        }
+
+        override fun walkExtra(owner: Node.Object, path: String) {
+            if (!owner.anySetterReadWhole) {
+                owner.anySetterValue?.let { walkNode(model.laterAt(it), "$path{}", null) }
+            }
         }
 
         /** Whether a deserializer or a converter of the property's own reads it: one only read has no other node. */
@@ -92,25 +102,31 @@ internal object NullContents {
             return !property.written && node.written == null && node.ref == null
         }
 
-        /** The first type that takes null of what [node], a value of the type [kotlin], contains at any level. */
-        private fun nullIn(node: Node, kotlin: KType?, depth: Int): KType? {
+        /**
+         * The first type that takes null of what a container or reference [kotlin] contains at any level, asked of the
+         * Kotlin reader type directly so a custom writer with the default reader is still checked.
+         */
+        private fun nullIn(kotlin: KType?, depth: Int): KType? {
             if (kotlin == null || depth > DEEPEST) return null
-            val inside = when (node) {
-                is Node.Array -> node.element
-                is Node.Map -> node.value
-                is Node.Reference -> node.content
-                // What a value class holds is read by the same property; its Kotlin type is found through the class's.
-                is Node.Declared -> return heldBy(node)?.let { nullIn(it, kotlin, depth + 1) }
-                else -> return null
+            val raw = (kotlin.classifier as? KClass<*>)?.javaObjectType ?: return null
+            if (raw.isAnnotationPresent(JvmInline::class.java)) {
+                val held = KotlinArguments.reflected {
+                    raw.kotlin.primaryConstructor?.parameters?.singleOrNull()?.type
+                        ?.let { KotlinArguments.resolved(it, KotlinArguments.bindingsOf(raw.kotlin, kotlin)) }
+                }
+                return nullIn(held, depth + 1)
             }
-            val content = KotlinArguments.contentOf(node.type, kotlin) ?: return null
-            return if (KotlinMembers.takesNull(content)) content else nullIn(inside, content, depth + 1)
+            val content = contentOf(raw, kotlin) ?: return null
+            return if (KotlinMembers.takesNull(content)) content else nullIn(content, depth + 1)
         }
 
-        private fun heldBy(node: Node.Declared): Node? {
-            val isValueClass = node.by == Node.DeclaredBy.VALUE_CLASS ||
-                node.by == Node.DeclaredBy.CONVERTER && node.held != null
-            return if (isValueClass) WrappedValues.insideOf(model, node) else null
+        private fun contentOf(raw: Class<*>, kotlin: KType): KType? = when {
+            raw.isArray || Collection::class.java.isAssignableFrom(raw) ||
+                Map::class.java.isAssignableFrom(raw) ||
+                Optional::class.java.isAssignableFrom(raw) ||
+                AtomicReference::class.java.isAssignableFrom(raw) ->
+                KotlinArguments.contentOf(StateJson.mapper.constructType(raw), kotlin)
+            else -> null
         }
     }
 }

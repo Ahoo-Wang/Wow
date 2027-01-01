@@ -23,8 +23,14 @@ class KernelValueSemanticsTest : ValueSemanticsSpec() {
 
     override val excludedClasses: Map<String, String> = mapOf(
         "me.ahoo.wow.kernel.CustomInclusionCommitTest\$UnknownRole" to FILTER_REASON,
+        "me.ahoo.wow.kernel.CustomInclusionCommitTest\$NoneText" to FILTER_REASON,
+        "me.ahoo.wow.kernel.CustomInclusionCommitTest\$DefaultMapFilter" to FILTER_REASON,
+        "me.ahoo.wow.kernel.CustomInclusionCommitTest\$DefaultSetFilter" to FILTER_REASON,
         "me.ahoo.wow.kernel.CustomInclusionsTest\$UnknownRole" to FILTER_REASON,
         "me.ahoo.wow.kernel.CustomInclusionsTest\$Zero" to FILTER_REASON,
+        "me.ahoo.wow.kernel.CustomInclusionsTest\$NoneText" to FILTER_REASON,
+        "me.ahoo.wow.kernel.CustomInclusionsTest\$DefaultMapFilter" to FILTER_REASON,
+        "me.ahoo.wow.kernel.CustomInclusionsTest\$DefaultSetFilter" to FILTER_REASON,
         "me.ahoo.wow.kernel.CustomInclusionsTest\$Passing" to
             "test fixture whose equals intentionally skips role to prove field-by-field comparison catches the loss",
     )

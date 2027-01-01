@@ -238,13 +238,11 @@ class EventCodec(val mapper: JsonMapper = DEFAULT_MAPPER) {
         command: Any,
         classOf: (AggregateType, String) -> Class<*>?,
     ): ObjectNode = when (val stored = ScheduledCommands.store(mapper, target, type, command, classOf)) {
-        is ScheduledCommands.Stored -> {
-            customInclusions.requireHeld(command)
-            stored.body
-        }
+        is ScheduledCommands.Stored -> stored.body
 
         // The code's mistake, never the caller's refusal: a decide function that schedules it fails its command.
-        is ScheduledCommands.Refused -> throw Misuse.Argument(stored.message)
+        is ScheduledCommands.Refused ->
+            if (stored.stateLoss) throw Misuse.State(stored.message) else throw Misuse.Argument(stored.message)
     }
 
     /** [state] as text, to tell whether something changed it, and as a snapshot holds it; its length is measured. */

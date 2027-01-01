@@ -35,11 +35,19 @@ internal class SameValues {
         // Where nothing says a decimal is meant, it reads as an integer.
         built is BigDecimal -> read is Number && built.compareTo(read.toDecimal()) == 0
         kindOf(built) != kindOf(read) -> false
+        built is Map<*, *> -> areMapsSame(built, read as Map<*, *>)
+        built is Set<*> -> areSetsSame(built, read as Set<*>)
         else -> {
             val items = itemsOf(built)
             if (items == null) holdSame(built, read) else areAllSame(items, itemsOf(read).orEmpty())
         }
     }
+
+    private fun areMapsSame(built: Map<*, *>, read: Map<*, *>): Boolean =
+        built.size == read.size && built.all { (key, value) -> key in read && areSame(value, read[key]) }
+
+    private fun areSetsSame(built: Set<*>, read: Set<*>): Boolean =
+        built.size == read.size && built.all { item -> read.any { SameValues().areSame(item, it) } }
 
     private fun areAllSame(built: List<Any?>, read: List<Any?>): Boolean =
         built.size == read.size && built.indices.all { areSame(built[it], read[it]) }
@@ -62,9 +70,8 @@ internal class SameValues {
 
         fun kindOf(value: Any): Class<*> = CONTAINERS.firstOrNull { it.isInstance(value) } ?: value.javaClass
 
-        /** What a container holds, in its order, a map's keys before its values; null of any other value. */
+        /** What an ordered container or an optional holds, in its order; null of any other value. */
         fun itemsOf(value: Any): List<Any?>? = when (value) {
-            is Map<*, *> -> value.keys.toList() + value.values
             is Collection<*> -> value.toList()
             is Optional<*> -> listOf(value.orElse(null))
             else -> if (value.javaClass.isArray) List(Array.getLength(value)) { Array.get(value, it) } else null

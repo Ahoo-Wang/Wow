@@ -279,6 +279,8 @@ class CustomInclusionProbeTest {
             "${WithOtherContact::class.java.name}#contact",
             EmptyContactFilter::class.java.name,
         )
+        refusal { complete(event = WithOtherContact::class.java) }.assert()
+            .doesNotContain("EMPTY", "ALSO_EMPTY", "front desk")
     }
 
     @Test
@@ -291,6 +293,8 @@ class CustomInclusionProbeTest {
             "${LossyParty::class.java.name}#role",
             UnknownRoleFilter::class.java.name,
         )
+        refusal { complete(event = WithLossyParty::class.java) }.assert()
+            .doesNotContain("UNKNOWN", "BUYER")
     }
 
     @Test
@@ -454,6 +458,50 @@ class CustomInclusionProbeTest {
         refusal {
             CustomInclusionProbe.refuse(listOf(LossyPrimitive::class.java), emptyList(), WrittenModels(), {})
         }.assert().contains("${LossyPrimitive::class.java.name}#count")
+    }
+
+    class CustomReadRoleDeserializer : tools.jackson.databind.ValueDeserializer<CustomReadCommand>() {
+        override fun deserialize(
+            p: tools.jackson.core.JsonParser,
+            ctxt: tools.jackson.databind.DeserializationContext,
+        ): CustomReadCommand {
+            val tree = ctxt.readTree(p)
+            val role = tree.get("role")?.asString()?.let(Role::valueOf) ?: Role.BUYER
+            return CustomReadCommand(tree.get("id").asString(), role)
+        }
+    }
+
+    @tools.jackson.databind.annotation.JsonDeserialize(using = CustomReadRoleDeserializer::class)
+    data class CustomReadCommand(
+        val id: String,
+        @get:JsonInclude(JsonInclude.Include.CUSTOM, valueFilter = UnknownRoleFilter::class)
+        val role: Role = Role.BUYER,
+    )
+
+    class UnwritableOnOmitted(
+        @get:JsonInclude(JsonInclude.Include.CUSTOM, valueFilter = UnknownRoleFilter::class)
+        val role: Role = Role.BUYER,
+    ) {
+        val guard: String
+            get() = if (role == Role.UNKNOWN) error("cannot write omitted trial") else "ok"
+    }
+
+    @Test
+    fun `custom class-level reader should be probed and unwritable omitted trials should warn`() {
+        refusal {
+            CustomInclusionProbe.refuse(emptyList(), listOf(CustomReadCommand::class.java), WrittenModels(), {})
+        }.assert().contains("${CustomReadCommand::class.java.name}#role", UnknownRoleFilter::class.java.name)
+            .doesNotContain("UNKNOWN", "BUYER")
+
+        val localWarnings = mutableListOf<String>()
+        CustomInclusionProbe.refuse(
+            listOf(UnwritableOnOmitted::class.java),
+            emptyList(),
+            WrittenModels(),
+            localWarnings::add,
+        )
+        localWarnings.single { "${UnwritableOnOmitted::class.java.name}#role" in it }.assert()
+            .contains("could not write an instance holding a value the filter leaves out")
     }
 
     @Test

@@ -148,7 +148,10 @@ internal abstract class PayloadWalk(protected val model: WrittenModel) {
     /** Whether to go on into the value of [property] of [owner], which stands at [path]. */
     protected abstract fun entersProperty(owner: Node.Object, property: Node.Property, path: String): Boolean
 
-    private fun walkNode(node: Node, path: String, property: Node.Property?) {
+    /** Optional hook to traverse extra object children (such as typed `@JsonAnySetter` entries). */
+    protected open fun walkExtra(owner: Node.Object, path: String) = Unit
+
+    protected fun walkNode(node: Node, path: String, property: Node.Property?) {
         if (!enters(node, path, property)) return
         when (node) {
             is Node.Bean -> walkObject(model.objectOf(node), path)
@@ -170,6 +173,7 @@ internal abstract class PayloadWalk(protected val model: WrittenModel) {
             val at = "$path.${property.name}"
             if (entersProperty(owner, property, at)) walkNode(property.node, at, property)
         }
+        walkExtra(owner, path)
     }
 
     private fun branchPathOf(union: Node.Union, branch: Node.Branch, path: String): String {

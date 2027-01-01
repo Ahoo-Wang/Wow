@@ -257,6 +257,63 @@ class NullContentsTest {
         refusal(fragment(event = CellsListed::class.java)).assert().contains("${CellsListed::class.java.name}.rows (")
     }
 
+    class RowsMapWriter : tools.jackson.databind.ValueSerializer<Map<String, List<String?>>>() {
+        override fun serialize(
+            value: Map<String, List<String?>>,
+            gen: tools.jackson.core.JsonGenerator,
+            ctxt: tools.jackson.databind.SerializationContext,
+        ) {
+            gen.writeStartObject()
+            value.forEach { (key, list) ->
+                gen.writeName(key)
+                gen.writeStartArray()
+                list.forEach { cell -> if (cell == null) gen.writeNull() else gen.writeString(cell) }
+                gen.writeEndArray()
+            }
+            gen.writeEndObject()
+        }
+    }
+
+    data class CustomWriterDefaultReader(
+        @get:tools.jackson.databind.annotation.JsonSerialize(using = RowsMapWriter::class)
+        val rows: Map<String, List<String?>>,
+    )
+
+    class OpenRoutePayload {
+        private val entries: MutableMap<String, ListOfLists> = linkedMapOf()
+
+        @com.fasterxml.jackson.annotation.JsonAnySetter
+        fun put(key: String, value: ListOfLists) {
+            entries[key] = value
+        }
+
+        @com.fasterxml.jackson.annotation.JsonAnyGetter
+        fun all(): Map<String, ListOfLists> = entries
+    }
+
+    class SetterOnlyRoutePayload {
+        @Suppress("UnusedParameter")
+        @com.fasterxml.jackson.annotation.JsonAnySetter
+        fun put(key: String, value: ListOfLists) = Unit
+    }
+
+    @Test
+    fun `a custom writer with default reader and typed any-setter route requests should be refused`() {
+        val mapSchema = """{"type":"object","additionalProperties":{"type":"array","items":{"type":["string","null"]}}}"""
+        readsBack(CustomWriterDefaultReader(mapOf("a" to listOf(null)))).assert().isFalse()
+        refusal(
+            fragment(event = CustomWriterDefaultReader::class.java),
+            mapOf("${CustomWriterDefaultReader::class.java.name}#rows" to mapSchema),
+        ).assert().contains("${CustomWriterDefaultReader::class.java.name}.rows (")
+
+        refusal(fragment(request = OpenRoutePayload::class.java)).assert()
+            .contains("${OpenRoutePayload::class.java.name}{}.rows (")
+        refusal(fragment(request = SetterOnlyRoutePayload::class.java)).assert()
+            .contains("${SetterOnlyRoutePayload::class.java.name}{}.rows (")
+        build(fragment(response = OpenRoutePayload::class.java))
+        build(fragment(response = SetterOnlyRoutePayload::class.java))
+    }
+
     @Test
     fun `a route's response, which no node reads, should be accepted`() {
         build(fragment(response = ListOfLists::class.java))

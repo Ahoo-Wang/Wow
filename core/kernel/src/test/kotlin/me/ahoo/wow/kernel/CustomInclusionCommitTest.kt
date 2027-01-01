@@ -13,7 +13,10 @@
 
 package me.ahoo.wow.kernel
 
+import com.fasterxml.jackson.annotation.JsonAnyGetter
+import com.fasterxml.jackson.annotation.JsonAnySetter
 import com.fasterxml.jackson.annotation.JsonInclude
+import com.fasterxml.jackson.annotation.JsonProperty
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.test.runTest
 import me.ahoo.test.asserts.assert
@@ -22,9 +25,13 @@ import me.ahoo.wow.api.aggregate.Creation
 import me.ahoo.wow.api.decide.Command
 import me.ahoo.wow.api.decide.Decision
 import me.ahoo.wow.api.decide.Misuse
+import me.ahoo.wow.api.result.FrameworkCodes
 import me.ahoo.wow.api.schedule.ScheduleRule
+import me.ahoo.wow.api.schedule.SetSchedule
 import me.ahoo.wow.kernel.memory.InMemoryEventLog
+import me.ahoo.wow.spi.json.WowJson
 import org.junit.jupiter.api.Test
+import tools.jackson.databind.node.ObjectNode
 import kotlin.time.Duration.Companion.minutes
 
 /**
@@ -45,6 +52,62 @@ class CustomInclusionCommitTest {
         @get:JsonInclude(JsonInclude.Include.CUSTOM, valueFilter = UnknownRole::class)
         val role: Role = Role.BUYER,
     )
+
+    internal class NoneText {
+        override fun equals(other: Any?): Boolean = other == "sentinel-secret"
+        override fun hashCode(): Int = 0
+    }
+
+    internal class DefaultMapFilter {
+        override fun equals(other: Any?): Boolean = other == mapOf("a" to 1, "b" to 2)
+        override fun hashCode(): Int = 0
+    }
+
+    internal class DefaultSetFilter {
+        override fun equals(other: Any?): Boolean = other == setOf(Role.BUYER, Role.SELLER)
+        override fun hashCode(): Int = 0
+    }
+
+    data class NamedCommand(
+        @get:JsonInclude(JsonInclude.Include.CUSTOM, valueFilter = NoneText::class)
+        val label: String = "some",
+    )
+
+    data class HiddenLabelCommand(
+        @param:JsonProperty(access = JsonProperty.Access.WRITE_ONLY)
+        @get:JsonInclude(JsonInclude.Include.CUSTOM, valueFilter = NoneText::class)
+        val secret: String = "some",
+    )
+
+    data class NestSchedule(val inner: SetSchedule)
+    data class ScheduleHidden(val command: HiddenLabelCommand)
+
+    data class ReorderedDefaults(
+        @get:JsonInclude(JsonInclude.Include.CUSTOM, valueFilter = DefaultMapFilter::class)
+        val entries: Map<String, Int> = linkedMapOf("a" to 1, "b" to 2),
+        @get:JsonInclude(JsonInclude.Include.CUSTOM, valueFilter = DefaultSetFilter::class)
+        val roles: Set<Role> = linkedSetOf(Role.BUYER, Role.SELLER),
+    )
+
+    data class OpenNote(
+        @get:JsonInclude(JsonInclude.Include.CUSTOM, valueFilter = NoneText::class)
+        val label: String = "some",
+    )
+
+    class OpenDeal {
+        private val notes: MutableMap<String, OpenNote> = linkedMapOf()
+
+        @JsonAnyGetter
+        fun all(): Map<String, OpenNote> = notes
+
+        @JsonAnySetter
+        fun put(key: String, value: OpenNote) {
+            notes[key] = value
+        }
+    }
+
+    data class PutOpenNote(val key: String, val label: String)
+    data class OpenNotePut(val key: String, val label: String)
 
     data class Open(val name: String)
     data class Opened(val name: String)
@@ -71,11 +134,23 @@ class CustomInclusionCommitTest {
             schedule("remind", ScheduleRule.after(30.minutes), command)
             Decision.events(Reminded(state.party.name.length.toLong()))
         }
+        decide<NamedCommand> { _, _ -> Decision.NoOp }
+        decide<HiddenLabelCommand> { _, _ -> Decision.NoOp }
+        decide<NestSchedule> { _, command ->
+            schedule("outer", ScheduleRule.after(30.minutes), command.inner)
+            Decision.events(Reminded(1))
+        }
+        decide<ScheduleHidden> { _, command ->
+            schedule("hidden", ScheduleRule.after(30.minutes), command.command)
+            Decision.events(Reminded(1))
+        }
+        decide<ReorderedDefaults> { _, command -> Decision.events(command) }
         decide<Look> { _, _ -> Decision.NoOp }
         evolve<Opened> { party = Party(it.name) }
         evolve<Joined> { party = it.party }
         evolve<Renamed> { party = if (lossy) Party(it.name, it.role) else Party(it.name) }
         evolve<Reminded> { }
+        evolve<ReorderedDefaults> { }
     }
 
     private val model = modelOf(lossy = true)
@@ -141,4 +216,74 @@ class CustomInclusionCommitTest {
             // A commit that leaves a state its JSON holds goes through.
             send(Join(Party("third"))).assert().isInstanceOf(CommandOutcome.Committed::class.java)
         }
+
+    @Test
+    fun `direct and nested SetSchedule and write-only scheduled commands should refuse CUSTOM losses`() = runTest {
+        send(Open("first"))
+        val namedType = model.commandType(NamedCommand::class.java).name
+        val hiddenType = model.commandType(HiddenLabelCommand::class.java).name
+        val lossyNamedTree = WowJson.mapper.readTree("""{"label":"sentinel-secret"}""") as ObjectNode
+        val direct = SetSchedule("s-1", ScheduleRule.after(30.minutes), namedType, lossyNamedTree)
+        val rejected = send(direct) as CommandOutcome.Rejected
+        rejected.rejection.code.assert().isEqualTo(FrameworkCodes.COMMAND_INVALID)
+        rejected.rejection.message.assert()
+            .contains("${NamedCommand::class.java.name}#label", NoneText::class.java.name)
+            .doesNotContain("sentinel-secret")
+        versions().assert().containsExactly(1)
+
+        val nestedFailure = runCatching { send(NestSchedule(direct)) }.exceptionOrNull()
+        nestedFailure.assert().isInstanceOf(Misuse.State::class.java)
+        nestedFailure?.message.assert().contains("${NamedCommand::class.java.name}#label", NoneText::class.java.name)
+        versions().assert().containsExactly(1)
+
+        val hiddenCmd = ScheduleHidden(HiddenLabelCommand("sentinel-secret"))
+        val hiddenFailure = runCatching { send(hiddenCmd) }.exceptionOrNull()
+        hiddenFailure.assert().isInstanceOf(Misuse.State::class.java)
+        hiddenFailure?.message.assert()
+            .contains("${HiddenLabelCommand::class.java.name}#secret", NoneText::class.java.name)
+            .doesNotContain("sentinel-secret")
+        versions().assert().containsExactly(1)
+
+        val hiddenTree = WowJson.mapper.readTree("""{"secret":"sentinel-secret"}""") as ObjectNode
+        val directHidden = SetSchedule("s-2", ScheduleRule.after(30.minutes), hiddenType, hiddenTree)
+        val rejectedHidden = send(directHidden) as CommandOutcome.Rejected
+        rejectedHidden.rejection.code.assert().isEqualTo(FrameworkCodes.COMMAND_INVALID)
+        rejectedHidden.rejection.message.assert()
+            .contains("${HiddenLabelCommand::class.java.name}#secret", NoneText::class.java.name)
+            .doesNotContain("sentinel-secret")
+        versions().assert().containsExactly(1)
+
+        val safeTree = WowJson.mapper.readTree("""{"label":"kept"}""") as ObjectNode
+        send(SetSchedule("s-ok", ScheduleRule.after(30.minutes), namedType, safeTree))
+            .assert().isInstanceOf(CommandOutcome.Committed::class.java)
+        EventCodec(WowJson.builder().build())
+            .commandBody(model.type, namedType, NamedCommand("kept")) { _, _ -> NamedCommand::class.java }
+            .get("label").asString().assert().isEqualTo("kept")
+        send(
+            ReorderedDefaults(
+                entries = linkedMapOf("b" to 2, "a" to 1),
+                roles = linkedSetOf(Role.SELLER, Role.BUYER),
+            ),
+        ).assert().isInstanceOf(CommandOutcome.Committed::class.java)
+    }
+
+    @Test
+    fun `an open state with an any-getter holding a lossy CUSTOM value should append nothing`() = runTest {
+        val openModel = aggregate<OpenDeal>("trade", "open-deal") {
+            initial { OpenDeal() }
+            decide<PutOpenNote>(Creation.ALLOWED) { _, command ->
+                Decision.events(OpenNotePut(command.key, command.label))
+            }
+            evolve<OpenNotePut> { put(it.key, OpenNote(it.label)) }
+        }
+        val at = openModel.type.ref("t", "o-1")
+        val failure = runCatching {
+            kernel.execute(openModel, Command("o-1", "r-o-1", at, PutOpenNote("k", "sentinel-secret")))
+        }.exceptionOrNull()
+        failure.assert().isInstanceOf(Misuse.State::class.java)
+        failure?.message.assert().contains("${OpenNote::class.java.name}#label", NoneText::class.java.name)
+        log.read(at).toList().assert().isEmpty()
+        kernel.execute(openModel, Command("o-2", "r-o-2", at, PutOpenNote("k", "kept")))
+            .assert().isInstanceOf(CommandOutcome.Committed::class.java)
+    }
 }

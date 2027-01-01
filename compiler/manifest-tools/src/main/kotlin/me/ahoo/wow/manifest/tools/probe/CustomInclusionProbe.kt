@@ -93,11 +93,21 @@ internal object CustomInclusionProbe {
             ReachedObjects.readBackIn(models.of(root, StateJson.mapper, reader))
         }.filterNot { Modifier.isAbstract(it.type.rawClass.modifiers) || UnheldStateMembers.isPlatform(it.type.rawClass) }
             .flatMap { owner ->
-                // A write-only property is written in a command's own body alone.
+                // A write-only property is written in a command's own body alone; a class read whole has no settables.
                 owner.properties.filter { it.customFilters != Node.CustomFilters.NONE }
-                    .filter { it.read != null && (it.written || command) }
+                    .filter { (it.read != null || isCarriedWhole(owner, it)) && (it.written || command) }
                     .map { Place(owner.type, it, command) }
             }.distinctBy { it.owner to it.property.internalName }
+
+    /** Whether [property] of an [owner] read as a whole is a carried member (not a computed getter). */
+    private fun isCarriedWhole(owner: Node.Object, property: Node.Property): Boolean {
+        if (owner.readsProperties) return false
+        val accessors = property.members.mapTo(HashSet()) { it.member }
+        val held = AssignableMembers.of(owner.type) + UnheldEventMembers.carriedOf(owner.type)
+        return held.any { member ->
+            member.name == property.internalName || member.accessors.any { it in accessors }
+        }
+    }
 
     private fun problemOf(
         place: Place,
@@ -144,10 +154,16 @@ internal object CustomInclusionProbe {
 
     private fun verdictOf(place: Place, slot: StateRoundTripProbe.Slot, trials: List<Trial>): Verdict {
         var readAny = false
+        var checkedOmitted = false
+        var unwrittenOmitted = false
         var unread: Trial? = null
         for (trial in trials) {
             val json = DeclaredTypeFidelity.writeValue(place.command, place.owner, trial.instance, place.reader)
-                .getOrNull() ?: continue
+                .getOrNull()
+            if (json == null) {
+                if (trial.omitted) unwrittenOmitted = true
+                continue
+            }
             val back = DeclaredTypeFidelity.readValue(place.owner, json, place.reader).getOrNull()
             if (back == null) {
                 if (trial.omitted && unread == null) unread = trial
@@ -158,18 +174,31 @@ internal object CustomInclusionProbe {
                 attempt { slot.read(back) },
                 attempt { slot.read(trial.instance) },
             )
-            if (trial.omitted && !isHeld) {
-                return Verdict.Lost("it leaves out ${trial.kind}, which reads back as another")
+            if (trial.omitted) {
+                if (!isHeld) return Verdict.Lost("it leaves out ${trial.kind}, which reads back as another")
+                checkedOmitted = true
             }
         }
-        return when {
-            trials.none { it.omitted } ->
-                Verdict.Undecided("the filter leaves out none of the values the build can make")
-            unread == null -> Verdict.Held
-            // Where nothing reads back, something else of the class does not.
-            readAny -> Verdict.Lost("it leaves out ${unread.kind}, and the class does not read without it")
-            else -> Verdict.Undecided("Wow's JSON reads back no instance the build makes of its class")
+        return summarizeVerdict(trials, readAny, checkedOmitted, unwrittenOmitted, unread)
+    }
+
+    private fun summarizeVerdict(
+        trials: List<Trial>,
+        readAny: Boolean,
+        checkedOmitted: Boolean,
+        unwrittenOmitted: Boolean,
+        unread: Trial?,
+    ): Verdict = when {
+        trials.none { it.omitted } ->
+            Verdict.Undecided("the filter leaves out none of the values the build can make")
+        unread != null -> if (readAny) {
+            Verdict.Lost("it leaves out ${unread.kind}, and the class does not read without it")
+        } else {
+            Verdict.Undecided("Wow's JSON reads back no instance the build makes of its class")
         }
+        unwrittenOmitted || !checkedOmitted ->
+            Verdict.Undecided("Wow's JSON could not write an instance holding a value the filter leaves out")
+        else -> Verdict.Held
     }
 
     private fun valueTrials(place: Place, slot: StateRoundTripProbe.Slot, filter: Filter): List<Trial> {
@@ -230,7 +259,7 @@ internal object CustomInclusionProbe {
         if (current != null) add(Candidate("the value of a new instance", current))
         if (nullable) add(Candidate("null", null))
         if (raw.isEnum) {
-            addAll(raw.enumConstants.map { Candidate("the constant ${(it as Enum<*>).name}", it) })
+            addAll(raw.enumConstants.map { Candidate("an enum constant", it) })
         } else {
             addAll(subtypesOf(type))
         }
@@ -246,7 +275,7 @@ internal object CustomInclusionProbe {
         return DeclaredTypeSamples.subtypeLeaves(raw, null, emptyList()).flatMap { leaf ->
             val sample = attempt { leaf.kotlin.objectInstance }
                 ?: DeclaredTypeSamples.sample(DeclaredTypeSamples.specialize(type, leaf), depth = 1)?.value
-            listOfNotNull(sample).map { Candidate("a ${leaf.simpleName}", it) } + constantsOf(leaf)
+            listOfNotNull(sample).map { Candidate("a subtype instance", it) } + constantsOf(leaf)
         }
     }
 
@@ -269,12 +298,12 @@ internal object CustomInclusionProbe {
         if (raw.isEnum || raw.isPrimitive || UnheldStateMembers.isPlatform(raw)) return emptyList()
         val statics = raw.declaredFields.filter { Modifier.isStatic(it.modifiers) && raw.isAssignableFrom(it.type) }
             .mapNotNull { field ->
-                attempt { field.takeIf { it.trySetAccessible() }?.get(null) }?.let { field.name to it }
+                attempt { field.takeIf { it.trySetAccessible() }?.get(null) }
             }
-        return (statics + companionConstantsOf(raw)).map { (name, value) -> Candidate("the constant $name", value) }
+        return (statics + companionConstantsOf(raw)).map { Candidate("a declared constant", it) }
     }
 
-    private fun companionConstantsOf(raw: Class<*>): List<Pair<String, Any>> {
+    private fun companionConstantsOf(raw: Class<*>): List<Any> {
         if (!raw.isAnnotationPresent(Metadata::class.java)) return emptyList()
         val companion = attempt { raw.kotlin.companionObjectInstance } ?: return emptyList()
         return attempt { raw.kotlin.companionObject?.declaredMemberProperties }.orEmpty()
@@ -283,7 +312,7 @@ internal object CustomInclusionProbe {
                 attempt {
                     property.isAccessible = true
                     property.getter.call(companion)
-                }?.let { property.name to it }
+                }
             }
     }
 }
