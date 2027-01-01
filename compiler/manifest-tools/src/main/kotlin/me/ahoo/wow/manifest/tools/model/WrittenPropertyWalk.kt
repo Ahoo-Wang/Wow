@@ -90,8 +90,7 @@ internal class WrittenPropertyWalk(private val scope: WalkScope, private val wal
             aliases = aliasesOf(settable, owner),
             format = formatOf(written, config),
             parameter = parameterOf(settable),
-            refusesNullContent = refusesNullContent(settable),
-            customFilters = customFiltersOf(inclusion),
+            customFilters = Node.CustomFilters.of(inclusion),
         )
     }
 
@@ -222,19 +221,7 @@ internal class WrittenPropertyWalk(private val scope: WalkScope, private val wal
             aliases = aliasesOf(settable, owner),
             format = formatOf(settable, reading.config),
             parameter = parameterOf(settable),
-            refusesNullContent = refusesNullContent(settable),
-            customFilters = customFiltersOf(inclusion),
-        )
-    }
-
-    /** The filters [inclusion], a property's merged one, leaves values out by; none where it names no such one. */
-    private fun customFiltersOf(inclusion: JsonInclude.Value?): Node.CustomFilters {
-        if (inclusion == null) return Node.CustomFilters.NONE
-        fun filter(include: JsonInclude.Include?, type: Class<*>?): Node.CustomFilter? =
-            if (include == JsonInclude.Include.CUSTOM) Node.CustomFilter(type) else null
-        return Node.CustomFilters(
-            filter(inclusion.valueInclusion, inclusion.valueFilter),
-            filter(inclusion.contentInclusion, inclusion.contentFilter),
+            customFilters = Node.CustomFilters.of(inclusion),
         )
     }
 

@@ -34,8 +34,12 @@ import me.ahoo.wow.manifest.tools.schema.SchemaIntrospector
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import org.junit.jupiter.api.io.TempDir
+import tools.jackson.core.JsonGenerator
 import tools.jackson.databind.JsonNode
+import tools.jackson.databind.SerializationContext
+import tools.jackson.databind.ValueSerializer
 import tools.jackson.databind.annotation.JsonAppend
+import tools.jackson.databind.annotation.JsonSerialize
 import java.io.File
 import java.util.Optional
 import java.util.OptionalDouble
@@ -193,6 +197,21 @@ class UnsupportedShapesTest {
         ).forEach { (type, wrapper) ->
             assertRefused(type, "(${wrapper.name}) $REFERENCE", "as a nullable value (T?)")
         }
+    }
+
+    class NoteWriter : ValueSerializer<Optional<String>>() {
+        override fun serialize(value: Optional<String>, gen: JsonGenerator, ctxt: SerializationContext) {
+            gen.writeString(value.orElse(""))
+        }
+    }
+
+    data class OwnWritten(@get:JsonSerialize(using = NoteWriter::class) val note: Optional<String>)
+
+    @Test
+    fun `a reference wrapper a serializer of its own writes should be refused, but where its schema is declared`() {
+        assertThrows<IllegalStateException> { ask(fragment(event = OwnWritten::class.java)) }.message.orEmpty().assert()
+            .contains("${OwnWritten::class.java.name}.note (${Optional::class.java.name}) $REFERENCE")
+        ask(fragment(event = OwnWritten::class.java), mapOf("${OwnWritten::class.java.name}#note" to TEXT))
     }
 
     @Test

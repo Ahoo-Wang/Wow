@@ -85,33 +85,71 @@ internal object UnsupportedShapes {
             "keep one, declare the schema of the class that holds it in wow { schemaOverrides.put(\"<class>\", " +
             "\"<JSON Schema>\") }."
 
-    private class Walk(model: WrittenModel, private val declared: Set<String>) : PayloadWalk(model) {
+    /**
+     * Walks what a value of a [model]'s root holds, each object once, with the path it stands at: a bean's properties,
+     * those only read among them, a container's elements and values, what a reference refers to, a union's branches, and
+     * what is written in the place of a value class, a `@JsonValue` class or a converted value ([WrappedValues]).
+     */
+    private class Walk(private val model: WrittenModel, private val declared: Set<String>) {
         val found = mutableListOf<Found>()
+        private val seenObjects = Collections.newSetFromMap(IdentityHashMap<Node.Object, Boolean>())
+        private val wrapped = EnteredValues()
 
-        override fun enters(node: Node, path: String, property: Node.Property?): Boolean {
-            if (node.type.rawClass.name in declared) return false
-            if (node is Node.Declared) return !WrappedValues.isDeclared(model, node, declared) && !isSequence(node)
-            if (node is Node.Reference || node is Node.Scalar && node.type.rawClass in OPTIONAL_NUMBERS) {
-                found += Found(Group.REFERENCE, "$path (${node.type.rawClass.name})")
+        /** Walks the root, naming it [path]. */
+        fun walk(path: String) = walkNode(model.root, path)
+
+        private fun walkNode(node: Node, path: String) {
+            if (isExcused(node)) return
+            recordReference(node, path)
+            when (node) {
+                is Node.Bean -> walkObject(model.objectOf(node), path)
+                is Node.Object -> walkObject(node, path)
+                is Node.Array -> walkNode(node.element, "$path[]")
+                is Node.Map -> walkNode(node.value, "$path{}")
+                is Node.Reference -> walkNode(node.content, path)
+                is Node.Union -> node.branches.forEach { walkNode(it.node, branchPathOf(node, it, path)) }
+                is Node.Declared -> walkWrapped(node, path)
+                is Node.Unknown, is Node.Scalar, is Node.Enum, is Node.Tree -> Unit
             }
-            return true
         }
 
-        override fun entersObject(owner: Node.Object, path: String): Boolean {
+        private fun recordReference(node: Node, path: String) {
+            // By the type it has, whoever writes it: a serializer of its own makes of it no value of another shape.
+            if (node.type.isReferenceType || node.type.rawClass in OPTIONAL_NUMBERS) {
+                found += Found(Group.REFERENCE, "$path (${node.type.rawClass.name})")
+            }
+        }
+
+        private fun walkWrapped(node: Node.Declared, path: String) {
+            if (wrapped.enter(node)) {
+                WrappedValues.writtenIn(model, node)?.let { walkNode(it, path) }
+            }
+        }
+
+        private fun walkObject(owner: Node.Object, path: String) {
+            if (!seenObjects.add(owner)) return
             if (owner.open != null || owner.anySetter != null) {
                 found += Found(Group.OPEN_OBJECT, "$path (${owner.type.rawClass.name})")
             }
-            return true
+            owner.properties.forEach { property ->
+                val at = "$path.${property.name}"
+                // Its owner's shape, so asked before any schema of the member: one declared of that excuses nothing here.
+                if (isFlattened(property)) {
+                    val holder = property.declaring ?: owner.type.rawClass
+                    found += Found(Group.FLATTENED, "$at (${holder.name}#${property.internalName})")
+                }
+                if (overrideKeyOf(property) !in declared) walkNode(property.node, at)
+            }
         }
 
-        override fun entersProperty(owner: Node.Object, property: Node.Property, path: String): Boolean {
-            // Its owner's shape, so asked before any schema of the member: one declared of that excuses nothing here.
-            if (isFlattened(property)) {
-                val holder = property.declaring ?: owner.type.rawClass
-                found += Found(Group.FLATTENED, "$path (${holder.name}#${property.internalName})")
-            }
-            return overrideKeyOf(property) !in declared
+        private fun branchPathOf(union: Node.Union, branch: Node.Branch, path: String): String {
+            val leaf = branch.node.type.rawClass
+            return if (leaf == union.type.rawClass || union.readAs) path else "$path<${leaf.simpleName}>"
         }
+
+        /** Whether a schema is declared of [node]'s class, or of what it is written as, or [node] is a sequence. */
+        private fun isExcused(node: Node): Boolean = node.type.rawClass.name in declared ||
+            node is Node.Declared && (WrappedValues.isDeclared(model, node, declared) || isSequence(node))
 
         /** Whether the writer or the reader unwraps [property], or a member of it asks for that and neither does. */
         private fun isFlattened(property: Node.Property): Boolean = property.unwrapped != null ||
@@ -120,64 +158,5 @@ internal object UnsupportedShapes {
         /** Kotlin's `Sequence`, which Jackson writes through a converter, as [WrittenModelRefusals] leaves it accepted. */
         private fun isSequence(node: Node.Declared): Boolean = node.by == Node.DeclaredBy.CONVERTER &&
             Sequence::class.java.isAssignableFrom(node.type.rawClass)
-    }
-}
-
-/**
- * Walks what a value of a [model]'s root holds, each object once, with the path it stands at: a bean's properties, those
- * only read among them, a container's elements and values, what a reference refers to, a union's branches, and what is
- * written in the place of a value class, a `@JsonValue` class or a converted value ([WrappedValues]). What it is asked
- * of each says whether to go on into it.
- */
-internal abstract class PayloadWalk(protected val model: WrittenModel) {
-    private val seenObjects = Collections.newSetFromMap(IdentityHashMap<Node.Object, Boolean>())
-    private val wrapped = EnteredValues()
-
-    /** Walks the root, naming it [path]. */
-    fun walk(path: String) = walkNode(model.root, path, null)
-
-    /**
-     * Whether to go on into [node], met at [path]; [property] is the one that holds it, directly or in a container, null
-     * for the root and for what is written in the place of another value.
-     */
-    protected abstract fun enters(node: Node, path: String, property: Node.Property?): Boolean
-
-    /** Whether to go on into the properties of [owner], first met at [path]. */
-    protected abstract fun entersObject(owner: Node.Object, path: String): Boolean
-
-    /** Whether to go on into the value of [property] of [owner], which stands at [path]. */
-    protected abstract fun entersProperty(owner: Node.Object, property: Node.Property, path: String): Boolean
-
-    /** Optional hook to traverse extra object children (such as typed `@JsonAnySetter` entries). */
-    protected open fun walkExtra(owner: Node.Object, path: String) = Unit
-
-    protected fun walkNode(node: Node, path: String, property: Node.Property?) {
-        if (!enters(node, path, property)) return
-        when (node) {
-            is Node.Bean -> walkObject(model.objectOf(node), path)
-            is Node.Object -> walkObject(node, path)
-            is Node.Array -> walkNode(node.element, "$path[]", property)
-            is Node.Map -> walkNode(node.value, "$path{}", property)
-            is Node.Reference -> walkNode(node.content, path, property)
-            is Node.Union -> node.branches.forEach { walkNode(it.node, branchPathOf(node, it, path), property) }
-            is Node.Declared -> if (wrapped.enter(node)) {
-                WrappedValues.writtenIn(model, node)?.let { walkNode(it, path, null) }
-            }
-            is Node.Unknown, is Node.Scalar, is Node.Enum, is Node.Tree -> Unit
-        }
-    }
-
-    private fun walkObject(owner: Node.Object, path: String) {
-        if (!seenObjects.add(owner) || !entersObject(owner, path)) return
-        owner.properties.forEach { property ->
-            val at = "$path.${property.name}"
-            if (entersProperty(owner, property, at)) walkNode(property.node, at, property)
-        }
-        walkExtra(owner, path)
-    }
-
-    private fun branchPathOf(union: Node.Union, branch: Node.Branch, path: String): String {
-        val leaf = branch.node.type.rawClass
-        return if (leaf == union.type.rawClass || union.readAs) path else "$path<${leaf.simpleName}>"
     }
 }

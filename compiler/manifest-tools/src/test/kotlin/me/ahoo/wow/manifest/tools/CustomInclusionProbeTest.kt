@@ -15,6 +15,7 @@ package me.ahoo.wow.manifest.tools
 
 import com.fasterxml.jackson.annotation.JsonInclude
 import com.fasterxml.jackson.annotation.JsonProperty
+import com.fasterxml.jackson.annotation.JsonSubTypes
 import com.fasterxml.jackson.annotation.JsonTypeInfo
 import com.fasterxml.jackson.annotation.JsonTypeName
 import me.ahoo.test.asserts.assert
@@ -32,6 +33,10 @@ import me.ahoo.wow.spi.json.StateJson
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import org.junit.jupiter.api.io.TempDir
+import tools.jackson.core.JsonParser
+import tools.jackson.databind.DeserializationContext
+import tools.jackson.databind.ValueDeserializer
+import tools.jackson.databind.annotation.JsonDeserialize
 import tools.jackson.module.kotlin.readValue
 import java.io.File
 import java.math.BigDecimal
@@ -391,16 +396,14 @@ class CustomInclusionProbeTest {
 
     class NodeLink(val id: String) {
         var next: NodeLink? = null
+        val peers: MutableSet<NodeLink> = linkedSetOf()
         val cached: String by lazy { id }
     }
 
     @Test
     fun `a sealed subtype filter that leaves out an object branch against another default should be refused`() {
-        assertRefused(
-            LossyChoice::class.java,
-            "${LossyChoice::class.java.name}#choice",
-            NoneChoiceFilter::class.java.name,
-        )
+        val place = "${LossyChoice::class.java.name}#choice"
+        assertRefused(LossyChoice::class.java, place, NoneChoiceFilter::class.java.name)
     }
 
     data class ScalarContentFilter(
@@ -440,38 +443,31 @@ class CustomInclusionProbeTest {
 
     @Test
     fun `scalar content filter, unreadable class, primitive filter, and inline value class should behave cleanly`() {
-        val localWarnings = mutableListOf<String>()
-        CustomInclusionProbe.refuse(
-            listOf(
-                ScalarContentFilter::class.java,
-                AlwaysFailsRead::class.java,
-            ),
-            emptyList(),
-            WrittenModels(),
-            localWarnings::add,
-        )
-        localWarnings.any { "leaves out none of the values the build can make" in it }.assert().isTrue()
-        localWarnings.any { "reads back no instance the build makes of its class" in it }.assert().isTrue()
-        refusal {
-            CustomInclusionProbe.refuse(listOf(WithInlineRole::class.java), emptyList(), WrittenModels(), {})
-        }.assert().contains("${WithInlineRole::class.java.name}#role")
-        refusal {
-            CustomInclusionProbe.refuse(listOf(LossyPrimitive::class.java), emptyList(), WrittenModels(), {})
-        }.assert().contains("${LossyPrimitive::class.java.name}#count")
+        val told = probed(ScalarContentFilter::class.java, AlwaysFailsRead::class.java)
+        told.any { "leaves out none of the values the build can make" in it }.assert().isTrue()
+        told.any { "reads back no instance the build makes of its class" in it }.assert().isTrue()
+        refusal { probed(WithInlineRole::class.java) }.assert().contains("${WithInlineRole::class.java.name}#role")
+        refusal { probed(LossyPrimitive::class.java) }.assert().contains("${LossyPrimitive::class.java.name}#count")
     }
 
-    class CustomReadRoleDeserializer : tools.jackson.databind.ValueDeserializer<CustomReadCommand>() {
-        override fun deserialize(
-            p: tools.jackson.core.JsonParser,
-            ctxt: tools.jackson.databind.DeserializationContext,
-        ): CustomReadCommand {
+    /** What the check alone tells of the filters of [events]. */
+    private fun probed(vararg events: Class<*>): List<String> = mutableListOf<String>().also { told ->
+        CustomInclusionProbe.refuse(events.toList(), emptyList(), WrittenModels(), told::add)
+    }
+
+    /** Reads an id and a role whole, the role a buyer's where the JSON has none. */
+    open class RoleReader<T : Any>(private val make: (String, Role) -> T) : ValueDeserializer<T>() {
+        override fun deserialize(p: JsonParser, ctxt: DeserializationContext): T {
             val tree = ctxt.readTree(p)
             val role = tree.get("role")?.asString()?.let(Role::valueOf) ?: Role.BUYER
-            return CustomReadCommand(tree.get("id").asString(), role)
+            return make(tree.get("id").asString(), role)
         }
     }
 
-    @tools.jackson.databind.annotation.JsonDeserialize(using = CustomReadRoleDeserializer::class)
+    class CustomReadRoleDeserializer : RoleReader<CustomReadCommand>(::CustomReadCommand)
+    class HiddenReadDeserializer : RoleReader<HiddenReadCommand>(::HiddenReadCommand)
+
+    @JsonDeserialize(using = CustomReadRoleDeserializer::class)
     data class CustomReadCommand(
         val id: String,
         @get:JsonInclude(JsonInclude.Include.CUSTOM, valueFilter = UnknownRoleFilter::class)
@@ -493,54 +489,112 @@ class CustomInclusionProbeTest {
         }.assert().contains("${CustomReadCommand::class.java.name}#role", UnknownRoleFilter::class.java.name)
             .doesNotContain("UNKNOWN", "BUYER")
 
-        val localWarnings = mutableListOf<String>()
-        CustomInclusionProbe.refuse(
-            listOf(UnwritableOnOmitted::class.java),
-            emptyList(),
-            WrittenModels(),
-            localWarnings::add,
-        )
-        localWarnings.single { "${UnwritableOnOmitted::class.java.name}#role" in it }.assert()
+        probed(UnwritableOnOmitted::class.java).single { "${UnwritableOnOmitted::class.java.name}#role" in it }.assert()
             .contains("could not write an instance holding a value the filter leaves out")
     }
 
+    /** Read whole, and its role is written in its own body alone: no model of it has the role. */
+    @JsonDeserialize(using = HiddenReadDeserializer::class)
+    data class HiddenReadCommand(
+        val id: String,
+        @param:JsonProperty(access = JsonProperty.Access.WRITE_ONLY)
+        @get:JsonInclude(JsonInclude.Include.CUSTOM, valueFilter = UnknownRoleFilter::class)
+        val role: Role = Role.BUYER,
+    )
+
     @Test
-    fun `values should be held equal by their fields alone`() {
-        fun equal(actual: Any?, expected: Any?) = ProbeValueEquality.heldEqual(actual, expected)
-        equal(null, Grade(1, "a")).assert().isFalse()
-        equal(Grade(1, "a"), null).assert().isFalse()
-        equal(BigDecimal("1.00"), "1.00").assert().isFalse()
-        equal(mapOf("k" to 1), "not-a-map").assert().isFalse()
-        equal(setOf(1), "not-a-set").assert().isFalse()
-        equal(Grade(1, "a"), Contact("a", "1")).assert().isFalse()
-        equal(Grade(1, "a"), Grade(1, "b")).assert().isFalse()
-        equal(NodeLink("a"), NodeLink("b")).assert().isFalse()
-        equal(listOf(Grade(1, "a")), listOf(Grade(1, "a"))).assert().isTrue()
-        equal(listOf(Grade(1, "a")), listOf(Grade(1, "a"), Grade(2, "b"))).assert().isFalse()
-        equal(listOf(Grade(1, "a")), "not-a-list").assert().isFalse()
-        equal(mapOf("k" to Grade(1, "a")), mapOf("k" to Grade(1, "a"))).assert().isTrue()
-        equal(mapOf("k" to Grade(1, "a")), mapOf("k" to Grade(1, "b"))).assert().isFalse()
-        equal(mapOf("k" to Grade(1, "a")), mapOf("other" to Grade(1, "a"))).assert().isFalse()
-        equal(mapOf("k" to Grade(1, "a")), emptyMap<String, Grade>()).assert().isFalse()
-        equal(
-            setOf(Contact("a", "1"), Contact("b", "2")),
-            setOf(Contact("b", "2"), Contact("a", "1")),
-        ).assert().isTrue()
-        equal(setOf(Contact("a", "1")), setOf(Contact("a", "1"), Contact("b", "2"))).assert().isFalse()
-        equal(setOf(Contact("a", "1")), setOf(Contact("b", "2"))).assert().isFalse()
-        equal(arrayOf(Grade(1, "a")), arrayOf(Grade(1, "b"))).assert().isFalse()
-        equal(Optional.of(Grade(1, "a")), Optional.of(Grade(1, "a"))).assert().isTrue()
-        equal(Optional.of(Grade(1, "a")), Optional.of(Grade(1, "b"))).assert().isFalse()
-        equal(AtomicReference(Grade(1, "a")), AtomicReference(Grade(1, "a"))).assert().isTrue()
-        equal(AtomicReference(Grade(1, "a")), AtomicReference(Grade(1, "b"))).assert().isFalse()
-        equal(BigDecimal("0.00"), BigDecimal.ZERO).assert().isTrue()
-        equal(BigDecimal("1.00"), BigDecimal("2.00")).assert().isFalse()
-        equal(Instant.EPOCH, Instant.EPOCH).assert().isTrue()
-        equal(Role.BUYER, Role.SELLER).assert().isFalse()
-        equal("a" to Grade(1, "a"), "a" to Grade(1, "b")).assert().isFalse()
-        val left = NodeLink("a").apply { next = this }
-        val right = NodeLink("a").apply { next = this }
-        left.cached.assert().isEqualTo("a")
-        equal(left, right).assert().isTrue()
+    fun `a write-only role of a command read whole should be asked as well`() {
+        refusal {
+            CustomInclusionProbe.refuse(emptyList(), listOf(HiddenReadCommand::class.java), WrittenModels(), {})
+        }.assert().contains("${HiddenReadCommand::class.java.name}#role", UnknownRoleFilter::class.java.name)
+        // No event's JSON holds it, whatever its filter says.
+        probed(HiddenReadCommand::class.java).assert().isEmpty()
+    }
+
+    /** Its subtypes are known to the properties that hold it alone. */
+    interface Badge
+    data object NoBadge : Badge
+    data class NamedBadge(val text: String) : Badge
+    open class Label(val text: String)
+    class NoLabel : Label("")
+
+    /** Leaves out [NoBadge], and [NoLabel], a subtype of a class that is itself no abstract one. */
+    internal class NoSubtypeFilter {
+        override fun equals(other: Any?): Boolean = other is NoBadge || other is NoLabel
+        override fun hashCode(): Int = 0
+    }
+
+    data class ListedBadge(
+        @get:JsonTypeInfo(use = JsonTypeInfo.Id.NAME, property = "kind")
+        @get:JsonSubTypes(JsonSubTypes.Type(NoBadge::class), JsonSubTypes.Type(NamedBadge::class))
+        @get:JsonInclude(JsonInclude.Include.CUSTOM, valueFilter = NoSubtypeFilter::class)
+        val badge: Badge = NamedBadge("fallback"),
+    )
+
+    data class ListedLabel(
+        @get:JsonTypeInfo(use = JsonTypeInfo.Id.NAME, property = "kind")
+        @get:JsonSubTypes(JsonSubTypes.Type(Label::class), JsonSubTypes.Type(NoLabel::class))
+        @get:JsonInclude(JsonInclude.Include.CUSTOM, valueFilter = NoSubtypeFilter::class)
+        val label: Label = Label("fallback"),
+    )
+
+    @Test
+    fun `a filter should be asked of the subtypes its property lists`() {
+        refusal { probed(ListedBadge::class.java) }.assert()
+            .contains("${ListedBadge::class.java.name}#badge", "a subtype instance")
+        refusal { probed(ListedLabel::class.java) }.assert()
+            .contains("${ListedLabel::class.java.name}#label", "a subtype instance")
+    }
+
+    /** Links that each refer back to them all through a set, in the order of [ids] or the other way round. */
+    private fun ring(vararg ids: String, reversed: Boolean = false): NodeLink {
+        val all = ids.map(::NodeLink)
+        all.forEach { it.peers += if (reversed) all.reversed() else all }
+        return all.first().apply { next = this }
+    }
+
+    /** The kernel's own comparison is held to the same (`SameValuesTest`): the first of each pair is the one built. */
+    private fun assertHeldEqual(isEqual: Boolean, vararg pairs: Pair<Any?, Any?>) = pairs.forEach { (built, read) ->
+        ProbeValueEquality.heldEqual(read, built).assert().describedAs("$built and $read").isEqualTo(isEqual)
+    }
+
+    @Test
+    fun `values should be held equal by their fields alone, one to one and by value`() {
+        val a = Grade(1, "a")
+        val b = Grade(1, "b")
+        ring("a").cached.assert().isEqualTo("a")
+        assertHeldEqual(
+            isEqual = true,
+            listOf(a) to listOf(Grade(1, "a")),
+            mapOf("k" to a) to mapOf("k" to Grade(1, "a")),
+            mapOf(a to 1) to mapOf(Grade(1, "a") to 1),
+            linkedMapOf("a" to 1, "b" to 2) to linkedMapOf("b" to 2, "a" to 1),
+            setOf(Contact("a", "1"), Contact("b", "2")) to setOf(Contact("b", "2"), Contact("a", "1")),
+            setOf(BigDecimal.ONE, Double.NaN) to setOf(Double.NaN, BigDecimal.ONE),
+            linkedSetOf(BigDecimal("1.0"), 1) to linkedSetOf(1, BigDecimal.ONE),
+            Optional.of(a) to Optional.of(Grade(1, "a")),
+            AtomicReference(a) to AtomicReference(Grade(1, "a")),
+            BigDecimal("5.00") to 5,
+            doubleArrayOf(Double.NaN, -0.0) to doubleArrayOf(Double.NaN, 0.0),
+            Instant.EPOCH to Instant.ofEpochMilli(0),
+            ring("a", "b", "c") to ring("a", "b", "c", reversed = true),
+        )
+        assertHeldEqual(
+            isEqual = false,
+            null to a, a to null, a to b, a to Contact("a", "1"), a to listOf(a),
+            BigDecimal("1.00") to "1.00", BigDecimal.ONE to BigDecimal.TEN, BigDecimal.ONE to Double.NaN,
+            5 to BigDecimal("5"), 5 to 5L, Role.BUYER to Role.SELLER, ("a" to a) to ("a" to b),
+            mapOf("k" to 1) to "not-a-map", setOf(1) to "not-a-set", listOf(a) to "not-a-list",
+            listOf(a) to listOf(a, b), arrayOf(a) to arrayOf(b), Optional.of(a) to Optional.of(b),
+            AtomicReference(a) to AtomicReference(b), mapOf("k" to a) to mapOf("k" to b),
+            mapOf("k" to a) to mapOf("other" to a), mapOf("k" to null) to mapOf("other" to null),
+            // A key whose `equals` passes over its note is found in the other map all the same.
+            mapOf(a to 1) to mapOf(b to 1),
+            setOf(1, BigDecimal("1.0")) to setOf(1, 7), setOf(1) to setOf(1, 2), setOf("a") to setOf("b"),
+            ring("a", "b", "c") to ring("a", "b", "d"),
+            // The pair of notes that differ is met in a trial that fails, and is compared again after it.
+            listOf(linkedSetOf(arrayOf(a), arrayOf(Grade(1, "b"))), a) to
+                listOf(linkedSetOf(arrayOf(b), arrayOf(Grade(1, "a"))), b),
+        )
     }
 }

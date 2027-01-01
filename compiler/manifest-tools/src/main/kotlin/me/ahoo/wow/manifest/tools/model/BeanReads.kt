@@ -17,6 +17,7 @@ import com.fasterxml.jackson.annotation.Nulls
 import tools.jackson.databind.BeanProperty
 import tools.jackson.databind.DeserializationContext
 import tools.jackson.databind.JavaType
+import tools.jackson.databind.PropertyMetadata
 import tools.jackson.databind.ValueDeserializer
 import tools.jackson.databind.annotation.JsonDeserialize
 import tools.jackson.databind.deser.AbstractDeserializer
@@ -146,11 +147,10 @@ internal fun contentNullHandlingOf(settable: SettableBeanProperty?): Node.NullHa
     }
 
 /**
- * Whether [settable]'s container reader refuses a JSON `null` element or map value. Jackson gives the property's one
- * answer to the reader of each container nested in it, whatever that one's own type says.
+ * Whether the container reader of a property of [metadata] refuses a JSON `null` element or map value. Jackson gives the
+ * property's one answer to the reader of each container nested in it, whatever that one's own type says.
  */
-internal fun refusesNullContent(settable: SettableBeanProperty?): Boolean =
-    settable?.metadata?.contentNulls == Nulls.FAIL
+internal fun refusesNullContent(metadata: PropertyMetadata?): Boolean = metadata?.contentNulls == Nulls.FAIL
 
 internal fun holderReadIgnoredOf(
     reading: tools.jackson.databind.DeserializationContext,

@@ -13,6 +13,11 @@
 
 package me.ahoo.wow.manifest.tools
 
+import com.fasterxml.jackson.annotation.JsonAnySetter
+import com.fasterxml.jackson.annotation.JsonCreator
+import com.fasterxml.jackson.annotation.JsonTypeInfo
+import com.fasterxml.jackson.annotation.JsonUnwrapped
+import com.fasterxml.jackson.annotation.JsonValue
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.aggregate.Creation
@@ -32,17 +37,23 @@ import me.ahoo.wow.manifest.Manifest.Companion.schemaRef
 import me.ahoo.wow.manifest.RouteManifest
 import me.ahoo.wow.manifest.ServiceRouteManifest
 import me.ahoo.wow.manifest.StateManifest
+import me.ahoo.wow.manifest.tools.probe.NullContents
 import me.ahoo.wow.spi.json.StateJson
 import me.ahoo.wow.spi.json.WowJson
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import org.junit.jupiter.api.io.TempDir
 import tools.jackson.core.JacksonException
+import tools.jackson.core.JsonGenerator
 import tools.jackson.core.JsonParser
 import tools.jackson.databind.DeserializationContext
+import tools.jackson.databind.SerializationContext
 import tools.jackson.databind.ValueDeserializer
+import tools.jackson.databind.ValueSerializer
 import tools.jackson.databind.annotation.JsonDeserialize
+import tools.jackson.databind.annotation.JsonSerialize
 import tools.jackson.databind.exc.InvalidNullException
+import tools.jackson.databind.util.StdConverter
 import java.io.File
 
 /**
@@ -236,18 +247,239 @@ class NullContentsTest {
         build(fragment(event = ComputedNested::class.java))
         build(fragment(command = WriteOnlyCustomRows::class.java))
         build(fragment(event = MapOfScalars::class.java))
-        me.ahoo.wow.manifest.tools.probe.NullContents.refuse(
-            listOf(WithPrivateCtor::class.java, ListOfCustomItems::class.java),
-            emptyList(),
-            me.ahoo.wow.manifest.tools.model.WrittenModels(),
+        NullContents.refuse(listOf(WithPrivateCtor::class.java, ListOfCustomItems::class.java), emptyList())
+        asked(ListOfOptionalLists::class.java).assert().contains("${ListOfOptionalLists::class.java.name}.rows (")
+    }
+
+    /** What the check alone says of [type], stored and received alike; empty where it accepts it. */
+    private fun asked(type: Class<*>): String {
+        val stored = runCatching { NullContents.refuse(listOf(type), emptyList()) }.exceptionOrNull()
+        val received = runCatching { NullContents.refuse(emptyList(), listOf(type)) }.exceptionOrNull()
+        received?.message.assert().describedAs(type.simpleName).isEqualTo(stored?.message)
+        listOfNotNull(stored).forEach { it.assert().isInstanceOf(IllegalStateException::class.java) }
+        return stored?.message.orEmpty()
+    }
+
+    class PageWriter : ValueSerializer<Page<String?>>() {
+        override fun serialize(value: Page<String?>, gen: JsonGenerator, ctxt: SerializationContext) {
+            gen.writeStartObject()
+            gen.writeName("items")
+            gen.writeStartArray()
+            value.items.forEach { item -> if (item == null) gen.writeNull() else gen.writeString(item) }
+            gen.writeEndArray()
+            gen.writeEndObject()
+        }
+    }
+
+    data class WrittenPage(@get:JsonSerialize(using = PageWriter::class) val page: Page<String?>)
+
+    class GridWriter : ValueSerializer<Grid>() {
+        override fun serialize(value: Grid, gen: JsonGenerator, ctxt: SerializationContext) {
+            gen.writeStartObject()
+            gen.writeName("rows")
+            gen.writeStartArray()
+            value.rows.forEach { row ->
+                gen.writeStartArray()
+                row.forEach { cell -> if (cell == null) gen.writeNull() else gen.writeString(cell) }
+                gen.writeEndArray()
+            }
+            gen.writeEndArray()
+            gen.writeEndObject()
+        }
+    }
+
+    @JsonSerialize(using = GridWriter::class)
+    class Grid(val rows: List<List<String?>>)
+    data class HoldsGrid(val grids: List<Grid>)
+
+    @Test
+    fun `a container behind a writer of its own should be refused by its default reader`() {
+        readsBack(WrittenPage(Page(listOf(null)))).assert().isFalse()
+        asked(WrittenPage::class.java).assert().contains("${WrittenPage::class.java.name}.page.items (")
+        readsBack(Grid(listOf(listOf(null)))).assert().isFalse()
+        asked(Grid::class.java).assert().contains("${Grid::class.java.name}.rows (")
+        asked(HoldsGrid::class.java).assert().contains("${HoldsGrid::class.java.name}.grids[].rows (")
+    }
+
+    class PagesTaker {
+        @Suppress("UnusedParameter")
+        @JsonAnySetter
+        fun put(key: String, value: Page<String?>) = Unit
+    }
+
+    class PlainPagesTaker {
+        @Suppress("UnusedParameter")
+        @JsonAnySetter
+        fun put(key: String, value: Page<String>) = Unit
+    }
+
+    class PagesHeld {
+        @JsonAnySetter
+        val pages: MutableMap<String, Page<String?>> = linkedMapOf()
+    }
+
+    @Test
+    fun `the Kotlin type an any-setter takes should tell whether its entries hold null`() {
+        asked(PagesTaker::class.java).assert().contains("${PagesTaker::class.java.name}{}.items (")
+        asked(PagesHeld::class.java).assert().contains("{}.items (")
+        asked(PlainPagesTaker::class.java).assert().isEmpty()
+    }
+
+    data class StarRows(val rows: List<List<*>>)
+    data class StarPage(val rows: Page<*>)
+    data class StarList(val rows: List<*>)
+
+    @Test
+    fun `a star should be taken for the bound of its parameter, which takes null`() {
+        readsBack(StarRows(listOf(listOf(null)))).assert().isFalse()
+        asked(StarRows::class.java).assert().contains("${StarRows::class.java.name}.rows (")
+        readsBack(StarPage(Page(listOf(null)))).assert().isFalse()
+        asked(StarPage::class.java).assert().contains("${StarPage::class.java.name}.rows.items (")
+        readsBack(StarList(listOf(null))).assert().isTrue()
+        asked(StarList::class.java).assert().isEmpty()
+    }
+
+    /** Its type arguments grow at each level, which only a type id lets Jackson read at all. */
+    @JsonTypeInfo(use = JsonTypeInfo.Id.NAME, property = "kind")
+    sealed interface Growing<T>
+    class Grown<T>(val value: T, val next: Growing<List<T>>?) : Growing<T>
+    data class HoldsGrowing(val growing: Growing<String>)
+
+    @Test
+    fun `a type whose arguments grow should end the look`() {
+        asked(HoldsGrowing::class.java).assert().isEmpty()
+    }
+
+    @JsonTypeInfo(use = JsonTypeInfo.Id.NAME, property = "kind")
+    sealed interface Shape
+    data class Rowed(val rows: List<List<String?>>) : Shape
+    data class HoldsShape(val shape: Shape)
+
+    class Delegated
+    @JsonCreator(mode = JsonCreator.Mode.DELEGATING)
+    constructor(@get:JsonValue val held: ListOfLists)
+
+    class CountRows : StdConverter<ListOfLists, Counted>() {
+        override fun convert(value: ListOfLists): Counted = Counted(value.rows.size)
+    }
+
+    @JsonDeserialize(converter = CountRows::class)
+    class Counted(val count: Int)
+
+    class Flattened(val id: String) {
+        @field:JsonUnwrapped
+        var sheet: ListOfLists? = null
+    }
+
+    @JvmInline
+    value class CreatedRows(val rows: ListOfLists) {
+        companion object {
+            @JvmStatic
+            @JsonCreator
+            fun of(rows: ListOfLists): CreatedRows = CreatedRows(rows)
+        }
+    }
+
+    class ValueConverter : StdConverter<ListOfLists, ConvertedValue>() {
+        override fun convert(value: ListOfLists): ConvertedValue = ConvertedValue(value.rows.size)
+    }
+
+    @JsonDeserialize(converter = ValueConverter::class)
+    @JvmInline
+    value class ConvertedValue(val count: Int)
+
+    data class WithIterable(val items: Iterable<ListOfLists>)
+
+    class PropertyConverted(
+        @param:JsonDeserialize(converter = CountRows::class)
+        val counted: Counted,
+    )
+
+    @JsonDeserialize(builder = BuiltRows.Builder::class)
+    class BuiltRows private constructor(val rows: ListOfLists) {
+        class Builder {
+            var rows: ListOfLists = ListOfLists(emptyList())
+            fun build(): BuiltRows = BuiltRows(rows)
+        }
+    }
+
+    class SetterFunctionHolder {
+        var captured: ListOfLists? = null
+
+        @com.fasterxml.jackson.annotation.JsonProperty("rows")
+        fun acceptRows(value: ListOfLists) {
+            captured = value
+        }
+    }
+
+    @JsonTypeInfo(use = JsonTypeInfo.Id.NAME, property = "kind")
+    sealed class OpenOrConcreteShape
+    data class ConcreteBranch(val rows: ListOfLists) : OpenOrConcreteShape()
+    data class HoldsExternal(
+        val kind: String,
+        @param:JsonTypeInfo(
+            use = JsonTypeInfo.Id.NAME,
+            include = JsonTypeInfo.As.EXTERNAL_PROPERTY,
+            property = "kind",
         )
-        assertThrows<IllegalStateException> {
-            me.ahoo.wow.manifest.tools.probe.NullContents.refuse(
-                listOf(ListOfOptionalLists::class.java),
-                emptyList(),
-                me.ahoo.wow.manifest.tools.model.WrittenModels(),
-            )
-        }.message.orEmpty().assert().contains("${ListOfOptionalLists::class.java.name}.rows (")
+        val shape: OpenOrConcreteShape,
+    )
+
+    @JvmInline
+    value class MultiCreatorValue(val id: String) {
+        companion object {
+            @JvmStatic
+            @JsonCreator
+            fun first(id: String): MultiCreatorValue = MultiCreatorValue(id)
+
+            @JvmStatic
+            @JsonCreator
+            fun second(id: Int): MultiCreatorValue = MultiCreatorValue(id.toString())
+        }
+    }
+
+    class ArrayDelegated
+    @JsonCreator(mode = JsonCreator.Mode.DELEGATING)
+    constructor(val items: List<ListOfLists>)
+
+    class ScalarDelegated
+    @JsonCreator(mode = JsonCreator.Mode.DELEGATING)
+    constructor(val text: String)
+
+    interface UnreadableInterface
+
+    class CustomAnySetterHolder {
+        @Suppress("UnusedParameter")
+        @JsonAnySetter
+        @JsonDeserialize(using = RowsReader::class)
+        fun put(key: String, value: List<List<String?>>) = Unit
+    }
+
+    data class PrimitiveArrayHolder(val bytes: ByteArray)
+    data class BoundedPage<T : Number>(val items: List<T>)
+    data class StarBounded(val page: BoundedPage<*>)
+
+    @Test
+    fun `each way a reader goes on from a class should be followed`() {
+        asked(HoldsShape::class.java).assert().contains("${HoldsShape::class.java.name}.shape<Rowed>.rows (")
+        asked(Delegated::class.java).assert().contains("${Delegated::class.java.name}.rows (")
+        asked(ArrayDelegated::class.java).assert().contains("${ArrayDelegated::class.java.name}[].rows (")
+        asked(ScalarDelegated::class.java).assert().isEmpty()
+        asked(UnreadableInterface::class.java).assert().isEmpty()
+        asked(MultiCreatorValue::class.java).assert().isEmpty()
+        asked(CustomAnySetterHolder::class.java).assert().isEmpty()
+        asked(PrimitiveArrayHolder::class.java).assert().isEmpty()
+        asked(StarBounded::class.java).assert().isEmpty()
+        asked(Counted::class.java).assert().contains("${Counted::class.java.name}.rows (")
+        asked(Flattened::class.java).assert().contains("${Flattened::class.java.name}.sheet.rows (")
+        asked(CreatedRows::class.java).assert().contains("${CreatedRows::class.java.name}.rows (")
+        asked(ConvertedValue::class.java).assert().contains("${ConvertedValue::class.java.name}.rows (")
+        asked(WithIterable::class.java).assert().contains("${WithIterable::class.java.name}.items[].rows (")
+        asked(PropertyConverted::class.java).assert().contains("${PropertyConverted::class.java.name}.counted.rows (")
+        asked(BuiltRows::class.java).assert().contains("${BuiltRows::class.java.name}.rows.rows (")
+        asked(SetterFunctionHolder::class.java).assert()
+            .contains("${SetterFunctionHolder::class.java.name}.rows.rows (")
+        asked(HoldsExternal::class.java).assert().contains(".rows.rows (")
     }
 
     @Test

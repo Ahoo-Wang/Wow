@@ -64,8 +64,11 @@ internal class SettledCommands(private val readerOf: (Class<*>) -> ObjectReader)
         )
     }
 
-    /** Has a write-only property written as any other, matching [CommandBodyJson]'s visibility. */
-    private object WriteOnlyToo : SimpleModule("wow-settled-commands") {
+    /**
+     * Has a write-only property written as any other, matching [CommandBodyJson]'s visibility. A scheduled command is
+     * asked with it too, for the filters of its write-only properties.
+     */
+    internal object WriteOnlyToo : SimpleModule("wow-settled-commands") {
         override fun setupModule(context: SetupContext) {
             super.setupModule(context)
             context.insertAnnotationIntrospector(WriteOnlyAsRead)

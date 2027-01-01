@@ -1,0 +1,304 @@
+/*
+ * Copyright [2021-present] [ahoo wang <ahoowang@qq.com> (https://github.com/Ahoo-Wang)].
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *      http://www.apache.org/licenses/LICENSE-2.0
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+package me.ahoo.wow.kernel
+
+import com.fasterxml.jackson.annotation.JsonAnyGetter
+import com.fasterxml.jackson.annotation.JsonAnySetter
+import com.fasterxml.jackson.annotation.JsonInclude
+import com.fasterxml.jackson.annotation.JsonMerge
+import com.fasterxml.jackson.annotation.JsonProperty
+import me.ahoo.test.asserts.assert
+import me.ahoo.wow.api.decide.Misuse
+import me.ahoo.wow.kernel.CustomInclusionsTest.Kept
+import me.ahoo.wow.kernel.CustomInclusionsTest.Lossy
+import me.ahoo.wow.kernel.CustomInclusionsTest.NoneText
+import me.ahoo.wow.kernel.CustomInclusionsTest.Notes
+import me.ahoo.wow.kernel.CustomInclusionsTest.NullNotes
+import me.ahoo.wow.kernel.CustomInclusionsTest.NullUnfilteredValue
+import me.ahoo.wow.kernel.CustomInclusionsTest.Plain
+import me.ahoo.wow.kernel.CustomInclusionsTest.Role
+import me.ahoo.wow.kernel.CustomInclusionsTest.UnknownRole
+import me.ahoo.wow.spi.json.StateJson
+import me.ahoo.wow.spi.json.WowJson
+import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.assertThrows
+import tools.jackson.core.JsonGenerator
+import tools.jackson.databind.SerializationContext
+import tools.jackson.databind.ValueSerializer
+import tools.jackson.databind.annotation.JsonSerialize
+import tools.jackson.databind.cfg.MapperConfig
+import tools.jackson.databind.introspect.Annotated
+import tools.jackson.databind.introspect.NopAnnotationIntrospector
+import tools.jackson.databind.module.SimpleModule
+import java.time.ZoneId
+import java.time.ZonedDateTime
+
+/**
+ * Each way Jackson asks a filter (`@JsonInclude(CUSTOM)`), on each of the minors the tests of this module run on: the
+ * check has to see what the filter left out, and to say so only where the value does not come back.
+ */
+class CustomInclusionLossTest {
+    data class NestedMaps(
+        @get:JsonInclude(content = JsonInclude.Include.CUSTOM, contentFilter = NoneText::class)
+        val byName: Map<String, Map<String, String>>,
+    )
+
+    data class NestedLists(
+        @get:JsonInclude(content = JsonInclude.Include.CUSTOM, contentFilter = NoneText::class)
+        val byName: Map<String, List<String>>,
+    )
+
+    data class Texts(
+        @get:JsonInclude(content = JsonInclude.Include.CUSTOM, contentFilter = NoneText::class)
+        val all: List<String>,
+    )
+
+    class OpenNotes {
+        private val held: MutableMap<String, String> = linkedMapOf()
+
+        @JsonAnyGetter
+        @JsonInclude(content = JsonInclude.Include.CUSTOM, contentFilter = NoneText::class)
+        fun all(): Map<String, String> = held
+
+        @JsonAnySetter
+        fun put(key: String, value: String) {
+            held[key] = value
+        }
+    }
+
+    /** No collection, and it gives its items anew each time it is asked. */
+    class Repeatable(private val held: List<Lossy>) : Iterable<Lossy> {
+        override fun iterator(): Iterator<Lossy> = held.iterator()
+    }
+
+    data class Repeated(val lines: Iterable<Lossy>)
+
+    /** A getter alone, whose map what is read is merged into. */
+    class Merged(private val backing: MutableMap<String, String> = linkedMapOf()) {
+        @get:JsonMerge
+        @get:JsonInclude(content = JsonInclude.Include.CUSTOM, contentFilter = NoneText::class)
+        val notes: MutableMap<String, String> get() = backing
+    }
+
+    data class WriteOnly(
+        val id: String,
+        @param:JsonProperty(access = JsonProperty.Access.WRITE_ONLY)
+        @get:JsonInclude(JsonInclude.Include.CUSTOM, valueFilter = NoneText::class)
+        val pin: String = "some",
+    )
+
+    data class Untyped(
+        val value: Any?,
+        @get:JsonInclude(JsonInclude.Include.CUSTOM, valueFilter = UnknownRole::class)
+        val role: Role = Role.UNKNOWN,
+    )
+
+    data class Zoned(val at: ZonedDateTime, val kept: Kept, val lossy: Lossy = Lossy("z"))
+
+    data class TwoFilters(
+        @get:JsonInclude(JsonInclude.Include.CUSTOM, valueFilter = UnknownRole::class)
+        val first: Role = Role.UNKNOWN,
+        @get:JsonInclude(JsonInclude.Include.CUSTOM, valueFilter = UnknownRole::class)
+        val second: Role = Role.BUYER,
+    )
+
+    /** One mark for each property of the class. */
+    @JsonInclude(JsonInclude.Include.CUSTOM, valueFilter = UnknownRole::class)
+    data class Marked(val id: String, val role: Role = Role.BUYER)
+
+    /** Is not to be made as long as it is [isBroken]. */
+    class FlakySerializer : ValueSerializer<String>() {
+        init {
+            require(!isBroken) { "not yet" }
+        }
+
+        override fun serialize(value: String, gen: JsonGenerator, ctxt: SerializationContext) {
+            gen.writeString(value)
+        }
+
+        companion object {
+            @Volatile
+            var isBroken = false
+        }
+    }
+
+    data class Flaky(@get:JsonSerialize(using = FlakySerializer::class) val tag: String, val line: Lossy)
+    data class InFlaky(val held: Flaky)
+
+    /** Fails the first time it is asked of an inclusion. */
+    private class FailingOnce : NopAnnotationIntrospector() {
+        private var hasFailed = false
+
+        override fun findPropertyInclusion(config: MapperConfig<*>, ann: Annotated): JsonInclude.Value {
+            if (!hasFailed) {
+                hasFailed = true
+                throw IllegalArgumentException("not yet")
+            }
+            return JsonInclude.Value.empty()
+        }
+    }
+
+    private val inclusions = CustomInclusions(StateJson.mapper)
+    private val lost = Lossy("a", Role.UNKNOWN)
+    private val region = ZonedDateTime.of(2026, 1, 2, 3, 4, 5, 0, ZoneId.of("Asia/Shanghai"))
+
+    private fun refusal(value: Any, by: CustomInclusions = inclusions): String =
+        assertThrows<Misuse.State> { by.requireHeld(value) }.message.orEmpty()
+
+    /** Whether what Jackson itself stores of [value] reads back as another. */
+    private fun isLost(value: Any): Boolean {
+        val stored = StateJson.mapper.writeValueAsString(value)
+        return !SameValues().areSame(value, StateJson.mapper.readValue(stored, value.javaClass))
+    }
+
+    private fun isRefused(value: Any): Boolean = inclusions.lossOf(value) != null
+
+    @Test
+    fun `a loss should be seen wherever Jackson asks a filter, whatever this minor filters`() {
+        listOf(
+            lost,
+            Notes(mapOf("a" to "none")),
+            NestedMaps(mapOf("a" to mapOf("b" to "none"))),
+            NestedLists(mapOf("a" to listOf("none"))),
+            Texts(listOf("none", "some")),
+            NullNotes(mapOf("a" to null)),
+            OpenNotes().apply { put("a", "none") },
+            Merged(linkedMapOf("a" to "none")),
+            Marked("a", Role.UNKNOWN),
+        ).forEach { value ->
+            isRefused(value).assert().describedAs("$value").isEqualTo(isLost(value))
+        }
+        // What both minors leave out.
+        refusal(NestedMaps(mapOf("a" to mapOf("b" to "none")))).assert()
+            .contains("${NestedMaps::class.java.name}#byName", NoneText::class.java.name)
+        refusal(NullNotes(mapOf("a" to null))).assert().contains("${NullNotes::class.java.name}#byName")
+        refusal(Merged(linkedMapOf("a" to "none"))).assert().contains("${Merged::class.java.name}#notes")
+        refusal(Repeated(Repeatable(listOf(Lossy("b"), lost)))).assert().contains("${Lossy::class.java.name}#role")
+    }
+
+    @Test
+    fun `what no filter leaves out should be written`() {
+        listOf(
+            NestedMaps(mapOf("a" to mapOf("b" to "some"))),
+            NestedLists(mapOf("a" to listOf("some"))),
+            Texts(listOf("some")),
+            OpenNotes().apply { put("a", "some") },
+            Merged(linkedMapOf("a" to "some")),
+            Repeated(Repeatable(listOf(Lossy("a"), Lossy("b", Role.SELLER)))),
+            // A mark with no filter of its own leaves no value out, a null neither.
+            NullUnfilteredValue(null),
+        ).forEach(inclusions::requireHeld)
+    }
+
+    @Test
+    fun `a harmless omission beside what never reads back as itself should refuse nothing`() {
+        // The region is not in the JSON, and an untyped value reads back as a map.
+        isLost(Zoned(region, Kept("a"))).assert().isTrue()
+        isLost(Untyped(Plain("a", emptyList(), null, 1.toBigDecimal()))).assert().isTrue()
+        inclusions.requireHeld(Zoned(region, Kept("a")))
+        inclusions.requireHeld(Untyped(Plain("a", emptyList(), null, 1.toBigDecimal())))
+        inclusions.requireHeld(Untyped(region))
+        refusal(Zoned(region, Kept("a"), lost)).assert().contains("${Lossy::class.java.name}#role")
+            .doesNotContain("${Kept::class.java.name}#role")
+        // Nothing gives the role back to a value read as a map.
+        refusal(Untyped(lost, Role.BUYER)).assert().contains("${Lossy::class.java.name}#role")
+    }
+
+    @Test
+    fun `the filter that loses a value should be named, not one that loses none`() {
+        refusal(TwoFilters(Role.UNKNOWN, Role.UNKNOWN)).assert()
+            .contains("${TwoFilters::class.java.name}#second", UnknownRole::class.java.name)
+            .doesNotContain("#first")
+        inclusions.requireHeld(TwoFilters(Role.UNKNOWN, Role.SELLER))
+    }
+
+    @Test
+    fun `a mark of a class should be named by the class alone`() {
+        refusal(Marked("a", Role.UNKNOWN)).assert()
+            .contains("${Marked::class.java.name} (filter ${UnknownRole::class.java.name})")
+            .doesNotContain("${Marked::class.java.name}#")
+        inclusions.requireHeld(Marked("a"))
+    }
+
+    @Test
+    fun `a write-only property should be asked where it is written`() {
+        // No event's JSON holds it, whatever its filter says.
+        inclusions.requireHeld(WriteOnly("a", "none"))
+        val body = CustomInclusions(WowJson.builder().addModule(SettledCommands.WriteOnlyToo).build(), WowJson.mapper)
+        refusal(WriteOnly("a", "none"), body).assert().contains("${WriteOnly::class.java.name}#pin")
+        body.requireHeld(WriteOnly("a"))
+    }
+
+    class DomainRef : java.util.concurrent.atomic.AtomicReference<String>()
+    sealed class GenericSealed<T>
+    class SubInt(val count: Int) : GenericSealed<Int>()
+    data class WithGenericSealed(val item: GenericSealed<String>)
+
+    @Test
+    fun `the JSON that is stored should tell, where it is not the writer's own`() {
+        inclusions.lossOf(lost, """{"id":"a","role":"UNKNOWN"}""").assert().isNull()
+        inclusions.lossOf(lost, """{"id":"a"}""").assert().isNotNull()
+        inclusions.lossOf(lost, "no JSON").assert().isNotNull()
+        inclusions.mayHoldFilter(DomainRef::class.java).assert().isTrue()
+        inclusions.mayHoldFilter(WithGenericSealed::class.java).assert().isFalse()
+    }
+
+    @Test
+    fun `a serializer that failed once should not hide the loss of the next value`() {
+        val fresh = CustomInclusions(StateJson.mapper.rebuild().build())
+        val value = InFlaky(Flaky("t", lost))
+        FlakySerializer.isBroken = true
+        try {
+            // Its own writing tells of the failure.
+            fresh.requireHeld(value)
+        } finally {
+            FlakySerializer.isBroken = false
+        }
+        refusal(value, fresh).assert().contains("${Lossy::class.java.name}#role")
+        fresh.requireHeld(InFlaky(Flaky("t", Lossy("a"))))
+    }
+
+    class ValueFailingSerializer : ValueSerializer<String>() {
+        override fun serialize(value: String, gen: JsonGenerator, ctxt: SerializationContext) {
+            throw IllegalStateException("bad value")
+        }
+    }
+
+    data class ValueFailing(@get:JsonSerialize(using = ValueFailingSerializer::class) val tag: String, val line: Lossy)
+    data class InValueFailing(val held: ValueFailing)
+
+    @Test
+    fun `a look at a class that fails should prove nothing and not be kept`() {
+        val failing = object : SimpleModule("failing-once") {
+            override fun setupModule(context: SetupContext) {
+                super.setupModule(context)
+                context.insertAnnotationIntrospector(FailingOnce())
+            }
+        }
+        val asked = CustomInclusions(StateJson.mapper.rebuild().addModule(failing).build())
+        asked.mayHoldFilter(Plain::class.java).assert().isTrue()
+        asked.mayHoldFilter(Plain::class.java).assert().isFalse()
+        // A value-time failure below a property clears no caches and leaves the writing to report it.
+        inclusions.requireHeld(InValueFailing(ValueFailing("x", lost)))
+        // An introspector IllegalArgumentException during writeValueAsString clears caches and proves no loss.
+        val failingWrite = object : SimpleModule("failing-write") {
+            override fun setupModule(context: SetupContext) {
+                super.setupModule(context)
+                context.insertAnnotationIntrospector(FailingOnce())
+            }
+        }
+        val writeAsked = CustomInclusions(StateJson.mapper.rebuild().addModule(failingWrite).build())
+        writeAsked.lossOf(lost, "{}").assert().isNull()
+    }
+}

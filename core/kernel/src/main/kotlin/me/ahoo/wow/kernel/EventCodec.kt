@@ -79,7 +79,8 @@ class EventCodec(val mapper: JsonMapper = DEFAULT_MAPPER) {
      * [events], just decided, as their records give them back, for the state to evolve as every replay evolves it: an
      * event that holds a decimal of negative scale is read back from its JSON, which has the integer (#10418); every
      * other is itself. One that does not read back fails here, before anything is appended, and so does one holding a
-     * value a filter of its class leaves out of the JSON and the read does not give back ([CustomInclusions]).
+     * value a filter of its class leaves out of the JSON and the read does not give back ([CustomInclusions]). One read
+     * back is asked again: a filter may go by the scale, and it is the integer that the log stores.
      *
      * @throws Misuse.State when a filter would lose a value.
      */
@@ -88,20 +89,29 @@ class EventCodec(val mapper: JsonMapper = DEFAULT_MAPPER) {
         return if (events.none(negativeScales::isIn)) {
             events
         } else {
-            events.map { if (negativeScales.isIn(it)) decode(model, encode(model, it)) else it }
+            events.map { event ->
+                if (negativeScales.isIn(event)) {
+                    decode(model, encode(model, event)).also(customInclusions::requireHeld)
+                } else {
+                    event
+                }
+            }
         }
     }
 
     /**
      * [state], evolved by the events a commit is about to append, as [replayedState] gives it: it fails, before anything
      * is appended, on a state holding a value a filter of its class leaves out of the JSON and the read does not give
-     * back ([CustomInclusions]), which its snapshot would lose.
+     * back ([CustomInclusions]), which its snapshot would lose. One read back is asked again, as an event is
+     * ([settledEvents]).
      *
      * @throws Misuse.State when a filter would lose a value.
      */
     internal fun <S : Any> settledState(model: AggregateModel<S>, state: S): S {
         customInclusions.requireHeld(state)
-        return replayedState(model, state)
+        val settled = replayedState(model, state)
+        if (settled !== state) customInclusions.requireHeld(settled)
+        return settled
     }
 
     /**

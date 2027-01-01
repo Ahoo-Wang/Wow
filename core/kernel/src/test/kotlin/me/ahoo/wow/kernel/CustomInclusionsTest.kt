@@ -152,6 +152,48 @@ class CustomInclusionsTest {
         override fun hashCode(): Int = id.hashCode()
     }
 
+    @JsonInclude(JsonInclude.Include.CUSTOM, valueFilter = UnknownRole::class)
+    data class ClassLevelFiltered(val role: Role = Role.BUYER)
+
+    class TwoJsonValues {
+        @get:JsonValue
+        val first: String = "a"
+
+        @get:JsonValue
+        val second: String = "b"
+    }
+
+    @JsonSerialize(converter = LossyToText::class)
+    data class ClassConverted(val id: String)
+
+    @JvmInline
+    value class InlineWithJsonValue(val id: String) {
+        @JsonValue
+        fun render(): String = id
+    }
+
+    class DomainList : ArrayList<String>()
+
+    @JsonAppend(attrs = [JsonAppend.Attr(value = "src")])
+    data class OnlyAppended(val id: String)
+    data class OnlyConverted(@get:JsonSerialize(converter = LossyToText::class) val line: Lossy)
+    data class OnlyContentSer(@get:JsonSerialize(contentUsing = ToStringSerializer::class) val lines: List<Lossy>)
+    data class OnlyContentConv(@get:JsonSerialize(contentConverter = LossyToText::class) val lines: List<Lossy>)
+    data class WithNonNull(
+        @get:JsonInclude(JsonInclude.Include.NON_NULL) val note: String? = null,
+        @get:JsonInclude(JsonInclude.Include.CUSTOM, valueFilter = UnknownRole::class) val role: Role = Role.BUYER,
+    )
+    data class BothNoFilter(
+        @get:JsonInclude(value = JsonInclude.Include.CUSTOM, content = JsonInclude.Include.CUSTOM)
+        val notes: Map<String, String?> = emptyMap(),
+    )
+
+    sealed class ConcreteSealed(val id: String) {
+        class Leaf(id: String) : ConcreteSealed(id)
+    }
+
+    data class InConcreteSealed(val item: ConcreteSealed)
+
     /** What its filter leaves out is required by the class: nothing stands for it when the JSON has none. */
     data class Required(
         val id: String,
@@ -232,6 +274,24 @@ class CustomInclusionsTest {
         val price: BigDecimal,
         val node: JsonNode? = null,
         val ref: AggregateRef? = null,
+    )
+
+    sealed interface FreeChoice
+    data class FreeText(val text: String) : FreeChoice
+    data class FreeNumbers(val numbers: List<Int>, val next: FreeChoice?) : FreeChoice
+
+    @JvmInline
+    value class FreeTexts(val all: List<String>)
+
+    class FreeValue(@get:JsonValue val text: String)
+
+    /** Each shape whose types tell that it holds no filter: a sealed type, a value class, one written as its value. */
+    data class InFreeShapes(
+        val choice: FreeChoice,
+        val texts: FreeTexts,
+        val value: FreeValue,
+        val byName: Map<String, Pair<Role, Long>>,
+        val maybe: Optional<String>,
     )
     data class InOptional(val line: Optional<Lossy>)
     data class InAtomic(val line: AtomicReference<Lossy>)
@@ -398,33 +458,55 @@ class CustomInclusionsTest {
     }
 
     @Test
-    fun `a class that can hold no filter should be looked at once`() {
+    fun `a class should be taken to hold no filter only where that is proven`() {
         listOf(
             Plain::class.java,
             Cash::class.java,
-            Computed::class.java,
-            Unlisted::class.java,
             String::class.java,
-            NullUnfilteredValue::class.java,
-            OwnSerializer::class.java,
-            BrokenSerializer::class.java,
-            Payment::class.java,
+            Role::class.java,
+            InFreeShapes::class.java,
         ).forEach { type ->
-            inclusions.planFor(type).assert().describedAs(type.name).isSameAs(CustomInclusions.Plan.None)
+            inclusions.mayHoldFilter(type).assert().describedAs(type.name).isFalse()
         }
         listOf(
             Kept::class.java,
             Generic::class.java,
             Paid::class.java,
             Listed::class.java,
+            Arrayed::class.java,
+            Paired::class.java,
             InOptional::class.java,
             InAtomic::class.java,
+            InValueClass::class.java,
+            InJsonValue::class.java,
             PropertyListed::class.java,
+            NullUnfilteredValue::class.java,
+            // Nothing is lost of a computed property, but one is read back where it is merged.
+            Computed::class.java,
+            // What the types do not tell: an open type, a serializer of its own, names of its own.
+            Unlisted::class.java,
+            OwnSerializer::class.java,
+            BrokenSerializer::class.java,
+            OpenAnyEntries::class.java,
+            OpenAndAppended::class.java,
+            ClassLevelFiltered::class.java,
+            TwoJsonValues::class.java,
+            ClassConverted::class.java,
+            InlineWithJsonValue::class.java,
+            DomainList::class.java,
+            OnlyAppended::class.java,
+            OnlyConverted::class.java,
+            OnlyContentSer::class.java,
+            OnlyContentConv::class.java,
         ).forEach { type ->
-            val plan = inclusions.planFor(type)
-            plan.assert().describedAs(type.name).isNotSameAs(CustomInclusions.Plan.None)
-            inclusions.planFor(type).assert().describedAs(type.name).isSameAs(plan)
+            inclusions.mayHoldFilter(type).assert().describedAs(type.name).isTrue()
         }
+        inclusions.mayHoldFilter(InConcreteSealed::class.java).assert().isFalse()
+        refusal(ClassLevelFiltered(Role.UNKNOWN)).assert()
+            .contains(ClassLevelFiltered::class.java.name, UnknownRole::class.java.name)
+        refusal(WithNonNull(null, Role.UNKNOWN)).assert().contains("${WithNonNull::class.java.name}#role")
+        refusal(BothNoFilter(mapOf("a" to null))).assert().contains("${BothNoFilter::class.java.name}#notes")
+        inclusions.requireHeld(BrokenSerializer("a"))
     }
 
     @Test

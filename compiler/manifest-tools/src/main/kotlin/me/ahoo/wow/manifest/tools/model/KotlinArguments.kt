@@ -118,6 +118,22 @@ internal object KotlinArguments {
         }
     }
 
+    /**
+     * [type] with the upper bound of its type parameter in the place of each star it has: a `List<*>` is a `List<Any?>`,
+     * whose elements take null. Only its own arguments: a star deeper in is met where the argument it is in is gone on
+     * to, and a bound may name its own parameter, without end.
+     */
+    fun unstarred(type: KType): KType {
+        val kind = type.classifier as? KClass<*> ?: return type
+        if (type.arguments.none { it.type == null }) return type
+        return reflected {
+            val arguments = type.arguments.zip(kind.typeParameters) { argument, parameter ->
+                if (argument.type == null) KTypeProjection.invariant(parameter.upperBounds.first()) else argument
+            }
+            kind.createType(arguments, type.isMarkedNullable)
+        } ?: type
+    }
+
     /** The argument at [index] that [type] gives [supertype], itself or one it inherits. */
     private fun argumentOf(type: KType, supertype: KClass<*>, index: Int): KType? {
         val kind = type.classifier as? KClass<*> ?: return null

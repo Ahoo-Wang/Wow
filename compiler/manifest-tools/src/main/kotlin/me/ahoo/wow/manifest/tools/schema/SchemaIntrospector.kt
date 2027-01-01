@@ -101,7 +101,7 @@ internal class SchemaIntrospector(
         // A type that grows ends here, before a walk of it would not.
         WrittenModelRefusals.requireEarly(all = contract.all, declared = declared, models = models)
         UnsupportedShapes.refuse(contract.states + contract.events, contract.commands, declared, models)
-        NullContents.refuse(contract.states + contract.events, contract.commands + contract.requests, models)
+        NullContents.refuse(contract.states + contract.events, contract.commands + contract.requests)
     }
 
     /**

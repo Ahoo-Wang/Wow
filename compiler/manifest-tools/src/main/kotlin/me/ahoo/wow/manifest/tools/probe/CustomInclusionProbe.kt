@@ -13,11 +13,17 @@
 
 package me.ahoo.wow.manifest.tools.probe
 
+import com.fasterxml.jackson.annotation.JsonSubTypes
+import me.ahoo.wow.manifest.tools.model.JacksonReads
 import me.ahoo.wow.manifest.tools.model.WrittenModels
 import me.ahoo.wow.manifest.tools.model.attempt
+import me.ahoo.wow.manifest.tools.model.membersOf
+import me.ahoo.wow.spi.json.CommandBodyJson
 import me.ahoo.wow.spi.json.StateJson
 import me.ahoo.wow.spi.json.WowJson
 import tools.jackson.databind.JavaType
+import tools.jackson.databind.introspect.AnnotatedField
+import tools.jackson.databind.introspect.AnnotatedMember
 import tools.jackson.databind.json.JsonMapper
 import java.lang.reflect.Modifier
 import kotlin.reflect.KClass
@@ -62,10 +68,24 @@ internal object CustomInclusionProbe {
         fun omits(value: Any?): Boolean = if (value == null) omitsNull else instance == value
     }
 
-    /** A [property] of the class [owner] with a filter, in a payload that is a [command] or is stored. */
-    private class Place(val owner: JavaType, val property: Node.Property, val command: Boolean) {
+    /**
+     * A property of the class [owner], by its [internalName], that has [filters], in a payload that is a [command] or is
+     * stored: [members] are those Jackson holds for it, and [accessor] the one its value is written from, null for none
+     * known.
+     */
+    private class Place(
+        val owner: JavaType,
+        val internalName: String,
+        val filters: Node.CustomFilters,
+        val members: List<AnnotatedMember>,
+        val accessor: AnnotatedMember?,
+        val command: Boolean,
+    ) {
         val reader: JsonMapper get() = if (command) WowJson.mapper else StateJson.mapper
-        val name: String get() = "${owner.rawClass.name}#${property.internalName}"
+        val name: String get() = "${owner.rawClass.name}#$internalName"
+
+        /** The member whose own `@JsonSubTypes` lists what its value, or what that contains, may be; null for none. */
+        val listing: AnnotatedMember? get() = members.firstOrNull { it.getAnnotation(JsonSubTypes::class.java) != null }
     }
 
     /** Fails on each filter seen to lose a value, and tells [warn] of each that nothing could be seen of. */
@@ -77,10 +97,9 @@ internal object CustomInclusionProbe {
     ) {
         val places = placesOf(statesAndEvents, command = false, models) + placesOf(commands, command = true, models)
         val lost = places.flatMap { place ->
-            val filters = place.property.customFilters
             listOfNotNull(
-                filters.value?.let { problemOf(place, it, content = false, warn) },
-                filters.content?.let { problemOf(place, it, content = true, warn) },
+                place.filters.value?.let { problemOf(place, it, content = false, warn) },
+                place.filters.content?.let { problemOf(place, it, content = true, warn) },
             )
         }.distinct()
         check(lost.isEmpty()) { problem(lost) }
@@ -96,8 +115,29 @@ internal object CustomInclusionProbe {
                 // A write-only property is written in a command's own body alone; a class read whole has no settables.
                 owner.properties.filter { it.customFilters != Node.CustomFilters.NONE }
                     .filter { (it.read != null || isCarriedWhole(owner, it)) && (it.written || command) }
-                    .map { Place(owner.type, it, command) }
-            }.distinctBy { it.owner to it.property.internalName }
+                    .map { Place(owner.type, it.internalName, it.customFilters, it.members, it.accessor, command) } +
+                    if (command && !owner.readsProperties) unmodelledOf(owner) else emptyList()
+            }.distinctBy { it.owner to it.internalName }
+
+    /**
+     * The properties with a filter of a command's [owner] that its model does not have: of a class read whole no reader
+     * sets any, and a write-only one only the mapper that sends a command writes.
+     */
+    private fun unmodelledOf(owner: Node.Object): List<Place> {
+        val modelled = owner.properties.mapTo(HashSet()) { it.name }
+        val described = attempt { JacksonReads.reading(WowJson.mapper, owner.type).findProperties() }.orEmpty()
+        return attempt { CommandBodyJson.inclusions(owner.type) }.orEmpty()
+            .filterKeys { it !in modelled }
+            .mapValues { (_, inclusion) -> Node.CustomFilters.of(inclusion) }
+            .filterValues { it != Node.CustomFilters.NONE }
+            .map { (name, filters) ->
+                val definition = described.firstOrNull { it.name == name }
+                val members = definition?.let(::membersOf).orEmpty()
+                // A field holds the value as the getter gives it: of a value class, what that holds.
+                val field = members.firstOrNull { it is AnnotatedField }
+                Place(owner.type, definition?.internalName ?: name, filters, members, field, command = true)
+            }
+    }
 
     /** Whether [property] of an [owner] read as a whole is a carried member (not a computed getter). */
     private fun isCarriedWhole(owner: Node.Object, property: Node.Property): Boolean {
@@ -145,7 +185,7 @@ internal object CustomInclusionProbe {
         val slot = slotOf(place)?.takeIf { it.baseline() != null }
             ?: return Verdict.Undecided("the build could not make an instance of ${place.owner.rawClass.name}")
         val trials = try {
-            if (content) contentTrials(slot, asked) else valueTrials(place, slot, asked)
+            if (content) contentTrials(place, slot, asked) else valueTrials(place, slot, asked)
         } catch (failed: FilterFailedException) {
             return Verdict.Lost("its equals fails on ${failed.kind} (${failed.cause?.javaClass?.simpleName})")
         }
@@ -203,10 +243,10 @@ internal object CustomInclusionProbe {
 
     private fun valueTrials(place: Place, slot: StateRoundTripProbe.Slot, filter: Filter): List<Trial> {
         val current = slot.baseline()?.let { attempt { slot.read(it) } }
-        return candidatesOf(slot.valueType, slot.nullable, current).mapNotNull { candidate ->
+        return candidatesOf(slot.valueType, slot.nullable, current, place.listing).mapNotNull { candidate ->
             val instance = attempt { slot.make(candidate.value) } ?: return@mapNotNull null
             // As the writer reads it: the JVM gives a value class's property as what that holds.
-            val written = place.property.accessor?.let { accessor ->
+            val written = place.accessor?.let { accessor ->
                 attempt {
                     accessor.fixAccess(true)
                     accessor.getValue(instance)
@@ -216,9 +256,9 @@ internal object CustomInclusionProbe {
         }
     }
 
-    private fun contentTrials(slot: StateRoundTripProbe.Slot, filter: Filter): List<Trial> =
+    private fun contentTrials(place: Place, slot: StateRoundTripProbe.Slot, filter: Filter): List<Trial> =
         StateRoundTripProbe.contentsOf(slot) { type, nullable ->
-            candidatesOf(type, nullable, current = null).map { it.kind to it.value }
+            candidatesOf(type, nullable, current = null, place.listing).map { it.kind to it.value }
         }.mapNotNull { (kind, item, container) ->
             attempt { slot.make(container) }?.let { Trial("an entry that is $kind", it, filter.asked(kind, item)) }
         }
@@ -246,33 +286,44 @@ internal object CustomInclusionProbe {
 
     /** How the build makes an instance of [place]'s class holding a value of its property, and reads it; null for none. */
     private fun slotOf(place: Place): StateRoundTripProbe.Slot? {
-        val accessors = place.property.members.mapTo(HashSet()) { it.member }
+        val accessors = place.members.mapTo(HashSet()) { it.member }
         val held = AssignableMembers.of(place.owner) + UnheldEventMembers.carriedOf(place.owner)
         val own = held.filter { member -> member.accessors.any { it in accessors } }
-            .ifEmpty { held.filter { it.name == place.property.internalName } }
+            .ifEmpty { held.filter { it.name == place.internalName } }
         return own.firstNotNullOfOrNull { it.roundTripSlot() }
     }
 
-    /** The values of [type] a filter is asked of, [current] being the one a new instance holds (null for none). */
-    private fun candidatesOf(type: JavaType, nullable: Boolean, current: Any?): List<Candidate> = buildList {
+    /**
+     * The values of [type] a filter is asked of, [current] being the one a new instance holds (null for none) and
+     * [listing] the property's member that lists subtypes itself, null for none.
+     */
+    private fun candidatesOf(
+        type: JavaType,
+        nullable: Boolean,
+        current: Any?,
+        listing: AnnotatedMember?,
+    ): List<Candidate> = buildList {
         val raw = type.rawClass
         if (current != null) add(Candidate("the value of a new instance", current))
         if (nullable) add(Candidate("null", null))
         if (raw.isEnum) {
             addAll(raw.enumConstants.map { Candidate("an enum constant", it) })
         } else {
-            addAll(subtypesOf(type))
+            addAll(subtypesOf(type, listing))
         }
         addAll(constantsOf(raw))
         addAll(StateRoundTripProbe.defaultsOf(type).map { Candidate("an empty or zero value", it) })
         addAll(othersThan(type, current))
     }
 
-    /** A value of each class an abstract [type] is written as, and the constants each names; none of a concrete one. */
-    private fun subtypesOf(type: JavaType): List<Candidate> {
-        val raw = type.rawClass
-        if (!raw.isInterface && !Modifier.isAbstract(raw.modifiers)) return emptyList()
-        return DeclaredTypeSamples.subtypeLeaves(raw, null, emptyList()).flatMap { leaf ->
+    /**
+     * A value of each class a [type] is written as beside itself, which the type names or the property's member
+     * [listing] does, and the constants each names.
+     */
+    private fun subtypesOf(type: JavaType, listing: AnnotatedMember?): List<Candidate> {
+        val leaves = DeclaredTypeSamples.subtypeLeaves(type.rawClass, listing, emptyList())
+        // What a container's property lists is of its content, not of the container.
+        return leaves.filter { type.rawClass.isAssignableFrom(it) }.flatMap { leaf ->
             val sample = attempt { leaf.kotlin.objectInstance }
                 ?: DeclaredTypeSamples.sample(DeclaredTypeSamples.specialize(type, leaf), depth = 1)?.value
             listOfNotNull(sample).map { Candidate("a subtype instance", it) } + constantsOf(leaf)

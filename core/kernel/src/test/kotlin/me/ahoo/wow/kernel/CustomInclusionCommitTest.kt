@@ -31,7 +31,11 @@ import me.ahoo.wow.api.schedule.SetSchedule
 import me.ahoo.wow.kernel.memory.InMemoryEventLog
 import me.ahoo.wow.spi.json.WowJson
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.assertThrows
 import tools.jackson.databind.node.ObjectNode
+import java.math.BigDecimal
+import java.time.ZoneId
+import java.time.ZonedDateTime
 import kotlin.time.Duration.Companion.minutes
 
 /**
@@ -109,6 +113,32 @@ class CustomInclusionCommitTest {
     data class PutOpenNote(val key: String, val label: String)
     data class OpenNotePut(val key: String, val label: String)
 
+    /** Leaves out the integer alone, by an `equals` that goes by the scale. */
+    internal class ThousandFilter {
+        override fun equals(other: Any?): Boolean = other == BigDecimal("1000")
+        override fun hashCode(): Int = 0
+    }
+
+    data class SetPrice(val price: BigDecimal)
+    data class PriceSet(
+        @get:JsonInclude(JsonInclude.Include.CUSTOM, valueFilter = ThousandFilter::class)
+        val price: BigDecimal = BigDecimal.ONE,
+    )
+
+    /** Its JSON lacks the region of [at], and the role it defaults to. */
+    data class Met(
+        val at: ZonedDateTime,
+        @get:JsonInclude(JsonInclude.Include.CUSTOM, valueFilter = UnknownRole::class)
+        val role: Role = Role.UNKNOWN,
+    )
+    class Meet
+
+    /** What its filter leaves out is required: its stored command does not read. */
+    data class RequiredLabelCommand(
+        @get:JsonInclude(JsonInclude.Include.CUSTOM, valueFilter = NoneText::class)
+        val label: String,
+    )
+
     data class Open(val name: String)
     data class Opened(val name: String)
     data class Join(val party: Party)
@@ -145,12 +175,20 @@ class CustomInclusionCommitTest {
             Decision.events(Reminded(1))
         }
         decide<ReorderedDefaults> { _, command -> Decision.events(command) }
+        decide<RequiredLabelCommand> { _, _ -> Decision.NoOp }
+        // Computed as it decides, the decimal is of negative scale: `1E+3`.
+        decide<SetPrice> { _, command -> Decision.events(PriceSet(command.price.stripTrailingZeros())) }
+        decide<Meet> { _, _ ->
+            Decision.events(Met(ZonedDateTime.of(2026, 1, 2, 3, 4, 5, 0, ZoneId.of("Asia/Shanghai"))))
+        }
         decide<Look> { _, _ -> Decision.NoOp }
         evolve<Opened> { party = Party(it.name) }
         evolve<Joined> { party = it.party }
         evolve<Renamed> { party = if (lossy) Party(it.name, it.role) else Party(it.name) }
         evolve<Reminded> { }
         evolve<ReorderedDefaults> { }
+        evolve<PriceSet> { }
+        evolve<Met> { }
     }
 
     private val model = modelOf(lossy = true)
@@ -265,6 +303,45 @@ class CustomInclusionCommitTest {
                 roles = linkedSetOf(Role.SELLER, Role.BUYER),
             ),
         ).assert().isInstanceOf(CommandOutcome.Committed::class.java)
+    }
+
+    @Test
+    fun `a value a filter leaves out only as the log stores it should append nothing`() = runTest {
+        send(Open("first"))
+        val failure = runCatching { send(SetPrice(BigDecimal("1000"))) }.exceptionOrNull()
+        failure.assert().isInstanceOf(Misuse.State::class.java)
+        failure?.message.assert().contains("${PriceSet::class.java.name}#price", ThousandFilter::class.java.name)
+        versions().assert().containsExactly(1)
+        send(SetPrice(BigDecimal("2000"))).assert().isInstanceOf(CommandOutcome.Committed::class.java)
+        val settled = EventCodec().settledEvents(model, listOf(PriceSet(BigDecimal("2E+3")), Opened("keep")))
+        settled.size.assert().isEqualTo(2)
+    }
+
+    @Test
+    fun `a harmless omission beside a region its JSON does not hold should be committed`() = runTest {
+        send(Open("first"))
+        send(Meet()).assert().isInstanceOf(CommandOutcome.Committed::class.java)
+        versions().assert().containsExactly(1, 2)
+    }
+
+    @Test
+    fun `a scheduled command that does not read for what a filter left out should be refused for the filter`() = runTest {
+        send(Open("first"))
+        val type = model.commandType(RequiredLabelCommand::class.java).name
+        val scheduled = assertThrows<Misuse.State> {
+            EventCodec().commandBody(model.type, type, RequiredLabelCommand("sentinel-secret")) { _, _ -> null }
+        }
+        scheduled.message.assert()
+            .contains("${RequiredLabelCommand::class.java.name}#label", NoneText::class.java.name)
+            .doesNotContain("sentinel-secret")
+
+        val tree = WowJson.mapper.readTree("""{"label":"sentinel-secret"}""") as ObjectNode
+        val rejected = send(SetSchedule("s-1", ScheduleRule.after(30.minutes), type, tree)) as CommandOutcome.Rejected
+        rejected.rejection.code.assert().isEqualTo(FrameworkCodes.COMMAND_INVALID)
+        rejected.rejection.message.assert()
+            .contains("${RequiredLabelCommand::class.java.name}#label", NoneText::class.java.name)
+            .doesNotContain("sentinel-secret")
+        versions().assert().containsExactly(1)
     }
 
     @Test
