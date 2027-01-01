@@ -35,6 +35,7 @@ import tools.jackson.databind.ObjectWriter
 import tools.jackson.databind.json.JsonMapper
 import tools.jackson.databind.node.ObjectNode
 import java.io.OutputStream
+import java.util.IdentityHashMap
 import java.util.concurrent.ConcurrentHashMap
 
 /**
@@ -58,6 +59,7 @@ class EventCodec(val mapper: JsonMapper = DEFAULT_MAPPER) {
     private val negativeScales = NegativeScales(mapper)
     private val customInclusions = CustomInclusions(mapper)
     private val settledCommands = SettledCommands(::readerFor)
+    private val verifiedBodies = ThreadLocal<IdentityHashMap<Any, String>>()
 
     /** The sizes of the states this codec writes and reads, which a state cache weighs them by. */
     val sizes: StateSizes = StateSizes()
@@ -65,7 +67,21 @@ class EventCodec(val mapper: JsonMapper = DEFAULT_MAPPER) {
     /** [event] as a record of [model]. */
     fun encode(model: AggregateModel<*>, event: Any): EventRecord {
         val type = model.eventType(event.javaClass)
-        return EventRecord(type.name, type.revision, writeJsonText(event))
+        val body = consumeVerified(event) ?: writeJsonText(event)
+        return EventRecord(type.name, type.revision, body)
+    }
+
+    private fun consumeVerified(event: Any): String? {
+        val held = verifiedBodies.get() ?: return null
+        val body = held.remove(event)
+        if (held.isEmpty()) verifiedBodies.remove()
+        return body
+    }
+
+    private fun rememberVerified(event: Any, body: String?) {
+        if (body == null) return
+        val held = verifiedBodies.get() ?: IdentityHashMap<Any, String>().also(verifiedBodies::set)
+        held[event] = body
     }
 
     /**
@@ -85,16 +101,19 @@ class EventCodec(val mapper: JsonMapper = DEFAULT_MAPPER) {
      * @throws Misuse.State when a filter would lose a value.
      */
     internal fun settledEvents(model: AggregateModel<*>, events: List<Any>): List<Any> {
-        events.forEach(customInclusions::requireHeld)
-        return if (events.none(negativeScales::isIn)) {
-            events
-        } else {
-            events.map { event ->
-                if (negativeScales.isIn(event)) {
-                    decode(model, encode(model, event)).also(customInclusions::requireHeld)
-                } else {
-                    event
-                }
+        verifiedBodies.remove()
+        return events.map { raw ->
+            val (checked, checkedBody) = customInclusions.verifiedTextOf(raw)
+            if (negativeScales.isIn(checked)) {
+                val type = model.eventType(checked.javaClass)
+                val body = checkedBody ?: writeJsonText(checked)
+                val decoded = decode(model, EventRecord(type.name, type.revision, body))
+                val (settled, settledBody) = customInclusions.verifiedTextOf(decoded)
+                rememberVerified(settled, settledBody)
+                settled
+            } else {
+                rememberVerified(checked, checkedBody)
+                checked
             }
         }
     }

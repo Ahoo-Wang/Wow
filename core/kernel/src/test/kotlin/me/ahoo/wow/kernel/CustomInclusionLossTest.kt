@@ -377,6 +377,26 @@ class CustomInclusionLossTest {
 
     data class UnboxedTagEvent(val tag: UnboxedTag)
     data class PlainZoneIterable(val zones: Iterable<ZoneId>)
+    data class Imported(val names: Iterable<String>, val attrs: Map<String, Any?>)
+    data class WithTimeZones(val zones: Iterable<java.util.TimeZone>)
+    class PassThenOmit {
+        override fun equals(other: Any?): Boolean {
+            if (other != "keep-me") return false
+            return ++calls > 1
+        }
+
+        override fun hashCode(): Int = 0
+
+        companion object {
+            @Volatile
+            var calls = 0
+        }
+    }
+
+    data class FlipFiltered(
+        @get:JsonInclude(JsonInclude.Include.CUSTOM, valueFilter = PassThenOmit::class)
+        val label: String = "default",
+    )
 
     @Test
     fun `a look at a class that fails should prove nothing and not be kept`() {
@@ -531,5 +551,45 @@ class CustomInclusionLossTest {
         val codec = EventCodec()
         codec.encode(model, lost).body.assert().isEqualTo("""{"id":"a"}""")
         assertThrows<Misuse.State> { codec.settledEvents(model, listOf(lost)) }
+
+        // Single-pass iterables beside open members or TimeZone keep all elements on both fresh and warm codecs.
+    }
+
+    @Test
+    fun `single-pass iterables beside open members and unstable filters should keep verified bodies`() {
+        val iterModel = aggregate<Plain>("shop", "iter") {
+            initial { Plain("1", emptyList(), null, java.math.BigDecimal.ZERO) }
+            evolve<Imported> { }
+            evolve<WithTimeZones> { }
+            evolve<FlipFiltered> { }
+            evolve<Lossy> { }
+        }
+        val freshCodec = EventCodec()
+        val imported1 = Imported(Iterable { listOf("a", "b").iterator() }, mapOf("k" to "v"))
+        val settled1 = freshCodec.settledEvents(iterModel, listOf(imported1))
+        freshCodec.encode(iterModel, settled1.single()).body.assert().contains(""""a","b"""")
+        val tzEvent = WithTimeZones(Iterable { listOf(java.util.TimeZone.getTimeZone("UTC")).iterator() })
+        val settledTz = freshCodec.settledEvents(iterModel, listOf(tzEvent))
+        freshCodec.encode(iterModel, settledTz.single()).body.assert().contains("UTC")
+        // Warm the codec's marks cache, then verify another single-pass iterable still keeps all elements.
+        assertThrows<Misuse.State> { freshCodec.settledEvents(iterModel, listOf(lost)) }
+        val imported2 = Imported(Iterable { listOf("x", "y").iterator() }, mapOf("k" to "v"))
+        val settled2 = freshCodec.settledEvents(iterModel, listOf(imported2))
+        freshCodec.encode(iterModel, settled2.single()).body.assert().contains(""""x","y"""")
+        // A filter that changes answer between writes cannot slip an unchecked body into encode.
+        PassThenOmit.calls = 0
+        val flip = FlipFiltered("keep-me")
+        val settledFlip = freshCodec.settledEvents(iterModel, listOf(flip))
+        freshCodec.encode(iterModel, settledFlip.single()).body.assert().contains("keep-me")
+
+        // Exercise verifiedTextOf on arrays, broken serializers, and throwing filters.
+        inclusions.verifiedTextOf(CustomInclusionsTest.Arrayed(arrayOf(Lossy("a")))).second.assert().isNotNull()
+        inclusions.verifiedTextOf(CustomInclusionsTest.BrokenSerializer("a")).second.assert().isNull()
+        FailThenOmitFilter.shouldThrow = true
+        try {
+            assertThrows<Misuse.State> { inclusions.verifiedTextOf(FlakyFiltered("drop")) }
+        } finally {
+            FailThenOmitFilter.shouldThrow = false
+        }
     }
 }

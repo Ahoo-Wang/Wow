@@ -214,7 +214,8 @@ internal object CustomInclusionProbe {
     }
 
     private fun propertyModeOf(reader: JsonMapper, owner: Node.Object, p: Node.Property, base: Any?): Any? {
-        if (p.members.none { hasValueReader(it) || hasContentReader(it) }) return base
+        if (base != null) return Unit
+        if (p.members.none { hasValueReader(it) || hasContentReader(it) }) return null
         if (p.node !is Node.Bean || p.members.none(::hasValueReader)) return Unit
         val t = owner.type
         return attempt {

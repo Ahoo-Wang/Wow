@@ -28,6 +28,7 @@ import me.ahoo.wow.manifest.tools.model.WrittenModels
 import me.ahoo.wow.manifest.tools.probe.AnySetterValues
 import me.ahoo.wow.manifest.tools.probe.CustomInclusionProbe
 import me.ahoo.wow.manifest.tools.probe.NullContents
+import me.ahoo.wow.manifest.tools.probe.UnsupportedShapes
 import me.ahoo.wow.spi.json.StateJson
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
@@ -38,6 +39,7 @@ import tools.jackson.databind.annotation.JsonDeserialize
 import tools.jackson.databind.exc.InvalidNullException
 import tools.jackson.databind.node.JsonNodeFactory
 import tools.jackson.databind.node.ObjectNode
+import tools.jackson.databind.util.StdConverter
 import java.util.Optional
 import kotlin.reflect.full.memberProperties
 
@@ -447,5 +449,152 @@ class NullContentsEdgeTest {
         val holderType = StateJson.mapper.constructType(StringFieldHolder::class.java)
         val rawField = JacksonReads.reading(StateJson.mapper, holderType).findProperties().single().field
         AnySetterValues.anyValueTypeOf(reading, rawField).assert().isNull()
+
+        // Value-class @JsonCreator inputs in nullIn, generic @JsonCreator factories, converters, and write-only shapes.
+        asked(SheetOfCreatorCells::class.java).assert().contains(".rows (")
+        asked(SheetOfCreatorText::class.java).assert().isEmpty()
+        asked(SheetOfAnnotatedCtorCells::class.java).assert().contains(".rows (")
+        asked(WithMadeNullablePage::class.java).assert().contains(".items (")
+        asked(WithMadeNonNullPage::class.java).assert().isEmpty()
+        asked(WithStarMadePage::class.java).assert().contains(".items (")
+        asked(SheetOfTwoCreators::class.java).assert().isEmpty()
+        asked(ConvertedNullableRows::class.java).assert().contains(".items (")
+        asked(ConvertedNonNullRows::class.java).assert().isEmpty()
+        asked(PropConvertedNullable::class.java).assert().contains(".items (")
+        val deepPreserving = probeCommand(DeepPreservingJoin::class.java)
+        deepPreserving.first.assert().isEmpty()
+        deepPreserving.second.assert().isNotEmpty()
+        val shapeErr = runCatching {
+            UnsupportedShapes.refuse(
+                emptyList(),
+                listOf(WriteOnlyOpenCommand::class.java, WholeReadHiddenOptional::class.java),
+                emptySet(),
+                WrittenModels(),
+            )
+        }.exceptionOrNull()?.message.orEmpty()
+        shapeErr.assert().contains("OpenAnyFiltered", "Optional", "flat")
+        UnsupportedShapes.refuse(
+            emptyList(),
+            listOf(WholeReadHiddenOptional::class.java),
+            setOf(
+                WholeReadHiddenOptional::class.java.name,
+                "${WholeReadHiddenOptional::class.java.name}#maybe",
+            ),
+            WrittenModels(),
+        )
     }
+
+    @JvmInline
+    value class CreatorCells(val text: String) {
+        companion object {
+            @JvmStatic
+            @JsonCreator(mode = JsonCreator.Mode.DELEGATING)
+            fun of(cells: List<String?>): CreatorCells = CreatorCells(cells.joinToString(","))
+        }
+    }
+
+    @JvmInline
+    value class CreatorText(val cells: List<String?>) {
+        companion object {
+            @JvmStatic
+            @JsonCreator(mode = JsonCreator.Mode.DELEGATING)
+            fun of(text: String): CreatorText = CreatorText(listOf(text))
+        }
+    }
+
+    data class SheetOfCreatorCells(val rows: List<CreatorCells>)
+    data class SheetOfCreatorText(val rows: List<CreatorText>)
+    data class SheetOfAnnotatedCtorCells(val rows: List<AnnotatedCtorCells>)
+
+    @JvmInline
+    value class AnnotatedCtorCells @JsonCreator constructor(val cells: List<String?>)
+
+    @JvmInline
+    value class MadePage<T>(val page: BoxPage<T>) {
+        companion object {
+            @JvmStatic
+            @JsonCreator(mode = JsonCreator.Mode.DELEGATING)
+            fun <T> of(page: BoxPage<T>): MadePage<T> = MadePage(page)
+        }
+    }
+    data class WithMadeNullablePage(val pages: List<MadePage<String?>>)
+    data class WithMadeNonNullPage(val pages: List<MadePage<String>>)
+    data class WithStarMadePage(val pages: List<MadePage<*>>)
+    data class SheetOfTwoCreators(val rows: List<TwoCreators>)
+
+    @JvmInline
+    value class TwoCreators(val raw: String) {
+        companion object {
+            @JvmStatic
+            @JsonCreator
+            fun a(raw: String): TwoCreators = TwoCreators(raw)
+
+            @JvmStatic
+            @JsonCreator
+            fun b(raw: Int): TwoCreators = TwoCreators("$raw")
+        }
+    }
+
+    class NullablePageToRows : StdConverter<BoxPage<String?>, ConvertedNullableRows>() {
+        override fun convert(value: BoxPage<String?>): ConvertedNullableRows = ConvertedNullableRows(value.items)
+    }
+
+    @JsonDeserialize(converter = NullablePageToRows::class)
+    data class ConvertedNullableRows(val items: List<String?>)
+    class NonNullPageToRows : StdConverter<BoxPage<String>, ConvertedNonNullRows>() {
+        override fun convert(value: BoxPage<String>): ConvertedNonNullRows = ConvertedNonNullRows(value.items)
+    }
+
+    @JsonDeserialize(converter = NonNullPageToRows::class)
+    data class ConvertedNonNullRows(val items: List<String>)
+
+    class PropPageToStrings : StdConverter<BoxPage<String?>, List<String?>>() {
+        override fun convert(value: BoxPage<String?>): List<String?> = value.items
+    }
+
+    data class PropConvertedNullable(
+        @param:JsonDeserialize(converter = PropPageToStrings::class)
+        val items: List<String?>,
+    )
+
+    data class MiddlePreservingParty(
+        @param:JsonDeserialize(using = PreservingPartyReader::class)
+        val party: Party,
+    )
+
+    class MiddlePreservingReader : ValueDeserializer<MiddlePreservingParty>() {
+        override fun deserialize(p: JsonParser, ctxt: DeserializationContext): MiddlePreservingParty =
+            MiddlePreservingParty(Party("x", Role.BUYER))
+    }
+
+    data class DeepPreservingJoin(
+        @param:JsonDeserialize(using = MiddlePreservingReader::class)
+        val middle: MiddlePreservingParty,
+    )
+
+    class OpenAnyReader : ValueDeserializer<OpenAnyFiltered>() {
+        override fun deserialize(p: JsonParser, ctxt: DeserializationContext): OpenAnyFiltered = OpenAnyFiltered()
+    }
+
+    data class WriteOnlyOpenCommand(
+        val id: String,
+        @param:JsonProperty(access = JsonProperty.Access.WRITE_ONLY)
+        @param:JsonDeserialize(using = OpenAnyReader::class)
+        val extra: OpenAnyFiltered,
+    )
+
+    class WholeReadHiddenReader : ValueDeserializer<WholeReadHiddenOptional>() {
+        override fun deserialize(p: JsonParser, ctxt: DeserializationContext): WholeReadHiddenOptional =
+            WholeReadHiddenOptional("1", Optional.empty(), Party("x"))
+    }
+
+    @JsonDeserialize(using = WholeReadHiddenReader::class)
+    data class WholeReadHiddenOptional(
+        val id: String,
+        @param:JsonProperty(access = JsonProperty.Access.WRITE_ONLY)
+        val maybe: Optional<String> = Optional.empty(),
+        @param:JsonProperty(access = JsonProperty.Access.WRITE_ONLY)
+        @param:JsonUnwrapped
+        val flat: Party = Party("x"),
+    )
 }

@@ -33,6 +33,8 @@ import tools.jackson.databind.module.SimpleModule
 import tools.jackson.databind.util.Converter
 import java.lang.reflect.Modifier
 import java.time.ZoneId
+import java.util.Collections
+import java.util.IdentityHashMap
 import java.util.concurrent.ConcurrentHashMap
 
 /**
@@ -70,6 +72,65 @@ internal class CustomInclusions(
 
     /** The mapper that writes as [writer] does but for the one mark, by where that stands. */
     private val restoring = ConcurrentHashMap<Annotated, JsonMapper>()
+
+    /**
+     * Verifies [value] against any `CUSTOM` filter and returns the value to carry onward together with its exact
+     * verified JSON text (null when the class provably holds no filter or writing failed). When [value] carries a
+     * non-Collection [Iterable] (which may be single-pass), the single unfiltered writing is decoded once into a
+     * repeatable copy so neither encoding nor evolving sees a drained iterator.
+     */
+    fun verifiedTextOf(value: Any): Pair<Any, String?> {
+        val type = value.javaClass
+        if (!mayHoldFilter(type)) return value to null
+        val firstWhole = textOf(unfiltered, value)
+        val probe = if (firstWhole != null && hasNonCollectionIterable(value)) {
+            readOf(firstWhole, type) ?: value
+        } else {
+            value
+        }
+        if (firstWhole != null && marks.isEmpty()) return probe to firstWhole
+        val written = textOf(writer, probe) ?: firstWhole?.let { textOf(writer, probe) }
+        if (written == null) {
+            if (firstWhole != null) throw Misuse.State(refusalOf(listOf(type.name)))
+            return probe to null
+        }
+        val whole = firstWhole ?: textOf(unfiltered, probe)
+        if (written == whole) return probe to written
+        val back = readOf(written, type)
+        if (!isHeld(probe, type, back, whole)) throw Misuse.State(lost(probe, written, back))
+        return probe to written
+    }
+
+    /** Whether [root] holds any [Iterable] that is not a [Collection] or [JsonNode] (so may be single-pass). */
+    private fun hasNonCollectionIterable(root: Any): Boolean {
+        val seen = Collections.newSetFromMap(IdentityHashMap<Any, Boolean>())
+        val stack = ArrayDeque<Any>()
+        val push: (Any?) -> Unit = { item -> if (item != null && seen.add(item)) stack += item }
+        push(root)
+        while (stack.isNotEmpty()) {
+            val cur = stack.removeLast()
+            if (cur is Iterable<*> && cur !is Collection<*> && cur !is JsonNode) return true
+            pushChildren(cur, push)
+        }
+        return false
+    }
+
+    private fun pushChildren(cur: Any, push: (Any?) -> Unit) {
+        when {
+            cur is Collection<*> -> cur.forEach(push)
+            cur is Map<*, *> -> cur.forEach { (k, v) ->
+                push(k)
+                push(v)
+            }
+            cur.javaClass.isArray -> for (i in 0 until java.lang.reflect.Array.getLength(cur)) {
+                push(java.lang.reflect.Array.get(cur, i))
+            }
+            !StateJson.isPlatform(cur.javaClass) -> generateSequence<Class<*>>(cur.javaClass) { it.superclass }
+                .flatMap { it.declaredFields.asSequence() }
+                .filterNot { Modifier.isStatic(it.modifiers) || Lazy::class.java.isAssignableFrom(it.type) }
+                .forEach { if (it.trySetAccessible()) push(it.get(cur)) }
+        }
+    }
 
     /**
      * Fails with a [Misuse.State] when a filter leaves a value of [value], or of what it holds, out of its JSON and the

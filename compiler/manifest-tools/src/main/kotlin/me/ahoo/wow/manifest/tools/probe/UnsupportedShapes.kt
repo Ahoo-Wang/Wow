@@ -14,10 +14,14 @@
 package me.ahoo.wow.manifest.tools.probe
 
 import com.fasterxml.jackson.annotation.JsonUnwrapped
+import me.ahoo.wow.manifest.tools.model.JacksonReads
 import me.ahoo.wow.manifest.tools.model.WrittenModel
 import me.ahoo.wow.manifest.tools.model.WrittenModels
+import me.ahoo.wow.manifest.tools.model.attempt
+import me.ahoo.wow.manifest.tools.model.membersOf
 import me.ahoo.wow.spi.json.StateJson
 import me.ahoo.wow.spi.json.WowJson
+import tools.jackson.databind.JavaType
 import java.util.Collections
 import java.util.IdentityHashMap
 import java.util.OptionalDouble
@@ -70,10 +74,11 @@ internal object UnsupportedShapes {
         declared: Set<String>,
         models: WrittenModels,
     ) {
-        val stored = statesAndEvents.distinct().map { it to models.of(it, StateJson.mapper, StateJson.mapper) }
-        val sent = commands.distinct().map { it to models.of(it, StateJson.mapper, WowJson.mapper) }
-        val found = (stored + sent).flatMap { (root, model) -> Walk(model, declared).also { it.walk(root.name) }.found }
-            .distinctBy { it.toString() }
+        val stored = statesAndEvents.distinct().map { it to (false to models.of(it, StateJson.mapper, StateJson.mapper)) }
+        val sent = commands.distinct().map { it to (true to models.of(it, StateJson.mapper, WowJson.mapper)) }
+        val found = (stored + sent).flatMap { (root, pair) ->
+            Walk(pair.second, declared, models, pair.first).also { it.walk(root.name) }.found
+        }.distinctBy { it.toString() }
         check(found.isEmpty()) { problem(found) }
     }
 
@@ -90,7 +95,13 @@ internal object UnsupportedShapes {
      * those only read among them, a container's elements and values, what a reference refers to, a union's branches, and
      * what is written in the place of a value class, a `@JsonValue` class or a converted value ([WrappedValues]).
      */
-    private class Walk(private val model: WrittenModel, private val declared: Set<String>) {
+    private class Walk(
+        private val model: WrittenModel,
+        private val declared: Set<String>,
+        private val models: WrittenModels,
+        private val command: Boolean,
+        private val seenTypes: MutableSet<JavaType> = HashSet(),
+    ) {
         val found = mutableListOf<Found>()
         private val seenObjects = Collections.newSetFromMap(IdentityHashMap<Node.Object, Boolean>())
         private val wrapped = EnteredValues()
@@ -138,8 +149,41 @@ internal object UnsupportedShapes {
                     val holder = property.declaring ?: owner.type.rawClass
                     found += Found(Group.FLATTENED, "$at (${holder.name}#${property.internalName})")
                 }
-                if (overrideKeyOf(property) !in declared) walkNode(property.node, at)
+                if (overrideKeyOf(property) !in declared) {
+                    walkNode(property.node, at)
+                    opaqueWriteOnlyTypeOf(property)?.let { walkExtraType(it, at) }
+                }
             }
+            if (command && !owner.readsProperties) walkUnmodelledCommand(owner, path)
+        }
+
+        private fun opaqueWriteOnlyTypeOf(property: Node.Property): JavaType? {
+            if (!command || property.written) return null
+            val node = property.node as? Node.Declared ?: return null
+            return if (node.ref == null && node.written == null) node.type else null
+        }
+
+        private fun walkUnmodelledCommand(owner: Node.Object, path: String) {
+            val modelled = owner.properties.mapTo(HashSet()) { it.name }
+            val described = attempt {
+                JacksonReads.reading(WowJson.mapper, owner.type).findProperties() +
+                    JacksonReads.writing(WowJson.mapper, owner.type).findProperties()
+            }.orEmpty()
+            described.filter { it.name !in modelled }.forEach { def ->
+                val at = "$path.${def.name}"
+                if (membersOf(def).any { it.getAnnotation(JsonUnwrapped::class.java)?.enabled == true }) {
+                    found += Found(Group.FLATTENED, "$at (${owner.type.rawClass.name}#${def.internalName})")
+                }
+                if ("${owner.type.rawClass.name}#${def.internalName}" !in declared) {
+                    def.primaryType?.let { walkExtraType(it, at) }
+                }
+            }
+        }
+
+        private fun walkExtraType(type: JavaType, path: String) {
+            if (!seenTypes.add(type)) return
+            val nested = models.of(type, StateJson.mapper, WowJson.mapper)
+            found += Walk(nested, declared, models, command = true, seenTypes).also { it.walk(path) }.found
         }
 
         private fun branchPathOf(union: Node.Union, branch: Node.Branch, path: String): String {

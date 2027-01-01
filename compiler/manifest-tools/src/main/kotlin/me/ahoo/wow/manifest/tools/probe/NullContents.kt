@@ -46,11 +46,13 @@ import tools.jackson.databind.introspect.AnnotatedMember
 import tools.jackson.databind.introspect.AnnotatedMethod
 import tools.jackson.databind.introspect.BeanPropertyDefinition
 import tools.jackson.databind.json.JsonMapper
+import tools.jackson.databind.util.Converter
 import tools.jackson.databind.util.IgnorePropertiesUtil
 import java.util.Optional
 import java.util.concurrent.atomic.AtomicReference
 import kotlin.reflect.KClass
 import kotlin.reflect.KType
+import kotlin.reflect.KTypeParameter
 import kotlin.reflect.full.primaryConstructor
 import kotlin.reflect.full.valueParameters
 import kotlin.reflect.jvm.kotlinFunction
@@ -179,17 +181,7 @@ internal object NullContents {
                     creator?.let { reading.typeFactory.resolveMemberType(it.genericParameterTypes.single(), type.bindings) }
                 }
             } ?: return
-            val heldKotlin = if (creators.isEmpty()) {
-                kotlin
-            } else {
-                creator?.let { method ->
-                    KotlinArguments.reflected {
-                        method.kotlinFunction?.valueParameters?.singleOrNull()?.type?.let { param ->
-                            KotlinArguments.resolved(param, KotlinArguments.bindingsOf(type.rawClass.kotlin, kotlin))
-                        }
-                    }
-                }
-            }
+            val heldKotlin = if (creators.isEmpty()) kotlin else valueClassInputOf(type.rawClass, kotlin)
             visit(Place(held, heldKotlin, place.path, place.property, place.holder))
         }
 
@@ -234,12 +226,16 @@ internal object NullContents {
 
         /** What the converter that the class at [place] names takes; nothing where it names none. */
         private fun visitConverted(place: Place) {
-            val taken = attempt {
-                val annotated = reading.introspectClassAnnotations(place.type)
+            val annotated = reading.introspectClassAnnotations(place.type)
+            val converter = attempt {
                 reading.annotationIntrospector.findDeserializationConverter(reading.config, annotated)
-                    ?.let { reading.converterInstance(annotated, it).getInputType(reading.typeFactory) }
+            } ?: return
+            val taken = attempt {
+                reading.converterInstance(annotated, converter).getInputType(reading.typeFactory)
             }
-            if (taken != null && taken != place.type) visit(Place(taken, null, place.path))
+            if (taken != null && taken != place.type) {
+                visit(Place(taken, converterInputKTypeOf(converter), place.path))
+            }
         }
 
         /** What the one parameter of a delegating creator takes. */
@@ -286,7 +282,12 @@ internal object NullContents {
         private fun visitValue(value: Place, members: List<AnnotatedMember>, named: String, refuses: Boolean) {
             val member = members.firstOrNull()
             if (isReadWhole(reading, member, value.type)) {
-                convertedFrom(reading, member)?.let { visit(Place(it, null, value.path)) }
+                val conv = member?.let {
+                    attempt { reading.annotationIntrospector.findDeserializationConverter(reading.config, it) }
+                }
+                convertedFrom(reading, member)?.let {
+                    visit(Place(it, converterInputKTypeOf(conv), value.path))
+                }
                 return
             }
             val content = if (refuses) nullIn(value.kotlin, depth = 0) else null
@@ -340,16 +341,42 @@ internal object NullContents {
             val raw = (kotlin.classifier as? KClass<*>)?.javaObjectType ?: return null
             if (isReadByItsOwn(reading.constructType(raw))) return null
             if (raw.isAnnotationPresent(JvmInline::class.java)) {
-                val held = KotlinArguments.reflected {
-                    raw.kotlin.primaryConstructor?.parameters?.singleOrNull()?.type
-                        ?.let { KotlinArguments.resolved(it, KotlinArguments.bindingsOf(raw.kotlin, kotlin)) }
-                }
-                return nullIn(held, depth + 1)
+                return nullIn(valueClassInputOf(raw, kotlin), depth + 1)
             }
             if (CONTAINERS.none { it.isAssignableFrom(raw) } && !raw.isArray) return null
             val content = KotlinArguments.contentOf(reading.constructType(raw), KotlinArguments.unstarred(kotlin))
                 ?: return null
             return if (KotlinMembers.takesNull(content)) content else nullIn(content, depth + 1)
+        }
+
+        private fun valueClassInputOf(raw: Class<*>, kotlin: KType?): KType? {
+            val creators = ValueClassJson.creatorsOf(raw)
+            val bindings = KotlinArguments.bindingsOf(raw.kotlin, kotlin)
+            val primary = {
+                raw.kotlin.primaryConstructor?.parameters?.singleOrNull()?.type
+                    ?.let { KotlinArguments.resolved(it, bindings) }
+            }
+            if (creators.isEmpty()) return KotlinArguments.reflected(primary)
+            val creator = ValueClassJson.creatorOf(raw) ?: return null
+            return KotlinArguments.reflected {
+                val fn = creator.kotlinFunction ?: return@reflected primary()
+                val extra = buildMap {
+                    putAll(bindings)
+                    kotlin?.let { k ->
+                        fn.returnType.arguments.zip(k.arguments).forEach { (ret, actual) ->
+                            val param = ret.type?.classifier as? KTypeParameter
+                            val given = actual.type
+                            if (param != null && given != null) put(param, given)
+                        }
+                    }
+                }
+                fn.valueParameters.singleOrNull()?.type?.let { KotlinArguments.resolved(it, extra) }
+            }
+        }
+
+        private fun converterInputKTypeOf(converter: Any?): KType? {
+            val raw = (converter as? Class<*>) ?: converter?.javaClass ?: return null
+            return KotlinArguments.supertypeOf(raw, Converter::class.java)?.arguments?.firstOrNull()?.type
         }
     }
 

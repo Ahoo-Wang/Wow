@@ -15,8 +15,10 @@ package me.ahoo.wow.kernel
 
 import com.fasterxml.jackson.annotation.JsonAnyGetter
 import com.fasterxml.jackson.annotation.JsonAnySetter
+import com.fasterxml.jackson.annotation.JsonCreator
 import com.fasterxml.jackson.annotation.JsonInclude
 import com.fasterxml.jackson.annotation.JsonProperty
+import com.fasterxml.jackson.annotation.JsonSubTypes
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.test.runTest
 import me.ahoo.test.asserts.assert
@@ -32,6 +34,7 @@ import me.ahoo.wow.kernel.memory.InMemoryEventLog
 import me.ahoo.wow.spi.json.WowJson
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
+import tools.jackson.databind.JsonNode
 import tools.jackson.databind.node.ObjectNode
 import java.math.BigDecimal
 import java.time.ZoneId
@@ -362,5 +365,99 @@ class CustomInclusionCommitTest {
         log.read(at).toList().assert().isEmpty()
         kernel.execute(openModel, Command("o-2", "r-o-2", at, PutOpenNote("k", "kept")))
             .assert().isInstanceOf(CommandOutcome.Committed::class.java)
+    }
+
+    internal class AlwaysThrowFilter {
+        override fun equals(other: Any?): Boolean = error("filter boom")
+        override fun hashCode(): Int = 0
+    }
+
+    data class AlwaysThrowFiltered(
+        @get:JsonInclude(JsonInclude.Include.CUSTOM, valueFilter = AlwaysThrowFilter::class)
+        val label: String = "x",
+    )
+
+    class ExplodingGetter(
+        @get:JsonInclude(JsonInclude.Include.CUSTOM, valueFilter = NoneText::class)
+        val label: String = "kept",
+    ) {
+        @Suppress("unused")
+        val boom: String
+            get() = error("getter boom")
+    }
+
+    class FailOnceGetter(
+        @get:JsonInclude(JsonInclude.Include.CUSTOM, valueFilter = NoneText::class)
+        val label: String = "kept",
+    ) {
+        private var calls = 0
+
+        @Suppress("unused")
+        val flaky: String
+            get() {
+                if (calls++ == 0) error("first write fails")
+                return "ok"
+            }
+    }
+
+    class JsonNodeAndLazy(
+        val tree: JsonNode,
+        @get:JsonInclude(JsonInclude.Include.CUSTOM, valueFilter = NoneText::class)
+        val label: String = "kept",
+    ) {
+        val lazyNote: String by lazy { "lazy" }
+
+        companion object {
+            const val TAG = "static"
+        }
+    }
+
+    class UnreadableIterable(
+        val items: Iterable<CustomInclusionsTest.Lossy>,
+        @get:JsonInclude(JsonInclude.Include.CUSTOM, valueFilter = NoneText::class)
+        val label: String = "kept",
+    ) {
+        companion object {
+            @JvmStatic
+            @JsonCreator
+            @Suppress("UNUSED_PARAMETER")
+            fun fail(label: String): UnreadableIterable = error("cannot read")
+        }
+    }
+
+    @JsonSubTypes(JsonSubTypes.Type(String::class))
+    open class OddSubType(val id: String)
+
+    @Test
+    fun `verified commit bodies should cover multi-event batches and harmless omissions`() {
+        val codec = EventCodec()
+        val batchModel = aggregate<Deal>("trade", "batch") {
+            initial { Deal() }
+            evolve<Joined> { }
+        }
+        val first = Joined(Party("a", Role.BUYER))
+        val second = Joined(Party("b", Role.SELLER))
+        val settled = codec.settledEvents(batchModel, listOf(first, second))
+        codec.encode(batchModel, settled[0]).body.assert().contains("BUYER")
+        codec.encode(batchModel, settled[1]).body.assert().contains("SELLER")
+
+        val inclusions = CustomInclusions(codec.mapper)
+        inclusions.verifiedTextOf(CustomInclusionsTest.Kept("k", CustomInclusionsTest.Role.UNKNOWN))
+            .second.assert().isNotNull()
+        inclusions.verifiedTextOf(CustomInclusionsTest.Mapped(mapOf("a" to CustomInclusionsTest.Lossy("1"))))
+            .second.assert().isNotNull()
+        inclusions.verifiedTextOf(CustomInclusionsTest.Listed(listOf(CustomInclusionsTest.Lossy("1"))))
+            .second.assert().isNotNull()
+        assertThrows<Misuse.State> { inclusions.verifiedTextOf(AlwaysThrowFiltered("x")) }
+        inclusions.verifiedTextOf(ExplodingGetter()).second.assert().isNull()
+        inclusions.verifiedTextOf(FailOnceGetter()).second.assert().contains("ok")
+        val nodeHolder = JsonNodeAndLazy(codec.mapper.createObjectNode().put("k", "v"))
+        nodeHolder.lazyNote.assert().isEqualTo("lazy")
+        inclusions.verifiedTextOf(nodeHolder).second.assert().contains("kept")
+        val singlePass = Iterable { listOf(CustomInclusionsTest.Lossy("1")).iterator() }
+        inclusions.verifiedTextOf(UnreadableIterable(singlePass)).second.assert().contains("kept")
+        inclusions.verifiedTextOf(OddSubType("1")).second.assert().isNull()
+        SameValues().areSame(setOf("a"), setOf("a", "b")).assert().isFalse()
+        SameValues().areSame(setOf(Party("a"), Party("b")), setOf(Party("b"), Party("c"))).assert().isFalse()
     }
 }
