@@ -630,4 +630,26 @@ public final class JavaSensitiveStates {
     @JsonSerialize(using = OutputSerializer.class)
     public static class SerializedInput {
     }
+
+    /** Delegates writing and format visiting to {@link Output} while forwarding the input {@code typeHint}. */
+    public static class OutputSerializerByTypeHint extends StdSerializer<SerializedInputByTypeHint> {
+        public OutputSerializerByTypeHint() {
+            super(SerializedInputByTypeHint.class);
+        }
+
+        @Override
+        public void serialize(SerializedInputByTypeHint value, JsonGenerator gen, SerializationContext provider) {
+            gen.writePOJO(new Output());
+        }
+
+        @Override
+        public void acceptJsonFormatVisitor(JsonFormatVisitorWrapper visitor, JavaType typeHint) {
+            visitor.getContext().findValueSerializer(Output.class).acceptJsonFormatVisitor(visitor, typeHint);
+        }
+    }
+
+    /** Written through {@link OutputSerializerByTypeHint} as {@link Output}, forwarding the input {@code typeHint}. */
+    @JsonSerialize(using = OutputSerializerByTypeHint.class)
+    public static class SerializedInputByTypeHint {
+    }
 }

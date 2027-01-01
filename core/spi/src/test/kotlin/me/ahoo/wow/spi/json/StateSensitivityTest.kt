@@ -213,6 +213,32 @@ class StateSensitivityTest {
         fun getPhone(): String = readPhone()
     }
 
+    class KotlinRenamedFunction {
+        @field:Sensitive(SensitivityLevel.CONFIDENTIAL)
+        private val table: String = ""
+
+        @JsonProperty("table")
+        fun gettable(): String = table
+    }
+
+    class KotlinUrlFunction {
+        @field:Sensitive(SensitivityLevel.DISPLAY, mask = Mask(keepPrefix = 3, keepSuffix = 4))
+        @Suppress("PropertyName", "VariableNaming")
+        private val URL: String = ""
+
+        fun getURL(): String = URL
+    }
+
+    class KotlinRawJsonValue {
+        @field:Sensitive(SensitivityLevel.CONFIDENTIAL)
+        private val raw: String = ""
+
+        @JsonValue
+        fun raw(): String = raw
+    }
+
+    class KotlinRawByValue(val value: KotlinRawJsonValue)
+
     private fun text(type: Class<*>): String = StateSensitivity.textOf(StatePlaces(StateJson.mapper).of(type))
 
     private inline fun <reified T> text(): String = text(T::class.java)
@@ -483,14 +509,20 @@ class StateSensitivityTest {
     }
 
     @Test
-    fun `a plain Kotlin function in a subclass does not pick up a private superclass field`() {
+    fun `plain Kotlin functions match same-class fields and never pick up private superclass fields`() {
         text<KotlinPhoneFunctionSub>().assert().isEmpty()
+        text<KotlinRenamedFunction>().assert().isEqualTo("0: 6:.table>1\n21:confidential keep 0 0")
+        text<KotlinUrlFunction>().assert().isEqualTo("0: 4:.URL>1\n16:display keep 3 4")
+        text<KotlinRawByValue>().assert().isEqualTo("0: 6:.value>1\n21:confidential keep 0 0")
     }
 
     @Test
     fun `a custom serializer delegating its format visit to another Java type resolves that type's sensitive field`() {
         text<JavaSensitiveStates.SerializedInput>().assert().isEqualTo(text<JavaSensitiveStates.Output>())
         StateJson.shape(JavaSensitiveStates.SerializedInput::class.java).assert()
+            .isEqualTo(StateJson.shape(JavaSensitiveStates.Output::class.java))
+        text<JavaSensitiveStates.SerializedInputByTypeHint>().assert().isEqualTo(text<JavaSensitiveStates.Output>())
+        StateJson.shape(JavaSensitiveStates.SerializedInputByTypeHint::class.java).assert()
             .isEqualTo(StateJson.shape(JavaSensitiveStates.Output::class.java))
     }
 }
