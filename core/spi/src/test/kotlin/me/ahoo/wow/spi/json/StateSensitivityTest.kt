@@ -202,6 +202,17 @@ class StateSensitivityTest {
         var pin: String = ""
     }
 
+    open class KotlinPrivatePhoneBase {
+        @field:Sensitive(SensitivityLevel.CONFIDENTIAL)
+        private val phone: String = ""
+
+        protected fun readPhone(): String = phone
+    }
+
+    class KotlinPhoneFunctionSub : KotlinPrivatePhoneBase() {
+        fun getPhone(): String = readPhone()
+    }
+
     private fun text(type: Class<*>): String = StateSensitivity.textOf(StatePlaces(StateJson.mapper).of(type))
 
     private inline fun <reified T> text(): String = text(T::class.java)
@@ -469,5 +480,17 @@ class StateSensitivityTest {
             .build()
         StateSensitivity.textOf(StatePlaces(customMapper).of(JavaSensitiveStates.FlagByValue::class.java)).assert()
             .isEqualTo("0: 5:.flag>1\n21:confidential keep 0 0")
+    }
+
+    @Test
+    fun `a plain Kotlin function in a subclass does not pick up a private superclass field`() {
+        text<KotlinPhoneFunctionSub>().assert().isEmpty()
+    }
+
+    @Test
+    fun `a custom serializer delegating its format visit to another Java type resolves that type's sensitive field`() {
+        text<JavaSensitiveStates.SerializedInput>().assert().isEqualTo(text<JavaSensitiveStates.Output>())
+        StateJson.shape(JavaSensitiveStates.SerializedInput::class.java).assert()
+            .isEqualTo(StateJson.shape(JavaSensitiveStates.Output::class.java))
     }
 }

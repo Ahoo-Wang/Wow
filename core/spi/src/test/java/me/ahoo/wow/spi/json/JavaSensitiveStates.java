@@ -19,7 +19,12 @@ import com.fasterxml.jackson.annotation.JsonValue;
 import me.ahoo.wow.api.query.annotation.Mask;
 import me.ahoo.wow.api.query.annotation.Sensitive;
 import me.ahoo.wow.api.query.annotation.SensitivityLevel;
+import tools.jackson.core.JsonGenerator;
+import tools.jackson.databind.JavaType;
+import tools.jackson.databind.SerializationContext;
 import tools.jackson.databind.annotation.JsonSerialize;
+import tools.jackson.databind.jsonFormatVisitors.JsonFormatVisitorWrapper;
+import tools.jackson.databind.ser.std.StdSerializer;
 import tools.jackson.databind.util.StdConverter;
 
 /** Java state fixtures whose sensitive fields are exposed through JavaBean getters. */
@@ -601,5 +606,28 @@ public final class JavaSensitiveStates {
         public boolean isActive() {
             return first || second;
         }
+    }
+
+    /** Delegates both writing and format visiting to {@link Output}, passing {@link Output}'s {@link JavaType}. */
+    public static class OutputSerializer extends StdSerializer<SerializedInput> {
+        public OutputSerializer() {
+            super(SerializedInput.class);
+        }
+
+        @Override
+        public void serialize(SerializedInput value, JsonGenerator gen, SerializationContext provider) {
+            gen.writePOJO(new Output());
+        }
+
+        @Override
+        public void acceptJsonFormatVisitor(JsonFormatVisitorWrapper visitor, JavaType typeHint) {
+            JavaType outputType = visitor.getContext().constructType(Output.class);
+            visitor.getContext().findValueSerializer(outputType).acceptJsonFormatVisitor(visitor, outputType);
+        }
+    }
+
+    /** Written through {@link OutputSerializer} as {@link Output}, whose getter is an interface's. */
+    @JsonSerialize(using = OutputSerializer.class)
+    public static class SerializedInput {
     }
 }
