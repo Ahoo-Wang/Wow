@@ -1771,6 +1771,53 @@ describe('3. concurrent DescribedQueryClient.describe() ordering', () => {
     await staleRead;
   });
 
+  it('wakes a waiting list when a newer describe starts and finishes after waiting began while an older describe stays stalled', async () => {
+    const staleBody = deferred<void>();
+    const staleStarted = deferred<void>();
+    const stale = new Response(
+      new ReadableStream<Uint8Array>(
+        {
+          async pull(controller) {
+            staleStarted.resolve();
+            await staleBody.promise;
+            controller.enqueue(
+              new TextEncoder().encode(
+                JSON.stringify(
+                  datasetDescriptor(
+                    [{ path: 'id', types: [QueryValueTypes.STRING] }],
+                    'v1',
+                  ),
+                ),
+              ),
+            );
+            controller.close();
+          },
+        },
+        { highWaterMark: 0 },
+      ),
+      { status: 200, headers: { 'Content-Type': 'application/json' } },
+    );
+    const prefetch = deferred<Response>();
+    const { orders, lists } = dataset(
+      stale,
+      prefetch.promise,
+      descriptorOf('v2', false),
+    );
+    const staleRead = orders.describe();
+    await staleStarted.promise;
+    const waitingList = orders.list(ALL);
+    prefetch.resolve(unserved());
+    await new Promise(resolve => setImmediate(resolve));
+    expect(lists()).toBe(0);
+    // Start a brand-new describe AFTER waitingList is already parked.
+    await orders.describe();
+    const resumed = await waitingList;
+    expect(resumed.list).toEqual([{ id: 'o-1', member: 9007199254740992 }]);
+    expect(lists()).toBe(1);
+    staleBody.resolve();
+    await staleRead;
+  });
+
   it('still allows concurrent lists on a genuinely unserved gateway once all in-flight describes return 404', async () => {
     const first = deferred<Response>();
     const second = deferred<Response>();
