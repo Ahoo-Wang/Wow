@@ -61,8 +61,11 @@ import me.ahoo.wow.spi.timer.Timer
 import me.ahoo.wow.spi.timer.TimerChange
 import me.ahoo.wow.spi.timer.TimerOutcomes
 import me.ahoo.wow.spi.timer.TimerStatus
+import me.ahoo.wow.spi.timer.TimerStore
 import me.ahoo.wow.spi.wait.Origin
 import org.junit.jupiter.api.Test
+import java.lang.reflect.Field
+import java.util.concurrent.CopyOnWriteArrayList
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.minutes
 
@@ -154,10 +157,10 @@ class TimerRunnerSourceConflictTest : TimerRunnerFixtures() {
         headers = mapOf("app_id" to "hidden-app"),
     )
 
-    private fun sendingRunner(): TimerRunner =
+    private fun sendingRunner(timers: TimerStore = store): TimerRunner =
         TimerRunner(
             SHOP,
-            store,
+            timers,
             ledger,
             sending,
             loop(maxAttempts = 10),
@@ -222,7 +225,7 @@ class TimerRunnerSourceConflictTest : TimerRunnerFixtures() {
 
     /** What the ledger parks [timer], which names no aggregate, under: its own request, as the command topic runs one. */
     private suspend fun parkedUnnamed(timer: Timer): ParkedAggregate? =
-        ledger.parked(parkedId, timer.target.type.ref(TENANT, "(none):${timer.requestId}"))
+        ledger.parked(parkedId, timer.target.type.ref(TENANT, "(none)/${timer.requestId}"))
 
     /** A timer that adds to the wallet of [owner], whose id it leaves to admission: the target names none of it. */
     private fun addingToWalletOf(owner: String): Timer = adding(owner).copyWith(
@@ -266,6 +269,59 @@ class TimerRunnerSourceConflictTest : TimerRunnerFixtures() {
             awaitUntil { status(bob.key).status == TimerStatus.PARKED && parkedUnnamed(bob) != null }
             status(bob.key).attempts.assert().isEqualTo(1)
             status(alice.key).status.assert().isEqualTo(TimerStatus.CANCELLED)
+        }
+
+    /** What the ledger parks [timer] under, whether or not it names an aggregate. */
+    private suspend fun parkedOf(timer: Timer): ParkedAggregate? =
+        if (timer.target.isAssigned) ledger.parked(parkedId, timer.target) else parkedUnnamed(timer)
+
+    /**
+     * An aggregate's own id may be `(none):` and any text without a `/`, a timer's request id included: none of them is
+     * what a timer that names no aggregate parks under.
+     */
+    @Test
+    fun `a timer that names no aggregate and the aggregates named like it are each retried and skipped alone`() =
+        runTimerTest {
+            val unnamed = adding("unnamed").copyWith(target = CART.unassigned(TENANT))
+            val prefixed = adding("(none):wow:order-1", key = "add-prefixed")
+            val namesake = adding("(none):${unnamed.requestId}", key = "add-namesake")
+            val timers = listOf(unnamed, prefixed, namesake)
+            memory.voidRequest(CART.ref(TENANT, "elsewhere"), unnamed.requestId, STORED)
+            listOf(prefixed, namesake).forEach { memory.voidRequest(it.target, it.requestId, STORED) }
+            timers.forEach { store.put(it).assert().isTrue() }
+
+            val runner = sendingRunner()
+            runner.startPartition(0)
+            awaitUntil { timers.all { status(it.key).status == TimerStatus.PARKED && parkedOf(it) != null } }
+            val parkings = timers.associate { timer ->
+                val entry = checkNotNull(parkedOf(timer))
+                entry.reason.assert().describedAs(timer.key).startsWith("${timer.id}: ")
+                timer.key to entry.parkingId
+            }
+            suspend fun assertLeftAsItWas(timer: Timer) {
+                status(timer.key).status.assert().describedAs(timer.key).isEqualTo(TimerStatus.PARKED)
+                checkNotNull(parkedOf(timer)).parkingId.assert().describedAs(timer.key).isEqualTo(parkings[timer.key])
+            }
+
+            runner.skip(namesake.target, parkings[namesake.key]).assert().isEqualTo(1)
+            status(namesake.key).status.assert().isEqualTo(TimerStatus.CANCELLED)
+            parkedOf(namesake).assert().isNull()
+            listOf(unnamed, prefixed).forEach { assertLeftAsItWas(it) }
+
+            // Sent again, it conflicts again: its first parking is released, and the one it is in now is another.
+            runner.retry(prefixed.target, parkings[prefixed.key]).assert().isEqualTo(1)
+            awaitUntil {
+                val again = parkedOf(prefixed)?.parkingId
+                status(prefixed.key).status == TimerStatus.PARKED && again != null && again != parkings[prefixed.key]
+            }
+            assertLeftAsItWas(unnamed)
+            status(namesake.key).status.assert().isEqualTo(TimerStatus.CANCELLED)
+
+            runner.skip(checkNotNull(parkedOf(unnamed)).ref, parkings[unnamed.key]).assert().isEqualTo(1)
+            status(unnamed.key).status.assert().isEqualTo(TimerStatus.CANCELLED)
+            parkedOf(unnamed).assert().isNull()
+            status(prefixed.key).status.assert().isEqualTo(TimerStatus.PARKED)
+            parkedOf(prefixed).assert().isNotNull()
         }
 
     @Test
@@ -404,7 +460,45 @@ class TimerRunnerSourceConflictTest : TimerRunnerFixtures() {
             stream.commandId.assert().isSameAs(timer.requestId)
         }
 
+    /** A store that keeps the changes made to it: their timers are the very ones the runner claimed and parked. */
+    private class Changes(private val delegate: TimerStore) : TimerStore by delegate {
+        val made = CopyOnWriteArrayList<TimerChange>()
+
+        override suspend fun settle(changes: List<TimerChange>): List<Boolean> {
+            made += changes
+            return delegate.settle(changes)
+        }
+    }
+
+    /** Whether [timer] itself derived its request id: a copy of one that did has not, and would derive it again. */
+    private fun derived(timer: Timer): Boolean = (REQUEST_ID.get(timer) as Lazy<*>).isInitialized()
+
+    /** The ledger's ref of a timer that names no aggregate holds its request id, which its send has derived already. */
+    @Test
+    fun `a firing that parks a timer that names no aggregate derives its request id once, its send's`() =
+        runTimerTest {
+            val unnamed = addingToWalletOf("alice")
+            memory.voidRequest(wallet.type.ref(TENANT, "alice"), unnamed.requestId, STORED)
+            store.put(unnamed).assert().isTrue()
+            val changes = Changes(store)
+
+            sendingRunner(changes).startPartition(0)
+            awaitUntil { status(unnamed.key).status == TimerStatus.PARKED && parkedUnnamed(unnamed) != null }
+
+            val (claim, parking) = changes.made
+            changes.made.map { it.next.status }.assert().containsExactly(TimerStatus.FIRING, TimerStatus.PARKED)
+            val claimed = claim.next
+            derived(claimed).assert().isTrue()
+            listOf(claim.loaded, parking.loaded, parking.next).forEach {
+                it.assert().isNotSameAs(claimed)
+                derived(it).assert().describedAs("$it").isFalse()
+            }
+        }
+
     private companion object {
+        /** Where a timer keeps its request id once it derived it. */
+        val REQUEST_ID: Field = Timer::class.java.getDeclaredField("requestId\$delegate").apply { isAccessible = true }
+
         const val SENT = "019a00d8-cc18-7c5e-9b3a-4f1d2e6a8c07"
         const val STORED = "019a00d8-ce80-7c5e-9b3a-4f1d2e6a8c07"
         const val OTHER = "019a00d8-d0e8-7c5e-9b3a-4f1d2e6a8c07"

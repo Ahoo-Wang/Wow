@@ -18,6 +18,7 @@ import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.aggregate.Scope
 import me.ahoo.wow.api.client.CommandRequest
+import me.ahoo.wow.api.decide.Misuse
 import me.ahoo.wow.api.schedule.CancelSchedule
 import me.ahoo.wow.api.schedule.Misfire
 import me.ahoo.wow.api.schedule.ScheduleRule
@@ -41,7 +42,8 @@ import kotlin.time.Duration.Companion.hours
 /**
  * The request ids a schedule's commands are sent with: a firing's names the schedule and the time it is due, never the
  * slot it was counted as, which a rebuild counts differently; and a saga's schedule requests name the stored position of
- * the event their handler was called for, which no retired event shifts.
+ * the event their handler was called for, which no retired event shifts. No two keys of a saga give one id: a key whose
+ * UTF-8 is another's is refused.
  */
 class ScheduledCommandIdentityTest {
     class FireCommand
@@ -230,7 +232,102 @@ class ScheduledCommandIdentityTest {
         }
     }
 
+    private fun streamOf(vararg events: Any) = StateEvent(
+        ref = ref,
+        version = 3,
+        commandId = "c-1",
+        requestId = "r-1",
+        commandType = "shop.box.Act",
+        commitTime = 0L,
+        events = events.toList(),
+        state = BoxState("b-1"),
+    )
+
+    /** A request to the box whose business key is [requestId]. */
+    private fun fire(requestId: String): CommandRequest<FireCommand> =
+        CommandRequest.builder(ref, FireCommand()).requestId(requestId).build()
+
+    /** An id is derived from UTF-8, which has `?` for an unpaired surrogate: two keys would send one request. */
+    @Test
+    fun `in one event's call, a business key with an unpaired surrogate is refused, and every other has its own id`() =
+        runTest {
+            val stream = streamOf(SecondEvent("a"))
+            val context = ExecutionSagaContext(execution, stream, IdGenerators.DEFAULT)
+            val taken = listOf("?", "\uD83D\uDE00", "\uD83D\uDE01")
+            eachEvent<BoxState, SecondEvent, SagaContext, Unit>(stream, SecondEvent::class.java, context) { _, ctx ->
+                taken.forEach { ctx.schedule("k", ScheduleRule.after(1.hours), fire(it)) }
+                UNPAIRED.forEach { (case, requestId) ->
+                    assertThrows<Misuse.Argument> { ctx.schedule("k", ScheduleRule.after(1.hours), fire(requestId)) }
+                        .message.assert().describedAs(case).isEqualTo(UNPAIRED_REQUEST_ID)
+                }
+            }
+
+            // What was refused is not sent, and no two of the others are one request.
+            context.commandsOf(emptyList()).map { it.requestId }.assert()
+                .hasSize(taken.size)
+                .doesNotHaveDuplicates()
+        }
+
+    @Test
+    fun `a returned or called command's business key with an unpaired surrogate is refused, and counts for nothing`() =
+        runTest {
+            val context = ExecutionSagaContext(execution, streamOf(SecondEvent("a")), IdGenerators.DEFAULT)
+            UNPAIRED.forEach { (case, requestId) ->
+                assertThrows<Misuse.Argument> { context.commandsOf(listOf(fire(requestId))) }
+                    .message.assert().describedAs(case).isEqualTo(UNPAIRED_REQUEST_ID)
+                assertThrows<Misuse.Argument> { context.call(fire(requestId)) }
+                    .message.assert().describedAs(case).isEqualTo(UNPAIRED_REQUEST_ID)
+                assertThrows<IllegalArgumentException> {
+                    ExecutionSagaContext.derivedId(execution, ref, FireCommand::class.java, requestId)
+                }.message.assert().describedAs(case).isEqualTo(UNPAIRED_REQUEST_ID)
+            }
+
+            // The only request of its type to the box so far, so it needs no key.
+            context.commandsOf(listOf(CommandRequest.to(ref, FireCommand()))).single().requestId.assert()
+                .isEqualTo(ExecutionSagaContext.derivedId(execution, ref, FireCommand::class.java))
+        }
+
+    @Test
+    fun `a saga sets and cancels no schedule whose key has an unpaired surrogate, and such a key has no id`() {
+        val context = ExecutionSagaContext(execution, streamOf(SecondEvent("a")), IdGenerators.DEFAULT)
+        UNPAIRED.forEach { (case, key) ->
+            assertThrows<Misuse.Argument> {
+                context.schedule(key, ScheduleRule.after(1.hours), CommandRequest.to(ref, FireCommand()))
+            }.message.assert().describedAs(case).startsWith(UNPAIRED_KEY)
+            assertThrows<Misuse.Argument> { context.cancelSchedule(key, ref) }
+                .message.assert().describedAs(case).isEqualTo(UNPAIRED_KEY)
+            listOf(SetSchedule::class.java, CancelSchedule::class.java).forEach { type ->
+                assertThrows<IllegalArgumentException> {
+                    ExecutionSagaContext.scheduleId(execution, ref, type, key, eventIndex = null)
+                }.message.assert().describedAs(case).isEqualTo(UNPAIRED_KEY)
+            }
+        }
+        context.commandsOf(emptyList()).assert().isEmpty()
+
+        val keys = listOf("?", "\uD83D\uDE00", "\uD83D\uDE01")
+        keys.forEach { context.cancelSchedule(it, ref) }
+        context.commandsOf(emptyList()).map { it.requestId }.assert()
+            .isEqualTo(
+                keys.map {
+                    ExecutionSagaContext.scheduleId(execution, ref, CancelSchedule::class.java, it, eventIndex = null)
+                },
+            )
+            .doesNotHaveDuplicates()
+    }
+
     private companion object {
+        /** Texts with no UTF-8 of their own; a refusal says so, and never shows the text. */
+        val UNPAIRED = mapOf(
+            "a high one alone" to "\uD800",
+            "a low one alone" to "\uDC00",
+            "the two reversed" to "\uDE00\uD83D",
+            "a high one before a letter" to "\uD83Dpay",
+            "a low one after a pair" to "\uD83D\uDE00\uDE00",
+        )
+        const val UNPAIRED_REQUEST_ID =
+            "A CommandRequest.requestId holds an unpaired UTF-16 surrogate, which is not valid UTF-8."
+        const val UNPAIRED_KEY = "A schedule's key holds an unpaired UTF-16 surrogate, which is not valid UTF-8."
+
         const val CREATED = 1_760_950_800_000L
         const val MINUTE = 60_000L
 

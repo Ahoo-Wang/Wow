@@ -279,7 +279,7 @@ class PeerOwnerIdTest {
         Unit = runBlocking {
         val (stock, _) = started()
         val unowned = Command("c-n", "r-c-n", BASKET.unassigned(TENANT), PutItem("apple"))
-        val lane = BASKET.ref(TENANT, "(none):r-c-n")
+        val lane = BASKET.ref(TENANT, "(none)/r-c-n")
         val hops = listOf(Hop.committed(STOCK))
         val waiting = stock.waits.register("w-n", hops, unowned.id)!!
         val wait = WaitContext(
@@ -305,7 +305,7 @@ class PeerOwnerIdTest {
         (ledger.parked(INTAKE, lane) != null).assert().isFalse()
 
         val sagaUnowned = Command("c-n-saga", "r-c-n-saga", BASKET.unassigned(TENANT), PutItem("apple"))
-        val sagaLane = BASKET.ref(TENANT, "(none):r-c-n-saga")
+        val sagaLane = BASKET.ref(TENANT, "(none)/r-c-n-saga")
         val replyTo = ReplyTo(SALES, "OrderSaga.onOrderPlaced", ORDER.ref(TENANT, "o-n"), 1, partition = 0)
         topics.send(
             COMMANDS,
@@ -356,7 +356,7 @@ class PeerOwnerIdTest {
             val unowned = topics.messages(COMMANDS).single { it.key != "$basket" }
             val wire = CommandMessages.commandOf(EnvelopeCodec.decode(unowned.value))
             wire.ref.assert().isEqualTo(BASKET.unassigned(TENANT))
-            unowned.key.assert().isEqualTo("${BASKET.ref(TENANT, "(none):${wire.requestId}")}")
+            unowned.key.assert().isEqualTo("${BASKET.ref(TENANT, "(none)/${wire.requestId}")}")
         }
 
     private fun basketManifest() = AggregateManifest(

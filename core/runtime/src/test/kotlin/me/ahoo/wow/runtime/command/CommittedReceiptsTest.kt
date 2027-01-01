@@ -314,7 +314,7 @@ class CommittedReceiptsTest {
         val creation = Command("new-1", "r-new-1", unassigned, Reserve(1))
         send(creation)
         // Its partition is its request's (review R2.1-2).
-        val lane = ITEM.ref(TENANT, "(none):r-new-1")
+        val lane = ITEM.ref(TENANT, "(none)/r-new-1")
         eventually { checkpoint(lane) == 1L }
         // The same request again (a saga that handled its commit again): the same id, decided once.
         send(creation)

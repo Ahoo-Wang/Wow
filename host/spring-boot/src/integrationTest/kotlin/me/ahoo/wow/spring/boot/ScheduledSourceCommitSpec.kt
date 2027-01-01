@@ -160,12 +160,16 @@ abstract class ScheduledSourceCommitSpec {
     private fun timer(name: String, target: AggregateRef, source: String, seatName: String = target.id): Timer =
         domain.timer(domain.plan.ref(SeatPlanDomain.TENANT, "plan-$name"), name, target, source, seatName)
 
+    /**
+     * Books [target]; from a [source], as a timer does, its request id the command's id too: forwarded to the seat's
+     * owner, it would lose its source otherwise.
+     */
     private suspend fun book(target: AggregateRef, requestId: String, source: String?): CommandResult =
         members.first().node.context(context).run {
             coordinator.execute(
                 models.first { it.type == domain.seat },
                 Command(
-                    "c-$requestId",
+                    if (source != null) requestId else "c-$requestId",
                     requestId,
                     target,
                     BookSeat(target.id),
@@ -211,12 +215,18 @@ abstract class ScheduledSourceCommitSpec {
 
     private suspend fun parked(target: AggregateRef): ParkedAggregate? = backends.ledger.parked(parkedSends, target)
 
+    /** The entry [timer] is parked by: its target's, or, when that names no seat, the one of its own request. */
+    private suspend fun parked(timer: Timer): ParkedAggregate? = parked(
+        timer.target.takeIf { it.isAssigned }
+            ?: timer.target.type.ref(timer.target.tenantId, "${AggregateRef.UNASSIGNED}/${timer.requestId}"),
+    )
+
     /** [timer] parked at its first attempt, its reason naming the commits [sent] and [stored]. */
     private suspend fun parkedAtOnce(timer: Timer, sent: String, stored: String) {
         timer.status.assert().isEqualTo(TimerStatus.PARKED)
         timer.attempts.assert().isEqualTo(1)
-        eventually { parked(timer.target) != null }
-        checkNotNull(parked(timer.target)).reason.assert().contains("'$sent'", "'$stored'")
+        eventually { parked(timer) != null }
+        checkNotNull(parked(timer)).reason.assert().contains("'$sent'", "'$stored'")
     }
 
     @Test
@@ -228,8 +238,24 @@ abstract class ScheduledSourceCommitSpec {
         val made = log.findByRequestId(domain.seat, SeatPlanDomain.TENANT, timer.requestId) as EventStreamRecord
         made.sourceAppendId.assert().isEqualTo(SENT)
         log.read(made.ref).toList().assert().hasSize(1)
-        parked(timer.target).assert().isNull()
+        parked(timer).assert().isNull()
     }
+
+    /** The control of the tests that find nothing parked for a timer that names no seat: here is where one parks. */
+    @Test
+    fun `a creation that names no seat and whose request another source committed parks by its own request`(): Unit =
+        runBlocking {
+            val timer = timer("held-unnamed", domain.seat.unassigned(SeatPlanDomain.TENANT), SENT, "held-unnamed")
+            val held = aimed(timer)
+            book(held, timer.requestId, STORED).status.assert().isEqualTo(CommandResult.Status.SUCCEEDED)
+
+            parkedAtOnce(fired(timer), SENT, STORED)
+
+            checkNotNull(parked(timer)).ref.assert().isEqualTo(seat("(none)/${timer.requestId}"))
+            parked(timer.target).assert().isNull()
+            log.read(held).toList().single().sourceAppendId.assert().isEqualTo(STORED)
+            members.sumOf { member -> member.decided.count { it == held.id } }.assert().isEqualTo(1)
+        }
 
     @Test
     fun `a creation that names no seat and whose request its own source voided is answered as before`(): Unit =
@@ -241,7 +267,7 @@ abstract class ScheduledSourceCommitSpec {
             fired(timer).answered(TimerOutcomes.REJECTED)
             firedAgain(timer).answered(TimerOutcomes.REJECTED)
 
-            parked(timer.target).assert().isNull()
+            parked(timer).assert().isNull()
             log.read(aimed).toList().assert().isEmpty()
         }
 
@@ -289,7 +315,7 @@ abstract class ScheduledSourceCommitSpec {
 
         fired(lost).answered(TimerOutcomes.REJECTED)
         firedAgain(lost).answered(TimerOutcomes.REJECTED)
-        parked(lost.target).assert().isNull()
+        parked(lost).assert().isNull()
         // No seat was made for it, whichever id an attempt was given.
         log.findByRequestId(domain.seat, SeatPlanDomain.TENANT, lost.requestId).assert()
             .isEqualTo(RequestLookup.Voided.of(SENT))

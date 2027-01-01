@@ -192,7 +192,7 @@ class ExecutionSagaContext @InternalWowApi constructor(
          * command type and what tells it from the execution's others ([DerivedRequests]), stable across every execution
          * of the same commit by the same subscription, whatever else the handler derives:
          * - [requestId], the business key the request gives ([CommandRequest.requestId]), or `null` for the only
-         *   command of its type to its target;
+         *   command of its type to its target; one that holds an unpaired UTF-16 surrogate is refused, as a saga's is;
          * - [eventIndex], for a command of a handler of each event, the 0-based stored position in the commit of the
          *   event its call was for (counting earlier retired events, from the log or a published stream; equal to
          *   [me.ahoo.wow.api.subscribe.StateTypedEvent.eventIndex] when none were retired); `null` for a handler of
@@ -208,6 +208,9 @@ class ExecutionSagaContext @InternalWowApi constructor(
             eventIndex: Int? = null,
         ): String {
             require(eventIndex == null || eventIndex >= 0) { "An event's index is never negative." }
+            require(requestId == null || !AggregateIds.hasLoneSurrogate(requestId)) {
+                DerivedRequests.UNPAIRED_REQUEST_ID
+            }
             val name = resolveDerivedName(target.type, commandType, CommandTypes.NONE)
             return derivedIdOf(execution, target, name, DerivedRequests.discriminatorOf(requestId, eventIndex))
         }
@@ -219,7 +222,8 @@ class ExecutionSagaContext @InternalWowApi constructor(
          * whatever order. [eventIndex] is as [derivedId]'s: the stored position of the event a handler of each event was
          * called for, whose occurrences are counted apart, or `null` for a handler of the whole stream, a receipt's or a
          * job's. It has no default, so no caller leaves it out unseen, and Java has no overload without [occurrence],
-         * whose last argument, meant as one, would be read as the other.
+         * whose last argument, meant as one, would be read as the other. A [key] that holds an unpaired UTF-16
+         * surrogate is refused, as a saga's is.
          */
         @JvmStatic
         fun scheduleId(
@@ -232,6 +236,7 @@ class ExecutionSagaContext @InternalWowApi constructor(
         ): String {
             require(occurrence >= 0) { "An occurrence is never negative." }
             require(eventIndex == null || eventIndex >= 0) { "An event's index is never negative." }
+            require(!AggregateIds.hasLoneSurrogate(key)) { DerivedRequests.UNPAIRED_KEY }
             val name = resolveDerivedName(ref.type, commandType, CommandTypes.NONE)
             return derivedIdOf(
                 execution,
@@ -275,7 +280,9 @@ class ExecutionSagaContext @InternalWowApi constructor(
  * `ids` ([drawn]): handling the same thing again draws other ids, so such a command would be another request to
  * another aggregate every time, which no redelivery leaves safe. One that does fails the handling unrecoverable
  * ([Misuse.Argument]), naming the two ways that are safe. An id drawn into a command's body is not checked:
- * its request id is the same, and its target answers it with the first commit.
+ * its request id is the same, and its target answers it with the first commit. A business key
+ * ([CommandRequest.requestId]) or a schedule's key that holds an unpaired UTF-16 surrogate fails the handling alike: it
+ * would share its request id with another key ([DerivedRequests]).
  */
 internal class SagaDerivation(
     private val executionId: ExecutionId,
@@ -369,6 +376,7 @@ internal class SagaDerivation(
 
     fun schedule(key: String, rule: ScheduleRule, request: CommandRequest<*>, event: Int? = null) {
         ScheduleSlots.problemOf(key, rule)?.let { throw Misuse.Argument("$it ${ScheduleSlots.FROM_INPUT}") }
+        request.requestId?.let { DerivedRequests.requireRequestId(it) }
         val command = request.command
         sends?.checkSchedules(executionId.subscription, command.javaClass)
         // The saga's own mistakes, unrecoverable (Misuse), as a decide function's schedule finds them (#6795).
@@ -402,6 +410,7 @@ internal class SagaDerivation(
             "which names the aggregate it created."
 
     fun cancel(key: String, target: AggregateRef, event: Int? = null) {
+        DerivedRequests.requireScheduleKey(key)
         val body = CancelSchedule(key)
         val derivedType = resolveDerivedName(target.type, body.javaClass, commandTypes)
         recorded += derive(target, body, derivedType, derived.nextScheduled(target, derivedType, key, event))

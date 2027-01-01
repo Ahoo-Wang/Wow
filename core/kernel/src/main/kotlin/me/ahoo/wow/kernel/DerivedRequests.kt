@@ -20,6 +20,7 @@ import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.api.client.CommandRequest
 import me.ahoo.wow.api.decide.Command
 import me.ahoo.wow.api.decide.Misuse
+import me.ahoo.wow.api.decide.requireUse
 import me.ahoo.wow.api.subscribe.ExecutionId
 import me.ahoo.wow.api.subscribe.SubscriptionContext
 import me.ahoo.wow.spi.id.DerivedIds
@@ -47,6 +48,9 @@ import java.util.concurrent.atomic.AtomicInteger
  * and itself. Two different lists of fields never give one text, whatever characters the fields hold (a `/` or `#` in
  * a tenant, an id or a business key, the id `unassigned`), so two different requests never share an id. An unassigned
  * id needs no marker of its own: no assigned id is [AggregateRef.UNASSIGNED], which the gateway refuses as one.
+ * An id is of the text's UTF-8, in which `?` stands for each unpaired UTF-16 surrogate, so a business key or a
+ * schedule's key that holds one, which would give the id of another key, is refused as the saga's mistake ([keyed],
+ * [scheduled]).
  */
 internal class DerivedRequests(private val handler: String) {
     /** How many schedule requests each schedule key, target and type took without a business key. */
@@ -60,7 +64,7 @@ internal class DerivedRequests(private val handler: String) {
      * [requestId] when it gives one ([keyed]), else [ONLY], both within its event ([inEvent]) for the call of a handler
      * of each event for the [event]-th event of the stream. A [Misuse.Argument] when it is not the only one to [ref] of
      * [commandType] (in that call) and it, or one before it, gives no business key: their ids would hang on the order
-     * the handler builds them in.
+     * the handler builds them in. So is a [requestId] that [keyed] refuses, and that request is not counted.
      */
     fun next(
         ref: AggregateRef,
@@ -69,6 +73,7 @@ internal class DerivedRequests(private val handler: String) {
         event: Int? = null,
         commandLabel: String = commandType,
     ): String {
+        val discriminator = discriminatorOf(requestId, event)
         val key = keyOf(ref, commandType).let { key -> event?.let { inEvent(it, key) } ?: key }
         val after = sent.compute(key) { _, before -> (before ?: Sent.NONE).and(keyed = requestId != null) }!!
         if (after.count > 1 && after.unkeyed) {
@@ -80,7 +85,7 @@ internal class DerivedRequests(private val handler: String) {
                     "it is about.",
             )
         }
-        return discriminatorOf(requestId, event)
+        return discriminator
     }
 
     /** How many requests went to one target and command type, and whether one of them gave no business key. */
@@ -98,7 +103,8 @@ internal class DerivedRequests(private val handler: String) {
      * occurrence among the requests of that key, type and target. Requests of two keys never take each other's id,
      * whatever order the handler makes them in. In the call of a handler of each event for the [event]-th event of the
      * stream, the occurrence is counted and the id told apart within that event ([inEvent]), as [next] does: null for a
-     * handler of the whole stream, a receipt's or a job's.
+     * handler of the whole stream, a receipt's or a job's. A [Misuse.Argument] when [scheduled] refuses [key], or
+     * [keyed] refuses [requestId].
      */
     fun nextScheduled(
         ref: AggregateRef,
@@ -121,6 +127,21 @@ internal class DerivedRequests(private val handler: String) {
         private const val EVENT = "event"
         private const val SCHEDULE = "schedule"
 
+        /** Why a business key is refused; it never quotes the key. */
+        const val UNPAIRED_REQUEST_ID: String =
+            "A CommandRequest.requestId holds an unpaired UTF-16 surrogate, which is not valid UTF-8."
+
+        /** Why a schedule's key is refused; it never quotes the key. */
+        const val UNPAIRED_KEY: String =
+            "A schedule's key holds an unpaired UTF-16 surrogate, which is not valid UTF-8."
+
+        /** Fails with a [Misuse.Argument] when the business key [requestId] holds an unpaired UTF-16 surrogate. */
+        fun requireRequestId(requestId: String) =
+            requireUse(!AggregateIds.hasLoneSurrogate(requestId)) { UNPAIRED_REQUEST_ID }
+
+        /** Fails with a [Misuse.Argument] when the schedule's [key] holds an unpaired UTF-16 surrogate. */
+        fun requireScheduleKey(key: String) = requireUse(!AggregateIds.hasLoneSurrogate(key)) { UNPAIRED_KEY }
+
         /** What a request asks: its target and its stable command type name. */
         fun keyOf(ref: AggregateRef, commandType: String): String =
             DerivedIds.encoded(ref.type.context, ref.type.name, ref.tenantId, ref.id, commandType)
@@ -137,15 +158,23 @@ internal class DerivedRequests(private val handler: String) {
         /** [text] within the [event] the call was for ([inEvent]); as it is for a handler of no one event. */
         private fun inCall(event: Int?, text: String): String = event?.let { inEvent(it, text) } ?: text
 
-        /** The discriminator of a request with the business key [requestId], never an occurrence's. */
-        fun keyed(requestId: String): String = DerivedIds.encoded(KEY, requestId)
+        /**
+         * The discriminator of a request with the business key [requestId], never an occurrence's; fails for one
+         * [requireRequestId] refuses.
+         */
+        fun keyed(requestId: String): String {
+            requireRequestId(requestId)
+            return DerivedIds.encoded(KEY, requestId)
+        }
 
         /**
          * The discriminator of a schedule request of the schedule [key], told from that key's others by [within], and by
-         * its [event] for the call of a handler of each event.
+         * its [event] for the call of a handler of each event; fails for a key [requireScheduleKey] refuses.
          */
-        fun scheduled(key: String, within: String, event: Int?): String =
-            inCall(event, DerivedIds.encoded(SCHEDULE, key, within))
+        fun scheduled(key: String, within: String, event: Int?): String {
+            requireScheduleKey(key)
+            return inCall(event, DerivedIds.encoded(SCHEDULE, key, within))
+        }
 
         /**
          * The discriminator [within] ([keyed] or [ONLY]) of a request derived by the call of a handler of each event for

@@ -138,7 +138,7 @@ class ClusterSourceConflictTest : ClusterTestCase() {
         val target = TestNode.ref(idsOwnedBy("node-2").first())
         cluster.log.voidRequest(target, REQUEST, STORED)
         val command = Command(
-            "c-1",
+            REQUEST,
             REQUEST,
             target,
             Deposit(),
@@ -180,6 +180,7 @@ class ClusterSourceConflictTest : ClusterTestCase() {
             val (heldId, freeId) = idsOwnedBy("node-2")
             suspend fun refuse(account: String): Settlement {
                 val unread = wire(SENT).copyWith(
+                    id = "wow:$account",
                     requestId = "wow:$account",
                     ref = TestNode.ref(account),
                     body = ClusterCodec.mapper.readTree("""{"since":"2.0"}"""),
@@ -259,7 +260,7 @@ class ClusterSourceConflictTest : ClusterTestCase() {
     /** A deposit as a timer sends one, naming [source]. */
     private fun wire(source: String?): CommandWire = CommandWire(
         type = "$CONTEXT.account.Deposit",
-        id = "c-1",
+        id = REQUEST,
         requestId = REQUEST,
         ref = TestNode.ref("acc-1"),
         body = ClusterCodec.mapper.readTree("""{"amount":1}"""),
@@ -307,7 +308,9 @@ class ClusterSourceConflictTest : ClusterTestCase() {
             "relayed" to { it.copyWith(relayed = true) },
             "a caller's, relayed" to { it.copyWith(caller = caller, relayed = true) },
             "a receipt awaited" to { it.copyWith(replyTo = ReplyTo("sales", "OrderSaga.onPlaced", it.ref, 1, 0)) },
-            "a request id any producer may give" to { it.copyWith(requestId = "r-1") },
+            "a request id any producer may give" to { it.copyWith(id = "r-1", requestId = "r-1") },
+            "an id that is not its request's" to { it.copyWith(id = "c-1") },
+            "an id the framework gives, not its request's" to { it.copyWith(id = "$REQUEST-1") },
             "no headers" to { it.copyWith(headers = emptyMap()) },
             "headers of no schedule" to { it.copyWith(headers = mapOf("app_id" to "web")) },
             "a schedule that says no due time" to { it.copyWith(headers = it.headers - ScheduleContext.DUE) },

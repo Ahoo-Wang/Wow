@@ -54,17 +54,20 @@ import org.junit.jupiter.api.Test
  * there, and a conflict parks the aggregate at its first attempt, marked as what no automatic retry settles.
  */
 class IntakeSourceConflictTest : CommandIntakeFixtures() {
-    /** A reservation as a timer sends one, or, with a [caller], what differs from it in that alone. */
+    /**
+     * A reservation as a timer sends one, `wow:` and [name] both its id and its request id, or, with a [caller], what
+     * differs from it in that alone.
+     */
     private fun wire(
-        id: String,
+        name: String,
         ref: AggregateRef,
         caller: Caller? = null,
         quantity: Int = 1,
     ): CommandWire = ClusterCodec.wire(
         "stock.item.Reserve",
         Command(
-            id,
-            "wow:$id",
+            "wow:$name",
+            "wow:$name",
             ref,
             Reserve(quantity),
             headers = ScheduleContext("sales.order/$TENANT/o-1#reserve@1", "reserve", 1, 0).headers(),
@@ -98,6 +101,43 @@ class IntakeSourceConflictTest : CommandIntakeFixtures() {
             }
             stock.decided.assert().containsExactly(free.id)
             backends.log.read(free.ref).toList().single().sourceAppendId.assert().isEqualTo(SENT)
+        }
+
+    /**
+     * The lane of a creation that names no aggregate has a `/` in its id, which no aggregate's id has: an item's may be
+     * as near to it as `(none):` and the same request id, and is neither held behind the creation nor skipped with it.
+     */
+    @Test
+    fun `a timer's creation that names no item parks apart from an item named like its lane, which goes on`(): Unit =
+        runBlocking {
+            val node = stockNode().also { it.start() }
+            val backends = stockBackends.backends(STOCK)
+            val unnamed = timer("unnamed", due = System.currentTimeMillis()).copyWith(target = ITEM.unassigned(TENANT))
+            val lane = ITEM.ref(TENANT, "(none)/${unnamed.requestId}")
+            val namesake = ITEM.ref(TENANT, "(none):${unnamed.requestId}")
+            backends.log.voidRequest(ITEM.ref(TENANT, "i-elsewhere"), unnamed.requestId, STORED)
+
+            ContextTimerFirer(emptyList(), coordinator, admissionOf(), sender).fire(unnamed)
+                .assert().isEqualTo(TimerOutcomes.SENT)
+            eventually { backends.ledger.parked(INTAKE, lane) != null }
+            val parked = checkNotNull(backends.ledger.parked(INTAKE, lane))
+            parked.reason.assert().contains("'$SENT'", "'$STORED'")
+            // Read past its offset: whatever comes to its lane from now on waits behind it.
+            eventually { checkpoint(node, lane) >= 1L }
+
+            val first = wire("c-first", namesake).also { sender.send(it) }
+            eventually { backends.log.read(namesake).toList().size == 1 }
+            backends.ledger.parked(INTAKE, namesake).assert().isNull()
+            checkNotNull(backends.ledger.parked(INTAKE, lane)).parkingId.assert().isEqualTo(parked.parkingId)
+
+            node.context(STOCK).intake!!.skip(CommandIntake.NAME, lane).assert().isTrue()
+            backends.ledger.parked(INTAKE, lane).assert().isNull()
+
+            val later = wire("c-later", namesake).also { sender.send(it) }
+            eventually { backends.log.read(namesake).toList().size == 2 }
+            backends.log.read(namesake).toList().map { it.requestId }.assert()
+                .containsExactly(first.requestId, later.requestId)
+            stock.decided.assert().containsExactly(first.id, later.id)
         }
 
     private val log = InMemoryEventLog()
@@ -167,13 +207,16 @@ class IntakeSourceConflictTest : CommandIntakeFixtures() {
             val ordinary = mapOf<String, (CommandWire) -> CommandWire>(
                 "no schedule" to { it.copyWith(headers = emptyMap()) },
                 "a schedule that names no slot" to { it.copyWith(headers = it.headers - ScheduleContext.SLOT) },
-                "a request id any producer may give" to { it.copyWith(requestId = "r-${it.id}") },
+                "a request id any producer may give" to { it.copyWith(id = "r-${it.id}", requestId = "r-${it.id}") },
+                "an id that is not its request's" to { it.copyWith(id = "c-${it.id}") },
                 "a receipt awaited" to {
                     it.copyWith(replyTo = ReplyTo(SALES, "OrderSaga.onOrderPlaced", ORDER.ref(TENANT, "o-1"), 1, 0))
                 },
             )
+            val firsts = ArrayList<String>()
             ordinary.entries.forEachIndexed { index, (case, written) ->
                 val sent = written(wire("c-plain-$index", ITEM.ref(TENANT, "i-plain-$index")))
+                firsts += sent.id
                 sent.sourceAppendId.assert().describedAs(case).isEqualTo(SENT)
 
                 intake.execute(sent, null)
@@ -189,7 +232,7 @@ class IntakeSourceConflictTest : CommandIntakeFixtures() {
                 log.findByRequestId(ITEM, TENANT, unread.requestId).assert().describedAs(case)
                     .isEqualTo(RequestLookup.Voided.of(null))
             }
-            stock.decided.assert().containsExactlyElementsOf(ordinary.keys.indices.map { "c-plain-$it" })
+            stock.decided.assert().containsExactlyElementsOf(firsts)
         }
 
     @Test
@@ -197,7 +240,7 @@ class IntakeSourceConflictTest : CommandIntakeFixtures() {
         Unit = runBlocking {
         val sent = wire("c-1", ITEM.ref(TENANT, "i-1"))
         repeat(2) { intake.execute(sent, null) }
-        stock.decided.assert().containsExactly("c-1")
+        stock.decided.assert().containsExactly(sent.id)
 
         // Its body no release reads any more: refused in its aggregate's lane, where the two sources are compared.
         val unread = { source: String? ->

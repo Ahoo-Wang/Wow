@@ -577,7 +577,15 @@ class TimerRunner(
         } else {
             ruleReading.parking(timer, unreadable, attempts)
         }
-        operatorActions.park(part, timer.copyWith(expireFrom = keptExpiry), attempts, reason, now)
+        // The claimed timer's own request id, which its send derived: a copy would derive it again.
+        operatorActions.park(
+            part,
+            timer.copyWith(expireFrom = keptExpiry),
+            attempts,
+            reason,
+            now,
+            requestId = timer.requestId,
+        )
     }
 
     /** A change waiting for the next [flush], of a timer of [part]. */
