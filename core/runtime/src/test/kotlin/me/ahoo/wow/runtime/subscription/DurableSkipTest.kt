@@ -879,7 +879,7 @@ class DurableSkipTest {
             val ops = ParkedOps.of(listOf(runtime))
             val listed = ParkedSubscription(groupOf(), NAME)
             ops.count(listed, 10).assert().isEqualTo(1)
-            ops.skip(id, x, parking.failedAt).assert().isEqualTo(ParkedOps.Outcome.RESOLVED)
+            ops.skip(id, x, parking.parkingId).assert().isEqualTo(ParkedOps.Outcome.RESOLVED)
             val range = checkNotNull(checkNotNull(row(feed)).skipped)
 
             inner.list(id).assert().isEmpty()
@@ -887,7 +887,7 @@ class DurableSkipTest {
             ops.get(id, x).assert().isNull()
             ops.list(id).entries.assert().isEmpty()
             ops.count(listed, 10).assert().isEqualTo(0)
-            ops.skip(id, x, parking.failedAt).assert().isEqualTo(ParkedOps.Outcome.NOT_PARKED)
+            ops.skip(id, x, parking.parkingId).assert().isEqualTo(ParkedOps.Outcome.NOT_PARKED)
             ops.retry(id, x).assert().isEqualTo(ParkedOps.Outcome.NOT_PARKED)
 
             // Read past already, but not stored: a restart would read it again.
@@ -917,7 +917,7 @@ class DurableSkipTest {
             eventually { second.positions().single().inFlight == 1 }
             val parking = checkNotNull(parked(feed))
             second.skip(NAME, feed.ref("x")).assert().isFalse()
-            ParkedOps.of(listOf(second)).skip(idOf(feed), feed.ref("x"), parking.failedAt).assert()
+            ParkedOps.of(listOf(second)).skip(idOf(feed), feed.ref("x"), parking.parkingId).assert()
                 .isEqualTo(ParkedOps.Outcome.REQUESTED)
             afterScans()
             checkNotNull(parked(feed)).let {

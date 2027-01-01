@@ -188,7 +188,7 @@ class LostLedgerAnswerTest {
     }
 
     private suspend fun SubscriptionRuntime.operatorSkips(parking: ParkedAggregate): ParkedOps.Outcome =
-        ParkedOps.of(listOf(this)).skip(ID, X, parking.failedAt)
+        ParkedOps.of(listOf(this)).skip(ID, X, parking.parkingId)
 
     /** The operator's skip of [parking], which the ledger applies: the operator is told it failed. */
     private suspend fun SubscriptionRuntime.skipLosesItsAnswer(parking: ParkedAggregate) {

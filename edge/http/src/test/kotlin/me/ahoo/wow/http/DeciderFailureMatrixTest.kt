@@ -723,7 +723,7 @@ class DeciderFailureMatrixTest {
 
         authorizerDown.set(false)
         val parked = checkNotNull(ledger.parked(intakeSub, target))
-        stockNode.parked.retry(intakeSub, target, parked.failedAt)
+        stockNode.parked.retry(intakeSub, target, parked.parkingId)
         eventually { stockNode.context(stockContext).log.read(target).toList().isNotEmpty() }
         decided.assert().containsExactly(accepted.commandId)
     }

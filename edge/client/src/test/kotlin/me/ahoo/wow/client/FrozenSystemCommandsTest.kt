@@ -150,7 +150,7 @@ class FrozenSystemCommandsTest {
         const val OMITTED = "omitted"
 
         const val SUBSCRIPTION = "CartSaga.onOrderCreated"
-        const val FAILED_AT = 1_700_000_000_000L
+        const val PARKING_ID = "018bcfe5-6800-7000-8000-000000000001"
         val PARKED = AggregateType("shop", "cart").ref("t1", "cart-1")
         val RULE = JobRule.of("0 0 2 * * *", "Asia/Shanghai", Misfire.CATCH_UP)
 
@@ -185,18 +185,14 @@ class FrozenSystemCommandsTest {
                 ScheduleJobs.DISABLE_JOB to mapOf(BODY to DisableJob()),
                 ScheduleJobs.TICK_JOB to mapOf(BODY to TickJob()),
                 SnapshotRebuilds.REBUILD_SNAPSHOT to mapOf(BODY to RebuildSnapshot.of(listOf("cart-1", "cart-2"))),
-                Ledger.RETRY_PARKED to mapOf(
-                    GIVEN to RetryParked.of(SUBSCRIPTION, PARKED, FAILED_AT),
-                    OMITTED to RetryParked.of(SUBSCRIPTION, PARKED),
-                ),
-                Ledger.SKIP_PARKED to mapOf(BODY to SkipParked.of(SUBSCRIPTION, PARKED, FAILED_AT)),
+                Ledger.RETRY_PARKED to mapOf(BODY to RetryParked.of(SUBSCRIPTION, PARKED, PARKING_ID)),
+                Ledger.SKIP_PARKED to mapOf(BODY to SkipParked.of(SUBSCRIPTION, PARKED, PARKING_ID)),
                 Ledger.MARK_PARKED_RECOVERABLE to mapOf(
-                    GIVEN to MarkParkedRecoverable.of(SUBSCRIPTION, PARKED, Recoverable.UNRECOVERABLE, FAILED_AT),
-                    OMITTED to MarkParkedRecoverable.of(SUBSCRIPTION, PARKED, Recoverable.RECOVERABLE),
+                    BODY to MarkParkedRecoverable.of(SUBSCRIPTION, PARKED, PARKING_ID, Recoverable.UNRECOVERABLE),
                 ),
                 Ledger.APPLY_PARKED_RETRY_SPEC to mapOf(
-                    GIVEN to ApplyParkedRetrySpec.of(SUBSCRIPTION, PARKED, 5, "3m", "2m", FAILED_AT),
-                    OMITTED to ApplyParkedRetrySpec.of(SUBSCRIPTION, PARKED),
+                    GIVEN to ApplyParkedRetrySpec.of(SUBSCRIPTION, PARKED, PARKING_ID, 5, "3m", "2m"),
+                    OMITTED to ApplyParkedRetrySpec.of(SUBSCRIPTION, PARKED, PARKING_ID),
                 ),
             ),
         )

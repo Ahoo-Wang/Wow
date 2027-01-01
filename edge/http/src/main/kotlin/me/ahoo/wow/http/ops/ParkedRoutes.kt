@@ -73,7 +73,7 @@ import kotlin.time.Duration
  *   write it, on the aggregate `{context}.{aggregate}`;
  * - `POST /wow/ops/parked/retry` and `POST /wow/ops/parked/skip`: Retry and Skip, 200 when this node ran it (the entry
  *   resolved or still parked), 202 when it was left for the owner of the entry's partition. The body's
- *   `failedAt` (epoch ms) names the parking the operator saw (the entry's `failedAt`): an entry parked at another time
+ *   `parkingId`, never blank, names the parking the operator saw (the entry's `parkingId`): an entry that holds another
  *   since, resolved and parked again, is refused as 409 `wow.ledger.stale`, as the ops context's `RetryParked` and
  *   `SkipParked` are. A skip requires it (400 without), since it discards what was parked; a retry may leave it out
  *   and acts on the current parking, since it only handles the parked streams again;
@@ -82,7 +82,7 @@ import kotlin.time.Duration
  *   written as the ops context's `ApplyRetrySpec` and the configuration write one, `500ms`, `1h 30m` or `PT3M`; a
  *   member left out keeps the value the entry is retried by now): 9.x's `MarkRecoverable` and `ApplyRetrySpec`,
  *   answering 200 with the entry as they left it, or with its `subscription` and `aggregate` alone to a caller that may
- *   not read it (4 below). Their body's `failedAt`, which the console always sends, names the parking as a retry's
+ *   not read it (4 below). Their body's `parkingId`, which the console always sends, names the parking as a retry's
  *   does, checked in the ledger's own write (409 `wow.ledger.stale` for another); left out, they act on whichever
  *   parking is there.
  *
@@ -105,8 +105,8 @@ import kotlin.time.Duration
  *    action: by its owner, its space and its access policy. An aggregate the caller may not read is a 404; one it may
  *    read but not change is a 403 `wow.auth.forbidden`. An action answers what the entry holds only to a caller that
  *    may read it too, as a listing and `entry` decide it, by this rule and by 5: to any other, a retry and a skip leave
- *    `entry` out, a mark and a spec answer what the request named alone, and a stale one does not tell when the entry
- *    was parked. That is decided before the action changes anything. A host gives the node's
+ *    `entry` out, a mark and a spec answer what the request named alone, and a stale one does not tell which parking the
+ *    entry holds. That is decided before the action changes anything. A host gives the node's
  *    ([OpsAggregateAccess.of]); the default checks the tenant alone.
  * 5. [authorizer] authorizes it: the four actions as the system commands [OpsCommands] names on the parked aggregate (a
  *    [CommandAction] without creation, in the caller's scope), so a CoSec policy guards them as it guards a command,
@@ -261,7 +261,7 @@ private const val CONTEXT = "context"
 private const val AGGREGATE = "aggregate"
 private const val TENANT = OperatorRequests.TENANT
 private const val ID = "id"
-private const val FAILED_AT = "failedAt"
+private const val PARKING_ID = "parkingId"
 
 /** The entry an operator's request names, once it may do what it asks: [shown] when its caller may read it too. */
 private class Target(val subscription: SubscriptionId, val ref: AggregateRef, val shown: Boolean)
@@ -303,15 +303,15 @@ private class ParkedHandler(
             authorizer.authorize(caller, actionOf(caller, OpsPaths.READ, ref)) is Authorization.Allowed
 
     suspend fun retry(request: ServerRequest): ServerResponse =
-        act(request, OpsCommands.RETRY) { subscription, ref, failedAt -> ops.retry(subscription, ref, failedAt) }
+        act(request, OpsCommands.RETRY) { subscription, ref, parkingId -> ops.retry(subscription, ref, parkingId) }
 
     suspend fun skip(request: ServerRequest): ServerResponse =
-        act(request, OpsCommands.SKIP) { subscription, ref, failedAt ->
+        act(request, OpsCommands.SKIP) { subscription, ref, parkingId ->
             ops.skip(
                 subscription,
                 ref,
-                failedAt ?: throw badRequest(
-                    "A skip names the parking it discards: the body's $FAILED_AT, the entry's failedAt."
+                parkingId ?: throw badRequest(
+                    "A skip names the parking it discards: the body's $PARKING_ID, the entry's parkingId."
                 ),
             )
         }
@@ -319,17 +319,17 @@ private class ParkedHandler(
     private suspend fun act(
         request: ServerRequest,
         command: String,
-        action: suspend (SubscriptionId, AggregateRef, Long?) -> ParkedOps.Outcome,
+        action: suspend (SubscriptionId, AggregateRef, String?) -> ParkedOps.Outcome,
     ): ServerResponse {
         val (caller, body) = requests.read(request, ACT_MEMBERS)
         val target = authorized(caller, body, command)
-        val failedAt = failedAtOf(body)
-        val outcome = action(target.subscription, target.ref, failedAt)
+        val parkingId = parkingIdOf(body)
+        val outcome = action(target.subscription, target.ref, parkingId)
         if (outcome == ParkedOps.Outcome.NOT_PARKED) {
             throw notParked(target.subscription, target.ref)
         }
         if (outcome == ParkedOps.Outcome.STALE) {
-            throw stale(target, failedAt)
+            throw stale(target, parkingId)
         }
         val status = if (outcome == ParkedOps.Outcome.REQUESTED) HttpStatus.ACCEPTED else HttpStatus.OK
         val answer = buildMap {
@@ -344,9 +344,9 @@ private class ParkedHandler(
     suspend fun markRecoverable(request: ServerRequest): ServerResponse {
         val (caller, body) = requests.read(request, MARK_MEMBERS)
         val target = authorized(caller, body, OpsCommands.MARK_RECOVERABLE)
-        val failedAt = failedAtOf(body)
-        val view = ops.markRecoverable(target.subscription, target.ref, recoverableOf(body), failedAt)
-            ?: throw missed(target, failedAt)
+        val parkingId = parkingIdOf(body)
+        val view = ops.markRecoverable(target.subscription, target.ref, recoverableOf(body), parkingId)
+            ?: throw missed(target, parkingId)
         return ok(entryOf(target, view))
     }
 
@@ -354,22 +354,23 @@ private class ParkedHandler(
     private fun entryOf(target: Target, view: ParkedView): Map<String, Any?> =
         if (target.shown) viewOf(view) else namedOf(target.subscription, target.ref)
 
-    /** Why a change of [target]'s entry naming the parking at [failedAt] changed nothing: stale, or not parked. */
-    private suspend fun missed(target: Target, failedAt: Long?): ProblemException =
-        if (ops.missed(target.subscription, target.ref, failedAt) == ParkedOps.Outcome.STALE) {
-            stale(target, failedAt)
+    /** Why a change of [target]'s entry naming the parking [parkingId] changed nothing: stale, or not parked. */
+    private suspend fun missed(target: Target, parkingId: String?): ProblemException =
+        if (ops.missed(target.subscription, target.ref, parkingId) == ParkedOps.Outcome.STALE) {
+            stale(target, parkingId)
         } else {
             notParked(target.subscription, target.ref)
         }
 
-    private suspend fun stale(target: Target, failedAt: Long?): ProblemException {
+    /** The refusal of an action naming [parkingId]: which parking the entry holds is told a caller that may read it. */
+    private suspend fun stale(target: Target, parkingId: String?): ProblemException {
         val entry = "The entry of ${target.subscription} on ${target.ref}"
-        val detail = if (target.shown) {
-            val held = ops.get(target.subscription, target.ref)?.entry?.failedAt
-            "$entry was parked at $held, not at $failedAt: it was resolved and parked again since; read it again " +
+        val held = if (target.shown) ops.get(target.subscription, target.ref)?.entry?.parkingId else null
+        val detail = if (held != null) {
+            "$entry holds the parking $held, not $parkingId: it was resolved and parked again since; read it again " +
                 "before acting on it."
         } else {
-            "$entry was not parked at $failedAt: it was resolved and parked again since."
+            "$entry does not hold the parking $parkingId: it was resolved since."
         }
         return ProblemException(statuses.problemOf(FrameworkCodes.LEDGER_STALE, detail))
     }
@@ -384,11 +385,11 @@ private class ParkedHandler(
     suspend fun applyRetrySpec(request: ServerRequest): ServerResponse {
         val (caller, body) = requests.read(request, SPEC_MEMBERS)
         val target = authorized(caller, body, OpsCommands.APPLY_RETRY_SPEC)
+        val parkingId = parkingIdOf(body)
         val current = ops.get(target.subscription, target.ref)?.spec
             ?: throw notParked(target.subscription, target.ref)
-        val failedAt = failedAtOf(body)
-        val view = ops.applyRetrySpec(target.subscription, target.ref, specOf(body, current), failedAt)
-            ?: throw missed(target, failedAt)
+        val view = ops.applyRetrySpec(target.subscription, target.ref, specOf(body, current), parkingId)
+            ?: throw missed(target, parkingId)
         return ok(entryOf(target, view))
     }
 
@@ -475,13 +476,16 @@ private class ParkedHandler(
                 "$name is missing.",
         )
 
-    /** The parking an action names: the body's `failedAt`, epoch milliseconds; null when it names none. */
-    private fun failedAtOf(body: JsonNode): Long? {
-        val failedAt = body.get(FAILED_AT)?.takeUnless { it.isNull } ?: return null
-        if (!failedAt.isIntegralNumber || !failedAt.canConvertToLong()) {
-            throw badRequest("$FAILED_AT is the entry's failedAt, a number of epoch milliseconds: '$failedAt'.")
+    /**
+     * The parking an action names: the body's `parkingId`, a string that is not blank. Leaving it out is the only way to
+     * name none, which answers null: a JSON null is refused, as any other value that is no such string.
+     */
+    private fun parkingIdOf(body: JsonNode): String? {
+        val node = body.get(PARKING_ID) ?: return null
+        if (!node.isString || node.asString().isBlank()) {
+            throw badRequest("$PARKING_ID is the entry's parkingId, a string, never blank; leave it out to name none.")
         }
-        return failedAt.asLong()
+        return node.asString()
     }
 
     /** [node] as a duration, written as the ops context's `ApplyRetrySpec` and the configuration write one. */
@@ -515,7 +519,7 @@ private class ParkedHandler(
 
         val LIST_MEMBERS = setOf(OpsPaths.SUBSCRIPTION, OpsPaths.AFTER, OpsPaths.LIMIT)
         val ENTRY_MEMBERS = setOf(SUBSCRIPTION, CONTEXT, AGGREGATE, TENANT, ID)
-        val ACT_MEMBERS = ENTRY_MEMBERS + FAILED_AT
+        val ACT_MEMBERS = ENTRY_MEMBERS + PARKING_ID
         val MARK_MEMBERS = ACT_MEMBERS + RECOVERABLE
         val SPEC_MEMBERS = ACT_MEMBERS + MAX_RETRIES + INITIAL_BACKOFF + CLAIM_TTL
     }
@@ -537,6 +541,7 @@ internal fun viewOf(view: ParkedView): Map<String, Any?> {
     val entry = view.entry
     return linkedMapOf<String, Any?>("subscription" to view.id.key).apply { putGroup(view.group) } + linkedMapOf(
         "aggregate" to aggregateOf(entry.ref),
+        "parkingId" to entry.parkingId,
         "fromVersion" to entry.fromVersion,
         "fromPosition" to entry.fromPosition,
         "reason" to entry.reason,

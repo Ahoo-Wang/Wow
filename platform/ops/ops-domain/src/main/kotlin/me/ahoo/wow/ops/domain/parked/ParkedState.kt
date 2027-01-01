@@ -14,6 +14,7 @@
 package me.ahoo.wow.ops.domain.parked
 
 import me.ahoo.wow.api.query.annotation.QueryTemporal
+import me.ahoo.wow.api.read.EventStream
 import me.ahoo.wow.ops.api.parked.ActionRefused
 import me.ahoo.wow.ops.api.parked.ApplyRetrySpecRequested
 import me.ahoo.wow.ops.api.parked.EntryAggregate
@@ -46,7 +47,16 @@ class ParkedState {
         private set
     var aggregate: EntryAggregate = EntryAggregate("", "", "", "")
         private set
-    var parkingId: String? = null
+
+    /** Which parking of the aggregate the entry holds, or held last once resolved; empty before the first record. */
+    var parkingId: String = ""
+        private set
+
+    /**
+     * The parkings resolved last, at most [MAX_RESOLVED_IDS], the latest at the end: a record of one of them was sent
+     * before its resolution and arrives late.
+     */
+    var resolvedParkingIds: List<String> = emptyList()
         private set
     var fromVersion: Int = 0
         private set
@@ -108,6 +118,13 @@ class ParkedState {
     var requested: String? = null
         private set
 
+    /**
+     * The version of the commit that recorded the last request, answered or not; null before the first. A refusal names
+     * the request it refuses by it: one of an earlier request arrived late, and says nothing of this one.
+     */
+    var requestVersion: Int? = null
+        private set
+
     /** The ledger's system command the owning service refused (`wow.ledger.RetryParked`, ...), or null. */
     var refusedAction: String? = null
         private set
@@ -139,8 +156,8 @@ class ParkedState {
     /** The fields of [record] this state keeps, in the order [holds] compares them; it never builds an entry. */
     private fun heldFields(record: ParkedEntry): List<Any?> = with(record) {
         listOf(
-            service, context, subscription, aggregate, parkingId.takeIf { it.isNotEmpty() }, fromVersion, fromPosition,
-            skipOnly, reason, failedAt, retries, lastRetryAt, retrySpec, recoverable, request, status, nextRetryAt,
+            service, context, subscription, aggregate, parkingId, fromVersion, fromPosition, skipOnly, reason, failedAt,
+            retries, lastRetryAt, retrySpec, recoverable, request, status, nextRetryAt,
         )
     }
 
@@ -150,7 +167,7 @@ class ParkedState {
         context = entry.context
         subscription = entry.subscription
         aggregate = entry.aggregate
-        parkingId = entry.parkingId.takeIf { it.isNotEmpty() }
+        parkingId = entry.parkingId
         fromVersion = entry.fromVersion
         fromPosition = entry.fromPosition
         skipOnly = entry.skipOnly
@@ -170,10 +187,10 @@ class ParkedState {
         requested = null
     }
 
-    /** Resolved; [parkingId] and [failedAt] record the latest resolved parking, bounding late records. */
+    /** Resolved; [resolvedParkingIds] keeps its parking, so a late record of it changes nothing. */
     fun onSourcing(event: ParkedResolved) {
-        event.failedAt?.let { failedAt = maxOf(failedAt, it) }
-        event.parkingId?.takeIf { it.isNotEmpty() }?.let { parkingId = it }
+        parkingId = event.parkingId
+        resolvedParkingIds = (resolvedParkingIds - event.parkingId + event.parkingId).takeLast(MAX_RESOLVED_IDS)
         status = ParkedStatus.RESOLVED
         outcome = event.outcome
         resolvedAt = event.resolvedAt
@@ -183,29 +200,34 @@ class ParkedState {
         refused(null)
     }
 
+    /** Shown when it refuses the last request; that of an earlier one, come late, leaves the later request as it is. */
     fun onSourcing(event: ActionRefused) {
+        if (event.requestVersion != requestVersion) {
+            return
+        }
         requested = null
         refused(event)
     }
 
-    fun onSourcing(@Suppress("UNUSED_PARAMETER") event: RetryRequested) {
-        requested(RETRY)
+    fun onSourcing(@Suppress("UNUSED_PARAMETER") event: RetryRequested, commit: EventStream) {
+        requested(RETRY, commit)
     }
 
-    fun onSourcing(@Suppress("UNUSED_PARAMETER") event: SkipRequested) {
-        requested(SKIP)
+    fun onSourcing(@Suppress("UNUSED_PARAMETER") event: SkipRequested, commit: EventStream) {
+        requested(SKIP, commit)
     }
 
-    fun onSourcing(@Suppress("UNUSED_PARAMETER") event: MarkRecoverableRequested) {
-        requested(MARK_RECOVERABLE)
+    fun onSourcing(@Suppress("UNUSED_PARAMETER") event: MarkRecoverableRequested, commit: EventStream) {
+        requested(MARK_RECOVERABLE, commit)
     }
 
-    fun onSourcing(@Suppress("UNUSED_PARAMETER") event: ApplyRetrySpecRequested) {
-        requested(APPLY_RETRY_SPEC)
+    fun onSourcing(@Suppress("UNUSED_PARAMETER") event: ApplyRetrySpecRequested, commit: EventStream) {
+        requested(APPLY_RETRY_SPEC, commit)
     }
 
-    private fun requested(action: String) {
+    private fun requested(action: String, commit: EventStream) {
         requested = action
+        requestVersion = commit.version
         refused(null)
     }
 
@@ -221,6 +243,9 @@ class ParkedState {
 
         /** The [errorType] of an entry that is [skipOnly]. */
         const val SKIP_ONLY: String = "skip-only"
+
+        /** How many resolved parkings [resolvedParkingIds] keeps. */
+        const val MAX_RESOLVED_IDS: Int = 16
 
         const val RETRY: String = "retry"
         const val SKIP: String = "skip"

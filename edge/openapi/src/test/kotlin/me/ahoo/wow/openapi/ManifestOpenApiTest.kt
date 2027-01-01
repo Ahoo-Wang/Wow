@@ -219,6 +219,89 @@ class ManifestOpenApiTest {
         OpenApiChecks.validate(wrapped, "__parked_list__", """{"limit":1001}""").assert().isNotEmpty()
     }
 
+    @Test
+    fun `an action on a parked entry should name its parking by parkingId, required to skip and never blank`() {
+        val withOps = ManifestOpenApi.write(MANIFEST, OpenApiOptions.of(ops = true))
+        val entry = """"subscription":"shop.S.on","context":"shop","aggregate":"cart","tenantId":"t","id":"c-1""""
+        val actions = mapOf(
+            "retry" to "",
+            "skip" to "",
+            "mark-recoverable" to ""","recoverable":"unrecoverable"""",
+            "apply-retry-spec" to ""","maxRetries":1""",
+        )
+        actions.forEach { (action, members) ->
+            val schema = requestSchemaOf(withOps, "/wow/ops/parked/$action")
+            fun problemsOf(more: String) = problemsOf(withOps, schema, "{$entry$members$more}")
+            problemsOf(""","parkingId":"park-1"""").assert().describedAs(action).isEmpty()
+            problemsOf("").isEmpty().assert().describedAs("$action without a parking").isEqualTo(action != "skip")
+            problemsOf(""","parkingId":""""").assert().describedAs(action).isNotEmpty()
+            problemsOf(""","parkingId":"  """").assert().describedAs(action).isNotEmpty()
+            problemsOf(""","parkingId":1""").assert().describedAs(action).isNotEmpty()
+            // The time a parking was named by before is no member of a body any more.
+            problemsOf(""","parkingId":"park-1","failedAt":1""").assert().describedAs(action).isNotEmpty()
+        }
+    }
+
+    @Test
+    fun `a parked entry's response should hold its parkingId, but where its caller may not read it`() {
+        val withOps = ManifestOpenApi.write(MANIFEST, OpenApiOptions.of(ops = true))
+        val named = """"subscription":"shop.S.on","aggregate":""" +
+            """{"context":"shop","name":"cart","tenantId":"t","id":"c-1"}"""
+        val unnamed = """{$named,"service":"shop-service","group":"shop","fromVersion":1,"fromPosition":null,""" +
+            """"reason":"down","failedAt":1,"retries":0,"lastRetryAt":null,"retrySpec":""" +
+            """{"maxRetries":3,"initialBackoff":"PT1M","claimTtl":"PT2M","applied":false},"recoverable":"unknown",""" +
+            """"request":null,"status":"scheduled","nextRetryAt":2}"""
+        val entry = unnamed.dropLast(1) + ""","parkingId":"park-1"}"""
+        mapOf<String, (String) -> String>(
+            "list" to { """{"entries":[$it],"next":null}""" },
+            "entry" to { it },
+            "retry" to { """{"outcome":"parked","entry":$it}""" },
+            "skip" to { """{"outcome":"requested","entry":$it}""" },
+        ).forEach { (route, answerOf) ->
+            val schema = responseSchemaOf(withOps, "/wow/ops/parked/$route")
+            problemsOf(withOps, schema, answerOf(entry)).assert().describedAs(route).isEmpty()
+            problemsOf(withOps, schema, answerOf(unnamed)).assert().describedAs(route).isNotEmpty()
+        }
+        listOf("retry", "skip").forEach { route ->
+            val schema = responseSchemaOf(withOps, "/wow/ops/parked/$route")
+            problemsOf(withOps, schema, """{"outcome":"resolved"}""").assert().describedAs(route).isEmpty()
+        }
+        // A caller that may change the entry and not read it is answered what it named alone.
+        listOf("mark-recoverable", "apply-retry-spec").forEach { route ->
+            val schema = responseSchemaOf(withOps, "/wow/ops/parked/$route")
+            problemsOf(withOps, schema, entry).assert().describedAs(route).isEmpty()
+            problemsOf(withOps, schema, "{$named}").assert().describedAs(route).isEmpty()
+            @Suppress("UNCHECKED_CAST")
+            (schema["properties"] as Map<String, Any?>).keys.assert().describedAs(route).contains("parkingId")
+        }
+    }
+
+    /** What [instance] breaks of [schema], an inline one of [document]'s. */
+    private fun problemsOf(document: Map<String, Any?>, schema: Map<String, Any?>, instance: String): List<String> {
+        @Suppress("UNCHECKED_CAST")
+        val components = document["components"] as Map<String, Any?>
+
+        @Suppress("UNCHECKED_CAST")
+        val schemas = components["schemas"] as Map<String, Any?>
+        val wrapped = document + ("components" to (components + ("schemas" to (schemas + ("__inline__" to schema)))))
+        return OpenApiChecks.validate(wrapped, "__inline__", instance)
+    }
+
+    private fun requestSchemaOf(document: Map<String, Any?>, path: String): Map<String, Any?> =
+        jsonSchemaOf(operationOf(document, path)["requestBody"])
+
+    private fun responseSchemaOf(document: Map<String, Any?>, path: String): Map<String, Any?> =
+        jsonSchemaOf((operationOf(document, path)["responses"] as Map<*, *>)["200"])
+
+    @Suppress("UNCHECKED_CAST")
+    private fun operationOf(document: Map<String, Any?>, path: String): Map<String, Any?> =
+        (document["paths"] as Map<String, Map<String, Map<String, Any?>>>).getValue(path).getValue("post")
+
+    @Suppress("UNCHECKED_CAST")
+    private fun jsonSchemaOf(body: Any?): Map<String, Any?> =
+        (body as Map<String, Map<String, Map<String, Any?>>>).getValue("content").getValue("application/json")
+            .getValue("schema") as Map<String, Any?>
+
     /** An operator's route refuses a body member it does not take (#10441), and its request schema says so. */
     private fun assertOpsBodiesClosed(paths: Map<String, Map<String, Map<String, Any?>>>) {
         OPS_STATUSES.keys.filter { (_, method) -> method == "post" }.forEach { (path, method) ->

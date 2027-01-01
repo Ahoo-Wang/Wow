@@ -242,7 +242,7 @@ class PublicRouteIsolationSweepTest {
                 .describedAs("$label ops retry").isEqualTo(404)
             env.opsPost(
                 "${OpsPaths.PARKED}/${OpsPaths.SKIP}",
-                """{"subscription":"$CONTEXT.audit","context":"$CONTEXT","aggregate":"cart","tenantId":"${target.tenant}","id":"${target.cartId}","failedAt":10}""",
+                """{"subscription":"$CONTEXT.audit","context":"$CONTEXT","aggregate":"cart","tenantId":"${target.tenant}","id":"${target.cartId}","parkingId":"park-1"}""",
                 caller,
             ).status.assert().describedAs("$label ops skip").isEqualTo(404)
             env.opsPost(

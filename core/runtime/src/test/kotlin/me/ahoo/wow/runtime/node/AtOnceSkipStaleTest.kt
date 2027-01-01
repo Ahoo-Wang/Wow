@@ -53,7 +53,7 @@ import kotlin.time.Duration.Companion.hours
 import kotlin.time.Duration.Companion.seconds
 
 /**
- * An operator's skip acted on at once names the parking it discards ([ParkedOps.skip]'s `failedAt`, #7387). The
+ * An operator's skip acted on at once names the parking it discards ([ParkedOps.skip]'s `parkingId`, #7387). The
  * parking can change between the check of that time, as `locate` reads the entry, and the skip's resolve in the
  * aggregate's lane (#7412): a retry may resolve it and a new failure park the aggregate again, or a retry fail again
  * and park it anew. The skip then discards a parking nobody looked at. It must answer STALE and leave it parked.
@@ -159,10 +159,12 @@ class AtOnceSkipStaleTest {
         eventually { runtime.positions().all { it.watermark == (appender.ends[it.partition] ?: 0L) } }
 
     /** x1 parked at F1 on [runtime], and an operator's skip of it, held at its read of x's entry after `locate`. */
-    private suspend fun CoroutineScope.skipHeld(runtime: SubscriptionRuntime): Pair<Long, Deferred<ParkedOps.Outcome>> {
+    private suspend fun CoroutineScope.skipHeld(
+        runtime: SubscriptionRuntime
+    ): Pair<String, Deferred<ParkedOps.Outcome>> {
         appender.append("x")
         eventually { entry() != null }
-        val f1 = entry()!!.failedAt
+        val f1 = entry()!!.parkingId
         holdAt.set(1)
         val ops = ParkedOps.of(listOf(runtime))
         val skipping = async { ops.skip(ID, cart("x"), f1) }
@@ -183,12 +185,12 @@ class AtOnceSkipStaleTest {
         runtime.retry(NAME, cart("x")).assert().isEqualTo(RetryOutcome.RESOLVED)
         appender.append("x")
         eventually { entry() != null }
-        val f2 = entry()!!.failedAt
+        val f2 = entry()!!.parkingId
         (f2 != f1).assert().isTrue()
 
         proceed.complete(Unit)
         skipping.await().assert().isEqualTo(ParkedOps.Outcome.STALE)
-        entry()!!.failedAt.assert().isEqualTo(f2)
+        entry()!!.parkingId.assert().isEqualTo(f2)
         // x2 stays parked: x3 waits behind it, and a retry takes both, in order.
         appender.append("x")
         passed(runtime)
@@ -205,12 +207,12 @@ class AtOnceSkipStaleTest {
 
         // Meanwhile a retry fails again: x1 is parked anew, at F2.
         runtime.retry(NAME, cart("x")).assert().isEqualTo(RetryOutcome.PARKED)
-        val f2 = entry()!!.failedAt
+        val f2 = entry()!!.parkingId
         (f2 != f1).assert().isTrue()
 
         proceed.complete(Unit)
         skipping.await().assert().isEqualTo(ParkedOps.Outcome.STALE)
-        entry()!!.failedAt.assert().isEqualTo(f2)
+        entry()!!.parkingId.assert().isEqualTo(f2)
     }
 
     @Test
@@ -267,7 +269,7 @@ class AtOnceSkipStaleTest {
             withTimeout(10.seconds) { failing.await() }
             now.addAndGet(1_000)
             val reads = xReads.get()
-            val skipping = async { ParkedOps.of(listOf(runtime)).skip(ID, cart("x"), f1.failedAt) }
+            val skipping = async { ParkedOps.of(listOf(runtime)).skip(ID, cart("x"), f1.parkingId) }
             // Its three reads of the entry done (`locate`, and each lookup of the worker), the skip claims the
             // aggregate, with no parking held, and waits in the lane behind x1. A retry asked with the entry hidden
             // answers PARKED once it has, as during a skip, and NOT_PARKED before, queueing nothing either way.
@@ -295,16 +297,17 @@ class AtOnceSkipStaleTest {
             val runtime = started()
             appender.append("x")
             eventually { entry() != null }
-            val f1 = entry()!!.failedAt
-            val partition = entry()!!.partition
+            val f1 = entry()!!
+            val newer = ParkedAggregate.of(ID, cart("x"), f1.partition, 2, "newer", f1.failedAt + 1_000)
 
             beforeResolve = {
                 ParkedAggregates(inner).resolve(inner.parked(ID, cart("x"))!!.token)
-                ParkedAggregates(inner).park(ParkedAggregate.of(ID, cart("x"), partition, 2, "newer", f1 + 1_000))
+                ParkedAggregates(inner).park(newer)
             }
 
-            ParkedOps.of(listOf(runtime)).skip(ID, cart("x"), f1).assert().isEqualTo(ParkedOps.Outcome.STALE)
-            entry()!!.failedAt.assert().isEqualTo(f1 + 1_000)
+            ParkedOps.of(listOf(runtime)).skip(ID, cart("x"), f1.parkingId).assert()
+                .isEqualTo(ParkedOps.Outcome.STALE)
+            entry()!!.parkingId.assert().isEqualTo(newer.parkingId)
             entry()!!.fromVersion.assert().isEqualTo(2)
         }
 
@@ -314,7 +317,7 @@ class AtOnceSkipStaleTest {
         val runtime = started()
         appender.append("x")
         eventually { entry() != null }
-        val f1 = entry()!!.failedAt
+        val f1 = entry()!!.parkingId
 
         // Hold the retry after ParkedOps.locate read F1, before SubscriptionRuntime.retry reads it.
         holdAt.set(1)
@@ -328,16 +331,16 @@ class AtOnceSkipStaleTest {
         runtime.retry(NAME, cart("x")).assert().isEqualTo(RetryOutcome.RESOLVED)
         appender.append("x")
         eventually { entry() != null }
-        val f2 = entry()!!.failedAt
+        val f2 = entry()!!.parkingId
         (f2 != f1).assert().isTrue()
         failOn.set(0)
 
         proceed.complete(Unit)
         retrying.await().assert().isEqualTo(ParkedOps.Outcome.STALE)
-        entry()!!.failedAt.assert().isEqualTo(f2)
+        entry()!!.parkingId.assert().isEqualTo(f2)
         handled.versionsOf("x").assert().containsExactly(1)
 
-        // Retrying with the current failedAt handles x2 and resolves it.
+        // Retrying with the current parking handles x2 and resolves it.
         ops.retry(ID, cart("x"), f2).assert().isEqualTo(ParkedOps.Outcome.RESOLVED)
         entry().assert().isNull()
         handled.versionsOf("x").assert().containsExactly(1, 2)
@@ -393,7 +396,7 @@ class AtOnceSkipStaleTest {
             // hidden-entry probe confirms the worker marked State.Retrying(failedAt = F1).
             val ops = ParkedOps.of(listOf(runtime))
             val readsBeforeQueue = xReads.get()
-            val retrying = async(start = CoroutineStart.UNDISPATCHED) { ops.retry(ID, cart("x"), f1Entry.failedAt) }
+            val retrying = async(start = CoroutineStart.UNDISPATCHED) { ops.retry(ID, cart("x"), f1Entry.parkingId) }
             xReads.get().assert().isEqualTo(readsBeforeQueue + 4)
             hidden = true
             runtime.retry(NAME, cart("x"), parkingId = "stale-id").assert().isEqualTo(RetryOutcome.STALE)
@@ -405,11 +408,12 @@ class AtOnceSkipStaleTest {
 
             // Replace F1 with F2 in the ledger before the lane moves to the queued retry.
             val f2FailedAt = f1Entry.failedAt + 1_000
+            val f2Entry = ParkedAggregate.of(ID, cart("x"), partition, 1, "newer", f2FailedAt)
             ParkedAggregates(inner).resolve(f1Entry.token)
-            ParkedAggregates(inner).park(ParkedAggregate.of(ID, cart("x"), partition, 1, "newer", f2FailedAt))
+            ParkedAggregates(inner).park(f2Entry)
 
             // A valid fenced retry naming the standing F2 while R1(F1) is still active answers PARKED, not STALE.
-            ops.retry(ID, cart("x"), f2FailedAt).assert().isEqualTo(ParkedOps.Outcome.PARKED)
+            ops.retry(ID, cart("x"), f2Entry.parkingId).assert().isEqualTo(ParkedOps.Outcome.PARKED)
 
             // Release x1 so the lane runs the queued retry's ParkedRetryRun.currentEntry against F2.
             val readsBeforeRun = xReads.get()
@@ -444,7 +448,7 @@ class AtOnceSkipStaleTest {
 
         val ops = ParkedOps.of(listOf(runtime))
         val readsBeforeQueue = xReads.get()
-        val retryingGone = async(start = CoroutineStart.UNDISPATCHED) { ops.retry(ID, cart("x"), f1Entry.failedAt) }
+        val retryingGone = async(start = CoroutineStart.UNDISPATCHED) { ops.retry(ID, cart("x"), f1Entry.parkingId) }
         xReads.get().assert().isEqualTo(readsBeforeQueue + 4)
         hidden = true
         runtime.retry(NAME, cart("x"), parkingId = "stale-id").assert().isEqualTo(RetryOutcome.STALE)

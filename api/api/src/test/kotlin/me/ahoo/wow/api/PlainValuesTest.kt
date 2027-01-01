@@ -137,15 +137,16 @@ class PlainValuesTest {
         valueSemantics({ TransferSpace.of("space") }, TransferSpace.of("other"))
         valueSemantics({ OwnerTransferred.of("alice") }, OwnerTransferred.of("bob"))
         valueSemantics({ SpaceTransferred.of("space") }, SpaceTransferred.of("other"))
-        valueSemantics({ RetryParked.of("Saga.on", parked) }, RetryParked.of("Saga.other", parked))
-        valueSemantics({ SkipParked.of("Saga.on", parked, 1) }, SkipParked.of("Saga.other", parked, 1))
+        valueSemantics({ RetryParked.of("Saga.on", parked, "park-1") }, RetryParked.of("Saga.other", parked, "park-1"))
+        RetryParked.of("Saga.on", parked, "park-1").assert().isNotEqualTo(RetryParked.of("Saga.on", parked, "park-2"))
+        valueSemantics({ SkipParked.of("Saga.on", parked, "park-1") }, SkipParked.of("Saga.other", parked, "park-1"))
         valueSemantics(
-            { MarkParkedRecoverable.of("Saga.on", parked, Recoverable.RECOVERABLE) },
-            MarkParkedRecoverable.of("Saga.on", parked, Recoverable.UNRECOVERABLE),
+            { MarkParkedRecoverable.of("Saga.on", parked, "park-1", Recoverable.RECOVERABLE) },
+            MarkParkedRecoverable.of("Saga.on", parked, "park-1", Recoverable.UNRECOVERABLE),
         )
         valueSemantics(
-            { ApplyParkedRetrySpec.of("Saga.on", parked) },
-            ApplyParkedRetrySpec.of("Saga.on", parked, 3)
+            { ApplyParkedRetrySpec.of("Saga.on", parked, "park-1") },
+            ApplyParkedRetrySpec.of("Saga.on", parked, "park-1", 3)
         )
         valueSemantics({ Decision.Events.of(listOf("placed")) }, Decision.Events.of(listOf("paid")))
         valueSemantics({ Decision.Rejected.of(Rejection.of("a", "b")) }, Decision.Rejected.of(Rejection.of("c", "d")))

@@ -376,6 +376,7 @@ export const parked: DataViewDefinition = {
     string("state.aggregate.name", t.aggregateName),
     { ...string("state.aggregate.id", t.aggregateId), cell: "copyable" },
     string("state.aggregate.tenantId", t.aggregateTenant),
+    { ...string("state.parkingId", t.parkingId), cell: "copyable" },
     number("state.fromVersion", t.fromVersion),
     { ...string("state.reason", t.reason), cell: "text", sortable: false },
     string("state.errorType", t.errorType),
@@ -465,6 +466,7 @@ export const parked: DataViewDefinition = {
         "state.aggregate.name",
         "state.aggregate.id",
         "state.aggregate.tenantId",
+        "state.parkingId",
         "state.fromVersion",
         "state.reason",
         "state.errorType",
@@ -510,9 +512,10 @@ export const parked: DataViewDefinition = {
     // What the actions read to decide what an entry takes, whichever
     // columns the open view shows (`state.errorType` is also fetched so the
     // detail drawer shows it before the full record arrives).
-    // The parking a retry or a skip names: one parked again since is stale.
     // Where an entry is parked, which a question names: one aggregate may be
     // parked in several subscriptions.
+    // The parking every action names (`state.parkingId`): one parked again
+    // since is another parking, and refuses the action as stale.
     rowFields: [
       "state.service",
       "state.context",
@@ -522,7 +525,7 @@ export const parked: DataViewDefinition = {
       "state.errorType",
       "state.recoverable",
       "state.requested",
-      "state.failedAt",
+      "state.parkingId",
     ],
   },
   analysis: {

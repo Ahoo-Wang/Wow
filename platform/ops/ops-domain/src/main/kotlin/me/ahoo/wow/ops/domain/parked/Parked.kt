@@ -35,17 +35,18 @@ import me.ahoo.wow.ops.api.parked.Retry
 import me.ahoo.wow.ops.api.parked.RetryRequested
 import me.ahoo.wow.ops.api.parked.Skip
 import me.ahoo.wow.ops.api.parked.SkipRequested
-import java.time.Instant
 
 /**
  * One service's entry of one parked aggregate, its id a hash of the entry's service, context, subscription and
  * aggregate (`Ledger.parkedId`): the read model of the owning service's failure ledger, and where an operator acts on it.
  *
  * - **Records**: the owning service publishes the entry as it stands ([RecordParked]), on changes and on periodic
- *   drift reconciliation, and that it is resolved ([RecordResolved]). A record that says what the entry holds already
- *   changes nothing, so drift reconciliations leave the log as it is; a record of a parking at or before the latest
- *   one resolved (one sent before the resolution, delivered after it), and one published before the record the entry
- *   holds, change nothing either.
+ *   drift reconciliation, and that it is resolved ([RecordResolved]). One parking is told from another by its
+ *   `parkingId` alone, never by a time, which two of them may share and a clock may set back: a record of another
+ *   parking than the one the entry holds takes its place, and a resolution ends the one it names and no other. A record
+ *   that says what the entry holds already changes nothing, so drift reconciliations leave the log as it is; a record of
+ *   a parking resolved already (one sent before the resolution, delivered after it), and one of the same parking
+ *   published before the record the entry holds, change nothing either.
  *   A record, the parking or the resolution, whose service, context, subscription and aggregate do not hash to the
  *   entry's id, or that names another entry than the one recorded under that id, is refused
  *   ([ParkedRejections.MISMATCHED]): two entries never merge.
@@ -102,92 +103,82 @@ class Parked(private val state: ParkedState) {
     }
 
     private fun recorded(entry: ParkedEntry): ParkedRecorded? = when {
+        // Sent before the parking's resolution, delivered after it.
+        entry.parkingId in state.resolvedParkingIds -> null
+        // The first, a new, or another parking, whatever the clocks say.
+        entry.parkingId != state.parkingId -> ParkedRecorded(entry)
         // The service published the entry again, as it was, in answer to the request pending: the request is done.
         state.holds(entry) ->
             ParkedRecorded(entry).takeIf { state.requested != null && entry.recordedAt > state.recordedAt }
 
-        state.resolved -> ParkedRecorded(entry).takeUnless { isStaleAfterResolved(entry) }
         entry.recordedAt < state.recordedAt -> null
         else -> ParkedRecorded(entry)
     }
 
-    private fun isStaleAfterResolved(entry: ParkedEntry): Boolean {
-        val storedId = state.parkingId
-        if (entry.parkingId.isNotEmpty() && !storedId.isNullOrEmpty()) {
-            return entry.parkingId == storedId ||
-                entry.failedAt <= state.failedAt && entry.recordedAt <= (state.resolvedAt ?: 0L)
-        }
-        return entry.failedAt <= state.failedAt
-    }
-
     /**
-     * Resolves the entry: the parking the resolution names ([command]`.body.resolution.parkingId` / `failedAt`), or,
-     * unnamed, the one it holds. A resolution of another entry is refused, as a parking record of one is. A resolution
-     * of a parking older than the one recorded, or of one resolved already, changes nothing; one of a later parking
-     * than the one resolved (its record never arrived, or not yet) is recorded, so that parking's late record changes
-     * nothing either.
+     * Resolves the entry when the resolution names the parking it holds ([command]`.body.resolution.parkingId`); one of
+     * any other parking, or of one resolved already, changes nothing. A resolution of another entry is refused, as a
+     * parking record of one is.
      */
     fun onCommand(command: Command<RecordResolved>): ParkedResolved? {
         val resolution = command.body.resolution
         with(resolution) { rejectMismatched(command.ref.id, service, context, subscription, aggregate) }
-        val parkingId = resolution.parkingId?.takeIf { it.isNotEmpty() }
-        if (isStaleResolution(resolution.failedAt, parkingId, resolution.resolvedAt)) {
+        if (state.resolved || resolution.parkingId != state.parkingId) {
             return null
         }
-        return ParkedResolved(resolution.outcome, resolution.failedAt, resolution.resolvedAt, parkingId)
+        return ParkedResolved(resolution.outcome, resolution.resolvedAt, resolution.parkingId)
     }
 
-    private fun isStaleResolution(failedAt: Long?, parkingId: String?, resolvedAt: Long): Boolean {
-        val storedId = state.parkingId
-        if (parkingId != null && !storedId.isNullOrEmpty()) {
-            if (parkingId == storedId) return state.resolved
-            if (failedAt == null || failedAt < state.failedAt) return true
-            val bound = if (state.resolved) state.resolvedAt ?: 0L else state.recordedAt
-            return failedAt == state.failedAt && resolvedAt <= bound
-        }
-        if (failedAt == null) return state.resolved
-        return failedAt < state.failedAt || state.resolved && failedAt == state.failedAt
+    /**
+     * The owning service refused a request of the entry's, which the history keeps; the state shows it only when no later
+     * request was made since ([ParkedState.requestVersion]). A resolved entry has no request to refuse.
+     */
+    fun onCommand(command: RecordActionRefused): ActionRefused? = if (state.resolved) {
+        null
+    } else {
+        ActionRefused(command.requestVersion, command.action, command.code, command.reason)
     }
-
-    /** The owning service refused the last request; a resolved entry has none to refuse. */
-    fun onCommand(command: RecordActionRefused): ActionRefused? =
-        if (state.resolved) null else ActionRefused(command.action, command.code, command.reason)
 
     fun onCommand(command: Retry): RetryRequested {
         rejectResolved()
-        rejectStale(command.failedAt)
+        rejectOther(command.parkingId)
         if (state.skipOnly) {
             reject(
                 ParkedRejections.SKIP_ONLY,
                 "${state.subscription} cannot retry ${state.aggregate.id}, only skip it: the entry's reason says why.",
             )
         }
-        return RetryRequested(command.reason, state.failedAt)
+        return RetryRequested(command.reason, state.parkingId)
     }
 
     fun onCommand(command: Skip): SkipRequested {
         rejectResolved()
-        rejectStale(command.failedAt)
-        return SkipRequested(command.reason, state.failedAt)
+        rejectOther(command.parkingId)
+        return SkipRequested(command.reason, state.parkingId)
     }
 
     /**
-     * Refuses an action on the parking at [failedAt], the one the operator saw, when the entry now records
-     * another: a retry, a skip, a mark or a retry spec acts on the parking the operator looked at, or not at all.
+     * Refuses an action on [parkingId], the parking the operator saw, when the entry now holds another: a retry, a
+     * skip, a mark or a retry spec acts on the parking the operator looked at, or not at all. A blank one names none,
+     * which the host refuses at admission already.
      */
-    private fun rejectStale(failedAt: Long?) {
-        if (failedAt != null && failedAt != state.failedAt) {
-            reject(
-                ParkedRejections.STALE,
-                "${state.subscription} parked ${state.aggregate.id} again at ${Instant.ofEpochMilli(state.failedAt)}, " +
-                    "after the parking at ${Instant.ofEpochMilli(failedAt)} the action names; read the entry again.",
-            )
+    private fun rejectOther(parkingId: String?) {
+        if (parkingId == null || parkingId == state.parkingId) {
+            return
         }
+        if (parkingId.isBlank()) {
+            reject(ParkedRejections.INVALID, "A parking id is never blank.")
+        }
+        reject(
+            ParkedRejections.STALE,
+            "${state.subscription} parked ${state.aggregate.id} again: the entry holds the parking ${state.parkingId} " +
+                "now, not $parkingId, which the action names; read the entry again.",
+        )
     }
 
     fun onCommand(command: MarkRecoverable): MarkRecoverableRequested {
         rejectResolved()
-        rejectStale(command.failedAt)
+        rejectOther(command.parkingId)
         val recoverable = command.recoverable
         if (recoverable !in RECOVERABLES) {
             reject(
@@ -195,14 +186,14 @@ class Parked(private val state: ParkedState) {
                 "Not a recoverable: '${command.recoverable}'; one of ${RECOVERABLES.joinToString()}."
             )
         }
-        return MarkRecoverableRequested(recoverable, state.failedAt)
+        return MarkRecoverableRequested(recoverable, state.parkingId)
     }
 
     /** Its count and durations are the command's input, checked at admission (`ApplyRetrySpec`'s constraints). */
     fun onCommand(command: ApplyRetrySpec): ApplyRetrySpecRequested {
         rejectResolved()
-        rejectStale(command.failedAt)
-        return ApplyRetrySpecRequested(command.maxRetries, command.initialBackoff, command.claimTtl, state.failedAt)
+        rejectOther(command.parkingId)
+        return ApplyRetrySpecRequested(command.maxRetries, command.initialBackoff, command.claimTtl, state.parkingId)
     }
 
     /** Refuses an operator's action on a resolved entry. */

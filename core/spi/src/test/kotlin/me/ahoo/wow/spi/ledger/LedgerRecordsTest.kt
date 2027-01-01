@@ -52,7 +52,7 @@ class LedgerRecordsTest {
     )
 
     private fun resolution(outcome: String = LedgerResolution.RETRIED) =
-        LedgerResolution.of("sales-service", "sales", "OrderSaga.onPlaced", aggregate, 1, outcome, 3, "park-1")
+        LedgerResolution.of("sales-service", "sales", "OrderSaga.onPlaced", aggregate, "park-1", outcome, 3)
 
     @Test
     fun `an entry is a value, copied by Wow's own copy`() {
@@ -84,11 +84,12 @@ class LedgerRecordsTest {
         valueSemantics(resolution(), resolution(), resolution(LedgerResolution.SKIPPED))
         resolution().toString().assert().isEqualTo(
             "LedgerResolution(service=sales-service, context=sales, subscription=OrderSaga.onPlaced, " +
-                "aggregate=$aggregate, failedAt=1, outcome=retried, resolvedAt=3, parkingId=park-1)",
+                "aggregate=$aggregate, parkingId=park-1, outcome=retried, resolvedAt=3)",
         )
-        LedgerResolution.of("s", "c", "p", aggregate, null, LedgerResolution.NOT_PARKED, 2).failedAt.assert().isNull()
-        LedgerResolution("s", "c", "p", aggregate, outcome = "skipped", resolvedAt = 2)
-            .assert().isEqualTo(LedgerResolution.of("s", "c", "p", aggregate, null, "skipped", 2))
+        LedgerResolution.of("s", "c", "p", aggregate, "park-1", LedgerResolution.NOT_PARKED, 2)
+            .parkingId.assert().isEqualTo("park-1")
+        LedgerResolution("s", "c", "p", aggregate, "park-1", outcome = "skipped", resolvedAt = 2)
+            .assert().isEqualTo(LedgerResolution.of("s", "c", "p", aggregate, "park-1", "skipped", 2))
         listOf(LedgerResolution.SKIPPED, LedgerResolution.RESOLVED, LedgerResolution.NOT_PARKED).assert()
             .containsExactly("skipped", "resolved", "not-parked")
     }

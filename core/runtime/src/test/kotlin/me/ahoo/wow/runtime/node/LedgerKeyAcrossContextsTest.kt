@@ -456,11 +456,11 @@ class LedgerKeyAcrossContextsTest {
         stock.parkedSubscription.assert().isEqualTo(stockTimers)
         ops.list().entries.map { it.id }.assert().containsExactly(stockTimers)
         ops.get(salesTimers, target).assert().isNull()
-        val failedAt = ops.get(stockTimers, target)!!.entry.failedAt
-        ops.skip(salesTimers, target, failedAt).assert().isEqualTo(ParkedOps.Outcome.NOT_PARKED)
+        val parkingId = ops.get(stockTimers, target)!!.entry.parkingId
+        ops.skip(salesTimers, target, parkingId).assert().isEqualTo(ParkedOps.Outcome.NOT_PARKED)
         one.parked(stockTimers, target).assert().isNotNull()
         stockStore.find(target, "release")!!.status.assert().isEqualTo(TimerStatus.PARKED)
-        ops.skip(stockTimers, target, failedAt).assert().isEqualTo(ParkedOps.Outcome.RESOLVED)
+        ops.skip(stockTimers, target, parkingId).assert().isEqualTo(ParkedOps.Outcome.RESOLVED)
         one.parked(stockTimers, target).assert().isNull()
     }
 

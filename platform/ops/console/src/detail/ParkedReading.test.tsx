@@ -43,6 +43,10 @@ const PARKED = rowOf({
     tenantId: "(0)",
     id: "p-1",
   },
+  parkingId: "park-2",
+  // What the entry keeps for itself: no reader is told.
+  resolvedParkingIds: ["park-1"],
+  requestVersion: 5,
   fromVersion: 2,
   fromPosition: 41,
   errorType: "me.ahoo.wow.kernel.HandlerTimeoutException",
@@ -84,6 +88,8 @@ describe("a parked entry's reading", () => {
     );
     expect(reading).toHaveTextContent("payment-service");
     expect(reading).toHaveTextContent("eshop-payment.payment");
+    expect(reading).toHaveTextContent("Parking IDpark-2");
+    expect(reading).not.toHaveTextContent("park-1");
     expect(reading).toHaveTextContent("From position41");
     expect(reading).toHaveTextContent("3 of 3");
     // A duration is said for a reader, the stored text kept on hover.

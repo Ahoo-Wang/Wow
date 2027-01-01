@@ -4,10 +4,10 @@
       "aggregate" : "cart",
       "claimTtl" : "2m",
       "context" : "shop",
-      "failedAt" : 1700000000000,
       "id" : "cart-1",
       "initialBackoff" : "3m",
       "maxRetries" : 5,
+      "parkingId" : "018bcfe5-6800-7000-8000-000000000001",
       "subscription" : "CartSaga.onOrderCreated",
       "tenantId" : "t1"
     },
@@ -15,48 +15,31 @@
       "aggregate" : "cart",
       "claimTtl" : null,
       "context" : "shop",
-      "failedAt" : null,
       "id" : "cart-1",
       "initialBackoff" : null,
       "maxRetries" : null,
+      "parkingId" : "018bcfe5-6800-7000-8000-000000000001",
       "subscription" : "CartSaga.onOrderCreated",
       "tenantId" : "t1"
     }
   },
   "wow.ledger.MarkParkedRecoverable" : {
-    "given" : {
+    "body" : {
       "aggregate" : "cart",
       "context" : "shop",
-      "failedAt" : 1700000000000,
       "id" : "cart-1",
+      "parkingId" : "018bcfe5-6800-7000-8000-000000000001",
       "recoverable" : "unrecoverable",
-      "subscription" : "CartSaga.onOrderCreated",
-      "tenantId" : "t1"
-    },
-    "omitted" : {
-      "aggregate" : "cart",
-      "context" : "shop",
-      "failedAt" : null,
-      "id" : "cart-1",
-      "recoverable" : "recoverable",
       "subscription" : "CartSaga.onOrderCreated",
       "tenantId" : "t1"
     }
   },
   "wow.ledger.RetryParked" : {
-    "given" : {
+    "body" : {
       "aggregate" : "cart",
       "context" : "shop",
-      "failedAt" : 1700000000000,
       "id" : "cart-1",
-      "subscription" : "CartSaga.onOrderCreated",
-      "tenantId" : "t1"
-    },
-    "omitted" : {
-      "aggregate" : "cart",
-      "context" : "shop",
-      "failedAt" : null,
-      "id" : "cart-1",
+      "parkingId" : "018bcfe5-6800-7000-8000-000000000001",
       "subscription" : "CartSaga.onOrderCreated",
       "tenantId" : "t1"
     }
@@ -65,8 +48,8 @@
     "body" : {
       "aggregate" : "cart",
       "context" : "shop",
-      "failedAt" : 1700000000000,
       "id" : "cart-1",
+      "parkingId" : "018bcfe5-6800-7000-8000-000000000001",
       "subscription" : "CartSaga.onOrderCreated",
       "tenantId" : "t1"
     }

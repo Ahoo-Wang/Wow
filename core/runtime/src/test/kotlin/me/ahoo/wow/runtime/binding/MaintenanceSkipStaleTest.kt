@@ -149,18 +149,18 @@ class MaintenanceSkipStaleTest {
 
             // The operator's skip of F1, held once `locate` has read the entry.
             armed.set(true)
-            val skipping = async(OperatorSkip()) { node.parked.skip(walk, ref, f1.failedAt) }
+            val skipping = async(OperatorSkip()) { node.parked.skip(walk, ref, f1.parkingId) }
             withTimeout(10.seconds) { readHeld.await() }
 
             // Meanwhile the walk reads the aggregate, which resolves F1, then fails on it again and parks it at F2.
             resolveStanding()
-            parked(at = 2L)
+            val f2 = parked(at = 2L)
 
             proceed.complete(Unit)
             skipping.await().assert().isEqualTo(ParkedOps.Outcome.STALE)
             // The parking at F2 stands, for the operator to read and skip.
             ledger.parked(walk, ref)!!.failedAt.assert().isEqualTo(2L)
-            node.parked.skip(walk, ref, 2L).assert().isEqualTo(ParkedOps.Outcome.RESOLVED)
+            node.parked.skip(walk, ref, f2.parkingId).assert().isEqualTo(ParkedOps.Outcome.RESOLVED)
             (ledger.parked(walk, ref) != null).assert().isFalse()
         }
 
@@ -171,7 +171,7 @@ class MaintenanceSkipStaleTest {
             val f1 = parked(at = 1L)
 
             armed.set(true)
-            val skipping = async(OperatorSkip()) { node.parked.skip(walk, ref, f1.failedAt) }
+            val skipping = async(OperatorSkip()) { node.parked.skip(walk, ref, f1.parkingId) }
             withTimeout(10.seconds) { readHeld.await() }
             // Meanwhile the walk reads the aggregate, which resolves F1.
             resolveStanding()
@@ -191,7 +191,7 @@ class MaintenanceSkipStaleTest {
                 parked(at = 2L)
             }
 
-            node.parked.skip(walk, ref, f1.failedAt).assert().isEqualTo(ParkedOps.Outcome.STALE)
+            node.parked.skip(walk, ref, f1.parkingId).assert().isEqualTo(ParkedOps.Outcome.STALE)
             ledger.parked(walk, ref)!!.failedAt.assert().isEqualTo(2L)
         }
 
@@ -203,10 +203,10 @@ class MaintenanceSkipStaleTest {
 
         // Replaced between locate and MaintenanceSkips.retry: STALE.
         armed.set(true)
-        val retrying = async(OperatorSkip()) { node.parked.retry(walk, ref, f1.failedAt) }
+        val retrying = async(OperatorSkip()) { node.parked.retry(walk, ref, f1.parkingId) }
         withTimeout(10.seconds) { readHeld.await() }
         resolveStanding()
-        parked(at = 2L)
+        val f2 = parked(at = 2L)
         proceed.complete(Unit)
         retrying.await().assert().isEqualTo(ParkedOps.Outcome.STALE)
         ledger.parked(walk, ref)!!.failedAt.assert().isEqualTo(2L)
@@ -216,14 +216,15 @@ class MaintenanceSkipStaleTest {
             resolveStanding()
             parked(at = 3L)
         }
-        node.parked.retry(walk, ref, 2L).assert().isEqualTo(ParkedOps.Outcome.PARKED)
-        ledger.parked(walk, ref)!!.failedAt.assert().isEqualTo(3L)
+        node.parked.retry(walk, ref, f2.parkingId).assert().isEqualTo(ParkedOps.Outcome.PARKED)
+        val f3 = ledger.parked(walk, ref)!!
+        f3.failedAt.assert().isEqualTo(3L)
 
         // Resolved right before resolve, nothing parked after: NOT_PARKED.
         beforeResolve = {
             resolveStanding()
         }
-        node.parked.retry(walk, ref, 3L).assert().isEqualTo(ParkedOps.Outcome.NOT_PARKED)
+        node.parked.retry(walk, ref, f3.parkingId).assert().isEqualTo(ParkedOps.Outcome.NOT_PARKED)
         (ledger.parked(walk, ref) != null).assert().isFalse()
     }
 
@@ -234,7 +235,7 @@ class MaintenanceSkipStaleTest {
         val f1 = parked(at = 1L)
 
         armed.set(true)
-        val retrying = async(OperatorSkip()) { node.parked.retry(walk, ref, f1.failedAt) }
+        val retrying = async(OperatorSkip()) { node.parked.retry(walk, ref, f1.parkingId) }
         withTimeout(10.seconds) { readHeld.await() }
         resolveStanding()
         proceed.complete(Unit)

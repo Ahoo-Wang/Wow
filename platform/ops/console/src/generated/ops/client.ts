@@ -2,7 +2,6 @@
 
 import { CommandClient, type WowClientOptions } from '@ahoo-wang/wow-client';
 import { OpsManifest } from './manifest.js';
-import { ParkedAggregate } from './parked/aggregate.js';
 import { ParkedCommandClient } from './parked/commandClient.js';
 import { ParkedEventQueryClient, ParkedSnapshotQueryClient, ParkedStateClient } from './parked/queryClient.js';
 import { OpsRoutes } from './routes.js';
@@ -35,14 +34,7 @@ export class OpsClient {
 
   /** @param options - How the service is reached */
   constructor(options?: WowClientOptions) {
-    this.commands = new CommandClient(options, {
-      manifest: OpsManifest, textNumbers: {
-        'ops.parked.ApplyRetrySpec': ParkedAggregate.textNumbers.commands['ops.parked.ApplyRetrySpec'],
-        'ops.parked.MarkRecoverable': ParkedAggregate.textNumbers.commands['ops.parked.MarkRecoverable'],
-        'ops.parked.Retry': ParkedAggregate.textNumbers.commands['ops.parked.Retry'],
-        'ops.parked.Skip': ParkedAggregate.textNumbers.commands['ops.parked.Skip'],
-      }
-    });
+    this.commands = new CommandClient(options, { manifest: OpsManifest });
     this.parked = {
       commands: new ParkedCommandClient(options),
       snapshots: new ParkedSnapshotQueryClient(options),

@@ -60,6 +60,7 @@ import java.time.ZoneId
 import java.time.ZoneOffset
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.hours
@@ -155,9 +156,23 @@ class LedgerCommandsTest {
     private fun CommandWire.withId(id: String): CommandWire =
         CommandWire(type, id, requestId, ref, body, causation = causation, operator = operator, replyTo = replyTo)
 
+    /** The parking the ledger holds of [ref]. */
+    private suspend fun parkingOf(ref: AggregateRef): String =
+        ledger.parked(SubscriptionId("shop", NAME), ref)!!.parkingId
+
     /** A skip of [ref]'s entry, naming the parking the ledger holds, as the ops saga sends one. */
-    private suspend fun skipOf(ref: AggregateRef): SkipParked =
-        SkipParked.of(NAME, ref, ledger.parked(SubscriptionId("shop", NAME), ref)!!.failedAt)
+    private suspend fun skipOf(ref: AggregateRef): SkipParked = SkipParked.of(NAME, ref, parkingOf(ref))
+
+    /** A retry of [ref]'s entry, naming the parking the ledger holds, as the ops saga sends one. */
+    private suspend fun retryOf(ref: AggregateRef): RetryParked = RetryParked.of(NAME, ref, parkingOf(ref))
+
+    /** Each ledger command on [ref]'s parking [parkingId]. */
+    private fun commandsOn(ref: AggregateRef, parkingId: String): List<LedgerCommand> = listOf(
+        RetryParked.of(NAME, ref, parkingId),
+        SkipParked.of(NAME, ref, parkingId),
+        MarkParkedRecoverable.of(NAME, ref, parkingId, Recoverable.UNRECOVERABLE),
+        ApplyParkedRetrySpec.of(NAME, ref, parkingId, maxRetries = 0),
+    )
 
     /**
      * The flake of LedgerNodeTest and EshopLedgerOpsTest: the reconciliation scan ran after the retry resolved the
@@ -171,7 +186,7 @@ class LedgerCommandsTest {
             publisher.scan()
             failing.set(false)
             scanOnResolve.set(true)
-            commands.execute(wire(RetryParked.of(NAME, X1))).assert().isNull()
+            commands.execute(wire(retryOf(X1))).assert().isNull()
             commands.execute(wire(skipOf(cart("x2")))).assert().isNull()
             scanOnResolve.set(false)
             publisher.scan()
@@ -184,17 +199,23 @@ class LedgerCommandsTest {
     @Test
     fun `a retry of an entry this node runs handles it again and publishes it resolved`(): Unit = runBlocking {
         parkAll("x1")
-        commands.execute(wire(RetryParked.of(NAME, X1))).assert().isNull()
+        commands.execute(wire(retryOf(X1))).assert().isNull()
         sent.last().record["outcome"].assert().isNull()
-        ClusterCodec.mapper.treeToValue(lastRecord(), LedgerEntry::class.java).fromVersion.assert().isEqualTo(1)
+        ClusterCodec.mapper.treeToValue(lastRecord(), LedgerEntry::class.java).let {
+            it.fromVersion.assert().isEqualTo(1)
+            it.parkingId.assert().describedAs("the retry failed again: another parking").isEqualTo(parkingOf(X1))
+        }
         failing.set(false)
-        commands.execute(wire(RetryParked.of(NAME, X1))).assert().isNull()
+        val parkingId = parkingOf(X1)
+        // This node publishes the resolution under the parking it resolved, whether or not it published that before.
+        commands.execute(wire(RetryParked.of(NAME, X1, parkingId))).assert().isNull()
         handled.assert().containsExactly("x1")
         ClusterCodec.mapper.treeToValue(lastRecord(), LedgerResolution::class.java).let {
             it.outcome.assert().isEqualTo(LedgerResolution.RETRIED)
             it.context.assert().isEqualTo("shop")
+            it.parkingId.assert().isEqualTo(parkingId)
         }
-        commands.execute(wire(RetryParked.of(NAME, X1))).assert().isNull()
+        commands.execute(wire(RetryParked.of(NAME, X1, parkingId))).assert().isNull()
         lastRecord()["outcome"].asString().assert().isEqualTo(LedgerResolution.NOT_PARKED)
         runtime.stop()
     }
@@ -202,47 +223,94 @@ class LedgerCommandsTest {
     @Test
     fun `an action on a parking resolved already publishes not-parked of that parking, not of whatever ops holds`():
         Unit = runBlocking {
-        // The ops saga names the parking it acts on; an undated resolution resolves the parking ops holds now,
-        // which may be a later one another node recorded meanwhile (ops-console.md: a later parking reopens it).
+        // Ops may hold a later parking another node recorded meanwhile: the resolution ends the one the action names.
         parkAll("x1")
-        val failedAt = ledger.parked(SubscriptionId("shop", NAME), X1)!!.failedAt
+        val parkingId = parkingOf(X1)
         failing.set(false)
-        commands.execute(wire(RetryParked.of(NAME, X1, failedAt))).assert().isNull()
+        commands.execute(wire(RetryParked.of(NAME, X1, parkingId))).assert().isNull()
         lastRecord()["outcome"].asString().assert().isEqualTo(LedgerResolution.RETRIED)
-        commands.execute(wire(RetryParked.of(NAME, X1, failedAt))).assert().isNull()
-        val notParked = ClusterCodec.mapper.treeToValue(lastRecord(), LedgerResolution::class.java)
-        notParked.outcome.assert().isEqualTo(LedgerResolution.NOT_PARKED)
-        notParked.failedAt.assert().describedAs("the parking the retry named").isEqualTo(failedAt)
-        // A mark and a spec of it are answered so too.
-        commands.execute(wire(MarkParkedRecoverable.of(NAME, X1, Recoverable.UNRECOVERABLE, failedAt))).assert()
-            .isNull()
-        lastRecord()["failedAt"].asLong().assert().isEqualTo(failedAt)
-        commands.execute(wire(ApplyParkedRetrySpec.of(NAME, X1, maxRetries = 0, failedAt = failedAt))).assert()
-            .isNull()
-        lastRecord()["failedAt"].asLong().assert().isEqualTo(failedAt)
+        commandsOn(X1, parkingId).forEachIndexed { index, command ->
+            val type = command.javaClass.simpleName
+            commands.execute(wire(command).withId("late-$index")).assert().describedAs(type).isNull()
+            val notParked = ClusterCodec.mapper.treeToValue(lastRecord(), LedgerResolution::class.java)
+            notParked.outcome.assert().describedAs(type).isEqualTo(LedgerResolution.NOT_PARKED)
+            notParked.parkingId.assert().describedAs(type).isEqualTo(parkingId)
+        }
+        // Each answer is a request of its own, so ops closes the parking even when it took an earlier one.
+        sent.map { it.requestId }.distinct().size.assert().isEqualTo(sent.size)
         runtime.stop()
     }
 
     @Test
-    fun `an unnamed action's resolution is dated with the parking it resolved, which this node never published`():
+    fun `an action on a parking resolved and parked again in the same millisecond is stale and discards nothing`():
         Unit = runBlocking {
-        // The entry was parked while another node owned the partition, so this one holds no record of it.
-        parkAll("x1")
-        val failedAt = ledger.parked(SubscriptionId("shop", NAME), X1)!!.failedAt
-        failing.set(false)
-        commands.execute(wire(RetryParked.of(NAME, X1))).assert().isNull()
-        val resolved = ClusterCodec.mapper.treeToValue(lastRecord(), LedgerResolution::class.java)
-        resolved.outcome.assert().isEqualTo(LedgerResolution.RETRIED)
-        resolved.failedAt.assert().describedAs("the parking resolved").isEqualTo(failedAt)
-        runtime.stop()
+        val broken = CopyOnWriteArrayList(listOf(1))
+        val versions = CopyOnWriteArrayList<Int>()
+        val frozenLedger = InMemoryFailureLedger()
+        val sub = Subscription(NAME, SubscriptionFilter("shop")) { entry ->
+            if (entry.version in broken) error("version ${entry.version} is broken")
+            versions += entry.version
+        }
+        val frozen = SubscriptionRuntime(
+            testGroup("group"),
+            log,
+            InMemoryCheckpointStore(),
+            frozenLedger,
+            listOf(sub),
+            testOptions(maxAttempts = 1).copyWith(parked = ParkedRetryOptions(spec, scanInterval = 1.hours)),
+            Clock.fixed(Instant.ofEpochMilli(1_700_000_000_000L), ZoneOffset.UTC),
+        )
+        val id = SubscriptionId("shop", NAME)
+        val frozenOps = ParkedOps { listOf(ParkedOps.Scope.of(frozen)) }
+        val frozenPublisher = LedgerPublisher("shop-service", LedgerPublishing(), frozenOps, { sent += it }, clock)
+        val frozenCommands = LedgerCommands(frozenOps, Ledger.OPS_CONTEXT) { frozenPublisher }
+        appender.append("x1")
+        frozen.start(setOf(0, 1))
+        try {
+            // Version 1 parks as A; a retry handles it; version 2 parks as B, and version 3 waits behind it.
+            eventually { frozenLedger.parked(id, X1) != null }
+            val first = frozenLedger.parked(id, X1)!!
+            broken.clear()
+            frozenCommands.execute(wire(RetryParked.of(NAME, X1, first.parkingId))).assert().isNull()
+            broken += 2
+            appender.append("x1")
+            eventually { frozenLedger.parked(id, X1) != null }
+            val third = appender.append("x1")
+            eventually { frozenLedger.parked(id, X1)!!.heldThrough == third }
+            val second = frozenLedger.parked(id, X1)!!
+            second.failedAt.assert().describedAs("the two parkings share their time").isEqualTo(first.failedAt)
+            second.parkingId.assert().isNotEqualTo(first.parkingId)
+
+            commandsOn(X1, first.parkingId).forEach { command ->
+                val refused = frozenCommands.execute(wire(command))!!
+                refused.code.assert().isEqualTo(FrameworkCodes.LEDGER_STALE)
+                refused.message.assert().contains(first.parkingId, second.parkingId)
+            }
+            // B stands as it was, with what it holds back: nothing of versions 2 and 3 is discarded.
+            val held = frozenLedger.parked(id, X1)!!
+            held.parkingId.assert().isEqualTo(second.parkingId)
+            held.fromVersion.assert().isEqualTo(2)
+            held.heldThrough.assert().isEqualTo(third)
+            held.request.assert().isNull()
+            held.recoverable.assert().isEqualTo(Recoverable.UNKNOWN)
+            held.retrySpec.assert().isNull()
+            versions.assert().containsExactly(1)
+            lastRecord()["parkingId"].asString().assert().isEqualTo(second.parkingId)
+
+            broken.clear()
+            frozenCommands.execute(wire(RetryParked.of(NAME, X1, second.parkingId))).assert().isNull()
+            versions.assert().containsExactly(1, 2, 3)
+            lastRecord()["outcome"].asString().assert().isEqualTo(LedgerResolution.RETRIED)
+        } finally {
+            frozen.stop()
+        }
     }
 
     @Test
     fun `an action that leaves the entry as it was is published under a request id of its own to that action`():
         Unit = runBlocking {
         parkAll("x1")
-        val failedAt = ledger.parked(SubscriptionId("shop", NAME), X1)!!.failedAt
-        val spec = ApplyParkedRetrySpec.of(NAME, X1, maxRetries = 0, failedAt = failedAt)
+        val spec = ApplyParkedRetrySpec.of(NAME, X1, parkingOf(X1), maxRetries = 0)
         commands.execute(wire(spec)).assert().isNull()
         val applied = sent.last()
         // The same spec again, as the console sends a spec it shows unchanged: the entry stays as it was.
@@ -254,20 +322,22 @@ class LedgerCommandsTest {
         answer.record.assert().describedAs("the entry as it was").isEqualTo(applied.record)
         answer.requestId.assert().describedAs("ops takes it as the answer, not a duplicate")
             .isNotEqualTo(applied.requestId)
-        // Immediate scans skip the already-delivered entry; confirmation reverts to the entry's first publication id,
-        // while 24h drift reconciliation sends under its period bucket id (not the operator answer's id).
+        // Immediate scans skip the already-delivered entry; the confirmation is a request of its own, and so is the 24h
+        // drift reconciliation, under its period bucket id.
         val countAfterAnswer = sent.size
         publisher.scan()
         sent.size.assert().isEqualTo(countAfterAnswer)
         clock.advance(LedgerPublisher.CONFIRM_DELAY)
         publisher.scan()
         sent.size.assert().isEqualTo(countAfterAnswer + 1)
-        sent.last().requestId.assert().isEqualTo(applied.requestId)
+        val confirmation = sent.last().requestId
+        confirmation.assert().isNotEqualTo(applied.requestId).isNotEqualTo(answer.requestId)
         clock.advance(24.hours)
         publisher.scan()
         sent.size.assert().isEqualTo(countAfterAnswer + 2)
         sent.last().requestId.assert().isNotEqualTo(answer.requestId)
         sent.last().requestId.assert().isNotEqualTo(applied.requestId)
+        sent.last().requestId.assert().isNotEqualTo(confirmation)
         runtime.stop()
     }
 
@@ -288,8 +358,7 @@ class LedgerCommandsTest {
         val flakyCommands = LedgerCommands(ops, Ledger.OPS_CONTEXT) { flakyPublisher }
         try {
             parkAll("x1")
-            val failedAt = ledger.parked(SubscriptionId("shop", NAME), X1)!!.failedAt
-            val spec = ApplyParkedRetrySpec.of(NAME, X1, maxRetries = 0, failedAt = failedAt)
+            val spec = ApplyParkedRetrySpec.of(NAME, X1, parkingOf(X1), maxRetries = 0)
             flakyCommands.execute(wire(spec)).assert().isNull()
             val applied = delivered.last()
 
@@ -308,20 +377,22 @@ class LedgerCommandsTest {
             flakyPublisher.scan()
             delivered.last().requestId.assert().isEqualTo(answerRequestId)
 
-            // Once delivered, immediate scans skip the unchanged entry, confirmation reverts to the entry's first
-            // publication request id, and 24h drift reconciliation sends under its period bucket id.
+            // Once delivered, immediate scans skip the unchanged entry, the confirmation is a request of its own, and
+            // so is the 24h drift reconciliation, under its period bucket id.
             val countAfterDelivery = delivered.size
             flakyPublisher.scan()
             delivered.size.assert().isEqualTo(countAfterDelivery)
             flakyClock.advance(LedgerPublisher.CONFIRM_DELAY)
             flakyPublisher.scan()
             delivered.size.assert().isEqualTo(countAfterDelivery + 1)
-            delivered.last().requestId.assert().isEqualTo(applied.requestId)
+            val confirmation = delivered.last().requestId
+            confirmation.assert().isNotEqualTo(applied.requestId).isNotEqualTo(answerRequestId)
             flakyClock.advance(24.hours)
             flakyPublisher.scan()
             delivered.size.assert().isEqualTo(countAfterDelivery + 2)
             delivered.last().requestId.assert().isNotEqualTo(answerRequestId)
             delivered.last().requestId.assert().isNotEqualTo(applied.requestId)
+            delivered.last().requestId.assert().isNotEqualTo(confirmation)
         } finally {
             runtime.stop()
         }
@@ -330,14 +401,16 @@ class LedgerCommandsTest {
     @Test
     fun `a retry or a skip of another parking than the entry's is refused as stale`(): Unit = runBlocking {
         parkAll("x1")
-        val failedAt = ledger.parked(SubscriptionId("shop", NAME), X1)!!.failedAt
-        // The parking the operator saw was resolved, and the aggregate parked again since: its time differs.
-        commands.execute(wire(SkipParked.of(NAME, X1, failedAt - 1)))!!.code.assert()
-            .isEqualTo(FrameworkCodes.LEDGER_STALE)
+        val parkingId = parkingOf(X1)
+        // The parking the operator saw was resolved, and the aggregate parked again since: its id differs.
+        commands.execute(wire(SkipParked.of(NAME, X1, "park-seen")))!!.let {
+            it.code.assert().isEqualTo(FrameworkCodes.LEDGER_STALE)
+            it.message.assert().contains(parkingId, "park-seen")
+        }
         // A stale refusal also publishes the current entry so ops refreshes to the newer parking immediately (#10711).
         sent.last().type.assert().isEqualTo("ops.parked.RecordParked")
-        ClusterCodec.mapper.treeToValue(lastRecord(), LedgerEntry::class.java).failedAt.assert().isEqualTo(failedAt)
-        commands.execute(wire(RetryParked.of(NAME, X1, failedAt + 1)))!!.code.assert()
+        ClusterCodec.mapper.treeToValue(lastRecord(), LedgerEntry::class.java).parkingId.assert().isEqualTo(parkingId)
+        commands.execute(wire(RetryParked.of(NAME, X1, "park-seen")))!!.code.assert()
             .isEqualTo(FrameworkCodes.LEDGER_STALE)
         // Stale refusal on an ops-context entry still publishes the refreshed entry via answering != null (F1).
         val opsLog = InMemoryEventLog(partitions = 1)
@@ -361,40 +434,89 @@ class LedgerCommandsTest {
             opsRuntime.start(setOf(0))
             val opsSubId = SubscriptionId(Ledger.OPS_CONTEXT, NAME)
             eventually { opsLedger.list(opsSubId).size == 1 }
-            val opsFailedAt = opsLedger.parked(opsSubId, opsRef)!!.failedAt
-            opsCommands.execute(wire(SkipParked.of(NAME, opsRef, opsFailedAt - 1)))!!.code.assert()
+            val opsParkingId = opsLedger.parked(opsSubId, opsRef)!!.parkingId
+            opsCommands.execute(wire(SkipParked.of(NAME, opsRef, "park-seen")))!!.code.assert()
                 .isEqualTo(FrameworkCodes.LEDGER_STALE)
             opsSent.single().type.assert().isEqualTo("ops.parked.RecordParked")
             ClusterCodec.mapper.treeToValue(opsSent.single().record, LedgerEntry::class.java)
-                .failedAt.assert().isEqualTo(opsFailedAt)
+                .parkingId.assert().isEqualTo(opsParkingId)
         } finally {
             opsRuntime.stop()
         }
         (ledger.parked(SubscriptionId("shop", NAME), X1) != null).assert().isTrue()
         // The parking it holds is acted on.
-        commands.execute(wire(SkipParked.of(NAME, X1, failedAt))).assert().isNull()
+        commands.execute(wire(SkipParked.of(NAME, X1, parkingId))).assert().isNull()
         lastRecord()["outcome"].asString().assert().isEqualTo(LedgerResolution.SKIPPED)
         runtime.stop()
     }
+
+    @Test
+    fun `an action refused as stale on an entry resolved just then publishes its parking as not parked`(): Unit =
+        runBlocking {
+            parkAll("x1", start = false)
+            val id = SubscriptionId("shop", NAME)
+            // Read three times by the refusal of a mark: to mark it, to tell why it was missed, and to publish it.
+            val reads = AtomicInteger()
+            val vanishing = object : FailureLedger by ledger {
+                override suspend fun parked(subscription: SubscriptionId, ref: AggregateRef): ParkedAggregate? =
+                    if (reads.incrementAndGet() > 2) null else ledger.parked(subscription, ref)
+            }
+            val racing = SubscriptionRuntime(
+                testGroup("group"),
+                log,
+                InMemoryCheckpointStore(),
+                vanishing,
+                listOf(subscription),
+                testOptions(maxAttempts = 1),
+            )
+            val racingOps = ParkedOps { listOf(ParkedOps.Scope.of(racing)) }
+            val racingCommands = LedgerCommands(racingOps, Ledger.OPS_CONTEXT) { publisher }
+
+            val mark = MarkParkedRecoverable.of(NAME, X1, "park-seen", Recoverable.UNRECOVERABLE)
+            val refused = racingCommands.execute(wire(mark))!!
+            refused.code.assert().isEqualTo(FrameworkCodes.LEDGER_STALE)
+            refused.message.assert().contains("park-seen").doesNotContain("null")
+            val answer = ClusterCodec.mapper.treeToValue(lastRecord(), LedgerResolution::class.java)
+            answer.outcome.assert().isEqualTo(LedgerResolution.NOT_PARKED)
+            answer.parkingId.assert().isEqualTo("park-seen")
+            ledger.parked(id, X1)!!.recoverable.assert().isEqualTo(Recoverable.UNKNOWN)
+        }
+
+    @Test
+    fun `a payload that names a failure time, a blank parking or none is malformed, whichever the command`(): Unit =
+        runBlocking {
+            parkAll("x1", start = false)
+            val held = ledger.parked(SubscriptionId("shop", NAME), X1)!!
+            commandsOn(X1, held.parkingId).forEach { command ->
+                val type = Ledger.nameOf(command.javaClass)!!
+                fun body() = ClusterCodec.mapper.valueToTree<ObjectNode>(command)
+                val dated = body().apply { remove("parkingId") }.put("failedAt", held.failedAt)
+                listOf(dated, body().put("parkingId", ""), body().put("parkingId", "  "), body().putNull("parkingId"))
+                    .forEach { payload ->
+                        commands.execute(wire(type, payload, X1))!!.code.assert().describedAs("$type $payload")
+                            .isEqualTo(FrameworkCodes.COMMAND_MALFORMED)
+                    }
+            }
+            ledger.parked(SubscriptionId("shop", NAME), X1).assert().isEqualTo(held)
+            sent.assert().isEmpty()
+        }
 
     @Test
     fun `a mark or a spec of another parking than the entry's is refused as stale, and the one it holds is changed`():
         Unit = runBlocking {
         parkAll("x1", start = false)
         val id = SubscriptionId("shop", NAME)
-        val failedAt = ledger.parked(id, X1)!!.failedAt
         val before = ledger.parked(id, X1)!!
 
-        commands.execute(wire(MarkParkedRecoverable.of(NAME, X1, Recoverable.UNRECOVERABLE, failedAt - 1)))!!
+        commands.execute(wire(MarkParkedRecoverable.of(NAME, X1, "park-seen", Recoverable.UNRECOVERABLE)))!!
             .code.assert().isEqualTo(FrameworkCodes.LEDGER_STALE)
-        commands.execute(wire(ApplyParkedRetrySpec.of(NAME, X1, maxRetries = 0, failedAt = failedAt + 1)))!!
+        commands.execute(wire(ApplyParkedRetrySpec.of(NAME, X1, "park-seen", maxRetries = 0)))!!
             .code.assert().isEqualTo(FrameworkCodes.LEDGER_STALE)
         ledger.parked(id, X1).assert().isEqualTo(before)
 
-        commands.execute(wire(MarkParkedRecoverable.of(NAME, X1, Recoverable.UNRECOVERABLE, failedAt))).assert()
-            .isNull()
-        commands.execute(wire(ApplyParkedRetrySpec.of(NAME, X1, maxRetries = 0, failedAt = failedAt))).assert()
-            .isNull()
+        commands.execute(wire(MarkParkedRecoverable.of(NAME, X1, before.parkingId, Recoverable.UNRECOVERABLE)))
+            .assert().isNull()
+        commands.execute(wire(ApplyParkedRetrySpec.of(NAME, X1, before.parkingId, maxRetries = 0))).assert().isNull()
         ledger.parked(id, X1)!!.let {
             it.recoverable.assert().isEqualTo(Recoverable.UNRECOVERABLE)
             it.retrySpec!!.maxRetries.assert().isEqualTo(0)
@@ -408,7 +530,7 @@ class LedgerCommandsTest {
             commands.execute(wire(skipOf(X1))).assert().isNull()
             lastRecord()["outcome"].asString().assert().isEqualTo(LedgerResolution.SKIPPED)
             runtime.stop()
-            commands.execute(wire(RetryParked.of(NAME, cart("x2")))).assert().isNull()
+            commands.execute(wire(retryOf(cart("x2")))).assert().isNull()
             ledger.parked(SubscriptionId("shop", NAME), cart("x2"))!!.request.assert().isEqualTo(LedgerRequest.RETRY)
             lastRecord()["request"].asString().assert().isEqualTo("retry")
         }
@@ -416,36 +538,39 @@ class LedgerCommandsTest {
     @Test
     fun `an entry is marked and given a spec, each published as it now stands`(): Unit = runBlocking {
         parkAll("x1", start = false)
-        commands.execute(wire(MarkParkedRecoverable.of(NAME, X1, Recoverable.UNRECOVERABLE))).assert().isNull()
+        val parkingId = parkingOf(X1)
+        fun markOf(recoverable: Recoverable) = MarkParkedRecoverable.of(NAME, X1, parkingId, recoverable)
+        commands.execute(wire(markOf(Recoverable.UNRECOVERABLE))).assert().isNull()
         lastRecord()["status"].asString().assert().isEqualTo("unrecoverable")
         // A mark of no known spelling is refused, never read as `unknown` as an older reader reads a newer value.
-        val maybe = ClusterCodec.mapper.valueToTree<ObjectNode>(MarkParkedRecoverable.of(NAME, X1, Recoverable.UNKNOWN))
+        val maybe = ClusterCodec.mapper.valueToTree<ObjectNode>(markOf(Recoverable.UNKNOWN))
             .put("recoverable", "maybe")
         commands.execute(wire(Ledger.MARK_PARKED_RECOVERABLE, maybe, X1))!!.code.assert()
             .isEqualTo(FrameworkCodes.COMMAND_MALFORMED)
         ledger.parked(SubscriptionId("shop", NAME), X1)!!.recoverable.assert().isEqualTo(Recoverable.UNRECOVERABLE)
-        commands.execute(wire(MarkParkedRecoverable.of(NAME, X1, Recoverable.RECOVERABLE))).assert().isNull()
+        commands.execute(wire(markOf(Recoverable.RECOVERABLE))).assert().isNull()
         ledger.parked(
             SubscriptionId("shop", NAME),
             cart("x1")
         )!!.recoverable.assert().isEqualTo(Recoverable.RECOVERABLE)
 
-        commands.execute(wire(ApplyParkedRetrySpec.of(NAME, X1, initialBackoff = "PT5M", claimTtl = "30s")))
+        commands.execute(wire(ApplyParkedRetrySpec.of(NAME, X1, parkingId, initialBackoff = "PT5M", claimTtl = "30s")))
             .assert().isNull()
         ledger.parked(SubscriptionId("shop", NAME), cart("x1"))!!.retrySpec.assert()
             .isEqualTo(ParkedRetrySpec(maxRetries = 2, initialBackoff = 5.minutes, claimTtl = 30.seconds))
         lastRecord()["retrySpec"]["applied"].asBoolean().assert().isTrue()
-        commands.execute(wire(ApplyParkedRetrySpec.of(NAME, X1, maxRetries = 0))).assert().isNull()
+        commands.execute(wire(ApplyParkedRetrySpec.of(NAME, X1, parkingId, maxRetries = 0))).assert().isNull()
         ledger.parked(SubscriptionId("shop", NAME), cart("x1"))!!.retrySpec!!.maxRetries.assert().isEqualTo(0)
-        commands.execute(wire(ApplyParkedRetrySpec.of(NAME, X1, initialBackoff = "soon")))!!.code.assert()
+        commands.execute(wire(ApplyParkedRetrySpec.of(NAME, X1, parkingId, initialBackoff = "soon")))!!.code.assert()
             .isEqualTo(FrameworkCodes.COMMAND_MALFORMED)
-        commands.execute(wire(ApplyParkedRetrySpec.of(NAME, X1, maxRetries = -1)))!!.code.assert()
+        commands.execute(wire(ApplyParkedRetrySpec.of(NAME, X1, parkingId, maxRetries = -1)))!!.code.assert()
             .isEqualTo(FrameworkCodes.COMMAND_MALFORMED)
 
         val absent = cart("absent")
         sent.clear()
-        commands.execute(wire(MarkParkedRecoverable.of(NAME, absent, Recoverable.RECOVERABLE))).assert().isNull()
-        commands.execute(wire(ApplyParkedRetrySpec.of(NAME, absent, maxRetries = 1))).assert().isNull()
+        commands.execute(wire(MarkParkedRecoverable.of(NAME, absent, "park-1", Recoverable.RECOVERABLE))).assert()
+            .isNull()
+        commands.execute(wire(ApplyParkedRetrySpec.of(NAME, absent, "park-1", maxRetries = 1))).assert().isNull()
         sent.map { it.record["outcome"].asString() }.assert().containsExactly(
             LedgerResolution.NOT_PARKED,
             LedgerResolution.NOT_PARKED,
@@ -490,13 +615,13 @@ class LedgerCommandsTest {
             put("aggregate", X1.type.name)
             put("tenantId", X1.tenantId)
             put("id", X1.id)
-            put("failedAt", secret)
+            putObject("parkingId").put("secret", secret)
         }
         val badError = commands.execute(wire(Ledger.SKIP_PARKED, badBody))!!
         badError.code.assert().isEqualTo(FrameworkCodes.COMMAND_MALFORMED)
-        badError.message.assert().contains("failedAt").doesNotContain(secret)
+        badError.message.assert().contains("parkingId").doesNotContain(secret)
         val blank = ClusterCodec.mapper.valueToTree<JsonNode>(
-            RetryParked.of(NAME, X1.type.context, X1.type.name, X1.tenantId, " ")
+            RetryParked.of(NAME, X1.type.context, X1.type.name, X1.tenantId, " ", "park-1")
         )
         commands.execute(wire(Ledger.RETRY_PARKED, blank))!!.code.assert().isEqualTo(FrameworkCodes.COMMAND_MALFORMED)
         // A command from the ops saga is taken by its source, with or without an operator, whatever its roles.
@@ -509,7 +634,8 @@ class LedgerCommandsTest {
     fun `a node that does not publish its ledger still runs the commands`(): Unit = runBlocking {
         parkAll("x1", "x2", start = false)
         val quiet = LedgerCommands(ops)
-        quiet.execute(wire(MarkParkedRecoverable.of(NAME, X1, Recoverable.RECOVERABLE))).assert().isNull()
+        quiet.execute(wire(MarkParkedRecoverable.of(NAME, X1, parkingOf(X1), Recoverable.RECOVERABLE))).assert()
+            .isNull()
         quiet.execute(wire(skipOf(X1))).assert().isNull()
         ledger.parked(SubscriptionId("shop", NAME), cart("x1"))!!.request.assert().isEqualTo(LedgerRequest.SKIP)
         sent.assert().isEmpty()

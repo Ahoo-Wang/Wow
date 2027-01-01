@@ -188,9 +188,9 @@ class HostParkedOpsTest {
         }
 
         // A skip names the parking it discards, as the operator reads it from the listing.
-        val failedAt = listed(BROKEN).body!!["entries"].toList()
-            .single { it["aggregate"]["id"].asString() == id }["failedAt"].asLong()
-        val skipped = act(OpsPaths.SKIP, BROKEN, id, """"failedAt":$failedAt""")
+        val parkingId = listed(BROKEN).body!!["entries"].toList()
+            .single { it["aggregate"]["id"].asString() == id }["parkingId"].asString()
+        val skipped = act(OpsPaths.SKIP, BROKEN, id, """"parkingId":"$parkingId"""")
         skipped.status.assert().isEqualTo(200)
         skipped.body!!["outcome"].asString().assert().isEqualTo("resolved")
         act(OpsPaths.ENTRY, BROKEN, id).status.assert().isEqualTo(404)

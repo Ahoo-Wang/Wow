@@ -69,7 +69,7 @@ class OpsConsoleTest {
         val context = "console-${System.nanoTime()}"
         val aggregate = """{"context":"$context","name":"payment","tenantId":"(0)","id":"p-1"}"""
         val entry = """{"service":"$context-service","context":"$context","subscription":"${OpsContract.SAGA}",
-            "aggregate":$aggregate,"fromVersion":2,"reason":"The gateway is unreachable.",
+            "aggregate":$aggregate,"parkingId":"${OpsContract.PARKING}","fromVersion":2,"reason":"The gateway is unreachable.",
             "failedAt":${OpsContract.FAILED_AT},"retries":3,
             "retrySpec":{"maxRetries":3,"initialBackoff":"PT1M","claimTtl":"PT2M"},
             "status":"${ParkedStatus.EXHAUSTED}","recordedAt":${OpsContract.FAILED_AT + 1}}"""
@@ -83,7 +83,7 @@ class OpsConsoleTest {
         }
 
         val resolution = """{"service":"$context-service","context":"$context","subscription":"${OpsContract.SAGA}",
-            "aggregate":$aggregate,"failedAt":${OpsContract.FAILED_AT},"outcome":"retried",
+            "aggregate":$aggregate,"parkingId":"${OpsContract.PARKING}","outcome":"retried",
             "resolvedAt":${OpsContract.FAILED_AT + OpsContract.HOUR}}"""
         simulate("resolved", resolution).assert().isEqualTo(id)
         eventually("$id resolved") {

@@ -75,7 +75,7 @@ enum class OperatorColumn(
     LIST("parked-list", "${OpsPaths.PARKED}/${OpsPaths.LIST}", changes = false),
     ENTRY("parked-entry", "${OpsPaths.PARKED}/${OpsPaths.ENTRY}", changes = false),
     RETRY("parked-retry", "${OpsPaths.PARKED}/${OpsPaths.RETRY}", changes = true),
-    SKIP("parked-skip", "${OpsPaths.PARKED}/${OpsPaths.SKIP}", changes = true, ""","failedAt":$PARKED_AT"""),
+    SKIP("parked-skip", "${OpsPaths.PARKED}/${OpsPaths.SKIP}", changes = true, ""","parkingId":"$PARKING_ID""""),
     MARK_RECOVERABLE(
         "parked-mark-recoverable",
         "${OpsPaths.PARKED}/${OpsPaths.MARK_RECOVERABLE}",
@@ -171,7 +171,8 @@ private class OperatorNode(private val case: OperatorCase) {
     init {
         runBlocking {
             case.cart?.let { log.append(cartIn(it)) }
-            ledger.replace(null, ParkedAggregate(SubscriptionId(CONTEXT, NAME), REF, 0, 1, "c-1 failed", PARKED_AT))
+            val id = SubscriptionId(CONTEXT, NAME)
+            ledger.replace(null, ParkedAggregate.of(id, REF, 0, 1, "c-1 failed", PARKED_AT, parkingId = PARKING_ID))
         }
     }
 
@@ -208,7 +209,7 @@ private class OperatorNode(private val case: OperatorCase) {
      */
     private fun checkTellsNothing(column: OperatorColumn, answer: Answer) {
         val payload = answer.body?.toString().orEmpty()
-        check("c-1 failed" !in payload && "fromVersion" !in payload && "failedAt" !in payload) {
+        check(listOf("c-1 failed", "fromVersion", "failedAt", "parkingId", PARKING_ID).none { it in payload }) {
             "$column leaked entry details to a write-only caller: $payload"
         }
         if (column == OperatorColumn.MARK_RECOVERABLE || column == OperatorColumn.APPLY_RETRY_SPEC) {
@@ -272,5 +273,6 @@ private class OperatorNode(private val case: OperatorCase) {
     }
 }
 
-/** When the cart of every case parked. */
+/** When the cart of every case parked, and as which parking. */
 private const val PARKED_AT = 1_700_000_000_000L
+private const val PARKING_ID = "park-1"

@@ -20,44 +20,65 @@ import me.ahoo.wow.api.annotation.Summary
 data class ParkedRecorded(val entry: ParkedEntry)
 
 /**
- * The owning service published that its entry is no longer parked, as of [resolvedAt]: the parking ([parkingId], which
- * failed at [failedAt]) came to [outcome] (`retried`, `skipped`, `resolved` or `not-parked`).
+ * The owning service published that its entry is no longer parked, as of [resolvedAt]: its parking [parkingId], never
+ * blank, came to [outcome] (`retried`, `skipped`, `resolved` or `not-parked`).
  */
 @Summary("A parked entry was resolved")
-data class ParkedResolved(
-    val outcome: String,
-    val failedAt: Long? = null,
-    val resolvedAt: Long,
-    val parkingId: String? = null,
-)
+data class ParkedResolved(val outcome: String, val resolvedAt: Long, val parkingId: String) {
+    init {
+        require(parkingId.isNotBlank()) { "A parking id is never blank." }
+    }
+}
 
 /**
- * The owning service refused the operator's last request on the entry: the ledger's system command [action], with the
- * error [code] and [reason] of its rejection.
+ * The owning service refused an operator's request on the entry, the one the entry's commit [requestVersion] records:
+ * the ledger's system command [action], with the error [code] and [reason] of its rejection. A later request may be
+ * pending by then, which this one's refusal does not answer.
  */
 @Summary("An action was refused")
-data class ActionRefused(val action: String, val code: String, val reason: String)
+data class ActionRefused(
+    val requestVersion: Int,
+    val action: String,
+    val code: String,
+    val reason: String,
+)
 
-/** An operator asked the owning service to retry the entry's parking at [failedAt], for [reason]. */
+/** An operator asked the owning service to retry the entry's parking [parkingId], for [reason]. */
 @Summary("A retry was requested")
-data class RetryRequested(val reason: String? = null, val failedAt: Long)
+data class RetryRequested(val reason: String? = null, val parkingId: String) {
+    init {
+        require(parkingId.isNotBlank()) { "A parking id is never blank." }
+    }
+}
 
-/** An operator asked the owning service to skip the entry's parking at [failedAt], for [reason]. */
+/** An operator asked the owning service to skip the entry's parking [parkingId], for [reason]. */
 @Summary("A skip was requested")
-data class SkipRequested(val reason: String? = null, val failedAt: Long)
+data class SkipRequested(val reason: String? = null, val parkingId: String) {
+    init {
+        require(parkingId.isNotBlank()) { "A parking id is never blank." }
+    }
+}
 
-/** An operator asked the owning service to mark the entry's parking at [failedAt] [recoverable]. */
+/** An operator asked the owning service to mark the entry's parking [parkingId] [recoverable]. */
 @Summary("A recoverable mark was requested")
-data class MarkRecoverableRequested(val recoverable: String, val failedAt: Long)
+data class MarkRecoverableRequested(val recoverable: String, val parkingId: String) {
+    init {
+        require(parkingId.isNotBlank()) { "A parking id is never blank." }
+    }
+}
 
-/** An operator asked the owning service to apply a retry spec to the entry's parking at [failedAt]; see [ApplyRetrySpec]. */
+/** An operator asked the owning service to apply a retry spec to the entry's parking [parkingId]; see [ApplyRetrySpec]. */
 @Summary("A retry spec was requested")
 data class ApplyRetrySpecRequested(
     val maxRetries: Int? = null,
     val initialBackoff: String? = null,
     val claimTtl: String? = null,
-    val failedAt: Long,
-)
+    val parkingId: String,
+) {
+    init {
+        require(parkingId.isNotBlank()) { "A parking id is never blank." }
+    }
+}
 
 /** Where an entry is, as the ops view shows it: its ledger's status while parked, then [RESOLVED]. */
 object ParkedStatus {

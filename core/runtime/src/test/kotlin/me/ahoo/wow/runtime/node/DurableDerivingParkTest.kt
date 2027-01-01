@@ -243,7 +243,7 @@ internal class DurableDerivingParkTest : DurableDerivingParkFixtures() {
         val remains = handedOver()
 
         sales.parked.retry(SAGA, order).assert().isEqualTo(ParkedOps.Outcome.NOT_PARKED)
-        sales.parked.skip(SAGA, order, remains.failedAt).assert().isEqualTo(ParkedOps.Outcome.NOT_PARKED)
+        sales.parked.skip(SAGA, order, remains.parkingId).assert().isEqualTo(ParkedOps.Outcome.NOT_PARKED)
         sales.sagas().retry(SAGA.name, order).assert().isEqualTo(RetryOutcome.NOT_PARKED)
         sales.sagas().skip(SAGA.name, order).assert().isFalse()
         sales.parked.get(SAGA, order).assert().isNull()

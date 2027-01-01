@@ -9,6 +9,7 @@ export interface ActionRefused {
   action: string;
   code: string;
   reason: string;
+  requestVersion: number;
 }
 
 
@@ -18,9 +19,9 @@ export interface ActionRefused {
  */
 export interface ApplyRetrySpec {
   claimTtl?: string | null;
-  failedAt?: string | null;
   initialBackoff?: string | null;
   maxRetries?: number | null;
+  parkingId?: string | null;
 }
 
 
@@ -30,9 +31,9 @@ export interface ApplyRetrySpec {
  */
 export interface ApplyRetrySpecRequested {
   claimTtl?: string | null;
-  failedAt: string;
   initialBackoff?: string | null;
   maxRetries?: number | null;
+  parkingId: string;
 }
 
 
@@ -59,7 +60,7 @@ export interface EntryRetrySpec {
  * - key: `ops.parked.MarkRecoverable`
  */
 export interface MarkRecoverable {
-  failedAt?: string | null;
+  parkingId?: string | null;
   recoverable: string;
 }
 
@@ -69,7 +70,7 @@ export interface MarkRecoverable {
  * - key: `ops.parked.MarkRecoverableRequested`
  */
 export interface MarkRecoverableRequested {
-  failedAt: string;
+  parkingId: string;
   recoverable: string;
 }
 
@@ -103,7 +104,7 @@ export interface ParkedEntry {
   fromVersion: number;
   lastRetryAt?: string | null;
   nextRetryAt?: string | null;
-  parkingId?: string;
+  parkingId: string;
   reason: string;
   recordedAt: string;
   recoverable?: string;
@@ -131,9 +132,8 @@ export interface ParkedRecorded {
  * - key: `ops.parked.ParkedResolved`
  */
 export interface ParkedResolved {
-  failedAt?: string | null;
   outcome: string;
-  parkingId?: string | null;
+  parkingId: string;
   resolvedAt: string;
 }
 
@@ -149,7 +149,7 @@ export interface ParkedState {
   lastRetryAt?: string | null;
   nextRetryAt?: string | null;
   outcome?: string | null;
-  parkingId?: string | null;
+  parkingId: string;
   reason: string;
   recordedAt: string;
   recoverable: string;
@@ -157,9 +157,11 @@ export interface ParkedState {
   refusalReason?: string | null;
   refusedAction?: string | null;
   request?: string | null;
+  requestVersion?: number | null;
   requested?: string | null;
   readonly resolved: boolean;
   resolvedAt?: string | null;
+  resolvedParkingIds: string[];
   retries: number;
   retrySpec: EntryRetrySpec;
   service: string;
@@ -183,7 +185,7 @@ export interface RemoveTopology {
  * - key: `ops.parked.Retry`
  */
 export interface Retry {
-  failedAt?: string | null;
+  parkingId?: string | null;
   reason?: string | null;
 }
 
@@ -193,7 +195,7 @@ export interface Retry {
  * - key: `ops.parked.RetryRequested`
  */
 export interface RetryRequested {
-  failedAt: string;
+  parkingId: string;
   reason?: string | null;
 }
 
@@ -203,7 +205,7 @@ export interface RetryRequested {
  * - key: `ops.parked.Skip`
  */
 export interface Skip {
-  failedAt: string;
+  parkingId: string;
   reason?: string | null;
 }
 
@@ -213,7 +215,7 @@ export interface Skip {
  * - key: `ops.parked.SkipRequested`
  */
 export interface SkipRequested {
-  failedAt: string;
+  parkingId: string;
   reason?: string | null;
 }
 

@@ -137,7 +137,7 @@ class ParkedHandoffTest {
             val acted = CompletableDeferred<Unit>()
             val proceed = CompletableDeferred<Unit>()
 
-            val skipping = async { gated(old, acted, proceed).skip(ID, cart("x1"), parked.failedAt) }
+            val skipping = async { gated(old, acted, proceed).skip(ID, cart("x1"), parked.parkingId) }
             acted.await()
             handOff(old, next)
             proceed.complete(Unit)

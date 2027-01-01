@@ -144,10 +144,10 @@ class ParkedRecordIdsTest {
             ),
             Row("the entry's own resolution", ID, listOf(ParkedRecorded(ENTRY)), RecordResolved(RESOLUTION), null),
             Row(
-                "the entry's own undated resolution",
+                "the entry's own resolution by a skip",
                 ID,
                 listOf(ParkedRecorded(ENTRY)),
-                RecordResolved(RESOLUTION.copy(failedAt = null, outcome = ParkedResolution.SKIPPED)),
+                RecordResolved(RESOLUTION.copy(outcome = ParkedResolution.SKIPPED)),
                 null,
             ),
             Row("the entry's own parking", ID, emptyList(), RecordParked(ENTRY), null),

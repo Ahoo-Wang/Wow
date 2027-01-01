@@ -14,17 +14,22 @@
 package me.ahoo.wow.ops.api.parked
 
 import me.ahoo.test.asserts.assert
+import me.ahoo.test.asserts.assertThrownBy
+import me.ahoo.wow.spi.json.WowJson
 import org.junit.jupiter.api.Test
+import tools.jackson.databind.exc.ValueInstantiationException
+import tools.jackson.databind.node.ObjectNode
 
 class ParkedEntryTest {
     private val aggregate = EntryAggregate("eshop-ordering", "order", "acme", "o-1")
     private val spec = EntryRetrySpec(maxRetries = 5, initialBackoff = "PT30S", claimTtl = "PT1M")
 
-    private fun entry(reason: String = "timeout"): ParkedEntry = ParkedEntry.of(
+    private fun entry(reason: String = "timeout", parkingId: String = "park-1"): ParkedEntry = ParkedEntry.of(
         service = "ordering",
         context = "eshop-ordering",
         subscription = "order.projection",
         aggregate = aggregate,
+        parkingId = parkingId,
         fromVersion = 2,
         reason = reason,
         failedAt = 1000L,
@@ -44,7 +49,8 @@ class ParkedEntryTest {
         one.hashCode().assert().isEqualTo(same.hashCode())
         one.assert().isNotEqualTo(other)
         one.assert().isNotEqualTo("not-an-entry")
-        one.toString().assert().contains("service=ordering").contains("status=scheduled")
+        one.assert().isNotEqualTo(entry(parkingId = "park-2"))
+        one.toString().assert().contains("service=ordering", "status=scheduled", "parkingId=park-1")
         one.fromPosition.assert().isNull()
         one.skipOnly.assert().isFalse()
         one.retries.assert().isZero()
@@ -52,9 +58,40 @@ class ParkedEntryTest {
         one.recoverable.assert().isEqualTo(ParkedEntry.UNKNOWN)
         one.request.assert().isNull()
         one.nextRetryAt.assert().isNull()
-        one.parkingId.assert().isEqualTo("")
+        one.parkingId.assert().isEqualTo("park-1")
 
         val methods = ParkedEntry::class.java.declaredMethods.map { it.name }.toSet()
         methods.none { it == "copy" || it.startsWith("component") }.assert().isTrue()
+    }
+
+    @Test
+    fun `an entry, its resolution and its resolved event never name a blank parking`() {
+        listOf("", "  ").forEach { blank ->
+            assertThrownBy<IllegalArgumentException> { entry(parkingId = blank) }
+            assertThrownBy<IllegalArgumentException> {
+                ParkedResolution("ordering", "eshop-ordering", "p", aggregate, blank, ParkedResolution.RETRIED, 1L)
+            }
+            assertThrownBy<IllegalArgumentException> { ParkedResolved(ParkedResolution.RETRIED, 1L, blank) }
+        }
+    }
+
+    @Test
+    fun `an operator's request never names a blank parking, built or read from its JSON`() {
+        val requests: List<(String) -> Any> = listOf(
+            { RetryRequested("back", it) },
+            { SkipRequested("discard", it) },
+            { MarkRecoverableRequested("recoverable", it) },
+            { ApplyRetrySpecRequested(maxRetries = 1, parkingId = it) },
+        )
+        requests.forEach { request ->
+            val named = request("park-1")
+            val json = WowJson.mapper.writeValueAsString(named)
+            WowJson.mapper.readValue(json, named.javaClass).assert().isEqualTo(named)
+            listOf("", "  ", "\t\n").forEach { blank ->
+                assertThrownBy<IllegalArgumentException> { request(blank) }
+                val unnamed = WowJson.mapper.valueToTree<ObjectNode>(named).put("parkingId", blank)
+                assertThrownBy<ValueInstantiationException> { WowJson.mapper.treeToValue(unnamed, named.javaClass) }
+            }
+        }
     }
 }

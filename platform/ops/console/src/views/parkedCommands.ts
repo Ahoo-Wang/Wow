@@ -53,18 +53,22 @@ import type { OpsCaller } from "@/services/caller.ts";
  * it (`state.requested`).
  */
 export interface ParkedCommands {
-  retry(id: string, reason?: string, failedAt?: string): Promise<unknown>;
-  /** A skip discards what was parked: it names the parking the operator saw, the row's `failedAt`. */
-  skip(id: string, reason: string | undefined, failedAt: string): Promise<unknown>;
+  retry(id: string, reason?: string, parkingId?: string): Promise<unknown>;
+  /** A skip discards what was parked: it names the parking the operator saw, the row's `parkingId`. */
+  skip(
+    id: string,
+    reason: string | undefined,
+    parkingId: string,
+  ): Promise<unknown>;
   markRecoverable(
     id: string,
     recoverable: string,
-    failedAt?: string,
+    parkingId?: string,
   ): Promise<unknown>;
   applyRetrySpec(
     id: string,
     spec: ApplyRetrySpec,
-    failedAt?: string,
+    parkingId?: string,
   ): Promise<unknown>;
 }
 
@@ -81,20 +85,20 @@ function reasonOf(reason: string | undefined): { reason?: string } {
 }
 
 /**
- * The parking the operator saw (`failedAt`), which every action names: one
+ * The parking the operator saw (`parkingId`), which every action names: one
  * parked again since refuses it as stale (`ops.parked.stale`,
  * `wow.ledger.stale`).
  */
-function parkingOf(failedAt: string | undefined): { failedAt?: string } {
-  return failedAt === undefined ? {} : { failedAt };
+function parkingOf(parkingId: string | undefined): { parkingId?: string } {
+  return parkingId === undefined ? {} : { parkingId };
 }
 
 /** The retry of the parking the operator saw, or of the one the entry holds. */
 function actionOf(
   reason: string | undefined,
-  failedAt: string | undefined,
-): { reason?: string; failedAt?: string } {
-  return { ...reasonOf(reason), ...parkingOf(failedAt) };
+  parkingId: string | undefined,
+): { reason?: string; parkingId?: string } {
+  return { ...reasonOf(reason), ...parkingOf(parkingId) };
 }
 
 /**
@@ -326,26 +330,26 @@ export function parkedCommands(
     return result;
   };
   return {
-    retry: (id, reason, failedAt) => {
-      const body = actionOf(reason, failedAt);
+    retry: (id, reason, parkingId) => {
+      const body = actionOf(reason, parkingId);
       return send(["retry", id, body], (client, options) =>
         client.retry(id, body, options),
       );
     },
-    skip: (id, reason, failedAt) => {
-      const body = { ...reasonOf(reason), failedAt };
+    skip: (id, reason, parkingId) => {
+      const body = { ...reasonOf(reason), parkingId };
       return send(["skip", id, body], (client, options) =>
         client.skip(id, body, options),
       );
     },
-    markRecoverable: (id, recoverable, failedAt) => {
-      const body = { recoverable, ...parkingOf(failedAt) };
+    markRecoverable: (id, recoverable, parkingId) => {
+      const body = { recoverable, ...parkingOf(parkingId) };
       return send(["markRecoverable", id, body], (client, options) =>
         client.markRecoverable(id, body, options),
       );
     },
-    applyRetrySpec: (id, spec, failedAt) => {
-      const body = { ...spec, ...parkingOf(failedAt) };
+    applyRetrySpec: (id, spec, parkingId) => {
+      const body = { ...spec, ...parkingOf(parkingId) };
       return send(["applyRetrySpec", id, body], (client, options) =>
         client.applyRetrySpec(id, body, options),
       );

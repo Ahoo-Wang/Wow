@@ -65,7 +65,7 @@ export const PARKED_ACTION_WORDS = {
     resolved: "This entry is resolved: nothing is parked to act on.",
     skipOnly:
       "This entry can only be skipped: what was parked cannot be handled again.",
-    noParking: "This entry shows no parking to skip: read it again.",
+    noParking: "This entry shows no parking to act on: read it again.",
     alreadyMarked: "Already marked so.",
     sent: "{count} sent to the owning service",
     "sent-one": "{record} sent to the owning service",
@@ -103,7 +103,7 @@ export const PARKED_ACTION_WORDS = {
     claimTtl: "认领租期",
     resolved: "此条目已解决，没有可操作的停放内容。",
     skipOnly: "此条目仅可跳过，停放的内容无法重新处理。",
-    noParking: "此条目没有显示可跳过的停放，请重新读取。",
+    noParking: "此条目没有显示可操作的停放，请重新读取。",
     alreadyMarked: "已经是这个标记。",
     sent: "{count} 项已发送给所属服务",
     "sent-one": "{record} 已发送给所属服务",
@@ -138,9 +138,14 @@ function stateOf(row: RecordRow): {
   };
 }
 
-/** A resolved entry takes no action (`ops.parked.resolved`). */
+/**
+ * A resolved entry takes no action (`ops.parked.resolved`), nor does a row
+ * that shows no parking: each action names the one the operator saw, or it
+ * would act on whichever the entry holds by then.
+ */
 function parked(row: RecordRow): true | string {
-  return stateOf(row).status === "resolved" ? t.resolved : true;
+  if (stateOf(row).status === "resolved") return t.resolved;
+  return parkingIdOf(row) === undefined ? t.noParking : true;
 }
 
 /** A retry of an entry that can only be skipped is refused (`ops.parked.skip-only`). */
@@ -186,13 +191,15 @@ function idOf(row: RecordRow): string {
 }
 
 /**
- * When the parking the row shows was parked (epoch milliseconds, as Wow's
- * JSON writes a long: a string), which every action names.
+ * The parking the row shows (`state.parkingId`), which every action names as
+ * it is: the service compares it whole. A blank one names no parking: the
+ * service refuses it.
  */
-function failedAtOf(row: RecordRow): string | undefined {
-  const failedAt = ((row.data.state ?? {}) as Record<string, unknown>).failedAt;
-  if (typeof failedAt === "number") return String(failedAt);
-  return typeof failedAt === "string" && failedAt !== "" ? failedAt : undefined;
+function parkingIdOf(row: RecordRow): string | undefined {
+  const { parkingId } = (row.data.state ?? {}) as Record<string, unknown>;
+  return typeof parkingId === "string" && parkingId.trim() !== ""
+    ? parkingId
+    : undefined;
 }
 
 /** A typed text, or nothing when it was left blank. */
@@ -203,21 +210,11 @@ function textOf(input: ActionInput, name: string): string | undefined {
   return trimmed === "" ? undefined : trimmed;
 }
 
-/**
- * A skip discards what was parked, so it names the parking the row shows
- * (`Skip.failedAt` is required): a row that shows none offers no skip.
- */
-function skippable(row: RecordRow): true | string {
-  const open = parked(row);
-  if (open !== true) return open;
-  return failedAtOf(row) === undefined ? t.noParking : true;
-}
-
-/** The parking a skip names: the row's, which [skippable] made sure of. */
+/** The parking an action names: the row's, which {@link parked} made sure of. */
 function parkingOf(row: RecordRow): string {
-  const failedAt = failedAtOf(row);
-  if (failedAt === undefined) throw new Error(t.noParking);
-  return failedAt;
+  const parkingId = parkingIdOf(row);
+  if (parkingId === undefined) throw new Error(t.noParking);
+  return parkingId;
 }
 
 /** The retry spec the form asks for: what was left blank is left out. */
@@ -316,7 +313,7 @@ export function parkedActions(
       done: t.sent,
       run: (row, input) =>
         said(
-          commands.retry(idOf(row), textOf(input, "reason"), failedAtOf(row)),
+          commands.retry(idOf(row), textOf(input, "reason"), parkingOf(row)),
         ),
     },
     {
@@ -324,7 +321,7 @@ export function parkedActions(
       hidden,
       label: t.skip,
       tone: "danger",
-      available: skippable,
+      available: parked,
       form: { reason: { label: t.reason, required: false } },
       confirm: asking({ title: t.skipConfirm, body: t.skipBody }),
       done: t.sent,
@@ -360,7 +357,7 @@ export function parkedActions(
           commands.markRecoverable(
             idOf(row),
             String(recoverable),
-            failedAtOf(row),
+            parkingOf(row),
           ),
         ),
     },
@@ -387,7 +384,7 @@ export function parkedActions(
           commands.applyRetrySpec(
             idOf(row),
             retrySpecOf(input),
-            failedAtOf(row),
+            parkingOf(row),
           ),
         ),
     },

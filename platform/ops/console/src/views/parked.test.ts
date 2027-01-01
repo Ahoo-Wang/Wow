@@ -73,6 +73,19 @@ describe("the parked entries' definition", () => {
     ).toContain("state.skipOnly");
   });
 
+  it("reads the parking every action names, and none of what the entry keeps for itself", () => {
+    expect(parked.record?.rowFields).toContain("state.parkingId");
+    expect(
+      parked.fields.find((field) => field.name === "state.parkingId"),
+    ).toMatchObject({ kind: "string", cell: "copyable" });
+    expect(
+      parked.fieldGroups?.find((group) => group.id === "where")?.fields,
+    ).toContain("state.parkingId");
+    const named = JSON.stringify(parked);
+    expect(named).not.toContain("resolvedParkingIds");
+    expect(named).not.toContain("requestVersion");
+  });
+
   it("says every word in both languages", () => {
     for (const words of [
       PARKED_WORDS,

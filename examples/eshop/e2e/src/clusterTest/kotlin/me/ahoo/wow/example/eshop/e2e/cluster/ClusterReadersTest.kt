@@ -145,6 +145,7 @@ class ClusterReadersTest {
             val entry = checkNotNull(ops.entry("parked-1"))
             entry.status.assert().isEqualTo("resolved")
             entry.failedAt.assert().isEqualTo(1_700_000_000L)
+            entry.parkingId.assert().isEqualTo("park-parked-1")
             ops.entry("missing").assert().isNull()
         }
     }
@@ -362,10 +363,12 @@ class ClusterReadersTest {
             "errorType": "IllegalStateException",
             "failedAt": $failedAt,
             "fromVersion": 1,
+            "parkingId": "park-$id",
             "reason": "gateway down",
             "recordedAt": $failedAt,
             "recoverable": "recoverable",
             "resolved": ${status == "resolved"},
+            "resolvedParkingIds": [],
             "retries": 3,
             "retrySpec": {"claimTtl": "PT1M", "initialBackoff": "PT5S", "maxRetries": 5},
             "service": "eshop-payment-service",

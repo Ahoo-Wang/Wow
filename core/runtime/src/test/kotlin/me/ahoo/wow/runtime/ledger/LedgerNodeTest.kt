@@ -158,7 +158,7 @@ class LedgerNodeTest {
             // sender, whoever its operator (decision D226).
             ledgerCommand(
                 Ledger.SKIP_PARKED,
-                SkipParked.of(CommandIntake.NAME, broken.ref, REFUSED_FAILED_AT),
+                SkipParked.of(CommandIntake.NAME, broken.ref, REFUSED_PARKING),
                 broken.ref,
                 "mallory",
                 source = "sales",
@@ -167,10 +167,12 @@ class LedgerNodeTest {
             (ledger.parked(SubscriptionId(broken.ref.type.context, CommandIntake.NAME), broken.ref) != null).assert().isTrue()
 
             stock.broken = false
+            val standing = ledger.parked(SubscriptionId(broken.ref.type.context, CommandIntake.NAME), broken.ref)!!
+            standing.parkingId.assert().isEqualTo(parked.parkingId)
             // The ops context's saga: taken by its source, though the node's authorizer allows no operator.
             ledgerCommand(
                 Ledger.RETRY_PARKED,
-                RetryParked.of(CommandIntake.NAME, broken.ref),
+                RetryParked.of(CommandIntake.NAME, broken.ref, standing.parkingId),
                 broken.ref,
                 "alice",
                 source = Ledger.OPS_CONTEXT,
@@ -219,7 +221,7 @@ class LedgerNodeTest {
                         requestId = "l-$asks",
                         ref = Ledger.targetOf(STOCK, Ledger.parkedId(STOCK_SERVICE, STOCK, CommandIntake.NAME, parked)),
                         body = ClusterCodec.mapper.valueToTree(
-                            SkipParked.of(CommandIntake.NAME, parked, REFUSED_FAILED_AT)
+                            SkipParked.of(CommandIntake.NAME, parked, REFUSED_PARKING)
                         ),
                         causation = Causation("root-$asks", "sales.parked/(0)/entry@2"),
                         operator = Operator("mallory", TENANT),
@@ -387,7 +389,7 @@ class LedgerNodeTest {
         const val PARTITIONS = 4
 
         /** The parking a refused skip names: refused by its sender before any parking is read. */
-        const val REFUSED_FAILED_AT = 1L
+        const val REFUSED_PARKING = "park-refused"
         const val COMMANDS = PREFIX + "wow.stock.commands"
         const val OPS_COMMANDS = PREFIX + "wow.ops.commands"
         const val RECEIPTS = PREFIX + "wow.sales.receipts"

@@ -55,7 +55,7 @@ class ParkAttempt(private val ids: GlobalIdGenerator = GlobalIdGenerator.UUID_V7
 
     /**
      * Returns a `failedAt` strictly later than every earlier try or foreign standing entry observed by this attempt,
-     * keeping operator actions fenced on `failedAt` safe across post-resolve re-parks (#10958).
+     * so a post-resolve re-park never shows an earlier one's time (#10958); its `parkingId` alone tells it from them.
      */
     fun nextFailedAt(now: Long): Long = synchronized(tried) {
         val at = if (after == Long.MIN_VALUE) now else maxOf(now, after + 1)

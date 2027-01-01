@@ -55,6 +55,7 @@ function recorded(version: number, retries: number): EventStream {
       context: "shop",
       subscription: "Saga.onEvent",
       aggregate: { context: "shop", name: "payment", tenantId: "(0)", id: "p-1" },
+      parkingId: "park-1",
       fromVersion: 2,
       reason: "java.net.ConnectException",
       failedAt: `${AT}`,

@@ -33,11 +33,12 @@ import me.ahoo.wow.spi.log.EventStreamRecord
 import me.ahoo.wow.spring.boot.store.HostBackends
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Test
+import tools.jackson.databind.JsonNode
 
 /**
- * An ops service that holds an entry whose history a pre-release recorded: a request naming no parking, as
- * v10.0.0-alpha.1 to alpha.5 recorded a skip and v10.0.0-alpha.1 to beta.1 a mark or a retry spec (#7297). What
- * must replay that history cannot read it; what reads the stored records as they are still does.
+ * An ops service that holds an entry whose history a pre-release recorded: a request naming no parking by its
+ * `parkingId`, but by the time it failed, or not at all, as the pre-releases recorded one (#7297). What must replay that
+ * history cannot read it; what reads the stored records as they are still does.
  */
 @OptIn(InternalWowApi::class) // writes the pre-release's records into the ops context's log as they are
 class OpsPreReleaseHistoryTest {
@@ -54,6 +55,7 @@ class OpsPreReleaseHistoryTest {
             "context" to "shop",
             "subscription" to SAGA,
             "aggregate" to EntryAggregate("shop", "payment", Caller.DEFAULT_TENANT, "p-1"),
+            "parkingId" to OpsContract.PARKING,
             "fromVersion" to 2,
             "fromPosition" to null,
             "reason" to "The gateway is unreachable.",
@@ -92,7 +94,25 @@ class OpsPreReleaseHistoryTest {
 
     @Test
     fun `an entry whose history holds a skip request naming no parking refuses what replays it, and reads as stored`() {
-        recordedBefore(EventRecord("ops.parked.SkipRequested", 1, """{"reason":"Refunded by hand."}"""))
+        val history = refusesReplayOf("""{"reason":"Refunded by hand."}""")
+        history.last()["body"]["reason"].asString().assert().isEqualTo("Refunded by hand.")
+        history.last()["body"].has("failedAt").assert().isFalse()
+    }
+
+    @Test
+    fun `an entry whose history holds a skip request naming when its parking failed refuses it alike`() {
+        val history = refusesReplayOf("""{"reason":"Refunded by hand.","failedAt":$FAILED_AT}""")
+        history.last()["body"]["reason"].asString().assert().isEqualTo("Refunded by hand.")
+        // Event reads answer only what the current event schema declares (`DeclaredOnly`), dropping the retired `failedAt`.
+        history.last()["body"].has("failedAt").assert().isFalse()
+    }
+
+    /**
+     * Holds an entry whose history ends with a pre-release's skip request of [body], which names no `parkingId`, to
+     * refuse what must replay it; the events of the history as they are read.
+     */
+    private fun refusesReplayOf(body: String): List<JsonNode> {
+        recordedBefore(EventRecord("ops.parked.SkipRequested", 1, body))
 
         // An operator's action replays the entry's history, which does not read: it fails and commits nothing.
         ops.post("/ops/parked/$id/retry", "{}", Who.OPERATOR).assertProblem(FAILED, FrameworkCodes.COMMAND_FAILED)
@@ -104,7 +124,7 @@ class OpsPreReleaseHistoryTest {
         ).assertOk().json["list"].values().map { it["events"].values().single() }
         history.map { it["name"].asString() }.assert()
             .containsExactly("ops.parked.ParkedRecorded", "ops.parked.SkipRequested")
-        history.last()["body"].has("failedAt").assert().isFalse()
+        history.last()["body"].has("parkingId").assert().isFalse()
         // The service's next record of the entry fails in the ops service's intake, which parks the entry there: it
         // no longer follows its service.
         ops.publish(entry.recordedLater())
@@ -113,6 +133,7 @@ class OpsPreReleaseHistoryTest {
                 it["subscription"].asString() == INTAKE && it["aggregate"]["id"].asString() == id
             }
         }
+        return history
     }
 
     @Test
@@ -121,9 +142,12 @@ class OpsPreReleaseHistoryTest {
         ops.publish(entry.recordedLater())
         eventually("the entry listed again") {
             val state = ops.get("/ops/parked/$id/state", Who.OPERATOR)
-            state.status == OK && state.json["state"]["failedAt"].asLong() == FAILED_AT
+            state.status == OK && state.json["state"]["parkingId"].asString() == OpsContract.PARKING
         }
-        ops.post("/ops/parked/$id/skip", """{"failedAt":$FAILED_AT}""", Who.OPERATOR).assertOk()
+        val state = ops.get("/ops/parked/$id/state", Who.OPERATOR)
+        state.json["state"]["parkingId"].asString().assert().isEqualTo(OpsContract.PARKING)
+        state.json["state"]["failedAt"].asLong().assert().isEqualTo(FAILED_AT)
+        ops.post("/ops/parked/$id/skip", OpsContract.NAMED, Who.OPERATOR).assertOk()
     }
 
     /** The entry as its service publishes it on a later scan. */

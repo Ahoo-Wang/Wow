@@ -76,7 +76,11 @@ class ParkedJobEntriesTest {
             val schedules = ScheduleJobs.typeOf("shop")
             jobs.forEach { job ->
                 val ref = schedules.ref(Caller.DEFAULT_TENANT, job)
-                ledger.replace(null, ParkedAggregate(SubscriptionId("shop", NAME), ref, 0, 1, "$job failed", FAILED_AT))
+                val id = SubscriptionId("shop", NAME)
+                ledger.replace(
+                    null,
+                    ParkedAggregate.of(id, ref, 0, 1, "$job failed", FAILED_AT, parkingId = PARKING_ID),
+                )
             }
             fun post(action: String, job: String, members: String, crossScope: Boolean = false) =
                 web.post().uri("${OpsPaths.PARKED}/$action").headers {
@@ -90,8 +94,8 @@ class ParkedJobEntriesTest {
             val acts = listOf(
                 OpsPaths.MARK_RECOVERABLE to ""","recoverable":"unrecoverable"""",
                 OpsPaths.APPLY_RETRY_SPEC to ""","maxRetries":0""",
-                OpsPaths.RETRY to ""","failedAt":$FAILED_AT""",
-                OpsPaths.SKIP to ""","failedAt":$FAILED_AT""",
+                OpsPaths.RETRY to ""","parkingId":"$PARKING_ID"""",
+                OpsPaths.SKIP to ""","parkingId":"$PARKING_ID"""",
             )
             (jobs - setOf("tenant", "tenant@manual-1")).forEach { job ->
                 acts.forEach { (action, members) ->
@@ -126,6 +130,9 @@ class ParkedJobEntriesTest {
         const val NAME = "CartProjector.onAdded"
         const val KEY = "shop.$NAME"
         const val FAILED_AT = 1_700_000_000_000L
+
+        /** The parking of each entry: a parking is told apart within its entry. */
+        const val PARKING_ID = "park-1"
         val GROUP = testGroup("group")
     }
 }

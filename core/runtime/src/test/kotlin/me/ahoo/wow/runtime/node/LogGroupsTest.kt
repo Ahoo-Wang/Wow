@@ -290,8 +290,8 @@ class LogGroupsTest {
         (stores.default.ledger.parked(SubscriptionId(poison.type.context, PROJECTOR), poison) != null).assert().isFalse()
         node.parked.get(PROJECTOR_ID, poison)?.entry?.ref.assert().isEqualTo(poison)
         node.parked.list(PROJECTOR_ID).entries.map { it.entry.ref }.assert().containsExactly(poison)
-        val failedAt = node.parked.get(PROJECTOR_ID, poison)!!.entry.failedAt
-        node.parked.skip(PROJECTOR_ID, poison, failedAt).assert().isEqualTo(ParkedOps.Outcome.RESOLVED)
+        val parkingId = node.parked.get(PROJECTOR_ID, poison)!!.entry.parkingId
+        node.parked.skip(PROJECTOR_ID, poison, parkingId).assert().isEqualTo(ParkedOps.Outcome.RESOLVED)
         (stores.invoices.ledger.parked(SubscriptionId(poison.type.context, PROJECTOR), poison) != null).assert().isFalse()
     }
 

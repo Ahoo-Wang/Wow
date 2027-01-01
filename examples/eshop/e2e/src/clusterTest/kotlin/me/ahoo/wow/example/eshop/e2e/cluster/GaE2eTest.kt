@@ -343,11 +343,11 @@ class GaE2eTest {
         ops.outage(false)
         // The charge the gateway never made is skipped: the order it was for is cancelled. The skip names the parking
         // the operator reads, as a skip must.
-        val failedAt = checkNotNull(ops.entry(id)) { "the ops view of $id" }.failedAt
+        val parkingId = checkNotNull(ops.entry(id)) { "the ops view of $id" }.parkingId
         with(flows) {
             command(
                 "/ops/parked/$id/skip",
-                """{"reason":"Its order was cancelled.","failedAt":$failedAt}""",
+                """{"reason":"Its order was cancelled.","parkingId":"$parkingId"}""",
                 Who.OPERATOR,
             ).committed("skip $id")
         }

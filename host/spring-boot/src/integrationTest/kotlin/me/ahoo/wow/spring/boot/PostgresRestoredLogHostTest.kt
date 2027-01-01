@@ -87,7 +87,7 @@ class PostgresRestoredLogHostTest {
             // 4) Operator retry deletes acct2 via retract(null) and resolves the ledger entry.
             val parkedEntry = runBlocking { node.parked.list(limit = 50).entries.first { it.entry.ref == acct2Ref } }
             val outcome = runBlocking {
-                node.parked.retry(parkedEntry.id, acct2Ref, parkedEntry.entry.failedAt)
+                node.parked.retry(parkedEntry.id, acct2Ref, parkedEntry.entry.parkingId)
             }
             outcome.assert().isEqualTo(ParkedOps.Outcome.RESOLVED)
             host.eventually { host.queriedBalance(acct2) == null }
