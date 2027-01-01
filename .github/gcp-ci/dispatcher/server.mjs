@@ -361,6 +361,23 @@ fi
 }
 
 /**
+ * The URL a runner VM asks for its registration, or a throw: a well-formed https string, and nothing that ends the
+ * single quotes it stands in in the startup script.
+ */
+function requireRegistrationUrl(value) {
+  if (
+    typeof value !== 'string' ||
+    !value.isWellFormed() ||
+    !/^https:\/\/[^\s'"]+$/.test(value)
+  ) {
+    throw new Error(
+      'registrationUrl (RUNNER_REGISTRATION_URL) must be an https URL',
+    );
+  }
+  return value;
+}
+
+/**
  * Build the GCE VM startup script that runs one ephemeral job and self-deletes. The runner's registration (its JIT
  * config) is in no metadata: root asks [registrationUrl] for it with this instance's identity token, and the dispatcher
  * hands it once to the instance it was made for ([takeRegistration]).
@@ -373,9 +390,7 @@ export function buildStartupScript({
   allowedRepository = 'Ahoo-Wang/Wow',
   expectedWorkflowPath = '',
 }) {
-  if (!/^https:\/\/[^\s'"]+$/.test(registrationUrl ?? '')) {
-    throw new Error(`registrationUrl must be an https URL, not '${registrationUrl}'`);
-  }
+  requireRegistrationUrl(registrationUrl);
   const identityUrl =
     'http://metadata.google.internal/computeMetadata/v1/instance/service-accounts/default/identity' +
     `?audience=${encodeURIComponent(registrationUrl)}&format=full`;
@@ -1090,10 +1105,14 @@ async function launchReserved(
 ) {
   let held = false;
   try {
+    // Before any network call or runner registration; inside the try, so that the place is given up.
+    requireRegistrationUrl(config.registrationUrl);
     // Asked once the place is reserved: nothing else can launch the job from here on.
     if (await jobLeftQueue(config, ghToken, job.id)) {
       return { kind: 'not_queued' };
     }
+    // Re-validated and captured right before minting, so a config mutated across awaits cannot mint in vain.
+    const registrationUrl = requireRegistrationUrl(config.registrationUrl);
     const { name, label } = reservation;
     const jitConfig = await generateJitConfig(config, ghToken, name, label);
     const result = await createRunnerVm(config, gcpToken, {
@@ -1102,6 +1121,7 @@ async function launchReserved(
       profile: selected.profile,
       workflowRun: run,
       jitConfig,
+      registrationUrl,
     });
     // A launch every zone refused throws: each outcome that comes here names the zone of its VM.
     held = true;
@@ -1641,7 +1661,14 @@ async function waitZoneOperation(config, gcpToken, zone, opName, { waitMs } = {}
 async function createRunnerVm(
   config,
   gcpToken,
-  { name, label, profile, workflowRun, jitConfig },
+  {
+    name,
+    label,
+    profile,
+    workflowRun,
+    jitConfig,
+    registrationUrl = config.registrationUrl,
+  },
 ) {
   const { tags, internalCacheUrl, push } = cachePolicyForJob(workflowRun, {
     allowedRepository: config.allowedRepository,
@@ -1666,7 +1693,7 @@ async function createRunnerVm(
       1,
   };
   const startupScript = buildStartupScript({
-    registrationUrl: config.registrationUrl,
+    registrationUrl,
     internalCacheUrl,
     cachePush: push,
     profile: effectiveProfile,
@@ -2075,7 +2102,7 @@ function loadConfig(env = process.env) {
       env.RECONCILE_INVOKER_SA_EMAIL || env.BUDGET_INVOKER_SA_EMAIL || '',
     // Where a runner VM asks for its registration: this service's own `/registration`, the audience its identity
     // token must name.
-    registrationUrl: env.RUNNER_REGISTRATION_URL || '',
+    registrationUrl: requireRegistrationUrl(env.RUNNER_REGISTRATION_URL),
   };
 }
 

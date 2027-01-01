@@ -4609,3 +4609,310 @@ test('a webhook and a drain that count the VMs at once launch one between them a
     },
   );
 });
+
+const INVALID_REGISTRATION_URLS = [
+  undefined,
+  '',
+  ' ',
+  'http://dispatcher.example.test/registration',
+  ' https://dispatcher.example.test/registration',
+  'https://dispatcher.example.test/registration\n',
+  "https://x/'; id #",
+  'https://x/"',
+];
+const LONE_SURROGATE_URL = 'https://dispatcher.example.test/\ud800';
+const INTERNAL_ERROR = { status: 500, text: 'internal error' };
+
+/** Nothing was registered and no place is held: a held one answers COVERED for its job, DEFERRED for another. */
+async function assertNothingLaunched(cloud, why) {
+  assert.deepEqual(cloud.minted, [], why);
+  assert.deepEqual(cloud.inserts, [], why);
+  assert.equal(cloud.secrets.size, 0, why);
+  assert.deepEqual(await cloud.queued(11), INTERNAL_ERROR, why);
+  assert.deepEqual(await cloud.queued(12), INTERNAL_ERROR, why);
+  assert.deepEqual(cloud.minted, [], why);
+}
+
+test('a startup script takes only an https string as its registration URL', () => {
+  for (const registrationUrl of [
+    ...INVALID_REGISTRATION_URLS,
+    LONE_SURROGATE_URL,
+    null,
+    42,
+    [REGISTRATION_URL],
+    new URL(REGISTRATION_URL),
+  ])
+    assert.throws(
+      () =>
+        buildStartupScript({
+          registrationUrl,
+          profile: RUNNER_PROFILES['gcp-c3d-16'],
+        }),
+      /must be an https URL/,
+      String(registrationUrl),
+    );
+});
+
+test('a dispatcher configured from the environment needs a valid RUNNER_REGISTRATION_URL', () => {
+  const before = process.env.RUNNER_REGISTRATION_URL;
+  const set = url => {
+    if (url === undefined) delete process.env.RUNNER_REGISTRATION_URL;
+    else process.env.RUNNER_REGISTRATION_URL = url;
+  };
+  try {
+    for (const url of INVALID_REGISTRATION_URLS) {
+      set(url);
+      assert.throws(() => createServer(), /RUNNER_REGISTRATION_URL/, `${url}`);
+    }
+    set(REGISTRATION_URL);
+    assert.equal(createServer().listening, false);
+  } finally {
+    set(before);
+  }
+});
+
+test('the dispatcher process exits before it listens without a valid RUNNER_REGISTRATION_URL', () => {
+  for (const url of [
+    undefined,
+    '',
+    'http://dispatcher.example.test/registration?marker=do-not-log',
+  ]) {
+    const env = { ...process.env, PORT: '0' };
+    if (url === undefined) delete env.RUNNER_REGISTRATION_URL;
+    else env.RUNNER_REGISTRATION_URL = url;
+    const { status, stdout, stderr } = spawnSync(
+      process.execPath,
+      [join(ROOT, '.github/gcp-ci/dispatcher/server.mjs')],
+      {
+        env,
+        encoding: 'utf8',
+        timeout: 5_000,
+      },
+    );
+    assert.equal(status, 1, `${url}: ${stdout}${stderr}`);
+    assert.match(stderr, /RUNNER_REGISTRATION_URL/);
+    assert.doesNotMatch(stderr, /do-not-log/);
+    assert.doesNotMatch(stdout, /listening/);
+  }
+});
+
+test('a webhook without a valid registration URL mints nothing and holds no place', async () => {
+  for (const registrationUrl of [
+    ...INVALID_REGISTRATION_URLS,
+    LONE_SURROGATE_URL,
+  ])
+    await withCloud(
+      { config: { registrationUrl, maxConcurrentRunners: 1 } },
+      async cloud => {
+        const why = JSON.stringify(registrationUrl);
+        assert.deepEqual(await cloud.queued(11), INTERNAL_ERROR, why);
+        await assertNothingLaunched(cloud, why);
+      },
+    );
+});
+
+const WITHOUT_URL = {
+  jobs: [queuedJob(11), queuedJob(12)],
+  config: { registrationUrl: '', maxConcurrentRunners: 1 },
+};
+
+test('a drain without a valid registration URL mints nothing and still answers', async () => {
+  const drains = {
+    reconcile: async cloud => (await cloud.reconcile()).drained,
+    completed: async cloud => {
+      const { status, text } = await cloud.completed('wow-ci-job-1');
+      assert.equal(status, 200, text);
+      return JSON.parse(text).drained;
+    },
+  };
+  for (const registrationUrl of ['', LONE_SURROGATE_URL])
+    for (const [why, drain] of Object.entries(drains))
+      await withCloud(
+        {
+          ...WITHOUT_URL,
+          config: { registrationUrl, maxConcurrentRunners: 1 },
+        },
+        async cloud => {
+          const label = `${why}:${JSON.stringify(registrationUrl)}`;
+          assert.equal(await drain(cloud), 0, label);
+          assert.equal(await drain(cloud), 0, label);
+          await assertNothingLaunched(cloud, label);
+        },
+      );
+});
+
+test('a registration URL invalidated while checking the job mints nothing and holds no place', async () => {
+  const routes = ['queued', 'reconcile', 'completed'];
+  for (const route of routes) {
+    const config = {
+      projectId: 'wow-ci',
+      runnerZones: [ZONE_A],
+      subnetwork: 'subnetwork',
+      runnerSaEmail: IDENTITY_CONFIG.runnerSaEmail,
+      registrationUrl: REGISTRATION_URL,
+      runnerImageFamily: 'wow-ci-runner',
+      cacheReadUrl: '',
+      cacheWriteUrl: '',
+      allowedRepository: 'Ahoo-Wang/Wow',
+      githubAppId: '1',
+      githubAppInstallationId: '2',
+      githubAppPrivateKey: CLOUD_APP_KEY,
+      githubWebhookSecret: 'secret',
+      reconcileInvokerSaEmail: 'reconcile@wow-ci.iam.gserviceaccount.com',
+      maxConcurrentRunners: 1,
+      readRetryDelaysMs: [],
+      operationPollMs: 0,
+    };
+    let jobChecks = 0;
+    const minted = [];
+    const inserts = [];
+    const realFetch = globalThis.fetch;
+    globalThis.fetch = async (url, init = {}) => {
+      const u = new URL(String(url));
+      const json = (body, status = 200) =>
+        new Response(JSON.stringify(body), { status });
+      if (u.host === 'metadata.google.internal')
+        return json({ access_token: 'gcp' });
+      if (u.host === 'oauth2.googleapis.com')
+        return json({
+          aud: `https://${DISPATCHER_HOST}/reconcile`,
+          email: config.reconcileInvokerSaEmail,
+          email_verified: 'true',
+        });
+      if (u.host === 'compute.googleapis.com') {
+        if (
+          (init.method ?? 'GET') === 'POST' &&
+          u.pathname.endsWith('/instances')
+        ) {
+          inserts.push(JSON.parse(init.body).name);
+          return json({ name: 'op-1', status: 'DONE' });
+        }
+        return json({ items: [] });
+      }
+      if (u.pathname.endsWith('/access_tokens')) return json({ token: 'gh' });
+      if (u.pathname.endsWith('/generate-jitconfig')) {
+        minted.push(JSON.parse(init.body).name);
+        return json({ encoded_jit_config: 'JIT' });
+      }
+      if (/\/actions\/jobs\/\d+$/.test(u.pathname)) {
+        jobChecks += 1;
+        config.registrationUrl = '';
+        return json({ status: 'queued' });
+      }
+      if (/\/actions\/runs\/\d+\/jobs$/.test(u.pathname))
+        return json({ jobs: [queuedJob(11)] });
+      if (u.pathname.endsWith('/actions/runs'))
+        return json({
+          workflow_runs:
+            u.searchParams.get('status') === 'queued' ? [TRUSTED_RUN(1)] : [],
+        });
+      if (u.pathname.endsWith('/actions/runners')) return json({ runners: [] });
+      return json(TRUSTED_RUN(1));
+    };
+    const server = createServer(config);
+    const sendWebhook = (action, job) => {
+      const body = JSON.stringify({
+        action,
+        repository: { full_name: 'Ahoo-Wang/Wow' },
+        workflow_job: { run_id: 1, labels: ['gcp-c3d-16'], ...job },
+      });
+      const sig = crypto
+        .createHmac('sha256', 'secret')
+        .update(body)
+        .digest('hex');
+      return postInMemory(
+        server,
+        '/webhook',
+        {
+          'x-github-event': 'workflow_job',
+          'x-hub-signature-256': `sha256=${sig}`,
+        },
+        body,
+      );
+    };
+    try {
+      if (route === 'queued') {
+        assert.deepEqual(
+          await sendWebhook('queued', { id: 11 }),
+          INTERNAL_ERROR,
+        );
+      } else if (route === 'reconcile') {
+        const res = await postInMemory(server, '/reconcile', {
+          authorization: 'Bearer token',
+        });
+        assert.equal(res.status, 200, res.text);
+        assert.equal(JSON.parse(res.text).drained, 0);
+      } else {
+        const res = await sendWebhook('completed', {
+          id: 1,
+          runner_name: 'wow-ci-job-1',
+        });
+        assert.equal(res.status, 200, res.text);
+        assert.equal(JSON.parse(res.text).drained, 0);
+      }
+      assert.equal(jobChecks, 1, route);
+      assert.deepEqual(minted, [], route);
+      assert.deepEqual(inserts, [], route);
+      // No capacity slot stayed held after the throw: another webhook reaches the validator, not COVERED/DEFERRED.
+      assert.deepEqual(
+        await sendWebhook('queued', { id: 11 }),
+        INTERNAL_ERROR,
+        route,
+      );
+      assert.deepEqual(
+        await sendWebhook('queued', { id: 12 }),
+        INTERNAL_ERROR,
+        route,
+      );
+      assert.deepEqual(minted, [], route);
+    } finally {
+      globalThis.fetch = realFetch;
+    }
+  }
+});
+
+test('webhooks and a drain at once mint nothing without a valid registration URL', async () => {
+  await withCloud(WITHOUT_URL, async cloud => {
+    // One may be answered 202 while another's place is not given up yet: only what is left behind counts.
+    await Promise.all([
+      cloud.queued(11),
+      cloud.queued(11),
+      cloud.queued(12),
+      cloud.reconcile(),
+    ]);
+    await assertNothingLaunched(cloud);
+  });
+});
+
+test('a dispatcher without a registration URL constructs and refuses signed registrations', async () => {
+  const { jwk, sign } = identityIssuer();
+  const now = Math.floor(Date.now() / 1000);
+  const token = sign(
+    identityClaims('wow-ci-job-7-a1b2c3', {
+      aud: '',
+      iat: now - 10,
+      exp: now + 600,
+    }),
+  );
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = async url => {
+    if (String(url) === GOOGLE_CERTS_URL) {
+      return new Response(JSON.stringify({ keys: [jwk] }), { status: 200 });
+    }
+    return new Response('{}', { status: 404 });
+  };
+  try {
+    const server = createServer({ ...IDENTITY_CONFIG, runnerZones: [] });
+    assert.deepEqual(
+      await postInMemory(server, '/registration', {
+        authorization: `Bearer ${token}`,
+      }),
+      {
+        status: 401,
+        text: 'unauthorized registration',
+      },
+    );
+  } finally {
+    globalThis.fetch = realFetch;
+  }
+});
