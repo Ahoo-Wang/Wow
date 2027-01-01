@@ -1672,27 +1672,32 @@ describe('3. concurrent DescribedQueryClient.describe() ordering', () => {
     async (_label, headFirst) => {
       const describeHead = deferred<Response>();
       const describeBody = deferred<void>();
+      const bodyStarted = deferred<void>();
       const prefetch = deferred<Response>();
       const body200 = new Response(
-        new ReadableStream<Uint8Array>({
-          async start(controller) {
-            await describeBody.promise;
-            controller.enqueue(
-              new TextEncoder().encode(
-                JSON.stringify(
-                  datasetDescriptor(
-                    [
-                      { path: 'id', types: [QueryValueTypes.STRING] },
-                      { path: 'member', types: [QueryValueTypes.INTEGER] },
-                    ],
-                    'v1',
+        new ReadableStream<Uint8Array>(
+          {
+            async pull(controller) {
+              bodyStarted.resolve();
+              await describeBody.promise;
+              controller.enqueue(
+                new TextEncoder().encode(
+                  JSON.stringify(
+                    datasetDescriptor(
+                      [
+                        { path: 'id', types: [QueryValueTypes.STRING] },
+                        { path: 'member', types: [QueryValueTypes.INTEGER] },
+                      ],
+                      'v1',
+                    ),
                   ),
                 ),
-              ),
-            );
-            controller.close();
+              );
+              controller.close();
+            },
           },
-        }),
+          { highWaterMark: 0 },
+        ),
         {
           status: 200,
           headers: { 'Content-Type': 'application/json', ETag: '"v1"' },
@@ -1703,13 +1708,11 @@ describe('3. concurrent DescribedQueryClient.describe() ordering', () => {
       const listing = orders.list(ALL);
       if (headFirst) {
         describeHead.resolve(body200);
-        await Promise.resolve();
-        await Promise.resolve();
+        await bodyStarted.promise;
         prefetch.resolve(unserved());
       } else {
         prefetch.resolve(unserved());
-        await Promise.resolve();
-        await Promise.resolve();
+        await until(() => lists() === 0);
         describeHead.resolve(body200);
       }
       await Promise.resolve();
@@ -1722,14 +1725,61 @@ describe('3. concurrent DescribedQueryClient.describe() ordering', () => {
     },
   );
 
+  it('does not block a list on an older stalled describe once a newer descriptor with no wide numbers has answered', async () => {
+    const staleBody = deferred<void>();
+    const staleStarted = deferred<void>();
+    const stale = new Response(
+      new ReadableStream<Uint8Array>(
+        {
+          async pull(controller) {
+            staleStarted.resolve();
+            await staleBody.promise;
+            controller.enqueue(
+              new TextEncoder().encode(
+                JSON.stringify(
+                  datasetDescriptor(
+                    [{ path: 'id', types: [QueryValueTypes.STRING] }],
+                    'v1',
+                  ),
+                ),
+              ),
+            );
+            controller.close();
+          },
+        },
+        { highWaterMark: 0 },
+      ),
+      { status: 200, headers: { 'Content-Type': 'application/json' } },
+    );
+    const newer = deferred<Response>();
+    const prefetch = deferred<Response>();
+    const { orders, lists } = dataset(stale, newer.promise, prefetch.promise);
+    const staleRead = orders.describe();
+    await staleStarted.promise;
+    const newerRead = orders.describe();
+    const waitingList = orders.list(ALL);
+    prefetch.resolve(unserved());
+    newer.resolve(descriptorOf('v2', false));
+    await newerRead;
+    // Both a newly started list and the waiting list proceed immediately without waiting for staleRead.
+    const immediate = await orders.list(ALL);
+    const resumed = await waitingList;
+    expect(immediate.list).toEqual([{ id: 'o-1', member: 9007199254740992 }]);
+    expect(resumed.list).toEqual([{ id: 'o-1', member: 9007199254740992 }]);
+    expect(lists()).toBe(2);
+    staleBody.resolve();
+    await staleRead;
+  });
+
   it('still allows concurrent lists on a genuinely unserved gateway once all in-flight describes return 404', async () => {
     const first = deferred<Response>();
     const second = deferred<Response>();
-    const { orders } = dataset(first.promise, second.promise);
+    const { orders, lists } = dataset(first.promise, second.promise);
     const listA = orders.list(ALL);
     const listB = orders.list(ALL);
     first.resolve(unserved());
-    await Promise.resolve();
+    await new Promise(resolve => setImmediate(resolve));
+    expect(lists()).toBe(0);
     second.resolve(unserved());
     const [a, b] = await Promise.all([listA, listB]);
     expect(a.list).toEqual([{ id: 'o-1', member: 9007199254740992 }]);

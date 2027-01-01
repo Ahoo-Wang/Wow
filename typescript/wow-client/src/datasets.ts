@@ -381,10 +381,12 @@ class DescribedQueryClient<R, FIELDS extends string> extends QueryModelClient<
     // and never before any concurrent describe still in flight has settled.
     while (
       this.described === null ||
-      (this.described === undefined && this.inflight.size > 0)
+      (this.described === undefined &&
+        this.answered === 0 &&
+        this.inflight.size > 0)
     ) {
       if (this.described === undefined) {
-        await waitSettled(this.inflight, options?.signal);
+        await waitNext(this.inflight, options?.signal);
         continue;
       }
       try {
@@ -398,13 +400,13 @@ class DescribedQueryClient<R, FIELDS extends string> extends QueryModelClient<
       } catch (error) {
         // The caller's own reason, which may be another request's 404.
         if (options?.signal?.aborted) throw error;
-        // Wait for any concurrent describe still in flight before giving up.
+        // Wait for the next in-flight describe to settle before giving up.
         if (
           unserved(error) &&
           this.described === null &&
           this.inflight.size > 0
         ) {
-          await waitSettled(this.inflight, options?.signal);
+          await waitNext(this.inflight, options?.signal);
           continue;
         }
         // Marks a describe left unknown stay so: to read without would round.
@@ -416,17 +418,17 @@ class DescribedQueryClient<R, FIELDS extends string> extends QueryModelClient<
 }
 
 /**
- * Waits until every promise in `inflight` settles, or rejects at once with
+ * Waits until any promise in `inflight` settles, or rejects at once with
  * `signal`'s reason if it aborts first.
  */
-async function waitSettled(
+async function waitNext(
   inflight: ReadonlySet<Promise<void>>,
   signal: AbortSignal | undefined,
 ): Promise<void> {
   if (signal?.aborted) throw signal.reason;
-  const all = Promise.allSettled([...inflight]);
+  const next = Promise.race(inflight);
   if (signal === undefined) {
-    await all;
+    await next;
     return;
   }
   let onAbort!: () => void;
@@ -435,7 +437,7 @@ async function waitSettled(
     signal.addEventListener('abort', onAbort, { once: true });
   });
   try {
-    await Promise.race([all, aborted]);
+    await Promise.race([next, aborted]);
   } finally {
     signal.removeEventListener('abort', onAbort);
   }
