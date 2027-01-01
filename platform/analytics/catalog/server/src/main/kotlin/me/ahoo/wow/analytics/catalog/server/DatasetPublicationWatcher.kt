@@ -22,7 +22,11 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetArtifact
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetDistribution
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetStatus
@@ -85,6 +89,7 @@ class DatasetPublicationWatcher(
     private val clock: Clock = Clock.systemUTC(),
 ) : SmartLifecycle {
     private val applier = PublicationApplier(datasets)
+    private val syncMutex = Mutex()
     private var watermark = 0L
     private var lastFull = 0L
 
@@ -139,7 +144,7 @@ class DatasetPublicationWatcher(
         throw failure
     }
 
-    private suspend fun syncChanges(): Int {
+    private suspend fun syncChanges(): Int = syncMutex.withLock {
         val now = clock.millis()
         val due = lastFull == 0L || now - lastFull >= reconcileInterval.toMillis()
         val all = if (due) readAll() else null
@@ -157,7 +162,7 @@ class DatasetPublicationWatcher(
         if (due) lastFull = if (all != null) now else 0L
         lastSuccess = now
         lastError = if (due && all == null) StorageUnavailableException::class.java.name else null
-        return changes
+        changes
     }
 
     /** Every dataset; null while some may be missing ([DatasetSnapshots.complete]), once the node has read them all. */
@@ -251,8 +256,12 @@ class DatasetPublicationWatcher(
 
     @Synchronized
     override fun stop() {
-        job?.cancel()
+        val activeJob = job
         job = null
+        activeJob?.cancel()
+        if (activeJob != null) {
+            runBlocking { withTimeoutOrNull(STOP_JOIN_TIMEOUT_MS) { activeJob.join() } }
+        }
     }
 
     override fun isRunning(): Boolean = job?.isActive == true
@@ -277,6 +286,7 @@ class DatasetPublicationWatcher(
         val CLOCK_MARGIN: Duration = Duration.ofSeconds(30)
 
         private const val MILLIS = 1000.0
+        private const val STOP_JOIN_TIMEOUT_MS: Long = 1_000L
 
         private val logger = KotlinLogging.logger {}
 

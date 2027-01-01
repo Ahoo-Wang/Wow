@@ -96,13 +96,15 @@ class PublicationApplierConformanceTest : PublicationConformance() {
         applier.revision.assert().isEqualTo(first)
         versions(applier).assert().containsExactly(1)
 
-        // A publication withheld is in force; one that could not be read is none.
+        // A publication withheld is in force; one that could not be read saves an unavailable placeholder so
+        // catalog-first cold-start restarts do not resurrect local file datasets, while appliedCount stays zero.
         refuses = { null }
         applier.follow(PublicationNews.UNDECODABLE).assert().containsExactly(PublicationOutcome.WITHHELD)
         versions(applier).assert().containsExactly(2)
         applier.revision.assert().isGreaterThan(first)
         applier.follow(PublicationNews.UNREAD).assert().containsExactly(PublicationOutcome.WITHHELD)
-        versions(applier).assert().isEmpty()
+        applier.publications.map { it.unavailable }.assert()
+            .containsExactly(PublicationApplier.UNREADABLE_PUBLICATION)
         applier.appliedCount.assert().isZero()
     }
 
@@ -209,5 +211,50 @@ class PublicationApplierConformanceTest : PublicationConformance() {
         update.hashCode().assert().isEqualTo(same.hashCode())
         update.assert().isNotEqualTo(PublicationUpdate.Unreadable(CONFORMANCE_DATASET, "another"))
         update.toString().assert().contains("shop.orders", "why")
+    }
+
+    @Test
+    fun `repeating an unavailable or unreadable publication corrects an older version put back externally`() {
+        val v1Dataset = QueryDataset.of(CONFORMANCE_DATASET) {
+            tenant("tenant_id")
+            title(conformanceTitle(1))
+            field("tenant_id") {}
+        }
+        listOf(
+            PublicationNews.UNREAD to PublicationApplier.UNREADABLE_PUBLICATION,
+            PublicationNews.UNAVAILABLE to "needs revision",
+            PublicationNews.UNDECODABLE to PublicationApplier.UNREADABLE_PROTECTION,
+        ).forEach { (news, expectedUnavailable) ->
+            val datasets = listened()
+            val applier = PublicationApplier(datasets)
+            applier.follow(PublicationNews.V1)
+            applier.follow(news)
+            datasets[CONFORMANCE_DATASET]!!.unavailable.assert().describedAs("$news").isEqualTo(expectedUnavailable)
+
+            // Another component writes a servable version back directly into QueryDatasets.
+            datasets.put(v1Dataset)
+            datasets[CONFORMANCE_DATASET]!!.unavailable.assert().isNull()
+
+            // Repeating the same publication must restore the unavailable state instead of returning UNCHANGED.
+            applier.follow(news)
+            datasets[CONFORMANCE_DATASET]!!.unavailable.assert().describedAs("$news").isEqualTo(expectedUnavailable)
+        }
+
+        // Also when the unavailable dataset was dropped (listener refused unavailable).
+        val datasets = listened()
+        val applier = PublicationApplier(datasets)
+        applier.follow(PublicationNews.V1)
+        refuses = { change ->
+            IllegalStateException("no unavailable")
+                .takeIf { change !is QueryDatasetChange.Removed && change.dataset.unavailable != null }
+        }
+        applier.follow(PublicationNews.UNREAD)
+        datasets[CONFORMANCE_DATASET].assert().isNull()
+
+        datasets.put(v1Dataset)
+        datasets[CONFORMANCE_DATASET]!!.unavailable.assert().isNull()
+
+        applier.follow(PublicationNews.UNREAD)
+        datasets[CONFORMANCE_DATASET].assert().isNull()
     }
 }

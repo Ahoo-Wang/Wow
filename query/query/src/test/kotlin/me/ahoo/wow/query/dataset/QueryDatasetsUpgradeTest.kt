@@ -531,4 +531,45 @@ class QueryDatasetsUpgradeTest {
         last.followed.assert().containsExactly("Removed")
         datasets.remove(orders).assert().isFalse()
     }
+
+    @Test
+    fun `a cancellation during the commit of a removal propagates, runs remaining listeners, and remains retryable`() {
+        val datasets = QueryDatasets(listOf(dataset("orders")))
+        val orders = DatasetName.of("shop", "orders")
+        val cancelled = CancellationException("commit cancelled")
+        var cancelCommit = true
+        val firstRemoved = AtomicInteger(0)
+        val secondRemoved = AtomicInteger(0)
+        datasets.listen(
+            object : QueryDatasetListener {
+                override fun apply(change: QueryDatasetChange) {
+                    if (change is QueryDatasetChange.Removed) {
+                        if (cancelCommit) throw cancelled
+                        firstRemoved.incrementAndGet()
+                    }
+                }
+            },
+        )
+        datasets.listen(
+            object : QueryDatasetListener {
+                override fun apply(change: QueryDatasetChange) {
+                    if (change is QueryDatasetChange.Removed) secondRemoved.incrementAndGet()
+                }
+            },
+        )
+
+        assertThrows<CancellationException> { datasets.remove(orders) }.assert().isSameAs(cancelled)
+        datasets[orders].assert().isNull()
+        firstRemoved.get().assert().isEqualTo(0)
+        secondRemoved.get().assert().isEqualTo(1)
+        datasets.commitFailures.assert().isZero()
+        datasets.failedCommits.assert().isEqualTo(mapOf(orders to CancellationException::class.java.name))
+
+        cancelCommit = false
+        datasets.remove(orders).assert().isTrue()
+        firstRemoved.get().assert().isEqualTo(1)
+        secondRemoved.get().assert().isEqualTo(2)
+        datasets.failedCommits.assert().isEmpty()
+        datasets.remove(orders).assert().isFalse()
+    }
 }

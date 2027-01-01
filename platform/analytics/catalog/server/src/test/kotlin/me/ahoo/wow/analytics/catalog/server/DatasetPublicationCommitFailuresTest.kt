@@ -17,6 +17,9 @@ package me.ahoo.wow.analytics.catalog.server
 
 import io.mockk.every
 import io.mockk.mockk
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
@@ -425,6 +428,71 @@ class DatasetPublicationCommitFailuresTest {
         watcher.failedCommits.assert().isEmpty()
         watcher.refused.assert().isEqualTo(why)
     }
+
+    @Test
+    fun `concurrent sync calls serialize so overlapping retirement and republish never lose dataset tracking`(): Unit =
+        runBlocking {
+            val enteredFirst = CompletableDeferred<Unit>()
+            val releaseFirst = CompletableDeferred<Unit>()
+            var activeReads = 0
+            var overlapObserved = false
+            var callIndex = 0
+            val concurrentApi = run {
+                val unbounded = mockk<TrustedQueries>()
+                every { unbounded.observing(any()) } answers {
+                    firstArg<FreshnessListener>().read(ReadFreshness.CURRENT)
+                    unbounded
+                }
+                every { unbounded.snapshots(DatasetState::class.java).list(any()) } answers {
+                    val call = ++callIndex
+                    if (activeReads++ > 0) overlapObserved = true
+                    try {
+                        when (call) {
+                            1 -> flowOf(orders(1))
+                            2 -> {
+                                enteredFirst.complete(Unit)
+                                runBlocking { releaseFirst.await() }
+                                flowOf(orders(1, retired = true))
+                            }
+                            3 -> flowOf(orders(2))
+                            else -> flowOf()
+                        }
+                    } finally {
+                        activeReads--
+                    }
+                }
+                mockk<NodeQueryApi> { every { trusted().unbounded() } returns unbounded }
+            }
+            val concurrentDatasets = QueryDatasets()
+            val concurrentWatcher = DatasetPublicationWatcher(
+                { concurrentApi },
+                concurrentDatasets,
+                Duration.ofSeconds(5),
+                Duration.ofMinutes(5),
+                testCatalogServerLaunch,
+                clock,
+            )
+
+            concurrentWatcher.sync().assert().isEqualTo(1)
+            concurrentDatasets[ORDERS].assert().isNotNull()
+
+            now += 5_000
+            val retireSync = async(Dispatchers.Default) { concurrentWatcher.sync() }
+            enteredFirst.await()
+            val republishSync = async(Dispatchers.Default) { concurrentWatcher.sync() }
+            releaseFirst.complete(Unit)
+            retireSync.await()
+            republishSync.await()
+
+            overlapObserved.assert().isFalse()
+            concurrentDatasets[ORDERS]!!.storage["table"].asString().assert()
+                .isEqualTo("wow_datasets.ds_shop_orders_v2")
+
+            // A subsequent full reconcile returning empty must still know orders is tracked and remove it.
+            now += RECONCILE
+            concurrentWatcher.sync().assert().isEqualTo(1)
+            concurrentDatasets[ORDERS].assert().isNull()
+        }
 
     private companion object {
         val ORDERS: DatasetName = DatasetName.of("shop", "orders")

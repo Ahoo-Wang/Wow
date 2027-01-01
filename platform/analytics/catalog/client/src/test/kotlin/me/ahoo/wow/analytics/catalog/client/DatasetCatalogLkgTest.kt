@@ -25,6 +25,7 @@ import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.annotation.ExperimentalWowApi
 import me.ahoo.wow.api.annotation.WowSpi
 import me.ahoo.wow.api.read.DatasetName
+import me.ahoo.wow.query.dataset.QueryDataset
 import me.ahoo.wow.query.dataset.QueryDatasetChange
 import me.ahoo.wow.query.dataset.QueryDatasetListener
 import me.ahoo.wow.query.dataset.QueryDatasets
@@ -511,5 +512,71 @@ class DatasetCatalogLkgTest {
         } finally {
             logger.detachAppender(appender)
         }
+    }
+
+    @Test
+    fun `catalog-first unreadable publication stays withheld across LKG cold-start restart until retired`(
+        @TempDir tempDir: Path,
+    ): Unit = runBlocking {
+        val orders = DatasetName.of("shop", "orders")
+        fun fileOrders() = QueryDataset.of(orders) {
+            tenant("tenant_id")
+            title("From File")
+            field("tenant_id") {}
+        }
+        val options = canaryOptions(tempDir.resolve("catalog-first-unread-lkg.json"))
+            .copy(precedence = DatasetPrecedence.CATALOG_FIRST)
+        val reads = ArrayDeque(
+            listOf(
+                CatalogFeedReading.Read(canaryFeed()),
+                CatalogFeedReading.Read(
+                    PublicationFeed(channel = options.channel, cursor = 43L, incremental = true),
+                    unread = listOf(UnreadPublication(orders, "unsupported schema")),
+                ),
+            ),
+        )
+        val onlineDatasets = QueryDatasets(listOf(fileOrders()))
+        val online = DatasetCatalogSubscriber(
+            onlineDatasets,
+            options,
+            launch = testCatalogLaunch,
+            client = CatalogFeedClient { reads.removeFirst() },
+            clock = fixedClock,
+        )
+        online.sync().assert().isEqualTo(1)
+        onlineDatasets[orders]!!.unavailable.assert().isNull()
+        onlineDatasets[orders]!!.title.assert().isNull()
+
+        online.sync().assert().isEqualTo(1)
+        onlineDatasets[orders]!!.unavailable.assert().isEqualTo(DatasetCatalogSubscriber.UNREADABLE_PUBLICATION)
+
+        // Restart during catalog outage: LKG must keep orders unavailable instead of serving the local file live.
+        val restartedDatasets = QueryDatasets(listOf(fileOrders()))
+        var unreachable = true
+        val recoveryFeed = PublicationFeed(
+            channel = options.channel,
+            cursor = 44L,
+            incremental = false,
+            datasets = canaryFeed().datasets.map { it.copy(status = STATUS_RETIRED) },
+        )
+        val restarted = DatasetCatalogSubscriber(
+            restartedDatasets,
+            options,
+            launch = testCatalogLaunch,
+            client = CatalogFeedClient {
+                if (unreachable) throw IOException("catalog down")
+                CatalogFeedReading.Read(recoveryFeed)
+            },
+            clock = fixedClock,
+        )
+        restarted.initialSync()
+        restarted.servingLkg.assert().isTrue()
+        restartedDatasets[orders]!!.unavailable.assert().isEqualTo(DatasetCatalogSubscriber.UNREADABLE_PUBLICATION)
+
+        // Once the catalog returns and retires orders, the local file dataset is restored.
+        unreachable = false
+        restarted.sync().assert().isEqualTo(1)
+        restartedDatasets[orders]!!.unavailable.assert().isNull()
+        restartedDatasets[orders]!!.title.assert().isEqualTo("From File")
     }
 }

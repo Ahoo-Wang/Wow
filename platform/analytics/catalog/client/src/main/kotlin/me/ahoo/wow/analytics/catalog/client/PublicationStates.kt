@@ -13,14 +13,35 @@
 
 package me.ahoo.wow.analytics.catalog.client
 
+import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.api.read.DatasetName
 
 /** Why the publication of [version] is not served as it is; 0 for a change that is of no version. */
 internal data class Refusal(val version: Int, val reason: String)
 
-/** The [update] in force of a dataset, which every listener follows, and why it is [withheld]; null when it is served. */
-internal data class Standing(val update: PublicationUpdate, val withheld: Refusal?) {
+/**
+ * The [update] in force of a dataset, which every listener follows, why it is [withheld] (null when served), whether
+ * it was [dropped] from the registry (listener refused unavailable), and what [unavailable] reason is installed when
+ * not dropped.
+ */
+internal data class Standing(
+    val update: PublicationUpdate,
+    val withheld: Refusal?,
+    val dropped: Boolean = false,
+    val unavailable: String? = null,
+) {
     val publication: Publication? get() = (update as? PublicationUpdate.Published)?.publication
+
+    /**
+     * What an LKG snapshot saves for this standing dataset: its publication when readable, or a minimal unavailable
+     * placeholder when unreadable so cold-start outage under `catalog-first` never falls back to a local file dataset.
+     */
+    val snapshotPublication: Publication?
+        get() = when (update) {
+            is PublicationUpdate.Published -> update.publication
+            is PublicationUpdate.Unreadable -> unreadableSnapshotPublication(update)
+            is PublicationUpdate.Retired -> null
+        }
 }
 
 /**
@@ -56,6 +77,7 @@ internal sealed interface Owed {
  * Where each dataset a [PublicationApplier] follows is: its update is [standing], or a change of it is [owed], never
  * both. Its passes alone change it; [refused] and [publicationCount] are read from other threads too.
  */
+@InternalWowApi
 internal class PublicationStates {
     private val standingByName = LinkedHashMap<DatasetName, Standing>()
     private val owedByName = LinkedHashMap<DatasetName, Owed>()
@@ -67,8 +89,11 @@ internal class PublicationStates {
     /** The names that are [standing] or [owed]. */
     val names: Set<DatasetName> get() = standingByName.keys + owedByName.keys
 
-    /** The publications in force, served or withheld: none of a dataset that is to leave, or that could not be read. */
-    val publications: List<Publication> get() = standingByName.values.mapNotNull { it.publication }
+    /**
+     * The publications in force to save in an LKG snapshot: readable publications (served or withheld) plus unavailable
+     * placeholders for standing unreadable publications, and none of a dataset that is to leave.
+     */
+    val publications: List<Publication> get() = standingByName.values.mapNotNull { it.snapshotPublication }
 
     /** Moves whenever [publications] do. */
     var revision: Long = 0L
@@ -103,9 +128,10 @@ internal class PublicationStates {
 
     private fun replace(name: DatasetName, standing: Standing?) {
         val before = if (standing == null) standingByName.remove(name) else standingByName.put(name, standing)
-        if (before?.publication == standing?.publication) return
-        revision++
-        publicationCount = publications.size
+        if (before?.snapshotPublication != standing?.snapshotPublication) revision++
+        if (before?.publication != standing?.publication) {
+            publicationCount = standingByName.values.count { it.publication != null }
+        }
     }
 
     /** Lists [name] for [refusal], or no more when it is null; whether that is another refusal than it was listed for. */
@@ -125,3 +151,18 @@ internal class PublicationStates {
         refused = refusalByName.mapValues { (_, refusal) -> refusal.reason }
     }
 }
+
+private fun unreadableSnapshotPublication(update: PublicationUpdate.Unreadable): Publication = Publication(
+    name = "${update.name.context}.${update.name.name}",
+    context = update.name.context,
+    dataset = update.name.name,
+    schema = PublicationSchema(
+        mapOf(
+            "tenant_id" to PublicationField(),
+            "owner_id" to PublicationField(),
+            "space_id" to PublicationField(),
+        ),
+    ),
+    scope = PublicationScope(tenant = "tenant_id", owner = "owner_id", space = "space_id"),
+    unavailable = update.unavailable,
+)

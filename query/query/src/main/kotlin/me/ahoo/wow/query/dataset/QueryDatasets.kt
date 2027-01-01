@@ -315,9 +315,12 @@ class QueryDatasets(datasets: Collection<QueryDataset> = emptyList()) {
             unfollowedRemovals.remove(name)
         }
         var failed: String? = null
+        var cancelled: CancellationException? = null
         commits.forEach { commit ->
             try {
                 commit()
+            } catch (cancellation: CancellationException) {
+                if (cancelled == null) cancelled = cancellation
             } catch (failure: Throwable) {
                 Fatals.fatalIn(failure)?.let { throw it }
                 commitFailuresTotal.incrementAndGet()
@@ -325,12 +328,14 @@ class QueryDatasets(datasets: Collection<QueryDataset> = emptyList()) {
                 logger.error(failure) { "A QueryDatasetListener failed during commit for $name." }
             }
         }
-        if (failed != null) {
-            failedCommitsByDataset[name] = failed
+        val recordedFailure = failed ?: cancelled?.javaClass?.name
+        if (recordedFailure != null) {
+            failedCommitsByDataset[name] = recordedFailure
         } else {
             failedCommitsByDataset.remove(name)
             unfollowedRemovals.remove(name)
         }
+        cancelled?.let { throw it }
     }
 
     /** The profile of [context]'s model: the dataset's own for [QueryModel.DATASET], the built-in one otherwise. */

@@ -133,8 +133,15 @@ class PublicationApplier internal constructor(private val datasets: QueryDataset
     }
 
     /** Whether the datasets have [standing] of [name] as this applier left it: others may change them too. */
-    private fun stands(name: DatasetName, standing: Standing): Boolean =
-        name !in datasets.failedCommits && (standing.withheld != null || datasets[name] != null)
+    private fun stands(name: DatasetName, standing: Standing): Boolean {
+        if (name in datasets.failedCommits) return false
+        val current = datasets[name]
+        return when {
+            standing.dropped -> current == null
+            standing.unavailable != null -> current?.unavailable == standing.unavailable
+            else -> current != null && current.unavailable == null
+        }
+    }
 
     private fun retire(name: DatasetName): PublicationOutcome {
         files.unskip(name)
@@ -168,7 +175,7 @@ class PublicationApplier internal constructor(private val datasets: QueryDataset
             val name = update.name
             if (name !in datasets.failedCommits && datasets[name]?.unavailable == update.unavailable) {
                 // Shown as it is to be already, for another publication.
-                states.stand(name, Standing(update, why))
+                states.stand(name, Standing(update, why, dropped = false, unavailable = update.unavailable))
                 list(name, newer ?: why, update.cause)
                 PublicationOutcome.UNCHANGED
             } else {
@@ -219,7 +226,7 @@ class PublicationApplier internal constructor(private val datasets: QueryDataset
             list(name, newer ?: why ?: Refusal(update.version, failure), cause)
             return PublicationOutcome.OWED
         }
-        states.stand(name, Standing(update, why))
+        states.stand(name, Standing(update, why, dropped = false, unavailable = dataset.unavailable))
         list(name, newer ?: why, cause)
         return if (why == null) PublicationOutcome.SERVED else PublicationOutcome.WITHHELD
     }
@@ -249,7 +256,7 @@ class PublicationApplier internal constructor(private val datasets: QueryDataset
             states.owe(name, Owed.Update(update, why, dropped = true, newer = newer))
             return PublicationOutcome.OWED
         }
-        states.stand(name, Standing(update, why))
+        states.stand(name, Standing(update, why, dropped = true, unavailable = null))
         if (!removed) return PublicationOutcome.REFUSED
         logger.warn { "Dataset [$name] cannot be served unavailable: it is not served." }
         return PublicationOutcome.WITHHELD
