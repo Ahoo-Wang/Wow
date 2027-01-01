@@ -86,6 +86,21 @@ function refusal(detail: string) {
   });
 }
 
+/** What the Wow client rejects a command it sent and got no answer for with. */
+function unknownOutcome(cause: unknown) {
+  const code = FrameworkErrorCodes.COMMAND_UNKNOWN;
+  const problem = { type: 'about:blank', title: 'Unknown', status: 503, code };
+  return new WowProblemError(problem, { cause });
+}
+
+/** A command of the Wow client's that gets no answer until `signal` aborts. */
+function untilAborted(signal: AbortSignal) {
+  const cut = unknownOutcome(new DOMException('Aborted', 'AbortError'));
+  return new Promise<void>((_, reject) => {
+    signal.addEventListener('abort', () => reject(cut));
+  });
+}
+
 describe('useActionRunner', () => {
   it('aborts no command that answered, whether it took or refused', async () => {
     const { result } = renderHook(() => useActionRunner());
@@ -381,24 +396,19 @@ describe('an outcome nobody knows', () => {
     });
   });
 
-  it('reads a client’s wow.command.unknown problem as unknown, not failed', async () => {
-    const { result } = renderHook(() => useActionRunner());
+  it('reads a client’s wow.command.unknown problem as unknown, not failed, and tells the host of it while the command is waited for', async () => {
+    const onError = vi.fn();
+    const { result } = renderHook(() => useActionRunner({ onError }));
     const run = gated();
-    // The Wow client's rejection of a command it got no answer for (503).
-    const lost = Object.assign(new Error('Command outcome unknown'), {
-      problem: {
-        status: 503,
-        title: 'Command outcome unknown',
-        code: 'wow.command.unknown',
-        detail: 'The command’s answer was lost.',
-      },
-    });
+    const lost = unknownOutcome(new TypeError('terminated'));
     act(() => result.current.run(selection(['a']), run.command));
     await run.settle('a', lost);
     expect(result.current.outcome?.unknown.map(each => each.key)).toEqual([
       'a',
     ]);
     expect(result.current.outcome?.failed).toEqual([]);
+    const context = { key: 'a', operation: 'Retry' };
+    expect(onError).toHaveBeenCalledExactlyOnceWith(lost, context);
   });
 
   it.each<[string, Response, 'unknown' | 'failed']>([
@@ -846,15 +856,16 @@ describe('an outcome nobody knows', () => {
     expect(onError).not.toHaveBeenCalled();
   });
 
-  it('stops waiting for a record past the command’s deadline, and frees the surface', async () => {
+  it('stops waiting for a record past the command’s deadline, frees the surface, and tells nobody of what the abort threw', async () => {
     vi.useFakeTimers();
-    const { result } = renderHook(() => useActionRunner({ concurrency: 1 }));
+    const options = { concurrency: 1, onError: vi.fn() };
+    const { result } = renderHook(() => useActionRunner(options));
     const picked = selection(['a', 'b']);
     const signals = new Map<RecordKey, AbortSignal>();
     const each = vi.fn(
       (key: RecordKey, { signal }: { signal: AbortSignal }) => {
         signals.set(key, signal);
-        return key === 'a' ? new Promise<void>(() => {}) : Promise.resolve();
+        return key === 'a' ? untilAborted(signal) : Promise.resolve();
       },
     );
     act(() =>
@@ -875,16 +886,20 @@ describe('an outcome nobody knows', () => {
       kept: [],
     });
     expect(picked.select).toHaveBeenCalledWith([]);
+    expect(options.onError).not.toHaveBeenCalled();
   });
 
-  it('settles at a second Stop though a record never answers, and runs again after', async () => {
-    const { result } = renderHook(() => useActionRunner({ concurrency: 2 }));
+  it('settles at a second Stop though a record never answers, tells nobody of what the abort threw, and runs again after', async () => {
+    const options = { concurrency: 2, onError: vi.fn() };
+    const { result } = renderHook(() => useActionRunner(options));
     const picked = selection(['a', 'b', 'c']);
     const signals: AbortSignal[] = [];
-    const each = vi.fn((_: RecordKey, { signal }: { signal: AbortSignal }) => {
-      signals.push(signal);
-      return new Promise<void>(() => {});
-    });
+    const each = vi.fn(
+      (key: RecordKey, { signal }: { signal: AbortSignal }) => {
+        signals.push(signal);
+        return key === 'a' ? untilAborted(signal) : new Promise<void>(() => {});
+      },
+    );
     act(() => result.current.run(picked, { title: 'Cancel', each }));
     act(() => result.current.stop());
     expect(result.current.running?.stopping).toBe(true);
@@ -905,6 +920,7 @@ describe('an outcome nobody knows', () => {
       skipped: ['c'],
       kept: ['c'],
     });
+    expect(options.onError).not.toHaveBeenCalled();
     const again = gated();
     act(() => result.current.run(selection(['d']), again.command));
     expect(again.started).toEqual(['d']);

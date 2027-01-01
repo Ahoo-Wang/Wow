@@ -153,10 +153,15 @@ async function readSafely(error: unknown): Promise<SourceFailure> {
   }
 }
 
-/** What a record's command threw, as an outcome. */
+/**
+ * What a record's command threw, as an outcome. Once `signal` aborts, the
+ * command was called off, and nobody is told of what it throws then, whatever
+ * its name: a Wow client's is `wow.command.unknown`, the abort its cause.
+ */
 async function judged(
   error: unknown,
   onError: ((error: unknown) => void) | undefined,
+  signal: AbortSignal,
 ): Promise<SettledAction> {
   if (isNamedError(error, 'ActionRefusedError')) {
     const { reason } = error as { reason?: unknown };
@@ -166,7 +171,7 @@ async function judged(
     };
   }
   const failure = await readSafely(error);
-  if (!isCalledOff(error))
+  if (!isCalledOff(error, signal))
     try {
       onError?.(error);
     } catch {
@@ -210,7 +215,7 @@ export async function settleAction(
       await send({ signal: controller.signal });
       return { kind: 'done' };
     } catch (error) {
-      return judged(error, onError);
+      return judged(error, onError, controller.signal);
     } finally {
       answered = true;
     }

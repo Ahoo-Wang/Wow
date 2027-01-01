@@ -24,7 +24,7 @@ import {
 import { parseProblem, PROBLEM_MEMBERS } from './recordNumbers.js';
 import { readResponseText } from './responseText.js';
 import { isReadableResult } from './resultShape.js';
-import { sanitizeCause } from './sanitizeError.js';
+import { sanitizeCause, sentFailure } from './sanitizeError.js';
 import {
   CommandResultStatus,
   type ErrorInfo,
@@ -455,16 +455,13 @@ export function requestIdOf(error: unknown): string | undefined {
 
 /** Whether `value` reads as a problem: an object with a numeric `status`. */
 export function isProblem(value: unknown): value is Problem {
-  if (typeof value !== 'object' || value === null || Array.isArray(value)) {
-    return false;
-  }
-  const candidate = value as Record<string, unknown>;
+  if (!isObjectRecord(value)) return false;
   // Reject non-finite statuses and non-string type/code from foreign proxy bodies (#8438).
   return (
-    typeof candidate.status === 'number' &&
-    Number.isFinite(candidate.status) &&
-    (candidate.type === undefined || typeof candidate.type === 'string') &&
-    (candidate.code === undefined || typeof candidate.code === 'string')
+    typeof value.status === 'number' &&
+    Number.isFinite(value.status) &&
+    (value.type === undefined || typeof value.type === 'string') &&
+    (value.code === undefined || typeof value.code === 'string')
   );
 }
 
@@ -629,23 +626,27 @@ export async function readProblem(response: Response): Promise<Problem> {
 
 /**
  * The {@link WowProblemError} of a non-2xx `response`, its body and `Retry-After`
- * read (internal); rejects with the reason of `signal` when its abort cut the body off.
+ * read (internal); rejects with the reason of `signal` when its abort cut the body
+ * off and, with `requireBody`, with any other loss of it: it may have told a commit.
  */
 export async function responseToWowProblemError(
   response: Response,
   cause?: unknown,
   signal?: AbortSignal,
+  requireBody?: boolean,
 ): Promise<WowProblemError> {
+  const { status, statusText: title, bodyUsed: consumed } = response;
   let text: string | undefined;
   let body: unknown;
   try {
     text = await readResponseText(response, signal);
     body = parseProblem(text);
-  } catch {
+  } catch (error) {
     // Not JSON, or already read: the status is all there is.
     if (text === undefined && signal?.aborted) throw signal.reason;
+    if (text === undefined && requireBody && !consumed)
+      throw sentFailure(error);
   }
-  const { status, statusText: title } = response;
   const problem = isObjectRecord(body)
     ? problemFromRecord(body, title, status)
     : { type: 'about:blank', title, status };

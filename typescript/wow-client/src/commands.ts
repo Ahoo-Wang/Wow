@@ -620,6 +620,7 @@ export class CommandClient {
         headers: commandHeaders(request, plan, requestId, accept),
         ...body,
         numbers: { body: bodyNumbers, answer: RESULT_NUMBERS },
+        requireRefusalBody: true,
         options: {
           scope: request.targetScope,
           space: request.space,
@@ -637,8 +638,7 @@ export class CommandClient {
       throw error;
     }
     try {
-      const answer = await executeCall(prepared);
-      return { answer, bound };
+      return { answer: await executeCall(prepared), bound };
     } catch (error) {
       bound.clear();
       // The caller's own reason is no answer, though it may be another command's.
@@ -652,7 +652,7 @@ export class CommandClient {
         requestId,
         error,
         `The command was not answered within ${bound.ms} ms, its wait and a grace: whether it committed is unknown.`,
-        'The command was not answered before a response began: whether it committed is unknown.',
+        'The command was not answered before a response began, or its refusal was lost after it: whether it committed is unknown.',
       );
     }
   }

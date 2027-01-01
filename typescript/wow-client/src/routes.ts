@@ -93,7 +93,10 @@ export interface ServiceRoutesOptions {
  * id (`Wow-Request-Id`), the options' or a generated one, and whatever it
  * rejects with carries that id (`requestIdOf`). An abort of the options'
  * `signal` rejects with an `AbortError` of the call's own, the abort's reason
- * its cause: the route may have run all the same, if it was sent by then.
+ * its cause: the route may have run all the same, if it was sent by then. It
+ * may have too when the connection is lost before the whole answer is read: the
+ * call rejects with that loss, a refusal's as well, but for a `GET` route's,
+ * which rejects with the `WowProblemError` of its status.
  */
 export class ServiceRoutes {
   private readonly manifest: ManifestSource;
@@ -147,6 +150,9 @@ export class ServiceRoutes {
         ...(call.body === undefined ? {} : { body: call.body }),
         headers: { [WowHeaders.REQUEST_ID]: requestId },
         numbers: { body: numbers?.request, answer: numbers?.response },
+        // The status alone would say that nothing was done, but a route that
+        // writes may have: the loss of its refusal is told instead, redacted.
+        requireRefusalBody: route.method.toUpperCase() !== 'GET',
         options,
       });
       return answer.response.status === 204
