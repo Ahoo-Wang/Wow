@@ -67,6 +67,7 @@ import {
   pageFreshnessOf,
   rememberPageFreshness,
 } from './freshness.js';
+import { pageAskedAtOf, rememberPageAskedAt } from './pageAskedAt.js';
 import {
   resultIssues,
   type ProjectedView,
@@ -139,7 +140,7 @@ export function executeDataConfig(
   controller: AbortController,
 ): Promise<ProjectedView> {
   const filterContext: FilterCompileContext = {
-    now: context.environment.now(),
+    now: new Date(context.environment.now().getTime()),
     timeZone: context.environment.timeZone,
   };
   return config.kind === 'record'
@@ -197,6 +198,7 @@ async function executeRecord(
     limits: context.limits,
   });
   rememberPageFreshness(view, pageLevel);
+  rememberPageAskedAt(view, filterContext.now);
   const summaries = summaryRow(context, config, result.list, rows);
   return {
     kind: 'record',
@@ -226,7 +228,7 @@ export async function executeSummaries(
   controller: AbortController,
 ): Promise<ProjectedView> {
   const filterContext: FilterCompileContext = {
-    now: context.environment.now(),
+    now: pageAskedAtOf(view) ?? context.environment.now(),
     timeZone: context.environment.timeZone,
   };
   const { definition, kinds, source } = context;
@@ -528,22 +530,11 @@ function cutShortIssues(
 }
 
 /**
- * The last result's findings as the screen draws them now
- * (`resultIssues`), the groups cut short judged again for the layout and
- * the chart in the draft: a redraw — table to chart, bars to a pie — runs
- * nothing, so the finding the run made described the chart it ran with,
- * and a ranking redrawn as a pie said nothing until it was saved and
- * opened again, then went on warning as the table (second review
- * R2-P1-1). So is a share of a whole the rows' currencies refuse
- * (`shareRefusals`): bars redrawn as a pie over a yen shop and a dollar
- * shop say why the pie is a table, and the groups cut short are judged as
- * the table drawn in its place; a refusal the draft's own validation makes
- * already is not said again. The facts are the run's (`truncated`,
- * `atLimit`, its sort and limit, its rows); only how the rows are drawn is
- * the draft's.
- */
-/**
- * Collects rendering issues detected on an executed analysis result.
+ * The last result's findings as the screen draws them now (`resultIssues`),
+ * re-evaluating cut-short groups and currency refusals for the draft's layout
+ * and chart so a redraw (table to chart, bars to pie) never keeps stale
+ * findings from the run's original chart. Refusals already reported by the
+ * draft's validation are not repeated.
  * @experimental
  */
 export function drawnResultIssues(

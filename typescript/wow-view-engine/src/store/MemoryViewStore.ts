@@ -26,12 +26,14 @@ import {
   AUDIENCE_RANK,
   checkSeeds,
   configRefusal,
+  copy,
   definitionRefusal,
   isConfigObject,
   nextRevision,
   normalizePreferences,
   preferencesRefusal,
   preferencesRevisionRefusal,
+  readOnlySystem,
   reservedRefusal,
   readCursor,
   reasonOf,
@@ -231,6 +233,7 @@ export class MemoryViewStore implements ViewStore {
       : ordered;
     const page = rest.slice(0, this.pageSize);
     const last = page[page.length - 1];
+    options.onFreshness?.('current');
     return Promise.resolve({
       items: page.map(entry => entry.summary),
       nextCursor:
@@ -253,9 +256,12 @@ export class MemoryViewStore implements ViewStore {
     const aborted = abortRefusal(options.signal);
     if (aborted) return Promise.reject(aborted);
     const instance = this.instances.get(id);
-    return instance
-      ? Promise.resolve(copy(instance))
-      : Promise.reject(new ViewStoreError('NOT_FOUND', `No such view: ${id}`));
+    if (!instance)
+      return Promise.reject(
+        new ViewStoreError('NOT_FOUND', `No such view: ${id}`),
+      );
+    options.onFreshness?.('current');
+    return Promise.resolve(copy(instance));
   }
 
   create(
@@ -401,6 +407,7 @@ export class MemoryViewStore implements ViewStore {
   ): Promise<ViewPreferences> {
     const aborted = abortRefusal(options.signal);
     if (aborted) return Promise.reject(aborted);
+    options.onFreshness?.('current');
     return Promise.resolve(
       copy(this.preferences.get(definitionId) ?? emptyPreferences()),
     );
@@ -597,17 +604,4 @@ export class MemoryViewStore implements ViewStore {
     for (const [definitionId, held] of Object.entries(state.preferences))
       this.preferences.set(definitionId, copy(normalizePreferences(held)));
   }
-}
-
-/** A system view no write reaches: configured, not one this store keeps. */
-function readOnlySystem(instance: ViewInstance): boolean {
-  return isSystemScope(instance.scope) && instance.stored !== true;
-}
-
-/**
- * Plain-JSON structural copy so callers cannot mutate stored state, keeping
- * clones in this module's realm even when `structuredClone` crosses realms.
- */
-function copy<T extends object>(value: T): T {
-  return JSON.parse(JSON.stringify(value)) as T;
 }

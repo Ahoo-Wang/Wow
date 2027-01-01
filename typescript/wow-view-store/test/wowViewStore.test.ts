@@ -31,6 +31,7 @@ import { developmentCaller } from '@ahoo-wang/wow-client/testing';
 import {
   emptyDashboardConfig,
   isViewWriteError,
+  type ReadFreshness,
   type ViewConfig,
   ViewEngine,
   type ViewPermissions,
@@ -354,6 +355,92 @@ describe('the V10 WowViewStore', () => {
         expect(listed.nextCursor).toBeNull();
       },
     );
+
+    it.each(['current', 'rebuilding', 'behind', 'unknown'] as const)(
+      'propagates Wow-Freshness (%s) on list and get',
+      async freshness => {
+        const fake = installFake();
+        const store = storeOf();
+        const ours = await store.create(
+          { definitionId: 'orders', title: 'Ours', scope: 'shared', config },
+          write(),
+        );
+        vi.stubGlobal(
+          'fetch',
+          vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+            const response = await fake.fetch(input, init);
+            const headers = new Headers(response.headers);
+            headers.set(WowHeaders.FRESHNESS, freshness);
+            return new Response(await response.text(), {
+              status: response.status,
+              headers,
+            });
+          }),
+        );
+
+        const listSeen: string[] = [];
+        await store.list('orders', {
+          onFreshness: reported => listSeen.push(reported),
+        });
+        expect(listSeen).toEqual([freshness]);
+
+        const getSeen: string[] = [];
+        await store.get(ours.id, {
+          onFreshness: reported => getSeen.push(reported),
+        });
+        expect(getSeen).toEqual([freshness]);
+      },
+    );
+
+    it('merges worst freshness across list reads (behind > rebuilding > unknown > current) and defaults absent header to unknown', async () => {
+      const fake = installFake();
+      const store = storeOf();
+      await store.create(
+        { definitionId: 'orders', title: 'Ours', scope: 'shared', config },
+        write(),
+      );
+      await personal(store);
+
+      const perPath: Record<string, string | null> = {
+        '/view-store/system-views': 'rebuilding',
+        shared: 'behind',
+        personal: 'current',
+      };
+      vi.stubGlobal(
+        'fetch',
+        vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+          const response = await fake.fetch(input, init);
+          const { pathname } = new URL(String(input));
+          const reqHeaders = new Headers(init?.headers);
+          const key =
+            pathname === '/view-store/system-views'
+              ? pathname
+              : reqHeaders.get(WowHeaders.SCOPE)
+                ? 'shared'
+                : 'personal';
+          const headers = new Headers(response.headers);
+          const value = perPath[key];
+          if (value === null) headers.delete(WowHeaders.FRESHNESS);
+          else headers.set(WowHeaders.FRESHNESS, value);
+          return new Response(await response.text(), {
+            status: response.status,
+            headers,
+          });
+        }),
+      );
+
+      const merged: string[] = [];
+      await store.list('orders', { onFreshness: f => merged.push(f) });
+      expect(merged).toEqual(['behind']);
+
+      // Absent header on all routes surfaces as unknown.
+      perPath['/view-store/system-views'] = null;
+      perPath.shared = null;
+      perPath.personal = null;
+      const absent: string[] = [];
+      await store.list('orders', { onFreshness: f => absent.push(f) });
+      expect(absent).toEqual(['unknown']);
+    });
 
     it('refuses a malformed cursor as INVALID, before asking the service', async () => {
       const fake = installFake();
@@ -2208,5 +2295,74 @@ describe('the V10 WowViewStore, a write’s revision and retry, and its list', (
         .slice(before)
         .some(([, init]) => (init?.method ?? 'GET') === 'GET'),
     ).toBe(true);
+  });
+
+  it('suppresses onFreshness when signal aborts after response arrives on list, get, and getPreferences', async () => {
+    const fake = installFake();
+    const real = fake.fetch;
+    const store = new WowViewStore({ fetcher: actingAs(ALICE) });
+    const made = await store.create(
+      { definitionId: 'orders', title: 'Cancel race', scope: 'shared', config },
+      write(),
+    );
+
+    const runMidFlightAbort = async (
+      invoke: (
+        signal: AbortSignal,
+        onFreshness: (f: ReadFreshness) => void,
+      ) => Promise<unknown>,
+    ) => {
+      const controller = new AbortController();
+      const reported: ReadFreshness[] = [];
+      vi.stubGlobal(
+        'fetch',
+        vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+          const response = await real(input, init);
+          controller.abort();
+          return response;
+        }),
+      );
+      await expect(
+        invoke(controller.signal, level => reported.push(level)),
+      ).rejects.toMatchObject({ name: 'ViewStoreError', code: 'UNAVAILABLE' });
+      expect(reported).toEqual([]);
+    };
+
+    await runMidFlightAbort((signal, onFreshness) =>
+      store.list('orders', { signal, onFreshness }),
+    );
+    await runMidFlightAbort((signal, onFreshness) =>
+      store.get(made.id, { signal, onFreshness }),
+    );
+    await runMidFlightAbort((signal, onFreshness) =>
+      store.getPreferences('orders', { signal, onFreshness }),
+    );
+
+    // Malformed preferences snapshot rejects without delivering onFreshness.
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(
+        async () =>
+          new Response(
+            JSON.stringify({
+              list: [{ version: 1, state: {} }],
+              limited: false,
+            }),
+            {
+              headers: {
+                'Content-Type': 'application/json',
+                [WowHeaders.FRESHNESS]: 'current',
+              },
+            },
+          ),
+      ),
+    );
+    const malformedReported: ReadFreshness[] = [];
+    await expect(
+      store.getPreferences('orders', {
+        onFreshness: level => malformedReported.push(level),
+      }),
+    ).rejects.toMatchObject({ name: 'ViewStoreError', code: 'UNAVAILABLE' });
+    expect(malformedReported).toEqual([]);
   });
 });

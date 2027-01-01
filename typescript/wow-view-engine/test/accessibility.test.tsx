@@ -859,7 +859,7 @@ describe('the default workbenches pass axe', () => {
       <ViewSurface>
         <RecordPagination
           table={recordTableController({
-            paging: pagedPaging({ index: 2, size: 20, total: 42 }),
+            paging: pagedPaging({ index: 2, size: 20, total: 42, exact: true }),
           })}
         />
       </ViewSurface>,

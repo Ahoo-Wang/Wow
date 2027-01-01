@@ -291,7 +291,7 @@ describe('the hint in a record table', () => {
           },
         ],
       },
-      paging: pagedPaging({ index: 1, size: 20, total: 42 }),
+      paging: pagedPaging({ index: 1, size: 20, total: 42, exact: true }),
     });
 
   /**
@@ -468,7 +468,7 @@ describe('the hint in a record table', () => {
                 },
               ],
             },
-            paging: pagedPaging({ index: 1, size: 20, total: 42 }),
+            paging: pagedPaging({ index: 1, size: 20, total: 42, exact: true }),
           })}
         />
       </ViewSurface>,

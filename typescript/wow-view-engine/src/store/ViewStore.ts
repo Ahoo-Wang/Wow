@@ -18,6 +18,7 @@ import type {
   ViewInstanceSummary,
   ViewPreferences,
 } from '../model/index.js';
+import type { ReadFreshness } from '../model/freshness.js';
 
 /**
  * The only port a backend must satisfy. Its failure type is `ViewStoreError`
@@ -161,9 +162,15 @@ export interface ViewStore {
   readonly local?: boolean;
 }
 
-/** What every read of a store takes: the signal that cancels it. */
+/** What every read of a store takes: the signal that cancels it, and optional freshness reporting. */
 export interface ReadOptions {
   readonly signal?: AbortSignal;
+  /**
+   * Called once per answered read with the store's reported freshness
+   * (`current`, `rebuilding`, `behind`, or `unknown`), and never on a failure
+   * or abort. A store that does not report freshness leaves it uncalled.
+   */
+  readonly onFreshness?: (freshness: ReadFreshness) => void;
 }
 
 /** One page of `ViewStore.list` to read. */

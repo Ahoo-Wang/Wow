@@ -15,7 +15,9 @@ import type { ReactNode } from 'react';
 import { cn } from 'cn';
 import type { Issue, ViewKind } from '../../model/index.js';
 import type { WorkbenchController } from '../../react/index.js';
+import { AlertTitle } from '../components/alert.js';
 import { Button } from '../components/button.js';
+import { LineAlert } from '../kit/alerts.js';
 import { drawnIssues } from '../../runtime/drawnIssues.js';
 import { useKindIssue } from '../kit/kinds.js';
 import { SPACE } from '../kit/layout.js';
@@ -29,6 +31,8 @@ import {
 } from '../kit/StatusStrip.js';
 import type { WorkbenchShellProps } from './WorkbenchShell.js';
 import { useUnavailable } from '../../react/useUnavailable.js';
+import { useAddressSyncStatus } from './viewAddress.js';
+import { nonCurrentFreshness } from '../kit/viewListStatus.js';
 
 interface StatusLineProps extends Pick<
   WorkbenchShellProps,
@@ -74,7 +78,9 @@ export function StatusLine({
   // Said of the thing open as its kind says it: on a board, 仪表盘 (Q34).
   const ownWord = useKindIssue();
   const nameIssue = (found: Issue) => ownWord(named(found));
-  const { filter, list } = workbench;
+  const { filter, list, opened } = workbench;
+  const openFreshness = nonCurrentFreshness(opened.freshness);
+  const addressSync = useAddressSyncStatus();
   // What the view and its result say, judged for what is on screen
   // (`drawnIssues`), less what the kind says beside the result.
   const said = drawnIssues(state).filter(
@@ -218,6 +224,31 @@ export function StatusLine({
             : []),
         ]}
       />
+      {openFreshness && (
+        <LineAlert
+          tone="warning"
+          data-slot="view-open-freshness"
+          data-freshness={openFreshness}
+        >
+          <AlertTitle>
+            {messages.label(`label.view.open-freshness.${openFreshness}`)}
+          </AlertTitle>
+        </LineAlert>
+      )}
+      {addressSync.omittedFromAddress && (
+        <LineAlert tone="warning" data-slot="address-filter-omitted">
+          <AlertTitle>
+            {messages.label('label.header.address-filters-omitted')}
+          </AlertTitle>
+        </LineAlert>
+      )}
+      {addressSync.droppedAddressInput && (
+        <LineAlert tone="warning" data-slot="address-filter-ignored">
+          <AlertTitle>
+            {messages.label('label.header.address-filters-ignored')}
+          </AlertTitle>
+        </LineAlert>
+      )}
       {/* What is true of the answer and nothing is wrong with, under the
           warnings and quieter than them (`note`). */}
       <NoteStrip issues={said.map(nameIssue)} />

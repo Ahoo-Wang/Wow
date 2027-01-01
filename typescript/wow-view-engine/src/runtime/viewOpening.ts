@@ -21,12 +21,14 @@
 
 import type {
   FilterTree,
+  ReadFreshness,
   ViewConfig,
   ViewDefinition,
   ViewInstance,
 } from '../model/index.js';
 import { parseSystemInstanceId } from '../model/index.js';
 import type { ViewStore } from '../store/ViewStore.js';
+import { mergeFreshness } from './freshness.js';
 import type { SourceCapabilities } from './capabilities.js';
 import { DashboardViewRuntime } from './dashboardRuntime.js';
 import type { DefinitionRegistry } from './definitions.js';
@@ -76,7 +78,16 @@ export class ViewOpening {
     };
     // The store is told of either end, so it stops reading for nobody.
     const wanted = signal ? AbortSignal.any([signal, span]) : span;
-    const read = await waitedBy(this.readInstance(instanceId, wanted), span);
+    let freshness: ReadFreshness | null = null;
+    const onFreshness = options.onFreshness
+      ? (reported: ReadFreshness) => {
+          freshness = mergeFreshness(freshness, reported);
+        }
+      : undefined;
+    const read = await waitedBy(
+      this.readInstance(instanceId, wanted, onFreshness),
+      span,
+    );
     requireWanted();
     this.parts.noteSeen?.(read.definitionId, read.id);
     const instance = this.parts.registry.ofDefinition(
@@ -98,20 +109,23 @@ export class ViewOpening {
     // A dashboard is judged against the instances it references, so it waits
     // for them before its first apply rather than opening into empty frames —
     // on the tab and under the filters it opens with, noted before that.
-    if (runtime instanceof DashboardViewRuntime)
-      try {
+    try {
+      if (runtime instanceof DashboardViewRuntime) {
         runtime.opensOn(tab, options.filters, options.held);
         await waitedBy(runtime.ready(), span);
         requireWanted();
-      } catch (error) {
-        // `attach` already registered it, and a dashboard may have children
-        // querying by now. Nobody is handed a runtime that failed to open, or
-        // that was asked for no more while it opened, so nobody could close
-        // one: it is dropped here instead of leaking.
-        this.parts.runtimes.forget(runtime);
-        throw error;
       }
-    runtime.apply();
+      if (freshness !== null) options.onFreshness?.(freshness);
+      requireWanted();
+      runtime.apply();
+    } catch (error) {
+      // `attach` already registered it, and a dashboard may have children
+      // querying by now. Nobody is handed a runtime that failed to open, or
+      // that was asked for no more while it opened, so nobody could close
+      // one: it is dropped here instead of leaking.
+      this.parts.runtimes.forget(runtime);
+      throw error;
+    }
     return runtime as AnyViewRuntime;
   }
 
@@ -119,17 +133,21 @@ export class ViewOpening {
   async readInstance(
     instanceId: string,
     signal?: AbortSignal,
+    onFreshness?: (freshness: ReadFreshness) => void,
   ): Promise<ViewInstance> {
     const declared = parseSystemInstanceId(instanceId);
-    return declared
-      ? this.parts.registry.systemInstance(
-          declared.definitionId,
-          declared.viewId,
-        )
-      : this.parts.store.get(
-          instanceId,
-          signal === undefined ? {} : { signal },
-        );
+    if (declared) {
+      const instance = this.parts.registry.systemInstance(
+        declared.definitionId,
+        declared.viewId,
+      );
+      onFreshness?.('current');
+      return instance;
+    }
+    return this.parts.store.get(instanceId, {
+      ...(signal === undefined ? {} : { signal }),
+      ...(onFreshness === undefined ? {} : { onFreshness }),
+    });
   }
 
   /** See `ViewEngine.create`. */

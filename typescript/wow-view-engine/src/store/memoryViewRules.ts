@@ -562,3 +562,16 @@ export function rememberOutcome<T>(
     if (oldest !== undefined) map.delete(oldest);
   }
 }
+
+/** A system view no write reaches: configured, not one this store keeps. */
+export function readOnlySystem(instance: ViewInstance): boolean {
+  return isSystemScope(instance.scope) && instance.stored !== true;
+}
+
+/**
+ * Plain-JSON structural copy so callers cannot mutate stored state, keeping
+ * clones in this module's realm even when `structuredClone` crosses realms.
+ */
+export function copy<T extends object>(value: T): T {
+  return JSON.parse(JSON.stringify(value)) as T;
+}

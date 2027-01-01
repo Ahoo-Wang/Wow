@@ -13,6 +13,7 @@
 
 import type {
   Issue,
+  ReadFreshness,
   RuntimeLimits,
   ViewDefinition,
   ViewInstanceSummary,
@@ -103,4 +104,9 @@ export interface ViewListing {
    * read, and there may be more. Absent on a whole list (R2-26).
    */
   cut?: number;
+  /**
+   * Worst freshness reported by the store while reading the list (`current`,
+   * `rebuilding`, `behind`, or `unknown`). Absent when not reported or failed.
+   */
+  freshness?: ReadFreshness;
 }

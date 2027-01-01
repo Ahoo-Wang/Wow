@@ -29,6 +29,18 @@ export const viewZhCN = {
   'label.view.list': '视图',
   'label.view.list-failed': '列表加载失败。',
   'label.view.list-cut': '只列出前 {limit} 个视图；其余的凭链接仍能打开。',
+  'label.view.list-freshness.behind':
+    '已保存视图落后于最近变更，列表可能不是最新的。',
+  'label.view.list-freshness.rebuilding':
+    '已保存视图正在重建，完成前部分视图可能暂未列出或不是最新的。',
+  'label.view.list-freshness.unknown':
+    '无法确认已保存视图的新鲜度，列表可能不是最新的。',
+  'label.view.open-freshness.behind':
+    '当前视图读取自落后于最近变更的快照，可能未包含最新保存的修改。',
+  'label.view.open-freshness.rebuilding':
+    '已保存视图正在重建，完成前当前视图配置可能不是最新的。',
+  'label.view.open-freshness.unknown':
+    '无法确认当前已保存视图的新鲜度，可能未包含最新保存的修改。',
   'label.view.none-hint': '新建一个视图，开始浏览数据。',
   'label.view.new': '新建视图',
   'label.view.new-title': '新视图',

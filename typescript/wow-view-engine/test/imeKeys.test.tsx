@@ -244,7 +244,7 @@ async function goToPage(): Promise<Place> {
   render(
     <RecordPagination
       table={tableController({
-        paging: pagedPaging({ index: 2, size: 20, total: 42 }),
+        paging: pagedPaging({ index: 2, size: 20, total: 42, exact: true }),
         goTo,
       })}
     />,

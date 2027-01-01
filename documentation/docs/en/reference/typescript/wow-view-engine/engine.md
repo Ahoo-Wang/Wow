@@ -201,6 +201,7 @@ export declare class ViewEngine {
 - `scopeFilter`: an outer condition in the view's own field names, admitted with the config — an order page scoped to one customer never lets an unscoped query leave, and never shows a row outside its scope. One the definition cannot take holds the view: it loads nothing and says which condition and why, until it is given one it can take (`null` included); one refused later leaves the scope before it in force.
 - `definitionId`: the definition whose views the caller draws; an instance of another is refused before anything runs (`view.open.other-definition`).
 - `signal`: cancels the opening; the reads it waits on are aborted, and a view opened by then is disposed rather than handed back.
+- `onFreshness`: called once before `open` resolves with the store's reported `ReadFreshness` (`current`, `rebuilding`, `behind`, `unknown`), when the store reports one.
 - `tab`, `filters`, `held`: for a dashboard only — the tab it opens on, what its filters start at, the filters the host holds.
 
 ```ts
@@ -208,6 +209,7 @@ export interface OpenOptions {
   definitionId?: string;
   filters?: DashboardFilters | null;
   held?: HeldFilters | null;
+  readonly onFreshness?: (freshness: ReadFreshness) => void;
   scopeFilter?: FilterTree | null;
   signal?: AbortSignal;
   tab?: string | null;
@@ -231,6 +233,7 @@ export interface CreateInput<C extends ViewConfig> {
 export interface ViewListing {
   cut?: number;
   failed: Issue | null;
+  freshness?: ReadFreshness;
   items: ViewInstanceSummary[];
 }
 ```

@@ -2625,6 +2625,7 @@ export interface OpenOptions {
     definitionId?: string;
     filters?: DashboardFilters | null;
     held?: HeldFilters | null;
+    readonly onFreshness?: (freshness: ReadFreshness) => void;
     scopeFilter?: FilterTree | null;
     signal?: AbortSignal;
     tab?: string | null;
@@ -2912,6 +2913,7 @@ export type ReadFreshness = 'current' | 'rebuilding' | 'behind' | 'unknown';
 
 // @public
 export interface ReadOptions {
+    readonly onFreshness?: (freshness: ReadFreshness) => void;
     // (undocumented)
     readonly signal?: AbortSignal;
 }
@@ -3902,6 +3904,7 @@ export interface ViewListing {
     cut?: number;
     // (undocumented)
     failed: Issue | null;
+    freshness?: ReadFreshness;
     // (undocumented)
     items: ViewInstanceSummary[];
 }

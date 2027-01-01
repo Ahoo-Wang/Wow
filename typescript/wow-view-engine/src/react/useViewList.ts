@@ -14,6 +14,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import type {
   Issue,
+  ReadFreshness,
   ViewInstanceSummary,
   ViewKind,
   ViewPreferences,
@@ -114,6 +115,11 @@ export interface ViewListState {
    * list, and on a state a host writes itself.
    */
   cut?: number;
+  /**
+   * Freshness reported by the store for the last list read (`current`,
+   * `rebuilding`, `behind`, or `unknown`). Absent when not reported or failed.
+   */
+  freshness?: ReadFreshness;
   refresh(options?: ViewListRefreshOptions): void;
 }
 
@@ -130,6 +136,8 @@ interface Loaded<T> {
   error: Issue | null;
   /** The list's: where the store cut it, when it did. */
   cut?: number;
+  /** The list's reported store freshness, when reported. */
+  freshness?: ReadFreshness;
 }
 
 const NOTHING_LOADED: Loaded<never> = {
@@ -221,6 +229,9 @@ export function useViewList(
                 : listing.items,
           error: listing.failed,
           ...(listing.cut === undefined ? {} : { cut: listing.cut }),
+          ...(listing.freshness === undefined
+            ? {}
+            : { freshness: listing.freshness }),
         }));
       },
       // A refusal of the whole list — an unknown definition, an invalid one.
@@ -377,6 +388,9 @@ export function useViewList(
     status: !settled ? 'loading' : current.error ? 'error' : 'success',
     error: current.error,
     ...(current.cut === undefined ? {} : { cut: current.cut }),
+    ...(current.freshness === undefined
+      ? {}
+      : { freshness: current.freshness }),
     refresh: reload,
   };
 }

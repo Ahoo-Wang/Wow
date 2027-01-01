@@ -27,9 +27,11 @@ export function resultCount(
   rows: number,
 ): string {
   const total = paging?.mode === 'paged' ? paging.total : undefined;
-  if (total === undefined)
+  if (total === undefined || paging?.mode !== 'paged')
     return messages.label('label.pagination.on-page', { count: rows });
-  return paging?.mode === 'paged' && paging.exact === false
-    ? messages.label('label.pagination.total-at-least', { count: total })
-    : messages.label('label.pagination.total', { count: total });
+  if (paging.exact === true)
+    return messages.label('label.pagination.total', { count: total });
+  if (paging.exact === false)
+    return messages.label('label.pagination.total-at-least', { count: total });
+  return messages.label('label.pagination.on-page', { count: rows });
 }

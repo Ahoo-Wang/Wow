@@ -34,11 +34,13 @@ import {
   isSystemInstanceId,
   toSummary,
   type Issue,
+  type ReadFreshness,
   type ViewInstance,
   type ViewInstanceSummary,
 } from '../model/index.js';
 import type { ViewListPage, ViewStore } from '../store/ViewStore.js';
 import { toIssue } from './failure/issues.js';
+import { mergeFreshness } from './freshness.js';
 import { Generations } from './generations.js';
 
 /**
@@ -62,15 +64,23 @@ export async function storedSummaries(
   stored: ViewInstanceSummary[];
   failed: Issue | null;
   cut?: number;
+  freshness?: ReadFreshness;
 }> {
   const seen = new Map<string, ViewInstanceSummary>();
+  let freshness: ReadFreshness | null = null;
   try {
     let cursor: string | null = null;
     do {
+      let pageFreshness: ReadFreshness | null = null;
       const page: ViewListPage = await store.list(definitionId, {
         ...(cursor === null ? {} : { cursor }),
         ...(signal === undefined ? {} : { signal }),
+        onFreshness: reported => {
+          pageFreshness = mergeFreshness(pageFreshness, reported);
+        },
       });
+      if (pageFreshness !== null)
+        freshness = mergeFreshness(freshness, pageFreshness);
       for (const summary of page.items) {
         if (isSystemInstanceId(summary.id)) reserved(summary.id);
         else if (!seen.has(summary.id)) seen.set(summary.id, summary);
@@ -79,7 +89,12 @@ export async function storedSummaries(
     } while (cursor !== null && seen.size < limit);
     const stored = [...seen.values()].slice(0, limit);
     const cut = cursor !== null || seen.size > limit ? limit : undefined;
-    return { stored, failed: null, ...(cut === undefined ? {} : { cut }) };
+    return {
+      stored,
+      failed: null,
+      ...(cut === undefined ? {} : { cut }),
+      ...(freshness === null ? {} : { freshness }),
+    };
   } catch (error) {
     // Called off is no failure of the store's: the caller hears the abort.
     if (signal?.aborted) throw error;

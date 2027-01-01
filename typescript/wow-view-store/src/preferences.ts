@@ -74,11 +74,15 @@ export class Preferences {
       const freshness = observed ?? 'unknown';
       if (list.length === 0)
         requireCompleteFreshness(freshness, 'View preferences');
+      // Build and validate the answer before reporting freshness so a malformed
+      // snapshot rejects without delivering a freshness callback.
+      const result =
+        list.length === 0
+          ? emptyPreferences()
+          : toPreferences({ ...list[0].state, version: list[0].version });
+      signal?.throwIfAborted();
       options.onFreshness?.(freshness);
-      // None written yet: the port's empty preferences.
-      if (list.length === 0) return emptyPreferences();
-      const record = list[0];
-      return toPreferences({ ...record.state, version: record.version });
+      return result;
     });
   }
 

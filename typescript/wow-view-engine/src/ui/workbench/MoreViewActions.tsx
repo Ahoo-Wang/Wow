@@ -34,6 +34,7 @@ import { DropdownMenuContent } from '../kit/popups.js';
 import { useViewRouter } from './ViewEngineProvider.js';
 import { AddToDashboardDialog } from './AddToDashboardDialog.js';
 import { useHeaderSwitching } from './stableHeader.js';
+import { hasOmittedAddressState, useAddressSyncStatus } from './viewAddress.js';
 
 /**
  * 「更多视图操作」 beside the save button: what else is done to the open
@@ -66,6 +67,7 @@ export function MoreViewActions({
   const messages = useViewMessages();
   const word = useKindWord();
   const router = useViewRouter();
+  const addressSync = useAddressSyncStatus();
   const switching = useHeaderSwitching();
   const [said, say] = useState<string | null>(null);
   const [placing, setPlacing] = useState(false);
@@ -115,6 +117,21 @@ export function MoreViewActions({
   };
   const copyLink = () => {
     say(null);
+    if (
+      addressSync.omittedFromAddress ||
+      (router !== undefined && hasOmittedAddressState(router.location))
+    ) {
+      say(messages.label('label.header.link-filters-omitted'));
+      return;
+    }
+    if (
+      addressSync.pendingAddressSync ||
+      (addressSync.expectedPath !== null &&
+        !copiedAddressMatches(window.location.href, addressSync.expectedPath))
+    ) {
+      say(messages.label('label.header.link-failed'));
+      return;
+    }
     const written = navigator.clipboard?.writeText(window.location.href);
     void (written ?? Promise.reject(new Error('no clipboard'))).then(
       () => say(messages.label('label.header.link-copied')),
@@ -211,4 +228,30 @@ export function MoreViewActions({
       )}
     </>
   );
+}
+
+/**
+ * Whether `href` matches the synced router path and query string, supporting
+ * path routers (including mounted basenames) and hash routers even when the
+ * outer document URL carries its own query string.
+ */
+function copiedAddressMatches(href: string, expectedPath: string): boolean {
+  const q = expectedPath.indexOf('?');
+  const expectedPathname = q < 0 ? expectedPath : expectedPath.slice(0, q);
+  const expectedSearch = q < 0 ? '' : expectedPath.slice(q);
+  const url = new URL(href);
+  let pathname = url.pathname;
+  let search = url.search;
+  if (url.hash.startsWith('#/')) {
+    const hashRoute = url.hash.slice(1);
+    const hq = hashRoute.indexOf('?');
+    pathname = hq < 0 ? hashRoute : hashRoute.slice(0, hq);
+    search = hq < 0 ? '' : hashRoute.slice(hq);
+  }
+  const pathMatches =
+    pathname === expectedPathname ||
+    (expectedPathname.length > 1 &&
+      expectedPathname.startsWith('/') &&
+      pathname.endsWith(expectedPathname));
+  return pathMatches && search === expectedSearch;
 }

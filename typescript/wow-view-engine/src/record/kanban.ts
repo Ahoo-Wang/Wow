@@ -410,7 +410,7 @@ function countOf(row: RecordData | undefined): number {
 
 /** A lane's count from its page, when the source counted it exactly. */
 function pagedTotal(view: RecordProjection): number | undefined {
-  return view.paging.mode === 'paged' && view.paging.exact !== false
+  return view.paging.mode === 'paged' && view.paging.exact === true
     ? view.paging.total
     : undefined;
 }

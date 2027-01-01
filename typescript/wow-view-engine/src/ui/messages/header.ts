@@ -27,6 +27,12 @@ export const headerMessages = {
   'label.header.copy-link': 'Copy link',
   'label.header.link-copied': 'Link copied',
   'label.header.link-failed': 'The link could not be copied',
+  'label.header.link-filters-omitted':
+    'Link not copied: active filters are too large for a URL. Save the view to share them.',
+  'label.header.address-filters-omitted':
+    'Active filters are too large for the address and are not included in shared links. Save the view to share them.',
+  'label.header.address-filters-ignored':
+    'Some filters or sort rules in the link could not be applied and were ignored.',
   // 「放进仪表盘…」 in that menu, and its dialog (R2-98).
   'label.header.add-to-board': 'Add to dashboard…',
   'label.board-pick.heading': 'Add “{title}” to a dashboard',

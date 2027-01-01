@@ -229,9 +229,10 @@ export function useRecordExport(
   }, [runtime, runs]);
 
   const paging = table.paging;
-  // How many "all" is, where the source counted it: a lower bound is not.
+  // How many "all" is, where the source confirmed an exact count: a lower
+  // bound or unknown exactness is not.
   const counted =
-    paging?.mode === 'paged' && paging.exact !== false
+    paging?.mode === 'paged' && paging.exact === true
       ? (paging.total ?? null)
       : null;
   const extents: RecordExportExtents = {
@@ -323,7 +324,7 @@ export function useRecordExport(
             rows: result.rows.length,
             capped: result.capped,
             ...(result.changed ? { changed: true } : {}),
-            ...(total === null ? {} : { total }),
+            ...(result.total === undefined ? {} : { total: result.total }),
             ...(result.freshness ? { freshness: result.freshness } : {}),
           },
           fileName,

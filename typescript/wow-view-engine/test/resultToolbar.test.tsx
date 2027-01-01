@@ -62,7 +62,7 @@ function tableController(
       { key: 'o-2', data: { amount: 2 } },
       { key: 'o-3', data: { amount: 3 } },
     ],
-    paging: pagedPaging({ index: 1, size: 20, total: 3 }),
+    paging: pagedPaging({ index: 1, size: 20, total: 3, exact: true }),
     cardSpec: { title: '', fields: [] },
     hasNext: false,
     ...overrides,

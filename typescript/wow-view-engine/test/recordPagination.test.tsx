@@ -234,7 +234,7 @@ describe('RecordPagination counts the records', () => {
       <RecordPagination
         table={tableController({
           rows: [],
-          paging: pagedPaging({ index: 1, size: 20, total: 0 }),
+          paging: pagedPaging({ index: 1, size: 20, total: 0, exact: true }),
         })}
       />,
     );
@@ -340,7 +340,7 @@ describe('RecordPagination moving between pages', () => {
     render(
       <RecordPagination
         table={tableController({
-          paging: pagedPaging({ index: 2, size: 20, total: 42 }),
+          paging: pagedPaging({ index: 2, size: 20, total: 42, exact: true }),
           next,
           previous,
         })}
@@ -358,7 +358,7 @@ describe('RecordPagination moving between pages', () => {
     render(
       <RecordPagination
         table={tableController({
-          paging: pagedPaging({ index: 3, size: 20, total: 42 }),
+          paging: pagedPaging({ index: 3, size: 20, total: 42, exact: true }),
           hasNext: false,
         })}
       />,
@@ -387,7 +387,7 @@ describe('RecordPagination moving between pages', () => {
     render(
       <RecordPagination
         table={tableController({
-          paging: pagedPaging({ index: 1, size: 20, total: 2 }),
+          paging: pagedPaging({ index: 1, size: 20, total: 2, exact: true }),
           hasNext: false,
         })}
       />,
@@ -420,7 +420,7 @@ describe('RecordPagination moving between pages', () => {
       <RecordPagination
         table={tableController({
           rows: [],
-          paging: pagedPaging({ index: 2, size: 20, total: 2 }),
+          paging: pagedPaging({ index: 2, size: 20, total: 2, exact: true }),
           hasNext: false,
         })}
       />,
@@ -483,7 +483,7 @@ describe('RecordPagination moving between pages', () => {
     render(
       <RecordPagination
         table={tableController({
-          paging: pagedPaging({ index: 2, size: 20, total: 42 }),
+          paging: pagedPaging({ index: 2, size: 20, total: 42, exact: true }),
         })}
       />,
     );
@@ -520,7 +520,7 @@ describe('RecordPagination keeps the keyboard when a step runs out', () => {
     const next = vi.fn();
     const at = (index: number, status: 'loading' | 'success') =>
       tableController({
-        paging: pagedPaging({ index, size: 20, total: 42 }),
+        paging: pagedPaging({ index, size: 20, total: 42, exact: true }),
         hasNext: index < 3,
         status,
         next,
@@ -544,7 +544,7 @@ describe('RecordPagination keeps the keyboard when a step runs out', () => {
     const user = userEvent.setup();
     const at = (index: number) =>
       tableController({
-        paging: pagedPaging({ index, size: 20, total: 42 }),
+        paging: pagedPaging({ index, size: 20, total: 42, exact: true }),
       });
     const { rerender } = render(<RecordPagination table={at(2)} />);
     await user.click(screen.getByRole('button', { name: 'Previous page' }));
@@ -558,7 +558,7 @@ describe('RecordPagination keeps the keyboard when a step runs out', () => {
     const user = userEvent.setup();
     const at = (index: number) =>
       tableController({
-        paging: pagedPaging({ index, size: 20, total: 100 }),
+        paging: pagedPaging({ index, size: 20, total: 100, exact: true }),
       });
     const { rerender } = render(<RecordPagination table={at(2)} />);
     const nextButton = screen.getByRole('button', { name: 'Next page' });
@@ -578,7 +578,7 @@ describe('RecordPagination keeps the keyboard when a step runs out', () => {
 describe('RecordPagination jumping to a page', () => {
   const paged = (overrides = {}) =>
     tableController({
-      paging: pagedPaging({ index: 2, size: 20, total: 42 }),
+      paging: pagedPaging({ index: 2, size: 20, total: 42, exact: true }),
       ...overrides,
     });
 
@@ -704,7 +704,7 @@ describe('RecordPagination jumping to a page', () => {
     render(
       <RecordPagination
         table={tableController({
-          paging: pagedPaging({ index: 1, size: 20, total: 4 }),
+          paging: pagedPaging({ index: 1, size: 20, total: 4, exact: true }),
           hasNext: false,
         })}
       />,
@@ -726,7 +726,7 @@ describe('RecordPagination jumping to a page', () => {
     rerender(
       <RecordPagination
         table={tableController({
-          paging: pagedPaging({ index: 1, size: 20, total: 42 }),
+          paging: pagedPaging({ index: 1, size: 20, total: 42, exact: true }),
         })}
       />,
     );
@@ -780,7 +780,7 @@ describe('RecordPagination groups its numbers', () => {
   const large = () =>
     tableController({
       pageSize: 20,
-      paging: pagedPaging({ index: 1, size: 20, total: 624082 }),
+      paging: pagedPaging({ index: 1, size: 20, total: 624082, exact: true }),
     });
 
   it('groups the total and the page count in English', () => {
@@ -833,6 +833,7 @@ describe('RecordPagination under a source window', () => {
       index,
       size: 20,
       total: 624_100,
+      exact: true,
       maxWindow: 10_000,
     });
     return tableController({ paging, hasNext: paging.hasNext, ...overrides });
@@ -914,6 +915,7 @@ describe('RecordPagination under a source window', () => {
             index: 1,
             size: 20,
             total: 42,
+            exact: true,
             maxWindow: 10_000,
           }),
         })}
@@ -937,7 +939,12 @@ describe('RecordPagination under a source window', () => {
     const user = userEvent.setup();
     const at = (overrides = {}) =>
       tableController({
-        paging: pagedPaging({ index: 1, size: 20, total: 624_100 }),
+        paging: pagedPaging({
+          index: 1,
+          size: 20,
+          total: 624_100,
+          exact: true,
+        }),
         ...overrides,
       });
     const { rerender } = render(<RecordPagination table={at()} />);

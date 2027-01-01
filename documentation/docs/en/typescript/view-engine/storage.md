@@ -194,6 +194,7 @@ The engine reads a definition's saved views page by page, up to `RuntimeLimits.m
 - Every write sends the port's request id as `Wow-Request-Id` and the revision as `If-Match`, and waits for the snapshot. The service deduplicates request ids, creations included, so a retry is answered with the first attempt's outcome. A write whose outcome is unknown stays so, under its request id, until a retry is answered from where the write is handled: a gateway's refusal, a sign-in that ran out or a refusal at the service's admission does not settle it.
 - A stale revision is `CONFLICT`, carrying the view as it is now.
 - The service answers every system view of a definition, each stored one as it is stored; the shared and personal views are read page by page. The engine reads up to `maxListedViews` in all ([Long lists](#long-lists)), and a view past the cut is still read by its id.
+- **Read freshness (`Wow-Freshness`)**: `GET /view-store/system-views`, `GET /view-store/views/{id}`, and snapshot cursor queries carry the `Wow-Freshness` header. `WowViewStore` merges the worst reported level (`current < unknown < rebuilding < behind`) across requests and forwards it through `ReadOptions.onFreshness` on `list`, `get`, and `getPreferences` (absent or unrecognized headers report `unknown`). The engine exposes this on `ViewListing.freshness`, `OpenOptions.onFreshness`, `useViewList`, and `useOpenView`, surfacing warning notices in the view list, switcher, view manager, and opened view status bar whenever the store is `rebuilding`, `behind`, or `unknown`.
 
 ### Errors
 

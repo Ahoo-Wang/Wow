@@ -2835,6 +2835,7 @@ interface OpenOptions {
     definitionId?: string;
     filters?: DashboardFilters | null;
     held?: HeldFilters | null;
+    readonly onFreshness?: (freshness: ReadFreshness) => void;
     scopeFilter?: FilterTree | null;
     signal?: AbortSignal;
     tab?: string | null;
@@ -2850,6 +2851,7 @@ export interface OpenViewOptions {
 export interface OpenViewState {
     // (undocumented)
     error: Issue | null;
+    freshness?: ReadFreshness;
     retry(): void;
     // (undocumented)
     runtime: AnyViewRuntime | null;
@@ -3169,6 +3171,7 @@ type ReadFreshness = 'current' | 'rebuilding' | 'behind' | 'unknown';
 
 // @public
 interface ReadOptions {
+    readonly onFreshness?: (freshness: ReadFreshness) => void;
     // (undocumented)
     readonly signal?: AbortSignal;
 }
@@ -4492,6 +4495,7 @@ interface ViewListing {
     cut?: number;
     // (undocumented)
     failed: Issue | null;
+    freshness?: ReadFreshness;
     // (undocumented)
     items: ViewInstanceSummary[];
 }
@@ -4528,6 +4532,7 @@ export interface ViewListState {
     defaultInstanceId: string | null;
     // (undocumented)
     error: Issue | null;
+    freshness?: ReadFreshness;
     items: ViewInstanceSummary[];
     // (undocumented)
     permissions: ViewPermissions;

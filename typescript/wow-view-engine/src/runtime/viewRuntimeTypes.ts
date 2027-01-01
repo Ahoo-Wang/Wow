@@ -40,7 +40,7 @@ import type {
 import type { FieldKindRegistry } from '../filter/index.js';
 import type { RuntimeEnvironment } from './environment.js';
 import type { RequestRunner } from './requestRunner.js';
-import type { OptionSource, ProjectedView } from './source.js';
+import type { OptionSource, ProjectedView, ReadFreshness } from './source.js';
 import type { RecordSource, SourceOptions } from './source.js';
 import type { ExportRowsOptions, ExportedRows } from './exportRows.js';
 import type { ValueCandidateSource } from './valueCandidates.js';
@@ -589,11 +589,11 @@ export interface OpenOptions {
    */
   held?: HeldFilters | null;
   /**
-   * The definition the caller draws views of — a workbench's. An instance
-   * of another is refused (`view.open.other-definition`) before anything
-   * runs: an id handed over by an address two workbenches share, or by a
-   * host, is no view of this page's, and opening it would show another
-   * page's view under this one's list. Left out, any definition's.
+   * The definition the caller draws views of — a workbench's. An instance of
+   * another is refused (`view.open.other-definition`) before anything runs.
+   * Left out, any definition's.
    */
   definitionId?: string;
+  /** Called once before `open` resolves with the store's reported freshness. */
+  readonly onFreshness?: (freshness: ReadFreshness) => void;
 }

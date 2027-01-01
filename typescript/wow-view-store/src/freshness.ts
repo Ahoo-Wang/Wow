@@ -17,8 +17,8 @@ import { ViewStoreError, type ReadFreshness } from '@ahoo-wang/wow-view-engine';
 const PRECEDENCE: readonly ReadFreshness[] = [
   'current',
   'unknown',
-  'behind',
   'rebuilding',
+  'behind',
 ];
 
 /** The worse of what one read was told of two answers; `b` when `a` is the first. */
@@ -29,6 +29,20 @@ export function worseFreshness(
   return a !== undefined && PRECEDENCE.indexOf(a) > PRECEDENCE.indexOf(b)
     ? a
     : b;
+}
+
+/** Tracks the worst freshness across reads and reports it once on completion. */
+export function freshnessTracker(): {
+  readonly onFreshness: (reported: ReadFreshness) => void;
+  readonly resolved: () => ReadFreshness;
+} {
+  let observed: ReadFreshness | undefined;
+  return {
+    onFreshness: reported => {
+      observed = worseFreshness(observed, reported);
+    },
+    resolved: () => observed ?? 'unknown',
+  };
 }
 
 /**

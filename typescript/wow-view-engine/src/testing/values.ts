@@ -356,12 +356,9 @@ function compareOptionalText(left: unknown, right: unknown): number {
  * leaving input array order to decide.
  */
 export function tieOrder(
-  left: RecordData,
-  right: RecordData,
-  rootOf: ReadonlyMap<RecordData, RecordData>,
+  leftRecord: RecordData,
+  rightRecord: RecordData,
 ): number {
-  const leftRecord = rootOf.get(left) ?? left;
-  const rightRecord = rootOf.get(right) ?? right;
   if (leftRecord === rightRecord) return 0;
   const byAggregate = compareOptionalText(
     leftRecord.aggregateId,

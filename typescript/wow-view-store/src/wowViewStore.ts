@@ -17,6 +17,7 @@ import type { CommandOptions, WowClientOptions } from '@ahoo-wang/wow-client';
 import {
   isSystemInstanceId,
   ViewStoreError,
+  type ReadFreshness,
   type ViewAudience,
   type ViewConfig,
   type ViewInstance,
@@ -24,7 +25,6 @@ import {
   type ViewListOptions,
   type ViewListPage,
   type ReadOptions,
-  type SourceOptions,
   type ViewPermissions,
   type ViewPreferences,
   type ViewStore,
@@ -34,9 +34,13 @@ import type { Place } from './paths.js';
 import { Preferences } from './preferences.js';
 import { Remembered } from './remembered.js';
 import {
+  bodyOf,
   isStored,
+  readOnly,
+  recordOf,
+  revisionKey,
+  sliceSystemViews,
   type SystemView,
-  systemSummary,
   toViewScope,
   viewInstance,
 } from './views.js';
@@ -46,7 +50,7 @@ import {
   ViewStateClient,
 } from './generated/view-store/view/queryClient.js';
 import { ViewStoreRoutes } from './generated/view-store/routes.js';
-import type { ViewEntry, ViewState } from './generated/view-store/types.js';
+import type { ViewEntry } from './generated/view-store/types.js';
 import {
   advanceCursor,
   cursorKey,
@@ -55,6 +59,7 @@ import {
   type ListAt,
 } from './cursors.js';
 import { guard, request } from './errors.js';
+import { freshnessTracker } from './freshness.js';
 import {
   probeCapabilities,
   toViewPermissions,
@@ -62,7 +67,7 @@ import {
 } from './capabilities.js';
 import { ViewWrites, type InstanceWrite } from './viewWrites.js';
 import { clientOptions } from './clientOptions.js';
-import { scopeAt, SUMMARY_FIELDS, toSummary, type ViewRecord } from './wire.js';
+import { scopeAt, SUMMARY_FIELDS, toSummary } from './wire.js';
 
 export { clientOptions } from './clientOptions.js';
 
@@ -264,9 +269,16 @@ export class WowViewStore implements ViewStore {
       const items: ViewInstanceSummary[] = [];
       let at: ListAt | null = readListCursor(options.cursor);
       const seenCursors = new Set<string>([cursorKey(at)]);
+      const freshness = freshnessTracker();
       while (at !== null && items.length < this.pageSize) {
         const room = this.pageSize - items.length;
-        const read = await this.listAudience(definitionId, at, room, signal);
+        const read = await this.listAudience(
+          definitionId,
+          at,
+          room,
+          signal,
+          freshness.onFreshness,
+        );
         items.push(...read.items);
         if (read.next !== null && read.next.audience === at.audience)
           advanceCursor(
@@ -276,7 +288,9 @@ export class WowViewStore implements ViewStore {
           );
         at = read.next;
       }
+      signal?.throwIfAborted();
       for (const summary of items) this.places.set(summary.id, summary.scope);
+      options.onFreshness?.(freshness.resolved());
       return { items, nextCursor: at === null ? null : listCursor(at) };
     });
   }
@@ -287,27 +301,14 @@ export class WowViewStore implements ViewStore {
     at: ListAt,
     size: number,
     signal: AbortSignal | undefined,
+    onFreshness: (freshness: ReadFreshness) => void,
   ): Promise<{ items: ViewInstanceSummary[]; next: ListAt | null }> {
     if (at.audience === 'system') {
       const { views: system } = await request(() =>
-        this.routes.systemViews({ definitionId }, { signal }),
+        this.routes.systemViews({ definitionId }, { signal, onFreshness }),
       );
       for (const view of system) this.rememberSystem(view);
-      // Answered whole, paged here after the id of the last view listed so an
-      // unpublish between pages hides none; if that id is gone, start again
-      // (`storedSummaries` drops ids it has seen; #10789).
-      const start =
-        at.after === null
-          ? 0
-          : system.findIndex(view => view.id === at.after) + 1;
-      const slice = system.slice(start, start + size);
-      return {
-        items: slice.map(systemSummary),
-        next:
-          start + slice.length < system.length
-            ? { audience: 'system', after: slice[slice.length - 1]!.id }
-            : { audience: 'shared', cursor: null },
-      };
+      return sliceSystemViews(system, at.after, size);
     }
     const page = await request(() =>
       this.snapshots.cursor(
@@ -319,8 +320,8 @@ export class WowViewStore implements ViewStore {
           cursor: at.cursor,
         }),
         at.audience === 'shared'
-          ? { scope: scopeAt('shared'), signal }
-          : { signal },
+          ? { scope: scopeAt('shared'), signal, onFreshness }
+          : { signal, onFreshness },
       ),
     );
     const items = page.list.map(record => toSummary(recordOf(record)));
@@ -335,7 +336,10 @@ export class WowViewStore implements ViewStore {
 
   /** View `id` wherever it is: the caller's, shared, or a system view. */
   get(id: string, options: ReadOptions = {}): Promise<ViewInstance> {
-    return guard(async () => (await this.read(id, options.signal)).instance);
+    return guard(
+      async () =>
+        (await this.read(id, options.signal, options.onFreshness)).instance,
+    );
   }
 
   /**
@@ -460,7 +464,7 @@ export class WowViewStore implements ViewStore {
    */
   getPreferences(
     definitionId: string,
-    options: SourceOptions = {},
+    options: ReadOptions = {},
   ): Promise<ViewPreferences> {
     return this.preferences.getPreferences(definitionId, options);
   }
@@ -485,6 +489,7 @@ export class WowViewStore implements ViewStore {
   private async read(
     id: string,
     signal: AbortSignal | undefined,
+    onFreshness?: (freshness: ReadFreshness) => void,
   ): Promise<{ place: Place; instance: ViewInstance; version: number | null }> {
     // Ids in `system:` are the views a host declares in code: the service
     // issues none, and the engine drops one an import brought. Nor does it
@@ -492,10 +497,15 @@ export class WowViewStore implements ViewStore {
     // resolves them away (#6889).
     if (isSystemInstanceId(id) || id === '' || id === '.' || id === '..')
       throw new ViewStoreError('NOT_FOUND', `No such view: ${id}`);
-    const entry = await request(() => this.routes.view(id, { signal }));
+    const freshness = freshnessTracker();
+    const entry = await request(() =>
+      this.routes.view(id, { signal, onFreshness: freshness.onFreshness }),
+    );
+    signal?.throwIfAborted();
     const place: Place = toViewScope(entry.scope);
     this.places.set(id, place);
     if (place === 'system') this.rememberSystem(entry);
+    onFreshness?.(freshness.resolved());
     return {
       place,
       instance: viewInstance(entry),
@@ -560,31 +570,4 @@ export class WowViewStore implements ViewStore {
       ...more,
     };
   }
-}
-
-/** A snapshot record as the store reads it. */
-function recordOf(record: {
-  aggregateId: string;
-  version: number;
-  state: unknown;
-}): ViewRecord {
-  return {
-    id: record.aggregateId,
-    version: record.version,
-    state: record.state as ViewState,
-  };
-}
-
-/** A config as a command body holds it: free-form, the service stores it whole. */
-function bodyOf(config: ViewConfig): Record<string, unknown> {
-  return config as unknown as Record<string, unknown>;
-}
-
-function revisionKey(id: string, revision: string): string {
-  return `${id}\u0000${revision}`;
-}
-
-/** Refuses a write to a system view the server or the code declares. */
-function readOnly(message: string): never {
-  throw new ViewStoreError('FORBIDDEN', message);
 }

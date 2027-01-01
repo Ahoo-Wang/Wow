@@ -28,6 +28,12 @@ export const headerZhCN = {
   'label.header.copy-link': '复制链接',
   'label.header.link-copied': '链接已复制',
   'label.header.link-failed': '链接没能复制',
+  'label.header.link-filters-omitted':
+    '未复制链接：当前筛选条件过长，无法写入链接。请先保存视图再分享。',
+  'label.header.address-filters-omitted':
+    '当前筛选条件过长，未写入地址栏，也不会包含在分享链接中。请先保存视图再分享。',
+  'label.header.address-filters-ignored':
+    '链接中的部分筛选或排序条件无效，未能应用。',
   'label.header.add-to-board': '放进仪表盘…',
   'label.board-pick.heading': '把「{title}」放进仪表盘',
   'label.board-pick.description':

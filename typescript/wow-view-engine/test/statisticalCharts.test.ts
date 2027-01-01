@@ -25,7 +25,9 @@ import {
   fiveNumberSets,
   isFiveNumberSet,
 } from '../src/analysis/boxplot.js';
-import { roundUp } from '../src/analysis/gauge.js';
+import { roundUp, shapeGauge } from '../src/analysis/gauge.js';
+import { gaugeOption } from '../src/ui/charts/gaugeOption.js';
+import { CHART_FALLBACK, type ChartTheme } from '../src/ui/charts/theme.js';
 import type {
   AnalysisGroup,
   AnalysisMetric,
@@ -878,5 +880,147 @@ describe('the radar and parallel axes', () => {
       Date.UTC(2026, 0, 10),
       Date.UTC(2026, 0, 12),
     ]);
+  });
+});
+
+describe('shapeGauge explicit bounds, ticks, and beyond', () => {
+  const theme: ChartTheme = {
+    ...CHART_FALLBACK,
+    resolve: color => color,
+    key: 'test',
+  };
+
+  function tickLabels(data: ReturnType<typeof shapeGauge>) {
+    const option = gaugeOption(
+      data,
+      { label: (_m, v) => String(v), animate: false },
+      theme,
+    );
+    const series = (
+      option.series as Array<{
+        min: number;
+        max: number;
+        axisLabel: { formatter: (tick: number) => string };
+      }>
+    )[0]!;
+    return {
+      min: series.min,
+      max: series.max,
+      minTick: series.axisLabel.formatter(series.min),
+      maxTick: series.axisLabel.formatter(series.max),
+      midTick: series.axisLabel.formatter((series.min + series.max) / 2),
+    };
+  }
+
+  it('keeps explicit max = 0 when auto min would otherwise equal 0', () => {
+    const above = shapeGauge({ metric: 'total', max: 0 }, [{ total: 5 }]);
+    expect(above.max).toBe(0);
+    expect(above.min).toBeLessThan(0);
+    expect(above.beyond).toBe('above');
+    expect(tickLabels(above)).toEqual({
+      min: above.min,
+      max: 0,
+      minTick: String(above.min),
+      maxTick: '0',
+      midTick: '',
+    });
+
+    const atMax = shapeGauge({ metric: 'total', max: 0 }, [{ total: 0 }]);
+    expect(atMax.max).toBe(0);
+    expect(atMax.min).toBeLessThan(0);
+    expect(atMax.beyond).toBeUndefined();
+
+    const below = shapeGauge({ metric: 'total', max: 0 }, [{ total: -12 }]);
+    expect(below.max).toBe(0);
+    expect(below.min).toBe(-20);
+    expect(below.beyond).toBeUndefined();
+  });
+
+  it('keeps negative explicit max instead of letting auto min overwrite it', () => {
+    const above = shapeGauge({ metric: 'total', max: -10 }, [{ total: -5 }]);
+    expect(above.max).toBe(-10);
+    expect(above.min).toBeLessThan(-10);
+    expect(above.beyond).toBe('above');
+    expect(tickLabels(above)).toEqual({
+      min: above.min,
+      max: -10,
+      minTick: String(above.min),
+      maxTick: '-10',
+      midTick: '',
+    });
+
+    const positiveValue = shapeGauge({ metric: 'total', max: -10 }, [
+      { total: 20 },
+    ]);
+    expect(positiveValue.max).toBe(-10);
+    expect(positiveValue.min).toBeLessThan(-10);
+    expect(positiveValue.beyond).toBe('above');
+
+    const inside = shapeGauge({ metric: 'total', max: -10 }, [{ total: -25 }]);
+    expect(inside.max).toBe(-10);
+    expect(inside.min).toBe(-25);
+    expect(inside.beyond).toBeUndefined();
+
+    // Large negative explicit max still produces a strictly ordered scale.
+    const largeNeg = shapeGauge({ metric: 'total', max: -1e16 }, [
+      { total: 0 },
+    ]);
+    expect(largeNeg.max).toBe(-1e16);
+    expect(largeNeg.min).toBeLessThan(largeNeg.max);
+    expect(Number.isFinite(largeNeg.min)).toBe(true);
+    expect(largeNeg.beyond).toBe('above');
+    expect(tickLabels(largeNeg)).toMatchObject({
+      min: largeNeg.min,
+      max: -1e16,
+    });
+  });
+
+  it('keeps positive explicit min and computes auto max above it', () => {
+    const below = shapeGauge({ metric: 'total', min: 50 }, [{ total: 10 }]);
+    expect(below.min).toBe(50);
+    expect(below.max).toBeGreaterThan(50);
+    expect(below.beyond).toBe('below');
+    expect(tickLabels(below)).toMatchObject({
+      min: 50,
+      max: below.max,
+      minTick: '50',
+      maxTick: String(below.max),
+      midTick: '',
+    });
+
+    const inside = shapeGauge({ metric: 'total', min: 50 }, [{ total: 80 }]);
+    expect(inside.min).toBe(50);
+    expect(inside.max).toBe(100);
+    expect(inside.beyond).toBeUndefined();
+  });
+
+  it('preserves both explicit min and max and flags beyond accurately', () => {
+    const negRangeAbove = shapeGauge({ metric: 'total', min: -50, max: -10 }, [
+      { total: -5 },
+    ]);
+    expect(negRangeAbove).toMatchObject({
+      min: -50,
+      max: -10,
+      beyond: 'above',
+    });
+    expect(tickLabels(negRangeAbove)).toMatchObject({
+      minTick: '-50',
+      maxTick: '-10',
+    });
+
+    const negRangeBelow = shapeGauge({ metric: 'total', min: -50, max: -10 }, [
+      { total: -60 },
+    ]);
+    expect(negRangeBelow).toMatchObject({
+      min: -50,
+      max: -10,
+      beyond: 'below',
+    });
+
+    const posRangeInside = shapeGauge({ metric: 'total', min: 10, max: 50 }, [
+      { total: 30 },
+    ]);
+    expect(posRangeInside).toMatchObject({ min: 10, max: 50 });
+    expect(posRangeInside.beyond).toBeUndefined();
   });
 });

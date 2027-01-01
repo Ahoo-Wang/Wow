@@ -42,6 +42,9 @@ import {
   ViewManagerOutcome,
   ViewManagerRow,
 } from './ViewManagerRow.js';
+import { AlertTitle } from '../components/alert.js';
+import { LineAlert } from '../kit/alerts.js';
+import { useViewListStatus } from '../kit/viewListStatus.js';
 import { TEXT_UI } from '../kit/layout.js';
 import { cn } from 'cn';
 import { useKindWord } from '../kit/kinds.js';
@@ -270,6 +273,7 @@ export function ViewManager({
         data-slot="view-manager-body"
         className="fve:relative fve:-mx-1 fve:flex fve:min-h-0 fve:flex-col fve:gap-4 fve:overflow-y-auto fve:px-1 fve:py-0.5"
       >
+        <ViewManagerFreshness list={list} />
         {/* The order and the default are one record, so their outcome belongs
             to the list rather than to any row that moved. */}
         {preferences && (
@@ -345,5 +349,20 @@ export function ViewManager({
         )}
       </DialogContent>
     </Dialog>
+  );
+}
+
+function ViewManagerFreshness({ list }: { list: ViewListState }) {
+  const status = useViewListStatus(list);
+  if (!status.freshness || !status.freshnessLevel) return null;
+  return (
+    <LineAlert
+      tone="warning"
+      frame="bare"
+      data-slot="view-manager-freshness"
+      data-freshness={status.freshnessLevel}
+    >
+      <AlertTitle>{status.freshness}</AlertTitle>
+    </LineAlert>
   );
 }

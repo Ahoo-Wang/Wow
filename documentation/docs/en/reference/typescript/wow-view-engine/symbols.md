@@ -296,7 +296,7 @@ Every name `@ahoo-wang/wow-view-engine` exports, with its kind and the first sen
 | `RadarData` | interface | What a radar chart draws: one profile per item across its metrics. | — |
 | `RadarSpec` | interface | A radar: several metrics per group as one closed shape, an axis per metric each on its own scale — the outline of each group against the others. | — |
 | `ReadFreshness` | type | How fresh a read answer is, in the same wire vocabulary as `@ahoo-wang/wow-client`'s `ReadFreshness`. | — |
-| `ReadOptions` | interface | What every read of a store takes: the signal that cancels it. | — |
+| `ReadOptions` | interface | What every read of a store takes: the signal that cancels it, and optional freshness reporting. | — |
 | `RecordAction` | interface | One declared command on a record. | [Host Wiring](./host#api-actions) |
 | `RecordActions` | type | A binding's declared actions, as `actions()` hands them back. | — |
 | `RecordCapability` | interface | — | [Definitions and Field Kinds](./definitions#api-RecordCapability) |

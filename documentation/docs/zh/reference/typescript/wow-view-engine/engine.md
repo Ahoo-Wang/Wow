@@ -201,6 +201,7 @@ export declare class ViewEngine {
 - `scopeFilter`：一个外层条件，用视图自己的字段名写，与配置一起准入——按客户限定的订单页不会让一个未限定的查询发出去，也不会显示范围外的行。视图的定义不能接受的条件会拦住视图：什么都不加载，并说明是哪个条件、为什么，直到给出它能接受的（包括 `null`）；之后才被拒的条件则保持先前那个生效。
 - `definitionId`：调用方画的是哪份定义的视图；别的定义的实例在运行前就被拒（`view.open.other-definition`）。
 - `signal`：取消这次打开；它等待的读取被 abort，那时已打开的视图被释放而不交回。
+- `onFreshness`：在 `open` 返回之前调用一次，传回存储上报的 `ReadFreshness`（`current`、`rebuilding`、`behind`、`unknown`）；存储未上报时不调用。
 - `tab`、`filters`、`held`：只对仪表盘有意义——打开在哪个页签、筛选初值、宿主固定住的筛选。
 
 ```ts
@@ -208,6 +209,7 @@ export interface OpenOptions {
   definitionId?: string;
   filters?: DashboardFilters | null;
   held?: HeldFilters | null;
+  readonly onFreshness?: (freshness: ReadFreshness) => void;
   scopeFilter?: FilterTree | null;
   signal?: AbortSignal;
   tab?: string | null;
@@ -231,6 +233,7 @@ export interface CreateInput<C extends ViewConfig> {
 export interface ViewListing {
   cut?: number;
   failed: Issue | null;
+  freshness?: ReadFreshness;
   items: ViewInstanceSummary[];
 }
 ```

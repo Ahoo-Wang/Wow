@@ -11,17 +11,32 @@
  * limitations under the License.
  */
 
+import type { ReadFreshness } from '../../model/freshness.js';
 import type { ViewListState } from '../../react/index.js';
-import { useKindIssue } from '../kit/kinds.js';
-import { useViewMessages } from '../kit/MessagesProvider.js';
+import { useKindIssue } from './kinds.js';
+import { useViewMessages } from './MessagesProvider.js';
+
+export type NonCurrentFreshness = Exclude<ReadFreshness, 'current'>;
+
+export function nonCurrentFreshness(
+  freshness: ReadFreshness | undefined,
+): NonCurrentFreshness | null {
+  return freshness === 'behind' ||
+    freshness === 'rebuilding' ||
+    freshness === 'unknown'
+    ? freshness
+    : null;
+}
 
 /**
- * The words a view list's two incomplete states carry — failed to load, or
- * cut short at the store's page limit — plus the action that reads it again.
+ * The words a view list's incomplete states carry — failed to load, stale or
+ * unverified store freshness, or cut short at the store's page limit — plus
+ * the action that reads it again.
  *
  * One rule shared by the open sidebar (`ViewList`), the folded switcher menu
- * (`ViewSwitcher`), and the empty work area (`NoViews`), so a list that is
- * short or unreadable says the same sentences whichever face is on screen.
+ * (`ViewSwitcher`), the view manager (`ViewManager`), and the empty work area
+ * (`NoViews`), so a list that is short, stale, or unreadable says the same
+ * sentences whichever face is on screen.
  */
 export interface ViewListStatusText {
   /** Why the list could not be read, in the issue's own words; null when healthy. */
@@ -30,15 +45,20 @@ export interface ViewListStatusText {
   failedTitle: string;
   /** Notice that the store returned only the first `cut` views; null when whole. */
   cut: string | null;
+  /** Notice that the view store's snapshots are rebuilding, behind, or unknown; null when current or unreported. */
+  freshness: string | null;
+  /** Non-current freshness level matching `freshness`, or null when current or unreported. */
+  freshnessLevel: NonCurrentFreshness | null;
   /** Label for the action that asks the store for the list again (`label.manage.reload`). */
   reload: string;
 }
 
 export function useViewListStatus(
-  list: Pick<ViewListState, 'error' | 'cut'>,
+  list: Pick<ViewListState, 'error' | 'cut' | 'freshness'>,
 ): ViewListStatusText {
   const messages = useViewMessages();
   const ownWord = useKindIssue();
+  const freshnessLevel = nonCurrentFreshness(list.freshness);
   return {
     error: list.error ? messages.issue(ownWord(list.error)) : null,
     failedTitle: messages.label('label.view.list-failed'),
@@ -46,6 +66,11 @@ export function useViewListStatus(
       list.cut !== undefined
         ? messages.label('label.view.list-cut', { limit: list.cut })
         : null,
+    freshness:
+      freshnessLevel !== null
+        ? messages.label(`label.view.list-freshness.${freshnessLevel}`)
+        : null,
+    freshnessLevel,
     reload: messages.label('label.manage.reload'),
   };
 }
