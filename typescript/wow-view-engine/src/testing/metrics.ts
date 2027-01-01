@@ -32,6 +32,12 @@ import {
   valueAt,
 } from './values.js';
 
+/** One expanded element paired with the root record it came from. */
+export interface ExpandedUnit {
+  readonly unit: RecordData;
+  readonly root: RecordData;
+}
+
 /**
  * One metric over the records that count toward it. Only finite numbers
  * contribute to a numeric one (`evaluated`); a metric nothing contributed to
@@ -50,12 +56,6 @@ import {
  *   when omitted, breaking ties by the record's tie key (ascending for
  *   `FIRST`, descending for `LAST`), keeping the first when that ties too.
  */
-/** One expanded element paired with the root record it came from. */
-export interface ExpandedUnit {
-  readonly unit: RecordData;
-  readonly root: RecordData;
-}
-
 export function metricOf(
   metric: AggregationMetric,
   members: readonly ExpandedUnit[],

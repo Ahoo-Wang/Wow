@@ -58,6 +58,7 @@ import {
   parseAddressViews,
   readAddressViews,
   readViewsRecord,
+  restoreInForce,
   routeStateOf,
   useAddressSyncStatus,
   VIEWS_PARAM,
@@ -341,6 +342,10 @@ export function useAddressedViewState({
     runtime: ViewRuntime<DataViewConfig>;
     search: string;
   } | null>(null);
+  const hydratedDropped = useRef<{
+    runtime: ViewRuntime<DataViewConfig>;
+    applied: DataViewConfig;
+  } | null>(null);
   const pendingWrite = useRef<PendingWrite | null>(null);
   const [status, setStatus] = useState<AddressSyncStatus>(CLEAN_ADDRESS_SYNC);
 
@@ -372,8 +377,11 @@ export function useAddressedViewState({
       !viewKey ||
       held
     ) {
+      hydratedDropped.current = null;
       setStatus(current =>
-        current.omittedFromAddress || current.droppedAddressInput
+        current.omittedFromAddress ||
+        current.droppedAddressInput ||
+        current.pendingAddressSync
           ? CLEAN_ADDRESS_SYNC
           : current,
       );
@@ -383,7 +391,8 @@ export function useAddressedViewState({
     const updateStatus = (next: AddressSyncStatus) =>
       setStatus(current =>
         current.omittedFromAddress === next.omittedFromAddress &&
-        current.droppedAddressInput === next.droppedAddressInput
+        current.droppedAddressInput === next.droppedAddressInput &&
+        current.pendingAddressSync === next.pendingAddressSync
           ? current
           : next,
       );
@@ -418,24 +427,34 @@ export function useAddressedViewState({
       // On initial open of a view handed over from a dashboard, let the
       // hand-over filter win rather than overwriting it with an older URL.
       if (!isSameRuntime && handedOver) {
+        hydratedDropped.current = null;
         updateStatus(CLEAN_ADDRESS_SYNC);
         return;
       }
-      updateStatus(
-        hydrateFromAddress({
-          location,
-          viewKey,
-          runtime: dataRuntime,
-          savedConfig,
-          appliedConfig,
-          isExternalSearchChange,
-        }),
-      );
+      const hydratedStatus = hydrateFromAddress({
+        location,
+        viewKey,
+        runtime: dataRuntime,
+        savedConfig,
+        appliedConfig,
+        isExternalSearchChange,
+      });
+      hydratedDropped.current = hydratedStatus.droppedAddressInput
+        ? { runtime: dataRuntime, applied: dataRuntime.getSnapshot().applied }
+        : null;
+      updateStatus(hydratedStatus);
       return;
     }
 
     // Hydrated runtime whose applied config (or saved baseline) changed: sync
     // the minimal diff into the URL with `replace: true`.
+    const keepDropped =
+      hydratedDropped.current !== null &&
+      hydratedDropped.current.runtime === dataRuntime &&
+      sameJson(appliedConfig.filter, hydratedDropped.current.applied.filter) &&
+      sameJson(appliedConfig.sort, hydratedDropped.current.applied.sort);
+    if (!keepDropped) hydratedDropped.current = null;
+
     const diff = extractViewEphemeralState(appliedConfig, savedConfig);
     const currentPath = `${location.pathname}${location.search}`;
     const currentState = routeStateOf(location);
@@ -444,9 +463,14 @@ export function useAddressedViewState({
       ...(maxSearchLength === undefined ? {} : { maxSearchLength }),
     });
     const omittedFromAddress = diff !== null && !written.inSearch;
+    const pendingAddressSync = written.search !== location.search;
 
     if (activePending !== null) {
-      updateStatus({ omittedFromAddress, droppedAddressInput: false });
+      updateStatus({
+        omittedFromAddress,
+        droppedAddressInput: keepDropped,
+        pendingAddressSync,
+      });
       if (
         written.search === activePending.targetSearch &&
         sameJson(
@@ -470,15 +494,19 @@ export function useAddressedViewState({
       written.state.views ?? null,
     );
     if (!pathChanged && !viewsStateChanged) {
-      setStatus(current =>
-        current.omittedFromAddress === omittedFromAddress
-          ? current
-          : { ...current, omittedFromAddress },
-      );
+      updateStatus({
+        omittedFromAddress,
+        droppedAddressInput: keepDropped,
+        pendingAddressSync: false,
+      });
       return;
     }
 
-    updateStatus({ omittedFromAddress, droppedAddressInput: false });
+    updateStatus({
+      omittedFromAddress,
+      droppedAddressInput: keepDropped,
+      pendingAddressSync,
+    });
     pendingWrite.current = {
       targetSearch: written.search,
       targetStateViews: written.state.views,
@@ -564,32 +592,6 @@ function hydrateFromAddress({
   return {
     omittedFromAddress: hasOmittedAddressState(location, viewKey),
     droppedAddressInput,
+    pendingAddressSync: false,
   };
-}
-
-/**
- * What the address holds, put back in force by Back or Forward (#9949): only
- * its members change what is in force, and an edit still pending in the
- * draft — of those members too — stays pending, as the reader left it. The
- * draft is set to what is in force with the address's members, applied, and
- * the pending members written back over it.
- */
-function restoreInForce(
-  runtime: ViewRuntime<DataViewConfig>,
-  restored: Partial<DataViewConfig>,
-): void {
-  const { draft, applied } = runtime.getSnapshot();
-  const members = new Set([...Object.keys(draft), ...Object.keys(applied)]);
-  const pending: Record<string, unknown> = {};
-  const inForce: Record<string, unknown> = {};
-  for (const key of members) {
-    const now = (draft as unknown as Record<string, unknown>)[key];
-    const was = (applied as unknown as Record<string, unknown>)[key];
-    if (sameJson(now, was)) continue;
-    pending[key] = now;
-    inForce[key] = was;
-  }
-  runtime.edit({ ...inForce, ...restored });
-  runtime.apply();
-  if (Object.keys(pending).length > 0) runtime.edit(pending);
 }

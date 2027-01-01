@@ -217,6 +217,7 @@ export function useOpenView(
         signal: opening.signal,
         onFreshness: reported => {
           reportedFreshness = reported;
+          if (!cancelled) opensOn?.onFreshness?.(reported);
         },
       })
       .then(

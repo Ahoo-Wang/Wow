@@ -219,7 +219,8 @@ export async function listEngineViews(
         },
       ),
   );
-  if (listing.freshness !== undefined) options.onFreshness?.(listing.freshness);
+  if (listing.freshness !== undefined && !options.signal?.aborted)
+    options.onFreshness?.(listing.freshness);
   return listing;
 }
 

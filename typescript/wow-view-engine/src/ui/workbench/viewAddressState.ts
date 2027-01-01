@@ -13,11 +13,14 @@
 
 import { createContext, useContext } from 'react';
 import { isPlainObject } from '../../filter/index.js';
-import type {
-  AnalysisSort,
-  FilterTree,
-  RecordSort,
+import {
+  sameJson,
+  type AnalysisSort,
+  type DataViewConfig,
+  type FilterTree,
+  type RecordSort,
 } from '../../model/index.js';
+import type { ViewRuntime } from '../../runtime/index.js';
 import type {
   ViewEphemeralState,
   ViewLocation,
@@ -115,11 +118,14 @@ export interface AddressSyncStatus {
   readonly omittedFromAddress: boolean;
   /** An incoming `?views=` parameter held malformed or unusable filters/sort. */
   readonly droppedAddressInput: boolean;
+  /** A filter/sort sync to the router address has not yet committed to `router.location`. */
+  readonly pendingAddressSync: boolean;
 }
 
 export const CLEAN_ADDRESS_SYNC: AddressSyncStatus = {
   omittedFromAddress: false,
   droppedAddressInput: false,
+  pendingAddressSync: false,
 };
 
 export const AddressSyncContext =
@@ -127,4 +133,31 @@ export const AddressSyncContext =
 
 export function useAddressSyncStatus(): AddressSyncStatus {
   return useContext(AddressSyncContext);
+}
+
+/**
+ * What the address holds, put back in force by Back or Forward (#9949): only
+ * its members change what is in force, and an edit still pending in the
+ * draft — of those members too — stays pending, as the reader left it. The
+ * draft is set to what is in force with the address's members, applied, and
+ * the pending members written back over it.
+ */
+export function restoreInForce(
+  runtime: ViewRuntime<DataViewConfig>,
+  restored: Partial<DataViewConfig>,
+): void {
+  const { draft, applied } = runtime.getSnapshot();
+  const members = new Set([...Object.keys(draft), ...Object.keys(applied)]);
+  const pending: Record<string, unknown> = {};
+  const inForce: Record<string, unknown> = {};
+  for (const key of members) {
+    const now = (draft as unknown as Record<string, unknown>)[key];
+    const was = (applied as unknown as Record<string, unknown>)[key];
+    if (sameJson(now, was)) continue;
+    pending[key] = now;
+    inForce[key] = was;
+  }
+  runtime.edit({ ...inForce, ...restored });
+  runtime.apply();
+  if (Object.keys(pending).length > 0) runtime.edit(pending);
 }

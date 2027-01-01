@@ -960,6 +960,19 @@ describe('shapeGauge explicit bounds, ticks, and beyond', () => {
     expect(inside.max).toBe(-10);
     expect(inside.min).toBe(-25);
     expect(inside.beyond).toBeUndefined();
+
+    // Large negative explicit max still produces a strictly ordered scale.
+    const largeNeg = shapeGauge({ metric: 'total', max: -1e16 }, [
+      { total: 0 },
+    ]);
+    expect(largeNeg.max).toBe(-1e16);
+    expect(largeNeg.min).toBeLessThan(largeNeg.max);
+    expect(Number.isFinite(largeNeg.min)).toBe(true);
+    expect(largeNeg.beyond).toBe('above');
+    expect(tickLabels(largeNeg)).toMatchObject({
+      min: largeNeg.min,
+      max: -1e16,
+    });
   });
 
   it('keeps positive explicit min and computes auto max above it', () => {

@@ -64,8 +64,9 @@ export function shapeGauge(
   // A scale with no length has nowhere to put a needle. Preserve an explicit
   // `max` when `min` is automatic instead of letting auto `min` push past it.
   if (!(max > min)) {
-    if (spec.max !== undefined && spec.min === undefined) min = max - 1;
-    else max = min + 1;
+    if (spec.max !== undefined && spec.min === undefined)
+      min = max - Math.max(1, Math.abs(max) * 1e-6);
+    else max = min + Math.max(1, Math.abs(min) * 1e-6);
   }
   const beyond =
     value === null

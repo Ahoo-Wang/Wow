@@ -109,21 +109,22 @@ export class ViewOpening {
     // A dashboard is judged against the instances it references, so it waits
     // for them before its first apply rather than opening into empty frames —
     // on the tab and under the filters it opens with, noted before that.
-    if (runtime instanceof DashboardViewRuntime)
-      try {
+    try {
+      if (runtime instanceof DashboardViewRuntime) {
         runtime.opensOn(tab, options.filters, options.held);
         await waitedBy(runtime.ready(), span);
         requireWanted();
-      } catch (error) {
-        // `attach` already registered it, and a dashboard may have children
-        // querying by now. Nobody is handed a runtime that failed to open, or
-        // that was asked for no more while it opened, so nobody could close
-        // one: it is dropped here instead of leaking.
-        this.parts.runtimes.forget(runtime);
-        throw error;
       }
+      if (freshness !== null) options.onFreshness?.(freshness);
+    } catch (error) {
+      // `attach` already registered it, and a dashboard may have children
+      // querying by now. Nobody is handed a runtime that failed to open, or
+      // that was asked for no more while it opened, so nobody could close
+      // one: it is dropped here instead of leaking.
+      this.parts.runtimes.forget(runtime);
+      throw error;
+    }
     runtime.apply();
-    if (freshness !== null) options.onFreshness?.(freshness);
     return runtime as AnyViewRuntime;
   }
 

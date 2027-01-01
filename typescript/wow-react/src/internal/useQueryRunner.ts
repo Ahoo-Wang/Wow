@@ -94,6 +94,9 @@ export function useQueryRunner<Q, R, O extends RequestOptions = RequestOptions>(
   /** Applies an event unless run `id` is no longer the one that counts. */
   const settle = useCallback((id: number, event: QueryEvent<R>) => {
     if (!mounted.current || request.current.id !== id) return false;
+    // The run has answered or failed: clear the controller before callbacks
+    // run so `setQuery` inside `onSuccess` / `onError` never aborts settled state.
+    request.current = { id };
     setState(state => queryTransition(state, event));
     return true;
   }, []);

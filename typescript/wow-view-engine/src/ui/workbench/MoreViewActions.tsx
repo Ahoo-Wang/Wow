@@ -124,6 +124,10 @@ export function MoreViewActions({
       say(messages.label('label.header.link-filters-omitted'));
       return;
     }
+    if (addressSync.pendingAddressSync) {
+      say(messages.label('label.header.link-failed'));
+      return;
+    }
     const written = navigator.clipboard?.writeText(window.location.href);
     void (written ?? Promise.reject(new Error('no clipboard'))).then(
       () => say(messages.label('label.header.link-copied')),

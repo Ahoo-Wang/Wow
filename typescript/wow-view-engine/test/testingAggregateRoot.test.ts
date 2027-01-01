@@ -33,24 +33,44 @@ const ALL = {
 
 describe('memorySource ROOT grouping with shared nested objects', () => {
   it('matches deep-copy parity across grouping, count, sum, and tie-breaking when parents share an element object', async () => {
-    const sharedLine = { sku: 'SKU-1', qty: 3, price: 10 };
+    const sharedLine = { sku: 'SKU-SHARED', qty: 3, price: 10 };
     const sharedRecords: RecordData[] = [
+      {
+        aggregateId: 'o-2',
+        tenantId: 't-1',
+        version: 1,
+        deleted: false,
+        state: {
+          region: 'north',
+          lines: [sharedLine, { sku: 'SKU-Z', qty: 2 }],
+        },
+      },
       {
         aggregateId: 'o-1',
         tenantId: 't-1',
         version: 1,
         deleted: false,
-        state: { region: 'north', lines: [sharedLine] },
+        state: { region: 'north', lines: [{ sku: 'SKU-A', qty: 4 }] },
       },
       {
-        aggregateId: 'o-2',
+        aggregateId: 'o-3',
         tenantId: 't-1',
         version: 1,
         deleted: false,
         state: { region: 'south', lines: [sharedLine] },
       },
     ];
-    const clonedRecords = structuredClone(sharedRecords);
+    // JSON round-trip allocates independent nested objects (unlike structuredClone,
+    // which preserves intra-graph aliases).
+    const independentRecords = JSON.parse(
+      JSON.stringify(sharedRecords),
+    ) as RecordData[];
+    expect((sharedRecords[0]!.state as { lines: unknown[] }).lines[0]).toBe(
+      (sharedRecords[2]!.state as { lines: unknown[] }).lines[0],
+    );
+    expect(
+      (independentRecords[0]!.state as { lines: unknown[] }).lines[0],
+    ).not.toBe((independentRecords[2]!.state as { lines: unknown[] }).lines[0]);
 
     const query: AggregationQuery = {
       filter: ALL,
@@ -81,12 +101,13 @@ describe('memorySource ROOT grouping with shared nested objects', () => {
     };
 
     const fromShared = await memorySource(sharedRecords).aggregate(query);
-    const fromCloned = await memorySource(clonedRecords).aggregate(query);
+    const fromIndependent =
+      await memorySource(independentRecords).aggregate(query);
 
-    expect(fromShared.rows).toEqual(fromCloned.rows);
+    expect(fromShared.rows).toEqual(fromIndependent.rows);
     expect(fromShared.rows).toEqual([
-      { region: 'north', lineCount: 1, totalQty: 3, sampleSku: 'SKU-1' },
-      { region: 'south', lineCount: 1, totalQty: 3, sampleSku: 'SKU-1' },
+      { region: 'north', lineCount: 3, totalQty: 9, sampleSku: 'SKU-A' },
+      { region: 'south', lineCount: 1, totalQty: 3, sampleSku: 'SKU-SHARED' },
     ]);
   });
 
@@ -110,7 +131,17 @@ describe('memorySource ROOT grouping with shared nested objects', () => {
         state: { warehouse: 'US', packages: [sharedGroup] },
       },
     ];
-    const clonedRecords = structuredClone(sharedRecords);
+    const independentRecords = JSON.parse(
+      JSON.stringify(sharedRecords),
+    ) as RecordData[];
+    expect(
+      (sharedRecords[0]!.state as { packages: unknown[] }).packages[0],
+    ).toBe((sharedRecords[1]!.state as { packages: unknown[] }).packages[0]);
+    expect(
+      (independentRecords[0]!.state as { packages: unknown[] }).packages[0],
+    ).not.toBe(
+      (independentRecords[1]!.state as { packages: unknown[] }).packages[0],
+    );
 
     const query: AggregationQuery = {
       filter: ALL,
@@ -139,9 +170,10 @@ describe('memorySource ROOT grouping with shared nested objects', () => {
     };
 
     const fromShared = await memorySource(sharedRecords).aggregate(query);
-    const fromCloned = await memorySource(clonedRecords).aggregate(query);
+    const fromIndependent =
+      await memorySource(independentRecords).aggregate(query);
 
-    expect(fromShared.rows).toEqual(fromCloned.rows);
+    expect(fromShared.rows).toEqual(fromIndependent.rows);
     expect(fromShared.rows).toEqual([
       { warehouse: 'CN', leafCount: 2, totalWeight: 10 },
       { warehouse: 'EU', leafCount: 2, totalWeight: 10 },

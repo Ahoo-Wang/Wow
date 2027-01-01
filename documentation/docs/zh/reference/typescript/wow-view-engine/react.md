@@ -62,6 +62,7 @@ export interface OpenViewOptions {
 
 export interface OpenViewState {
   error: Issue | null;
+  freshness?: ReadFreshness;
   retry(): void;
   runtime: AnyViewRuntime | null;
   scopeFilterIssues: Issue[];
@@ -86,6 +87,7 @@ export interface ViewListState {
   cut?: number;
   defaultInstanceId: string | null;
   error: Issue | null;
+  freshness?: ReadFreshness;
   items: ViewInstanceSummary[];
   permissions: ViewPermissions;
   preferences: ViewListPreferences;

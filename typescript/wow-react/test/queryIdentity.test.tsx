@@ -443,4 +443,86 @@ describe('manual setQuery invalidates in-flight runs when autoExecute is false',
     expect(result.current.result).toBeUndefined();
     expect(successes).toEqual([]);
   });
+
+  it('preserves settled success and error states when setQuery runs inside sync or async callbacks', async () => {
+    const queryA: PagedQuery = pagedQuery({
+      filter: filter.eq('state.status', 'PAID'),
+    });
+    const queryB: PagedQuery = pagedQuery({
+      filter: filter.eq('state.status', 'SHIPPED'),
+    });
+    let releaseSuccess!: () => void;
+    const successGate = new Promise<void>(resolve => {
+      releaseSuccess = resolve;
+    });
+    const okServer = fakeServer(() =>
+      Promise.resolve(json({ total: 1, exact: true, list: [PAID_ROW] })),
+    );
+    const okClient = new QueryModelClient<unknown>(
+      '/shop/order/snapshot/query',
+      { fetcher: okServer.fetcher },
+    );
+
+    const okHook = renderHook(() =>
+      usePagedQuery<unknown>({
+        initialQuery: queryA,
+        autoExecute: false,
+        execute: (q, options) => okClient.paged(q, options),
+        onSuccess: async () => {
+          await successGate;
+        },
+      }),
+    );
+
+    act(() => {
+      void okHook.result.current.execute();
+    });
+    await waitFor(() => expect(okHook.result.current.status).toBe('success'));
+    act(() => {
+      okHook.result.current.setQuery(queryB);
+    });
+    expect(okHook.result.current.status).toBe('success');
+    expect(okHook.result.current.result?.total).toBe(1);
+    releaseSuccess();
+    await settle();
+    expect(okHook.result.current.status).toBe('success');
+
+    // Same for onError with a deferred promise.
+    let releaseError!: () => void;
+    const errorGate = new Promise<void>(resolve => {
+      releaseError = resolve;
+    });
+    const errServer = fakeServer(() =>
+      Promise.reject(new Error('backend down')),
+    );
+    const errClient = new QueryModelClient<unknown>(
+      '/shop/order/snapshot/query',
+      { fetcher: errServer.fetcher },
+    );
+
+    const errHook = renderHook(() =>
+      usePagedQuery<unknown>({
+        initialQuery: queryA,
+        autoExecute: false,
+        execute: (q, options) => errClient.paged(q, options),
+        onError: async () => {
+          await errorGate;
+        },
+      }),
+    );
+
+    act(() => {
+      void errHook.result.current.execute();
+    });
+    await waitFor(() => expect(errHook.result.current.status).toBe('error'));
+    act(() => {
+      errHook.result.current.setQuery(queryB);
+    });
+    expect(errHook.result.current.status).toBe('error');
+    expect(errHook.result.current.error).toBeDefined();
+    releaseError();
+    await settle();
+    expect(errHook.result.current.status).toBe('error');
+    expect(errHook.result.current.error).toBeDefined();
+  });
 });

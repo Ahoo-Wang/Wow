@@ -78,6 +78,7 @@ import type { ViewStoreErrorCode } from '../../src/model/storeError.js';
 import type {
   DashboardViewConfig,
   DashboardViewPanel,
+  ReadFreshness,
   ViewAudience,
   ViewScope,
   ViewConfig,
@@ -145,6 +146,12 @@ export interface ConformanceCapabilities {
    * skipped.
    */
   pageSize?: number;
+  /**
+   * Whether the store reports `ReadOptions.onFreshness` on answered reads
+   * (`true` by default for first-party stores; `false` for non-reporting stores,
+   * which still must never report twice or on refused/aborted reads).
+   */
+  reportsFreshness?: boolean;
 }
 
 export interface ViewStoreConformance {
@@ -1159,6 +1166,69 @@ export function describeViewStoreConformance(
           expect(personalAgain.scope).toBe('personal');
         },
       );
+    });
+
+    describe('read freshness reporting', () => {
+      const VALID_LEVELS: readonly ReadFreshness[] = [
+        'current',
+        'rebuilding',
+        'behind',
+        'unknown',
+      ];
+      const expectsReport = capabilities.reportsFreshness !== false;
+
+      it('reports a valid freshness at most once on answered list, get, and getPreferences reads', async () => {
+        const { alice, definitionId, create } = await setup();
+        const created = await create('Freshness check', 'shared');
+
+        const listLevels: ReadFreshness[] = [];
+        await alice.list(definitionId, {
+          onFreshness: level => listLevels.push(level),
+        });
+        expect(listLevels.length).toBeLessThanOrEqual(1);
+        if (expectsReport) expect(listLevels).toHaveLength(1);
+        for (const level of listLevels) expect(VALID_LEVELS).toContain(level);
+
+        const getLevels: ReadFreshness[] = [];
+        await alice.get(created.id, {
+          onFreshness: level => getLevels.push(level),
+        });
+        expect(getLevels.length).toBeLessThanOrEqual(1);
+        if (expectsReport) expect(getLevels).toHaveLength(1);
+        for (const level of getLevels) expect(VALID_LEVELS).toContain(level);
+
+        const prefLevels: ReadFreshness[] = [];
+        await alice.getPreferences(definitionId, {
+          onFreshness: level => prefLevels.push(level),
+        });
+        expect(prefLevels.length).toBeLessThanOrEqual(1);
+        if (expectsReport) expect(prefLevels).toHaveLength(1);
+        for (const level of prefLevels) expect(VALID_LEVELS).toContain(level);
+      });
+
+      it('never calls onFreshness on refused or already-aborted reads', async () => {
+        const { alice, definitionId } = await setup();
+        const reported: ReadFreshness[] = [];
+        const onFreshness = (level: ReadFreshness) => reported.push(level);
+
+        await refusal(
+          alice.get('no-such-freshness-view', { onFreshness }),
+          'NOT_FOUND',
+        );
+        expect(reported).toEqual([]);
+
+        const aborted = AbortSignal.abort();
+        await expect(
+          alice.list(definitionId, { signal: aborted, onFreshness }),
+        ).rejects.toThrow();
+        await expect(
+          alice.get('no-such-freshness-view', { signal: aborted, onFreshness }),
+        ).rejects.toThrow();
+        await expect(
+          alice.getPreferences(definitionId, { signal: aborted, onFreshness }),
+        ).rejects.toThrow();
+        expect(reported).toEqual([]);
+      });
     });
   });
 }

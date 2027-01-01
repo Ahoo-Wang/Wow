@@ -31,9 +31,9 @@ export interface PagedPaging {
   /** Every row the conditions match, when the source says. */
   total?: number;
   /**
-   * `false` when `total` is a lower bound: the source counts only up to its
-   * budget (Wow's default `BOUNDED`), so more may match. The pager then
-   * counts no pages from it and reads it as "at least".
+   * `true` when the source confirmed `total` is exact, `false` when `total` is
+   * a lower bound (Wow's default `BOUNDED`), or `undefined` when exactness is
+   * unknown. Only `true` counts pages or renders an exact total.
    */
   exact?: boolean;
   /**

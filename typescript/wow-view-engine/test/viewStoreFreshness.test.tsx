@@ -11,9 +11,15 @@
  * limitations under the License.
  */
 
-import { cleanup, render, screen, waitFor } from '@testing-library/react';
+import {
+  cleanup,
+  render,
+  renderHook,
+  screen,
+  waitFor,
+} from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   MemoryViewStore,
   ViewEngine,
@@ -21,6 +27,7 @@ import {
   type ViewInstance,
   type ViewStore,
 } from '../src/index.js';
+import { useOpenView } from '../src/react/index.js';
 import { DataWorkbench } from '../src/ui/index.js';
 import { mine, ordersDefinition, resourcesOf, testSource } from './fixtures.js';
 
@@ -201,5 +208,91 @@ describe('view-store freshness propagation and UI notices (#11756)', () => {
       document.querySelector('[data-slot="view-open-freshness"]'),
     ).toBeNull();
     currentEngine.dispose();
+  });
+
+  it('disposes and unregisters the opened runtime when onFreshness throws', async () => {
+    const querySpy = vi.fn(() =>
+      Promise.resolve({ list: [], total: 0, exact: true }),
+    );
+    const engine = new ViewEngine({
+      resources: resourcesOf([ordersDefinition()], () => ({
+        ...testSource(),
+        paged: querySpy,
+      })),
+      store: storeWithFreshness([mine], { get: 'rebuilding' }),
+    });
+
+    await expect(
+      engine.open('orders-1', {
+        onFreshness: () => {
+          throw new Error('observer failed');
+        },
+      }),
+    ).rejects.toThrow('observer failed');
+
+    expect(querySpy).not.toHaveBeenCalled();
+    // Opening cleanly afterward works without stale open runtime interference.
+    const clean = await engine.open('orders-1');
+    expect(clean.disposed).toBe(false);
+    engine.close(clean);
+    engine.dispose();
+  });
+
+  it('suppresses late onFreshness callback on engine.list when aborted after store answers', async () => {
+    const controller = new AbortController();
+    const inner = new MemoryViewStore({ instances: [mine] });
+    const store: ViewStore = {
+      ...inner,
+      list: (definitionId, options) => {
+        const result = inner.list(definitionId, options);
+        // Abort right after the store resolved synchronously.
+        controller.abort();
+        return result;
+      },
+      get: (id, options) => inner.get(id, options),
+      create: (input, options) => inner.create(input, options),
+      save: (id, config, revision, options) =>
+        inner.save(id, config, revision, options),
+      rename: (id, title, revision, options) =>
+        inner.rename(id, title, revision, options),
+      delete: (id, revision, options) => inner.delete(id, revision, options),
+      getPreferences: (definitionId, options) =>
+        inner.getPreferences(definitionId, options),
+      setPreferences: (definitionId, preferences, options) =>
+        inner.setPreferences(definitionId, preferences, options),
+    };
+    const engine = new ViewEngine({
+      resources: resourcesOf([ordersDefinition()], () => testSource()),
+      store,
+    });
+    const reported: ReadFreshness[] = [];
+    await engine.list('orders', {
+      signal: controller.signal,
+      onFreshness: level => reported.push(level),
+    });
+    expect(reported).toEqual([]);
+    engine.dispose();
+  });
+
+  it('composes host opening().onFreshness observer inside useOpenView', async () => {
+    const engine = new ViewEngine({
+      resources: resourcesOf([ordersDefinition()], () => testSource()),
+      store: storeWithFreshness([mine], { get: 'behind' }),
+    });
+    const hostObserved: ReadFreshness[] = [];
+
+    const { result, unmount } = renderHook(() =>
+      useOpenView(engine, 'orders-1', {
+        opening: () => ({
+          onFreshness: level => hostObserved.push(level),
+        }),
+      }),
+    );
+
+    await waitFor(() => expect(result.current.status).toBe('success'));
+    expect(result.current.freshness).toBe('behind');
+    expect(hostObserved).toEqual(['behind']);
+    unmount();
+    engine.dispose();
   });
 });
