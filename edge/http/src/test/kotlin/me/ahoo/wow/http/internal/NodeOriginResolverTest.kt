@@ -153,6 +153,203 @@ class NodeOriginResolverTest {
         resolver.resolve(two).assert().isNull()
     }
 
+    @Test
+    fun `resolving distinct peer nodes via directTarget within refreshCooldown should not suppress newly seen nodes`():
+        Unit = runBlocking {
+        val clock = TestTimeSource()
+        val liveNodes = mapOf(
+            "basket-1" to URI.create("http://10.0.1.5:9092"),
+            "basket-2" to URI.create("http://10.0.1.6:9092"),
+            "basket-3" to URI.create("http://10.0.1.7:9092"),
+        )
+        val resolver = NodeOriginResolver(
+            service = "payment-service",
+            localMember = { _, _ -> null },
+            directTarget = { service, node -> liveNodes[node].takeIf { service == "basket-service" } },
+            cacheTtl = 30.seconds,
+            refreshCooldown = 2.seconds,
+            timeSource = clock,
+        )
+        resolver.resolve(Origin("basket-service", "basket-1")).assert().isEqualTo("10.0.1.5:9092")
+        resolver.resolve(Origin("basket-service", "basket-2")).assert().isEqualTo("10.0.1.6:9092")
+        resolver.resolve(Origin("basket-service", "basket-3")).assert().isEqualTo("10.0.1.7:9092")
+    }
+
+    /**
+     * A registry that lists nodes by id behind a cache, as a discovery's: [live] is what it holds, and a lookup finds
+     * what [live] held when the cache was last dropped.
+     */
+    private class CachedRegistry(var live: Map<String, String>) {
+        val asked = mutableListOf<String>()
+        val seedReads = AtomicInteger()
+        var drops = 0
+            private set
+        private var cached: Map<String, String>? = null
+
+        fun resolver(clock: TestTimeSource) = NodeOriginResolver(
+            service = "payment-service",
+            localMember = { _, _ -> null },
+            directTarget = { _, node ->
+                asked += node
+                val held = cached ?: live.also { cached = it }
+                held[node]?.let { URI.create("http://$it") }
+            },
+            serviceSeeds = {
+                seedReads.incrementAndGet()
+                emptyList()
+            },
+            seedsUnreachable = {
+                drops++
+                cached = null
+            },
+            cacheTtl = 30.seconds,
+            refreshCooldown = 2.seconds,
+            timeSource = clock,
+        )
+    }
+
+    @Test
+    fun `an unknown node asked for twice within the cooldown should cost one direct lookup and one seed read`(): Unit =
+        runBlocking {
+            val clock = TestTimeSource()
+            val registry = CachedRegistry(mapOf("basket-1" to "10.0.1.5:9092", "basket-2" to "10.0.1.6:9092"))
+            val resolver = registry.resolver(clock)
+            resolver.resolve(Origin("basket-service", "basket-1")).assert().isEqualTo("10.0.1.5:9092")
+            val unknown = Origin("basket-service", "basket-gone")
+            repeat(2) { resolver.resolve(unknown).assert().isNull() }
+            registry.asked.assert().containsExactly("basket-1", "basket-gone")
+            registry.seedReads.get().assert().isEqualTo(1)
+
+            // The service's cooldown, which the miss spent, holds no other node's lookup back.
+            resolver.resolve(Origin("basket-service", "basket-2")).assert().isEqualTo("10.0.1.6:9092")
+            registry.seedReads.get().assert().isEqualTo(1)
+
+            clock += 2.seconds
+            resolver.resolve(unknown).assert().isNull()
+            registry.asked.assert().containsExactly("basket-1", "basket-gone", "basket-2", "basket-gone")
+            registry.seedReads.get().assert().isEqualTo(2)
+        }
+
+    @Test
+    fun `a node that moves soon after it was found should be found again at once`(): Unit = runBlocking {
+        val registry = CachedRegistry(mapOf("basket-1" to "10.0.1.5:9092", "basket-2" to "10.0.1.6:9092"))
+        val resolver = registry.resolver(TestTimeSource())
+        val two = Origin("basket-service", "basket-2")
+        resolver.resolve(Origin("basket-service", "basket-1"))
+        resolver.resolve(two).assert().isEqualTo("10.0.1.6:9092")
+        registry.live = mapOf("basket-1" to "10.0.1.5:9092", "basket-2" to "10.0.1.16:9092")
+        resolver.unreachable(two, "10.0.1.6:9092")
+        // Asked for at this instant already: its report has the registry read again, which is asked all the same.
+        resolver.resolve(two).assert().isEqualTo("10.0.1.16:9092")
+        registry.drops.assert().isEqualTo(1)
+        registry.seedReads.get().assert().isZero()
+    }
+
+    @Test
+    fun `a dead address the registry still caches should not be returned, its report kept for later`(): Unit =
+        runBlocking {
+            val clock = TestTimeSource()
+            val registry = CachedRegistry(mapOf("basket-1" to "10.0.1.5:9092", "basket-2" to "10.0.1.6:9092"))
+            val resolver = registry.resolver(clock)
+            val one = Origin("basket-service", "basket-1")
+            val two = Origin("basket-service", "basket-2")
+            resolver.resolve(one)
+            resolver.resolve(two)
+            clock += 2.seconds
+            // The first report drops the registry's cache, and spends the service's cooldown.
+            resolver.unreachable(one, "10.0.1.5:9092")
+            resolver.resolve(one).assert().isEqualTo("10.0.1.5:9092")
+            registry.drops.assert().isEqualTo(1)
+
+            // The second comes within it: the registry is asked, and its cache still gives the dead address.
+            registry.live = mapOf("basket-1" to "10.0.1.5:9092", "basket-2" to "10.0.1.16:9092")
+            clock += 1.seconds
+            resolver.unreachable(two, "10.0.1.6:9092")
+            resolver.resolve(two).assert().isNull()
+            registry.asked.assert().containsExactly("basket-1", "basket-2", "basket-1", "basket-2")
+            registry.drops.assert().isEqualTo(1)
+
+            // Its report was kept: the next lookup past the cooldown drops the cache for it.
+            clock += 1.seconds
+            resolver.resolve(two).assert().isEqualTo("10.0.1.16:9092")
+            registry.drops.assert().isEqualTo(2)
+            registry.seedReads.get().assert().isZero()
+        }
+
+    @Test
+    fun `a node no table ever held, asked for twice within the cooldown, should cost one direct lookup`(): Unit =
+        runBlocking {
+            val clock = TestTimeSource()
+            val registry = CachedRegistry(mapOf("basket-1" to "10.0.1.5:9092"))
+            val resolver = registry.resolver(clock)
+            val unknown = Origin("basket-service", "basket-gone")
+            // The first finds no table at all, then an expired one; the second the empty one just read.
+            listOf(1, 2).forEach { lookups ->
+                repeat(2) { resolver.resolve(unknown).assert().isNull() }
+                registry.asked.assert().hasSize(lookups)
+                registry.seedReads.get().assert().isEqualTo(lookups)
+                clock += 30.seconds
+            }
+        }
+
+    @Test
+    fun `reports of nodes gone for good should not add up over the tables that expire`(): Unit = runBlocking {
+        val clock = TestTimeSource()
+        val live = mutableMapOf<String, URI>()
+        val resolver = NodeOriginResolver(
+            service = "payment-service",
+            localMember = { _, _ -> null },
+            directTarget = { _, node -> live[node] },
+            cacheTtl = 30.seconds,
+            refreshCooldown = 2.seconds,
+            timeSource = clock,
+        )
+        repeat(20) { generation ->
+            // Each generation's nodes are found, then reported unreachable, and never asked for again.
+            listOf("a", "b").forEach { name ->
+                val node = Origin("basket-service", "basket-$generation-$name")
+                live[node.node] = URI.create("http://10.0.$generation.5:9092")
+                resolver.resolve(node).assert().isEqualTo("10.0.$generation.5:9092")
+                resolver.unreachable(node, "10.0.$generation.5:9092")
+            }
+            resolver.staleCount("basket-service").assert().isEqualTo(2)
+            clock += 30.seconds
+        }
+        // Nor do they where nothing is looked up between them.
+        repeat(5) { index ->
+            resolver.unreachable(Origin("basket-service", "basket-late-$index"), "10.1.$index.5:9092")
+            resolver.staleCount("basket-service").assert().isEqualTo(1)
+            clock += 30.seconds
+        }
+    }
+
+    @Test
+    fun `a dead address should be kept out for the cooldown also when the table expires within it`(): Unit =
+        runBlocking {
+            val clock = TestTimeSource()
+            val all = mapOf("basket-1" to "10.0.1.5:9092", "basket-2" to "10.0.1.6:9092", "basket-3" to "10.0.1.7:9092")
+            val registry = CachedRegistry(all)
+            val resolver = registry.resolver(clock)
+            val (one, two, three) = all.keys.map { Origin("basket-service", it) }
+            listOf(one, two, three).forEach { resolver.resolve(it).assert().isEqualTo(all[it.node]) }
+            clock += 29.seconds
+            // The first report has the registry read again, which spends the service's cooldown.
+            resolver.unreachable(one, "10.0.1.5:9092")
+            resolver.resolve(one).assert().isEqualTo("10.0.1.5:9092")
+            resolver.unreachable(two, "10.0.1.6:9092")
+            registry.live = all + ("basket-2" to "10.0.1.16:9092")
+
+            // The table expires, and another node's lookup starts the next: the registry's cache still lists the dead.
+            clock += 1.seconds
+            resolver.resolve(three).assert().isEqualTo("10.0.1.7:9092")
+            resolver.resolve(two).assert().isNull()
+            registry.drops.assert().isEqualTo(1)
+
+            clock += 1.seconds
+            resolver.resolve(two).assert().isEqualTo("10.0.1.16:9092")
+            registry.drops.assert().isEqualTo(2)
+        }
+
     private fun membersServer(service: String, members: () -> ClusterMembers): InternalServer =
         InternalServer(internalRoutes(refusing, { }, service = service, members = members))
 

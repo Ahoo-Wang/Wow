@@ -40,6 +40,9 @@ import java.util.concurrent.ConcurrentHashMap
  * spring-cloud-starter-loadbalancer gives. A context that is not listed has no endpoint: the call fails as the code's
  * mistake. A listed service with no instance to choose, whose lookup fails, or whose chosen instance names no internal
  * port, is an outage for the moment: the call fails as `wow.peer.unavailable` and is retried.
+ *
+ * Cancelling the coroutine that looks an instance up cancels the subscription to the load balancer's `Publisher`: a
+ * client that gives up a lookup past its bound leaves none behind.
  */
 @ExperimentalWowApi
 class LoadBalancedEndpoints private constructor(

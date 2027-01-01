@@ -15,6 +15,9 @@ package me.ahoo.wow.client
 
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.flow.toList
@@ -155,6 +158,51 @@ class UnansweredRequestsTest {
                 failure.retry.assert().isEqualTo(RetryAdvice.SAME_REQUEST)
             }
         }
+    }
+
+    /** Sends one command by [call], `wait`, `send` or `stream`. */
+    private suspend fun CommandClient.sendBy(call: String): Any = when (call) {
+        "wait" -> wait(deliver())
+        "send" -> send(deliver())
+        else -> stream(deliver()).toList()
+    }
+
+    @Test
+    fun `a command whose outcome is unknown should stay unknown when its context is no longer reached`() {
+        val cases = leavesOpen.flatMap { first -> listOf("wait", "send", "stream").map { first to it } }
+        // Each at a peer of its own, at once: the one that was cut waits a second before its retry.
+        runBlocking(Dispatchers.IO) {
+            cases.map { (first, call) ->
+                async {
+                    FakePeer().reply(first.first).use { node ->
+                        val lookups = AtomicInteger()
+                        val gone = EndpointResolver { _, _ -> node.base.takeIf { lookups.getAndIncrement() == 0 } }
+                        val commands =
+                            client(attempts = 2, endpoints = gone, mode = ClientMode.User(UserCredential.NONE)).commands
+                        val failure = caught<WowProblemException> { commands.sendBy(call) }
+                        val label = "${first.second}, $call"
+                        failure.code.assert().describedAs(label).isEqualTo(first.second)
+                        failure.retry.assert().describedAs(label).isEqualTo(RetryAdvice.SAME_REQUEST)
+                        failure.requestId.assert().describedAs(label)
+                            .isEqualTo(node.taken.single().headers["Wow-Request-Id"])
+                        failure.suppressed.single().assert().describedAs(label)
+                            .isInstanceOf(Misuse.State::class.java)
+                    }
+                }
+            }.awaitAll()
+        }
+    }
+
+    @Test
+    fun `a context the first lookup does not reach should stay the code's mistake, with nothing sent`() {
+        val nowhere = EndpointResolver { _, _ -> null }
+        listOf("wait", "send", "stream").forEach { call ->
+            val commands =
+                client(attempts = 2, endpoints = nowhere, mode = ClientMode.User(UserCredential.NONE)).commands
+            caught<Misuse.State> { runBlocking { commands.sendBy(call) } }
+                .message.assert().describedAs(call).contains("No URL calls context mail")
+        }
+        peer.taken.assert().isEmpty()
     }
 
     @Test
@@ -601,7 +649,7 @@ class UnansweredRequestsTest {
     }
 
     @Test
-    fun `caller cancellation, fatal errors, query retries, and resolver misuse still propagate after an open attempt (#11022)`():
+    fun `caller cancellation, fatal errors, and query retries still propagate after an open attempt (#11022)`():
         Unit = runBlocking {
         val open503 = Reply.problem(503, mapOf("code" to FrameworkCodes.COMMAND_UNKNOWN), "0")
 
@@ -656,13 +704,21 @@ class UnansweredRequestsTest {
             .of(Caller.of(tenantId = "t1")).snapshots(BOX)
         runCatching { boxes.list(ListQuery(MatchAllFilter)).toList() }
             .exceptionOrNull().assert().isSameAs(queryFailure)
+    }
 
-        // 4. Resolver returning null (reaches == false) on a later lookup still ends as Misuse.State.
+    @Test
+    fun `resolver returning null on a later lookup preserves the open unknown outcome`(): Unit = runBlocking {
+        val open503 = Reply.problem(503, mapOf("code" to FrameworkCodes.COMMAND_UNKNOWN), "0")
         val lookupCalls = AtomicInteger()
         val nullLater = EndpointResolver { _, _ -> if (lookupCalls.getAndIncrement() == 0) peer.base else null }
         peer.taken.clear()
         peer.reply(open503)
-        runCatching { client(attempts = 2, endpoints = nullLater).commands.wait(deliver()) }
-            .exceptionOrNull().assert().isInstanceOf(Misuse.State::class.java)
+        val failure = caught<WowProblemException> {
+            client(attempts = 2, endpoints = nullLater).commands.wait(deliver())
+        }
+        failure.code.assert().isEqualTo(FrameworkCodes.COMMAND_UNKNOWN)
+        failure.retry.assert().isEqualTo(RetryAdvice.SAME_REQUEST)
+        failure.requestId.assert().isEqualTo(peer.taken.single().headers["Wow-Request-Id"])
+        failure.suppressed.single().assert().isInstanceOf(Misuse.State::class.java)
     }
 }

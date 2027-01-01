@@ -47,31 +47,47 @@ internal fun freshnessOf(headers: HttpHeaders): ReadFreshness =
     ReadFreshness.parse(headers.allValues(WowHeaders.FRESHNESS).singleOrNull())
 
 /**
- * Tracks opening-response freshness for a resumable HTTP stream and notifies [report] once strictly before the first
- * emitted element or on clean empty completion (never on a failure before answering).
+ * Reports the freshness of the HTTP answers a resumable stream is read from: of an answer, strictly before the first
+ * element emitted of it, or when the stream completes in it without one. An answer that gave no element and did not
+ * complete the stream, cut, malformed or refused, reports nothing: nobody was given anything of it.
+ *
+ * A later answer is reported only when it is worse than any reported so far ([rank]): whoever reads the stream is told
+ * the worst of what it read, and not that a part of it was fresher.
  */
 internal class StreamFreshnessReporter(private val report: (ReadFreshness) -> Unit) {
-    private var opening: ReadFreshness? = null
-    private var reported = false
+    /** The freshness of the answer being read, until it is told. */
+    private var pending: ReadFreshness? = null
 
-    fun recordOpening(freshness: ReadFreshness) {
-        if (opening == null) opening = freshness
+    /** The worst freshness reported so far. */
+    private var told: ReadFreshness? = null
+
+    /** An answer of [freshness] begins. */
+    fun answered(freshness: ReadFreshness) {
+        pending = freshness
     }
 
     fun <T> collector(downstream: FlowCollector<T>): FlowCollector<T> = FlowCollector { item ->
-        notifyOnce()
+        tell()
         downstream.emit(item)
     }
 
-    fun completed() {
-        notifyOnce()
+    /** The stream completed in the answer being read. */
+    fun completed() = tell()
+
+    private fun tell() {
+        val next = pending ?: return
+        pending = null
+        if (told?.let { rank(next) <= rank(it) } == true) return
+        told = next
+        report(next)
     }
 
-    private fun notifyOnce() {
-        if (!reported) {
-            reported = true
-            report(checkNotNull(opening))
-        }
+    /** How bad [freshness] is for a reader, the worst last; the order the enum declares its cases in says nothing. */
+    private fun rank(freshness: ReadFreshness): Int = when (freshness) {
+        ReadFreshness.CURRENT -> 0
+        ReadFreshness.UNKNOWN -> 1
+        ReadFreshness.REBUILDING -> 2
+        ReadFreshness.BEHIND -> 3
     }
 }
 

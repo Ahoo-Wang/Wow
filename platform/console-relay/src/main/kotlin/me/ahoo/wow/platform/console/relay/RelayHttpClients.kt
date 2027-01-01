@@ -29,6 +29,9 @@ import java.time.Duration
  * - Disables transparent decompression (`compress(false)`) so relayed gzip responses preserve raw bytes,
  *   `Content-Encoding`, and `Content-Length`.
  * - Disables JVM system proxies (`noProxy()`) so relayed caller credentials never leak to `-Dhttp.proxyHost`.
+ * - Disables Reactor Netty's own retry on a connection reset (`disableRetry(true)`), so whether a request is sent again
+ *   is decided in one place: [HttpRelay] sends a `GET` or `HEAD` again once, by its method and within its deadline, and
+ *   a dataset directory read, which does not go through it, is never sent again.
  * - Clamps positive connect timeouts to at least 1 ms so sub-millisecond durations never become Netty's `0` (infinite).
  */
 object RelayHttpClients {
@@ -54,6 +57,7 @@ object RelayHttpClients {
                 .followRedirect(false)
                 .compress(false)
                 .noProxy()
+                .disableRetry(true)
             if (responseTimeout != null) {
                 configured = configured.responseTimeout(responseTimeout)
             }

@@ -17,6 +17,9 @@ package me.ahoo.wow.platform.console.relay
 
 import io.github.oshai.kotlinlogging.KotlinLogging
 import me.ahoo.wow.api.annotation.WowSpi
+import me.ahoo.wow.api.result.FrameworkCodes
+import me.ahoo.wow.api.wire.WowHeaders
+import me.ahoo.wow.manifest.QueryRoutes
 import me.ahoo.wow.spi.Fatals
 import org.reactivestreams.Subscription
 import org.springframework.core.io.buffer.DataBuffer
@@ -36,9 +39,13 @@ import org.springframework.web.server.ServerWebExchange
 import reactor.core.CoreSubscriber
 import reactor.core.publisher.Flux
 import reactor.core.publisher.Mono
+import reactor.netty.channel.AbortedException
 import tools.jackson.core.JacksonException
 import java.io.IOException
+import java.net.ConnectException
+import java.net.NoRouteToHostException
 import java.net.URI
+import java.net.UnknownHostException
 import java.time.Duration
 import java.util.concurrent.TimeoutException
 import java.util.concurrent.atomic.AtomicBoolean
@@ -69,6 +76,14 @@ internal interface DiscardableResponse : ServerResponse {
  *   `DataBuffer`, `ResponseEntity`, and `ServerResponse` (cancelling the upstream body whenever a response is dropped
  *   before `writeTo` or `writeTo` ends before subscribing to the body).
  * - Aborts open streams with an error when [stopped] completes during shutdown, rather than truncating cleanly.
+ * - Tells an unknown outcome from a failure ([mapFailure]). A write that may have reached the upstream and was not
+ *   answered (a timeout, a lost connection, a shutdown) may have been carried out: one that carried a `Wow-Request-Id`
+ *   is answered `503 wow.command.unknown`, which the same request id settles, whatever its path; one without it a
+ *   `502` that says no retry is safe. Only a write proven unsent is a failure: no connection was made, it was closed
+ *   before the send, or the relay was still reading the request's `DELETE` body. A `GET`, `HEAD` or `OPTIONS`, and a
+ *   `POST` of a query route without a request id, leave nothing behind and always fail as [mapFailure] says.
+ * - Sends a `GET` or `HEAD` whose connection was reset again, once, within the same deadline: a pooled connection the
+ *   upstream closed while idle fails so. It sends no other request twice ([RelayHttpClients] retries none itself).
  * - Propagates fatal JVM errors ([Fatals.fatalIn]) untouched and never logs raw throwable messages.
  */
 class HttpRelay(
@@ -81,57 +96,56 @@ class HttpRelay(
     /** Forwards [request] to [targetUri], using [targetLabel] in warning logs and failure responses. */
     fun forward(request: ServerRequest, targetUri: URI, targetLabel: String): Mono<ServerResponse> {
         val method = request.method()
-        val deadline = newDeadline()
+        val forwarded = HttpHeaders()
+        RelayHeaders.copyRequest(request.headers().asHttpHeaders(), forwarded, forwardsHeader)
+        val relayed = Relayed(method, targetLabel, effectOf(method, forwarded, targetUri), newDeadline())
         val requestSpec = webClient.method(method)
             .uri(targetUri)
-            .headers { target -> RelayHeaders.copyRequest(request.headers().asHttpHeaders(), target, forwardsHeader) }
+            .headers { target -> target.addAll(forwarded) }
         return when (method) {
-            HttpMethod.POST, HttpMethod.PUT, HttpMethod.PATCH -> {
-                val withBody = requestSpec.body(BodyInserters.fromDataBuffers(request.exchange().request.body))
-                send(withBody, method, targetLabel, deadline)
-            }
+            HttpMethod.POST, HttpMethod.PUT, HttpMethod.PATCH ->
+                send(requestSpec.body(BodyInserters.fromDataBuffers(request.exchange().request.body)), relayed)
 
-            HttpMethod.DELETE -> forwardDelete(request, requestSpec, targetLabel, deadline)
+            HttpMethod.DELETE -> forwardDelete(request, requestSpec, relayed)
 
-            else -> send(requestSpec, method, targetLabel, deadline)
+            else -> send(requestSpec, relayed)
         }
     }
 
     private fun forwardDelete(
         request: ServerRequest,
         requestSpec: WebClient.RequestBodySpec,
-        targetLabel: String,
-        deadline: Deadline,
+        relayed: Relayed,
     ): Mono<ServerResponse> {
         val headers = request.headers().asHttpHeaders()
         if (!declaresBody(headers)) {
-            return send(requestSpec, HttpMethod.DELETE, targetLabel, deadline)
+            return send(requestSpec, relayed)
         }
         if (headers.contentLength > MAX_DELETE_BODY_BYTES) {
             return tooLargeDeleteBody()
         }
         val joinMono: Mono<ByteArray> = DataBufferUtils.join(request.exchange().request.body, MAX_DELETE_BODY_BYTES)
             .map(::readAndRelease)
-            .let { deadline.boundHead(it) }
+            .let { relayed.deadline.boundHead(it) }
         val shutdownSignal: Mono<ByteArray> =
             stopped.then(Mono.defer { Mono.error(IOException("The relay stopped.")) })
+        // A failure to read the body is answered before the request is sent: it is never an unknown outcome. What fails
+        // once it is sent is answered by `send`, past this handler.
         return Mono.firstWithSignal(joinMono, shutdownSignal)
             .defaultIfEmpty(EMPTY_BYTES)
-            .flatMap { bytes ->
-                val withBody = if (bytes.isNotEmpty()) requestSpec.bodyValue(bytes) else requestSpec
-                send(withBody, HttpMethod.DELETE, targetLabel, deadline)
-            }
+            .map { bytes -> send(if (bytes.isNotEmpty()) requestSpec.bodyValue(bytes) else requestSpec, relayed) }
             .onErrorResume { failure ->
                 val fatal = Fatals.fatalIn(failure)
                 if (fatal != null) {
                     Mono.error(fatal)
                 } else if (failure is DataBufferLimitException) {
-                    tooLargeDeleteBody()
+                    Mono.just(tooLargeDeleteBody())
                 } else {
-                    logger.warn { "HTTP relay failed for ${HttpMethod.DELETE} $targetLabel: ${reasonOf(failure)}." }
-                    mapFailure(targetLabel, failure)
+                    logFailure(relayed, failure)
+                    Mono.just(mapFailure(relayed.targetLabel, failure))
                 }
             }
+            .flatMap { answer -> answer }
     }
 
     private fun readAndRelease(buffer: DataBuffer): ByteArray {
@@ -149,39 +163,66 @@ class HttpRelay(
         "DELETE request body exceeds maximum size of $MAX_DELETE_BODY_BYTES bytes.",
     )
 
-    private fun send(
-        spec: WebClient.RequestHeadersSpec<*>,
-        method: HttpMethod,
-        targetLabel: String,
-        deadline: Deadline,
-    ): Mono<ServerResponse> {
-        val headMono = spec.retrieve()
+    private fun send(spec: WebClient.RequestHeadersSpec<*>, relayed: Relayed): Mono<ServerResponse> {
+        val sent: Mono<ResponseEntity<Flux<DataBuffer>>> = spec.retrieve()
             .onStatus({ true }) { Mono.empty() }
             .toEntityFlux(DataBuffer::class.java)
-            .let { deadline.boundHead(it) }
+        val answered = if (relayed.method in RESENT_METHODS) resentOnReset(sent) else sent
+        val headMono = relayed.deadline.boundHead(answered)
         val shutdownSignal: Mono<ResponseEntity<Flux<DataBuffer>>> =
             stopped.then(Mono.defer { Mono.error(IOException("The relay stopped.")) })
         return Mono.firstWithSignal(headMono, shutdownSignal)
             .doOnDiscard(ResponseEntity::class.java, ::cancelDiscardedEntity)
-            .flatMap { upstream -> toServerResponse(method, targetLabel, upstream, deadline) }
+            .flatMap { upstream -> toServerResponse(relayed, upstream) }
             .doOnDiscard(ServerResponse::class.java) { (it as? DiscardableResponse)?.discardBody() }
             .onErrorResume { failure ->
                 val fatal = Fatals.fatalIn(failure)
                 if (fatal != null) {
                     Mono.error(fatal)
                 } else {
-                    logger.warn { "HTTP relay failed for $method $targetLabel: ${reasonOf(failure)}." }
-                    mapFailure(targetLabel, failure)
+                    logFailure(relayed, failure)
+                    answerFailure(relayed, failure)
                 }
             }
     }
 
+    /** [sent], and sent once more when its connection was reset: what the second one meets is the end. */
+    private fun resentOnReset(
+        sent: Mono<ResponseEntity<Flux<DataBuffer>>>,
+    ): Mono<ResponseEntity<Flux<DataBuffer>>> = sent.onErrorResume { failure ->
+        val fatal = Fatals.fatalIn(failure)
+        if (fatal != null) {
+            Mono.error(fatal)
+        } else if (isConnectionReset(failure) && !isUnsent(failure)) {
+            sent
+        } else {
+            Mono.error(failure)
+        }
+    }
+
+    /**
+     * Answers the [failure] of a request handed to the client: unless it left nothing behind, or was never sent
+     * ([isUnsent]), its outcome is unknown, and the answer says what a retry may do about it. The answer never names
+     * the request id.
+     */
+    private fun answerFailure(relayed: Relayed, failure: Throwable): Mono<ServerResponse> = when {
+        relayed.effect == Effect.NONE || isUnsent(failure) -> mapFailure(relayed.targetLabel, failure)
+        relayed.effect == Effect.COMMAND ->
+            RelayProblems.respondCode(FrameworkCodes.COMMAND_UNKNOWN, UNKNOWN_COMMAND_DETAIL)
+        else -> RelayProblems.respondStatus(HttpStatus.BAD_GATEWAY, UNKNOWN_WRITE_DETAIL)
+    }
+
+    private fun logFailure(relayed: Relayed, failure: Throwable) {
+        logger.warn { "HTTP relay failed for ${relayed.method} ${relayed.targetLabel}: ${reasonOf(failure)}." }
+    }
+
     private fun toServerResponse(
-        method: HttpMethod,
-        targetLabel: String,
+        relayed: Relayed,
         upstream: ResponseEntity<Flux<DataBuffer>>,
-        deadline: Deadline,
     ): Mono<ServerResponse> {
+        val method = relayed.method
+        val targetLabel = relayed.targetLabel
+        val deadline = relayed.deadline
         val status = upstream.statusCode
         val builder = ServerResponse.status(status)
             .headers { target -> RelayHeaders.copyResponse(upstream.headers, target) }
@@ -223,6 +264,26 @@ class HttpRelay(
             status.isSameCodeAs(HttpStatus.NO_CONTENT) ||
             status.isSameCodeAs(HttpStatus.NOT_MODIFIED)
 
+    /** One request as the relay sends it: its [effect], decided before it is sent, and the [deadline] it is under. */
+    private class Relayed(
+        val method: HttpMethod,
+        val targetLabel: String,
+        val effect: Effect,
+        val deadline: Deadline,
+    )
+
+    /** What a request that reached the upstream and was not answered may have left behind there. */
+    private enum class Effect {
+        /** Nothing: a read. */
+        NONE,
+
+        /** A command's commit, which sending it again with the request id it carried settles. */
+        COMMAND,
+
+        /** A write that carried no request id, so no retry tells what came of it. */
+        WRITE,
+    }
+
     private interface Deadline {
         fun <T : Any> boundHead(mono: Mono<T>): Mono<T>
         fun boundBody(flux: Flux<DataBuffer>): Flux<DataBuffer>
@@ -258,8 +319,67 @@ class HttpRelay(
 
         private const val HTTP_CONTENT_TOO_LARGE = 413
         private const val MAX_CAUSE_DEPTH = 16
+        private const val UNKNOWN_COMMAND_DETAIL =
+            "The upstream service did not answer, so whether the command committed is unknown: " +
+                "send it again with the same request id."
+        private const val UNKNOWN_WRITE_DETAIL =
+            "The upstream service did not answer, so the outcome of this write is unknown. It carried no " +
+                "${WowHeaders.REQUEST_ID}, so no retry is safe: check what it was to change before sending it again."
         private val EMPTY_BYTES: ByteArray = ByteArray(0)
         private val logger = KotlinLogging.logger {}
+
+        /** The methods that only read, by RFC 9110. */
+        private val READ_METHODS: Set<HttpMethod> = setOf(HttpMethod.GET, HttpMethod.HEAD, HttpMethod.OPTIONS)
+
+        /** The methods sent again once when their connection was reset. */
+        private val RESENT_METHODS: Set<HttpMethod> = setOf(HttpMethod.GET, HttpMethod.HEAD)
+
+        private val RESET_MESSAGES: List<String> = listOf("Connection reset", "Broken pipe")
+
+        /** The whole message of Reactor Netty's [AbortedException.beforeSend]. */
+        private const val CLOSED_BEFORE_SEND = "Connection has been closed BEFORE send operation"
+
+        /**
+         * What a request of [method] to [target] may leave behind. The request id among its [forwarded] headers decides
+         * before the path does: a command may be named `query`, and its route then ends as a query's.
+         */
+        private fun effectOf(method: HttpMethod, forwarded: HttpHeaders, target: URI): Effect = when {
+            method in READ_METHODS -> Effect.NONE
+            !forwarded.getFirst(WowHeaders.REQUEST_ID).isNullOrBlank() -> Effect.COMMAND
+            method == HttpMethod.POST && isQueryRoute(target) -> Effect.NONE
+            else -> Effect.WRITE
+        }
+
+        private fun isQueryRoute(target: URI): Boolean =
+            target.rawPath.orEmpty().split('/').lastOrNull { it.isNotEmpty() } == QueryRoutes.SEGMENT
+
+        /**
+         * Whether [failure] proves that the request was never sent: no connection was made (refused, no route, an
+         * unknown host, or Netty's connect timeout, a [ConnectException] too), or it was closed before the send. Any
+         * other failure proves nothing.
+         */
+        private fun isUnsent(failure: Throwable): Boolean =
+            generateSequence(failure) { it.cause }.take(MAX_CAUSE_DEPTH).any { cause ->
+                cause is ConnectException || cause is NoRouteToHostException || cause is UnknownHostException ||
+                    isClosedBeforeSend(cause)
+            }
+
+        /**
+         * Whether [cause] is Reactor Netty's [AbortedException.beforeSend], known by its message alone, the whole of
+         * it: any other may come of a request sent in part.
+         */
+        private fun isClosedBeforeSend(cause: Throwable): Boolean =
+            cause is AbortedException && cause.message == CLOSED_BEFORE_SEND
+
+        /** Whether [failure] is a connection the upstream reset or broke, as the socket or Reactor Netty says it. */
+        private fun isConnectionReset(failure: Throwable): Boolean =
+            generateSequence(failure) { it.cause }.take(MAX_CAUSE_DEPTH).any { cause ->
+                (cause is IOException || cause is AbortedException) && saysReset(cause)
+            }
+
+        /** The JDK's transport says "Connection reset" alone, which Reactor Netty's own check leaves out. */
+        private fun saysReset(failure: Throwable): Boolean =
+            RESET_MESSAGES.any { failure.message.orEmpty().contains(it, ignoreCase = true) }
 
         /** Whether [failure] or any cause within [MAX_CAUSE_DEPTH] is a timeout exception. */
         fun isTimeout(failure: Throwable): Boolean =

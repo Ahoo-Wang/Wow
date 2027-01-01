@@ -19,6 +19,7 @@ import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import me.ahoo.wow.api.access.AccessPredicate
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.annotation.InternalWowApi
@@ -28,6 +29,7 @@ import me.ahoo.wow.api.caller.Caller
 import me.ahoo.wow.api.caller.TargetScope
 import me.ahoo.wow.api.result.FrameworkCodes
 import me.ahoo.wow.api.wire.WowHeaders
+import me.ahoo.wow.manifest.FrameworkErrors
 import tools.jackson.databind.node.ObjectNode
 import java.io.IOException
 import java.net.ProxySelector
@@ -165,6 +167,18 @@ class AccessResolveException(
 }
 
 /**
+ * Whether a refusal by [code] says something of the caller, which holds for the time the peer gives it: an
+ * application's code, or one the error catalog lists below 500. Any other may end at any moment: an outage or a limit
+ * of the peer's (5xx, 429), a `wow.` code of a newer peer, which this client cannot tell from one, and none at all,
+ * a blank one included.
+ */
+internal fun isDecidedRefusal(code: String?): Boolean {
+    if (code.isNullOrBlank()) return false
+    val status = FrameworkErrors.BY_CODE[code]?.status ?: return !code.startsWith(FrameworkCodes.PREFIX)
+    return status < PeerProblem.INTERNAL_ERROR && status != PeerProblem.TOO_MANY_REQUESTS
+}
+
+/**
  * Layer 2 internal client for `POST /wow/internal/access/resolve` with a bounded short-TTL fail-closed cache keyed by
  * `callerDigest × aggregate × queryType × target × origin tenant`.
  *
@@ -174,8 +188,11 @@ class AccessResolveException(
  *   goes ([HttpTransport]): the next one in turn, on to another where one is not reached or refuses before handling, each
  *   at most once, past one that went silent.
  * - Strictly refuses to send bare vouched (`Wow-Call`) or empty identity headers.
- * - Respects `ttlSeconds = 0` by bypassing caching and evicting any prior entry.
- * - Fails closed with [AccessResolveException] whenever no node of an upstream answers after cache miss/expiry.
+ * - Respects `ttlSeconds = 0` by bypassing caching and evicting any prior entry; so it treats a refusal that decides
+ *   nothing of the caller ([isDecidedRefusal]), whatever its `ttlSeconds`: the next question is asked again. Each
+ *   owning context's answer is cached, or evicts, as it comes in, whatever then comes of the others'.
+ * - Fails closed with [AccessResolveException] whenever no node of an upstream answers after cache miss/expiry, the
+ *   lookup of its nodes and the exchange each bounded by the request timeout.
  */
 @WowSpi
 class AccessResolveClient(
@@ -229,7 +246,9 @@ class AccessResolveClient(
 
     init {
         require(service.isNotBlank()) { "Service name must not be blank." }
-        require(requestTimeout.isPositive()) { "requestTimeout must be positive." }
+        require(requestTimeout.isPositive() && requestTimeout.isFinite()) {
+            "requestTimeout must be positive and finite."
+        }
         require(!maxCacheTtl.isNegative()) { "maxCacheTtl must not be negative." }
         require(maxCacheEntries > 0) { "maxCacheEntries must be positive." }
     }
@@ -290,29 +309,31 @@ class AccessResolveClient(
             byOwner.map { (owner, batch) ->
                 async {
                     val question = questionOf(caller, batch, targetScope, origin)
-                    batch to fetchBatch(owner, question, caller, headers)
+                    val answered = fetchBatch(owner, question, caller, headers)
+                    // Not once all have answered: another owner's failure ends the batch, and would leave cached what
+                    // this one no longer vouches for.
+                    val afterFetch = timeSource.markNow()
+                    batch.forEach { req -> answered[req.aggregate]?.let { cacheResult(keyOf(req), it, afterFetch) } }
+                    batch to answered
                 }
             }.awaitAll()
         }
-        val afterFetch = timeSource.markNow()
         for ((batch, resolvedByAggregate) in fetched) {
             for (req in batch) {
-                val resolved = resolvedByAggregate[req.aggregate]
+                results[req.aggregate] = resolvedByAggregate[req.aggregate]
                     ?: throw AccessResolveException(
                         status = null,
                         code = FrameworkCodes.PEER_UNAVAILABLE,
                         message = "Upstream response omitted aggregate ${req.aggregate}.",
                         peerDecided = false,
                     )
-                cacheResult(keyOf(req), resolved, afterFetch)
-                results[req.aggregate] = resolved
             }
         }
         return results
     }
 
     private fun cacheResult(key: CacheKey, resolved: AccessResolveResult, now: ComparableTimeMark) {
-        val cacheable = (resolved.authorized || resolved.denyCode != FrameworkCodes.AUTH_UNAVAILABLE) &&
+        val cacheable = (resolved.authorized || isDecidedRefusal(resolved.denyCode)) &&
             resolved.ttlSeconds > 0 &&
             maxCacheTtl.isPositive()
         if (cacheable) {
@@ -389,7 +410,9 @@ class AccessResolveClient(
         caller: Caller,
         headers: Map<String, String>,
     ): Map<AggregateType, AccessResolveResult> {
-        val nodes = nodesOf(owner)
+        // On real time, as the exchange below: a lookup that never ends fails closed, whatever the caller's clock.
+        val nodes = withContext(Dispatchers.IO) { withTimeoutOrNull(requestTimeout) { nodesOf(owner) } }
+            ?: throw unavailable("The node lookup of context '${owner.context}' did not end within $requestTimeout.")
         val request = PeerRequest(
             context = nodes.name,
             path = ACCESS_RESOLVE_PATH,

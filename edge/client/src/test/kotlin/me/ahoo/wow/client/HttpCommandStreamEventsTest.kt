@@ -117,11 +117,38 @@ class HttpCommandStreamEventsTest {
         )
         stream().toList().map { it.hop.stage }.assert().containsExactly(Stage.COMMITTED)
 
+        peer.taken.clear()
         peer.reply(Reply.events("data: $accepted\n\n", END))
-        stream().toList().assert().isEmpty()
+        val emptyFailure = caught<WowProblemException> { stream().toList() }
+        emptyFailure.code.assert().isEqualTo(FrameworkCodes.COMMAND_UNKNOWN)
+        emptyFailure.retry.assert().isEqualTo(RetryAdvice.SAME_REQUEST)
+        emptyFailure.requestId.assert().isEqualTo(peer.taken.single().headers["Wow-Request-Id"])
 
         peer.reply(Reply.json(resultOf(ref)))
         stream().toList().map { it.hop.stage }.assert().containsExactly(Stage.COMMITTED)
+    }
+
+    @Test
+    fun `a stream that ends complete without a result should leave the outcome unknown`() {
+        mapOf(
+            "alone" to emptyList<String>(),
+            "after an unnamed event" to listOf("data: $accepted\n\n"),
+            "after events it does not know" to listOf(
+                "event: progress\ndata: {\"done\":1}\n\n",
+                "event: notice\ndata: $accepted\n\n",
+            ),
+        ).forEach { (name, events) ->
+            peer.taken.clear()
+            peer.reply(Reply.events(*(events + END).toTypedArray()))
+            val emitted = mutableListOf<CommandResult>()
+            val failure = caught<WowProblemException> { runBlocking { stream().toList(emitted) } }
+            emitted.assert().describedAs(name).isEmpty()
+            failure.code.assert().describedAs(name).isEqualTo(FrameworkCodes.COMMAND_UNKNOWN)
+            failure.retry.assert().describedAs(name).isEqualTo(RetryAdvice.SAME_REQUEST)
+            failure.requestId.assert().describedAs(name)
+                .isEqualTo(peer.taken.single().headers["Wow-Request-Id"])
+            failure.message.assert().describedAs(name).contains("ended without a result")
+        }
     }
 
     @Test
@@ -167,9 +194,15 @@ class HttpCommandStreamEventsTest {
             val events = results.map { result ->
                 "event: ${result.hop.stage.name.lowercase()}\ndata: ${WowJson.mapper.writeValueAsString(result)}\n\n"
             } + END
-            // Sent once, its last result is the end.
+            // Sent once: an empty stream leaves the outcome unknown; otherwise its last result is the end.
             peer.reply(Reply.events(*events.toTypedArray()))
-            runBlocking { stream().toList() }.assert().hasSize(results.size)
+            if (results.isEmpty()) {
+                val firstFailure = caught<WowProblemException> { runBlocking { stream().toList() } }
+                firstFailure.code.assert().isEqualTo(FrameworkCodes.COMMAND_UNKNOWN)
+                firstFailure.retry.assert().isEqualTo(RetryAdvice.SAME_REQUEST)
+            } else {
+                runBlocking { stream().toList() }.assert().hasSize(results.size)
+            }
             peer.reply(unknown, Reply.events(*events.toTypedArray()))
             val emitted = mutableListOf<CommandResult>()
             val failure = runCatching { runBlocking { stream().toList(emitted) } }.exceptionOrNull()

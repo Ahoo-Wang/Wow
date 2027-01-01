@@ -406,7 +406,8 @@ class HttpQueryFreshnessTest {
         }
 
     @Test
-    fun `a list and a stream of a dataset a peer hosts should notify once, before the first row`(): Unit = runBlocking {
+    fun `a list and a stream of a dataset a peer hosts should notify before rows, and again when a resume is worse`():
+        Unit = runBlocking {
         val localQueries = mockk<Queries>()
         every { localQueries.observing(any()) } returns localQueries
         val localApi = mockk<TenantQueryApi> { every { of(caller) } returns localQueries }
@@ -436,8 +437,92 @@ class HttpQueryFreshnessTest {
             streamReply("behind", "event: row\nid: p-2\ndata: {\"id\":\"s-2\"}\n\n", completeEnd),
         )
         rows.stream(ListQuery(MatchAllFilter)).collect { timeline += "row:${it.row["id"].asString()}" }
-        timeline.assert().containsExactly("freshness:current", "row:s-1", "row:s-2")
+        timeline.assert().containsExactly("freshness:current", "row:s-1", "freshness:behind", "row:s-2")
         peer.taken.map { it.path }.distinct().assert().containsExactly("/wow/dataset/shop/sales/query")
+    }
+
+    @Test
+    fun `a stream that loses its first zero-row answer should not pin freshness from the dead attempt`(): Unit =
+        runBlocking {
+            listOf("current" to "behind", "behind" to "current").forEach { (lost, answered) ->
+                val cutZeroRow = Reply(
+                    status = 200,
+                    headers = mapOf("Content-Type" to "text/event-stream", WowHeaders.FRESHNESS to lost),
+                    chunks = listOf(": keep-alive\n\n"),
+                    abort = true,
+                )
+                timelineOf(cutZeroRow, streamReply(answered, eventRow("b-1"), completeEnd)).assert()
+                    .describedAs("$lost, then $answered").containsExactly("freshness:$answered", "row:b-1")
+            }
+        }
+
+    /** What a caller hears and reads, in order, of a stream the peer answers with [replies]. */
+    private suspend fun timelineOf(vararg replies: Reply): List<String> {
+        val timeline = mutableListOf<String>()
+        peer.reply(*replies)
+        client.queries.of(caller).observing { timeline += "freshness:${it.wire}" }.snapshots(mailBox)
+            .stream(ListQuery(MatchAllFilter)).collect { timeline += "row:${it.row.ref.id}" }
+        return timeline
+    }
+
+    @Test
+    fun `a resumed stream should report an answer again only when it is worse than any before, ahead of its rows`():
+        Unit = runBlocking {
+        val worsening = listOf("current", "unknown", "rebuilding", "behind")
+        for ((rank, first) in worsening.withIndex()) {
+            for ((resumedRank, resumed) in worsening.withIndex()) {
+                val expected = listOf("freshness:$first", "row:b-1") +
+                    listOfNotNull("freshness:$resumed".takeIf { resumedRank > rank }) + "row:b-2"
+                timelineOf(
+                    streamReply(first, eventRow("b-1"), resumableEnd),
+                    streamReply(resumed, eventRow("b-2"), completeEnd),
+                ).assert().describedAs("$first, then $resumed").isEqualTo(expected)
+            }
+        }
+        // Against the worst reported, not the answer before: what was reported is not told again after a fresher one.
+        timelineOf(
+            streamReply("rebuilding", eventRow("b-1"), resumableEnd),
+            streamReply("current", eventRow("b-2"), resumableEnd),
+            streamReply("rebuilding", eventRow("b-3"), resumableEnd),
+            streamReply("behind", eventRow("b-4"), completeEnd),
+        ).assert().containsExactly(
+            "freshness:rebuilding",
+            "row:b-1",
+            "row:b-2",
+            "row:b-3",
+            "freshness:behind",
+            "row:b-4",
+        )
+    }
+
+    @Test
+    fun `an answer without a row should be reported only as the stream completes in it, and when it is worse`():
+        Unit = runBlocking {
+        timelineOf(streamReply("current", eventRow("b-1"), resumableEnd), streamReply("behind", completeEnd))
+            .assert().containsExactly("freshness:current", "row:b-1", "freshness:behind")
+        timelineOf(streamReply("behind", eventRow("b-1"), resumableEnd), streamReply("current", completeEnd))
+            .assert().containsExactly("freshness:behind", "row:b-1")
+        // The second answer ends resumably without a row: nothing was read of it, and the third completes the stream.
+        timelineOf(
+            streamReply("current", eventRow("b-1"), resumableEnd),
+            streamReply("behind", resumableEnd),
+            streamReply("current", completeEnd),
+        ).assert().containsExactly("freshness:current", "row:b-1")
+    }
+
+    @Test
+    fun `an answer whose first row is refused should report nothing`(): Unit = runBlocking {
+        val timeline = mutableListOf<String>()
+        // It repeats the row before the resume, as a proxy that drops Last-Event-ID does.
+        peer.reply(
+            streamReply("current", eventRow("b-1"), resumableEnd),
+            streamReply("behind", eventRow("b-1"), completeEnd),
+        )
+        assertThrows<WowProblemException> {
+            client.queries.of(caller).observing { timeline += "freshness:${it.wire}" }.snapshots(mailBox)
+                .stream(ListQuery(MatchAllFilter)).collect { timeline += "row:${it.row.ref.id}" }
+        }
+        timeline.assert().containsExactly("freshness:current", "row:b-1")
     }
 
     private fun streamReply(freshness: String, vararg chunks: String): Reply = Reply(

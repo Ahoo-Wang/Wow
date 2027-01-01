@@ -120,7 +120,9 @@ object ConsoleViewStoreRoutes {
 /**
  * Relays `/view-store/...` requests to an internal view store service through [HttpRelay], forwarding an explicit
  * header allowlist, bounding total call duration, and answering unreachable or timed-out upstreams with `502 Bad
- * Gateway` `application/problem+json`.
+ * Gateway` `application/problem+json`. A write the view store may have taken and did not answer is not one of those:
+ * [HttpRelay] answers that its outcome is unknown, `503 wow.command.unknown` when the request carried a
+ * `Wow-Request-Id`.
  */
 internal class ViewStoreRelay(
     upstreamUrl: String,
