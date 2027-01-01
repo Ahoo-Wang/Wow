@@ -276,6 +276,80 @@ class NodeOriginResolverTest {
             registry.seedReads.get().assert().isZero()
         }
 
+    @Test
+    fun `a node no table ever held, asked for twice within the cooldown, should cost one direct lookup`(): Unit =
+        runBlocking {
+            val clock = TestTimeSource()
+            val registry = CachedRegistry(mapOf("basket-1" to "10.0.1.5:9092"))
+            val resolver = registry.resolver(clock)
+            val unknown = Origin("basket-service", "basket-gone")
+            // The first finds no table at all, then an expired one; the second the empty one just read.
+            listOf(1, 2).forEach { lookups ->
+                repeat(2) { resolver.resolve(unknown).assert().isNull() }
+                registry.asked.assert().hasSize(lookups)
+                registry.seedReads.get().assert().isEqualTo(lookups)
+                clock += 30.seconds
+            }
+        }
+
+    @Test
+    fun `reports of nodes gone for good should not add up over the tables that expire`(): Unit = runBlocking {
+        val clock = TestTimeSource()
+        val live = mutableMapOf<String, URI>()
+        val resolver = NodeOriginResolver(
+            service = "payment-service",
+            localMember = { _, _ -> null },
+            directTarget = { _, node -> live[node] },
+            cacheTtl = 30.seconds,
+            refreshCooldown = 2.seconds,
+            timeSource = clock,
+        )
+        repeat(20) { generation ->
+            // Each generation's nodes are found, then reported unreachable, and never asked for again.
+            listOf("a", "b").forEach { name ->
+                val node = Origin("basket-service", "basket-$generation-$name")
+                live[node.node] = URI.create("http://10.0.$generation.5:9092")
+                resolver.resolve(node).assert().isEqualTo("10.0.$generation.5:9092")
+                resolver.unreachable(node, "10.0.$generation.5:9092")
+            }
+            resolver.staleCount("basket-service").assert().isEqualTo(2)
+            clock += 30.seconds
+        }
+        // Nor do they where nothing is looked up between them.
+        repeat(5) { index ->
+            resolver.unreachable(Origin("basket-service", "basket-late-$index"), "10.1.$index.5:9092")
+            resolver.staleCount("basket-service").assert().isEqualTo(1)
+            clock += 30.seconds
+        }
+    }
+
+    @Test
+    fun `a dead address should be kept out for the cooldown also when the table expires within it`(): Unit =
+        runBlocking {
+            val clock = TestTimeSource()
+            val all = mapOf("basket-1" to "10.0.1.5:9092", "basket-2" to "10.0.1.6:9092", "basket-3" to "10.0.1.7:9092")
+            val registry = CachedRegistry(all)
+            val resolver = registry.resolver(clock)
+            val (one, two, three) = all.keys.map { Origin("basket-service", it) }
+            listOf(one, two, three).forEach { resolver.resolve(it).assert().isEqualTo(all[it.node]) }
+            clock += 29.seconds
+            // The first report has the registry read again, which spends the service's cooldown.
+            resolver.unreachable(one, "10.0.1.5:9092")
+            resolver.resolve(one).assert().isEqualTo("10.0.1.5:9092")
+            resolver.unreachable(two, "10.0.1.6:9092")
+            registry.live = all + ("basket-2" to "10.0.1.16:9092")
+
+            // The table expires, and another node's lookup starts the next: the registry's cache still lists the dead.
+            clock += 1.seconds
+            resolver.resolve(three).assert().isEqualTo("10.0.1.7:9092")
+            resolver.resolve(two).assert().isNull()
+            registry.drops.assert().isEqualTo(1)
+
+            clock += 1.seconds
+            resolver.resolve(two).assert().isEqualTo("10.0.1.16:9092")
+            registry.drops.assert().isEqualTo(2)
+        }
+
     private fun membersServer(service: String, members: () -> ClusterMembers): InternalServer =
         InternalServer(internalRoutes(refusing, { }, service = service, members = members))
 

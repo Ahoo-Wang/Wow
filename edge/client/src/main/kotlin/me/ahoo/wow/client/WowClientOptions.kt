@@ -33,6 +33,8 @@ import kotlin.time.toKotlinDuration
  * - [manifestPeers]: the peer contexts described by their Manifest alone (none by default), called without their api
  *   jars: each takes [NamedCommand]s only, which its `GET /wow/manifest` must declare.
  *
+ * Each timeout is positive and finite: a request, and the lookup of the nodes it may go to, always end.
+ *
  * Fields may be added: pass arguments by name, or start from [DEFAULT] and chain the immutable `with*` methods (which
  * take [java.time.Duration]).
  */
@@ -52,10 +54,12 @@ class WowClientOptions(
     val manifestPeers: Set<String> = manifestPeers.toSet()
 
     init {
-        require(connectTimeout.isPositive()) { "A connect timeout is positive." }
-        require(timeout.isPositive()) { "A request's timeout is positive." }
-        require(this.timeouts.values.all { it.isPositive() }) {
-            "A request's timeout is positive: ${this.timeouts}."
+        require(connectTimeout.isPositive() && connectTimeout.isFinite()) {
+            "A connect timeout is positive and finite."
+        }
+        require(timeout.isPositive() && timeout.isFinite()) { "A request's timeout is positive and finite." }
+        require(this.timeouts.values.all { it.isPositive() && it.isFinite() }) {
+            "A request's timeout is positive and finite: ${this.timeouts}."
         }
     }
 

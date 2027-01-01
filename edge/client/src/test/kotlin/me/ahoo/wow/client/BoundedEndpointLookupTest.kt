@@ -15,6 +15,7 @@ package me.ahoo.wow.client
 
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.cancelAndJoin
@@ -38,6 +39,7 @@ import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Test
 import java.net.URI
 import java.util.concurrent.atomic.AtomicInteger
+import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 
@@ -171,6 +173,68 @@ class BoundedEndpointLookupTest {
                     .assert().isSameAs(failure)
             }
         }
+
+    /** A resolver whose lookup hangs, and fails with [failure] as it cleans up once it is cancelled. */
+    private fun failingCleanup(failure: Throwable): EndpointResolver = object : EndpointResolver {
+        override suspend fun resolve(context: String, port: Port): URI? = null
+
+        override suspend fun resolveAll(context: String, port: Port): List<URI> = try {
+            awaitCancellation()
+        } catch (cancelled: CancellationException) {
+            throw failure.apply { addSuppressed(cancelled) }
+        }
+    }
+
+    @Test
+    fun `a fatal JVM error a hanging lookup meets as it cleans up is thrown itself, not its timeout`() = runTest {
+        val fatal = OutOfMemoryError("heap")
+        listOf(fatal, IllegalStateException("cleanup", fatal)).forEach { failure ->
+            caught<Throwable> { failingCleanup(failure).nodesWithin(BOUND, "mail", Port.INTERNAL) }
+                .assert().describedAs("$failure").isSameAs(fatal)
+        }
+        // So it is through the client, which would answer a timeout as wow.peer.unavailable.
+        caught<Throwable> { client(failingCleanup(fatal)).commands.wait(deliver()) }.assert().isSameAs(fatal)
+        // Any other failure of the cleanup is the lookup's own affair: its bound had passed.
+        caught<Throwable> {
+            failingCleanup(IllegalStateException("cleanup")).nodesWithin(BOUND, "mail", Port.INTERNAL)
+        }.assert().isInstanceOf(LookupTimedOut::class.java)
+    }
+
+    @Test
+    fun `a fatal JVM error is thrown itself also when the caller left the lookup`(): Unit = runBlocking {
+        val fatal = OutOfMemoryError("heap")
+        var met: Throwable? = null
+        val looking = launch(start = CoroutineStart.UNDISPATCHED) {
+            met = caught<Throwable> { failingCleanup(fatal).nodesWithin(LIMIT, "mail", Port.INTERNAL) }
+        }
+        looking.cancelAndJoin()
+        met.assert().isSameAs(fatal)
+    }
+
+    @Test
+    fun `a timeout without an end is refused, and an infinite bound of a lookup is the default one`() = runTest {
+        val infinite = Duration.INFINITE
+        listOf<() -> Any>(
+            { WowClientOptions(timeout = infinite) },
+            { WowClientOptions(connectTimeout = infinite) },
+            { WowClientOptions(timeouts = mapOf("bank" to BOUND, "mail" to infinite)) },
+            {
+                AccessResolveClient(
+                    service = "insights-service",
+                    endpoints = EndpointResolver.NONE,
+                    identityHeaders = { emptyMap() },
+                    requestTimeout = infinite,
+                )
+            },
+        ).forEach { refused ->
+            caught<IllegalArgumentException> { refused() }.message.assert().contains("positive and finite")
+        }
+        val endpoints = Hanging()
+        // On the test's clock, so the default bound passes at once.
+        caught<LookupTimedOut> { endpoints.nodesWithin(infinite, "mail", Port.INTERNAL) }
+            .message.assert().contains("did not end within ${WowClient.DEFAULT_TIMEOUT}")
+        endpoints.cancelled.get().assert().isEqualTo(1)
+    }
 
     @Test
     fun `a lookup that notices its bound without suspending is timed out, not cancelled`(): Unit = runBlocking {

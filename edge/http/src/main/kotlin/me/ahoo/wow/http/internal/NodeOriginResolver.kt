@@ -44,7 +44,9 @@ import kotlin.time.toJavaDuration
  *   response names [Origin.service] and valid `host:port` addresses ([NodeAddress.isAddress]), and caches the service's
  *   `node -> address` table for [cacheTtl]. Within it, [refreshCooldown] bounds two things apart: each node is asked
  *   for directly once in it, so one node's lookup holds no other's back; and the service's discovery and members are
- *   read again, on a miss or an [unreachable] notification, once in it for all its nodes.
+ *   read again, on a miss or an [unreachable] notification, once in it for all its nodes. An [unreachable] report older
+ *   than [cacheTtl] is dropped at the next one or the next lookup, and with an expired table all but those within
+ *   [refreshCooldown] are, so the reports of nodes that are gone for good do not add up.
  *
  * Unknown, dead or unconfigured origins return `null` without throwing or stalling callers.
  */
@@ -76,6 +78,9 @@ class NodeOriginResolver(
     private val staleLocal = ConcurrentHashMap.newKeySet<String>()
     private val peers = ConcurrentHashMap<String, PeerEntry>()
 
+    /** The [address] a node was reported unreachable at, and when. */
+    private class StaleNode(val address: String, val markedAt: TimeMark)
+
     private class PeerEntry(private val timeSource: TimeSource) {
         val lock = Mutex()
 
@@ -89,8 +94,8 @@ class NodeOriginResolver(
         @Volatile
         var forced: TimeMark? = null
 
-        /** Node -> address reported unreachable, until the service is read again for it; evicted under [lock]. */
-        val staleNodes = ConcurrentHashMap<String, String>()
+        /** Node -> address reported unreachable, until the service is read again for it or the report is old. */
+        val staleNodes = ConcurrentHashMap<String, StaleNode>()
         val warned = AtomicBoolean()
 
         /** Node -> when it was last asked for directly; read and written under [lock]. */
@@ -98,24 +103,42 @@ class NodeOriginResolver(
 
         fun fresh(ttl: Duration): Boolean = fetched?.let { it.elapsedNow() < ttl } == true
 
-        /**
-         * Whether [node] may be asked for directly now, once per [cooldown]. The marks older than that are dropped, so
-         * only the nodes asked for within it are held.
-         */
+        /** Whether [node] may be asked for directly now, once per [cooldown]; it is then marked as asked for. */
         fun mayAsk(node: String, cooldown: Duration): Boolean {
+            if (asked[node]?.let { it.elapsedNow() < cooldown } == true) return false
+            markAsked(node, cooldown)
+            return true
+        }
+
+        /**
+         * Marks [node] as asked for directly now. The marks older than [cooldown] are dropped, so only the nodes asked
+         * for within it are held.
+         */
+        fun markAsked(node: String, cooldown: Duration) {
             asked.values.removeIf { it.elapsedNow() >= cooldown }
-            return asked.putIfAbsent(node, timeSource.markNow()) == null
+            asked[node] = timeSource.markNow()
         }
 
         fun cached(node: String, ttl: Duration): String? {
             if (!fresh(ttl)) return null
             val address = members[node] ?: return null
-            return if (staleNodes[node] == address) null else address
+            return if (staleNodes[node]?.address == address) null else address
+        }
+
+        /** [node] was reported unreachable at [address]; the reports older than [ttl] are dropped. */
+        fun reportDead(node: String, address: String, ttl: Duration) {
+            dropReports(ttl)
+            staleNodes[node] = StaleNode(address, timeSource.markNow())
+        }
+
+        /** Drops the reports of [age] or older. */
+        fun dropReports(age: Duration) {
+            staleNodes.values.removeIf { it.markedAt.elapsedNow() >= age }
         }
 
         /** The address [node] was reported unreachable at, which the table then no longer holds; null for none. */
         fun dropDead(node: String): String? {
-            val dead = staleNodes[node] ?: return null
+            val dead = staleNodes[node]?.address ?: return null
             if (members[node] == dead) members = members - node
             return dead
         }
@@ -134,8 +157,11 @@ class NodeOriginResolver(
             staleLocal.add(origin.node)
             return
         }
-        peers[origin.service]?.staleNodes?.put(origin.node, address)
+        peers[origin.service]?.reportDead(origin.node, address, cacheTtl)
     }
+
+    /** How many nodes of [service] are held as reported unreachable, for a test. */
+    internal fun staleCount(service: String): Int = peers[service]?.staleNodes?.size ?: 0
 
     private suspend fun resolvePeer(origin: Origin): String? {
         val peer = peers.computeIfAbsent(origin.service) { PeerEntry(timeSource) }
@@ -144,6 +170,9 @@ class NodeOriginResolver(
             peer.cached(origin.node, cacheTtl)?.let { return@withLock it }
             val deadAddress = peer.dropDead(origin.node)
             val expired = !peer.fresh(cacheTtl)
+            // An expired table holds no address a report speaks of; only one within the cooldown still has to keep a
+            // dead address out, which the discovery's own cache may list on.
+            peer.dropReports(if (expired) refreshCooldown else cacheTtl)
             val canForce = expired || peer.forced?.let { it.elapsedNow() < refreshCooldown } != true
             // Its report is kept until the discovery may be read again: what that has cached may still list it there.
             val invalidated = deadAddress != null && canForce
@@ -151,18 +180,35 @@ class NodeOriginResolver(
                 peer.staleNodes.remove(origin.node)
                 seedsUnreachable(origin.service)
             }
-            // A discovery to be read again is asked whenever the node was last: the service's own cooldown bounds it.
-            if (expired || peer.mayAsk(origin.node, refreshCooldown) || invalidated) {
-                tryDirect(origin)?.takeIf { invalidated || it != deadAddress }?.let { address ->
-                    cacheDirect(peer, origin.node, address, expired, invalidated)
-                    return@withLock address
-                }
-            }
+            resolveDirect(peer, origin, deadAddress, expired, invalidated)?.let { return@withLock it }
             if (!canForce) {
                 return@withLock peer.members[origin.node]
             }
             refreshFromSeeds(peer, origin, expired, invalidated)
         }
+    }
+
+    /**
+     * The address a direct lookup of [origin] finds, cached; null when it finds none, finds the [deadAddress] again, or
+     * the node was asked for within the cooldown. An [expired] table asks whenever that was, and its miss is marked as
+     * any other, as the table read next is fresh. A discovery to be read again ([invalidated]) is asked too: the
+     * service's own cooldown bounds it.
+     */
+    private suspend fun resolveDirect(
+        peer: PeerEntry,
+        origin: Origin,
+        deadAddress: String?,
+        expired: Boolean,
+        invalidated: Boolean,
+    ): String? {
+        if (!expired && !peer.mayAsk(origin.node, refreshCooldown) && !invalidated) return null
+        val address = tryDirect(origin)?.takeIf { invalidated || it != deadAddress }
+        if (address != null) {
+            cacheDirect(peer, origin.node, address, expired, invalidated)
+        } else if (expired && !invalidated) {
+            peer.markAsked(origin.node, refreshCooldown)
+        }
+        return address
     }
 
     /**

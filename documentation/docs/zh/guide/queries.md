@@ -192,4 +192,4 @@ sms.send(customer.state.phone, text)
 
 每个查询句柄（`Queries`、`SubscriptionQueries`、`TrustedQueries`）都提供 `observing(FreshnessListener)`，用于观测每次成功查询应答的 `ReadFreshness`（`CURRENT`、`REBUILDING`、`BEHIND`、`UNKNOWN`）——进程内查询与 HTTP 远端查询（`Wow-Freshness`）语义一致。查询失败以及直接读取已提交状态的 `state()` 不会触发监听；多次链式调用 `observing(...)` 按注册顺序依次通知。关于响应头语义及跨域 CORS 暴露（`Access-Control-Expose-Headers: Wow-Freshness`），见 [HTTP 参考](../reference/http)。
 
-`stream` 在第一行之前通知一次；续读时，若新应答的新鲜度比已通知过的都差（`current` < `unknown` < `rebuilding` < `behind`），则在下一行之前再通知一次。一行都没读到就中断的尝试不通知；没有任何行而正常结束的流在结束时通知。
+`stream` 在第一行之前通知一次；续读时，若新应答的新鲜度比已通知过的都差（`current` < `unknown` < `rebuilding` < `behind`），则在下一行之前再通知一次。若流在某次应答中正常结束而该应答没有任何行，则在结束时通知（续读时，仅当它比已通知过的都差）；一行都没读到就中断的应答不通知。

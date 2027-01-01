@@ -16,6 +16,7 @@ package me.ahoo.wow.client
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withTimeoutOrNull
+import me.ahoo.wow.spi.Fatals
 import java.io.IOException
 import java.net.URI
 import kotlin.time.Duration
@@ -37,16 +38,28 @@ internal class LookupTimedOut(context: String, port: Port, bound: Duration) :
 /**
  * The nodes this resolver lists for [context]'s [port], looked up within [bound]; none while it lists none of a
  * context it [reaches][EndpointResolver.reaches], null for a context it does not reach. Past [bound] the lookup is
- * cancelled and fails as [LookupTimedOut].
+ * cancelled and fails as [LookupTimedOut]. An infinite [bound] would end none: [WowClient.DEFAULT_TIMEOUT] stands in.
  *
  * What the resolver fails with is thrown as it is, the same instance: it leaves the timeout's scope as a value, where
  * one thrown across it is a copy. A cancellation is thrown so only when it is the resolver's own; the caller's, and the
  * bound's, end the lookup as theirs.
+ *
+ * A fatal JVM error in that failure ([Fatals.fatalIn]) comes before all of these and is thrown itself, also when the
+ * resolver met it only as it cleaned up, its lookup cancelled: that end drops the value, and the error with it.
  */
 internal suspend fun EndpointResolver.nodesWithin(bound: Duration, context: String, port: Port): List<URI>? {
-    val found = withTimeoutOrNull(bound) {
-        runCatching { resolveAll(context, port).takeIf { it.isNotEmpty() || reaches(context, port) } }
-            .onFailure { if (it is CancellationException) ensureActive() }
-    } ?: throw LookupTimedOut(context, port, bound)
+    val finiteBound = if (bound.isFinite()) bound else WowClient.DEFAULT_TIMEOUT
+    var fatal: Throwable? = null
+    val ended = runCatching {
+        withTimeoutOrNull(finiteBound) {
+            runCatching { resolveAll(context, port).takeIf { it.isNotEmpty() || reaches(context, port) } }
+                .onFailure {
+                    fatal = Fatals.fatalIn(it)
+                    if (it is CancellationException) ensureActive()
+                }
+        }
+    }
+    fatal?.let { throw it }
+    val found = ended.getOrThrow() ?: throw LookupTimedOut(context, port, finiteBound)
     return found.getOrThrow()
 }

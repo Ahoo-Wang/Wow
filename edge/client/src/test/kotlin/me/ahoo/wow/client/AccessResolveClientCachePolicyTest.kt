@@ -16,8 +16,10 @@ package me.ahoo.wow.client
 import com.sun.net.httpserver.HttpServer
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withTimeoutOrNull
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.aggregate.Scope
@@ -33,6 +35,7 @@ import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
+import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.TestTimeSource
 
@@ -73,6 +76,10 @@ class AccessResolveClientCachePolicyTest {
         return "{\"results\":[{\"aggregate\":\"docs.document\",\"authorized\":false,$member\"ttlSeconds\":20}]}"
     }
 
+    /** An answer that authorizes `docs.document`, to hold for 20 seconds. */
+    private val allowed = """{"results":[{"aggregate":"docs.document","authorized":true,""" +
+        """"predicate":{"type":"allowed"},"ttlSeconds":20}]}"""
+
     @Test
     fun `a refusal with a positive TTL is cached only when it decides something of the caller`() = runTest {
         val answer = AtomicReference("")
@@ -81,11 +88,12 @@ class AccessResolveClientCachePolicyTest {
             calls.incrementAndGet()
             200 to answer.get()
         }
-        // Every code of the catalog, then a newer peer's, an application's, and none at all.
+        // Every code of the catalog, then a newer peer's, an application's, none at all, and blank ones.
         val listed = FrameworkErrors.ALL.map { it.code to (it.status < 500 && it.status != 429) }
         listed.map { it.second }.distinct().assert().hasSize(2)
         val cases: List<Pair<String?, Boolean>> =
-            listed + listOf("wow.future.unknown" to false, "docs.closed" to true, null to false)
+            listed + listOf("wow.future.unknown" to false, "docs.closed" to true) +
+                listOf(null, "", "   ").map { it to false }
         try {
             AccessResolveClient(
                 service = "insights-service",
@@ -98,7 +106,7 @@ class AccessResolveClientCachePolicyTest {
                     isDecidedRefusal(code).assert().describedAs("$code").isEqualTo(decided)
                     answer.set(refusedBy(code))
                     // A caller of its own for each code, so no answer before it is found in the cache.
-                    val caller = Caller.of(tenantId = "t-1", subject = "reader of $code")
+                    val caller = Caller.of(tenantId = "t-1", subject = "reader of [$code]")
                     val callsBefore = calls.get()
                     val cachedBefore = client.cacheSize()
                     repeat(2) {
@@ -121,8 +129,6 @@ class AccessResolveClientCachePolicyTest {
         val firstTaken = CountDownLatch(1)
         val release = CountDownLatch(1)
         val calls = AtomicInteger(0)
-        val allowed = """{"results":[{"aggregate":"docs.document","authorized":true,""" +
-            """"predicate":{"type":"allowed"},"ttlSeconds":20}]}"""
         val (server, baseUrl) = startServer(Executors.newCachedThreadPool()) { _, _ ->
             if (calls.incrementAndGet() == 1) {
                 // Asked first and answered last: the answer to the second question is cached by then.
@@ -158,6 +164,66 @@ class AccessResolveClientCachePolicyTest {
         } finally {
             release.countDown()
             server.stop(0)
+        }
+    }
+
+    @Test
+    fun `a refusal that decides nothing evicts as it comes in, though another owner then fails the batch`() {
+        val image = AggregateType("media", "image")
+        val docsTaken = CountDownLatch(1)
+        val refuseDocs = CountDownLatch(1)
+        val failMedia = CountDownLatch(1)
+        val docsCalls = AtomicInteger(0)
+        val (docsServer, docsUrl) = startServer(Executors.newCachedThreadPool()) { _, _ ->
+            if (docsCalls.incrementAndGet() == 1) {
+                // The batch's question, answered once the one after it has left an authorization in the cache.
+                docsTaken.countDown()
+                refuseDocs.await(10, TimeUnit.SECONDS)
+                200 to refusedBy(FrameworkCodes.STORAGE_UNAVAILABLE)
+            } else {
+                200 to allowed
+            }
+        }
+        val (mediaServer, mediaUrl) = startServer(Executors.newCachedThreadPool()) { _, _ ->
+            failMedia.await(10, TimeUnit.SECONDS)
+            503 to "{}"
+        }
+        try {
+            AccessResolveClient(
+                service = "insights-service",
+                endpoints = EndpointResolver.of(
+                    emptyMap(),
+                    mapOf("docs" to URI.create(docsUrl), "media" to URI.create(mediaUrl)),
+                ),
+                identityHeaders = { mapOf("CoSec-Identity" to "token") },
+                requestTimeout = 20.seconds,
+            ).use { client ->
+                val ofDocs = AccessResolveRequest.of(document, "list")
+                runBlocking(Dispatchers.IO) {
+                    val batch = async {
+                        caught<AccessResolveException> {
+                            client.resolve(alice, listOf(ofDocs, AccessResolveRequest.of(image, "list")))
+                        }
+                    }
+                    docsTaken.await(10, TimeUnit.SECONDS).assert().isTrue()
+                    client.resolve(alice, listOf(ofDocs)).getValue(document).authorized.assert().isTrue()
+                    client.cacheSize().assert().isEqualTo(1)
+
+                    refuseDocs.countDown()
+                    withTimeoutOrNull(5.seconds) { while (client.cacheSize() > 0) delay(5.milliseconds) }
+                    // Gone while the other owner still has its question, whose failure then ends the batch.
+                    client.cacheSize().assert().isZero()
+                    batch.isCompleted.assert().isFalse()
+                    failMedia.countDown()
+                    batch.await().code.assert().isEqualTo(FrameworkCodes.PEER_UNAVAILABLE)
+                    client.cacheSize().assert().isZero()
+                }
+            }
+        } finally {
+            refuseDocs.countDown()
+            failMedia.countDown()
+            docsServer.stop(0)
+            mediaServer.stop(0)
         }
     }
 }

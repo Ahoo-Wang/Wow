@@ -169,10 +169,11 @@ class AccessResolveException(
 /**
  * Whether a refusal by [code] says something of the caller, which holds for the time the peer gives it: an
  * application's code, or one the error catalog lists below 500. Any other may end at any moment: an outage or a limit
- * of the peer's (5xx, 429), a `wow.` code of a newer peer, which this client cannot tell from one, and none at all.
+ * of the peer's (5xx, 429), a `wow.` code of a newer peer, which this client cannot tell from one, and none at all,
+ * a blank one included.
  */
 internal fun isDecidedRefusal(code: String?): Boolean {
-    if (code == null) return false
+    if (code.isNullOrBlank()) return false
     val status = FrameworkErrors.BY_CODE[code]?.status ?: return !code.startsWith(FrameworkCodes.PREFIX)
     return status < PeerProblem.INTERNAL_ERROR && status != PeerProblem.TOO_MANY_REQUESTS
 }
@@ -188,7 +189,8 @@ internal fun isDecidedRefusal(code: String?): Boolean {
  *   at most once, past one that went silent.
  * - Strictly refuses to send bare vouched (`Wow-Call`) or empty identity headers.
  * - Respects `ttlSeconds = 0` by bypassing caching and evicting any prior entry; so it treats a refusal that decides
- *   nothing of the caller ([isDecidedRefusal]), whatever its `ttlSeconds`: the next question is asked again.
+ *   nothing of the caller ([isDecidedRefusal]), whatever its `ttlSeconds`: the next question is asked again. Each
+ *   owning context's answer is cached, or evicts, as it comes in, whatever then comes of the others'.
  * - Fails closed with [AccessResolveException] whenever no node of an upstream answers after cache miss/expiry, the
  *   lookup of its nodes and the exchange each bounded by the request timeout.
  */
@@ -244,7 +246,9 @@ class AccessResolveClient(
 
     init {
         require(service.isNotBlank()) { "Service name must not be blank." }
-        require(requestTimeout.isPositive()) { "requestTimeout must be positive." }
+        require(requestTimeout.isPositive() && requestTimeout.isFinite()) {
+            "requestTimeout must be positive and finite."
+        }
         require(!maxCacheTtl.isNegative()) { "maxCacheTtl must not be negative." }
         require(maxCacheEntries > 0) { "maxCacheEntries must be positive." }
     }
@@ -305,22 +309,24 @@ class AccessResolveClient(
             byOwner.map { (owner, batch) ->
                 async {
                     val question = questionOf(caller, batch, targetScope, origin)
-                    batch to fetchBatch(owner, question, caller, headers)
+                    val answered = fetchBatch(owner, question, caller, headers)
+                    // Not once all have answered: another owner's failure ends the batch, and would leave cached what
+                    // this one no longer vouches for.
+                    val afterFetch = timeSource.markNow()
+                    batch.forEach { req -> answered[req.aggregate]?.let { cacheResult(keyOf(req), it, afterFetch) } }
+                    batch to answered
                 }
             }.awaitAll()
         }
-        val afterFetch = timeSource.markNow()
         for ((batch, resolvedByAggregate) in fetched) {
             for (req in batch) {
-                val resolved = resolvedByAggregate[req.aggregate]
+                results[req.aggregate] = resolvedByAggregate[req.aggregate]
                     ?: throw AccessResolveException(
                         status = null,
                         code = FrameworkCodes.PEER_UNAVAILABLE,
                         message = "Upstream response omitted aggregate ${req.aggregate}.",
                         peerDecided = false,
                     )
-                cacheResult(keyOf(req), resolved, afterFetch)
-                results[req.aggregate] = resolved
             }
         }
         return results

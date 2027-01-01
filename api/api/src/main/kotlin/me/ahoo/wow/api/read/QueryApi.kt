@@ -87,8 +87,9 @@ interface NodeQueryApi : QueryApi {
  * returned (including a `single` no-match `null` / `404`), and never on a failed query. For a `stream` it is
  * called before the first element, and again, before the next element, when a stream resumes from an answer worse than
  * any reported so far (`current` < `unknown` < `rebuilding` < `behind`); an answer a stream completes in without an
- * element is reported as it completes, and one that broke off without an element is not. Aggregate
- * [SnapshotQueries.state] reads are log-backed committed reads and invoke no freshness listener.
+ * element is reported as it completes (on resume, only when worse than any reported so far), and one that broke off
+ * without an element is not. Aggregate [SnapshotQueries.state] reads are log-backed committed reads and invoke no
+ * freshness listener.
  */
 fun interface FreshnessListener {
     /** Called with the [freshness] of one query answer. */

@@ -81,8 +81,7 @@ internal class QueryEnvelopes(private val what: String) {
     fun refusedRow(why: String): RuntimeException = PeerProblem(
         status = PeerProblem.BAD_GATEWAY,
         code = FrameworkCodes.QUERY_FAILED,
-        detail = "The stream sent a row $why, so it may have been read before: the peer, or a proxy before it, may " +
-            "have left out Last-Event-ID.",
+        detail = "The stream sent a row $why.",
         result = null,
         retry = RetryAdvice.NONE,
         retryAfter = null,

@@ -21,6 +21,7 @@ import me.ahoo.wow.api.problem.RetryAdvice
 import me.ahoo.wow.api.problem.WowProblemException
 import me.ahoo.wow.api.query.ListQuery
 import me.ahoo.wow.api.query.MatchAllFilter
+import me.ahoo.wow.api.read.ReadFreshness
 import me.ahoo.wow.api.result.FrameworkCodes
 import me.ahoo.wow.spi.json.WowJson
 import org.junit.jupiter.api.AfterEach
@@ -30,7 +31,8 @@ import kotlin.time.Duration.Companion.milliseconds
 /**
  * Duplicate and missing SSE position guards on resumed query streams: a peer or proxy that ignores `Last-Event-ID`
  * and replays an already-seen position (opening, first, checkpoint, or within the bounded window) or drops positions
- * after resume must fail with `wow.query.failed` (`502`, `RetryAdvice.NONE`) instead of emitting duplicate rows.
+ * after resume must fail with `wow.query.failed` (`502`, `RetryAdvice.NONE`) instead of emitting duplicate rows. A
+ * stream opened after a position counts as resumed from its first answer, and a position no header carries is refused.
  */
 class HttpQueryStreamPositionsTest {
     private val peer = FakePeer()
@@ -50,7 +52,10 @@ class HttpQueryStreamPositionsTest {
         )
     }
 
-    private val boxes get() = client.queries.of(caller).snapshots(BOX)
+    /** What the streams of [boxes] reported of their answers. */
+    private val reported = mutableListOf<ReadFreshness>()
+
+    private val boxes get() = client.queries.of(caller).observing { reported += it }.snapshots(BOX)
 
     private fun snapshotJson(id: String): String = WowJson.mapper.writeValueAsString(
         mapOf(
@@ -189,15 +194,42 @@ class HttpQueryStreamPositionsTest {
     }
 
     @Test
+    fun `a stream opened after a position refuses a first answer whose row has none, emitting and reporting nothing`() {
+        // A proxy dropped Last-Event-ID, and the list from its start would be taken for what comes after the position.
+        val (failure, emitted) = refusedStream(
+            Reply.events(row("b-1", null), row("b-2", null), completeEnd),
+            after = "p-0",
+        )
+        emitted.assert().isEmpty()
+        reported.assert().isEmpty()
+        assertRefused(failure, "the first answer")
+        failure.message.assert().contains("without a position after a resume").doesNotContain("p-0")
+        peer.taken.map { it.headers["Last-Event-ID"] }.assert().containsExactly("p-0")
+    }
+
+    @Test
+    fun `a row at a position no header carries is refused as it is read, and the position is not quoted`() {
+        listOf("\u2603", "\u007F", "secret\u0100value", "secret\u0001value").forEach { unsafe ->
+            reported.clear()
+            val (failure, emitted) = refusedStream(Reply.events(row("b-1", unsafe), resumableEnd))
+            emitted.assert().describedAs(unsafe).isEmpty()
+            reported.assert().describedAs(unsafe).isEmpty()
+            assertRefused(failure, unsafe)
+            failure.message.assert().describedAs(unsafe).contains("with an invalid position").doesNotContain(unsafe)
+            // Refused before the request that would have sent it.
+            peer.taken.assert().describedAs(unsafe).hasSize(1)
+        }
+        // What a header carries is a position as any other: Latin-1, a space and a tab.
+        StreamPositions(null).read("p \t\u00E9~1").assert().isNull()
+    }
+
+    @Test
     fun `a list that has no positions is read whole, and from its start again when nothing of it was read`(): Unit =
         runBlocking {
             val whole = Reply.events(row("b-1", null), row("b-2", null), completeEnd)
-            // An opening position does not make the first answer a resume.
-            listOf(null, "p-0").forEach { after ->
-                peer.reply(whole)
-                boxes.stream(ListQuery(MatchAllFilter), after).toList().map { it.row.ref.id to it.position }.assert()
-                    .containsExactly("b-1" to null, "b-2" to null)
-            }
+            peer.reply(whole)
+            boxes.stream(ListQuery(MatchAllFilter)).toList().map { it.row.ref.id to it.position }.assert()
+                .containsExactly("b-1" to null, "b-2" to null)
             // The first answer ended before a row: the second is the list from its start, and no resume.
             peer.taken.clear()
             peer.reply(Reply.events(resumableEnd), whole)

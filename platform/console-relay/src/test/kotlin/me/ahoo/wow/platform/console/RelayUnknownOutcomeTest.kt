@@ -73,7 +73,7 @@ import kotlin.concurrent.thread
  *   `POST .../query` without an ID falls through to read failure mapping.
  * - Proven-unsent failures (refused connection, unknown host, Reactor Netty closed-before-send `AbortedException`, and
  *   failures while reading a `DELETE` body) are never reported as unknown.
- * - [RelayHttpClients] disables Reactor Netty's method-blind automatic retry, while [HttpRelay] resends `GET`/`HEAD`
+ * - [RelayHttpClients] disables Reactor Netty's automatic retry, so [HttpRelay] alone decides: it resends `GET`/`HEAD`
  *   once on a connection reset within the same deadline and never resends `POST`/`DELETE`.
  */
 class RelayUnknownOutcomeTest {
@@ -303,6 +303,29 @@ class RelayUnknownOutcomeTest {
                 }
             }
         }
+    }
+
+    @Test
+    fun `an abort that says reset is retried for a read alone, and only Reactor Netty's own words say it was unsent`() {
+        val reset = AbortedException("Connection reset by peer")
+        for (failure in listOf(reset, wrapped(reset))) {
+            for (method in listOf(HttpMethod.GET, HttpMethod.HEAD)) {
+                val upstream = Upstream { if (it == 1) Mono.error(failure) else ok() }
+                relayTo(upstream).answer(method).status.assert().describedAs("$method, $failure").isEqualTo(200)
+                upstream.hits.get().assert().describedAs("$method, $failure").isEqualTo(2)
+            }
+        }
+        // It starts as the message of an abort before the send does, and says that a part was sent.
+        val partial = AbortedException("Connection has been closed BEFORE send operation, after partial write")
+        for (failure in listOf(reset, partial).flatMap { listOf(it, wrapped(it)) }) {
+            for (method in listOf(HttpMethod.POST, HttpMethod.DELETE)) {
+                val upstream = failing(failure)
+                assertUnknownCommand(relayTo(upstream).answer(method, requestId = REQUEST_ID), "$method, $failure")
+                assertUnknownWrite(relayTo(upstream).answer(method), "$method, $failure")
+                upstream.hits.get().assert().describedAs("$method, $failure: each is sent once").isEqualTo(2)
+            }
+        }
+        mapped.get().assert().isNull()
     }
 
     @Test

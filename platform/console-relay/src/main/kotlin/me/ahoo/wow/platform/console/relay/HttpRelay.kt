@@ -336,6 +336,9 @@ class HttpRelay(
 
         private val RESET_MESSAGES: List<String> = listOf("Connection reset", "Broken pipe")
 
+        /** The whole message of Reactor Netty's [AbortedException.beforeSend]. */
+        private const val CLOSED_BEFORE_SEND = "Connection has been closed BEFORE send operation"
+
         /**
          * What a request of [method] to [target] may leave behind. The request id among its [forwarded] headers decides
          * before the path does: a command may be named `query`, and its route then ends as a query's.
@@ -361,18 +364,21 @@ class HttpRelay(
                     isClosedBeforeSend(cause)
             }
 
-        /** Whether [cause] is Reactor Netty's [AbortedException.beforeSend], known by its message alone. */
+        /**
+         * Whether [cause] is Reactor Netty's [AbortedException.beforeSend], known by its message alone, the whole of
+         * it: any other may come of a request sent in part.
+         */
         private fun isClosedBeforeSend(cause: Throwable): Boolean =
-            cause is AbortedException && cause.message.orEmpty().contains("BEFORE send")
+            cause is AbortedException && cause.message == CLOSED_BEFORE_SEND
 
-        /** Whether [failure] is a connection the upstream reset or broke. */
+        /** Whether [failure] is a connection the upstream reset or broke, as the socket or Reactor Netty says it. */
         private fun isConnectionReset(failure: Throwable): Boolean =
             generateSequence(failure) { it.cause }.take(MAX_CAUSE_DEPTH).any { cause ->
-                cause is IOException && saysReset(cause)
+                (cause is IOException || cause is AbortedException) && saysReset(cause)
             }
 
         /** The JDK's transport says "Connection reset" alone, which Reactor Netty's own check leaves out. */
-        private fun saysReset(failure: IOException): Boolean =
+        private fun saysReset(failure: Throwable): Boolean =
             RESET_MESSAGES.any { failure.message.orEmpty().contains(it, ignoreCase = true) }
 
         /** Whether [failure] or any cause within [MAX_CAUSE_DEPTH] is a timeout exception. */

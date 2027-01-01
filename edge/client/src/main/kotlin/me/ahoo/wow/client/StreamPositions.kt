@@ -19,7 +19,11 @@ package me.ahoo.wow.client
  *
  * A position names one row, so a row at a position already read is refused, as is one that comes without a position
  * once the stream was resumed, which cannot be told from one read before. Either says that a peer, or a proxy before
- * it, left out `Last-Event-ID` and answered from elsewhere.
+ * it, left out `Last-Event-ID` and answered from elsewhere. With an [opening] the first request sends it already, so
+ * the stream counts as resumed from its first answer on.
+ *
+ * A row at a position no header carries is refused as it is read: the request that resumes after it could not be built,
+ * and would fail quoting the position.
  *
  * What is remembered is bounded: the last [MAX_REMEMBERED] positions and, however long the stream, [opening], the first
  * one read and the one it was last resumed after, which is where an answer that starts over, or that repeats the last
@@ -32,12 +36,13 @@ internal class StreamPositions(private val opening: String?) {
 
     private var first: String? = null
     private var resumedAfter: String? = null
-    private var resumed = false
+    private var resumed: Boolean = opening != null
     private val recent = LinkedHashSet<String>()
 
     /**
      * The stream is asked for again after [last]. With none it starts over, as nothing of it was read, and is no
-     * resume: the rows of a list that has no positions are then taken as they came at first.
+     * resume: the rows of a list that has no positions are then taken as they came at first. Once resumed it stays so:
+     * a row without a position is refused from then on, so [last] is never null again.
      */
     fun resuming() {
         resumedAfter = last
@@ -51,13 +56,12 @@ internal class StreamPositions(private val opening: String?) {
      */
     fun read(position: String?): String? {
         if (position == null) {
-            if (resumed) return "without a position after a resume"
+            if (resumed) return "without a position after a resume$MAY_REPEAT"
             last = null
             return null
         }
-        if (alreadySeen(position)) {
-            return "at a position it had already passed"
-        }
+        if (!isHeaderSafe(position)) return "with an invalid position, which no request can resume after"
+        if (alreadySeen(position)) return "at a position it had already passed$MAY_REPEAT"
         if (first == null) first = position
         if (recent.size >= MAX_REMEMBERED) {
             recent.iterator().run {
@@ -81,5 +85,12 @@ internal class StreamPositions(private val opening: String?) {
     internal companion object {
         /** How many of the last positions are remembered. */
         const val MAX_REMEMBERED: Int = 10_000
+
+        private const val MAY_REPEAT = ", so it may have been read before: the peer, or a proxy before it, may have " +
+            "left out Last-Event-ID"
+
+        /** Whether the JDK's client takes [value] as a header's (RFC 9110): Latin-1, and no control but a tab. */
+        private fun isHeaderSafe(value: String): Boolean =
+            value.all { it == '\t' || it.code in 0x20..0x7E || it.code in 0x80..0xFF }
     }
 }
