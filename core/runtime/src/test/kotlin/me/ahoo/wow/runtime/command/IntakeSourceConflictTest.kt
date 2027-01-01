@@ -92,7 +92,7 @@ class IntakeSourceConflictTest : CommandIntakeFixtures() {
 
             eventually { backends.ledger.parked(INTAKE, held.ref) != null }
             eventually { backends.ledger.parked(INTAKE, unnamed.ref) != null }
-            eventually { free.id in stock.decided }
+            eventually { backends.log.read(free.ref).toList().size == 1 }
             listOf(held to "'$STORED'", unnamed to "with no source commit id stored").forEach { (record, stored) ->
                 val parked = backends.ledger.parked(INTAKE, record.ref)!!
                 parked.reason.assert().contains(SourceCommitConflictException::class.java.name, "'$SENT'", stored)
