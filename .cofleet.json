@@ -1,0 +1,16 @@
+{
+  "schema_version": 1,
+  "gates": {
+    "gradle-test": {
+      "argv": ["./gradlew", "--max-workers=2", "-Dorg.gradle.parallel=false", "test"],
+      "timeout_sec": 2400,
+      "paths": ["api/**", "backends/**", "bom/**", "build-logic/**", "compiler/**", "core/**", "edge/**", "examples/**", "extensions/**", "gradle/**", "host/**", "migration/**", "platform/**", "query/**", "test/**", "*.gradle.kts", "gradle.properties", "gradlew"]
+    },
+    "node-test": {
+      "argv": ["sh", "-c", "pnpm build:typescript && pnpm test"],
+      "merged_argv": ["sh", "-c", "pnpm install --frozen-lockfile --prefer-offline && pnpm build:typescript && pnpm test"],
+      "timeout_sec": 900,
+      "paths": ["typescript/**", "platform/**/console/**", "platform/console-kit/**", "examples/eshop/web/**", "package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml", "tsconfig.base.json", "eslint.config.js"]
+    }
+  }
+}
