@@ -50,6 +50,7 @@ import {
   freshnessOfError,
   type QueryOptions,
   readFreshnessOf,
+  worseningFreshness,
 } from './freshness.js';
 import {
   type Answer,
@@ -74,6 +75,9 @@ import {
   type Positioned,
   type StreamResumeOptions,
 } from './queryStreams.js';
+
+/** Internal hook invoked as soon as a describe response head (200 or 304) arrives. */
+export const ON_DESCRIBE_ANSWER = Symbol('onDescribeAnswer');
 
 /** How a list is streamed: the query's options, and how it resumes. */
 export interface StreamOptions extends QueryOptions {
@@ -240,30 +244,36 @@ export class QueryModelClient<R, FIELDS extends string = string> {
     const resume =
       options.resume === false ? { maxAttempts: 1 } : options.resume;
     const limit = query.limit;
-    const records = await this.recordMarks(options);
-    const open = (
+    const open = async (
       lastEventId: string | undefined,
       received: number,
       signal: AbortSignal | undefined,
     ) => {
+      const asked = signal === undefined ? options : { ...options, signal };
+      // For each response: a dataset may have been described anew since.
+      const records = await this.recordMarks(asked);
       return this.post(
         'list',
         limit === undefined ? query : { ...query, limit: limit - received },
         records,
         records,
-        signal === undefined ? options : { ...options, signal },
+        asked,
         'text/event-stream',
         lastEventId,
       );
     };
     const first = await open(resume?.lastEventId, 0, options.signal);
+    const tellFreshness = worseningFreshness(freshness =>
+      options.onFreshness?.(freshness),
+    );
     const stream = resumableQueryRows<R>(first, open, {
       ...resume,
       ...(options.signal === undefined ? {} : { signal: options.signal }),
       ...(limit === undefined ? {} : { limit }),
+      onAnswer: answer => tellFreshness(answer.response),
     });
     try {
-      options.onFreshness?.(readFreshnessOf(first.response));
+      tellFreshness(first.response);
     } catch (error) {
       await stream.cancel(error).catch(() => undefined);
       throw error;
@@ -292,9 +302,14 @@ export class QueryModelClient<R, FIELDS extends string = string> {
       page(records),
       options,
     );
-    const result = await readQueryJson(answer, 'paged', PAGED_LIST_FIELDS);
+    const told = await readQueryJson<PagedList<unknown>>(
+      answer,
+      'paged',
+      PAGED_LIST_FIELDS,
+    );
     options?.onFreshness?.(readFreshnessOf(answer.response));
-    return result;
+    // A total is exact only where there is one and the answer says so.
+    return { ...told, exact: told.exact === true && told.total !== null };
   }
 
   /** One page of a forward-only cursor over the records that match. */
@@ -346,6 +361,8 @@ export class QueryModelClient<R, FIELDS extends string = string> {
     try {
       answer = await this.post('single', query, records, records, options);
     } catch (error) {
+      // The caller's own reason, which may be another query's "no match".
+      if (options?.signal?.aborted) throw error;
       if (isNoMatch(error)) {
         options?.onFreshness?.(freshnessOfError(error));
         return undefined;
@@ -429,6 +446,9 @@ export class QueryModelClient<R, FIELDS extends string = string> {
       options,
       notModified: true,
     });
+    (options as { [ON_DESCRIBE_ANSWER]?: () => void } | undefined)?.[
+      ON_DESCRIBE_ANSWER
+    ]?.();
     const tag = entityTag(answer.response);
     if (answer.response.status === 304) {
       options?.onFreshness?.(readFreshnessOf(answer.response));

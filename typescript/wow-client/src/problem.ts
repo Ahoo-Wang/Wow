@@ -22,8 +22,9 @@ import {
   serviceCodeOf,
 } from './problemCode.js';
 import { parseProblem, PROBLEM_MEMBERS } from './recordNumbers.js';
+import { readResponseText } from './responseText.js';
 import { isReadableResult } from './resultShape.js';
-import { sanitizeCause } from './sanitizeError.js';
+import { sanitizeCause, sentFailure } from './sanitizeError.js';
 import {
   CommandResultStatus,
   type ErrorInfo,
@@ -422,18 +423,17 @@ const SENT_REQUEST_IDS = new WeakMap<object, string>();
 
 /**
  * Remembers that the request that failed with `error` was sent with
- * `requestId` (internal): {@link requestIdOf} answers it.
+ * `requestId` (internal): {@link requestIdOf} answers it. `false` when it
+ * cannot: `error` carries another request's id already, or is no object.
  *
  * @param error - What the request failed with
  * @param requestId - The `Wow-Request-Id` it was sent with
  */
-export function rememberRequestId(error: unknown, requestId: string): void {
-  if (
-    (typeof error === 'object' && error !== null) ||
-    typeof error === 'function'
-  ) {
-    if (!SENT_REQUEST_IDS.has(error)) SENT_REQUEST_IDS.set(error, requestId);
-  }
+export function rememberRequestId(error: unknown, requestId: string): boolean {
+  if (Object(error) !== error) return false;
+  const failed = error as object;
+  if (!SENT_REQUEST_IDS.has(failed)) SENT_REQUEST_IDS.set(failed, requestId);
+  return SENT_REQUEST_IDS.get(failed) === requestId;
 }
 
 /**
@@ -455,16 +455,13 @@ export function requestIdOf(error: unknown): string | undefined {
 
 /** Whether `value` reads as a problem: an object with a numeric `status`. */
 export function isProblem(value: unknown): value is Problem {
-  if (typeof value !== 'object' || value === null || Array.isArray(value)) {
-    return false;
-  }
-  const candidate = value as Record<string, unknown>;
+  if (!isObjectRecord(value)) return false;
   // Reject non-finite statuses and non-string type/code from foreign proxy bodies (#8438).
   return (
-    typeof candidate.status === 'number' &&
-    Number.isFinite(candidate.status) &&
-    (candidate.type === undefined || typeof candidate.type === 'string') &&
-    (candidate.code === undefined || typeof candidate.code === 'string')
+    typeof value.status === 'number' &&
+    Number.isFinite(value.status) &&
+    (value.type === undefined || typeof value.type === 'string') &&
+    (value.code === undefined || typeof value.code === 'string')
   );
 }
 
@@ -624,37 +621,37 @@ export function problemFromRecord(
  * @param response - A response that is not 2xx
  */
 export async function readProblem(response: Response): Promise<Problem> {
-  let body: unknown;
-  try {
-    body = parseProblem(await response.clone().text());
-  } catch {
-    // Not JSON, or already read: the status is all there is.
-  }
-  const { status, statusText } = response;
-  return isObjectRecord(body)
-    ? problemFromRecord(body, statusText, status)
-    : { type: 'about:blank', title: statusText, status };
-}
-
-interface ExchangeLike {
-  exchange?: { response?: Response };
-  cause?: unknown;
+  return (await responseToWowProblemError(response)).problem;
 }
 
 /**
- * Turns a non-2xx `response` into a {@link WowProblemError}, reading its
- * problem body and `Retry-After` header (internal).
+ * The {@link WowProblemError} of a non-2xx `response`, its body and `Retry-After`
+ * read (internal); rejects with the reason of `signal` when its abort cut the body
+ * off and, with `requireBody`, with any other loss of it: it may have told a commit.
  */
 export async function responseToWowProblemError(
   response: Response,
   cause?: unknown,
+  signal?: AbortSignal,
+  requireBody?: boolean,
 ): Promise<WowProblemError> {
-  const problem = await readProblem(response);
+  const { status, statusText: title, bodyUsed: consumed } = response;
+  let text: string | undefined;
+  let body: unknown;
+  try {
+    text = await readResponseText(response, signal);
+    body = parseProblem(text);
+  } catch (error) {
+    // Not JSON, or already read: the status is all there is.
+    if (text === undefined && signal?.aborted) throw signal.reason;
+    if (text === undefined && requireBody && !consumed)
+      throw sentFailure(error);
+  }
+  const problem = isObjectRecord(body)
+    ? problemFromRecord(body, title, status)
+    : { type: 'about:blank', title, status };
   const retryAfterMs = parseRetryAfter(response.headers.get('Retry-After'));
-  return new WowProblemError(problem, {
-    ...(cause === undefined ? {} : { cause }),
-    ...(retryAfterMs === undefined ? {} : { retryAfterMs }),
-  });
+  return new WowProblemError(problem, { cause, retryAfterMs });
 }
 
 /**
@@ -669,7 +666,10 @@ export async function toWowProblemError(
 ): Promise<WowProblemError | undefined> {
   if (error instanceof WowProblemError) return error;
   if (typeof error !== 'object' || error === null) return undefined;
-  const { exchange, cause } = error as ExchangeLike;
+  const { exchange, cause } = error as {
+    exchange?: { response?: Response };
+    cause?: unknown;
+  };
   if (cause instanceof WowProblemError) return cause;
   const response = exchange?.response;
   if (!response || response.ok) return undefined;

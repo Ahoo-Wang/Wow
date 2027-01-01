@@ -20,6 +20,8 @@
  * @packageDocumentation
  */
 
+import { WowRequestError } from './requestError.js';
+
 /**
  * Properties on a fetcher or transport error that can carry request headers
  * (`Authorization`, `Cookie`, `Proxy-Authorization`, `CoSec-Identity`),
@@ -58,18 +60,64 @@ function statusOf(record: Record<string, unknown>): number | undefined {
   return typeof direct === 'number' ? direct : undefined;
 }
 
+/** Whether `value` carries a response, its own or its exchange's: a request was sent then. */
+function hasResponse(value: unknown): boolean {
+  const record = value as {
+    response?: unknown;
+    exchange?: { response?: unknown };
+  } | null;
+  return (
+    record?.response !== undefined || record?.exchange?.response !== undefined
+  );
+}
+
 /**
  * Returns a redacted copy of `error` that omits fetcher and transport objects
  * (`exchange`, `request`, `response`, `headers`, `attributes`, `fetcher`,
  * `config`) across the `cause` and `errors` chains, preserving `name`,
  * `message`, `stack`, and primitive `status` or `code` for debugging, without
- * mutating `error` in place.
+ * mutating `error` in place. The copy of a {@link WowRequestError} is one too.
  *
  * An error that carries none of those properties anywhere in its chain is
  * returned as-is.
  */
 export function sanitizeCause(error: unknown): unknown {
   return sanitize(error, new WeakSet<object>());
+}
+
+/**
+ * The {@link WowRequestError} a request was refused with before it was sent
+ * (internal), redacted: one an interceptor of the fetcher threw, as the
+ * fetcher passes it on, itself or as its own error's `cause`. None once a
+ * response began, which either of the two may carry, for the request was sent
+ * then; nor for the reason `signal` was aborted with, which says nothing of it.
+ *
+ * @param error - What the fetcher rejected with
+ * @param signal - The signal the request was sent with
+ */
+export function unsentRefusal(
+  error: unknown,
+  signal: AbortSignal | undefined,
+): unknown {
+  const thrown =
+    error instanceof WowRequestError
+      ? error
+      : (error as { cause?: unknown } | null)?.cause;
+  if (hasResponse(error) || hasResponse(thrown)) return undefined;
+  return thrown instanceof WowRequestError && thrown !== signal?.reason
+    ? sanitizeCause(thrown)
+    : undefined;
+}
+
+/**
+ * `error` of a request that may have been sent, redacted (internal): never
+ * itself a {@link WowRequestError}, which says that nothing was.
+ */
+export function sentFailure(error: unknown): unknown {
+  const failure = sanitizeCause(error);
+  return failure instanceof WowRequestError
+    ? Object.assign(new Error(failure.message), { cause: failure })
+    : failure;
 }
 
 function sanitize(value: unknown, active: WeakSet<object>): unknown {
@@ -96,7 +144,10 @@ function sanitize(value: unknown, active: WeakSet<object>): unknown {
         : 'Error';
     const message =
       typeof record.message === 'string' ? record.message : 'Request failed';
-    const redacted = new Error(message);
+    const redacted: Error =
+      value instanceof WowRequestError
+        ? new WowRequestError(message)
+        : new Error(message);
     redacted.name = name;
     if (typeof record.stack === 'string') {
       redacted.stack = record.stack;

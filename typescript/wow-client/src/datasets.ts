@@ -33,7 +33,7 @@ import {
   type WowClientOptions,
   WowHeaders,
 } from './http.js';
-import { QueryModelClient } from './queries.js';
+import { ON_DESCRIBE_ANSWER, QueryModelClient } from './queries.js';
 import { invalidQueryAnswer, readQueryJson } from './queryAnswers.js';
 import type { ShapeField } from './streams.js';
 import type { DatasetEntry, DatasetList } from './wire.js';
@@ -264,57 +264,112 @@ const DATASET_LIST_FIELDS: readonly ShapeField[] = [
 /**
  * A dataset's query client whose rows' exact numbers are its descriptor's:
  * taken from each descriptor it reads, and read first when a read comes
- * before any. A describe that answers "not modified" before any descriptor
- * was read leaves them unknown, and the next read reads it whole. Where
- * nothing serves the descriptor (a gateway that routes only the query), the
- * client reads without marks, as earlier versions did.
+ * before any. A describe that answers "not modified" of a descriptor other than
+ * the one the marks are of leaves them unknown, and the next read reads it
+ * whole. Of describes that overlap, the one asked for last decides, in
+ * whichever order they are answered. Where nothing ever served the descriptor
+ * (a gateway that routes only the query), the client reads without marks, as
+ * earlier versions did.
  */
 class DescribedQueryClient<R, FIELDS extends string> extends QueryModelClient<
   R,
   FIELDS
 > {
-  /** The marks of the last descriptor read; `null` until one is. */
+  /** The marks of the last descriptor read; `null` while they are unknown. */
   private described: TextNumbers | undefined | null = null;
+  /** The version of the descriptor {@link described} is of, when it had one. */
+  private version: string | undefined;
+  /** How many describes were asked for: each one's turn. */
+  private asked = 0;
+  /** The latest turn whose answer {@link described} and {@link version} follow. */
+  private answered = 0;
+  /** Whether a describe was ever answered 200 or 304, one that cannot be read too. */
+  private served = false;
+  /** How many describes are currently in flight. */
+  private inflight = 0;
+  /** Wakeups for readers waiting on an in-flight describe to finish. */
+  private readonly waiters = new Set<() => void>();
 
   override async describe(
     version?: string,
     options?: QueryOptions,
   ): Promise<DescriptorResult> {
     let freshness: ReadFreshness | undefined;
-    const inner =
-      options?.onFreshness === undefined
+    const inner = {
+      ...(options?.onFreshness === undefined
         ? options
         : {
             ...withoutFreshness(options),
             onFreshness: (value: ReadFreshness) => {
               freshness = value;
             },
-          };
+          }),
+      [ON_DESCRIBE_ANSWER]: () => this.foundServed(),
+    } as QueryOptions;
+    const turn = ++this.asked;
+    this.inflight++;
     let result: DescriptorResult;
     try {
       result = await super.describe(version, inner);
+      if (result.notModified) {
+        if (turn > this.answered) {
+          this.answered = turn;
+          // Current is the version the caller holds, not the one read here.
+          if (this.version === undefined || result.version !== this.version) {
+            this.described = null;
+            this.version = undefined;
+          }
+        }
+      } else {
+        // Its fields say which numbers are exact: a descriptor without them
+        // cannot be read, as one without a model cannot.
+        if (!markable(result.descriptor)) {
+          throw invalidQueryAnswer(
+            'describe',
+            'its fields, their paths or their types are missing.',
+          );
+        }
+        if (turn > this.answered) {
+          this.described = textNumbersFromDescriptor(result.descriptor);
+          this.version = result.version;
+          this.answered = turn;
+        }
+      }
     } catch (error) {
-      // Not served before any descriptor was read: read without marks, and
-      // do not ask again. Once one was read, a failed re-read keeps its marks.
-      if (unserved(error) && this.described === null)
+      // The caller's own reason, which may be another request's 404.
+      if (options?.signal?.aborted) throw error;
+      // Not served before any describe was answered: read without marks, and
+      // do not ask again. Once one was, a 304 or one whose head arrived too, a
+      // failed re-read keeps what is known. Its turn is not counted: an earlier
+      // one may still bring marks.
+      if (unserved(error) && !this.served && this.described === null)
         this.described = undefined;
       throw error;
-    }
-    if (!result.notModified) {
-      // Its fields say which numbers are exact: a descriptor without them
-      // cannot be read, as one without a model cannot.
-      if (!markable(result.descriptor)) {
-        throw invalidQueryAnswer(
-          'describe',
-          'its fields, their paths or their types are missing.',
-        );
-      }
-      this.described = textNumbersFromDescriptor(result.descriptor);
+    } finally {
+      this.inflight--;
+      this.wakeWaiters();
     }
     if (freshness !== undefined) {
       options?.onFreshness?.(freshness);
     }
     return result;
+  }
+
+  /** Wakes every reader waiting on an in-flight describe to finish. */
+  private wakeWaiters(): void {
+    for (const wake of this.waiters) wake();
+    this.waiters.clear();
+  }
+
+  /**
+   * Notes that something serves the descriptor: no 404, whether it came before
+   * or comes after, then has the client read without marks.
+   */
+  private foundServed(): void {
+    this.served = true;
+    // With no answer counted, a 404 alone left them so: the next read asks again.
+    if (this.answered === 0 && this.described === undefined)
+      this.described = null;
   }
 
   override readsNumberExactly(path: string): boolean {
@@ -326,14 +381,66 @@ class DescribedQueryClient<R, FIELDS extends string> extends QueryModelClient<
   ): Promise<TextNumbers | undefined> {
     // Each read before the first descriptor reads it, in the read's own
     // scope and cancelled by its own signal, without firing the query's onFreshness.
-    if (this.described === null) {
+    // Again when a later describe answered first and left the marks unknown,
+    // and never before any concurrent describe still in flight has settled.
+    while (
+      this.described === null ||
+      (this.described === undefined && this.answered === 0 && this.inflight > 0)
+    ) {
+      if (this.described === undefined) {
+        await waitWake(this.waiters, options?.signal);
+        continue;
+      }
       try {
-        await this.describe(undefined, withoutFreshness(options));
+        const read = await this.describe(undefined, withoutFreshness(options));
+        if (read.notModified) {
+          throw invalidQueryAnswer(
+            'describe',
+            'received 304 Not Modified without If-None-Match.',
+          );
+        }
       } catch (error) {
-        if (!unserved(error)) throw error;
+        // The caller's own reason, which may be another request's 404.
+        if (options?.signal?.aborted) throw error;
+        // Wait for in-flight describes to settle without starting new ones.
+        while (
+          unserved(error) &&
+          this.described === null &&
+          this.inflight > 0
+        ) {
+          await waitWake(this.waiters, options?.signal);
+        }
+        // Marks a describe left unknown stay so: to read without would round.
+        if (!unserved(error) || this.described === null) throw error;
       }
     }
     return this.described ?? undefined;
+  }
+}
+
+/**
+ * Waits until `waiters` is signalled by any finishing describe, or rejects at
+ * once with `signal`'s reason if it aborts first.
+ */
+async function waitWake(
+  waiters: Set<() => void>,
+  signal: AbortSignal | undefined,
+): Promise<void> {
+  if (signal?.aborted) throw signal.reason;
+  let wake!: () => void;
+  let onAbort: (() => void) | undefined;
+  try {
+    await new Promise<void>((resolve, reject) => {
+      wake = resolve;
+      waiters.add(wake);
+      if (signal !== undefined) {
+        onAbort = () => reject(signal.reason);
+        signal.addEventListener('abort', onAbort, { once: true });
+      }
+    });
+  } finally {
+    waiters.delete(wake);
+    if (onAbort !== undefined) signal?.removeEventListener('abort', onAbort);
   }
 }
 

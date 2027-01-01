@@ -23,9 +23,11 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   CommandClient,
   CommandRejectedError,
+  mayHaveCommitted,
   requestIdOf,
   WaitPlan,
   WowProblemError,
+  WowRequestError,
 } from '../src/index.js';
 import { commandResultOf, problemOf, problemResponse } from '../src/testing.js';
 import {
@@ -75,6 +77,155 @@ const settle = (pending: Promise<unknown>) =>
 const accepted = JSON.stringify(
   commandResultOf(REF, { hop: { stage: 'accepted', context: 'c' } as never }),
 );
+
+describe('a refusal whose body is lost, or says nothing', () => {
+  const X = { command: 'c.a.X', aggregateId: '1' };
+
+  /** Each way to send a command, until its head is answered. */
+  const SENDS: ReadonlyArray<
+    [string, (commands: CommandClient, requestId: string) => Promise<unknown>]
+  > = [
+    ['wait', (commands, requestId) => commands.wait({ ...X, requestId })],
+    ['send', (commands, requestId) => commands.send({ ...X, requestId })],
+    ['stream', (commands, requestId) => commands.stream({ ...X, requestId })],
+  ];
+
+  /** Answers a 422 with `body`: the whole text, or a stream `error` cuts off. */
+  const refuseWith = (body: string | { readonly error: unknown }) =>
+    stubFetch(
+      () =>
+        new Response(
+          typeof body === 'string'
+            ? body
+            : new ReadableStream({
+                start: controller => controller.error(body.error),
+              }),
+          { status: 422, statusText: 'Unprocessable Entity' },
+        ),
+    );
+
+  /** A server whose connection drops in the middle of a 422's body. */
+  const dropping = () =>
+    serve((_, response) => {
+      response.writeHead(422, {
+        'Content-Type': 'application/problem+json',
+        'Content-Length': '200',
+      });
+      response.write('{"type":"urn:wow:error:c.a.refused","status":422,', () =>
+        response.socket?.destroy(),
+      );
+    });
+
+  const sentBy = (
+    fetcher: Fetcher,
+    send: (typeof SENDS)[number][1],
+    requestId: string,
+  ) =>
+    settle(
+      send(
+        new CommandClient({ fetcher }, { manifest: TEST_MANIFEST }),
+        requestId,
+      ),
+    );
+
+  /** That `failure` is the problem of its status alone, of `requestId`. */
+  function expectStatusOnly(failure: unknown, requestId: string) {
+    expect(failure).toBeInstanceOf(WowProblemError);
+    expect((failure as WowProblemError).problem).toEqual({
+      type: 'about:blank',
+      title: 'Unprocessable Entity',
+      status: 422,
+    });
+    expect(mayHaveCommitted(failure)).toBe(false);
+    expect(requestIdOf(failure)).toBe(requestId);
+  }
+
+  it.each(SENDS)(
+    'rejects a %s whose connection is lost in the body of its 422 as an unknown outcome, which may have committed, the loss its cause',
+    async (name, send) => {
+      const { fetcher, received } = await dropping();
+      const failure = await sentBy(fetcher, send, `lost-${name}`);
+      expectUnknownOutcome(failure, `lost-${name}`);
+      expect(received.map(request => request.requestId)).toEqual([
+        `lost-${name}`,
+      ]);
+      expect(mayHaveCommitted(failure)).toBe(true);
+      expect((failure as WowProblemError).cause).toBeInstanceOf(Error);
+      expect((failure as WowProblemError).problem.detail).toContain(
+        'its refusal was lost',
+      );
+    },
+  );
+
+  it.each(SENDS)(
+    'rejects a %s so too when its fetcher answers a 422 rather than reject with it',
+    async (name, send) => {
+      const terminated = new TypeError('terminated');
+      refuseWith({ error: terminated });
+      const lenient = new Fetcher({
+        baseURL: BASE_URL,
+        headers: {},
+        validateStatus: () => true,
+      });
+      const failure = await sentBy(lenient, send, `lenient-${name}`);
+      expectUnknownOutcome(failure, `lenient-${name}`);
+      expect(mayHaveCommitted(failure)).toBe(true);
+      expect((failure as WowProblemError).cause).toBe(terminated);
+    },
+  );
+
+  it.each(SENDS)(
+    'takes no error that cut the body of a %s off for a refusal to send it, and keeps its exchange out of the cause',
+    async (name, send) => {
+      const cut = Object.assign(new WowRequestError('The body was cut off.'), {
+        exchange: { request: { headers: { Authorization: 'Bearer secret' } } },
+      });
+      refuseWith({ error: cut });
+      const failure = await sentBy(testFetcher(), send, `cut-${name}`);
+      expectUnknownOutcome(failure, `cut-${name}`);
+      expect(mayHaveCommitted(failure)).toBe(true);
+      const { cause } = failure as WowProblemError;
+      expect(cause).not.toBeInstanceOf(WowRequestError);
+      expect(cause).toMatchObject({ message: 'The body was cut off.' });
+      expect('exchange' in (cause as object)).toBe(false);
+      expect('exchange' in (cause as { cause: object }).cause).toBe(false);
+    },
+  );
+
+  describe.each([
+    ['is no JSON', '<html>Bad Gateway</html>'],
+    ['is empty', ''],
+  ])('when the whole body %s', (_, body) => {
+    it.each(SENDS)(
+      'rejects a %s with the problem of its status',
+      async (name, send) => {
+        refuseWith(body);
+        const failure = await sentBy(testFetcher(), send, `whole-${name}`);
+        expectStatusOnly(failure, `whole-${name}`);
+      },
+    );
+  });
+
+  it.each(SENDS)(
+    'rejects a %s whose 422 an interceptor read before with the problem of its status',
+    async (name, send) => {
+      refuseWith(JSON.stringify(problemOf(422, 'c.a.refused')));
+      const fetcher = testFetcher();
+      const read: Array<[string, boolean]> = [];
+      fetcher.interceptors.response.use({
+        name: 'body-reader',
+        order: 0,
+        async intercept({ requiredResponse: response }) {
+          const text = await response.text();
+          read.push([text, response.bodyUsed]);
+        },
+      });
+      const failure = await sentBy(fetcher, send, `read-${name}`);
+      expect(read).toEqual([[expect.stringContaining('c.a.refused'), true]]);
+      expectStatusOnly(failure, `read-${name}`);
+    },
+  );
+});
 
 describe('a command bounded by its wait and a grace', () => {
   it(
@@ -310,7 +461,7 @@ describe('an answer lost or unreadable after its head', () => {
     expectUnknownOutcome(failure, received[0]?.requestId);
   });
 
-  it("rejects with the caller's own abort, not as an unknown outcome, the request id still carried", async () => {
+  it("rejects a wait the caller aborts after its head as an unknown outcome, the abort's reason its cause", async () => {
     const { fetcher, received } = await serve((_, response) => {
       response.writeHead(200, { 'Content-Type': 'application/json' });
       response.write('{"format":1,');
@@ -327,11 +478,12 @@ describe('an answer lost or unreadable after its head', () => {
     await vi.waitFor(() => expect(received).toHaveLength(1));
     abort.abort(left);
     const failure = await pending;
-    expect(failure).toBe(left);
-    expect(requestIdOf(failure)).toBe(received[0]?.requestId);
+    expectUnknownOutcome(failure, received[0]?.requestId);
+    expect((failure as WowProblemError).cause).toBe(left);
+    expect(mayHaveCommitted(failure)).toBe(true);
   });
 
-  it("fails a command stream answered with one JSON document with the caller's own abort mid-read, not as an unknown outcome (#7894)", async () => {
+  it('fails a command stream answered with one JSON document that the caller aborts mid-read as an unknown outcome (#7894)', async () => {
     const { fetcher, received } = await serve((_, response) => {
       response.writeHead(200, { 'Content-Type': 'application/json' });
       response.write('{"format":1,');
@@ -348,8 +500,9 @@ describe('an answer lost or unreadable after its head', () => {
     const pending = settle(reader.read());
     abort.abort(left);
     const failure = await pending;
-    expect(failure).toBe(left);
-    expect(requestIdOf(failure)).toBe(received[0]?.requestId);
+    expectUnknownOutcome(failure, received[0]?.requestId);
+    expect((failure as WowProblemError).cause).toBe(left);
+    expect(mayHaveCommitted(failure)).toBe(true);
     await vi.waitFor(() => expect(received[0]?.closed).toBe(true));
   });
 
@@ -367,7 +520,7 @@ describe('an answer lost or unreadable after its head', () => {
     expect((failure as WowProblemError).cause).toBeDefined();
   });
 
-  it("fails a command stream with the caller's own abort mid-read, not as an unknown outcome, and closes its connection", async () => {
+  it('fails a command stream the caller aborts mid-read as an unknown outcome, and closes its connection', async () => {
     const { fetcher, received } = await serve((_, response) => {
       response.writeHead(200, { 'Content-Type': 'text/event-stream' });
       response.write(`id:0\nevent:accepted\ndata:${accepted}\n\n`);
@@ -386,8 +539,9 @@ describe('an answer lost or unreadable after its head', () => {
     const pending = settle(reader.read());
     abort.abort(left);
     const failure = await pending;
-    expect(failure).toBe(left);
-    expect(requestIdOf(failure)).toBe(received[0]?.requestId);
+    expectUnknownOutcome(failure, received[0]?.requestId);
+    expect((failure as WowProblemError).cause).toBe(left);
+    expect(mayHaveCommitted(failure)).toBe(true);
     await vi.waitFor(() => expect(received[0]?.closed).toBe(true));
   });
 });
@@ -462,7 +616,7 @@ describe('pre-head transport, timeout and abort outcomes (#8437)', () => {
     }
   });
 
-  it("propagates the caller's own abort before the response head without turning it into wow.command.unknown", async () => {
+  it("maps the caller's own abort of a sent command before the response head to wow.command.unknown, the abort's reason its cause", async () => {
     const { requests } = stubFetch(hangUntilAborted);
     const controller = new AbortController();
     const reason = new DOMException('User navigated away', 'AbortError');
@@ -480,9 +634,9 @@ describe('pre-head transport, timeout and abort outcomes (#8437)', () => {
     await vi.waitFor(() => expect(requests).toHaveLength(1));
     controller.abort(reason);
     const failure = await pending;
-    expect(failure).toBe(reason);
-    expect(failure).not.toBeInstanceOf(WowProblemError);
-    expect(requestIdOf(failure)).toBe('req-caller-abort');
+    expectUnknownOutcome(failure, 'req-caller-abort');
+    expect((failure as WowProblemError).cause).toBe(reason);
+    expect(mayHaveCommitted(failure)).toBe(true);
   });
 
   it('propagates ProblemError and CommandRejectedError responses with sanitized causes', async () => {

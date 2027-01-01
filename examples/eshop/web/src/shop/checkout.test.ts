@@ -14,7 +14,9 @@
 import {
   CommandResultStatus,
   formatWaitPlan,
+  FrameworkErrorCodes,
   FunctionKind,
+  requestIdOf,
   Stage,
   WaitPlan,
   WowProblemError,
@@ -279,7 +281,7 @@ describe("the checkout", () => {
     ["no results", false],
     ["only an accepted result", true],
   ])(
-    "releases pending count on a cleanly ended unsettled stream (%s) so a settled retry closes the slot",
+    "releases pending count on an ended unsettled stream (%s) so a settled retry closes the slot",
     async (_label, withAccepted) => {
       let attempt = 0;
       const { transport, received } = fakeServices([
@@ -309,7 +311,21 @@ describe("the checkout", () => {
       const requests = new SameRequests();
       const basket = { items: [], checkouts: 0 };
 
-      await checkoutOnce(clients, requests, basket, () => {});
+      if (withAccepted) {
+        await checkoutOnce(clients, requests, basket, () => {});
+      } else {
+        const error = await checkoutOnce(
+          clients,
+          requests,
+          basket,
+          () => {},
+        ).catch((caught: unknown) => caught);
+        expect(error).toBeInstanceOf(WowProblemError);
+        expect(error).toMatchObject({
+          code: FrameworkErrorCodes.COMMAND_UNKNOWN,
+        });
+        expect(requestIdOf(error)).toBe(received[0].headers["wow-request-id"]);
+      }
       expect(requests.isOpen(CHECKOUT_SLOT)).toBe(true);
 
       const retried = await checkoutOnce(clients, requests, basket, () => {});

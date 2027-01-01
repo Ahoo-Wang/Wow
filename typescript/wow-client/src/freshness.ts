@@ -49,12 +49,16 @@ export function parseReadFreshness(
  * Options for a query method on {@link QueryModelClient}: every request option
  * plus an optional {@link onFreshness} observer called once per successful
  * answer (including `single()` 404 no-match and `describe()` 304) with the
- * parsed `Wow-Freshness` header.
+ * parsed `Wow-Freshness` header, and by a stream again when it resumes from an
+ * answer less fresh than any before it.
  */
 export interface QueryOptions extends RequestOptions {
   /**
    * Called once per successful query answer with the parsed `Wow-Freshness`
    * header (`'unknown'` when absent), before the value or stream is returned.
+   * A stream that resumes calls it again only for an answer worse than the
+   * worst it told so far (`'current' < 'unknown' < 'rebuilding' < 'behind'`),
+   * before that answer's records; what it throws then errors the stream.
    */
   readonly onFreshness?: (freshness: ReadFreshness) => void;
 }
@@ -64,6 +68,32 @@ const errorFreshness = new WeakMap<object, ReadFreshness>();
 /** Parses `Wow-Freshness` from a Fetch `Response` (internal). */
 export function readFreshnessOf(response: Response): ReadFreshness {
   return parseReadFreshness(response.headers.get(WowHeaders.FRESHNESS));
+}
+
+/** Each freshness by how bad it is, in the order the view engine reports the worst in. */
+const FRESHNESS_RANK: Readonly<Record<ReadFreshness, number>> = {
+  current: 0,
+  unknown: 1,
+  rebuilding: 2,
+  behind: 3,
+};
+
+/**
+ * Tells the freshness of the responses one stream is read from, in turn
+ * (internal): the first one's, then each that is worse than all before it.
+ * Records already read are as old as the worst answer said, so one that is
+ * fresher again changes nothing.
+ */
+export function worseningFreshness(
+  tell: (freshness: ReadFreshness) => void,
+): (response: Response) => void {
+  let worst = -1;
+  return response => {
+    const freshness = readFreshnessOf(response);
+    if (FRESHNESS_RANK[freshness] <= worst) return;
+    worst = FRESHNESS_RANK[freshness];
+    tell(freshness);
+  };
 }
 
 /** Records a failing response's `Wow-Freshness` on its thrown error (internal). */

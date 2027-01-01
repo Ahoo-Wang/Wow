@@ -24,6 +24,7 @@ import {
   WowProblemError,
 } from './problem.js';
 import { PROBLEM_NUMBERS } from './recordNumbers.js';
+import { WowRequestError } from './requestError.js';
 import { StreamEvents, type StreamEndReason } from './streamEvents.js';
 import {
   describeObjectShape,
@@ -48,7 +49,9 @@ export interface Positioned<T> {
   /**
    * The record's position, its event's `id`: an opaque cursor token to
    * resume after it ({@link StreamResumeOptions.lastEventId}). Absent from a
-   * list whose sort cannot order a cursor, which cannot be resumed.
+   * list whose sort cannot order a cursor, which cannot be resumed, and from a
+   * record whose own event gave none: the stream cannot be resumed after it,
+   * only after a later record that has one.
    */
   readonly position?: string;
 }
@@ -86,6 +89,8 @@ export interface StreamResumeOptions {
 const MAX_BACKOFF_SHIFT = 10;
 const BAD_GATEWAY = 502;
 const MAX_MEDIA_TYPE = 64;
+/** How many of the last positions read a stream remembers, with a `limit` or without. */
+const MAX_SEEN_POSITIONS = 10_000;
 
 /**
  * Milliseconds to wait before the next retry after `failures` failed attempts
@@ -225,17 +230,24 @@ function problemOf(data: unknown): WowProblemError {
  * position. With a `limit`, the stream is complete at the record that
  * reaches it, whatever follows: an end event, a cut-off, a lost connection
  * or more records, as the Kotlin client's is (`Streamed.read`, #7500); a
- * stream cut off before it is resumed as any other. An `error` event that is not
- * retryable, a failure `reopen` cannot get past, and an abort of `signal`
- * error the stream. The signal `reopen` is given aborts once `signal` does or
+ * stream cut off before it is resumed as any other. A stream cut off after a
+ * record that has no position is not: asked for after an earlier one, it would
+ * send that record again. A record at a position read before, which a stream
+ * that starts over sends, one without a position once the stream was asked for
+ * after one, at first or again, which cannot be told from one read before, an
+ * `error` event that is not retryable, a failure `reopen` cannot get past, and
+ * an abort of `signal` error the stream. The positions it recognises are the
+ * first, those it was asked for after, and the last {@link MAX_SEEN_POSITIONS}.
+ * The signal `reopen` is given aborts once `signal` does or
  * the stream's reader cancels it: a cancel during a wait to resume, or while
  * the stream is asked for again, sends nothing more and leaves no response
  * open.
  *
  * @param answer - The first response
  * @param reopen - Asks for the stream again after a position
- * @param options - How the stream resumes, what cancels it, and the most
- *   records it reads (the query's `limit`)
+ * @param options - How the stream resumes, what cancels it, the most records
+ *   it reads (the query's `limit`), and what is told each response it resumes
+ *   from, before its records (`onAnswer`); what that throws errors the stream
  */
 export function resumableQueryRows<T>(
   answer: Answer,
@@ -247,6 +259,7 @@ export function resumableQueryRows<T>(
   options: StreamResumeOptions & {
     readonly signal?: AbortSignal;
     readonly limit?: number;
+    readonly onAnswer?: (answer: Answer) => void;
   } = {},
 ): ReadableStream<Positioned<T>> {
   const {
@@ -297,7 +310,13 @@ export function resumableQueryRows<T>(
    */
   const release = (from: typeof reader, reason?: unknown) =>
     from.cancel(reason).catch(() => undefined);
+  // The position to resume after: none once a record without one was read.
   let lastEventId = options.lastEventId;
+  // The positions read, the last always among them, and two it may have dropped.
+  const seen = new Set<string>();
+  let firstPosition: string | undefined;
+  // Set from the start when the caller resumes after one; an empty one is none.
+  let resumedAfter: string | undefined = options.lastEventId || undefined;
   let received = 0;
   let failures = 0;
   // Aborted once the reader cancels: a read in flight then ends, and must not
@@ -324,18 +343,21 @@ export function resumableQueryRows<T>(
       );
       if (wait === undefined) throw cause;
       if (wait > 0) await sleep(wait, halted);
+      if (lastEventId) resumedAfter = lastEventId;
+      let next: Answer;
       try {
-        const next = await reopen(lastEventId, received, halted);
+        next = await reopen(lastEventId, received, halted);
         if (halted.aborted) {
           // Answered as it was cancelled: nothing reads this response.
           await next.response.body?.cancel(halted.reason);
           throw halted.reason;
         }
         reader = events(next);
-        return;
       } catch (error) {
         if (
           halted.aborted ||
+          // Refused before it was sent, as it would be again.
+          error instanceof WowRequestError ||
           (error instanceof WowProblemError &&
             (error.retry === 'none' || fromGateway(error.problem)))
         ) {
@@ -353,7 +375,11 @@ export function resumableQueryRows<T>(
             error,
           );
         }
+        continue;
       }
+      // Out of the retry above: what its reader throws is no lost connection.
+      options.onAnswer?.(next);
+      return;
     }
   }
 
@@ -391,7 +417,21 @@ export function resumableQueryRows<T>(
             if (shapeIssue !== undefined) {
               throw invalidRow(shapeIssue);
             }
-            if (id) lastEventId = id;
+            if (id) {
+              if (
+                seen.has(id) ||
+                [options.lastEventId, firstPosition, resumedAfter].includes(id)
+              ) {
+                throw invalidRow('its position was read before.');
+              }
+              if (seen.size >= MAX_SEEN_POSITIONS)
+                seen.delete(seen.values().next().value!);
+              seen.add(id);
+              firstPosition ??= id;
+            } else if (resumedAfter !== undefined) {
+              throw invalidRow('a resumed stream row is missing its position.');
+            }
+            lastEventId = id || undefined;
             received++;
             failures = 0;
             controller.enqueue(
@@ -436,7 +476,7 @@ export function resumableQueryRows<T>(
         );
       }
       if (cancelling.signal.aborted) return;
-      // Only a stream read from the start, or whose records have positions, can be asked for again.
+      // Only a stream no record of which was read, or whose last one has a position, can be asked for again.
       if (signal?.aborted) throw signal.reason;
       if (lastEventId === undefined && received > 0) throw stop;
       // This response ends here: release it before asking for another.

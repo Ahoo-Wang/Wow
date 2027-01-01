@@ -301,6 +301,8 @@ async function findState<S, A>(
   try {
     return await getState<S, A>(route, id, options);
   } catch (error) {
+    // The caller's own reason, which may be another read's 404.
+    if (options.signal?.aborted) throw error;
     if (
       error instanceof WowProblemError &&
       error.status === 404 &&

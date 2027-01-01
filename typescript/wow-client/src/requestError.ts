@@ -14,8 +14,10 @@
 /**
  * A request refused by the client before anything was sent — a missing
  * aggregate id or path variable, an illegal scope id or header, or a body
- * JSON cannot write. Extends `TypeError` so callers catching `TypeError` keep
- * working, while carrying its own `name` (`'WowRequestError'`) so callers such
+ * JSON cannot write — or by a request interceptor of its fetcher, which throws
+ * one only while nothing was sent: it reaches the caller as itself, and a
+ * command it stopped is not reported as one that may have committed.
+ * Extends `TypeError` so callers catching `TypeError` keep working, while carrying its own `name` (`'WowRequestError'`) so callers such
  * as the view engine can tell it apart from fetch's own network `TypeError`
  * without importing `wow-client` (#10573).
  */

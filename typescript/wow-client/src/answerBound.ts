@@ -25,6 +25,7 @@ import {
   rememberRequestId,
   WowProblemError,
 } from './problem.js';
+import { sanitizeCause } from './sanitizeError.js';
 import type { RefusedResult } from './wire.js';
 
 /**
@@ -107,10 +108,28 @@ export class AnswerBound {
     return this.caller?.aborted === true;
   }
 
+  /** What the caller aborted its request with; `undefined` while it has not. */
+  get reason(): unknown {
+    return this.caller?.reason;
+  }
+
   /** Ends the bound: the answer is whole, or the request has failed. */
   clear(): void {
     clearTimeout(this.timer);
   }
+}
+
+/**
+ * The error of a command whose bound of `ms` passed while the service's
+ * Manifest was read (internal): it was not sent.
+ */
+export function manifestBoundError(ms: number, cause: unknown): Error {
+  return Object.assign(
+    new Error(
+      `The service's Manifest (GET /wow/manifest) could not be read within ${ms} ms.`,
+    ),
+    { cause: sanitizeCause(cause) },
+  );
 }
 
 /**
@@ -143,4 +162,33 @@ export function unknownOutcome(
   );
   rememberRequestId(error, requestId);
   return error;
+}
+
+/**
+ * The error of a command that was sent and whose answer failed with `error`
+ * (internal): its outcome is unknown ({@link unknownOutcome}), whether the
+ * caller aborted it, the abort's reason then its cause, its bound passed or
+ * the answer was lost.
+ *
+ * @param bound - The bound the command's answer is held to
+ * @param requestId - The `Wow-Request-Id` the command was sent with
+ * @param error - What sending it, or reading its answer, failed with
+ * @param late - The detail when the bound passed
+ * @param lost - The detail when the answer was lost
+ */
+export function unanswered(
+  bound: AnswerBound,
+  requestId: string,
+  error: unknown,
+  late: string,
+  lost: string,
+): WowProblemError {
+  if (bound.abandoned) {
+    return unknownOutcome(
+      'The command was aborted by its caller after it was sent and before its whole answer was read: whether it committed is unknown.',
+      requestId,
+      bound.reason === undefined ? error : bound.reason,
+    );
+  }
+  return unknownOutcome(bound.passed ? late : lost, requestId, error);
 }

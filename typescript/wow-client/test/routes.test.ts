@@ -11,9 +11,20 @@
  * limitations under the License.
  */
 
+import type { Fetcher } from '@ahoo-wang/fetcher';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { requestIdOf, WowHeaders, WowProblemError } from '../src/index.js';
-import { previewRouteRequest, ServiceRoutes } from '../src/routes.js';
+import {
+  requestIdOf,
+  WowHeaders,
+  WowProblemError,
+  WowRequestError,
+} from '../src/index.js';
+import {
+  previewRouteRequest,
+  type ServiceRouteCall,
+  type ServiceRouteOptions,
+  ServiceRoutes,
+} from '../src/routes.js';
 import {
   BASE_URL,
   jsonResponse,
@@ -132,6 +143,173 @@ describe('ServiceRoutes', () => {
     expect((refused as WowProblemError).code).toBe('shop.summary.closed');
   });
 
+  describe('a refusal whose body is lost, or says nothing', () => {
+    const SUMMARY = { path: { day: 'mon' } };
+    /** The routes that write, by method. */
+    const WRITES = [
+      ['POST', 'addNote'],
+      ['DELETE', 'dropNotes'],
+    ] as const;
+
+    const failureOf = (
+      fetcher: Fetcher,
+      name: string,
+      options: ServiceRouteOptions,
+      call: ServiceRouteCall = {},
+    ) =>
+      new ServiceRoutes({ fetcher }, { manifest: MANIFEST })
+        .call('shop', name, call, options)
+        .then(
+          () => 'resolved',
+          (error: unknown) => error,
+        );
+
+    /** Answers a 422 with `body`. */
+    const refuseWith = (body: BodyInit) =>
+      stubFetch(
+        () =>
+          new Response(body, {
+            status: 422,
+            statusText: 'Unprocessable Entity',
+          }),
+      );
+
+    /** A server whose connection drops in the middle of a 422's body. */
+    const dropping = () =>
+      serve((_, response) => {
+        response.writeHead(422, {
+          'Content-Type': 'application/problem+json',
+          'Content-Length': '200',
+        });
+        response.write(
+          '{"type":"urn:wow:error:shop.note.refused","status":422,',
+          () => response.socket?.destroy(),
+        );
+      });
+
+    /** That `failure` is the problem of its status alone, of `requestId`. */
+    function expectStatusOnly(failure: unknown, requestId: string) {
+      expect(failure).toBeInstanceOf(WowProblemError);
+      expect((failure as WowProblemError).problem).toEqual({
+        type: 'about:blank',
+        title: 'Unprocessable Entity',
+        status: 422,
+      });
+      expect(requestIdOf(failure)).toBe(requestId);
+    }
+
+    it.each(WRITES)(
+      'rejects a %s whose connection is lost in the body of its 422 with the loss, not with a refusal',
+      async (method, name) => {
+        const { fetcher, received } = await dropping();
+        const failure = await failureOf(fetcher, name, { requestId: 'lost' });
+        expect(received.map(request => request.method)).toEqual([method]);
+        expect(failure).toBeInstanceOf(Error);
+        expect(failure).not.toBeInstanceOf(WowProblemError);
+        expect(failure).not.toBeInstanceOf(WowRequestError);
+        expect(requestIdOf(failure)).toBe('lost');
+      },
+    );
+
+    it('redacts the loss, takes none for a refusal to send, and tells a GET by its status all the same', async () => {
+      const cut = Object.assign(new WowRequestError('The body was cut off.'), {
+        exchange: { request: { headers: { Authorization: 'Bearer secret' } } },
+      });
+      const cutOff = () =>
+        new ReadableStream({ start: controller => controller.error(cut) });
+      refuseWith(cutOff());
+      const failure = await failureOf(testFetcher(), 'addNote', {
+        requestId: 'cut',
+      });
+      expect(failure).toBeInstanceOf(Error);
+      expect(failure).not.toBe(cut);
+      expect(failure).not.toBeInstanceOf(WowProblemError);
+      expect(failure).not.toBeInstanceOf(WowRequestError);
+      expect(failure).toMatchObject({ message: 'The body was cut off.' });
+      expect('exchange' in (failure as object)).toBe(false);
+      expect('exchange' in (failure as { cause: object }).cause).toBe(false);
+      expect(requestIdOf(failure)).toBe('cut');
+
+      refuseWith(cutOff());
+      const read = await failureOf(
+        testFetcher(),
+        'summary',
+        { requestId: 'cut-read' },
+        SUMMARY,
+      );
+      expectStatusOnly(read, 'cut-read');
+    });
+
+    it("rejects a POST aborted in the body of its 422 with an abort of the call's own", async () => {
+      // A body that never ends.
+      refuseWith(new ReadableStream());
+      const fetcher = testFetcher();
+      const headed = new Promise<void>(resolve =>
+        fetcher.interceptors.response.use({
+          name: 'head-watcher',
+          order: 0,
+          intercept: () => resolve(),
+        }),
+      );
+      const abort = new AbortController();
+      const pending = failureOf(fetcher, 'addNote', {
+        requestId: 'left',
+        signal: abort.signal,
+      });
+      await headed;
+      const left = new Error('The caller left.');
+      abort.abort(left);
+      const failure = await pending;
+      expect(failure).not.toBe(left);
+      expect(failure).toMatchObject({ name: 'AbortError', cause: left });
+      expect(requestIdOf(failure)).toBe('left');
+    });
+
+    it('still rejects a GET whose connection is lost in the body of its 422 with the problem of its status', async () => {
+      const { fetcher } = await dropping();
+      const failure = await failureOf(
+        fetcher,
+        'summary',
+        { requestId: 'read' },
+        SUMMARY,
+      );
+      expectStatusOnly(failure, 'read');
+    });
+
+    it.each([
+      ['is no JSON', '<html>Bad Gateway</html>'],
+      ['is empty', ''],
+    ])(
+      'rejects a POST with the problem of its status when the whole body %s',
+      async (_, body) => {
+        refuseWith(body);
+        const failure = await failureOf(testFetcher(), 'addNote', {
+          requestId: 'whole',
+        });
+        expectStatusOnly(failure, 'whole');
+      },
+    );
+
+    it('rejects a POST whose 422 an interceptor read before with the problem of its status', async () => {
+      refuseWith('{"status":422,"code":"shop.closed"}');
+      const fetcher = testFetcher();
+      const read: Array<[string, boolean]> = [];
+      fetcher.interceptors.response.use({
+        name: 'body-reader',
+        order: 0,
+        async intercept({ requiredResponse: response }) {
+          const text = await response.text();
+          read.push([text, response.bodyUsed]);
+        },
+      });
+      const failure = await failureOf(fetcher, 'addNote', {
+        requestId: 'read-before',
+      });
+      expect(read).toEqual([[expect.stringContaining('shop.closed'), true]]);
+      expectStatusOnly(failure, 'read-before');
+    });
+  });
+
   it('refuses a route the Manifest does not list, or a missing path variable, before sending', async () => {
     const { requests } = stubFetch();
     const routes = new ServiceRoutes(client(), { manifest: MANIFEST });
@@ -184,13 +362,18 @@ describe('ServiceRoutes', () => {
       'shop',
       'summary',
       { path: { day: '1' } },
-      { signal: cancellation.signal },
+      { requestId: 'cancelled', signal: cancellation.signal },
     );
     const continuing = routes.call('shop', 'summary', { path: { day: '2' } });
     await vi.waitFor(() => expect(requests).toHaveLength(1));
     const reason = new DOMException('Left the page', 'AbortError');
     cancellation.abort(reason);
-    await expect(abandoned).rejects.toBe(reason);
+    const failure = await abandoned.catch((error: unknown) => error);
+    expect(failure).not.toBe(reason);
+    expect(failure).not.toBeInstanceOf(WowProblemError);
+    expect(failure).toMatchObject({ name: 'AbortError' });
+    expect((failure as { cause?: unknown }).cause).toBe(reason);
+    expect(requestIdOf(failure)).toBe('cancelled');
     answer(jsonResponse(MANIFEST));
     await expect(continuing).resolves.toEqual({ total: 3 });
     expect(requests.map(request => request.url)).toEqual([
