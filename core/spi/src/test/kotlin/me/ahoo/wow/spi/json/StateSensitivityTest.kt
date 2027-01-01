@@ -24,7 +24,10 @@ import me.ahoo.wow.api.query.annotation.Mask
 import me.ahoo.wow.api.query.annotation.Sensitive
 import me.ahoo.wow.api.query.annotation.SensitivityLevel
 import org.junit.jupiter.api.Test
+import tools.jackson.databind.JavaType
 import tools.jackson.databind.cfg.MapperConfig
+import tools.jackson.databind.introspect.Annotated
+import tools.jackson.databind.introspect.AnnotatedClass
 import tools.jackson.databind.introspect.AnnotatedMember
 import tools.jackson.databind.introspect.JacksonAnnotationIntrospector
 import java.util.Optional
@@ -436,5 +439,35 @@ class StateSensitivityTest {
     fun `a Java class written as its superclass has the sensitive field its getter reads, not the one that hides it`() {
         text<JavaSensitiveStates.MidUrlBase>().assert().isEqualTo("0: 4:.URL>1\n21:confidential keep 0 0")
         text<JavaSensitiveStates.SubShadowingUrl>().assert().isEqualTo(text<JavaSensitiveStates.MidUrlBase>())
+    }
+
+    @Test
+    fun `a computed Java getter, an inherited JsonValue getter and conflicting fields resolve safely`() {
+        text<JavaSensitiveStates.ComputedFlag>().assert().isEqualTo("0: 9:.computed>1\n21:confidential keep 0 0")
+        text<JavaSensitiveStates.SubFlagByValue>().assert()
+            .isEqualTo("0: 5:.flag>1\n21:confidential keep 0 0")
+        text<JavaSensitiveStates.ConflictingFields>().assert()
+            .isEqualTo("0: 4:.dup>1\n21:confidential keep 0 0")
+    }
+
+    @Test
+    fun `a failing serialization type refinement falls back to the declared type for a Java JsonValue getter`() {
+        val customMapper = WowJson.builder()
+            .annotationIntrospector(
+                object : JacksonAnnotationIntrospector() {
+                    override fun refineSerializationType(
+                        config: MapperConfig<*>,
+                        a: Annotated,
+                        baseType: JavaType,
+                    ): JavaType {
+                        val isTarget = a is AnnotatedClass && baseType.rawClass == JavaSensitiveStates.FlagValue::class.java
+                        require(!isTarget) { "simulated refinement failure" }
+                        return super.refineSerializationType(config, a, baseType)
+                    }
+                },
+            )
+            .build()
+        StateSensitivity.textOf(StatePlaces(customMapper).of(JavaSensitiveStates.FlagByValue::class.java)).assert()
+            .isEqualTo("0: 5:.flag>1\n21:confidential keep 0 0")
     }
 }

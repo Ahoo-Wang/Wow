@@ -250,19 +250,19 @@ public final class JavaSensitiveStates {
         @Sensitive(level = SensitivityLevel.CONFIDENTIAL)
         private boolean active;
 
-        @JsonValue
-        public boolean isActive() {
-            return active;
-        }
-
-        @JsonProperty("dup")
+        @JsonProperty("aDup")
         public boolean firstDup() {
             return false;
         }
 
-        @JsonProperty("dup")
+        @JsonProperty("aDup")
         public boolean secondDup() {
             return false;
+        }
+
+        @JsonValue
+        public boolean isActive() {
+            return active;
         }
     }
 
@@ -565,5 +565,41 @@ public final class JavaSensitiveStates {
     @JsonSerialize(as = MidUrlBase.class)
     public static class SubShadowingUrl extends MidUrlBase {
         private String URL;
+    }
+
+    /** A computed {@code is} getter with no backing field on its class. */
+    public static class ComputedFlag {
+        @Sensitive(level = SensitivityLevel.CONFIDENTIAL)
+        public boolean isComputed() {
+            return true;
+        }
+    }
+
+    /** Subclass inheriting its superclass's {@link JsonValue} {@code is} getter. */
+    public static class SubFlagValue extends FlagValue {
+    }
+
+    /** Holds a {@link SubFlagValue}. */
+    public static class SubFlagByValue {
+        private SubFlagValue flag;
+
+        public SubFlagValue getFlag() {
+            return flag;
+        }
+    }
+
+    /** Two fields joined to one property beside its getter, so Jackson refuses to pick one field. */
+    public static class ConflictingFields {
+        @JsonProperty("dup")
+        private boolean first;
+
+        @JsonProperty("dup")
+        private boolean second;
+
+        @JsonProperty("dup")
+        @Sensitive(level = SensitivityLevel.CONFIDENTIAL)
+        public boolean isActive() {
+            return first || second;
+        }
     }
 }
