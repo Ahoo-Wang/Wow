@@ -170,9 +170,7 @@ export class ServiceRoutes {
       });
       try {
         if (options.signal?.aborted) {
-          answer.response.body
-            ?.cancel(options.signal.reason)
-            .catch(() => undefined);
+          dropBody(answer.response, options.signal.reason);
           throw options.signal.reason;
         }
         const value =
@@ -191,6 +189,11 @@ export class ServiceRoutes {
   }
 }
 
+/** Cancels an unread response body, ignoring any cancellation error. */
+function dropBody(response: Response, reason?: unknown): void {
+  response.body?.cancel(reason).catch(() => undefined);
+}
+
 /**
  * The JSON body of `answer`, or a rejection once `signal` aborts before the
  * whole body came: a fetcher may leave the body open then, and what comes of
@@ -203,7 +206,7 @@ async function readBody<T>(
   if (signal === undefined) return answer.json<T>();
   const text = await readResponseText(answer.response, signal);
   // A copy was read: the body itself is let go, not kept unread.
-  answer.response.body?.cancel().catch(() => undefined);
+  dropBody(answer.response);
   return answer.read(text) as T;
 }
 

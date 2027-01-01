@@ -604,6 +604,24 @@ describe('ServiceRoutes', () => {
         },
       ],
       [
+        'an open 200 whose body cancel rejects',
+        () =>
+          new Response(
+            new ReadableStream<Uint8Array>({
+              start(controller) {
+                controller.enqueue(new TextEncoder().encode('{'));
+              },
+              cancel() {
+                return Promise.reject(new Error('cancel failed'));
+              },
+            }),
+            {
+              status: 200,
+              headers: headersOf('behind', 'application/json'),
+            },
+          ),
+      ],
+      [
         'a 204',
         () =>
           new Response(null, {

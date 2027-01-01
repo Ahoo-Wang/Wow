@@ -203,7 +203,7 @@ object Refusals {
 - `operationId` 为 `<context>.<name>`（如 `eshop-catalog.listing`），上下文作为 tag，路由名作为 summary，KDoc 作为 description。
 - 参数涵盖路径变量、查询参数以及路由读取的请求头（`Wow-Scope`、`Wow-Request-Id` 与 `Wow-Space` / `CoSec-Space-Id`），带请求体的路由包含必填 `requestBody`。
 - 响应包含 `200`（带 schema）、`204`（`responseOptional` 路由在 `200` 旁列出，`Unit` 路由仅列出 `204`）、框架状态码（`400` 含 `wow.route.malformed`/`wow.request.malformed`、`401`、`403`、`406`，带请求体路由另含 `413`/`415`）以及 `errors` 中各错误码对应的状态码（仅列出该路由自身错误码，未声明状态默认 `422`）。`x-wow-route.errors` 同样记录路由错误码。
-- 每条路由的 `200` 与 `204` 都把 `Wow-Freshness` 列为可选响应头，因为文档无从得知哪些路由会[报告它](#report-freshness)；拒绝响应不列出。在查询与数据集响应上，该响应头是必有的。
+- 每条路由的 `200` 与 `204` 都把 `Wow-Freshness` 列为可选响应头，因为文档无从得知哪些路由会[报告它](#report-freshness)；拒绝响应不列出。在查询应答及其描述符上（不含 `GET /wow/dataset`），该响应头是必有的。
 
 ## 生成的 TypeScript 客户端 {#the-generated-typescript-client}
 

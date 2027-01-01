@@ -203,7 +203,7 @@ Compatibility checks compare routes by name against the baseline ([Compatibility
 - `operationId` is `<context>.<name>` (`eshop-catalog.listing`), tagged by context, with name as summary and KDoc as description.
 - Parameters include path/query params plus headers (`Wow-Scope`, `Wow-Request-Id`, and `Wow-Space` / `CoSec-Space-Id`), and a required `requestBody` when applicable.
 - Responses include `200` (with schema), `204` (alongside `200` for `responseOptional`, or alone for `Unit`), framework statuses (`400` with `wow.route.malformed` / `wow.request.malformed`, `401`, `403`, `406`, plus `413`/`415` for body routes), and each status in `errors` scoped solely to that route's codes (`422` default). `x-wow-route.errors` also lists the route's codes.
-- Every route's `200` and `204` list `Wow-Freshness` as an optional header, since the document cannot tell which routes [report it](#report-freshness); its refusals list none. On query and dataset responses the header is required.
+- Every route's `200` and `204` list `Wow-Freshness` as an optional header, since the document cannot tell which routes [report it](#report-freshness); its refusals list none. On query answers and their descriptors (`GET /wow/dataset` excluded) the header is required.
 
 ## The generated TypeScript client
 
