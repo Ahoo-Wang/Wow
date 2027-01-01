@@ -61,7 +61,7 @@ internal data class Wanted(
 @InternalWowApi
 class PublicationApplier internal constructor(private val datasets: QueryDatasets, private val files: FileDatasets) {
     /** An applier that leaves every dataset [datasets] has now, a dataset file's, in place of a publication's. */
-    constructor(datasets: QueryDatasets) : this(datasets, FileDatasets(datasets.all, DatasetPrecedence.FILE_FIRST))
+    constructor(datasets: QueryDatasets) : this(datasets, FileDatasets(datasets, DatasetPrecedence.FILE_FIRST))
 
     /** What is the catalog's, and what it retired that the datasets have yet to follow. */
     private val wanted = LinkedHashMap<DatasetName, Wanted>()
@@ -211,8 +211,11 @@ class PublicationApplier internal constructor(private val datasets: QueryDataset
 
     /** The dataset put under [name], or one of [storage] alone where none is, answering every query with [reason]. */
     private fun unavailable(name: DatasetName, storage: PublicationStorage, reason: String): QueryDataset =
-        datasets.declaredOf(name)?.let { it.withStorage(it.storage.deepCopy()).withUnavailable(reason) }
-            ?: PublicationCodec.unavailable(name, storage, reason)
+        datasets.declaredOf(name)?.let { declared ->
+            var derived: QueryDataset? = null
+            refusalOf { derived = declared.withStorage(declared.storage.deepCopy()).withUnavailable(reason) }
+            derived
+        } ?: PublicationCodec.unavailable(name, storage, reason)
 
     /**
      * Whether the datasets have [name] as it is to be, and every listener followed. They are asked atomically under
@@ -263,12 +266,14 @@ class PublicationApplier internal constructor(private val datasets: QueryDataset
         refusal: Throwable? = null,
         cause: Throwable? = refusal,
     ): PublicationOutcome {
-        val failure = refusal?.let(::reasonOf) ?: datasets.stateOf(name).second
+        val (declared, failed) = datasets.stateOf(name)
+        val failure = refusal?.let(::reasonOf) ?: failed
+        val matched = declared == next.shown
         val leaving = next.update is PublicationUpdate.Retired
-        if (leaving && failure == null) wanted.remove(name) else wanted[name] = next
+        if (leaving && failure == null && matched) wanted.remove(name) else wanted[name] = next
         list(name, next.since ?: next.why ?: failure?.let { Refusal(next.update.version, it) }, cause)
         return when {
-            failure != null -> PublicationOutcome.OWED
+            failure != null || !matched -> PublicationOutcome.OWED
             !changed -> PublicationOutcome.UNCHANGED
             leaving -> PublicationOutcome.LEFT
             next.why == null -> PublicationOutcome.SERVED

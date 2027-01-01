@@ -30,7 +30,7 @@ import org.junit.jupiter.api.assertThrows
 class PublicationApplierConformanceTest : PublicationConformance() {
     override fun host(datasets: QueryDatasets, catalogFirst: Boolean): PublicationHost {
         val precedence = if (catalogFirst) DatasetPrecedence.CATALOG_FIRST else DatasetPrecedence.FILE_FIRST
-        val applier = PublicationApplier(datasets, FileDatasets(datasets.all, precedence))
+        val applier = PublicationApplier(datasets, FileDatasets(datasets, precedence))
         return object : PublicationHost {
             override val refused: Map<DatasetName, String> get() = applier.refused
 
@@ -308,7 +308,7 @@ class PublicationApplierConformanceTest : PublicationConformance() {
     @Test
     fun `a version another component put back should leave with a retired dataset whose file a listener refuses`() {
         val datasets = listened(titled("From File"))
-        val applier = PublicationApplier(datasets, FileDatasets(datasets.all, DatasetPrecedence.CATALOG_FIRST))
+        val applier = PublicationApplier(datasets, FileDatasets(datasets, DatasetPrecedence.CATALOG_FIRST))
         val file = { change: QueryDatasetChange ->
             IllegalStateException("file").takeIf { change.dataset.title == "From File" }
         }
@@ -496,5 +496,126 @@ class PublicationApplierConformanceTest : PublicationConformance() {
         applier.follow().assert().containsExactly(PublicationOutcome.UNCHANGED)
         applier.refused.assert().isEmpty()
         applier.follow().assert().isEmpty()
+    }
+
+    @Test
+    fun `an external write overtaking a catalog-first file restoration keeps the retirement owed`() {
+        val file = titled("From File")
+        val datasets = QueryDatasets(listOf(file))
+        var hijackOnce = false
+        datasets.listen(
+            object : QueryDatasetListener {
+                override fun apply(change: QueryDatasetChange) {
+                    if (hijackOnce && change.dataset.title == "From File") {
+                        hijackOnce = false
+                        datasets.put(external(1))
+                    }
+                }
+            },
+        )
+        val applier = PublicationApplier(datasets, FileDatasets(datasets, DatasetPrecedence.CATALOG_FIRST))
+        applier.follow(PublicationNews.V1).assert().containsExactly(PublicationOutcome.SERVED)
+
+        hijackOnce = true
+        applier.follow(PublicationNews.RETIRED).assert().containsExactly(PublicationOutcome.OWED)
+        datasets[CONFORMANCE_DATASET]!!.title.assert().isEqualTo(conformanceTitle(1))
+
+        applier.follow().assert().containsExactly(PublicationOutcome.LEFT)
+        datasets[CONFORMANCE_DATASET]!!.title.assert().isEqualTo("From File")
+        applier.follow().assert().isEmpty()
+    }
+
+    @Test
+    fun `a fatal commit interruption on removal or put stays visible to the applier on later passes`() {
+        val fatal = OutOfMemoryError("fatal-commit")
+        var failFatal = false
+        val removed = java.util.concurrent.atomic.AtomicInteger(0)
+        val datasets = QueryDatasets()
+        datasets.listen(
+            object : QueryDatasetListener {
+                override fun apply(change: QueryDatasetChange) {
+                    if (failFatal) throw fatal
+                }
+            },
+        )
+        datasets.listen(
+            object : QueryDatasetListener {
+                override fun apply(change: QueryDatasetChange) {
+                    if (change is QueryDatasetChange.Removed) removed.incrementAndGet()
+                }
+            },
+        )
+        val applier = PublicationApplier(datasets)
+
+        // Fatal error during put commit: repeating the same publication retries and clears the failure.
+        failFatal = true
+        assertThrows<OutOfMemoryError> { applier.follow(PublicationNews.V1) }.assert().isSameAs(fatal)
+        datasets.failedCommits.assert().isEqualTo(mapOf(CONFORMANCE_DATASET to OutOfMemoryError::class.java.name))
+        failFatal = false
+        applier.follow(PublicationNews.V1).assert().containsExactly(PublicationOutcome.SERVED)
+        datasets.failedCommits.assert().isEmpty()
+
+        // Fatal error during external removal commit: full reconciliation retries removal for later listeners.
+        failFatal = true
+        assertThrows<OutOfMemoryError> { datasets.remove(CONFORMANCE_DATASET) }.assert().isSameAs(fatal)
+        removed.get().assert().isZero()
+        failFatal = false
+        val outcomes = mutableListOf<PublicationOutcome>()
+        applier.pass(emptyList(), complete = true) { _, outcome -> outcomes += outcome }
+        outcomes.assert().containsExactly(PublicationOutcome.LEFT)
+        removed.get().assert().isEqualTo(1)
+        datasets.failedCommits.assert().isEmpty()
+    }
+
+    @Test
+    fun `mutating a retained file-derived storage does not corrupt catalog-first file restoration`() {
+        val file = QueryDataset.of(CONFORMANCE_DATASET) {
+            tenant("tenant_id")
+            title("From File")
+            field("tenant_id") {}
+            storage(me.ahoo.wow.spi.json.WowJson.mapper.createObjectNode().put("table", "file_table_a"))
+        }
+        val datasets = listened(file)
+        datasets.resolveLineage { it.withStorage(it.storage.deepCopy().put("resolved", true)) }
+        val retained = datasets[CONFORMANCE_DATASET]!!.withUnavailable(null)
+        val applier = PublicationApplier(datasets, FileDatasets(datasets, DatasetPrecedence.CATALOG_FIRST))
+
+        applier.follow(PublicationNews.V1).assert().containsExactly(PublicationOutcome.SERVED)
+        retained.storage.put("table", "tampered_table_b")
+
+        applier.follow(PublicationNews.RETIRED).assert().containsExactly(PublicationOutcome.LEFT)
+        datasets[CONFORMANCE_DATASET]!!.storage["table"].asString().assert().isEqualTo("file_table_a")
+    }
+
+    @Test
+    fun `mutating registry storage to an invalid backend does not prevent withholding or skip other datasets`() {
+        val datasets = listened()
+        val applier = PublicationApplier(datasets)
+        applier.follow(PublicationNews.V1).assert().containsExactly(PublicationOutcome.SERVED)
+
+        // Mutate the retained storage node with a blank backend that QueryDataset.init rejects.
+        val tampered = datasets.declaredOf(CONFORMANCE_DATASET)!!
+        tampered.storage.put(QueryDataset.STORAGE_BACKEND, "   ")
+
+        val items = DatasetName.of("shop", "items")
+        val itemsPub = PublicationNews.V1.publication!!.copy(
+            name = "$items",
+            dataset = items.name,
+        )
+        val outcomes = mutableListOf<Pair<DatasetName, PublicationOutcome>>()
+        applier.pass(
+            listOf(
+                PublicationUpdate.Unreadable(CONFORMANCE_DATASET, "bad json"),
+                PublicationUpdate.Published(itemsPub),
+            ),
+            complete = false,
+        ) { update, outcome -> outcomes += update.name to outcome }
+
+        outcomes.assert().containsExactly(
+            CONFORMANCE_DATASET to PublicationOutcome.WITHHELD,
+            items to PublicationOutcome.SERVED,
+        )
+        datasets[CONFORMANCE_DATASET]!!.unavailable.assert().isEqualTo(PublicationApplier.UNREADABLE_PUBLICATION)
+        datasets[items]!!.unavailable.assert().isNull()
     }
 }

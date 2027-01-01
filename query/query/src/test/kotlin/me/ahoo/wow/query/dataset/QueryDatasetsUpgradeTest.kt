@@ -525,11 +525,39 @@ class QueryDatasetsUpgradeTest {
         assertThrows<OutOfMemoryError> { datasets.remove(orders) }.assert().isSameAs(fatal)
         datasets[orders].assert().isNull()
         last.followed.assert().isEmpty()
+        datasets.commitFailures.assert().isZero()
+        datasets.stateOf(orders).assert().isEqualTo(null to OutOfMemoryError::class.java.name)
+        datasets.failedCommits.assert().isEqualTo(mapOf(orders to OutOfMemoryError::class.java.name))
 
         failing = false
         datasets.remove(orders).assert().isTrue()
         last.followed.assert().containsExactly("Removed")
+        datasets.failedCommits.assert().isEmpty()
         datasets.remove(orders).assert().isFalse()
+    }
+
+    @Test
+    fun `a reentrant listener removing the same dataset during its removal callback does not recurse`() {
+        val datasets = QueryDatasets(listOf(dataset("orders")))
+        val orders = DatasetName.of("shop", "orders")
+        val calls = AtomicInteger(0)
+        val reentrantResult = AtomicBoolean(true)
+        datasets.listen(
+            object : QueryDatasetListener {
+                override fun apply(change: QueryDatasetChange) {
+                    if (change is QueryDatasetChange.Removed) {
+                        calls.incrementAndGet()
+                        reentrantResult.set(datasets.remove(change.dataset.name))
+                    }
+                }
+            },
+        )
+
+        datasets.remove(orders).assert().isTrue()
+        calls.get().assert().isEqualTo(1)
+        reentrantResult.get().assert().isFalse()
+        datasets[orders].assert().isNull()
+        datasets.failedCommits.assert().isEmpty()
     }
 
     /** Throws what [thrown] gives once a change is made, and keeps the changes it followed. */

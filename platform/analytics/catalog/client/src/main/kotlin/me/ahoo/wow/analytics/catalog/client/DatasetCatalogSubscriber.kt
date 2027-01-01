@@ -67,7 +67,7 @@ internal class DatasetCatalogSubscriber(
     private val lkg: DatasetCatalogLkgStore? =
         options.lkgPath?.let { DatasetCatalogLkgStore(DatasetCatalogLkgStore.pathFor(it, options)) }
 
-    private val applier = PublicationApplier(datasets, FileDatasets(datasets.all, options.precedence))
+    private val applier = PublicationApplier(datasets, FileDatasets(datasets, options.precedence))
 
     // The applier's publications the LKG snapshot has; null before the first is written, and after a write that failed.
     private var savedPublications: List<Publication>? = null

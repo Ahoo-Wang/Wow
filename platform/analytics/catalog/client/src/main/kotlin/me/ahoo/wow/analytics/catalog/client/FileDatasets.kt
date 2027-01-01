@@ -15,13 +15,20 @@ package me.ahoo.wow.analytics.catalog.client
 
 import me.ahoo.wow.api.read.DatasetName
 import me.ahoo.wow.query.dataset.QueryDataset
+import me.ahoo.wow.query.dataset.QueryDatasets
 
 /**
  * The datasets the files declare, kept: one the catalog's replaced comes back when the catalog's leaves (#9805). Of a
  * name both declare, the [precedence] says which is served.
  */
 internal class FileDatasets(declared: Collection<QueryDataset>, private val precedence: DatasetPrecedence) {
-    private val byName: Map<DatasetName, QueryDataset> = declared.associateBy { it.name }
+    constructor(datasets: QueryDatasets, precedence: DatasetPrecedence) : this(
+        datasets.all.map { datasets.declaredOf(it.name) ?: it },
+        precedence,
+    )
+
+    private val byName: Map<DatasetName, QueryDataset> =
+        declared.associate { it.name to it.withStorage(it.storage.deepCopy()) }
     private val skipped = HashSet<DatasetName>()
 
     /** What the files declare under [name], or null. */

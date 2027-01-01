@@ -157,9 +157,9 @@ class QueryDatasets(datasets: Collection<QueryDataset> = emptyList()) {
         get() = commitFailuresTotal.get()
 
     /**
-     * Datasets whose most recent mutation suffered a non-fatal [QueryDatasetListener] commit-phase failure, or whose
-     * removal one refused in the prepare phase, mapped to the value-free failure class name. Cleared for a dataset once
-     * a subsequent mutation of it commits cleanly.
+     * Datasets whose most recent mutation suffered a [QueryDatasetListener] commit-phase failure (including a fatal
+     * interruption after the swap), or whose removal one refused in the prepare phase, mapped to the value-free
+     * failure class name. Cleared for a dataset once a subsequent mutation of it commits cleanly.
      */
     @InternalWowApi
     val failedCommits: Map<DatasetName, String>
@@ -336,29 +336,35 @@ class QueryDatasets(datasets: Collection<QueryDataset> = emptyList()) {
         val name = change.dataset.name
         byName = nextByName
         declared = nextDeclared
-        // Before any listener commits, so that a fatal error, which ends the commits part-way, leaves the removal owed.
-        if (change is QueryDatasetChange.Removed) {
-            unfollowedRemovals[name] = change.dataset
-        } else {
-            unfollowedRemovals.remove(name)
-        }
+        unfollowedRemovals.remove(name)
         var failed: String? = null
-        for (commit in commits) {
-            try {
-                commit()
-            } catch (failure: Throwable) {
-                Fatals.fatalIn(failure)?.let { throw it }
-                // A cancellation too: no commit suspends, so it is not the caller's, and the change is made already.
-                commitFailuresTotal.incrementAndGet()
-                if (failed == null) failed = failure.javaClass.name
-                logger.error(failure) { "A QueryDatasetListener failed during commit for $name." }
+        var completed = false
+        try {
+            for (commit in commits) {
+                try {
+                    commit()
+                } catch (failure: Throwable) {
+                    Fatals.fatalIn(failure)?.let { fatal ->
+                        if (failed == null) failed = fatal.javaClass.name
+                        throw fatal
+                    }
+                    // A cancellation too: no commit suspends, so it is not the caller's, and the change is made already.
+                    commitFailuresTotal.incrementAndGet()
+                    if (failed == null) failed = failure.javaClass.name
+                    logger.error(failure) { "A QueryDatasetListener failed during commit for $name." }
+                }
             }
-        }
-        if (failed != null) {
-            failedCommitsByDataset[name] = failed
-        } else {
-            failedCommitsByDataset.remove(name)
-            unfollowedRemovals.remove(name)
+            completed = true
+        } finally {
+            if (failed != null) {
+                failedCommitsByDataset[name] = failed
+                if (change is QueryDatasetChange.Removed && name !in byName) {
+                    unfollowedRemovals[name] = change.dataset
+                }
+            } else if (completed) {
+                failedCommitsByDataset.remove(name)
+                unfollowedRemovals.remove(name)
+            }
         }
     }
 
