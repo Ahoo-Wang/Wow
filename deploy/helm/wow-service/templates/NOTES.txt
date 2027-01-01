@@ -56,5 +56,6 @@ the meters.
 {{- end }}
 {{- with include "wow-service.onlyGatewaySources" . | fromJsonArray }}
 {{ join ", " . }} {{ ternary "states" "state" (eq (len .) 1) }} CoSec's boundary itself (cosec.pipeline.identity.only-gateway-can-reach or
-only-trusted-callers-can-reach): that statement to CoSec is yours, and the chart checks none of it.
+only-trusted-callers-can-reach): that statement to CoSec is yours, and the chart checks none of it and sets no
+SERVER_REQUEST_HEADER_FORWARDED_STRATEGY.
 {{- end }}

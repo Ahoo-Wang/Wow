@@ -313,8 +313,8 @@ networkPolicy:
     # reaches; an entry that names no namespace, since pod labels are their namespace's owner's to set and a rule by
     # labels in any namespace lets each namespace's owner pass as the gateway; a publicService.type other than
     # ClusterIP, which forwards what reaches a node's port or the load balancer; a monitor on the HTTP port, whose
-    # scraper `from` would have to admit; an internal port of the HTTP port's number. A statement you write in config
-    # instead is yours alone: the chart checks none of it.
+    # scraper `from` would have to admit; an internal port of the HTTP port's number. A statement you write in config,
+    # settings or env instead is yours alone: the chart checks none of it.
     onlyGateway: false
     # The namespace your gateway runs in, when it runs in another namespace from the release: fills the default `from`
     # entry's kubernetes.io/metadata.name without repeating its podSelector. Mutually exclusive with sameNamespace and
@@ -356,7 +356,7 @@ networkPolicy:
       gatewayNamespace: gateway
   ```
 
-  你设置 `networkPolicy.public.onlyGateway: true` 时，chart 向 CoSec 声明只有网关能访问公开端口，否则不声明：它默认关闭，因为这是 chart 看不到的网络事实。在这个声明写出之前（在这里或在 `config` 里），网关模式的服务不会启动：CoSec 拒绝启动，并指出 `cosec.pipeline.identity.only-gateway-can-reach`。`from` 只放行网关的 Pod、集群的网络插件执行 NetworkPolicy、且没有东西绕过 Pod 网络到达这些 Pod 后，再设置它（[以网关模式运行服务](./security#run-services-in-gateway-mode)）。写出这个声明时，chart 还会设置 `SERVER_REQUEST_HEADER_FORWARDED_STRATEGY=web-server`，让服务记录客户端的地址而不是网关的地址：网关必须覆盖客户端发来的转发头。你在 `config`、`settings` 或 `env` 中用这个键或已弃用的 `server.forward-headers-strategy` 自行设置的策略会保留；设在别处的，例如镜像里、`envFrom` 里或 `javaOpts` 的 `-D` 选项，chart 看不到（[记录客户端地址](./security#record-the-client-address)）。
+  你设置 `networkPolicy.public.onlyGateway: true`（且 `config`、`settings` 和 `env` 都没有自行声明 CoSec 边界）时，chart 向 CoSec 声明只有网关能访问公开端口，否则不声明：它默认关闭，因为这是 chart 看不到的网络事实。在这个声明写出之前（在这里，或在 `config`、`settings`、`env` 里），网关模式的服务不会启动：CoSec 拒绝启动，并指出 `cosec.pipeline.identity.only-gateway-can-reach`。`from` 只放行网关的 Pod、集群的网络插件执行 NetworkPolicy、且没有东西绕过 Pod 网络到达这些 Pod 后，再设置它（[以网关模式运行服务](./security#run-services-in-gateway-mode)）。由 chart 写出这个声明时，它还会设置 `SERVER_REQUEST_HEADER_FORWARDED_STRATEGY=web-server`，让服务记录客户端的地址而不是网关的地址：网关必须覆盖客户端发来的转发头。如果在 `config`、`settings` 或 `env` 中自行声明边界，需要记录客户端地址时请显式设置 `SERVER_REQUEST_HEADER_FORWARDED_STRATEGY=web-server`。你在 `config`、`settings` 或 `env` 中用这个键或已弃用的 `server.forward-headers-strategy` 自行设置的策略会保留；设在别处的，例如镜像里、`envFrom` 里或 `javaOpts` 的 `-D` 选项，chart 看不到（[记录客户端地址](./security#record-the-client-address)）。
 - `<name>-internal` 放行以下 Pod 访问内部端口：本服务的节点（`wow.ahoo.me/service`）、它所属平台的 Pod（`wow.ahoo.me/platform`，由 `partOf` 设置）、它调用的对端的 Pod（在各自命名空间下按 `wow.ahoo.me/service` 匹配，用于回送等待信号；因为 NetworkPolicy 工作在 L4，被放行的对端可达整个内部端口，而不只是信号路径），以及 `networkPolicy.internal.from`。
 
 网络插件不执行 NetworkPolicy 时，这些策略不起作用：这时没有东西把内部端口限制在平台之内，也没有东西把公开端口限制给网关，要用别的办法让两个端口都只在该在的网络上可达，并且不要让 chart 声明只有网关能访问公开端口（`onlyGateway`）。网络插件执行这些策略时，它们也总是放行来自 Pod 所在节点的流量，例如 `hostNetwork` 的 Pod 或节点上的进程；而且策略是叠加的：另一条选中这些 Pod 的策略会放行更多。chart 写出这个声明时，公开 Service 要保持 `ClusterIP`，也不能有监控抓取 HTTP 端口，否则 chart 不渲染：NodePort 或 LoadBalancer 会把到达节点端口或负载均衡器的流量转发给 Pod，在不执行策略的插件上绕过策略；在执行策略的插件上，这些流量来自节点的地址，很多插件被认为会把它当作主机流量放行（推测，未经测试）；监控的抓取方则必须被放行到公开端口。
