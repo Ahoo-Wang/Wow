@@ -153,6 +153,27 @@ class ReceiptsSourceDedupTest : CommandIntakeFixtures() {
         unnamedConflict.run { sent to stored }.assert().isEqualTo(SOURCE_B to null)
     }
 
+    @Test
+    fun `separator characters in command id cannot collapse distinct receipt cache entries`(): Unit = runBlocking {
+        val receipts = receiptsConsumer()
+        val withSeparator = "wow:cmd-sep\u0000$SOURCE_A"
+
+        receipts.handle(rejectedReceipt("o-3", withSeparator, null))
+        receipts.handle(rejectedReceipt("o-4", "wow:cmd-sep", SOURCE_A))
+        rejectedCalls.get().assert().isEqualTo(2)
+        // Genuine copies of either still deduplicate.
+        receipts.handle(rejectedReceipt("o-3", withSeparator, null))
+        receipts.handle(rejectedReceipt("o-4", "wow:cmd-sep", SOURCE_A))
+        rejectedCalls.get().assert().isEqualTo(2)
+
+        receipts.handle(committedReceipt("o-3", withSeparator, null))
+        receipts.handle(committedReceipt("o-4", "wow:cmd-sep", SOURCE_A))
+        committedCalls.get().assert().isEqualTo(2)
+        receipts.handle(committedReceipt("o-3", withSeparator, null))
+        receipts.handle(committedReceipt("o-4", "wow:cmd-sep", SOURCE_A))
+        committedCalls.get().assert().isEqualTo(2)
+    }
+
     private companion object {
         const val SOURCE_A = "019a00d8-cc18-7c5e-9b3a-4f1d2e6a8c07"
         const val SOURCE_B = "019a00d8-ce80-7c5e-9b3a-4f1d2e6a8c07"

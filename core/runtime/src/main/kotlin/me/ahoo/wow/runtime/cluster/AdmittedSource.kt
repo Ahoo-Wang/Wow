@@ -26,7 +26,7 @@ import me.ahoo.wow.spi.id.DerivedIds
  * command is compared with. A record that names no source is asked nothing else.
  */
 internal fun CommandWire.admittedSource(): String? = sourceAppendId?.takeIf {
-    caller == null && !relayed && id == requestId &&
+    it.isNotBlank() && caller == null && !relayed && id == requestId &&
         DerivedIds.isFrameworkRequestId(requestId) &&
         (causation != null || ScheduleContext.of(headers) != null)
 }

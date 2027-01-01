@@ -340,6 +340,7 @@ internal class DerivedCommands(
         val (command, settlement) = try {
             admitAndForward(model, derived, acting, wait)
         } catch (conflict: SourceCommitConflictException) {
+            Fatals.fatalIn(conflict)?.let { throw it }
             return Outcome(derived.id, conflict = conflict)
         }
         val reported = reportedCommand(derived, command, settlement)

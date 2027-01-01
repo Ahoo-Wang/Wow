@@ -19,11 +19,16 @@ import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.aggregate.Scope
 import me.ahoo.wow.api.caller.Caller
+import me.ahoo.wow.api.client.CommandRejectedException
 import me.ahoo.wow.api.client.CommandRequest
 import me.ahoo.wow.api.decide.Causation
 import me.ahoo.wow.api.decide.Command
 import me.ahoo.wow.api.ledger.Recoverable
 import me.ahoo.wow.api.result.CommandResult
+import me.ahoo.wow.api.result.ErrorInfo
+import me.ahoo.wow.api.result.FunctionInfo
+import me.ahoo.wow.api.result.FunctionKind
+import me.ahoo.wow.api.result.Hop
 import me.ahoo.wow.api.result.WaitPlan
 import me.ahoo.wow.api.subscribe.CommandReceipt
 import me.ahoo.wow.api.subscribe.ExecutionId
@@ -315,6 +320,37 @@ class SagaSourceConflictTest {
         val conflict = assertThrows<SourceCommitConflictException> { subscriptionOf(saga).handle(order) }
         conflict.requestId.assert().isEqualTo(requestOf("o-5", "held"))
         conflict.suppressed.single().assert().isInstanceOf(UnacceptedRejectionHandlingException::class.java)
+    }
+
+    @Test
+    fun `a fatal error suppressed inside a receipt handler's rejection propagates immediately without running siblings`():
+        Unit = runBlocking {
+        val fatal = OutOfMemoryError("receipt heap")
+        val onFatal = CommittedBinding.of<Any>("CartSaga", "onFatal", null) { committed, _ ->
+            commits += committed
+            val rejected = CommandResult(
+                commandId = committed.commandId,
+                requestId = committed.commandId,
+                correlationId = committed.causation.correlationId,
+                ref = committed.ref,
+                hop = Hop.committed(SHOP),
+                function = FunctionInfo(FunctionKind.COMMAND, SHOP, "cart", "AddItems"),
+                status = CommandResult.Status.REJECTED,
+                error = ErrorInfo("shop.refused", "Refused."),
+                signalTime = 1L,
+            )
+            throw CommandRejectedException(rejected).apply { addSuppressed(fatal) }
+        }
+        val fatalSaga = saga(onRefused, commits = listOf(onFatal))
+        // Start without registering fatalSaga so only the direct subscription.handle invocation runs it.
+        val order = start(saga(onRefused)).place("o-6", "first", GONE)
+        eventually { rejections.size == 1 }
+        commits.clear()
+        rejections.clear()
+        val thrown = assertThrows<OutOfMemoryError> { subscriptionOf(fatalSaga).handle(order) }
+        thrown.assert().isSameAs(fatal)
+        commits.assert().hasSize(1)
+        rejections.assert().isEmpty()
     }
 
     private companion object {

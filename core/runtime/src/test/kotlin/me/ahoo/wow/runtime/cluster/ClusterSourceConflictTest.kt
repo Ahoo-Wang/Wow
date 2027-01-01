@@ -380,10 +380,13 @@ class ClusterSourceConflictTest : ClusterTestCase() {
         val records = others + ("a timer's" to asWritten) + ("awaited" to awaited)
         listOf("", "  ").forEach { blank ->
             records.forEach { (case, written) ->
-                val malformed = ClusterCodec.command(model, written(wire(blank))) as WireCommand.Malformed
+                val record = written(wire(blank))
+                record.admittedSource().assert().describedAs(case).isNull()
+                val malformed = ClusterCodec.command(model, record) as WireCommand.Malformed
                 malformed.error.code.assert().describedAs(case).isEqualTo(FrameworkCodes.COMMAND_MALFORMED)
                 malformed.error.message.assert().describedAs(case).contains("sourceAppendId")
             }
+            awaited(sagas(blank)).admittedSource().assert().isNull()
         }
     }
 

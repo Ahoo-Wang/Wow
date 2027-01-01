@@ -21,6 +21,7 @@ import me.ahoo.wow.kernel.HandlingRejectedException
 import me.ahoo.wow.kernel.SourceCommitConflictException
 import me.ahoo.wow.runtime.call.SagaCalls
 import me.ahoo.wow.runtime.subscription.HandledEntry
+import me.ahoo.wow.spi.Fatals
 import me.ahoo.wow.spi.wait.WaitContext
 
 /**
@@ -67,16 +68,12 @@ internal object SagaReplies {
         val conflicts = ArrayList(executed.conflicts)
         val rejections = ArrayList<HandlingRejectedException>()
         executed.committed.forEach { committed ->
-            try {
+            collectTerminal(conflicts, rejections) {
                 receipts.committed(
                     committed.toReceipt(executionOf(committed.command)),
                     committed.command.body.javaClass,
                     next,
                 )
-            } catch (conflict: SourceCommitConflictException) {
-                conflicts += conflict
-            } catch (rejected: HandlingRejectedException) {
-                rejections += rejected
             }
         }
         if (executed.rejected.isEmpty() && conflicts.isEmpty() && rejections.isEmpty()) {
@@ -85,20 +82,33 @@ internal object SagaReplies {
         val unhandled = ArrayList<DerivedCommands.Rejected>()
         val compensations = ArrayList<String>()
         executed.rejected.forEach { rejected ->
-            try {
+            collectTerminal(conflicts, rejections) {
                 val derived = receipts.rejected(
                     rejected.toReceipt(executionOf(rejected.command)),
                     rejected.command.body.javaClass,
                 )
                 if (derived == null) unhandled += rejected else compensations += derived
-            } catch (conflict: SourceCommitConflictException) {
-                conflicts += conflict
-            } catch (handling: HandlingRejectedException) {
-                rejections += handling
             }
         }
         terminalFailure(conflicts, rejections, unhandled)?.let { throw it }
         return HandledEntry(executed.executed + compensations, executed.rejected.first().error)
+    }
+
+    /** Runs [block], recording terminal conflicts and rejections while letting fatal JVM errors escape immediately. */
+    private inline fun collectTerminal(
+        conflicts: MutableList<SourceCommitConflictException>,
+        rejections: MutableList<HandlingRejectedException>,
+        block: () -> Unit,
+    ) {
+        try {
+            block()
+        } catch (conflict: SourceCommitConflictException) {
+            Fatals.fatalIn(conflict)?.let { throw it }
+            conflicts += conflict
+        } catch (rejected: HandlingRejectedException) {
+            Fatals.fatalIn(rejected)?.let { throw it }
+            rejections += rejected
+        }
     }
 
     /**
