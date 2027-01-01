@@ -271,7 +271,7 @@ class HopProvenRefusalsCoverageTest {
         (routed as RefusalProof.Routed).command.ref.id.assert().isEqualTo("i-over")
 
         val overVoidId = "r-" + "v".repeat(300)
-        log.voidRequest(item.ref("acme", "i-v"), overVoidId)
+        log.voidRequest(item.ref("acme", "i-v"), overVoidId, null)
         proofs.prove(model, "stock.item.Reserve", overCmd.copyWith(requestId = overVoidId), err, Creation.ALLOWED)
             .assert().isInstanceOf(RefusalProof.Known::class.java)
 
@@ -352,7 +352,7 @@ class HopProvenRefusalsCoverageTest {
                 validators = listOf(CommandValidator { listOf(Violation.of("quantity", "Rule", "bad")) }),
             )
             // Non-server-owned validator refusal on voided request hits RefusedRetry.Voided.
-            log.voidRequest(item.ref("acme", "i-v"), "r-nonown-void")
+            log.voidRequest(item.ref("acme", "i-v"), "r-nonown-void", null)
             val nonOwn = Command("c-no", "r-nonown-void", item.ref("acme", "i-v"), Reserve(1))
             val adm = admission.admit(model, nonOwn, "acme", coordinator, isServerOwn = false)
             adm.assert().isInstanceOf(AdmittedCommand.Refused::class.java)

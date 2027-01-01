@@ -358,5 +358,7 @@ class MongoHintedUpsertStoresTest {
         target = owner,
         commandType = "cmd",
         body = "{}",
+        sourceRequestId = "req-t-1",
+        sourceAppendId = "append-1",
     )
 }

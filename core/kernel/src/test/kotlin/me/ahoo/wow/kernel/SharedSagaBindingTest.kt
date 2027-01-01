@@ -130,10 +130,10 @@ class SharedSagaBindingTest {
                 ExecutionSagaContext.derivedId(execB, stockRef, Release::class.java, eventIndex = 1),
             )
             derived[2].command.id.assert().isEqualTo(
-                ExecutionSagaContext.scheduleId(execA, stockRef, SetSchedule::class.java, "dl", 0),
+                ExecutionSagaContext.scheduleId(execA, stockRef, SetSchedule::class.java, "dl", 0, eventIndex = 0),
             )
             derived[3].command.id.assert().isEqualTo(
-                ExecutionSagaContext.scheduleId(execB, stockRef, CancelSchedule::class.java, "dl", 0),
+                ExecutionSagaContext.scheduleId(execB, stockRef, CancelSchedule::class.java, "dl", 0, eventIndex = 1),
             )
             val direct = shared.invoke(
                 commit,

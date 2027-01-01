@@ -136,7 +136,7 @@ class DerivedCommandsTest {
                     coordinator,
                     admission = admissionOf(CreationIds(ids, CommittedRequests.of(log)))
                 )
-            log.voidRequest(CART.ref(TENANT, "cart-voided"), "c-voided")
+            log.voidRequest(CART.ref(TENANT, "cart-voided"), "c-voided", null)
             val add = Command("c-voided", "c-voided", CART.unassigned(TENANT), AddItems(listOf("apple")))
 
             val outcome = creating.execute(listOf(add), TENANT, null)

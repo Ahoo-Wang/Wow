@@ -473,6 +473,8 @@ class NewerSenderForwardTest : ClusterTestCase() {
                 target = target,
                 commandType = "$CONTEXT.account.Deposit",
                 body = """{"amount":1}""",
+                sourceRequestId = "req-t-priority",
+                sourceAppendId = "append-1",
             )
 
             val failure = runCatching { firer.fire(timer) }
@@ -512,6 +514,8 @@ class NewerSenderForwardTest : ClusterTestCase() {
             target = target,
             commandType = "$CONTEXT.account.Deposit",
             body = body,
+            sourceRequestId = "req-t-noted",
+            sourceAppendId = "append-1",
         )
 
         firer.fire(timer).assert().isEqualTo(TimerOutcomes.COMMITTED)

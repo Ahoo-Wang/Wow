@@ -236,6 +236,7 @@ class PostgresFilteredTailReadsTest {
             put("access_version", null)
             put("access_as_of_epoch", 0)
             put("append_id", "append-$sequence")
+            put("source_append_id", null)
         }
     }
 

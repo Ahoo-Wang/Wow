@@ -116,7 +116,7 @@ class UnwritableTypeTest {
             claim: CreationClaim,
         ): CreationClaim = claim
 
-        override suspend fun voidRequest(ref: AggregateRef, requestId: String): RequestLookup = error(
+        override suspend fun voidRequest(ref: AggregateRef, requestId: String, sourceAppendId: String?): RequestLookup = error(
             "Not voided here."
         )
 

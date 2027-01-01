@@ -54,7 +54,7 @@ class PostgresIcuLocaleEventQueryBackendTest : EventQueryBackendSpec() {
     }
 
     override suspend fun void(ref: AggregateRef, requestId: String): Boolean {
-        log().voidRequest(ref, requestId)
+        log().voidRequest(ref, requestId, null)
         return true
     }
 

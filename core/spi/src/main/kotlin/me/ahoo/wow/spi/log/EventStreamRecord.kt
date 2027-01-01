@@ -86,6 +86,9 @@ class EventRecord @InternalWowApi constructor(val name: String, val revision: In
  *   snapshot or a sink's mark of this history from one of a history the log lost: two of them may agree on the
  *   version, the time, the scope and the operator. It is for Wow's own checks: no query shows it, and a reader still
  *   deduplicates by `ref@version`. Blank only on a stream that stands for no commit, which no log takes.
+ * - [sourceAppendId] is the [appendId] of the commit that set the schedule its command was sent for; null for a command
+ *   no timer sent. A later command of the request that names another source is no retry of this one. Like [appendId] it
+ *   is for Wow's own checks, and no query shows it.
  *
  * It is the committed answer of a request's lookup ([RequestLookup]) as it is.
  *
@@ -110,6 +113,7 @@ class EventStreamRecord @InternalWowApi constructor(
     val keyChanges: KeyChanges? = null,
     val accessEpoch: Int = 0,
     val appendId: String = AppendIds.next(),
+    val sourceAppendId: String? = null,
 ) : RequestLookup {
     init {
         require(version >= 1) { "An event stream's version starts at 1." }
@@ -119,6 +123,7 @@ class EventStreamRecord @InternalWowApi constructor(
         require(access == null || AccessValues.OWNER in access && AccessValues.SPACE in access) {
             "A stamped stream's access attributes hold the built-in owner and space, null when it has none."
         }
+        require(sourceAppendId == null || sourceAppendId.isNotBlank()) { "A stream's sourceAppendId is never blank." }
     }
 
     /** This EventStreamRecord with the given fields replaced: Wow's own copy, left out of the ABI. */
@@ -140,6 +145,7 @@ class EventStreamRecord @InternalWowApi constructor(
         keyChanges: KeyChanges? = this.keyChanges,
         accessEpoch: Int = this.accessEpoch,
         appendId: String = this.appendId,
+        sourceAppendId: String? = this.sourceAppendId,
     ): EventStreamRecord =
         EventStreamRecord(
             ref,
@@ -158,10 +164,11 @@ class EventStreamRecord @InternalWowApi constructor(
             keyChanges,
             accessEpoch,
             appendId = appendId,
+            sourceAppendId = sourceAppendId,
         )
 
-    // The access attributes by name: their values are the domain's. The append's id is left out, as it says nothing of
-    // the commit to who reads a log line.
+    // The access attributes by name: their values are the domain's. The ids of the append and of its source are left
+    // out, as they say nothing of the commit to who reads a log line.
     override fun toString(): String =
         "EventStreamRecord(ref=$ref, version=$version, commandId=$commandId, requestId=$requestId, " +
             "commandType=$commandType, commitTime=$commitTime, events=$events, scope=$scope, causation=$causation, " +
@@ -266,6 +273,7 @@ class EventStreamRecord @InternalWowApi constructor(
             keyChanges: KeyChanges? = null,
             accessEpoch: Int = 0,
             appendId: String,
+            sourceAppendId: String? = null,
         ): EventStreamRecord {
             require(appendId.isNotBlank()) { "An event stream names its append: its appendId is blank." }
             return EventStreamRecord(
@@ -285,6 +293,7 @@ class EventStreamRecord @InternalWowApi constructor(
                 keyChanges,
                 accessEpoch,
                 appendId = appendId,
+                sourceAppendId = sourceAppendId,
             )
         }
     }
@@ -315,6 +324,19 @@ object AppendIds {
      */
     inline fun stored(value: String?, field: String, holder: () -> String): String {
         check(!value.isNullOrBlank()) { "${holder()} names no append: its $field is missing, blank or not a text." }
+        return value
+    }
+
+    /**
+     * The id [value] a store holds in its [field] of the source of what [holder] names: null when it has none, as
+     * every command no timer sent. One that is there and is no id is refused, never read as no source: a command of
+     * another source would then be told from it by nothing.
+     */
+    inline fun storedSource(value: Any?, field: String, holder: () -> String): String? {
+        if (value == null) return null
+        kotlin.require(value is String && value.isNotBlank()) {
+            "${holder()} names no source commit it can take: its $field is blank or not a text."
+        }
         return value
     }
 }

@@ -65,6 +65,8 @@ class TimerBodyAcrossContextsTest : CommandIntakeFixtures() {
                 target = item,
                 commandType = "stock.item.Reserve",
                 body = """{"quantity":1,"giftNote":"for you"}""",
+                sourceRequestId = "req-t-gift",
+                sourceAppendId = "append-1",
             )
 
             firer.fire(timer).assert().isEqualTo(TimerOutcomes.SENT)

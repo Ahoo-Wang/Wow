@@ -75,8 +75,12 @@ abstract class ReservationHoldsSpec {
     private val c = type.ref(TENANT, "c")
 
     /** The hold of an attempt of [owner] to commit [version] for the request [request]. */
-    private fun hold(owner: AggregateRef, version: Int = 1, request: String = "r-${owner.id}-$version") =
-        ReservationHold(UUID.randomUUID().toString(), owner, request, version)
+    private fun hold(
+        owner: AggregateRef,
+        version: Int = 1,
+        request: String = "r-${owner.id}-$version",
+        source: String? = null,
+    ) = ReservationHold(UUID.randomUUID().toString(), owner, request, version, source)
 
     /** An aggregate, its id led by [prefix], in [partition] of a log of [PARTITIONS]. */
     private fun placed(prefix: String, partition: Int): AggregateRef =
@@ -112,6 +116,7 @@ abstract class ReservationHoldsSpec {
             scope = Scope.NONE,
             keyChanges = KeyChanges.of(reserved, released, hold.id.takeIf { reserved.isNotEmpty() }),
             appendId = "append-${hold.requestId}",
+            sourceAppendId = hold.sourceAppendId,
         ),
     )
 
@@ -148,10 +153,32 @@ abstract class ReservationHoldsSpec {
             holder().assert().isNull()
             val taker = hold(b)
             reserve(taker).assert().isTrue()
-            append(slow).assert().isEqualTo(AppendOutcome.Voided)
+            append(slow).assert().isEqualTo(AppendOutcome.Voided.of(null))
             holder().assert().isEqualTo(b)
             row()!!.holds.map { it.id }.assert().containsExactly(taker.id)
             commit(taker)
+        }
+
+    /** A retry of the attempt that lost the key has to find its own source: the taker's says nothing of it. */
+    @Test
+    fun `a takeover voids the request of an expired hold under that hold's own source, never the taker's`(): Unit =
+        runBlocking {
+            listOf(
+                "source-a" to "source-b",
+                "source-a" to null,
+                null to "source-b"
+            ).forEachIndexed { n, (own, takers) ->
+                val key = ReservationKey(scope.namespace, scope.digestOf("sourced-$n"))
+                val slow = hold(a, request = "r-slow-$n", source = own)
+                reserve(slow, key).assert().isTrue()
+                row(key)!!.holds.single().sourceAppendId.assert().isEqualTo(own)
+                clock.advance(TTL)
+                reserve(hold(b, request = "r-taker-$n", source = takers), key).assert().isTrue()
+
+                log.findByRequestId(a, "r-slow-$n").assert().describedAs("$own, taken by $takers")
+                    .isEqualTo(RequestLookup.Voided.of(own))
+                append(slow, listOf(key)).assert().isEqualTo(AppendOutcome.Voided.of(own))
+            }
         }
 
     @Test
@@ -458,7 +485,7 @@ abstract class ReservationHoldsSpec {
         val taker = hold(b)
         racing.reserve(scope, alice, taker).assert().isTrue()
         row()!!.holds.map { it.id }.assert().containsExactly(taker.id)
-        append(first).assert().isEqualTo(AppendOutcome.Voided)
+        append(first).assert().isEqualTo(AppendOutcome.Voided.of(null))
         // The attempt that came and went held nothing by then, so it is nobody's to void.
         log.findByRequestId(a, "between").assert().isNull()
     }

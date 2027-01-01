@@ -144,7 +144,7 @@ class CommandIntakeRefusalsTest : CommandIntakeFixtures() {
         // sending an unproven final rejection receipt.
         val node = stockNode().also { it.start() }
         val nameless = Command("c-n", "r-c-n", ITEM.unassigned(TENANT), DeleteAggregate())
-        val lane = ITEM.ref(TENANT, "(none):r-c-n")
+        val lane = ITEM.ref(TENANT, "(none)/r-c-n")
         val hops = listOf(Hop.committed(STOCK))
         val waiting = node.waits.register("w-n", hops, nameless.id)!!
         val wait = WaitContext("w-n", node.context(STOCK).coordinator.origin, hops, System.currentTimeMillis() + 30_000)
@@ -159,7 +159,7 @@ class CommandIntakeRefusalsTest : CommandIntakeFixtures() {
         (stockBackends.backends(STOCK).ledger.parked(INTAKE, lane) != null).assert().isFalse()
 
         val sagaNameless = Command("c-n-saga", "r-c-n-saga", ITEM.unassigned(TENANT), DeleteAggregate())
-        val sagaLane = ITEM.ref(TENANT, "(none):r-c-n-saga")
+        val sagaLane = ITEM.ref(TENANT, "(none)/r-c-n-saga")
         val replyTo = ReplyTo(SALES, "OrderSaga.onOrderPlaced", ORDER.ref(TENANT, "o-n"), 1, partition = 0)
         val sagaWire = ClusterCodec.wire(Lifecycle.DELETE_AGGREGATE, sagaNameless, replyTo)
         topics.send(COMMANDS, CommandMessages.command(sagaWire, PARTITIONS))
@@ -199,7 +199,7 @@ class CommandIntakeRefusalsTest : CommandIntakeFixtures() {
             )
             val node = stockNode(models = listOf(model), manifest = manifest).also { it.start() }
             val unaddressed = Command("c-unaddr", "r-c-unaddr", ITEM.unassigned(TENANT), ClearItem())
-            val lane = ITEM.ref(TENANT, "(none):r-c-unaddr")
+            val lane = ITEM.ref(TENANT, "(none)/r-c-unaddr")
             val hops = listOf(Hop.committed(STOCK))
             val waiting = node.waits.register("w-unaddr", hops, unaddressed.id)!!
             val wait = WaitContext(

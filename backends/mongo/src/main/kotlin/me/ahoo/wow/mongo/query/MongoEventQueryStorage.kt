@@ -148,7 +148,8 @@ internal object MongoEventDocuments : MongoQueryDocuments {
     private val nodes: JsonNodeFactory = JsonNodeFactory.instance
 
     /**
-     * The log's own fields of a stream: its position, the id of the append that wrote it, causation, headers, the keys
+     * The log's own fields of a stream: its position, the ids of the append that wrote it and of its command's source
+     * commit, causation, headers, the keys
      * its commit reserved and released, the version and the tenant-scoped keys of its access attributes, and its
      * transport bytes.
      */
@@ -156,6 +157,7 @@ internal object MongoEventDocuments : MongoQueryDocuments {
         MongoEventLog.PARTITION,
         MongoEventLog.SEQUENCE,
         MongoLogDocuments.APPEND_ID,
+        MongoLogDocuments.SOURCE_APPEND_ID,
         MongoEventLog.CAUSATION,
         MongoEventLog.HEADERS,
         MongoEventLog.KEY_CHANGES,

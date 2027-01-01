@@ -586,7 +586,7 @@ class KernelHookRegistrationTest {
                 Ending("a decision of nothing", Decision.NoOp, schedules = false),
                 Ending("a refused append", opened, appended = AppendOutcome.Rejected(ExactCause(3, "refused"))),
                 Ending("an unwritable append", opened, appended = AppendOutcome.Unwritable(ExactCause(4, "down"))),
-                Ending("a voided request", opened, appended = AppendOutcome.Voided),
+                Ending("a voided request", opened, appended = AppendOutcome.Voided.of(null)),
             )
             endings.forEachIndexed { at, ending ->
                 lateinit var scope: AttemptScope

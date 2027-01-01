@@ -30,6 +30,7 @@ import me.ahoo.wow.mongo.log.MongoEventLog.Companion.REQUEST_ID
 import me.ahoo.wow.mongo.log.MongoEventLog.Companion.TENANT_ID
 import me.ahoo.wow.mongo.log.MongoEventLog.Companion.VERSION
 import me.ahoo.wow.mongo.log.MongoEventLog.Companion.VOID
+import me.ahoo.wow.mongo.log.MongoLogDocuments.Companion.SOURCE_APPEND_ID
 import me.ahoo.wow.mongo.mongo
 import me.ahoo.wow.spi.StorageBusyException
 import me.ahoo.wow.spi.log.AppendOutcome
@@ -86,7 +87,7 @@ internal class MongoLogLookups(private val partitions: Int, private val document
             .first()
             ?.let { found ->
                 if (found.getBoolean(VOID, false)) {
-                    RequestLookup.Voided
+                    documents.voidOf(collection.aggregate, found)
                 } else {
                     documents.streamOf(collection.aggregate, found)
                 }
@@ -98,21 +99,24 @@ internal class MongoLogLookups(private val partitions: Int, private val document
      * read by aggregate sees it. One insert by a majority within [deadline]; when the request key refuses it, a read
      * says what holds the key: an earlier void, or the stream committed for the request. Either is answered only once a
      * majority has it: the caller gives a key away on the answer, and what a failover rolls back leaves the request
-     * free to commit after all.
+     * free to commit after all. The void keeps [sourceAppendId], left out when null; an earlier void keeps its own.
      */
     fun voidIn(
         collection: AggregateCollection,
         ref: AggregateRef,
         requestId: String,
+        sourceAppendId: String?,
         deadline: AppendDeadline,
     ): RequestLookup {
+        val voided = RequestLookup.Voided.of(sourceAppendId)
         val void = Document(PARTITION, partitionOf(ref))
             .append(TENANT_ID, ref.tenantId)
             .append(REQUEST_ID, requestId)
             .append(VOID, true)
+            .apply { sourceAppendId?.let { append(SOURCE_APPEND_ID, it) } }
         try {
             deadline.of(collection.appends).insertOne(void)
-            return RequestLookup.Voided
+            return voided
         } catch (failure: MongoException) {
             if (!failure.isDuplicateKey()) throw failure
         }
@@ -199,5 +203,5 @@ internal class MongoLogLookups(private val partitions: Int, private val document
 /** The outcome of an append whose request key [held] holds: its committed stream's duplicate, or the void's. */
 internal fun heldBy(held: RequestLookup): AppendOutcome = when (held) {
     is EventStreamRecord -> AppendOutcome.AlreadyCommitted(held)
-    RequestLookup.Voided -> AppendOutcome.Voided
+    is RequestLookup.Voided -> AppendOutcome.Voided.of(held.sourceAppendId)
 }

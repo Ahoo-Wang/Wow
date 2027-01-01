@@ -254,11 +254,11 @@ class PostgresLogUniqueKeyTest : PostgresLogFixtures() {
      */
     private suspend fun PostgresEventLog.assertVoidsMeet(order: AggregateType) {
         val held = stream("o-1", 1, requestId = "req-1", aggregate = order)
-        (voidRequest(held.ref, "req-1") as EventStreamRecord).version.assert().isEqualTo(1)
+        (voidRequest(held.ref, "req-1", null) as EventStreamRecord).version.assert().isEqualTo(1)
         val voided = stream("o-void", 1, requestId = "req-void", aggregate = order)
-        voidRequest(voided.ref, "req-void").assert().isEqualTo(RequestLookup.Voided)
-        voidRequest(voided.ref, "req-void").assert().isEqualTo(RequestLookup.Voided)
-        append(voided).assert().isEqualTo(AppendOutcome.Voided)
+        voidRequest(voided.ref, "req-void", null).assert().isEqualTo(RequestLookup.Voided.of(null))
+        voidRequest(voided.ref, "req-void", null).assert().isEqualTo(RequestLookup.Voided.of(null))
+        append(voided).assert().isEqualTo(AppendOutcome.Voided.of(null))
     }
 
     @Test

@@ -437,6 +437,8 @@ class LedgerKeyAcrossContextsTest {
                 target = target,
                 commandType = "stock.item.Release",
                 body = "{}",
+                sourceRequestId = "req-1",
+                sourceAppendId = "append-1",
             ),
         )
         try {

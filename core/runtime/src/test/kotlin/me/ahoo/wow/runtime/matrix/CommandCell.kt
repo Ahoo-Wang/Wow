@@ -206,6 +206,8 @@ class CommandCell(private val row: CommandRow, private val column: CommandColumn
             target = target,
             commandType = type,
             body = WowJson.mapper.writeValueAsString(stored),
+            sourceRequestId = "req-1",
+            sourceAppendId = "append-1",
         )
         return fired(two, timer, sent)
     }

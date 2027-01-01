@@ -57,7 +57,7 @@ import kotlin.time.Duration
 internal class FakeStorage {
     val formats = HashMap<String, Int>()
     val entries = ArrayList<LogEntry>()
-    val voids = HashSet<Pair<AggregateRef, String>>()
+    val voids = HashMap<Pair<AggregateRef, String>, RequestLookup.Voided>()
     val claims = HashMap<Triple<AggregateType, String, String>, CreationClaim>()
     val snapshots = HashMap<AggregateRef, SnapshotRecord>()
     val timers = LinkedHashMap<Pair<AggregateRef, String>, Timer>()
@@ -72,8 +72,7 @@ internal class FakeStorage {
         formats.become(other.formats)
         entries.clear()
         entries += other.entries
-        voids.clear()
-        voids += other.voids
+        voids.become(other.voids)
         claims.become(other.claims)
         snapshots.become(other.snapshots)
         timers.become(other.timers)
@@ -158,7 +157,7 @@ internal class FakeStore(
                 .filterTo(LinkedHashSet()) { flaw != Flaw.TYPES_OF_OPENED_ONLY || it.context in openedContexts }
 
         override suspend fun outside(type: AggregateType, tenant: String): AggregateRef? {
-            val voided = if (flaw == Flaw.OUTSIDE_COUNTS_VOIDS) storage.voids.map { it.first } else emptyList()
+            val voided = if (flaw == Flaw.OUTSIDE_COUNTS_VOIDS) storage.voids.keys.map { it.first } else emptyList()
             return (storage.entries.map { it.stream.ref } + voided)
                 .firstOrNull { it.type == type && (it.tenantId != tenant || flaw == Flaw.OUTSIDE_IN_ANY_TENANT) }
         }
@@ -231,14 +230,13 @@ internal class FakeStore(
 
         override suspend fun findByRequestId(ref: AggregateRef, requestId: String): RequestLookup? {
             made(ref.type)
-            if (ref to requestId in storage.voids) return RequestLookup.Voided
+            storage.voids[ref to requestId]?.let { return it }
             return storage.entries.map { it.stream }.firstOrNull { it.ref == ref && it.requestId == requestId }
         }
 
-        override suspend fun voidRequest(ref: AggregateRef, requestId: String): RequestLookup {
+        override suspend fun voidRequest(ref: AggregateRef, requestId: String, sourceAppendId: String?): RequestLookup {
             made(ref.type)
-            storage.voids += ref to requestId
-            return RequestLookup.Voided
+            return storage.voids.getOrPut(ref to requestId) { RequestLookup.Voided.of(sourceAppendId) }
         }
 
         /** It looks a request up by its aggregate, so only one aggregate's appends meet. */

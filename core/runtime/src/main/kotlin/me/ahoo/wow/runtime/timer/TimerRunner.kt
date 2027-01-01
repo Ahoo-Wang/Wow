@@ -23,6 +23,7 @@ import kotlinx.coroutines.launch
 import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.kernel.FailureClassification
+import me.ahoo.wow.kernel.SourceCommitConflictException
 import me.ahoo.wow.kernel.schedule.ScheduleSlots
 import me.ahoo.wow.kernel.schedule.UnreadableScheduleRuleException
 import me.ahoo.wow.runtime.CommandBusyException
@@ -58,7 +59,7 @@ import kotlin.time.TimeSource
  * [TimerOptions.expiresAfter] is cancelled as `EXPIRED`. Otherwise the runner first claims it with one conditional
  * write from the loaded row (PENDING to FIRING, due again at the claim's deadline, [TimerOptions.claimTtl]): a
  * timer cancelled or rescheduled after it was loaded fails the claim and is not sent. Claimed, [firer] sends it, its
- * request id `timer#slot`, and its outcome becomes a conditional change of the claimed row ([TimerChange]), written
+ * request id the firing's ([Timer.requestId]), and its outcome becomes a conditional change of the claimed row ([TimerChange]), written
  * with the others of the round in one batch ([flush]). A claim left by a node that died lapses at its deadline, and
  * the next owner of the partition claims and sends the timer again, deduplicated by its request id:
  *
@@ -73,6 +74,8 @@ import kotlin.time.TimeSource
  *   A ledger that fails to record it leaves the timer PENDING, its last attempt made again after the backoff (a tick of
  *   an undeclared non-sharded job is an exception: [UnknownJobTicks] retries it on backoff without parking and keeps
  *   its [Timer.expireFrom], #10420);
+ * - its request is held from another source commit ([SourceCommitConflictException]): parked at its first attempt, with a
+ *   reason naming both commits, since no retry changes what the target holds;
  * - refused as busy ([me.ahoo.wow.runtime.wait.ResultCodes.BUSY]): backpressure, not a failure:
  *   the timer stays PENDING, due again after [TimerOptions.retry]'s first backoff, its attempts as
  *   they were, up to [TimerOptions.maxBusyRetries] times in a row on this node; one refusal more counts as a failed
@@ -516,7 +519,7 @@ class TimerRunner(
 
     /**
      * One more failed attempt of [timer], as claimed, failed at [now]: PENDING again, due the backoff after [now], or
-     * parked once its attempts are spent. A failure that is [unreadable], the timer's own rule which this node cannot
+     * parked once its attempts are spent, or at once when its request is of another source commit. A failure that is [unreadable], the timer's own rule which this node cannot
      * step through, logs no throwable here ([failedUnreadable] logs it at DEBUG): its retry at WARN at most once a
      * minute for each part of a rule that fails on this runner (one for each context and log group), with how many were
      * retried so since the last line, and its parking at ERROR, naming the part.
@@ -547,7 +550,7 @@ class TimerRunner(
         // A target still busy after every retry spends an attempt, and the count of refusals starts again.
         part.busy.remove(timer.id)
         val attempts = timer.attempts + 1
-        if (attempts < options.retry.maxAttempts) {
+        if (failure !is SourceCommitConflictException && attempts < options.retry.maxAttempts) {
             val backoff = options.retry.backoff(attempts)
             if (unreadable == null) {
                 logger.warn(classification.forLog(failure)) {
@@ -574,7 +577,15 @@ class TimerRunner(
         } else {
             ruleReading.parking(timer, unreadable, attempts)
         }
-        operatorActions.park(part, timer.copyWith(expireFrom = keptExpiry), attempts, reason, now)
+        // The claimed timer's own request id, which its send derived: a copy would derive it again.
+        operatorActions.park(
+            part,
+            timer.copyWith(expireFrom = keptExpiry),
+            attempts,
+            reason,
+            now,
+            requestId = timer.requestId,
+        )
     }
 
     /** A change waiting for the next [flush], of a timer of [part]. */

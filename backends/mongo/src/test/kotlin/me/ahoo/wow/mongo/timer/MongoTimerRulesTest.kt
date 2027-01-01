@@ -84,6 +84,8 @@ class MongoTimerRulesTest {
         .append(MongoTimerStore.TARGET_ID, id)
         .append(MongoTimerStore.COMMAND_TYPE, "shop.order.Cancel")
         .append(MongoTimerStore.BODY, "{}")
+        .append(MongoTimerStore.SOURCE_REQUEST_ID, "req-$id")
+        .append(MongoTimerStore.SOURCE_APPEND_ID, "append-$id")
         .append(MongoTimerStore.HEADERS, Document())
         .append(MongoTimerStore.STATUS, status)
         .append(MongoTimerStore.ATTEMPTS, 0)

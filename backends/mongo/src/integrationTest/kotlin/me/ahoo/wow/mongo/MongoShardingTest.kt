@@ -409,6 +409,8 @@ class MongoShardingTest {
         target = owner,
         commandType = "${owner.type.context}.order.Cancel",
         body = "{}",
+        sourceRequestId = "req-1",
+        sourceAppendId = "append-1",
     )
 
     private fun snapshot(ref: AggregateRef, version: Int) = SnapshotRecord(

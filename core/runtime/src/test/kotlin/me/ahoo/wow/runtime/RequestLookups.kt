@@ -20,5 +20,5 @@ import me.ahoo.wow.spi.log.RequestLookup
 internal fun RequestLookup?.committed(): EventStreamRecord? = when (this) {
     null -> null
     is EventStreamRecord -> this
-    RequestLookup.Voided -> throw AssertionError("The request was voided, not committed.")
+    is RequestLookup.Voided -> throw AssertionError("The request was voided, not committed.")
 }

@@ -321,7 +321,7 @@ class ScheduleCancelled @InternalWowApi constructor(val key: String) {
  * slot was [due] (epoch milliseconds), and how many slots before it a recurring schedule [skipped] because they were
  * missed ([Misfire.COALESCE]). Counts below [MAX_SKIPPED] are exact; a value equal to [MAX_SKIPPED] means at least that
  * many slots were skipped. A command sent for a schedule carries it in its headers ([HEADERS]); its request id is
- * `timer#slot`.
+ * derived, and is the same for every send of one occurrence.
  *
  * Fields may be added: construct one with [of]; the constructor is internal to Wow.
  */

@@ -103,6 +103,8 @@ class UnreadableTimerRuleTest {
         target = order("o-1"),
         commandType = "shop.order.CancelOrder",
         body = """{"reason":"monthly"}""",
+        sourceRequestId = "req-1",
+        sourceAppendId = "append-1",
     )
 
     private suspend fun held(key: String = KEY): Timer = checkNotNull(store.find(order("o-1"), key))

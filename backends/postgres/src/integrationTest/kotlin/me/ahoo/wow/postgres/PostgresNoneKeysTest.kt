@@ -214,7 +214,7 @@ class PostgresNoneKeysTest {
             grouped[1].assert().isInstanceOf(AppendOutcome.Committed::class.java)
 
             assertThrows<IllegalStateException> {
-                log.voidRequest(order.ref("t", "o-1"), "req-void")
+                log.voidRequest(order.ref("t", "o-1"), "req-void", null)
             }.message.assert().contains(orderTable.base, orderTable.requestKey, REQUEST_COLUMNS)
             rowCount(orderTable.log).assert().isEqualTo(0L)
 
@@ -223,7 +223,7 @@ class PostgresNoneKeysTest {
                 """CREATE UNIQUE INDEX "${orderTable.base}_custom_req" ON ${orderTable.log} (request_id, tenant_id)""",
             )
             log.append(stream(order, "o-1")).assert().isInstanceOf(AppendOutcome.Committed::class.java)
-            log.voidRequest(order.ref("t", "o-2"), "req-void-2").assert().isEqualTo(RequestLookup.Voided)
+            log.voidRequest(order.ref("t", "o-2"), "req-void-2", null).assert().isEqualTo(RequestLookup.Voided.of(null))
         }
 
     @Test
@@ -455,6 +455,8 @@ class PostgresNoneKeysTest {
                     target = ref,
                     commandType = "$type.Cancel",
                     body = "{}",
+                    sourceRequestId = "req-1",
+                    sourceAppendId = "append-1",
                 ),
             )
         }

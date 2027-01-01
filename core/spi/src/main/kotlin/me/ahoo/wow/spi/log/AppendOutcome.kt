@@ -143,8 +143,23 @@ sealed interface AppendOutcome {
      * request, never retried and never read back; the command is sent again under a new request id. In a group
      * ([EventLog.appendAll]) it fails that stream alone, and the aggregate's later streams follow it
      * ([notAppendedAfter]).
+     *
+     * [sourceAppendId] is what the void holds ([RequestLookup.Voided.sourceAppendId]), never the refused stream's.
+     *
+     * Construct one with [of]; the constructor is internal to Wow.
      */
-    data object Voided : AppendOutcome
+    @Poko
+    class Voided @InternalWowApi constructor(val sourceAppendId: String?) : AppendOutcome {
+        init {
+            require(sourceAppendId == null || sourceAppendId.isNotBlank()) { "A void's sourceAppendId is never blank." }
+        }
+
+        companion object {
+            /** A Voided of [sourceAppendId], null when the void holds none. */
+            @JvmStatic
+            fun of(sourceAppendId: String?): Voided = Voided(sourceAppendId)
+        }
+    }
 }
 
 /**

@@ -252,6 +252,7 @@ internal class Preparation(
             keyChanges = if (rejection == null) scope.keyChanges() else null,
             accessEpoch = if (attributed) accessEpochs(model.type) else 0,
             appendId = AppendIds.next(),
+            sourceAppendId = command.sourceAppendId,
         )
         val after = loaded.with(evolved, stream.version, metadata)
         after.access = declared

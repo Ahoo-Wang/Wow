@@ -229,7 +229,34 @@
       "access" : null,
       "access_version" : null,
       "access_as_of_epoch" : null,
-      "append_id" : null
+      "append_id" : null,
+      "source_append_id" : null
+    }, {
+      "partition" : -1,
+      "sequence" : 2,
+      "tenant_id" : "t1",
+      "aggregate_id" : null,
+      "version" : null,
+      "command_id" : null,
+      "request_id" : "req-void-2",
+      "command_type" : null,
+      "commit_time" : null,
+      "events" : null,
+      "owner_id" : null,
+      "space_id" : null,
+      "correlation_id" : null,
+      "causation_id" : null,
+      "headers" : null,
+      "key_changes" : null,
+      "transport" : null,
+      "operator_id" : null,
+      "operator_tenant_id" : null,
+      "operator_acted_elsewhere" : null,
+      "access" : null,
+      "access_version" : null,
+      "access_as_of_epoch" : null,
+      "append_id" : null,
+      "source_append_id" : "append-source-9"
     }, {
       "partition" : 1,
       "sequence" : 1,
@@ -268,7 +295,8 @@
       },
       "access_version" : 1,
       "access_as_of_epoch" : 1,
-      "append_id" : "append-1"
+      "append_id" : "append-1",
+      "source_append_id" : null
     }, {
       "partition" : 1,
       "sequence" : 2,
@@ -330,7 +358,8 @@
       },
       "access_version" : 2,
       "access_as_of_epoch" : 1,
-      "append_id" : "append-2"
+      "append_id" : "append-2",
+      "source_append_id" : "append-source-2"
     }, {
       "partition" : 3,
       "sequence" : 1,
@@ -364,7 +393,8 @@
       "access" : null,
       "access_version" : null,
       "access_as_of_epoch" : null,
-      "append_id" : "append-min-1"
+      "append_id" : "append-min-1",
+      "source_append_id" : null
     }, {
       "partition" : 3,
       "sequence" : 2,
@@ -398,7 +428,8 @@
       "access" : null,
       "access_version" : null,
       "access_as_of_epoch" : null,
-      "append_id" : "append-rej-1"
+      "append_id" : "append-rej-1",
+      "source_append_id" : null
     } ],
     "wow_log_aggregate" : [ {
       "context" : "shop",
@@ -595,6 +626,8 @@
       "target_id" : "ord-1",
       "command_type" : "shop.order.Verify",
       "body" : "{\"check\":true}",
+      "source_request_id" : "req-tm-pending-at",
+      "source_append_id" : "append-1",
       "correlation_id" : "corr-timer-at",
       "causation_id" : "shop.order/t1/ord-1@2",
       "headers" : "{\"app_id\":\"scheduler\"}",
@@ -625,6 +658,8 @@
       "target_id" : "ord-1",
       "command_type" : "shop.order.Abort",
       "body" : "{}",
+      "source_request_id" : "req-tm-cancelled-1",
+      "source_append_id" : "append-1",
       "correlation_id" : null,
       "causation_id" : null,
       "headers" : "{}",
@@ -655,6 +690,8 @@
       "target_id" : "ord-1",
       "command_type" : "shop.order.Done",
       "body" : "{\"ok\":true}",
+      "source_request_id" : "req-tm-fired-1",
+      "source_append_id" : "append-1",
       "correlation_id" : "corr-timer-done",
       "causation_id" : "shop.order/t1/ord-1@2",
       "headers" : "{}",
@@ -685,6 +722,8 @@
       "target_id" : "ord-1",
       "command_type" : "shop.order.Touch",
       "body" : "{\"step\":1}",
+      "source_request_id" : "req-tm-firing-1",
+      "source_append_id" : "append-1",
       "correlation_id" : "corr-timer-fire",
       "causation_id" : "shop.order/t1/ord-1@2",
       "headers" : "{\"app_id\":\"scheduler\"}",
@@ -715,6 +754,8 @@
       "target_id" : "ord-1",
       "command_type" : "shop.order.Cancel",
       "body" : "{\"reason\":\"timeout\"}",
+      "source_request_id" : "req-tm-parked-1",
+      "source_append_id" : "append-1",
       "correlation_id" : "corr-timer-2",
       "causation_id" : "shop.order/t1/ord-1@2",
       "headers" : "{\"app_id\":\"scheduler\"}",
@@ -745,6 +786,8 @@
       "target_id" : "pay-1",
       "command_type" : "shop.payment.Remind",
       "body" : "{\"orderId\":\"ord-1\",\"fee\":2.50}",
+      "source_request_id" : "req-tm-pending-cron",
+      "source_append_id" : "append-1",
       "correlation_id" : "corr-timer-1",
       "causation_id" : "shop.order/t1/ord-1@2",
       "headers" : "{\"app_id\":\"scheduler\"}",

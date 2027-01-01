@@ -17,6 +17,7 @@ import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.api.annotation.Poko
 import me.ahoo.wow.spi.json.WowJson
+import me.ahoo.wow.spi.log.AppendIds
 import tools.jackson.core.JacksonException
 import tools.jackson.databind.JsonNode
 import tools.jackson.databind.node.ObjectNode
@@ -24,8 +25,9 @@ import tools.jackson.databind.node.ObjectNode
 /**
  * One attempt's hold of a key: its [id], which its commit names ([me.ahoo.wow.spi.log.KeyChanges.hold]), the aggregate
  * [owner] it reserves for, the [requestId] a taker looks up in the log, the [version] its stream commits at if it
- * commits at all, and when it expires ([expiresAt], epoch milliseconds by the clock of the node that wrote it). One
- * attempt's keys share a hold.
+ * commits at all, the source of its command ([sourceAppendId], [me.ahoo.wow.spi.log.EventStreamRecord.sourceAppendId];
+ * null when it has none), which a taker voids the request under, and when it expires ([expiresAt], epoch milliseconds by
+ * the clock of the node that wrote it). One attempt's keys share a hold.
  */
 @InternalWowApi
 @Poko
@@ -34,16 +36,19 @@ class ReservationHold(
     val owner: AggregateRef,
     val requestId: String,
     val version: Int,
+    val sourceAppendId: String?,
     val expiresAt: Long = 0,
 ) {
     init {
         require(id.isNotBlank()) { "A hold's id is not blank." }
         require(requestId.isNotBlank()) { "A hold's request id is not blank." }
         require(version > ReservationRow.IMPORTED) { "An attempt commits at version 1 or later, not $version." }
+        require(sourceAppendId == null || sourceAppendId.isNotBlank()) { "A hold's sourceAppendId is never blank." }
     }
 
     /** This hold, expiring at [time]. */
-    fun until(time: Long): ReservationHold = ReservationHold(id, owner, requestId, version, time)
+    fun until(time: Long): ReservationHold =
+        ReservationHold(id, owner, requestId, version, sourceAppendId, time)
 }
 
 /**
@@ -54,6 +59,8 @@ class ReservationHold(
  * {"conf":{"tenantId":"t","id":"A","version":3},
  *  "holds":[{"id":"…","tenantId":"t","aggregateId":"A","requestId":"r","version":4,"expiresAt":1790000000000}]}
  * ```
+ *
+ * A hold of a command a timer sent also has a `sourceAppendId`, left out when it has none.
  *
  * `conf` is left out when no commit is known to hold the key, `holds` when it is empty; a row with neither is none. The
  * aggregates are of the type of its scope. A change is made in the JSON as it was read, so members this version does not
@@ -145,6 +152,7 @@ class ReservationRow private constructor(
         private const val REQUEST_ID = "requestId"
         private const val VERSION = "version"
         private const val EXPIRES_AT = "expiresAt"
+        private const val SOURCE_APPEND_ID = "sourceAppendId"
 
         /** The first row of a key: [hold] alone. */
         fun first(hold: ReservationHold): String = WowJson.mapper.writeValueAsString(
@@ -173,7 +181,14 @@ class ReservationRow private constructor(
             val holds = (0 until (nodes?.size() ?: 0)).map { at ->
                 Member(scope, nodes!!.get(at), "$HOLDS[$at]").run {
                     val version = version(IMPORTED + 1)
-                    ReservationHold(string(ID), owner(AGGREGATE_ID), string(REQUEST_ID), version, expiresAt())
+                    ReservationHold(
+                        string(ID),
+                        owner(AGGREGATE_ID),
+                        string(REQUEST_ID),
+                        version,
+                        sourceAppendId(),
+                        expiresAt(),
+                    )
                 }
             }
             if (conf == null && holds.isEmpty()) refuse(scope, "has neither `$CONF` nor `$HOLDS`")
@@ -194,6 +209,7 @@ class ReservationRow private constructor(
             .put(REQUEST_ID, hold.requestId)
             .put(VERSION, hold.version)
             .put(EXPIRES_AT, hold.expiresAt)
+            .apply { hold.sourceAppendId?.let { put(SOURCE_APPEND_ID, it) } }
 
         private fun refuse(scope: ReservationScope, problem: String): Nothing = throw IllegalStateException(
             "The row of a reserved key in $scope $problem, which this version cannot read: another version of Wow, or " +
@@ -211,6 +227,17 @@ class ReservationRow private constructor(
 
             fun version(least: Int): Int =
                 value(VERSION) { it.isIntegralNumber && it.canConvertToInt() && it.intValue() >= least }.intValue()
+
+            /** Null when the hold has none, or a JSON null; anything else that is no id is refused by its name. */
+            fun sourceAppendId(): String? {
+                val stored = node.get(SOURCE_APPEND_ID)?.takeUnless(JsonNode::isNull)
+                return AppendIds.storedSource(
+                    if (stored?.isString == true) stored.stringValue() else stored,
+                    SOURCE_APPEND_ID
+                ) {
+                    "The `$name` of a reserved key in $scope"
+                }
+            }
 
             fun expiresAt(): Long = value(EXPIRES_AT) { it.isIntegralNumber && it.canConvertToLong() }.longValue()
 

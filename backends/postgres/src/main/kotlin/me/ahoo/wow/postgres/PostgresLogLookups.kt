@@ -37,7 +37,7 @@ internal class PostgresLogLookups(private val logRows: PostgresLogRows) {
         query.executeQuery().use { rows ->
             when {
                 !rows.next() -> null
-                rows.getObject("version") == null -> RequestLookup.Voided
+                rows.getObject("version") == null -> logRows.voidOf(table.aggregate, rows)
                 else -> logRows.streamOf(table.aggregate, rows)
             }
         }
@@ -45,7 +45,7 @@ internal class PostgresLogLookups(private val logRows: PostgresLogRows) {
 
     /**
      * Voids `(tenantId, requestId)` in [table] where no row holds the key: [RequestLookup.Voided] when the void
-     * holds it (this one or an earlier one), else the stream committed for it. The insert waits for a row of the key
+     * holds it (this one, of [sourceAppendId], or an earlier one, of its own), else the stream committed for it. The insert waits for a row of the key
      * another transaction is writing; once it commits, a statement of its own reads it ([AggregateLogTable.void]).
      *
      * A void takes the position after the table's last void's. Another void committed since this one read it takes
@@ -55,11 +55,18 @@ internal class PostgresLogLookups(private val logRows: PostgresLogRows) {
      * the store is too busy to void now ([StorageBusyException]). On [connection], autocommitted: a refused insert
      * leaves nothing behind.
      */
-    fun voidIn(connection: Connection, table: AggregateLogTable, tenantId: String, requestId: String): RequestLookup {
+    fun voidIn(
+        connection: Connection,
+        table: AggregateLogTable,
+        tenantId: String,
+        requestId: String,
+        sourceAppendId: String?,
+    ): RequestLookup {
+        val void = RequestLookup.Voided.of(sourceAppendId)
         var attempt = 1
         while (true) {
             try {
-                return voidOnce(connection, table, tenantId, requestId)
+                return voidOnce(connection, table, tenantId, requestId, void)
             } catch (failure: PSQLException) {
                 if (failure.sqlState != UNIQUE_VIOLATION) throw failure
                 if (attempt == VOID_ATTEMPTS) {
@@ -78,14 +85,16 @@ internal class PostgresLogLookups(private val logRows: PostgresLogRows) {
         table: AggregateLogTable,
         tenantId: String,
         requestId: String,
+        void: RequestLookup.Voided,
     ): RequestLookup {
         val voided = connection.prepareStatement(table.void).use { insert ->
             insert.setString(1, tenantId)
             insert.setString(2, requestId)
+            insert.setNullableString(3, void.sourceAppendId)
             insert.executeQuery().use { it.next() }
         }
         return if (voided) {
-            RequestLookup.Voided
+            void
         } else {
             checkNotNull(findByRequestIdIn(connection, table, tenantId, requestId)) {
                 "Request $requestId of $tenantId conflicted with a row of ${table.log} that is not there."

@@ -100,6 +100,8 @@ class TimerCommandValidationTest {
         target = CART.ref(TENANT, "alice"),
         commandType = "shop.cart.AddItems",
         body = """{"items":$items}""",
+        sourceRequestId = "req-$id",
+        sourceAppendId = "append-1",
     )
 
     private fun removing(id: String, items: String) = timer(id, items).copyWith(commandType = "shop.cart.RemoveItems")
@@ -107,11 +109,12 @@ class TimerCommandValidationTest {
     @Test
     fun `a timer's command the validators refuse should be its rejected command, never decided`(): Unit =
         runBlocking {
-            firer.fire(timer("t-add", """["apple"]""")).assert().isEqualTo(TimerOutcomes.COMMITTED)
+            val adding = timer("t-add", """["apple"]""")
+            firer.fire(adding).assert().isEqualTo(TimerOutcomes.COMMITTED)
 
             firer.fire(removing("t-poison", """["$POISON"]""")).assert().isEqualTo(TimerOutcomes.REJECTED)
-            // Nothing was decided: the log holds the first command's commit alone, its id the timer's `wow:timer#slot`.
-            log.read(CART.ref(TENANT, "alice")).toList().map { it.commandId }.assert().containsExactly("wow:t-add#1")
+            // Nothing was decided: the log holds the first command's commit alone, its id the firing's request id.
+            log.read(CART.ref(TENANT, "alice")).toList().map { it.commandId }.assert().containsExactly(adding.requestId)
 
             firer.fire(removing("t-remove", """["apple"]""")).assert().isEqualTo(TimerOutcomes.COMMITTED)
         }
@@ -156,7 +159,7 @@ class TimerCommandValidationTest {
         // #7303: the context's own stored data, read as its events are; another context's command meets its intake.
         val stale = timer("t-stale", """["apple"]""").copyWith(body = """{"items":["apple"],"giftNote":"x"}""")
         firer.fire(stale).assert().isEqualTo(TimerOutcomes.COMMITTED)
-        log.read(CART.ref(TENANT, "alice")).toList().map { it.commandId }.assert().containsExactly("wow:t-stale#1")
+        log.read(CART.ref(TENANT, "alice")).toList().map { it.commandId }.assert().containsExactly(stale.requestId)
     }
 
     @Test
@@ -176,7 +179,9 @@ class TimerCommandValidationTest {
                 ),
             )
             fixed.fire(slot).assert().isEqualTo(TimerOutcomes.DUPLICATE)
-            fixed.fire(slot.copyWith(id = "t-tenant-new")).assert().isEqualTo(TimerOutcomes.REJECTED)
+            // Set by another request, so its command is another one, which never committed.
+            fixed.fire(slot.copyWith(id = "t-tenant-new", sourceRequestId = "req-tenant-new"))
+                .assert().isEqualTo(TimerOutcomes.REJECTED)
         }
 
     @Test

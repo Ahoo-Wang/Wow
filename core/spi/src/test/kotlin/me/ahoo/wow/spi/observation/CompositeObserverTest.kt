@@ -37,7 +37,20 @@ class CompositeObserverTest {
     private val command = Command("c", "r", ref, Any())
     private val stream =
         EventStreamRecord(ref, 1, "c", "r", "shop.cart.Open", 0, listOf(EventRecord("e", 1, "{}")), Scope.NONE)
-    private val timer = Timer("i", ref, "k", 1, 0, ScheduleRule.At(0), 0, ref, "shop.cart.Close", "{}")
+    private val timer = Timer(
+        id = "i",
+        owner = ref,
+        key = "k",
+        version = 1,
+        partition = 0,
+        rule = ScheduleRule.At(0),
+        dueAt = 0,
+        target = ref,
+        commandType = "shop.cart.Close",
+        body = "{}",
+        sourceRequestId = "req-i",
+        sourceAppendId = "append-1",
+    )
     private val told = CopyOnWriteArrayList<String>()
 
     private class Trace(name: String) : TraceContext() {

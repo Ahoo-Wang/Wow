@@ -117,6 +117,67 @@
       }
     }
   },
+  "scheduled_command_message" : {
+    "key" : "bank.account/t1/alice",
+    "partition" : 0,
+    "headers" : {
+      "wow-format" : "1",
+      "wow-kind" : "command",
+      "wow-type" : "bank.account.Close"
+    },
+    "value" : {
+      "format" : 1,
+      "kind" : "command",
+      "id" : "wow:a399eccc-2057-35c7-8e94-062ee689cafc",
+      "type" : "bank.account.Close",
+      "payload" : {
+        "type" : "bank.account.Close",
+        "id" : "wow:a399eccc-2057-35c7-8e94-062ee689cafc",
+        "requestId" : "wow:a399eccc-2057-35c7-8e94-062ee689cafc",
+        "ref" : {
+          "type" : {
+            "context" : "bank",
+            "name" : "account"
+          },
+          "tenantId" : "t1",
+          "id" : "alice"
+        },
+        "body" : {
+          "reason" : "expired"
+        },
+        "expectedVersion" : null,
+        "scope" : {
+          "ownerId" : "u-42",
+          "spaceId" : "sp-1"
+        },
+        "headers" : {
+          "app_id" : "teller-app",
+          "wow.schedule.timer" : "bank.transfer/t1/tr-9#expire@1",
+          "wow.schedule.key" : "expire",
+          "wow.schedule.slot" : "3",
+          "wow.schedule.due" : "1760950800000",
+          "wow.schedule.skipped" : "1"
+        },
+        "causation" : {
+          "correlationId" : "c-1",
+          "causationId" : "bank.transfer/t1/tr-9@1"
+        },
+        "operator" : {
+          "id" : "u-42",
+          "tenantId" : "t1",
+          "actedElsewhere" : true
+        },
+        "replyTo" : null,
+        "caller" : null,
+        "actingTenant" : "t1",
+        "target" : null,
+        "relayed" : false,
+        "assigned" : false,
+        "sourceAppendId" : "019a00d8-cc18-7c5e-9b3a-4f1d2e6a8c07"
+      },
+      "transport" : null
+    }
+  },
   "committed_receipt_message" : {
     "key" : "bank.transfer/t1/tr-9",
     "partition" : 3,

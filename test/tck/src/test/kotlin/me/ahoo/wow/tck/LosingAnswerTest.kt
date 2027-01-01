@@ -84,7 +84,7 @@ class LosingAnswerTest {
             "Rejected" to { AppendOutcome.Rejected(lost) },
             "Conflict" to { AppendOutcome.Conflict(1) },
             "AlreadyCommitted" to { AppendOutcome.AlreadyCommitted(it) },
-            "Voided" to { AppendOutcome.Voided },
+            "Voided" to { AppendOutcome.Voided.of(null) },
         ).map { (name, answer) ->
             dynamicTest(name) {
                 assertThrows<AssertionError> { case(answer = answer) }.message.assert()

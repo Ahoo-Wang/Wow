@@ -119,6 +119,8 @@ class RecordValuesTest {
         target = ref,
         commandType = "sales.order.Pay",
         body = "{}",
+        sourceRequestId = "req-t-1",
+        sourceAppendId = "append-1",
         slot = slot,
         causation = causation,
         operator = operator,
@@ -150,7 +152,14 @@ class RecordValuesTest {
         appendId = "append-1",
     )
 
-    private fun hold(version: Int = 1) = ReservationHold("h-1", ref, "r-1", version, expiresAt = 9L)
+    private fun hold(version: Int = 1) = ReservationHold(
+        "h-1",
+        ref,
+        "r-1",
+        version,
+        sourceAppendId = null,
+        expiresAt = 9L
+    )
 
     @Test
     fun `the log records are values`() {
@@ -290,11 +299,13 @@ class RecordValuesTest {
         val system = ReservationKey.of("email", key.digest, system = true)
         valueSemantics({ ReservationKey.of("email", key.digest) }, system)
         valueSemantics({ hold() }, hold(2))
-        hold(2).until(11L).assert().isEqualTo(ReservationHold("h-1", ref, "r-1", 2, expiresAt = 11L))
+        hold(
+            2
+        ).until(11L).assert().isEqualTo(ReservationHold("h-1", ref, "r-1", 2, sourceAppendId = null, expiresAt = 11L))
         // An attempt commits at version 1 or later, and what it is known by is not blank.
         assertThrownBy<IllegalArgumentException> { hold(0) }
-        assertThrownBy<IllegalArgumentException> { ReservationHold(" ", ref, "r-1", 1) }
-        assertThrownBy<IllegalArgumentException> { ReservationHold("h-1", ref, " ", 1) }
+        assertThrownBy<IllegalArgumentException> { ReservationHold(" ", ref, "r-1", 1, sourceAppendId = null) }
+        assertThrownBy<IllegalArgumentException> { ReservationHold("h-1", ref, " ", 1, sourceAppendId = null) }
         valueSemantics({ ReservationRow.Conf(ref, 1) }, ReservationRow.Conf(ref, 2))
         valueSemantics({ parked() }, parked(1))
         parked().copyWith(retries = 1).assert().isEqualTo(parked(1))

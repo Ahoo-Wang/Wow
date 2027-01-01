@@ -20,6 +20,7 @@ import me.ahoo.wow.api.annotation.Alias
 import me.ahoo.wow.api.annotation.Name
 import me.ahoo.wow.api.client.CommandRequest
 import me.ahoo.wow.api.lifecycle.DeleteAggregate
+import me.ahoo.wow.api.schedule.CancelSchedule
 import me.ahoo.wow.api.schedule.ScheduleRule
 import me.ahoo.wow.api.schedule.SetSchedule
 import me.ahoo.wow.api.subscribe.ExecutionId
@@ -99,8 +100,16 @@ class DerivedRequestIdsGoldenTest {
             .assert().isEqualTo("wow:34c9aae0-634a-35d9-8158-55eaed319fd0")
         ExecutionSagaContext.derivedId(execution, target, DeleteAggregate::class.java)
             .assert().isEqualTo("wow:467915a7-f602-3010-a982-f043aa13e96f")
-        ExecutionSagaContext.scheduleId(execution, target, SetSchedule::class.java, key = "k")
+        ExecutionSagaContext.scheduleId(execution, target, SetSchedule::class.java, key = "k", eventIndex = null)
             .assert().isEqualTo("wow:f9d3e9e4-5c75-3e80-849a-033ccce64fc1")
+        ExecutionSagaContext.scheduleId(execution, target, CancelSchedule::class.java, key = "k", eventIndex = null)
+            .assert().isEqualTo("wow:7b420e68-54fb-328c-a7a8-cc82e6e15579")
+        ExecutionSagaContext.scheduleId(execution, target, SetSchedule::class.java, key = "k", eventIndex = 0)
+            .assert().isEqualTo("wow:c726fe8c-557b-3144-9ce1-fe4cb6c7f3fe")
+        ExecutionSagaContext.scheduleId(execution, target, SetSchedule::class.java, key = "k", eventIndex = 1)
+            .assert().isEqualTo("wow:21ddd3e8-17e7-3cd2-9f2b-84c5e6b7763e")
+        ExecutionSagaContext.scheduleId(execution, target, CancelSchedule::class.java, key = "k", eventIndex = 1)
+            .assert().isEqualTo("wow:fdaca127-9a5f-3bde-b4aa-42bc7938b429")
         val rejectionExecution = ExecutionId("shop", "OrderSaga.onRejected", orderType.ref(tenant, "o-1"), 3)
         ExecutionReceiptContext.compensationId(
             rejectionExecution,

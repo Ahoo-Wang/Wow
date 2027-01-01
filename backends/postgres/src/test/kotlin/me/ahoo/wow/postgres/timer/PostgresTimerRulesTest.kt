@@ -30,6 +30,7 @@ import me.ahoo.wow.spi.timer.Timer
 import org.junit.jupiter.api.Test
 import org.slf4j.LoggerFactory
 import tools.jackson.core.JacksonException
+import java.math.BigDecimal
 import java.sql.Connection
 import java.sql.PreparedStatement
 import java.sql.ResultSet
@@ -64,7 +65,14 @@ class PostgresTimerRulesTest {
         PostgresTimerStore.unreadable(failureOf(text), text).assert().isEqualTo("rule" to text)
     }
 
-    private data class DueRowFixture(val id: String, val rule: String, val status: String, val dueAt: Long)
+    private data class DueRowFixture(
+        val id: String,
+        val rule: String,
+        val status: String,
+        val dueAt: Long,
+        val sourceRequestId: Any? = "req-1",
+        val sourceAppendId: Any? = "append-1",
+    )
 
     private fun dueResultSet(dataRows: List<DueRowFixture>): ResultSet {
         var dueIdx = -1
@@ -90,6 +98,11 @@ class PostgresTimerRulesTest {
             every { getString("target_id") } answers { dataRows[dueIdx].id }
             every { getString("command_type") } returns "shop.order.Cancel"
             every { getString("body") } returns "{}"
+            every { getObject("source_request_id") } answers { dataRows[dueIdx].sourceRequestId }
+            every { getObject("source_append_id") } answers { dataRows[dueIdx].sourceAppendId }
+            // As the driver does: a column of any type reads as a text when it is asked for one.
+            every { getString("source_request_id") } answers { dataRows[dueIdx].sourceRequestId?.toString() }
+            every { getString("source_append_id") } answers { dataRows[dueIdx].sourceAppendId?.toString() }
             every { getString("correlation_id") } returns null
             every { getString("causation_id") } returns null
             every { getString("headers") } returns "{}"
@@ -197,6 +210,42 @@ class PostgresTimerRulesTest {
         okStore.find(owner, "k")?.id.assert().isEqualTo("t-ok")
     }
 
+    /** Read as a timer of another identity, its command would run twice; skipped, the schedule would be lost unseen. */
+    @Test
+    fun `find and due refuse a timer row without the commit that set it, naming the column`(): Unit =
+        assertSourceRefused(listOf(null, "", " "))
+
+    /** A table an operator made ([Ddl.NONE]) may hold a number there, which the driver would give as a text. */
+    @Test
+    fun `find and due refuse a timer row whose source column holds no text, naming the column`(): Unit =
+        assertSourceRefused(listOf(7, 7L, BigDecimal("7.5")))
+
+    /** Asserts that `find` and `due` refuse a row with any of [values] in either source column, and read a whole one. */
+    private fun assertSourceRefused(values: List<Any?>): Unit = runBlocking {
+        val owner = AggregateType("shop", "order").ref("t", "o-1")
+        val whole = DueRowFixture("t-1", """{"type":"at","epochMillis":40}""", "pending", 40L)
+        values.forEach { refused ->
+            listOf(
+                "source_request_id" to whole.copy(sourceRequestId = refused),
+                "source_append_id" to whole.copy(sourceAppendId = refused),
+            ).forEach { (column, row) ->
+                assertThrownBy<IllegalArgumentException> { runBlocking { dueStore(listOf(row)).find(owner, "k") } }
+                    .hasMessageContaining(column).hasMessageContaining("t-1")
+                assertThrownBy<IllegalArgumentException> {
+                    runBlocking { dueStore(listOf(row)).due(setOf(0), until = 50L, perPartition = 10) }
+                }.hasMessageContaining(column).hasMessageContaining("t-1")
+            }
+        }
+        dueStore(listOf(whole)).find(owner, "k")!!.run { sourceRequestId to sourceAppendId }.assert()
+            .isEqualTo("req-1" to "append-1")
+    }
+
+    @Test
+    fun `a timer's source columns take no null and have no default`() {
+        val columns = PostgresTimerTables("shop").aggregate("order").ddl().first().lines().map { it.trim() }
+        columns.assert().contains("source_request_id text NOT NULL,", "source_append_id text NOT NULL,")
+    }
+
     private fun timer(id: String, dueAt: Long): Timer {
         val ref = AggregateType("shop", "order").ref("t", id)
         return Timer(
@@ -210,6 +259,8 @@ class PostgresTimerRulesTest {
             target = ref,
             commandType = "shop.order.Cancel",
             body = "{}",
+            sourceRequestId = "req-$id",
+            sourceAppendId = "append-1",
         )
     }
 }

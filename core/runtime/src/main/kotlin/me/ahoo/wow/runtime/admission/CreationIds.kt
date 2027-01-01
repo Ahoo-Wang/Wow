@@ -27,6 +27,7 @@ import me.ahoo.wow.api.result.FrameworkCodes
 import me.ahoo.wow.kernel.AggregateIds
 import me.ahoo.wow.kernel.AggregateModel
 import me.ahoo.wow.kernel.KernelOptions
+import me.ahoo.wow.kernel.SourceCommits
 import me.ahoo.wow.kernel.reachesWholeTenant
 import me.ahoo.wow.kernel.voidedMessage
 import me.ahoo.wow.spi.StorageUnavailableException
@@ -183,15 +184,61 @@ class CreationIds(
         scope: Scope = Scope.NONE,
         ownership: Ownership = Ownership.OWNER,
         wholeTenant: Boolean = false,
-    ): String? {
+    ): String? = idOf(locate(type, tenantId, requestId, scope, ownership, wholeTenant))
+
+    /**
+     * The id of the aggregate a creation [located] goes to, null when its request was voided. Where a stream of another
+     * scope holds the request, the id is drawn only here ([besides]), and that fails when the generator gives none in
+     * the stream's partition: whoever knows the command compares its source with [Located.held] first, or the failure
+     * would hide a known conflict.
+     */
+    internal fun idOf(located: Located): String? = when (located) {
+        is Located.New -> located.id
+        is Located.Committed -> if (located.admitted) located.held.ref.id else besides(located.held.ref)
+        is Located.Voided -> null
+    }
+
+    /**
+     * Where the creation of [requestId] goes, by the one lookup of what holds its key ([Located.held]): whoever answers
+     * a command by it, or sends one to the aggregate [idOf] makes of it, compares the two sources first
+     * ([me.ahoo.wow.kernel.SourceCommits]). It compares nothing itself, as it knows no command.
+     */
+    internal suspend fun locate(
+        type: AggregateType,
+        tenantId: String,
+        requestId: String,
+        scope: Scope,
+        ownership: Ownership,
+        wholeTenant: Boolean,
+    ): Located {
         // A claim keeps the scope it was made in, a tenant type's owner included, which the rule then does not compare.
         val admits = { held: Scope -> ScopeAccess.allows(ScopeAccess.of(scope, ownership, wholeTenant), held) }
         val aimed = aimedAt(type, tenantId, requestId)
         return when (val held = held(type, tenantId, requestId, aimed)) {
-            is EventStreamRecord -> if (admits(held.scope)) held.ref.id else besides(held.ref)
-            RequestLookup.Voided -> null
-            null -> aimed ?: claimed(type, tenantId, requestId, scope, admits)
+            is EventStreamRecord -> Located.Committed(held, admits(held.scope))
+            is RequestLookup.Voided -> Located.Voided(held)
+            null -> Located.New(aimed ?: claimed(type, tenantId, requestId, scope, admits))
         }
+    }
+
+    /** Where the creation of a request goes ([locate]), its id given by [idOf]. */
+    internal sealed interface Located {
+        /** What the lookup found holding the request's key; null when nothing did. */
+        val held: RequestLookup?
+
+        /** To the aggregate [id] of its type: nothing holds its request. */
+        class New(val id: String) : Located {
+            override val held: RequestLookup? get() = null
+        }
+
+        /**
+         * To the aggregate of the stream [held] its request committed, when its scope is [admitted] to it, else to one
+         * of its own in that aggregate's partition.
+         */
+        class Committed(override val held: EventStreamRecord, val admitted: Boolean) : Located
+
+        /** Nowhere: its request was voided, as [held] says. */
+        class Voided(override val held: RequestLookup.Voided) : Located
     }
 
     /**
@@ -278,7 +325,8 @@ class CreationIds(
      * command with none. Its caller rejects either first ([AdmissionIdentity.unaddressed]). Null when it names none and
      * its request was voided ([idOf]): its caller refuses it with [voided]. An id chosen here marks the command
      * [Command.assigned]: another attempt of its request may have been given another id. An owner's id does not: every
-     * attempt of the request takes the same one.
+     * attempt of the request takes the same one. A commit or a void of another source than [command]'s is no answer to
+     * it, and is thrown as soon as it is found ([SourceCommits]), so that no failure of a later step hides it.
      */
     suspend fun <C : Any> assign(model: AggregateModel<*>, command: Command<C>): Command<C>? {
         val ref = command.ref
@@ -295,15 +343,16 @@ class CreationIds(
             "The command ${command.id} names no ${ref.type} to act on: only a command that creates its aggregate may " +
                 "leave its id to admission."
         }
-        val id = idOf(
+        val located = locate(
             ref.type,
             ref.tenantId,
             command.requestId,
             command.scope,
             model.ownership,
             wholeTenant = command.reachesWholeTenant,
-        ) ?: return null
-        return command.copyWith(ref = ref.type.ref(ref.tenantId, id), assigned = true)
+        )
+        located.held?.let { SourceCommits.check(command, it) }
+        return idOf(located)?.let { command.copyWith(ref = ref.type.ref(ref.tenantId, it), assigned = true) }
     }
 
     /** [id], which the generator of [type] gave, unless admission refuses it as an aggregate id: then it fails. */

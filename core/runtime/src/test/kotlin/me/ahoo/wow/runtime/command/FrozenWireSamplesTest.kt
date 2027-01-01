@@ -32,6 +32,7 @@ import me.ahoo.wow.api.subscribe.ExecutionId
 import me.ahoo.wow.runtime.cluster.CallerWire
 import me.ahoo.wow.runtime.cluster.CommandWire
 import me.ahoo.wow.runtime.cluster.ReplyTo
+import me.ahoo.wow.runtime.cluster.admittedSource
 import me.ahoo.wow.runtime.command.FrozenWireShapesGuardTest.Companion.GOLDEN_DIR
 import me.ahoo.wow.runtime.command.FrozenWireShapesGuardTest.Companion.UPDATE
 import me.ahoo.wow.runtime.command.FrozenWireShapesGuardTest.Companion.UPDATE_PROP
@@ -43,6 +44,8 @@ import me.ahoo.wow.runtime.command.FrozenWireShapesGuardTest.Companion.sampleCom
 import me.ahoo.wow.runtime.command.FrozenWireShapesGuardTest.Companion.sampleCommittedReceiptMessage
 import me.ahoo.wow.runtime.command.FrozenWireShapesGuardTest.Companion.sampleRejectedReceipt
 import me.ahoo.wow.runtime.command.FrozenWireShapesGuardTest.Companion.sampleRejectedReceiptMessage
+import me.ahoo.wow.runtime.command.FrozenWireShapesGuardTest.Companion.sampleScheduledCommandMessage
+import me.ahoo.wow.runtime.command.FrozenWireShapesGuardTest.Companion.sampleScheduledCommandWire
 import me.ahoo.wow.runtime.command.FrozenWireShapesGuardTest.Companion.sampleStateEventMessage
 import me.ahoo.wow.runtime.command.FrozenWireShapesGuardTest.Companion.sampleStateEventRecord
 import me.ahoo.wow.runtime.command.FrozenWireShapesGuardTest.Companion.sampleTopicNames
@@ -274,6 +277,7 @@ class FrozenWireSamplesTest {
         sections.assert().describedAs("$release sections").isEqualTo(KNOWN_SECTIONS)
         verifyTopicNames(root.get("topic_names"), expected, release)
         verifyCommandMessage(root.get("command_message"), expected, release)
+        verifyScheduledCommandMessage(root.get("scheduled_command_message"), expected, release)
         verifyCommittedReceiptMessage(root.get("committed_receipt_message"), expected, release)
         verifyRejectedReceiptMessage(root.get("rejected_receipt_message"), expected, release)
         verifyStateEventMessage(root.get("state_event_with_access_message"), expected, release)
@@ -306,6 +310,26 @@ class FrozenWireSamplesTest {
             .isEqualTo(Transport(wait = WAIT, trace = mapOf("traceparent" to "00-cmd-01")))
         CommandMessages.commandOf(envelope).assert().describedAs("$release command wire")
             .isEqualTo(expected.commandWire)
+    }
+
+    private fun verifyScheduledCommandMessage(node: JsonNode, expected: ExpectedWireSample, release: String) {
+        val envelope = decodeMessage(
+            node = node,
+            expectedKey = expected.scheduledCommandMessage.key,
+            expectedPartition = expected.scheduledCommandMessage.partition,
+            expectedHeaders = expected.scheduledCommandMessage.headers,
+            requiredHeaders = REQUIRED_ENVELOPE_HEADERS,
+            kind = EnvelopeKind.COMMAND,
+            release = release,
+        )
+        envelope.id.assert().describedAs("$release scheduled command id").isEqualTo(expected.scheduledCommandWire.id)
+        envelope.type.assert().describedAs("$release scheduled command type").isEqualTo("bank.account.Close")
+        envelope.transport.assert().describedAs("$release scheduled command transport").isNull()
+        val wire = CommandMessages.commandOf(envelope)
+        wire.assert().describedAs("$release scheduled command wire").isEqualTo(expected.scheduledCommandWire)
+        // Read as a timer's, whose source its target compares: what a release wrote is never taken for another's.
+        wire.admittedSource().assert().describedAs("$release scheduled command source").isNotNull()
+            .isEqualTo(expected.scheduledCommandWire.sourceAppendId)
     }
 
     private fun verifyCommittedReceiptMessage(node: JsonNode, expected: ExpectedWireSample, release: String) {
@@ -421,6 +445,8 @@ class FrozenWireSamplesTest {
             commandMessage = commandMessage,
             commandHeaders = commandMessage.headers,
             commandWire = sampleCommandWire(),
+            scheduledCommandMessage = sampleScheduledCommandMessage(),
+            scheduledCommandWire = sampleScheduledCommandWire(),
             committedReceiptMessage = committedReceiptMessage,
             committedReceiptHeaders = committedReceiptMessage.headers,
             committedReceipt = sampleCommittedReceipt(),
@@ -510,6 +536,8 @@ class FrozenWireSamplesTest {
         val commandMessage: TopicMessage,
         val commandHeaders: Map<String, String>,
         val commandWire: CommandWire,
+        val scheduledCommandMessage: TopicMessage,
+        val scheduledCommandWire: CommandWire,
         val committedReceiptMessage: TopicMessage,
         val committedReceiptHeaders: Map<String, String>,
         val committedReceipt: CommandReceipt.Committed<Any>,
@@ -562,6 +590,7 @@ class FrozenWireSamplesTest {
         val KNOWN_SECTIONS = setOf(
             "topic_names",
             "command_message",
+            "scheduled_command_message",
             "committed_receipt_message",
             "rejected_receipt_message",
             "state_event_with_access_message",
@@ -589,6 +618,9 @@ class FrozenWireSamplesTest {
             "command_message.value.payload.headers",
             "command_message.value.payload.caller.attributes",
             "command_message.value.transport.trace",
+            "scheduled_command_message.headers",
+            "scheduled_command_message.value.payload.body",
+            "scheduled_command_message.value.payload.headers",
             "committed_receipt_message.headers",
             "committed_receipt_message.value.payload.headers",
             "committed_receipt_message.value.payload.result.results",
@@ -609,10 +641,20 @@ class FrozenWireSamplesTest {
          * Truly fixed defaults or mutually exclusive nulls that Jackson silently populates to the exact same value
          * when absent: `format` defaults to `1` on `CommandResult` / `Envelope`, `error` is always `null` on a
          * `SUCCEEDED` `CommandResult` (`ErrorInfo` is covered under `rejected_receipt_message`), and `transport` is
-         * `null` on `rejected_receipt_message` (covered on the other three messages and `transport`).
+         * `null` on `rejected_receipt_message` (covered on the other three messages and `transport`). A caller's command
+         * has no `sourceAppendId`, which `scheduled_command_message` covers, and a timer's none of what only a caller's
+         * or a saga's has, which `command_message` covers.
          */
         val FIXED_OR_NULL_FIELDS = setOf(
             "command_message.value.payload.caller.scope.ownerId",
+            "command_message.value.payload.sourceAppendId",
+            "scheduled_command_message.value.transport",
+            "scheduled_command_message.value.payload.expectedVersion",
+            "scheduled_command_message.value.payload.replyTo",
+            "scheduled_command_message.value.payload.caller",
+            "scheduled_command_message.value.payload.target",
+            "scheduled_command_message.value.payload.relayed",
+            "scheduled_command_message.value.payload.assigned",
             // Defaults to true for older writers and must be true when roles are present; false round-trip is pinned in ClusterCodecTest.
             "command_message.value.payload.caller.rolesKnown",
             "committed_receipt_message.value.payload.result.format",

@@ -79,7 +79,7 @@ internal class TransformedRetries(
         }
         return when (val held = find(asked, model, target.tenantId)) {
             null -> null
-            RequestLookup.Voided -> voided(asked.facts)
+            is RequestLookup.Voided -> voided(asked.facts)
             is EventStreamRecord -> when (val same = asked.madeOf(held, ::knownCommandType)) {
                 Sameness.OTHER -> null
                 Sameness.SAME, Sameness.UNDECIDED -> answer(asked, model, held, target, same)
@@ -98,7 +98,7 @@ internal class TransformedRetries(
             val admitted = asked.admittedTo(model, policies, tenants) as? CallerAdmission ?: continue
             when (val held = find(asked, model, admitted.tenantId)) {
                 null -> Unit
-                RequestLookup.Voided -> voided = true
+                is RequestLookup.Voided -> voided = true
                 is EventStreamRecord -> when (asked.madeOf(held, ::knownCommandType)) {
                     Sameness.OTHER -> Unit
                     Sameness.SAME -> return answer(asked, model, held, target = null, Sameness.SAME)

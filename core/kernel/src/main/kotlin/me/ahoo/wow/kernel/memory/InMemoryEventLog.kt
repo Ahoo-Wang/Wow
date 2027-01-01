@@ -107,7 +107,7 @@ class InMemoryEventLog(
         val request = RequestKey(stream.ref.type, stream.ref.tenantId, stream.requestId)
         when (val held = requests[request]) {
             is EventStreamRecord -> return AppendOutcome.AlreadyCommitted(held)
-            RequestLookup.Voided -> return AppendOutcome.Voided
+            is RequestLookup.Voided -> return AppendOutcome.Voided.of(held.sourceAppendId)
             null -> Unit
         }
         // Its entry is made by its first commit alone: an aggregate whose first append conflicted is none.
@@ -236,11 +236,15 @@ class InMemoryEventLog(
     override suspend fun findByRequestId(type: AggregateType, tenantId: String, requestId: String): RequestLookup? =
         lock.withLock { requests[RequestKey(type, tenantId, requestId)] }
 
-    /** The void is an entry of the request index alone ([requests]), put where no stream holds the key. */
-    override suspend fun voidRequest(ref: AggregateRef, requestId: String): RequestLookup {
+    /**
+     * The void is an entry of the request index alone ([requests]), put where neither a stream nor an earlier void holds
+     * the key: the first void's source stays.
+     */
+    override suspend fun voidRequest(ref: AggregateRef, requestId: String, sourceAppendId: String?): RequestLookup {
         context?.let { require(ref.type.context == it) { "$ref is not in context $it." } }
+        val void = RequestLookup.Voided.of(sourceAppendId)
         val key = RequestKey(ref.type, ref.tenantId, requestId)
-        return lock.withLock { requests.getOrPut(key) { RequestLookup.Voided } }
+        return lock.withLock { requests.getOrPut(key) { void } }
     }
 
     /** The request index is keyed by type, tenant and request id, whatever the partitions. */

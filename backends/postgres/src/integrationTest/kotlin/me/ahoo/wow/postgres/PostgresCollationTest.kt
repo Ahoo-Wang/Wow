@@ -135,6 +135,8 @@ class PostgresCollationTest {
                 target = owner,
                 commandType = "$context.order.Cancel",
                 body = "{}",
+                sourceRequestId = "req-1",
+                sourceAppendId = "append-1",
             ),
         )
         PostgresCheckpointStore(icu).createSchema()

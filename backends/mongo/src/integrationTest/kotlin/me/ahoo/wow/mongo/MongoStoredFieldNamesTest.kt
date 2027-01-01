@@ -222,6 +222,8 @@ class MongoStoredFieldNamesTest {
                 target = ref,
                 commandType = "$context.order.Remind",
                 body = """{"displayName":"Widget"}""",
+                sourceRequestId = "req-timer-1",
+                sourceAppendId = "append-1",
                 scope = scope,
                 operator = operator,
             ),

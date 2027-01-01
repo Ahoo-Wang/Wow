@@ -26,6 +26,7 @@ import me.ahoo.wow.spi.Ddl
 import me.ahoo.wow.spi.log.Append
 import me.ahoo.wow.spi.log.EventRecord
 import me.ahoo.wow.spi.log.EventStreamRecord
+import me.ahoo.wow.spi.log.RequestLookup
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import java.sql.ResultSet
@@ -91,6 +92,32 @@ class PostgresAppendIdentityTest {
                 rows.streamOf(order.name, rowOf("", mapOf("append_id" to stored)))
             }.message.assert().contains("append_id", "${order.ref("t", "o-1")}@1")
         }
+    }
+
+    @Test
+    fun `a stream's and a void's row give back their source, none as null, and a blank one is refused by its column`() {
+        val rows = PostgresLogRows(order.context)
+        fun row(source: String?) = rowOf("", mapOf("append_id" to "append-1", "source_append_id" to source))
+        listOf("append-0", null).forEach { source ->
+            rows.streamOf(order.name, row(source)).sourceAppendId.assert().isEqualTo(source)
+            rows.voidOf(order.name, row(source)).assert().isEqualTo(RequestLookup.Voided.of(source))
+        }
+        listOf("", " ").forEach { blank ->
+            assertThrows<IllegalArgumentException> { rows.streamOf(order.name, row(blank)) }
+                .message.assert().contains("source_append_id", "${order.ref("t", "o-1")}@1")
+            assertThrows<IllegalArgumentException> { rows.voidOf(order.name, row(blank)) }
+                .message.assert().contains("source_append_id", "req-1")
+        }
+    }
+
+    /** A command without a source commits as well, and so does a void of one: the column says nothing of which a row is. */
+    @Test
+    fun `the source column takes a null and a text on a stream and on a void alike`() {
+        val log = PostgresEventLogTables(order.context).aggregate(order.name).ddl()
+        log.lines().map { it.trim() }.assert().contains("source_append_id text,")
+        log.substringAfter("CHECK (").assert().doesNotContain("source_append_id")
+        AggregateLogTable.STREAM_FACTS.assert().doesNotContain("source_append_id")
+        AggregateLogTable.COLUMNS.split(", ").size.assert().isEqualTo(AggregateLogTable.STREAM_PARAMETERS)
     }
 
     @Test

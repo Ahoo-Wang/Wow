@@ -272,6 +272,8 @@ class AggregateTimersSpecTest {
                 target = ref,
                 commandType = "shop.ticket.Expire",
                 body = "{}",
+                sourceRequestId = "req-t-1",
+                sourceAppendId = "append-1",
                 status = spiStatus,
             ).toScheduledTimer()
             view.status.name.assert().isEqualTo(spiStatus.name)

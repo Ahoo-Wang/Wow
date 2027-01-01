@@ -98,6 +98,7 @@ internal class ForwardCodec(private val mapper: JsonMapper) {
         gen.writeBooleanProperty("relayed", cmd.relayed)
         gen.writeBooleanProperty("assigned", cmd.assigned)
         cmd.decidedAt?.let { gen.writeNumberProperty("decidedAt", it) }
+        cmd.sourceAppendId?.let { gen.writeStringProperty("sourceAppendId", it) }
         gen.writeEndObject()
     }
 
@@ -247,6 +248,7 @@ internal class ForwardCodec(private val mapper: JsonMapper) {
             "relayed" -> state.relayed = readStrictBoolean(parser, "relayed")
             "assigned" -> state.assigned = readStrictBoolean(parser, "assigned")
             "decidedAt" -> state.decidedAt = readNullableLong(parser, "decidedAt")
+            "sourceAppendId" -> state.sourceAppendId = readNullableString(parser, "sourceAppendId")
             else -> parser.skipChildren()
         }
     }
@@ -469,6 +471,7 @@ internal class ForwardCodec(private val mapper: JsonMapper) {
         var relayed: Boolean = false
         var assigned: Boolean = false
         var decidedAt: Long? = null
+        var sourceAppendId: String? = null
 
         fun build(parser: JsonParser): CommandWire {
             val requiredType = requireValue(parser, "type", type)
@@ -498,6 +501,7 @@ internal class ForwardCodec(private val mapper: JsonMapper) {
                     relayed = relayed,
                     assigned = assigned,
                     decidedAt = decidedAt,
+                    sourceAppendId = sourceAppendId,
                 )
             } else {
                 CommandWire(
@@ -518,6 +522,7 @@ internal class ForwardCodec(private val mapper: JsonMapper) {
                     relayed = relayed,
                     assigned = assigned,
                     decidedAt = decidedAt,
+                    sourceAppendId = sourceAppendId,
                 )
             }
         }

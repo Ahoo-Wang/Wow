@@ -374,6 +374,8 @@ class NodeMetricsTest {
                 target = order,
                 commandType = orderModel().commandTypes.first { it.type == CancelOrder::class.java }.name,
                 body = "{}",
+                sourceRequestId = "req-1",
+                sourceAppendId = "append-1",
             ),
         )
     }

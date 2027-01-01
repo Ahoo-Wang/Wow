@@ -241,7 +241,7 @@ class MongoFailoverTest {
         secondaries.forEach { signal(it, "STOP") }
         try {
             log.append(held).assert().isInstanceOf(AppendOutcome.Unknown::class.java)
-            runCatching { taker.voidRequest(held.ref, held.requestId) }.let { answered ->
+            runCatching { taker.voidRequest(held.ref, held.requestId, null) }.let { answered ->
                 answered.getOrNull().assert().isNull()
                 answered.exceptionOrNull().assert().isInstanceOf(StorageUnavailableException::class.java)
             }
@@ -250,7 +250,7 @@ class MongoFailoverTest {
         }
         awaitHealthy()
         // The secondaries caught up, so the stream stands: it answers the void.
-        val settled = retrying { taker.voidRequest(held.ref, held.requestId) } as EventStreamRecord
+        val settled = retrying { taker.voidRequest(held.ref, held.requestId, null) } as EventStreamRecord
         settled.ref.assert().isEqualTo(held.ref)
     }
 

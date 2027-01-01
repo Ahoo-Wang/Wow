@@ -71,8 +71,9 @@ Any saga handler can schedule or cancel timers on a target aggregate via `contex
 
 ## How a scheduled command is delivered
 
-- **At-least-once, never early, decided once:** Polled within `wow.timers.poll-interval` (`1 s` default) and stamped with deterministic request ID `wow:timer#slot` (accessible on `command.schedule`, whose `skipped` count stops at `ScheduleContext.MAX_SKIPPED` meaning at least that many slots were coalesced), inheriting the scheduling commit's caller scope and causation.
+- **At-least-once, never early, decided once:** Polled within `wow.timers.poll-interval` (`1 s` default) and sent with a deterministic request ID: `wow:` and a UUID derived from the request that set the schedule, its aggregate, key, target and command type, and, for a cron rule, the due time. Every send of one occurrence is so the same request (the occurrence is on `command.schedule`, whose `skipped` count stops at `ScheduleContext.MAX_SKIPPED` meaning at least that many slots were coalesced), inheriting the scheduling commit's caller scope and causation.
 - **State-guarded rejections:** If the target rejects a fired command (e.g., an already-paid order rejecting `CancelOrder`), the timer settles cleanly with no retry and no `@OnRejected`.
+- **Tied to the commit that set it:** Each send also names that commit by its `appendId`. When the target already holds the request from another commit, or with none recorded, it holds it from a history the log has lost (a restore, or a log emptied while its timers were kept): nothing runs, and the timer parks at its first attempt, with both commits in the reason. Retrying the same occurrence parks again. Skipping cancels every timer parked for that target, recurring schedules included, which must then be set again. A command to another context parks at that context's command intake (`wow.commands`) instead, where a skip drops that command and every later one held back behind it for the same aggregate, up to the last one held: check what is held before you skip, and send the later commands that are still valid again. Clear or restore a context's timers together with its log: a kept timer row of the same schedule and version is not replaced when the log is replayed or written again, so it keeps its status and still names the lost commit.
 - **Retries & parking:** Technical send failures retry up to `wow.timers.max-attempts` (`10` default, exponential backoff) before parking under `wow.timers.sends` for operator action ([Parked aggregates](./failures#parked-aggregates); busy targets retry after `1 s` without spending attempts). Deleting an aggregate cancels its pending schedules automatically.
 - **Rolling upgrades:** Stored scheduled commands read leniently (unknown properties dropped) both when an older node sets a timer and when it fires one (and a timer firing into another context's older node is rejected at intake); when a command scheduled by this service's Manifest gains a field, `checkWowManifest` and `updateWowManifestBaseline` print a rollout notice. Avoid scheduling commands with brand-new fields until older nodes finish rolling out ([Upgrades](../operate/upgrades#your-code-the-contract)).
 
@@ -149,6 +150,11 @@ By default, a run with `aggregateIds` drops every returned, scheduled, and in-pr
   "now": "2026-10-20T10:30:00Z"
 }
 ```
+
+What the call can tell you when the target holds the request from another source commit depends on where the target is:
+
+- **In the same context**, the call answers `FAILED` with both commits and leaves the timer at its slot. The slot's own firing then parks it, unless a coalescing cron rule has moved on to a later slot by then.
+- **In another context**, the command goes to that context's command topic and nothing waits for the target. The call answers `EXECUTED`, with the command `SENT`, once the broker acknowledges it, and the slot is spent. The conflict shows up only in that context, where the command parks at its command intake (`wow.commands`): check there before you take the command as done.
 
 Both routes require `CommandAuthorizer.operational` (or CoSec actions `wow.schedule.RunJob` / `wow.schedule.FireTimer`) and take tenant scope strictly from the JSON body's `tenantId` (never `Wow-Scope`). An operator's role is not enough by itself:
 

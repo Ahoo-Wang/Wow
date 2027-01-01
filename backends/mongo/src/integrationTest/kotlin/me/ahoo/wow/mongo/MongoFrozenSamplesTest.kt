@@ -67,11 +67,13 @@ import me.ahoo.wow.mongo.MongoFrozenSamplesFixture.SEALED_PARTITION
 import me.ahoo.wow.mongo.MongoFrozenSamplesFixture.SEALED_REF
 import me.ahoo.wow.mongo.MongoFrozenSamplesFixture.SERVICE
 import me.ahoo.wow.mongo.MongoFrozenSamplesFixture.SNAPSHOT_SCHEMA_DECLARATION
+import me.ahoo.wow.mongo.MongoFrozenSamplesFixture.SOURCED_VOID_REQUEST_ID
 import me.ahoo.wow.mongo.MongoFrozenSamplesFixture.STREAM_TRANSPORT
 import me.ahoo.wow.mongo.MongoFrozenSamplesFixture.SUBSCRIPTION_ID
 import me.ahoo.wow.mongo.MongoFrozenSamplesFixture.SYSTEM_LOCK_DIGEST
 import me.ahoo.wow.mongo.MongoFrozenSamplesFixture.SYSTEM_LOCK_SCOPE
 import me.ahoo.wow.mongo.MongoFrozenSamplesFixture.VOID_REQUEST_ID
+import me.ahoo.wow.mongo.MongoFrozenSamplesFixture.VOID_SOURCE
 import me.ahoo.wow.mongo.MongoFrozenSamplesFixture.expectedOf
 import me.ahoo.wow.mongo.MongoFrozenSamplesIo.dumpCollections
 import me.ahoo.wow.mongo.MongoFrozenSamplesIo.dumpIndexes
@@ -250,7 +252,9 @@ class MongoFrozenSamplesTest {
         withContext(ExecutionLease.NOT_HELD) {
             hidingLog.append(expected.orderStreams.last()).assert().isInstanceOf(AppendOutcome.Unknown::class.java)
         }
-        log.voidRequest(ORDER_REF, VOID_REQUEST_ID).assert().isEqualTo(RequestLookup.Voided)
+        log.voidRequest(ORDER_REF, VOID_REQUEST_ID, null).assert().isEqualTo(RequestLookup.Voided.of(null))
+        log.voidRequest(ORDER_REF, SOURCED_VOID_REQUEST_ID, VOID_SOURCE).assert()
+            .isEqualTo(RequestLookup.Voided.of(VOID_SOURCE))
 
         // Partition 0: open foreign counter block (1..256) intentionally NOT handed off so the reader must seal it.
         (log.append(expected.openBlockStream, STREAM_TRANSPORT) is AppendOutcome.Committed).assert().isTrue()
@@ -431,7 +435,9 @@ class MongoFrozenSamplesTest {
         rejection.rejection.assert().describedAs("$release rejection").isEqualTo(expected.expectedRejection)
 
         log.findByRequestId(ORDER_TYPE, "t1", "req-1").assert().isEqualTo(expected.orderStreams.first())
-        log.findByRequestId(ORDER_TYPE, "t1", VOID_REQUEST_ID).assert().isEqualTo(RequestLookup.Voided)
+        log.findByRequestId(ORDER_TYPE, "t1", VOID_REQUEST_ID).assert().isEqualTo(RequestLookup.Voided.of(null))
+        log.findByRequestId(ORDER_TYPE, "t1", SOURCED_VOID_REQUEST_ID).assert()
+            .isEqualTo(RequestLookup.Voided.of(VOID_SOURCE))
         log.claimCreation(ORDER_TYPE, "t1", CLAIM_REQUEST_ID, CreationClaim.of("different-id", Scope.NONE)).assert()
             .describedAs("$release creationClaim").isEqualTo(expected.creationClaim)
 
@@ -651,7 +657,7 @@ class MongoFrozenSamplesTest {
             commandId = "cmd-void-retry",
             requestId = VOID_REQUEST_ID,
         )
-        log.append(voidedAttempt).assert().describedAs("$release void refusal").isEqualTo(AppendOutcome.Voided)
+        log.append(voidedAttempt).assert().describedAs("$release void refusal").isEqualTo(AppendOutcome.Voided.of(null))
 
         // Open foreign counter block on OPEN_BLOCK_PARTITION (1..256) is read, sealed, and removed from blocks.
         val openV2 = expected.openBlockStream.copyWith(

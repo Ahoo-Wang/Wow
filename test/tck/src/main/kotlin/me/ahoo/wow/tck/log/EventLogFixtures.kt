@@ -253,6 +253,7 @@ abstract class EventLogFixtures internal constructor() {
         aggregate: AggregateType = type,
         operator: Operator? = null,
         access: Map<String, Any?>? = null,
+        sourceAppendId: String? = null,
     ) = EventStreamRecord(
         ref = aggregate.ref(tenant, id),
         version = version,
@@ -270,6 +271,7 @@ abstract class EventLogFixtures internal constructor() {
         operator = operator,
         access = access,
         appendId = AppendIds.next(),
+        sourceAppendId = sourceAppendId,
     )
 
     /**
@@ -300,7 +302,7 @@ abstract class EventLogFixtures internal constructor() {
     internal fun RequestLookup?.committed(): EventStreamRecord? = when (this) {
         null -> null
         is EventStreamRecord -> this
-        RequestLookup.Voided -> throw AssertionError("The request was voided, not committed.")
+        is RequestLookup.Voided -> throw AssertionError("The request was voided, not committed.")
     }
 
     /** Distinct aggregate ids that land in partition 0 of [partitions]. */

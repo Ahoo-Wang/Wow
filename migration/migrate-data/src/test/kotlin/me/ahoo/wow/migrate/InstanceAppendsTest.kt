@@ -380,7 +380,7 @@ internal class InstanceAppendsTest : EventStreamImporterFixtures() {
     fun `a stream whose request V10 voided stops the import, V10 having been written to`(): Unit = runTest {
         val first = NineXExample.stream("order-stream-v1.json")
         val voiding = mockk<EventLog>()
-        coEvery { voiding.append(any(), any()) } returns AppendOutcome.Voided
+        coEvery { voiding.append(any(), any()) } returns AppendOutcome.Voided.of(null)
         appendsOneByOne(voiding)
         val failure = assertThrows<MigrationException> {
             importer(InMemoryNineXEventSource(listOf(first)), target = voiding).importAll(order)

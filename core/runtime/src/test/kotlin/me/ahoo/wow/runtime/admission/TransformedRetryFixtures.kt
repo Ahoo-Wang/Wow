@@ -95,8 +95,8 @@ internal class PartitionKeyedLog(
         logs.mapNotNull { it.findByRequestId(type, tenantId, requestId) }
             .maxByOrNull { (it as? EventStreamRecord)?.version ?: 0 }
 
-    override suspend fun voidRequest(ref: AggregateRef, requestId: String): RequestLookup =
-        of(ref).voidRequest(ref, requestId)
+    override suspend fun voidRequest(ref: AggregateRef, requestId: String, sourceAppendId: String?): RequestLookup =
+        of(ref).voidRequest(ref, requestId, sourceAppendId)
 
     /** Written out, not delegated: one partition's log alone would say that its key spans the type. */
     override fun sharesRequestKey(one: AggregateRef, other: AggregateRef): Boolean =

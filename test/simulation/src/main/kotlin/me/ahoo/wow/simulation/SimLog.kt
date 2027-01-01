@@ -225,9 +225,9 @@ class SimLog(
     override suspend fun findByRequestId(type: AggregateType, tenantId: String, requestId: String): RequestLookup? =
         reading("findByRequestId", null) { store.log.findByRequestId(type, tenantId, requestId) }
 
-    override suspend fun voidRequest(ref: AggregateRef, requestId: String): RequestLookup {
+    override suspend fun voidRequest(ref: AggregateRef, requestId: String, sourceAppendId: String?): RequestLookup {
         failedAt("voidRequest.before")?.let { throw it }
-        val held = store.log.voidRequest(ref, requestId)
+        val held = store.log.voidRequest(ref, requestId, sourceAppendId)
         failedAt("voidRequest.after")?.let { throw it }
         return held
     }

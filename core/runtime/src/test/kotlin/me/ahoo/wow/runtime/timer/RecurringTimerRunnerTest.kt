@@ -95,6 +95,8 @@ class RecurringTimerRunnerTest {
             target = order("o-1"),
             commandType = "shop.order.CancelOrder",
             body = """{"reason":"monthly"}""",
+            sourceRequestId = "req-1",
+            sourceAppendId = "append-1",
         )
     }
 
@@ -249,6 +251,8 @@ class RecurringTimerRunnerTest {
             target = order("o-1"),
             commandType = "shop.order.CancelOrder",
             body = """{"reason":"sentinel"}""",
+            sourceRequestId = "req-1",
+            sourceAppendId = "append-1",
         )
         store.put(due)
         store.put(sentinel)

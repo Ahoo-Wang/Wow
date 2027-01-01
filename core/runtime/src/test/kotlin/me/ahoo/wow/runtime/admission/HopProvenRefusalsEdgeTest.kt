@@ -382,7 +382,7 @@ class HopProvenRefusalsEdgeTest {
             // Id-less creation refused by validator voids permanently (protects against ghost commits).
             val firstIdless = derived.execute(listOf(idless), "acme", null)
             firstIdless.rejected.single().rejection.code.assert().isEqualTo(FrameworkCodes.COMMAND_INVALID)
-            log.findByRequestId(item, "acme", "r-idless-voided").assert().isEqualTo(RequestLookup.Voided)
+            log.findByRequestId(item, "acme", "r-idless-voided").assert().isEqualTo(RequestLookup.Voided.of(null))
 
             // Addressed creation refused by validator does NOT void its request id.
             val firstAddr = derived.execute(listOf(addressed), "acme", null)
@@ -601,9 +601,13 @@ class HopProvenRefusalsEdgeTest {
         val base = InMemoryEventLog()
         val voids = AtomicInteger()
         val tracking = object : EventLog by base {
-            override suspend fun voidRequest(ref: AggregateRef, requestId: String): RequestLookup {
+            override suspend fun voidRequest(
+                ref: AggregateRef,
+                requestId: String,
+                sourceAppendId: String?
+            ): RequestLookup {
                 voids.incrementAndGet()
-                return base.voidRequest(ref, requestId)
+                return base.voidRequest(ref, requestId, sourceAppendId)
             }
         }
         val itemModel = model()
@@ -643,7 +647,7 @@ class HopProvenRefusalsEdgeTest {
         routed.assert().isInstanceOf(RefusalProof.Routed::class.java)
         (routed as RefusalProof.Routed).command.ref.id.assert().isEqualTo("i-hit")
 
-        base.voidRequest(item.ref("acme", "i-v"), "r-unloc-void")
+        base.voidRequest(item.ref("acme", "i-v"), "r-unloc-void", null)
         proofs.prove(
             itemModel,
             "stock.item.Adjust",
@@ -670,7 +674,6 @@ class HopProvenRefusalsEdgeTest {
                 coordinator,
                 admissionOf(creations = CreationIds(IdGenerators.DEFAULT, CommittedRequests.of(baseLog))),
             )
-            baseLog.voidRequest(item.ref("acme", "i-tv"), "wow:t-voided#1")
             val timer = Timer(
                 id = "t-voided",
                 owner = item.ref("acme", "owner"),
@@ -682,7 +685,10 @@ class HopProvenRefusalsEdgeTest {
                 target = item.unassigned("acme"),
                 commandType = "stock.item.Reserve",
                 body = """{"quantity":1}""",
+                sourceRequestId = "req-t-voided",
+                sourceAppendId = "append-1",
             )
+            baseLog.voidRequest(item.ref("acme", "i-tv"), timer.requestId, timer.sourceAppendId)
             firer.fire(timer).assert().isEqualTo(TimerOutcomes.REJECTED)
         } finally {
             coordinator.join()

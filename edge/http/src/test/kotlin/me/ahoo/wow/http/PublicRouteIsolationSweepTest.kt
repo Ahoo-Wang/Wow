@@ -471,6 +471,8 @@ class PublicRouteIsolationSweepTest {
                         target = ref,
                         commandType = "$CONTEXT.cart.AddItem",
                         body = """{"sku":"s","quantity":1}""",
+                        sourceRequestId = "req-1",
+                        sourceAppendId = "append-1",
                     ),
                 )
             }

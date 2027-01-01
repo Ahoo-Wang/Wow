@@ -164,8 +164,8 @@ internal class GivenStateLog(private val delegate: EventLog, private val stored:
     override suspend fun findByRequestId(type: AggregateType, tenantId: String, requestId: String): RequestLookup? =
         delegate.findByRequestId(type, tenantId, requestId)?.shifted(offset)
 
-    override suspend fun voidRequest(ref: AggregateRef, requestId: String): RequestLookup =
-        delegate.voidRequest(ref, requestId).shifted(offset)
+    override suspend fun voidRequest(ref: AggregateRef, requestId: String, sourceAppendId: String?): RequestLookup =
+        delegate.voidRequest(ref, requestId, sourceAppendId).shifted(offset)
 
     override fun tail(partition: Int, after: Long?): Flow<LogEntry> =
         delegate.tail(partition, after).map { it.shifted(offset) }
@@ -195,7 +195,7 @@ internal class GivenStateLog(private val delegate: EventLog, private val stored:
     /** A committed stream at its version in the given state's numbering; a void as it is. */
     private fun RequestLookup.shifted(by: Int): RequestLookup = when (this) {
         is EventStreamRecord -> shifted(by)
-        RequestLookup.Voided -> this
+        is RequestLookup.Voided -> this
     }
 
     private fun LogEntry.shifted(by: Int): LogEntry = if (by == 0) this else copyWith(stream = stream.shifted(by))

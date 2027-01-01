@@ -48,14 +48,14 @@ class GivenStateLogTest {
     @Test
     fun `a void of a committed request answers its stream at the given state's version`(): Unit = runBlocking {
         log.append(stream(4, "r-4"), null).assert().isInstanceOf(AppendOutcome.Committed::class.java)
-        (log.voidRequest(ref, "r-4") as EventStreamRecord).version.assert().isEqualTo(4)
+        (log.voidRequest(ref, "r-4", null) as EventStreamRecord).version.assert().isEqualTo(4)
     }
 
     @Test
     fun `a void of a request not committed holds its key, and its append meets it`(): Unit = runBlocking {
-        log.voidRequest(ref, "r-5").assert().isEqualTo(RequestLookup.Voided)
-        log.findByRequestId(ref, "r-5").assert().isEqualTo(RequestLookup.Voided)
-        log.append(stream(4, "r-5"), null).assert().isEqualTo(AppendOutcome.Voided)
+        log.voidRequest(ref, "r-5", null).assert().isEqualTo(RequestLookup.Voided.of(null))
+        log.findByRequestId(ref, "r-5").assert().isEqualTo(RequestLookup.Voided.of(null))
+        log.append(stream(4, "r-5"), null).assert().isEqualTo(AppendOutcome.Voided.of(null))
     }
 
     @Test

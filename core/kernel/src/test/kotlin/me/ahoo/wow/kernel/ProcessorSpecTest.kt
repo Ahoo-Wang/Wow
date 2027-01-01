@@ -216,6 +216,7 @@ class ProcessorSpecTest {
                             order,
                             me.ahoo.wow.api.schedule.SetSchedule::class.java,
                             "remind",
+                            eventIndex = null,
                         ),
                     )
                 expectNoError()

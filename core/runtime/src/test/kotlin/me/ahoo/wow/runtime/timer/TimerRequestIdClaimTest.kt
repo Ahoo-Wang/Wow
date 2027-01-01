@@ -39,11 +39,11 @@ import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 
 /**
- * #7064: the request id of a timer's command can be computed by anyone (`Timers.idOf(owner, key, version)` and
- * `#slot`), and a command committed first under it settled the timer's command when it fired, so an unpaid order was
- * never cancelled. The framework's request ids now start with `wow:`, which admission refuses from a caller: the
- * claim is refused, and the timer's own command decides the order. A caller's request id of the old shape commits,
- * and is no longer the timer's.
+ * #7064: the request id of a timer's command can be computed by anyone who knows the request that set the schedule
+ * (`Timers.requestIdOf`), and a command committed first under it settled the timer's command when it fired, so an unpaid
+ * order was never cancelled. The framework's request ids now start with `wow:`, which admission refuses from a caller:
+ * the claim is refused, and the timer's own command decides the order. A caller's request id of the same text without
+ * the prefix commits, and is not the timer's.
  */
 class TimerRequestIdClaimTest {
     private val channel = LoopbackClusterChannel()
@@ -89,8 +89,12 @@ class TimerRequestIdClaimTest {
             ),
         )
 
-    /** The first slot of [id]'s pay timeout, as anyone can write it: the timer's request id without `wow:`. */
-    private fun payTimeoutSlot(id: String): String = Timers.idOf(order(id), PAY_TIMEOUT, 1) + "#1"
+    /** The request id of [id]'s pay timeout without `wow:`, as anyone who knows its schedule can compute it. */
+    private suspend fun payTimeoutRequest(id: String): String {
+        val timers = node.context(SHOP).backends.timers!!
+        eventually { timers.find(order(id), PAY_TIMEOUT) != null }
+        return Timers.requestIdOf(timers.find(order(id), PAY_TIMEOUT)!!).removePrefix(DerivedIds.PREFIX)
+    }
 
     private suspend fun statusOf(id: String): List<String> =
         node.context(SHOP).backends.log.read(order(id)).toList().flatMap { stream -> stream.events.map { it.name } }
@@ -100,7 +104,7 @@ class TimerRequestIdClaimTest {
         val timers = node.context(SHOP).backends.timers!!
         eventually { timers.find(order(id), PAY_TIMEOUT)?.status == TimerStatus.FIRED }
         val timer = checkNotNull(timers.find(order(id), PAY_TIMEOUT))
-        timer.requestId.assert().isEqualTo(DerivedIds.PREFIX + payTimeoutSlot(id))
+        node.context(SHOP).backends.log.read(order(id)).toList().last().requestId.assert().isEqualTo(timer.requestId)
         timer.outcome.assert().describedAs("the timer's own command decided the unpaid order")
             .isEqualTo(TimerOutcomes.COMMITTED)
         statusOf(id).assert().contains("shop.order.OrderCancelled")
@@ -119,7 +123,13 @@ class TimerRequestIdClaimTest {
             val alice = owner("alice")
             send(alice, "o-1", "PlaceOrder", """{"payWithinMillis":400}""").status.assert()
                 .isEqualTo(CommandResult.Status.SUCCEEDED)
-            send(alice, "o-1", "Remind", """{"at":${Long.MAX_VALUE / 2}}""", DerivedIds.PREFIX + payTimeoutSlot("o-1"))
+            send(
+                alice,
+                "o-1",
+                "Remind",
+                """{"at":${Long.MAX_VALUE / 2}}""",
+                DerivedIds.PREFIX + payTimeoutRequest("o-1")
+            )
                 .assertRefusedAsTheFrameworks()
             assertCancelledByItsTimer("o-1")
         }
@@ -135,19 +145,19 @@ class TimerRequestIdClaimTest {
                 "o-2",
                 "PlaceOrder",
                 """{"payWithinMillis":600000}""",
-                DerivedIds.PREFIX + payTimeoutSlot("o-1"),
+                DerivedIds.PREFIX + payTimeoutRequest("o-1"),
             )
             placed.assertRefusedAsTheFrameworks()
             assertCancelledByItsTimer("o-1")
         }
 
     @Test
-    fun `a caller's request id of the timer's old shape commits, and is not the timer's`(): Unit = runBlocking {
+    fun `a caller's request id of the timer's text without its prefix commits, and is not the timer's`(): Unit = runBlocking {
         start()
         val alice = owner("alice")
         send(alice, "o-1", "PlaceOrder", """{"payWithinMillis":400}""").status.assert()
             .isEqualTo(CommandResult.Status.SUCCEEDED)
-        send(alice, "o-1", "Remind", """{"at":${Long.MAX_VALUE / 2}}""", payTimeoutSlot("o-1")).status.assert()
+        send(alice, "o-1", "Remind", """{"at":${Long.MAX_VALUE / 2}}""", payTimeoutRequest("o-1")).status.assert()
             .isEqualTo(CommandResult.Status.SUCCEEDED)
         assertCancelledByItsTimer("o-1")
     }

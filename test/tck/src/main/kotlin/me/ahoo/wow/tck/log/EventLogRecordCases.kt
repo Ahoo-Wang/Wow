@@ -93,12 +93,42 @@ abstract class EventLogRecordCases internal constructor() : EventLogFixtures() {
             "tail" to withTimeout(tailTimeout) { log.tail(0).take(appended.size).toList() }.map { it.stream },
             "the aggregate's lookup" to appended.map { log.findByRequestId(ref, it.requestId).committed() },
             "the type's lookup" to appended.map { log.findByRequestId(type, "tenant", it.requestId).committed() },
-            "a void" to appended.map { log.voidRequest(ref, it.requestId).committed() },
+            "a void" to appended.map { log.voidRequest(ref, it.requestId, null).committed() },
             "a duplicate" to appended.map { (log.append(it) as AppendOutcome.AlreadyCommitted).existing },
         ).forEach { (name, read) ->
             read.map { it?.appendId }.assert().describedAs(name).isEqualTo(appended.map { it.appendId })
         }
     }
+
+    /** By it a repeat of a timer's command is told from a command of another history under the same request id. */
+    @Test
+    fun `the source commit of a command is given back by every read, and none for a command without one`(): Unit =
+        runBlocking {
+            val log = createLog(partitions = 1)
+            val appended = listOf(
+                stream("a", 1, sourceAppendId = "source-1"),
+                stream("a", 2),
+                stream("a", 3, sourceAppendId = "source-3"),
+            )
+            log.append(appended.first()).assert().isInstanceOf(AppendOutcome.Committed::class.java)
+            log.appendAll(appended.drop(1).map { Append.of(it) })
+                .forEach { it.assert().isInstanceOf(AppendOutcome.Committed::class.java) }
+            val ref = appended.first().ref
+            listOf(
+                "read" to log.read(ref).toList(),
+                "readTail" to log.readTail(ref, fromVersion = 1, earlier = 0).streams,
+                "readEntries" to log.readEntries(ref).toList().map { it.stream },
+                "tail" to withTimeout(tailTimeout) { log.tail(0).take(appended.size).toList() }.map { it.stream },
+                "the aggregate's lookup" to appended.map { log.findByRequestId(ref, it.requestId).committed() },
+                "the type's lookup" to appended.map { log.findByRequestId(type, "tenant", it.requestId).committed() },
+                // A void of another source answers the stream with its own, never the void's.
+                "a void" to appended.map { log.voidRequest(ref, it.requestId, "source-void").committed() },
+                "a duplicate" to appended.map { (log.append(it) as AppendOutcome.AlreadyCommitted).existing },
+            ).forEach { (name, read) ->
+                read.map { it?.sourceAppendId }.assert().describedAs(name)
+                    .isEqualTo(listOf("source-1", null, "source-3"))
+            }
+        }
 
     /** It is refused as its [Append] is built, so no log is ever handed a group that holds it. */
     @Test
@@ -307,7 +337,7 @@ abstract class EventLogRecordCases internal constructor() : EventLogFixtures() {
                 tailed.map { it.stream },
                 appended.map { checkNotNull(log.findByRequestId(ref, it.requestId).committed()) },
                 appended.map { checkNotNull(log.findByRequestId(type, ref.tenantId, it.requestId).committed()) },
-                appended.map { checkNotNull(log.voidRequest(ref, it.requestId).committed()) },
+                appended.map { checkNotNull(log.voidRequest(ref, it.requestId, null).committed()) },
                 appended.map { (log.append(it) as AppendOutcome.AlreadyCommitted).existing },
             ).forEach { read ->
                 read.map { it.keyChanges }.assert().isEqualTo(appended.map { it.keyChanges })
@@ -343,7 +373,7 @@ abstract class EventLogRecordCases internal constructor() : EventLogFixtures() {
                 log.readTail(ref, fromVersion = 1, earlier = 0).streams,
                 log.readEntries(ref).toList().map { it.stream },
                 ofA.map { checkNotNull(log.findByRequestId(ref, it.requestId).committed()) },
-                ofA.map { checkNotNull(log.voidRequest(ref, it.requestId).committed()) },
+                ofA.map { checkNotNull(log.voidRequest(ref, it.requestId, null).committed()) },
                 ofA.map { (log.append(it) as AppendOutcome.AlreadyCommitted).existing },
             ).forEach { read ->
                 read.map { it.keyChanges?.text }.assert().isEqualTo(ofA.map { it.keyChanges?.text })

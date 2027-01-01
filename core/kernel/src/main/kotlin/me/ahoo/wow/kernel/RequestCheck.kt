@@ -110,7 +110,7 @@ internal class RequestCheck(
     private suspend fun lookUp(suppress: Throwable?, void: Boolean = false): CommandOutcome? {
         val existing = try {
             if (void) {
-                log.voidRequest(command.ref, command.requestId)
+                log.voidRequest(command.ref, command.requestId, command.sourceAppendId)
             } else {
                 log.findByRequestId(command.ref, command.requestId)
             }
@@ -139,7 +139,7 @@ internal class RequestCheck(
                 duplicateOf(existing, suppress)
             }
 
-            RequestLookup.Voided -> voided()
+            is RequestLookup.Voided -> voided(existing.sourceAppendId)
         }
     }
 
@@ -191,9 +191,13 @@ internal class RequestCheck(
 
     /**
      * The answer to the command when its request was voided ([EventLog.voidRequest]): refused for good, on every
-     * attempt of the request, since none ever commits.
+     * attempt of the request, since none ever commits. A void of another source ([sourceAppendId]) is no answer to it
+     * ([SourceCommits]).
      */
-    fun voided(): CommandOutcome = voided(command)
+    fun voided(sourceAppendId: String?): CommandOutcome {
+        SourceCommits.check(command, RequestLookup.Voided.of(sourceAppendId))
+        return voided(command)
+    }
 
     /**
      * The answer to the command when [existing] committed its request: a duplicate, or a refusal. A retry of a stream
@@ -202,8 +206,12 @@ internal class RequestCheck(
      * ([stateBefore]); one it refuses is refused before any replay. What cannot be read or replayed decides nothing, so
      * the retry is not answered as the duplicate it is: it is [CommandOutcome.Unknown], as after a failed lookup, or the
      * [StorageUnavailableException] is thrown ([decisive]), with [suppress] attached when non-null.
+     *
+     * A stream of another source commit is no answer to the command, whoever asks: that is checked first, and thrown
+     * ([SourceCommits]), never read as a retry that cannot be decided.
      */
     suspend fun duplicateOf(existing: EventStreamRecord, suppress: Throwable? = null): CommandOutcome {
+        SourceCommits.check(command, existing)
         // A creation leaves its aggregate within its creator's reach, transferred or not ([leaves]): its scope after it.
         val moved = !reach.trusted && existing.version > 1 && transferred(existing)
         return decisive(suppress) {

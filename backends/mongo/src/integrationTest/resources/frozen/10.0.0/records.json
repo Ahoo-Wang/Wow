@@ -629,6 +629,7 @@
       "sequence" : {
         "$numberLong" : "2"
       },
+      "source_append_id" : "append-source-2",
       "space_id" : "sp-1",
       "tenant_id" : "t1",
       "transport" : {
@@ -870,6 +871,17 @@
         "$numberInt" : "1"
       },
       "request_id" : "req-void-1",
+      "tenant_id" : "t1",
+      "void" : true
+    }, {
+      "_id" : {
+        "$oid" : "000000000000000000000002"
+      },
+      "partition" : {
+        "$numberInt" : "1"
+      },
+      "request_id" : "req-void-2",
+      "source_append_id" : "append-source-9",
       "tenant_id" : "t1",
       "void" : true
     } ],
@@ -1264,6 +1276,8 @@
       "slot_due_at" : {
         "$numberLong" : "1760950890000"
       },
+      "source_append_id" : "append-1",
+      "source_request_id" : "req-tm-pending-at",
       "space_id" : "sp-1",
       "status" : "pending",
       "target_aggregate" : "order",
@@ -1313,6 +1327,8 @@
       "slot_due_at" : {
         "$numberLong" : "1760950820000"
       },
+      "source_append_id" : "append-1",
+      "source_request_id" : "req-tm-cancelled-1",
       "status" : "cancelled",
       "target_aggregate" : "order",
       "target_context" : "shop",
@@ -1367,6 +1383,8 @@
       "slot_due_at" : {
         "$numberLong" : "1760950810000"
       },
+      "source_append_id" : "append-1",
+      "source_request_id" : "req-tm-fired-1",
       "space_id" : "sp-1",
       "status" : "fired",
       "target_aggregate" : "order",
@@ -1427,6 +1445,8 @@
       "slot_due_at" : {
         "$numberLong" : "1760950855000"
       },
+      "source_append_id" : "append-1",
+      "source_request_id" : "req-tm-pending-cron",
       "space_id" : "sp-1",
       "status" : "pending",
       "target_aggregate" : "payment",
@@ -1484,6 +1504,8 @@
       "slot_due_at" : {
         "$numberLong" : "1760950840000"
       },
+      "source_append_id" : "append-1",
+      "source_request_id" : "req-tm-firing-1",
       "space_id" : "sp-1",
       "status" : "firing",
       "target_aggregate" : "order",
@@ -1544,6 +1566,8 @@
       "slot_due_at" : {
         "$numberLong" : "1760950830000"
       },
+      "source_append_id" : "append-1",
+      "source_request_id" : "req-tm-parked-1",
       "space_id" : "sp-1",
       "status" : "parked",
       "target_aggregate" : "order",

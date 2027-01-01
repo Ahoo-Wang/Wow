@@ -86,8 +86,9 @@ class CommandIntakeTest : CommandIntakeFixtures() {
             val reserve = Command("new-1", "r-new-1", unassigned, Reserve(1))
             sender.send(reserve)
             // Keyed and partitioned by its request (review R2.1-2).
-            val lane = ITEM.ref(TENANT, "(none):r-new-1")
+            val lane = ITEM.ref(TENANT, "(none)/r-new-1")
             topics.messages(COMMANDS).single().key.assert().isEqualTo(lane.toString())
+                .isEqualTo("$ITEM/$TENANT/(none)%2Fr-new-1")
             // Decided is not yet committed: the intake's checkpoint moves once the commit is in the log.
             eventually { checkpoint(stockNode, lane) == 1L }
             val created = checkNotNull(
@@ -104,9 +105,9 @@ class CommandIntakeTest : CommandIntakeFixtures() {
     fun `a creation that names no item and whose request was voided is refused at the intake, never parked`(): Unit =
         runBlocking {
             val stockNode = stockNode().also { it.start() }
-            stockBackends.backends(STOCK).log.voidRequest(ITEM.ref(TENANT, "i-voided"), "r-voided")
+            stockBackends.backends(STOCK).log.voidRequest(ITEM.ref(TENANT, "i-voided"), "r-voided", null)
             sender.send(Command("void-1", "r-voided", ITEM.unassigned(TENANT), Reserve(1)))
-            val lane = ITEM.ref(TENANT, "(none):r-voided")
+            val lane = ITEM.ref(TENANT, "(none)/r-voided")
             eventually { checkpoint(stockNode, lane) == 1L }
             (stockBackends.backends(STOCK).ledger.parked(INTAKE, lane) != null).assert().isFalse()
             stock.decided.assert().isEmpty()
@@ -118,7 +119,7 @@ class CommandIntakeTest : CommandIntakeFixtures() {
         stockNode().also { it.start() }
         val broken = Command("new-b", "r-new-b", ITEM.unassigned(TENANT), Reserve(BREAKING)).also { sender.send(it) }
         val ledger = stockBackends.backends(STOCK).ledger
-        val lane = ITEM.ref(TENANT, "(none):r-new-b")
+        val lane = ITEM.ref(TENANT, "(none)/r-new-b")
         eventually { ledger.parked(INTAKE, lane) != null }
         (ledger.parked(INTAKE, ITEM.unassigned(TENANT)) != null).assert().isFalse()
         // Every other creation of the type and tenant goes on, whichever partition it lands in.
@@ -126,7 +127,7 @@ class CommandIntakeTest : CommandIntakeFixtures() {
         others.forEach { sender.send(it) }
         eventually { stock.decided.containsAll(others.map { it.id }) }
         stock.decided.assert().doesNotContain(broken.id)
-        others.map { Partitioner.partitionOf(ITEM.ref(TENANT, "(none):${it.requestId}"), PARTITIONS) }.toSet().size
+        others.map { Partitioner.partitionOf(ITEM.ref(TENANT, "(none)/${it.requestId}"), PARTITIONS) }.toSet().size
             .assert().isGreaterThan(1)
     }
 

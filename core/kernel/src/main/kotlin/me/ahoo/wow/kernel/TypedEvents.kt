@@ -13,8 +13,10 @@
 
 package me.ahoo.wow.kernel
 
+import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.client.CommandRequest
 import me.ahoo.wow.api.result.CommandResult
+import me.ahoo.wow.api.schedule.ScheduleRule
 import me.ahoo.wow.api.subscribe.SagaContext
 import me.ahoo.wow.api.subscribe.StateEvent
 import me.ahoo.wow.api.subscribe.StateTypedEvent
@@ -49,11 +51,17 @@ suspend fun <S, E : Any, C : SubscriptionContext, R> eachEvent(
 internal fun <C : SubscriptionContext> invocationOf(context: C, eventIndex: Int): C {
     val key = "${context.executionId}:$eventIndex"
     return when (context) {
-        // Its calls are the call's for its event: told apart from the other calls' by it.
+        // What it calls, schedules and cancels is the call's for its event: told apart from the other calls' by it.
         is ExecutionSagaContext -> object : SagaContext by context {
             override val invocationKey: String = key
 
             override suspend fun call(request: CommandRequest<*>): CommandResult = context.call(request, eventIndex)
+
+            override fun schedule(key: String, rule: ScheduleRule, request: CommandRequest<*>) =
+                context.schedule(key, rule, request, eventIndex)
+
+            override fun cancelSchedule(key: String, target: AggregateRef) =
+                context.cancelSchedule(key, target, eventIndex)
         }
 
         is SagaContext -> object : SagaContext by context {

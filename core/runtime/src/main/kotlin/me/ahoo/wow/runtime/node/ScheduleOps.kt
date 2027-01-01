@@ -79,7 +79,7 @@ import java.util.concurrent.atomic.AtomicInteger
  *
  * A full run of a slot that is due (no `now`, no filter, and a PENDING tick timer whose `slotDueAt <= realNow`) runs
  * as the slot's own tick (#8995, #9026): it commits `wow.schedule.TickJob` under the slot's own request id
- * (`timer#slot`), advances the tick timer to its next slot, and answers [TriggerStatus.DISPATCHED] with the settled
+ * (its timer's firing), advances the tick timer to its next slot, and answers [TriggerStatus.DISPATCHED] with the settled
  * `TickJob` command in `commands`. Every handler bound to the job (one or several) then executes the committed
  * `JobTicked` through its own subscription under its regular `ExecutionId`, with its own retry policy, parking, and
  * full deduplication against the regular tick.
@@ -193,7 +193,7 @@ class ScheduleOps internal constructor(
     }
 
     /**
-     * Commits the due slot's own `wow.schedule.TickJob` under [claim] using the slot's request id (`timer#slot`),
+     * Commits the due slot's own `wow.schedule.TickJob` under [claim] using the slot's own request id,
      * advances the tick timer to its next slot, and returns [TriggerStatus.DISPATCHED] so every handler bound to [job]
      * executes the committed `JobTicked` through its own subscription with full deduplication against regular ticks
      * (#8995, #9026).

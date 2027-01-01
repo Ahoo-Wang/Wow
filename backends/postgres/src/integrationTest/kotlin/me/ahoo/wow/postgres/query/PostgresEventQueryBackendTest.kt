@@ -51,7 +51,7 @@ class PostgresEventQueryBackendTest : EventQueryBackendSpec() {
     }
 
     override suspend fun void(ref: AggregateRef, requestId: String): Boolean {
-        PostgresFixture.log(PARTITIONS, type.context, listOf(type.name)).voidRequest(ref, requestId)
+        PostgresFixture.log(PARTITIONS, type.context, listOf(type.name)).voidRequest(ref, requestId, null)
         return true
     }
 

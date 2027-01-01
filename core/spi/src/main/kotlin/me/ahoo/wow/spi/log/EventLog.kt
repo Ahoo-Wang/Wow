@@ -238,10 +238,15 @@ interface EventLog {
      * still in flight would let that attempt commit. A log whose request key is narrower than the aggregate type places
      * the void where [ref]'s append goes (MongoDB's, in [ref]'s partition).
      *
+     * [sourceAppendId] is the source of the command whose request is voided ([EventStreamRecord.sourceAppendId]), null
+     * when it has none, and never blank: the void keeps it, and every later answer of the void gives it back. The first
+     * void's stays when the request is voided again, whatever the later call names.
+     *
      * It is how a taker of a key whose holds expired keeps an append of a holder still in flight from committing under
-     * the key it lost (#8491). A log that wraps another forwards the call: it has no default.
+     * the key it lost (#8491): it then names the holder's source, not its own. A log that wraps another forwards the
+     * call: it has no default.
      */
-    suspend fun voidRequest(ref: AggregateRef, requestId: String): RequestLookup
+    suspend fun voidRequest(ref: AggregateRef, requestId: String, sourceAppendId: String?): RequestLookup
 
     /**
      * Whether one request id sent to [one] and to [other] meets at one request key here: an append of it to either then

@@ -67,6 +67,7 @@ The event stream is the fact: the events one command produced, committed by one 
 | `commandType` | The type name of that command. A request id reused with another known command type, or on another aggregate, is refused (an unknown name on either side when the names differ during a rolling upgrade with `@Alias` answers `503 wow.command.unknown`); with the same type on the same aggregate, it is answered as a retry whatever its body (the body is not compared, and no digest of it is stored). |
 | `commitTime` | When it was committed. |
 | `appendId` | The append that wrote it: an id of its own for each decision, which a retry of that append keeps. `migrate-data` derives it from the 9.x stream, so an import run again gives the same one. It is for Wow's own checks: whether a commit is a node's own, and whether a snapshot or a sink's mark is of this log's history. A reader still deduplicates by `ref@version`. Never blank; no query shows it. |
+| `sourceAppendId` | The `appendId` of the commit that set the schedule, on the stream of a command a timer sent; null on any other. A later command of the same request that names another commit is refused, not answered as a repeat. For Wow's own checks; no query shows it. |
 | `events` | Each event's `name`, `revision` and `body`, its data, in order. Schedules set or cancelled are among them, as the system events `wow.schedule.ScheduleSet` and `wow.schedule.ScheduleCancelled`; a `ScheduleSet` holds the scheduled command's body in `command`, a JSON object. |
 | `scope` | The aggregate's owner and space after this commit. |
 | `access` | The aggregate's access attributes, `owner` and `space` among them: those after this commit, then kept current as they change; null for a stream not stamped. |
@@ -101,6 +102,13 @@ One committed stream row (the column values bound on write; `partition` and `seq
 ```json
 ```
 
+The same row's `source_append_id` when a timer sent its command:
+
+<!-- sample: backends/postgres/src/test/resources/frozen/postgres-rows.json#log_source_write -->
+
+```json
+```
+
 Columns and constraints beyond the logical event stream:
 
 - **`partition`, `sequence`**: the log entry's position — `partition` is the aggregate's log partition (`-1` for a void row that reserves only `request_id` with `NULL` facts), and `sequence` is its monotonic sequence within that partition (the `PRIMARY KEY`).
@@ -109,8 +117,9 @@ Columns and constraints beyond the logical event stream:
 - **`correlation_id`, `causation_id`**: the flattened `causation` columns.
 - **`operator_id`, `operator_tenant_id`, `operator_acted_elsewhere`**: the flattened `operator` columns.
 - **`access_as_of_epoch`**: the stored column name for `accessEpoch`.
+- **`source_append_id`**: the stored column name for `sourceAppendId`; a void row keeps its command's too.
 - **`events`, `headers`, `key_changes`, `transport`, `access`**: `events` and `access` are `jsonb`, `headers` and `key_changes` are JSON `text`, and `transport` is opaque UTF-8 JSON `bytea`.
-- **`...__shape` `CHECK` constraint**: enforces that every row is either a void (`partition = -1` with all eight required fact columns `NULL`) or a stream (`partition >= 0` with `aggregate_id`, `version`, `command_id`, `command_type`, `commit_time`, `events`, `headers`, and `append_id` non-null); optional columns (`owner_id`, `space_id`, `correlation_id`, `causation_id`, `key_changes`, `transport`, `operator_*`, `access`, `access_version`, and `access_as_of_epoch`) may be `NULL`.
+- **`...__shape` `CHECK` constraint**: enforces that every row is either a void (`partition = -1` with all eight required fact columns `NULL`) or a stream (`partition >= 0` with `aggregate_id`, `version`, `command_id`, `command_type`, `commit_time`, `events`, `headers`, and `append_id` non-null); optional columns (`owner_id`, `space_id`, `correlation_id`, `causation_id`, `source_append_id`, `key_changes`, `transport`, `operator_*`, `access`, `access_version`, and `access_as_of_epoch`) may be `NULL`.
 
 ### MongoDB {#stored-log-mongodb}
 
@@ -124,6 +133,13 @@ One committed stream document (Canonical Extended JSON; shows the pre-insert tem
 One request-void document (reserves `(partition, tenant_id, request_id)` without taking a sequence or aggregate version):
 
 <!-- sample: backends/mongo/src/test/resources/frozen/mongo-documents.json#log_void -->
+
+```json
+```
+
+The same two when a timer sent their command: the `source_append_id` its stream document has (`stream`), and its whole request-void document (`void`):
+
+<!-- sample: backends/mongo/src/test/resources/frozen/mongo-documents.json#log_sourced -->
 
 ```json
 ```
@@ -147,8 +163,9 @@ Fields and indexes beyond the logical event stream:
 - **`headers`, `key_changes`**: `headers` is an embedded BSON document of string key-value pairs; `key_changes` is a JSON string.
 - **`access_key`**: store-internal tenant-prefixed lookup keys derived from `access` (`<tenantLength>:<tenant><value>`, prefixed with `L` for integers and `B` for booleans) backing sparse per-attribute `access_<name>` indexes; never read back into the record.
 - **`access_as_of_epoch`**: the stored field name for `accessEpoch`.
+- **`source_append_id`**: the stored field name for `sourceAppendId`, left out when there is none.
 - **`transport`**: BSON `Binary` (`subType: "00"`) holding the opaque UTF-8 JSON bytes of `{wait, trace}`.
-- **`void`, `gap`, `gap_to`, `gap_node`**: non-stream entries in the same collection — a request void holds only `{partition, tenant_id, request_id, void: true}`; a gap placeholder fills unused sequences so tails never stall on holes, carrying `_id`, `partition`, `sequence`, `gap` (`"failed"`, `"unknown"`, `"closed"`, or `"sealed"`), and `gap_node` (the node that wrote the placeholder, present on every gap placeholder), plus `gap_to` on `closed` placeholders (the last sequence of a multi-sequence range), with no `version` or `request_id`.
+- **`void`, `gap`, `gap_to`, `gap_node`**: non-stream entries in the same collection — a request void holds only `{partition, tenant_id, request_id, void: true}`, and `source_append_id` when its command named a source commit; a gap placeholder fills unused sequences so tails never stall on holes, carrying `_id`, `partition`, `sequence`, `gap` (`"failed"`, `"unknown"`, `"closed"`, or `"sealed"`), and `gap_node` (the node that wrote the placeholder, present on every gap placeholder), plus `gap_to` on `closed` placeholders (the last sequence of a multi-sequence range), with no `version` or `request_id`.
 - **`version_key`, `request_key`, `shard_key`**: `version_key` (`{partition, aggregate_id, tenant_id, version}`, unique where `version` exists) covers streams only; `request_key` (`{partition, tenant_id, request_id}`, unique where `request_id` exists) covers both streams and voids so a voided request can never commit; neither covers gap placeholders. `shard_key` (`{partition: 1, _id: 1}`) is created only when Wow shards the collection on a sharded cluster (`wow.mongo.sharding: auto` with `ddl: auto`) to support the `{partition: 1}` shard key ([Sharded clusters](../operate/mongodb#sharded-clusters)).
 
 ## State event
@@ -173,7 +190,7 @@ Every message Wow writes to Kafka is an envelope.
 
 | Part | Content |
 | --- | --- |
-| Key | The aggregate reference as text; a creation whose id is not chosen yet is keyed `context.aggregate/tenant/(none):<requestId>`. A state event and a command name their partition: the one the context's log gives the aggregate, so one aggregate's messages stay in one Kafka partition and in order whatever partitions the topic gains. A receipt goes to the partition its command's `replyTo` names. |
+| Key | The aggregate reference as text; a creation whose id is not chosen yet is keyed by the reference whose id is `(none)/<requestId>`. In the text a `/` within the id is percent-escaped, so the key reads `context.aggregate/tenant/(none)%2F<requestId>`. No [aggregate id](./http#aggregate-ids) holds a `/`, so the key is never that of an aggregate that has an id. A state event and a command name their partition: the one the context's log gives the aggregate, so one aggregate's messages stay in one Kafka partition and in order whatever partitions the topic gains. A receipt goes to the partition its command's `replyTo` names. |
 | Headers | `wow-format`, `wow-kind` and `wow-type`: the envelope's format, kind and type, readable without parsing the value. A state event also carries `wow-partitions`, the partition count of the publishing context's log as a decimal number: the record is in partition `partitionOf(ref, count)`, the log's hash described [below](#commands-on-a-topic). A state event without it names no placement: a reader parks its aggregate as undecodable. A reader that does not know a header ignores it. |
 | Value | `{format, kind, id, type, payload, transport}`. |
 
@@ -210,7 +227,7 @@ A command sent to a context's command topic, and a command forwarded between the
 | Field | Meaning |
 | --- | --- |
 | `type` | The command type; the receiver decodes `body` by it, from its Manifest. |
-| `id`, `requestId` | The command's id and idempotency key. A saga's command has a request id derived from the commit it handled. |
+| `id`, `requestId` | The command's id and idempotency key. A saga's command has a request id derived from the commit it handled. A timer's command has one id for both: `wow:` and a UUID derived from the request that set the schedule and the occurrence, so a resend has the same. |
 | `ref` | The aggregate it addresses. A producer that wants the order of an aggregate whose id is its owner's writes the owner's id in `ref`, because a command without an id is ordered with no other. |
 | `body` | The command's business data, read as a request's body is: a property its command type does not have is refused (`wow.command.malformed`, `unknown-property`). A property given twice is not: the envelope is read whole first, which keeps the last value, and the topic's writers are trusted to write none, as Wow's never do. |
 | `expectedVersion` | The version the sender expects the aggregate to be at, or null. |
@@ -222,6 +239,7 @@ A command sent to a context's command topic, and a command forwarded between the
 | `relayed` | Whether a relaying node wrote it for a caller's request, which only that node's relay sets: the target's intake answers such a record for an internal command (`@InternalCommand`) as a command type it does not have, `wow.command.unhandled`, decided from `type` before the body is read: the topic's counterpart of the `404` its public port gives a path with no route. For any other command it asks its own command authorizers about the caller once it has admitted it, before the body is read: the `caller` as written, told that it is one a calling service vouches for (`CommandAction.vouched`, which CoSec's authorizer denies when `wow.cosec.authorizer.enabled` is on), in the tenant and scope its admission decided; a denial is answered with its own code and words. A producer that sets it is answered so too, but for a record whose caller is a service acting as itself (`caller.service = true`), which no relaying node writes: it is refused as `wow.command.malformed`; a record without it, or one that carries no `caller`, is not authorized there. A non-relayed record carrying another service's identity (`caller.service = true`, outside the serving service's own `service:<name>`) is instead checked against the serving service's `wow.callers.<service>.commands` before the body is read, refusing disallowed commands (including `@InternalCommand` and unlisted `wow.*` system commands) with `wow.call.command-forbidden`, matching the internal port. An authorizer that fails gives no answer, which neither refuses the request nor allows it: the command stays on the topic and is tried again, as any technical failure of the intake `wow.commands`. A store's outage pauses the partition, parking nothing, and it goes on once a command of it succeeds; a busy store backs the command off; any other failure, and an attempt past the subscription's timeout, is retried within its budget and then parks the aggregate in the failure ledger, where the command can be retried or skipped, its later commands waiting behind it. A wait for the command ends `FAILED`, `wow.subscription.parked`, once it is parked, or with its own deadline before that; a plan that ends at `ACCEPTED` sees neither. `false` for the service's own records (a topic-routed command, a saga's, the ledger's) whatever caller they carry, and when omitted by a producer. A `null` makes the record undecodable, which parks its aggregate ([Reading other contexts' streams](../operate/kafka#reading-other-contexts-streams)). |
 | `assigned` | Whether admission chose the id of a creation that named none: another attempt of the same request may have been given another id, so the request found committed on another aggregate is answered as this request's creation, not as a request id reused there (`wow.command.request-id-reused`). Only admission sets it; nothing a caller sends does. A producer that sets it is answered, for a request committed on another aggregate, with that commit, and only if its caller may reach that aggregate, as every retry is. `false` for every other command, and when omitted by a producer. A `null` makes the record undecodable, which parks its aggregate ([Reading other contexts' streams](../operate/kafka#reading-other-contexts-streams)). |
 | `decidedAt` | The time the command is decided at (and checked against its schedule due time), in place of the deciding node's clock; the stream itself still commits at the node's clock (or its `@OccurredAt` time, up to the node's clock). Wow writes it only on a command of a job or timer run by hand with a `now` ([Run a job or timer on demand](../guide/scheduling#run-on-demand)); any other command leaves the property out. Ignored on a `relayed` record. |
+| `sourceAppendId` | The `appendId` of the commit that set the schedule; only on a command a timer sent, any other leaves the property out. A target that holds `requestId` from another commit, or with none recorded, runs nothing, and the record parks. Ignored unless the record carries a timer's fields (no `caller`, not `relayed`, no `replyTo`, a `wow:` `requestId`, an `id` equal to it, and valid schedule context headers); a blank one makes the record malformed. |
 
 The topic's partition is the one the target context's log assigns to `ref`, so the topic has as many partitions as that log. A producer that is not a Wow node sets it on the record, because Kafka's own partitioner picks another; see [Partitioning](#partitioning) for the hash, constants and golden test vectors. The hash is part of the log's storage format and does not change between versions. The wait plan does not travel with the command; the wait context of an open wait goes in `transport`:
 
@@ -305,7 +323,7 @@ The nodes of one service forward commands to each other on their internal ports,
 | Message | Fields |
 | --- | --- |
 | Forward | `{format, command, transport, deadline}`: the [command](#commands-on-a-topic) in its wire form, the transport data (the wait context of an open wait and the trace propagation fields, null when there is neither) and the absolute deadline. |
-| Reply | `{format, result, reached, refused}`: either the owner's `result` at `COMMITTED` with the later hops it `reached` at once, its `result` at `ACCEPTED` (`wow.command.malformed`) when it cannot read the body as the command's type, or `refused` with one of `not-owner`, `expired`, `unknown-type`, `too-large`, `unknown-format` (the forward, or a format it carries, is one the node does not read) and `malformed` (a body the node cannot read as a forward). |
+| Reply | `{format, result, reached, refused, sourceConflict}`: either the owner's `result` at `COMMITTED` with the later hops it `reached` at once, its `result` at `ACCEPTED` (`wow.command.malformed`) when it cannot read the body as the command's type, or `refused` with one of `not-owner`, `expired`, `unknown-type`, `too-large`, `unknown-format` (the forward, or a format it carries, is one the node does not read) and `malformed` (a body the node cannot read as a forward), or `sourceConflict`, `{storedSourceAppendId}`: the target holds the request of a timer's command from that source commit, not the one the command names, and nothing ran. `storedSourceAppendId` is left out when the target records none, and `sourceConflict` from every other reply. |
 | Parked | `{format, subscription, ref, partition}`: a node that parked an aggregate tells the partition's owner, which then holds the aggregate's later entries back at once. When it is lost, the owner finds the parked entry at its next scan of the failure ledger. |
 | Members | `{format, service, members}`: the answer to `GET /wow/internal/members`, listing the live nodes of `service` as one of its nodes knows them, each `{node, address}` (its node id and internal `host:port` address), so a node of another service resolves a wait's `origin` without carrying internal addresses on stored rows or published records. |
 

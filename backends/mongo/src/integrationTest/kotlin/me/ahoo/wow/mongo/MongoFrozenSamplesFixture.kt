@@ -76,6 +76,10 @@ internal object MongoFrozenSamplesFixture {
     const val INDEXES_FILE = "indexes.json"
     const val RECORDS_FILE = "records.json"
     const val VOID_REQUEST_ID = "req-void-1"
+
+    /** A void of a command a timer sent, and the commit that set its schedule. */
+    const val SOURCED_VOID_REQUEST_ID = "req-void-2"
+    const val VOID_SOURCE = "append-source-9"
     const val CLAIM_REQUEST_ID = "req-claim-1"
     const val BIG_LONG = 9_007_199_254_740_993L
 
@@ -378,6 +382,7 @@ internal object MongoFrozenSamplesFixture {
             """{"released":[{"namespace":"order-no","digest":"$ORDER_NO_OLD_DIGEST"}]}""",
         ),
         appendId = "append-2",
+        sourceAppendId = "append-source-2",
     )
 
     private fun openBlockStreamLiteral(): EventStreamRecord = EventStreamRecord(
@@ -540,6 +545,8 @@ internal object MongoFrozenSamplesFixture {
         target = AggregateType(CONTEXT, "payment").ref("t1", "pay-1"),
         commandType = "$CONTEXT.payment.Remind",
         body = """{"orderId":"ord-1","fee":2.50}""",
+        sourceRequestId = "req-tm-pending-cron",
+        sourceAppendId = "append-1",
         slot = 3L,
         causation = Causation("corr-timer-1", "$CONTEXT.$AGGREGATE/t1/ord-1@2"),
         headers = linkedMapOf("app_id" to "scheduler"),
@@ -564,6 +571,8 @@ internal object MongoFrozenSamplesFixture {
         target = ORDER_REF,
         commandType = "$CONTEXT.$AGGREGATE.Verify",
         body = """{"check":true}""",
+        sourceRequestId = "req-tm-pending-at",
+        sourceAppendId = "append-1",
         slot = 1L,
         causation = Causation("corr-timer-at", "$CONTEXT.$AGGREGATE/t1/ord-1@2"),
         headers = linkedMapOf("app_id" to "scheduler"),
@@ -588,6 +597,8 @@ internal object MongoFrozenSamplesFixture {
         target = ORDER_REF,
         commandType = "$CONTEXT.$AGGREGATE.Touch",
         body = """{"step":1}""",
+        sourceRequestId = "req-tm-firing-1",
+        sourceAppendId = "append-1",
         slot = 1L,
         causation = Causation("corr-timer-fire", "$CONTEXT.$AGGREGATE/t1/ord-1@2"),
         headers = linkedMapOf("app_id" to "scheduler"),
@@ -612,6 +623,8 @@ internal object MongoFrozenSamplesFixture {
         target = ORDER_REF,
         commandType = "$CONTEXT.$AGGREGATE.Cancel",
         body = """{"reason":"timeout"}""",
+        sourceRequestId = "req-tm-parked-1",
+        sourceAppendId = "append-1",
         slot = 2L,
         causation = Causation("corr-timer-2", "$CONTEXT.$AGGREGATE/t1/ord-1@2"),
         headers = linkedMapOf("app_id" to "scheduler"),
@@ -636,6 +649,8 @@ internal object MongoFrozenSamplesFixture {
         target = ORDER_REF,
         commandType = "$CONTEXT.$AGGREGATE.Done",
         body = """{"ok":true}""",
+        sourceRequestId = "req-tm-fired-1",
+        sourceAppendId = "append-1",
         slot = 1L,
         causation = Causation("corr-timer-done", "$CONTEXT.$AGGREGATE/t1/ord-1@2"),
         headers = emptyMap(),
@@ -660,6 +675,8 @@ internal object MongoFrozenSamplesFixture {
         target = ORDER_REF,
         commandType = "$CONTEXT.$AGGREGATE.Abort",
         body = """{}""",
+        sourceRequestId = "req-tm-cancelled-1",
+        sourceAppendId = "append-1",
         slot = 1L,
         causation = null,
         headers = emptyMap(),

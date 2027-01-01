@@ -188,7 +188,7 @@ class IntakeRefusalsObservedTest : CommandIntakeFixtures() {
     @Test
     fun `each refused record is observed once with its type and code, whether or not anybody waits for it`(): Unit =
         runBlocking {
-            log.voidRequest(ITEM.ref(TENANT, "i-voided"), VOIDED)
+            log.voidRequest(ITEM.ref(TENANT, "i-voided"), VOIDED, null)
             val intake = intake()
             val wait = WaitContext(
                 "w-1",

@@ -49,6 +49,15 @@ internal class TimerOperatorActions(private val runner: TimerRunner) {
      * Immediately claims, fires, and settles the pending timer of [owner] under [key] synchronously, returning the
      * full execution outcome. Uses the same conditional [me.ahoo.wow.spi.timer.TimerStore.settle] claim and local
      * partition tracking as the firing loop so [TimerLoop] never fires the same slot concurrently or again.
+     *
+     * What it can tell of a command whose target holds the request from another source commit depends on where that is:
+     *
+     * - in this context, it answers FAILED naming both commits, and the timer goes back as it was: parking it takes the
+     *   partition's owner, whose own first attempt of the slot parks it once it is due, unless the rule has coalesced
+     *   that slot into a later one by then, whose request is another;
+     * - in another context, the command is published to that context's command topic, and nothing here waits for its
+     *   target: it answers EXECUTED, the command SENT and the slot fired, once the broker acknowledged it. The conflict
+     *   is found by that context's command intake, which parks it there.
      */
     @Suppress("TooGenericExceptionCaught") // Non-fatal failures release the claim and report FAILED to the caller.
     suspend fun fireNow(owner: AggregateRef, key: String, now: Instant? = null): TimerTriggerResult {
@@ -337,6 +346,27 @@ internal class TimerOperatorActions(private val runner: TimerRunner) {
         }
 
     /**
+     * What the ledger parks [timer] under: its target, or, when that names no aggregate yet, a ref of its firing's own
+     * [requestId], `(none)/<requestId>`, the one the command topic runs such a command by
+     * ([me.ahoo.wow.runtime.command.CommandMessages.laneOf]). The timers of one tenant that leave an aggregate's id to
+     * admission, for two owners perhaps, share no aggregate: each parks with its own reason, and an operator's retry or
+     * skip of one leaves the others, and every aggregate that has an id ([UNNAMED]).
+     */
+    private fun parkedTargetOf(timer: Timer, requestId: String = timer.requestId): AggregateRef =
+        timer.target.takeIf { it.isAssigned }
+            ?: timer.target.type.ref(timer.target.tenantId, "$UNNAMED$requestId")
+
+    /** The target the store keeps the timers parked under [target] by ([parkedTargetOf]). */
+    private fun storeTargetOf(target: AggregateRef): AggregateRef =
+        if (target.id.startsWith(UNNAMED)) target.type.unassigned(target.tenantId) else target
+
+    /** The PARKED timers the ledger parks under [target] ([parkedTargetOf]), by one read of the store. */
+    private suspend fun parkedTimersOf(target: AggregateRef): List<Timer> {
+        val parked = runner.store.parked(storeTargetOf(target))
+        return if (target.id.startsWith(UNNAMED)) parked.filter { parkedTargetOf(it) == target } else parked
+    }
+
+    /**
      * Settles the PARKED timers of [target] with [transition] and [release]s its ledger entry. Reads the PARKED timers
      * before the ledger entry so a timer parked anew after a named [parkingId] is checked is never loaded into the
      * cancel/retry batch, and relies on [me.ahoo.wow.spi.timer.TimerStore.settle]'s conditional match (with parking
@@ -348,7 +378,7 @@ internal class TimerOperatorActions(private val runner: TimerRunner) {
         now: Long,
         transition: (Timer) -> Timer,
     ): Int? {
-        val parked = runner.store.parked(target)
+        val parked = parkedTimersOf(target)
         val entry = runner.ledger.parked(runner.parkedSubscription, target)
         if (parkingId != null && entry?.parkingId != parkingId) {
             return null
@@ -373,11 +403,12 @@ internal class TimerOperatorActions(private val runner: TimerRunner) {
         val target = entry.ref
         var standing = entry
         while (standing.parkingId == entry.parkingId) {
-            val left = runner.store.parked(target).firstOrNull()
+            val left = parkedTimersOf(target).firstOrNull()
             val outcome = if (left == null) {
                 entries.resolve(standing.tokenInPartitionAsRead)
             } else {
-                val anew = entryOf(left, left.outcome.orEmpty(), now)
+                // Under the ref it stands by, which an entry of the plain `(none)` does not share with its timer's own.
+                val anew = entryOf(left, target, left.outcome.orEmpty(), now)
                 entries.repark(standing.tokenInPartition, anew)
             }
             when (outcome) {
@@ -396,12 +427,25 @@ internal class TimerOperatorActions(private val runner: TimerRunner) {
      * a skip resolves finding none; the timer, still claimed, is attempted again once the claim lapses, and parked then.
      * After it, unless the store answered that it did not take (one whose answer was lost may have), [keepEntry] sees to
      * it that the entry stands, though the partition is handed off meanwhile.
+     *
+     * [requestId] is the firing's, which the claimed timer derived when it was sent: [timer] may be a copy of that one,
+     * and a copy would derive it again.
      */
-    suspend fun park(part: TimerPart, timer: Timer, attempts: Int, reason: String, now: Long) {
+    suspend fun park(
+        part: TimerPart,
+        timer: Timer,
+        attempts: Int,
+        reason: String,
+        now: Long,
+        requestId: String,
+    ) {
         val entries = ParkedAggregates(runner.ledger)
+        val target = parkedTargetOf(timer, requestId)
         val attempt = ParkAttempt()
         val record: suspend () -> Parking = {
-            attempt.run { id -> entries.park(entryOf(timer, reason, attempt.nextFailedAt(runner.clock.millis()), id)) }
+            attempt.run { id ->
+                entries.park(entryOf(timer, target, reason, attempt.nextFailedAt(runner.clock.millis()), id))
+            }
         }
         if (runner.parks.attempt("record the parked target of the timer ${timer.id}") { record() } == null) {
             // Never parked without its entry: its last attempt is made again after the backoff, and parks then.
@@ -426,7 +470,7 @@ internal class TimerOperatorActions(private val runner: TimerRunner) {
             val written = runner.parks.attempt("park the timer ${timer.id}") {
                 runner.store.settle(listOf(parked)).single()
             }
-            if (written != false) keepEntry(timer.target, parked.takeIf { written == null }, record)
+            if (written != false) keepEntry(target, parked.takeIf { written == null }, record)
         }
         part.done(timer.id)
     }
@@ -453,7 +497,7 @@ internal class TimerOperatorActions(private val runner: TimerRunner) {
                 record()
             }
         }
-        runner.parks.attempt(action) { keep { unanswered != null || runner.store.parked(target).isNotEmpty() } }
+        runner.parks.attempt(action) { keep { unanswered != null || parkedTimersOf(target).isNotEmpty() } }
             ?: runner.scope.launch {
                 // Runs on whatever the runner is given, so its report is its own, until the ledger answers.
                 val report = LoopReport.open(coroutineContext, "parks of ${runner.context}")
@@ -461,7 +505,7 @@ internal class TimerOperatorActions(private val runner: TimerRunner) {
                     retryForever(runner.options.retry, { action }, { report.noted(it) }) {
                         keep {
                             unanswered?.let { runner.store.settle(listOf(it)) }
-                            runner.store.parked(target).isNotEmpty()
+                            parkedTimersOf(target).isNotEmpty()
                         }
                     }
                 } finally {
@@ -470,13 +514,19 @@ internal class TimerOperatorActions(private val runner: TimerRunner) {
             }
     }
 
-    /** The ledger entry of [timer]'s target, parked with [reason] at [now]. */
-    private fun entryOf(timer: Timer, reason: String, now: Long, parkingId: String? = null) = if (parkingId == null) {
-        ParkedAggregate.of(runner.parkedSubscription, timer.target, timer.partition, 1, "${timer.id}: $reason", now)
+    /** The ledger entry of [timer] under [target], parked with [reason] at [now]. */
+    private fun entryOf(
+        timer: Timer,
+        target: AggregateRef,
+        reason: String,
+        now: Long,
+        parkingId: String? = null,
+    ) = if (parkingId == null) {
+        ParkedAggregate.of(runner.parkedSubscription, target, timer.partition, 1, "${timer.id}: $reason", now)
     } else {
         ParkedAggregate.of(
             runner.parkedSubscription,
-            timer.target,
+            target,
             timer.partition,
             1,
             "${timer.id}: $reason",
@@ -487,5 +537,12 @@ internal class TimerOperatorActions(private val runner: TimerRunner) {
 
     private companion object {
         val logger = KotlinLogging.logger(TimerRunner::class.java.name)
+
+        /**
+         * What the id [parkedTargetOf] gives a timer that names no aggregate starts with. No aggregate id admission
+         * takes holds a `/` ([me.ahoo.wow.kernel.AggregateIds.UNCARRIED]), so none starts so: an aggregate whose own
+         * id is `(none):` and any text, a request id included, stays itself.
+         */
+        const val UNNAMED = "${AggregateRef.UNASSIGNED}/"
     }
 }

@@ -48,8 +48,8 @@ class SimLogSpecTest : EventLogSpec() {
     fun `a void through a node's log reaches its store, whose appends then meet it`(): Unit = runBlocking {
         val log = createLog("sim_void", 1)
         val ref = AggregateType("sim_void", "account").ref("t", "a")
-        log.voidRequest(ref, "r-1").assert().isEqualTo(RequestLookup.Voided)
-        createLog("sim_void", 1).findByRequestId(ref, "r-1").assert().isEqualTo(RequestLookup.Voided)
+        log.voidRequest(ref, "r-1", null).assert().isEqualTo(RequestLookup.Voided.of(null))
+        createLog("sim_void", 1).findByRequestId(ref, "r-1").assert().isEqualTo(RequestLookup.Voided.of(null))
     }
 
     /** Every log of a context writes its one store, as each node writes a shared database. */

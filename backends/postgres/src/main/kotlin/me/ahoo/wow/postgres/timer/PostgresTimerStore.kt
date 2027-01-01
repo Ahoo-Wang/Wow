@@ -28,6 +28,7 @@ import me.ahoo.wow.postgres.PostgresFormat
 import me.ahoo.wow.postgres.PostgresSchema
 import me.ahoo.wow.postgres.autoCommitted
 import me.ahoo.wow.postgres.jdbc
+import me.ahoo.wow.postgres.setNullableString
 import me.ahoo.wow.spi.Ddl
 import me.ahoo.wow.spi.VirtualThreads
 import me.ahoo.wow.spi.json.UnreadableJson
@@ -235,9 +236,11 @@ class PostgresTimerStore(
             put.setString(13, timer.target.id)
             put.setString(14, timer.commandType)
             put.setString(15, timer.body)
-            put.setNullableString(16, timer.causation?.correlationId)
-            put.setNullableString(17, timer.causation?.causationId)
-            put.setString(18, json.writeValueAsString(timer.headers))
+            put.setString(16, timer.sourceRequestId)
+            put.setString(17, timer.sourceAppendId)
+            put.setNullableString(18, timer.causation?.correlationId)
+            put.setNullableString(19, timer.causation?.causationId)
+            put.setString(20, json.writeValueAsString(timer.headers))
             put.setNullableString(OPERATOR_ID, timer.operator?.id)
             put.setNullableString(OPERATOR_ID + 1, timer.operator?.tenantId)
             timer.operator?.let { put.setBoolean(OPERATOR_ID + 2, it.actedElsewhere) }
@@ -513,6 +516,8 @@ class PostgresTimerStore(
             .ref(row.getString("target_tenant_id"), row.getString("target_id")),
         commandType = row.getString("command_type"),
         body = row.getString("body"),
+        sourceRequestId = sourceOf(row, "$ownerContext.$aggregate", "source_request_id"),
+        sourceAppendId = sourceOf(row, "$ownerContext.$aggregate", "source_append_id"),
         causation = row.getString("correlation_id")?.let { Causation(it, row.getString("causation_id")) },
         headers = buildMap {
             for ((name, value) in reader.readTree(row.getString("headers")).properties()) {
@@ -536,7 +541,7 @@ class PostgresTimerStore(
 
     internal companion object {
         /** The put's parameter of the operator's id, which its tenant, the acted-elsewhere flag and the scope follow. */
-        const val OPERATOR_ID = 19
+        const val OPERATOR_ID = 21
 
         /** The rule values of a later version this JVM's timer stores read, each warned of once. */
         internal val unknown = UnknownStoredValues(
@@ -594,14 +599,6 @@ class PostgresTimerStore(
         fun PreparedStatement.setOwner(index: Int, owner: AggregateRef) {
             setString(index, owner.tenantId)
             setString(index + 1, owner.id)
-        }
-
-        fun PreparedStatement.setNullableString(index: Int, value: String?) {
-            if (value == null) setNull(index, Types.VARCHAR) else setString(index, value)
-        }
-
-        fun PreparedStatement.setNullableLong(index: Int, value: Long?) {
-            if (value == null) setNull(index, Types.BIGINT) else setLong(index, value)
         }
     }
 }

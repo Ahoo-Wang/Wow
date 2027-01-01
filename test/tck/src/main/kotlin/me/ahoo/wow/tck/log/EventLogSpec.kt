@@ -147,7 +147,11 @@ abstract class EventLogSpec : EventLogVoidCases() {
                     append(second, "committed $case").assert().describedAs(case).isInstanceOf(
                         if (meet) AppendOutcome.AlreadyCommitted::class.java else AppendOutcome.Committed::class.java,
                     )
-                    log.voidRequest(first, "voided $case").assert().describedAs(case).isEqualTo(RequestLookup.Voided)
+                    log.voidRequest(
+                        first,
+                        "voided $case",
+                        null
+                    ).assert().describedAs(case).isEqualTo(RequestLookup.Voided.of(null))
                     append(second, "voided $case").assert().describedAs(case).isInstanceOf(
                         if (meet) AppendOutcome.Voided::class.java else AppendOutcome.Committed::class.java,
                     )

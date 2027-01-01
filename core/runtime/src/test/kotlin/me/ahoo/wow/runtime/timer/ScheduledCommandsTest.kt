@@ -150,7 +150,12 @@ class ScheduledCommandsTest {
         streams.eventNames().assert()
             .containsExactly("shop.order.OrderPlaced", Schedules.SCHEDULE_SET, "shop.order.OrderCancelled")
         val cancelled = streams.last()
-        cancelled.requestId.assert().isEqualTo("wow:${timer.id}#1")
+        // The command of the schedule the first commit set: its request id says which, its source by which append.
+        timer.sourceRequestId.assert().isEqualTo(streams.first().requestId)
+        timer.sourceAppendId.assert().isEqualTo(streams.first().appendId)
+        cancelled.requestId.assert().isEqualTo(timer.requestId).startsWith("wow:").hasSize(REQUEST_ID_LENGTH)
+        cancelled.sourceAppendId.assert().isEqualTo(streams.first().appendId)
+        streams.first().sourceAppendId.assert().describedAs("no timer sent the order").isNull()
         // The target reads which slot it was sent for (decision D198).
         ScheduleContext.of(cancelled.headers).assert().isEqualTo(ScheduleContext(timer.id, PAY_TIMEOUT, 1, timer.dueAt))
         cancelled.commandType.assert().isEqualTo("shop.order.CancelOrder")
@@ -254,6 +259,7 @@ class ScheduledCommandsTest {
                     order("o-1"),
                     SetSchedule::class.java,
                     "remind",
+                    eventIndex = null,
                 ),
             )
         val timer = checkNotNull(node.timer(order("o-1"), "remind"))
@@ -510,11 +516,12 @@ class ScheduledCommandsTest {
         eventually { shop.timer(order("o-1"), "reserve")?.status == TimerStatus.FIRED }
         shop.timer(order("o-1"), "reserve")?.outcome.assert().isEqualTo(TimerOutcomes.SENT)
         eventually { stock.decided.size == 1 }
-        stock.decided.single().assert().isEqualTo("wow:${order("o-1")}#reserve@1#1")
+        stock.decided.single().assert().isEqualTo(shop.timer(order("o-1"), "reserve")!!.requestId)
         topics.messages(STOCK_COMMANDS).single().key.assert().isEqualTo(ITEM.ref(TENANT, "o-1").toString())
         // Sent for the order that scheduled it: the stock intake decides its type's tenant from it (#6556).
         CommandMessages.commandOf(EnvelopeCodec.decode(topics.messages(STOCK_COMMANDS).single().value))
-            .actingTenant.assert().isEqualTo(TENANT)
+            .run { actingTenant to sourceAppendId }.assert()
+            .isEqualTo(TENANT to shop.streams("o-1").first().appendId)
     }
 
     /** A timer store that loses the first outcome recorded as fired, as a crash right after the send would. */
@@ -532,6 +539,8 @@ class ScheduledCommandsTest {
     }
 
     private companion object {
+        /** `wow:` and a UUID. */
+        const val REQUEST_ID_LENGTH = 40
         const val PREFIX = "test."
         const val AHEAD_MILLIS = 700L
         const val FAR_AHEAD_MILLIS = 2_000L

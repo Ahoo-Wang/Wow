@@ -140,7 +140,7 @@ class CreationIdsTest {
     fun `a voided request takes no id, nothing drawn or claimed, and is refused with COMMAND_REQUEST_VOIDED`(): Unit =
         runBlocking {
             val claims = Claims()
-            claims.log.voidRequest(type.ref("t", "o-1"), "r-1")
+            claims.log.voidRequest(type.ref("t", "o-1"), "r-1", null)
             val creations = drawing(claims)
 
             creations.idOf(type, "t", "r-1", Scope("alice", "s-1")).assert().isNull()
@@ -307,7 +307,7 @@ class CreationIdsTest {
             claims.typeLookups.assert().isEmpty()
             claims.partitionLookups.assert().hasSize(2)
 
-            claims.log.voidRequest(type.ref("t", aimed), "r-void")
+            claims.log.voidRequest(type.ref("t", aimed), "r-void", null)
             creations.idOf(type, "t", "r-void", Scope("alice", "s-1")).assert().isNull()
             claims.typeLookups.assert().isEmpty()
             claims.partitionLookups.assert().hasSize(3)

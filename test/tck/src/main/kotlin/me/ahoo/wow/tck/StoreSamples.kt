@@ -120,6 +120,7 @@ private class LogSample(type: AggregateType, private val claims: Boolean) : Stor
         events = listOf(EventRecord.of("$type.Happened", 1, """{"version":$version}""")),
         scope = Scope("owner", "space"),
         appendId = "append-$id-$version",
+        sourceAppendId = "source-$id",
     )
 
     private fun log(store: Store): EventLog = store.log(type.context, PARTITIONS)
@@ -131,7 +132,7 @@ private class LogSample(type: AggregateType, private val claims: Boolean) : Stor
         listOf(stream, beside).forEach {
             log.append(it).assert().isInstanceOf(AppendOutcome.Committed::class.java)
         }
-        log.voidRequest(voided, VOIDED).assert().isEqualTo(RequestLookup.Voided)
+        log.voidRequest(voided, VOIDED, VOID_SOURCE).assert().isEqualTo(RequestLookup.Voided.of(VOID_SOURCE))
         log.claimCreation(type, TENANT, CREATED, claim).assert().isEqualTo(claim)
     }
 
@@ -141,7 +142,7 @@ private class LogSample(type: AggregateType, private val claims: Boolean) : Stor
         withTimeout(TAIL_TIMEOUT) { log.tail(0).first() }.stream.ref.assert().isEqualTo(stream.ref)
         // What each keeps is its key: no other request takes the version, the void's id or the claim's.
         log.append(stream.copyWith(requestId = "another")).assert().isEqualTo(AppendOutcome.Conflict(1))
-        log.findByRequestId(voided, VOIDED).assert().isEqualTo(RequestLookup.Voided)
+        log.findByRequestId(voided, VOIDED).assert().isEqualTo(RequestLookup.Voided.of(VOID_SOURCE))
         val another = CreationClaim.of("another", Scope("owner", "space"))
         val answers = if (claims) listOf(claim) else listOf(claim, another)
         log.claimCreation(type, TENANT, CREATED, another).assert().isIn(answers)
@@ -155,7 +156,9 @@ private class LogSample(type: AggregateType, private val claims: Boolean) : Stor
         },
         StoreUse("read") { log(it).read(stream.ref, 1, 1).toList().single().assertSameAs(stream) },
         StoreUse("findByRequestId") { log(it).findByRequestId(stream.ref, stream.requestId).assert().isNotNull() },
-        StoreUse("voidRequest") { log(it).voidRequest(voided, VOIDED).assert().isEqualTo(RequestLookup.Voided) },
+        StoreUse("voidRequest") {
+            log(it).voidRequest(voided, VOIDED, null).assert().isEqualTo(RequestLookup.Voided.of(VOID_SOURCE))
+        },
         StoreUse("claimCreation") {
             log(it).claimCreation(type, TENANT, CREATED, claim).assert().isEqualTo(claim)
         }.takeIf { claims },
@@ -175,6 +178,7 @@ private class LogSample(type: AggregateType, private val claims: Boolean) : Stor
     private companion object {
         const val TENANT = "tenant"
         const val VOIDED = "voided-request"
+        const val VOID_SOURCE = "source-voided"
         const val CREATED = "created-request"
         val TAIL_TIMEOUT = 30.seconds
     }
@@ -231,6 +235,8 @@ private class TimerSample(type: AggregateType) : StoreSample(StorePort.TIMERS, t
         target = type.ref("tenant", "target"),
         commandType = "$type.Act",
         body = """{"key":"$key"}""",
+        sourceRequestId = "request-$key",
+        sourceAppendId = "append-1",
     )
 
     private fun timers(store: Store) = store.timers(type.context, PARTITIONS)
@@ -394,7 +400,9 @@ private class ReservationSample(type: AggregateType) : StoreSample(StorePort.RES
     private val owner = type.ref("tenant", "kept")
     private val rows = mapOf(
         scope.digestOf("pending") to
-            ReservationRow.first(ReservationHold("hold", owner, "request", version = 1, expiresAt = 1L)),
+            ReservationRow.first(
+                ReservationHold("hold", owner, "request", version = 1, sourceAppendId = "source-held", expiresAt = 1L),
+            ),
         scope.digestOf("confirmed") to ReservationRow.imported(owner),
     )
 

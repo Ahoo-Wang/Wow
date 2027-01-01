@@ -289,8 +289,8 @@ public abstract class me/ahoo/wow/tck/log/EventLogFixtures {
 	protected abstract fun refused (Lme/ahoo/wow/spi/log/EventStreamRecord;)Lme/ahoo/wow/spi/log/EventStreamRecord;
 	protected abstract fun removeEntry (Lme/ahoo/wow/spi/log/EventLog;Lme/ahoo/wow/spi/log/LogEntry;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	protected fun snapshotTailsOf (Lme/ahoo/wow/spi/log/EventLog;Lme/ahoo/wow/spi/snapshot/SnapshotStore;)Lme/ahoo/wow/spi/log/SnapshotTailReader;
-	protected final fun stream (Ljava/lang/String;ILjava/lang/String;Ljava/lang/String;Ljava/lang/String;Lme/ahoo/wow/api/aggregate/Scope;Lme/ahoo/wow/api/decide/Causation;Ljava/util/Map;Lme/ahoo/wow/api/aggregate/AggregateType;Lme/ahoo/wow/api/caller/Operator;Ljava/util/Map;)Lme/ahoo/wow/spi/log/EventStreamRecord;
-	public static synthetic fun stream$default (Lme/ahoo/wow/tck/log/EventLogFixtures;Ljava/lang/String;ILjava/lang/String;Ljava/lang/String;Ljava/lang/String;Lme/ahoo/wow/api/aggregate/Scope;Lme/ahoo/wow/api/decide/Causation;Ljava/util/Map;Lme/ahoo/wow/api/aggregate/AggregateType;Lme/ahoo/wow/api/caller/Operator;Ljava/util/Map;ILjava/lang/Object;)Lme/ahoo/wow/spi/log/EventStreamRecord;
+	protected final fun stream (Ljava/lang/String;ILjava/lang/String;Ljava/lang/String;Ljava/lang/String;Lme/ahoo/wow/api/aggregate/Scope;Lme/ahoo/wow/api/decide/Causation;Ljava/util/Map;Lme/ahoo/wow/api/aggregate/AggregateType;Lme/ahoo/wow/api/caller/Operator;Ljava/util/Map;Ljava/lang/String;)Lme/ahoo/wow/spi/log/EventStreamRecord;
+	public static synthetic fun stream$default (Lme/ahoo/wow/tck/log/EventLogFixtures;Ljava/lang/String;ILjava/lang/String;Ljava/lang/String;Ljava/lang/String;Lme/ahoo/wow/api/aggregate/Scope;Lme/ahoo/wow/api/decide/Causation;Ljava/util/Map;Lme/ahoo/wow/api/aggregate/AggregateType;Lme/ahoo/wow/api/caller/Operator;Ljava/util/Map;Ljava/lang/String;ILjava/lang/Object;)Lme/ahoo/wow/spi/log/EventStreamRecord;
 	protected abstract fun unwritableType (Ljava/lang/String;ILme/ahoo/wow/api/aggregate/AggregateType;)Lme/ahoo/wow/spi/log/EventLog;
 	protected final fun withEvents (Lme/ahoo/wow/spi/log/EventStreamRecord;Ljava/util/List;)Lme/ahoo/wow/spi/log/EventStreamRecord;
 }
@@ -327,6 +327,7 @@ public abstract class me/ahoo/wow/tck/log/EventLogRecordCases : me/ahoo/wow/tck/
 	public final fun the keys a commit reserved and released are given back by every read, with no transport ()V
 	public final fun the lookup by aggregate type returns facts only, as appended ()V
 	public final fun the schedule system events read back as appended, alone or with the events ()V
+	public final fun the source commit of a command is given back by every read, and none for a command without one ()V
 }
 
 public abstract class me/ahoo/wow/tck/log/EventLogSpec : me/ahoo/wow/tck/log/EventLogVoidCases {
@@ -352,10 +353,13 @@ public abstract class me/ahoo/wow/tck/log/EventLogVoidCases : me/ahoo/wow/tck/lo
 	public final fun a request committed before its void keeps its key, the void answering the stream and writing nothing ()V
 	public final fun a request committed in one partition and voided in another is its stream to the type's lookup ()V
 	public final fun a second void answers the first ()V
+	public final fun a second void keeps and answers the first's source, whatever it names itself ()V
 	public final fun a void and an append of one request, each started first in turn, leave exactly one holding the key ()V
+	public final fun a void gives back the source of the command it was written for, from every lookup and append ()V
 	public final fun a void holds its own tenant's and type's key only ()V
 	public final fun a void lies where its aggregate's append meets it, whichever partition that is ()V
 	public final fun a void named by another aggregate of the key's type and tenant answers what holds the key, writing none ()V
+	public final fun a void of a blank source is refused before anything of it is written ()V
 	public final fun a void takes no place in the log, which no head, frontier or tail sees ()V
 	public final fun a voided request answers the void even where its version does not fit ()V
 	public final fun a voided request is never appended, and its lookups answer the void ()V
@@ -379,6 +383,7 @@ public abstract class me/ahoo/wow/tck/reservation/ReservationHoldsSpec {
 	public final fun a release gives up its aggregate's own, up to its version ()V
 	public final fun a takeover judges again a row that another attempt joined while it judged ()V
 	public final fun a takeover of a row that changed and changed back takes no hold it did not judge ()V
+	public final fun a takeover voids the request of an expired hold under that hold's own source, never the taker's ()V
 	public final fun an abandon gives up its own hold alone, and never a commit's key ()V
 	public final fun an attempt whose request another aggregate voided holds the key no more ()V
 	public final fun an expired key its aggregate committed stays its own, and is confirmed by who asked for it ()V
@@ -581,6 +586,7 @@ public abstract class me/ahoo/wow/tck/timer/TimerStoreSpec {
 	public final fun a timer is claimed once, and its outcome is written from the claim ()V
 	public final fun a timer put is found and due once its time comes ()V
 	public final fun a timer without causation, headers, operator or scope is found as put ()V
+	public final fun a timer without the request or the append of its commit is refused before it is written, by the field's name ()V
 	public final fun a timer's expireFrom persists through put, settle and clearing ()V
 	public final fun a timer's rule and slot read back as written, whatever the rule ()V
 	public final fun a timer's slot keeps its due time through claims and retries ()V
@@ -599,6 +605,7 @@ public abstract class me/ahoo/wow/tck/timer/TimerStoreSpec {
 	public final fun owners whose tenant and id join alike keep their timers apart ()V
 	public final fun parked timers are found by their target and leave the due ones ()V
 	public final fun putting the same timer again changes nothing, and never revives it ()V
+	public final fun the commit that set a timer is given back by every read, and kept through its settles ()V
 	public final fun the timers of every aggregate type of the context are due together, earliest first ()V
 	public final fun two writers of one loaded timer change it once ()V
 }

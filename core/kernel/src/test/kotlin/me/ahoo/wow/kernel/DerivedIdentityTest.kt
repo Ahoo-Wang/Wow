@@ -178,9 +178,13 @@ class DerivedIdentityTest {
         handled(listOf("-d", "b", "-c", "a")).assert().isEqualTo(first)
         first.values.toSet().assert().hasSize(4)
         first["set a"].assert()
-            .isEqualTo(ExecutionSagaContext.scheduleId(execution, target, SetSchedule::class.java, "a"))
+            .isEqualTo(
+                ExecutionSagaContext.scheduleId(execution, target, SetSchedule::class.java, "a", eventIndex = null)
+            )
         first["cancel d"].assert()
-            .isEqualTo(ExecutionSagaContext.scheduleId(execution, target, CancelSchedule::class.java, "d"))
+            .isEqualTo(
+                ExecutionSagaContext.scheduleId(execution, target, CancelSchedule::class.java, "d", eventIndex = null)
+            )
     }
 
     private companion object {

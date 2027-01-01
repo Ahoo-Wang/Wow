@@ -135,6 +135,8 @@ class MongoTimerSettleTest {
                 target = owner,
                 commandType = "$context.order.Cancel",
                 body = "{}",
+                sourceRequestId = "req-1",
+                sourceAppendId = "append-1",
             ).also { store.put(it).assert().isTrue() }
         }
     }

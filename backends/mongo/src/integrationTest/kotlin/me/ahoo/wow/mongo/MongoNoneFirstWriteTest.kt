@@ -97,7 +97,7 @@ class MongoNoneFirstWriteTest {
             val context = MongoLogFixture.newContext("none")
             val ref = AggregateType(context, ORDER).ref("t", "a")
             assertThrownBy<IllegalStateException> {
-                runBlocking { log(database, context, Ddl.NONE).voidRequest(ref, "voided") }
+                runBlocking { log(database, context, Ddl.NONE).voidRequest(ref, "voided", null) }
             }.hasMessageContaining("The collection ${logName(context)} does not exist")
                 .hasMessageContaining("request_key")
                 .hasMessageContaining("ddl none")
@@ -107,7 +107,7 @@ class MongoNoneFirstWriteTest {
             log(keyless, context, Ddl.AUTO, listOf(ORDER))
             client.getDatabase(keyless).getCollection(logName(context)).dropIndex("request_key")
             assertThrownBy<IllegalStateException> {
-                runBlocking { log(keyless, context, Ddl.NONE).voidRequest(ref, "voided") }
+                runBlocking { log(keyless, context, Ddl.NONE).voidRequest(ref, "voided", null) }
             }.hasMessageContaining("The index request_key of ${logName(context)} is missing")
                 .hasMessageContaining("ddl none")
             client.getDatabase(keyless).getCollection(logName(context)).countDocuments().assert().isZero()

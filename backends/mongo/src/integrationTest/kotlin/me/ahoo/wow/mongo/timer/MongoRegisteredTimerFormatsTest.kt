@@ -129,6 +129,8 @@ class MongoRegisteredTimerFormatsTest {
         target = target,
         commandType = "$context.target.Act",
         body = "{}",
+        sourceRequestId = "req-1",
+        sourceAppendId = "append-1",
     )
 
     private companion object {

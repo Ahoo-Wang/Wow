@@ -46,8 +46,9 @@ import java.util.stream.Stream
  * Time stands still at [start] until [AggregateSpec.advanceTime] moves it: the time a decision reads
  * ([me.ahoo.wow.api.decide.DecideScope.now]), which its commit is recorded at, and the due times of
  * the commands the aggregate schedules, are read from it. Advancing the time sends the aggregate the
- * commands it scheduled for itself that are then due, as the runtime would, each with its timer's request id
- * (`timer#slot`) and its slot ([me.ahoo.wow.api.decide.Command.schedule]). A cron rule steps through its slots as the
+ * commands it scheduled for itself that are then due, as the runtime would, each with its slot
+ * ([me.ahoo.wow.api.decide.Command.schedule]) and a request id that is derived, and is the same for every send of one
+ * occurrence. A cron rule steps through its slots as the
  * runtime's firing loop does: advancing past several of them sends only the latest, the others counted as skipped,
  * unless the rule catches up ([me.ahoo.wow.api.schedule.Misfire.CATCH_UP]), which sends each in turn:
  *

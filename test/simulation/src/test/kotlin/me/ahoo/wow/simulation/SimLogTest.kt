@@ -141,15 +141,17 @@ class SimLogTest {
         // No latency, no yield, the store fails (99) before the void.
         val before = Sim(Tape(intArrayOf(0, 0, 99)))
         val untouched = SimStore(1)
-        voiding(before) { SimLog(untouched, 0, before).voidRequest(ref, "r1") }.assert()
+        voiding(before) { SimLog(untouched, 0, before).voidRequest(ref, "r1", null) }.assert()
             .isInstanceOf(IOException::class.java)
         runBlocking { untouched.log.findByRequestId(ref, "r1") }.assert().isNull()
         // It passes the seam before (0, 0, 0), writes, and fails (99) at the one after: the void stands unanswered.
         val after = Sim(Tape(intArrayOf(0, 0, 0, 0, 0, 99)))
         val store = SimStore(1)
-        voiding(after) { SimLog(store, 0, after).voidRequest(ref, "r1") }.assert().isInstanceOf(IOException::class.java)
-        runBlocking { store.log.findByRequestId(ref, "r1") }.assert().isEqualTo(RequestLookup.Voided)
-        runBlocking { SimLog(store, 0).voidRequest(ref, "r1") }.assert().isEqualTo(RequestLookup.Voided)
+        voiding(
+            after
+        ) { SimLog(store, 0, after).voidRequest(ref, "r1", null) }.assert().isInstanceOf(IOException::class.java)
+        runBlocking { store.log.findByRequestId(ref, "r1") }.assert().isEqualTo(RequestLookup.Voided.of(null))
+        runBlocking { SimLog(store, 0).voidRequest(ref, "r1", null) }.assert().isEqualTo(RequestLookup.Voided.of(null))
         after.history.all.filterIsInstance<Read>().assert().isEmpty()
     }
 

@@ -333,6 +333,34 @@ class MongoTimerStoreTest : TimerStoreSpec() {
             .containsExactly(same.last())
     }
 
+    @Test
+    fun `a stored timer without the commit that set it is refused by find and due, naming the field`(): Unit =
+        runBlocking {
+            val store = store(context)
+            val ref = AggregateType(context, "order").ref("t", "o-1")
+            store.put(timer(ref)).assert().isTrue()
+            listOf("source_request_id", "source_append_id").forEach { field ->
+                val whole = timers(store, "order").find().single().getString(field)
+                listOf(Updates.unset(field), Updates.set(field, null), Updates.set(field, " "), Updates.set(field, 5))
+                    .forEach { corrupt ->
+                        timers(store, "order").updateOne(Filters.empty(), corrupt)
+                        assertThrownBy<IllegalArgumentException> { runBlocking { store.find(ref, "k") } }
+                            .hasMessageContaining(field)
+                        assertThrownBy<IllegalArgumentException> {
+                            runBlocking {
+                                store.due(
+                                    (0 until logPartitions).toSet(),
+                                    until = 1_000,
+                                    perPartition = PAGE,
+                                )
+                            }
+                        }.hasMessageContaining(field)
+                    }
+                timers(store, "order").updateOne(Filters.empty(), Updates.set(field, whole))
+            }
+            store.find(ref, "k").assert().isEqualTo(timer(ref))
+        }
+
     /**
      * The read every poll runs: each collection's first due timers of each partition, nothing more. A timer whose rule
      * this version cannot read is the store's to skip; the read on past such timers runs only when one filled a page.
@@ -463,6 +491,8 @@ class MongoTimerStoreTest : TimerStoreSpec() {
         target = target,
         commandType = "c.order.Cancel",
         body = "{}",
+        sourceRequestId = "req-$id",
+        sourceAppendId = "append-1",
     )
 
     private fun store(context: String, partitions: Int = logPartitions) =

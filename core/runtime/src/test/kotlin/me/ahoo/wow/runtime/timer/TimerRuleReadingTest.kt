@@ -43,6 +43,8 @@ class TimerRuleReadingTest : TimerRunnerFixtures() {
         target = order("o-1"),
         commandType = "shop.order.CancelOrder",
         body = "{}",
+        sourceRequestId = "req-1",
+        sourceAppendId = "append-1",
     )
 
     @Test
@@ -133,6 +135,8 @@ class TimerRuleReadingTest : TimerRunnerFixtures() {
                 target = order("o-1"),
                 commandType = "shop.order.CancelOrder",
                 body = "{}",
+                sourceRequestId = "req-1",
+                sourceAppendId = "append-1",
             )
             store.put(ancient)
             runner(expiresAfter = 7.days).startPartition(0)

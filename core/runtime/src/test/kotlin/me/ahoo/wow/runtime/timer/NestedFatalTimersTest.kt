@@ -56,6 +56,8 @@ class NestedFatalTimersTest : TimerRunnerFixtures() {
         target = order("o-1"),
         commandType = "shop.order.CancelOrder",
         body = """{"reason":"monthly"}""",
+        sourceRequestId = "req-1",
+        sourceAppendId = "append-1",
     )
 
     /** Sends [timer] over [timers] until its first attempt is written or the node is fatal: whether it is. */

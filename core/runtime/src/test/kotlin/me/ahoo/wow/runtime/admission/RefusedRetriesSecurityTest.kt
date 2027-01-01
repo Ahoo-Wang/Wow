@@ -256,7 +256,7 @@ class RefusedRetriesSecurityTest : CommandGatewayFixtures() {
     @Test
     fun `a stranger's refused command on a voided request id answers request-voided without leaking a commit`(): Unit =
         runBlocking {
-            log.voidRequest(model.type.ref(TENANT, "cart-1"), "r-void-stranger")
+            log.voidRequest(model.type.ref(TENANT, "cart-1"), "r-void-stranger", null)
             val gateway = refusing()
 
             gateway.execute(request(caller = bob, requestId = "r-void-stranger"))

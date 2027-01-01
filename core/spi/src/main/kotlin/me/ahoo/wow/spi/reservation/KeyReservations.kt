@@ -154,9 +154,12 @@ class KeyReservations(
     private suspend fun stands(key: ReservationKey, hold: ReservationHold): Boolean =
         standsIn(log.findByRequestId(hold.owner, hold.requestId), key, hold)
 
-    /** [stands], the request of [hold] voided unless it committed. */
+    /**
+     * [stands], the request of [hold] voided unless it committed, under the source of [hold]'s own command: what the
+     * taker's command was sent for says nothing of it, and a retry of the holder's has to find its own.
+     */
     private suspend fun standsVoided(key: ReservationKey, hold: ReservationHold): Boolean =
-        standsIn(log.voidRequest(hold.owner, hold.requestId), key, hold)
+        standsIn(log.voidRequest(hold.owner, hold.requestId, hold.sourceAppendId), key, hold)
 
     /**
      * Whether [found], what holds the request key of [hold], says that [hold] stands for [key]. The keys of one decision

@@ -80,13 +80,15 @@ object CommandMessages {
     /**
      * The aggregate a command's message is keyed, partitioned and run by: its ref, unless the command
      * names no aggregate yet ([AggregateRef.isAssigned]), whose id the target's intake assigns. Such a command goes
-     * by a ref of its own request, `(none):<requestId>`, so unassigned commands of one type and tenant spread over
+     * by a ref of its own request, `(none)/<requestId>`, so unassigned commands of one type and tenant spread over
      * the partitions and lanes, and a park holds up only the request that failed: the copies of one request keep to
      * one lane, and a command without an id is ordered with no other (a producer that wants the order of an
-     * owner-id aggregate writes the owner's id in `ref`).
+     * owner-id aggregate writes the owner's id in `ref`). No aggregate id admission takes holds a `/`
+     * ([me.ahoo.wow.kernel.AggregateIds.UNCARRIED]), so such a lane is never a named aggregate's, whatever the request
+     * id: neither waits behind the other, nor is parked, retried or skipped with it.
      */
     internal fun laneOf(wire: CommandWire): AggregateRef = wire.ref.takeIf { it.isAssigned }
-        ?: wire.ref.type.ref(wire.ref.tenantId, "${AggregateRef.UNASSIGNED}:${wire.requestId}")
+        ?: wire.ref.type.ref(wire.ref.tenantId, "${AggregateRef.UNASSIGNED}/${wire.requestId}")
 
     /** The command [envelope] holds. */
     fun commandOf(envelope: Envelope): CommandWire {

@@ -100,6 +100,8 @@ class UnknownStatusCompatibilityTest : ClusterTestCase() {
         target = accountRef,
         commandType = "bank.account.Deposit",
         body = """{"amount":5}""",
+        sourceRequestId = "req-t-1",
+        sourceAppendId = "append-1",
     )
 
     private fun unknownStatusResult(command: Command<*>, error: ErrorInfo? = null): CommandResult = CommandResult(

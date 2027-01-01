@@ -177,10 +177,10 @@ interface DecideScope {
      *
      * The schedule commits with this command's events (as the system event `wow.schedule.ScheduleSet`), or not at all. Each
      * time it is due the command is sent at least once, not before its time, possibly a little later (after a handover
-     * or a backlog), and decided once: its request id is the timer's id and the slot ([ScheduleContext], which the
-     * target reads from [Command.schedule]). The target decides it on its state then; a rejection is a normal guard,
-     * not a failure. Its scope is this commit's, its causation this commit. A target of another context needs its
-     * context's Manifest.
+     * or a backlog), and decided once: its request id is derived, and is the same for every send of one occurrence
+     * (which one, the target reads from [Command.schedule], a [ScheduleContext]). The target decides it on its state
+     * then; a rejection is a normal guard, not a failure. Its scope is this commit's, its causation this commit. A
+     * target of another context needs its context's Manifest.
      *
      * [target] names its tenant too: a ref of another tenant's aggregate schedules the command into that tenant, as a
      * saga's request names its `targetTenant`, but for a type of a fixed tenant, which refuses another. Which tenants a

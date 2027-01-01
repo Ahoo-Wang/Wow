@@ -464,7 +464,7 @@ class KernelHookFailureObservabilityTest {
     ): String {
         val voiding = object : EventLog by base {
             override suspend fun append(stream: EventStreamRecord, transport: ByteArray?): AppendOutcome =
-                AppendOutcome.Voided
+                AppendOutcome.Voided.of(null)
         }
         return tagOf(
             Kernel(voiding, observer = observer).execute(model, Command(commandId, requestId, ref, Touch(failHook)))

@@ -515,7 +515,7 @@ private class FailedLookups {
             @Suppress("TooGenericExceptionCaught") // Remembered (StorageUnavailableException), then thrown unchanged.
             lookupFailure: Throwable,
         ) {
-            if (Fatals.fatalIn(lookupFailure) == null) failed = lookupFailure
+            if (SourceCommits.isOfTheStore(lookupFailure)) failed = lookupFailure
             throw lookupFailure
         }
     }
