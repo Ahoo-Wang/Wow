@@ -283,6 +283,8 @@ class DescribedQueryClient<R, FIELDS extends string> extends QueryModelClient<
   private asked = 0;
   /** The latest turn whose answer {@link described} and {@link version} follow. */
   private answered = 0;
+  /** Whether a describe was ever answered 200 or 304, one that cannot be read too. */
+  private served = false;
 
   override async describe(
     version?: string,
@@ -306,12 +308,15 @@ class DescribedQueryClient<R, FIELDS extends string> extends QueryModelClient<
       // The caller's own reason, which may be another request's 404.
       if (options?.signal?.aborted) throw error;
       // Not served before any describe was answered: read without marks, and
-      // do not ask again. Once one was, a 304 too, a failed re-read keeps what
-      // is known. Its turn is not counted: an earlier one may still bring marks.
-      if (unserved(error) && this.described === null && this.answered === 0)
+      // do not ask again. Once one was, a 304 or one that cannot be read too, a
+      // failed re-read keeps what is known. Its turn is not counted: an earlier
+      // one may still bring marks.
+      if (unreadable(error)) this.foundServed();
+      else if (unserved(error) && !this.served && this.described === null)
         this.described = undefined;
       throw error;
     }
+    this.foundServed();
     if (result.notModified) {
       if (turn > this.answered) {
         this.answered = turn;
@@ -342,6 +347,17 @@ class DescribedQueryClient<R, FIELDS extends string> extends QueryModelClient<
     return result;
   }
 
+  /**
+   * Notes that something serves the descriptor: no 404, whether it came before
+   * or comes after, then has the client read without marks.
+   */
+  private foundServed(): void {
+    this.served = true;
+    // With no answer counted, a 404 alone left them so: the next read asks again.
+    if (this.answered === 0 && this.described === undefined)
+      this.described = null;
+  }
+
   override readsNumberExactly(path: string): boolean {
     return marksNumberAt(this.described ?? undefined, path);
   }
@@ -362,6 +378,8 @@ class DescribedQueryClient<R, FIELDS extends string> extends QueryModelClient<
           );
         }
       } catch (error) {
+        // The caller's own reason, which may be another request's 404.
+        if (options?.signal?.aborted) throw error;
         // Marks a describe left unknown stay so: to read without would round.
         if (!unserved(error) || this.described === null) throw error;
       }
@@ -384,6 +402,17 @@ function unserved(error: unknown): boolean {
     (error.status === 404 || error.status === 405) &&
     error.code === undefined
   );
+}
+
+/**
+ * Whether a descriptor read failed for a 200 that holds no descriptor, as
+ * `QueryModelClient.describe` says in its own words: something serves the
+ * descriptor. A 502 of a gateway or a service, under the same code too, says
+ * others.
+ */
+function unreadable(error: unknown): boolean {
+  const words = invalidQueryAnswer('describe', '').message;
+  return error instanceof WowProblemError && error.message.startsWith(words);
 }
 
 /**

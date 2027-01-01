@@ -89,7 +89,7 @@ export interface StreamResumeOptions {
 const MAX_BACKOFF_SHIFT = 10;
 const BAD_GATEWAY = 502;
 const MAX_MEDIA_TYPE = 64;
-/** How many positions a stream without a `limit`, which bounds them, remembers. */
+/** How many of the last positions read a stream remembers, with a `limit` or without. */
 const MAX_SEEN_POSITIONS = 10_000;
 
 /**
@@ -233,10 +233,12 @@ function problemOf(data: unknown): WowProblemError {
  * stream cut off before it is resumed as any other. A stream cut off after a
  * record that has no position is not: asked for after an earlier one, it would
  * send that record again. A record at a position read before, which a stream
- * that starts over sends, one without a position once the stream resumed after
- * one, which cannot be told from one read before, an `error` event that is
- * not retryable, a failure `reopen` cannot get past, and an abort of `signal`
- * error the stream. The signal `reopen` is given aborts once `signal` does or
+ * that starts over sends, one without a position once the stream was asked for
+ * after one, at first or again, which cannot be told from one read before, an
+ * `error` event that is not retryable, a failure `reopen` cannot get past, and
+ * an abort of `signal` error the stream. The positions it recognises are the
+ * first, those it was asked for after, and the last {@link MAX_SEEN_POSITIONS}.
+ * The signal `reopen` is given aborts once `signal` does or
  * the stream's reader cancels it: a cancel during a wait to resume, or while
  * the stream is asked for again, sends nothing more and leaves no response
  * open.
@@ -313,7 +315,8 @@ export function resumableQueryRows<T>(
   // The positions read, the last always among them, and two it may have dropped.
   const seen = new Set<string>();
   let firstPosition: string | undefined;
-  let resumedAfter: string | undefined;
+  // Set from the start when the caller resumes after one; an empty one is none.
+  let resumedAfter: string | undefined = options.lastEventId || undefined;
   let received = 0;
   let failures = 0;
   // Aborted once the reader cancels: a read in flight then ends, and must not
@@ -421,7 +424,7 @@ export function resumableQueryRows<T>(
               ) {
                 throw invalidRow('its position was read before.');
               }
-              if (limit === undefined && seen.size >= MAX_SEEN_POSITIONS)
+              if (seen.size >= MAX_SEEN_POSITIONS)
                 seen.delete(seen.values().next().value!);
               seen.add(id);
               firstPosition ??= id;

@@ -83,7 +83,7 @@ console.log(page.total, page.list.map(record => record.state.status));
 | --- | --- |
 | `single` | 唯一匹配的那条记录；没有匹配时为 `undefined`（服务端的 404 `wow.query.not-found` 或 `wow.aggregate.not-found`）；其他 404 仍会 reject |
 | `list` | `{ list, limited }`：至多 `limit` 条记录（没有时取服务的默认上限），以及是否还有更多匹配 |
-| `paged` | 一页，`{ total, exact, list }`；`pagedQuery` 的 `total` 决定总数怎么计：`'bounded'`（服务端的默认）、`'exact'` 或 `'none'` |
+| `paged` | 一页，`{ total, exact, list }`；`pagedQuery` 的 `total` 决定总数怎么计：`'bounded'`（服务端的默认）、`'exact'` 或 `'none'`。回答中缺失或为 `null` 的 `exact` 读作 `false`，而 `total` 为 `null` 时绝不会是 `exact: true` |
 | `cursor` | 一页，以及下一页的 `nextCursor`，最后一页之后为 `null` |
 | `count` | `{ count, exact }` |
 | `aggregate` | `{ rows }`：聚合的行（分组和指标） |
@@ -129,7 +129,7 @@ const placedToday = filter.today('firstEventTime', { timeZone });
 
 ### 长列表 {#long-lists}
 
-`stream` 以服务端推送事件读取列表，用于长到无法在一次响应中返回的列表。当服务为了让它续读而结束流、连接被切断，或者以可重试的 problem 失败时，客户端会从它读到的最后一条记录之后续读（`Last-Event-ID`），所以读者对每条记录只看到一次：
+`stream` 以服务端推送事件读取列表，用于长到无法在一次响应中返回的列表。当服务为了让它续读而结束流、连接被切断，或者以可重试的 problem 失败时，客户端会从它读到的最后一条记录之后续读（`Last-Event-ID`），所以读者对每条记录只看到一次。如果服务端或代理忽略 `Last-Event-ID` 而从头重发，客户端一认出读过的位置，就让流以 `wow.query.failed` 失败：它认得首行、续读起点和最近 10,000 行的位置。
 
 <!-- typecheck-context
 import { OrderSnapshotQueryClient } from './generated/ordering/index.js';

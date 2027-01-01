@@ -11,7 +11,7 @@
  * limitations under the License.
  */
 
-import { markUnsent } from './commandOutcome.js';
+import { isUnsent, markUnsent } from './commandOutcome.js';
 import type { TextNumbers } from './exactJson.js';
 import { WowRequestError } from './requestError.js';
 import {
@@ -517,8 +517,8 @@ export class CommandClient {
       try {
         sent = await this.post(request, planned(), requestId);
       } catch (error) {
-        // Aborted before it was sent: the reason may be another command's answer.
-        if (error === request.signal?.reason) throw error;
+        // Not sent: the abort's reason or the Manifest's answer is not the command's.
+        if (error === request.signal?.reason || isUnsent(error)) throw error;
         if (
           error instanceof WowProblemError &&
           isReadableResult(error.result) &&

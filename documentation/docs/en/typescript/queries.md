@@ -83,7 +83,7 @@ The field names are typed from the generated `<Aggregate>StateField`, the system
 | --- | --- |
 | `single` | The one record that matches, or `undefined` when none does (the service's 404 `wow.query.not-found` or `wow.aggregate.not-found`); any other 404 rejects |
 | `list` | `{ list, limited }`: at most `limit` records (the service's default limit when absent), and whether more records matched |
-| `paged` | One page, `{ total, exact, list }`; `pagedQuery`'s `total` says how the total is counted: `'bounded'` (the server's default), `'exact'` or `'none'` |
+| `paged` | One page, `{ total, exact, list }`; `pagedQuery`'s `total` says how the total is counted: `'bounded'` (the server's default), `'exact'` or `'none'`. A missing or `null` `exact` in the answer reads as `false`, and a `total` of `null` is never `exact: true` |
 | `cursor` | One page and the `nextCursor` of the next, or `null` after the last |
 | `count` | `{ count, exact }` |
 | `aggregate` | `{ rows }`: the rows of an aggregation, groups and metrics |
@@ -129,7 +129,7 @@ const placedToday = filter.today('firstEventTime', { timeZone });
 
 ### Long lists
 
-`stream` reads a list as server-sent events, for a list too long to answer in one response. When the service ends the stream to be resumed, when the connection is cut off, or when it fails with a retryable problem, the client resumes after the last record it read (`Last-Event-ID`), so the reader sees each record once:
+`stream` reads a list as server-sent events, for a list too long to answer in one response. When the service ends the stream to be resumed, when the connection is cut off, or when it fails with a retryable problem, the client resumes after the last record it read (`Last-Event-ID`), so the reader sees each record once. If a server or proxy ignores `Last-Event-ID` and starts over, the client fails the stream with `wow.query.failed` once it recognises a position it has read: the first, the one it resumed after, or one of the last 10,000.
 
 <!-- typecheck-context
 import { OrderSnapshotQueryClient } from './generated/ordering/index.js';

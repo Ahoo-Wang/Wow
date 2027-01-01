@@ -22,6 +22,7 @@ import {
   serviceCodeOf,
 } from './problemCode.js';
 import { parseProblem, PROBLEM_MEMBERS } from './recordNumbers.js';
+import { readResponseText } from './responseText.js';
 import { isReadableResult } from './resultShape.js';
 import { sanitizeCause } from './sanitizeError.js';
 import {
@@ -627,9 +628,8 @@ export async function readProblem(response: Response): Promise<Problem> {
 }
 
 /**
- * Turns a non-2xx `response` into a {@link WowProblemError}, reading its
- * problem body and `Retry-After` header (internal); rejects with the reason of
- * `signal` when its abort cut the body off, for the answer was not read then.
+ * The {@link WowProblemError} of a non-2xx `response`, its body and `Retry-After`
+ * read (internal); rejects with the reason of `signal` when its abort cut the body off.
  */
 export async function responseToWowProblemError(
   response: Response,
@@ -639,7 +639,7 @@ export async function responseToWowProblemError(
   let text: string | undefined;
   let body: unknown;
   try {
-    text = await response.clone().text();
+    text = await readResponseText(response, signal);
     body = parseProblem(text);
   } catch {
     // Not JSON, or already read: the status is all there is.

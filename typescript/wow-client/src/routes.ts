@@ -33,6 +33,7 @@ import {
 import { ManifestSource, type RoutingManifest } from './manifest.js';
 import { WowRequestError } from './requestError.js';
 import { withRequestId } from './requestId.js';
+import { sentFailure } from './sanitizeError.js';
 import type { RouteManifest } from './manifestTypes.js';
 import { routeRequest } from './routeRequest.js';
 
@@ -150,7 +151,11 @@ export class ServiceRoutes {
       });
       return answer.response.status === 204
         ? undefined
-        : await answer.json<T>();
+        : await answer.json<T>().catch((error: unknown) => {
+            // The route was called: no error of its body is a refusal to send,
+            // nor one an abort left, which `withRequestId` tells as an abort.
+            throw sentFailure(error);
+          });
     });
   }
 }

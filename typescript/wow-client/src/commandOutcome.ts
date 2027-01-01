@@ -61,8 +61,9 @@ interface CommandAnswer {
   readonly problem: Problem;
 }
 
-/** `value` as an answer to a command: one of the three errors it rejects with, or a result its stream emitted. */
+/** `value` as an answer to a command: one of the three errors it rejects with, or a result its stream emitted; none when it kept the command from being sent. */
 function answerOf(value: unknown): CommandAnswer | undefined {
+  if (isUnsent(value)) return undefined;
   const told =
     isWowProblemError(value) ||
     isCommandRejectedError(value) ||
@@ -144,7 +145,7 @@ export function failedAfterCommand(error: unknown): boolean {
  */
 export function mayHaveCommitted(error: unknown): boolean {
   const answer = answerOf(error);
-  if (answer === undefined || isUnsent(error)) return false;
+  if (answer === undefined) return false;
   const { code, result, problem } = answer;
   if (result) {
     if (

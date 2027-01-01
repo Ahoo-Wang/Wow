@@ -60,6 +60,17 @@ function statusOf(record: Record<string, unknown>): number | undefined {
   return typeof direct === 'number' ? direct : undefined;
 }
 
+/** Whether `value` carries a response, its own or its exchange's: a request was sent then. */
+function hasResponse(value: unknown): boolean {
+  const record = value as {
+    response?: unknown;
+    exchange?: { response?: unknown };
+  } | null;
+  return (
+    record?.response !== undefined || record?.exchange?.response !== undefined
+  );
+}
+
 /**
  * Returns a redacted copy of `error` that omits fetcher and transport objects
  * (`exchange`, `request`, `response`, `headers`, `attributes`, `fetcher`,
@@ -78,7 +89,7 @@ export function sanitizeCause(error: unknown): unknown {
  * The {@link WowRequestError} a request was refused with before it was sent
  * (internal), redacted: one an interceptor of the fetcher threw, as the
  * fetcher passes it on, itself or as its own error's `cause`. None once a
- * response began, one the error itself carries too, for the request was sent
+ * response began, which either of the two may carry, for the request was sent
  * then; nor for the reason `signal` was aborted with, which says nothing of it.
  *
  * @param error - What the fetcher rejected with
@@ -88,15 +99,12 @@ export function unsentRefusal(
   error: unknown,
   signal: AbortSignal | undefined,
 ): unknown {
-  const failed = error as {
-    exchange?: { response?: Response };
-    cause?: unknown;
-  } | null;
-  if (failed?.exchange?.response !== undefined) return undefined;
-  const thrown = error instanceof WowRequestError ? error : failed?.cause;
-  return thrown instanceof WowRequestError &&
-    thrown !== signal?.reason &&
-    (thrown as { response?: unknown }).response === undefined
+  const thrown =
+    error instanceof WowRequestError
+      ? error
+      : (error as { cause?: unknown } | null)?.cause;
+  if (hasResponse(error) || hasResponse(thrown)) return undefined;
+  return thrown instanceof WowRequestError && thrown !== signal?.reason
     ? sanitizeCause(thrown)
     : undefined;
 }

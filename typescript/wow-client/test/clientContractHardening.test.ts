@@ -18,6 +18,7 @@
  * and non-null `ref.id` on command success.
  */
 
+import { getEventListeners } from 'node:events';
 import type { Fetcher } from '@ahoo-wang/fetcher';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
@@ -35,13 +36,16 @@ import {
   type CommandRequest,
   type CommandResult,
   DatasetClient,
+  failedAfterCommand,
   FrameworkErrorCodes,
   mayHaveCommitted,
+  OwnStateClient,
   type Problem,
   type ReadFreshness,
   requestIdOf,
   settlesCommand,
   SnapshotQueryClient,
+  StateClient,
   type StreamOptions,
   WaitPlan,
   WowHeaders,
@@ -50,6 +54,7 @@ import {
 } from '../src/index.js';
 import { markUnsent } from '../src/commandOutcome.js';
 import { withRequestId } from '../src/requestId.js';
+import { readResponseText } from '../src/responseText.js';
 import { ServiceRoutes } from '../src/routes.js';
 import { commandResultOf } from '../src/testing.js';
 import {
@@ -216,6 +221,34 @@ const CUT_REFUSALS: [string, Unanswered][] = [
   ],
   ['in the body of a 400', inBody('{"code":"c.a.', 'application/json', 400)],
 ];
+
+/**
+ * Refuses with `status` and stops in the body, which stays open after the
+ * request's signal aborts, as fetcher 6 leaves it; `cancelled` once it is let
+ * go. Its type is one that no fetcher reads before the client does.
+ */
+function leftOpen(status: number) {
+  let cancelled = false;
+  const unanswered: Unanswered = (_request, onWait) => {
+    let pulls = 0;
+    const body = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        pulls += 1;
+        if (pulls === 1)
+          controller.enqueue(new TextEncoder().encode('{"code":"c.a.'));
+        else if (pulls === 2) onWait();
+      },
+      cancel() {
+        cancelled = true;
+      },
+    });
+    return new Response(body, {
+      status,
+      headers: { 'Content-Type': 'application/json' },
+    });
+  };
+  return { unanswered, cancelled: () => cancelled };
+}
 
 const problemNaming = (
   code: string,
@@ -716,28 +749,130 @@ describe('1. shared AbortSignal and per-command error identity', () => {
     },
   );
 
-  it('leaves the outcome of a command open whose bound passes in the body of a refusal', async () => {
-    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
-    try {
-      let waiting = 0;
-      stubFetch(request => CUT_REFUSALS[0][1](request, () => waiting++));
-      const pending = failureOf(
-        new CommandClient(client(), { manifest: TEST_MANIFEST }).wait({
-          command: 'c.a.X',
-          aggregateId: '1',
-          requestId: 'late-body',
-          timeout: 100,
-        }),
+  it.each<[string, Unanswered]>([
+    ['ends with its signal', CUT_REFUSALS[0][1]],
+    ['stays open', leftOpen(409).unanswered],
+  ])(
+    'leaves the outcome of a command open whose bound passes in the body of a refusal that %s',
+    async (_label, unanswered) => {
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+      try {
+        let waiting = 0;
+        stubFetch(request => unanswered(request, () => waiting++));
+        const pending = failureOf(
+          new CommandClient(client(), { manifest: TEST_MANIFEST }).wait({
+            command: 'c.a.X',
+            aggregateId: '1',
+            requestId: 'late-body',
+            timeout: 100,
+          }),
+        );
+        await vi.advanceTimersByTimeAsync(5_000);
+        expect(waiting).toBe(1);
+        await vi.advanceTimersByTimeAsync(100);
+        const failure = await pending;
+        expectUnknown(failure, 'late-body');
+        expect((failure as Error).message).toContain('within 5100 ms');
+      } finally {
+        vi.useRealTimers();
+      }
+    },
+  );
+
+  describe.each([409, 503])(
+    'in the body of a %i that stays open after an abort',
+    status => {
+      const reason = new Error('left');
+      const OPERATIONS: [
+        string,
+        (signal: AbortSignal) => Promise<unknown>,
+        (failure: unknown) => void,
+      ][] = [
+        [
+          'a command',
+          signal =>
+            new CommandClient(client(), { manifest: TEST_MANIFEST }).send(
+              requestOf('stalled-1', signal),
+            ),
+          failure => {
+            expectUnknown(failure, 'stalled-1');
+            expect((failure as WowProblemError).cause).toBe(reason);
+          },
+        ],
+        [
+          'a route call',
+          signal =>
+            callRoute(
+              new ServiceRoutes(client(), { manifest: ROUTES_MANIFEST }),
+              'stalled-2',
+              signal,
+            ),
+          failure => expectOwnAbort(failure, reason, 'stalled-2'),
+        ],
+        [
+          'a query',
+          signal =>
+            new SnapshotQueryClient(PRODUCT, client()).list(ALL, { signal }),
+          failure => expect(failure).toBe(reason),
+        ],
+      ];
+
+      it.each(OPERATIONS)(
+        'ends %s at once and lets the body go',
+        async (_label, call, expectFailure) => {
+          let waiting = 0;
+          const { unanswered, cancelled } = leftOpen(status);
+          stubFetch(request => unanswered(request, () => waiting++));
+          const abort = new AbortController();
+          const pending = failureOf(call(abort.signal));
+          await until(() => expect(waiting).toBe(1));
+          expect(cancelled()).toBe(false);
+          abort.abort(reason);
+          expectFailure(await pending);
+          await until(() => expect(cancelled()).toBe(true));
+        },
       );
-      await vi.advanceTimersByTimeAsync(5_000);
-      expect(waiting).toBe(1);
-      await vi.advanceTimersByTimeAsync(100);
-      const failure = await pending;
-      expectUnknown(failure, 'late-body');
-      expect((failure as Error).message).toContain('within 5100 ms');
-    } finally {
-      vi.useRealTimers();
-    }
+
+      it.each(OPERATIONS)(
+        'waits for no more of it for %s aborted as its head came',
+        async (_label, call, expectFailure) => {
+          const abort = new AbortController();
+          const { unanswered, cancelled } = leftOpen(status);
+          stubFetch(request => {
+            abort.abort(reason);
+            return unanswered(request, () => undefined);
+          });
+          expectFailure(await failureOf(call(abort.signal)));
+          await until(() => expect(cancelled()).toBe(true));
+        },
+      );
+    },
+  );
+
+  it('reads the text of a refusal as the response does, and leaves its body and no listener', async () => {
+    const { signal } = new AbortController();
+    const text = '\uFEFF{"detail":"日本 é"}';
+    const bytes = new TextEncoder().encode(text);
+    const response = new Response(
+      new ReadableStream<Uint8Array>({
+        start(controller) {
+          for (const byte of bytes) controller.enqueue(Uint8Array.of(byte));
+          controller.close();
+        },
+      }),
+      { status: 409 },
+    );
+    const read = await readResponseText(response, signal);
+    expect(read).toBe('{"detail":"日本 é"}');
+    expect(getEventListeners(signal, 'abort')).toHaveLength(0);
+    expect(await response.text()).toBe(read);
+
+    expect(
+      await readResponseText(new Response(null, { status: 503 }), signal),
+    ).toBe('');
+    expect(await readResponseText(new Response('down'), undefined)).toBe(
+      'down',
+    );
   });
 });
 
@@ -1003,15 +1138,70 @@ describe('2. pre-send WowRequestError pass-through from request interceptors', (
     const response = jsonResponse(result());
     const late = (carried: object) =>
       Object.assign(new WowRequestError('Thrown late.'), carried);
+    const failed = (carried: object) =>
+      Object.assign(new Error('Failed.'), carried);
+    const routes = new ServiceRoutes(
+      { fetcher },
+      { manifest: ROUTES_MANIFEST },
+    );
     for (const thrown of [
       late({ exchange: { response } }),
       late({ response }),
-      Object.assign(new Error('Failed.'), { cause: late({ response }) }),
+      failed({ cause: late({ response }) }),
+      failed({ cause: late({ exchange: { response } }) }),
+      failed({ response, cause: late({}) }),
+      failed({ exchange: { response }, cause: late({}) }),
     ]) {
       vi.spyOn(fetcher, 'fetch').mockRejectedValue(thrown);
       expectUnknown(
         await failureOf(commands.wait({ ...X, requestId: 'late-4' })),
         'late-4',
+      );
+      const failure = await failureOf(
+        routes.call('shop', 'checkout', {}, { requestId: 'late-5' }),
+      );
+      expect(failure).not.toBeInstanceOf(WowRequestError);
+      expect(requestIdOf(failure)).toBe('late-5');
+    }
+  });
+
+  it('takes a WowRequestError thrown as the answer of a route is read for no refusal: the route was called', async () => {
+    const thrown = new WowRequestError('Thrown late.');
+    const routes = new ServiceRoutes(client(), { manifest: ROUTES_MANIFEST });
+    const failing = (before: () => void) =>
+      new Response(
+        new ReadableStream({
+          pull(controller) {
+            before();
+            controller.error(thrown);
+          },
+        }),
+      );
+
+    stubFetch(() => failing(() => undefined));
+    const failure = await failureOf(
+      routes.call('shop', 'checkout', {}, { requestId: 'late-6' }),
+    );
+    expect(failure).not.toBeInstanceOf(WowRequestError);
+    expect((failure as Error).message).toBe('Thrown late.');
+    expect((failure as { cause?: unknown }).cause).toBe(thrown);
+    expect(requestIdOf(failure)).toBe('late-6');
+
+    // Nor when its caller aborted the call by then, for a reason of its own or for this one.
+    for (const reason of [new Error('left'), thrown]) {
+      const abort = new AbortController();
+      stubFetch(() => failing(() => abort.abort(reason)));
+      expectOwnAbort(
+        await failureOf(
+          routes.call(
+            'shop',
+            'checkout',
+            {},
+            { requestId: 'late-7', signal: abort.signal },
+          ),
+        ),
+        reason,
+        'late-7',
       );
     }
   });
@@ -1385,6 +1575,101 @@ describe('3. concurrent DescribedQueryClient.describe() ordering', () => {
     },
   );
 
+  /** Each order two overlapping describes may be answered in, by their turns. */
+  const ORDERS: [string, (0 | 1)[]][] = [
+    ['before', [1, 0]],
+    ['after', [0, 1]],
+  ];
+
+  it.each(
+    (
+      [
+        ['names no fields', () => jsonResponse({ model: QueryModels.DATASET })],
+        ['names no model', () => jsonResponse({ fields: [] })],
+        ['is no JSON', () => new Response('<html>', { status: 200 })],
+      ] as [string, () => Response][]
+    ).flatMap(([what, newer]) =>
+      ORDERS.map(([when, order]) => [what, when, newer, order] as const),
+    ),
+  )(
+    'reads the descriptor again, rather than round, when a newer describe answered 200 with what %s came %s an uncoded 404 of an older one',
+    async (_what, _when, newer, order) => {
+      const held = [deferred<Response>(), deferred<Response>()];
+      const answers = [unserved(), newer()];
+      const { orders, describes } = dataset(
+        ...held.map(({ promise }) => promise),
+        descriptorOf('v1', true),
+      );
+      const told = held.map(() => failureOf(orders.describe()));
+      for (const turn of order) {
+        held[turn].resolve(answers[turn]);
+        await told[turn];
+      }
+      expect((await orders.list(ALL)).list).toEqual(EXACT);
+      expect(describes()).toBe(3);
+    },
+  );
+
+  it.each(ORDERS)(
+    'learns nothing of a gateway’s 502 of the code of an unreadable answer that came %s an uncoded 404',
+    async (_when, order) => {
+      const held = [deferred<Response>(), deferred<Response>()];
+      const answers = [
+        unserved(),
+        problemResponse(502, FrameworkErrorCodes.QUERY_FAILED),
+      ];
+      const { orders, describes } = dataset(
+        ...held.map(({ promise }) => promise),
+      );
+      const told = held.map(() => failureOf(orders.describe()));
+      for (const turn of order) {
+        held[turn].resolve(answers[turn]);
+        await told[turn];
+      }
+      // Nothing ever served the descriptor: read without marks, as before.
+      expect((await orders.list(ALL)).list).toEqual([
+        { id: 'o-1', member: 9007199254740992 },
+      ]);
+      expect(describes()).toBe(2);
+    },
+  );
+
+  it.each([true, false])(
+    'keeps the descriptor it read when a later read of it cannot be read, its marks any: %s',
+    async exact => {
+      const { orders, describes } = dataset(
+        descriptorOf('v1', exact),
+        jsonResponse({ model: QueryModels.DATASET }),
+        new Response('<html>', { status: 200 }),
+      );
+      await orders.describe();
+      await failureOf(orders.describe());
+      await failureOf(orders.describe());
+      expect(orders.readsNumberExactly('member')).toBe(exact);
+      await orders.list(ALL);
+      expect(describes()).toBe(3);
+    },
+  );
+
+  it('rejects a list aborted with an uncoded 404 of another request as it reads the descriptor, though another describe read it', async () => {
+    const { orders, describes, lists } = dataset(
+      request => hangUntilAborted(request) as Promise<never>,
+      descriptorOf('v1', true),
+    );
+    const foreign = new WowProblemError({
+      type: 'about:blank',
+      title: 'Not served',
+      status: 404,
+    });
+    const abort = new AbortController();
+    const pending = failureOf(orders.list(ALL, { signal: abort.signal }));
+    await until(() => expect(describes()).toBe(1));
+    await orders.describe();
+    abort.abort(foreign);
+    expect(await pending).toBe(foreign);
+    expect(lists()).toBe(0);
+  });
+
   it.each<[string, number, 'describe' | 'list']>([
     ['a describe', 404, 'describe'],
     ['a describe', 405, 'describe'],
@@ -1481,6 +1766,30 @@ describe('3. concurrent DescribedQueryClient.describe() ordering', () => {
       abort.abort(foreign);
       expect(await pending).toBe(foreign);
       expect(told).toEqual([]);
+    },
+  );
+
+  it.each<[string, (signal: AbortSignal) => Promise<unknown>]>([
+    [
+      'find',
+      signal => new StateClient(PRODUCT, client()).find('p1', { signal }),
+    ],
+    [
+      'findOwn',
+      signal => new OwnStateClient(PRODUCT, client()).findOwn({ signal }),
+    ],
+  ])(
+    'rejects a %s aborted with the not-found of another read, rather than answer that there is none',
+    async (_label, find) => {
+      const { requests } = stubFetch(hangUntilAborted);
+      const foreign = problemNaming(FrameworkErrorCodes.AGGREGATE_NOT_FOUND, {
+        status: 404,
+      });
+      const abort = new AbortController();
+      const pending = failureOf(find(abort.signal));
+      await until(() => expect(requests).toHaveLength(1));
+      abort.abort(foreign);
+      expect(await pending).toBe(foreign);
     },
   );
 });
@@ -1840,31 +2149,66 @@ describe('5. mixed, empty, missing, and repeated SSE positions', () => {
     ]);
   });
 
-  it.each<[string, string, StreamOptions]>([
-    ['the server ends it to be resumed', HELD, {}],
-    ['it is cut off', '', {}],
-    [
-      'it was started after a position',
-      HELD,
-      { resume: { lastEventId: 'p0' } },
-    ],
+  it.each<[string, string]>([
+    ['the server ends it to be resumed', HELD],
+    ['it is cut off', ''],
   ])(
     'never resumes past a row without a position when %s',
-    async (_label, end, options) => {
+    async (_label, end) => {
       const { requests } = stubFetch(() =>
         sseResponse(row('p1') + unpositioned('r2') + end),
       );
       const { read, failure } = await drain(
-        await new SnapshotQueryClient(PRODUCT, client()).streamRows(
-          { ...ALL, limit: 3 },
-          options,
-        ),
+        await new SnapshotQueryClient(PRODUCT, client()).streamRows({
+          ...ALL,
+          limit: 3,
+        }),
       );
       expect(read.map(item => item.position)).toEqual(['p1', undefined]);
       expect(failure).toBeInstanceOf(Error);
       expect(requests).toHaveLength(1);
     },
   );
+
+  it.each<[string, string, number | undefined, string[]]>([
+    ['its first row', unpositioned('r1'), 1, []],
+    ['its first row, with no limit', unpositioned('r1'), undefined, []],
+    ['a later one', row('p1') + unpositioned('r2') + HELD, 3, ['p1']],
+  ])(
+    'fails at once a stream it was started after a position when %s has none, which it does not deliver or count',
+    async (_label, text, limit, expected) => {
+      const { requests } = stubFetch(() => sseResponse(text + END));
+      const { read, failure } = await drain(
+        await new SnapshotQueryClient(PRODUCT, client()).streamRows(
+          { ...ALL, ...(limit === undefined ? {} : { limit }) },
+          { resume: { lastEventId: 'opaque' } },
+        ),
+      );
+      expect(read.map(item => item.position)).toEqual(expected);
+      expect(failure).toBeInstanceOf(WowProblemError);
+      expect(failure).toMatchObject({
+        status: 502,
+        code: FrameworkErrorCodes.QUERY_FAILED,
+        retry: 'none',
+      });
+      expect((failure as Error).message).not.toContain('opaque');
+      expect(requests).toHaveLength(1);
+    },
+  );
+
+  it('takes an empty position to start after for none', async () => {
+    stubFetch(() => sseResponse(unpositioned('r1') + row('p2') + END));
+    const { read, failure } = await drain(
+      await new SnapshotQueryClient(PRODUCT, client()).streamRows(ALL, {
+        resume: { lastEventId: '' },
+      }),
+    );
+    expect(failure).toBeUndefined();
+    expect(read).toEqual([
+      { row: { id: 'r1' } },
+      { row: { id: 'p2' }, position: 'p2' },
+    ]);
+  });
 
   it.each<[string, string[], string[], StreamOptions]>([
     [
@@ -1973,29 +2317,43 @@ describe('5. mixed, empty, missing, and repeated SSE positions', () => {
     },
   );
 
-  it.each<[string, string]>([
-    ['the first one', 'p1'],
-    ['the one it was started after', 'p0'],
-    ['the last one', 'p10002'],
-  ])(
-    'reads a stream longer than the positions it remembers, and still refuses %s again',
-    async (_label, repeated) => {
-      const many = Array.from({ length: 10_002 }, (_, at) => row(`p${at + 1}`));
-      const { requests } = stubFetch(() =>
-        sseResponse(
-          requests.length === 1 ? many.join('') + HELD : row(repeated) + END,
-        ),
-      );
-      const { read, failure } = await drain(
-        await new SnapshotQueryClient(PRODUCT, client()).streamRows(ALL, {
-          resume: { lastEventId: 'p0' },
-        }),
-      );
-      expect(read).toHaveLength(many.length);
-      expect(failure).toMatchObject({ status: 502, retry: 'none' });
-      expect((failure as Error).message).toContain(REPEATED);
-    },
-  );
+  describe.each<[string, { limit?: number }]>([
+    ['without a limit', {}],
+    ['with a limit', { limit: 20_000 }],
+  ])('%s', (_limited, bounded) => {
+    it.each<[string, string, string[]]>([
+      ['the first one', row('p1'), []],
+      ['the one it was started after', row('p0'), []],
+      ['the last one', row('p10002'), []],
+      [
+        'the fourth one, of the last 10,000 (but not the second, which it forgot),',
+        row('p2') + row('p4'),
+        ['p2'],
+      ],
+    ])(
+      'reads a stream longer than the positions it remembers, and still refuses %s again',
+      async (_label, again, forgotten) => {
+        const many = Array.from({ length: 10_002 }, (_, at) => `p${at + 1}`);
+        const { requests } = stubFetch(() =>
+          sseResponse(
+            requests.length === 1 ? many.map(row).join('') + HELD : again + END,
+          ),
+        );
+        const { read, failure } = await drain(
+          await new SnapshotQueryClient(PRODUCT, client()).streamRows(
+            { ...ALL, ...bounded },
+            { resume: { lastEventId: 'p0' } },
+          ),
+        );
+        expect(read).toHaveLength(many.length + forgotten.length);
+        expect(read.slice(many.length).map(item => item.position)).toEqual(
+          forgotten,
+        );
+        expect(failure).toMatchObject({ status: 502, retry: 'none' });
+        expect((failure as Error).message).toContain(REPEATED);
+      },
+    );
+  });
 });
 
 describe('6. missing or null exact in paginated answers', () => {
@@ -2275,6 +2633,49 @@ describe('8. commands that were never sent', () => {
     },
   );
 
+  it.each<[string, string, Partial<Problem>]>([
+    [
+      'the voided request of a command',
+      FrameworkErrorCodes.COMMAND_REQUEST_VOIDED,
+      {},
+    ],
+    [
+      'a failure after a command',
+      FrameworkErrorCodes.COMMAND_FAILED,
+      { retry: 'none', result: result('failed', 'handled') },
+    ],
+    [
+      'the rejection of a command',
+      'wow.command.rejected',
+      { retry: 'none', result: result('rejected') },
+    ],
+  ])(
+    'takes a Manifest read answered 503 with %s for no answer to its command',
+    async (_label, code, extra) => {
+      const { requests } = stubFetch(() => problemResponse(503, code, extra));
+      for (const [, sending] of SENDS) {
+        const failure = await failureOf(
+          sending(new CommandClient(client()), {
+            ...X,
+            requestId: 'unrouted-3',
+            throwOnFailed: true,
+          }),
+        );
+        expect(failure).toBeInstanceOf(WowProblemError);
+        expect(failure).toMatchObject({ status: 503, code });
+        expect(failure).not.toBeInstanceOf(CommandFailedError);
+        expect(failure).not.toBeInstanceOf(CommandRejectedError);
+        expect(requestIdOf(failure)).toBe('unrouted-3');
+        expect(mayHaveCommitted(failure)).toBe(false);
+        expect(settlesCommand(failure)).toBe(false);
+        expect(failedAfterCommand(failure)).toBe(false);
+      }
+      expect(requests.map(({ url }) => new URL(url).pathname)).toEqual(
+        SENDS.map(() => '/wow/manifest'),
+      );
+    },
+  );
+
   it('leaves the open outcome of another command open that a Manifest read was aborted with', async () => {
     const { requests } = stubFetch(hangUntilAborted);
     const open = problemNaming(FrameworkErrorCodes.COMMAND_UNKNOWN, {
@@ -2492,6 +2893,72 @@ describe('9. bodies read or locked by another, and let go', () => {
       await until(() => expect(response.body!.locked).toBe(false));
     },
   );
+
+  const JSON_TYPE = { 'Content-Type': 'application/json' };
+  /** A command's stream of `response`, which is no event stream. */
+  const wholeStream = (response: Response) => {
+    stubFetch(() => response);
+    return new CommandClient(client(), { manifest: TEST_MANIFEST }).stream({
+      command: 'c.a.X',
+      aggregateId: '1',
+      requestId: 'whole-1',
+    });
+  };
+
+  it.each<[string, () => Response, unknown]>([
+    ['a result', () => jsonResponse(result()), undefined],
+    ['no result', () => jsonResponse({ up: true }), WowProblemError],
+    [
+      'no JSON',
+      () => new Response('{"format":', { headers: JSON_TYPE }),
+      WowProblemError,
+    ],
+    [
+      'a body that failed',
+      () =>
+        new Response(
+          new ReadableStream({
+            pull: controller => controller.error(new Error('reset')),
+          }),
+          { headers: JSON_TYPE },
+        ),
+      WowProblemError,
+    ],
+  ])(
+    'releases the lock on the body of a command answered whole with %s',
+    async (_label, answer, failed) => {
+      const response = answer();
+      const { read, failure } = await drain(await wholeStream(response));
+      if (failed === undefined) {
+        expect(read).toEqual([result()]);
+        expect(failure).toBeUndefined();
+      } else {
+        expect(read).toEqual([]);
+        expectUnknown(failure, 'whole-1');
+      }
+      expect(response.body!.locked).toBe(false);
+    },
+  );
+
+  it('releases the lock on the body of a command answered whole that its reader cancels', async () => {
+    const held = heldOpen('{"format":', JSON_TYPE);
+    const reader = (await wholeStream(held.response)).getReader();
+    await reader.cancel('left');
+    expect(held.cancelled()).toBe(true);
+    expect(held.response.body!.locked).toBe(false);
+  });
+
+  it('cancels a command answered whole at whatever step its body is, and never on a reader it released', async () => {
+    for (let steps = 0; steps < 40; steps++) {
+      const response = new Response('{"format":', { headers: JSON_TYPE });
+      const reader = (await wholeStream(response)).getReader();
+      for (let step = 0; step < steps; step++) await Promise.resolve();
+      const told = await reader.cancel('left').catch((error: unknown) => error);
+      // Cancelled, or failed by then for what its body is.
+      if (told !== undefined) expectUnknown(told, 'whole-1');
+      expect(response.body!.locked).toBe(false);
+    }
+  });
 
   it('releases the lock on the body of a resumed answer whose freshness its observer refused', async () => {
     const headers = {

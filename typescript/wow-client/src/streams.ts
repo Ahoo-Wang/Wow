@@ -334,8 +334,9 @@ export function isEventStream(response: Response): boolean {
  * result, then the stream is whole. A body lost, or not read within the
  * bound or before the caller's own signal aborts, a body that is no JSON, and
  * JSON that is not shaped like a result ({@link isResultShaped}) fail the read
- * with `wow.command.unknown`, carrying `requestId`. Throws for a body read or
- * locked before, by an interceptor of the fetcher.
+ * with `wow.command.unknown`, carrying `requestId`. The lock on the body is
+ * released however the reading ends. Throws for a body read or locked before,
+ * by an interceptor of the fetcher.
  */
 function wholeResult<R>(
   answer: Answer,
@@ -346,6 +347,11 @@ function wholeResult<R>(
     throw new TypeError('The body was read before.');
   // Read through a reader of its own, so that a cancel reaches the body.
   const body = answer.response.body?.getReader();
+  let locked = body !== undefined;
+  const release = () => {
+    locked = false;
+    body?.releaseLock();
+  };
   return new ReadableStream<CommandResult<R>>({
     async pull(controller) {
       let data: unknown;
@@ -361,6 +367,7 @@ function wholeResult<R>(
         );
       } finally {
         bound.clear();
+        release();
       }
       const shapeIssue = describeInvalidResultShape(data);
       if (shapeIssue !== undefined)
@@ -373,7 +380,8 @@ function wholeResult<R>(
     },
     cancel(reason) {
       bound.clear();
-      return body?.cancel(reason);
+      // Nothing is left to cancel of a body read to its end and released.
+      return locked ? body?.cancel(reason).finally(release) : undefined;
     },
   });
 }
