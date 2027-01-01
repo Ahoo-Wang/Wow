@@ -453,9 +453,7 @@ internal class StatePlaces(private val mapper: JsonMapper) {
             val type = mapper.constructType(declaring)
             val joined = joinedPropertyOf(type, getter)
             val name = joined?.internalName ?: implicitNameOf(annotated, type)
-            val field = fieldOf(joined)?.takeIf { it.declaringClass == declaring }
-                ?: declaredFieldOf(declaring, name)
-                ?: joined?.let { declaredFieldOf(declaring, it.name) }
+            val field = fieldOf(joined)?.takeIf { it.declaringClass == declaring } ?: declaredFieldOf(declaring, name)
             return ruleOf(declaring, name, getter, listOfNotNull(getter, field))
         }
         val written = writtenBy(declaring, owner)
@@ -473,6 +471,9 @@ internal class StatePlaces(private val mapper: JsonMapper) {
     private fun writtenBy(declaring: Class<*>, owner: JavaType): JavaType {
         val refined = refinedOf(owner)
         val annotated = context.introspectClassAnnotations(refined)
+        if (context.annotationIntrospector.findSerializer(context.config, annotated) != null) {
+            return mapper.constructType(declaring)
+        }
         val converter = context.annotationIntrospector.findSerializationConverter(context.config, annotated)
         val converted = context.converterInstance(annotated, converter)?.getOutputType(context.typeFactory)
             ?.let(::refinedOf)

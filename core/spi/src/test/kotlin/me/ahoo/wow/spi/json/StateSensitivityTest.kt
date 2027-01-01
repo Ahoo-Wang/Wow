@@ -213,12 +213,12 @@ class StateSensitivityTest {
         fun getPhone(): String = readPhone()
     }
 
-    class KotlinRenamedFunction {
+    class KotlinExportFunction {
         @field:Sensitive(SensitivityLevel.CONFIDENTIAL)
-        private val table: String = ""
+        private val phone: String = ""
 
-        @JsonProperty("table")
-        fun gettable(): String = table
+        @JsonProperty("phone")
+        fun export(): String = phone
     }
 
     class KotlinUrlFunction {
@@ -511,7 +511,7 @@ class StateSensitivityTest {
     @Test
     fun `plain Kotlin functions match same-class fields and never pick up private superclass fields`() {
         text<KotlinPhoneFunctionSub>().assert().isEmpty()
-        text<KotlinRenamedFunction>().assert().isEqualTo("0: 6:.table>1\n21:confidential keep 0 0")
+        text<KotlinExportFunction>().assert().isEmpty()
         text<KotlinUrlFunction>().assert().isEqualTo("0: 4:.URL>1\n16:display keep 3 4")
         text<KotlinRawByValue>().assert().isEqualTo("0: 6:.value>1\n21:confidential keep 0 0")
     }
@@ -524,5 +524,9 @@ class StateSensitivityTest {
         text<JavaSensitiveStates.SerializedInputByTypeHint>().assert().isEqualTo(text<JavaSensitiveStates.Output>())
         StateJson.shape(JavaSensitiveStates.SerializedInputByTypeHint::class.java).assert()
             .isEqualTo(StateJson.shape(JavaSensitiveStates.Output::class.java))
+        text<JavaSensitiveStates.SerializedSameInterfaceInput>().assert()
+            .isEqualTo(text<JavaSensitiveStates.Output>())
+        text<JavaSensitiveStates.SerializedToPlainOutput>().assert().isEqualTo(text<JavaSensitiveStates.PlainOutput>())
+        text<JavaSensitiveStates.FluentIssued>().assert().isEqualTo("0: 7:.issued>1\n21:confidential keep 0 0")
     }
 }

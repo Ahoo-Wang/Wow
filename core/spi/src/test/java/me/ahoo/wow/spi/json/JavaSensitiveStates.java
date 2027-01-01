@@ -652,4 +652,68 @@ public final class JavaSensitiveStates {
     @JsonSerialize(using = OutputSerializerByTypeHint.class)
     public static class SerializedInputByTypeHint {
     }
+
+    /** Delegates to {@link Output} with input {@code typeHint} even when the input also implements {@link HasUrl}. */
+    public static class SameInterfaceOutputSerializer extends StdSerializer<SerializedSameInterfaceInput> {
+        public SameInterfaceOutputSerializer() {
+            super(SerializedSameInterfaceInput.class);
+        }
+
+        @Override
+        public void serialize(SerializedSameInterfaceInput value, JsonGenerator gen, SerializationContext provider) {
+            gen.writePOJO(new Output());
+        }
+
+        @Override
+        public void acceptJsonFormatVisitor(JsonFormatVisitorWrapper visitor, JavaType typeHint) {
+            visitor.getContext().findValueSerializer(Output.class).acceptJsonFormatVisitor(visitor, typeHint);
+        }
+    }
+
+    /** Implements {@link HasUrl} with a different sensitivity than {@link Output}, written via custom serializer. */
+    @JsonSerialize(using = SameInterfaceOutputSerializer.class)
+    public static class SerializedSameInterfaceInput implements HasUrl {
+        @Sensitive(level = SensitivityLevel.DISPLAY)
+        private String URL;
+    }
+
+    /** Implements {@link HasUrl} with an unannotated {@code URL} field. */
+    public static class PlainOutput implements HasUrl {
+        private String URL;
+    }
+
+    /** Delegates to {@link PlainOutput} while forwarding the input {@code typeHint}. */
+    public static class PlainOutputSerializer extends StdSerializer<SerializedToPlainOutput> {
+        public PlainOutputSerializer() {
+            super(SerializedToPlainOutput.class);
+        }
+
+        @Override
+        public void serialize(SerializedToPlainOutput value, JsonGenerator gen, SerializationContext provider) {
+            gen.writePOJO(new PlainOutput());
+        }
+
+        @Override
+        public void acceptJsonFormatVisitor(JsonFormatVisitorWrapper visitor, JavaType typeHint) {
+            visitor.getContext().findValueSerializer(PlainOutput.class).acceptJsonFormatVisitor(visitor, typeHint);
+        }
+    }
+
+    /** Sensitive input field ignored when a custom serializer writes {@link PlainOutput}. */
+    @JsonSerialize(using = PlainOutputSerializer.class)
+    public static class SerializedToPlainOutput implements HasUrl {
+        @Sensitive(level = SensitivityLevel.DISPLAY)
+        private String URL;
+    }
+
+    /** A fluent boolean accessor starting with {@code is} followed by a lowercase letter: no {@code is} getter. */
+    public static class FluentIssued {
+        @Sensitive(level = SensitivityLevel.CONFIDENTIAL)
+        private boolean issued;
+
+        @JsonProperty("issued")
+        public boolean issued() {
+            return issued;
+        }
+    }
 }
