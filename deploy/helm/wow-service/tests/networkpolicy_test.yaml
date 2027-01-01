@@ -141,6 +141,15 @@ tests:
       - failedTemplate:
           errorPattern: "networkPolicy.public.from is empty.*onlyGateway.*would not hold"
 
+  - it: refuses an empty public.from under onlyGateway though settings or env state the boundary itself
+    set:
+      networkPolicy.public.onlyGateway: true
+      networkPolicy.public.from: []
+      settings.cosec.pipeline.identity.only-trusted-callers-can-reach: true
+    asserts:
+      - failedTemplate:
+          errorPattern: "networkPolicy.public.from is empty.*onlyGateway.*would not hold"
+
   - it: refuses a null public.from
     set:
       networkPolicy.public.onlyGateway: false

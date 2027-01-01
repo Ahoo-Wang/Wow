@@ -53,9 +53,10 @@ rollout:
 partOf: ""
 
 # Environment variables of every node, in the ConfigMap <name>-config: Spring and Wow keys in their canonical form
-# (wow.log.partitions is WOW_LOG_PARTITIONS), profiles, the OpenTelemetry agent's settings. With
-# networkPolicy.public.onlyGateway the chart adds SERVER_REQUEST_HEADER_FORWARDED_STRATEGY=web-server, unless a strategy
-# is set here, in settings or in env: the gateway must overwrite the forwarded headers a client sends.
+# (wow.log.partitions is WOW_LOG_PARTITIONS), profiles, the OpenTelemetry agent's settings. When the chart states the
+# gateway boundary itself (networkPolicy.public.onlyGateway: true with no boundary key in config, settings or env), it
+# also adds SERVER_REQUEST_HEADER_FORWARDED_STRATEGY=web-server unless a strategy is set here, in settings or in env:
+# the gateway must overwrite the forwarded headers a client sends.
 config: {}
 
 # Spring keys whose map keys an environment variable cannot carry (dashes, dots), as a tree; rendered as
@@ -151,8 +152,8 @@ networkPolicy:
     # reaches; an entry that names no namespace, since pod labels are their namespace's owner's to set and a rule by
     # labels in any namespace lets each namespace's owner pass as the gateway; a publicService.type other than
     # ClusterIP, which forwards what reaches a node's port or the load balancer; a monitor on the HTTP port, whose
-    # scraper `from` would have to admit; an internal port of the HTTP port's number. A statement you write in config
-    # instead is yours alone: the chart checks none of it.
+    # scraper `from` would have to admit; an internal port of the HTTP port's number. A statement you write in config,
+    # settings or env instead is yours alone: the chart checks none of it.
     onlyGateway: false
     # The namespace your gateway runs in, when it runs in another namespace from the release: fills the default `from`
     # entry's kubernetes.io/metadata.name without repeating its podSelector. Mutually exclusive with sameNamespace and
@@ -282,6 +283,8 @@ serviceAccount:
   automount: false
   annotations: {}
 
+# The pods' own annotations, beside the chart's. None of the chart's reserved annotations: checksum/config (which
+# rolls the nodes when the shared settings change) and wow.ahoo.me/manifest (set service.manifest.route) are refused.
 podAnnotations: {}
 # The pods' own labels, beside the chart's. None of the chart's: app.kubernetes.io/name, which every selector selects the
 # pods by (from service.name), wow.ahoo.me/service (from service.name, which the internal NetworkPolicies admit the

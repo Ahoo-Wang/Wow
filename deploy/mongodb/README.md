@@ -11,7 +11,7 @@ mongodb://mongodb-0.mongodb:27017,mongodb-1.mongodb:27017,mongodb-2.mongodb:2701
 | File | What it holds |
 | --- | --- |
 | `kustomization.yaml` | The set: `kubectl apply -k deploy/mongodb` |
-| `statefulset.yaml` | The three members, one per node where it can, each with a 10 GiB volume |
+| `statefulset.yaml` | The three members, one per node where it can, each with a 10 GiB volume; readiness holds until a member is `PRIMARY` or `SECONDARY` so initial sync (`STARTUP2`) is never counted ready by the disruption budget |
 | `service.yaml` | `mongodb`, the headless service that names the members `mongodb-<n>.mongodb` |
 | `init-job.yaml` | Initiates the replica set once its members answer; harmless when it already is |
 | `pdb.yaml` | One member at a time in a voluntary disruption |

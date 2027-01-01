@@ -46,14 +46,27 @@ spec:
             - name: mongodb
               containerPort: 27017
               protocol: TCP
+          # Only PRIMARY and SECONDARY members count as ready: STARTUP2 (initial sync) and RECOVERING members cannot
+          # hold a write majority, so marking them ready would let the PodDisruptionBudget evict a healthy member and
+          # lose quorum. hello needs no credentials, so it works with --keyFile authentication enabled too; first-time
+          # initiation still succeeds because podManagementPolicy is Parallel and the headless Service sets
+          # publishNotReadyAddresses: true.
           readinessProbe:
             exec:
-              command: ["mongosh", "--quiet", "--eval", "db.adminCommand('ping').ok"]
+              command:
+                - mongosh
+                - --quiet
+                - --eval
+                - "const h = db.adminCommand({hello: 1}); quit(h.ok === 1 && Boolean(h.setName) && (h.isWritablePrimary || h.secondary) ? 0 : 1)"
             periodSeconds: 10
             timeoutSeconds: 5
           livenessProbe:
             exec:
-              command: ["mongosh", "--quiet", "--eval", "db.adminCommand('ping').ok"]
+              command:
+                - mongosh
+                - --quiet
+                - --eval
+                - "quit(db.adminCommand('ping').ok === 1 ? 0 : 1)"
             initialDelaySeconds: 30
             periodSeconds: 20
             timeoutSeconds: 10

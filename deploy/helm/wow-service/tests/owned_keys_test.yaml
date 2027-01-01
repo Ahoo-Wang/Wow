@@ -75,3 +75,59 @@ tests:
     asserts:
       - failedTemplate:
           errorPattern: "env POD_IP is set by the chart itself, the pod's address"
+  - it: refuses JAVA_OPTS in env, which would overwrite the ConfigMap's chart-computed JVM options
+    set:
+      env:
+        - name: JAVA_OPTS
+          value: "-Xmx256m"
+    asserts:
+      - failedTemplate:
+          errorPattern: "env JAVA_OPTS is set by the chart itself, from javaOpts and softMaxHeapSize: set javaOpts instead"
+  - it: refuses JAVA_OPTS in env with valueFrom too
+    set:
+      env:
+        - name: JAVA_OPTS
+          valueFrom:
+            configMapKeyRef:
+              name: custom-jvm
+              key: opts
+    asserts:
+      - failedTemplate:
+          errorPattern: "env JAVA_OPTS is set by the chart itself, from javaOpts and softMaxHeapSize: set javaOpts instead"
+  - it: refuses JAVA_OPTS in env even when javaOpts is empty
+    set:
+      javaOpts: ""
+      env:
+        - name: JAVA_OPTS
+          value: "-Xmx256m"
+    asserts:
+      - failedTemplate:
+          errorPattern: "env JAVA_OPTS is set by the chart itself, from javaOpts and softMaxHeapSize: set javaOpts instead"
+  - it: refuses JAVA_OPTS in env when softMaxHeapSize is set with ZGC
+    set:
+      javaOpts: -XX:+UseZGC -XX:MaxRAMPercentage=75.0 -XX:+ExitOnOutOfMemoryError
+      softMaxHeapSize: 640m
+      env:
+        - name: JAVA_OPTS
+          value: "-Xmx256m"
+    asserts:
+      - failedTemplate:
+          errorPattern: "env JAVA_OPTS is set by the chart itself, from javaOpts and softMaxHeapSize: set javaOpts instead"
+  - it: refuses JAVA_OPTS in config under a relaxed spelling too
+    set:
+      config:
+        java_opts: "-Xmx256m"
+    asserts:
+      - failedTemplate:
+          errorPattern: "config.java_opts is set by the chart itself, from javaOpts and softMaxHeapSize: set javaOpts instead"
+  - it: keeps normal javaOpts, softMaxHeapSize, and unrelated env variables working together
+    set:
+      javaOpts: -XX:+UseZGC -XX:MaxRAMPercentage=75.0 -XX:+ExitOnOutOfMemoryError
+      softMaxHeapSize: 640m
+      env:
+        - name: JAVA_TOOL_OPTIONS
+          value: "-Dfile.encoding=UTF-8"
+    asserts:
+      - equal:
+          path: data.JAVA_OPTS
+          value: -XX:+UseZGC -XX:MaxRAMPercentage=75.0 -XX:+ExitOnOutOfMemoryError -XX:SoftMaxHeapSize=640m
