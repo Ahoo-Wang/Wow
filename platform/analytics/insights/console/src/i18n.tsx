@@ -115,6 +115,8 @@ const ZH_MESSAGES: PortalMessages = {
     subtitle: "挑选任意数据视图，生成可复用的页面嵌入代码并实时预览交互效果。",
     datasetLabel: "选择数据视图",
     noDatasets: "请先确保数据广场中存在可用数据视图。",
+    loading: "正在读取数据视图…",
+    loadFailed: "数据视图读取失败，这里列出的可能不全或已过时。",
     modeLabel: "嵌入方式",
     modes: {
       quickAnalysis: {
@@ -235,6 +237,9 @@ const EN_MESSAGES: PortalMessages = {
       "Pick any dataset, copy a ready-to-use React embed snippet, and preview the live interactive widget.",
     datasetLabel: "Dataset",
     noDatasets: "Connect at least one dataset to generate embed snippets.",
+    loading: "Reading the datasets…",
+    loadFailed:
+      "The datasets could not be read: what is listed here may be incomplete or out of date.",
     modeLabel: "Embed Mode",
     modes: {
       quickAnalysis: {

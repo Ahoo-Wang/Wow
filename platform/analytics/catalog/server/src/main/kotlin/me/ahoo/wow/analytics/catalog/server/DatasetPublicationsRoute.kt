@@ -13,20 +13,17 @@
 
 package me.ahoo.wow.analytics.catalog.server
 
-import kotlinx.coroutines.flow.toList
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetDistribution
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetStatus
 import me.ahoo.wow.analytics.catalog.client.Publication
-import me.ahoo.wow.analytics.catalog.domain.dataset.DatasetState
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.api.annotation.RouteMethod
 import me.ahoo.wow.api.annotation.RouteQuery
 import me.ahoo.wow.api.annotation.ServiceRoute
-import me.ahoo.wow.api.query.dsl.listQuery
 import me.ahoo.wow.api.read.NodeQueryApi
-import me.ahoo.wow.api.read.snapshots
 import me.ahoo.wow.api.route.RouteCall
 import me.ahoo.wow.kernel.route.MalformedRouteRequestException
+import java.time.Clock
 
 /**
  * One answer of the feed: the publications of [channel], the [cursor] to poll from next, and whether the answer is
@@ -57,10 +54,15 @@ data class PublicationFeed(
  * - An incremental answer starts [DatasetPublicationWatcher.CLOCK_MARGIN] before `since`, as the node's own watcher
  *   reads: a change's time is its event's, and one of an earlier time may become readable after the cursor moved on. So
  *   the last changes are answered again, and a subscriber applies a publication it has already as no change.
+ * - While the datasets' snapshots are known to be rebuilding or behind, the full answer is refused as
+ *   `wow.storage.unavailable`: it could leave out a dataset that is there. The incremental one goes on.
+ * - The cursor is at most the time of [clock], so a change dated ahead of it hides no later one.
  * - The edge answers it as any read: `Cache-Control: private, no-cache`, with no `ETag`.
  */
 @OptIn(InternalWowApi::class)
-class DatasetPublicationsRoute(private val queries: () -> NodeQueryApi) {
+class DatasetPublicationsRoute(private val queries: () -> NodeQueryApi, private val clock: Clock) {
+    constructor(queries: () -> NodeQueryApi) : this(queries, Clock.systemUTC())
+
     /**
      * The datasets published to query nodes on [channel] (`stable` by default; a letter, then letters, digits, `_` or
      * `-`) that match [app], or one of the comma-separated non-blank [contexts] or [tags]; every dataset when none of
@@ -87,16 +89,11 @@ class DatasetPublicationsRoute(private val queries: () -> NodeQueryApi) {
     )
 
     private suspend fun loadFeed(query: FeedQuery): PublicationFeed {
-        val rows = queries().trusted().unbounded().snapshots<DatasetState>().list(
-            listQuery {
-                query.since?.let { since ->
-                    filter { "lastEventTime" gte since - DatasetPublicationWatcher.CLOCK_MARGIN.toMillis() }
-                }
-                sort { "lastEventTime".asc() }
-            },
-        ).toList()
-
         val incremental = query.since != null
+        val read = DatasetSnapshots.read(queries(), query.since)
+        // A subscriber takes a dataset the full feed leaves out for gone.
+        if (!incremental) read.requireComplete()
+        val rows = read.rows
         val publications = rows.asSequence()
             .filter { it.state.status != DatasetStatus.DRAFT }
             .mapNotNull { row ->
@@ -130,7 +127,8 @@ class DatasetPublicationsRoute(private val queries: () -> NodeQueryApi) {
             .toList()
 
         val maxEventTime = rows.maxOfOrNull { it.lastEventTime } ?: 0L
-        val cursor = maxOf(query.since ?: 0L, maxEventTime)
+        // Never past this node's clock: a change dated ahead would hide every one until that time from the next polls.
+        val cursor = minOf(maxOf(query.since ?: 0L, maxEventTime), clock.millis())
         return PublicationFeed(
             channel = query.channel,
             cursor = cursor,

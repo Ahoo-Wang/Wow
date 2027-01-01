@@ -57,6 +57,10 @@ const SHELL = {
     noRole:
       "This caller holds none of the catalog's roles (analytics.catalog.viewer, editor, approver or admin): the catalog shows it nothing.",
     readingSettings: "Reading the catalog's settings…",
+    settingsFailed:
+      "The catalog's settings could not be read, so every view is shown; the catalog enforces its approval rules all the same. What came back: {reason}",
+    rowActionsFailed:
+      "The row actions of {datasets} could not be read: their rows offer none until they are.",
     none: "—",
     yes: "Yes",
     no: "No",
@@ -248,6 +252,10 @@ const SHELL = {
     noRole:
       "此调用者没有任何数据目录角色（analytics.catalog.viewer、editor、approver 或 admin）：目录不向它显示任何内容。",
     readingSettings: "正在读取目录的设置…",
+    settingsFailed:
+      "无法读取目录的设置，因此显示全部视图；审批规则仍由目录执行。返回信息：{reason}",
+    rowActionsFailed:
+      "无法读取 {datasets} 的行操作：读取成功之前，它们的数据行不提供操作。",
     none: "—",
     yes: "是",
     no: "否",

@@ -14,11 +14,15 @@
 import { useCallback } from "react";
 import { useSearchParams } from "react-router";
 import { DatasetWorkbench } from "@ahoo-wang/wow-view-engine/ui";
-import { Info } from "lucide-react";
+import { CircleAlert, Info } from "lucide-react";
 import { CallerGate } from "@/app/CallerGate.tsx";
 import { useServed } from "@/app/served.tsx";
 import { useServing } from "@/app/services.tsx";
-import { Alert, AlertDescription } from "@ahoo-wang/wow-console-kit/ui";
+import {
+  Alert,
+  AlertDescription,
+  Button,
+} from "@ahoo-wang/wow-console-kit/ui";
 import { useI18n } from "@/i18n.tsx";
 import { callerKey } from "@/services/caller.ts";
 import { DATASET_PARAM, VIEW_PARAM } from "@/views/bindings.ts";
@@ -28,7 +32,8 @@ import { DATASET_PARAM, VIEW_PARAM } from "@/views/bindings.ts";
  * node's query policies (D251), in the view engine's standalone dataset view
  * (`DatasetWorkbench`, D238 ⑨). The dataset and the view open are in the
  * address (`?dataset=`, `?view=`); a row offers the commands of the
- * aggregates it refers to (`referenceActions`). A node that serves no
+ * aggregates it refers to (`referenceActions`), and the datasets whose
+ * commands could not be read are named above. A node that serves no
  * datasets — no dataset query backend — is said to, plainly.
  */
 export default function RowsPage() {
@@ -62,6 +67,32 @@ export default function RowsPage() {
           </div>
         ) : (
           <div className="flex min-h-0 flex-1 flex-col">
+            {served.referenceFailures.length > 0 ? (
+              <Alert
+                variant="destructive"
+                className="mx-3 mt-3 w-auto"
+                data-testid="reference-actions-error"
+              >
+                <CircleAlert />
+                <AlertDescription>
+                  <span className="block">
+                    {t("rowActionsFailed", {
+                      datasets: served.referenceFailures
+                        .map(({ dataset }) => dataset)
+                        .join(", "),
+                    })}
+                  </span>
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    className="mt-2"
+                    onClick={served.retryReferences}
+                  >
+                    {t("errorRetry")}
+                  </Button>
+                </AlertDescription>
+              </Alert>
+            ) : null}
             <DatasetWorkbench
               // Another caller reads other rows: the workbench starts over.
               key={callerKey(caller)}

@@ -261,6 +261,43 @@ describe("the catalog services", () => {
     ).not.toContain("unapproved");
   });
 
+  it("hold why the settings could not be read, but for a catalog without the route", async () => {
+    const failedWith = async (status: number, body?: string) => {
+      service(status, body);
+      const { settings } = createCatalogServices(
+        undefined,
+        new CallerStore(null, new TokenStorage()),
+      );
+      settings.load();
+      await vi.waitFor(() => expect(settings.get().status).toBe("failed"));
+      return settings.get();
+    };
+    const unavailable = await failedWith(
+      503,
+      JSON.stringify({
+        type: "about:blank",
+        title: "Service Unavailable",
+        status: 503,
+        code: "wow.storage.unavailable",
+      }),
+    );
+    expect(unavailable).toMatchObject({ error: expect.any(Error) });
+    // The web server's own 404: an older catalog, which has nothing to say.
+    expect(await failedWith(404)).not.toHaveProperty("error");
+    // A 404 with a code of the service's came from a route, which failed.
+    expect(
+      await failedWith(
+        404,
+        JSON.stringify({
+          type: "about:blank",
+          title: "Not Found",
+          status: 404,
+          code: "wow.not-found",
+        }),
+      ),
+    ).toHaveProperty("error");
+  });
+
   it("show every view when the settings cannot be read, and read them again later", async () => {
     service(404);
     const services = createCatalogServices(

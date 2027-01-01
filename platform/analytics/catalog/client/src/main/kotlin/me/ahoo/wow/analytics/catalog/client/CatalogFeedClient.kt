@@ -15,8 +15,11 @@ package me.ahoo.wow.analytics.catalog.client
 
 import kotlinx.coroutines.future.await
 import kotlinx.coroutines.withTimeoutOrNull
+import me.ahoo.wow.api.annotation.WowSpi
+import me.ahoo.wow.spi.Fatals
 import java.io.ByteArrayOutputStream
 import java.io.IOException
+import java.net.ConnectException
 import java.net.ProxySelector
 import java.net.URI
 import java.net.URLEncoder
@@ -36,6 +39,18 @@ import kotlin.time.toKotlinDuration
 /** How the subscriber reads the analytics catalog's publication feed. */
 internal fun interface CatalogFeedClient {
     suspend fun fetch(since: Long?): CatalogFeedReading.Read
+}
+
+/**
+ * Whether this failure of [CatalogFeedClient.fetch] is the catalog's refusal of what was asked, which may still answer
+ * for less: not a catalog that was not reached, or not in time, nor an answer that is no feed ([CatalogFeedReading]).
+ */
+@OptIn(WowSpi::class)
+internal fun Exception.refusesFeed(): Boolean = when (this) {
+    is HttpTimeoutException, is ConnectException -> false
+    // What is no feed, and a cancellation.
+    is IllegalStateException -> false
+    else -> Fatals.fatalIn(this) == null
 }
 
 /**

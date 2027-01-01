@@ -13,7 +13,7 @@
 
 import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { WowProblemError } from "@ahoo-wang/wow-client";
 import {
   defaultRecordConfig,
@@ -24,6 +24,7 @@ import {
   APPROVER,
   catalogEngine,
   EDITOR,
+  ORDER_ACTIONS,
   renderConsole,
   SETTINGS,
 } from "@/app/testing.tsx";
@@ -275,6 +276,59 @@ describe("the rows page", () => {
         { reason: "spam" },
       ),
     );
+  });
+
+  it("names the dataset whose row actions could not be read, and reads them again", async () => {
+    let down = true;
+    renderConsole(EDITOR, {
+      path: "/rows",
+      served: SERVED,
+      readActions: async () => {
+        if (down) throw TIMEOUT;
+        return ORDER_ACTIONS;
+      },
+    });
+    const alert = await screen.findByTestId("reference-actions-error");
+    expect(alert).toHaveTextContent(
+      "The row actions of shop.order_wide could not be read",
+    );
+    // The rows are read all the same.
+    expect(await screen.findByText("Hangzhou")).toBeVisible();
+
+    down = false;
+    await userEvent.click(
+      within(alert).getByRole("button", { name: "Try again" }),
+    );
+    await waitFor(() =>
+      expect(screen.queryByTestId("reference-actions-error")).toBeNull(),
+    );
+    await userEvent.click(
+      await screen.findByRole("button", { name: "Actions for o-1" }),
+    );
+    expect(
+      await screen.findByRole("menuitem", {
+        name: "SuspendCustomer · customer",
+      }),
+    ).toBeVisible();
+  });
+
+  it.each([
+    ["a catalog without the route", undefined],
+    ["a dataset it does not serve", "analytics-catalog.dataset.not-served"],
+  ])("takes %s for rows that offer nothing, and says nothing", async (_, code) => {
+    const readActions = vi.fn(async () => {
+      throw new WowProblemError({
+        type: "about:blank",
+        title: "Not Found",
+        status: 404,
+        ...(code ? { code } : {}),
+      });
+    });
+    renderConsole(EDITOR, { path: "/rows", served: SERVED, readActions });
+    expect(await screen.findByText("Hangzhou")).toBeVisible();
+    await waitFor(() => expect(readActions).toHaveBeenCalled());
+    await act(async () => {});
+    expect(screen.queryByTestId("reference-actions-error")).toBeNull();
   });
 
   it("says when no dataset is served", async () => {

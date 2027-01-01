@@ -781,7 +781,8 @@ class DatasetPolicyTest {
         org.junit.jupiter.api.assertThrows<IllegalArgumentException> { DatasetPolicy(database = " ") }
         org.junit.jupiter.api.assertThrows<IllegalArgumentException> { DatasetPolicy(retention = 0.days) }
         kotlinx.coroutines.runBlocking {
-            org.junit.jupiter.api.assertThrows<DatasetWarehouseException> {
+            // No warehouse refused a view: neither is a DatasetWarehouseException.
+            org.junit.jupiter.api.assertThrows<NoDatasetWarehouseException> {
                 DatasetWarehouse.NONE.create(
                     DatasetCompiler.compile(DEFINITION, SOURCES, "shop", "orders", 1).let {
                         (it as DatasetCompilation.Compiled).artifact
@@ -790,7 +791,9 @@ class DatasetPolicyTest {
             }
             DatasetWarehouse.NONE.describe("SELECT 1").assert()
                 .isEqualTo(Described.Refused("The catalog has no warehouse to describe a query in."))
-            DatasetWarehouse.NONE.drop("bi", listOf("v"))
+            org.junit.jupiter.api.assertThrows<NoDatasetWarehouseException> {
+                DatasetWarehouse.NONE.drop("bi", listOf("v"))
+            }
         }
     }
 }

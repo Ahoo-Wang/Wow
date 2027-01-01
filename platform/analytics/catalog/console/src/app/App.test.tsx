@@ -171,6 +171,50 @@ describe("the console", () => {
     },
   );
 
+  it("says over the page that the settings could not be read, and reads them again", async () => {
+    let down = true;
+    renderConsole(EDITOR, {
+      readSettings: async () => {
+        if (!down) return SETTINGS;
+        throw new WowProblemError({
+          type: "about:blank",
+          title: "Service Unavailable",
+          status: 503,
+          detail: "The store is down.",
+          code: "wow.storage.unavailable",
+        });
+      },
+    });
+    const alert = await screen.findByTestId("settings-error");
+    expect(alert).toHaveTextContent(
+      "The catalog's settings could not be read, so every view is shown",
+    );
+    expect(alert).toHaveTextContent("The store is down.");
+    // The page goes on below it.
+    expect(await screen.findByRole("table", { name: "All" })).toBeVisible();
+
+    down = false;
+    await userEvent.click(
+      within(alert).getByRole("button", { name: "Try again" }),
+    );
+    expect(await screen.findByRole("table", { name: "All" })).toBeVisible();
+    expect(screen.queryByTestId("settings-error")).toBeNull();
+  });
+
+  it("says nothing over a page of a catalog that has no settings route", async () => {
+    renderConsole(EDITOR, {
+      readSettings: async () => {
+        throw new WowProblemError({
+          type: "about:blank",
+          title: "Not Found",
+          status: 404,
+        });
+      },
+    });
+    expect(await screen.findByRole("table", { name: "All" })).toBeVisible();
+    expect(screen.queryByTestId("settings-error")).toBeNull();
+  });
+
   it("marks a draft source reviewed through the engine's action", async () => {
     const { commands } = renderConsole(APPROVER, {
       path: `/sources?id=${encodeURIComponent(SOURCE_ROWS[0].aggregateId)}`,

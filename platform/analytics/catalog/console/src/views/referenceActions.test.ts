@@ -65,8 +65,9 @@ describe("the row actions on referenced aggregates", () => {
       notify: { label: "notify", required: false, input: "boolean" },
       until: {
         label: "until",
-        required: true,
+        required: false,
         options: [
+          { value: "", label: "None" },
           { value: "WEEK", label: "WEEK" },
           { value: "EVER", label: "EVER" },
         ],
@@ -97,6 +98,112 @@ describe("the row actions on referenced aggregates", () => {
       notify: false,
       until: null,
     });
+  });
+
+  /** An input of each type a command's body takes, and a value of it as a form gives it. */
+  const EACH_TYPE: [string, Partial<CommandInput>, unknown, unknown][] = [
+    ["string", { type: "string" }, "x", "x"],
+    ["number", { type: "number" }, "1.5", 1.5],
+    ["integer", { type: "integer" }, 3, 3],
+    ["boolean", { type: "boolean" }, "false", false],
+    ["options", { type: "string", options: ["WEEK"] }, "WEEK", "WEEK"],
+    ["int64", { type: "integer", format: "int64" }, " 7 ", "7"],
+    ["bigint", { type: "integer", format: "bigint" }, "8", "8"],
+    ["decimal", { type: "number", format: "decimal" }, "1.10", "1.10"],
+  ];
+
+  it.each(EACH_TYPE)(
+    "may leave a required input that may be null blank, and send null (%s)",
+    (_, input, given, sent) => {
+      const nullable = [
+        { name: "x", required: true, nullable: true, ...input },
+      ] as CommandInput[];
+      expect(formOf(nullable).x.required).toBe(false);
+      for (const blank of [undefined, null, "", "  "])
+        expect(bodyOf(nullable, { x: blank } as ActionInput)).toEqual({
+          x: null,
+        });
+      expect(bodyOf(nullable, { x: given } as ActionInput)).toEqual({ x: sent });
+    },
+  );
+
+  it.each(EACH_TYPE)(
+    "takes a value for a required input that may not be null, and leaves an optional one out when blank (%s)",
+    (_, input, given, sent) => {
+      const required = [{ name: "x", required: true, ...input }] as CommandInput[];
+      expect(formOf(required).x.required).toBe(true);
+      expect(formOf(required).x.options?.map(({ value }) => value)).toEqual(
+        input.options,
+      );
+      expect(bodyOf(required, { x: given } as ActionInput)).toEqual({ x: sent });
+      const optional = [
+        { name: "x", required: false, nullable: true, ...input },
+      ] as CommandInput[];
+      expect(formOf(optional).x.required).toBe(false);
+      for (const one of [required, optional])
+        for (const blank of [undefined, null, "", "  "])
+          expect(bodyOf(one, { x: blank } as ActionInput)).toEqual({});
+    },
+  );
+
+  it.each(["number", "integer"] as const)(
+    "never sends 0, nor what is no number, for a blank %s",
+    (type) => {
+      const optional: CommandInput[] = [{ name: "x", type, required: false }];
+      for (const none of ["   ", "\t", Number.NaN, Infinity, "abc"])
+        expect(bodyOf(optional, { x: none })).toEqual({});
+      expect(bodyOf(optional, { x: 0 })).toEqual({ x: 0 });
+      expect(bodyOf(optional, { x: " 0 " })).toEqual({ x: 0 });
+    },
+  );
+
+  it("allows submitting blank required nullable inputs through the view engine action runner", async () => {
+    const nullableInputs: CommandInput[] = [
+      { name: "reason", type: "string", required: true, nullable: true },
+      { name: "count", type: "integer", required: true, nullable: true },
+      { name: "until", type: "string", required: true, nullable: true, options: ["WEEK", "EVER"] },
+    ];
+    const served: ReferenceActions = {
+      dataset: "shop.order_wide",
+      fields: [
+        {
+          field: "customer",
+          context: "crm",
+          aggregate: "customer",
+          commands: [{ name: "ClearFields", inputs: nullableInputs }],
+        },
+      ],
+    };
+    const send = vi.fn(async () => ({}));
+    const declared: RecordActions = referenceActions(served, send);
+    const target = ROWS[0];
+    const { result, unmount } = renderHook(() =>
+      useRecordActions({
+        actions: declared,
+        table: {
+          rows: ROWS,
+          selection: [target.key],
+          selectedRows: [target],
+          select: vi.fn(),
+          refresh: vi.fn(),
+        },
+      }),
+    );
+    try {
+      act(() => result.current.start("customer.ClearFields", "bulk"));
+      expect(result.current.pending?.missing).toEqual([]);
+      act(() => result.current.confirm());
+      await waitFor(() => expect(result.current.outcome).not.toBeNull());
+      expect(send).toHaveBeenCalledWith(
+        "shop.order_wide",
+        "customer",
+        "c-1",
+        "ClearFields",
+        { reason: null, count: null, until: null },
+      );
+    } finally {
+      unmount();
+    }
   });
 
   it("offer a field's commands on the rows that refer to an aggregate", async () => {

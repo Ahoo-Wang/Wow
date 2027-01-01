@@ -11,32 +11,49 @@
  * limitations under the License.
  */
 
+@file:OptIn(WowSpi::class)
+
 package me.ahoo.wow.viewstore.server
 
 import io.mockk.every
 import io.mockk.mockk
+import kotlinx.coroutines.flow.asFlow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
+import me.ahoo.wow.api.aggregate.Scope
+import me.ahoo.wow.api.annotation.WowSpi
+import me.ahoo.wow.api.caller.Caller
 import me.ahoo.wow.api.query.AndFilter
+import me.ahoo.wow.api.query.IdFilter
 import me.ahoo.wow.api.query.ListQuery
 import me.ahoo.wow.api.query.SpaceIdFilter
+import me.ahoo.wow.api.query.TenantIdFilter
 import me.ahoo.wow.api.read.NodeQueryApi
+import me.ahoo.wow.api.read.Positioned
+import me.ahoo.wow.api.read.ReadFreshness
 import me.ahoo.wow.api.read.RowQueries
-import me.ahoo.wow.query.read.QueryNotServedException
-import me.ahoo.wow.query.schema.QueryModelRef
+import me.ahoo.wow.api.route.RouteCall
+import me.ahoo.wow.spi.StorageUnavailableException
 import me.ahoo.wow.spi.json.WowJson
 import me.ahoo.wow.viewstore.api.ViewAudience
 import me.ahoo.wow.viewstore.api.ViewKind
-import me.ahoo.wow.viewstore.api.ViewStoreContract
+import me.ahoo.wow.viewstore.api.ViewStoreContext
+import me.ahoo.wow.viewstore.domain.view.ViewStoreRoutes
 import me.ahoo.wow.viewstore.server.system.ConfiguredSystemViews
 import me.ahoo.wow.viewstore.server.system.StoredSystemViews
+import me.ahoo.wow.viewstore.server.system.SystemViewProperties
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.assertThrows
+import org.junit.jupiter.params.ParameterizedTest
+import org.junit.jupiter.params.provider.EnumSource
 import tools.jackson.databind.node.ObjectNode
 
-/** [QueriedViewReads] enforces tenant, id, owner, appId, and spaceId when reading saved views through trusted queries. */
+/**
+ * [QueriedViewReads] enforces tenant, id, owner, appId, and spaceId when reading saved views through trusted queries, and
+ * takes no view for missing where the snapshots may miss it.
+ */
 class QueriedViewReadsTest {
-    private val view = ViewStoreContract.View.TYPE
     private val systemViews = StoredSystemViews(ConfiguredSystemViews(emptyList())) { null }
 
     private fun snapshotRow(id: String, ownerId: String, kind: String = "record"): ObjectNode {
@@ -61,9 +78,7 @@ class QueriedViewReadsTest {
                 flowOf(snapshotRow("v1", "alice"))
             }
         }
-        val api = mockk<NodeQueryApi> {
-            every { trusted().snapshots(view).dynamic(ObjectNode::class.java) } returns rows
-        }
+        val api = viewQueries(rows)
         val reads = QueriedViewReads(systemViews) { api }
 
         val inSpace = reads.savedViews("t1", "console", "v1", setOf("alice", "(shared)"), spaceId = "space-a")
@@ -83,17 +98,101 @@ class QueriedViewReadsTest {
     }
 
     @Test
-    fun `savedViews should return empty when queries are unavailable or unserved`(): Unit = runBlocking {
-        QueriedViewReads(systemViews) { null }
-            .savedViews("t1", "console", "v1", setOf("alice"), spaceId = "space-a")
-            .assert().isEmpty()
-
-        val unserved = mockk<NodeQueryApi> {
-            every { trusted().snapshots(view) } throws QueryNotServedException(QueryModelRef.Snapshot(view))
+    fun `savedViews should fail when queries are unavailable or unserved`(): Unit = runBlocking {
+        listOf<NodeQueryApi?>(null, unservedViewQueries()).forEach { api ->
+            assertThrows<StorageUnavailableException> {
+                QueriedViewReads(systemViews) { api }
+                    .savedViews("t1", "console", "v1", setOf("alice"), spaceId = "space-a")
+            }
         }
-        QueriedViewReads(systemViews) { unserved }
-            .savedViews("t1", "console", "v1", setOf("alice"), spaceId = "space-a")
-            .assert().isEmpty()
+    }
+
+    /** The rows of the views' snapshots, [saved] by id: the filters keep to what the reader may see, as a store does. */
+    private fun rowsOf(vararg saved: ObjectNode): RowQueries<ObjectNode> = mockk {
+        fun matching(query: ListQuery): List<ObjectNode> {
+            val operands = (query.filter as AndFilter).operands
+            val id = operands.filterIsInstance<IdFilter>().singleOrNull()?.value
+            val space = operands.filterIsInstance<SpaceIdFilter>().singleOrNull()?.value
+            val system = operands.filterIsInstance<TenantIdFilter>().single().value == ViewStoreContext.SYSTEM_TENANT_ID
+            return saved.filter { row ->
+                (id == null || row["aggregateId"].asString() == id) &&
+                    (space == null || row["spaceId"]?.asString() == space) &&
+                    system == (row["ownerId"].asString() == ViewStoreContext.SYSTEM_OWNER_ID)
+            }
+        }
+        every { list(any()) } answers { matching(firstArg()).asFlow() }
+        every { stream(any(), any()) } answers { matching(firstArg()).map { Positioned.of(it, null) }.asFlow() }
+    }
+
+    private val configured = ConfiguredSystemViews(
+        listOf(
+            SystemViewProperties(
+                id = "all",
+                definitionId = "orders",
+                title = "All",
+                config = """{"kind":"analysis","filter":{"op":"and","children":[]},"groups":[],"metrics":[],""" +
+                    """"sort":[],"table":{"columns":[]},"chart":{}}""",
+            ),
+        ),
+    )
+
+    /** The reads of a node whose snapshots of [saved] views are [freshness]. */
+    private fun reads(freshness: ReadFreshness, vararg saved: ObjectNode): QueriedViewReads {
+        val api = viewQueries(rowsOf(*saved), freshness)
+        return QueriedViewReads(StoredSystemViews(configured) { api }) { api }
+    }
+
+    @ParameterizedTest
+    @EnumSource(ReadFreshness::class, names = ["REBUILDING", "BEHIND"])
+    fun `a view the snapshots may miss should fail alike whether it is hidden or not there`(
+        freshness: ReadFreshness,
+    ): Unit = runBlocking {
+        val reads = reads(freshness, snapshotRow("v1", "alice").put("spaceId", "space-b"))
+        val refusals = listOf("v1", "v-none").map { id ->
+            assertThrows<StorageUnavailableException> {
+                reads.savedViews("t1", "console", id, setOf("alice"), spaceId = "space-a")
+            }.message
+        }
+        refusals.toSet().assert().containsExactly("View snapshots are ${freshness.wire}; retry once caught up.")
+        // One that is found is answered, though another may be missing.
+        reads.savedViews("t1", "console", "v1", setOf("alice"), spaceId = "space-b").assert().hasSize(1)
+    }
+
+    @ParameterizedTest
+    @EnumSource(ReadFreshness::class, names = ["REBUILDING", "BEHIND"])
+    fun `a system view should open by its route while the snapshots are behind, configured or stored`(
+        freshness: ReadFreshness,
+    ): Unit = runBlocking {
+        val reads = reads(freshness, snapshotRow("kept", ViewStoreContext.SYSTEM_OWNER_ID))
+        listOf("all", "kept").forEach { id ->
+            reads.savedViews("t1", "console", id, setOf("alice"), spaceId = null).assert().describedAs(id).isEmpty()
+            val view = ViewStoreRoutes(reads).view(call(), id)
+            view.id.assert().isEqualTo(id)
+            view.scope.assert().isEqualTo(ViewAudience.SYSTEM)
+        }
+        assertThrows<StorageUnavailableException> { ViewStoreRoutes(reads).view(call(), "v-none") }
+    }
+
+    @ParameterizedTest
+    @EnumSource(ReadFreshness::class, names = ["CURRENT", "UNKNOWN"])
+    fun `a view that is not there should be none where the snapshots are not known to miss one`(
+        freshness: ReadFreshness,
+    ): Unit = runBlocking {
+        reads(freshness).savedViews("t1", "console", "v-none", setOf("alice"), spaceId = null).assert().isEmpty()
+    }
+
+    /** A route call of the user `alice` in the application the reads above name. */
+    private fun call(): RouteCall {
+        val alice = Caller.of(
+            tenantId = "t1",
+            scope = Scope(ownerId = "alice"),
+            attributes = mapOf(Caller.APP to listOf("console")),
+        )
+        return mockk {
+            every { caller } returns alice
+            every { tenantId } returns alice.tenantId
+            every { scope } returns alice.scope
+        }
     }
 
     @Test
@@ -101,9 +200,7 @@ class QueriedViewReadsTest {
         val rows = mockk<RowQueries<ObjectNode>> {
             every { list(any()) } returns flowOf(snapshotRow("v-future", "alice", kind = "kanban"))
         }
-        val api = mockk<NodeQueryApi> {
-            every { trusted().snapshots(view).dynamic(ObjectNode::class.java) } returns rows
-        }
+        val api = viewQueries(rows)
         val reads = QueriedViewReads(systemViews) { api }
 
         val found = reads.savedViews("t1", "console", "v-future", setOf("alice"), spaceId = null)

@@ -22,7 +22,6 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
-import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.withContext
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetArtifact
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetDistribution
@@ -35,14 +34,13 @@ import me.ahoo.wow.analytics.catalog.domain.dataset.DatasetState
 import me.ahoo.wow.api.annotation.ExperimentalWowApi
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.api.annotation.WowSpi
-import me.ahoo.wow.api.query.dsl.listQuery
 import me.ahoo.wow.api.read.DatasetName
 import me.ahoo.wow.api.read.NodeQueryApi
 import me.ahoo.wow.api.read.Snapshot
-import me.ahoo.wow.api.read.snapshots
 import me.ahoo.wow.query.dataset.QueryDataset
 import me.ahoo.wow.query.dataset.QueryDatasets
 import me.ahoo.wow.spi.Fatals
+import me.ahoo.wow.spi.StorageUnavailableException
 import org.springframework.context.SmartLifecycle
 import java.time.Clock
 import java.time.Duration
@@ -55,6 +53,9 @@ import java.time.Duration
  * - Every [interval] it reads the datasets whose snapshot changed since the newest change it saw (less a margin for
  *   the clocks of the nodes that commit them), and every [reconcileInterval] all of them, which also catches a
  *   dataset that is gone. A version published is queryable on every node within [interval] and one read.
+ * - While the snapshots are known to be rebuilding or behind, a read of all of them could miss a dataset that is there.
+ *   Before the first success it fails; after it, the node reads what changed instead, removes none for being absent,
+ *   says so in [lastError], and reads all of them again at the next read.
  * - A dataset that serves a version on `stable` is put under its name, its version's view as its table; one retired is
  *   removed; one whose `stable` version is served no more ([DatasetState.serves]), as it needs revision, is put
  *   [unavailable][QueryDataset.unavailable], its queries answered `wow.query.dataset-unavailable`, and why is logged. A
@@ -69,7 +70,7 @@ import java.time.Duration
  *   took to be applied.
  * - A change that a listener of [datasets] failed to commit ([QueryDatasets.failedCommits]) is no change applied: the
  *   dataset is recorded in [refused], and put again at each read that lists it, at the latest the next reconcile, until
- *   every listener follows it. A removal cannot be made again, so its failure stands until the name is served anew.
+ *   every listener follows it. A removal is made again in the same way, unless the name is served anew first.
  *
  * A node-local subscription of the datasets' state stream would do this without reading the snapshots: 10.x.
  */
@@ -133,10 +134,11 @@ class DatasetPublicationWatcher(
 
     /**
      * Reads the datasets changed since the last read, or all of them when a reconcile is due; the changes applied. A
-     * failure is thrown, and recorded in [lastError] until a read succeeds.
+     * failure is thrown, and recorded in [lastError] until a read succeeds; a due reconcile that could not be made
+     * though the changes were read is recorded alone.
      */
     suspend fun sync(): Int = try {
-        syncChanges().also { lastError = null }
+        syncChanges()
     } catch (cancelled: CancellationException) {
         throw cancelled
     } catch (
@@ -150,33 +152,38 @@ class DatasetPublicationWatcher(
 
     private suspend fun syncChanges(): Int {
         val now = clock.millis()
-        val full = lastFull == 0L || now - lastFull >= reconcileInterval.toMillis()
-        val since = watermark - CLOCK_MARGIN.toMillis()
-        // A job that reads the whole model, not a request: without the in-process budget's list bound.
-        val rows = queries().trusted().unbounded().snapshots<DatasetState>().list(
-            listQuery {
-                if (!full) {
-                    filter { "lastEventTime" gte since }
-                }
-                sort { "lastEventTime".asc() }
-            },
-        ).toList()
-        var changes = rows.count { apply(it, now, measured = !full) }
-        if (full) {
-            val listed = rows.map { nameOf(it.state) }.toSet()
-            applied.keys.filter { it !in listed }.forEach { name ->
-                if (remove(name)) changes++
-            }
-            // Keep any refused removal of a still-applied dataset, and one a listener did not follow; clear refused
-            // entries no longer listed or applied.
-            if (refusedVersions.keys.retainAll(listed + applied.keys + datasets.failedCommits.keys)) {
-                publishRefused()
-            }
-            lastFull = now
-        }
-        rows.maxOfOrNull { it.lastEventTime }?.let { watermark = maxOf(watermark, it) }
+        val due = lastFull == 0L || now - lastFull >= reconcileInterval.toMillis()
+        val all = if (due) readAll() else null
+        val rows = all ?: DatasetSnapshots.read(queries(), since = watermark).rows
+        var changes = rows.count { apply(it, now, measured = all == null) }
+        if (all != null) changes += removeUnlisted(rows)
+        // Never past this node's clock, and taken back by a full read: a change dated ahead hides no later one.
+        val newest = minOf(rows.maxOfOrNull { it.lastEventTime } ?: 0L, now)
+        watermark = if (all != null) newest else maxOf(watermark, newest)
+        // 0 keeps the reconcile due.
+        if (due) lastFull = if (all != null) now else 0L
         lastSuccess = now
+        lastError = if (due && all == null) StorageUnavailableException::class.java.name else null
         return changes
+    }
+
+    /** Every dataset; null while some may be missing ([DatasetSnapshots.complete]), once the node has read them all. */
+    private suspend fun readAll(): List<Snapshot<DatasetState>>? {
+        val read = DatasetSnapshots.read(queries(), since = null)
+        if (!synced) read.requireComplete()
+        return read.rows.takeIf { read.complete }
+    }
+
+    /** Removes what this node put and [rows], every dataset there is, leave out; how many left. */
+    private fun removeUnlisted(rows: List<Snapshot<DatasetState>>): Int {
+        val listed = rows.map { nameOf(it.state) }.toSet()
+        val removed = applied.keys.filter { it !in listed }.count(::remove)
+        // Keep any refused removal of a still-applied dataset, and one a listener did not follow; clear refused
+        // entries no longer listed or applied.
+        if (refusedVersions.keys.retainAll(listed + applied.keys + datasets.failedCommits.keys)) {
+            publishRefused()
+        }
+        return removed
     }
 
     /**
@@ -358,11 +365,18 @@ class DatasetPublicationWatcher(
         }
     }
 
-    /** Takes [name] off this node's datasets; whether it was there and every listener followed. */
+    /**
+     * Takes [name] off this node's datasets; whether it was there and every listener followed. While one has not,
+     * [applied] keeps the entry, not committed, so the next read that would remove it does so again.
+     */
     private fun withdraw(name: DatasetName): Boolean {
         val removed = datasets.remove(name)
+        if (name in datasets.failedCommits) {
+            applied[name] = (applied[name] ?: AppliedPublication(0, emptySet())).copy(committed = false)
+            return false
+        }
         applied.remove(name)
-        return removed && name !in datasets.failedCommits
+        return removed
     }
 
     private fun remove(name: DatasetName): Boolean = try {

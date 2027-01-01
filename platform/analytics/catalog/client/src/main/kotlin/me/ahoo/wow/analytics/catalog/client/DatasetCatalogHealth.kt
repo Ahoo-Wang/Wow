@@ -21,7 +21,8 @@ private val DEGRADED = Status("DEGRADED")
 
 /**
  * The health of a node's subscription: `DEGRADED` with `degraded=catalog-unreachable` while polls fail and the node
- * still serves what it had, `DEGRADED` with `degraded=catalog-feed-incomplete` while the last answer, full or
+ * still serves what it had, or while the catalog refuses the full feed due and the node follows what changed alone,
+ * `DEGRADED` with `degraded=catalog-feed-incomplete` while the last answer, full or
  * incremental, holds a publication that names no dataset, `DEGRADED` with `degraded=lkg-persist-failed` when the last
  * LKG snapshot write failed, `DOWN` when it has nothing to serve, `OUT_OF_SERVICE` before the first sync.
  */

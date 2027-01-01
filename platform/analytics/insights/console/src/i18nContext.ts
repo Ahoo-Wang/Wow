@@ -83,6 +83,10 @@ export interface PortalMessages {
     readonly subtitle: string;
     readonly datasetLabel: string;
     readonly noDatasets: string;
+    /** While the datasets are read for the first time. */
+    readonly loading: string;
+    /** That the last read of the datasets failed; why follows it. */
+    readonly loadFailed: string;
     readonly modeLabel: string;
     readonly modes: {
       readonly quickAnalysis: { readonly label: string; readonly desc: string };

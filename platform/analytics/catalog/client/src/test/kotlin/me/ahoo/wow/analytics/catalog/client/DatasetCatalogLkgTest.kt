@@ -11,7 +11,7 @@
  * limitations under the License.
  */
 
-@file:OptIn(WowSpi::class)
+@file:OptIn(ExperimentalWowApi::class, WowSpi::class)
 
 package me.ahoo.wow.analytics.catalog.client
 
@@ -21,8 +21,11 @@ import ch.qos.logback.classic.spi.ILoggingEvent
 import ch.qos.logback.core.read.ListAppender
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
+import me.ahoo.wow.api.annotation.ExperimentalWowApi
 import me.ahoo.wow.api.annotation.WowSpi
 import me.ahoo.wow.api.read.DatasetName
+import me.ahoo.wow.query.dataset.QueryDatasetChange
+import me.ahoo.wow.query.dataset.QueryDatasetListener
 import me.ahoo.wow.query.dataset.QueryDatasets
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
@@ -137,6 +140,45 @@ class DatasetCatalogLkgTest {
         }
 
     @Test
+    fun `a withdrawal a listener has not accepted should not be served again by a restart`(
+        @TempDir tempDir: Path
+    ): Unit =
+        runBlocking {
+            val options = canaryOptions(tempDir.resolve("catalog-lkg.json"))
+            val store = DatasetCatalogLkgStore(DatasetCatalogLkgStore.pathFor(options.lkgPath!!, options))
+            val orders = DatasetName.of("shop", "orders")
+            val published = canaryFeed()
+            val retired = published.copy(datasets = published.datasets.map { it.copy(status = STATUS_RETIRED) })
+            val feeds = ArrayDeque(listOf(published, retired, published))
+            val datasets = QueryDatasets()
+            datasets.listen(
+                object : QueryDatasetListener {
+                    override fun validate(change: QueryDatasetChange) =
+                        check(change !is QueryDatasetChange.Removed) { "refused" }
+
+                    override fun apply(change: QueryDatasetChange) = Unit
+                },
+            )
+            val subscriber = DatasetCatalogSubscriber(
+                datasets,
+                options,
+                launch = testCatalogLaunch,
+                client = CatalogFeedClient { CatalogFeedReading.Read(feeds.removeFirst()) },
+                clock = fixedClock,
+            )
+            subscriber.sync()
+            store.load()!!.datasets.assert().hasSize(1)
+
+            subscriber.sync().assert().isEqualTo(0)
+            datasets[orders].assert().isNotNull()
+            store.load()!!.datasets.assert().isEmpty()
+
+            // Published again, unchanged: it is one to serve after a restart.
+            subscriber.sync().assert().isEqualTo(0)
+            store.load()!!.datasets.assert().hasSize(1)
+        }
+
+    @Test
     fun `LKG file name and content should ignore headers and endpoint user info, and reject a mismatched channel`(
         @TempDir tempDir: Path,
     ): Unit = runBlocking {
@@ -152,7 +194,6 @@ class DatasetCatalogLkgTest {
 
         val savedFile = Files.list(tempDir).use { it.toList() }.single()
         val savedContent = Files.readString(savedFile)
-
         val withSecrets = options.copy(
             endpoint = "http://alice:s3cr3t@catalog.internal:8087",
             headers = mapOf("Authorization" to "Bearer secret-token", "X-Custom" to "value"),
@@ -168,33 +209,24 @@ class DatasetCatalogLkgTest {
         ).sync().assert().isEqualTo(1)
         Files.list(tempDir).use { it.toList() }.assert().containsExactly(savedFile)
         Files.readString(savedFile).assert().isEqualTo(savedContent)
-
-        // Blank app normalizes to the same path as absent app; a root path without a file name is refused.
         DatasetCatalogLkgStore.pathFor(options.lkgPath!!, options.copy(app = " ")).assert()
             .isEqualTo(DatasetCatalogLkgStore.pathFor(options.lkgPath!!, options.copy(app = null)))
         assertThrows<IllegalArgumentException> { DatasetCatalogLkgStore.pathFor(Path.of("/"), options) }
-
-        // A file under the right name that holds another channel is ignored, and the WARN names both channels.
         Files.writeString(savedFile, savedContent.replace("\"channel\":\"canary\"", "\"channel\":\"stable\""))
         val logger = LoggerFactory.getLogger(DatasetCatalogSubscriber::class.java) as Logger
         val appender = ListAppender<ILoggingEvent>().apply { start() }
         logger.addAppender(appender)
         try {
             val renamedDatasets = QueryDatasets()
-            val renamed = DatasetCatalogSubscriber(
-                renamedDatasets,
-                options,
-                launch = testCatalogLaunch,
-                client = failingClient,
-            )
+            val renamed = DatasetCatalogSubscriber(renamedDatasets, options, testCatalogLaunch, failingClient)
             renamed.initialSync()
             renamedDatasets[DatasetName.of("shop", "orders")].assert().isNull()
-            val health = datasetCatalogHealth(renamed)
-            health.status.assert().isEqualTo(Status.DOWN)
-            health.details["servingLkg"].assert().isEqualTo(false)
+            datasetCatalogHealth(renamed).let { health ->
+                health.status.assert().isEqualTo(Status.DOWN)
+                health.details["servingLkg"].assert().isEqualTo(false)
+            }
             appender.list.filter { it.level == Level.WARN }.map { it.formattedMessage }
-                .any { "stable" in it && "canary" in it }
-                .assert().isTrue()
+                .any { "stable" in it && "canary" in it }.assert().isTrue()
         } finally {
             logger.detachAppender(appender)
         }

@@ -15,7 +15,12 @@ import { Fetcher } from "@ahoo-wang/fetcher";
 import { commandResultOf } from "@ahoo-wang/wow-client/testing";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { TopologyState } from "@/generated/index.ts";
-import { TOPOLOGY_MAX_READS, topologyService } from "./topologyService.ts";
+import {
+  TOPOLOGY_MAX_READS,
+  topologyFreshnessOf,
+  topologyService,
+  type TopologyReads,
+} from "./topologyService.ts";
 
 function mockFetch(status: number, body: unknown) {
   const fetchMock = vi.fn<(url: string, init?: RequestInit) => Promise<Response>>(
@@ -196,6 +201,99 @@ describe("topologyService", () => {
       detail: "storage down",
     });
     await expect(svc.list()).rejects.toThrow();
+  });
+
+  it("reports the worst Wow-Freshness header across topology pages", async () => {
+    const pages = [
+      { body: { list: contexts(0, 1), nextCursor: "c1" }, freshness: "current" },
+      { body: { list: contexts(1, 1), nextCursor: null }, freshness: "rebuilding" },
+    ];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => {
+        const next = pages.shift()!;
+        return new Response(JSON.stringify(next.body), {
+          status: 200,
+          headers: {
+            "Content-Type": "application/json",
+            "Wow-Freshness": next.freshness,
+          },
+        });
+      }),
+    );
+    const seen: string[] = [];
+    const svc = topologyService(new Fetcher({ baseURL: "" }));
+    await (svc.list as (signal?: AbortSignal, onFreshness?: (f: string) => void) => Promise<unknown>)(
+      undefined,
+      (f) => seen.push(f),
+    );
+    expect(seen).toEqual(["rebuilding"]);
+  });
+
+  it.each([
+    [["behind", "rebuilding"], "rebuilding"],
+    [["rebuilding", "behind"], "rebuilding"],
+    [["unknown", "behind", "current"], "behind"],
+    [["current", "unknown"], "unknown"],
+    [["current", "current"], "current"],
+    // No header, as of an older service or a proxy that drops it.
+    [["current", null], "unknown"],
+  ] as const)(
+    "reports pages that say %j as %s, once",
+    async (pages, reported) => {
+      let read = 0;
+      vi.stubGlobal(
+        "fetch",
+        vi.fn(async () => {
+          const freshness = pages[read++];
+          const last = read === pages.length;
+          return new Response(
+            JSON.stringify({
+              list: contexts(read, 1),
+              nextCursor: last ? null : `c${read}`,
+            }),
+            {
+              status: 200,
+              headers: {
+                "Content-Type": "application/json",
+                ...(freshness ? { "Wow-Freshness": freshness } : {}),
+              },
+            },
+          );
+        }),
+      );
+      const seen: string[] = [];
+      await topologyService(new Fetcher({ baseURL: "" })).list(
+        undefined,
+        (freshness) => seen.push(freshness),
+      );
+      expect(seen).toEqual([reported]);
+    },
+  );
+
+  it("reports no freshness of a read that fails", async () => {
+    pagedFetch([
+      { list: contexts(0, 1), nextCursor: "c1" },
+      { status: 500, title: "Internal error", detail: "storage down" },
+    ]);
+    const onFreshness = vi.fn();
+    await expect(
+      topologyService(new Fetcher({ baseURL: "" })).list(
+        undefined,
+        onFreshness,
+      ),
+    ).rejects.toThrow();
+    expect(onFreshness).not.toHaveBeenCalled();
+  });
+
+  it("holds the snapshots' freshness of a map read, and none of an imported one", () => {
+    const reads: TopologyReads = Object.assign([], {
+      snapshot: "behind" as const,
+    });
+    expect(topologyFreshnessOf(false, reads, false).snapshot).toBe("behind");
+    expect(topologyFreshnessOf(false, reads, true).snapshot).toBe("behind");
+    expect(topologyFreshnessOf(true, reads, false).snapshot).toBeUndefined();
+    expect(topologyFreshnessOf(false, [], false).snapshot).toBeUndefined();
   });
 
   it("reads every active context past one page, each page from the cursor the one before answered (#9105)", async () => {

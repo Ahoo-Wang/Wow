@@ -58,7 +58,7 @@ internal object DatasetKeys {
      * Validates [artifact]'s query, keys and publication via `describe` before creating its view on a command path; if
      * the created view has an invalid key all the same, drops it and rejects with
      * [DatasetRejections.DEFINITION_INVALID], as it does, without dropping it, when no query node could read it. A view
-     * the warehouse refuses is rejected with [DatasetRejections.VIEW_FAILED].
+     * the warehouse refuses, or there is no warehouse for, is rejected with [DatasetRejections.VIEW_FAILED].
      */
     suspend fun createCommandView(artifact: DatasetArtifact, warehouse: DatasetWarehouse): List<SourceColumn> {
         requireDescribedKeys(artifact, warehouse)
@@ -66,10 +66,13 @@ internal object DatasetKeys {
             createChecked(artifact, warehouse) { reject(DatasetRejections.DEFINITION_INVALID, it) }
         } catch (failed: DatasetWarehouseException) {
             rejectView(artifact, failed.message)
+        } catch (none: NoDatasetWarehouseException) {
+            rejectView(artifact, none.message)
         }
     }
 
-    private fun rejectView(artifact: DatasetArtifact, reason: String?): Nothing =
+    /** Rejects a command that takes [artifact]'s view, which could not be created for [reason]. */
+    fun rejectView(artifact: DatasetArtifact, reason: String?): Nothing =
         reject(DatasetRejections.VIEW_FAILED, "The view ${artifact.database}.${artifact.view}: $reason")
 
     /**

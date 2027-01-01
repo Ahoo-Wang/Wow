@@ -59,7 +59,7 @@ import java.time.ZoneOffset
 class DatasetPublicationCommitFailuresTest {
     private var rows: List<Snapshot<DatasetState>> = emptyList()
     private val api = mockk<NodeQueryApi> {
-        every { trusted().unbounded().snapshots(DatasetState::class.java).list(any()) } answers {
+        every { trusted().unbounded().observing(any()).snapshots(DatasetState::class.java).list(any()) } answers {
             flowOf(*rows.toTypedArray())
         }
     }
@@ -173,6 +173,33 @@ class DatasetPublicationCommitFailuresTest {
         watcher.refused.assert().isEmpty()
         watcher.failedCommits.assert().isEmpty()
     }
+
+    @Test
+    fun `a removal a listener did not follow should be made again at the next read that would remove it`(): Unit =
+        runBlocking {
+            // Retired, which each read lists, or gone from the datasets, which a reconcile finds.
+            listOf(listOf(orders(1, retired = true)), emptyList()).forEach { removed ->
+                failing = false
+                rows = listOf(orders(1))
+                now += Duration.ofMinutes(5).toMillis()
+                watcher.sync().assert().isEqualTo(1)
+
+                failing = true
+                rows = removed
+                now += Duration.ofMinutes(5).toMillis()
+                watcher.sync().assert().isEqualTo(0)
+                datasets[ORDERS].assert().isNull()
+                health().status.assert().isEqualTo(AnalyticsCatalogConfiguration.DEGRADED)
+
+                failing = false
+                now += Duration.ofMinutes(5).toMillis()
+                watcher.sync().assert().isEqualTo(1)
+                watcher.failedCommits.assert().isEmpty()
+                watcher.refused.assert().isEmpty()
+                health().status.assert().isEqualTo(Status.UP)
+                watcher.sync().assert().isEqualTo(0)
+            }
+        }
 
     @Test
     fun `a removal or a withholding a listener did not follow stays refused until the dataset is served again`(): Unit =

@@ -178,6 +178,79 @@ describe('the V10 WowDatasetWordings', () => {
     expect(reads).toBe(2);
   });
 
+  /** Has each page of the wordings say how fresh it is, in turn; no more once `pages` ends. */
+  function pagesSaying(...pages: string[]): { read: () => number } {
+    const real = globalThis.fetch;
+    let read = 0;
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const answer = await real(input, init);
+        const headers = new Headers(answer.headers);
+        const freshness = pages[read++];
+        if (freshness !== undefined) headers.set('Wow-Freshness', freshness);
+        return new Response(await answer.text(), {
+          status: answer.status,
+          headers,
+        });
+      }),
+    );
+    return { read: () => read };
+  }
+
+  /** The wordings of 101 datasets, which the service answers in two pages. */
+  async function twoPages(): Promise<WowDatasetWordings> {
+    installFake();
+    const writer = new WowDatasetWordings({ fetcher: actingAs(WRITER) });
+    for (let index = 0; index < 101; index++)
+      await writer.set(`sales.data${index}`, {}, '0', write());
+    return writer;
+  }
+
+  // A wording the snapshots miss would read as never written, at revision '0'.
+  it.each([
+    [['rebuilding'], 1],
+    [['behind'], 1],
+    [['current', 'rebuilding'], 2],
+    [['unknown', 'behind'], 2],
+  ] as const)(
+    'refuses the list when its pages say %j: a wording may be missing',
+    async (pages, read) => {
+      const writer = await twoPages();
+      const answered = pagesSaying(...pages);
+      const onFreshness = vi.fn();
+
+      await expect(writer.list({ onFreshness })).rejects.toMatchObject({
+        name: 'ViewStoreError',
+        code: 'UNAVAILABLE',
+        reachable: true,
+      });
+
+      expect(answered.read()).toBe(read);
+      expect(onFreshness).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each([
+    [['current', 'current'], 'current'],
+    [['unknown', 'current'], 'unknown'],
+    [[], 'unknown'],
+  ] as const)(
+    'lists every wording when its pages say %j, and reports %s once',
+    async (pages, reported) => {
+      const writer = await twoPages();
+      pagesSaying(...pages);
+      const seen: string[] = [];
+
+      const listed = await writer.list({
+        onFreshness: freshness => seen.push(freshness),
+      });
+
+      expect(listed.size).toBe(101);
+      expect(seen).toEqual([reported]);
+    },
+  );
+
   it('answers the revision after the expected one when the result names none', async () => {
     const fake = installFake();
     const real = fake.fetch;

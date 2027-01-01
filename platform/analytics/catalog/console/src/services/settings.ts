@@ -16,18 +16,20 @@ import {
   AnalyticsCatalogRoutes,
   type CatalogSettings,
 } from "@/generated/index.ts";
+import { unrouted } from "./routes.ts";
 
 export type { CatalogSettings };
 
 /**
  * The catalog's settings as the console has them: not read yet, read, or
- * not readable — an older catalog without the route, or a failure — in which
- * case every view is shown and the service has the last word.
+ * not readable, in which case every view is shown and the service has the
+ * last word. Not readable is either an older catalog without the route, which
+ * has no `error`, or a failure, whose `error` the pages say.
  */
 export type SettingsState =
   | { status: "reading" }
   | { status: "read"; settings: CatalogSettings }
-  | { status: "failed" };
+  | { status: "failed"; error?: unknown };
 
 /**
  * What the catalog this console works with is set to (`GET
@@ -61,7 +63,9 @@ export class SettingsStore {
           "[settings] the catalog's settings could not be read",
           error,
         );
-        this.settle({ status: "failed" });
+        this.settle(
+          unrouted(error) ? { status: "failed" } : { status: "failed", error },
+        );
       },
     );
   }

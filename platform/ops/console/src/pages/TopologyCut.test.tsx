@@ -24,7 +24,10 @@ import { ROUTES } from "@/router.tsx";
 import { CallerStore } from "@/services/caller.ts";
 import type { OpsServices } from "@/services/ops.ts";
 import type { TopologyRecord } from "@/topology/topologyGraph.ts";
-import type { TopologyRead } from "@/topology/topologyService.ts";
+import type {
+  TopologyRead,
+  TopologyService,
+} from "@/topology/topologyService.ts";
 import { createOpsEngine } from "@/views/engine.ts";
 
 /*
@@ -50,7 +53,7 @@ function context(name: string): TopologyRecord {
 const RECORDS = [context("ctx-a"), context("ctx-b")];
 
 function renderTopology(
-  list: (signal?: AbortSignal) => Promise<TopologyRead>,
+  list: TopologyService["list"],
   locale: Locale = "en",
 ) {
   const callers = new CallerStore(null, null);
@@ -189,6 +192,31 @@ describe("the topology page's read of a large estate", () => {
     expect(screen.getByTestId("topology-l1-canvas")).toBeVisible();
     expect(screen.queryByTestId("topology-unknown")).toBeNull();
     expect(screen.queryByText("No bounded contexts loaded yet")).toBeNull();
+  });
+
+  it("does not take no context found in snapshots that are rebuilding for an empty estate", async () => {
+    renderTopology(async (_signal, onFreshness) => {
+      onFreshness?.("rebuilding");
+      return { records: [], cut: false };
+    });
+    expect(await screen.findByTestId("topology-unknown")).toHaveTextContent(
+      "which contexts there are is not known",
+    );
+    expect(
+      screen.getByTestId("topology-snapshot-freshness"),
+    ).toHaveTextContent("The topology snapshots are being rebuilt");
+    expect(screen.queryByText("No bounded contexts loaded yet")).toBeNull();
+  });
+
+  it("draws the map of snapshots that are behind under a notice that says so", async () => {
+    renderTopology(async (_signal, onFreshness) => {
+      onFreshness?.("behind");
+      return { records: RECORDS, cut: false };
+    });
+    expect(await screen.findByTestId("topology-l1-canvas")).toBeVisible();
+    expect(
+      screen.getByTestId("topology-snapshot-freshness"),
+    ).toHaveTextContent("The topology snapshots are behind");
   });
 
   it("stops the read when the page is left", async () => {

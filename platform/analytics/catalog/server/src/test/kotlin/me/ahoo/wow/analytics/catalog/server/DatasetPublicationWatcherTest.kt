@@ -79,7 +79,7 @@ class DatasetPublicationWatcherTest {
     private var rows: List<Snapshot<DatasetState>> = emptyList()
     private val queries = mutableListOf<ListQuery>()
     private val api = mockk<NodeQueryApi> {
-        every { trusted().unbounded().snapshots(DatasetState::class.java).list(any()) } answers {
+        every { trusted().unbounded().observing(any()).snapshots(DatasetState::class.java).list(any()) } answers {
             queries += firstArg<ListQuery>()
             flowOf(*rows.toTypedArray())
         }
@@ -208,7 +208,7 @@ class DatasetPublicationWatcherTest {
     fun `the feed should answer a change of an earlier time that became readable after the cursor moved past it`(): Unit =
         runBlocking {
             // Answers what the read asks for, as the store does.
-            every { api.trusted().unbounded().snapshots(DatasetState::class.java).list(any()) } answers {
+            every { api.trusted().unbounded().observing(any()).snapshots(DatasetState::class.java).list(any()) } answers {
                 val since = when (val filter = firstArg<ListQuery>().filter) {
                     is GreaterThanOrEqualFilter -> filter.value as Long
                     is GreaterThanFilter -> filter.value as Long + 1
@@ -653,7 +653,7 @@ class DatasetPublicationWatcherTest {
         runBlocking {
             var failSync = false
             val flakyApi = mockk<NodeQueryApi> {
-                every { trusted().unbounded().snapshots(DatasetState::class.java).list(any()) } answers {
+                every { trusted().unbounded().observing(any()).snapshots(DatasetState::class.java).list(any()) } answers {
                     if (failSync) throw java.io.IOException("secret store outage message")
                     flowOf(*rows.toTypedArray())
                 }

@@ -78,6 +78,7 @@ export const REFERENCE_WORDS = {
       "This row's id of {aggregate} was read as a number past 2^53, which may be another aggregate's: it is not sent.",
     invalidNumber: "Enter a valid number.",
     invalidInteger: "Enter a whole number.",
+    none: "None",
   },
   "zh-CN": {
     confirm: "对 {count} 行执行 {action}？",
@@ -88,6 +89,7 @@ export const REFERENCE_WORDS = {
       "此行的 {aggregate} 标识被读成了超过 2^53 的数字，可能是另一个聚合的标识：不会发送。",
     invalidNumber: "请输入有效的数字。",
     invalidInteger: "请输入整数。",
+    none: "无（空值）",
   },
 } satisfies Words;
 
@@ -159,7 +161,19 @@ export function referenceRoutes(fetcher: Fetcher): {
   };
 }
 
-/** The form of `inputs`: a choice for an enumeration, a number, a yes/no or a line of text. */
+/**
+ * Whether `input` is sent as `null` when it is left blank: the service requires
+ * the property and takes none for its value.
+ */
+function sentAsNull(input: CommandInput): boolean {
+  return input.required && input.nullable === true;
+}
+
+/**
+ * The form of `inputs`: a choice for an enumeration, a number, a yes/no or a
+ * line of text. One that is sent as `null` when blank may be left blank, and an
+ * enumeration says so with a choice of its own.
+ */
 export function formOf(
   inputs: readonly CommandInput[],
   t: (typeof REFERENCE_WORDS)["en"] = REFERENCE_WORDS.en,
@@ -169,9 +183,14 @@ export function formOf(
       input.name,
       {
         label: input.description ?? input.name,
-        required: input.required,
+        required: input.required && !sentAsNull(input),
         ...(input.options?.length
-          ? { options: input.options.map((value) => ({ value, label: value })) }
+          ? {
+              options: [
+                ...(sentAsNull(input) ? [{ value: "", label: t.none }] : []),
+                ...input.options.map((value) => ({ value, label: value })),
+              ],
+            }
           : input.type === "boolean"
             ? { input: "boolean" as const }
             : input.type === "string"
@@ -192,6 +211,20 @@ export function formOf(
 }
 
 /**
+ * Whether `value` is none: nothing, only spaces, or a number that is none, as
+ * the view engine judges a field left blank. `Number("  ")` is `0`, so a blank
+ * is told before a value is read as a number.
+ */
+function isBlank(value: unknown): boolean {
+  return (
+    value === undefined ||
+    value === null ||
+    (typeof value === "string" && value.trim() === "") ||
+    (typeof value === "number" && !Number.isFinite(value))
+  );
+}
+
+/**
  * The body a filled form gives: each value as its input's type takes it, one
  * left blank out (or `null`, where the input may be null and is required).
  * Exact-number fields (`int64`, `bigint`, `decimal`) stay exact decimal text so
@@ -203,24 +236,21 @@ export function bodyOf(
 ): Record<string, unknown> {
   const body: Record<string, unknown> = {};
   for (const field of inputs) {
-    const { name, type, required, nullable } = field;
-    const value = input[name];
-    if (
-      value === undefined ||
-      value === null ||
-      value === "" ||
-      (isExactNumber(field) && typeof value === "string" && value.trim() === "")
-    ) {
-      if (required && nullable) body[name] = null;
-      continue;
-    }
-    if (type === "boolean") body[name] = value === true || value === "true";
-    else if (isExactNumber(field)) body[name] = String(value).trim();
-    else if (type === "number" || type === "integer")
-      body[name] = Number(value);
-    else body[name] = String(value);
+    const value = valueOf(field, input[field.name]);
+    if (value !== undefined) body[field.name] = value;
+    else if (sentAsNull(field)) body[field.name] = null;
   }
   return body;
+}
+
+/** `value` as `field`'s type takes it; `undefined` when it is none of it. */
+function valueOf(field: CommandInput, value: unknown): unknown {
+  if (isBlank(value)) return undefined;
+  if (field.type === "boolean") return value === true || value === "true";
+  if (isExactNumber(field)) return String(value).trim();
+  if (field.type === "string") return String(value);
+  const number = Number(value);
+  return Number.isFinite(number) ? number : undefined;
 }
 
 /** The id the row's `field` holds, or nothing. */

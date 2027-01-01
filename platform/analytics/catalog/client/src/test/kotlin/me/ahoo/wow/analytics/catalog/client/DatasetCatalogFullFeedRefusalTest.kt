@@ -1,0 +1,226 @@
+/*
+ * Copyright [2021-present] [ahoo wang <ahoowang@qq.com> (https://github.com/Ahoo-Wang)].
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *      http://www.apache.org/licenses/LICENSE-2.0
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+@file:OptIn(WowSpi::class)
+
+package me.ahoo.wow.analytics.catalog.client
+
+import kotlinx.coroutines.runBlocking
+import me.ahoo.test.asserts.assert
+import me.ahoo.wow.api.annotation.WowSpi
+import me.ahoo.wow.query.dataset.QueryDatasets
+import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.assertThrows
+import org.junit.jupiter.api.io.TempDir
+import org.springframework.boot.health.contributor.Status
+import java.io.IOException
+import java.net.ConnectException
+import java.net.http.HttpTimeoutException
+import java.nio.file.Path
+import java.time.Clock
+import java.time.Duration
+import java.time.Instant
+import java.time.ZoneId
+import java.time.ZoneOffset
+
+/**
+ * A node whose catalog refuses the full feed, as while its snapshots are rebuilding or behind, and still answers what
+ * changed: it follows the changes, removes nothing for being absent, and asks for the full feed until it comes.
+ */
+class DatasetCatalogFullFeedRefusalTest {
+    private var now = 1_000_000L
+    private val clock = object : Clock() {
+        override fun getZone(): ZoneId = ZoneOffset.UTC
+        override fun withZone(zone: ZoneId): Clock = this
+        override fun instant(): Instant = Instant.ofEpochMilli(now)
+    }
+
+    /** What the full feed fails with; null while the catalog answers it. */
+    private var refusal: Exception? = null
+    private var all: List<Publication> = emptyList()
+    private var changed: List<Publication> = emptyList()
+    private var unnamed = 0
+    private val seenSince = mutableListOf<Long?>()
+    private val datasets = QueryDatasets()
+
+    private fun following(datasets: QueryDatasets = this.datasets, lkg: Path? = null) = DatasetCatalogSubscriber(
+        datasets = datasets,
+        options = options(lkg),
+        launch = testCatalogLaunch,
+        client = CatalogFeedClient { since ->
+            seenSince += since
+            if (since == null) refusal?.let { throw it }
+            CatalogFeedReading.Read(
+                feed = PublicationFeed(
+                    cursor = now,
+                    incremental = since != null,
+                    datasets = if (since == null) all else changed,
+                ),
+                unnamed = unnamed,
+            )
+        },
+        clock = clock,
+    )
+
+    private fun options(lkg: Path?) = DatasetCatalogOptions(
+        endpoint = "http://catalog",
+        reconcileInterval = Duration.ofMinutes(5),
+        lkgPath = lkg,
+    )
+
+    private fun saved(lkg: Path): LkgSnapshot? =
+        DatasetCatalogLkgStore(DatasetCatalogLkgStore.pathFor(lkg, options(lkg))).load()
+
+    private fun served(datasets: QueryDatasets = this.datasets) = datasets.all.map { it.name.name }
+
+    private fun later(by: Duration = Duration.ofSeconds(5)) {
+        now += by.toMillis()
+    }
+
+    @Test
+    fun `a node should follow the changes until the full feed comes, and say meanwhile that it does not`(
+        @TempDir tempDir: Path,
+    ): Unit = runBlocking {
+        val lkg = tempDir.resolve("lkg.json")
+        val subscriber = following(lkg = lkg)
+        all = listOf(shopPublication("orders"), shopPublication("items"))
+        subscriber.sync().assert().isEqualTo(2)
+        val cursor = now
+
+        refusal = IOException("returned HTTP 503")
+        changed = listOf(shopPublication("orders", status = STATUS_RETIRED), shopPublication("lines"))
+        later(Duration.ofMinutes(6))
+        subscriber.sync().assert().isEqualTo(2)
+        seenSince.assert().containsExactly(null, null, cursor)
+        served().assert().containsExactlyInAnyOrder("items", "lines")
+        datasetCatalogHealth(subscriber).let {
+            it.status.assert().isEqualTo(Status("DEGRADED"))
+            it.details["degraded"].assert().isEqualTo(DatasetCatalogSubscriber.DEGRADED_CATALOG_UNREACHABLE)
+        }
+        // A restart does not serve what was withdrawn meanwhile.
+        saved(lkg)!!.datasets.map { it.dataset }.assert().containsExactlyInAnyOrder("items", "lines")
+
+        // Each poll asks for the full feed first, however little time went by, and goes on from the last change.
+        val next = now
+        changed = emptyList()
+        later()
+        subscriber.sync().assert().isEqualTo(0)
+        seenSince.takeLast(2).assert().containsExactly(null, next)
+        subscriber.degraded.assert().isNotNull()
+
+        refusal = null
+        all = listOf(shopPublication("lines"))
+        later()
+        subscriber.sync().assert().isEqualTo(1)
+        served().assert().containsExactly("lines")
+        datasetCatalogHealth(subscriber).status.assert().isEqualTo(Status.UP)
+        later()
+        subscriber.sync()
+        seenSince.last().assert().isNotNull()
+    }
+
+    @Test
+    fun `a catalog that is not reached, or gives no feed, should not be asked again in the same poll`(): Unit =
+        runBlocking {
+            val subscriber = following()
+            all = listOf(shopPublication("orders"))
+            subscriber.sync()
+            later(Duration.ofMinutes(6))
+            listOf(
+                HttpTimeoutException("timed out"),
+                ConnectException("refused"),
+                IllegalStateException("no feed"),
+            ).forEach { failure ->
+                refusal = failure
+                seenSince.clear()
+                assertThrows<Exception> { subscriber.sync() }.assert().isSameAs(failure)
+                seenSince.assert().describedAs(failure.toString()).containsExactly(null)
+            }
+            served().assert().containsExactly("orders")
+        }
+
+    @Test
+    fun `a node whose changes fail too should fail the poll and keep what it serves`(): Unit = runBlocking {
+        val down = CatalogFeedClient { since ->
+            seenSince += since
+            refusal?.let { throw it }
+            CatalogFeedReading.Read(PublicationFeed(cursor = now, datasets = all))
+        }
+        val subscriber = DatasetCatalogSubscriber(datasets, options(null), testCatalogLaunch, down, clock)
+        all = listOf(shopPublication("orders"))
+        subscriber.sync()
+        refusal = IOException("returned HTTP 503")
+        later(Duration.ofMinutes(6))
+        assertThrows<IOException> { subscriber.sync() }
+        served().assert().containsExactly("orders")
+        subscriber.degraded.assert().isEqualTo(DatasetCatalogSubscriber.DEGRADED_CATALOG_UNREACHABLE)
+    }
+
+    @Test
+    fun `a node that starts should take the changes only on top of a copy it saved`(@TempDir tempDir: Path): Unit =
+        runBlocking {
+            val lkg = tempDir.resolve("lkg.json")
+            all = listOf(shopPublication("orders"), shopPublication("items"))
+            following(lkg = lkg).sync()
+            val cursor = now
+            refusal = IOException("returned HTTP 503")
+            changed = listOf(shopPublication("orders", status = STATUS_RETIRED))
+            seenSince.clear()
+
+            // Without a copy there is nothing the changes would complete.
+            val bare = following(QueryDatasets())
+            bare.initialSync()
+            seenSince.assert().containsExactly(null)
+            datasetCatalogHealth(bare).status.assert().isEqualTo(Status.DOWN)
+
+            val restarted = QueryDatasets()
+            val subscriber = following(restarted, lkg)
+            subscriber.initialSync()
+            subscriber.servingLkg.assert().isTrue()
+            served(restarted).assert().containsExactlyInAnyOrder("orders", "items")
+            later()
+            subscriber.sync().assert().isEqualTo(1)
+            seenSince.last().assert().isEqualTo(cursor)
+            served(restarted).assert().containsExactly("items")
+            datasetCatalogHealth(subscriber).status.assert().isEqualTo(Status("DEGRADED"))
+        }
+
+    @Test
+    fun `a set no full feed completed should not replace the copy saved, though changes are followed`(
+        @TempDir tempDir: Path,
+    ): Unit = runBlocking {
+        val lkg = tempDir.resolve("lkg.json")
+        all = listOf(shopPublication("orders"), shopPublication("items"))
+        following(lkg = lkg).sync()
+
+        // Started again on a full feed one publication of which names no dataset: the node does not serve that one.
+        val restarted = QueryDatasets()
+        val subscriber = following(restarted, lkg)
+        all = listOf(shopPublication("items"))
+        unnamed = 1
+        subscriber.sync()
+        unnamed = 0
+        refusal = IOException("returned HTTP 503")
+        changed = listOf(shopPublication("lines"))
+        later()
+        subscriber.sync().assert().isEqualTo(1)
+        served(restarted).assert().containsExactlyInAnyOrder("items", "lines")
+        saved(lkg)!!.datasets.map { it.dataset }.assert().containsExactlyInAnyOrder("orders", "items")
+
+        refusal = null
+        all = listOf(shopPublication("items"), shopPublication("lines"))
+        later()
+        subscriber.sync()
+        saved(lkg)!!.datasets.map { it.dataset }.assert().containsExactlyInAnyOrder("items", "lines")
+    }
+}

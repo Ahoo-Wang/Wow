@@ -349,4 +349,33 @@ class QueryDatasetsUpgradeTest {
         withSvc.toString().assert().contains("crm-service")
         withSvc.assert().isNotEqualTo(blankSvc)
     }
+
+    @Test
+    fun `a removal a listener failed to commit should be followed again`() {
+        val datasets = QueryDatasets(listOf(dataset("orders")))
+        var failRemove = true
+        val removed = AtomicInteger(0)
+        datasets.listen(
+            object : QueryDatasetListener {
+                override fun prepare(change: QueryDatasetChange): () -> Unit = {
+                    if (change is QueryDatasetChange.Removed) {
+                        if (failRemove) error("remove commit failure")
+                        removed.incrementAndGet()
+                    }
+                }
+
+                override fun apply(change: QueryDatasetChange) = Unit
+            },
+        )
+        val orders = DatasetName.of("shop", "orders")
+        datasets.remove(orders).assert().isTrue()
+        datasets[orders].assert().isNull()
+        datasets.failedCommits.keys.assert().containsExactly(orders)
+
+        failRemove = false
+        datasets.remove(orders).assert().isTrue()
+        datasets.failedCommits.assert().isEmpty()
+        removed.get().assert().isEqualTo(1)
+        datasets.remove(orders).assert().isFalse()
+    }
 }

@@ -103,11 +103,12 @@ internal class DatasetPins(private val state: DatasetState) {
      * to a version that its sources protect more today, or hold in other types ([DatasetExposure]), or that no query
      * node could read ([unreadable]), gives [serving] instead, the version the dataset serves from now on. One to a
      * version whose view was dropped keeps it: [warehouse] creates the view again, and the pin moves only when that is
-     * refused. What ends a retirement creates the view of every version it keeps pinned, known as dropped or not: the
-     * drop at the end of a retirement takes them before its event is stored, which it never is when its append fails
-     * or its node stops. A recompilation gives no [warehouse]: what it ends for protection never waits for DDL, and a
-     * pin without a view moves. A version whose definition does not compile for now (its source under review, its table
-     * gone) stays, as the current one goes on serving then ([DatasetExposure.exposed]).
+     * refused; where the catalog has no warehouse, the command is rejected and no pin moves. What ends a retirement
+     * creates the view of every version it keeps pinned, known as dropped or not: the drop at the end of a retirement
+     * takes them before its event is stored, which it never is when its append fails or its node stops. A
+     * recompilation gives no [warehouse]: what it ends for protection never waits for DDL, and a pin without a view
+     * moves. A version whose definition does not compile for now (its source under review, its table gone) stays, as
+     * the current one goes on serving then ([DatasetExposure.exposed]).
      *
      * While the current version is served no more ([serving] is null), those pins give it all the same: they stop
      * serving with it, until a version that may be served is published. Every other pin stays where it is and goes on
@@ -154,6 +155,9 @@ internal class DatasetPins(private val state: DatasetState) {
                     "${artifact.database}.${artifact.view} cannot be created again: ${refused.message}"
             }
             false
+        } catch (none: NoDatasetWarehouseException) {
+            // No view was refused, so no pin moves for it: the command, which alone gives a warehouse, is rejected.
+            DatasetKeys.rejectView(artifact, none.message)
         }
     }
 

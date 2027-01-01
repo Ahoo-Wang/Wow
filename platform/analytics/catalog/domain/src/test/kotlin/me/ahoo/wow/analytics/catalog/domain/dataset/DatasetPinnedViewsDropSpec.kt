@@ -67,12 +67,13 @@ class DatasetPinnedViewsDropSpec {
 
     private fun spec(
         policy: DatasetPolicy = DatasetPolicy(database = "bi", retention = 7.days),
+        datasetWarehouse: DatasetWarehouse = warehouse,
         block: AggregateSpec<DatasetState>.() -> Unit,
     ) = aggregateSpec(
         datasetModel(
             datasetSources = DatasetSources { catalog[it] },
             knownAggregates = known,
-            datasetWarehouse = warehouse,
+            datasetWarehouse = datasetWarehouse,
             datasetPolicy = policy,
         ),
         id = "shop.orders",
@@ -229,6 +230,36 @@ class DatasetPinnedViewsDropSpec {
                 }
             }
         }
+
+    @Test
+    fun `publishing without a warehouse should not move a pin whose view is gone`() {
+        val connected = SwitchingWarehouse(warehouse)
+        spec(datasetWarehouse = connected) {
+            twoVersionsRetired()
+            warehouse.raising[view(1)] = refusal
+            dropOvertaken { expectEvents(DatasetViewsDropped(listOf(view(1)))) }
+            warehouse.raising.clear()
+            connected.current = DatasetWarehouse.NONE
+            // Neither compiles anything new: only the pin's view is to be made again.
+            for (again in listOf(PublishDataset, RollbackDataset(2))) {
+                whenCommand(again) {
+                    expectRejected(DatasetRejections.VIEW_FAILED) {
+                        message.assert().contains(view(1)).contains("no warehouse")
+                    }
+                    expectState {
+                        distribution.assert().isEqualTo(pinnedToFirst)
+                        droppedVersions.assert().containsExactly(1)
+                    }
+                }
+            }
+            connected.current = warehouse
+            whenCommand(PublishDataset) {
+                expectEvents(DatasetDistributionConfigured(pinnedToFirst))
+                expectState { droppedVersions.assert().isEmpty() }
+            }
+            warehouse.created.keys.assert().containsExactlyInAnyOrder(view(1), view(2))
+        }
+    }
 
     @Test
     fun `a pin less protected than today should move though the warehouse does not answer`() = spec {

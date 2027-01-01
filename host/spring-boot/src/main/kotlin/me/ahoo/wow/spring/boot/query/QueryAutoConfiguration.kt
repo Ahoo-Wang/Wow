@@ -367,10 +367,10 @@ class QueryAutoConfiguration {
                 // The events' own cache (a cache is keyed by type, not by model), valid while the type's snapshot
                 // write checkpoint holds, which moves as the snapshots follow the log: off unless asked, as the
                 // log runs ahead of that checkpoint.
-                counts.ifAvailable?.takeIf { properties.countCache.events.enabled }?.let {
+                properties.countCache.takeIf { it.events.enabled }?.let { cache ->
                     QueryCountCache(
                         node::snapshotCheckpointOf,
-                        properties.countCache.options()
+                        configured("${QueryProperties.PREFIX}.count-cache") { cache.options() },
                     )
                 },
             )

@@ -38,9 +38,42 @@ const EMBED_MODES: readonly {
 
 const HEIGHT_PRESETS = [360, 480, 620] as const;
 
+/** That the last read of the datasets failed, why, and a way to read them again; nothing when it did not. */
+function DatasetsFailure() {
+  const { messages } = useI18n();
+  const { status, error, refresh } = useInsights().datasetsState;
+  if (status !== "error") return null;
+  const reason = error?.params?.reason;
+  return (
+    <div
+      role="alert"
+      className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-destructive/40 bg-card px-4 py-3 text-sm"
+    >
+      <div>
+        <p className="font-medium text-destructive">
+          {messages.embed.loadFailed}
+        </p>
+        {reason ? (
+          <p className="mt-0.5 text-xs text-muted-foreground">
+            {String(reason)}
+          </p>
+        ) : null}
+      </div>
+      <button
+        type="button"
+        onClick={refresh}
+        className="inline-flex h-8 items-center rounded-md border border-border bg-background px-3 text-xs font-medium text-foreground transition-colors hover:bg-muted"
+      >
+        {messages.error.retry}
+      </button>
+    </div>
+  );
+}
+
 export function EmbedCenterPage() {
   const { locale, messages, engineMessages } = useI18n();
-  const { fetcher, datasetCards, rolePreset, colorMode } = useInsights();
+  const { fetcher, datasetsState, datasetCards, rolePreset, colorMode } =
+    useInsights();
   const [searchParams, setSearchParams] = useSearchParams();
 
   const requestedDataset = searchParams.get("dataset");
@@ -106,11 +139,20 @@ export function EmbedCenterPage() {
       </div>
 
       <MissingDatasets />
+      <DatasetsFailure />
 
       {!selectedCard ? (
-        <div className="rounded-xl border border-dashed border-border bg-card p-10 text-center text-sm text-muted-foreground">
-          {messages.embed.noDatasets}
-        </div>
+        // A read that failed is said above, and says nothing of what there is.
+        datasetsState.status === "error" ? null : (
+          <div
+            role={datasetsState.status === "loading" ? "status" : undefined}
+            className="rounded-xl border border-dashed border-border bg-card p-10 text-center text-sm text-muted-foreground"
+          >
+            {datasetsState.status === "loading"
+              ? messages.embed.loading
+              : messages.embed.noDatasets}
+          </div>
+        )
       ) : (
         <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
           <section className="flex flex-col gap-4 rounded-xl border border-border bg-card p-4 shadow-xs lg:col-span-5">

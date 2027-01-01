@@ -11,21 +11,33 @@
  * limitations under the License.
  */
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import type { ReadFreshness } from "@ahoo-wang/wow-client";
 import { problemText } from "@ahoo-wang/wow-console-kit";
 import type { TopologyRecord } from "./topologyGraph.ts";
-import type { TopologyContextRead, TopologyService } from "./topologyService.ts";
+import type {
+  TopologyContextRead,
+  TopologyRead,
+  TopologyReads,
+  TopologyService,
+} from "./topologyService.ts";
 
 /** The topology page's read of the estate, as the page holds it. */
 export interface TopologyEstate {
   records: TopologyRecord[];
-  /** Per-context freshness from `GET /ops/topology-reads` on the answering ops node. */
-  reads: TopologyContextRead[];
+  /**
+   * Per-context freshness from `GET /ops/topology-reads` on the answering ops node; its `snapshot` is how fresh the
+   * snapshots `records` come from were read, once a read said so.
+   */
+  reads: TopologyReads;
   /** True when the freshness endpoint failed so the map is shown without last-read times. */
   readsUnavailable: boolean;
   /** The read stopped at its bound: the records are the first ones by name (#9105). */
   cut: boolean;
-  /** The last read failed: what it would have found is not known, and `records` are those of the read before it. */
+  /**
+   * Which contexts there are is not known: the last read failed, and `records` are those of the read before it; or it
+   * found none in snapshots that are rebuilding or behind, which may miss some.
+   */
   readFailed: boolean;
   loading: boolean;
   /** Reads the estate again, stopping a read still running. */
@@ -58,7 +70,8 @@ export function useTopologyRead(
   failed: (detail: string | null) => void,
 ): TopologyEstate {
   const [records, setRecords] = useState<TopologyRecord[]>([]);
-  const [reads, setReads] = useState<TopologyContextRead[]>([]);
+  const [contextReads, setContextReads] = useState<TopologyContextRead[]>([]);
+  const [snapshot, setSnapshot] = useState<ReadFreshness | undefined>();
   const [readsUnavailable, setReadsUnavailable] = useState(false);
   const [cut, setCut] = useState(false);
   const [readFailed, setReadFailed] = useState(false);
@@ -77,11 +90,25 @@ export function useTopologyRead(
     (seq: number, signal: AbortSignal) => {
       void readFreshness(topology, signal).then((freshness) => {
         if (!mountedRef.current || seq !== loadSeqRef.current) return;
-        setReads(freshness.reads);
+        setContextReads(freshness.reads);
         setReadsUnavailable(freshness.unavailable);
       });
     },
     [topology],
+  );
+
+  /** Keeps what the newest read answered, and the freshness it was told with it, if any. */
+  const settle = useCallback(
+    (next: TopologyRead, freshness: ReadFreshness | undefined) => {
+      setRecords(next.records);
+      setCut(next.cut);
+      setSnapshot(freshness);
+      setReadFailed(
+        next.records.length === 0 &&
+          (freshness === "rebuilding" || freshness === "behind"),
+      );
+    },
+    [],
   );
 
   const load = useCallback(async () => {
@@ -90,12 +117,13 @@ export function useTopologyRead(
     failed(null);
     const signal = startRead();
     startFreshness(seq, signal);
+    let freshness: ReadFreshness | undefined;
     try {
-      const next = await topology.list(signal);
+      const next = await topology.list(signal, (reported) => {
+        freshness = reported;
+      });
       if (!mountedRef.current || seq !== loadSeqRef.current) return;
-      setRecords(next.records);
-      setCut(next.cut);
-      setReadFailed(false);
+      settle(next, freshness);
     } catch (failure) {
       if (!mountedRef.current || seq !== loadSeqRef.current) return;
       setReadFailed(true);
@@ -105,20 +133,21 @@ export function useTopologyRead(
         setLoading(false);
       }
     }
-  }, [topology, startRead, startFreshness, failed]);
+  }, [topology, startRead, startFreshness, settle, failed]);
 
   useEffect(() => {
     mountedRef.current = true;
     const seq = ++loadSeqRef.current;
     const signal = startRead();
     startFreshness(seq, signal);
+    let freshness: ReadFreshness | undefined;
     topology
-      .list(signal)
+      .list(signal, (reported) => {
+        freshness = reported;
+      })
       .then((next) => {
         if (!mountedRef.current || seq !== loadSeqRef.current) return;
-        setRecords(next.records);
-        setCut(next.cut);
-        setReadFailed(false);
+        settle(next, freshness);
         failed(null);
       })
       .catch((failure) => {
@@ -136,7 +165,12 @@ export function useTopologyRead(
       loadSeqRef.current += 1;
       loadAbortRef.current?.abort();
     };
-  }, [topology, startRead, startFreshness, failed]);
+  }, [topology, startRead, startFreshness, settle, failed]);
+
+  const reads: TopologyReads = useMemo(
+    () => Object.assign([...contextReads], snapshot ? { snapshot } : {}),
+    [contextReads, snapshot],
+  );
 
   return {
     records,

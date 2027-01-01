@@ -15,14 +15,21 @@ package me.ahoo.wow.analytics.catalog.domain.dataset
 
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.analytics.catalog.api.AnalyticsCatalogContext
+import me.ahoo.wow.analytics.catalog.api.dataset.ConfigureDatasetDistribution
+import me.ahoo.wow.analytics.catalog.api.dataset.DatasetArtifact
+import me.ahoo.wow.analytics.catalog.api.dataset.DatasetDistribution
+import me.ahoo.wow.analytics.catalog.api.dataset.DatasetDistributionTargets
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetDrafted
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetNeedsRevision
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetPublished
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetStatus
 import me.ahoo.wow.analytics.catalog.api.dataset.DraftDataset
+import me.ahoo.wow.analytics.catalog.api.dataset.DropDatasetViews
 import me.ahoo.wow.analytics.catalog.api.dataset.PublishDataset
 import me.ahoo.wow.analytics.catalog.api.dataset.RecompileDataset
+import me.ahoo.wow.analytics.catalog.api.dataset.RetireDataset
 import me.ahoo.wow.analytics.catalog.api.dataset.ReviseDataset
+import me.ahoo.wow.analytics.catalog.api.dataset.RollbackDataset
 import me.ahoo.wow.analytics.catalog.api.source.FieldSensitivity
 import me.ahoo.wow.analytics.catalog.api.source.TableReadMode
 import me.ahoo.wow.analytics.catalog.api.source.WowEnrichmentAdopted
@@ -50,11 +57,14 @@ class DatasetWarehouseOutageSpec {
     private val catalog = SOURCES.toMutableMap<String, SourceState?>()
     private val warehouse = MemoryDatasetWarehouse()
 
-    private fun spec(block: AggregateSpec<DatasetState>.() -> Unit) = aggregateSpec(
+    private fun spec(
+        datasetWarehouse: DatasetWarehouse = warehouse,
+        block: AggregateSpec<DatasetState>.() -> Unit,
+    ) = aggregateSpec(
         datasetModel(
             datasetSources = DatasetSources { catalog[it] },
             knownAggregates = known,
-            datasetWarehouse = warehouse,
+            datasetWarehouse = datasetWarehouse,
             datasetPolicy = DatasetPolicy(database = "bi", retention = 7.days),
         ),
         id = AnalyticsCatalogContext.datasetIdOf("shop", "orders"),
@@ -149,7 +159,101 @@ class DatasetWarehouseOutageSpec {
         }
     }
 
+    @Test
+    fun `a retired dataset without a warehouse should record no drop and finish once reconnected`() {
+        var currentWarehouse: DatasetWarehouse = warehouse
+        val switching = object : DatasetWarehouse {
+            override suspend fun create(artifact: me.ahoo.wow.analytics.catalog.api.dataset.DatasetArtifact) =
+                currentWarehouse.create(artifact)
+            override suspend fun describe(select: String) = currentWarehouse.describe(select)
+            override fun unreadable(artifact: me.ahoo.wow.analytics.catalog.api.dataset.DatasetArtifact) =
+                currentWarehouse.unreadable(artifact)
+            override suspend fun drop(database: String, views: List<String>) = currentWarehouse.drop(database, views)
+        }
+        aggregateSpec(
+            datasetModel(
+                datasetSources = DatasetSources { catalog[it] },
+                knownAggregates = known,
+                datasetWarehouse = switching,
+                datasetPolicy = DatasetPolicy(database = "bi", retention = 7.days),
+            ),
+            id = AnalyticsCatalogContext.datasetIdOf("shop", "orders"),
+            tenantId = AnalyticsCatalogContext.TENANT_ID,
+        ) {
+            drafted()
+            givenCommands(PublishDataset, me.ahoo.wow.analytics.catalog.api.dataset.RetireDataset)
+            currentWarehouse = DatasetWarehouse.NONE
+            advanceTime(7.days) {
+                expectEventCount(0)
+                expectScheduled(
+                    Dataset.DROP_VIEWS,
+                    me.ahoo.wow.analytics.catalog.api.dataset.DropDatasetViews,
+                    ScheduleRule.after(5.minutes),
+                )
+                expectState { droppedVersions.assert().isEmpty() }
+            }
+            currentWarehouse = warehouse
+            advanceTime(5.minutes) {
+                expectEventTypes(me.ahoo.wow.analytics.catalog.api.dataset.DatasetViewsDropped::class)
+                expectState { droppedVersions.assert().containsExactly(1) }
+            }
+        }
+    }
+
+    @Test
+    fun `an overtaken drop without a warehouse should lose no view and move no pin`() {
+        val connected = SwitchingWarehouse(warehouse)
+        val fewer = DEFINITION.copy(columns = DEFINITION.columns.dropLast(1), eventTime = null)
+        val pinned = DatasetDistribution(
+            targets = DatasetDistributionTargets(apps = setOf("web")),
+            channels = mapOf("stable" to 1),
+        )
+        spec(connected) {
+            drafted()
+            givenCommands(
+                PublishDataset,
+                ConfigureDatasetDistribution(pinned),
+                ReviseDataset(fewer),
+                PublishDataset,
+                RetireDataset,
+                RollbackDataset(2),
+            )
+            // The drop took the views, the rollback came first, and the catalog has no warehouse since.
+            warehouse.created.clear()
+            connected.current = DatasetWarehouse.NONE
+            whenCommand(DropDatasetViews) {
+                expectEventCount(0)
+                expectScheduled(Dataset.RESTORE_VIEWS, DropDatasetViews, ScheduleRule.after(5.minutes))
+                expectState {
+                    droppedVersions.assert().isEmpty()
+                    distribution.assert().isEqualTo(pinned)
+                    serving()!!.version.assert().isEqualTo(1)
+                }
+            }
+            connected.current = warehouse
+            advanceTime(5.minutes) {
+                expectUnchanged()
+                expectState { distribution.assert().isEqualTo(pinned) }
+            }
+            warehouse.created.keys.assert().containsExactlyInAnyOrder(
+                DatasetFixtures.ordersView(1, DEFINITION),
+                DatasetFixtures.ordersView(2, fewer),
+            )
+        }
+    }
+
     private companion object {
         const val RECOMPILE = "analytics-catalog.dataset.RecompileDataset"
     }
+}
+
+/** The warehouse that is [current], which a test takes from the catalog and gives back. */
+internal class SwitchingWarehouse(var current: DatasetWarehouse) : DatasetWarehouse {
+    override suspend fun create(artifact: DatasetArtifact) = current.create(artifact)
+
+    override suspend fun describe(select: String) = current.describe(select)
+
+    override fun unreadable(artifact: DatasetArtifact) = current.unreadable(artifact)
+
+    override suspend fun drop(database: String, views: List<String>) = current.drop(database, views)
 }

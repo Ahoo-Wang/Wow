@@ -110,6 +110,33 @@ function readBackRefused(
   return { paths };
 }
 
+/**
+ * The fake service, its reads of the preferences saying `freshness` in
+ * `Wow-Freshness`; no such header when null. `reads` counts them.
+ */
+function readsAnswered(freshness: string | null) {
+  const fake = installFake();
+  const real = fake.fetch;
+  let count = 0;
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const response = await real(input, init);
+      if (new URL(String(input)).pathname !== PREFERENCES_QUERY)
+        return response;
+      count++;
+      const headers = new Headers(response.headers);
+      headers.delete('Wow-Freshness');
+      if (freshness !== null) headers.set('Wow-Freshness', freshness);
+      return new Response(await response.text(), {
+        status: response.status,
+        headers,
+      });
+    }),
+  );
+  return { reads: () => count };
+}
+
 describe('WowViewStore.setPreferences, when the read after its write fails', () => {
   it('answers a conflict as CONFLICT, without the preferences it could not read', async () => {
     const { paths } = readBackRefused();
@@ -234,6 +261,116 @@ describe('WowViewStore.getPreferences, via list query', () => {
     await expect(storeOf().getPreferences('orders')).rejects.toMatchObject({
       code: 'UNAVAILABLE',
     });
+  });
+
+  it.each(['rebuilding', 'behind'] as const)(
+    'refuses an empty answer with UNAVAILABLE when snapshots are %s instead of returning revision 0',
+    async freshness => {
+      const fake = installFake();
+      const real = fake.fetch;
+      vi.stubGlobal(
+        'fetch',
+        vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+          const response = await real(input, init);
+          const headers = new Headers(response.headers);
+          headers.set('Wow-Freshness', freshness);
+          return new Response(await response.text(), {
+            status: response.status,
+            headers,
+          });
+        }),
+      );
+
+      await expect(storeOf().getPreferences('orders')).rejects.toMatchObject({
+        name: 'ViewStoreError',
+        code: 'UNAVAILABLE',
+        reachable: true,
+      });
+    },
+  );
+
+  it.each(['rebuilding', 'behind', 'unknown', 'current'] as const)(
+    'returns saved preferences and reports how fresh they are when snapshots are %s',
+    async freshness => {
+      const { reads } = readsAnswered(freshness);
+      const store = storeOf();
+      const saved = await store.setPreferences(
+        'orders',
+        { order: ['v1'], defaultInstanceId: 'v1', revision: '0' },
+        write(),
+      );
+      const seen: string[] = [];
+
+      const loaded = await store.getPreferences('orders', {
+        onFreshness: reported => seen.push(reported),
+      });
+
+      expect(loaded).toEqual(saved);
+      expect(seen).toEqual([freshness]);
+      expect(reads()).toBe(1);
+    },
+  );
+
+  it.each([
+    ['current', 'current'],
+    ['unknown', 'unknown'],
+    // An older service, or a proxy that drops the header.
+    [null, 'unknown'],
+  ] as const)(
+    'returns empty preferences when the service says %s, reporting %s',
+    async (header, reported) => {
+      readsAnswered(header);
+      const seen: string[] = [];
+
+      const preferences = await storeOf().getPreferences('orders', {
+        onFreshness: freshness => seen.push(freshness),
+      });
+
+      expect(preferences).toEqual(emptyPreferences());
+      expect(seen).toEqual([reported]);
+    },
+  );
+
+  it('reports no freshness of an answer it refuses', async () => {
+    readsAnswered('behind');
+    const onFreshness = vi.fn();
+    await expect(
+      storeOf().getPreferences('orders', { onFreshness }),
+    ).rejects.toMatchObject({ code: 'UNAVAILABLE' });
+    expect(onFreshness).not.toHaveBeenCalled();
+  });
+
+  it('answers a conflict as CONFLICT, without preferences, when the read after it finds none while behind', async () => {
+    const fake = installFake();
+    const real = fake.fetch;
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) =>
+        new URL(String(input)).pathname === PREFERENCES_QUERY
+          ? new Response(JSON.stringify({ list: [], limited: false }), {
+              headers: {
+                'Content-Type': 'application/json',
+                'Wow-Freshness': 'behind',
+              },
+            })
+          : real(input, init),
+      ),
+    );
+    await storeOf().setPreferences(
+      'orders',
+      { order: ['a'], defaultInstanceId: null, revision: '0' },
+      write(),
+    );
+
+    const failure = await storeOf()
+      .setPreferences(
+        'orders',
+        { order: ['b'], defaultInstanceId: null, revision: '0' },
+        write(),
+      )
+      .catch((error: unknown) => error);
+
+    expect(failure).toMatchObject({ code: 'CONFLICT', preferences: undefined });
   });
 
   it('normalizes empty lastTabs on setPreferences and on historical snapshots returned by getPreferences', async () => {

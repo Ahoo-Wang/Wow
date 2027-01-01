@@ -11,6 +11,8 @@
  * limitations under the License.
  */
 
+@file:OptIn(WowSpi::class)
+
 package me.ahoo.wow.viewstore.server.system
 
 import io.mockk.every
@@ -19,16 +21,19 @@ import kotlinx.coroutines.flow.asFlow
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
 import me.ahoo.test.asserts.assertThrownBy
+import me.ahoo.wow.api.annotation.WowSpi
 import me.ahoo.wow.api.query.AndFilter
 import me.ahoo.wow.api.query.IdFilter
 import me.ahoo.wow.api.query.ListQuery
 import me.ahoo.wow.api.read.NodeQueryApi
 import me.ahoo.wow.api.read.Positioned
 import me.ahoo.wow.api.read.RowQueries
+import me.ahoo.wow.spi.StorageUnavailableException
 import me.ahoo.wow.spi.json.WowJson
 import me.ahoo.wow.viewstore.api.SystemViewSource
 import me.ahoo.wow.viewstore.api.ViewKind
-import me.ahoo.wow.viewstore.api.ViewStoreContract
+import me.ahoo.wow.viewstore.server.unservedViewQueries
+import me.ahoo.wow.viewstore.server.viewQueries
 import org.junit.jupiter.api.Test
 import tools.jackson.databind.node.ObjectNode
 
@@ -106,12 +111,18 @@ class SystemViewsTest {
                     rows.matching(firstArg()).take(limit).map { Positioned.of(it, null) }.asFlow()
                 }
             }
-            mockk<NodeQueryApi> {
-                every {
-                    trusted().snapshots(ViewStoreContract.View.TYPE).dynamic(ObjectNode::class.java)
-                } returns queries
-            }
+            viewQueries(queries)
         }
+
+    @Test
+    fun `stored views that cannot be read should not read as none`(): Unit = runBlocking {
+        val configured = ConfiguredSystemViews(listOf(entry()))
+        listOf<NodeQueryApi?>(null, unservedViewQueries()).forEach { api ->
+            val views = StoredSystemViews(configured) { api }
+            assertThrownBy<StorageUnavailableException> { runBlocking { views.systemViews("t1", "app") } }
+            assertThrownBy<StorageUnavailableException> { runBlocking { views.systemView("t1", "app", "all") } }
+        }
+    }
 
     /** The rows of the id [query] names, or every one when it names none. */
     private fun List<ObjectNode>.matching(query: ListQuery): List<ObjectNode> {

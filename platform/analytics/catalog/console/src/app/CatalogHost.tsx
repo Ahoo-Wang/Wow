@@ -11,13 +11,20 @@
  * limitations under the License.
  */
 
-import { useEffect, useMemo, useState, type ReactNode } from "react";
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useState,
+  type ReactNode,
+} from "react";
 import type { DatasetResource } from "@ahoo-wang/wow-view-engine";
 import { useDatasets } from "@ahoo-wang/wow-view-engine/react";
 import { useReactRouter } from "@ahoo-wang/wow-view-engine/react-router";
 import { ViewHost } from "@ahoo-wang/wow-view-engine/ui";
 import { useI18n } from "@/i18n.tsx";
 import { callerKey } from "@/services/caller.ts";
+import { notFound } from "@/services/routes.ts";
 import { consoleBindings } from "@/views/bindings.ts";
 import { datasetCellRenderers } from "@/views/datasetCells.tsx";
 import { engineMessages } from "@/views/messages.ts";
@@ -27,51 +34,63 @@ import {
   referenceActions,
   type ReferenceActions,
 } from "@/views/referenceActions.ts";
-import { ServedProvider, type Served } from "./served.tsx";
+import {
+  ServedProvider,
+  type ReferenceFailure,
+  type Served,
+} from "./served.tsx";
 import { useCaller, useServices, useSettings } from "./services.tsx";
 import { COLOR_MODE_STORAGE_KEY } from "./ThemeMenu.tsx";
 
 /** Wow's blue, the console's brand over the engine's default look. */
 const BRAND = "oklch(0.546 0.245 262.881)";
 
+/** One read of the actions the rows of the datasets it was `for` offer. */
+interface ReferencesRead {
+  for: readonly DatasetResource[];
+  actions: Readonly<Record<string, ReferenceActions>>;
+  failures: readonly ReferenceFailure[];
+}
+
+const NOTHING_READ: ReferencesRead = { for: [], actions: {}, failures: [] };
+
 /**
  * The actions each served dataset's rows offer, read again whenever the
- * datasets are; one whose cannot be read offers none.
+ * datasets are, and on `retry`. One the catalog has none for (a 404: it
+ * serves no such dataset, or an older one no such route) offers none; one
+ * whose could not be read offers none either, and is among the `failures`.
  */
-function useReferences(
-  datasets: readonly DatasetResource[],
-): Readonly<Record<string, ReferenceActions>> {
+function useReferences(datasets: readonly DatasetResource[]) {
   const { references } = useServices();
-  const [read, setRead] = useState<{
-    for: readonly DatasetResource[];
-    actions: Readonly<Record<string, ReferenceActions>>;
-  }>({ for: [], actions: {} });
+  const [read, setRead] = useState(NOTHING_READ);
+  const [retries, setRetries] = useState(0);
+  const retry = useCallback(() => setRetries((count) => count + 1), []);
   useEffect(() => {
     let live = true;
+    const actions: Record<string, ReferenceActions> = {};
     Promise.all(
       datasets.map(({ id }) =>
         references.actions(id).then(
-          (actions): [string, ReferenceActions] => [id, actions],
+          (offered): ReferenceFailure | null => {
+            actions[id] = offered;
+            return null;
+          },
           (error: unknown) => {
             console.warn(`[datasets] ${id} offers no row actions`, error);
-            return null;
+            return notFound(error) ? null : { dataset: id, error };
           },
         ),
       ),
     ).then((entries) => {
-      if (live)
-        setRead({
-          for: datasets,
-          actions: Object.fromEntries(
-            entries.filter((entry) => entry !== null),
-          ),
-        });
+      const failures = entries.filter((entry) => entry !== null);
+      if (live) setRead({ for: datasets, actions, failures });
     });
     return () => {
       live = false;
     };
-  }, [datasets, references]);
-  return read.for === datasets ? read.actions : {};
+  }, [datasets, references, retries]);
+  const current = read.for === datasets ? read : NOTHING_READ;
+  return { actions: current.actions, failures: current.failures, retry };
 }
 
 /**
@@ -86,8 +105,16 @@ function useServed(): Served {
     datasets,
     caller ? { key: callerKey(caller) } : { paused: true },
   );
-  const references = useReferences(served.datasets);
-  return useMemo(() => ({ ...served, references }), [served, references]);
+  const { actions, failures, retry } = useReferences(served.datasets);
+  return useMemo(
+    () => ({
+      ...served,
+      references: actions,
+      referenceFailures: failures,
+      retryReferences: retry,
+    }),
+    [served, actions, failures, retry],
+  );
 }
 
 /**

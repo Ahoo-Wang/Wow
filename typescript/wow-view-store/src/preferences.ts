@@ -16,7 +16,8 @@ import type { CommandResult, WowClientOptions } from '@ahoo-wang/wow-client';
 import {
   emptyPreferences,
   ViewStoreError,
-  type ReadOptions,
+  type ReadFreshness,
+  type SourceOptions,
   type ViewPreferences,
   type WriteOptions,
 } from '@ahoo-wang/wow-view-engine';
@@ -24,6 +25,7 @@ import { preferencesAt, preferencesInput, toPreferences } from './views.js';
 import { ViewPreferencesCommandClient } from './generated/view-store/view_preferences/commandClient.js';
 import { ViewPreferencesSnapshotQueryClient } from './generated/view-store/view_preferences/queryClient.js';
 import { Failure, guard, request } from './errors.js';
+import { requireCompleteFreshness, worseFreshness } from './freshness.js';
 import { versionOf } from './viewWrites.js';
 
 /**
@@ -44,23 +46,35 @@ export class Preferences {
    * The caller's preferences of the definition, in the request's
    * application: the service derives their id from the owner, the
    * application and the definition. None written yet reads as the port's
-   * empty preferences, at revision `'0'`.
+   * empty preferences, at revision `'0'`; none found while the snapshots are
+   * rebuilding or behind is `UNAVAILABLE`, as they may be written all the
+   * same. How fresh the answer is goes to `options.onFreshness`.
    */
   getPreferences(
     definitionId: string,
-    options: ReadOptions = {},
+    options: SourceOptions = {},
   ): Promise<ViewPreferences> {
     const { signal } = options;
     return guard(async () => {
+      let observed: ReadFreshness | undefined;
       const { list } = await request(() =>
         this.preferenceSnapshots.list(
           listQuery({
             filter: filter.eq('state.definitionId', definitionId),
             limit: 1,
           }),
-          { signal },
+          {
+            signal,
+            onFreshness: reported => {
+              observed = worseFreshness(observed, reported);
+            },
+          },
         ),
       );
+      const freshness = observed ?? 'unknown';
+      if (list.length === 0)
+        requireCompleteFreshness(freshness, 'View preferences');
+      options.onFreshness?.(freshness);
       // None written yet: the port's empty preferences.
       if (list.length === 0) return emptyPreferences();
       const record = list[0];

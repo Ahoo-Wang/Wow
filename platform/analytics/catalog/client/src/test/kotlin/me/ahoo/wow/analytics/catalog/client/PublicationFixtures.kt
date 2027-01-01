@@ -62,3 +62,21 @@ internal fun PublicationMetric.toAggregationMetric(): AggregationMetric? {
     val decoded = PublicationCodec.decode(publicationOf(fields, listOf(this)))
     return (decoded as? DecodedPublication.Servable)?.dataset?.metrics?.singleOrNull()?.metric
 }
+
+/** The publication of [version] of the dataset `shop.[name]`, a tenant's, titled by both. */
+internal fun shopPublication(
+    name: String = "orders",
+    version: Int = 1,
+    status: String = STATUS_PUBLISHED,
+): Publication = Publication(
+    name = "shop.$name",
+    context = "shop",
+    dataset = name,
+    title = "$name v$version",
+    schema = PublicationSchema(mapOf("tenant_id" to PublicationField(), "amount" to PublicationField())),
+    scope = PublicationScope(tenant = "tenant_id"),
+    storage = PublicationStorage(backend = "clickhouse", table = "wow_datasets.ds_shop_v$version"),
+    catalogVersion = version,
+    status = status,
+    updatedAt = version * 1_000L,
+)

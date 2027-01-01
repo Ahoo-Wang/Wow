@@ -13,7 +13,7 @@
 
 import { Fetcher } from "@ahoo-wang/fetcher";
 import { TokenStorage } from "@ahoo-wang/cosec-fetcher";
-import { DatasetClient, WowProblemError } from "@ahoo-wang/wow-client";
+import { DatasetClient } from "@ahoo-wang/wow-client";
 import {
   DatasetResources,
   type ViewEngine,
@@ -46,6 +46,7 @@ import {
   withCoSec,
   type ConsoleConfig,
 } from "@ahoo-wang/wow-console-kit";
+import { unrouted } from "./routes.ts";
 import { settingsStore, type SettingsStore } from "./settings.ts";
 
 /**
@@ -70,14 +71,6 @@ export class ServingStore {
     this.listeners.add(listener);
     return () => this.listeners.delete(listener);
   };
-}
-
-/** Whether `error` is the web server's or a gateway's 404 for a route nobody serves: no Wow service gave it a code. */
-export function unrouted(error: unknown): boolean {
-  for (let cause = error; cause instanceof Error; cause = cause.cause)
-    if (cause instanceof WowProblemError)
-      return cause.problem.status === 404 && !cause.serviceCode;
-  return false;
 }
 
 /**

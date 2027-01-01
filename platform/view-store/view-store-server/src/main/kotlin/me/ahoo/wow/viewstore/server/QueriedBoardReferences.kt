@@ -13,16 +13,12 @@
 
 package me.ahoo.wow.viewstore.server
 
-import io.github.oshai.kotlinlogging.KotlinLogging
 import me.ahoo.wow.api.query.dsl.cursorQuery
 import me.ahoo.wow.api.read.NodeQueryApi
 import me.ahoo.wow.api.read.RowQueries
-import me.ahoo.wow.api.read.dynamic
-import me.ahoo.wow.query.read.QueryNotServedException
 import me.ahoo.wow.spi.json.WowJson
 import me.ahoo.wow.viewstore.api.ViewKind
 import me.ahoo.wow.viewstore.api.ViewStoreContext
-import me.ahoo.wow.viewstore.api.ViewStoreContract
 import me.ahoo.wow.viewstore.domain.view.BoardReference
 import me.ahoo.wow.viewstore.domain.view.BoardReferences
 import me.ahoo.wow.viewstore.domain.view.SharedBoardReferences
@@ -45,36 +41,40 @@ import tools.jackson.databind.node.ObjectNode
  * only that there is one ([BoardReferences.hasHidden]). A stored system dashboard is every reader's, whatever the
  * caller's space.
  *
- * A configured system view is the deployment's, not a snapshot, so it is not checked. A node whose backend serves no
- * snapshot query ([QueryNotServedException]: the memory backend with `wow.query.memory.enabled` false, say) knows of no
- * reference, and says so in its log.
+ * A configured system view is the deployment's, not a snapshot, so it is not checked. A claim is not decided on what is
+ * not known: without snapshot queries, or where none is found in snapshots that are rebuilding or behind, the check
+ * fails as a store that is unavailable ([ViewSnapshots]), and the claim commits nothing and may be sent again.
  */
-class QueriedBoardReferences(private val queries: () -> NodeQueryApi) : SharedBoardReferences {
+class QueriedBoardReferences(queries: () -> NodeQueryApi) : SharedBoardReferences {
+    private val snapshots = ViewSnapshots(queries)
+
     override suspend fun referencingBoards(
         tenantId: String,
         appId: String,
         viewId: String,
         spaceId: String?,
     ): BoardReferences {
-        val views = views() ?: return none()
-        val (visible, hidden) = views.boards(tenantId, ViewStoreContext.SHARED_OWNER_ID, appId, viewId)
-            .partition { spaceId == null || it.spaceId == spaceId }
-        val system = views.boards(ViewStoreContext.SYSTEM_TENANT_ID, ViewStoreContext.SYSTEM_OWNER_ID, appId, viewId)
-        return BoardReferences((visible + system).map { it.reference }, hasHidden = hidden.isNotEmpty())
+        val (visible, hidden) = snapshots.found {
+            boards(tenantId, ViewStoreContext.SHARED_OWNER_ID, appId, viewId) { spaceId == null || it == spaceId } +
+                boards(ViewStoreContext.SYSTEM_TENANT_ID, ViewStoreContext.SYSTEM_OWNER_ID, appId, viewId) { true }
+        }.partition { it.visible }
+        return BoardReferences(visible.map { it.reference }, hasHidden = hidden.isNotEmpty())
     }
 
-    /** A dashboard found to reference the view, and the space it is of; null for one of none. */
-    private class Found(val reference: BoardReference, val spaceId: String?)
+    /** A dashboard found to reference the view, and whether the caller may know which. */
+    private class Found(val reference: BoardReference, val visible: Boolean)
 
     /**
      * The dashboards of [ownerId] in [tenantId] and [appId] that reference [viewId], of whatever space, read a page at
-     * a time; none is the view itself, whose own reference never holds it shared.
+     * a time, the ones of a space the caller [reads] visible; none is the view itself, whose own reference never holds
+     * it shared.
      */
     private suspend fun RowQueries<ObjectNode>.boards(
         tenantId: String,
         ownerId: String,
         appId: String,
         viewId: String,
+        reads: (spaceId: String?) -> Boolean,
     ): List<Found> {
         val references = mutableListOf<Found>()
         var cursor: String? = null
@@ -94,22 +94,12 @@ class QueriedBoardReferences(private val queries: () -> NodeQueryApi) : SharedBo
                 },
             )
             page.list.filter { it.idOf() != viewId && viewId in ViewConfigs.referencedViews(it.configOf()) }
-                .mapTo(references) { Found(BoardReference(it.idOf(), it["state"]["title"].asString()), it.spaceOf()) }
+                .mapTo(references) {
+                    Found(BoardReference(it.idOf(), it["state"]["title"].asString()), reads(it.spaceOf()))
+                }
             cursor = page.nextCursor
         } while (cursor != null)
         return references
-    }
-
-    /** The views' snapshots as stored (their configs are free-form), or null when no backend serves them. */
-    private fun views(): RowQueries<ObjectNode>? = try {
-        queries().trusted().snapshots(VIEW).dynamic<ObjectNode>()
-    } catch (_: QueryNotServedException) {
-        null
-    }
-
-    private fun none(): BoardReferences {
-        logger.warn { "No snapshot query serves $VIEW: a claim checks no shared or system dashboard." }
-        return BoardReferences()
     }
 
     private fun ObjectNode.idOf(): String = this[AGGREGATE_ID].asString()
@@ -129,7 +119,5 @@ class QueriedBoardReferences(private val queries: () -> NodeQueryApi) : SharedBo
         private const val SPACE_ID = "spaceId"
         private const val TITLE = "state.title"
         private const val PANELS = "state.config"
-        private val VIEW = ViewStoreContract.View.TYPE
-        private val logger = KotlinLogging.logger {}
     }
 }

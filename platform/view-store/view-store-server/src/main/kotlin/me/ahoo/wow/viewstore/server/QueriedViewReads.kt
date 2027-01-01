@@ -16,15 +16,11 @@ package me.ahoo.wow.viewstore.server
 import kotlinx.coroutines.flow.toList
 import me.ahoo.wow.api.query.dsl.listQuery
 import me.ahoo.wow.api.read.NodeQueryApi
-import me.ahoo.wow.api.read.RowQueries
-import me.ahoo.wow.api.read.dynamic
-import me.ahoo.wow.query.read.QueryNotServedException
 import me.ahoo.wow.spi.json.WowJson
 import me.ahoo.wow.viewstore.api.SystemView
 import me.ahoo.wow.viewstore.api.ViewAudience
 import me.ahoo.wow.viewstore.api.ViewEntry
 import me.ahoo.wow.viewstore.api.ViewKind
-import me.ahoo.wow.viewstore.api.ViewStoreContract
 import me.ahoo.wow.viewstore.domain.view.ViewReads
 import me.ahoo.wow.viewstore.server.system.StoredSystemViews
 import tools.jackson.databind.node.ObjectNode
@@ -33,12 +29,15 @@ import tools.jackson.databind.node.ObjectNode
  * The view reads of the view store's routes: the system views from [systemViews], the saved views from the view
  * snapshots. The snapshots are read as trusted code, the view store's own, which no access policy restricts, so each
  * read keeps to its application and space here as the views' access policy does for a caller's query
- * ([ViewStoreConfiguration]). A node whose backend serves no snapshot query reads no saved view.
+ * ([ViewStoreConfiguration]). A read that cannot tell whether a view is there fails as a store that is unavailable
+ * ([ViewSnapshots]).
  */
 class QueriedViewReads(
     private val systemViews: StoredSystemViews,
-    private val queries: () -> NodeQueryApi?,
+    queries: () -> NodeQueryApi?,
 ) : ViewReads {
+    private val snapshots = ViewSnapshots(queries)
+
     override suspend fun systemViews(tenantId: String, appId: String, definitionId: String?): List<SystemView> =
         systemViews.systemViews(tenantId, appId, definitionId)
 
@@ -52,7 +51,6 @@ class QueriedViewReads(
         owners: Set<String>,
         spaceId: String?,
     ): List<ViewEntry> {
-        val views = views() ?: return emptyList()
         val query = listQuery {
             filter {
                 tenantId(tenantId)
@@ -65,14 +63,11 @@ class QueriedViewReads(
             }
             limit(owners.size)
         }
-        return views.list(query).toList().map { it.toEntry() }
-    }
-
-    /** The views' snapshots as stored, or null when there are no queries or no backend serves them. */
-    private fun views(): RowQueries<ObjectNode>? = try {
-        queries()?.trusted()?.snapshots(VIEW)?.dynamic<ObjectNode>()
-    } catch (_: QueryNotServedException) {
-        null
+        // A system view opens though the snapshots are behind. For any other id, a view the caller may not see and one
+        // that is not there are refused alike.
+        return snapshots.found(allowEmpty = { systemViews.systemView(tenantId, appId, id) != null }) {
+            list(query).toList().map { it.toEntry() }
+        }
     }
 
     @Suppress("UNCHECKED_CAST")
@@ -89,10 +84,6 @@ class QueriedViewReads(
             config = WowJson.mapper.convertValue(state["config"], Map::class.java) as Map<String, Any?>,
             version = version,
         )
-    }
-
-    private companion object {
-        val VIEW = ViewStoreContract.View.TYPE
     }
 }
 
