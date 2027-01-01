@@ -42,7 +42,7 @@ import { Skeleton } from '../components/skeleton.js';
 import { Tooltip, TooltipTrigger } from '../components/tooltip.js';
 import { TooltipContent } from '../kit/popups.js';
 import { Truncated } from '../kit/Truncated.js';
-import { useViewListStatus } from './viewListStatus.js';
+import { useViewListStatus } from '../kit/viewListStatus.js';
 
 export interface ViewListProps {
   list: ViewListState;
@@ -265,6 +265,18 @@ function ViewListBody({
       {retry && <AlertAction>{retry}</AlertAction>}
     </LineAlert>
   );
+  // A list read from rebuilding, behind, or unverified view-store snapshots
+  // says so beside the list (including when empty during a rebuild).
+  const freshnessNotice = status.freshness && status.freshnessLevel && (
+    <LineAlert
+      tone="warning"
+      frame="bare"
+      data-slot="view-list-freshness"
+      data-freshness={status.freshnessLevel}
+    >
+      <AlertTitle>{status.freshness}</AlertTitle>
+    </LineAlert>
+  );
   // A list the store cut short says so, under it (R2-26): the views past
   // the cut are not gone, only not listed — a link still opens one.
   const cut = status.cut && (
@@ -301,15 +313,18 @@ function ViewListBody({
   if (list.items.length === 0)
     return (
       failed || (
-        // `sidebar-foreground/70` for the reason the group heading gives:
-        // `muted-foreground` clears 4.5:1 on white and measures 4.34:1 on
-        // this column's ground.
-        <p
-          data-slot="view-list-empty"
-          className={cn('fve:text-sidebar-foreground/70 fve:px-1.5', TEXT_UI)}
-        >
-          {messages.label(word('label.view.none'))}
-        </p>
+        <>
+          {freshnessNotice}
+          {/* `sidebar-foreground/70` for the reason the group heading gives:
+              `muted-foreground` clears 4.5:1 on white and measures 4.34:1 on
+              this column's ground. */}
+          <p
+            data-slot="view-list-empty"
+            className={cn('fve:text-sidebar-foreground/70 fve:px-1.5', TEXT_UI)}
+          >
+            {messages.label(word('label.view.none'))}
+          </p>
+        </>
       )
     );
 
@@ -318,6 +333,7 @@ function ViewListBody({
       {/* Beside the views that are still here — the declared ones — so a
           list that is short says it is short rather than looking complete. */}
       {failed}
+      {freshnessNotice}
       {VIEW_AUDIENCES.map(audience => {
         const items = list.items.filter(
           item => audienceOf(item.scope) === audience,

@@ -23,15 +23,19 @@ import type {
   ViewEntry,
   ViewKind as WireViewKind,
   ViewPreferencesState,
+  ViewState,
 } from './generated/view-store/types.js';
-import type {
-  ViewConfig,
-  ViewInstance,
-  ViewInstanceSummary,
-  ViewKind,
-  ViewPreferences,
-  ViewScope,
+import {
+  ViewStoreError,
+  type ViewConfig,
+  type ViewInstance,
+  type ViewInstanceSummary,
+  type ViewKind,
+  type ViewPreferences,
+  type ViewScope,
 } from '@ahoo-wang/wow-view-engine';
+import type { ListAt } from './cursors.js';
+import type { ViewRecord } from './wire.js';
 
 /** One system view entry of `GET /view-store/system-views`. */
 export type SystemView = SystemViewList['views'][number];
@@ -146,4 +150,53 @@ export function preferencesAt(
   version: number,
 ): ViewPreferences {
   return { ...preferencesInput(preferences), revision: revisionOf(version) };
+}
+
+/**
+ * Slices whole system views after `after` so an unpublish between pages hides
+ * none; if that id is gone, starts from the front (`storedSummaries` drops
+ * already-seen ids; #10789).
+ */
+export function sliceSystemViews(
+  system: readonly SystemView[],
+  after: string | null,
+  size: number,
+): { items: ViewInstanceSummary[]; next: ListAt } {
+  const start =
+    after === null ? 0 : system.findIndex(view => view.id === after) + 1;
+  const slice = system.slice(start, start + size);
+  return {
+    items: slice.map(systemSummary),
+    next:
+      start + slice.length < system.length
+        ? { audience: 'system', after: slice[slice.length - 1]!.id }
+        : { audience: 'shared', cursor: null },
+  };
+}
+
+/** A snapshot record as the store reads it. */
+export function recordOf(record: {
+  aggregateId: string;
+  version: number;
+  state: unknown;
+}): ViewRecord {
+  return {
+    id: record.aggregateId,
+    version: record.version,
+    state: record.state as ViewState,
+  };
+}
+
+/** A config as a command body holds it: free-form, the service stores it whole. */
+export function bodyOf(config: ViewConfig): Record<string, unknown> {
+  return config as unknown as Record<string, unknown>;
+}
+
+export function revisionKey(id: string, revision: string): string {
+  return `${id}\u0000${revision}`;
+}
+
+/** Refuses a write to a system view the server or the code declares. */
+export function readOnly(message: string): never {
+  throw new ViewStoreError('FORBIDDEN', message);
 }

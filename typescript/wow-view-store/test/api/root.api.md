@@ -120,7 +120,7 @@ export class WowViewStore implements ViewStore {
     delete(id: string, revision: string, options: WriteOptions): Promise<void>;
     forgetCaller(): void;
     get(id: string, options?: ReadOptions): Promise<ViewInstance>;
-    getPreferences(definitionId: string, options?: SourceOptions): Promise<ViewPreferences>;
+    getPreferences(definitionId: string, options?: ReadOptions): Promise<ViewPreferences>;
     list(definitionId: string, options?: ViewListOptions): Promise<ViewListPage>;
     readonly permissions?: (definitionId: string) => ViewPermissions;
     permissionsFrom(capabilities: ViewStoreCapabilities): ViewPermissions;

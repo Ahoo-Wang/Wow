@@ -478,9 +478,11 @@ describe('DataWorkbench export', () => {
     );
   });
 
-  // The export asks for every lane's records, and no lane's total is theirs.
+  // Before export, a kanban gives no lane's total as the whole; once export
+  // runs across every lane, the outcome reports the actual total from the
+  // export query rather than a lane's total.
   it.each(LANE_TOTALS)(
-    'counts nothing over a kanban, before or after: %s',
+    'counts no lane total before export over a kanban, then reports the actual export total: %s',
     async (_name, documents) => {
       stubObjectUrls();
       render(
@@ -514,7 +516,9 @@ describe('DataWorkbench export', () => {
       await within(dialog).findByText('2 records exported');
       expect(
         dialog.querySelector('[data-slot="export-capped"]')?.textContent,
-      ).toBe('The file holds the first 2 records; more match than that.');
+      ).toBe(
+        `The file holds the first 2 of the ${documents.length} records that match.`,
+      );
     },
   );
 

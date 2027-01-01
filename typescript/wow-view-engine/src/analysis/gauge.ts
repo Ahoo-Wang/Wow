@@ -59,10 +59,14 @@ export function shapeGauge(
       ? value / target
       : undefined;
   const reaches = [value ?? 0, target ?? 0];
-  const min = spec.min ?? roundDown(Math.min(...reaches));
+  let min = spec.min ?? roundDown(Math.min(...reaches));
   let max = spec.max ?? roundUp(Math.max(...reaches));
-  // A scale with no length has nowhere to put a needle.
-  if (!(max > min)) max = min + 1;
+  // A scale with no length has nowhere to put a needle. Preserve an explicit
+  // `max` when `min` is automatic instead of letting auto `min` push past it.
+  if (!(max > min)) {
+    if (spec.max !== undefined && spec.min === undefined) min = max - 1;
+    else max = min + 1;
+  }
   const beyond =
     value === null
       ? undefined

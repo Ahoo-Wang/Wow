@@ -24,6 +24,7 @@ import type {
 import { issue } from '../filter/index.js';
 import { pageAfterShrink, restyleRecord } from '../record/index.js';
 import { executeSummaries, firstPageOf } from './execute.js';
+import { carryPageAskedAt } from './pageAskedAt.js';
 import {
   ExportCancelledError,
   fetchExportRows,
@@ -310,9 +311,12 @@ export class RecordDataViewRuntime
     if (change === null) return null;
     const view = carryPageFreshness(
       data.view,
-      carryKanbanAskedAt(
+      carryPageAskedAt(
         data.view,
-        restyleRecord(this.context.definition, draft, data.view),
+        carryKanbanAskedAt(
+          data.view,
+          restyleRecord(this.context.definition, draft, data.view),
+        ),
       ),
     );
     if (change === 'summaries')
@@ -355,9 +359,12 @@ export class RecordDataViewRuntime
         ...data,
         view: carryPageFreshness(
           data.view,
-          carryKanbanAskedAt(
+          carryPageAskedAt(
             data.view,
-            restyleRecord(definition, applied, data.view),
+            carryKanbanAskedAt(
+              data.view,
+              restyleRecord(definition, applied, data.view),
+            ),
           ),
         ),
       },

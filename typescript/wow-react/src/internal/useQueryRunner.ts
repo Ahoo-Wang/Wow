@@ -18,6 +18,7 @@ import {
   useRef,
   useState,
 } from 'react';
+import { dequal } from 'dequal';
 import { type RequestOptions, WowProblemError } from '@ahoo-wang/wow-client';
 import type { QueryHookOptions, QueryHookReturn } from '../types.js';
 import { failureOf, useContentStable } from './hookHelpers.js';
@@ -159,10 +160,13 @@ export function useQueryRunner<Q, R, O extends RequestOptions = RequestOptions>(
 
   const setQuery = useCallback(
     (query: Q) => {
+      const changed = !dequal(current.current, query);
       current.current = query;
       if (latest.current.autoExecute ?? true) void execute();
+      // A run by hand of what the query was answers it no more.
+      else if (changed && request.current.controller) abort();
     },
-    [execute],
+    [execute, abort],
   );
 
   useEffect(() => {

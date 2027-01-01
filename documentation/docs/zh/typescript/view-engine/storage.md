@@ -194,6 +194,7 @@ export const store = new WowViewStore({ fetcher, permissions });
 - 每次写入都把端口的请求 ID 作为 `Wow-Request-Id`、把 revision 作为 `If-Match` 发送，并等待快照。服务对请求 ID 去重（包括创建），所以重试得到的是第一次尝试的结果。结果未知的写入保留它的请求 ID、一直是未知，直到某次重试的答复来自处理写入之处：网关的拒绝、登录过期、服务准入时的拒绝都不算。
 - 过期的 revision 是 `CONFLICT`，并带上视图现在的样子。
 - 服务答出一个定义的全部系统视图，存储的照存的给出；共享与个人视图分页读取。引擎总共至多读 `maxListedViews` 个（[很长的列表](#long-lists)），超出的视图仍可按 id 读取。
+- **读取新鲜度（`Wow-Freshness`）**：`GET /view-store/system-views`、`GET /view-store/views/{id}` 与快照游标查询均返回 `Wow-Freshness` 响应头。`WowViewStore` 按 `current < unknown < rebuilding < behind` 合并各次请求的最差值，经 `ReadOptions.onFreshness` 在 `list`、`get`、`getPreferences` 中上报（缺少或无法识别响应头时报 `unknown`）。引擎在 `ViewListing.freshness`、`OpenOptions.onFreshness`、`useViewList` 与 `useOpenView` 中透传该状态，并在存储处于 `rebuilding`、`behind` 或 `unknown` 时于视图列表、切换菜单、管理视图弹窗及已打开视图的状态栏展示明确的新鲜度提示。
 
 ### 错误 {#errors}
 

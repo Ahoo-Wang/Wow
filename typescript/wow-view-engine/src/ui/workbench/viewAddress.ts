@@ -25,19 +25,14 @@
  * restores them.
  */
 
-import { useEffect, useLayoutEffect, useRef } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { validateAnalysis } from '../../analysis/index.js';
-import {
-  isPlainObject,
-  isSimpleTree,
-  validateFilter,
-} from '../../filter/index.js';
+import { isSimpleTree, validateFilter } from '../../filter/index.js';
 import {
   sameJson,
   type AnalysisSort,
   type AnalysisViewConfig,
   type DataViewConfig,
-  type FilterTree,
   type Issue,
   type RecordSort,
   type RecordViewConfig,
@@ -55,9 +50,29 @@ import type {
   ViewRouteState,
 } from '../../runtime/routes.js';
 import { useViewRouter } from './ViewEngineProvider.js';
+import {
+  AddressSyncContext,
+  CLEAN_ADDRESS_SYNC,
+  hasOmittedAddressState,
+  isSafeKey,
+  parseAddressViews,
+  readAddressViews,
+  readViewsRecord,
+  routeStateOf,
+  useAddressSyncStatus,
+  VIEWS_PARAM,
+  type AddressSyncStatus,
+  type KeptViews,
+} from './viewAddressState.js';
 
-/** The search parameter holding ephemeral filter and sort state per view. */
-export const VIEWS_PARAM = 'views';
+export {
+  AddressSyncContext,
+  hasOmittedAddressState,
+  readAddressViews,
+  useAddressSyncStatus,
+  VIEWS_PARAM,
+  type AddressSyncStatus,
+};
 
 /**
  * Maximum URL-encoded length of the `views=...` query parameter written to the
@@ -71,53 +86,8 @@ export const MAX_VIEW_STATE_PARAM_LENGTH = 2048;
  */
 export const MAX_VIEW_ADDRESS_SEARCH_LENGTH = 4096;
 
-type KeptViews = Record<string, ViewEphemeralState>;
-
-const FORBIDDEN_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
-
 function hasBlockingError(issues: readonly Issue[]): boolean {
   return issues.some(entry => entry.severity === 'error');
-}
-
-function isSafeKey(key: string): boolean {
-  return key.length > 0 && !FORBIDDEN_KEYS.has(key);
-}
-
-/** Filters an untrusted object into a safe map of view ephemeral states. */
-function readViewsRecord(raw: unknown): KeptViews {
-  if (!isPlainObject(raw)) return {};
-  const out: KeptViews = {};
-  for (const [key, value] of Object.entries(raw)) {
-    if (!isSafeKey(key) || !isPlainObject(value)) continue;
-    const entry: ViewEphemeralState = {};
-    if ('filter' in value && isPlainObject(value.filter))
-      entry.filter = value.filter as unknown as FilterTree;
-    if ('sort' in value && Array.isArray(value.sort))
-      entry.sort = value.sort as readonly (RecordSort | AnalysisSort)[];
-    if (entry.filter !== undefined || entry.sort !== undefined)
-      out[key] = entry;
-  }
-  return out;
-}
-
-/**
- * Reads the `?views=` search parameter defensively. Malformed JSON, wrong
- * shapes or prototype-pollution keys are ignored and yield `{}`.
- */
-export function readAddressViews(search: string): KeptViews {
-  const text = new URLSearchParams(search).get(VIEWS_PARAM);
-  if (text === null || text === '') return {};
-  try {
-    return readViewsRecord(JSON.parse(text));
-  } catch {
-    return {};
-  }
-}
-
-/** Reads `ViewRouteState` defensively off a location's history state. */
-function routeStateOf(location: ViewLocation): ViewRouteState {
-  const { state } = location;
-  return state && typeof state === 'object' ? state : {};
 }
 
 /**
@@ -360,7 +330,7 @@ export function useAddressedViewState({
   held,
   handedOver,
   limits,
-}: AddressedViewStateOptions): void {
+}: AddressedViewStateOptions): AddressSyncStatus {
   const router = useViewRouter();
   const latestRouter = useRef(router);
   useLayoutEffect(() => {
@@ -372,6 +342,7 @@ export function useAddressedViewState({
     search: string;
   } | null>(null);
   const pendingWrite = useRef<PendingWrite | null>(null);
+  const [status, setStatus] = useState<AddressSyncStatus>(CLEAN_ADDRESS_SYNC);
 
   const dataRuntime =
     runtime && runtime.kind !== 'dashboard'
@@ -400,8 +371,22 @@ export function useAddressedViewState({
       !appliedConfig ||
       !viewKey ||
       held
-    )
+    ) {
+      setStatus(current =>
+        current.omittedFromAddress || current.droppedAddressInput
+          ? CLEAN_ADDRESS_SYNC
+          : current,
+      );
       return;
+    }
+
+    const updateStatus = (next: AddressSyncStatus) =>
+      setStatus(current =>
+        current.omittedFromAddress === next.omittedFromAddress &&
+        current.droppedAddressInput === next.droppedAddressInput
+          ? current
+          : next,
+      );
 
     const location = activeRouter.location;
     const isSameRuntime = hydrated.current?.runtime === dataRuntime;
@@ -432,53 +417,20 @@ export function useAddressedViewState({
       pendingWrite.current = null;
       // On initial open of a view handed over from a dashboard, let the
       // hand-over filter win rather than overwriting it with an older URL.
-      if (!isSameRuntime && handedOver) return;
-
-      const heldEntry = readHeldViewState(location, viewKey);
-      const validPatch = resolveViewEphemeralPatch(
-        heldEntry,
-        dataRuntime,
-        savedConfig,
-      );
-
-      if (validPatch) {
-        const nextFilter =
-          'filter' in validPatch && validPatch.filter !== undefined
-            ? validPatch.filter
-            : savedConfig.filter;
-        const nextFilterMode =
-          'filterMode' in validPatch && validPatch.filterMode !== undefined
-            ? validPatch.filterMode
-            : savedConfig.filterMode;
-        const nextSort =
-          'sort' in validPatch && validPatch.sort !== undefined
-            ? validPatch.sort
-            : savedConfig.sort;
-        const needsUpdate =
-          !sameJson(appliedConfig.filter, nextFilter) ||
-          !sameJson(appliedConfig.sort, nextSort);
-        if (needsUpdate)
-          restoreInForce(dataRuntime, {
-            filter: nextFilter,
-            filterMode: nextFilterMode,
-            sort: nextSort,
-          } as Partial<DataViewConfig>);
+      if (!isSameRuntime && handedOver) {
+        updateStatus(CLEAN_ADDRESS_SYNC);
         return;
       }
-
-      // External navigation (e.g. Browser Back) cleared the URL state for this
-      // same runtime: reset filter and sort back to the saved baseline.
-      if (
-        isExternalSearchChange &&
-        (!sameJson(appliedConfig.filter, savedConfig.filter) ||
-          !sameJson(appliedConfig.sort, savedConfig.sort))
-      ) {
-        restoreInForce(dataRuntime, {
-          filter: savedConfig.filter,
-          filterMode: savedConfig.filterMode,
-          sort: savedConfig.sort,
-        } as Partial<DataViewConfig>);
-      }
+      updateStatus(
+        hydrateFromAddress({
+          location,
+          viewKey,
+          runtime: dataRuntime,
+          savedConfig,
+          appliedConfig,
+          isExternalSearchChange,
+        }),
+      );
       return;
     }
 
@@ -491,8 +443,10 @@ export function useAddressedViewState({
       ...(maxParamLength === undefined ? {} : { maxParamLength }),
       ...(maxSearchLength === undefined ? {} : { maxSearchLength }),
     });
+    const omittedFromAddress = diff !== null && !written.inSearch;
 
     if (activePending !== null) {
+      updateStatus({ omittedFromAddress, droppedAddressInput: false });
       if (
         written.search === activePending.targetSearch &&
         sameJson(
@@ -515,8 +469,16 @@ export function useAddressedViewState({
       currentState.views ?? null,
       written.state.views ?? null,
     );
-    if (!pathChanged && !viewsStateChanged) return;
+    if (!pathChanged && !viewsStateChanged) {
+      setStatus(current =>
+        current.omittedFromAddress === omittedFromAddress
+          ? current
+          : { ...current, omittedFromAddress },
+      );
+      return;
+    }
 
+    updateStatus({ omittedFromAddress, droppedAddressInput: false });
     pendingWrite.current = {
       targetSearch: written.search,
       targetStateViews: written.state.views,
@@ -537,6 +499,72 @@ export function useAddressedViewState({
     maxParamLength,
     maxSearchLength,
   ]);
+
+  return status;
+}
+
+function hydrateFromAddress({
+  location,
+  viewKey,
+  runtime,
+  savedConfig,
+  appliedConfig,
+  isExternalSearchChange,
+}: {
+  location: ViewLocation;
+  viewKey: string;
+  runtime: ViewRuntime<DataViewConfig>;
+  savedConfig: DataViewConfig;
+  appliedConfig: DataViewConfig;
+  isExternalSearchChange: boolean;
+}): AddressSyncStatus {
+  const parsedSearch = parseAddressViews(location.search);
+  const heldEntry = readHeldViewState(location, viewKey);
+  const validPatch = resolveViewEphemeralPatch(heldEntry, runtime, savedConfig);
+  const droppedAddressInput =
+    parsedSearch.malformed ||
+    (heldEntry !== null &&
+      ((heldEntry.filter !== undefined &&
+        !(validPatch && 'filter' in validPatch)) ||
+        (heldEntry.sort !== undefined &&
+          !(validPatch && 'sort' in validPatch))));
+  if (validPatch) {
+    const nextFilter =
+      'filter' in validPatch && validPatch.filter !== undefined
+        ? validPatch.filter
+        : savedConfig.filter;
+    const nextFilterMode =
+      'filterMode' in validPatch && validPatch.filterMode !== undefined
+        ? validPatch.filterMode
+        : savedConfig.filterMode;
+    const nextSort =
+      'sort' in validPatch && validPatch.sort !== undefined
+        ? validPatch.sort
+        : savedConfig.sort;
+    if (
+      !sameJson(appliedConfig.filter, nextFilter) ||
+      !sameJson(appliedConfig.sort, nextSort)
+    )
+      restoreInForce(runtime, {
+        filter: nextFilter,
+        filterMode: nextFilterMode,
+        sort: nextSort,
+      } as Partial<DataViewConfig>);
+  } else if (
+    isExternalSearchChange &&
+    (!sameJson(appliedConfig.filter, savedConfig.filter) ||
+      !sameJson(appliedConfig.sort, savedConfig.sort))
+  ) {
+    restoreInForce(runtime, {
+      filter: savedConfig.filter,
+      filterMode: savedConfig.filterMode,
+      sort: savedConfig.sort,
+    } as Partial<DataViewConfig>);
+  }
+  return {
+    omittedFromAddress: hasOmittedAddressState(location, viewKey),
+    droppedAddressInput,
+  };
 }
 
 /**

@@ -33,7 +33,7 @@ function tableController(
 ): RecordTableController {
   return recordTableController({
     cardSpec: { title: '', fields: [] },
-    paging: pagedPaging({ index: 1, size: 20, total: 2 }),
+    paging: pagedPaging({ index: 1, size: 20, total: 2, exact: true }),
     hasNext: false,
     ...overrides,
   });

@@ -118,18 +118,19 @@ export function pagedPaging(facts: {
 }): PagedPaging {
   const { index, size, maxWindow } = facts;
   const total = facts.total ?? undefined;
-  const exact = facts.exact ?? true;
+  const exact = facts.exact;
   const last = lastPageInWindow(size, maxWindow);
-  // A lower bound counts no pages: the last one is past it, somewhere.
-  if (total === undefined || !exact || !(size > 0))
+  // Only a confirmed exact total counts pages: a lower bound or unknown
+  // exactness may have rows past `total`.
+  if (total === undefined || exact !== true || !(size > 0))
     return {
       mode: 'paged',
       index,
       size,
       ...(total === undefined ? {} : { total }),
-      ...(total !== undefined && !exact ? { exact: false } : {}),
-      // Without a total nothing rules the next page out — except the window,
-      // which is a bound on the request and not on the result.
+      ...(total !== undefined && exact === false ? { exact: false } : {}),
+      // Without an exact total nothing rules the next page out — except the
+      // window, which is a bound on the request and not on the result.
       hasNext: last === undefined || index < last,
     };
 
@@ -141,6 +142,7 @@ export function pagedPaging(facts: {
     index,
     size,
     total,
+    exact: true,
     pages,
     hasNext: index < pages,
     ...(reach < total ? { reachable: reach } : {}),

@@ -201,21 +201,26 @@ export async function listEngineViews(
 ): Promise<ViewListing> {
   const definition = internals.registry.require(definitionId);
   const declared = systemInstances(definition).map(toListedSummary);
-  return internals.summaries.listing(definitionId, declared, () =>
-    storedSummaries(
-      internals.store,
-      definitionId,
-      id =>
-        internals.resources.report(
-          issue('view.list.reserved-id', [], { id }),
-          definitionId,
-        ),
-      {
-        limit: internals.limits.maxListedViews,
-        ...(options.signal === undefined ? {} : { signal: options.signal }),
-      },
-    ),
+  const listing = await internals.summaries.listing(
+    definitionId,
+    declared,
+    () =>
+      storedSummaries(
+        internals.store,
+        definitionId,
+        id =>
+          internals.resources.report(
+            issue('view.list.reserved-id', [], { id }),
+            definitionId,
+          ),
+        {
+          limit: internals.limits.maxListedViews,
+          ...(options.signal === undefined ? {} : { signal: options.signal }),
+        },
+      ),
   );
+  if (listing.freshness !== undefined) options.onFreshness?.(listing.freshness);
+  return listing;
 }
 
 /** First save creates, later saves overwrite; both require a clean draft. */

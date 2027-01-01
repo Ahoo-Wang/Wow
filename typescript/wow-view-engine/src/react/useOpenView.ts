@@ -19,7 +19,7 @@ import {
   useState,
   useSyncExternalStore,
 } from 'react';
-import type { FilterTree, Issue } from '../model/index.js';
+import type { FilterTree, Issue, ReadFreshness } from '../model/index.js';
 import type {
   AnyViewRuntime,
   OpenOptions,
@@ -74,6 +74,12 @@ export interface OpenViewState {
    */
   scopeFilterIssues: Issue[];
   /**
+   * Freshness reported by the view store when opening this view (`current`,
+   * `rebuilding`, `behind`, or `unknown`). Absent when not reported or while
+   * no view is open.
+   */
+  freshness?: ReadFreshness;
+  /**
    * Opens the same id again: the way back from a failure that may pass — the
    * store unreachable, or answering with an error of its own
    * (`retryableOpen`). Loading again until the new answer lands.
@@ -112,6 +118,8 @@ interface OpenedView {
   instanceId: string | null;
   runtime: AnyViewRuntime | null;
   error: Issue | null;
+  /** Store freshness reported when opening this view. */
+  freshness?: ReadFreshness;
   /** The opening it answered (`Reopen.attempt`). */
   attempt: number;
 }
@@ -201,11 +209,15 @@ export function useOpenView(
     const opening = new AbortController();
 
     const opensOn = latestOpening.current?.(instanceId);
+    let reportedFreshness: ReadFreshness | undefined;
     void engine
       .open(instanceId, {
         ...opensOn,
         scopeFilter: latestScope.current,
         signal: opening.signal,
+        onFreshness: reported => {
+          reportedFreshness = reported;
+        },
       })
       .then(
         result => {
@@ -219,6 +231,9 @@ export function useOpenView(
             instanceId,
             runtime: result,
             error: null,
+            ...(reportedFreshness === undefined
+              ? {}
+              : { freshness: reportedFreshness }),
             attempt: reopen.attempt,
           });
         },
@@ -308,6 +323,9 @@ export function useOpenView(
             status: answeredStatus(instanceId, opened.error),
             error: opened.error,
             scopeFilterIssues,
+            ...(opened.freshness === undefined
+              ? {}
+              : { freshness: opened.freshness }),
             retry,
           }
         : {
@@ -321,6 +339,7 @@ export function useOpenView(
       answered,
       opened.runtime,
       opened.error,
+      opened.freshness,
       instanceId,
       scopeFilterIssues,
       retry,

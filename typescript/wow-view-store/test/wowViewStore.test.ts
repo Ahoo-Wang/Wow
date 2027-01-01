@@ -355,6 +355,92 @@ describe('the V10 WowViewStore', () => {
       },
     );
 
+    it.each(['current', 'rebuilding', 'behind', 'unknown'] as const)(
+      'propagates Wow-Freshness (%s) on list and get',
+      async freshness => {
+        const fake = installFake();
+        const store = storeOf();
+        const ours = await store.create(
+          { definitionId: 'orders', title: 'Ours', scope: 'shared', config },
+          write(),
+        );
+        vi.stubGlobal(
+          'fetch',
+          vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+            const response = await fake.fetch(input, init);
+            const headers = new Headers(response.headers);
+            headers.set(WowHeaders.FRESHNESS, freshness);
+            return new Response(await response.text(), {
+              status: response.status,
+              headers,
+            });
+          }),
+        );
+
+        const listSeen: string[] = [];
+        await store.list('orders', {
+          onFreshness: reported => listSeen.push(reported),
+        });
+        expect(listSeen).toEqual([freshness]);
+
+        const getSeen: string[] = [];
+        await store.get(ours.id, {
+          onFreshness: reported => getSeen.push(reported),
+        });
+        expect(getSeen).toEqual([freshness]);
+      },
+    );
+
+    it('merges worst freshness across list reads (behind > rebuilding > unknown > current) and defaults absent header to unknown', async () => {
+      const fake = installFake();
+      const store = storeOf();
+      await store.create(
+        { definitionId: 'orders', title: 'Ours', scope: 'shared', config },
+        write(),
+      );
+      await personal(store);
+
+      const perPath: Record<string, string | null> = {
+        '/view-store/system-views': 'rebuilding',
+        shared: 'behind',
+        personal: 'current',
+      };
+      vi.stubGlobal(
+        'fetch',
+        vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+          const response = await fake.fetch(input, init);
+          const { pathname } = new URL(String(input));
+          const reqHeaders = new Headers(init?.headers);
+          const key =
+            pathname === '/view-store/system-views'
+              ? pathname
+              : reqHeaders.get(WowHeaders.SCOPE)
+                ? 'shared'
+                : 'personal';
+          const headers = new Headers(response.headers);
+          const value = perPath[key];
+          if (value === null) headers.delete(WowHeaders.FRESHNESS);
+          else headers.set(WowHeaders.FRESHNESS, value);
+          return new Response(await response.text(), {
+            status: response.status,
+            headers,
+          });
+        }),
+      );
+
+      const merged: string[] = [];
+      await store.list('orders', { onFreshness: f => merged.push(f) });
+      expect(merged).toEqual(['behind']);
+
+      // Absent header on all routes surfaces as unknown.
+      perPath['/view-store/system-views'] = null;
+      perPath.shared = null;
+      perPath.personal = null;
+      const absent: string[] = [];
+      await store.list('orders', { onFreshness: f => absent.push(f) });
+      expect(absent).toEqual(['unknown']);
+    });
+
     it('refuses a malformed cursor as INVALID, before asking the service', async () => {
       const fake = installFake();
       const store = storeOf();

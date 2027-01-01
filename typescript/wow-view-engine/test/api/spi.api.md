@@ -2458,6 +2458,7 @@ unit?: EpochTimeUnit): DateInstant | undefined;
 
 // @public
 interface ReadOptions {
+    readonly onFreshness?: (freshness: ReadFreshness) => void;
     // (undocumented)
     readonly signal?: AbortSignal;
 }

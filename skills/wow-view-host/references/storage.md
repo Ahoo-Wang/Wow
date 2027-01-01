@@ -97,6 +97,7 @@ export const store = new WowViewStore({ fetcher, permissions });
 - Every request needs an application, the app of the scope CoSec decided it in (the one the token is issued for, its `aud`, or the one the gateway's route names; CoSec 8 reads no `CoSec-App-Id`): without one the service answers `view-store.app-required`. Views, preferences and wordings of one application are not another's.
 - The engine already handles what the store reports: `CONFLICT` (reload, overwrite or save as), `UNAVAILABLE` (retry with the same request id), a refused claim while a shared board shows the view, `FORBIDDEN` on a read-only view. Do not wrap them.
 - A page's total is the service's default `BOUNDED` count; the store lists every view, a page at a time, and the engine reads up to `maxListedViews` (1000) of a definition.
+- `WowViewStore` propagates `Wow-Freshness` from `GET /view-store/system-views`, `GET /view-store/views/{id}`, and snapshot reads via `ReadOptions.onFreshness` (`current < unknown < rebuilding < behind`; missing headers report `unknown`), and the engine surfaces warning notices on view lists and opened views whenever freshness is `rebuilding`, `behind`, or `unknown`.
 
 ## System views: three sources, one of them editable
 

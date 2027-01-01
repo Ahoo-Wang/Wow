@@ -26,6 +26,19 @@ export const viewMessages = {
   // The engine reads at most so many (`RuntimeLimits.maxListedViews`).
   'label.view.list-cut':
     'Only the first {limit} views are listed; a link to another still opens it.',
+  // Freshness of saved/system views reported by the view store (`Wow-Freshness`).
+  'label.view.list-freshness.behind':
+    'Saved views are behind recent changes and may not show the latest list.',
+  'label.view.list-freshness.rebuilding':
+    'Saved views are rebuilding; some views may be missing or out of date until it finishes.',
+  'label.view.list-freshness.unknown':
+    'Freshness of saved views could not be confirmed; the list may not be up to date.',
+  'label.view.open-freshness.behind':
+    'This saved view was loaded from data behind recent changes and may not reflect the latest edits.',
+  'label.view.open-freshness.rebuilding':
+    'Saved views are rebuilding; this view definition may be out of date until it finishes.',
+  'label.view.open-freshness.unknown':
+    'Freshness of this saved view could not be confirmed; it may not reflect the latest edits.',
   'label.view.none-hint': 'Make one to start looking at the data.',
   // The command and the name it opens under: one is a verb on a button, the
   // other a title in a heading, and the two catalogues word them apart. The

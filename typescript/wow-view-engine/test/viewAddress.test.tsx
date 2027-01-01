@@ -33,7 +33,7 @@ import {
   RouterProvider,
   type InitialEntry,
 } from 'react-router';
-import { afterEach, describe, expect, expectTypeOf, it } from 'vitest';
+import { afterEach, describe, expect, expectTypeOf, it, vi } from 'vitest';
 import {
   isRecordRuntime,
   MemoryViewStore,
@@ -1140,6 +1140,177 @@ describe('DataWorkbench URL state sync (UI-19 / #9286)', () => {
       expect(rt.getSnapshot().applied.sort).toEqual(ORDERS_VIEW_1.config.sort);
     });
 
+    engine.dispose();
+  });
+
+  it('refuses misleading copy and surfaces a warning when oversized filters are omitted from the URL', async () => {
+    const { engine, liveRecord } = createEngine();
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: { writeText },
+    });
+
+    const { router } = renderRouted(engine, '/orders', {
+      viewsInAddress: true,
+    });
+    await waitFor(() => expect(screen.getAllByRole('row')).toHaveLength(4));
+
+    const hugeFilter: FilterTree = {
+      op: 'and',
+      children: [
+        {
+          field: 'status',
+          operator: FilterOperators.IN,
+          value: Array.from(
+            { length: 220 },
+            (_, i) => `STATUS_${String(i).padStart(4, '0')}`,
+          ),
+        },
+      ],
+    };
+    act(() => {
+      const rt = liveRecord('orders');
+      rt.edit({ filter: hugeFilter });
+      rt.apply();
+    });
+
+    await waitFor(() => {
+      expect(
+        new URLSearchParams(router.state.location.search).get(VIEWS_PARAM),
+      ).toBeNull();
+      expect(
+        document.querySelector('[data-slot="address-filter-omitted"]'),
+      ).not.toBeNull();
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: 'More view actions' }));
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Copy link' }));
+
+    // Must not silently copy an unfiltered URL or report "Link copied".
+    expect(writeText).not.toHaveBeenCalled();
+    expect(screen.queryByText('Link copied')).toBeNull();
+    await waitFor(() => {
+      const status = document.querySelector('[data-slot="more-said"]');
+      expect(status?.textContent).toMatch(/Link not copied/i);
+    });
+
+    engine.dispose();
+  });
+
+  it('copies the active filter URL and reproduces identical rows when opened in a fresh tab', async () => {
+    const { engine, liveRecord } = createEngine();
+    const copied: string[] = [];
+    const originalHref = window.location.href;
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: {
+        writeText: vi.fn((text: string) => {
+          copied.push(text);
+          return Promise.resolve();
+        }),
+      },
+    });
+
+    try {
+      function BrowserSyncedHost() {
+        const [location, setLocation] = useState<ViewLocation>({
+          pathname: '/orders',
+          search: '',
+          state: undefined,
+        });
+        const router: ViewRouter = {
+          location,
+          go(path, options) {
+            window.history.replaceState(options?.state ?? null, '', path);
+            const q = path.indexOf('?');
+            setLocation({
+              pathname: q < 0 ? path : path.slice(0, q),
+              search: q < 0 ? '' : path.slice(q),
+              state: options?.state,
+            });
+          },
+        };
+        return (
+          <ViewHost
+            engine={engine}
+            router={router}
+            colorMode="host"
+            viewsInAddress
+          >
+            <DataWorkbench definitionId="orders" />
+          </ViewHost>
+        );
+      }
+
+      render(<BrowserSyncedHost />);
+      await waitFor(() => expect(screen.getAllByRole('row')).toHaveLength(4));
+
+      const paidFilter: FilterTree = {
+        op: 'and',
+        children: [
+          { field: 'status', operator: FilterOperators.IN, value: ['PAID'] },
+        ],
+      };
+      act(() => {
+        const rt = liveRecord('orders');
+        rt.edit({ filter: paidFilter });
+        rt.apply();
+      });
+      await waitFor(() => {
+        expect(
+          readAddressViews(window.location.search)['orders-1']?.filter,
+        ).toEqual(paidFilter);
+        expect(screen.getAllByRole('row')).toHaveLength(3);
+      });
+
+      fireEvent.click(
+        screen.getByRole('button', { name: 'More view actions' }),
+      );
+      fireEvent.click(
+        await screen.findByRole('menuitem', { name: 'Copy link' }),
+      );
+
+      await waitFor(() => expect(screen.getByText('Link copied')).toBeTruthy());
+      expect(copied).toHaveLength(1);
+      const parsed = new URL(copied[0]!);
+      expect(readAddressViews(parsed.search)['orders-1']?.filter).toEqual(
+        paidFilter,
+      );
+
+      // Open the exact copied URL in a fresh tab (new router, no history state, new engine).
+      cleanup();
+      engine.dispose();
+
+      const fresh = createEngine();
+      renderRouted(
+        fresh.engine,
+        { pathname: parsed.pathname, search: parsed.search },
+        { viewsInAddress: true },
+      );
+      await waitFor(() => {
+        const rows = screen.getAllByRole('row');
+        expect(rows).toHaveLength(3);
+        expect(rows[1]!.textContent).toContain('200');
+        expect(rows[2]!.textContent).toContain('300');
+      });
+      fresh.engine.dispose();
+    } finally {
+      window.history.replaceState(null, '', originalHref);
+    }
+  });
+
+  it('surfaces a warning when a shared URL carries unusable or malformed `?views=` filters', async () => {
+    const { engine } = createEngine();
+    renderRouted(engine, '/orders?views=%7Bbroken-json', {
+      viewsInAddress: true,
+    });
+    await waitFor(() => {
+      expect(screen.getAllByRole('row')).toHaveLength(4);
+      expect(
+        document.querySelector('[data-slot="address-filter-ignored"]'),
+      ).not.toBeNull();
+    });
     engine.dispose();
   });
 });

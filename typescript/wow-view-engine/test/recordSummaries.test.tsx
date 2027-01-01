@@ -66,7 +66,7 @@ import {
 afterEach(cleanup);
 
 /** Forty-two records at twenty a page: the page is a part of the result. */
-const MANY_PAGES = pagedPaging({ index: 1, size: 20, total: 42 });
+const MANY_PAGES = pagedPaging({ index: 1, size: 20, total: 42, exact: true });
 
 /** The fixture's two rows, from a source that says there are forty-two. */
 const MORE_THAN_A_PAGE: Partial<ViewSource> = {

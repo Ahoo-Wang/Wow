@@ -3596,6 +3596,12 @@ const enCatalogue: {
     'label.view.list': string;
     'label.view.list-failed': string;
     'label.view.list-cut': string;
+    'label.view.list-freshness.behind': string;
+    'label.view.list-freshness.rebuilding': string;
+    'label.view.list-freshness.unknown': string;
+    'label.view.open-freshness.behind': string;
+    'label.view.open-freshness.rebuilding': string;
+    'label.view.open-freshness.unknown': string;
     'label.view.none-hint': string;
     'label.view.new': string;
     'label.view.new-title': string;
@@ -4352,6 +4358,9 @@ const enCatalogue: {
     'label.header.copy-link': string;
     'label.header.link-copied': string;
     'label.header.link-failed': string;
+    'label.header.link-filters-omitted': string;
+    'label.header.address-filters-omitted': string;
+    'label.header.address-filters-ignored': string;
     'label.header.add-to-board': string;
     'label.board-pick.heading': string;
     'label.board-pick.description': string;
@@ -5600,6 +5609,7 @@ interface OpenOptions {
     definitionId?: string;
     filters?: DashboardFilters | null;
     held?: HeldFilters | null;
+    readonly onFreshness?: (freshness: ReadFreshness) => void;
     scopeFilter?: FilterTree | null;
     signal?: AbortSignal;
     tab?: string | null;
@@ -5922,6 +5932,7 @@ type ReadFreshness = 'current' | 'rebuilding' | 'behind' | 'unknown';
 
 // @public
 interface ReadOptions {
+    readonly onFreshness?: (freshness: ReadFreshness) => void;
     // (undocumented)
     readonly signal?: AbortSignal;
 }
@@ -8806,6 +8817,7 @@ interface ViewListing {
     cut?: number;
     // (undocumented)
     failed: Issue | null;
+    freshness?: ReadFreshness;
     // (undocumented)
     items: ViewInstanceSummary[];
 }
@@ -8842,6 +8854,7 @@ interface ViewListState {
     defaultInstanceId: string | null;
     // (undocumented)
     error: Issue | null;
+    freshness?: ReadFreshness;
     items: ViewInstanceSummary[];
     // (undocumented)
     permissions: ViewPermissions;

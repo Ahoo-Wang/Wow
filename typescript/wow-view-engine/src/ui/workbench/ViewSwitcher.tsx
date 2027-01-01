@@ -42,7 +42,7 @@ import { useSay, useViewMessages } from '../kit/MessagesProvider.js';
 import { DropdownMenuContent } from '../kit/popups.js';
 import { NewViewItem, type NewViewCommand } from './NewView.js';
 import { Truncated } from '../kit/Truncated.js';
-import { useViewListStatus } from './viewListStatus.js';
+import { useViewListStatus } from '../kit/viewListStatus.js';
 
 export interface ViewSwitcherProps {
   /** The same list the sidebar draws, already narrowed to the kinds drawn. */
@@ -213,6 +213,26 @@ export function ViewSwitcher({
                 <RefreshCwIcon />
                 {status.reload}
               </DropdownMenuItem>
+            </DropdownMenuGroup>
+            {hasItems && <DropdownMenuSeparator />}
+          </>
+        )}
+
+        {status.freshness && status.freshnessLevel && (
+          <>
+            <DropdownMenuGroup>
+              <DropdownMenuLabel className="fve:p-0 fve:font-normal">
+                <LineAlert
+                  tone="warning"
+                  frame="bare"
+                  role="none"
+                  data-slot="view-list-freshness"
+                  data-freshness={status.freshnessLevel}
+                  className="fve:px-1.5 fve:py-1"
+                >
+                  <AlertTitle>{status.freshness}</AlertTitle>
+                </LineAlert>
+              </DropdownMenuLabel>
             </DropdownMenuGroup>
             {hasItems && <DropdownMenuSeparator />}
           </>

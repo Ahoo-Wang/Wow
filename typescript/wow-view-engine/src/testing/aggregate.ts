@@ -11,7 +11,7 @@
  * limitations under the License.
  */
 
-import { Query, find } from 'mingo';
+import { Query } from 'mingo';
 import {
   AggregationGroupScope,
   AggregationGroupType,
@@ -43,6 +43,7 @@ import {
   exactSortAliases,
   metricOf,
   settleComputed,
+  type ExpandedUnit,
 } from './metrics.js';
 import { withinLimit } from './refusal.js';
 import {
@@ -82,8 +83,7 @@ export function summarise(
   matched: readonly RecordData[],
   query: AggregationQuery,
 ): RecordData[] {
-  const rootOf = new Map<RecordData, RecordData>();
-  const units = expand(matched, query, rootOf);
+  const units = expand(matched, query);
   const groupBy = query.groupBy ?? [];
   const dense = denseGroup(groupBy);
   const metrics = query.metrics.filter(
@@ -97,10 +97,10 @@ export function summarise(
   const keyers = groupBy.map(group => {
     const keysOf = keyerOf(group);
     return group.scope === AggregationGroupScope.ROOT
-      ? (unit: RecordData) => keysOf(rootOf.get(unit) ?? unit)
-      : keysOf;
+      ? (entry: ExpandedUnit) => keysOf(entry.root)
+      : (entry: ExpandedUnit) => keysOf(entry.unit);
   });
-  const groups = new Map<string, { keys: unknown[]; units: RecordData[] }>();
+  const groups = new Map<string, { keys: unknown[]; units: ExpandedUnit[] }>();
   if (groupBy.length === 0) groups.set('[]', { keys: [], units: [] });
   const dateIndexes = groupBy.flatMap((group, index) =>
     group.type === AggregationGroupType.DATE_HISTOGRAM ||
@@ -108,21 +108,21 @@ export function summarise(
       ? [index]
       : [],
   );
-  for (const unit of units) {
-    const keyed = keyers.map(keysOf => keysOf(unit));
+  for (const entry of units) {
+    const keyed = keyers.map(keysOf => keysOf(entry));
     // Wow puts no record without a time into a date-histogram or date-part group.
     if (dateIndexes.some(index => keyed[index][0] === null)) continue;
     for (const keys of combinations(keyed)) {
       const id = JSON.stringify(keys);
       let group = groups.get(id);
       if (!group) groups.set(id, (group = { keys, units: [] }));
-      group.units.push(unit);
+      group.units.push(entry);
     }
   }
   let rows = [...groups.values()].map(({ keys, units: members }) =>
-    rowOf(groupBy, keys, metrics, gates, members, rootOf),
+    rowOf(groupBy, keys, metrics, gates, members),
   );
-  if (dense) rows = filled(rows, dense, metrics, rootOf);
+  if (dense) rows = filled(rows, dense, metrics);
   rows = rows.map(row => withDerived(row, query.metrics));
   const exact = exactMetricAliases(query.metrics);
   if (query.having) rows = rows.filter(row => keeps(query.having!, row, exact));
@@ -135,28 +135,36 @@ export function summarise(
 
 /**
  * The innermost elements the aggregation counts: the records, when it names
- * none. `rootOf` learns the record each element was expanded from.
+ * none. Each expanded entry carries its own root record directly rather than
+ * keying a map by element object identity, so two parents sharing a nested
+ * value object stay distinct.
  */
 function expand(
   matched: readonly RecordData[],
   query: AggregationQuery,
-  rootOf: Map<RecordData, RecordData>,
-): RecordData[] {
-  let scope = [...matched];
+): ExpandedUnit[] {
+  let scope: ExpandedUnit[] = matched.map(record => ({
+    unit: record,
+    root: record,
+  }));
   for (const element of query.elements ?? []) {
-    scope = scope.flatMap(record => {
-      const items = valueAt(record, element.path);
-      const root = rootOf.get(record) ?? record;
+    scope = scope.flatMap(({ unit, root }) => {
+      const items = valueAt(unit, element.path);
       return Array.isArray(items)
-        ? items.filter((item): item is RecordData => {
-            const kept =
-              item !== null && typeof item === 'object' && !Array.isArray(item);
-            if (kept) rootOf.set(item as RecordData, root);
-            return kept;
-          })
+        ? items
+            .filter(
+              (item): item is RecordData =>
+                item !== null &&
+                typeof item === 'object' &&
+                !Array.isArray(item),
+            )
+            .map(item => ({ unit: item, root }))
         : [];
     });
-    if (element.filter) scope = find(scope, criteria(element.filter)).all();
+    if (element.filter) {
+      const gate = new Query(criteria(element.filter));
+      scope = scope.filter(({ unit }) => gate.test(unit));
+    }
   }
   return scope;
 }
@@ -280,8 +288,7 @@ function rowOf(
   keys: readonly unknown[],
   metrics: readonly AggregationMetric[],
   gates: readonly (Query | undefined)[],
-  members: readonly RecordData[],
-  rootOf: ReadonlyMap<RecordData, RecordData>,
+  members: readonly ExpandedUnit[],
 ): RecordData {
   const row: RecordData = {};
   groupBy.forEach((group, index) => (row[group.alias] = keys[index]));
@@ -289,8 +296,7 @@ function rowOf(
     const gate = gates[index];
     row[metric.alias] = metricOf(
       metric,
-      gate ? members.filter(unit => gate.test(unit)) : members,
-      rootOf,
+      gate ? members.filter(({ unit }) => gate.test(unit)) : members,
     );
   });
   return row;
@@ -300,12 +306,9 @@ function rowOf(
  * What each metric answers over no record at all: a count of 0, and null
  * for everything that has no value without one.
  */
-function emptyValues(
-  metrics: readonly AggregationMetric[],
-  rootOf: ReadonlyMap<RecordData, RecordData>,
-): RecordData {
+function emptyValues(metrics: readonly AggregationMetric[]): RecordData {
   return Object.fromEntries(
-    metrics.map(metric => [metric.alias, metricOf(metric, [], rootOf)]),
+    metrics.map(metric => [metric.alias, metricOf(metric, [])]),
   );
 }
 
@@ -319,7 +322,6 @@ function filled(
   rows: readonly RecordData[],
   group: DateHistogramAggregationGroup | DatePartAggregationGroup,
   metrics: readonly AggregationMetric[],
-  rootOf: ReadonlyMap<RecordData, RecordData>,
 ): RecordData[] {
   const byKey = new Map<unknown, RecordData>(
     rows.map(row => [row[group.alias], row]),
@@ -333,8 +335,7 @@ function filled(
     );
   } else keys = denseKeys([...byKey.keys()] as number[], group);
   return keys.map(
-    key =>
-      byKey.get(key) ?? { [group.alias]: key, ...emptyValues(metrics, rootOf) },
+    key => byKey.get(key) ?? { [group.alias]: key, ...emptyValues(metrics) },
   );
 }
 

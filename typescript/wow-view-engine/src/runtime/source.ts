@@ -21,14 +21,11 @@ import type {
   PagedList,
 } from '@ahoo-wang/wow-client/dsl';
 import type { FieldOption, Issue, RecordData } from '../model/index.js';
+import type { ReadFreshness } from '../model/freshness.js';
 import type { AnalysisProjection } from '../analysis/index.js';
 import type { RecordProjection, SummaryRow } from '../record/index.js';
 
-/**
- * How fresh a read answer is, in the same wire vocabulary as
- * `@ahoo-wang/wow-client`'s `ReadFreshness`.
- */
-export type ReadFreshness = 'current' | 'rebuilding' | 'behind' | 'unknown';
+export type { ReadFreshness } from '../model/freshness.js';
 
 /**
  * What every read of a source takes: the signal that cancels it, and an

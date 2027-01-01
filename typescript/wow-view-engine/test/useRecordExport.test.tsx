@@ -566,4 +566,86 @@ describe('useRecordExport limits and failures', () => {
     act(() => result.current.run('all', FILE));
     expect(result.current.running).toBeNull();
   });
+
+  it('uses actual export totals when rows grow past the stale table total and respects cap', async () => {
+    const rows = orders(1500);
+    let opened = false;
+    const source = testSource({
+      paged: vi.fn((query: PagedQuery) => {
+        if (!opened) {
+          opened = true;
+          return Promise.resolve({
+            total: 800,
+            exact: true,
+            list: rows.slice(0, 2),
+          });
+        }
+        const { index, size } = query.pagination ?? { index: 1, size: 200 };
+        const start = (index - 1) * size;
+        return Promise.resolve({
+          total: 1500,
+          exact: true,
+          list: rows.slice(start, start + size),
+        });
+      }),
+    });
+    const { result } = await openExport({
+      source,
+      limits: { maxPageSize: 500, maxExportRows: 1000 },
+    });
+    expect(result.current.exporter.extents.all).toBe(800);
+
+    act(() => result.current.exporter.run('all', FILE));
+
+    await waitFor(() => expect(result.current.exporter.outcome).not.toBeNull());
+    expect(result.current.exporter.outcome).toMatchObject({
+      extent: 'all',
+      rows: 1000,
+      capped: true,
+      total: 1500,
+    });
+  });
+
+  it('degrades to unknown outcome total instead of reusing stale table total when export total becomes inexact or missing', async () => {
+    for (const exportPage of [
+      { total: 2, exact: false },
+      { total: null, exact: false },
+    ]) {
+      let opened = false;
+      const source = testSource({
+        paged: vi.fn(() => {
+          if (!opened) {
+            opened = true;
+            return Promise.resolve({
+              total: 800,
+              exact: true,
+              list: orders(2),
+            });
+          }
+          return Promise.resolve({
+            ...exportPage,
+            list: orders(5),
+          });
+        }),
+      });
+      const { result, unmount } = await openExport({
+        source,
+        limits: { maxPageSize: 10, maxExportRows: 1000 },
+      });
+      expect(result.current.exporter.extents.all).toBe(800);
+
+      act(() => result.current.exporter.run('all', FILE));
+
+      await waitFor(() =>
+        expect(result.current.exporter.outcome).not.toBeNull(),
+      );
+      expect(result.current.exporter.outcome).toMatchObject({
+        extent: 'all',
+        rows: 5,
+        capped: false,
+      });
+      expect(result.current.exporter.outcome?.total).toBeUndefined();
+      unmount();
+    }
+  });
 });

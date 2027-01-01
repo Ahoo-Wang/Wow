@@ -26,7 +26,7 @@ import {
 import { TONE_ICON } from '../kit/alerts.js';
 import { useViewMessages } from '../kit/MessagesProvider.js';
 import { useKindWord } from '../kit/kinds.js';
-import { useViewListStatus } from './viewListStatus.js';
+import { useViewListStatus } from '../kit/viewListStatus.js';
 
 /**
  * The work area when the definition has no view of this kind to open.

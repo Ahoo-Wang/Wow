@@ -26,8 +26,20 @@
 import { describe, expect, it } from 'vitest';
 import { act, renderHook, waitFor } from '@testing-library/react';
 import { QueryModelClient } from '@ahoo-wang/wow-client';
-import { filter, listQuery, type ListQuery } from '@ahoo-wang/wow-client/dsl';
-import { useListQuery, useStreamQuery } from '../src';
+import {
+  filter,
+  listQuery,
+  pagedQuery,
+  type CountQuery,
+  type ListQuery,
+  type PagedQuery,
+} from '@ahoo-wang/wow-client/dsl';
+import {
+  useCountQuery,
+  useListQuery,
+  usePagedQuery,
+  useStreamQuery,
+} from '../src';
 import { fakeServer, json, sse, type FakeServer } from './support/fakeServer';
 
 interface Props {
@@ -330,5 +342,105 @@ describe.each(families)('what runs $name again', family => {
       await settle();
       expect(server.requests).toHaveLength(1);
     });
+  });
+});
+
+describe('manual setQuery invalidates in-flight runs when autoExecute is false', () => {
+  it('invalidates an in-flight count query so a late response for query A never succeeds as query B', async () => {
+    let resolveFirst!: (response: Response) => void;
+    const server = fakeServer(
+      () =>
+        new Promise<Response>(resolve => {
+          resolveFirst = resolve;
+        }),
+    );
+    const client = new QueryModelClient<unknown>('/shop/order/snapshot/query', {
+      fetcher: server.fetcher,
+    });
+    const queryA: CountQuery = { filter: filter.eq('state.status', 'PAID') };
+    const queryB: CountQuery = { filter: filter.eq('state.status', 'SHIPPED') };
+    const successes: number[] = [];
+
+    const { result } = renderHook(() =>
+      useCountQuery({
+        initialQuery: queryA,
+        autoExecute: false,
+        execute: (q, options) => client.count(q, options),
+        onSuccess: value => {
+          successes.push(value.count);
+        },
+      }),
+    );
+
+    act(() => {
+      void result.current.execute();
+    });
+    await waitFor(() => expect(server.requests).toHaveLength(1));
+    expect(result.current.status).toBe('loading');
+
+    // Change query manually before query A finishes.
+    act(() => {
+      result.current.setQuery(queryB);
+    });
+    expect(result.current.getQuery()).toEqual(queryB);
+    expect(server.requests[0].signal?.aborted).toBe(true);
+    expect(result.current.status).toBe('idle');
+
+    // Even if query A's response resolves late, it must never land as query B's result.
+    resolveFirst(json({ count: 42, exact: true }));
+    await settle();
+    expect(result.current.status).toBe('idle');
+    expect(result.current.result).toBeUndefined();
+    expect(successes).toEqual([]);
+  });
+
+  it('invalidates an in-flight paged query so a late response for query A never succeeds as query B', async () => {
+    let resolveFirst!: (response: Response) => void;
+    const server = fakeServer(
+      () =>
+        new Promise<Response>(resolve => {
+          resolveFirst = resolve;
+        }),
+    );
+    const client = new QueryModelClient<unknown>('/shop/order/snapshot/query', {
+      fetcher: server.fetcher,
+    });
+    const queryA: PagedQuery = pagedQuery({
+      filter: filter.eq('state.status', 'PAID'),
+    });
+    const queryB: PagedQuery = pagedQuery({
+      filter: filter.eq('state.status', 'SHIPPED'),
+    });
+    const successes: unknown[] = [];
+
+    const { result } = renderHook(() =>
+      usePagedQuery<unknown>({
+        initialQuery: queryA,
+        autoExecute: false,
+        execute: (q, options) => client.paged(q, options),
+        onSuccess: page => {
+          successes.push(page);
+        },
+      }),
+    );
+
+    act(() => {
+      void result.current.execute();
+    });
+    await waitFor(() => expect(server.requests).toHaveLength(1));
+    expect(result.current.status).toBe('loading');
+
+    act(() => {
+      result.current.setQuery(queryB);
+    });
+    expect(result.current.getQuery()).toEqual(queryB);
+    expect(server.requests[0].signal?.aborted).toBe(true);
+    expect(result.current.status).toBe('idle');
+
+    resolveFirst(json({ total: 1, exact: true, list: [PAID_ROW] }));
+    await settle();
+    expect(result.current.status).toBe('idle');
+    expect(result.current.result).toBeUndefined();
+    expect(successes).toEqual([]);
   });
 });

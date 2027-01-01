@@ -130,9 +130,8 @@ describe('testing value traversal, ordering, and exact-number helpers (#10459)',
   it('handles non-string key fields in tieOrder and multi-element sortKeyOf cleanly', () => {
     const first = { aggregateId: 1, tenantId: null, version: 1 };
     const second = { aggregateId: 2, tenantId: null, version: 1 };
-    const rootOf = new Map();
-    expect(tieOrder(first, second, rootOf)).toBeLessThan(0);
-    expect(tieOrder(first, first, rootOf)).toBe(0);
+    expect(tieOrder(first, second)).toBeLessThan(0);
+    expect(tieOrder(first, first)).toBe(0);
 
     expect(sortKeyOf({ tags: [3, 1, 2] }, 'tags', true)).toBe(1);
     expect(sortKeyOf({ tags: [1, 3, 2] }, 'tags', false)).toBe(3);
@@ -277,8 +276,7 @@ describe('memory source filter, metric, expression histogram, and tie-sort branc
       ]),
     );
 
-    const units = [{ a: 1 }];
-    const rootOf = new Map();
+    const units = [{ unit: { a: 1 }, root: { a: 1 } }];
     // Pre-existing memorySource behavior: non-finite numeric expression sums settle to null
     // (diverges from Kotlin's InMemoryAggregation.numeric, which rejects non-finite sums).
     expect(
@@ -294,8 +292,10 @@ describe('memory source filter, metric, expression histogram, and tie-sort branc
             right: { type: AggregationExpressionType.CONSTANT, value: 0 },
           },
         },
-        [{ a: 1e308 }, { a: 1e308 }],
-        rootOf,
+        [
+          { unit: { a: 1e308 }, root: { a: 1e308 } },
+          { unit: { a: 1e308 }, root: { a: 1e308 } },
+        ],
       ),
     ).toBeNull();
 
@@ -306,7 +306,6 @@ describe('memory source filter, metric, expression histogram, and tie-sort branc
           alias: 'badMetric',
         } as unknown as AggregationMetric,
         units,
-        rootOf,
       ),
     ).toThrow('The memory source does not compute badMetric.');
 
@@ -319,7 +318,6 @@ describe('memory source filter, metric, expression histogram, and tie-sort branc
           expression: { type: AggregationExpressionType.FIELD, field: 'a' },
         },
         units,
-        rootOf,
       ),
     ).toThrow('The memory source does not compute unknownFn.');
   });

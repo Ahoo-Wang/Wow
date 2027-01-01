@@ -34,6 +34,7 @@ import { DropdownMenuContent } from '../kit/popups.js';
 import { useViewRouter } from './ViewEngineProvider.js';
 import { AddToDashboardDialog } from './AddToDashboardDialog.js';
 import { useHeaderSwitching } from './stableHeader.js';
+import { hasOmittedAddressState, useAddressSyncStatus } from './viewAddress.js';
 
 /**
  * 「更多视图操作」 beside the save button: what else is done to the open
@@ -66,6 +67,7 @@ export function MoreViewActions({
   const messages = useViewMessages();
   const word = useKindWord();
   const router = useViewRouter();
+  const addressSync = useAddressSyncStatus();
   const switching = useHeaderSwitching();
   const [said, say] = useState<string | null>(null);
   const [placing, setPlacing] = useState(false);
@@ -115,6 +117,13 @@ export function MoreViewActions({
   };
   const copyLink = () => {
     say(null);
+    if (
+      addressSync.omittedFromAddress ||
+      (router !== undefined && hasOmittedAddressState(router.location))
+    ) {
+      say(messages.label('label.header.link-filters-omitted'));
+      return;
+    }
     const written = navigator.clipboard?.writeText(window.location.href);
     void (written ?? Promise.reject(new Error('no clipboard'))).then(
       () => say(messages.label('label.header.link-copied')),

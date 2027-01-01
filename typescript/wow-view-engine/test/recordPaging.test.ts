@@ -34,11 +34,14 @@ const DEFAULT_WINDOW = DEFAULT_RUNTIME_LIMITS.maxPageWindow;
  */
 describe('pagedPaging', () => {
   it('counts every page when the source declares no window', () => {
-    expect(pagedPaging({ index: 1, size: 20, total: 624_100 })).toEqual({
+    expect(
+      pagedPaging({ index: 1, size: 20, total: 624_100, exact: true }),
+    ).toEqual({
       mode: 'paged',
       index: 1,
       size: 20,
       total: 624_100,
+      exact: true,
       pages: 31_205,
       hasNext: true,
     });
@@ -49,6 +52,7 @@ describe('pagedPaging', () => {
       index: 1,
       size: 20,
       total: 624_100,
+      exact: true,
       maxWindow: 10_000,
     });
 
@@ -57,8 +61,13 @@ describe('pagedPaging', () => {
     expect(paging.hasNext).toBe(true);
     // The last reachable page has nowhere further to go.
     expect(
-      pagedPaging({ index: 500, size: 20, total: 624_100, maxWindow: 10_000 })
-        .hasNext,
+      pagedPaging({
+        index: 500,
+        size: 20,
+        total: 624_100,
+        exact: true,
+        maxWindow: 10_000,
+      }).hasNext,
     ).toBe(false);
   });
 
@@ -72,6 +81,7 @@ describe('pagedPaging', () => {
       index: 1,
       size: 30,
       total: 9_995,
+      exact: true,
       maxWindow: 10_000,
     });
 
@@ -84,6 +94,7 @@ describe('pagedPaging', () => {
       index: 1,
       size: 20,
       total: 10_000,
+      exact: true,
       maxWindow: 10_000,
     });
     expect(exact.pages).toBe(500);
@@ -93,6 +104,7 @@ describe('pagedPaging', () => {
       index: 1,
       size: 20,
       total: 4_321,
+      exact: true,
       maxWindow: 10_000,
     });
     expect(inside.pages).toBe(217);
@@ -100,19 +112,21 @@ describe('pagedPaging', () => {
   });
 
   it('counts an exact multiple without a trailing empty page', () => {
-    const paging = pagedPaging({ index: 2, size: 20, total: 40 });
+    const paging = pagedPaging({ index: 2, size: 20, total: 40, exact: true });
 
     expect(paging.pages).toBe(2);
     expect(paging.hasNext).toBe(false);
   });
 
   it('is one page when the total is less than a page', () => {
-    const fewer = pagedPaging({ index: 1, size: 20, total: 7 });
+    const fewer = pagedPaging({ index: 1, size: 20, total: 7, exact: true });
     expect(fewer.pages).toBe(1);
     expect(fewer.hasNext).toBe(false);
 
     // Nothing matched is still one page to stand on, not zero.
-    expect(pagedPaging({ index: 1, size: 20, total: 0 }).pages).toBe(1);
+    expect(
+      pagedPaging({ index: 1, size: 20, total: 0, exact: true }).pages,
+    ).toBe(1);
   });
 
   /**
@@ -168,10 +182,11 @@ describe('pagedPaging', () => {
         maxWindow: 10_000,
       }).hasNext,
     ).toBe(false);
-    // An exact total says nothing of itself: it is the default.
+    // An exact total carries `exact: true` explicitly so callers can tell it
+    // apart from unknown exactness (`undefined`) and lower bounds (`false`).
     expect(
-      pagedPaging({ index: 1, size: 20, total: 40, exact: true }),
-    ).not.toHaveProperty('exact');
+      pagedPaging({ index: 1, size: 20, total: 40, exact: true }).exact,
+    ).toBe(true);
   });
 
   it('reads a null total as none counted', () => {
@@ -179,6 +194,28 @@ describe('pagedPaging', () => {
     expect(none).not.toHaveProperty('total');
     expect(none).not.toHaveProperty('pages');
     expect(none.hasNext).toBe(true);
+  });
+
+  it('preserves unknown exactness honestly instead of defaulting missing exact to true', () => {
+    const unknown = pagedPaging({
+      index: 1,
+      size: 20,
+      total: 1000,
+      maxWindow: 10_000,
+    });
+    expect(unknown).toEqual({
+      mode: 'paged',
+      index: 1,
+      size: 20,
+      total: 1000,
+      hasNext: true,
+    });
+    expect(unknown.exact).toBeUndefined();
+    expect(unknown.pages).toBeUndefined();
+    expect(
+      pagedPaging({ index: 500, size: 20, total: 1000, maxWindow: 10_000 })
+        .hasNext,
+    ).toBe(false);
   });
 });
 
@@ -198,6 +235,7 @@ describe('the pages a window allows', () => {
       index: 1,
       size: 20,
       total: 624_100,
+      exact: true,
       maxWindow: 10_000,
     });
 
@@ -242,6 +280,7 @@ describe('projectRecord paging', () => {
       index: 2,
       size: 2,
       total: 6,
+      exact: true,
       pages: 2,
       hasNext: false,
       reachable: 4,

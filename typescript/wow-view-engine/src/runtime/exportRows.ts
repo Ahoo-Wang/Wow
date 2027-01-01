@@ -239,12 +239,14 @@ export async function fetchExportRows(
       }
       rows.push(row);
     }
-    if (page.total !== undefined) total = page.total;
     if (page.exact === true && page.total !== undefined) {
+      total = page.total;
       if (firstCount === undefined) firstCount = page.total;
       else if (page.total !== firstCount) changed = true;
+    } else {
+      total = undefined;
     }
-    counted = page.exact === true ? page.total : undefined;
+    counted = total;
     options.onProgress?.(Math.min(rows.length, max), total);
     // A page with nothing in it is the end of the result whatever the source
     // said about a next one — and it is what keeps a source that answers

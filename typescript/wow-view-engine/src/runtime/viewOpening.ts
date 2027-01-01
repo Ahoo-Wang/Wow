@@ -21,12 +21,14 @@
 
 import type {
   FilterTree,
+  ReadFreshness,
   ViewConfig,
   ViewDefinition,
   ViewInstance,
 } from '../model/index.js';
 import { parseSystemInstanceId } from '../model/index.js';
 import type { ViewStore } from '../store/ViewStore.js';
+import { mergeFreshness } from './freshness.js';
 import type { SourceCapabilities } from './capabilities.js';
 import { DashboardViewRuntime } from './dashboardRuntime.js';
 import type { DefinitionRegistry } from './definitions.js';
@@ -76,7 +78,16 @@ export class ViewOpening {
     };
     // The store is told of either end, so it stops reading for nobody.
     const wanted = signal ? AbortSignal.any([signal, span]) : span;
-    const read = await waitedBy(this.readInstance(instanceId, wanted), span);
+    let freshness: ReadFreshness | null = null;
+    const onFreshness = options.onFreshness
+      ? (reported: ReadFreshness) => {
+          freshness = mergeFreshness(freshness, reported);
+        }
+      : undefined;
+    const read = await waitedBy(
+      this.readInstance(instanceId, wanted, onFreshness),
+      span,
+    );
     requireWanted();
     this.parts.noteSeen?.(read.definitionId, read.id);
     const instance = this.parts.registry.ofDefinition(
@@ -112,6 +123,7 @@ export class ViewOpening {
         throw error;
       }
     runtime.apply();
+    if (freshness !== null) options.onFreshness?.(freshness);
     return runtime as AnyViewRuntime;
   }
 
@@ -119,17 +131,21 @@ export class ViewOpening {
   async readInstance(
     instanceId: string,
     signal?: AbortSignal,
+    onFreshness?: (freshness: ReadFreshness) => void,
   ): Promise<ViewInstance> {
     const declared = parseSystemInstanceId(instanceId);
-    return declared
-      ? this.parts.registry.systemInstance(
-          declared.definitionId,
-          declared.viewId,
-        )
-      : this.parts.store.get(
-          instanceId,
-          signal === undefined ? {} : { signal },
-        );
+    if (declared) {
+      const instance = this.parts.registry.systemInstance(
+        declared.definitionId,
+        declared.viewId,
+      );
+      onFreshness?.('current');
+      return instance;
+    }
+    return this.parts.store.get(instanceId, {
+      ...(signal === undefined ? {} : { signal }),
+      ...(onFreshness === undefined ? {} : { onFreshness }),
+    });
   }
 
   /** See `ViewEngine.create`. */

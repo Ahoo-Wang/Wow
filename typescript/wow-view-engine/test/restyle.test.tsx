@@ -40,7 +40,11 @@ import {
   testSource,
 } from './fixtures.js';
 import { engineWith } from './fixtures/hooks.js';
-import { AggregationFunction, SortDirection } from '@ahoo-wang/wow-client/dsl';
+import {
+  AggregationFunction,
+  FilterOperator,
+  SortDirection,
+} from '@ahoo-wang/wow-client/dsl';
 
 afterEach(cleanup);
 
@@ -437,6 +441,89 @@ describe('a summary over a field the page did not ask for', () => {
 
     expect(paged).toHaveBeenCalledTimes(1);
     expect(recordData(runtime).summaries).toBeNull();
+    engine.dispose();
+  });
+
+  it('pins relative time filters to the page moment across midnight during executeSummaries', async () => {
+    const env = testEnvironment(new Date('2026-04-01T23:59:59Z'));
+    const paged = vi.fn((_query, options) => {
+      options?.onFreshness?.('current');
+      return Promise.resolve({
+        total: 1,
+        exact: true,
+        list: [{ id: 'o-1', amount: 100 }],
+      });
+    });
+    const aggregate = vi.fn((_query, options) => {
+      options?.onFreshness?.('current');
+      return Promise.resolve({
+        rows: [{ amount__sum: 100 }],
+      });
+    });
+    const definition = ordersDefinition({
+      fields: [
+        ...ordersDefinition().fields,
+        { name: 'createdAt', label: 'Created', kind: 'datetime' },
+      ],
+    });
+    const engine = new ViewEngine({
+      resources: resourcesOf([definition], () =>
+        testSource({ paged, aggregate }),
+      ),
+      store: new MemoryViewStore(),
+      environment: { ...env.environment, timeZone: 'UTC' },
+    });
+    const config = recordConfig({
+      filter: {
+        op: 'and',
+        children: [
+          {
+            field: 'createdAt',
+            operator: FilterOperator.BETWEEN,
+            value: { type: 'preset', preset: 'today' },
+          },
+        ],
+      },
+      table: { columns: [{ field: 'id' }, { field: 'amount' }] },
+    });
+    const runtime = engine.create('orders', {
+      title: 'Today',
+      audience: 'personal',
+      config,
+    });
+    await nextTask();
+
+    expect(paged).toHaveBeenCalledTimes(1);
+    const day1Filter = paged.mock.calls[0][0].filter;
+
+    // Cross midnight into April 2, do a drawn-only edit first, then add summaries.
+    env.advance(6 * 60_000);
+    runtime.edit({
+      table: { columns: [{ field: 'id', width: 140 }, { field: 'amount' }] },
+    });
+    runtime.apply();
+    await nextTask();
+
+    runtime.edit({
+      summaries: [{ field: 'amount', function: AggregationFunction.SUM }],
+    });
+    runtime.apply();
+    await nextTask();
+
+    // Page was retained; executeSummaries must compile against April 1, not April 2.
+    expect(paged).toHaveBeenCalledTimes(1);
+    expect(aggregate).toHaveBeenCalledTimes(1);
+    expect(aggregate.mock.calls[0][0].filter).toEqual(day1Filter);
+
+    // An explicit refresh advances both page and summaries together to April 2.
+    runtime.refresh();
+    await nextTask();
+    expect(paged).toHaveBeenCalledTimes(2);
+    expect(aggregate).toHaveBeenCalledTimes(2);
+    expect(paged.mock.calls[1][0].filter).not.toEqual(day1Filter);
+    expect(aggregate.mock.calls[1][0].filter).toEqual(
+      paged.mock.calls[1][0].filter,
+    );
     engine.dispose();
   });
 });

@@ -43,7 +43,7 @@ import {
   useAddressedHandOver,
   useAddressedInstance,
 } from './workbench/address.js';
-import { useAddressedViewState } from './workbench/viewAddress.js';
+import { AddressSyncProvider } from './workbench/AddressSyncProvider.js';
 import { useEngine } from '../react/engineContext.js';
 import { InReachContext, workbenchReach } from './workbench/engineInReach.js';
 import { useRegisterDatasetLeave } from './workbench/datasetLeave.js';
@@ -498,13 +498,6 @@ function DataWorkbenchSurface({
     record,
     detailBridgeRef,
   });
-  useAddressedViewState({
-    enabled: stateInAddress ?? hostViewsInAddress,
-    runtime,
-    state: workbench.state,
-    held: workbench.held !== null,
-    handedOver: workbench.handedOver,
-  });
 
   // What a boundary in it catches reaches the host's `onError` too (D40).
   const view = (
@@ -566,9 +559,14 @@ function DataWorkbenchSurface({
     </RecordParts>
   );
   return (
-    <FailureSink environment={engine.environment} runtime={runtime}>
-      {view}
-    </FailureSink>
+    <AddressSyncProvider
+      enabled={stateInAddress ?? hostViewsInAddress}
+      workbench={workbench}
+    >
+      <FailureSink environment={engine.environment} runtime={runtime}>
+        {view}
+      </FailureSink>
+    </AddressSyncProvider>
   );
 }
 

@@ -33,6 +33,7 @@ export * from './fieldNumeric.js';
 export * from './fieldSensitivity.js';
 export * from './fieldTemporal.js';
 export * from './filter.js';
+export * from './freshness.js';
 export * from './instance.js';
 export * from './issue.js';
 export * from './json.js';

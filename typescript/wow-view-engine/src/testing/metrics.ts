@@ -50,16 +50,22 @@ import {
  *   when omitted, breaking ties by the record's tie key (ascending for
  *   `FIRST`, descending for `LAST`), keeping the first when that ties too.
  */
+/** One expanded element paired with the root record it came from. */
+export interface ExpandedUnit {
+  readonly unit: RecordData;
+  readonly root: RecordData;
+}
+
 export function metricOf(
   metric: AggregationMetric,
-  members: readonly RecordData[],
-  rootOf: ReadonlyMap<RecordData, RecordData>,
+  members: readonly ExpandedUnit[],
 ): unknown {
   switch (metric.type) {
     case AggregationMetricType.COUNT:
       return members.length;
     case AggregationMetricType.NUMERIC:
     case AggregationMetricType.PERCENTILE: {
+      const units = members.map(entry => entry.unit);
       if (
         metric.type === AggregationMetricType.NUMERIC &&
         metric.expression.type === AggregationExpressionType.FIELD
@@ -69,16 +75,16 @@ export function metricOf(
           metric.function === AggregationFunction.MAX
         )
           return extremeField(
-            members,
+            units,
             metric.expression.field,
             metric.function === AggregationFunction.MAX,
           );
         if (metric.function === AggregationFunction.SUM)
-          return sumField(members, metric.expression.field);
+          return sumField(units, metric.expression.field);
         if (metric.function === AggregationFunction.AVG)
-          return avgField(members, metric.expression.field);
+          return avgField(units, metric.expression.field);
       }
-      const values = members
+      const values = units
         .map(unit => evaluated(metric.expression, unit))
         .filter((value): value is number => value !== null);
       if (values.length === 0) return null;
@@ -89,7 +95,7 @@ export function metricOf(
     case AggregationMetricType.DISTINCT_COUNT: {
       const { expression } = metric;
       const seen = new Set<string>();
-      for (const unit of members) {
+      for (const { unit } of members) {
         const value =
           expression.type === AggregationExpressionType.FIELD
             ? valueAt(unit, expression.field)
@@ -101,12 +107,11 @@ export function metricOf(
       return seen.size;
     }
     case AggregationMetricType.ANY: {
-      let best: { unit: RecordData; value: unknown } | undefined;
-      for (const unit of members) {
+      let best: { root: RecordData; value: unknown } | undefined;
+      for (const { unit, root } of members) {
         const value = valueAt(unit, metric.field);
         if (value === null || value === undefined) continue;
-        if (!best || tieOrder(unit, best.unit, rootOf) < 0)
-          best = { unit, value };
+        if (!best || tieOrder(root, best.root) < 0) best = { root, value };
       }
       return best ? best.value : null;
     }
@@ -116,22 +121,22 @@ export function metricOf(
       const exactNumbers =
         metric.orderBy !== undefined &&
         isExactNumberColumn(
-          members.map(unit => valueAt(unit, metric.orderBy!)),
+          members.map(({ unit }) => valueAt(unit, metric.orderBy!)),
         );
       let best:
-        | { unit: RecordData; at: number | string | boolean; value: unknown }
+        | { root: RecordData; at: number | string | boolean; value: unknown }
         | undefined;
-      for (const unit of members) {
+      for (const { unit, root } of members) {
         const at = orderValueOf(unit, metric.orderBy, exactNumbers);
         const value = valueAt(unit, metric.field);
         if (at === null || value === null || value === undefined) continue;
         if (!best) {
-          best = { unit, at, value };
+          best = { root, at, value };
           continue;
         }
         const byOrder = compareValues(at, best.at, exactNumbers);
-        const cmp = byOrder !== 0 ? byOrder : tieOrder(unit, best.unit, rootOf);
-        if (first ? cmp < 0 : cmp > 0) best = { unit, at, value };
+        const cmp = byOrder !== 0 ? byOrder : tieOrder(root, best.root);
+        if (first ? cmp < 0 : cmp > 0) best = { root, at, value };
       }
       return best ? best.value : null;
     }

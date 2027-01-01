@@ -194,6 +194,33 @@ describe('exporting every row the applied config matches', () => {
     expect((await runtime.exportRows({ max: 6 })).capped).toBe(true);
   });
 
+  it('never treats a paging lower bound as an exact export denominator', async () => {
+    const rows = orders(5);
+    const source = testSource({
+      paged: vi.fn((query: PagedQuery) => {
+        const { index, size } = query.pagination ?? { index: 1, size: 20 };
+        return Promise.resolve({
+          total: 2,
+          exact: false,
+          list: rows.slice((index - 1) * size, index * size),
+        });
+      }),
+    });
+    const runtime = openRecord({ source });
+    const onProgress = vi.fn();
+
+    const exported = await runtime.exportRows({ onProgress });
+
+    expect(exported.rows).toHaveLength(5);
+    expect(exported.total).toBeUndefined();
+    expect(exported.capped).toBe(false);
+    // Must never report (3, 2) or (5, 2) using a lower bound as denominator.
+    expect(onProgress.mock.calls).toEqual([
+      [3, undefined],
+      [5, undefined],
+    ]);
+  });
+
   it('takes the ceiling from the limits when the caller names none', async () => {
     const source = pagedSource(orders(6));
     const runtime = openRecord({
