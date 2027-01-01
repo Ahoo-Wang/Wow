@@ -161,7 +161,7 @@ class CallAdmissionTest {
         caller: Caller,
         call: CallContext?,
         aggregateId: String? = "cart-1",
-        requestId: String = "request-1",
+        requestId: String? = "request-1",
         target: TargetScope? = null,
         headers: Map<String, String> = emptyMap(),
     ) = ServerCommandRequest(
@@ -407,7 +407,7 @@ class CallAdmissionTest {
         id: String,
         source: String?,
         aggregateId: String? = "cart-1",
-        requestId: String = id,
+        requestId: String? = id,
         caller: Caller = service,
         vouched: Boolean = false,
     ) = request(
@@ -431,9 +431,14 @@ class CallAdmissionTest {
         runBlocking {
             gateway().execute(sourced("wow:own", SENT)).status.assert().isEqualTo(CommandResult.Status.SUCCEEDED)
             commands.single().sourceAppendId.assert().isEqualTo(SENT)
+            // Omitting Wow-Request-Id falls back to commandId, so a framework commandId still admits the source.
+            gateway().execute(sourced("wow:omitted", SENT, requestId = null))
+                .status.assert().isEqualTo(CommandResult.Status.SUCCEEDED)
+            commands.last().run { requestId to sourceAppendId }.assert().isEqualTo("wow:omitted" to SENT)
 
             val others = mapOf(
                 "a plain id" to sourced("own", SENT),
+                "an omitted request id with a plain command id" to sourced("plain-omitted", SENT, requestId = null),
                 "a request id that is not its command's" to sourced("wow:c", SENT, requestId = "wow:r"),
                 "no source" to sourced("wow:none", null),
                 "a caller's request" to sourced("wow:vouched", SENT, vouched = true).copyWith(frameworkRequestId = true),
@@ -441,8 +446,9 @@ class CallAdmissionTest {
             others.forEach { (case, request) ->
                 val result = gateway().execute(request)
                 result.status.assert().describedAs("$case: $result").isEqualTo(CommandResult.Status.SUCCEEDED)
+                val expectedId = request.requestId ?: request.call!!.commandId
                 commands.last().run { requestId to sourceAppendId }.assert().describedAs(case)
-                    .isEqualTo(request.requestId to null)
+                    .isEqualTo(expectedId to null)
             }
 
             // One whose sender is no service is refused, and its command id is not taken, so neither is its source.

@@ -29,11 +29,13 @@ import me.ahoo.wow.api.subscribe.CommandReceipt
 import me.ahoo.wow.api.subscribe.ExecutionId
 import me.ahoo.wow.kernel.CommandOutcome
 import me.ahoo.wow.kernel.CommittedBinding
+import me.ahoo.wow.kernel.ExecutionReceiptContext
 import me.ahoo.wow.kernel.ExecutionSagaContext
 import me.ahoo.wow.kernel.Kernel
 import me.ahoo.wow.kernel.ProcessorBinding
 import me.ahoo.wow.kernel.RejectionBinding
 import me.ahoo.wow.kernel.SourceCommitConflictException
+import me.ahoo.wow.kernel.UnacceptedRejectionHandlingException
 import me.ahoo.wow.runtime.admission.CommandBody
 import me.ahoo.wow.runtime.admission.ServerCommandRequest
 import me.ahoo.wow.runtime.cluster.LoopbackClusterChannel
@@ -76,12 +78,15 @@ class SagaSourceConflictTest {
     }
 
     /** Adds an apple to each cart the order's items name, or removes one from a [GONE] cart, which does not exist. */
-    private fun saga(vararg rejections: RejectionBinding<*>): ProcessorBinding<*> = ProcessorBinding.saga(
+    private fun saga(
+        vararg rejections: RejectionBinding<*>,
+        commits: List<CommittedBinding<*>> = listOf(onAdded),
+    ): ProcessorBinding<*> = ProcessorBinding.saga(
         "CartSaga",
         "onOrderPlaced",
         OrderState::class.java,
         rejections = rejections.toList(),
-        commits = listOf(onAdded),
+        commits = commits,
         derives = listOf(AddItems::class.java, RemoveItems::class.java),
     ) { event, _ ->
         handled += event.ref.id
@@ -243,6 +248,73 @@ class SagaSourceConflictTest {
         (other as SourceCommitConflictException).requestId.assert().isEqualTo(requestOf("o-3", "held-too"))
         (rejected as DerivedCommandRejectedException).command.ref.id.assert().isEqualTo(GONE)
         commits.map { it.ref.id }.assert().containsOnly("free")
+    }
+
+    @Test
+    fun `a conflict in an @OnCommitted handler still lets sibling @OnRejected compensation run before parking`():
+        Unit = runBlocking {
+        val followUpTarget = CART.ref(TENANT, "follow-up")
+        val compensationTarget = CART.ref(TENANT, "compensated")
+        val firstCommandId = requestOf("o-4", "first")
+        val followUpId = ExecutionReceiptContext.compensationId(
+            ExecutionId(SHOP, "CartSaga.onAddedFollowUp", ORDER.ref(TENANT, "o-4"), 1),
+            firstCommandId,
+            followUpTarget,
+            AddItems::class.java,
+        )
+        val lost = Command(
+            followUpId,
+            followUpId,
+            followUpTarget,
+            AddItems(listOf("lost")),
+            causation = Causation("root", firstCommandId),
+            sourceAppendId = STORED,
+        )
+        Kernel(log).execute(cartModel(), lost).assert().isInstanceOf(CommandOutcome.Committed::class.java)
+
+        val onAddedFollowUp = CommittedBinding.of<Any>(
+            "CartSaga",
+            "onAddedFollowUp",
+            null,
+            derives = listOf(AddItems::class.java),
+        ) { committed, _ ->
+            commits += committed
+            listOf(CommandRequest.to(followUpTarget, AddItems(listOf("next"))))
+        }
+        val onRefusedCompensate = RejectionBinding.of<Any>(
+            "CartSaga",
+            "onRefusedCompensate",
+            null,
+            derives = listOf(AddItems::class.java),
+        ) { rejected, _ ->
+            rejections += rejected
+            listOf(CommandRequest.to(compensationTarget, AddItems(listOf("comp"))))
+        }
+        val saga = saga(onRefusedCompensate, commits = listOf(onAddedFollowUp))
+        val order = start(saga).place("o-4", "first", GONE)
+        assertParkedAtOnce(order, "'$STORED'")
+
+        rejections.map { it.ref.id }.assert().containsExactly(GONE)
+        log.read(compensationTarget).toList().single().sourceAppendId.assert().isEqualTo(order.appendId)
+        log.read(followUpTarget).toList().assert().hasSize(1)
+    }
+
+    @Test
+    fun `a conflict beside an unaccepted rejection still parks the order as an unrecoverable conflict`():
+        Unit = runBlocking {
+        hold("o-5", "held", STORED)
+        val strictRefusal = RejectionBinding.of<Any>("CartSaga", "onStrictRefused", null) { rejected, _ ->
+            rejections += rejected
+            rejected.accept("shop.other")
+            emptyList()
+        }
+        val saga = saga(strictRefusal)
+        val order = start(saga).place("o-5", "held", GONE)
+        assertParkedAtOnce(order, "'$STORED'")
+
+        val conflict = assertThrows<SourceCommitConflictException> { subscriptionOf(saga).handle(order) }
+        conflict.requestId.assert().isEqualTo(requestOf("o-5", "held"))
+        conflict.suppressed.single().assert().isInstanceOf(UnacceptedRejectionHandlingException::class.java)
     }
 
     private companion object {

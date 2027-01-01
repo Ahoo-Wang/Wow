@@ -115,7 +115,7 @@ A saga's command names the commit the saga handled, and a timer's the commit tha
 1. Compare the two commits in the reason, and look at the target: did the lost history's command already do what this one is for?
 2. Retrying the same commit or occurrence parks it again: what the target holds does not change.
 3. Skip it, knowing what else the skip ends:
-   - Under the saga's own subscription or `wow.receipts.<context>` it drops that commit or receipt for the saga **and every later one held back behind it for the same aggregate**. The commands the saga sent beside the one that conflicts are already done.
+   - Under the saga's own subscription or `wow.receipts.<context>` it drops that commit or receipt for the saga **and every later one held back behind it for the same aggregate**. Local commands the saga sent beside the one that conflicts have already settled; commands sent to other contexts were acknowledged by the broker and may still be pending or have produced receipts, so check their target intake and receipts before acting further.
    - Under `wow.timers.sends` it cancels **every timer parked for that target**, recurring schedules included: set again those that must go on.
    - At the target context's command intake (`wow.commands`) it drops that command **and every later one held back behind it for the same aggregate**, up to the last one held. Check what is held before you skip, and send the later commands that are still valid again.
 4. If the target still needs the command, send it yourself, as a new request.

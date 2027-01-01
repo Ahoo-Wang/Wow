@@ -344,7 +344,7 @@ A service's synchronous call to another service carries the root command it acts
 | `facts` | The root request's facts that propagate (such as `app_id`). |
 | `actingTenant` | The tenant the calling saga's execution acts for, which the target decides its aggregate's tenant from; null when absent (`tenantId` then counts as named). |
 | `request` | For a service calling on a caller's behalf (`wow-client` in service mode), with `causation` null: `{crossScope, target, frameworkRequestId, tenantLevel}`. `tenantLevel` says that this caller, who has no owner, reaches its whole tenant; absent, it is false, and on a root with an owner it is malformed. `target` is null or `{tenantId, ownerId, spaceId}`; `frameworkRequestId` marks a request id derived by the framework (`wow:`). A call with both `causation` and `request`, or neither, is malformed. |
-| `sourceAppendId` | For a saga's call: the `appendId` of the commit the saga handled; null when none. Ignored unless the call is the service's own and its `Wow-Request-Id` starts with `wow:` and equals `commandId`; a blank one is malformed. |
+| `sourceAppendId` | For a saga's call: the `appendId` of the commit the saga handled; null when none. Ignored unless the call is the service's own and its effective request id (`Wow-Request-Id`, or `commandId` when omitted) starts with `wow:` and equals `commandId`; a blank one is malformed. |
 
 A target that holds the call's request from another source commit, or with none recorded, runs nothing and answers 409 with a problem that has neither `code` nor `result`, and a member `sourceConflict`: `{storedSourceAppendId}`, left empty when the target records none. The calling saga's aggregate parks at once. Only the internal port answers so.
 

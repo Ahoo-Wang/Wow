@@ -126,7 +126,7 @@ internal class Receipts internal constructor(
      * its command again under the same id, and awaits its receipt anew.
      */
     internal suspend fun handle(rejected: CommandReceipt.Rejected<*>, mark: ReceiptMark? = null) {
-        val key = key(rejected.commandId, REJECTED)
+        val key = key(rejected.commandId, REJECTED, rejected.sourceAppendId)
         if (synchronized(handled) { key in handled }) {
             logger.debug { "Dropping a copy of the $REJECTED receipt of ${rejected.commandId}." }
             settleAwaited(rejected)
@@ -155,8 +155,8 @@ internal class Receipts internal constructor(
      */
     internal suspend fun handle(committed: CommandReceipt.Committed<*>, wait: WaitContext? = null) {
         val awaited = settleAwaited(committed)
-        once(committed.commandId, COMMITTED) {
-            if (synchronized(handled) { key(committed.commandId, REJECTED) in handled }) {
+        once(committed.commandId, COMMITTED, committed.sourceAppendId) {
+            if (synchronized(handled) { key(committed.commandId, REJECTED, committed.sourceAppendId) in handled }) {
                 // A rejection is not in the log, so the command, sent again, was decided again.
                 logger.warn {
                     "${committed.commandType} ${committed.commandId} on ${committed.ref} committed after its rejection " +
@@ -174,13 +174,15 @@ internal class Receipts internal constructor(
     }
 
     /**
-     * Runs [handle] unless the receipt of [commandId] of [kind] was handled recently, and remembers it once it was.
+     * Runs [handle] unless the receipt of [commandId] of [kind] from [sourceAppendId] was handled recently, and
+     * remembers it once it was. Receipts from distinct source commits carry distinct keys so a replacement commit after
+     * a restore is never dropped as a copy of the lost one and still reaches the handler (and [me.ahoo.wow.kernel.SourceCommits]).
      * A commit and a rejection of one command are told apart: a target does not log a rejection,
      * so a command a saga sent again with its id after a rejection is decided again and may commit;
      * the commit then reaches the `@OnCommitted` handler instead of being dropped as a copy of the rejection.
      */
-    private suspend fun once(commandId: String, kind: String, handle: suspend () -> Unit) {
-        val key = key(commandId, kind)
+    private suspend fun once(commandId: String, kind: String, sourceAppendId: String?, handle: suspend () -> Unit) {
+        val key = key(commandId, kind, sourceAppendId)
         if (synchronized(handled) { key in handled }) {
             logger.debug { "Dropping a copy of the $kind receipt of $commandId." }
             return
@@ -189,7 +191,8 @@ internal class Receipts internal constructor(
         synchronized(handled) { handled[key] = true }
     }
 
-    private fun key(commandId: String, kind: String): String = "$kind:$commandId"
+    private fun key(commandId: String, kind: String, sourceAppendId: String?): String =
+        if (sourceAppendId == null) "$kind:$commandId" else "$kind:$commandId\u0000$sourceAppendId"
 
     /**
      * The class of the command type [commandType] (`ctx.agg.Command`), by its schema in the contracts; a system

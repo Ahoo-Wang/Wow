@@ -344,7 +344,7 @@ Wow 写入 Kafka 的每条消息都是一个信封。
 | `facts` | 随根请求传播的请求事实（例如 `app_id`）。 |
 | `actingTenant` | 调用方 Saga 的执行所代行的租户，目标据此决定其聚合的租户；未给出时为 null（此时 `tenantId` 算作指名）。 |
 | `request` | 服务代表调用方发起调用时（服务模式的 `wow-client`）携带，此时 `causation` 为 null：`{crossScope, target, frameworkRequestId, tenantLevel}`。`tenantLevel` 表示这个没有所有者的调用方够得着整个租户；缺省为 false，根带有所有者时出现它视为格式错误。`target` 为 null 或 `{tenantId, ownerId, spaceId}`；`frameworkRequestId` 标明请求 ID 由框架派生（`wow:`）。同时带有 `causation` 与 `request`，或两者都没有，均视为格式错误。 |
-| `sourceAppendId` | 用于 Saga 的调用：该 Saga 处理的那次提交的 `appendId`；没有时为 null。除非这是服务自己的调用，且 `Wow-Request-Id` 以 `wow:` 开头并与 `commandId` 相同，否则忽略；空白的视为格式错误。 |
+| `sourceAppendId` | 用于 Saga 的调用：该 Saga 处理的那次提交的 `appendId`；没有时为 null。除非这是服务自己的调用，且生效的请求 ID（`Wow-Request-Id`，未传时为 `commandId`）以 `wow:` 开头并与 `commandId` 相同，否则忽略；空白的视为格式错误。 |
 
 目标持有的这个请求来自另一次来源提交，或没有记录来源时，什么也不执行，返回 409：problem 没有 `code` 与 `result`，带一个成员 `sourceConflict`，即 `{storedSourceAppendId}`；目标没有记录来源时它为空对象。调用方 Saga 的聚合立即停放。只有内部端口这样应答。
 
