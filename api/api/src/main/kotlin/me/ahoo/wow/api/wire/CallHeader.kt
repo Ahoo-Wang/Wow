@@ -64,6 +64,9 @@ object CallHeader {
  * which names none, as malformed. A writer that predates it writes every root, a caller's request too, with a causation
  * and no request, which a reader of this release takes as the service's own call (#7692).
  *
+ * [sourceAppendId] is the append id of the commit whose handling made the service's own call, null when it names none:
+ * the target refuses the call when it holds its request from another commit ([SourceConflictMembers]).
+ *
  * Within 10.x, `Wow-Call` evolves additively across adjacent minors (#8637): new members are optional (older readers
  * ignore them; newer readers define absent behaviour), defaulted members are never written as `null`, and removals or
  * meaning changes take two minors (readers first, writers in the next).
@@ -81,12 +84,27 @@ data class CallWire(
     val facts: Map<String, String> = emptyMap(),
     val actingTenant: String? = null,
     val request: RequestWire? = null,
+    val sourceAppendId: String? = null,
 ) {
     @InternalWowApi
     companion object {
         /** The format of this structure. */
         const val FORMAT: Int = 1
     }
+}
+
+/**
+ * The members of the problem an internal port answers a service's own call with when the target holds its request from
+ * another source commit than [CallWire.sourceAppendId]: a 409 without a code or a result, its [SOURCE_CONFLICT] an
+ * object that holds [STORED_SOURCE_APPEND_ID], left out when the target records none.
+ */
+@InternalWowApi
+object SourceConflictMembers {
+    /** The problem's member that says it is a source conflict. */
+    const val SOURCE_CONFLICT: String = "sourceConflict"
+
+    /** The member of [SOURCE_CONFLICT] that names the source commit the target holds the request from. */
+    const val STORED_SOURCE_APPEND_ID: String = "storedSourceAppendId"
 }
 
 /**

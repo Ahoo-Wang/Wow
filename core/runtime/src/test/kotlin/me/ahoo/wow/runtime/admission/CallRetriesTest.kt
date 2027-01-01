@@ -28,10 +28,12 @@ import me.ahoo.wow.api.result.FrameworkCodes
 import me.ahoo.wow.api.result.Stage
 import me.ahoo.wow.kernel.AggregateModel
 import me.ahoo.wow.kernel.Kernel
+import me.ahoo.wow.kernel.SourceCommitConflictException
 import me.ahoo.wow.kernel.WritePolicies
 import me.ahoo.wow.kernel.aggregate
 import me.ahoo.wow.spi.auth.Authorization
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.assertThrows
 import java.util.concurrent.CopyOnWriteArrayList
 
 /**
@@ -85,7 +87,12 @@ class CallRetriesTest : CommandGatewayFixtures() {
 
     private val service = Caller(subject = "service:basket", service = true)
 
-    private fun call(id: String = "call-1", request: CallRequest? = null, scope: Scope = Scope("alice")) = CallContext(
+    private fun call(
+        id: String = "call-1",
+        request: CallRequest? = null,
+        scope: Scope = Scope("alice"),
+        source: String? = null,
+    ) = CallContext(
         commandId = id,
         tenantId = TENANT,
         scope = scope,
@@ -93,6 +100,7 @@ class CallRetriesTest : CommandGatewayFixtures() {
         operator = Operator("alice", TENANT),
         actingTenant = TENANT,
         request = request,
+        sourceAppendId = source,
     )
 
     private fun called(
@@ -383,7 +391,60 @@ class CallRetriesTest : CommandGatewayFixtures() {
         gateway(model, authorizer).execute(unlocatable).assertRefused(FrameworkCodes.COMMAND_MALFORMED)
     }
 
+    /** The call of a saga that handles the commit [source], under a request id it derived, its command's id too. */
+    private fun sourced(
+        requestId: String,
+        source: String?,
+        command: String = "AddItem",
+        body: String = "[]",
+        aggregateId: String? = null,
+    ) = called(command, body, aggregateId, requestId, call(requestId, source = source))
+
+    private fun SourceCommitConflictException.assertNames(request: String, held: String?) {
+        listOf(requestId, sent, stored).assert().describedAs(request).isEqualTo(listOf(request, SENT, held))
+    }
+
+    @Test
+    fun `an unread call conflicts with a void of another source, which an authorizer keeps from being told`(): Unit =
+        runBlocking {
+            for ((id, stored) in listOf("wow:void" to STORED, "wow:void-unnamed" to null)) {
+                log.voidRequest(model.type.ref(TENANT, "cart-void"), id, stored)
+                // A command that creates nothing and names no aggregate: what holds its request is looked up first.
+                assertThrows<SourceCommitConflictException> {
+                    gateway(model).execute(sourced(id, SENT, "Checkout"))
+                }.assertNames(id, stored)
+                // Of the same source, or naming none, it is refused for good.
+                gateway(model).execute(sourced(id, stored, "Checkout"))
+                    .assertRefused(FrameworkCodes.COMMAND_REQUEST_VOIDED)
+                // With an authorizer, the answer is an unused request's: the saga calls again, and then parks.
+                gateway(model, authorizer).execute(sourced(id, SENT, "Checkout"))
+                    .assertRefused(FrameworkCodes.COMMAND_MALFORMED)
+            }
+        }
+
+    @Test
+    fun `an unread call conflicts with a commit or a void of another source, in its lane or before it`(): Unit =
+        runBlocking {
+            val gateway = gateway(model, authorizer)
+            for (cart in listOf("cart-1", null)) {
+                val id = "wow:made-$cart"
+                val made = gateway.execute(sourced(id, STORED, body = """{"sku":"apple"}""", aggregateId = cart))
+                made.status.assert().isEqualTo(CommandResult.Status.SUCCEEDED)
+                gateway.execute(sourced(id, STORED, aggregateId = cart)).assertCommitted(made)
+                assertThrows<SourceCommitConflictException> { gateway.execute(sourced(id, SENT, aggregateId = cart)) }
+                    .assertNames(id, STORED)
+            }
+            // A refusal of an id-less creation proven in the lane voids the request under the source its call names.
+            gateway.execute(sourced("wow:refused", STORED, aggregateId = null))
+                .assertProvenRefusal(FrameworkCodes.COMMAND_MALFORMED)
+            assertThrows<SourceCommitConflictException> {
+                gateway.execute(sourced("wow:refused", SENT, aggregateId = null))
+            }.assertNames("wow:refused", STORED)
+        }
+
     private companion object {
+        const val SENT = "019a00d8-cc18-7c5e-9b3a-4f1d2e6a8c07"
+        const val STORED = "019a00d8-ce80-7c5e-9b3a-4f1d2e6a8c07"
         val DENIAL = Authorization.Denied.of("Closed.", "shop.closed")
     }
 }

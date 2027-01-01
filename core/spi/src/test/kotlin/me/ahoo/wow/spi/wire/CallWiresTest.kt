@@ -49,6 +49,16 @@ class CallWiresTest {
     }
 
     @Test
+    fun `a call should carry its source commit, and one of an older writer should name none`() {
+        val sourced = wire.copy(sourceAppendId = "append-1")
+        CallWires.decode(CallWires.encode(sourced)).assert().isEqualTo(sourced)
+        val older = WowJson.mapper.readTree(CallHeader.decode(CallWires.encode(wire))) as ObjectNode
+        older["sourceAppendId"].isNull.assert().isTrue()
+        older.remove("sourceAppendId")
+        CallWires.decode(CallHeader.encode(WowJson.mapper.writeValueAsBytes(older))).assert().isEqualTo(wire)
+    }
+
+    @Test
     fun `a hop's stage a newer peer added should read as UNKNOWN, its subscription kept`() {
         val newer = WowJson.mapper.readTree(CallHeader.decode(CallWires.encode(wire))) as ObjectNode
         (newer["wait"]["remaining"][0] as ObjectNode).put("stage", "delivered")

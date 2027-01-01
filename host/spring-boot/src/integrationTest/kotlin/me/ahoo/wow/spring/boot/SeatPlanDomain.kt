@@ -16,10 +16,16 @@ package me.ahoo.wow.spring.boot
 import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.aggregate.Creation
+import me.ahoo.wow.api.client.CommandRequest
 import me.ahoo.wow.api.decide.Decision
 import me.ahoo.wow.api.lifecycle.Lifecycle
 import me.ahoo.wow.api.schedule.ScheduleRule
+import me.ahoo.wow.api.subscribe.ExecutionId
 import me.ahoo.wow.kernel.AggregateModel
+import me.ahoo.wow.kernel.CommittedBinding
+import me.ahoo.wow.kernel.ExecutionSagaContext
+import me.ahoo.wow.kernel.ProcessorBinding
+import me.ahoo.wow.kernel.RejectionBinding
 import me.ahoo.wow.kernel.aggregate
 import me.ahoo.wow.manifest.AggregateManifest
 import me.ahoo.wow.manifest.CLASS_KEYWORD
@@ -35,9 +41,12 @@ import me.ahoo.wow.spi.timer.Timer
 import me.ahoo.wow.spi.timer.Timers
 import java.util.concurrent.CopyOnWriteArrayList
 
-/** Books each of [seats] at once, by a timer of its own: the seat `s` under the key `book-s`. */
-internal data class SetPlan(val seats: List<String>)
-internal data class PlanSet(val seats: Int)
+/**
+ * Books each of [seats] at once, by a timer of its own: the seat `s` under the key `book-s`; or, [bySaga], by the one
+ * that handles the plan's commit ([SeatPlanDomain.saga]).
+ */
+internal data class SetPlan(val seats: List<String>, val bySaga: Boolean = false)
+internal data class PlanSet(val seats: List<String>, val bySaga: Boolean)
 
 internal class PlanState
 
@@ -50,8 +59,8 @@ internal class SeatState {
 }
 
 /**
- * A plan whose timers book seats, for the tests of what a timer's command carries to its target: the plans are in
- * [planContext], the seats in [seatContext], the same one or another service's.
+ * A plan whose timers, or whose saga, book seats, for the tests of what a timer's and a saga's command carry to their
+ * target: the plans are in [planContext], the seats in [seatContext], the same one or another service's.
  */
 internal class SeatPlanDomain(private val planContext: String, private val seatContext: String = planContext) {
     val plan = AggregateType(planContext, "plan")
@@ -60,13 +69,34 @@ internal class SeatPlanDomain(private val planContext: String, private val seatC
     val planModel: AggregateModel<PlanState> = aggregate<PlanState>(planContext, "plan") {
         initial { PlanState() }
         decide<SetPlan>(Creation.ALLOWED) { _, body ->
-            body.seats.forEach { id ->
+            body.seats.filterNot { body.bySaga }.forEach { id ->
                 schedule(keyOf(id), ScheduleRule.After(0), BookSeat(id), seat.ref(command.ref.tenantId, id))
             }
-            Decision.events(PlanSet(body.seats.size))
+            Decision.events(PlanSet(body.seats, body.bySaga))
         }
         evolve<PlanSet> { }
     }
+
+    /** Books the seats of each plan set for it, its receipts handled by [rejections] and [commits]. */
+    fun saga(
+        rejections: List<RejectionBinding<*>> = emptyList(),
+        commits: List<CommittedBinding<*>> = emptyList(),
+    ): ProcessorBinding<*> = ProcessorBinding.saga(
+        SAGA_PROCESSOR,
+        "onPlanSet",
+        PlanState::class.java,
+        rejections = rejections,
+        commits = commits,
+        derives = listOf(BookSeat::class.java),
+    ) { event, _ ->
+        event.events.filterIsInstance<PlanSet>().filter { it.bySaga }.flatMap { it.seats }.map { id ->
+            CommandRequest.to(seat.ref(event.ref.tenantId, id), BookSeat(id))
+        }
+    }
+
+    /** The request id of the booking of [target] the [saga] derives from the first commit of [plan]. */
+    fun sagaRequestOf(plan: AggregateRef, target: AggregateRef): String =
+        ExecutionSagaContext.derivedId(ExecutionId(planContext, SAGA, plan, 1), target, BookSeat::class.java)
 
     /** The seats, as one node decides them: each booking's seat is added to [decided]. With [reserving], its name is kept. */
     fun seatModel(decided: CopyOnWriteArrayList<String>, reserving: Boolean): AggregateModel<SeatState> =
@@ -157,6 +187,10 @@ internal class SeatPlanDomain(private val planContext: String, private val seatC
         /** The namespace of the seats' names. */
         const val NAMES = "seat-name"
         const val TAKEN = "seat.taken"
+
+        /** The name of the [saga]'s processor, and of its subscription. */
+        const val SAGA_PROCESSOR = "SeatSaga"
+        const val SAGA = "$SAGA_PROCESSOR.onPlanSet"
 
         /** The key a plan books the seat [id] under. */
         fun keyOf(id: String) = "book-$id"

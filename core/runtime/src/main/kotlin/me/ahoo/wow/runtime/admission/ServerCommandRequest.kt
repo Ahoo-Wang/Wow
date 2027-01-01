@@ -271,6 +271,13 @@ class CallContext @InternalWowApi constructor(
      */
     @property:InternalWowApi
     val request: CallRequest? = null,
+    /**
+     * The append id of the commit whose handling made the service's own call
+     * ([me.ahoo.wow.api.decide.Command.sourceAppendId]), null when the caller names none: admission takes it for a
+     * call under a request id only the framework gives ([admittedSource]).
+     */
+    @property:InternalWowApi
+    val sourceAppendId: String? = null,
 ) {
     /** The root request's facts that propagate ([RequestFacts.PROPAGATED]), such as `app_id`. */
     val facts: Map<String, String> = RequestFacts.propagatedOf(facts)
@@ -310,11 +317,12 @@ class CallContext @InternalWowApi constructor(
     /** This call without its [wait], every other member kept: a wait of another origin, which the target drops. */
     @InternalWowApi
     fun withoutWait(): CallContext =
-        CallContext(commandId, tenantId, scope, causation, operator, null, facts, actingTenant, request)
+        CallContext(commandId, tenantId, scope, causation, operator, null, facts, actingTenant, request, sourceAppendId)
 
     init {
         require(commandId.isNotBlank()) { "A call names its command id." }
         require(tenantId.isNotBlank()) { "A call names its tenant." }
+        require(sourceAppendId == null || sourceAppendId.isNotBlank()) { "A call's sourceAppendId is never blank." }
         // The service's own call names its causation; a caller's request names none, as one at a public port (#7692).
         require((request == null) == (causation != null)) {
             "A call's root is the service's own, naming its causation, or a caller's request, naming none: this one " +
@@ -338,10 +346,11 @@ class CallContext @InternalWowApi constructor(
 
     override fun toString(): String =
         "CallContext(commandId=$commandId, tenantId=$tenantId, scope=$scope, causation=$causation, " +
-            "operator=$operator, wait=$wait, facts=$facts, actingTenant=$actingTenant, request=$request)"
+            "operator=$operator, wait=$wait, facts=$facts, actingTenant=$actingTenant, request=$request, " +
+            "sourceAppendId=$sourceAppendId)"
 
     private fun valueFields(): List<Any?> =
-        listOf(commandId, tenantId, scope, causation, operator, wait, facts, actingTenant, request)
+        listOf(commandId, tenantId, scope, causation, operator, wait, facts, actingTenant, request, sourceAppendId)
 
     companion object {
         /**

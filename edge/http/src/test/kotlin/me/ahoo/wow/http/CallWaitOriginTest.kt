@@ -91,6 +91,8 @@ class CallWaitOriginTest {
         request: CallRequest? = null,
         acting: String? = null,
         calls: WebTestClient = this.calls,
+        id: String = "call-1",
+        source: String? = null,
     ): Answer {
         val wait = WaitContext("w-1", origin, listOf(Hop.committed(CONTEXT)), System.currentTimeMillis() + 60_000)
         val root = Causation("root-1", "basket/acme/alice@2")
@@ -98,8 +100,9 @@ class CallWaitOriginTest {
         val alice = Operator("alice", TENANT)
         // A saga's call names its causation; a caller's request none (#7692).
         val causation = root.takeIf { request == null }
-        val call = CallContext("call-1", TENANT, Scope("alice"), causation, alice, wait, facts, acting, request)
+        val call = CallContext(id, TENANT, Scope("alice"), causation, alice, wait, facts, acting, request, source)
         return calls.post().uri("/shop/cart/open-cart")
+            .header(WowHeaders.REQUEST_ID, id)
             .header(WowHeaders.SERVICE, CALLER_SERVICE)
             .header(WowHeaders.CALL, CallHeaders.format(call))
             .header("Content-Type", "application/json")
@@ -153,6 +156,14 @@ class CallWaitOriginTest {
         callWith(Origin(TARGET_SERVICE, "n"), acting = TENANT, calls = routes)
             .status.assert().isEqualTo(200)
         commands.single().ref.tenantId.assert().isEqualTo("warehouse")
+        sent.assert().isEmpty()
+    }
+
+    /** Dropped with the wait, the command would record no source, and its repeat park the calling saga. */
+    @Test
+    fun `a dropped wait should keep the source commit of the call`() {
+        callWith(Origin(TARGET_SERVICE, "n"), id = "wow:call-1", source = "append-1").status.assert().isEqualTo(200)
+        commands.single().sourceAppendId.assert().isEqualTo("append-1")
         sent.assert().isEmpty()
     }
 

@@ -24,6 +24,7 @@ import me.ahoo.wow.kernel.AggregateModel
 import me.ahoo.wow.kernel.CallerAdmission
 import me.ahoo.wow.kernel.CommandType
 import me.ahoo.wow.kernel.RefusedCommand
+import me.ahoo.wow.kernel.SourceCommits
 import me.ahoo.wow.kernel.WritePolicies
 import me.ahoo.wow.runtime.admission.CommandGateway.Companion.UNADDRESSED
 import me.ahoo.wow.runtime.wait.WaitCoordinator
@@ -151,6 +152,8 @@ internal class CallRetries(
         return when (held) {
             null -> null
             is RequestLookup.Voided -> if (authorizer === CommandAuthorizer.ALLOW_ALL) {
+                // Only here: with an authorizer, what holds the request is not told, and neither is its source.
+                SourceCommits.check(asked.draftCommand(coordinators.getValue(ref.type.context)), held)
                 CreationIds.voided(facts.requestId).let { facts.refuse(it.code, it.message) }
             } else {
                 null
@@ -222,6 +225,7 @@ internal class CallRetries(
             causation = call.causation,
             operator = call.operator,
             wait = planOf(request, coordinator.options),
+            sourceAppendId = facts.sourceAppendId,
         )
     }
 }

@@ -293,12 +293,14 @@ class NodeWireCompatibilityTest {
               },
               "facts": {"app_id": "web"},
               "actingTenant": "t1",
+              "sourceAppendId": "019a00d8-cc18-7c5e-9b3a-4f1d2e6a8c07",
               "futureCallField": "ignored"
             }
         """.trimIndent()
         val ownCall = CallHeaders.parse(CallHeader.encode(ownCallJson.toByteArray()))
         ownCall.commandId.assert().isEqualTo("c-10")
         ownCall.isOwn.assert().isTrue()
+        ownCall.sourceAppendId.assert().isEqualTo("019a00d8-cc18-7c5e-9b3a-4f1d2e6a8c07")
         ownCall.wait!!.remaining.map { it.stage }.assert().containsExactly(Stage.UNKNOWN, Stage.COMMITTED)
 
         val callerRequestJson = """
@@ -321,6 +323,8 @@ class NodeWireCompatibilityTest {
         )
         // A writer that does not say the root's tenant level says none.
         callerCall.request!!.tenantLevel.assert().isFalse()
+        // Nor does one that predates the source commit name any.
+        callerCall.sourceAppendId.assert().isNull()
     }
 
     @Test
@@ -336,8 +340,9 @@ class NodeWireCompatibilityTest {
         val tree = WowJson.mapper.readTree(CallHeader.decode(written))
         tree.propertyNames().toSet().assert().containsExactlyInAnyOrder(
             "format", "commandId", "tenantId", "ownerId", "spaceId", "causation",
-            "operator", "wait", "facts", "actingTenant", "request",
+            "operator", "wait", "facts", "actingTenant", "request", "sourceAppendId",
         )
+        tree["sourceAppendId"].isNull.assert().isTrue()
         tree["request"].propertyNames().toSet().assert()
             .containsExactlyInAnyOrder("crossScope", "target", "frameworkRequestId", "tenantLevel")
         tree["wait"].propertyNames().toSet().assert()

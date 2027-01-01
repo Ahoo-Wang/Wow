@@ -58,12 +58,14 @@ interface ReceiptHandler {
  * handler goes on, and what either derives is executed with ids derived from the command's, so a second execution
  * derives the same requests.
  *
- * - **Deduplicated by command id and kind**: the target may send a receipt more than once (a
+ * - **Deduplicated by command id, kind and source commit**: the target may send a receipt more than once (a
  *   crash between the receipt and its checkpoint, or a duplicate request answered again), so a receipt of the same
- *   kind whose command was handled here recently ([REMEMBERED] of them) is dropped; an older copy, after a restart,
- *   reaches the handler again, whose commands the kernel does not decide twice. A commit after a rejection of the same
- *   command is not a copy: the target logs no rejection, so the command sent again was decided
- *   again; the commit reaches the `@OnCommitted` handler, with a warning that the rejection was compensated before.
+ *   kind and source commit whose command was handled here recently ([REMEMBERED] of them) is dropped; a receipt of
+ *   another source commit (including absent vs present) is not dropped and still reaches the handler and
+ *   [me.ahoo.wow.kernel.SourceCommits]. An older copy, after a restart, reaches the handler again, whose commands the
+ *   kernel does not decide twice. A commit after a rejection of the same command and source is not a copy: the target
+ *   logs no rejection, so the command sent again was decided again; the commit reaches the `@OnCommitted` handler,
+ *   with a warning that the rejection was compensated before.
  * - A rejection no `@OnRejected` handler takes, or whose code the handler does not accept, parks the saga's source
  *   aggregate under the deriving handler's subscription at that execution's version ([parkDeriving], #7456), so its
  *   parked retry runs the deriving handler again; the receipt is not remembered as handled, so a later rejection of
@@ -96,8 +98,9 @@ internal class Receipts internal constructor(
         ReceiptMark?,
     ) -> Boolean = { _, _, _ -> false },
 ) {
-    private val handled = object : LinkedHashMap<String, Boolean>(REMEMBERED, LOAD_FACTOR, true) {
-        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Boolean>?): Boolean = size > REMEMBERED
+    private val handled = object : LinkedHashMap<ReceiptKey, Boolean>(REMEMBERED, LOAD_FACTOR, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<ReceiptKey, Boolean>?): Boolean =
+            size > REMEMBERED
     }
 
     /** The subscription of every receipt of the context's receipts topic. */
@@ -126,7 +129,7 @@ internal class Receipts internal constructor(
      * its command again under the same id, and awaits its receipt anew.
      */
     internal suspend fun handle(rejected: CommandReceipt.Rejected<*>, mark: ReceiptMark? = null) {
-        val key = key(rejected.commandId, REJECTED)
+        val key = key(rejected.commandId, REJECTED, rejected.sourceAppendId)
         if (synchronized(handled) { key in handled }) {
             logger.debug { "Dropping a copy of the $REJECTED receipt of ${rejected.commandId}." }
             settleAwaited(rejected)
@@ -155,8 +158,8 @@ internal class Receipts internal constructor(
      */
     internal suspend fun handle(committed: CommandReceipt.Committed<*>, wait: WaitContext? = null) {
         val awaited = settleAwaited(committed)
-        once(committed.commandId, COMMITTED) {
-            if (synchronized(handled) { key(committed.commandId, REJECTED) in handled }) {
+        once(committed.commandId, COMMITTED, committed.sourceAppendId) {
+            if (synchronized(handled) { key(committed.commandId, REJECTED, committed.sourceAppendId) in handled }) {
                 // A rejection is not in the log, so the command, sent again, was decided again.
                 logger.warn {
                     "${committed.commandType} ${committed.commandId} on ${committed.ref} committed after its rejection " +
@@ -174,13 +177,15 @@ internal class Receipts internal constructor(
     }
 
     /**
-     * Runs [handle] unless the receipt of [commandId] of [kind] was handled recently, and remembers it once it was.
+     * Runs [handle] unless the receipt of [commandId] of [kind] from [sourceAppendId] was handled recently, and
+     * remembers it once it was. Receipts from distinct source commits carry distinct keys so a replacement commit after
+     * a restore is never dropped as a copy of the lost one and still reaches the handler (and [me.ahoo.wow.kernel.SourceCommits]).
      * A commit and a rejection of one command are told apart: a target does not log a rejection,
      * so a command a saga sent again with its id after a rejection is decided again and may commit;
      * the commit then reaches the `@OnCommitted` handler instead of being dropped as a copy of the rejection.
      */
-    private suspend fun once(commandId: String, kind: String, handle: suspend () -> Unit) {
-        val key = key(commandId, kind)
+    private suspend fun once(commandId: String, kind: String, sourceAppendId: String?, handle: suspend () -> Unit) {
+        val key = key(commandId, kind, sourceAppendId)
         if (synchronized(handled) { key in handled }) {
             logger.debug { "Dropping a copy of the $kind receipt of $commandId." }
             return
@@ -189,7 +194,10 @@ internal class Receipts internal constructor(
         synchronized(handled) { handled[key] = true }
     }
 
-    private fun key(commandId: String, kind: String): String = "$kind:$commandId"
+    private fun key(commandId: String, kind: String, sourceAppendId: String?): ReceiptKey =
+        ReceiptKey(kind, commandId, sourceAppendId)
+
+    private data class ReceiptKey(val kind: String, val commandId: String, val source: String?)
 
     /**
      * The class of the command type [commandType] (`ctx.agg.Command`), by its schema in the contracts; a system

@@ -235,6 +235,40 @@ class DerivedCommandsTest {
         }
 
     @Test
+    fun `a source conflict should be listed, stopping neither the later commands to its target nor the others'`(): Unit =
+        runBlocking {
+            log.voidRequest(CART.ref(TENANT, "alice"), "c-1", "append-0")
+            val apple = AddItems(listOf("apple"))
+            val bobs = Command("c-3", "c-3", CART.ref(TENANT, "bob"), apple, causation = root)
+            val commands = listOf(command("c-1", apple), command("c-2", apple), bobs)
+
+            val executed = derived.execute(commands, TENANT, null, sourceAppendId = "append-1")
+
+            executed.executed.assert().containsExactly("c-1", "c-2", "c-3")
+            executed.conflicts.single().run { listOf(requestId, sent, stored) }
+                .assert().isEqualTo(listOf("c-1", "append-1", "append-0"))
+            executed.committed.map { it.command.id to it.command.sourceAppendId }
+                .assert().containsExactly("c-2" to "append-1", "c-3" to "append-1")
+            log.read(CART.ref(TENANT, "alice")).toList().map { it.requestId to it.sourceAppendId }
+                .assert().containsExactly("c-2" to "append-1")
+            executed.copy(conflicts = emptyList()).conflict(emptyList()).assert().isNull()
+        }
+
+    @Test
+    fun `a command should name the source and the clock its execution gives, and none a manual run's`(): Unit =
+        runBlocking {
+            val add = command("c-1", AddItems(listOf("apple")))
+            val at = DerivedCommands(listOf(cart), coordinator, admission = admissionOf(), decidedAt = 5L)
+            at.execute(listOf(add), TENANT, null, sourceAppendId = "append-1").committed.single().command
+                .run { decidedAt to sourceAppendId }.assert().isEqualTo(5L to "append-1")
+            derived.execute(listOf(command("c-2", add.body)), TENANT, null).committed.single().command
+                .run { decidedAt to sourceAppendId }.assert().isEqualTo(null to null)
+            // A manual run handles no commit: what it sends is compared with nothing.
+            at.executeDetailed(listOf(command("c-3", add.body)), TENANT).committed.single().command
+                .run { decidedAt to sourceAppendId }.assert().isEqualTo(5L to null)
+        }
+
+    @Test
     fun `the commands to one aggregate should keep their order, whatever the others'`(): Unit = runBlocking {
         fun to(cart: String, id: String) = Command(id, id, CART.ref(TENANT, cart), AddItems(listOf(id)))
         val commands = (1..5).flatMap { listOf(to("alice", "a-$it"), to("bob", "b-$it"), to("carol", "c-$it")) }

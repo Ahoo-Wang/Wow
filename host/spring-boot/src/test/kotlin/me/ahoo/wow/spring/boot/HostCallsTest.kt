@@ -36,6 +36,7 @@ import me.ahoo.wow.runtime.admission.CommandAuthorizer
 import me.ahoo.wow.spi.auth.Authorization
 import me.ahoo.wow.spi.call.CommandCaller
 import me.ahoo.wow.spi.call.OutgoingCall
+import me.ahoo.wow.spi.call.SourceConflictCallException
 import me.ahoo.wow.spi.peer.PeerTargets
 import me.ahoo.wow.spi.subscription.FailureClass
 import me.ahoo.wow.spring.boot.http.PeerDiscoveries
@@ -133,6 +134,37 @@ class HostCallsTest {
         again.ref.assert().isEqualTo(result.ref)
         again.duplicate.assert().isTrue()
     }
+
+    @Test
+    fun `a call whose request its target holds from another source commit should be a conflict that names it`(): Unit =
+        runBlocking {
+            val caller = host.context.getBean(CommandCaller::class.java)
+            fun call(id: String, source: String?) = OutgoingCall(
+                "bank.account.OpenAccount",
+                Command(
+                    id = id,
+                    requestId = id,
+                    ref = AggregateType(BANK, "account").unassigned(Caller.DEFAULT_TENANT),
+                    body = OpenAccount("gail"),
+                    scope = Scope("gail"),
+                    causation = root,
+                    operator = Operator("gail", Caller.DEFAULT_TENANT),
+                    sourceAppendId = source,
+                ),
+            )
+            listOf("wow:call-sourced" to "append-1", "wow:call-unsourced" to null).forEach { (id, stored) ->
+                val opened = caller.call(call(id, stored))
+                opened.status.assert().describedAs(opened.toString()).isEqualTo(CommandResult.Status.SUCCEEDED)
+
+                assertThrows<SourceConflictCallException>(id) { caller.call(call(id, "append-2")) }
+                    .stored.assert().describedAs(id).isEqualTo(stored)
+
+                // Its own commit's repeat is the same account still.
+                val again = caller.call(call(id, stored))
+                again.ref.assert().isEqualTo(opened.ref)
+                again.duplicate.assert().describedAs(id).isTrue()
+            }
+        }
 
     @Test
     fun `a peer its discovery lists no node of for the moment should be an outage, then called once one is listed`():

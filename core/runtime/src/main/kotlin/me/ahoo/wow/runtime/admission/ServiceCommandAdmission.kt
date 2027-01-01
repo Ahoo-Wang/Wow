@@ -197,8 +197,9 @@ internal class ServiceCommandAdmission(
      * for server-owned records (`!wire.relayed && wire.caller == null && wire.causation != null`), routes through
      * [RefusalProofs] so the kernel proves the refusal in the lane (or answers a prior commit); returns
      * [AdmittedCommand.Refused] for non-server-owned records or blank ids. The command it proves keeps the source commit
-     * it was sent from, as one that is read does ([admittedSource]), and its headers: the node that owns the aggregate,
-     * to which the refusal may be forwarded, tells a timer's command by its schedule's, and compares its source there.
+     * it was sent from, as one that is read does ([admittedSource]), its causation and its headers: the node that owns
+     * the aggregate, to which the refusal may be forwarded, tells a saga's or a timer's command by them, and compares its
+     * source there.
      */
     suspend fun proveUnread(
         model: AggregateModel<*>,

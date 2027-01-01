@@ -23,6 +23,8 @@ import me.ahoo.wow.api.client.CommandRequest
 import me.ahoo.wow.api.decide.Causation
 import me.ahoo.wow.api.result.CommandResult
 import me.ahoo.wow.api.result.ErrorInfo
+import me.ahoo.wow.api.result.FunctionInfo
+import me.ahoo.wow.api.result.FunctionKind
 import me.ahoo.wow.api.result.Hop
 import me.ahoo.wow.api.result.Stage
 import me.ahoo.wow.api.result.WaitPlan
@@ -34,6 +36,7 @@ import me.ahoo.wow.kernel.ExecutionSagaContext
 import me.ahoo.wow.kernel.HandlerRetry
 import me.ahoo.wow.kernel.ProcessorBinding
 import me.ahoo.wow.kernel.RejectionBinding
+import me.ahoo.wow.kernel.SourceCommitConflictException
 import me.ahoo.wow.runtime.admission.CommandBody
 import me.ahoo.wow.runtime.admission.ServerCommandRequest
 import me.ahoo.wow.runtime.admission.admissionOf
@@ -44,8 +47,11 @@ import me.ahoo.wow.runtime.node.ServiceNode
 import me.ahoo.wow.runtime.node.fastNodeOptions
 import me.ahoo.wow.runtime.subscription.eventually
 import me.ahoo.wow.spi.subscription.SubscriptionId
+import me.ahoo.wow.spi.wait.Origin
+import me.ahoo.wow.spi.wait.WaitContext
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.assertThrows
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicInteger
 
@@ -473,7 +479,73 @@ class SagaReceiptsTest {
         rejections.rejected(ofSaga, RemoveItems::class.java).assert().hasSize(1)
     }
 
+    /** The rejection is handled from the same commit, so its compensation is that commit's as well, and no other's. */
+    @Test
+    fun `a compensation whose request another source holds should park the order at once, and one of its own be a repeat`():
+        Unit = runBlocking {
+        val node = start(saga(onRemoveRejected))
+        node.fill()
+        log.voidRequest(cart, compensationId("o-10"), STORED)
+        node.place("o-10", FORBIDDEN_ITEM)
+        eventually { ledger.parked(SubscriptionId(SHOP, SAGA), ORDER.ref(TENANT, "o-10")) != null }
+        ledger.parked(SubscriptionId(SHOP, SAGA), ORDER.ref(TENANT, "o-10"))!!.reason.assert()
+            .contains(SourceCommitConflictException::class.java.name, "'$STORED'")
+        rejections.map { it.commandId }.assert().containsExactly(rejectedId("o-10"))
+
+        node.place("o-11", FORBIDDEN_ITEM)
+        val source = log.read(ORDER.ref(TENANT, "o-11")).first().appendId
+        rejections.last().sourceAppendId.assert().isEqualTo(source)
+        log.findByRequestId(CART, TENANT, compensationId("o-11")).committed()!!.sourceAppendId
+            .assert().isEqualTo(source)
+    }
+
+    /** The commit of a removal the saga sent for [order] from the commit [SENT], as its receipt tells it. */
+    private fun committedOf(order: String): CommandReceipt.Committed<Any> {
+        val id = rejectedId(order)
+        val function = FunctionInfo(FunctionKind.COMMAND, SHOP, "cart", "RemoveItems")
+        return CommandReceipt.Committed(
+            id,
+            "shop.cart.RemoveItems",
+            cart,
+            1,
+            CommandResult.succeeded(id, id, "root", cart, Hop.committed(SHOP), function, version = 1, signalTime = 1L),
+            Causation("root", "shop.order/$TENANT/$order@1"),
+            ExecutionId(SHOP, SAGA, ORDER.ref(TENANT, order), 1),
+            sourceAppendId = SENT,
+        )
+    }
+
+    @Test
+    fun `an @OnCommitted handler's conflict should never signal its hop as succeeded`(): Unit = runBlocking {
+        val shop = start(saga()).context(SHOP)
+        val signals = CopyOnWriteArrayList<CommandResult>()
+        val receipts = SagaReceipts(
+            listOf(saga(commits = listOf(onRemoved))),
+            DerivedCommands(shop.models, shop.coordinator, admission = admissionOf()),
+            partitions = 1,
+            context = SHOP,
+            signal = { _, result -> signals += result },
+        )
+        val wait = WaitContext("w-1", Origin("s", "n"), listOf(Hop.handled(ON_REMOVED, SHOP)), Long.MAX_VALUE)
+        log.voidRequest(cart, compensationId("o-12", ON_REMOVED), STORED)
+
+        assertThrows<SourceCommitConflictException> {
+            receipts.committed(committedOf("o-12"), RemoveItems::class.java, wait)
+        }.run { listOf(requestId, sent, stored) }
+            .assert().isEqualTo(listOf(compensationId("o-12", ON_REMOVED), SENT, STORED))
+        signals.assert().isEmpty()
+
+        // One that conflicts with nothing ends the hop, its command sent from the commit its receipt names.
+        receipts.committed(committedOf("o-13"), RemoveItems::class.java, wait)
+        signals.single().run { hop to status }
+            .assert().isEqualTo(Hop.handled(ON_REMOVED, SHOP) to CommandResult.Status.SUCCEEDED)
+        log.findByRequestId(CART, TENANT, compensationId("o-13", ON_REMOVED)).committed()!!.sourceAppendId
+            .assert().isEqualTo(SENT)
+    }
+
     private companion object {
+        const val SENT = "019a00d8-cc18-7c5e-9b3a-4f1d2e6a8c07"
+        const val STORED = "019a00d8-ce80-7c5e-9b3a-4f1d2e6a8c07"
         const val SAGA = "CartSaga.onOrderPlaced"
         const val ON_REMOVED = "CartSaga.onRemoved"
         val CHAIN: WaitPlan = WaitPlan.of(Hop.committed(), Hop.handled(SAGA), Hop.committed())

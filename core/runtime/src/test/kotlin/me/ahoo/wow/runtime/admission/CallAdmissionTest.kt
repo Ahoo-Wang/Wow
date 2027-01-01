@@ -40,6 +40,7 @@ import me.ahoo.wow.api.result.Stage
 import me.ahoo.wow.api.result.WaitPlan
 import me.ahoo.wow.api.result.WaitSignal
 import me.ahoo.wow.kernel.Kernel
+import me.ahoo.wow.kernel.SourceCommitConflictException
 import me.ahoo.wow.kernel.WritePolicies
 import me.ahoo.wow.kernel.aggregate
 import me.ahoo.wow.kernel.memory.InMemoryEventLog
@@ -60,6 +61,7 @@ import me.ahoo.wow.spi.observation.Observer
 import me.ahoo.wow.spi.wait.Origin
 import me.ahoo.wow.spi.wait.WaitContext
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.assertThrows
 import java.util.concurrent.CopyOnWriteArrayList
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
@@ -159,7 +161,7 @@ class CallAdmissionTest {
         caller: Caller,
         call: CallContext?,
         aggregateId: String? = "cart-1",
-        requestId: String = "request-1",
+        requestId: String? = "request-1",
         target: TargetScope? = null,
         headers: Map<String, String> = emptyMap(),
     ) = ServerCommandRequest(
@@ -400,6 +402,82 @@ class CallAdmissionTest {
             commands.map { it.requestId }.assert().containsExactly(framework, "wow:derived-1", "wow:derived-2")
         }
 
+    /** A service's own call to the cart [aggregateId] as a saga makes one: its command id the request id, both [id]. */
+    private fun sourced(
+        id: String,
+        source: String?,
+        aggregateId: String? = "cart-1",
+        requestId: String? = id,
+        caller: Caller = service,
+        vouched: Boolean = false,
+    ) = request(
+        caller,
+        CallContext(
+            commandId = id,
+            tenantId = TENANT,
+            scope = Scope("alice"),
+            causation = root.takeIf { !vouched },
+            operator = Operator("alice", TENANT),
+            request = CallRequest(frameworkRequestId = true).takeIf { vouched },
+            sourceAppendId = source,
+        ),
+        aggregateId,
+        requestId,
+    )
+
+    /** Only what a saga derives is compared by its source: whoever else names one is admitted as if it named none. */
+    @Test
+    fun `a call keeps the source commit it names only under a request id the framework derived, its command's own`(): Unit =
+        runBlocking {
+            gateway().execute(sourced("wow:own", SENT)).status.assert().isEqualTo(CommandResult.Status.SUCCEEDED)
+            commands.single().sourceAppendId.assert().isEqualTo(SENT)
+            // Omitting Wow-Request-Id falls back to commandId, so a framework commandId still admits the source.
+            gateway().execute(sourced("wow:omitted", SENT, requestId = null))
+                .status.assert().isEqualTo(CommandResult.Status.SUCCEEDED)
+            commands.last().run { requestId to sourceAppendId }.assert().isEqualTo("wow:omitted" to SENT)
+
+            val others = mapOf(
+                "a plain id" to sourced("own", SENT),
+                "an omitted request id with a plain command id" to sourced("plain-omitted", SENT, requestId = null),
+                "a request id that is not its command's" to sourced("wow:c", SENT, requestId = "wow:r"),
+                "no source" to sourced("wow:none", null),
+                "a caller's request" to sourced("wow:vouched", SENT, vouched = true).copyWith(frameworkRequestId = true),
+            )
+            others.forEach { (case, request) ->
+                val result = gateway().execute(request)
+                result.status.assert().describedAs("$case: $result").isEqualTo(CommandResult.Status.SUCCEEDED)
+                val expectedId = request.requestId ?: request.call!!.commandId
+                commands.last().run { requestId to sourceAppendId }.assert().describedAs(case)
+                    .isEqualTo(expectedId to null)
+            }
+
+            // One whose sender is no service is refused, and its command id is not taken, so neither is its source.
+            val stranger = sourced("wow:stranger", SENT, caller = buyer)
+            gateway().execute(stranger).error!!.code.assert().isEqualTo(FrameworkCodes.AUTH_FORBIDDEN)
+            stranger.admittedSource("given-by-admission", "wow:stranger").assert().isNull()
+        }
+
+    @Test
+    fun `a call sent again is its repeat from the same source, and a conflict from another or where none is stored`():
+        Unit = runBlocking {
+        for (cart in listOf("cart-1", null)) {
+            gateway().execute(sourced("wow:sourced-$cart", SENT, cart))
+            gateway().execute(sourced("wow:unsourced-$cart", null, cart))
+            commands.clear()
+
+            gateway().execute(sourced("wow:sourced-$cart", SENT, cart)).duplicate.assert().isTrue()
+            // A call that names none is compared with nothing, as one of an older service.
+            gateway().execute(sourced("wow:sourced-$cart", null, cart)).duplicate.assert().isTrue()
+            mapOf("wow:sourced-$cart" to SENT, "wow:unsourced-$cart" to null).forEach { (id, stored) ->
+                val conflict = assertThrows<SourceCommitConflictException> {
+                    gateway().execute(sourced(id, OTHER, cart))
+                }
+                conflict.run { listOf(requestId, sent, this.stored) }.assert().isEqualTo(listOf(id, OTHER, stored))
+            }
+            commands.assert().isEmpty()
+        }
+    }
+
     @Test
     fun `a call should carry its root request's propagating facts, not the calling service's`(): Unit = runBlocking {
         // The edge recorded the calling service's own application; the call carries the root request's.
@@ -538,5 +616,7 @@ class CallAdmissionTest {
     private companion object {
         const val CONTEXT = "shop"
         const val TENANT = "t1"
+        const val SENT = "019a00d8-cc18-7c5e-9b3a-4f1d2e6a8c07"
+        const val OTHER = "019a00d8-ce80-7c5e-9b3a-4f1d2e6a8c07"
     }
 }

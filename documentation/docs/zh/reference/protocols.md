@@ -67,7 +67,7 @@ JSON 示例由 Wow 自己写出：一个测试对每个示例编码，线上形�
 | `commandType` | 那条命令的类型名。请求 ID 用于另一种已知命令类型或另一个聚合时被拒绝（滚动升级 `@Alias` 改名期间若任一侧命令名未知且不同，则返回 `503 wow.command.unknown`）；在同一聚合上用于同一类型时，无论命令体是什么都按重试回答（不比较命令体，也不保存其摘要）。 |
 | `commitTime` | 提交的时间。 |
 | `appendId` | 写入它的那次追加：每次决策各有一个，同一次追加的重试沿用。`migrate-data` 由 9.x 的流推导，所以重新导入得到同一个。它供 Wow 自己核对：一次提交是不是本节点的，一份快照或一个 Sink 的标记是不是这份日志的历史。读者仍按 `ref@version` 去重。永不为空；任何查询都不显示它。 |
-| `sourceAppendId` | 定时器发来的命令所写的流上，是设定该定时的那次提交的 `appendId`；其他流上为 null。之后同一请求的命令若写着另一次提交，会被拒绝，而不是当作重复应答。它供 Wow 自己核对；任何查询都不显示它。 |
+| `sourceAppendId` | Saga 发来的命令所写的流上，是该 Saga 处理的那次提交的 `appendId`；定时器发来的，是设定该定时的那次提交的 `appendId`；其他流上为 null。之后同一请求的命令若写着另一次提交，会被拒绝，而不是当作重复应答。它供 Wow 自己核对；任何查询都不显示它。 |
 | `events` | 每个事件的 `name`、`revision` 和 `body`（事件的数据），按顺序。设置或取消的定时也在其中，即系统事件 `wow.schedule.ScheduleSet` 和 `wow.schedule.ScheduleCancelled`；`ScheduleSet` 的 `command` 是所定时命令的命令体，一个 JSON 对象。 |
 | `scope` | 这次提交之后聚合的所有者和空间。 |
 | `access` | 聚合的访问属性（`owner` 与 `space` 也在其中）：先是这次提交之后的值，之后随属性变化保持为当前值；未盖章的流为 null。 |
@@ -102,7 +102,7 @@ JSON 示例由 Wow 自己写出：一个测试对每个示例编码，线上形�
 ```json
 ```
 
-命令由定时器发出时，同一行的 `source_append_id`：
+命令由 Saga 或定时器发出时，同一行的 `source_append_id`：
 
 <!-- sample: backends/postgres/src/test/resources/frozen/postgres-rows.json#log_source_write -->
 
@@ -137,7 +137,7 @@ JSON 示例由 Wow 自己写出：一个测试对每个示例编码，线上形�
 ```json
 ```
 
-命令由定时器发出时的这两种文档：事件流文档的 `source_append_id`（`stream`），以及完整的请求作废文档（`void`）：
+命令由 Saga 或定时器发出时的这两种文档：事件流文档的 `source_append_id`（`stream`），以及完整的请求作废文档（`void`）：
 
 <!-- sample: backends/mongo/src/test/resources/frozen/mongo-documents.json#log_sourced -->
 
@@ -239,7 +239,7 @@ Wow 写入 Kafka 的每条消息都是一个信封。
 | `relayed` | 是否由转发节点为调用方请求写入，只有那个节点的转发会设置它：目标的接收端对这样的内部命令（`@InternalCommand`）记录，按它没有的命令类型回答，即 `wow.command.unhandled`，在读取命令体之前按 `type` 判定：这是命令主题上对应它的公开端口对没有路由的路径给出的 `404`。对其他命令，它在准入调用方之后、读取命令体之前询问它自己的命令授权器：调用方照 `caller` 所写，并被告知是调用服务为之担保的（`CommandAction.vouched`，打开 `wow.cosec.authorizer.enabled` 时 CoSec 的授权器拒绝这样的调用方），所在的租户和作用域是它的准入决定的；拒绝以授权器自己的码和文字回答。生产者设置它时也这样处理，但调用方是以自己身份行事的服务（`caller.service = true`）的记录除外：没有转发节点会写出这样的记录，它以 `wow.command.malformed` 拒绝；没有它的记录，或不带 `caller` 的记录，在那里不授权。携带其他服务身份（`caller.service = true`，非提供服务自己的 `service:<name>`）的非转发记录，改为在读取命令体之前按提供服务的 `wow.callers.<service>.commands` 检查，未允许的命令（包括 `@InternalCommand` 与未列出的 `wow.*` 系统命令）以 `wow.call.command-forbidden` 拒绝，与内部端口一致。授权器出错时没有给出答复，既不算拒绝，也不算放行：命令留在主题上再次尝试，和接收端 `wow.commands` 的任何技术失败一样。存储不可用时，分区暂停，不停放任何东西，等其中一条命令成功后继续；存储繁忙时，命令退避后再试；其他失败，以及超过订阅超时的一次尝试，在预算内重试，之后把聚合停放到失败台账，在那里可以重试或跳过这条命令，它之后的命令排在它后面等待。命令被停放后，对它的等待以 `FAILED`、`wow.subscription.parked` 结束，或在那之前到达自己的截止时间；计划止于 `ACCEPTED` 的请求两者都看不到。服务自己的记录（按主题路由的命令、saga 的、账本的）不论带什么调用方都为 `false`，生产者省略时也为 `false`。为 `null` 时记录无法解码，让它的聚合停放（[读取其他上下文的事件流](../operate/kafka#reading-other-contexts-streams)）。 |
 | `assigned` | 是否由准入为一个没有指定 ID 的创建命令选定了 ID：同一请求的另一次尝试可能拿到了另一个 ID，所以在另一个聚合上找到这个请求已提交时，回答它是这个请求的创建，而不是在那里复用了请求 ID（`wow.command.request-id-reused`）。只有准入会设置它，调用方发送的内容都不会。生产者设置了它时，对一个已在另一个聚合上提交的请求，只有调用方能触及那个聚合，才以那次提交回答，与每次重试相同。其他命令以及生产者省略时为 `false`。`null` 使记录无法解码，会停放它的聚合（[读取其他上下文的流](../operate/kafka#reading-other-contexts-streams)）。 |
 | `decidedAt` | 命令按这个时间决定（并校验定时槽是否到点），不用决定它的节点的时钟；事件流本身仍按节点的时钟（或其 `@OccurredAt` 时间，不超过节点时钟）提交。只有带 `now` 手动运行的任务或定时器，Wow 才在它的命令上写它（[按需立即运行任务或定时器](../guide/scheduling#run-on-demand)）；其他命令不带这个属性。`relayed` 的记录上的它被忽略。 |
-| `sourceAppendId` | 设定该定时的那次提交的 `appendId`；只在定时器发来的命令上，其他命令不带这个属性。目标持有的 `requestId` 来自另一次提交，或没有记录来源时，什么也不执行，这条记录被停放。除非记录满足定时命令契约（无 `caller`、非 `relayed`、无 `replyTo`、`wow:` 前缀的 `requestId`、与之相同的 `id`，且带有效调度上下文头），否则忽略；空白的使记录格式错误。 |
+| `sourceAppendId` | 派生 Saga 命令的那次提交的 `appendId`，或设定定时的那次提交的 `appendId`；其他命令不带这个属性。目标持有的 `requestId` 来自另一次提交，或没有记录来源时，什么也不执行，这条记录被停放。除非记录满足 Saga 或定时命令契约（无 `caller`、非 `relayed`、`wow:` 前缀的 `requestId`、与之相同的 `id`，且带 `causation` 或有效调度上下文头），否则忽略；空白的使记录格式错误。 |
 
 主题的分区就是目标上下文的日志分配给 `ref` 的那个分区，所以主题的分区数与那份日志相同。不是 Wow 节点的生产者要在记录上自己设置分区，因为 Kafka 自带的分区器会选另一个；哈希算法、常量与跨语言黄金测试向量见[分区](#partitioning)。这个哈希是日志存储格式的一部分，各版本之间不会改变。等待计划不随命令传递；未结束的等待的等待上下文放在 `transport` 里：
 
@@ -259,9 +259,9 @@ Wow 写入 Kafka 的每条消息都是一个信封。
 | 拒绝 | `{commandId, commandType, ref, error, causation, executionId, operator, scope, headers, version}`，不含命令体；`version` 是拒绝的事件到达的版本，否则是决策所见的版本，创建命令或在任何决策前被拒绝的命令为 `null` |
 | 成功（应要求时） | `{commandId, commandType, ref, version, result, causation, executionId, operator, scope, headers}`，其中 `result` 是 `COMMITTED` 那一跳的[命令结果](#command-result)，不含状态 |
 
-`executionId` 是 `{context, subscription, ref, version}`：命令所来自的那次 Saga 处理函数调用，其订阅按所在上下文命名。`headers` 只包含会传播的请求事实。
+`executionId` 是 `{context, subscription, ref, version}`：命令所来自的那次 Saga 处理函数调用，其订阅按所在上下文命名。`headers` 只包含会传播的请求事实。两种回执还都带 `sourceAppendId`，即接收其命令时所用的来源提交，回执处理函数派生的命令也写明它；命令没有来源时省略。
 
-回执不签名。指明其主体的内容来自命令的记录（`id`、`type`、作为 `executionId` 的 `replyTo`、`causation`、`operator`、`scope`、`headers`）；只有结果是目标的（`error` 或 `result`、`version`，以及决策后的 `ref`）。所以接收方上下文分不清这是它的 Saga 发出的命令的回执，还是它从未发出的命令的回执，来一条就交给它的 Saga 一条，每个 `id` 和种类一次：先被读到的、用了真实命令 `id` 的回执，会让真正的那条被当作它的副本丢弃。谁能写命令主题和回执主题，划定了一条回执能说什么（[限制命令主题](../operate/security#restrict-the-command-topics)）。目标在代理仍应答它时写不了的回执（主题缺失、拒绝目标写入，或某个分区不接受写入），会让命令停放在目标的接收处（[Kafka](../operate/kafka#topics)）。
+回执不签名。指明其主体的内容来自命令的记录（`id`、`type`、作为 `executionId` 的 `replyTo`、`causation`、`operator`、`scope`、`headers`）；只有结果是目标的（`error` 或 `result`、`version`，以及决策后的 `ref`）。所以接收方上下文分不清这是它的 Saga 发出的命令的回执，还是它从未发出的命令的回执，来一条就交给它的 Saga 一条，在内存中按 `(id, kind, sourceAppendId)` 去重（无来源与有来源彼此区分，恢复后的替代提交仍会送达处理函数）：先被读到的、用了真实命令 `id`、种类与来源的回执，会让真正的那条被当作它的副本丢弃。谁能写命令主题和回执主题，划定了一条回执能说什么（[限制命令主题](../operate/security#restrict-the-command-topics)）。目标在代理仍应答它时写不了的回执（主题缺失、拒绝目标写入，或某个分区不接受写入），会让命令停放在目标的接收处（[Kafka](../operate/kafka#topics)）。
 
 <!-- sample: core/runtime/src/test/resources/protocols/command-receipt.json -->
 
@@ -323,7 +323,7 @@ Wow 写入 Kafka 的每条消息都是一个信封。
 | 消息 | 字段 |
 | --- | --- |
 | 转发 | `{format, command, transport, deadline}`：线上形式的[命令](#commands-on-a-topic)、传输段（未结束的等待的等待上下文与追踪传播字段，两者都没有时为 null）和绝对截止时间。 |
-| 回复 | `{format, result, reached, refused, sourceConflict}`：要么是属主在 `COMMITTED` 上的 `result`，以及它当即 `reached` 的后续各跳；要么是属主无法把命令体读作这个命令类型时，在 `ACCEPTED` 上的 `result`（`wow.command.malformed`）；要么是 `refused`，取值为 `not-owner`、`expired`、`unknown-type`、`too-large`、`unknown-format`（转发或它所带的格式是节点不读的）与 `malformed`（节点无法把请求体读作转发）之一；要么是 `sourceConflict`，即 `{storedSourceAppendId}`：目标持有的定时命令请求来自这次提交，不是命令写明的那次，什么也没有执行。目标没有记录来源时省略 `storedSourceAppendId`；其他回复都不带 `sourceConflict`。 |
+| 回复 | `{format, result, reached, refused, sourceConflict}`：要么是属主在 `COMMITTED` 上的 `result`，以及它当即 `reached` 的后续各跳；要么是属主无法把命令体读作这个命令类型时，在 `ACCEPTED` 上的 `result`（`wow.command.malformed`）；要么是 `refused`，取值为 `not-owner`、`expired`、`unknown-type`、`too-large`、`unknown-format`（转发或它所带的格式是节点不读的）与 `malformed`（节点无法把请求体读作转发）之一；要么是 `sourceConflict`，即 `{storedSourceAppendId}`：目标持有的 Saga 命令或定时命令请求来自这次提交，不是命令写明的那次，什么也没有执行。目标没有记录来源时省略 `storedSourceAppendId`；其他回复都不带 `sourceConflict`。 |
 | 停放通知 | `{format, subscription, ref, partition}`：停放了聚合的节点告诉分区的属主，属主随即扣住这个聚合之后的条目。通知丢失时，属主在下一次扫描失败台账时发现这个停放条目。 |
 | 成员 | `{format, service, members}`：`GET /wow/internal/members` 的应答，列出本节点所知 `service` 的活跃节点，每条为 `{node, address}`（节点 ID 与内部 `host:port` 地址），让另一个服务的节点据此解析等待的 `origin`，不在存储行或发布记录里携带内部地址。 |
 
@@ -344,6 +344,9 @@ Wow 写入 Kafka 的每条消息都是一个信封。
 | `facts` | 随根请求传播的请求事实（例如 `app_id`）。 |
 | `actingTenant` | 调用方 Saga 的执行所代行的租户，目标据此决定其聚合的租户；未给出时为 null（此时 `tenantId` 算作指名）。 |
 | `request` | 服务代表调用方发起调用时（服务模式的 `wow-client`）携带，此时 `causation` 为 null：`{crossScope, target, frameworkRequestId, tenantLevel}`。`tenantLevel` 表示这个没有所有者的调用方够得着整个租户；缺省为 false，根带有所有者时出现它视为格式错误。`target` 为 null 或 `{tenantId, ownerId, spaceId}`；`frameworkRequestId` 标明请求 ID 由框架派生（`wow:`）。同时带有 `causation` 与 `request`，或两者都没有，均视为格式错误。 |
+| `sourceAppendId` | 用于 Saga 的调用：该 Saga 处理的那次提交的 `appendId`；没有时为 null。除非这是服务自己的调用，且生效的请求 ID（`Wow-Request-Id`，未传时为 `commandId`）以 `wow:` 开头并与 `commandId` 相同，否则忽略；空白的视为格式错误。 |
+
+目标持有的这个请求来自另一次来源提交，或没有记录来源时，什么也不执行，返回 409：problem 没有 `code` 与 `result`，带一个成员 `sourceConflict`，即 `{storedSourceAppendId}`；目标没有记录来源时它为空对象。调用方 Saga 的聚合立即停放。只有内部端口这样应答。
 
 ## 快照 {#snapshot}
 

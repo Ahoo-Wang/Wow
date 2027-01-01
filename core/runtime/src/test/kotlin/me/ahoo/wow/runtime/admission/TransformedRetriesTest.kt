@@ -37,6 +37,7 @@ import me.ahoo.wow.api.result.Stage
 import me.ahoo.wow.api.result.TransformedFrom
 import me.ahoo.wow.api.result.WaitPlan
 import me.ahoo.wow.kernel.Kernel
+import me.ahoo.wow.kernel.SourceCommitConflictException
 import me.ahoo.wow.kernel.memory.InMemoryEventLog
 import me.ahoo.wow.runtime.wait.StreamedWait
 import me.ahoo.wow.runtime.wait.SubscriptionDirectory
@@ -46,6 +47,7 @@ import me.ahoo.wow.spi.log.RequestLookup
 import me.ahoo.wow.spi.wait.Origin
 import me.ahoo.wow.spi.wait.WaitContext
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.assertThrows
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.MethodSource
 import kotlin.time.Duration.Companion.minutes
@@ -585,6 +587,60 @@ class TransformedRetriesTest : TransformedRetryFixtures() {
         decided.assert().isEmpty()
     }
 
+    /** The call of a saga that handles the commit [source], under a request id it derived, its command's id too. */
+    private fun sourced(id: String, source: String?): ServerCommandRequest {
+        val (scope, causation) = Scope("alice", "home") to Causation("root-1", "checkout/t/alice@1")
+        return request(id, caller = Caller(subject = "service:checkout", service = true))
+            .copyWith(call = CallContext(id, TENANT, scope, causation, sourceAppendId = source), wait = null)
+    }
+
+    private suspend fun CommandGateway.assertConflict(id: String, held: String?) {
+        assertThrows<SourceCommitConflictException> { execute(sourced(id, SENT)) }
+            .run { listOf(requestId, sent, stored) }.assert().describedAs(id).isEqualTo(listOf(id, SENT, held))
+    }
+
+    @ParameterizedTest
+    @MethodSource("logs")
+    fun `a call whose request another source committed or voided conflicts, by whatever its transformer does now`(
+        log: EventLog,
+    ): Unit = runBlocking {
+        val gateway = gateway(log)
+        gateway.opened("a")
+        finding = toEdit("a")
+        val first = succeeded(gateway.execute(sourced("wow:made", STORED)))
+        log.voidRequest(ref("a"), "wow:void", STORED)
+        log.voidRequest(ref("a"), "wow:void-unnamed", null)
+
+        listOf(toEdit("a"), toEdit(null), rejecting).forEach {
+            finding = it
+            gateway.assertConflict("wow:made", STORED)
+            gateway.assertConflict("wow:void", STORED)
+            gateway.assertConflict("wow:void-unnamed", null)
+            gateway.execute(sourced("wow:made", STORED)).assertDuplicateOf(first)
+            listOf(sourced("wow:void", STORED), sourced("wow:void-unnamed", null)).forEach { same ->
+                gateway.execute(same).error!!.code.assert().isEqualTo(FrameworkCodes.COMMAND_REQUEST_VOIDED)
+            }
+        }
+        decided.assert().containsExactly("Edit")
+    }
+
+    @Test
+    fun `a conflict with the void of one type is not hidden by the lookup of a later type that fails`(): Unit =
+        runBlocking {
+            val log = InMemoryEventLog(PARTITIONS)
+            log.voidRequest(ref("a"), "wow:void", STORED)
+            val broken = object : EventLog by log {
+                override suspend fun findByRequestId(
+                    type: AggregateType,
+                    tenantId: String,
+                    requestId: String,
+                ): RequestLookup? =
+                    if (type == ledger.type) error("corrupt record") else log.findByRequestId(type, tenantId, requestId)
+            }
+            finding = rejecting
+            gateway(log, broken).assertConflict("wow:void", STORED)
+        }
+
     // An attempt still in flight: no lookup sees it, and the request key meets it where it spans both aggregates.
 
     private suspend fun racing(log: EventLog, samePartition: Boolean): Pair<CommandResult, CommandResult> =
@@ -657,4 +713,9 @@ class TransformedRetriesTest : TransformedRetryFixtures() {
             }
             decided.assert().containsExactly("Edit", "Post", "Post", "Edit")
         }
+
+    private companion object {
+        const val SENT = "019a00d8-cc18-7c5e-9b3a-4f1d2e6a8c07"
+        const val STORED = "019a00d8-ce80-7c5e-9b3a-4f1d2e6a8c07"
+    }
 }

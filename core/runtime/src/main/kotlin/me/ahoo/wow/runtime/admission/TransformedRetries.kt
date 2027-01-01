@@ -15,6 +15,7 @@ package me.ahoo.wow.runtime.admission
 
 import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.caller.Caller
+import me.ahoo.wow.api.decide.Command
 import me.ahoo.wow.api.result.TransformedFrom
 import me.ahoo.wow.kernel.AggregateModel
 import me.ahoo.wow.kernel.CallerAdmission
@@ -22,6 +23,7 @@ import me.ahoo.wow.kernel.CallerAnswer
 import me.ahoo.wow.kernel.CommandType
 import me.ahoo.wow.kernel.RetryCheckUnknownException
 import me.ahoo.wow.kernel.Sameness
+import me.ahoo.wow.kernel.SourceCommits
 import me.ahoo.wow.kernel.UndecidedRetryException
 import me.ahoo.wow.kernel.WritePolicies
 import me.ahoo.wow.kernel.sameCommand
@@ -58,8 +60,9 @@ import me.ahoo.wow.spi.tenant.TenantPolicy
  *   which is what an unused one is answered by a command that needs the aggregate, while one that may create it is
  *   answered as forbidden under an unused one.
  *
- * A request that was voided is refused for good, as every attempt of it is ([CreationIds.voided]). A lookup or a check
- * that fails is thrown, never answered as a refusal: whether the request committed is not known ([findOrUnknown]).
+ * A request that was voided is refused for good, as every attempt of it is ([CreationIds.voided]), unless the void is of
+ * another source than the call's, which is no answer to it and is thrown ([SourceCommits]). A lookup or a check that
+ * fails is thrown, never answered as a refusal: whether the request committed is not known ([findOrUnknown]).
  */
 internal class TransformedRetries(
     private val registry: ModelRegistry,
@@ -79,7 +82,11 @@ internal class TransformedRetries(
         }
         return when (val held = find(asked, model, target.tenantId)) {
             null -> null
-            is RequestLookup.Voided -> voided(asked.facts)
+            is RequestLookup.Voided -> {
+                SourceCommits.check(asked.asSent(), held)
+                voided(asked.facts)
+            }
+
             is EventStreamRecord -> when (val same = asked.madeOf(held, ::knownCommandType)) {
                 Sameness.OTHER -> null
                 Sameness.SAME, Sameness.UNDECIDED -> answer(asked, model, held, target, same)
@@ -98,7 +105,12 @@ internal class TransformedRetries(
             val admitted = asked.admittedTo(model, policies, tenants) as? CallerAdmission ?: continue
             when (val held = find(asked, model, admitted.tenantId)) {
                 null -> Unit
-                is RequestLookup.Voided -> voided = true
+                is RequestLookup.Voided -> {
+                    // As soon as it is found: a later type's lookup that fails would hide a known conflict.
+                    SourceCommits.check(asked.asSent(), held)
+                    voided = true
+                }
+
                 is EventStreamRecord -> when (asked.madeOf(held, ::knownCommandType)) {
                     Sameness.OTHER -> Unit
                     Sameness.SAME -> return answer(asked, model, held, target = null, Sameness.SAME)
@@ -202,6 +214,17 @@ internal class TransformerRequest(
 ) {
     /** What the results of the command it becomes say of it. */
     val transformedFrom get() = TransformedFrom(input.name, request.aggregateId)
+
+    /** The command as it was sent, before its transformer: what a void of its request is compared with. */
+    fun asSent(): Command<*> = Command(
+        id = facts.commandId,
+        requestId = facts.requestId,
+        ref = facts.ref,
+        body = body,
+        scope = origin.scope,
+        causation = request.call?.causation,
+        sourceAppendId = facts.sourceAppendId,
+    )
 
     /**
      * [headers], a transformer's, as the command it made records them: with the input's, [CommandTransformer]'s

@@ -26,6 +26,7 @@ import me.ahoo.wow.api.result.FrameworkCodes
 import me.ahoo.wow.api.result.Hop
 import me.ahoo.wow.api.result.WaitPlan
 import me.ahoo.wow.api.wire.CallWire
+import me.ahoo.wow.api.wire.SourceConflictMembers
 import me.ahoo.wow.api.wire.WaitHeader
 import me.ahoo.wow.api.wire.WowHeaders
 import me.ahoo.wow.manifest.ClassPathContracts
@@ -34,6 +35,7 @@ import me.ahoo.wow.manifest.CommandRoutes
 import me.ahoo.wow.manifest.Manifest
 import me.ahoo.wow.spi.call.CommandCaller
 import me.ahoo.wow.spi.call.OutgoingCall
+import me.ahoo.wow.spi.call.SourceConflictCallException
 import me.ahoo.wow.spi.json.WowJson
 import me.ahoo.wow.spi.wait.toWire
 import java.net.ProxySelector
@@ -74,7 +76,8 @@ import kotlin.time.toJavaDuration
  * REJECTED or FAILED result. A REJECTED result is returned; a FAILED one is its problem's [WowProblemException],
  * which keeps the problem's `Retry-After` for the subscription's backoff (a 504's second, not the backoff's tenth).
  * The outcome is the one it was: a FAILED result returned failed the handler too, as `CommandCalls.failure` of its
- * code and result, classified alike; only the `Retry-After` is new.
+ * code and result, classified alike; only the `Retry-After` is new. A 409 that says the target holds the call's request
+ * from another source commit than the one the call names is a [SourceConflictCallException]: nothing ran there.
  * Anything else is a [WowProblemException] too: an error answered without a result (401 or 403
  * for a call the target refuses, such as one of a service its lists do not name) as its own code, a connection that
  * fails or no answer within the bound as the transport's (`wow.command.unknown`, `wow.peer.unavailable`), and a
@@ -161,6 +164,9 @@ class HttpCommandCaller internal constructor(
                 cause = failure,
             )
         }
+        if (answer is Answer.Problem && command.sourceAppendId != null) {
+            sourceConflictOf(answer.problem)?.let { throw it }
+        }
         return when (answer) {
             is Answer.Ok -> CommandResults.readOrNull(answer.value)
                 ?.takeIf { it.status != CommandResult.Status.UNKNOWN }
@@ -229,6 +235,23 @@ class HttpCommandCaller internal constructor(
     @InternalWowApi
     companion object {
         private const val BAD_GATEWAY = 502
+        private const val CONFLICT = 409
+
+        /**
+         * The source conflict [problem] answers a call that names its source with ([SourceConflictMembers]); null when it
+         * is any other: one with a code or a result, a domain's rejection with a member of that name among them, or one
+         * whose stored commit is no id.
+         */
+        private fun sourceConflictOf(problem: PeerProblem): SourceConflictCallException? {
+            val answered = problem.code != null || problem.result != null || problem.resultUnreadable
+            if (problem.status != CONFLICT || answered) return null
+            val conflict = problem.extensions[SourceConflictMembers.SOURCE_CONFLICT] as? Map<*, *> ?: return null
+            return when (val stored = conflict[SourceConflictMembers.STORED_SOURCE_APPEND_ID]) {
+                null -> SourceConflictCallException(null)
+                is String -> stored.takeIf { it.isNotBlank() }?.let { SourceConflictCallException(it) }
+                else -> null
+            }
+        }
 
         /** The contracts of the peers' api jars on the thread's context class loader. */
         @JvmStatic
@@ -277,6 +300,7 @@ class HttpCommandCaller internal constructor(
                 wait = call.wait?.toWire(),
                 facts = RequestFacts.propagatedOf(command.headers),
                 actingTenant = call.actingTenant,
+                sourceAppendId = command.sourceAppendId,
             )
         }
     }

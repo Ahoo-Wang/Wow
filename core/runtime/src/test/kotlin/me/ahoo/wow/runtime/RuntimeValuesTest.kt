@@ -165,9 +165,20 @@ class RuntimeValuesTest {
         )
         call.toString().assert().isEqualTo(
             "CallContext(commandId=call-1, tenantId=t-1, scope=${Scope("alice")}, causation=$causation, " +
-                "operator=null, wait=null, facts={}, actingTenant=null, request=null)",
+                "operator=null, wait=null, facts={}, actingTenant=null, request=null, sourceAppendId=null)",
         )
         call.wait.assert().isNull()
+        fun sourced(source: String?, wait: WaitContext? = null) =
+            CallContext("call-1", "t-1", Scope("alice"), causation, wait = wait, sourceAppendId = source)
+        valueSemantics(sourced("append-1"), sourced("append-1"), sourced("append-2"))
+        sourced("append-1").toString().assert().endsWith("sourceAppendId=append-1)")
+        // Kept when its wait is dropped, as every other member is.
+        val waiting = WaitContext("w-1", Origin("basket", "n-1"), listOf(Hop.committed("shop")), 1L)
+        sourced("append-1", waiting).withoutWait().assert().isEqualTo(sourced("append-1"))
+        listOf("", "  ").forEach { blank ->
+            org.junit.jupiter.api.assertThrows<IllegalArgumentException> { sourced(blank) }
+                .message.assert().isEqualTo("A call's sourceAppendId is never blank.")
+        }
         // Only the facts that propagate travel with a call (decision D236).
         CallContext.of(
             "call-1",

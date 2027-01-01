@@ -17,8 +17,11 @@ import me.ahoo.wow.api.client.CommandRejectedException
 import me.ahoo.wow.api.decide.Command
 import me.ahoo.wow.api.subscribe.ExecutionId
 import me.ahoo.wow.kernel.CallRejectedHandlingException
+import me.ahoo.wow.kernel.HandlingRejectedException
+import me.ahoo.wow.kernel.SourceCommitConflictException
 import me.ahoo.wow.runtime.call.SagaCalls
 import me.ahoo.wow.runtime.subscription.HandledEntry
+import me.ahoo.wow.spi.Fatals
 import me.ahoo.wow.spi.wait.WaitContext
 
 /**
@@ -50,7 +53,9 @@ internal object SagaReplies {
      * listing every one of them ([DerivedCommandRejectedException]), after the others went to their handlers.
      * First, each command of its own context it committed goes to the saga's `@OnCommitted` handler of it, if any,
      * with the [wait] those commands carry: the handler's hop and its commands go on with that chain as a saga's
-     * do. [executionOf] names the execution that derived each command.
+     * do. [executionOf] names the execution that derived each command. Terminal rejections and source conflicts from
+     * one receipt handler do not cut off the remaining sibling receipts; last, any source conflict parks the aggregate
+     * at once as unrecoverable, whatever was rejected beside it ([DerivedCommands.Executed.conflicts]).
      */
     suspend fun sagaHandled(
         executed: DerivedCommands.Executed,
@@ -60,24 +65,73 @@ internal object SagaReplies {
     ): HandledEntry {
         // The receipts carry the commands' chain on past their commit, through the @OnCommitted handler's hop.
         val next = wait?.afterCommitted()
+        val conflicts = ArrayList(executed.conflicts)
+        val rejections = ArrayList<HandlingRejectedException>()
         executed.committed.forEach { committed ->
-            receipts.committed(
-                committed.toReceipt(executionOf(committed.command)),
-                committed.command.body.javaClass,
-                next,
-            )
+            collectTerminal(conflicts, rejections) {
+                receipts.committed(
+                    committed.toReceipt(executionOf(committed.command)),
+                    committed.command.body.javaClass,
+                    next,
+                )
+            }
         }
-        if (executed.rejected.isEmpty()) {
+        if (executed.rejected.isEmpty() && conflicts.isEmpty() && rejections.isEmpty()) {
             return HandledEntry(executed.executed)
         }
         val unhandled = ArrayList<DerivedCommands.Rejected>()
-        val compensations = executed.rejected.flatMap { rejected ->
-            receipts.rejected(
-                rejected.toReceipt(executionOf(rejected.command)),
-                rejected.command.body.javaClass,
-            ) ?: emptyList<String>().also { unhandled += rejected }
+        val compensations = ArrayList<String>()
+        executed.rejected.forEach { rejected ->
+            collectTerminal(conflicts, rejections) {
+                val derived = receipts.rejected(
+                    rejected.toReceipt(executionOf(rejected.command)),
+                    rejected.command.body.javaClass,
+                )
+                if (derived == null) unhandled += rejected else compensations += derived
+            }
         }
-        unhandled.parking()?.let { throw it }
+        terminalFailure(conflicts, rejections, unhandled)?.let { throw it }
         return HandledEntry(executed.executed + compensations, executed.rejected.first().error)
+    }
+
+    /** Runs [block], recording terminal conflicts and rejections while letting fatal JVM errors escape immediately. */
+    private inline fun collectTerminal(
+        conflicts: MutableList<SourceCommitConflictException>,
+        rejections: MutableList<HandlingRejectedException>,
+        block: () -> Unit,
+    ) {
+        try {
+            block()
+        } catch (conflict: SourceCommitConflictException) {
+            Fatals.fatalIn(conflict)?.let { throw it }
+            conflicts += conflict
+        } catch (rejected: HandlingRejectedException) {
+            Fatals.fatalIn(rejected)?.let { throw it }
+            rejections += rejected
+        }
+    }
+
+    /**
+     * The failure that parks the saga once every sibling receipt has run: any source conflict first (unrecoverable),
+     * else any receipt-handler rejection, else the unhandled rejections; the remaining ones are suppressed in it.
+     */
+    private fun terminalFailure(
+        conflicts: List<SourceCommitConflictException>,
+        rejections: List<HandlingRejectedException>,
+        unhandled: List<DerivedCommands.Rejected>,
+    ): Exception? {
+        val parking = unhandled.parking()
+        conflicts.firstOrNull()?.let { first ->
+            conflicts.drop(1).forEach(first::addSuppressed)
+            rejections.forEach(first::addSuppressed)
+            parking?.let(first::addSuppressed)
+            return first
+        }
+        rejections.firstOrNull()?.let { first ->
+            rejections.drop(1).forEach(first::addSuppressed)
+            parking?.let(first::addSuppressed)
+            return first
+        }
+        return parking
     }
 }

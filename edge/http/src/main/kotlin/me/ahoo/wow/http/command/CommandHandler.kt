@@ -28,6 +28,7 @@ import me.ahoo.wow.api.result.CommandResult
 import me.ahoo.wow.api.result.FrameworkCodes
 import me.ahoo.wow.api.result.Stage
 import me.ahoo.wow.api.schedule.ScheduleJobs
+import me.ahoo.wow.api.wire.SourceConflictMembers
 import me.ahoo.wow.api.wire.WireNames
 import me.ahoo.wow.api.wire.WowHeaders
 import me.ahoo.wow.api.wire.WowStreamEvents
@@ -46,6 +47,7 @@ import me.ahoo.wow.http.problem.ProblemException
 import me.ahoo.wow.http.receiveBefore
 import me.ahoo.wow.http.requestContext
 import me.ahoo.wow.http.withKeepAlive
+import me.ahoo.wow.kernel.SourceCommitConflictException
 import me.ahoo.wow.manifest.CommandManifest
 import me.ahoo.wow.runtime.admission.CommandBody
 import me.ahoo.wow.runtime.admission.CommandGateway
@@ -167,7 +169,8 @@ internal data class CommandTarget(
  *   ([me.ahoo.wow.runtime.admission.CallContext.isOwn]), meets the public port's refusals with the same answers
  *   (#7692): an operational command as above, and an internal command ([CommandTarget.internal]), which the public
  *   port does not serve, the 404 problem of a path it has no route for, as is a path no route of the Manifest names
- *   ([CommandTarget.routed]);
+ *   ([CommandTarget.routed]). The service's own call whose request its target holds from another source commit is the
+ *   409 problem of [SourceConflictMembers];
  * - without `Accept: text/event-stream`, the result the wait ends with: 200, or 202 for a plan that ends at ACCEPTED,
  *   with the [CommandResult]; a problem with the result when it did not succeed;
  * - with it, the head waits for the command to be accepted ([StreamedWait]): a refusal before that (an admission
@@ -284,10 +287,16 @@ internal class CommandHandler(
 
     private suspend fun execute(command: ServerCommandRequest, ifMatch: Boolean): ServerResponse {
         val hintSlot = if (!internal && options.routeHint) RoutingHintSlot() else null
-        val result = if (hintSlot != null) {
-            withContext(hintSlot) { gateway.execute(command) }
-        } else {
-            gateway.execute(command)
+        val result = try {
+            if (hintSlot != null) {
+                withContext(hintSlot) { gateway.execute(command) }
+            } else {
+                gateway.execute(command)
+            }
+        } catch (conflict: SourceCommitConflictException) {
+            // Only a service's own call names a source commit, and only the internal port takes one.
+            if (!internal) throw conflict
+            return sourceConflict(conflict).toResponse()
         }
         if (result.status != CommandResult.Status.SUCCEEDED) {
             return problemResponse(result, ifMatch)
@@ -365,6 +374,21 @@ internal class CommandHandler(
             "${target.command} is refused ${if (internal) "to a caller's request" else "on the public port"}: no " +
                 "CommandAuthorizer of the service decides Wow's operational commands (CommandAuthorizer.operational, " +
                 "or CoSec's with wow.cosec.authorizer.enabled)."
+
+        /**
+         * The problem of a service's own call whose request its target holds from another source commit: a 409 without a
+         * code or a result, whose [SourceConflictMembers.SOURCE_CONFLICT] names the commit it is held from, if any.
+         */
+        private fun sourceConflict(conflict: SourceCommitConflictException): Problem {
+            val stored = conflict.stored?.let { mapOf(SourceConflictMembers.STORED_SOURCE_APPEND_ID to it) }.orEmpty()
+            return Problem(
+                status = HttpStatus.CONFLICT.value(),
+                title = HttpStatus.CONFLICT.reasonPhrase,
+                detail = "The request is held from another source commit.",
+                code = null,
+                extensions = mapOf(SourceConflictMembers.SOURCE_CONFLICT to stored),
+            )
+        }
 
         private val CommandResult.isAdmissionRefusal: Boolean
             get() = hop.stage == Stage.ACCEPTED && status != CommandResult.Status.SUCCEEDED

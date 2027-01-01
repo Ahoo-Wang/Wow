@@ -54,6 +54,9 @@ internal class Facts(
     val type = AggregateType(request.context, request.aggregate)
     val requestId: String = request.requestId?.takeIf { it.isNotBlank() } ?: commandId
 
+    /** The source commit the command is admitted with ([admittedSource]); null on any but a service's own call. */
+    val sourceAppendId: String? = request.admittedSource(commandId, requestId)
+
     /**
      * Whether the request may have been sent before: under the request id it names, or as the call it is, whose id its
      * saga derived. Any other is new, under the id admission just gave it.

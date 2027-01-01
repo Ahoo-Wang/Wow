@@ -26,6 +26,7 @@ import kotlinx.coroutines.withContext
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.aggregate.Creation
+import me.ahoo.wow.api.decide.Causation
 import me.ahoo.wow.api.decide.Command
 import me.ahoo.wow.api.decide.Decision
 import me.ahoo.wow.kernel.AggregateModel
@@ -225,18 +226,23 @@ abstract class KernelRoundTripsSpec {
         }
     }
 
-    /** What a timer's command costs: its source is compared with what the request's own reads and writes return. */
+    /**
+     * What a timer's command costs, and a saga's, whose chain names the commit it handled too: the source is compared
+     * with what the request's own reads and writes return.
+     */
     @Test
     fun `a command that names its source commit costs the round trips of one that names none`(): Unit = runBlocking {
-        suspend fun tripsOf(recent: Int, source: String?): List<Int> {
+        suspend fun tripsOf(recent: Int, source: String?, causation: Causation?): List<Int> {
             val kernel = kernel(recent)
             val ref = ref("sourced")
-            fun sent() = command(ref, Add(1)).copyWith(sourceAppendId = source)
+            fun sent() = "wow:sent-${sequence.incrementAndGet()}".let { id ->
+                Command(id, id, ref, Add(1), causation = causation, sourceAppendId = source)
+            }
             kernel.execute(model, sent()).assert().isInstanceOf(CommandOutcome.Committed::class.java)
-            val timed = sent()
+            val derived = sent()
             val voided = sent()
             log.voidRequest(ref, voided.requestId, source)
-            val answers = listOf(timed, timed, voided).map { kernel.trips(it) }
+            val answers = listOf(derived, derived, voided).map { kernel.trips(it) }
             answers.map { it.first::class.java }.assert().containsExactly(
                 CommandOutcome.Committed::class.java,
                 CommandOutcome.AlreadyCommitted::class.java,
@@ -246,17 +252,23 @@ abstract class KernelRoundTripsSpec {
                 // Of another source, the repeat is refused for what its own lookup returned. The repeat before it loads
                 // the aggregate again, which it keeps cached: a pure decision evolved the state the void was met on, so
                 // that one was dropped.
-                kernel.execute(model, timed).assert().isInstanceOf(CommandOutcome.AlreadyCommitted::class.java)
+                kernel.execute(model, derived).assert().isInstanceOf(CommandOutcome.AlreadyCommitted::class.java)
                 val mark = mark()
-                runCatching { kernel.execute(model, timed.copyWith(sourceAppendId = "another-commit")) }
+                runCatching { kernel.execute(model, derived.copyWith(sourceAppendId = "another-commit")) }
                     .exceptionOrNull().assert().isInstanceOf(SourceCommitConflictException::class.java)
                 since(mark).assert().describedAs("recentRequests=$recent").isEqualTo(answers[1].second)
             }
             return answers.map { it.second }
         }
-        listOf(256, 0).forEach { recent ->
-            tripsOf(recent, "source-commit").assert().describedAs("recentRequests=$recent")
-                .isEqualTo(tripsOf(recent, null))
+        val senders = listOf(
+            "timer" to null,
+            "saga" to Causation("root-1", "shop.order/tenant/o-1@1"),
+        )
+        senders.forEach { (sender, causation) ->
+            listOf(256, 0).forEach { recent ->
+                tripsOf(recent, "source-commit", causation).assert().describedAs("$sender, recentRequests=$recent")
+                    .isEqualTo(tripsOf(recent, null, causation))
+            }
         }
     }
 
