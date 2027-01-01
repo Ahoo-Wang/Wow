@@ -34,6 +34,7 @@ import me.ahoo.wow.api.wire.WowHeaders
 import me.ahoo.wow.kernel.FailureClassification
 import me.ahoo.wow.manifest.CommandIndex
 import me.ahoo.wow.spi.call.OutgoingCall
+import me.ahoo.wow.spi.call.SourceConflictCallException
 import me.ahoo.wow.spi.json.WowJson
 import me.ahoo.wow.spi.observation.TraceContext
 import me.ahoo.wow.spi.subscription.FailureClass
@@ -227,6 +228,68 @@ class HttpCommandCallerTest {
         val rejected = result(call, CommandResult.Status.REJECTED, ErrorInfo("mail.box.full", "Full."))
         answer = Triple(422, "application/problem+json", WowJson.mapper.writeValueAsBytes(mapOf("result" to rejected)))
         caller().call(call).error!!.code.assert().isEqualTo("mail.box.full")
+    }
+
+    /** [call] as a saga that handles the commit [source] makes it; null for one that names none. */
+    private fun sourced(source: String? = "append-1") = call().let {
+        OutgoingCall(it.type, it.command.copyWith(sourceAppendId = source))
+    }
+
+    private fun conflict(body: String, status: Int = 409) {
+        answer = Triple(status, "application/problem+json", body.toByteArray())
+    }
+
+    @Test
+    fun `a call should name its source commit, and a 409 that says it conflicts name the one stored, if any`() {
+        val answers = mapOf(
+            """{"storedSourceAppendId":"append-0"}""" to "append-0",
+            "{}" to null,
+            """{"storedSourceAppendId":null}""" to null,
+            // A later release may say more.
+            """{"storedSourceAppendId":"append-0","later":1}""" to "append-0",
+        )
+        answers.forEach { (member, stored) ->
+            taken.clear()
+            val body =
+                """{"type":"about:blank","title":"Conflict","status":409,"retry":"none","sourceConflict":$member}"""
+            conflict(body)
+            assertThrows<SourceConflictCallException> { runBlocking { caller().call(sourced()) } }
+                .stored.assert().describedAs(member).isEqualTo(stored)
+            CallWires.decode(taken.single().headers.getValue(WowHeaders.CALL)).sourceAppendId
+                .assert().isEqualTo("append-1")
+        }
+    }
+
+    /** Each differs in one thing from a source conflict: taken for one, it would park a saga that should go on. */
+    @Test
+    fun `any other 409 should stay the problem it is`(): Unit = runBlocking {
+        val member = """"sourceConflict":{"storedSourceAppendId":"append-0"}"""
+        val others = mapOf(
+            "no member" to """{"status":409}""",
+            "a code" to """{"status":409,"code":"wow.command.contended",$member}""",
+            "a code its type names" to """{"status":409,"type":"urn:wow:error:mail.box.taken",$member}""",
+            "a result of a later format" to """{"status":409,"result":{"format":99},$member}""",
+            "a member that is no object" to """{"status":409,"sourceConflict":"append-0"}""",
+            "a stored id that is no text" to """{"status":409,"sourceConflict":{"storedSourceAppendId":5}}""",
+            "a blank stored id" to """{"status":409,"sourceConflict":{"storedSourceAppendId":" "}}""",
+        )
+        others.forEach { (case, body) ->
+            conflict(body)
+            assertThrows<WowProblemException>(case) { caller().call(sourced()) }
+                .status.assert().describedAs(case).isEqualTo(409)
+        }
+        conflict("""{"status":422,$member}""", status = 422)
+        assertThrows<WowProblemException> { caller().call(sourced()) }.status.assert().isEqualTo(422)
+        // To a call that names no source, no answer is a conflict of it.
+        conflict("""{"status":409,$member}""")
+        assertThrows<WowProblemException> { caller().call(sourced(source = null)) }.status.assert().isEqualTo(409)
+
+        // A domain's rejection with a member of that name is the rejection its saga handles.
+        val conflictExt = mapOf("sourceConflict" to emptyMap<String, Any>())
+        val error = ErrorInfo("mail.box.taken", "Taken.", extensions = conflictExt)
+        val rejected = result(sourced(), CommandResult.Status.REJECTED, error)
+        conflict("""{"status":409,"result":${WowJson.mapper.writeValueAsString(rejected)},$member}""")
+        caller().call(sourced()).error!!.code.assert().isEqualTo("mail.box.taken")
     }
 
     @Test

@@ -49,6 +49,7 @@ class CommandReceiptTest {
         commandId: String = "cmd-2",
         commandType: String = "inventory.stock.ReserveStock",
         version: Int? = null,
+        source: String? = null,
     ): CommandReceipt.Rejected<ReserveStock> = CommandReceipt.Rejected(
         commandId = commandId,
         commandType = commandType,
@@ -57,6 +58,7 @@ class CommandReceiptTest {
         causation = Causation("cmd-1", "$order@1"),
         executionId = ExecutionId(order.type.context, "OrderSaga.onOrderCreated", order, 1),
         version = version,
+        sourceAppendId = source,
     )
 
     private fun committed(
@@ -64,6 +66,7 @@ class CommandReceiptTest {
         commandType: String = "inventory.stock.ReserveStock",
         version: Int = 3,
         outcome: CommandResult = result(),
+        source: String? = null,
     ): CommandReceipt.Committed<ReserveStock> = CommandReceipt.Committed(
         commandId = commandId,
         commandType = commandType,
@@ -72,6 +75,7 @@ class CommandReceiptTest {
         result = outcome,
         causation = Causation("cmd-1", "$order@1"),
         executionId = ExecutionId(order.type.context, "OrderSaga.onOrderCreated", order, 1),
+        sourceAppendId = source,
     )
 
     /** What a handler of both receipts makes of one: the fields they share, and each one's own. */
@@ -118,6 +122,25 @@ class CommandReceiptTest {
         assertThrownBy<IllegalArgumentException> { committed(version = -1) }
         val refused = result(CommandResult.Status.REJECTED)
         assertThrownBy<IllegalArgumentException> { committed(outcome = refused) }
+    }
+
+    /** Wow's own fact, for what a handler derives: part of the receipt's value, and of no text a handler logs. */
+    @Test
+    fun `a receipt keeps the source commit of its command, never blank, and leaves it out of its text`() {
+        listOf<(String?) -> CommandReceipt<ReserveStock>>({ rejected(source = it) }, { committed(source = it) })
+            .forEach { receipt ->
+                receipt("append-1").assert().isEqualTo(receipt("append-1")).isNotEqualTo(receipt(null))
+                    .isNotEqualTo(receipt("append-2"))
+                receipt("append-1").toString().assert().isEqualTo(receipt(null).toString()).doesNotContain("append-1")
+                listOf("", "  ").forEach { blank ->
+                    assertThrows<IllegalArgumentException> { receipt(blank) }
+                        .message.assert().isEqualTo("A receipt's sourceAppendId is never blank.")
+                }
+            }
+        rejected(source = "append-1").sourceAppendId.assert().isEqualTo("append-1")
+        committed(source = "append-1").sourceAppendId.assert().isEqualTo("append-1")
+        rejected().sourceAppendId.assert().isNull()
+        committed().sourceAppendId.assert().isNull()
     }
 
     @Test

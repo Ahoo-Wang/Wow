@@ -13,6 +13,7 @@
 
 package me.ahoo.wow.runtime.command
 
+import com.fasterxml.jackson.annotation.JsonInclude
 import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.aggregate.Scope
 import me.ahoo.wow.api.annotation.InternalWowApi
@@ -48,6 +49,7 @@ import me.ahoo.wow.spi.wait.WaitContext
  *   receipts topic gains partitions. A success receipt, the
  *   same kind and id, carries the commit instead: `{commandId, commandType, ref, version, result, causation,
  *   executionId, operator, scope, headers}`, its `result` the command's [CommandResult] at its `committed` hop, no state.
+ *   Either also carries the `sourceAppendId` the command was admitted with, left out when it has none.
  *
  * Bodies and payloads are read and written with the cluster channel's lenient mapper ([ClusterCodec]): unknown fields
  * are ignored, and numbers keep their exact value.
@@ -122,6 +124,7 @@ object CommandMessages {
                     rejected.scope,
                     rejected.headers,
                     rejected.version,
+                    rejected.sourceAppendId,
                 ),
             ),
             transport = transportOf(wait, trace),
@@ -157,6 +160,7 @@ object CommandMessages {
                     committed.operator,
                     committed.scope,
                     committed.headers,
+                    committed.sourceAppendId,
                 ),
             ),
             transport = transportOf(wait, trace),
@@ -214,6 +218,7 @@ object CommandMessages {
             wire.scope,
             wire.headers,
             wire.version,
+            wire.sourceAppendId,
         )
     }
 
@@ -244,6 +249,7 @@ object CommandMessages {
             wire.operator,
             wire.scope,
             wire.headers,
+            wire.sourceAppendId,
         )
     }
 
@@ -264,6 +270,8 @@ object CommandMessages {
         val scope: Scope = Scope.NONE,
         val headers: Map<String, String> = emptyMap(),
         val version: Int? = null,
+        @get:JsonInclude(JsonInclude.Include.NON_NULL)
+        val sourceAppendId: String? = null,
     )
 
     private data class CommittedWire(
@@ -277,5 +285,7 @@ object CommandMessages {
         val operator: Operator? = null,
         val scope: Scope = Scope.NONE,
         val headers: Map<String, String> = emptyMap(),
+        @get:JsonInclude(JsonInclude.Include.NON_NULL)
+        val sourceAppendId: String? = null,
     )
 }

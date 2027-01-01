@@ -13,6 +13,7 @@
 
 package me.ahoo.wow.runtime.binding
 
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
@@ -51,6 +52,7 @@ import me.ahoo.wow.kernel.Kernel
 import me.ahoo.wow.kernel.ProcessorBinding
 import me.ahoo.wow.kernel.RejectionBinding
 import me.ahoo.wow.kernel.SagaMemberBinding
+import me.ahoo.wow.kernel.SourceCommitConflictException
 import me.ahoo.wow.kernel.WritePolicies
 import me.ahoo.wow.kernel.aggregate
 import me.ahoo.wow.kernel.memory.InMemoryEventLog
@@ -89,11 +91,13 @@ import me.ahoo.wow.runtime.wait.WaitOptions
 import me.ahoo.wow.runtime.wait.WaitRegistry
 import me.ahoo.wow.spi.call.CommandCaller
 import me.ahoo.wow.spi.call.OutgoingCall
+import me.ahoo.wow.spi.call.SourceConflictCallException
 import me.ahoo.wow.spi.subscription.SubscriptionId
 import me.ahoo.wow.spi.wait.Origin
 import me.ahoo.wow.spi.wait.WaitContext
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.assertThrows
 import java.util.concurrent.CopyOnWriteArrayList
 import kotlin.time.Duration.Companion.seconds
 
@@ -436,6 +440,10 @@ class SagaCallBindingTest {
         eventually { log.read(CART.ref(TENANT, "erin")).toList().isNotEmpty() }
         log.read(CART.ref(TENANT, "erin")).toList().flatMap { it.events }.map { it.body }
             .assert().containsExactly("""{"items":["undelivered"]}""")
+        // The call, its receipt and the compensation are all sent from the order's commit.
+        val source = log.read(ORDER.ref(TENANT, "o-6")).first().appendId
+        listOf(calls.single().command.sourceAppendId, rejected.sourceAppendId).assert().containsOnly(source)
+        log.read(CART.ref(TENANT, "erin")).toList().single().sourceAppendId.assert().isEqualTo(source)
         (
             backends.opened.getValue(
                 SHOP
@@ -611,6 +619,47 @@ class SagaCallBindingTest {
         calls.assert().hasSize(2)
         calls.map { it.command.requestId }.distinct().assert().hasSize(1)
     }
+
+    @Test
+    fun `a call whose target holds its request from another source should park the order at once`(): Unit = runBlocking {
+        answer = { throw SourceConflictCallException("append-0") }
+        node.start()
+        place("o-s", "sara", toSaga).toList().last().status.assert().isEqualTo(CommandResult.Status.FAILED)
+        val shop = backends.opened.getValue(SHOP)
+        val subscription = SubscriptionId(SHOP, saga.name)
+        eventually { shop.ledger.parked(subscription, ORDER.ref(TENANT, "o-s")) != null }
+        val source = shop.log.read(ORDER.ref(TENANT, "o-s")).first().appendId
+        shop.ledger.parked(subscription, ORDER.ref(TENANT, "o-s"))!!.reason.assert()
+            .contains(SourceCommitConflictException::class.java.name, "'$source'", "'append-0'")
+        calls.assert().hasSize(1)
+    }
+
+    @Test
+    fun `a call should name its execution's commit, and a conflict the request it sent, unless it names none`(): Unit =
+        runBlocking {
+            val sent = CopyOnWriteArrayList<String?>()
+            val names = CommandTypes { target, command -> "$target.${command.simpleName}" }
+            fun callsOf(source: String?) = SagaCalls(
+                { call ->
+                    sent += call.command.sourceAppendId
+                    throw SourceConflictCallException(null)
+                },
+                setOf(SHOP),
+                names,
+                null,
+                TENANT,
+                source,
+            )
+            val root = Causation("root", "shop.order/$TENANT/o-1@1")
+            val command = Command("c-1", "r-1", BOX.ref(TENANT, "sara"), Deliver(emptyList()), causation = root)
+
+            assertThrows<SourceCommitConflictException> { callsOf("append-1").call(command) }
+                .run { listOf(ref, requestId, this.sent, stored) }
+                .assert().isEqualTo(listOf(command.ref, "r-1", "append-1", null))
+            // A manual run's: no target answers it so, and nothing is made of one that does.
+            assertThrows<SourceConflictCallException> { callsOf(null).call(command) }
+            sent.assert().containsExactly("append-1", null)
+        }
 
     @Test
     fun `the calls of an execution should go only to other contexts, named by their Manifests`(): Unit = runBlocking {

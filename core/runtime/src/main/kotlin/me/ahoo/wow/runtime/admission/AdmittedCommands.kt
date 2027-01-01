@@ -19,6 +19,7 @@ import me.ahoo.wow.api.caller.Operator
 import me.ahoo.wow.api.decide.Command
 import me.ahoo.wow.api.result.WaitPlan
 import me.ahoo.wow.runtime.wait.WaitOptions
+import me.ahoo.wow.spi.id.DerivedIds
 
 /**
  * The command [request] becomes: [resolved], with the ids and the ref admission decided ([facts]), in [scope], recording
@@ -46,8 +47,19 @@ internal fun commandOf(
         operator = operator,
         wait = planOf(request, options),
         caller = caller,
+        sourceAppendId = facts.sourceAppendId,
     )
 }
+
+/**
+ * The source commit this request's command, [commandId] under [requestId], is admitted with
+ * ([Command.sourceAppendId]): the one its service's own call names, under a request id only the framework gives, which
+ * is its command's id too, as a saga derives both. Any other request loses it: a caller's, whose command records that
+ * caller, a service's under an id its code chose, and one whose sender is no service, which is given a command id of its
+ * own. So no caller chooses what its command is compared with.
+ */
+internal fun ServerCommandRequest.admittedSource(commandId: String, requestId: String): String? =
+    call?.takeIf { it.isOwn && commandId == requestId && DerivedIds.isFrameworkRequestId(requestId) }?.sourceAppendId
 
 /**
  * The wait of [request]'s command: the request's plan, or the default one, within [options]. A synchronous call waits

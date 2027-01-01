@@ -55,7 +55,7 @@ import kotlin.time.Duration.Companion.seconds
 /**
  * A command's source commit between the nodes of a service: it reaches the owner that compares it, and the owner's
  * conflict comes back as the same failure, neither an unknown outcome, which is retried, nor a refusal, after which the
- * sender would run the command itself. Only a record as a timer writes it keeps the source its sender wrote.
+ * sender would run the command itself. Only a record as a saga or a timer writes it keeps the source its sender wrote.
  */
 class ClusterSourceConflictTest : ClusterTestCase() {
     init {
@@ -151,9 +151,39 @@ class ClusterSourceConflictTest : ClusterTestCase() {
         conflict.run { listOf(ref, requestId, sent, stored) }.assert().isEqualTo(listOf(target, REQUEST, SENT, STORED))
     }
 
-    /** Nothing but a timer's command is compared, on the node that owns its target as on the one that sent it. */
+    /** A saga's command, told by its causation: its target's owner compares it, and stores the commit it is from. */
     @Test
-    fun `a forward no timer sent stores none of the source it names, and its repeat from another is answered`(): Unit =
+    fun `a saga's command another node owns is a repeat from its own commit, and a conflict from another`(): Unit =
+        runBlocking {
+            val (one, two) = cluster.start("node-1", "node-2")
+            cluster.awaitStable()
+            val (freeId, unnamedId) = idsOwnedBy("node-2")
+            fun command(account: String, source: String?) = Command(
+                "wow:$account",
+                "wow:$account",
+                TestNode.ref(account),
+                Deposit(),
+                causation = Causation("root", "sales.order/t/o-1@1"),
+                sourceAppendId = source,
+            )
+            suspend fun forward(command: Command<*>) = one.coordinator.forward(one.model, command, null).committed
+
+            forward(command(freeId, SENT)).duplicate.assert().isFalse()
+            forward(command(freeId, SENT)).duplicate.assert().isTrue()
+            assertThrows<SourceCommitConflictException> { forward(command(freeId, STORED)) }
+                .run { listOf(sent, stored) }.assert().isEqualTo(listOf(STORED, SENT))
+            // Committed from none, as by a release that recorded none.
+            forward(command(unnamedId, null)).duplicate.assert().isFalse()
+            assertThrows<SourceCommitConflictException> { forward(command(unnamedId, SENT)) }.stored.assert().isNull()
+
+            two.decided.assert().containsExactly("wow:$freeId", "wow:$unnamedId")
+            one.decided.assert().isEmpty()
+            cluster.log.read(TestNode.ref(freeId)).toList().single().sourceAppendId.assert().isEqualTo(SENT)
+        }
+
+    /** Nothing but what a saga or a timer derived is compared, on the target's owner as on the node that sent it. */
+    @Test
+    fun `a forward of neither a saga nor a timer stores none of the source it names, and its repeat from another is answered`(): Unit =
         runBlocking {
             val (one, two) = cluster.start("node-1", "node-2")
             cluster.awaitStable()
@@ -298,30 +328,56 @@ class ClusterSourceConflictTest : ClusterTestCase() {
         ClusterCodec.wireForForward(model, command).sourceAppendId.assert().isEqualTo(SENT)
     }
 
-    /** Only a timer sends one: whoever else could would choose what its command is compared with. */
+    /** The same deposit as a saga sends one: no schedule, its causation the commit it was derived from. */
+    private fun sagas(source: String?): CommandWire =
+        wire(source).copyWith(headers = emptyMap(), causation = Causation("root", "sales.order/t/o-1@1"))
+
+    /** Only a saga or a timer sends one: whoever else could would choose what its command is compared with. */
     @Test
-    fun `a record that is not as a timer writes it loses its source, and a blank one is malformed on any`() {
+    fun `a record that is not as a saga or a timer writes it loses its source, and a blank one is malformed on any`() {
         val caller = CallerWire.of(Caller.of(tenantId = "t", scope = Scope("clerk"), subject = "clerk"))
-        // Each differs from a timer's in what it names alone.
+        val awaited: (CommandWire) -> CommandWire = {
+            it.copyWith(replyTo = ReplyTo("sales", "OrderSaga.onPlaced", it.ref, 1, 0))
+        }
+        // Each differs from a saga's and from a timer's in what it names alone.
         val others = mapOf<String, (CommandWire) -> CommandWire>(
-            "a caller" to { it.copyWith(caller = caller) },
+            // A command that names a caller is no derived one, whoever wrote it.
+            "a caller" to { it.copyWith(caller = caller, causation = null) },
             "relayed" to { it.copyWith(relayed = true) },
-            "a caller's, relayed" to { it.copyWith(caller = caller, relayed = true) },
-            "a receipt awaited" to { it.copyWith(replyTo = ReplyTo("sales", "OrderSaga.onPlaced", it.ref, 1, 0)) },
+            "a caller's, relayed" to { it.copyWith(caller = caller, relayed = true, causation = null) },
             "a request id any producer may give" to { it.copyWith(id = "r-1", requestId = "r-1") },
             "an id that is not its request's" to { it.copyWith(id = "c-1") },
             "an id the framework gives, not its request's" to { it.copyWith(id = "$REQUEST-1") },
-            "no headers" to { it.copyWith(headers = emptyMap()) },
-            "headers of no schedule" to { it.copyWith(headers = mapOf("app_id" to "web")) },
-            "a schedule that says no due time" to { it.copyWith(headers = it.headers - ScheduleContext.DUE) },
+            "neither a causation nor headers" to { it.copyWith(causation = null, headers = emptyMap()) },
+            "no causation, headers of no schedule" to {
+                it.copyWith(causation = null, headers = mapOf("app_id" to "web"))
+            },
+            "no causation, a schedule that says no due time" to {
+                it.copyWith(causation = null, headers = it.headers - ScheduleContext.DUE)
+            },
+            "a receipt awaited, with no causation" to {
+                awaited(it).copyWith(causation = null, headers = emptyMap())
+            },
         )
-        read(wire(SENT)).sourceAppendId.assert().isEqualTo(SENT)
-        others.forEach { (case, other) ->
-            other(wire(SENT)).admittedSource().assert().describedAs(case).isNull()
-            read(other(wire(SENT))).sourceAppendId.assert().describedAs(case).isNull()
+        val derived = mapOf(
+            "a timer's" to wire(SENT),
+            "a timer's, with the causation it carries on" to sagas(SENT).copyWith(headers = SCHEDULE.headers()),
+            "a saga's" to sagas(SENT),
+            "a saga's, a receipt awaited" to awaited(sagas(SENT)),
+        )
+        derived.forEach { (case, kept) ->
+            kept.admittedSource().assert().describedAs(case).isEqualTo(SENT)
+            read(kept).sourceAppendId.assert().describedAs(case).isEqualTo(SENT)
+            kept.copyWith(sourceAppendId = null).admittedSource().assert().describedAs(case).isNull()
         }
-        val timers: (CommandWire) -> CommandWire = { it }
-        val records = others + ("a timer's" to timers)
+        others.forEach { (case, other) ->
+            listOf(wire(SENT), sagas(SENT)).map(other).forEach { lost ->
+                lost.admittedSource().assert().describedAs(case).isNull()
+                read(lost).sourceAppendId.assert().describedAs(case).isNull()
+            }
+        }
+        val asWritten: (CommandWire) -> CommandWire = { it }
+        val records = others + ("a timer's" to asWritten) + ("awaited" to awaited)
         listOf("", "  ").forEach { blank ->
             records.forEach { (case, written) ->
                 val malformed = ClusterCodec.command(model, written(wire(blank))) as WireCommand.Malformed

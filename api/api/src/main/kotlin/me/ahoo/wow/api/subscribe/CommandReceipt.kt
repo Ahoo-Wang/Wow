@@ -87,10 +87,16 @@ sealed interface CommandReceipt<C : Any> {
         override val scope: Scope = Scope.NONE,
         override val headers: Map<String, String> = emptyMap(),
         override val version: Int? = null,
+        /** The append id of the commit the command was sent from, which what a handler derives in turn names too. */
+        @property:InternalWowApi
+        val sourceAppendId: String? = null,
     ) : CommandReceipt<C> {
         init {
             require(commandId.isNotBlank()) { "A receipt names its command." }
             require(commandType.isNotBlank()) { "A receipt names the type of its command." }
+            require(sourceAppendId == null || sourceAppendId.isNotBlank()) {
+                "A receipt's sourceAppendId is never blank."
+            }
         }
 
         /**
@@ -140,10 +146,16 @@ sealed interface CommandReceipt<C : Any> {
         override val operator: Operator? = null,
         override val scope: Scope = Scope.NONE,
         override val headers: Map<String, String> = emptyMap(),
+        /** The append id of the commit the command was sent from, which what a handler derives in turn names too. */
+        @property:InternalWowApi
+        val sourceAppendId: String? = null,
     ) : CommandReceipt<C> {
         init {
             require(commandId.isNotBlank()) { "A receipt names its command." }
             require(commandType.isNotBlank()) { "A receipt names the type of its command." }
+            require(sourceAppendId == null || sourceAppendId.isNotBlank()) {
+                "A receipt's sourceAppendId is never blank."
+            }
             require(version >= 0) { "A version is never negative." }
             require(result.status == CommandResult.Status.SUCCEEDED) {
                 "A success receipt holds a result that succeeded."

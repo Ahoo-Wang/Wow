@@ -30,9 +30,7 @@ import me.ahoo.wow.api.result.ErrorInfo
 import me.ahoo.wow.api.result.FunctionInfo
 import me.ahoo.wow.api.result.FunctionKind
 import me.ahoo.wow.api.result.Hop
-import me.ahoo.wow.api.schedule.ScheduleContext
 import me.ahoo.wow.api.subscribe.ExecutionId
-import me.ahoo.wow.spi.id.DerivedIds
 import me.ahoo.wow.spi.log.Transport
 import me.ahoo.wow.spi.log.TransportCodec
 import tools.jackson.databind.JsonNode
@@ -79,10 +77,11 @@ import tools.jackson.databind.JsonNode
  * aggregate. Optional fields default to `null` or `false` when omitted by a caller or external producer; a `null` for
  * [assigned] or [relayed] makes the record undecodable.
  *
- * [sourceAppendId] is [Command.sourceAppendId], the commit that set the schedule a timer sends the command for, absent
- * on any other. It is dropped from a record that is not as a timer writes it ([admittedSource]): one that carries a
- * [caller] or a [replyTo], is [relayed], has an [id] that is not its [requestId], a [requestId] the framework does not
- * give, or no schedule in its [headers]. A blank one makes the command malformed, whoever sent it.
+ * [sourceAppendId] is [Command.sourceAppendId], the commit a saga's command was derived from, or the one that set the
+ * schedule a timer sends the command for; absent on any other. It is dropped from a record that is not as either writes
+ * it ([admittedSource]): one that carries a [caller], is [relayed], has an [id] that is not its [requestId], a
+ * [requestId] the framework does not give, or neither a [causation] nor a schedule in its [headers]. A blank one makes
+ * the command malformed, whoever sent it.
  */
 @InternalWowApi
 class CommandWire private constructor(
@@ -372,19 +371,6 @@ class CommandWire private constructor(
             sourceAppendId = sourceAppendId,
         )
     }
-}
-
-/**
- * The source commit this record's command is admitted with ([Command.sourceAppendId]), the one rule of the command topic
- * and of a forward: only a timer sends one, so a record that is not as a timer writes it
- * ([me.ahoo.wow.runtime.timer.ContextTimerFirer]) loses it, and is admitted as any other of its kind. A timer's has no
- * caller and none relayed it, awaits no receipt, is sent under a request id only the framework gives, which is its
- * command's id too, and says in its headers which time of its schedule it is sent for. So no caller and no producer of
- * plain commands chooses what its command is compared with. A record that names no source is asked nothing else.
- */
-internal fun CommandWire.admittedSource(): String? = sourceAppendId?.takeIf {
-    caller == null && !relayed && replyTo == null && id == requestId &&
-        DerivedIds.isFrameworkRequestId(requestId) && ScheduleContext.of(headers) != null
 }
 
 /**

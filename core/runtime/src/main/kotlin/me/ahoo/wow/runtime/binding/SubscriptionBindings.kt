@@ -75,6 +75,9 @@ import me.ahoo.wow.spi.Fatals
  *   `@OnRejected` handler for each rejected command, if any, gets it on its own ([SagaReceipts], which executes what it
  *   derives to compensate); the rejections no handler takes park the aggregate once, at once, listing every one
  *   ([DerivedCommandRejectedException]).
+ * - **Source commits**: what a saga sends names the commit it handles ([me.ahoo.wow.spi.log.EventStreamRecord.appendId]),
+ *   so a target that holds its request from another commit, of a history the log lost, answers a conflict, never a
+ *   repeat: the aggregate parks at once.
  * - **Commits** of what a saga derives in its own context go to the saga's `@OnCommitted` handler of the command, if
  *   any, right after the commands are executed, in their order; what it derives is executed too, but
  *   is not among the commands the saga's hop reports: the wait follows the committed command, not the receipt.
@@ -393,7 +396,9 @@ class SubscriptionBindings(private val processors: Map<String, List<ProcessorBin
             val wait = DerivedCommands.waitOf(entry.transport?.wait, context.context, hops)
             // The tenant the execution acts for, its commit's or its job instance's: its calls' and its derived commands'.
             val acting = event.ref.tenantId
-            val calls = SagaCalls(context.caller, context.served, context.commandTypes, wait, acting)
+            // The commit handled, of this context's log or of a published stream: what it sends is of that one alone.
+            val source = entry.stream.appendId
+            val calls = SagaCalls(context.caller, context.served, context.commandTypes, wait, acting, source)
             val awaits = entry.awaitCommands
             if (handler.isShared) {
                 val derivedCommands = try {
@@ -415,7 +420,7 @@ class SubscriptionBindings(private val processors: Map<String, List<ProcessorBin
                 val executionOf = { command: Command<*> -> executionByCommandId.getValue(command.id) }
                 receipts.checkReads(name, commands)
                 val replyTo = receipts.replyTo(handler, awaited = awaits != null, executionOf)
-                val executed = derived.execute(commands, acting, wait, replyTo, awaits)
+                val executed = derived.execute(commands, acting, wait, replyTo, awaits, sourceAppendId = source)
                 val withCalls = executed.copy(executed = calls.called + executed.executed)
                 return SagaReplies.sagaHandled(withCalls, executionOf, receipts, wait)
             }
@@ -429,7 +434,7 @@ class SubscriptionBindings(private val processors: Map<String, List<ProcessorBin
             val executionOf = { _: Command<*> -> execution.executionId }
             receipts.checkReads(name, commands)
             val replyTo = receipts.replyTo(handler, awaited = awaits != null, executionOf)
-            val executed = derived.execute(commands, acting, wait, replyTo, awaits)
+            val executed = derived.execute(commands, acting, wait, replyTo, awaits, sourceAppendId = source)
             val withCalls = executed.copy(executed = calls.called + executed.executed)
             return SagaReplies.sagaHandled(withCalls, executionOf, receipts, wait)
         }

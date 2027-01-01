@@ -24,6 +24,7 @@ import me.ahoo.wow.api.decide.Command
 import me.ahoo.wow.api.ledger.Recoverable
 import me.ahoo.wow.api.schedule.ScheduleContext
 import me.ahoo.wow.api.schedule.ScheduleRule
+import me.ahoo.wow.api.subscribe.CommandReceipt
 import me.ahoo.wow.kernel.Kernel
 import me.ahoo.wow.kernel.SourceCommitConflictException
 import me.ahoo.wow.kernel.memory.InMemoryEventLog
@@ -50,8 +51,8 @@ import me.ahoo.wow.spi.wait.Origin
 import org.junit.jupiter.api.Test
 
 /**
- * The command another context's timer sent, at its target's command topic: the source commit its record names is compared
- * there, and a conflict parks the aggregate at its first attempt, marked as what no automatic retry settles.
+ * The command another context's saga or timer sent, at its target's command topic: the source commit its record names is
+ * compared there, and a conflict parks the aggregate at its first attempt, marked as what no automatic retry settles.
  */
 class IntakeSourceConflictTest : CommandIntakeFixtures() {
     /**
@@ -200,18 +201,78 @@ class IntakeSourceConflictTest : CommandIntakeFixtures() {
             }
         }
 
-    /** The command topic is open to any producer of its service, and only a timer's command is of a source commit. */
+    /** Where the receipts of the command go that the order saga of `o-1` sent: its commit's too. */
+    private val replyTo = ReplyTo(SALES, "OrderSaga.onOrderPlaced", ORDER.ref(TENANT, "o-1"), 1, 0, committed = true)
+
+    /** The reservation as the order saga sends it: no schedule, and its receipts awaited. */
+    private fun sagas(name: String, ref: AggregateRef, quantity: Int = 1): CommandWire =
+        wire(name, ref, quantity = quantity).copyWith(headers = emptyMap(), replyTo = replyTo)
+
+    private fun receipts(): List<Any> =
+        topics.messages(RECEIPTS).map { CommandMessages.receiptOf(EnvelopeCodec.decode(it.value)) }
+
+    /** A saga's command, as a timer's, and each receipt of it tells what its handler's commands are sent from. */
     @Test
-    fun `a record not as a timer writes it keeps none of the source it names, and its repeats are no conflict`(): Unit =
+    fun `a saga's record keeps its source, and so do its receipts, its commit's and its rejection's`(): Unit =
         runBlocking {
+            topics.create(RECEIPTS, PARTITIONS)
+            val committed = sagas("c-committed", ITEM.ref(TENANT, "i-committed"))
+            val rejected = sagas("c-rejected", ITEM.ref(TENANT, "i-rejected"), quantity = AVAILABLE + 1)
+            // Written with a source, and by no saga: its receipt says what it was admitted with, none.
+            val forged = sagas("c-forged", ITEM.ref(TENANT, "i-forged")).copyWith(id = "c-forged")
+
+            listOf(committed, rejected, forged).forEach { intake.execute(it, null) }
+
+            log.read(committed.ref).toList().single().sourceAppendId.assert().isEqualTo(SENT)
+            val (ofCommitted, ofRejected, ofForged) = receipts()
+            (ofCommitted as CommandReceipt.Committed<*>).run { commandId to sourceAppendId }
+                .assert().isEqualTo(committed.id to SENT)
+            (ofRejected as CommandReceipt.Rejected<*>).run { commandId to sourceAppendId }
+                .assert().isEqualTo(rejected.id to SENT)
+            (ofForged as CommandReceipt.Committed<*>).run { commandId to sourceAppendId }
+                .assert().isEqualTo(forged.id to null)
+        }
+
+    @Test
+    fun `a saga's record whose request another source holds parks at the intake, and sends no receipt`(): Unit =
+        runBlocking {
+            topics.create(RECEIPTS, PARTITIONS)
+            stockNode().start()
+            val backends = stockBackends.backends(STOCK)
+            val held = sagas("c-held", ITEM.ref(TENANT, "i-held"))
+            val unnamed = sagas("c-unnamed", ITEM.ref(TENANT, "i-unnamed"))
+            backends.log.voidRequest(held.ref, held.requestId, STORED)
+            backends.log.voidRequest(unnamed.ref, unnamed.requestId, null)
+
+            listOf(held, unnamed).forEach { sender.send(it) }
+
+            eventually { listOf(held, unnamed).all { backends.ledger.parked(INTAKE, it.ref) != null } }
+            listOf(held to "'$STORED'", unnamed to "with no source commit id stored").forEach { (record, stored) ->
+                val parked = backends.ledger.parked(INTAKE, record.ref)!!
+                parked.reason.assert().contains(SourceCommitConflictException::class.java.name, "'$SENT'", stored)
+                parked.recoverable.assert().isEqualTo(Recoverable.UNRECOVERABLE)
+                parked.retries.assert().isEqualTo(0)
+            }
+            stock.decided.assert().isEmpty()
+            topics.messages(RECEIPTS).assert().isEmpty()
+        }
+
+    /** A producer's plain command, neither derived by a saga nor sent for a schedule. */
+    private fun CommandWire.plain(): CommandWire = copyWith(causation = null, headers = emptyMap())
+
+    /** The command topic is open to any producer of its service, and only a derived command is of a source commit. */
+    @Test
+    fun `a record of neither a saga nor a timer keeps none of the source it names, and its repeats are no conflict`(): Unit =
+        runBlocking {
+            topics.create(RECEIPTS, PARTITIONS)
             val ordinary = mapOf<String, (CommandWire) -> CommandWire>(
-                "no schedule" to { it.copyWith(headers = emptyMap()) },
-                "a schedule that names no slot" to { it.copyWith(headers = it.headers - ScheduleContext.SLOT) },
+                "no causation and no schedule" to { it.plain() },
+                "no causation, a schedule that names no slot" to {
+                    it.copyWith(causation = null, headers = it.headers - ScheduleContext.SLOT)
+                },
                 "a request id any producer may give" to { it.copyWith(id = "r-${it.id}", requestId = "r-${it.id}") },
                 "an id that is not its request's" to { it.copyWith(id = "c-${it.id}") },
-                "a receipt awaited" to {
-                    it.copyWith(replyTo = ReplyTo(SALES, "OrderSaga.onOrderPlaced", ORDER.ref(TENANT, "o-1"), 1, 0))
-                },
+                "a receipt awaited, with no causation" to { it.plain().copyWith(replyTo = replyTo) },
             )
             val firsts = ArrayList<String>()
             ordinary.entries.forEachIndexed { index, (case, written) ->
@@ -225,12 +286,13 @@ class IntakeSourceConflictTest : CommandIntakeFixtures() {
 
                 log.read(sent.ref).toList().single().sourceAppendId.assert().describedAs(case).isNull()
 
-                // Nor does the void of one whose refusal is proven name it.
+                // Nor does the void of one whose refusal is proven name it; a producer's own is proven by nothing.
                 val unread = written(wire("c-unread-$index", ITEM.unassigned(TENANT)))
                     .copyWith(body = ClusterCodec.mapper.readTree("""{"since":"2.0"}"""))
                 intake.execute(unread, null)
+                val proven = unread.causation != null || unread.replyTo != null
                 log.findByRequestId(ITEM, TENANT, unread.requestId).assert().describedAs(case)
-                    .isEqualTo(RequestLookup.Voided.of(null))
+                    .isEqualTo(if (proven) RequestLookup.Voided.of(null) else null)
             }
             stock.decided.assert().containsExactlyElementsOf(firsts)
         }

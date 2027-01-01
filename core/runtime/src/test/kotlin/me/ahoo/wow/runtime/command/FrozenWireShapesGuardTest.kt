@@ -96,6 +96,9 @@ class FrozenWireShapesGuardTest {
             remaining = listOf(Hop.snapshot("bank")),
             deadline = 1_760_950_810_000L,
         )
+
+        /** The commit the sampled commands were sent from: the one that set the schedule, or the one the saga handled. */
+        const val SOURCE = "019a00d8-cc18-7c5e-9b3a-4f1d2e6a8c07"
         const val UPDATE_PROP = "wow-test.snapshot.update"
         val UPDATE = System.getProperty(UPDATE_PROP).equals("true", ignoreCase = true)
         val GOLDEN_DIR: Path = Path.of("src/test/resources/frozen")
@@ -169,7 +172,7 @@ class FrozenWireShapesGuardTest {
                 scope = Scope("u-42", "sp-1"),
                 headers = linkedMapOf("app_id" to "teller-app") +
                     ScheduleContext("bank.transfer/t1/tr-9#expire@1", "expire", 3, 1_760_950_800_000L, 1).headers(),
-                sourceAppendId = "019a00d8-cc18-7c5e-9b3a-4f1d2e6a8c07",
+                sourceAppendId = SOURCE,
             ),
             actingTenant = "t1",
         )
@@ -204,6 +207,7 @@ class FrozenWireShapesGuardTest {
             operator = OPERATOR,
             scope = Scope("u-42", "sp-1"),
             headers = linkedMapOf("app_id" to "teller-app"),
+            sourceAppendId = SOURCE,
         )
 
         fun sampleCommittedReceiptMessage(): TopicMessage = CommandMessages.receipt(
@@ -229,6 +233,7 @@ class FrozenWireShapesGuardTest {
             scope = Scope("u-42", "sp-1"),
             headers = linkedMapOf("app_id" to "teller-app"),
             version = 4,
+            sourceAppendId = SOURCE,
         )
 
         fun sampleRejectedReceiptMessage(): TopicMessage = CommandMessages.receipt(

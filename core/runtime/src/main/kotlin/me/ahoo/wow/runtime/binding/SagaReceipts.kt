@@ -78,6 +78,10 @@ import java.time.Clock
  * through is not handed to a handler either: it parks the aggregate at once ([CallRejectedHandlingException]), as the
  * rejection of a call a saga's `@OnEvent` handler made does when no `@OnRejected` handler takes it, and an
  * `@OnCommitted` handler's hop ends REJECTED with it. A technical failure throws, for the caller to retry.
+ *
+ * What a handler derives is sent from the commit the receipt's command was ([CommandReceipt.Rejected.sourceAppendId],
+ * [CommandReceipt.Committed.sourceAppendId]). One whose target holds its request from another commit parks the aggregate
+ * at once, once the others are settled and before any hop is signalled ([DerivedCommands.Executed.conflicts]).
  */
 internal class SagaReceipts(
     sagas: Collection<ProcessorBinding<*>>,
@@ -185,18 +189,20 @@ internal class SagaReceipts(
             return null
         }
         val handler = saga.rejectionHandlerOf(command) ?: return null
-        val calls = SagaCalls(caller, served, commandTypes, wait = null, rejected.executionId.ref.tenantId)
+        val acting = rejected.executionId.ref.tenantId
+        val calls = SagaCalls(caller, served, commandTypes, wait = null, acting, rejected.sourceAppendId)
         val context = rejectionContextOf(handler, rejected, ids, commandTypes, queries, calls, codec)
         val derivedCommands = handle(handler.blocking) { handler.invoke(rejected, context) }
         val commands = filter(derivedCommands)
         checkReads(handler.name, commands)
         val executed = derived.execute(
             commands,
-            rejected.executionId.ref.tenantId,
+            acting,
             wait = null,
             replyTo(executionOf(handler.name, rejected.executionId)),
+            sourceAppendId = rejected.sourceAppendId,
         )
-        executed.rejected.parking()?.let { throw it }
+        (executed.conflict(executed.rejected) ?: executed.rejected.parking())?.let { throw it }
         // A handler whose every command the filter dropped derived something: it did not accept the rejection.
         if (calls.called.isEmpty() && derivedCommands.isEmpty()) {
             RejectionLog.accepted(
@@ -246,7 +252,8 @@ internal class SagaReceipts(
     ): List<String>? {
         val handler = sagas[committed.executionId.subscription]?.committedHandlerOf(command) ?: return null
         val next = DerivedCommands.waitOf(wait, context, handler.name)
-        val calls = SagaCalls(caller, served, commandTypes, next, committed.executionId.ref.tenantId)
+        val acting = committed.executionId.ref.tenantId
+        val calls = SagaCalls(caller, served, commandTypes, next, acting, committed.sourceAppendId)
         val sagaContext = committedContextOf(handler, committed, ids, commandTypes, queries, calls, codec)
         val commands = filter(
             try {
@@ -259,10 +266,13 @@ internal class SagaReceipts(
         checkReads(handler.name, commands)
         val executed = derived.execute(
             commands,
-            committed.executionId.ref.tenantId,
+            acting,
             next,
             replyTo(executionOf(handler.name, committed.executionId)),
+            sourceAppendId = committed.sourceAppendId,
         )
+        // Before the hop is signalled: a hop one of whose commands conflicts did not succeed, and parks.
+        executed.conflict(executed.rejected)?.let { throw it }
         val sent = calls.called + executed.executed
         signalHop(wait, handler.name, committed, sent, executed.rejected.firstOrNull()?.error)
         executed.rejected.parking()?.let { throw it }

@@ -22,6 +22,7 @@ import me.ahoo.wow.api.result.CommandResult
 import me.ahoo.wow.api.result.ErrorInfo
 import me.ahoo.wow.api.subscribe.CommandReceipt
 import me.ahoo.wow.runtime.cluster.CommandWire
+import me.ahoo.wow.runtime.cluster.admittedSource
 import me.ahoo.wow.runtime.node.SourceTopics
 import me.ahoo.wow.spi.observation.trace
 import me.ahoo.wow.spi.transport.TopicAdmin
@@ -52,6 +53,7 @@ internal class IntakeReceipts(private val context: String, private val topics: S
             operator = wire.operator,
             scope = wire.scope,
             headers = RequestFacts.propagatedOf(wire.headers),
+            sourceAppendId = wire.admittedSource(),
         )
         // The receipt goes on in the trace the command was executed in.
         val trace = currentCoroutineContext().trace
@@ -83,6 +85,7 @@ internal class IntakeReceipts(private val context: String, private val topics: S
             scope = wire.scope,
             headers = RequestFacts.propagatedOf(wire.headers),
             version = version,
+            sourceAppendId = wire.admittedSource(),
         )
         // The receipt goes on in the trace the command was executed in.
         val trace = currentCoroutineContext().trace

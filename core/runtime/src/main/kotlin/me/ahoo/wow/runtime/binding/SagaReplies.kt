@@ -50,7 +50,9 @@ internal object SagaReplies {
      * listing every one of them ([DerivedCommandRejectedException]), after the others went to their handlers.
      * First, each command of its own context it committed goes to the saga's `@OnCommitted` handler of it, if any,
      * with the [wait] those commands carry: the handler's hop and its commands go on with that chain as a saga's
-     * do. [executionOf] names the execution that derived each command.
+     * do. [executionOf] names the execution that derived each command. Last, a command whose target holds its request
+     * from another source commit parks the aggregate at once, as unrecoverable, whatever was rejected beside it
+     * ([DerivedCommands.Executed.conflicts]).
      */
     suspend fun sagaHandled(
         executed: DerivedCommands.Executed,
@@ -67,7 +69,7 @@ internal object SagaReplies {
                 next,
             )
         }
-        if (executed.rejected.isEmpty()) {
+        if (executed.rejected.isEmpty() && executed.conflicts.isEmpty()) {
             return HandledEntry(executed.executed)
         }
         val unhandled = ArrayList<DerivedCommands.Rejected>()
@@ -77,7 +79,7 @@ internal object SagaReplies {
                 rejected.command.body.javaClass,
             ) ?: emptyList<String>().also { unhandled += rejected }
         }
-        unhandled.parking()?.let { throw it }
+        (executed.conflict(unhandled) ?: unhandled.parking())?.let { throw it }
         return HandledEntry(executed.executed + compensations, executed.rejected.first().error)
     }
 }

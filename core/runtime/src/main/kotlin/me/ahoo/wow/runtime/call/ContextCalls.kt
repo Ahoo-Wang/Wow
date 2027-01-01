@@ -21,9 +21,11 @@ import me.ahoo.wow.api.subscribe.CommandReceipt
 import me.ahoo.wow.api.subscribe.ExecutionId
 import me.ahoo.wow.kernel.CommandCalls
 import me.ahoo.wow.kernel.CommandTypes
+import me.ahoo.wow.kernel.SourceCommitConflictException
 import me.ahoo.wow.kernel.isSettlingRejection
 import me.ahoo.wow.spi.call.CommandCaller
 import me.ahoo.wow.spi.call.OutgoingCall
+import me.ahoo.wow.spi.call.SourceConflictCallException
 import me.ahoo.wow.spi.wait.WaitContext
 import java.util.Collections
 import java.util.concurrent.ConcurrentHashMap
@@ -36,7 +38,8 @@ import java.util.concurrent.ConcurrentHashMap
  *
  * A call to a context of the node is refused: the saga derives that command instead. The handler's context has already
  * refused a command of a class its `@Sends(calls)` does not declare. Without [caller], a call fails as
- * [CommandCalls.NONE] does, naming the configuration it lacks.
+ * [CommandCalls.NONE] does, naming the configuration it lacks. One whose target holds its request from another commit
+ * than [sourceAppendId] fails with a [SourceCommitConflictException], as a derived command's does.
  */
 internal class SagaCalls(
     private val caller: CommandCaller?,
@@ -45,6 +48,8 @@ internal class SagaCalls(
     private val wait: WaitContext?,
     /** The tenant the execution acts for, which each target decides the tenant of its type from. */
     private val acting: String,
+    /** The commit the execution handles, which each call is sent from; null for a manual run, which handles none. */
+    private val sourceAppendId: String? = null,
 ) : CommandCalls {
     private val answered: MutableList<String> = Collections.synchronizedList(ArrayList())
 
@@ -76,6 +81,7 @@ internal class SagaCalls(
             scope = command.scope,
             headers = RequestFacts.propagatedOf(command.headers),
             version = result.version,
+            sourceAppendId = command.sourceAppendId,
         )
         return receipt to command.body.javaClass
     }
@@ -90,7 +96,14 @@ internal class SagaCalls(
             "No Manifest of the service or its peers declares the command ${command.body.javaClass.name} called on " +
                 "${command.ref}: depend on the api module of $context, whose jar carries its contract."
         }
-        val result = client.call(OutgoingCall(type, command, wait, acting))
+        val sent = if (sourceAppendId == null) command else command.copyWith(sourceAppendId = sourceAppendId)
+        val result = try {
+            client.call(OutgoingCall(type, sent, wait, acting))
+        } catch (conflict: SourceConflictCallException) {
+            // Only a call that names its source is answered so: its caller throws what its own kernel does.
+            val source = sent.sourceAppendId ?: throw conflict
+            throw SourceCommitConflictException(sent.ref, sent.requestId, source, conflict.stored)
+        }
         if (result.status == CommandResult.Status.REJECTED && !result.isSettlingRejection()) {
             val code = result.error?.code
             throw CommandCalls.failure(
@@ -104,7 +117,7 @@ internal class SagaCalls(
             answered += command.id
         }
         if (result.status == CommandResult.Status.REJECTED) {
-            rejected[command.id] = command to type
+            rejected[command.id] = sent to type
         }
         return result
     }

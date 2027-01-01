@@ -39,6 +39,7 @@ import me.ahoo.wow.kernel.FailureReasons
 import me.ahoo.wow.kernel.HandlingRejectedException
 import me.ahoo.wow.kernel.RefusedCommand
 import me.ahoo.wow.kernel.RetryCheckUnknownException
+import me.ahoo.wow.kernel.SourceCommitConflictException
 import me.ahoo.wow.runtime.admission.AdmissionIdentity
 import me.ahoo.wow.runtime.admission.AdmittedCommand
 import me.ahoo.wow.runtime.admission.ServiceCommandAdmission
@@ -82,6 +83,9 @@ import me.ahoo.wow.spi.wait.WaitContext
  * - **Rejections** are business outcomes: a rejected command does not stop the others. The result lists each one
  *   ([Executed.rejected]), in the order the saga derived them, and each goes to the saga's `@OnRejected` handler on its
  *   own ([SagaReceipts]), as the receipt of a rejection by another context does; nothing is retried for it.
+ * - **Source conflicts**: each command names the commit its saga handles ([Command.sourceAppendId]), so one whose
+ *   target holds its request from another commit, of a history the log lost, is not taken for a repeat. It stops none of
+ *   the others; the result lists it ([Executed.conflicts]), and it parks the saga's aggregate once theirs are settled.
  * - **Commits** of its own context: the result lists each command committed (or already committed, or unchanged)
  *   with its outcome ([Executed.committed]), for the saga's `@OnCommitted` handler.
  * - **Creations without an id**: a command of its own context that names no aggregate
@@ -145,7 +149,8 @@ internal class DerivedCommands(
      * order they were derived, those that were rejected and those of its own context it committed. A command to another
      * context is sent with the [replyTo] its receipt goes to, if any; [awaits], when given, is told the ids of those
      * before any is sent, as a receipt may come before the send returns. What it throws fails the handling, and none of
-     * them is sent.
+     * them is sent. Each is sent from [sourceAppendId], the commit the execution handles, if any: one whose target holds
+     * its request from another is listed ([Executed.conflicts]), stopping none of the others.
      */
     suspend fun execute(
         commands: List<Command<*>>,
@@ -153,9 +158,10 @@ internal class DerivedCommands(
         wait: WaitContext?,
         replyTo: (Command<*>) -> ReplyTo? = { null },
         awaits: (suspend (Set<String>) -> Unit)? = null,
+        sourceAppendId: String? = null,
     ): Executed {
         // The kernel derives each command in its chain: it carries the causation of the commit it answers.
-        val derived = commands.map { withDecidedAt(addressed(it)) }
+        val derived = commands.map { stamped(addressed(it), sourceAppendId) }
         val (local, remote) = derived.indices.partition { models[derived[it].ref.type] != null }
         val outcomes = arrayOfNulls<Outcome>(derived.size)
         coroutineScope {
@@ -172,6 +178,7 @@ internal class DerivedCommands(
             executed = settled.map { it.id },
             rejected = settled.mapNotNull { it.rejected },
             committed = settled.mapNotNull { it.committed },
+            conflicts = settled.mapNotNull { it.conflict },
         )
     }
 
@@ -181,14 +188,15 @@ internal class DerivedCommands(
      * report of every derived command. Fatal JVM errors ([Fatals.fatalIn]) and the caller's own cancellation still
      * propagate. Remote commands that fail before any broker send (missing transport, unknown command contract, or an
      * aggregate type of this context not hosted here) report [FrameworkCodes.COMMAND_FAILED]; unacknowledged broker
-     * sends report [FrameworkCodes.COMMAND_UNKNOWN] since the message may have been written (#10562).
+     * sends report [FrameworkCodes.COMMAND_UNKNOWN] since the message may have been written (#10562). None names a
+     * source commit: a manual run handles none.
      */
     suspend fun executeDetailed(
         commands: List<Command<*>>,
         acting: String,
         replyTo: (Command<*>) -> ReplyTo? = { null },
     ): DetailedExecuted {
-        val derived = commands.map { withDecidedAt(addressed(it)) }
+        val derived = commands.map { stamped(addressed(it), sourceAppendId = null) }
         val (local, remote) = derived.indices.partition { models[derived[it].ref.type] != null }
         val results = arrayOfNulls<DetailedOutcome>(derived.size)
         coroutineScope {
@@ -302,8 +310,13 @@ internal class DerivedCommands(
             ErrorInfo(FrameworkCodes.COMMAND_UNKNOWN, message)
         }
 
-    private fun withDecidedAt(command: Command<*>): Command<*> =
-        if (decidedAt != null && command.decidedAt == null) command.copyWith(decidedAt = decidedAt) else command
+    /** [command] sent from [sourceAppendId] and decided at [decidedAt], where either is given; else itself. */
+    private fun stamped(command: Command<*>, sourceAppendId: String?): Command<*> {
+        val at = command.decidedAt ?: decidedAt
+        val source = sourceAppendId ?: command.sourceAppendId
+        val unchanged = (decidedAt == null || command.decidedAt != null) && sourceAppendId == null
+        return if (unchanged) command else command.copyWith(decidedAt = at, sourceAppendId = source)
+    }
 
     private class DetailedOutcome(
         val reported: TriggeredCommand,
@@ -319,12 +332,16 @@ internal class DerivedCommands(
 
     /**
      * Executes [derived], a command of the saga's own context derived for the [acting] tenant, through its partition's
-     * owner.
+     * owner. A source conflict is its outcome, not thrown: that would cancel the commands to the other aggregates.
      */
     private suspend fun executeHere(derived: Command<*>, acting: String, wait: WaitContext?): Outcome {
         val model = models.getValue(derived.ref.type)
         val commandType = model.commandType(derived.body.javaClass).name
-        val (command, settlement) = admitAndForward(model, derived, acting, wait)
+        val (command, settlement) = try {
+            admitAndForward(model, derived, acting, wait)
+        } catch (conflict: SourceCommitConflictException) {
+            return Outcome(derived.id, conflict = conflict)
+        }
         val reported = reportedCommand(derived, command, settlement)
         failureOf(reported, settlement)?.let { throw it }
         settlement.rejection?.let { rejection ->
@@ -359,8 +376,13 @@ internal class DerivedCommands(
         is AdmittedCommand.Refused -> throw UnprovenRefusalException(admitted.error.code)
     }
 
-    /** What executing one command came to: its id, and its rejection or its commit of this context. */
-    private class Outcome(val id: String, val rejected: Rejected? = null, val committed: Committed? = null)
+    /** What executing one command came to: its id, and its rejection, its commit or its conflict of this context. */
+    private class Outcome(
+        val id: String,
+        val rejected: Rejected? = null,
+        val committed: Committed? = null,
+        val conflict: SourceCommitConflictException? = null,
+    )
 
     /**
      * Sends [commands], to aggregates of other contexts, derived for the [acting] tenant, to their command topics and
@@ -423,12 +445,15 @@ internal class DerivedCommands(
 
     /**
      * What [execute] did: the ids of the commands it [executed], every one, in the order they were derived; those that
-     * were [rejected], and those of its own context it [committed], each in that order.
+     * were [rejected], and those of its own context it [committed], each in that order; and the [conflicts] of those
+     * whose target holds their request from another source commit, which park the saga's aggregate once the others'
+     * receipts are handled ([conflict]).
      */
     data class Executed(
         val executed: List<String>,
         val rejected: List<Rejected> = emptyList(),
         val committed: List<Committed> = emptyList(),
+        val conflicts: List<SourceCommitConflictException> = emptyList(),
     )
 
     /**
@@ -451,6 +476,7 @@ internal class DerivedCommands(
             operator = command.operator,
             scope = command.scope,
             headers = RequestFacts.propagatedOf(command.headers),
+            sourceAppendId = command.sourceAppendId,
         )
     }
 
@@ -481,6 +507,7 @@ internal class DerivedCommands(
             scope = command.scope,
             headers = RequestFacts.propagatedOf(command.headers),
             version = version,
+            sourceAppendId = command.sourceAppendId,
         )
     }
 
@@ -547,3 +574,14 @@ internal fun List<DerivedCommands.Rejected>.parking(): DerivedCommandRejectedExc
             rejected.map { it.command to it.rejection }
         )
     }
+
+/**
+ * The first of [this]'s source conflicts, which parks the saga's aggregate at once, with the others and what the
+ * [unhandled] rejections would have parked it for suppressed in it; null when there is none.
+ */
+internal fun DerivedCommands.Executed.conflict(
+    unhandled: List<DerivedCommands.Rejected>,
+): SourceCommitConflictException? = conflicts.firstOrNull()?.also { first ->
+    conflicts.drop(1).forEach(first::addSuppressed)
+    unhandled.parking()?.let(first::addSuppressed)
+}

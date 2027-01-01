@@ -21,9 +21,11 @@ import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.decide.Command
+import me.ahoo.wow.api.ledger.Recoverable
 import me.ahoo.wow.api.result.CommandResult
 import me.ahoo.wow.api.result.WaitPlan
 import me.ahoo.wow.api.schedule.ScheduleContext
+import me.ahoo.wow.runtime.binding.SubscriptionBindings
 import me.ahoo.wow.runtime.cluster.ClusterOptions
 import me.ahoo.wow.runtime.cluster.LoopbackClusterChannel
 import me.ahoo.wow.runtime.node.BackendFactory
@@ -62,7 +64,8 @@ import kotlin.time.Duration.Companion.seconds
 /**
  * What a timer's command does where its target already holds its request, on a real backend and two whole nodes of one
  * service: a repeat of its own source commit is answered as before, and a request held from another source commit parks
- * that target alone, naming both commits, whichever node owns it.
+ * that target alone, naming both commits, whichever node owns it. A saga's command meets the same conflict, which parks
+ * the aggregate whose commit the saga handles.
  */
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
 abstract class ScheduledSourceCommitSpec {
@@ -114,6 +117,7 @@ abstract class ScheduledSourceCommitSpec {
             BackendFactory { opened },
             channel,
             options = NODE_OPTIONS,
+            subscriptions = SubscriptionBindings(mapOf(context to listOf(domain.saga()))),
         )
         channel.bind(node.address, node.forwardHandler)
         return Member(node, store, decided)
@@ -338,19 +342,7 @@ abstract class ScheduledSourceCommitSpec {
         val before = domain.timer(plan, SeatPlanDomain.keyOf(held.id), held, STORED)
         book(held, before.requestId, STORED).status.assert().isEqualTo(CommandResult.Status.SUCCEEDED)
 
-        members[0].node.context(context).run {
-            coordinator.execute(
-                models.first { it.type == domain.plan },
-                Command(
-                    "c-${plan.id}",
-                    SeatPlanDomain.setRequestOf(plan),
-                    plan,
-                    SetPlan(listOf(held.id, free.id)),
-                    wait = WaitPlan.COMMITTED,
-                ),
-            )
-        }.status.assert().isEqualTo(CommandResult.Status.SUCCEEDED)
-        val source = log.read(plan).toList().single().appendId
+        val source = set(plan, SetPlan(listOf(held.id, free.id)))
 
         val conflicting = ended(before)
         conflicting.requestId.assert().isEqualTo(before.requestId)
@@ -363,6 +355,50 @@ abstract class ScheduledSourceCommitSpec {
         parked(free).assert().isNull()
         owner.decided.assert().contains(free.id)
         members.sumOf { member -> member.decided.count { it == held.id } }.assert().isEqualTo(1)
+    }
+
+    /** Sets [plan] as [body] says, on the first node, and returns the id of the commit that did. */
+    private suspend fun set(plan: AggregateRef, body: SetPlan): String {
+        members[0].node.context(context).run {
+            coordinator.execute(
+                models.first { it.type == domain.plan },
+                Command("c-${plan.id}", SeatPlanDomain.setRequestOf(plan), plan, body, wait = WaitPlan.COMMITTED),
+            )
+        }.status.assert().isEqualTo(CommandResult.Status.SUCCEEDED)
+        return log.read(plan).toList().single().appendId
+    }
+
+    @Test
+    fun `a seat that holds its saga's request from another source parks the plan at once`() =
+        sagaConflict("near", members[0])
+
+    @Test
+    fun `a seat another node owns parks its saga's plan as one of the saga's own node does`() =
+        sagaConflict("far", members[1])
+
+    /** The saga of a plan of the first node books two seats [owner] owns, one of which holds its request from another source. */
+    private fun sagaConflict(name: String, owner: Member): Unit = runBlocking {
+        val plan = owned(members[0], domain.plan, "saga-plan-$name")
+        val held = owned(owner, domain.seat, "saga-held-$name")
+        val free = owned(owner, domain.seat, "saga-free-$name")
+        book(held, domain.sagaRequestOf(plan, held), STORED).status.assert().isEqualTo(CommandResult.Status.SUCCEEDED)
+
+        val source = set(plan, SetPlan(listOf(held.id, free.id), bySaga = true))
+
+        val saga = SubscriptionId(context, SeatPlanDomain.SAGA)
+        eventually { backends.ledger.parked(saga, plan) != null }
+        checkNotNull(backends.ledger.parked(saga, plan)).run {
+            reason.assert().contains("'$source'", "'$STORED'")
+            recoverable.assert().isEqualTo(Recoverable.UNRECOVERABLE)
+            retries.assert().isEqualTo(0)
+        }
+        // The booking beside it was settled first, from the same commit.
+        log.read(free).toList().single().sourceAppendId.assert().isEqualTo(source)
+        log.read(held).toList().single().sourceAppendId.assert().isEqualTo(STORED)
+        listOf(held, free).forEach { target ->
+            members.sumOf { member -> member.decided.count { it == target.id } }.assert()
+                .describedAs(target.id).isEqualTo(1)
+        }
     }
 
     private companion object {
