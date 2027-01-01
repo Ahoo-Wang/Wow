@@ -22,6 +22,8 @@ import com.mongodb.bulk.BulkWriteResult
 import com.mongodb.client.MongoCollection
 import com.mongodb.client.model.InsertManyOptions
 import com.mongodb.client.result.InsertOneResult
+import io.mockk.clearAllMocks
+import io.mockk.clearMocks
 import io.mockk.every
 import io.mockk.mockk
 import me.ahoo.test.asserts.assert
@@ -38,6 +40,7 @@ import org.bson.BsonDocument
 import org.bson.BsonMaximumSizeExceededException
 import org.bson.Document
 import org.bson.conversions.Bson
+import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Test
 
 /**
@@ -166,7 +169,16 @@ class MongoLogGroupAppenderSplitTest {
             streams.map { Append.of(it) },
             exact = false,
             deadline = AppendDeadline(60_000L),
-        ).also { this.rounds.assert().describedAs("inserts not sent").isEmpty() }
+        ).also {
+            this.rounds.assert().describedAs("inserts not sent").isEmpty()
+            clearMocks(appends, committed, answers = false)
+        }
+    }
+
+    @AfterEach
+    fun releaseRecordedCalls() {
+        clearAllMocks()
+        held.clear()
     }
 
     private fun chainLast(): LastSequence? = lastSequences[order.ref("t", CHAIN)]
