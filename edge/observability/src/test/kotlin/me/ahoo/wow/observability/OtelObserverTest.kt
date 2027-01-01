@@ -342,7 +342,20 @@ class OtelObserverTest {
             observer.appending(stream).observe { }
             observer.handling(testGroup(SALES), "Board.onOrder", SALES, stream, emptyMap(), null).observe { }
             observer.firing(
-                Timer("t", ref, "expire", 2, 0, ScheduleRule.At(9_000), 9_000, ref, "$ORDER.CancelOrder", "{}", sourceRequestId = "req-t", sourceAppendId = "append-1"),
+                Timer(
+                    "t",
+                    ref,
+                    "expire",
+                    2,
+                    0,
+                    ScheduleRule.At(9_000),
+                    9_000,
+                    ref,
+                    "$ORDER.CancelOrder",
+                    "{}",
+                    sourceRequestId = "req-t",
+                    sourceAppendId = "append-1",
+                ),
             ).observe { }
             dashboardObservedEvents().forEach(observer::observed)
             telemetry.meters.find(WowMetrics.OFFSET_GAPS.name).tags(WowMetrics.OFFSET_GAPS.tagsOf("orders")).counter()!!
