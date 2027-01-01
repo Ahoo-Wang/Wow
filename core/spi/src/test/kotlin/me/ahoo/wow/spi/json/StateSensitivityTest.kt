@@ -24,6 +24,12 @@ import me.ahoo.wow.api.query.annotation.Mask
 import me.ahoo.wow.api.query.annotation.Sensitive
 import me.ahoo.wow.api.query.annotation.SensitivityLevel
 import org.junit.jupiter.api.Test
+import tools.jackson.databind.JavaType
+import tools.jackson.databind.cfg.MapperConfig
+import tools.jackson.databind.introspect.Annotated
+import tools.jackson.databind.introspect.AnnotatedClass
+import tools.jackson.databind.introspect.AnnotatedMember
+import tools.jackson.databind.introspect.JacksonAnnotationIntrospector
 import java.util.Optional
 
 /**
@@ -196,6 +202,43 @@ class StateSensitivityTest {
         var pin: String = ""
     }
 
+    open class KotlinPrivatePhoneBase {
+        @field:Sensitive(SensitivityLevel.CONFIDENTIAL)
+        private val phone: String = ""
+
+        protected fun readPhone(): String = phone
+    }
+
+    class KotlinPhoneFunctionSub : KotlinPrivatePhoneBase() {
+        fun getPhone(): String = readPhone()
+    }
+
+    class KotlinExportFunction {
+        @field:Sensitive(SensitivityLevel.CONFIDENTIAL)
+        private val phone: String = ""
+
+        @JsonProperty("phone")
+        fun export(): String = phone
+    }
+
+    class KotlinUrlFunction {
+        @field:Sensitive(SensitivityLevel.DISPLAY, mask = Mask(keepPrefix = 3, keepSuffix = 4))
+        @Suppress("PropertyName", "VariableNaming")
+        private val URL: String = ""
+
+        fun getURL(): String = URL
+    }
+
+    class KotlinRawJsonValue {
+        @field:Sensitive(SensitivityLevel.CONFIDENTIAL)
+        private val raw: String = ""
+
+        @JsonValue
+        fun raw(): String = raw
+    }
+
+    class KotlinRawByValue(val value: KotlinRawJsonValue)
+
     private fun text(type: Class<*>): String = StateSensitivity.textOf(StatePlaces(StateJson.mapper).of(type))
 
     private inline fun <reified T> text(): String = text(T::class.java)
@@ -292,5 +335,198 @@ class StateSensitivityTest {
     fun `a value masked whole and one answered as null are told apart`() {
         StateSensitivity.ruleOf("confidential").assert().isEqualTo("confidential keep 0 0")
         StateSensitivity.redacted("confidential").assert().isEqualTo("confidential redact")
+    }
+
+    @Test
+    fun `a Java is-getter finds the sensitive annotation on its private boolean field`() {
+        val control = text<JavaSensitiveStates.FlagByGetter>()
+        control.assert().isEqualTo("0: 7:.active>1\n21:confidential keep 0 0")
+        text<JavaSensitiveStates.FlagByField>().assert().isEqualTo(control)
+    }
+
+    @Test
+    fun `an overridden Java is-getter inherits the sensitive annotation from its superclass field`() {
+        text<JavaSensitiveStates.InheritedFlagOverride>().assert()
+            .isEqualTo(text<JavaSensitiveStates.FlagByGetter>())
+    }
+
+    @Test
+    fun `a Java getter's field is the one Jackson names it by, whatever JSON name the getter is written under`() {
+        text<JavaSensitiveStates.RenamedFlag>().assert().isEqualTo("0: 8:.renamed>1\n21:confidential keep 0 0")
+        text<JavaSensitiveStates.TextByField>().assert().isEqualTo("0: 8:.isLabel>1\n21:confidential keep 0 0")
+    }
+
+    @Test
+    fun `a Java getter of a name with capitals has the field Jackson joins it to`() {
+        text<JavaSensitiveStates.CapitalsByField>().assert().isEqualTo("0: 4:.URL>1\n16:display keep 3 4")
+        text<JavaSensitiveStates.SecondCapitalByField>().assert().isEqualTo("0: 7:.iPhone>1\n16:display keep 3 4")
+    }
+
+    @Test
+    fun `a Java value written by its is-getter has the sensitive annotation of the field behind it`() {
+        text<JavaSensitiveStates.FlagByValue>().assert().isEqualTo("0: 5:.flag>1\n21:confidential keep 0 0")
+        text<JavaSensitiveStates.UrlByValue>().assert().isEqualTo("0: 4:.url>1\n16:display keep 3 4")
+        text<JavaSensitiveStates.SecretByRecord>().assert().isEqualTo("0: 7:.secret>1\n21:confidential keep 0 0")
+        text<JavaSensitiveStates.RawByValue>().assert().isEqualTo("0: 6:.value>1\n21:confidential keep 0 0")
+    }
+
+    @Test
+    fun `a Java public field and a mixed field-and-getter class keep their sensitive annotations`() {
+        text<JavaSensitiveStates.PublicField>().assert().isEqualTo("0: 7:.secret>1\n21:confidential keep 0 0")
+        text<JavaSensitiveStates.MixedFieldAndGetter>().assert().isEqualTo("0: 7:.active>1\n21:confidential keep 0 0")
+        text<JavaSensitiveStates.ConflictingIgnoredGetter>().assert()
+            .isEqualTo("0: 7:.active>1\n21:confidential keep 0 0")
+    }
+
+    @Test
+    fun `a Java JsonValue method of another name than its field's has that field only where the mapper says so`() {
+        text<JavaSensitiveStates.ImplicitByValue>().assert().isEmpty()
+        val customMapper = WowJson.builder()
+            .annotationIntrospector(
+                object : JacksonAnnotationIntrospector() {
+                    override fun findImplicitPropertyName(config: MapperConfig<*>, member: AnnotatedMember): String? =
+                        if (member.declaringClass == JavaSensitiveStates.ImplicitValue::class.java &&
+                            member.name == "export"
+                        ) {
+                            "secret"
+                        } else {
+                            super.findImplicitPropertyName(config, member)
+                        }
+                },
+            )
+            .build()
+        StateSensitivity.textOf(StatePlaces(customMapper).of(JavaSensitiveStates.ImplicitByValue::class.java)).assert()
+            .isEqualTo("0: 6:.value>1\n21:confidential keep 0 0")
+    }
+
+    @Test
+    fun `a Java getter has the sensitive annotation of a field a superclass declares without a getter`() {
+        text<JavaSensitiveStates.GettersOfSuperFields>().assert()
+            .isEqualTo("0: 4:.URL>1 7:.active>2\n16:display keep 3 4\n21:confidential keep 0 0")
+        text<JavaSensitiveStates.MidGetterBase>().assert().isEqualTo("0: 7:.active>1\n16:display keep 0 0")
+        text<JavaSensitiveStates.LeafGetterOverride>().assert().isEqualTo("0: 7:.active>1\n16:display keep 0 0")
+    }
+
+    @Test
+    fun `the sensitive annotation of a Java getter's field further up holds over that of a getter it overrides`() {
+        text<JavaSensitiveStates.LeafSensitiveOverride>().assert()
+            .isEqualTo("0: 7:.active>1\n21:confidential keep 0 0")
+        text<JavaSensitiveStates.Customer>().assert().isEqualTo("0: 6:.phone>1\n21:confidential keep 0 0")
+        text<JavaSensitiveStates.State>().assert().isEqualTo("0: 4:.URL>1\n21:confidential keep 0 0")
+    }
+
+    @Test
+    fun `a generic Java class has its getter's field by its type arguments, whichever of its types is met first`() {
+        text<JavaSensitiveStates.TwoBoxes>().assert()
+            .isEqualTo("0: 6:.bFlag>1\n0: 2:.x>2\n21:confidential keep 0 0")
+        text<JavaSensitiveStates.TwoBoxesReversed>().assert()
+            .isEqualTo("0: 6:.aFlag>1\n0: 2:.x>2\n21:confidential keep 0 0")
+    }
+
+    @Test
+    fun `classes that inherit one Java getter each have the sensitive annotation of their own field`() {
+        text<JavaSensitiveStates.SensitiveActivatable>().assert().isEqualTo("0: 7:.active>1\n21:confidential keep 0 0")
+        text<JavaSensitiveStates.PlainActivatable>().assert().isEmpty()
+        text<JavaSensitiveStates.BothActivatables>().assert()
+            .isEqualTo("0: 10:.sensitive>1\n0: 7:.active>2\n21:confidential keep 0 0")
+    }
+
+    @Test
+    fun `getters Jackson refuses to choose between do not hide the sensitive annotation of another`() {
+        text<JavaSensitiveStates.ConflictingGettersByValue>().assert()
+            .isEqualTo("0: 6:.value>1\n21:confidential keep 0 0")
+    }
+
+    @Test
+    fun `a Java getter has the sensitive annotation of a field of another name that Jackson joins it to`() {
+        text<JavaSensitiveStates.JoinedByJsonName>().assert().isEqualTo("0: 7:.joined>1\n21:confidential keep 0 0")
+    }
+
+    @Test
+    fun `a Java JsonValue is-getter and a converted class resolve sensitive fields across types`() {
+        text<JavaSensitiveStates.SuperFieldByValue>().assert().isEqualTo("0: 5:.flag>1\n16:display keep 0 0")
+        text<JavaSensitiveStates.ConvertedFlag>().assert().isEqualTo("0: 7:.active>1\n21:confidential keep 0 0")
+    }
+
+    @Test
+    fun `a converted Java class has the sensitive annotation of the field of what it is converted to`() {
+        text<JavaSensitiveStates.Input>().assert().isEqualTo("0: 4:.URL>1\n21:confidential keep 0 0")
+        text<JavaSensitiveStates.InputWithUrl>().assert().isEqualTo("0: 4:.URL>1\n21:confidential keep 0 0")
+    }
+
+    @Test
+    fun `a Java class written as its superclass or its subclass has the sensitive annotation of that one's field`() {
+        text<JavaSensitiveStates.WrittenAsSuperclass>().assert().isEqualTo("0: 4:.URL>1\n16:display keep 3 4")
+        text<JavaSensitiveStates.WrittenAsSubclass>().assert().isEqualTo("0: 7:.active>1\n21:confidential keep 0 0")
+    }
+
+    @Test
+    fun `a Java class written as its subclass has the sensitive annotation of the field beside an inherited getter`() {
+        text<JavaSensitiveStates.SubclassWithUrl>().assert().isEqualTo("0: 4:.URL>1\n21:confidential keep 0 0")
+        text<JavaSensitiveStates.WrittenAsSubclassWithUrl>().assert()
+            .isEqualTo(text<JavaSensitiveStates.SubclassWithUrl>())
+    }
+
+    @Test
+    fun `a Java class written as its generic superclass keeps the type arguments its getter's field depends on`() {
+        text<JavaSensitiveStates.SubBooleanBox>().assert().isEqualTo("0: 2:.x>1\n21:confidential keep 0 0")
+    }
+
+    @Test
+    fun `a Java class written as its superclass has the sensitive field its getter reads, not the one that hides it`() {
+        text<JavaSensitiveStates.MidUrlBase>().assert().isEqualTo("0: 4:.URL>1\n21:confidential keep 0 0")
+        text<JavaSensitiveStates.SubShadowingUrl>().assert().isEqualTo(text<JavaSensitiveStates.MidUrlBase>())
+    }
+
+    @Test
+    fun `a computed Java getter, an inherited JsonValue getter and conflicting fields resolve safely`() {
+        text<JavaSensitiveStates.ComputedFlag>().assert().isEqualTo("0: 9:.computed>1\n21:confidential keep 0 0")
+        text<JavaSensitiveStates.SubFlagByValue>().assert()
+            .isEqualTo("0: 5:.flag>1\n21:confidential keep 0 0")
+        text<JavaSensitiveStates.ConflictingFields>().assert()
+            .isEqualTo("0: 4:.dup>1\n21:confidential keep 0 0")
+    }
+
+    @Test
+    fun `a failing serialization type refinement falls back to the declared type for a Java JsonValue getter`() {
+        val customMapper = WowJson.builder()
+            .annotationIntrospector(
+                object : JacksonAnnotationIntrospector() {
+                    override fun refineSerializationType(
+                        config: MapperConfig<*>,
+                        a: Annotated,
+                        baseType: JavaType,
+                    ): JavaType {
+                        val isTarget = a is AnnotatedClass && baseType.rawClass == JavaSensitiveStates.FlagValue::class.java
+                        require(!isTarget) { "simulated refinement failure" }
+                        return super.refineSerializationType(config, a, baseType)
+                    }
+                },
+            )
+            .build()
+        StateSensitivity.textOf(StatePlaces(customMapper).of(JavaSensitiveStates.FlagByValue::class.java)).assert()
+            .isEqualTo("0: 5:.flag>1\n21:confidential keep 0 0")
+    }
+
+    @Test
+    fun `plain Kotlin functions match same-class fields and never pick up private superclass fields`() {
+        text<KotlinPhoneFunctionSub>().assert().isEmpty()
+        text<KotlinExportFunction>().assert().isEmpty()
+        text<KotlinUrlFunction>().assert().isEqualTo("0: 4:.URL>1\n16:display keep 3 4")
+        text<KotlinRawByValue>().assert().isEqualTo("0: 6:.value>1\n21:confidential keep 0 0")
+    }
+
+    @Test
+    fun `a custom serializer delegating its format visit to another Java type resolves that type's sensitive field`() {
+        text<JavaSensitiveStates.SerializedInput>().assert().isEqualTo(text<JavaSensitiveStates.Output>())
+        StateJson.shape(JavaSensitiveStates.SerializedInput::class.java).assert()
+            .isEqualTo(StateJson.shape(JavaSensitiveStates.Output::class.java))
+        text<JavaSensitiveStates.SerializedInputByTypeHint>().assert().isEqualTo(text<JavaSensitiveStates.Output>())
+        StateJson.shape(JavaSensitiveStates.SerializedInputByTypeHint::class.java).assert()
+            .isEqualTo(StateJson.shape(JavaSensitiveStates.Output::class.java))
+        text<JavaSensitiveStates.SerializedSameInterfaceInput>().assert()
+            .isEqualTo(text<JavaSensitiveStates.Output>())
+        text<JavaSensitiveStates.SerializedToPlainOutput>().assert().isEqualTo(text<JavaSensitiveStates.PlainOutput>())
+        text<JavaSensitiveStates.FluentIssued>().assert().isEqualTo("0: 7:.issued>1\n21:confidential keep 0 0")
     }
 }
