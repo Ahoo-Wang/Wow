@@ -30,7 +30,9 @@ import tools.jackson.databind.introspect.AnnotatedMember
 import tools.jackson.databind.introspect.NopAnnotationIntrospector
 import tools.jackson.databind.json.JsonMapper
 import tools.jackson.databind.module.SimpleModule
+import tools.jackson.databind.util.Converter
 import java.lang.reflect.Modifier
+import java.time.ZoneId
 import java.util.concurrent.ConcurrentHashMap
 
 /**
@@ -261,7 +263,8 @@ internal class CustomInclusions(
         private fun isOfEnum(raw: Class<*>): Boolean =
             !StateJson.isPlatform(raw) && isWithin(writer.constructType(if (raw.isEnum) raw else raw.superclass))
 
-        private fun isOpen(raw: Class<*>): Boolean = raw == Any::class.java || Modifier.isAbstract(raw.modifiers)
+        private fun isOpen(raw: Class<*>): Boolean =
+            (raw == Any::class.java || Modifier.isAbstract(raw.modifiers)) && raw != ZoneId::class.java
 
         private fun isWithin(type: JavaType): Boolean {
             if (type.isContainerType || type.isReferenceType) return true
@@ -286,14 +289,23 @@ internal class CustomInclusions(
                 type.rawClass.declaredFields.filterNot { Modifier.isStatic(it.modifiers) }
                     .any { isAt(writer.typeFactory.resolveMemberType(it.genericType, type.bindings)) }
 
-        /** Of the property read by [member]. A converter by its instance is the Kotlin module's, to box a value class. */
+        /** Of the property read by [member]. A converter instance may be Kotlin's value-class boxer; check its boxed class. */
         private fun isAt(member: AnnotatedMember): Boolean =
             introspector.findPropertyInclusion(config, member).isCustom() ||
                 introspector.findSerializer(config, member) != null ||
-                introspector.findSerializationConverter(config, member) is Class<*> ||
+                isConverted(introspector.findSerializationConverter(config, member)) ||
                 introspector.findContentSerializer(config, member) != null ||
                 introspector.findSerializationContentConverter(config, member) != null ||
                 isAt(member.type)
+
+        private fun isConverted(converter: Any?): Boolean = when (converter) {
+            null -> false
+            is Class<*> -> true
+            is Converter<*, *> -> runCatching {
+                converter.javaClass.getMethod("getBoxedClass").invoke(converter) as? Class<*>
+            }.getOrNull()?.let { isAt(writer.constructType(it)) } ?: true
+            else -> true
+        }
 
         private fun specialized(base: JavaType, subtype: Class<*>): JavaType = try {
             writer.typeFactory.constructSpecializedType(base, subtype)

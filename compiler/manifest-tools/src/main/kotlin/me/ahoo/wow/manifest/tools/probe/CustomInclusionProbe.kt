@@ -122,52 +122,105 @@ internal object CustomInclusionProbe {
         return roots.distinct().flatMap { root ->
             val model = models.of(root, StateJson.mapper, reader)
             val reached = ReachedObjects.readBackIn(model)
-            val overrides = readerContextsOf(model, reached, reader)
+            val contexts = readerContextsOf(model, reached, reader, underCustom)
             reached.filterNot {
                 Modifier.isAbstract(it.type.rawClass.modifiers) || UnheldStateMembers.isPlatform(it.type.rawClass)
             }.flatMap { owner ->
-                val custom = underCustom || owner in overrides
-                val direct = overrides[owner] as? ValueDeserializer<*>
-                owner.properties.filter { it.customFilters != Node.CustomFilters.NONE }
-                    .filter { (it.read != null || isCarriedWhole(owner, it)) && (it.written || command) }
-                    .map { p ->
-                        val acc = p.accessor ?: fieldOrGetterOf(p.members)
-                        Place(owner.type, p.internalName, p.customFilters, p.members, acc, command, custom, direct)
-                    } + listOfNotNull(anyGetterOf(owner, command, custom, direct)) +
-                    if (command && !owner.readsProperties) unmodelledOf(owner, models, custom, seen) else emptyList()
+                val modes = contexts[owner]?.ifEmpty { null } ?: setOf(if (underCustom) Unit else null)
+                modes.flatMap { mode ->
+                    val custom = underCustom || mode != null
+                    val direct = mode as? ValueDeserializer<*>
+                    owner.properties.filter { it.customFilters != Node.CustomFilters.NONE }
+                        .filter { (it.read != null || isCarriedWhole(owner, it)) && (it.written || command) }
+                        .map { p ->
+                            val acc = p.accessor ?: fieldOrGetterOf(p.members)
+                            Place(owner.type, p.internalName, p.customFilters, p.members, acc, command, custom, direct)
+                        } + listOfNotNull(anyGetterOf(owner, command, custom, direct))
+                } + hiddenCommandPlacesOf(owner, command, models, underCustom || Unit in modes, seen)
             }
         }.distinctBy { Triple(it.owner, it.internalName, it.propertyReader ?: it.customReader) }
     }
 
-    private fun readerContextsOf(model: WrittenModel, reached: List<Node.Object>, reader: JsonMapper): Map<Node.Object, Any> {
-        val found = IdentityHashMap<Node.Object, Any>()
-        val queue = ArrayDeque<Node.Object>()
-        reached.forEach { owner ->
-            owner.properties.filter { it.members.any { m -> hasValueReader(m) || hasContentReader(m) } }.forEach { p ->
-                markNode(model, p.node, found, queue)
-                if (p.node is Node.Bean && p.members.any(::hasValueReader)) {
-                    val t = owner.type
-                    attempt {
-                        val b = reader._deserializationContext().findRootValueDeserializer(t) as? BeanDeserializerBase
-                        settablesOf(b, t, emptySet(), null).firstOrNull { it.name == p.name }?.valueDeserializer
-                    }?.let { found[model.objectOf(p.node)] = it }
-                }
+    private fun hiddenCommandPlacesOf(
+        owner: Node.Object,
+        command: Boolean,
+        models: WrittenModels,
+        custom: Boolean,
+        seen: MutableSet<Class<*>>,
+    ): List<Place> {
+        if (!command) return emptyList()
+        val unmodelled = if (!owner.readsProperties) unmodelledOf(owner, models, custom, seen) else emptyList()
+        val opaqueWriteOnly = owner.properties.filter { !it.written && it.node is Node.Declared }.flatMap { p ->
+            placesOf(nestedClassesOf(p.node.type).filter(seen::add), true, models, true, seen)
+        }
+        return unmodelled + opaqueWriteOnly
+    }
+
+    private fun readerContextsOf(
+        model: WrittenModel,
+        reached: List<Node.Object>,
+        reader: JsonMapper,
+        underCustom: Boolean,
+    ): Map<Node.Object, Set<Any?>> {
+        val found = IdentityHashMap<Node.Object, LinkedHashSet<Any?>>()
+        val queue = ArrayDeque<Pair<Node.Object, Any?>>()
+        val wrapped = EnteredValues()
+        addContext(model, model.root, null, if (underCustom) Unit else null, found, queue, wrapped)
+        while (queue.isNotEmpty()) {
+            val (owner, mode) = queue.removeFirst()
+            val childBase: Any? = if (mode != null || !owner.readsProperties) Unit else null
+            owner.properties.forEach { p ->
+                addContext(model, p.node, p, propertyModeOf(reader, owner, p, childBase), found, queue, wrapped)
+            }
+            WrappedValues.readBackEntryOf(model, owner)?.let {
+                addContext(model, it, null, childBase, found, queue, wrapped)
             }
         }
-        while (queue.isNotEmpty()) queue.removeFirst().properties.forEach { markNode(model, it.node, found, queue) }
+        reached.forEach { found.putIfAbsent(it, linkedSetOf(if (underCustom) Unit else null)) }
         return found
     }
 
-    private fun markNode(model: WrittenModel, node: Node, into: MutableMap<Node.Object, Any>, q: ArrayDeque<Node.Object>) {
+    private fun addContext(
+        model: WrittenModel,
+        node: Node,
+        prop: Node.Property?,
+        mode: Any?,
+        found: MutableMap<Node.Object, LinkedHashSet<Any?>>,
+        queue: ArrayDeque<Pair<Node.Object, Any?>>,
+        wrapped: EnteredValues,
+    ) {
+        val nested = if (mode is ValueDeserializer<*>) Unit else mode
         when (node) {
-            is Node.Bean -> model.objectOf(node).let { if (into.putIfAbsent(it, Unit) == null) q += it }
-            is Node.Object -> if (into.putIfAbsent(node, Unit) == null) q += node
-            is Node.Array -> markNode(model, node.element, into, q)
-            is Node.Map -> markNode(model, node.value, into, q)
-            is Node.Reference -> markNode(model, node.content, into, q)
-            is Node.Union -> node.branches.forEach { markNode(model, it.node, into, q) }
+            is Node.Bean -> recordContext(model.objectOf(node), mode, found, queue)
+            is Node.Object -> recordContext(node, mode, found, queue)
+            is Node.Array -> addContext(model, node.element, prop, nested, found, queue, wrapped)
+            is Node.Map -> addContext(model, node.value, prop, nested, found, queue, wrapped)
+            is Node.Reference -> addContext(model, node.content, prop, nested, found, queue, wrapped)
+            is Node.Union -> node.branches.forEach { addContext(model, it.node, prop, nested, found, queue, wrapped) }
+            is Node.Declared -> if (wrapped.enter(node) && WrappedValues.isReadBack(node, prop)) {
+                WrappedValues.insideOf(model, node)?.let { addContext(model, it, null, nested, found, queue, wrapped) }
+            }
             else -> Unit
         }
+    }
+
+    private fun recordContext(
+        owner: Node.Object,
+        mode: Any?,
+        found: MutableMap<Node.Object, LinkedHashSet<Any?>>,
+        queue: ArrayDeque<Pair<Node.Object, Any?>>,
+    ) {
+        if (found.getOrPut(owner, ::LinkedHashSet).add(mode)) queue += owner to mode
+    }
+
+    private fun propertyModeOf(reader: JsonMapper, owner: Node.Object, p: Node.Property, base: Any?): Any? {
+        if (p.members.none { hasValueReader(it) || hasContentReader(it) }) return base
+        if (p.node !is Node.Bean || p.members.none(::hasValueReader)) return Unit
+        val t = owner.type
+        return attempt {
+            val b = reader._deserializationContext().findRootValueDeserializer(t) as? BeanDeserializerBase
+            settablesOf(b, t, emptySet(), null).firstOrNull { it.name == p.name }?.valueDeserializer
+        } ?: Unit
     }
 
     private fun anyGetterOf(o: Node.Object, cmd: Boolean, custom: Boolean, direct: ValueDeserializer<*>?): Place? {

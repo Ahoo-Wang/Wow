@@ -15,13 +15,17 @@ package me.ahoo.wow.manifest.tools
 
 import com.fasterxml.jackson.annotation.JsonAnyGetter
 import com.fasterxml.jackson.annotation.JsonAnySetter
+import com.fasterxml.jackson.annotation.JsonCreator
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties
 import com.fasterxml.jackson.annotation.JsonInclude
 import com.fasterxml.jackson.annotation.JsonProperty
 import com.fasterxml.jackson.annotation.JsonTypeInfo
 import com.fasterxml.jackson.annotation.JsonUnwrapped
 import me.ahoo.test.asserts.assert
+import me.ahoo.wow.manifest.tools.model.JacksonReads
+import me.ahoo.wow.manifest.tools.model.KotlinArguments
 import me.ahoo.wow.manifest.tools.model.WrittenModels
+import me.ahoo.wow.manifest.tools.probe.AnySetterValues
 import me.ahoo.wow.manifest.tools.probe.CustomInclusionProbe
 import me.ahoo.wow.manifest.tools.probe.NullContents
 import me.ahoo.wow.spi.json.StateJson
@@ -35,6 +39,7 @@ import tools.jackson.databind.exc.InvalidNullException
 import tools.jackson.databind.node.JsonNodeFactory
 import tools.jackson.databind.node.ObjectNode
 import java.util.Optional
+import kotlin.reflect.full.memberProperties
 
 /** Additional reader-walk edge cases for [NullContents]. */
 class NullContentsEdgeTest {
@@ -123,7 +128,10 @@ class NullContentsEdgeTest {
         @param:JsonProperty("renamed")
         @get:JsonInclude(JsonInclude.Include.CUSTOM, valueFilter = SecretFilter::class)
         val kept: String = "ok",
-    )
+    ) {
+        @get:JsonInclude(JsonInclude.Include.CUSTOM, valueFilter = SecretFilter::class)
+        val computedDerived: String get() = "secret"
+    }
 
     private fun asked(type: Class<*>): String =
         runCatching { NullContents.refuse(listOf(type), emptyList()) }.exceptionOrNull()?.message.orEmpty()
@@ -322,5 +330,122 @@ class NullContentsEdgeTest {
             stateWarnings::add,
         )
         stateWarnings.assert().isNotEmpty()
+    }
+
+    data class BoxPage<T>(val items: List<T>)
+
+    @JvmInline
+    value class WrappedNullablePage(val page: BoxPage<String?>) {
+        companion object {
+            @JvmStatic
+            @JsonCreator(mode = JsonCreator.Mode.DELEGATING)
+            fun of(page: BoxPage<String?>): WrappedNullablePage = WrappedNullablePage(page)
+        }
+    }
+
+    @JvmInline
+    value class WrappedNonNullPage(val page: BoxPage<String>) {
+        companion object {
+            @JvmStatic
+            @JsonCreator(mode = JsonCreator.Mode.DELEGATING)
+            fun of(page: BoxPage<String>): WrappedNonNullPage = WrappedNonNullPage(page)
+        }
+    }
+
+    data class WithWrappedNullablePage(val pages: List<WrappedNullablePage>)
+    data class WithWrappedNonNullPage(val pages: List<WrappedNonNullPage>)
+
+    data class LossyParty(
+        val name: String,
+        @get:JsonInclude(JsonInclude.Include.CUSTOM, valueFilter = DropUnknown::class)
+        val role: Role = Role.BUYER,
+    )
+
+    class PreservingLossyPartyReader : ValueDeserializer<LossyParty>() {
+        override fun deserialize(p: JsonParser, ctxt: DeserializationContext): LossyParty {
+            val node = p.readValueAsTree<ObjectNode>()
+            val role = node.get("role")?.asString()?.let(Role::valueOf) ?: Role.UNKNOWN
+            return LossyParty(node.get("name")?.asString() ?: "", role)
+        }
+    }
+
+    data class TransferCommand(
+        val from: LossyParty,
+        @param:JsonDeserialize(using = PreservingLossyPartyReader::class)
+        val to: LossyParty,
+    )
+
+    data class BothReadersFirst(
+        @param:JsonDeserialize(using = LossyPartyReader::class) val a: Party,
+        @param:JsonDeserialize(using = PreservingPartyReader::class) val b: Party,
+    )
+
+    data class BothReadersSecond(
+        @param:JsonDeserialize(using = PreservingPartyReader::class) val a: Party,
+        @param:JsonDeserialize(using = LossyPartyReader::class) val b: Party,
+    )
+
+    class EnvelopeReader : ValueDeserializer<Envelope>() {
+        override fun deserialize(p: JsonParser, ctxt: DeserializationContext): Envelope =
+            Envelope(Party("x", Role.BUYER), Party("y", Role.BUYER), WrappedParty(Party("x", Role.BUYER)))
+    }
+
+    @JsonDeserialize(using = EnvelopeReader::class)
+    data class Envelope(
+        val party: Party,
+        @param:JsonDeserialize(using = LossyPartyReader::class)
+        val other: Party = Party("y"),
+        val choice: PartyChoice = WrappedParty(Party("x")),
+    )
+    data class EnvelopeCommand(val env: Envelope)
+
+    data class ContentOnlyOnBean(
+        @param:JsonDeserialize(contentUsing = LossyPartyReader::class)
+        val party: Party,
+    )
+
+    data class StringFieldHolder(val raw: String)
+
+    class SecretChildReader : ValueDeserializer<SecretChild>() {
+        override fun deserialize(p: JsonParser, ctxt: DeserializationContext): SecretChild = SecretChild(Role.BUYER)
+    }
+
+    data class WriteOnlyCustomChildCommand(
+        val id: String,
+        @param:JsonProperty(access = JsonProperty.Access.WRITE_ONLY)
+        @param:JsonDeserialize(using = SecretChildReader::class)
+        val secret: SecretChild,
+    )
+
+    @Test
+    fun `creator value-class page, mixed readers, class-level holder reader, and write-only custom child`() {
+        asked(WithWrappedNullablePage::class.java).assert().contains(".items (")
+        asked(WithWrappedNonNullPage::class.java).assert().isEmpty()
+
+        fun probeCommand(type: Class<*>): Pair<String, List<String>> {
+            val warnings = mutableListOf<String>()
+            val error = runCatching {
+                CustomInclusionProbe.refuse(emptyList(), listOf(type), WrittenModels(), warnings::add)
+            }.exceptionOrNull()?.message.orEmpty()
+            return error to warnings
+        }
+
+        probeCommand(TransferCommand::class.java).first.assert().contains("${LossyParty::class.java.name}#role")
+        probeCommand(BothReadersFirst::class.java).first.assert().contains("${Party::class.java.name}#role")
+        probeCommand(BothReadersSecond::class.java).first.assert().contains("${Party::class.java.name}#role")
+        val env = probeCommand(EnvelopeCommand::class.java)
+        env.first.assert().isEmpty()
+        env.second.assert().isNotEmpty()
+        probeCommand(ContentOnlyOnBean::class.java).second.assert().isNotEmpty()
+        probeCommand(WriteOnlyCustomChildCommand::class.java).first.assert()
+            .contains("${SecretChild::class.java.name}#role")
+
+        // Type-parameter KType passes through KotlinArguments.unstarred unchanged; non-container field gives null.
+        val typeParam = BoxPage::class.memberProperties.single().returnType.arguments.single().type!!
+        KotlinArguments.unstarred(typeParam).assert().isEqualTo(typeParam)
+        val reading = StateJson.mapper._deserializationContext()
+        val holderType = StateJson.mapper.constructType(StringFieldHolder::class.java)
+        val rawField = JacksonReads.reading(StateJson.mapper, holderType).findProperties().single().field
+        AnySetterValues.anyValueTypeOf(reading, rawField).assert().isNull()
     }
 }

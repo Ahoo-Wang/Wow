@@ -171,15 +171,26 @@ internal object NullContents {
                 return
             }
             val creators = ValueClassJson.creatorsOf(type.rawClass)
+            val creator = ValueClassJson.creatorOf(type.rawClass)
             val held = attempt {
                 if (creators.isEmpty()) {
                     ValueClassTypes(reading.typeFactory).heldBy(type)
                 } else {
-                    ValueClassJson.creatorOf(type.rawClass)
-                        ?.let { reading.typeFactory.resolveMemberType(it.genericParameterTypes.single(), type.bindings) }
+                    creator?.let { reading.typeFactory.resolveMemberType(it.genericParameterTypes.single(), type.bindings) }
                 }
             } ?: return
-            visit(Place(held, kotlin.takeIf { creators.isEmpty() }, place.path, place.property, place.holder))
+            val heldKotlin = if (creators.isEmpty()) {
+                kotlin
+            } else {
+                creator?.let { method ->
+                    KotlinArguments.reflected {
+                        method.kotlinFunction?.valueParameters?.singleOrNull()?.type?.let { param ->
+                            KotlinArguments.resolved(param, KotlinArguments.bindingsOf(type.rawClass.kotlin, kotlin))
+                        }
+                    }
+                }
+            }
+            visit(Place(held, heldKotlin, place.path, place.property, place.holder))
         }
 
         /** The value as each class it is read as, by its type id or by what its type is mapped to, and as its own. */

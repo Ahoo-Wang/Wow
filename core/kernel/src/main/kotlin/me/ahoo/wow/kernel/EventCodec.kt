@@ -65,9 +65,7 @@ class EventCodec(val mapper: JsonMapper = DEFAULT_MAPPER) {
     /** [event] as a record of [model]. */
     fun encode(model: AggregateModel<*>, event: Any): EventRecord {
         val type = model.eventType(event.javaClass)
-        val body = writeJsonText(event)
-        customInclusions.requireHeld(event, body)
-        return EventRecord(type.name, type.revision, body)
+        return EventRecord(type.name, type.revision, writeJsonText(event))
     }
 
     /**

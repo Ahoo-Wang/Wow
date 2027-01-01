@@ -18,6 +18,7 @@ import me.ahoo.wow.spi.json.StateJson
 import tools.jackson.databind.JsonNode
 import java.lang.reflect.Modifier
 import java.math.BigDecimal
+import java.net.URI
 import java.net.URL
 import java.util.Calendar
 import java.util.Collections
@@ -165,9 +166,10 @@ internal object ProbeValueEquality {
     /** The packages whose classes keep their fields to themselves. */
     private val PLATFORM = listOf("java.", "javax.", "tools.jackson.")
 
-    /** By what Wow's JSON writes of them: a URL's text, not its host's address; a calendar's instant. */
+    /** By what Wow's JSON writes of them: a URL or URI's serialized text; a calendar's instant. */
     private fun writtenEquals(actual: Any, expected: Any): Boolean? = when {
         actual is URL && expected is URL -> actual.toExternalForm() == expected.toExternalForm()
+        actual is URI && expected is URI -> actual.toString() == expected.toString()
         actual is Calendar && expected is Calendar -> actual.timeInMillis == expected.timeInMillis
         else -> null
     }

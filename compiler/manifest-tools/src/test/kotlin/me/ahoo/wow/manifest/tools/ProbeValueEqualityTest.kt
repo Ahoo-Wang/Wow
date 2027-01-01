@@ -59,6 +59,11 @@ class ProbeValueEqualityTest {
         same(Pattern.compile("a.*"), Pattern.compile("a.*", Pattern.CASE_INSENSITIVE)).assert().isFalse()
         same(URI("https://127.0.0.1:443/a").toURL(), URI("https://127.0.0.1/a").toURL()).assert().isFalse()
         same(URI("https://127.0.0.1/a").toURL(), URI("https://127.0.0.1/a").toURL()).assert().isTrue()
+        same(URI("https://127.0.0.1/a").toURL(), "https://127.0.0.1/a").assert().isFalse()
+        same(URI.create("/a%2Fb"), URI.create("/a%2fb")).assert().isFalse()
+        same(URI.create("/a%2fb"), URI.create("/a%2fb")).assert().isTrue()
+        same(URI.create("/a%2fb"), "/a%2fb").assert().isFalse()
+        same("/a%2fb", URI.create("/a%2fb")).assert().isFalse()
 
         // Ordered container mismatches
         same(listOf(1), listOf(1, 2)).assert().isFalse()

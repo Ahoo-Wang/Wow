@@ -353,6 +353,31 @@ class CustomInclusionLossTest {
 
     data class WithEnums(val unit: java.util.concurrent.TimeUnit, val op: OpWithBody)
 
+    class DropUpperEscape {
+        override fun equals(other: Any?): Boolean = other is URI && other.toString() == "/a%2Fb"
+        override fun hashCode(): Int = 0
+    }
+
+    data class LinkedUri(
+        @get:JsonInclude(JsonInclude.Include.CUSTOM, valueFilter = DropUpperEscape::class)
+        val path: URI = URI.create("/a%2fb"),
+    )
+
+    @JvmInline
+    value class UnboxedTag(val raw: String) {
+        @JsonValue
+        fun toWire(): WireTag = WireTag(raw)
+
+        companion object {
+            @JvmStatic
+            @JsonCreator(mode = JsonCreator.Mode.DELEGATING)
+            fun of(wire: WireTag): UnboxedTag = UnboxedTag(wire.label)
+        }
+    }
+
+    data class UnboxedTagEvent(val tag: UnboxedTag)
+    data class PlainZoneIterable(val zones: Iterable<ZoneId>)
+
     @Test
     fun `a look at a class that fails should prove nothing and not be kept`() {
         val failing = object : SimpleModule("failing-once") {
@@ -391,14 +416,69 @@ class CustomInclusionLossTest {
         // A value-time failure below a property clears no caches and leaves the writing to report it.
         inclusions.requireHeld(InValueFailing(ValueFailing("x", lost)))
         // A transient introspector failure during unfiltered writing retries and still refuses a lossy value.
-        val failingWrite = object : SimpleModule("failing-write") {
+        var failWrite = false
+        val failingOnWrite = object : SimpleModule("failing-on-write") {
             override fun setupModule(context: SetupContext) {
                 super.setupModule(context)
-                context.insertAnnotationIntrospector(FailingOnce())
+                context.insertAnnotationIntrospector(
+                    object : NopAnnotationIntrospector() {
+                        override fun findPropertyInclusion(config: MapperConfig<*>, ann: Annotated): JsonInclude.Value {
+                            if (failWrite) {
+                                failWrite = false
+                                require(false) { "write-time boom" }
+                            }
+                            return JsonInclude.Value.empty()
+                        }
+                    },
+                )
             }
         }
-        val writeAsked = CustomInclusions(StateJson.mapper.rebuild().addModule(failingWrite).build())
+        val writeAsked = CustomInclusions(StateJson.mapper.rebuild().addModule(failingOnWrite).build())
+        writeAsked.mayHoldFilter(Lossy::class.java).assert().isTrue()
+        failWrite = true
         writeAsked.lossOf(lost, "{}").assert().isNotNull()
+
+        // An IllegalArgumentException during reader lookup in readOf is caught and treated as unreadable.
+        val failingRead = object : SimpleModule("failing-on-read") {
+            override fun setupModule(context: SetupContext) {
+                super.setupModule(context)
+                context.insertAnnotationIntrospector(
+                    object : NopAnnotationIntrospector() {
+                        override fun findCreatorAnnotation(
+                            config: MapperConfig<*>,
+                            a: Annotated,
+                        ): JsonCreator.Mode? {
+                            require(false) { "read-time boom" }
+                            return null
+                        }
+                    },
+                )
+            }
+        }
+        val readAsked = CustomInclusions(StateJson.mapper, StateJson.mapper.rebuild().addModule(failingRead).build())
+        readAsked.lossOf(lost, "{}").assert().isNotNull()
+
+        // Non-boxer converter instances and unknown converter descriptors conservatively return mayHoldFilter = true.
+        val customConvModule = object : SimpleModule("custom-conv") {
+            override fun setupModule(context: SetupContext) {
+                super.setupModule(context)
+                context.insertAnnotationIntrospector(
+                    object : NopAnnotationIntrospector() {
+                        override fun findSerializationConverter(config: MapperConfig<*>, a: Annotated): Any? = when {
+                            a.name.lowercase().contains("id") ->
+                                object : tools.jackson.databind.util.StdConverter<String, String>() {
+                                    override fun convert(value: String): String = value
+                                }
+                            a.name.lowercase().contains("lines") -> "descriptor"
+                            else -> null
+                        }
+                    },
+                )
+            }
+        }
+        val convAsked = CustomInclusions(StateJson.mapper.rebuild().addModule(customConvModule).build())
+        convAsked.mayHoldFilter(Plain::class.java).assert().isTrue()
+        convAsked.mayHoldFilter(PlainIterable::class.java).assert().isTrue()
     }
 
     @Test
@@ -430,5 +510,26 @@ class CustomInclusionLossTest {
         // Single-pass Iterable<Lossy> cannot be verified across two writings, so it is refused rather than emptied.
         val lossyOnce = listOf(Lossy("a")).iterator()
         refusal(Repeated(Iterable { lossyOnce })).assert().contains(Repeated::class.java.name)
+
+        // URI raw escape spelling is preserved; ZoneId iterable is filter-free; unboxed @JsonValue value class checked.
+        refusal(LinkedUri(URI.create("/a%2Fb"))).assert().contains("${LinkedUri::class.java.name}#path")
+        inclusions.requireHeld(LinkedUri(URI.create("/a%2fb")))
+        inclusions.mayHoldFilter(PlainZoneIterable::class.java).assert().isFalse()
+        val zoneOnce = listOf(ZoneId.of("UTC"), ZoneId.of("Asia/Shanghai")).iterator()
+        val zoneEvent = PlainZoneIterable(Iterable { zoneOnce })
+        inclusions.requireHeld(zoneEvent)
+        StateJson.mapper.writeValueAsString(zoneEvent).assert().contains("Asia/Shanghai")
+        inclusions.mayHoldFilter(UnboxedTagEvent::class.java).assert().isTrue()
+        refusal(UnboxedTagEvent(UnboxedTag("secret-draft"))).assert().contains("${WireTag::class.java.name}#label")
+        inclusions.requireHeld(UnboxedTagEvent(UnboxedTag("final")))
+
+        // Historical re-encoding (e.g. sink publishing an older revision) via EventCodec.encode must not throw.
+        val model = aggregate<Plain>("shop", "item") {
+            initial { Plain("1", emptyList(), null, java.math.BigDecimal.ZERO) }
+            evolve<Lossy> { }
+        }
+        val codec = EventCodec()
+        codec.encode(model, lost).body.assert().isEqualTo("""{"id":"a"}""")
+        assertThrows<Misuse.State> { codec.settledEvents(model, listOf(lost)) }
     }
 }

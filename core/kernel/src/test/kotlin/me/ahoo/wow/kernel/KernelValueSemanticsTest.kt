@@ -30,6 +30,7 @@ class KernelValueSemanticsTest : ValueSemanticsSpec() {
         "me.ahoo.wow.kernel.CustomInclusionLossTest\$DropExplicitPort" to FILTER_REASON,
         "me.ahoo.wow.kernel.CustomInclusionLossTest\$DropSecret" to FILTER_REASON,
         "me.ahoo.wow.kernel.CustomInclusionLossTest\$FailThenOmitFilter" to FILTER_REASON,
+        "me.ahoo.wow.kernel.CustomInclusionLossTest\$DropUpperEscape" to FILTER_REASON,
         "me.ahoo.wow.kernel.CustomInclusionsTest\$UnknownRole" to FILTER_REASON,
         "me.ahoo.wow.kernel.CustomInclusionsTest\$Zero" to FILTER_REASON,
         "me.ahoo.wow.kernel.CustomInclusionsTest\$NoneText" to FILTER_REASON,
