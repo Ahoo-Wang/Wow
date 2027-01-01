@@ -126,20 +126,21 @@ class SystemViewsTest {
 
     @ParameterizedTest
     @EnumSource(ReadFreshness::class, names = ["REBUILDING", "BEHIND"])
-    fun `no stored view found should fail while the snapshots may miss one, unless a configured view answers`(
+    fun `a view not found by its id should fail while the snapshots may miss it, and a list should answer none`(
         freshness: ReadFreshness,
     ): Unit = runBlocking {
         val none = systemViews(emptyList(), freshness = freshness)
         assertThrows<StorageUnavailableException> { none.systemView("t1", "app", "all") }
-        assertThrows<StorageUnavailableException> { none.systemViews("t1", "app") }
+        none.systemViews("t1", "app").assert().isEmpty()
+        none.systemViews("t1", "app", "orders").assert().isEmpty()
 
         val configured = systemViews(emptyList(), listOf(entry("all")), freshness)
         configured.systemView("t1", "app", "all")!!.source.assert().isEqualTo(SystemViewSource.CONFIGURED)
         configured.systemViews("t1", "app").map { it.id }.assert().containsExactly("all")
         configured.systemViews("t1", "app", "orders").map { it.id }.assert().containsExactly("all")
-        // The configured one answers for itself alone, and for its own definition.
+        // The configured one answers for itself alone.
         assertThrows<StorageUnavailableException> { configured.systemView("t1", "app", "other") }
-        assertThrows<StorageUnavailableException> { configured.systemViews("t1", "app", "customers") }
+        configured.systemViews("t1", "app", "customers").assert().isEmpty()
 
         // One that is found is answered, and wins over the configured one of its id.
         val stored = systemViews(listOf(row("all"), row("kept")), listOf(entry("all")), freshness)

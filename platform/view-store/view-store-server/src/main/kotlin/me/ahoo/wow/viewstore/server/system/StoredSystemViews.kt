@@ -29,8 +29,11 @@ import tools.jackson.databind.node.ObjectNode
  * The system views a request reads: the configured ones of its tenant and application and the stored ones of its
  * application (views of the tenant `(platform)` under the owner `(system)`), which every tenant reads. A stored view
  * wins over a configured one with the same id. The stored ones are read as trusted code, the view store's own, from
- * the tenant `(platform)`; where no snapshot query serves them, a read fails ([ViewSnapshots]) and leaves none out. So
- * does one that finds none while the snapshots are rebuilding or behind, unless a configured view answers it.
+ * the tenant `(platform)`; where no snapshot query serves them, a read fails ([ViewSnapshots]) and leaves none out.
+ *
+ * While the snapshots are rebuilding or behind, reading a view by its id ([systemView]) fails when no stored one is
+ * found and no configured one exists: it may be there all the same. Listing them ([systemViews]) does not refuse an
+ * empty list: a client lists the system views before the saved ones, and would list none of these if that failed.
  *
  * Each stored view is served as it is stored, as a saved view is, and every one of them. One written before the checks
  * of a write were what they are, or of a kind this version does not know ([ViewKind.UNKNOWN]), is not left out: the
@@ -46,7 +49,7 @@ class StoredSystemViews(
     suspend fun systemViews(tenantId: String, appId: String, definitionId: String? = null): List<SystemView> {
         val configuredViews = configured.systemViews(tenantId, appId)
             .filter { definitionId == null || it.definitionId == definitionId }
-        val stored = stored(appId, definitionId, null, allowEmpty = { configuredViews.isNotEmpty() })
+        val stored = stored(appId, definitionId, null, allowEmpty = { true })
         val storedIds = stored.mapTo(HashSet()) { it.id }
         return configuredViews.filterNot { it.id in storedIds } + stored
     }

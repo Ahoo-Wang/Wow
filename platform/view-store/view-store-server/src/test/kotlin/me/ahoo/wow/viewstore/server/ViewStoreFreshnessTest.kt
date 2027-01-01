@@ -69,10 +69,10 @@ class ViewStoreFreshnessTest {
         store.close()
     }
 
-    private fun create(who: Who): String =
+    private fun create(who: Who, definitionId: String = "orders"): String =
         store.post(
             "/view-store/view/create-view",
-            """{"definitionId":"orders","title":"Orders","config":$RECORD}""",
+            """{"definitionId":"$definitionId","title":"Orders","config":$RECORD}""",
             who,
         ).assertOk().id
 
@@ -110,17 +110,35 @@ class ViewStoreFreshnessTest {
                 store.get("/view-store/views/$id", BOB.system).assertOk().json["id"].asString().assert()
                     .describedAs("$id, $signal").isEqualTo(id)
             }
-            // None of this definition is configured, and the stored ones may miss some.
-            store.get("/view-store/system-views?definitionId=customers", BOB)
-                .assertProblem(UNAVAILABLE, STORAGE_UNAVAILABLE)
-            store.get("/view-store/system-views?definitionId=orders", BOB).assertOk()
         }
         listOf(FreshnessSignal.CURRENT, FreshnessSignal.UNKNOWN).forEach { signal ->
             freshness.signal = signal
             store.get("/view-store/views/v-none", BOB.system).assertProblem(NOT_FOUND, "view-store.not-found")
             store.get("/view-store/views/$stored", BOB.system).assertOk()
-            store.get("/view-store/system-views?definitionId=customers", BOB).assertOk().json["views"].size().assert()
-                .describedAs(signal.name).isEqualTo(0)
+        }
+    }
+
+    @Test
+    fun `a definition without a system view should list none, and its saved views, however fresh the snapshots are`() {
+        val shared = create(CAROL.shared, "customers")
+        val personal = create(BOB, "customers")
+        fun systemViews(definitionId: String): Int =
+            store.get("/view-store/system-views?definitionId=$definitionId", BOB).assertOk().json["views"].size()
+        fun saved(who: Who) = store.post(
+            "/view-store/view/snapshot/query",
+            """{"kind":"list","filter":{"op":"eq","field":"state.definitionId","value":"customers"}}""",
+            who,
+        ).assertOk()
+        FreshnessSignal.entries.forEach { signal ->
+            freshness.signal = signal
+            // A client lists them first: refused, they would hide the saved views below.
+            systemViews("customers").assert().describedAs(signal.name).isEqualTo(0)
+            systemViews("orders").assert().describedAs(signal.name).isGreaterThan(0)
+            listOf(BOB.shared to shared, BOB to personal).forEach { (who, id) ->
+                val listed = saved(who)
+                listed.header(WowHeaders.FRESHNESS).assert().isEqualTo(signal.freshness.wire)
+                listed.ids.assert().describedAs(signal.name).containsExactly(id)
+            }
         }
     }
 

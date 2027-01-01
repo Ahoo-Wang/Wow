@@ -176,8 +176,10 @@ internal class DatasetCatalogSubscriber(
         val changes = applyFeed(read.feed, read.unread, full = reconciled)
         // Not before all of it is applied: a pass that ended early completes no set.
         partial = !reconciled && (partial || incomplete)
-        // A full answer's cursor is the newest change there is: one ahead of it, left by a skewed clock, is taken back.
-        cursor = if (reconciled) read.feed.cursor else maxOf(cursor, read.feed.cursor)
+        // The catalog caps its cursor to its own clock, and a change read twice is applied once: so one behind this
+        // cursor is taken too. Else a cursor a skewed clock left ahead would hide every change until that time, while
+        // the full feed is refused.
+        cursor = read.feed.cursor
         // 0 makes the next poll a full one, also after a poll in between that failed.
         if (due || incomplete) lastFullSync = if (reconciled) now else 0L
         lastSuccess = now

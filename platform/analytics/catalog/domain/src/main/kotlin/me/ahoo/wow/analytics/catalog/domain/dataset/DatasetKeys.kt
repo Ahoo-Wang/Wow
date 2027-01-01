@@ -27,12 +27,17 @@ internal object DatasetKeys {
     private const val ARRAY_PREFIX = "Array("
 
     /**
-     * Rejects [artifact] with [DatasetRejections.VIEW_FAILED] and the warehouse's reason if [warehouse] refuses its
-     * query, and with [DatasetRejections.DEFINITION_INVALID] if it describes an invalid key or columns whose
+     * Rejects [artifact] with [DatasetRejections.VIEW_FAILED] and the reason if [warehouse] refuses its query or there
+     * is no warehouse, and with [DatasetRejections.DEFINITION_INVALID] if it describes an invalid key or columns whose
      * publication no query node could read.
      */
     suspend fun requireDescribedKeys(artifact: DatasetArtifact, warehouse: DatasetWarehouse) {
-        val columns = when (val described = warehouse.describe(artifact.select)) {
+        val described = try {
+            warehouse.describe(artifact.select)
+        } catch (none: NoDatasetWarehouseException) {
+            rejectView(artifact, none.message)
+        }
+        val columns = when (described) {
             is Described.Columns -> described.columns
             is Described.Refused -> rejectView(artifact, described.reason)
         }

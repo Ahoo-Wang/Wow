@@ -789,8 +789,9 @@ class DatasetPolicyTest {
                     }
                 )
             }
-            DatasetWarehouse.NONE.describe("SELECT 1").assert()
-                .isEqualTo(Described.Refused("The catalog has no warehouse to describe a query in."))
+            org.junit.jupiter.api.assertThrows<NoDatasetWarehouseException> {
+                DatasetWarehouse.NONE.describe("SELECT 1")
+            }.message.assert().isEqualTo("The catalog has no warehouse to describe a query in.")
             org.junit.jupiter.api.assertThrows<NoDatasetWarehouseException> {
                 DatasetWarehouse.NONE.drop("bi", listOf("v"))
             }

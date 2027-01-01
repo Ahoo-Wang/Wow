@@ -255,6 +255,44 @@ class DatasetCatalogFullFeedRefusalTest {
         }
     }
 
+    @Test
+    fun `a cursor ahead of the catalog's clock should be taken back though the full feed stays refused`(): Unit =
+        runBlocking {
+            // The catalog's clock, two hours ahead at first, and its changes by their time.
+            var ahead = Duration.ofHours(2).toMillis()
+            val changes = mutableListOf<Pair<Long, Publication>>()
+            val catalog = CatalogFeedClient { since ->
+                seenSince += since
+                if (since == null) refusal?.let { throw it }
+                CatalogFeedReading.Read(
+                    PublicationFeed(
+                        cursor = now + ahead,
+                        incremental = since != null,
+                        datasets = if (since == null) all else changes.filter { it.first >= since }.map { it.second },
+                    ),
+                )
+            }
+            val subscriber = DatasetCatalogSubscriber(datasets, options(null), testCatalogLaunch, catalog, clock)
+            all = listOf(shopPublication("orders"), shopPublication("items"))
+            subscriber.sync().assert().isEqualTo(2)
+            val skewed = now + ahead
+
+            ahead = 0L
+            refusal = IOException("returned HTTP 503")
+            later(Duration.ofMinutes(6))
+            subscriber.sync().assert().isEqualTo(0)
+            seenSince.assert().containsExactly(null, null, skewed)
+            val normal = now
+
+            later()
+            changes += now to shopPublication("orders", status = STATUS_RETIRED)
+            later()
+            subscriber.sync().assert().isEqualTo(1)
+            seenSince.takeLast(2).assert().containsExactly(null, normal)
+            served().assert().containsExactly("items")
+            subscriber.degraded.assert().isEqualTo(DatasetCatalogSubscriber.DEGRADED_CATALOG_UNREACHABLE)
+        }
+
     private val orders = DatasetName.of("shop", "orders")
 
     /** What becomes of a publication a listener fails to commit: it is served, withheld, or one the node cannot read. */

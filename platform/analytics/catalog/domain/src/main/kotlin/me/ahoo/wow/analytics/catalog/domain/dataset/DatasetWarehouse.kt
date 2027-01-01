@@ -25,7 +25,8 @@ import kotlin.time.Duration.Companion.days
  * A [DatasetWarehouseException] is the warehouse's refusal of a view. A failure of any other type says nothing of the
  * view: the command that met it fails with it, and the dataset stays as it was, except that a version that protects
  * less than its sources ask today is served no more. That there is no warehouse ([NoDatasetWarehouseException]) is one
- * of those: a publication is rejected for it, and what a retirement has left to drop waits for a warehouse.
+ * of those: a publication, a rollback or a pin is rejected for it, and a recompilation that asks the warehouse, or what
+ * a retirement has left to drop, waits for one.
  */
 interface DatasetWarehouse {
     /**
@@ -57,14 +58,15 @@ interface DatasetWarehouse {
     suspend fun drop(database: String, views: List<String>)
 
     companion object {
-        /** No warehouse: nothing is published, and nothing is dropped ([NoDatasetWarehouseException]). */
+        /** No warehouse: nothing is published, described or dropped ([NoDatasetWarehouseException]). */
         @JvmField
         val NONE: DatasetWarehouse = object : DatasetWarehouse {
             override suspend fun create(artifact: DatasetArtifact): List<SourceColumn> =
                 throw NoDatasetWarehouseException("The catalog has no warehouse to create ${artifact.view} in.")
 
+            // No refusal: a recompilation would take one for a broken view, and stop serving a version that is sound.
             override suspend fun describe(select: String): Described =
-                Described.Refused("The catalog has no warehouse to describe a query in.")
+                throw NoDatasetWarehouseException("The catalog has no warehouse to describe a query in.")
 
             // No verdict, not a refusal: that a node decodes a publication takes no warehouse to say, and a reason here
             // would stop every dataset published before the catalog was started without one.
@@ -90,7 +92,7 @@ sealed interface Described {
 class DatasetWarehouseException(message: String, cause: Throwable? = null) : RuntimeException(message, cause)
 
 /**
- * The catalog has no warehouse ([DatasetWarehouse.NONE]), so nothing was created or dropped. It is no
+ * The catalog has no warehouse ([DatasetWarehouse.NONE]), so nothing was created, described or dropped. It is no
  * [DatasetWarehouseException], since no warehouse refused a view: no view is taken for gone, and no pin moves, for it.
  */
 class NoDatasetWarehouseException(message: String) : RuntimeException(message)

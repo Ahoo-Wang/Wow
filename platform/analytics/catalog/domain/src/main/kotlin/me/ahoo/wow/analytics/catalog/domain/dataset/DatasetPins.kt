@@ -88,14 +88,19 @@ internal class DatasetPins(private val state: DatasetState) {
      * Creates [version]'s view again where it is gone, as a rollback to it does: the end of a retirement dropped it, as
      * the state knows, or as only the warehouse does when that drop's own commit was lost. A retired dataset serves no
      * version: the publication or the rollback that ends its retirement creates the views of its pins ([held]). A
-     * version no query node could read is refused, whether or not its view is there, and the view stays.
+     * version no query node could read is refused, whether or not its view is there, and the view stays. Where there is
+     * no warehouse to say that the view is there, it is rejected with [DatasetRejections.VIEW_FAILED].
      */
     suspend fun requireView(version: Int, warehouse: DatasetWarehouse) {
         if (state.status == DatasetStatus.RETIRED) return
         val artifact = checkNotNull(state.version(version)).artifact
         DatasetKeys.requireReadable(artifact, warehouse)
-        if (version !in state.droppedVersions && warehouse.columnsOf(artifact) != null) return
-        DatasetKeys.createCommandView(artifact, warehouse)
+        val there = try {
+            version !in state.droppedVersions && warehouse.columnsOf(artifact) != null
+        } catch (none: NoDatasetWarehouseException) {
+            DatasetKeys.rejectView(artifact, none.message)
+        }
+        if (!there) DatasetKeys.createCommandView(artifact, warehouse)
     }
 
     /**

@@ -25,6 +25,7 @@ import me.ahoo.wow.analytics.catalog.api.dataset.DatasetPublished
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetStatus
 import me.ahoo.wow.analytics.catalog.api.dataset.DraftDataset
 import me.ahoo.wow.analytics.catalog.api.dataset.DropDatasetViews
+import me.ahoo.wow.analytics.catalog.api.dataset.PromoteDatasetChannel
 import me.ahoo.wow.analytics.catalog.api.dataset.PublishDataset
 import me.ahoo.wow.analytics.catalog.api.dataset.RecompileDataset
 import me.ahoo.wow.analytics.catalog.api.dataset.RetireDataset
@@ -36,6 +37,7 @@ import me.ahoo.wow.analytics.catalog.api.source.WowEnrichmentAdopted
 import me.ahoo.wow.analytics.catalog.domain.DatasetFixtures
 import me.ahoo.wow.analytics.catalog.domain.DatasetFixtures.DEFINITION
 import me.ahoo.wow.analytics.catalog.domain.DatasetFixtures.MEMBERS_ID
+import me.ahoo.wow.analytics.catalog.domain.DatasetFixtures.ORDERS_ID
 import me.ahoo.wow.analytics.catalog.domain.DatasetFixtures.REGIONS_ID
 import me.ahoo.wow.analytics.catalog.domain.DatasetFixtures.SOURCES
 import me.ahoo.wow.analytics.catalog.domain.SourceFixtures
@@ -239,6 +241,104 @@ class DatasetWarehouseOutageSpec {
                 DatasetFixtures.ordersView(1, DEFINITION),
                 DatasetFixtures.ordersView(2, fewer),
             )
+        }
+    }
+
+    /** The orders, their phone sensitive no more: the dataset compiles to another view, and the one it has is sound. */
+    private fun relaxedOrders(): SourceState = DatasetFixtures.analyst(
+        "orders",
+        DatasetFixtures.ORDERS.columns,
+        tenant = "tenant",
+        owner = "owner",
+        sensitivity = listOf("tenant", "owner", "phone", "member_id", "region").map { FieldSensitivity(it) },
+    )
+
+    @Test
+    fun `a recompilation without a warehouse should record nothing, keep serving and wait for one`() {
+        val connected = SwitchingWarehouse(warehouse)
+        spec(connected) {
+            drafted()
+            givenCommands(PublishDataset)
+            // It compiles to another view, whose columns the warehouse is asked to describe.
+            catalog[ORDERS_ID] = relaxedOrders()
+            connected.current = DatasetWarehouse.NONE
+            whenCommand(RecompileDataset) {
+                expectEventCount(0)
+                expectScheduled(RECOMPILE, RecompileDataset, ScheduleRule.after(5.minutes))
+                expectState {
+                    status.assert().isEqualTo(DatasetStatus.PUBLISHED)
+                    problems.assert().isEmpty()
+                    serving()!!.version.assert().isEqualTo(1)
+                }
+            }
+            connected.current = warehouse
+            advanceTime(5.minutes) {
+                expectEventTypes(DatasetPublished::class)
+                expectState { serving()!!.version.assert().isEqualTo(2) }
+            }
+            // It compiles to none, and the warehouse is asked whether the view it serves still holds.
+            catalog[REGIONS_ID] = null
+            connected.current = DatasetWarehouse.NONE
+            whenCommand(RecompileDataset) {
+                expectEventCount(0)
+                expectScheduled(RECOMPILE, RecompileDataset, ScheduleRule.after(5.minutes))
+                expectState {
+                    status.assert().isEqualTo(DatasetStatus.PUBLISHED)
+                    serving()!!.version.assert().isEqualTo(2)
+                }
+            }
+        }
+    }
+
+    @Test
+    fun `a version less protected than today should be served no more though there is no warehouse`() {
+        val connected = SwitchingWarehouse(warehouse)
+        spec(connected) {
+            drafted()
+            givenCommands(PublishDataset)
+            catalog[MEMBERS_ID] = tighterMembers()
+            connected.current = DatasetWarehouse.NONE
+            whenCommand(RecompileDataset) {
+                expectEventTypes(DatasetNeedsRevision::class)
+                expectScheduled(RECOMPILE, RecompileDataset, ScheduleRule.after(5.minutes))
+                expectState {
+                    status.assert().isEqualTo(DatasetStatus.NEEDS_REVISION)
+                    stillServing.assert().isFalse()
+                    serving().assert().isNull()
+                    problems.assert().isNotEmpty()
+                }
+            }
+            connected.current = warehouse
+            advanceTime(5.minutes) {
+                expectEventTypes(DatasetPublished::class)
+                expectState { serving()!!.version.assert().isEqualTo(2) }
+            }
+        }
+    }
+
+    @Test
+    fun `a command that needs a view should be rejected without a warehouse, and change nothing`() {
+        val connected = SwitchingWarehouse(warehouse)
+        val fewer = DEFINITION.copy(columns = DEFINITION.columns.dropLast(1), eventTime = null)
+        spec(connected) {
+            drafted()
+            givenCommands(PublishDataset, ReviseDataset(fewer), PublishDataset, ReviseDataset(DEFINITION))
+            connected.current = DatasetWarehouse.NONE
+            val stableToFirst = DatasetDistribution(channels = mapOf("stable" to 1))
+            listOf(
+                PublishDataset,
+                RollbackDataset(1),
+                PromoteDatasetChannel("stable", 1),
+                ConfigureDatasetDistribution(stableToFirst),
+            ).forEach { command ->
+                whenCommand(command) {
+                    expectRejected(DatasetRejections.VIEW_FAILED) { message.assert().contains("no warehouse") }
+                    expectState {
+                        serving()!!.version.assert().isEqualTo(2)
+                        distribution.channels.assert().isEmpty()
+                    }
+                }
+            }
         }
     }
 
