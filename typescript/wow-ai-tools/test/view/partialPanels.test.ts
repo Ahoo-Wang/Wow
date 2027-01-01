@@ -308,7 +308,7 @@ describe('a record panel', () => {
   it.each<[string, object, number | null, boolean]>([
     ['a lower bound', { total: 10_000, exact: false }, 10_000, false],
     ['an exact total', { total: 2, exact: true }, 2, true],
-    ['a total the source says nothing of', { total: 2 }, 2, true],
+    ['a total the source says nothing of', { total: 2 }, 2, false],
     ['no total', { exact: false }, null, false],
   ])('says whether its total is exact: %s', async (_n, facts, total, exact) => {
     const { summary } = await panelOf(recordConfig(), {

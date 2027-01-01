@@ -12,10 +12,12 @@
  */
 
 import { readInstant } from '@ahoo-wang/wow-view-engine/spi';
+import { isValidEpochText } from './normalizeDateValue.js';
 import { FilterOperators } from './wire.js';
 import { isRecordObject } from './text.js';
 
 const DAY_MS = 86_400_000;
+const EPOCH_DIGITS = /^-?\d+$/;
 
 /**
  * The value a strict date bound (`gt`, `lt`) keeps its meaning by as an
@@ -31,6 +33,7 @@ export function strictDateBound(
   op: string,
   value: unknown,
   dayGrain = false,
+  unit?: 'seconds' | 'milliseconds',
 ): unknown {
   if (op !== FilterOperators.GT && op !== FilterOperators.LT) return value;
   const absolute =
@@ -54,11 +57,16 @@ export function strictDateBound(
   if (dayGrain) return undefined;
   if (absolute || (isRecordObject(value) && value.type === 'relative'))
     return value;
-  const at =
-    typeof value === 'number' && Number.isFinite(value)
-      ? value
-      : typeof value === 'string' && !/^-?\d+$/.test(value.trim())
-        ? Date.parse(value)
-        : Number.NaN;
-  return Number.isNaN(at) ? undefined : value;
+  if (typeof value === 'number' && Number.isFinite(value)) return value;
+  if (typeof value === 'string') {
+    const trimmed = value.trim();
+    if (EPOCH_DIGITS.test(trimmed)) {
+      return isValidEpochText(trimmed, unit) &&
+        readInstant(trimmed, unit) !== undefined
+        ? value
+        : undefined;
+    }
+    return Number.isNaN(Date.parse(value)) ? undefined : value;
+  }
+  return undefined;
 }

@@ -427,6 +427,24 @@ const MIN_EPOCH_TEXT_DIGITS = {
   milliseconds: 12,
 } as const;
 
+/**
+ * Whether a trimmed digit-only string has enough digits to be an unambiguous
+ * epoch timestamp for `unit` (9+ for seconds, 12+ for milliseconds), refusing
+ * short numeric text such as `"2026"`.
+ */
+export function isValidEpochText(
+  trimmed: string,
+  unit: 'seconds' | 'milliseconds' | undefined,
+): boolean {
+  if (!EPOCH_DIGITS.test(trimmed)) return false;
+  const digits = trimmed.startsWith('-') ? trimmed.slice(1) : trimmed;
+  const minDigits =
+    unit === 'seconds'
+      ? MIN_EPOCH_TEXT_DIGITS.seconds
+      : MIN_EPOCH_TEXT_DIGITS.milliseconds;
+  return digits.length >= minDigits;
+}
+
 /** Returns true when `field` is a calendar date or instant datetime field. */
 export function isDateField(field: FieldDefinition): boolean {
   return field.kind === 'date' || field.kind === 'datetime';
@@ -446,12 +464,7 @@ export function coerceDateBound(
     const trimmed = raw.trim();
     if (trimmed === '') return null;
     if (EPOCH_DIGITS.test(trimmed)) {
-      const digits = trimmed.startsWith('-') ? trimmed.slice(1) : trimmed;
-      const minDigits =
-        unit === 'seconds'
-          ? MIN_EPOCH_TEXT_DIGITS.seconds
-          : MIN_EPOCH_TEXT_DIGITS.milliseconds;
-      if (digits.length < minDigits) return null;
+      if (!isValidEpochText(trimmed, unit)) return null;
       const instant = readInstant(trimmed, unit);
       return instant !== undefined ? new Date(instant.ms).toISOString() : null;
     }

@@ -144,7 +144,7 @@ describe('the total of a table, as view_inspect says it (#10504)', () => {
 
   it.each<[string, object, unknown, boolean]>([
     ['an exact total', { total: 4, exact: true }, 4, true],
-    ['a total the source says nothing of', { total: 4 }, 4, true],
+    ['a total the source says nothing of', { total: 4 }, 4, false],
     ['a lower bound', { total: 4, exact: false }, 4, false],
     ['no total', { exact: false }, null, false],
   ])('%s', async (_n, facts, total, exact) => {

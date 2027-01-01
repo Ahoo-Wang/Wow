@@ -261,7 +261,7 @@ describe('failed record and analysis queries never carry stale rows or fabricate
     engine.dispose();
   });
 
-  it('reads record queryStatus, rowCount, and paging from one consistent snapshot', async () => {
+  it('reads record queryStatus, rowCount, and paging from one consistent snapshot during assembly', async () => {
     const { engine, setFail, registry, query } = makeFixture(false);
 
     const rt = (await engine.open('system:orders:all')) as RecordViewRuntime;
@@ -274,40 +274,69 @@ describe('failed record and analysis queries never carry stale rows or fabricate
       runtime: rt,
     });
 
-    setFail(true);
     const origSnap = rt.getSnapshot.bind(rt);
-    const successSnap = origSnap();
-    const out = (await query.execute(
-      { targetId: 'rec-consistent', refresh: true },
-      callCtx(),
-    )) as ToolJsonObject;
-    expect(out.queryStatus).toBe('error');
-    expect(out.rowCount).toBeNull();
-    expect(out.paging).toBeNull();
+    const snapA = origSnap();
+    const recordDataA = snapA.result!.data;
+    if (recordDataA.kind !== 'record') throw new Error('expected record data');
+    // Distinct snapshot with different row count and total, switched right after refresh settles.
+    const snapB: typeof snapA = {
+      ...snapA,
+      result: {
+        ...snapA.result!,
+        data: {
+          ...recordDataA,
+          view: {
+            ...recordDataA.view,
+            rows: recordDataA.view.rows.slice(0, 1),
+            paging: {
+              mode: 'paged',
+              index: 1,
+              size: 10,
+              total: 99,
+              exact: true,
+              pages: 10,
+              hasNext: true,
+            },
+          },
+        },
+      },
+    };
 
-    // Verify final assembly does not re-read getSnapshot() after reading finalState:
-    // if a refresh succeeds right after finalState is captured, queryStatus, rowCount, and paging stay consistent.
-    const errorSnap = origSnap();
-    const countSpy = vi.spyOn(rt, 'getSnapshot');
-    await query.execute({ targetId: 'rec-consistent' }, callCtx());
-    const totalReads = countSpy.mock.calls.length;
-    countSpy.mockRestore();
-
-    let reads = 0;
-    const flipSpy = vi.spyOn(rt, 'getSnapshot').mockImplementation(() => {
-      reads += 1;
-      return reads <= totalReads ? errorSnap : successSnap;
+    // Observable boundary: reading finalState.query switches getSnapshot() to snapB
+    // (1 row, total 99). If result assembly re-read runtime.getSnapshot() for paging,
+    // paging.total would return 99 instead of snapA's 2.
+    let assemblyStarted = false;
+    const observedSnapA: typeof snapA = {
+      ...snapA,
+      get query() {
+        assemblyStarted = true;
+        return snapA.query;
+      },
+    };
+    const snapSpy = vi.spyOn(rt, 'getSnapshot').mockImplementation(() => {
+      return assemblyStarted ? snapB : observedSnapA;
     });
+
     const consistent = (await query.execute(
       { targetId: 'rec-consistent' },
       callCtx(),
     )) as ToolJsonObject;
-    flipSpy.mockRestore();
+    snapSpy.mockRestore();
 
-    expect(reads).toBe(totalReads);
-    expect(consistent.queryStatus).toBe('error');
-    expect(consistent.rowCount).toBeNull();
-    expect(consistent.paging).toBeNull();
+    expect(assemblyStarted).toBe(true);
+    expect(consistent.queryStatus).toBe('success');
+    expect(consistent.rowCount).toBe(2);
+    expect(consistent.paging).toMatchObject({ total: 2 });
+
+    // Also verify a failed refresh returns null rowCount/paging without re-reading a later success snapshot.
+    setFail(true);
+    const failedOut = (await query.execute(
+      { targetId: 'rec-consistent', refresh: true },
+      callCtx(),
+    )) as ToolJsonObject;
+    expect(failedOut.queryStatus).toBe('error');
+    expect(failedOut.rowCount).toBeNull();
+    expect(failedOut.paging).toBeNull();
     engine.dispose();
   });
 });

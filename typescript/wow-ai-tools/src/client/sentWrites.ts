@@ -65,6 +65,19 @@ function closes(error: unknown, kind: SentWrite['kind']): boolean {
     : isAnswer(error) && SPENT_CODES.has(error.code);
 }
 
+const CLIENT_ABORTED_DETAIL =
+  'The command was aborted by its caller after it was sent and before its whole answer was read: whether it committed is unknown.';
+
+function isAbortCause(cause: unknown, signal: AbortSignal): boolean {
+  if (cause === undefined) return false;
+  if (cause === signal.reason) return true;
+  return (
+    typeof cause === 'object' &&
+    cause !== null &&
+    (cause as { readonly name?: unknown }).name === 'AbortError'
+  );
+}
+
 /** Whether `error` is a local cancellation rather than an answer from the service. */
 function isLocalAbort(error: unknown, signal: AbortSignal): boolean {
   if (!signal.aborted) return false;
@@ -72,7 +85,10 @@ function isLocalAbort(error: unknown, signal: AbortSignal): boolean {
   return (
     isWowProblemError(error) &&
     error.code === FrameworkErrorCodes.COMMAND_UNKNOWN &&
-    error.result === undefined
+    error.result === undefined &&
+    (isAbortCause(error.cause, signal) ||
+      (error.retryAfterMs === undefined &&
+        error.problem.detail === CLIENT_ABORTED_DETAIL))
   );
 }
 

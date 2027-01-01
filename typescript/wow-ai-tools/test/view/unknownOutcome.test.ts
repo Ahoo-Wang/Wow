@@ -1295,6 +1295,85 @@ describe('form_submit of a custom registered FormToolHandle', () => {
     });
   });
 
+  const completeRefusedResult = (overrides: Record<string, unknown> = {}) => ({
+    format: 1,
+    commandId: 'c-2',
+    requestId: 'r-1',
+    correlationId: 'c-1',
+    ref: {
+      type: { context: 'orders', name: 'order' },
+      tenantId: 't1',
+      id: 'o-1',
+    },
+    version: 1,
+    status: 'rejected',
+    hop: { stage: 'committed' },
+    function: {
+      kind: 'command',
+      context: 'orders',
+      processor: 'order',
+      name: 'ApproveOrder',
+    },
+    derived: [],
+    signalTime: 1000,
+    duplicate: false,
+    results: {},
+    error: { code: 'orders.conflict', message: 'derived conflict' },
+    ...overrides,
+  });
+
+  const derivedConflictProblem = (overrides: Record<string, unknown> = {}) => ({
+    type: 'urn:wow:error:orders.conflict',
+    title: 'Conflict',
+    status: 409,
+    code: 'orders.conflict',
+    result: completeRefusedResult(overrides),
+  });
+
+  it('control: a complete root-command rejection (correlationId === commandId) stays conflict across wrapper shapes', async () => {
+    const rootProblem = derivedConflictProblem({
+      commandId: 'c-1',
+      correlationId: 'c-1',
+    });
+    const cases: Array<() => Promise<never>> = [
+      () =>
+        Promise.reject(
+          Object.assign(new Error('Root wrapper'), {
+            status: 409,
+            code: 'orders.conflict',
+            problem: rootProblem,
+          }),
+        ),
+      () =>
+        Promise.reject(
+          Object.assign(new Error('Root cause wrapper'), {
+            status: 409,
+            cause: Object.assign(new Error('inner'), { problem: rootProblem }),
+          }),
+        ),
+      () =>
+        Promise.reject(
+          new Response(JSON.stringify(rootProblem), { status: 409 }),
+        ),
+    ];
+
+    for (const onSubmit of cases) {
+      const { tool, tick } = registerCustomForm(() => onSubmit());
+      const run = await runWowToolWithApproval(
+        tool,
+        { formId: 'custom-order-form' },
+        { callId: 'custom-root-control', signal: new AbortController().signal },
+        { mode: 'review', now: tick, requestApproval: () => 'confirmed' },
+      );
+      expect(run).toMatchObject({
+        status: 'executed',
+        ok: false,
+        errorCode: 'conflict',
+        output: { ok: false, code: 'conflict' },
+      });
+    }
+  });
+
   it.each<[string, () => Promise<never>]>([
     [
       'outer 409 status/code wrapping a nested problem with a rejected derived command',
@@ -1303,28 +1382,7 @@ describe('form_submit of a custom registered FormToolHandle', () => {
           Object.assign(new Error('Conflict wrapper'), {
             status: 409,
             code: 'orders.conflict',
-            problem: {
-              type: 'urn:wow:error:orders.conflict',
-              title: 'Conflict',
-              status: 409,
-              code: 'orders.conflict',
-              result: {
-                format: 1,
-                commandId: 'c-2',
-                requestId: 'r-1',
-                correlationId: 'c-1',
-                ref: {
-                  type: { context: 'orders', name: 'order' },
-                  tenantId: 't1',
-                  id: 'o-1',
-                },
-                status: 'rejected',
-                hop: { stage: 'committed' },
-                duplicate: false,
-                results: {},
-                error: { code: 'orders.conflict', message: 'derived conflict' },
-              },
-            },
+            problem: derivedConflictProblem(),
           }),
         ),
     ],
@@ -1337,30 +1395,92 @@ describe('form_submit of a custom registered FormToolHandle', () => {
             code: 'orders.conflict',
             exchange: {
               response: { status: 409 },
-              extractResult: () =>
-                Promise.resolve({
-                  type: 'urn:wow:error:orders.conflict',
-                  title: 'Conflict',
-                  status: 409,
-                  code: 'orders.conflict',
-                  result: {
-                    format: 1,
-                    commandId: 'c-2',
-                    requestId: 'r-1',
-                    correlationId: 'c-1',
-                    ref: {
-                      type: { context: 'orders', name: 'order' },
-                      tenantId: 't1',
-                      id: 'o-1',
-                    },
-                    status: 'rejected',
-                    hop: { stage: 'committed' },
-                    duplicate: false,
-                    results: {},
-                    error: { code: 'orders.conflict', message: 'derived' },
-                  },
-                }),
+              extractResult: () => Promise.resolve(derivedConflictProblem()),
             },
+          }),
+        ),
+    ],
+    [
+      'outer 409 without code whose cause is an ExchangeError carrying a derived command rejection',
+      () =>
+        Promise.reject(
+          Object.assign(new Error('Submit failed'), {
+            status: 409,
+            cause: Object.assign(new Error('ExchangeError'), {
+              exchange: {
+                response: new Response(
+                  JSON.stringify(derivedConflictProblem()),
+                  { status: 409 },
+                ),
+              },
+            }),
+          }),
+        ),
+    ],
+    [
+      'outer 409 with code whose cause is a status-validation wrapper carrying a derived command problem',
+      () =>
+        Promise.reject(
+          Object.assign(new Error('Submit failed'), {
+            status: 409,
+            code: 'orders.conflict',
+            cause: Object.assign(new Error('HttpStatusValidationError'), {
+              problem: derivedConflictProblem(),
+            }),
+          }),
+        ),
+    ],
+    [
+      'outer 409 with code whose cause is an ExchangeError with a truncated JSON body',
+      () =>
+        Promise.reject(
+          Object.assign(new Error('Submit failed'), {
+            status: 409,
+            code: 'orders.conflict',
+            cause: Object.assign(new Error('ExchangeError'), {
+              exchange: {
+                response: new Response('{"status":409,"result":', {
+                  status: 409,
+                  headers: { 'content-type': 'application/problem+json' },
+                }),
+              },
+            }),
+          }),
+        ),
+    ],
+    [
+      'outer 409 with code wrapping a cross-copy WowProblemError two causes deep',
+      () =>
+        Promise.reject(
+          Object.assign(new Error('Outer'), {
+            status: 409,
+            code: 'orders.conflict',
+            cause: Object.assign(new Error('Middle'), {
+              cause: Object.assign(new Error('CrossCopy'), {
+                name: 'WowProblemError',
+                status: 503,
+                code: 'wow.command.unknown',
+              }),
+            }),
+          }),
+        ),
+    ],
+    [
+      'directly thrown 409 Response carrying a derived command rejection',
+      () =>
+        Promise.reject(
+          new Response(JSON.stringify(derivedConflictProblem()), {
+            status: 409,
+          }),
+        ),
+    ],
+    [
+      'directly thrown 409 Response carrying truncated JSON',
+      () =>
+        Promise.reject(
+          new Response('{"status":409,"result":', {
+            status: 409,
+            headers: { 'content-type': 'application/problem+json' },
           }),
         ),
     ],
@@ -1373,31 +1493,9 @@ describe('form_submit of a custom registered FormToolHandle', () => {
             exchange: {
               extractResult: () =>
                 Promise.resolve(
-                  new Response(
-                    JSON.stringify({
-                      type: 'urn:wow:error:orders.conflict',
-                      title: 'Conflict',
-                      status: 409,
-                      code: 'orders.conflict',
-                      result: {
-                        format: 1,
-                        commandId: 'c-2',
-                        requestId: 'r-1',
-                        correlationId: 'c-1',
-                        ref: {
-                          type: { context: 'orders', name: 'order' },
-                          tenantId: 't1',
-                          id: 'o-1',
-                        },
-                        status: 'rejected',
-                        hop: { stage: 'committed' },
-                        duplicate: false,
-                        results: {},
-                        error: { code: 'orders.conflict', message: 'derived' },
-                      },
-                    }),
-                    { status: 409 },
-                  ),
+                  new Response(JSON.stringify(derivedConflictProblem()), {
+                    status: 409,
+                  }),
                 ),
             },
           }),
@@ -1411,29 +1509,38 @@ describe('form_submit of a custom registered FormToolHandle', () => {
             exchange: {
               response: { status: 409 },
               extractResult: () =>
-                Promise.resolve({
-                  type: 'urn:wow:error:orders.conflict',
-                  title: 'Conflict',
-                  status: 409,
-                  code: 'orders.conflict',
-                  result: {
+                Promise.resolve(
+                  derivedConflictProblem({
                     format: 99,
                     commandId: 'c-1',
-                    requestId: 'r-1',
                     correlationId: 'c-1',
-                    ref: {
-                      type: { context: 'orders', name: 'order' },
-                      tenantId: 't1',
-                      id: 'o-1',
-                    },
-                    status: 'rejected',
-                    hop: { stage: 'committed' },
-                    duplicate: false,
-                    results: {},
-                    error: { code: 'orders.conflict', message: 'conflict' },
-                  },
-                }),
+                  }),
+                ),
             },
+          }),
+        ),
+    ],
+    [
+      'constructed WowProblemError carrying a 409 problem with an unsupported result format',
+      () =>
+        Promise.reject(
+          new WowProblemError(
+            derivedConflictProblem({
+              format: 99,
+              commandId: 'c-1',
+              correlationId: 'c-1',
+            }) as never,
+          ),
+        ),
+    ],
+    [
+      'plain problem object carrying a 409 problem with an unsupported result format',
+      () =>
+        Promise.reject(
+          derivedConflictProblem({
+            format: 99,
+            commandId: 'c-1',
+            correlationId: 'c-1',
           }),
         ),
     ],
@@ -1486,6 +1593,23 @@ describe('form_submit of a custom registered FormToolHandle', () => {
         });
       },
     ],
+    [
+      'exchange with an already-consumed Response whose extractResult returns a non-problem object',
+      async () => {
+        const consumed = new Response(
+          JSON.stringify({ status: 409, code: 'orders.conflict' }),
+          { status: 409 },
+        );
+        await consumed.text();
+        throw Object.assign(new Error('Consumed 409 with exchange object'), {
+          status: 409,
+          exchange: {
+            response: consumed,
+            extractResult: () => Promise.resolve({ request: {} }),
+          },
+        });
+      },
+    ],
   ])(
     'maps %s to outcome_unknown instead of a definitive refusal',
     async (_how, onSubmit) => {
@@ -1513,48 +1637,87 @@ describe('form_submit of a custom registered FormToolHandle', () => {
     },
   );
 
-  it('classifies a clean 409 Response returned from extractResult as conflict', async () => {
+  it('recognizes a wrapped unsent WowRequestError before calling exchange.extractResult', async () => {
+    const extractResult = vi.fn(() => Promise.reject(new Error('no response')));
     const { tool, tick } = registerCustomForm(() =>
       Promise.reject(
-        Object.assign(new Error('Clean 409'), {
+        Object.assign(new Error('Exchange failed before dispatch'), {
+          cause: new WowRequestError('Invalid request payload'),
           exchange: {
-            extractResult: () =>
-              Promise.resolve(
-                new Response(
-                  JSON.stringify({
-                    type: 'urn:wow:error:orders.conflict',
-                    title: 'Conflict',
-                    status: 409,
-                    code: 'orders.conflict',
-                    detail: 'Version mismatch',
-                  }),
-                  { status: 409 },
-                ),
-              ),
+            response: undefined,
+            extractResult,
           },
         }),
       ),
     );
+
     const run = await runWowToolWithApproval(
       tool,
       { formId: 'custom-order-form' },
-      { callId: 'custom-clean-409', signal: new AbortController().signal },
       {
-        mode: 'review',
-        now: tick,
-        requestApproval: () => 'confirmed',
+        callId: 'custom-unsent-extractor',
+        signal: new AbortController().signal,
       },
+      { mode: 'review', now: tick, requestApproval: () => 'confirmed' },
     );
 
+    expect(extractResult).not.toHaveBeenCalled();
     expect(run).toMatchObject({
       status: 'executed',
       ok: false,
-      errorCode: 'conflict',
+      errorCode: 'failed',
       output: {
         ok: false,
-        code: 'conflict',
+        code: 'failed',
+        message: 'The form submission failed before it was sent.',
       },
     });
+  });
+
+  it('classifies a clean directly thrown 409 Response and a clean 409 Response from extractResult as conflict', async () => {
+    const cleanBody = JSON.stringify({
+      type: 'urn:wow:error:orders.conflict',
+      title: 'Conflict',
+      status: 409,
+      code: 'orders.conflict',
+      detail: 'Version mismatch',
+    });
+    const cases: Array<() => Promise<never>> = [
+      () => Promise.reject(new Response(cleanBody, { status: 409 })),
+      () =>
+        Promise.reject(
+          Object.assign(new Error('Clean 409'), {
+            exchange: {
+              extractResult: () =>
+                Promise.resolve(new Response(cleanBody, { status: 409 })),
+            },
+          }),
+        ),
+    ];
+
+    for (const onSubmit of cases) {
+      const { tool, tick } = registerCustomForm(() => onSubmit());
+      const run = await runWowToolWithApproval(
+        tool,
+        { formId: 'custom-order-form' },
+        { callId: 'custom-clean-409', signal: new AbortController().signal },
+        {
+          mode: 'review',
+          now: tick,
+          requestApproval: () => 'confirmed',
+        },
+      );
+
+      expect(run).toMatchObject({
+        status: 'executed',
+        ok: false,
+        errorCode: 'conflict',
+        output: {
+          ok: false,
+          code: 'conflict',
+        },
+      });
+    }
   });
 });
 

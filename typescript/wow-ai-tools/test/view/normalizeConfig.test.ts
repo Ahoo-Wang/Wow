@@ -739,13 +739,80 @@ describe('normalizeConfig helpers (coerceDateTimeValue, normalizeFilterInput, va
       '2026-09-17T00:00:00Z',
     );
 
-    // Strict order expression on ambiguous short numeric text is refused rather than silently coerced.
+    // Strict order expression on ambiguous short numeric text is refused rather than silently coerced,
+    // while valid precision-appropriate epoch strings are accepted for both gt and lt.
     expect(
       normalizeQueryCondition(
         { op: FilterOperator.GT, field: 'createdAt', value: '2026' },
         FIELDS,
       ),
     ).toBeNull();
+    expect(
+      normalizeQueryCondition(
+        { op: FilterOperator.LT, field: 'epochSec', value: '2026' },
+        FIELDS,
+      ),
+    ).toBeNull();
+    expect(
+      normalizeQueryCondition(
+        { op: FilterOperator.GT, field: 'epochSec', value: '12345678' },
+        FIELDS,
+      ),
+    ).toBeNull();
+    expect(
+      normalizeQueryCondition(
+        { op: FilterOperator.GT, field: 'createdAt', value: '1789603200' },
+        FIELDS,
+      ),
+    ).toBeNull();
+    expect(
+      normalizeQueryCondition(
+        { op: FilterOperator.GT, field: 'epochSec', value: '1789603200' },
+        FIELDS,
+      ),
+    ).toEqual([
+      {
+        field: 'epochSec',
+        operator: FilterOperator.GTE,
+        value: { type: 'absolute', from: '2026-09-17T00:00:00.000Z' },
+      },
+    ]);
+    expect(
+      normalizeQueryCondition(
+        { op: FilterOperator.LT, field: 'epochSec', value: '1789603200' },
+        FIELDS,
+      ),
+    ).toEqual([
+      {
+        field: 'epochSec',
+        operator: FilterOperator.LTE,
+        value: { type: 'absolute', from: '2026-09-17T00:00:00.000Z' },
+      },
+    ]);
+    expect(
+      normalizeQueryCondition(
+        { op: FilterOperator.GT, field: 'createdAt', value: '1789603200000' },
+        FIELDS,
+      ),
+    ).toEqual([
+      {
+        field: 'createdAt',
+        operator: FilterOperator.GTE,
+        value: { type: 'absolute', from: '2026-09-17T00:00:00.000Z' },
+      },
+    ]);
+    expect(
+      normalizeQueryCondition(
+        { op: FilterOperator.LT, field: 'createdAt', value: '1789603200000' },
+        FIELDS,
+      ),
+    ).toEqual([
+      {
+        field: 'createdAt',
+        operator: FilterOperator.LTE,
+        value: { type: 'absolute', from: '2026-09-17T00:00:00.000Z' },
+      },
+    ]);
     expect(
       normalizeQueryCondition(
         { op: FilterOperator.GTE, field: 'createdAt', value: '2026' },

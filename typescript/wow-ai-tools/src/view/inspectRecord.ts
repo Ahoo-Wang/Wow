@@ -299,14 +299,11 @@ function summariesOf(
   return out;
 }
 
-/** Whether a paged result's reported total is exact (unknown exactness is never exact). */
+/** Whether a paged result's reported total is exact (`exact: true` only; omitted exactness is unknown). */
 export function isExactPagedTotal(
-  paging: { readonly exact?: boolean; readonly pages?: number } | undefined,
+  paging: { readonly exact?: boolean } | undefined,
 ): boolean {
-  return (
-    paging?.exact === true ||
-    (paging?.exact === undefined && paging?.pages !== undefined)
-  );
+  return paging?.exact === true;
 }
 
 /**

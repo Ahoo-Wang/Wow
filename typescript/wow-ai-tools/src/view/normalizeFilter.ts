@@ -22,6 +22,7 @@ import type {
   FilterValue,
 } from '@ahoo-wang/wow-view-engine';
 import {
+  epochUnitOf,
   isFilterGroup,
   isFilterLeaf,
   isPresenceOperator,
@@ -254,6 +255,7 @@ function convertOrderExpression(
       op,
       rawValue,
       field.kind === 'date' && temporalOf(field).type === 'date',
+      epochUnitOf(field),
     );
     if (value === undefined) return null;
     return [

@@ -325,5 +325,37 @@ describe('aborted-command outcome message honesty', () => {
     expect(String(serverUnknown.message)).toContain(
       'Upstream broker timed out before confirming commit.',
     );
+
+    // A late abort after a real service 503 wow.command.unknown preserves the server detail and retryAfterMs.
+    const lateAbort = new AbortController();
+    const lateServerUnknown = await writes.send({
+      kind: 'command',
+      identity: { cmd: 'UpdateCustomerLateAbort' },
+      signal: lateAbort.signal,
+      command: 'crm.customer.UpdateCustomer',
+      call: () => {
+        const problem = new WowProblemError(
+          {
+            type: `urn:wow:error:${FrameworkErrorCodes.COMMAND_UNKNOWN}`,
+            title: 'Command outcome unknown',
+            status: 503,
+            code: FrameworkErrorCodes.COMMAND_UNKNOWN,
+            detail: 'Service-side commit verification timed out.',
+          },
+          { retryAfterMs: 4_000, cause: new Error('HTTP 503') },
+        );
+        lateAbort.abort(new Error('caller cancelled late'));
+        return Promise.reject(problem);
+      },
+    });
+    expect(lateServerUnknown).toMatchObject({
+      ok: false,
+      code: 'outcome_unknown',
+      retry: 'same-request',
+      retryAfterMs: 4_000,
+    });
+    expect(String(lateServerUnknown.message)).toContain(
+      'Service-side commit verification timed out.',
+    );
   });
 });
