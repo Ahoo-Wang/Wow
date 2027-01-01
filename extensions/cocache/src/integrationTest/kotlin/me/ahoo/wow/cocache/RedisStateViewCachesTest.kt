@@ -22,7 +22,9 @@ import io.mockk.verify
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeoutOrNull
 import me.ahoo.cocache.core.CacheRuntime
@@ -32,6 +34,10 @@ import me.ahoo.cocache.redis.RedisBackendOptions
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.aggregate.Scope
+import me.ahoo.wow.api.query.ListQuery
+import me.ahoo.wow.api.read.FreshnessListener
+import me.ahoo.wow.api.read.Queries
+import me.ahoo.wow.api.read.ReadFreshness
 import me.ahoo.wow.api.read.Snapshot
 import me.ahoo.wow.api.read.StateView
 import me.ahoo.wow.api.read.SubscriptionQueries
@@ -64,11 +70,7 @@ class RedisStateViewCachesTest {
     private val redis = GenericContainer(REDIS_IMAGE).withExposedPorts(REDIS_PORT).also { it.start() }
     private val order = AggregateType("shop", "order")
     private val snapshots = mockk<TenantSnapshotQueries<ObjectNode>>()
-    private val api: TenantQueryApi = mockk {
-        every { tenant(any()) } answers {
-            mockk<SubscriptionQueries> { every { snapshots(order) } returns snapshots }
-        }
-    }
+    private val api = apiOf(snapshots, ReadFreshness.CURRENT)
     private val firstNode = runtime()
     private val secondNode = runtime()
     private val ownerNode = runtime()
@@ -76,6 +78,23 @@ class RedisStateViewCachesTest {
     private val second = StateViewCaches(CoCacheFactory(secondNode)) { api }
     private val writer = StateViewCaches(CoCacheFactory(ownerNode)) { api }
         .writerOf(RedisOrderView::class.java)
+
+    /** The owner's queries: [rows] for every tenant, each list reporting [freshness] before its first row. */
+    private fun apiOf(rows: TenantSnapshotQueries<ObjectNode>, freshness: ReadFreshness): TenantQueryApi = mockk {
+        every { tenant(any()) } answers {
+            mockk<SubscriptionQueries> {
+                fun observed(listener: FreshnessListener): SubscriptionQueries = mockk {
+                    every { snapshots(order) } returns object : TenantSnapshotQueries<ObjectNode> by rows {
+                        override fun list(query: ListQuery): Flow<Snapshot<ObjectNode>> =
+                            rows.list(query).onStart { listener.read(freshness) }
+                    }
+                }
+                every { snapshots(order) } returns rows
+                every { observing(any()) } answers { observed(firstArg()) }
+                every { (this@mockk as Queries).observing(any()) } answers { observed(firstArg()) }
+            }
+        }
+    }
 
     private fun orderState(item: String): ObjectNode = WowJson.mapper.valueToTree(RedisOrderView(item))
 
@@ -148,6 +167,35 @@ class RedisStateViewCachesTest {
             snapshots.list(any())
         }
     }
+
+    @Test
+    fun `a batch whose list is behind should share the committed states, read from the owner once`() =
+        runBlocking<Unit> {
+            val keys = listOf(keyOf(), keyOf())
+            fun rowOf(key: StateKey, version: Int, item: String): Snapshot<ObjectNode> {
+                val ref = order.ref("t", key.id)
+                return Snapshot.of(ref, version, Scope.NONE, emptyMap(), false, null, 0, 0, orderState(item))
+            }
+            // Behind: it answers an older state of the first aggregate, and has not seen the second one.
+            val behind = mockk<TenantSnapshotQueries<ObjectNode>>()
+            every { behind.list(any()) } returns flowOf(rowOf(keys.first(), 1, "stale"))
+            keys.forEach { coEvery { behind.state(it.id) } returns rowOf(it, 2, "committed-${it.id}") }
+            val owner = apiOf(behind, ReadFreshness.BEHIND)
+            val expected = keys.associateWith { RedisOrderView("committed-${it.id}") }
+            runtime().use { one ->
+                StateViewCaches(CoCacheFactory(one)) { owner }.of<RedisOrderView>().getAll(keys)
+                    .assert().isEqualTo(expected)
+            }
+            runtime().use { other ->
+                StateViewCaches(CoCacheFactory(other)) { owner }.of<RedisOrderView>().getAll(keys)
+                    .assert().isEqualTo(expected)
+            }
+            keys.forEach { coVerify(exactly = 1) { behind.state(it.id) } }
+            verify(exactly = 1) {
+                @Suppress("IgnoredReturnValue")
+                behind.list(any())
+            }
+        }
 
     @Test
     fun `the owner's writes should reach the readers in version order, a replay refused`() = runBlocking<Unit> {

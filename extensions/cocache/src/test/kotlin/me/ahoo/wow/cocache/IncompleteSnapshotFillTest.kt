@@ -13,6 +13,8 @@
 
 package me.ahoo.wow.cocache
 
+import io.mockk.coEvery
+import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
 import kotlinx.coroutines.delay
@@ -26,6 +28,7 @@ import me.ahoo.cocache.core.memory.InMemoryBackend
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.aggregate.Scope
 import me.ahoo.wow.api.lifecycle.Lifecycle
+import me.ahoo.wow.api.read.ReadFreshness
 import me.ahoo.wow.api.read.TenantSnapshotQueries
 import me.ahoo.wow.cocache.api.StateKey
 import me.ahoo.wow.kernel.AggregateModel
@@ -39,6 +42,7 @@ import me.ahoo.wow.runtime.node.InMemoryBackends
 import me.ahoo.wow.runtime.node.ServiceNode
 import me.ahoo.wow.runtime.node.fastNodeOptions
 import me.ahoo.wow.runtime.snapshot.SnapshotOptions
+import me.ahoo.wow.runtime.state.KernelStateReads
 import me.ahoo.wow.spi.log.EventRecord
 import me.ahoo.wow.spi.log.EventStreamRecord
 import org.junit.jupiter.api.AfterEach
@@ -50,8 +54,11 @@ import kotlin.time.Duration.Companion.seconds
 
 /**
  * A batch read's miss of an aggregate whose snapshot a node of N wrote, in a rolling upgrade that adds a field to an
- * event (#10399). It lists the stored rows, unlike the read of one state, which reads the log over such a snapshot: so
- * it caches N's state, for as long as a reader's fill lives and no longer, once the owner's node of N+1 rebuilt the row.
+ * event (#10399). It lists the stored rows, unlike the read of one state, which reads the log over such a snapshot.
+ * While the owner still reports those rows `current`, the batch trusts them: it caches N's state, for as long as a
+ * reader's fill lives and no longer, once the owner's node of N+1 rebuilt the row. Once the owner reports them
+ * `rebuilding`, as a node of N+1 does until it rebuilt them, the batch reads the state as a single read does, and gives
+ * the log's at once.
  */
 class IncompleteSnapshotFillTest {
     data class Placed(val item: String)
@@ -79,7 +86,10 @@ class IncompleteSnapshotFillTest {
     private val snapshots = mockk<TenantSnapshotQueries<ObjectNode>> {
         every { list(any()) } answers { flow { rows().load(REF)?.let { emit(rawStateOf(REF.id, it.version, it.state)) } } }
     }
-    private val caches = StateViewCaches(CoCacheFactory(runtime)) { queryApiOf(snapshots) }
+
+    /** What the owner reports of the rows it lists. */
+    private var freshness: () -> ReadFreshness = { ReadFreshness.CURRENT }
+    private val caches = StateViewCaches(CoCacheFactory(runtime)) { observedQueryApiOf(snapshots) { freshness() } }
 
     @AfterEach
     fun close() {
@@ -109,7 +119,10 @@ class IncompleteSnapshotFillTest {
             ),
         )
         val between = node(older)
-        withTimeout(10.seconds) { while (rows().load(REF) == null) delay(5) }
+        // The row, then its table's mark, which a node of N+1 reads as it starts.
+        withTimeout(10.seconds) {
+            while (rows().load(REF) == null || rows().rebuilds.table(ORDER)?.rebuilding != true) delay(5)
+        }
         between.stop()
     }
 
@@ -137,6 +150,29 @@ class IncompleteSnapshotFillTest {
             caches.writerOf(OrderView::class.java).evict(KEY)
 
             getAll().assert().isEqualTo(OrderView("book", 7))
+        }
+
+    @Test
+    fun `a batch read should give the log's state at once while N+1 reports N's row rebuilding`(): Unit =
+        runBlocking {
+            snapshottedByN()
+            val node = node(newer)
+            val shop = node.context("shop")
+            val reads = KernelStateReads(
+                node.registry,
+                mapOf("shop" to KernelStateReads.ContextReads(shop.kernel, rows())),
+            )
+            coEvery { snapshots.state(REF.id) } coAnswers {
+                reads.latest(REF)?.let { rawStateOf(REF.id, it.version, it.state.toString()) }
+            }
+            val maintenance = shop.snapshotMaintenance!!
+            freshness = { if (maintenance.rebuilding(ORDER)) ReadFreshness.REBUILDING else ReadFreshness.CURRENT }
+
+            // The row the list answers is still N's, and the clock stands: no fill has to run out first.
+            rows().load(REF)!!.incomplete.assert().isTrue()
+            maintenance.rebuilding(ORDER).assert().isTrue()
+            getAll().assert().isEqualTo(OrderView("book", 7))
+            coVerify(exactly = 1) { snapshots.state(REF.id) }
         }
 
     private suspend fun node(model: AggregateModel<Order>): ServiceNode {
