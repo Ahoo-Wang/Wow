@@ -18,6 +18,7 @@ import me.ahoo.cosec.testkit.webflux.CoSecTestBindings
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.aggregate.AggregateIdLimits
 import me.ahoo.wow.api.aggregate.AggregateType
+import me.ahoo.wow.api.aggregate.Scope
 import me.ahoo.wow.api.annotation.ExperimentalWowApi
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.api.ledger.Ledger
@@ -32,6 +33,10 @@ import me.ahoo.wow.runtime.subscription.Subscription
 import me.ahoo.wow.runtime.subscription.SubscriptionFilter
 import me.ahoo.wow.runtime.subscription.SubscriptionRuntime
 import me.ahoo.wow.spi.ledger.ParkedAggregate
+import me.ahoo.wow.spi.log.AppendOutcome
+import me.ahoo.wow.spi.log.EventRecord
+import me.ahoo.wow.spi.log.EventStreamRecord
+import me.ahoo.wow.spi.log.Partitioner
 import me.ahoo.wow.spi.subscription.CheckpointGroup
 import me.ahoo.wow.spi.subscription.LeaseGroup
 import me.ahoo.wow.spi.subscription.SubscriptionId
@@ -50,16 +55,17 @@ import java.net.URLEncoder
  */
 @OptIn(ExperimentalWowApi::class, InternalWowApi::class)
 class ParkedRoutesBehindCoSecTest {
+    private val log = InMemoryEventLog(partitions = 2)
     private val ledger = InMemoryFailureLedger()
-    private val failing = Subscription(NAME, SubscriptionFilter(CONTEXT)) { error("${it.ref.id} is broken") }
+    private val subscription = Subscription(NAME, SubscriptionFilter(CONTEXT)) {}
 
     /** The node that runs every partition: an action runs here. */
     private val owner = SubscriptionRuntime(
         CheckpointGroup.of(LeaseGroup.of("", "group")),
-        InMemoryEventLog(partitions = 2),
+        log,
         InMemoryCheckpointStore(),
         ledger,
-        listOf(failing),
+        listOf(subscription),
     )
     private val cosec = CoSecPipeline()
     private val client = WebTestClient
@@ -78,10 +84,26 @@ class ParkedRoutesBehindCoSecTest {
     fun stop(): Unit = runBlocking { owner.stop() }
 
     private fun park(tenant: String, id: String): Unit = runBlocking {
+        val ref = CART.ref(tenant, id)
+        val partition = Partitioner.partitionOf(ref, log.partitions)
         ledger.replace(
             null,
-            ParkedAggregate(SubscriptionId(CONTEXT, NAME), CART.ref(tenant, id), 0, 1, "failed", FAILED_AT)
+            ParkedAggregate(SubscriptionId(CONTEXT, NAME), ref, partition, 1, "failed", FAILED_AT),
         )
+    }
+
+    private fun append(tenant: String, id: String): Unit = runBlocking {
+        val stream = EventStreamRecord(
+            CART.ref(tenant, id),
+            1,
+            "c-$id",
+            "r-$id",
+            "$CONTEXT.cart.Act",
+            0L,
+            listOf(EventRecord("$CONTEXT.cart.Added", 1, "{}")),
+            Scope.NONE,
+        )
+        (log.append(stream) as AppendOutcome.Committed).position.assert().isNotNull()
     }
 
     /** [action] on [id]'s entry of [tenant] as an operator, [members] beside the ones that name it. */
@@ -106,13 +128,14 @@ class ParkedRoutesBehindCoSecTest {
             val retried = "é".repeat(AggregateIdLimits.MAX_LENGTH)
             val skipped = "è".repeat(AggregateIdLimits.MAX_LENGTH)
             park(tenant, retried)
+            append(tenant, retried)
             park(tenant, skipped)
             owner.start(setOf(0, 1))
 
             val read = act(OpsPaths.ENTRY, tenant, retried)
             read.status.value().assert().describedAs(read.responseBody).isEqualTo(200)
             json.readTree(read.responseBody)["aggregate"]["tenantId"].asString().assert().isEqualTo(tenant)
-            // Nothing of the cart is in the log: a retry handles nothing, and resolves it.
+            // Version 1 of the cart is in the log and its handler succeeds: a retry handles it and resolves the entry.
             val retry = act(OpsPaths.RETRY, tenant, retried)
             retry.status.value().assert().describedAs(retry.responseBody).isEqualTo(200)
             json.readTree(retry.responseBody)["outcome"].asString().assert().isEqualTo("resolved")
