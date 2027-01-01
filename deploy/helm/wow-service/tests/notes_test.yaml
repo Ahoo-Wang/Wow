@@ -143,6 +143,38 @@ tests:
       - notMatchRegexRaw:
           pattern: "does not state to CoSec"
 
+  - it: takes a boundary statement in settings as the operator's own, with onlyGateway on or off
+    set:
+      networkPolicy.public.onlyGateway: true
+      settings.cosec.pipeline.identity.only-trusted-callers-can-reach: true
+    asserts:
+      - matchRegexRaw:
+          pattern: "settings states CoSec's boundary itself"
+      - notMatchRegexRaw:
+          pattern: "The chart states to CoSec|does not state to CoSec|states nothing to CoSec"
+
+  - it: takes a boundary statement in env as the operator's own without the policies too
+    set:
+      networkPolicy.enabled: false
+      env:
+        - name: COSEC_PIPELINE_IDENTITY_ONLYGATEWAYCANREACH
+          value: "true"
+    asserts:
+      - matchRegexRaw:
+          pattern: "env states CoSec's boundary itself"
+      - notMatchRegexRaw:
+          pattern: "The chart states to CoSec|does not state to CoSec|states nothing to CoSec"
+
+  - it: names every source when more than one states CoSec's boundary
+    set:
+      config.COSEC_PIPELINE_IDENTITY_ONLYGATEWAYCANREACH: "false"
+      settings.cosec.pipeline.identity.only-trusted-callers-can-reach: true
+    asserts:
+      - matchRegexRaw:
+          pattern: "config, settings state CoSec's boundary itself"
+      - notMatchRegexRaw:
+          pattern: "does not state to CoSec"
+
   - it: notes that an empty public.from admits every source while keeping the internal port restricted
     set:
       networkPolicy.public.onlyGateway: false

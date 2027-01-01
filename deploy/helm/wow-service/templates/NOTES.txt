@@ -54,7 +54,7 @@ The monitor scrapes the HTTP port: its scraper is admitted only through networkP
 the service's API too. Serve the meters on a port of their own (the agent's exporter, metrics.port 9464) to keep it to
 the meters.
 {{- end }}
-{{- if include "wow-service.configSetsOnlyGateway" . }}
-config states CoSec's boundary itself (cosec.pipeline.identity.only-gateway-can-reach or
+{{- with include "wow-service.onlyGatewaySources" . | fromJsonArray }}
+{{ join ", " . }} {{ ternary "states" "state" (eq (len .) 1) }} CoSec's boundary itself (cosec.pipeline.identity.only-gateway-can-reach or
 only-trusted-callers-can-reach): that statement to CoSec is yours, and the chart checks none of it.
 {{- end }}

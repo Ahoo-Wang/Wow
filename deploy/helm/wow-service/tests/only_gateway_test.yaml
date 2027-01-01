@@ -348,6 +348,32 @@ tests:
           path: data.COSEC_PIPELINE_IDENTITY_ONLYGATEWAYCANREACH
           value: "true"
 
+  - it: checks nothing when settings state the boundary itself, without emitting a duplicate key
+    set:
+      networkPolicy.public.onlyGateway: true
+      networkPolicy.public.gatewayNamespace: gateway
+      publicService.type: LoadBalancer
+      metrics.port: 8080
+      metrics.serviceMonitor.enabled: true
+      settings.cosec.pipeline.identity.only-trusted-callers-can-reach: true
+    asserts:
+      - notExists:
+          path: data.COSEC_PIPELINE_IDENTITY_ONLYGATEWAYCANREACH
+
+  - it: checks nothing when env states the boundary itself, without emitting a duplicate key
+    set:
+      networkPolicy.public.onlyGateway: true
+      networkPolicy.public.gatewayNamespace: gateway
+      publicService.type: LoadBalancer
+      metrics.port: 8080
+      metrics.serviceMonitor.enabled: true
+      env:
+        - name: COSEC_PIPELINE_IDENTITY_ONLY_GATEWAY_CAN_REACH
+          value: "true"
+    asserts:
+      - notExists:
+          path: data.COSEC_PIPELINE_IDENTITY_ONLYGATEWAYCANREACH
+
   - it: makes the statement for an empty type, which the Service renders ClusterIP
     set:
       networkPolicy.public.onlyGateway: true

@@ -256,6 +256,64 @@ tests:
       - notExists:
           path: data.COSEC_PIPELINE_IDENTITY_ONLYGATEWAYCANREACH
 
+  - it: leaves the gateway statement to settings when settings state only-gateway-can-reach
+    set:
+      networkPolicy.public.onlyGateway: true
+      settings.cosec.pipeline.identity.only-gateway-can-reach: false
+    asserts:
+      - notExists:
+          path: data.COSEC_PIPELINE_IDENTITY_ONLYGATEWAYCANREACH
+      - notExists:
+          path: data.SERVER_REQUEST_HEADER_FORWARDED_STRATEGY
+
+  - it: leaves the gateway statement to settings when settings state only-trusted-callers-can-reach in camelCase
+    set:
+      networkPolicy.public.onlyGateway: true
+      settings.cosec.pipeline.identity.onlyTrustedCallersCanReach: true
+    asserts:
+      - notExists:
+          path: data.COSEC_PIPELINE_IDENTITY_ONLYGATEWAYCANREACH
+      - notExists:
+          path: data.SERVER_REQUEST_HEADER_FORWARDED_STRATEGY
+
+  - it: leaves the gateway statement to settings under a flat dotted key
+    set:
+      networkPolicy.public.onlyGateway: true
+      settings:
+        cosec.pipeline.identity.only-trusted-callers-can-reach: true
+    asserts:
+      - notExists:
+          path: data.COSEC_PIPELINE_IDENTITY_ONLYGATEWAYCANREACH
+      - notExists:
+          path: data.SERVER_REQUEST_HEADER_FORWARDED_STRATEGY
+
+  - it: leaves the gateway statement to env when env states only-gateway-can-reach under a relaxed spelling
+    set:
+      networkPolicy.public.onlyGateway: true
+      env:
+        - name: COSEC_PIPELINE_IDENTITY_ONLY_GATEWAY_CAN_REACH
+          value: "true"
+    asserts:
+      - notExists:
+          path: data.COSEC_PIPELINE_IDENTITY_ONLYGATEWAYCANREACH
+      - notExists:
+          path: data.SERVER_REQUEST_HEADER_FORWARDED_STRATEGY
+
+  - it: leaves the gateway statement to env when env states only-trusted-callers-can-reach with valueFrom
+    set:
+      networkPolicy.public.onlyGateway: true
+      env:
+        - name: COSEC_PIPELINE_IDENTITY_ONLYTRUSTEDCALLERSCANREACH
+          valueFrom:
+            configMapKeyRef:
+              name: boundary
+              key: trusted
+    asserts:
+      - notExists:
+          path: data.COSEC_PIPELINE_IDENTITY_ONLYGATEWAYCANREACH
+      - notExists:
+          path: data.SERVER_REQUEST_HEADER_FORWARDED_STRATEGY
+
   - it: refuses JAVA_OPTS in config in favour of top-level javaOpts
     set:
       config.JAVA_OPTS: "-Xmx512m"

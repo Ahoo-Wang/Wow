@@ -571,7 +571,12 @@
       }
     },
     "podAnnotations": {
-      "type": "object"
+      "type": "object",
+      "properties": {
+        "checksum/config": false,
+        "wow.ahoo.me/manifest": false
+      },
+      "description": "The pods' own annotations, beside the chart's. Reserved chart annotations (checksum/config, wow.ahoo.me/manifest) are refused."
     },
     "podLabels": {
       "type": "object"

@@ -253,26 +253,45 @@ non-empty values). Negative-only selectors (DoesNotExist, NotIn) admit every unl
 {{- end -}}
 
 {{/*
-"true" when config states CoSec's boundary itself, under any spelling Spring's relaxed binding reads
-(COSEC_PIPELINE_IDENTITY_ONLYGATEWAYCANREACH, COSEC_PIPELINE_IDENTITY_ONLY_GATEWAY_CAN_REACH, ...): either
+The sources (config, settings, env) that state CoSec's boundary themselves, as a JSON array, under any spelling
+Spring's relaxed binding reads (COSEC_PIPELINE_IDENTITY_ONLYGATEWAYCANREACH,
+COSEC_PIPELINE_IDENTITY_ONLY_GATEWAY_CAN_REACH, cosec.pipeline.identity.only-gateway-can-reach, ...): either
 cosec.pipeline.identity.only-gateway-can-reach, or cosec.pipeline.identity.only-trusted-callers-can-reach, which a host
-that services call directly states instead and which CoSec refuses beside the first; empty otherwise.
+that services call directly states instead and which CoSec refuses beside the first.
+*/}}
+{{- define "wow-service.onlyGatewaySources" -}}
+{{- $keys := list "COSECPIPELINEIDENTITYONLYGATEWAYCANREACH" "COSECPIPELINEIDENTITYONLYTRUSTEDCALLERSCANREACH" -}}
+{{- $sources := list -}}
+{{- $found := false -}}
+{{- range $name, $_ := (.Values.config | default dict) -}}
+{{- if has (regexReplaceAll "[^A-Za-z0-9]" $name "" | upper) $keys -}}{{- $found = true -}}{{- end -}}
+{{- end -}}
+{{- if $found -}}{{- $sources = append $sources "config" -}}{{- end -}}
+{{- $found = false -}}
+{{- range include "wow-service.settingPaths" (dict "prefix" "" "map" (.Values.settings | default dict)) | splitList "\n" | compact -}}
+{{- if has (regexReplaceAll "[^A-Za-z0-9]" . "" | upper) $keys -}}{{- $found = true -}}{{- end -}}
+{{- end -}}
+{{- if $found -}}{{- $sources = append $sources "settings" -}}{{- end -}}
+{{- $found = false -}}
+{{- range .Values.env -}}
+{{- if has (regexReplaceAll "[^A-Za-z0-9]" (.name | default "") "" | upper) $keys -}}{{- $found = true -}}{{- end -}}
+{{- end -}}
+{{- if $found -}}{{- $sources = append $sources "env" -}}{{- end -}}
+{{- toJson $sources -}}
+{{- end -}}
+
+{{/*
+"true" when config, settings or env states CoSec's boundary itself; empty otherwise.
 */}}
 {{- define "wow-service.configSetsOnlyGateway" -}}
-{{- $found := false -}}
-{{- range $name, $value := .Values.config -}}
-{{- if has (regexReplaceAll "[^A-Za-z0-9]" $name "" | upper) (list "COSECPIPELINEIDENTITYONLYGATEWAYCANREACH" "COSECPIPELINEIDENTITYONLYTRUSTEDCALLERSCANREACH") -}}
-{{- $found = true -}}
-{{- end -}}
-{{- end -}}
-{{- if $found -}}true{{- end -}}
+{{- if include "wow-service.onlyGatewaySources" . | fromJsonArray -}}true{{- end -}}
 {{- end -}}
 
 {{/*
 "true" when the chart itself states to CoSec that only the gateway reaches the public port
 (COSEC_PIPELINE_IDENTITY_ONLYGATEWAYCANREACH): the public NetworkPolicy is on, networkPolicy.public.onlyGateway says
-its from names the gateway's pods alone, and config does not state it itself. The ConfigMap writes it, the validation
-checks it and the notes say what it rests on, all under this one condition (#8456).
+its from names the gateway's pods alone, and neither config, settings nor env states it itself. The ConfigMap writes
+it, the validation checks it and the notes say what it rests on, all under this one condition (#8456).
 */}}
 {{- define "wow-service.chartStatesOnlyGateway" -}}
 {{- if and .Values.networkPolicy.enabled .Values.networkPolicy.public.onlyGateway (not (include "wow-service.configSetsOnlyGateway" .)) -}}true{{- end -}}
@@ -285,8 +304,8 @@ deprecates and beside which it does not start; empty otherwise.
 */}}
 {{- define "wow-service.statesForwardedStrategy" -}}
 {{- $keys := list "SERVERREQUESTHEADERFORWARDEDSTRATEGY" "SERVERFORWARDHEADERSSTRATEGY" -}}
-{{- $names := keys .Values.config -}}
-{{- $names = concat $names (include "wow-service.settingPaths" (dict "prefix" "" "map" (.Values.settings | default dict)) | splitList "\n") -}}
+{{- $names := keys (.Values.config | default dict) -}}
+{{- $names = concat $names (include "wow-service.settingPaths" (dict "prefix" "" "map" (.Values.settings | default dict)) | splitList "\n" | compact) -}}
 {{- range .Values.env -}}
 {{- $names = append $names (.name | default "") -}}
 {{- end -}}
@@ -410,7 +429,7 @@ overrides the ConfigMap (#6934): each key read as Spring's relaxed binding reads
 {{- fail (printf "settings.%s is set by the chart itself%s" $path .) -}}
 {{- end -}}
 {{- end -}}
-{{- $envOnly := dict "PODNAME" ", the pod's name, which WOW_NODE_ID is: remove it" "PODIP" ", the pod's address, which WOW_INTERNAL_HOST is: remove it" "SPRINGAPPLICATIONJSON" ": put those keys under settings, which the chart renders as SPRING_APPLICATION_JSON" -}}
+{{- $envOnly := dict "PODNAME" ", the pod's name, which WOW_NODE_ID is: remove it" "PODIP" ", the pod's address, which WOW_INTERNAL_HOST is: remove it" "SPRINGAPPLICATIONJSON" ": put those keys under settings, which the chart renders as SPRING_APPLICATION_JSON" "JAVAOPTS" ", from javaOpts and softMaxHeapSize: set javaOpts instead" -}}
 {{- range .Values.env -}}
 {{- $name := .name | default "" -}}
 {{- $key := regexReplaceAll "[^A-Za-z0-9]" $name "" | upper -}}
@@ -445,6 +464,20 @@ and the policies without theirs; any other would be a second key of the same nam
 {{- if hasKey $own $key -}}
 {{- fail (printf "%s.%s is a label the chart sets itself%s" $values $key (get $why $key | default ": remove it")) -}}
 {{- end -}}
+{{- end -}}
+{{- end -}}
+{{- /*
+The chart's pod annotations are the chart's: podAnnotations sets neither checksum/config (which triggers a rolling
+update when the shared settings change) nor wow.ahoo.me/manifest (which service.manifest.route sets). A duplicate
+key would either shadow the chart's value or be refused by a strict YAML reader.
+*/ -}}
+{{- $ownAnnotations := dict
+  "checksum/config" ", the digest of the shared settings that rolls the nodes when config changes: remove it"
+  "wow.ahoo.me/manifest" ", from service.manifest.route: set service.manifest.route instead"
+-}}
+{{- range $key, $value := .Values.podAnnotations -}}
+{{- if hasKey $ownAnnotations $key -}}
+{{- fail (printf "podAnnotations.%s is an annotation the chart sets itself%s" $key (get $ownAnnotations $key)) -}}
 {{- end -}}
 {{- end -}}
 {{- if .Values.networkPolicy.enabled -}}

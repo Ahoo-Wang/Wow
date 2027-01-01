@@ -267,6 +267,65 @@ tests:
           path: spec.template.metadata.annotations["checksum/config"]
           value: dc6dd1c13282e6deb8edb8561c55eae7e9ae4c04aa9968c9570db727c6219c5d
 
+  - it: refuses podAnnotations that collide with the chart's checksum/config annotation
+    template: templates/deployment.yaml
+    set:
+      podAnnotations:
+        checksum/config: pinned-digest
+    asserts:
+      - failedTemplate:
+          errorPattern: "podAnnotations.*checksum"
+
+  - it: refuses podAnnotations that collide with the chart's wow.ahoo.me/manifest annotation
+    template: templates/deployment.yaml
+    set:
+      podAnnotations:
+        wow.ahoo.me/manifest: /custom/manifest
+    asserts:
+      - failedTemplate:
+          errorPattern: "podAnnotations.*manifest"
+
+  - it: refuses podAnnotations colliding with wow.ahoo.me/manifest even when service.manifest.route is unset
+    template: templates/deployment.yaml
+    set:
+      service.manifest.route: null
+      podAnnotations:
+        wow.ahoo.me/manifest: /custom/manifest
+    asserts:
+      - failedTemplate:
+          errorPattern: "podAnnotations.*manifest"
+
+  - it: allows normal custom podAnnotations and still updates checksum/config when config changes
+    template: templates/deployment.yaml
+    set:
+      podAnnotations:
+        instrumentation.opentelemetry.io/inject-java: "true"
+        example.com/team: orders
+      config.WOW_LOG_PARTITIONS: 32
+    asserts:
+      - equal:
+          path: spec.template.metadata.annotations["instrumentation.opentelemetry.io/inject-java"]
+          value: "true"
+      - equal:
+          path: spec.template.metadata.annotations["example.com/team"]
+          value: orders
+      - equal:
+          path: spec.template.metadata.annotations["wow.ahoo.me/manifest"]
+          value: /wow/manifest
+      - notEqual:
+          path: spec.template.metadata.annotations["checksum/config"]
+          value: dc6dd1c13282e6deb8edb8561c55eae7e9ae4c04aa9968c9570db727c6219c5d
+
+  - it: refuses explicit env JAVA_OPTS in deployment rendering too
+    template: templates/deployment.yaml
+    set:
+      env:
+        - name: JAVA_OPTS
+          value: "-Xmx256m"
+    asserts:
+      - failedTemplate:
+          errorPattern: "env JAVA_OPTS is set by the chart itself, from javaOpts and softMaxHeapSize: set javaOpts instead"
+
   - it: leaves the replicas to the autoscaler
     template: templates/deployment.yaml
     set:
