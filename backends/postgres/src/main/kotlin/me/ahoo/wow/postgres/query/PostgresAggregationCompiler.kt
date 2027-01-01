@@ -115,7 +115,8 @@ internal class PostgresAggregationCompiler(
         )
 
         override fun dateInstant(field: QueryField<*>, present: MutableList<String>): String {
-            val millis = compiler.epochMillis(field).also(present::add)
+            present += compiler.typed(compiler.field(field)).first
+            val millis = compiler.epochMillis(field)
             return "to_timestamp($millis / 1000.0)"
         }
 

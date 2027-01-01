@@ -19,6 +19,7 @@ import com.mongodb.client.AggregateIterable
 import com.mongodb.client.FindIterable
 import com.mongodb.client.MongoCollection
 import com.mongodb.client.MongoCursor
+import com.mongodb.client.model.Aggregates
 import com.mongodb.client.model.CountOptions
 import com.mongodb.client.model.Filters
 import kotlinx.coroutines.CancellationException
@@ -217,10 +218,26 @@ class MongoSnapshotQueryBackend internal constructor(
         else -> null
     }
 
-    /** The documents matching [filter]; with a [limit], at most `limit` of them. */
+    /**
+     * The documents matching [filter]; with a [limit], at most `limit` of them.
+     *
+     * [CountOptions.limit] only accepts a 32-bit [Int], so when [limit] exceeds [Int.MAX_VALUE] (e.g. a bounded count
+     * or total with limit [Int.MAX_VALUE], whose probe limit is `Int.MAX_VALUE + 1L`), run the equivalent count
+     * aggregation pipeline with a 64-bit `$limit` rather than clamping to [Int.MAX_VALUE], which would hide matches
+     * above the limit and misreport `exact = true`.
+     */
     private fun count(filter: Bson, limit: Long?, timeout: Duration?): Long {
+        if (limit != null && limit > Int.MAX_VALUE.toLong()) {
+            val pipeline = listOf(
+                Aggregates.match(filter),
+                Document("\$limit", limit),
+                Document("\$group", Document("_id", 1).append("n", Document("\$sum", 1))),
+            )
+            val result = collection.aggregate(pipeline).maxTime(timeout).first()
+            return (result?.get("n") as? Number)?.toLong() ?: 0L
+        }
         val options = CountOptions()
-        limit?.let { options.limit(it.coerceAtMost(Int.MAX_VALUE.toLong()).toInt()) }
+        limit?.let { options.limit(it.toInt()) }
         timeout?.let { options.maxTime(maxTimeMillis(it), TimeUnit.MILLISECONDS) }
         return collection.countDocuments(filter, options)
     }

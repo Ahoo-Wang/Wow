@@ -114,6 +114,10 @@ internal fun nullSafeBinary(operator: AggregationExpressionOperator, left: Any, 
     val conditions = mutableListOf<Any>(
         Document("\$ne", listOf("\$\$left", null)),
         Document("\$ne", listOf("\$\$right", null)),
+        Document("\$gte", listOf("\$\$left", -Double.MAX_VALUE)),
+        Document("\$lte", listOf("\$\$left", Double.MAX_VALUE)),
+        Document("\$gte", listOf("\$\$right", -Double.MAX_VALUE)),
+        Document("\$lte", listOf("\$\$right", Double.MAX_VALUE)),
     )
     if (operator == AggregationExpressionOperator.DIVIDE) {
         conditions += Document("\$ne", listOf("\$\$right", 0.0))

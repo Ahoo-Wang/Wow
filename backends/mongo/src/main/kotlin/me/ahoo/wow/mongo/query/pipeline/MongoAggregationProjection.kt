@@ -184,7 +184,9 @@ internal fun derivedProject(
  */
 private fun DerivedExpression.toDerivedDocument(windows: MongoWindows): Any = when (this) {
     // In double space like the core's: an exact metric (a sum of decimals, an average) is a Decimal128 here (#7590).
-    is DerivedExpression.MetricRef -> Document("\$toDouble", "\$$metric")
+    // Guard Decimal128 -> double overflow via `$convert` (`onError: null`) + `finiteDouble` instead of `$toDouble`,
+    // which fails the pipeline before the finite-value guard can produce `null` while preserving the exact metric.
+    is DerivedExpression.MetricRef -> finiteDouble(convert("\$$metric", "double"))
 
     /**
      * A bare number is an include flag in `$project`, so constants must be pinned with `$literal`
@@ -194,6 +196,6 @@ private fun DerivedExpression.toDerivedDocument(windows: MongoWindows): Any = wh
     is DerivedExpression.Binary ->
         nullSafeBinary(operator, left.toDerivedDocument(windows), right.toDerivedDocument(windows))
 
-    // A window's number, in double space like the core's (a sum of decimals is a decimal here).
-    is DerivedExpression.Window -> Document("\$toDouble", "\$${windows.field(this)}")
+    // A window's number, in double space like the core's (keeping ±Infinity for standalone window refusal).
+    is DerivedExpression.Window -> convert("\$${windows.field(this)}", "double")
 }

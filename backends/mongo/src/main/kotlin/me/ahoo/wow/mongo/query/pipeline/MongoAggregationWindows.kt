@@ -45,7 +45,9 @@ internal class MongoWindows(private val query: AggregationQuery) {
         val field = field(window)
         val metric = "\$${window.metric}"
         // A total or running window adds in double space like the core's; a rank orders the metric as it is (#7590).
-        val number = Document("\$toDouble", metric)
+        // Decimal128 values beyond Double's range map to signed Infinity rather than failing `$toDouble`, matching
+        // core `GroupWindows.windowInput` so standalone totals fail as non-finite while shares collapse to null.
+        val number = windowDouble(metric)
         when (window) {
             is DerivedExpression.Total -> summed(field, number, partition(window.within), sortBy = null, frame = null)
             is DerivedExpression.Running -> {
@@ -134,6 +136,31 @@ internal class MongoWindows(private val query: AggregationQuery) {
 
     private fun windowFields(partition: Document?, sortBy: Document?, field: String, output: Document): Bson =
         windowFields(partition, sortBy, Document(field, output))
+
+    private fun windowDouble(metric: String): Document = Document(
+        "\$cond",
+        listOf(
+            Document("\$isNumber", metric),
+            Document(
+                "\$convert",
+                Document("input", metric)
+                    .append("to", "double")
+                    .append(
+                        "onError",
+                        Document(
+                            "\$cond",
+                            listOf(
+                                Document("\$lt", listOf(metric, 0)),
+                                Double.NEGATIVE_INFINITY,
+                                Double.POSITIVE_INFINITY,
+                            ),
+                        ),
+                    )
+                    .append("onNull", null),
+            ),
+            null,
+        ),
+    )
 }
 
 /** The windows of this expression, in tree order. */

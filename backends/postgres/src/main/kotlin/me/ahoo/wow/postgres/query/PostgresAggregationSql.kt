@@ -95,7 +95,22 @@ internal interface PostgresAggregationTarget {
  *   derived metrics, outer HAVING, LIMIT.
  */
 internal object PostgresAggregationSql {
-    private const val PERCENT = 100.0
+    private const val PERCENT_SCALE = 2
+
+    /**
+     * The largest IEEE-754 `double` not exceeding the exact decimal `percentile / 100`: PostgreSQL's
+     * `percentile_disc` computes `ceil(fraction * n)` in `float8`, so a fraction rounded up (such as `7.0 / 100.0`,
+     * `55.0 / 100.0`, or `99.9 / 100.0`) overshoots exact integer ranks by 1; rounding down to the nearest `float8`
+     * `<= exact` aligns `percentile_disc` with the reference `BigDecimal` ceiling rule.
+     */
+    internal fun percentileFraction(percentile: Double): Double {
+        val exact = BigDecimal.valueOf(percentile).movePointLeft(PERCENT_SCALE)
+        var fraction = exact.toDouble()
+        if (fraction > 0.0 && BigDecimal(fraction) > exact) {
+            fraction = Math.nextDown(fraction)
+        }
+        return fraction
+    }
 
     fun compile(
         query: AggregationQuery,
@@ -121,6 +136,11 @@ internal object PostgresAggregationSql {
             if (metric !is AggregationMetric.Derived) {
                 select += compileMetric(parameters, target, metric) + " AS " + metric(index)
             }
+        }
+        // An ungrouped query with only derived metrics (e.g. Derived(Constant(7))) must still execute an aggregate
+        // inner query so PostgreSQL always returns exactly one summary row rather than one row per input record.
+        if (select.isEmpty()) {
+            select += "count(*) AS _c"
         }
 
         val (fromClause, whereClause) = target.fromAndWhere(present)
@@ -279,7 +299,8 @@ internal object PostgresAggregationSql {
             "count(DISTINCT $value)" + filterClause(target, metric.filter)
         }
         is AggregationMetric.Percentile -> {
-            val fraction = parameters.bind(SqlParameter.Numeric(BigDecimal.valueOf(metric.percentile / PERCENT)))
+            val fractionValue = BigDecimal.valueOf(percentileFraction(metric.percentile))
+            val fraction = parameters.bind(SqlParameter.Numeric(fractionValue))
             "percentile_disc($fraction::float8) WITHIN GROUP (ORDER BY ${target.computed(metric.expression)})" +
                 filterClause(target, metric.filter)
         }

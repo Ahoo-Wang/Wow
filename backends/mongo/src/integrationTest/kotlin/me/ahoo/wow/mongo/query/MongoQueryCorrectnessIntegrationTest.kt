@@ -1,0 +1,299 @@
+/*
+ * Copyright [2021-present] [ahoo wang <ahoowang@qq.com> (https://github.com/Ahoo-Wang)].
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *      http://www.apache.org/licenses/LICENSE-2.0
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+package me.ahoo.wow.mongo.query
+
+import kotlinx.coroutines.flow.toList
+import kotlinx.coroutines.runBlocking
+import me.ahoo.test.asserts.assert
+import me.ahoo.wow.api.aggregate.AggregateType
+import me.ahoo.wow.api.query.AggregationExpression
+import me.ahoo.wow.api.query.AggregationExpressionOperator
+import me.ahoo.wow.api.query.AggregationFunction
+import me.ahoo.wow.api.query.AggregationGroup
+import me.ahoo.wow.api.query.AggregationMetric
+import me.ahoo.wow.api.query.AggregationQuery
+import me.ahoo.wow.api.query.ComparisonOperator
+import me.ahoo.wow.api.query.CountQuery
+import me.ahoo.wow.api.query.DerivedExpression
+import me.ahoo.wow.api.query.HavingExpression
+import me.ahoo.wow.api.query.MatchAllFilter
+import me.ahoo.wow.api.query.PagedQuery
+import me.ahoo.wow.api.query.Pagination
+import me.ahoo.wow.api.query.QueryField
+import me.ahoo.wow.api.query.Sort
+import me.ahoo.wow.api.query.TotalMode
+import me.ahoo.wow.mongo.log.MongoLogFixture
+import me.ahoo.wow.mongo.snapshot.MongoSnapshotStore
+import me.ahoo.wow.query.admission.QueryAdmission
+import me.ahoo.wow.query.backend.QueryBackend
+import me.ahoo.wow.query.backend.aggregate
+import me.ahoo.wow.query.backend.countBounded
+import me.ahoo.wow.query.backend.paged
+import me.ahoo.wow.query.error.QueryExecutionException
+import me.ahoo.wow.query.memory.InMemoryQueryStorage
+import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.assertThrows
+import java.math.BigDecimal
+import java.util.UUID
+
+class MongoQueryCorrectnessIntegrationTest {
+    private fun freshType(prefix: String): AggregateType =
+        AggregateType("${prefix}_${UUID.randomUUID().toString().replace("-", "").take(12)}", "order")
+
+    private suspend fun setupMongo(
+        prefix: String,
+        snapshots: List<Pair<String, String>>,
+    ): Triple<AggregateType, MongoSnapshotQueryBackend, me.ahoo.wow.query.schema.QueryModelSchema> {
+        val type = freshType(prefix)
+        val store = MongoSnapshotStore(MongoLogFixture.client, MongoLogFixture.DATABASE, type.context)
+        store.createCollection(type.name)
+        snapshots.forEach { (id, state) -> store.save(QueryFixtures.snapshot(type, id, state)) }
+        val storage = MongoSnapshotQueryStorage(MongoLogFixture.client, MongoLogFixture.DATABASE, type.context)
+        val binding = checkNotNull(storage.binding(type))
+        val schema = QueryFixtures.schema(type, binding.storage)
+        return Triple(type, binding.backend as MongoSnapshotQueryBackend, schema)
+    }
+
+    private suspend fun setupMemory(
+        type: AggregateType,
+        snapshots: List<Pair<String, String>>,
+    ): Pair<QueryBackend, me.ahoo.wow.query.schema.QueryModelSchema> {
+        val storage = InMemoryQueryStorage().also { memory ->
+            snapshots.forEach { (id, state) -> memory.save(QueryFixtures.snapshot(type, id, state)) }
+        }
+        val binding = storage.binding(type)
+        return binding.backend to QueryFixtures.schema(type, binding.storage)
+    }
+
+    @Test
+    fun `count and bounded paged total honor exactness before, at, above limit and at Int MAX_VALUE in real MongoDB`(): Unit =
+        runBlocking {
+            val docs = listOf(
+                "o1" to """{"status":"A","amount":1}""",
+                "o2" to """{"status":"A","amount":2}""",
+                "o3" to """{"status":"A","amount":3}""",
+            )
+            val (_, backend, schema) = setupMongo("it_mg_cnt", docs)
+
+            listOf(
+                Triple(2, 2L, false),
+                Triple(3, 3L, true),
+                Triple(4, 3L, true),
+                Triple(Int.MAX_VALUE, 3L, true),
+            ).forEach { (limit, expectedCount, expectedExact) ->
+                val count = backend.countBounded(
+                    QueryAdmission.Trusted.count(CountQuery(MatchAllFilter, limit = limit), schema),
+                )
+                count.count.assert().describedAs("count limit=$limit").isEqualTo(expectedCount)
+                count.exact.assert().describedAs("count exact limit=$limit").isEqualTo(expectedExact)
+
+                val page = backend.paged(
+                    QueryAdmission.Trusted.paged(
+                        PagedQuery(MatchAllFilter, pagination = Pagination.of(1, 2), total = TotalMode.BOUNDED),
+                        schema,
+                    ),
+                    totalLimit = limit,
+                )
+                page.total.assert().describedAs("paged total limit=$limit").isEqualTo(expectedCount)
+                page.exact.assert().describedAs("paged exact limit=$limit").isEqualTo(expectedExact)
+            }
+
+            // Empty collection at Int.MAX_VALUE returns 0 exact.
+            val (_, emptyBackend, emptySchema) = setupMongo("it_mg_empty", emptyList())
+            val emptyCount = emptyBackend.countBounded(
+                QueryAdmission.Trusted.count(CountQuery(MatchAllFilter, limit = Int.MAX_VALUE), emptySchema),
+            )
+            emptyCount.count.assert().isZero()
+            emptyCount.exact.assert().isTrue()
+        }
+
+    @Test
+    fun `HAVING with trailing fractional zeros matches in-memory reference across EQ, range, BETWEEN, IN and wide operands`(): Unit =
+        runBlocking {
+            val docs = listOf(
+                "g1" to """{"status":"below","amount":9007199254740992}""",
+                "g2" to """{"status":"exact","amount":9007199254740993}""",
+                "g3" to """{"status":"half","amount":9007199254740993.5}""",
+                "g4" to """{"status":"above","amount":9007199254740994}""",
+            )
+            val (type, mongoBackend, mongoSchema) = setupMongo("it_mg_hav", docs)
+            val (memoryBackend, memorySchema) = setupMemory(type, docs)
+
+            val exactWith19Zeros = BigDecimal("9007199254740993.0000000000000000000")
+            val halfWith19Zeros = BigDecimal("9007199254740993.5000000000000000000")
+            val beyondDecimal128 = BigDecimal("1234567890123456789012345678901234567")
+
+            val cases = listOf(
+                "eq-trailing" to HavingExpression.Condition.of("total", ComparisonOperator.EQ, exactWith19Zeros),
+                "ne-trailing" to HavingExpression.Condition.of("total", ComparisonOperator.NE, exactWith19Zeros),
+                "gt-trailing" to HavingExpression.Condition.of("total", ComparisonOperator.GT, exactWith19Zeros),
+                "gte-trailing" to HavingExpression.Condition.of("total", ComparisonOperator.GTE, exactWith19Zeros),
+                "lt-trailing" to HavingExpression.Condition.of("total", ComparisonOperator.LT, exactWith19Zeros),
+                "lte-trailing" to HavingExpression.Condition.of("total", ComparisonOperator.LTE, exactWith19Zeros),
+                "between-trailing" to HavingExpression.Between.of("total", exactWith19Zeros, halfWith19Zeros),
+                "in-trailing" to HavingExpression.In.of("total", listOf(exactWith19Zeros, halfWith19Zeros)),
+                "eq-gt-d128" to HavingExpression.Condition.of("total", ComparisonOperator.EQ, beyondDecimal128),
+                "lt-gt-d128" to HavingExpression.Condition.of("total", ComparisonOperator.LT, beyondDecimal128),
+                "gt-gt-d128" to HavingExpression.Condition.of("total", ComparisonOperator.GT, beyondDecimal128),
+            )
+            cases.forEach { (label, having) ->
+                val query = AggregationQuery(
+                    groupBy = listOf(AggregationGroup.Terms(QueryField("state.status"), "status")),
+                    metrics = listOf(
+                        AggregationMetric.Numeric(
+                            AggregationFunction.SUM,
+                            AggregationExpression.Field(QueryField("state.amount")),
+                            "total",
+                        ),
+                    ),
+                    having = having,
+                    sort = listOf(Sort(QueryField("status"), Sort.Direction.ASC)),
+                )
+                val mongoStatuses = mongoBackend.aggregate(QueryAdmission.Trusted.aggregate(query, mongoSchema))
+                    .toList().map { it.path("status").stringValue() }
+                val memoryStatuses = memoryBackend.aggregate(QueryAdmission.Trusted.aggregate(query, memorySchema))
+                    .toList().map { it.path("status").stringValue() }
+                mongoStatuses.assert().describedAs(label).isEqualTo(memoryStatuses)
+            }
+        }
+
+    @Test
+    @Suppress("LongMethod")
+    fun `Decimal128 SUM beyond Double range yields null in derived metrics while preserving exact SUM and expression semantics`(): Unit =
+        runBlocking {
+            // Case 1: two finite-double values whose Decimal128 SUM (2e308) exceeds Double.MAX_VALUE.
+            val sumOverflowDocs = listOf(
+                "s1" to """{"status":"OVF","amount":1e308}""",
+                "s2" to """{"status":"OVF","amount":1e308}""",
+            )
+            val (_, sumBackend, sumSchema) = setupMongo("it_mg_sumovf", sumOverflowDocs)
+            val derivedQuery = AggregationQuery(
+                metrics = listOf(
+                    AggregationMetric.Numeric(
+                        AggregationFunction.SUM,
+                        AggregationExpression.Field(QueryField("state.amount")),
+                        "total",
+                    ),
+                    AggregationMetric.Derived("copy", DerivedExpression.MetricRef("total")),
+                    AggregationMetric.Derived(
+                        "inverse",
+                        DerivedExpression.Binary(
+                            AggregationExpressionOperator.DIVIDE,
+                            DerivedExpression.Constant(1.0),
+                            DerivedExpression.MetricRef("total"),
+                        ),
+                    ),
+                    AggregationMetric.Derived(
+                        "doubled",
+                        DerivedExpression.Binary(
+                            AggregationExpressionOperator.MULTIPLY,
+                            DerivedExpression.MetricRef("total"),
+                            DerivedExpression.Constant(2.0),
+                        ),
+                    ),
+                ),
+            )
+            val sumRow = sumBackend.aggregate(
+                QueryAdmission.Trusted.aggregate(derivedQuery, sumSchema)
+            ).toList().single()
+            sumRow.path("total").decimalValue().assert().isEqualByComparingTo(BigDecimal("2e308"))
+            sumRow.path("copy").isNull.assert().isTrue()
+            sumRow.path("inverse").isNull.assert().isTrue()
+            sumRow.path("doubled").isNull.assert().isTrue()
+
+            // Case 2: stored 1e400 + 10.5 (beyond Double range at storage level) + record-level expression omits overflow.
+            val hugeDocs = listOf(
+                "h1" to """{"status":"HUGE","amount":1e400}""",
+                "h2" to """{"status":"HUGE","amount":10.5}""",
+            )
+            val (_, hugeBackend, hugeSchema) = setupMongo("it_mg_huge", hugeDocs)
+            val hugeRow = hugeBackend.aggregate(
+                QueryAdmission.Trusted.aggregate(derivedQuery, hugeSchema)
+            ).toList().single()
+            hugeRow.path("total").decimalValue().assert().isEqualByComparingTo(BigDecimal("1e400"))
+            hugeRow.path("copy").isNull.assert().isTrue()
+            hugeRow.path("inverse").isNull.assert().isTrue()
+            hugeRow.path("doubled").isNull.assert().isTrue()
+
+            val exprQuery = AggregationQuery(
+                metrics = listOf(
+                    AggregationMetric.Numeric(
+                        AggregationFunction.SUM,
+                        AggregationExpression.Binary(
+                            AggregationExpressionOperator.MULTIPLY,
+                            AggregationExpression.Field(QueryField("state.amount")),
+                            AggregationExpression.Constant(2.0),
+                        ),
+                        "exprSum",
+                    ),
+                ),
+            )
+            // 1e400 is omitted from double expression space; only 10.5 * 2 = 21.0 contributes.
+            val exprRow = hugeBackend.aggregate(
+                QueryAdmission.Trusted.aggregate(exprQuery, hugeSchema)
+            ).toList().single()
+            exprRow.path("exprSum").doubleValue().assert().isEqualTo(21.0)
+
+            // Case 3: window share over overflowing Total yields null (not 0.0), while standalone Total fails as non-finite.
+            val windowDocs = listOf(
+                "w1" to """{"status":"A","amount":1e308}""",
+                "w2" to """{"status":"B","amount":1e308}""",
+            )
+            val (_, winBackend, winSchema) = setupMongo("it_mg_win", windowDocs)
+            val shareRows = winBackend.aggregate(
+                QueryAdmission.Trusted.aggregate(
+                    AggregationQuery(
+                        groupBy = listOf(AggregationGroup.Terms(QueryField("state.status"), "status")),
+                        metrics = listOf(
+                            AggregationMetric.Numeric(
+                                AggregationFunction.SUM,
+                                AggregationExpression.Field(QueryField("state.amount")),
+                                "amount",
+                            ),
+                            AggregationMetric.Derived(
+                                "share",
+                                DerivedExpression.Binary(
+                                    AggregationExpressionOperator.DIVIDE,
+                                    DerivedExpression.MetricRef("amount"),
+                                    DerivedExpression.Total("amount"),
+                                ),
+                            ),
+                        ),
+                    ),
+                    winSchema,
+                ),
+            ).toList()
+            shareRows.assert().hasSize(2)
+            shareRows.forEach { it.path("share").isNull.assert().isTrue() }
+
+            assertThrows<QueryExecutionException> {
+                winBackend.aggregate(
+                    QueryAdmission.Trusted.aggregate(
+                        AggregationQuery(
+                            groupBy = listOf(AggregationGroup.Terms(QueryField("state.status"), "status")),
+                            metrics = listOf(
+                                AggregationMetric.Numeric(
+                                    AggregationFunction.SUM,
+                                    AggregationExpression.Field(QueryField("state.amount")),
+                                    "amount",
+                                ),
+                                AggregationMetric.Derived("total", DerivedExpression.Total("amount")),
+                            ),
+                        ),
+                        winSchema,
+                    ),
+                ).toList()
+            }.message.assert().contains("must be finite")
+        }
+}

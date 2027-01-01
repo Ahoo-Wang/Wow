@@ -164,8 +164,10 @@ internal class PostgresDatasetAggregationCompiler(
             }
         }
 
-        override fun dateInstant(field: QueryField<*>, present: MutableList<String>): String =
-            filters.instant(field).also(present::add)
+        override fun dateInstant(field: QueryField<*>, present: MutableList<String>): String {
+            present += filters.raw(filters.columnOf(field))
+            return filters.instant(field)
+        }
 
         override fun isFloatField(field: QueryField<*>): Boolean =
             filters.columnOf(field).family == PostgresDatasetTypeFamily.FLOAT
