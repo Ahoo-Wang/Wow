@@ -15,17 +15,25 @@ package me.ahoo.wow.manifest.tools.probe
 
 import com.fasterxml.jackson.annotation.JsonSubTypes
 import me.ahoo.wow.manifest.tools.model.JacksonReads
+import me.ahoo.wow.manifest.tools.model.WrittenModel
 import me.ahoo.wow.manifest.tools.model.WrittenModels
 import me.ahoo.wow.manifest.tools.model.attempt
+import me.ahoo.wow.manifest.tools.model.hasContentReader
+import me.ahoo.wow.manifest.tools.model.hasValueReader
 import me.ahoo.wow.manifest.tools.model.membersOf
+import me.ahoo.wow.manifest.tools.model.settablesOf
 import me.ahoo.wow.spi.json.CommandBodyJson
 import me.ahoo.wow.spi.json.StateJson
 import me.ahoo.wow.spi.json.WowJson
 import tools.jackson.databind.JavaType
+import tools.jackson.databind.ValueDeserializer
+import tools.jackson.databind.deser.bean.BeanDeserializerBase
 import tools.jackson.databind.introspect.AnnotatedField
 import tools.jackson.databind.introspect.AnnotatedMember
+import tools.jackson.databind.introspect.AnnotatedMethod
 import tools.jackson.databind.json.JsonMapper
 import java.lang.reflect.Modifier
+import java.util.IdentityHashMap
 import kotlin.reflect.KClass
 import kotlin.reflect.full.companionObject
 import kotlin.reflect.full.companionObjectInstance
@@ -68,11 +76,6 @@ internal object CustomInclusionProbe {
         fun omits(value: Any?): Boolean = if (value == null) omitsNull else instance == value
     }
 
-    /**
-     * A property of the class [owner], by its [internalName], that has [filters], in a payload that is a [command] or is
-     * stored: [members] are those Jackson holds for it, and [accessor] the one its value is written from, null for none
-     * known.
-     */
     private class Place(
         val owner: JavaType,
         val internalName: String,
@@ -80,6 +83,8 @@ internal object CustomInclusionProbe {
         val members: List<AnnotatedMember>,
         val accessor: AnnotatedMember?,
         val command: Boolean,
+        val customReader: Boolean = false,
+        val propertyReader: ValueDeserializer<*>? = null,
     ) {
         val reader: JsonMapper get() = if (command) WowJson.mapper else StateJson.mapper
         val name: String get() = "${owner.rawClass.name}#$internalName"
@@ -105,39 +110,103 @@ internal object CustomInclusionProbe {
         check(lost.isEmpty()) { problem(lost) }
     }
 
-    /** Each property with a filter that is written and read back, once for each class that holds it. */
-    private fun placesOf(roots: Collection<Class<*>>, command: Boolean, models: WrittenModels): List<Place> =
-        roots.distinct().flatMap { root ->
-            val reader = if (command) WowJson.mapper else StateJson.mapper
-            ReachedObjects.readBackIn(models.of(root, StateJson.mapper, reader))
-        }.filterNot { Modifier.isAbstract(it.type.rawClass.modifiers) || UnheldStateMembers.isPlatform(it.type.rawClass) }
-            .flatMap { owner ->
-                // A write-only property is written in a command's own body alone; a class read whole has no settables.
+    /** Each property with a filter that is written and read back, once for each class and reader context. */
+    private fun placesOf(
+        roots: Collection<Class<*>>,
+        command: Boolean,
+        models: WrittenModels,
+        underCustom: Boolean = false,
+        seen: MutableSet<Class<*>> = HashSet(),
+    ): List<Place> {
+        val reader = if (command) WowJson.mapper else StateJson.mapper
+        return roots.distinct().flatMap { root ->
+            val model = models.of(root, StateJson.mapper, reader)
+            val reached = ReachedObjects.readBackIn(model)
+            val overrides = readerContextsOf(model, reached, reader)
+            reached.filterNot {
+                Modifier.isAbstract(it.type.rawClass.modifiers) || UnheldStateMembers.isPlatform(it.type.rawClass)
+            }.flatMap { owner ->
+                val custom = underCustom || owner in overrides
+                val direct = overrides[owner] as? ValueDeserializer<*>
                 owner.properties.filter { it.customFilters != Node.CustomFilters.NONE }
                     .filter { (it.read != null || isCarriedWhole(owner, it)) && (it.written || command) }
-                    .map { Place(owner.type, it.internalName, it.customFilters, it.members, it.accessor, command) } +
-                    if (command && !owner.readsProperties) unmodelledOf(owner) else emptyList()
-            }.distinctBy { it.owner to it.internalName }
+                    .map { p ->
+                        val acc = p.accessor ?: fieldOrGetterOf(p.members)
+                        Place(owner.type, p.internalName, p.customFilters, p.members, acc, command, custom, direct)
+                    } + listOfNotNull(anyGetterOf(owner, command, custom, direct)) +
+                    if (command && !owner.readsProperties) unmodelledOf(owner, models, custom, seen) else emptyList()
+            }
+        }.distinctBy { Triple(it.owner, it.internalName, it.propertyReader ?: it.customReader) }
+    }
 
-    /**
-     * The properties with a filter of a command's [owner] that its model does not have: of a class read whole no reader
-     * sets any, and a write-only one only the mapper that sends a command writes.
-     */
-    private fun unmodelledOf(owner: Node.Object): List<Place> {
-        val modelled = owner.properties.mapTo(HashSet()) { it.name }
-        val described = attempt { JacksonReads.reading(WowJson.mapper, owner.type).findProperties() }.orEmpty()
-        return attempt { CommandBodyJson.inclusions(owner.type) }.orEmpty()
-            .filterKeys { it !in modelled }
-            .mapValues { (_, inclusion) -> Node.CustomFilters.of(inclusion) }
+    private fun readerContextsOf(model: WrittenModel, reached: List<Node.Object>, reader: JsonMapper): Map<Node.Object, Any> {
+        val found = IdentityHashMap<Node.Object, Any>()
+        val queue = ArrayDeque<Node.Object>()
+        reached.forEach { owner ->
+            owner.properties.filter { it.members.any { m -> hasValueReader(m) || hasContentReader(m) } }.forEach { p ->
+                markNode(model, p.node, found, queue)
+                if (p.node is Node.Bean && p.members.any(::hasValueReader)) {
+                    val t = owner.type
+                    attempt {
+                        val b = reader._deserializationContext().findRootValueDeserializer(t) as? BeanDeserializerBase
+                        settablesOf(b, t, emptySet(), null).firstOrNull { it.name == p.name }?.valueDeserializer
+                    }?.let { found[model.objectOf(p.node)] = it }
+                }
+            }
+        }
+        while (queue.isNotEmpty()) queue.removeFirst().properties.forEach { markNode(model, it.node, found, queue) }
+        return found
+    }
+
+    private fun markNode(model: WrittenModel, node: Node, into: MutableMap<Node.Object, Any>, q: ArrayDeque<Node.Object>) {
+        when (node) {
+            is Node.Bean -> model.objectOf(node).let { if (into.putIfAbsent(it, Unit) == null) q += it }
+            is Node.Object -> if (into.putIfAbsent(node, Unit) == null) q += node
+            is Node.Array -> markNode(model, node.element, into, q)
+            is Node.Map -> markNode(model, node.value, into, q)
+            is Node.Reference -> markNode(model, node.content, into, q)
+            is Node.Union -> node.branches.forEach { markNode(model, it.node, into, q) }
+            else -> Unit
+        }
+    }
+
+    private fun anyGetterOf(o: Node.Object, cmd: Boolean, custom: Boolean, direct: ValueDeserializer<*>?): Place? {
+        val name = o.open?.anyGetter ?: return null
+        val mapper = if (cmd) WowJson.mapper else StateJson.mapper
+        val getter = attempt { JacksonReads.writing(mapper, o.type).findAnyGetter() } ?: return null
+        val cfg = mapper.serializationConfig()
+        val inc = attempt { cfg.annotationIntrospector.findPropertyInclusion(cfg, getter) }
+        val filters = Node.CustomFilters.of(inc).takeIf { it != Node.CustomFilters.NONE } ?: return null
+        return Place(o.type, name, filters, listOf(getter), getter, cmd, custom, direct)
+    }
+
+    private fun unmodelledOf(o: Node.Object, models: WrittenModels, custom: Boolean, seen: MutableSet<Class<*>>): List<Place> {
+        val modelled = o.properties.mapTo(HashSet()) { it.name }
+        val described = attempt { JacksonReads.reading(WowJson.mapper, o.type).findProperties() }.orEmpty()
+        val extras = attempt { CommandBodyJson.inclusions(o.type) }.orEmpty().filterKeys { it !in modelled }
+        val direct = extras.mapValues { (_, inc) -> Node.CustomFilters.of(inc) }
             .filterValues { it != Node.CustomFilters.NONE }
             .map { (name, filters) ->
-                val definition = described.firstOrNull { it.name == name }
-                val members = definition?.let(::membersOf).orEmpty()
-                // A field holds the value as the getter gives it: of a value class, what that holds.
-                val field = members.firstOrNull { it is AnnotatedField }
-                Place(owner.type, definition?.internalName ?: name, filters, members, field, command = true)
+                val def = described.firstOrNull { it.name == name }
+                val members = def?.let(::membersOf).orEmpty()
+                Place(o.type, def?.internalName ?: name, filters, members, fieldOrGetterOf(members), true, custom)
             }
+        val nested = extras.keys.flatMap { name ->
+            val type = described.firstOrNull { it.name == name }?.primaryType ?: return@flatMap emptyList()
+            placesOf(nestedClassesOf(type).filter(seen::add), true, models, true, seen)
+        }
+        return direct + nested
     }
+
+    private fun nestedClassesOf(t: JavaType): List<Class<*>> = when {
+        t.isContainerType || t.isReferenceType -> listOfNotNull(t.contentType).flatMap(::nestedClassesOf)
+        t.rawClass.isPrimitive || UnheldStateMembers.isPlatform(t.rawClass) ->
+            t.bindings.typeParameters.flatMap(::nestedClassesOf)
+        else -> listOf(t.rawClass) + t.bindings.typeParameters.flatMap(::nestedClassesOf)
+    }
+
+    private fun fieldOrGetterOf(members: List<AnnotatedMember>): AnnotatedMember? =
+        members.firstOrNull { it is AnnotatedField } ?: members.firstOrNull { it is AnnotatedMethod && it.parameterCount == 0 }
 
     /** Whether [property] of an [owner] read as a whole is a carried member (not a computed getter). */
     private fun isCarriedWhole(owner: Node.Object, property: Node.Property): Boolean {
@@ -190,6 +259,8 @@ internal object CustomInclusionProbe {
             return Verdict.Lost("its equals fails on ${failed.kind} (${failed.cause?.javaClass?.simpleName})")
         }
         return verdictOf(place, slot, trials)
+            .takeUnless { it == Verdict.Held && place.customReader && place.propertyReader == null }
+            ?: Verdict.Undecided("a holding property reads ${place.owner.rawClass.name} with its own deserializer")
     }
 
     private fun verdictOf(place: Place, slot: StateRoundTripProbe.Slot, trials: List<Trial>): Verdict {
@@ -204,7 +275,7 @@ internal object CustomInclusionProbe {
                 if (trial.omitted) unwrittenOmitted = true
                 continue
             }
-            val back = DeclaredTypeFidelity.readValue(place.owner, json, place.reader).getOrNull()
+            val back = readBack(place, json)
             if (back == null) {
                 if (trial.omitted && unread == null) unread = trial
                 continue
@@ -220,6 +291,16 @@ internal object CustomInclusionProbe {
             }
         }
         return summarizeVerdict(trials, readAny, checkedOmitted, unwrittenOmitted, unread)
+    }
+
+    private fun readBack(place: Place, json: String): Any? = when (val deser = place.propertyReader) {
+        null -> DeclaredTypeFidelity.readValue(place.owner, json, place.reader).getOrNull()
+        else -> attempt {
+            place.reader.createParser(json).use {
+                it.nextToken()
+                deser.deserialize(it, place.reader._deserializationContext())
+            }
+        }
     }
 
     private fun summarizeVerdict(

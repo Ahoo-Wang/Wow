@@ -327,6 +327,7 @@ internal object NullContents {
         private fun nullIn(kotlin: KType?, depth: Int): KType? {
             if (kotlin == null || depth > DEEPEST) return null
             val raw = (kotlin.classifier as? KClass<*>)?.javaObjectType ?: return null
+            if (isReadByItsOwn(reading.constructType(raw))) return null
             if (raw.isAnnotationPresent(JvmInline::class.java)) {
                 val held = KotlinArguments.reflected {
                     raw.kotlin.primaryConstructor?.parameters?.singleOrNull()?.type
@@ -342,5 +343,5 @@ internal object NullContents {
     }
 
     private val CONTAINERS: List<Class<*>> =
-        listOf(Collection::class.java, Map::class.java, Optional::class.java, AtomicReference::class.java)
+        listOf(Iterable::class.java, Map::class.java, Optional::class.java, AtomicReference::class.java)
 }

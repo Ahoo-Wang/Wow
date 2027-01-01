@@ -17,6 +17,7 @@ import java.lang.reflect.Array
 import java.lang.reflect.Field
 import java.lang.reflect.Modifier
 import java.math.BigDecimal
+import java.net.URL
 import java.util.Collections
 import java.util.IdentityHashMap
 import java.util.Optional
@@ -108,6 +109,8 @@ internal class SameValues {
     }
 
     private fun holdSame(built: Any, read: Any): Boolean = when {
+        // A URL's text, never its host's address or default port, as the build's comparison does.
+        built is URL && read is URL -> built.toExternalForm() == read.toExternalForm()
         JAVA_PACKAGES.any { built.javaClass.name.startsWith(it) } -> built == read
         // Met again as the same pair, as an object its parts refer back to is, it is compared where it was met first.
         // Keyed on the (built, read) identity pair so a shared instance in two members still checks each read copy.

@@ -17,6 +17,7 @@ import me.ahoo.test.asserts.assert
 import me.ahoo.wow.manifest.tools.probe.ProbeValueEquality
 import org.junit.jupiter.api.Test
 import java.math.BigDecimal
+import java.net.URI
 import java.util.Optional
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
@@ -56,6 +57,8 @@ class ProbeValueEqualityTest {
         same(AtomicBoolean(true), AtomicBoolean(false)).assert().isFalse()
         same(Pattern.compile("a.*"), Pattern.compile("a.*")).assert().isTrue()
         same(Pattern.compile("a.*"), Pattern.compile("a.*", Pattern.CASE_INSENSITIVE)).assert().isFalse()
+        same(URI("https://127.0.0.1:443/a").toURL(), URI("https://127.0.0.1/a").toURL()).assert().isFalse()
+        same(URI("https://127.0.0.1/a").toURL(), URI("https://127.0.0.1/a").toURL()).assert().isTrue()
 
         // Ordered container mismatches
         same(listOf(1), listOf(1, 2)).assert().isFalse()

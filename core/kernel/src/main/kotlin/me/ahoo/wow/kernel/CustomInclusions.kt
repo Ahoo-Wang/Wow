@@ -71,10 +71,10 @@ internal class CustomInclusions(
 
     /**
      * Fails with a [Misuse.State] when a filter leaves a value of [value], or of what it holds, out of its JSON and the
-     * read gives another ([lossOf]).
+     * read gives another ([lossOf]). [kept] is the JSON already written for [value], where known.
      */
-    fun requireHeld(value: Any) {
-        lossOf(value)?.let { throw Misuse.State(it) }
+    fun requireHeld(value: Any, kept: String? = null) {
+        lossOf(value, kept)?.let { throw Misuse.State(it) }
     }
 
     /**
@@ -86,15 +86,19 @@ internal class CustomInclusions(
         val type = value.javaClass
         if (!mayHoldFilter(type)) return null
         // First, since it is the one that notes the marks.
-        val whole = textOf(unfiltered, value)
-        if (whole != null && marks.isEmpty()) return null
-        val written = textOf(writer, value)
-        if (written == null || written == whole) return null
-        val back = readOf(kept ?: written, type)
-        val isHeld = back != null &&
-            (SameValues().areSame(value, back) || whole != null && SameValues().areSame(readOf(whole, type), back))
-        return if (isHeld) null else lost(value, written, back)
+        val firstWhole = textOf(unfiltered, value)
+        if (firstWhole != null && marks.isEmpty()) return null
+        val written = kept ?: textOf(writer, value) ?: firstWhole?.let { textOf(writer, value) }
+        if (written == null) return if (firstWhole != null) refusalOf(listOf(type.name)) else null
+        val whole = firstWhole ?: textOf(unfiltered, value)
+        if (written == whole) return null
+        val back = readOf(written, type)
+        if (isHeld(value, type, back, whole)) return null
+        return lost(value, if (kept != null) textOf(writer, value) ?: written else written, back)
     }
+
+    private fun isHeld(value: Any, type: Class<*>, back: Any?, whole: String?): Boolean = back != null &&
+        (SameValues().areSame(value, back) || whole != null && SameValues().areSame(readOf(whole, type), back))
 
     /**
      * Whether a value of the class [type] can hold a filter: false only where that is proven, by what Jackson says of
@@ -113,19 +117,21 @@ internal class CustomInclusions(
      * whose values, written again, change what is read, or, where no reading tells, each that left one out. Null where
      * none did.
      */
-    private fun lost(value: Any, written: String, back: Any?): String? {
+    private fun lost(value: Any, written: String, back: Any?): String {
         val type = value.javaClass
         val omitting = marks.keys.map { it to textOf(writerRestoring(it), value) }.filter { (_, text) -> text != written }
         val losing = omitting.filter { (_, text) ->
             text != null && !SameValues().areSame(readOf(text, type), back)
         }
         val named = losing.ifEmpty { omitting }.map { (place, _) -> nameOf(place) }.distinct().sorted()
-        if (named.isEmpty()) return null
-        return "An @JsonInclude(CUSTOM) filter leaves a value out of the JSON, and its class reads another in its " +
+        return refusalOf(named.ifEmpty { listOf(type.name) })
+    }
+
+    private fun refusalOf(named: List<String>): String =
+        "An @JsonInclude(CUSTOM) filter leaves a value out of the JSON, and its class reads another in its " +
             "place: ${named.joinToString()}. So neither the log nor a snapshot would give back what was decided, and " +
             "nothing is written. Have the filter leave out only the value the class gives the property when the JSON " +
             "has none, or write the property always."
-    }
 
     /** The mark at [place] as a refusal names it: by its class, its property where it is a property's, and its filters. */
     private fun nameOf(place: Annotated): String {
@@ -239,15 +245,21 @@ internal class CustomInclusions(
         private fun isOfPlatform(type: JavaType): Boolean? {
             val raw = type.rawClass
             return when {
-                raw.isPrimitive || Enum::class.java.isAssignableFrom(raw) -> false
+                raw.isPrimitive -> false
+                Enum::class.java.isAssignableFrom(raw) -> isOfEnum(raw)
                 JsonNode::class.java.isAssignableFrom(raw) || raw == AggregateRef::class.java -> false
                 type.isArrayType -> isAt(type.contentType)
+                raw == Iterable::class.java ->
+                    type.findTypeParameters(Iterable::class.java).firstOrNull()?.let(::isAt) ?: true
                 !StateJson.isPlatform(raw) -> null
                 // An `Any` or a `Comparable` may be of any class, where a `List` is written as its items.
                 !type.isContainerType && !type.isReferenceType && isOpen(raw) -> true
                 else -> (type.bindings.typeParameters + listOfNotNull(type.contentType)).any { isAt(it) }
             }
         }
+
+        private fun isOfEnum(raw: Class<*>): Boolean =
+            !StateJson.isPlatform(raw) && isWithin(writer.constructType(if (raw.isEnum) raw else raw.superclass))
 
         private fun isOpen(raw: Class<*>): Boolean = raw == Any::class.java || Modifier.isAbstract(raw.modifiers)
 
@@ -263,6 +275,7 @@ internal class CustomInclusions(
                 description.findAnyGetter() != null || annotated.getAnnotation(JsonAppend::class.java) != null -> true
                 type.rawClass.isAnnotationPresent(JvmInline::class.java) -> isWithinValueClass(type)
                 value != null -> isAt(value)
+                type.rawClass.isEnum -> false
                 else -> description.findProperties().mapNotNull { it.accessor }.any { isAt(it) }
             }
         }

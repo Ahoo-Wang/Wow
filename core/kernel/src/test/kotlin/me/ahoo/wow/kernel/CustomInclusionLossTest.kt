@@ -15,9 +15,11 @@ package me.ahoo.wow.kernel
 
 import com.fasterxml.jackson.annotation.JsonAnyGetter
 import com.fasterxml.jackson.annotation.JsonAnySetter
+import com.fasterxml.jackson.annotation.JsonCreator
 import com.fasterxml.jackson.annotation.JsonInclude
 import com.fasterxml.jackson.annotation.JsonMerge
 import com.fasterxml.jackson.annotation.JsonProperty
+import com.fasterxml.jackson.annotation.JsonValue
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.decide.Misuse
 import me.ahoo.wow.kernel.CustomInclusionsTest.Kept
@@ -41,6 +43,8 @@ import tools.jackson.databind.cfg.MapperConfig
 import tools.jackson.databind.introspect.Annotated
 import tools.jackson.databind.introspect.NopAnnotationIntrospector
 import tools.jackson.databind.module.SimpleModule
+import java.net.URI
+import java.net.URL
 import java.time.ZoneId
 import java.time.ZonedDateTime
 
@@ -278,6 +282,77 @@ class CustomInclusionLossTest {
     data class ValueFailing(@get:JsonSerialize(using = ValueFailingSerializer::class) val tag: String, val line: Lossy)
     data class InValueFailing(val held: ValueFailing)
 
+    class DropExplicitPort {
+        override fun equals(other: Any?): Boolean = other is URL && other.toExternalForm() == "https://127.0.0.1:443/a"
+        override fun hashCode(): Int = 0
+    }
+
+    data class LinkedUrl(
+        @get:JsonInclude(JsonInclude.Include.CUSTOM, valueFilter = DropExplicitPort::class)
+        val link: URL = URI("https://127.0.0.1/a").toURL(),
+    )
+
+    class DropSecret {
+        override fun equals(other: Any?): Boolean = other == "secret-draft"
+        override fun hashCode(): Int = 0
+    }
+
+    data class WireTag(
+        @get:JsonInclude(JsonInclude.Include.CUSTOM, valueFilter = DropSecret::class)
+        val label: String = "final",
+    )
+
+    enum class WireStatus(@get:JsonValue val wire: WireTag) {
+        DRAFT(WireTag("secret-draft")),
+        FINAL(WireTag("final")),
+        ;
+
+        companion object {
+            @JvmStatic
+            @JsonCreator(mode = JsonCreator.Mode.DELEGATING)
+            fun of(wire: WireTag): WireStatus = entries.first { it.wire == wire }
+        }
+    }
+
+    data class StatusEvent(val status: WireStatus)
+
+    class FailThenOmitFilter {
+        @Suppress("ExceptionRaisedInUnexpectedLocation")
+        override fun equals(other: Any?): Boolean {
+            if (other != "drop") return false
+            if (shouldThrow) {
+                shouldThrow = false
+                throw IllegalArgumentException("first check")
+            }
+            return true
+        }
+
+        override fun hashCode(): Int = 0
+
+        companion object {
+            @Volatile
+            var shouldThrow = false
+        }
+    }
+
+    data class FlakyFiltered(
+        @get:JsonInclude(JsonInclude.Include.CUSTOM, valueFilter = FailThenOmitFilter::class)
+        val label: String = "some",
+    )
+
+    data class PlainIterable(val lines: Iterable<String>)
+
+    enum class OpWithBody {
+        PLUS {
+            override fun sign(): String = "+"
+        },
+        ;
+
+        abstract fun sign(): String
+    }
+
+    data class WithEnums(val unit: java.util.concurrent.TimeUnit, val op: OpWithBody)
+
     @Test
     fun `a look at a class that fails should prove nothing and not be kept`() {
         val failing = object : SimpleModule("failing-once") {
@@ -289,9 +364,33 @@ class CustomInclusionLossTest {
         val asked = CustomInclusions(StateJson.mapper.rebuild().addModule(failing).build())
         asked.mayHoldFilter(Plain::class.java).assert().isTrue()
         asked.mayHoldFilter(Plain::class.java).assert().isFalse()
+        // A JacksonException during mayHoldFilter proves nothing and is not cached.
+        val jacksonFailing = object : SimpleModule("jackson-failing-once") {
+            override fun setupModule(context: SetupContext) {
+                super.setupModule(context)
+                context.insertAnnotationIntrospector(
+                    object : NopAnnotationIntrospector() {
+                        private var failed = false
+                        override fun findPropertyInclusion(config: MapperConfig<*>, ann: Annotated): JsonInclude.Value {
+                            if (!failed) {
+                                failed = true
+                                throw tools.jackson.databind.DatabindException.from(
+                                    null as tools.jackson.core.JsonParser?,
+                                    "boom",
+                                )
+                            }
+                            return JsonInclude.Value.empty()
+                        }
+                    },
+                )
+            }
+        }
+        val jacksonAsked = CustomInclusions(StateJson.mapper.rebuild().addModule(jacksonFailing).build())
+        jacksonAsked.mayHoldFilter(Plain::class.java).assert().isTrue()
+        jacksonAsked.mayHoldFilter(Plain::class.java).assert().isFalse()
         // A value-time failure below a property clears no caches and leaves the writing to report it.
         inclusions.requireHeld(InValueFailing(ValueFailing("x", lost)))
-        // An introspector IllegalArgumentException during writeValueAsString clears caches and proves no loss.
+        // A transient introspector failure during unfiltered writing retries and still refuses a lossy value.
         val failingWrite = object : SimpleModule("failing-write") {
             override fun setupModule(context: SetupContext) {
                 super.setupModule(context)
@@ -299,6 +398,37 @@ class CustomInclusionLossTest {
             }
         }
         val writeAsked = CustomInclusions(StateJson.mapper.rebuild().addModule(failingWrite).build())
-        writeAsked.lossOf(lost, "{}").assert().isNull()
+        writeAsked.lossOf(lost, "{}").assert().isNotNull()
+    }
+
+    @Test
+    fun `url text, json-value enums, transient filter failures, and single-pass iterables should be guarded`() {
+        refusal(LinkedUrl(URI("https://127.0.0.1:443/a").toURL())).assert()
+            .contains("${LinkedUrl::class.java.name}#link")
+        inclusions.requireHeld(LinkedUrl(URI("https://127.0.0.1/a").toURL()))
+
+        inclusions.mayHoldFilter(StatusEvent::class.java).assert().isTrue()
+        refusal(StatusEvent(WireStatus.DRAFT)).assert().contains("${WireTag::class.java.name}#label")
+        inclusions.requireHeld(StatusEvent(WireStatus.FINAL))
+        inclusions.mayHoldFilter(WithEnums::class.java).assert().isFalse()
+        inclusions.mayHoldFilter(OpWithBody.PLUS.javaClass).assert().isFalse()
+
+        FailThenOmitFilter.shouldThrow = true
+        try {
+            refusal(FlakyFiltered("drop")).assert().contains("${FlakyFiltered::class.java.name}#label")
+        } finally {
+            FailThenOmitFilter.shouldThrow = false
+        }
+
+        // Plain Iterable<String> has no reachable filter, so a single-pass iterator is never drained before encode.
+        inclusions.mayHoldFilter(PlainIterable::class.java).assert().isFalse()
+        val once = listOf("a", "b").iterator()
+        val singlePass = PlainIterable(Iterable { once })
+        inclusions.requireHeld(singlePass)
+        StateJson.mapper.writeValueAsString(singlePass).assert().isEqualTo("""{"lines":["a","b"]}""")
+
+        // Single-pass Iterable<Lossy> cannot be verified across two writings, so it is refused rather than emptied.
+        val lossyOnce = listOf(Lossy("a")).iterator()
+        refusal(Repeated(Iterable { lossyOnce })).assert().contains(Repeated::class.java.name)
     }
 }
