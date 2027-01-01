@@ -22,9 +22,11 @@ import tools.jackson.databind.BeanDescription
 import tools.jackson.databind.BeanProperty
 import tools.jackson.databind.JavaType
 import tools.jackson.databind.introspect.AnnotatedMember
+import tools.jackson.databind.introspect.AnnotatedMethod
 import tools.jackson.databind.introspect.BeanPropertyDefinition
 import tools.jackson.databind.json.JsonMapper
 import java.lang.reflect.AnnotatedElement
+import java.lang.reflect.Field
 import java.lang.reflect.Member
 import java.lang.reflect.Method
 import java.lang.reflect.Modifier
@@ -225,7 +227,8 @@ object StateSensitivity {
  * Manifest's build reads it for the state's schema:
  *
  * - of a property: on its field or its getter, directly or through an annotation class that carries it; else on a member
- *   of a supertype that it overrides;
+ *   of a supertype that it overrides. The field of a Java getter is the one [mapper] joins it to in the class it
+ *   writes, else the nearest of the property's name there, whichever class of the hierarchy declares either;
  * - of a value type, a Kotlin value class or a class with a `@JsonValue` member: on the class, else on that member, as
  *   on a property; one that wraps another value type has that one's when it declares none.
  *
@@ -236,7 +239,8 @@ internal class StatePlaces(private val mapper: JsonMapper) {
     private val shape = StateShape(mapper)
     private val context = shape.context
     private val valuePlaces = HashMap<Triple<StateShape.TypeKey, StateShape.Position, Boolean>, ValuePlace>()
-    private val propertyPlaces = HashMap<Triple<AnnotatedMember?, String, StateShape.TypeKey>, PropertyPlace>()
+    private val propertyPlaces = HashMap<PropertyKey, PropertyPlace>()
+    private val properties = HashMap<StateShape.TypeKey, List<BeanPropertyDefinition>>()
 
     fun of(type: Class<*>): StateSensitivity.Place = valuePlace(mapper.constructType(type), StateShape.Position.PLAIN)
 
@@ -251,10 +255,18 @@ internal class StatePlaces(private val mapper: JsonMapper) {
         }
     }
 
-    private fun propertyPlace(property: BeanProperty): PropertyPlace =
-        propertyPlaces.getOrPut(Triple(property.member, property.name, shape.typeKey(property.type))) {
-            PropertyPlace(property)
-        }
+    private fun propertyPlace(owner: JavaType, property: BeanProperty): PropertyPlace {
+        val key = PropertyKey(shape.typeKey(owner), property.member, property.name, shape.typeKey(property.type))
+        return propertyPlaces.getOrPut(key) { PropertyPlace(owner, property) }
+    }
+
+    /** A property as the type [owner] writes it: two that have one getter may each join it to a field, or to none. */
+    private data class PropertyKey(
+        val owner: StateShape.TypeKey,
+        val member: AnnotatedMember?,
+        val name: String,
+        val type: StateShape.TypeKey,
+    )
 
     /** What a place is alike to, and what it holds. */
     private class Parts(
@@ -279,11 +291,11 @@ internal class StatePlaces(private val mapper: JsonMapper) {
         override val held: List<Pair<String, StateSensitivity.Place>> get() = parts.held
     }
 
-    /** The value of the written [property], with what the property itself declares. */
-    private inner class PropertyPlace(property: BeanProperty) : StateSensitivity.Place {
+    /** The value of the [property] that [owner] writes, with what the property itself declares. */
+    private inner class PropertyPlace(owner: JavaType, property: BeanProperty) : StateSensitivity.Place {
         private val member: AnnotatedMember? = property.member
 
-        override val rule: String? by lazy(LazyThreadSafetyMode.NONE) { member?.let { ruleOfMember(it) } }
+        override val rule: String? by lazy(LazyThreadSafetyMode.NONE) { member?.let { ruleOfMember(it, owner) } }
         override val isLeftOut: Boolean get() = false
         override val alike: List<StateSensitivity.Place> by lazy(LazyThreadSafetyMode.NONE) {
             // The JVM holds a value class as what it wraps: the Kotlin property still names it.
@@ -346,7 +358,7 @@ internal class StatePlaces(private val mapper: JsonMapper) {
             argument == null -> Parts()
             ELEMENTS.any { it.isAssignableFrom(type.rawClass) } ->
                 holding(StateSensitivity.ITEMS, argument, position.content)
-            else -> Parts(held = writtenOf(shape.visit(type)))
+            else -> Parts(held = writtenOf(type, shape.visit(type)))
         }
     }
 
@@ -354,11 +366,11 @@ internal class StatePlaces(private val mapper: JsonMapper) {
         val visitor = shape.visit(type)
         if (!visitor.isObject) return Parts()
         val leftOut = leftOutOf(type, visitor.properties.keys).map { StateSensitivity.property(it) to LeftOut }
-        return Parts(held = writtenOf(visitor) + leftOut)
+        return Parts(held = writtenOf(type, visitor) + leftOut)
     }
 
-    private fun writtenOf(visitor: StateShape.Visitor): List<Pair<String, StateSensitivity.Place>> =
-        visitor.properties.map { (name, property) -> StateSensitivity.property(name) to propertyPlace(property) }
+    private fun writtenOf(type: JavaType, visitor: StateShape.Visitor): List<Pair<String, StateSensitivity.Place>> =
+        visitor.properties.map { (name, property) -> StateSensitivity.property(name) to propertyPlace(type, property) }
 
     /**
      * The JSON names of the properties of [type] that [mapper] reads and does not write, [written] being those it
@@ -389,10 +401,10 @@ internal class StatePlaces(private val mapper: JsonMapper) {
         property.hasConstructorParameter() || property.hasSetter() || property.hasField()
 
     /** The field [name] of [type] or of the nearest superclass that declares one. */
-    private fun fieldOf(type: Class<*>, name: String): Member? = generateSequence(type) { it.superclass }
+    private fun fieldOf(type: Class<*>, name: String): Field? = generateSequence(type) { it.superclass }
         .firstNotNullOfOrNull { declaredFieldOf(it, name) }
 
-    private fun declaredFieldOf(type: Class<*>, name: String) =
+    private fun declaredFieldOf(type: Class<*>, name: String): Field? =
         type.declaredFields.firstOrNull { it.name == name && !Modifier.isStatic(it.modifiers) }
 
     /** The type of the value that [type], a value class, is written as; null for any other type, and for a scalar's. */
@@ -410,20 +422,67 @@ internal class StatePlaces(private val mapper: JsonMapper) {
         val raw = type.rawClass
         if (raw.isPrimitive || raw.isArray || StateJson.isPlatform(raw)) return null
         sensitiveOf(listOf(raw))?.let { return told(it) }
-        jsonValueOf(type)?.let { return ruleOfMember(it) }
+        jsonValueOf(type)?.let { return ruleOfMember(it, type) }
         val wrapped = if (isValueClass(raw)) wrappedPropertyOf(raw) else null
         return wrapped?.let { ruleOf(raw, it.name, it.javaGetter, listOfNotNull(it.javaField, it.javaGetter)) }
     }
 
-    /** The rule of the property, or of the `@JsonValue` member, that [annotated] writes. */
-    private fun ruleOfMember(annotated: AnnotatedMember): String? {
+    /** The rule of the property, or of the `@JsonValue` member, that [annotated] writes of a value of [owner]. */
+    private fun ruleOfMember(annotated: AnnotatedMember, owner: JavaType): String? {
         val member = annotated.member ?: return null
         val property = kotlinPropertyOf(member)
-        val name = property?.name ?: nameOf(member)
+        if (property == null && annotated is AnnotatedMethod) return ruleOfGetter(annotated, owner)
+        val name = property?.name ?: annotated.name
         val getter = member as? Method ?: property?.javaGetter
         val field = property?.javaField ?: declaredFieldOf(member.declaringClass, name)
         return ruleOf(member.declaringClass, name, getter, listOfNotNull(member as? AnnotatedElement, field, getter))
     }
+
+    /**
+     * The rule of what [annotated], a getter of no Kotlin property, writes of a value of [owner]: its own; else that of
+     * the field behind it, the one [mapper] joins it to or else the nearest of its name in the class written, which a
+     * class above the getter's may declare without a getter, or one below; else that of the field of its name beside
+     * it; else that of a getter it overrides.
+     */
+    private fun ruleOfGetter(annotated: AnnotatedMethod, owner: JavaType): String? {
+        val getter = annotated.member
+        val declaring = getter.declaringClass
+        val written = writtenBy(declaring, owner)
+        // Where the type written has no property of this very getter, the getter's own class may have it.
+        val joined = joinedPropertyOf(written, getter)
+            ?: if (written.rawClass == declaring) null else joinedPropertyOf(mapper.constructType(declaring), getter)
+        val name = joined?.internalName ?: implicitNameOf(annotated, written)
+        val field = runCatching { joined?.field?.annotated }.getOrNull() ?: fieldOf(written.rawClass, name)
+        return ruleOf(declaring, name, getter, listOfNotNull(getter, field, declaredFieldOf(declaring, name)))
+    }
+
+    /**
+     * The type of the value that a getter of [declaring] reads where one of [owner] is written. Jackson first refines
+     * [owner] and then asks that type for a converter: so what the converter makes of it, else the refined type, else
+     * [owner] itself; [declaring] where none has the getter.
+     */
+    private fun writtenBy(declaring: Class<*>, owner: JavaType): JavaType {
+        val refined = refinedOf(owner)
+        val annotated = context.introspectClassAnnotations(refined)
+        val converter = context.annotationIntrospector.findSerializationConverter(context.config, annotated)
+        val converted = context.converterInstance(annotated, converter)?.getOutputType(context.typeFactory)
+            ?.let(::refinedOf)
+        return listOfNotNull(converted, refined, owner).firstOrNull { declaring.isAssignableFrom(it.rawClass) }
+            ?: mapper.constructType(declaring)
+    }
+
+    /** What [type] is written as by its class (`@JsonSerialize(as = ...)`), with its type arguments; else itself. */
+    private fun refinedOf(type: JavaType): JavaType = runCatching {
+        val annotated = context.introspectClassAnnotations(type)
+        context.annotationIntrospector.refineSerializationType(context.config, annotated, type)
+    }.getOrDefault(type)
+
+    /**
+     * The property of [type] that [mapper] writes by [getter]; null for none. Each is asked for its getter alone:
+     * Jackson refuses to choose among conflicting ones of a property not asked for.
+     */
+    private fun joinedPropertyOf(type: JavaType, getter: Method): BeanPropertyDefinition? =
+        propertiesOf(type).firstOrNull { runCatching { it.getter?.member }.getOrNull() == getter }
 
     /** The rule [own] declare, the elements of the property [name] of [owner], else that of a member it overrides. */
     private fun ruleOf(owner: Class<*>, name: String, getter: Method?, own: List<AnnotatedElement>): String? {
@@ -505,19 +564,29 @@ internal class StatePlaces(private val mapper: JsonMapper) {
             emptyList()
         }
 
-    /** The name of the Java property [member] is of: a field's, or a getter's without its `get`. */
-    private fun nameOf(member: Member): String {
-        val name = member.name
-        return if (member is Method && name.startsWith(GET) && name.length > GET.length) {
-            name.removePrefix(GET).replaceFirstChar { it.lowercaseChar() }
-        } else {
-            name
+    /** The properties [mapper] has of [type], each a getter with the field behind it, whichever class declares them. */
+    private fun propertiesOf(type: JavaType): List<BeanPropertyDefinition> = properties.getOrPut(shape.typeKey(type)) {
+        context.introspectBeanDescription(type, context.introspectClassAnnotations(type)).findProperties()
+    }
+
+    /**
+     * The name [mapper] gives [getter] of [type] by itself, asked in the order Jackson collects a class's getters: for
+     * one that it joins to no property, such as a `@JsonValue` member. A method that is no getter by its name keeps
+     * that name.
+     */
+    private fun implicitNameOf(getter: AnnotatedMethod, type: JavaType): String {
+        val config = context.config
+        val annotated = context.introspectClassAnnotations(type)
+        val naming = config.accessorNaming.let {
+            if (type.isRecordType) it.forRecord(config, annotated) else it.forPOJO(config, annotated)
         }
+        return context.annotationIntrospector.findImplicitPropertyName(config, getter)
+            ?: naming.findNameForRegularGetter(getter, getter.name)
+            ?: naming.findNameForIsGetter(getter, getter.name)
+            ?: getter.name
     }
 
     private companion object {
-        const val GET = "get"
-
         /** The platform's types, beside its collections and arrays, that are written as an array of their elements. */
         val ELEMENTS: List<Class<*>> =
             listOf(Iterable::class.java, Iterator::class.java, Sequence::class.java, BaseStream::class.java)
