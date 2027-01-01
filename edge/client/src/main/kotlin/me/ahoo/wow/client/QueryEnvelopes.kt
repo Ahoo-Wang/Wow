@@ -69,6 +69,25 @@ internal class QueryEnvelopes(private val what: String) {
             "$what ($kind) expected a JSON object row, got ${nodeKind(node)}.",
         )
 
+    /** Throws [refusedRow] when [why] names a position refusal. */
+    fun checkRowPosition(why: String?) {
+        if (why != null) throw refusedRow(why)
+    }
+
+    /**
+     * The non-retryable `502 wow.query.failed` of a streamed row refused for its position, [why] it is
+     * ([StreamPositions.read]): it names neither the position, which encodes sort values, nor the row.
+     */
+    fun refusedRow(why: String): RuntimeException = PeerProblem(
+        status = PeerProblem.BAD_GATEWAY,
+        code = FrameworkCodes.QUERY_FAILED,
+        detail = "The stream sent a row $why, so it may have been read before: the peer, or a proxy before it, may " +
+            "have left out Last-Event-ID.",
+        result = null,
+        retry = RetryAdvice.NONE,
+        retryAfter = null,
+    ).exception(what)
+
     /** The required array [field] of a [kind] query's response [node], validated without echoing payload values. */
     fun envelopeArray(node: JsonNode, field: String, kind: String): ArrayNode =
         arrayField(envelopeObject(node, kind, field), field, kind)
@@ -115,8 +134,12 @@ internal class QueryEnvelopes(private val what: String) {
         return value.asBoolean()
     }
 
-    fun optionalString(envelope: ObjectNode, field: String, kind: String): String? {
-        val value = envelope.get(field) ?: return null
+    /**
+     * The string [field] the peer always writes, null where it holds none: a cursor page without its `nextCursor` is
+     * not the last one, but an answer cut or rewritten on its way, which read as the last would end the query short.
+     */
+    fun nullableString(envelope: ObjectNode, field: String, kind: String): String? {
+        val value = requiredField(envelope, field, "string", kind)
         if (value.isNull) return null
         if (!value.isString) {
             throw IllegalStateException(

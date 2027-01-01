@@ -31,8 +31,8 @@ import kotlin.time.Duration.Companion.seconds
 
 /**
  * One server-sent event (the HTML Standard's `text/event-stream`): its [event] type (`message` when the stream names
- * none), its [data], the lines of its `data` fields joined by `\n`, and its [id], the last `id` field the stream
- * set, null when none did.
+ * none), its [data], the lines of its `data` fields joined by `\n`, and its [id], the one its own `id` field gives it:
+ * null when it has none, or an empty one, never the id of an event before it.
  */
 internal class ServerSentEvent(val event: String, val data: String, val id: String?) {
     // Its type and id alone: the data holds a result's or an event's values.
@@ -46,27 +46,32 @@ internal class ServerSentEvent(val event: String, val data: String, val id: Stri
 internal class ResponseTooLargeException(override val message: String) : RuntimeException(message)
 
 /**
- * The events of a `text/event-stream` read from [lines], as a browser's `EventSource` dispatches them: one byte order
- * mark at the start of the stream is dropped, as its UTF-8 decoding drops it; an event ends at a blank line; a line
- * `field: value` (one space after the colon dropped) sets `event`, `data` (appended, up to [maxEventChars] characters)
- * or `id` (one holding NUL is ignored), any other field and a line that starts with a colon (a comment) are ignored; an
- * event without data is not dispatched, and neither is one the stream ends in the middle of.
+ * The events of a `text/event-stream` read from [lines], as a browser's `EventSource` dispatches them, but for the
+ * `id`, which is each event's own: one byte order mark at the start of the stream is dropped, as its UTF-8 decoding
+ * drops it; an event ends at a blank line; a line `field: value` (one space after the colon dropped) sets `event`,
+ * `data` (appended, up to [maxEventChars] characters) or `id` (one holding NUL is ignored), any other field and a line
+ * that starts with a colon (a comment) are ignored; an event without data is not dispatched, and neither is one the
+ * stream ends in the middle of.
+ *
+ * A browser keeps the last `id` for the events after it. Here that would give a row sent without a position the
+ * position of the row before it, and hide that it has none.
  */
 internal fun Flow<String>.serverSentEvents(maxEventChars: Int = DEFAULT_MAX_EVENT_CHARS): Flow<ServerSentEvent> = flow {
     require(maxEventChars > 0) { "An event's maximum size is positive." }
     var event: String? = null
     val data = StringBuilder()
     var hasData = false
-    var lastId: String? = null
+    var id: String? = null
     var first = true
     collect { read ->
         val line = if (first) read.removePrefix(BYTE_ORDER_MARK) else read
         first = false
         if (line.isEmpty()) {
-            if (hasData) emit(ServerSentEvent(event ?: "message", data.toString(), lastId))
+            if (hasData) emit(ServerSentEvent(event ?: "message", data.toString(), id))
             event = null
             data.setLength(0)
             hasData = false
+            id = null
             return@collect
         }
         if (line.startsWith(':')) return@collect
@@ -79,7 +84,7 @@ internal fun Flow<String>.serverSentEvents(maxEventChars: Int = DEFAULT_MAX_EVEN
                 appendData(data, hasData, value, maxEventChars)
                 hasData = true
             }
-            "id" -> if ('\u0000' !in value) lastId = value
+            "id" -> if ('\u0000' !in value) id = value.ifEmpty { null }
         }
     }
 }

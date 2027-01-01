@@ -75,13 +75,6 @@ internal class PeerRequest(
 )
 
 /**
- * The lookup of [context]'s [port] listed no node, though the resolver reaches the context: nothing was sent. Its
- * message is the detail of the `wow.peer.unavailable` it ends as.
- */
-internal class NoNodeListed(context: String, port: Port) :
-    IOException("The lookup of $context lists no node on its ${port.name.lowercase()} port now.")
-
-/**
  * The kind of a request, as the transport treats it: the problems it sends it again for ([retries]), and the catalog
  * code of one it sent and got no answer to: a command's outcome is then unknown (`wow.command.unknown`, sent again with
  * its request id), a query's repeats nothing (`wow.peer.unavailable`, or `wow.query.timeout` once its timeout passed).
@@ -353,9 +346,10 @@ internal class HttpTransport(
      * so is a request sent and not answered, as the problem its [kind] gives it (a command again with its request id;
      * a saga's call never here). A request no attempt could send is `wow.peer.unavailable`. A command an attempt may
      * have had carried out, unanswered or answered so ([PeerProblem.mayHaveCommitted]), ends as that attempt's problem
-     * when the attempts after it send nothing, are answered with nothing of what it did ([OpenOutcome.endOf]), or throw
-     * from a credential or endpoint resolver ([OpenOutcome.endedBy]), so it stays unknown, retried with its request id,
-     * never a new request that could commit it twice (#6806, #11022).
+     * when the attempts after it send nothing, are answered with nothing of what it did ([OpenOutcome.endOf]), or fail
+     * before they send: a credential or endpoint resolver throws, a lookup does not end, or the context is no longer
+     * reached ([OpenOutcome.endedBy]). So it stays unknown, retried with its request id, never a new request that
+     * could commit it twice (#6806, #11022).
      *
      * A request a node took and did not answer within its bound (the node went silent, [SilentPeers.silenced]) is never
      * sent to that node again. It is sent again under the same request id at most once, and only to another live node
@@ -375,7 +369,7 @@ internal class HttpTransport(
         try {
             while (true) {
                 val last = silentOnIt.isNotEmpty()
-                val targets = reachableTargetsOf(request.context, silentOnIt) ?: break
+                val targets = targetsOf(request.context, silentOnIt, boundOf(request))
                 if (noOtherNode(last, targets)) return checkNotNull(open)
                 // Asked once per attempt outside failover so credential I/O errors are not transport failures (#11022).
                 val credentials = credentialHeadersOf(request, targets)
@@ -406,7 +400,6 @@ internal class HttpTransport(
         } catch (failure: Throwable) {
             return OpenOutcome.endedBy(open, failure)
         }
-        failUnreachable(request.context)
     }
 
     private fun noOtherNode(last: Boolean, targets: List<String>): Boolean = last && targets.isEmpty()
@@ -490,13 +483,15 @@ internal class HttpTransport(
      * [silent] bypasses left out unless all are; none while the lookup lists no node of a context the resolver
      * reaches, such as a service whose instances are all down for a moment. A context it does not reach has no URL at
      * all: the code's mistake, not an outage. With [except], the nodes a request found silent, it is the live nodes
-     * alone: those and every bypassed one left out, none when no other is left.
+     * alone: those and every bypassed one left out, none when no other is left. The lookup ends within [bound]
+     * ([nodesWithin]).
      */
-    internal suspend fun targetsOf(context: String, except: Set<String> = emptySet()): List<String> =
-        reachableTargetsOf(context, except) ?: failUnreachable(context)
-
-    private suspend fun reachableTargetsOf(context: String, except: Set<String>): List<String>? {
-        val listed = endpoints.resolveAll(context, mode.port)
+    internal suspend fun targetsOf(
+        context: String,
+        except: Set<String> = emptySet(),
+        bound: Duration = timeoutOf(context),
+    ): List<String> {
+        val listed = endpoints.nodesWithin(bound, context, mode.port) ?: failUnreachable(context)
         val chosen = silent.choose(
             context,
             mode.port,
@@ -505,8 +500,7 @@ internal class HttpTransport(
             all = except.isEmpty(),
         )
         val targets = if (except.isEmpty()) chosen else chosen.filter { it !in except }
-        if (targets.isEmpty()) return if (except.isEmpty() && !endpoints.reaches(context, mode.port)) null else targets
-        if (targets.size == 1) return targets
+        if (targets.size <= 1) return targets
         val first = Math.floorMod(turns.computeIfAbsent(context) { AtomicInteger() }.getAndIncrement(), targets.size)
         return targets.drop(first) + targets.take(first)
     }

@@ -83,8 +83,11 @@ interface NodeQueryApi : QueryApi {
 
 /**
  * Receives the [ReadFreshness] of each query answer run through [QueryModels.observing]: called once per successful
- * query answer (`single`, `list`, `stream`, `paged`, `cursor`, `count`, `aggregate`), before the value or first
- * element is returned (including a `single` no-match `null` / `404`), and never on a failed query. Aggregate
+ * query answer (`single`, `list`, `paged`, `cursor`, `count`, `aggregate`), before the value or first element is
+ * returned (including a `single` no-match `null` / `404`), and never on a failed query. For a `stream` it is
+ * called before the first element, and again, before the next element, when a stream resumes from an answer worse than
+ * any reported so far (`current` < `unknown` < `rebuilding` < `behind`); an answer a stream completes in without an
+ * element is reported as it completes, and one that broke off without an element is not. Aggregate
  * [SnapshotQueries.state] reads are log-backed committed reads and invoke no freshness listener.
  */
 fun interface FreshnessListener {

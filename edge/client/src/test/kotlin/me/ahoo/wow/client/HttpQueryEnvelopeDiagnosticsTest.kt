@@ -277,13 +277,21 @@ class HttpQueryEnvelopeDiagnosticsTest {
             peer.reply(
                 Reply.json(mapOf("list" to listOf(record("b-1")), "nextCursor" to "cur-2")),
                 Reply.json(mapOf("list" to emptyList<Any>(), "nextCursor" to null)),
-                Reply.json(mapOf("list" to emptyList<Any>())),
             )
             val page = boxes.cursor(CursorQuery(MatchAllFilter))
             page.list.map { it.ref.id }.assert().containsExactly("b-1")
             page.nextCursor.assert().isEqualTo("cur-2")
             boxes.cursor(CursorQuery(MatchAllFilter)).nextCursor.assert().isNull()
-            boxes.cursor(CursorQuery(MatchAllFilter)).nextCursor.assert().isNull()
+
+            listOf(
+                Reply.json(mapOf("list" to emptyList<Any>())),
+                Reply.json(mapOf("list" to listOf(record("b-1")))),
+            ).forEach { missingCursor ->
+                peer.reply(missingCursor)
+                caught<IllegalStateException> { runBlocking { boxes.cursor(CursorQuery(MatchAllFilter)) } }.message
+                    .assert().contains(SNAPSHOT_PATH).contains("(cursor)").contains("'nextCursor'").contains("missing")
+                    .doesNotContain("b-1")
+            }
 
             listOf("[]" to "array", "null" to "null", """"$SECRET"""" to "string").forEach { (payload, kind) ->
                 peer.reply(rawJson(payload))

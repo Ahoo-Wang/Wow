@@ -93,9 +93,10 @@ import kotlin.time.Duration.Companion.seconds
  * with the retry of its code; one a retry with the same request id may get past is retried first, as the transport's
  * [RetryPolicy] says (never a 504). A connection that cannot be made is `wow.peer.unavailable` once the retries are
  * spent, one lost before the answer `wow.command.unknown`; so is an answer too large to read, and a user-mode [stream]
- * whose connection is lost after its head, that passes its bound, whose event holds no result, or that ends, however cleanly, without the `end` event its peer writes after the
- * last result once the stream is whole (#6808): the client reads results until `end` and emits results alone, never
- * inferring the end from the plan. A context the endpoints give no URL is an [IllegalStateException].
+ * whose connection is lost after its head, that passes its bound, whose event holds no result, or that ends, however
+ * cleanly, without a result or without the `end` event its peer writes after the last one once the stream is whole
+ * (#6808): the client reads results until `end` and emits results alone, never inferring the end from the plan. A
+ * context the endpoints give no URL is an [IllegalStateException].
  *
  * A peer described by its Manifest alone ([WowClientOptions.manifestPeers]) takes [NamedCommand]s, named by their
  * type and checked against its Manifest before any request; a command object to it is a configuration error.
@@ -148,18 +149,16 @@ internal class HttpCommandClient(
     /**
      * The results of a command the client sent again itself, after an attempt that [open] left unknown, which its caller
      * cannot know (#10749): once one tells what came of it, all of them; else the first that says that its own attempt
-     * committed nothing, or a stream without any, fails as that attempt, still unknown, as [wait] does.
+     * committed nothing fails as that attempt, still unknown, as [wait] does. A stream without any is unknown itself
+     * ([streamResults]).
      */
     private fun Flow<CommandResult>.unlessOpen(open: PeerProblem, peer: Sent): Flow<CommandResult> = flow {
         var told = false
-        var empty = true
         collect { result ->
-            empty = false
             told = told || PeerProblem.tellsOutcome(result)
             if (!told && !PeerProblem.mayHaveCommitted(result)) throw peer.failure(open)
             emit(result)
         }
-        if (empty) throw peer.failure(open)
     }
 
     /** The answer to [peer], or its refusal ([Sent.refused]), as its target would answer it, with nothing sent. */
@@ -171,12 +170,13 @@ internal class HttpCommandClient(
     /**
      * Reads named stage result events from an SSE [lines] stream for [peer] — both stages this client knows and newer
      * stages whose JSON `hop.stage` matches `event.event` — skipping unnamed (`message`) and non-result events, and
-     * requiring an `end` event with reason `complete` (#8187).
+     * requiring a result and then an `end` event with reason `complete` (#8187).
      */
     private fun streamResults(peer: Sent, lines: Flow<String>): Flow<CommandResult> = flow {
         // The stream's `end` event, after its last result, and its reason: `complete` says it is whole.
         var ended = false
         var reason: String? = null
+        var told = false
         lines.serverSentEvents(transport.maxResponseBytes)
             .takeWhile { event ->
                 (event.event != WowStreamEvents.END).also { going -> if (!going) reason = reasonOf(event.data) }
@@ -194,10 +194,15 @@ internal class HttpCommandClient(
                     else -> lost
                 }
             }
-            .collect { emit(it) }
+            .collect { result ->
+                told = true
+                emit(result)
+            }
         when {
             !ended -> throw peer.failure(unknown(peer, IOException("The stream ended without its end event.")))
-            reason != WowStreamEvents.COMPLETE -> throw peer.failure(endedFor(peer, reason))
+            reason != WowStreamEvents.COMPLETE ->
+                throw peer.failure(endedUntold(peer, "for a reason this client does not know (${reason ?: "none"})"))
+            !told -> throw peer.failure(endedUntold(peer, "without a result"))
         }
     }
 
@@ -214,15 +219,15 @@ internal class HttpCommandClient(
     )
 
     /**
-     * The problem of a command whose stream ended for a [reason] other than `complete`, one a newer server added:
-     * whether it committed is unknown, as for a stream lost after its head (`wow.command.unknown`, a retry with its
-     * request id is safe).
+     * The problem of a command whose stream ended, [how] says so, without telling what came of it: for a reason other
+     * than `complete`, one a newer server added, or `complete` without a result. Whether it committed is unknown, as
+     * for a stream lost after its head (`wow.command.unknown`, a retry with its request id is safe).
      */
-    private fun endedFor(peer: Sent, reason: String?): PeerProblem = PeerProblem.of(
+    private fun endedUntold(peer: Sent, how: String): PeerProblem = PeerProblem.of(
         FrameworkCodes.COMMAND_UNKNOWN,
-        "The stream of results of the command sent to ${peer.http.context} ended for a reason this client does not " +
-            "know (${reason ?: "none"}): whether it committed is unknown.",
-        IOException("The stream ended for the reason ${reason ?: "none"}."),
+        "The stream of results of the command sent to ${peer.http.context} ended $how: " +
+            "whether it committed is unknown.",
+        IOException("The stream ended $how."),
     )
 
     /** The result [answer] holds, of whatever status, or the exception of a problem that holds none. */

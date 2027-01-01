@@ -191,3 +191,5 @@ Snapshot queries run directly on PostgreSQL and MongoDB, on Elasticsearch when a
 ## Observing read freshness
 
 Every query handle (`Queries`, `SubscriptionQueries`, `TrustedQueries`) exposes `observing(FreshnessListener)` to observe the `ReadFreshness` (`CURRENT`, `REBUILDING`, `BEHIND`, `UNKNOWN`) of each successful answer—both in-process and over HTTP (`Wow-Freshness`). Failed queries and committed `state()` reads never invoke the listener; chained `observing(...)` calls run in registration order. For header semantics and cross-origin CORS exposure (`Access-Control-Expose-Headers: Wow-Freshness`), see [HTTP Reference](../reference/http).
+
+A `stream` reports before its first row, and again before the next row when it resumes from an answer whose freshness is worse than any reported so far (`current` < `unknown` < `rebuilding` < `behind`). An attempt that breaks off without a row reports nothing; a stream that completes without a row reports as it completes.

@@ -104,7 +104,8 @@ internal interface PeerQueries : Queries {
  * retry may get past, or the connection drops, it is asked again with `Last-Event-ID`, the last row's position, for
  * what is left of its limit (the peer reads up to the limit again after the position), so it never answers more rows
  * than the limit. It waits between resumes as the transport's [RetryPolicy] says (at once after a hold expired, else the
- * peer's `Retry-After` or the backoff), and fails after the policy's attempts in a row without a row read. A 2xx
+ * peer's `Retry-After` or the backoff), and fails after the policy's attempts in a row without a row read. A row at a
+ * position already read, or without one after a resume, fails it as a 502 `wow.query.failed` ([StreamPositions]). A 2xx
  * response whose `Content-Type` is not `text/event-stream` is not that list's stream: its body is discarded and the
  * stream fails at once with a non-retryable `wow.query.failed` (502) problem (#8146).
  *
@@ -251,7 +252,7 @@ internal class HttpQueryApi(
                 val asked = stream.asked()
                 val answer = transport.stream(request(KIND_LIST, asked, stream.headers()), Exchange.QUERY)
                 val events = when (answer) {
-                    is Answer.Ok -> answer.value.also { freshness.recordOpening(answer.freshness) }
+                    is Answer.Ok -> answer.value.also { freshness.answered(answer.freshness) }
                     is Answer.Problem -> throw answer.problem.exception(what())
                 }
                 val stop = stream.read(events, emitting) ?: return@flow freshness.completed()
@@ -260,10 +261,11 @@ internal class HttpQueryApi(
         }
 
         /**
-         * A stream's progress over the requests it takes: the [position] of its last row, the rows emitted of its
-         * query's limit, and the requests in a row that read none.
+         * A stream's progress over the requests it takes: the [positions] of its rows from [after], the rows emitted
+         * of its query's limit, and the requests in a row that read none.
          */
-        private inner class Streamed(private val query: ListQuery, private var position: String?) {
+        private inner class Streamed(private val query: ListQuery, after: String?) {
+            private val positions = StreamPositions(after)
             private val limit = query.limit
             private var emitted = 0
             private var failures = 0
@@ -279,7 +281,7 @@ internal class HttpQueryApi(
             }
 
             fun headers(): Map<String, String> =
-                position?.let { mapOf(WowHeaders.LAST_EVENT_ID to it) }.orEmpty()
+                positions.last?.let { mapOf(WowHeaders.LAST_EVENT_ID to it) }.orEmpty()
 
             /**
              * Emits the rows of one request's [events] to [collector], never past the limit (a request is asked for
@@ -323,8 +325,8 @@ internal class HttpQueryApi(
                     }
                     .collect { event ->
                         val parsed = envelopes.rowObject(envelopes.tree(event.data), KIND_STREAM)
+                        envelopes.checkRowPosition(positions.read(event.id))
                         collector.emit(Positioned.of(row(parsed), event.id))
-                        event.id?.let { position = it }
                         emitted++
                         failures = 0
                     }
@@ -360,12 +362,14 @@ internal class HttpQueryApi(
             /**
              * How long to wait before asking for the stream again after [stop], as the transport's retry policy says;
              * its cause is thrown once the policy's attempts in a row read no row, or when the stream cannot be asked
-             * for again: rows were read that have no position.
+             * for again: the last row read has no position.
              */
             fun delayAfter(stop: Stop): Duration {
-                if (position == null && emitted > 0) throw stop.cause
+                if (positions.last == null && emitted > 0) throw stop.cause
                 failures++
-                return transport.retry.delayBefore(failures, stop.retryAfter) ?: throw stop.cause
+                val wait = transport.retry.delayBefore(failures, stop.retryAfter) ?: throw stop.cause
+                positions.resuming()
+                return wait
             }
         }
 
@@ -388,7 +392,7 @@ internal class HttpQueryApi(
             val list = rowsOf(envelopes.arrayField(page, LIST, KIND_CURSOR), KIND_CURSOR)
             return CursorPage(
                 list,
-                envelopes.optionalString(page, NEXT_CURSOR, KIND_CURSOR),
+                envelopes.nullableString(page, NEXT_CURSOR, KIND_CURSOR),
             ).also { scoped.report((response as Answer.Ok).freshness) }
         }
 

@@ -41,7 +41,7 @@ class ServerSentEventsTest {
         val read = events("event: row", "id: 7", "data: {\"a\":", "data:1}", "", "data: plain", "")
         read.map { Triple(it.event, it.data, it.id) }.assert().containsExactly(
             Triple("row", "{\"a\":\n1}", "7"),
-            Triple("message", "plain", "7"),
+            Triple("message", "plain", null),
         )
     }
 
@@ -60,9 +60,24 @@ class ServerSentEventsTest {
     }
 
     @Test
+    fun `an event should have the id its own field gives it, never one of an event before it`() {
+        events("id: 1", "data: a", "", "data: b", "", "id: 3", "data: c", "").map { it.data to it.id }.assert()
+            .containsExactly("a" to "1", "b" to null, "c" to "3")
+        // Of an event that is not dispatched, neither.
+        events("id: 1", "", "data: b", "").single().id.assert().isNull()
+        // An empty one is none, however it is written, and takes back the one before it in the event.
+        listOf("id", "id:", "id: ").forEach { empty ->
+            events(empty, "data: a", "").single().id.assert().describedAs(empty).isNull()
+            events("id: 1", empty, "data: a", "").single().id.assert().describedAs(empty).isNull()
+        }
+        // One that holds NUL is ignored: the event keeps what its other field gave it.
+        events("id: 1", "id: a\u0000b", "data: a", "").single().id.assert().isEqualTo("1")
+    }
+
+    @Test
     fun `comments, unknown fields, events without data and a cut event should not be dispatched`() {
         val read = events(": keep-alive", "retry: 100", "event: end", "", "id", "data", "", "data: cut")
-        read.map { it.data to it.id }.assert().containsExactly("" to "")
+        read.map { it.data to it.id }.assert().containsExactly("" to null)
         events("id: a\u0000b", "data: x", "").single().id.assert().isNull()
         ServerSentEvent("row", "{}", "1").toString().assert().contains("row")
         // Its data, a result's or an event's values, is left out (#7658).

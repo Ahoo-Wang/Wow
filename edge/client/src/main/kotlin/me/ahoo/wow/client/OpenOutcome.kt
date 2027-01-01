@@ -16,6 +16,7 @@ package me.ahoo.wow.client
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import me.ahoo.wow.api.problem.RetryAdvice
+import me.ahoo.wow.api.result.FrameworkCodes
 import me.ahoo.wow.spi.Fatals
 
 /**
@@ -55,11 +56,20 @@ internal object OpenOutcome {
      * transport's `IOException` handling (for example, a credential or endpoint resolver throwing, #11022): when
      * [open] is an open command outcome (`SAME_REQUEST`), returns it with [failure] attached as suppressed — unless
      * there is a fatal JVM error in it ([Fatals.fatalIn]) or it is the caller's own cancellation, each of which is
-     * thrown. When nothing is open (or for a query), rethrows [failure]. (A resolver answering null for an unreachable
-     * context is handled outside this catch in [HttpTransport] so it still ends as `Misuse.State`.)
+     * thrown. So it is for a lookup that did not end ([LookupTimedOut]) and for a context no longer reached
+     * (`Misuse.State`): neither says what came of the attempt that was sent.
+     *
+     * When nothing is open (or for a query), a lookup that did not end is `wow.peer.unavailable`, not retried here, as
+     * each retry would wait as long again; any other [failure] is rethrown, a context that was never reached among
+     * them, which is the code's mistake.
      */
     suspend fun endedBy(open: Answer.Problem?, failure: Throwable): Answer.Problem {
-        if (open?.problem?.retry != RetryAdvice.SAME_REQUEST) throw failure
+        if (open?.problem?.retry != RetryAdvice.SAME_REQUEST) {
+            if (failure !is LookupTimedOut) throw failure
+            return Answer.Problem(
+                PeerProblem.of(FrameworkCodes.PEER_UNAVAILABLE, failure.message.orEmpty(), failure),
+            )
+        }
         Fatals.fatalIn(failure)?.let { throw it }
         currentCoroutineContext().ensureActive()
         return Answer.Problem(open.problem.suppressing(failure))

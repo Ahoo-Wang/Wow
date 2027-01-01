@@ -13,7 +13,11 @@
 
 package me.ahoo.wow.spring.cloud
 
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeoutOrNull
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.aggregate.Creation
@@ -43,7 +47,10 @@ import org.springframework.cloud.client.loadbalancer.reactive.ReactiveLoadBalanc
 import reactor.core.publisher.Mono
 import java.net.URI
 import java.util.concurrent.CancellationException
+import java.util.concurrent.Semaphore
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.TimeoutException
+import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 
 /** A WowClient's endpoints through Spring Cloud LoadBalancer (decision D396): `lb://<service>`, an instance per call. */
@@ -263,6 +270,27 @@ class LoadBalancedEndpointsTest {
                 .doesNotContain(secret)
                 .doesNotContain("admin:")
         }
+    }
+
+    @Test
+    fun `cancelling a suspended lookup cancels the underlying load balancer subscription`(): Unit = runBlocking {
+        val subscribed = Semaphore(0)
+        val cancelled = Semaphore(0)
+        val never = loadBalancerFactory {
+            ReactiveLoadBalancer { _: Request<*> ->
+                Mono.never<Response<ServiceInstance>>()
+                    .doOnSubscribe { subscribed.release() }
+                    .doOnCancel { cancelled.release() }
+            }
+        }
+        val hanging = LoadBalancedEndpoints.of(never, mapOf("bank" to URI.create("lb://bank-service")))
+        val job = launch(Dispatchers.Default) { hanging.resolve("bank", Port.INTERNAL) }
+        subscribed.tryAcquire(5, TimeUnit.SECONDS).assert().isTrue()
+        job.cancelAndJoin()
+        cancelled.tryAcquire(5, TimeUnit.SECONDS).assert().isTrue()
+        // So does the end of its bound, as a client's that gives the lookup up.
+        withTimeoutOrNull(50.milliseconds) { hanging.resolveAll("bank", Port.INTERNAL) }.assert().isNull()
+        cancelled.tryAcquire(5, TimeUnit.SECONDS).assert().isTrue()
     }
 
     private fun node(id: String, address: String): ServiceInstance =
