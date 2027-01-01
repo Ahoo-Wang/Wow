@@ -16,19 +16,27 @@ package me.ahoo.wow.runtime.timer
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
+import me.ahoo.wow.api.aggregate.AggregateIdSource
 import me.ahoo.wow.api.aggregate.AggregateRef
+import me.ahoo.wow.api.aggregate.Creation
+import me.ahoo.wow.api.aggregate.Scope
 import me.ahoo.wow.api.decide.Causation
 import me.ahoo.wow.api.decide.Command
+import me.ahoo.wow.api.decide.Decision
+import me.ahoo.wow.api.schedule.Misfire
 import me.ahoo.wow.api.schedule.ScheduleRule
 import me.ahoo.wow.kernel.Kernel
 import me.ahoo.wow.kernel.SourceCommitConflictException
+import me.ahoo.wow.kernel.aggregate
 import me.ahoo.wow.kernel.memory.InMemoryEventLog
+import me.ahoo.wow.kernel.schedule.ScheduleSlots
 import me.ahoo.wow.runtime.Executor
 import me.ahoo.wow.runtime.admission.CommittedRequests
 import me.ahoo.wow.runtime.admission.CreationIds
 import me.ahoo.wow.runtime.admission.admissionOf
 import me.ahoo.wow.runtime.binding.AddItems
 import me.ahoo.wow.runtime.binding.CART
+import me.ahoo.wow.runtime.binding.ItemsAdded
 import me.ahoo.wow.runtime.binding.SHOP
 import me.ahoo.wow.runtime.binding.SHOP_SERVICE
 import me.ahoo.wow.runtime.binding.TENANT
@@ -42,6 +50,7 @@ import me.ahoo.wow.runtime.wait.WaitOptions
 import me.ahoo.wow.runtime.wait.WaitRegistry
 import me.ahoo.wow.spi.id.IdGenerators
 import me.ahoo.wow.spi.ledger.ParkedAggregate
+import me.ahoo.wow.spi.ledger.ParkedAggregates
 import me.ahoo.wow.spi.log.AppendOutcome
 import me.ahoo.wow.spi.log.EventLog
 import me.ahoo.wow.spi.log.EventStreamRecord
@@ -49,10 +58,12 @@ import me.ahoo.wow.spi.log.RequestLookup
 import me.ahoo.wow.spi.subscription.FailureClass
 import me.ahoo.wow.spi.subscription.SubscriptionId
 import me.ahoo.wow.spi.timer.Timer
+import me.ahoo.wow.spi.timer.TimerChange
 import me.ahoo.wow.spi.timer.TimerOutcomes
 import me.ahoo.wow.spi.timer.TimerStatus
 import me.ahoo.wow.spi.wait.Origin
 import org.junit.jupiter.api.Test
+import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.minutes
 
 /**
@@ -95,6 +106,13 @@ class TimerRunnerSourceConflictTest : TimerRunnerFixtures() {
         }
     }
 
+    /** An aggregate whose id is its owner's: a command that names none goes to the one of the owner it is sent for. */
+    private val wallet = aggregate<Any>(SHOP, "wallet") {
+        id(AggregateIdSource.OWNER)
+        initial { Any() }
+        decide<AddItems>(Creation.ALLOWED) { _, body -> Decision.events(ItemsAdded(body.items)) }
+        evolve<ItemsAdded> { }
+    }
     private val memory = InMemoryEventLog()
     private val log = Trips(memory)
     private val registry = WaitRegistry()
@@ -113,7 +131,7 @@ class TimerRunnerSourceConflictTest : TimerRunnerFixtures() {
     }
     private val sending by lazy {
         ContextTimerFirer(
-            listOf(cartModel()),
+            listOf(cartModel(), wallet),
             coordinator,
             admissionOf(CreationIds(IdGenerators.DEFAULT, CommittedRequests.of(log))),
         )
@@ -202,26 +220,144 @@ class TimerRunnerSourceConflictTest : TimerRunnerFixtures() {
         fired.size.assert().isEqualTo(2)
     }
 
-    /** A manual fire may run on a node that does not own the partition, whose owner parks the timer by its own attempt. */
+    /** What the ledger parks [timer], which names no aggregate, under: its own request, as the command topic runs one. */
+    private suspend fun parkedUnnamed(timer: Timer): ParkedAggregate? =
+        ledger.parked(parkedId, timer.target.type.ref(TENANT, "(none):${timer.requestId}"))
+
+    /** A timer that adds to the wallet of [owner], whose id it leaves to admission: the target names none of it. */
+    private fun addingToWalletOf(owner: String): Timer = adding(owner).copyWith(
+        target = wallet.type.unassigned(TENANT),
+        commandType = "${wallet.type}.AddItems",
+        scope = Scope(owner),
+    )
+
     @Test
-    fun `a manual fire that conflicts answers why and puts the timer back, which its own first attempt then parks`() =
+    fun `two owners' timers that name no aggregate park apart, and skipping one leaves the other as it was`() =
         runTimerTest {
-            answers["pay"] = conflict(STORED)
-            store.put(timer("pay", dueIn = 5.minutes))
-            val runner = runner(loop = loop(maxAttempts = 10))
+            val alice = addingToWalletOf("alice")
+            val bob = addingToWalletOf("bob")
+            alice.target.assert().isEqualTo(bob.target)
+            memory.voidRequest(wallet.type.ref(TENANT, "alice"), alice.requestId, STORED)
+            memory.voidRequest(wallet.type.ref(TENANT, "bob"), bob.requestId, OTHER)
+            listOf(alice, bob).forEach { store.put(it).assert().isTrue() }
+
+            val runner = sendingRunner()
             runner.startPartition(0)
+            awaitUntil { listOf(alice, bob).all { status(it.key).status == TimerStatus.PARKED } }
+            awaitUntil { listOf(alice, bob).all { parkedUnnamed(it) != null } }
 
-            val answer = runner.fireNow(order("o-1"), "pay")
+            val alicesEntry = checkNotNull(parkedUnnamed(alice))
+            alicesEntry.reason.assert().contains(alice.id, "'$SENT'", "'$STORED'").doesNotContain(OTHER)
+            val bobsEntry = checkNotNull(parkedUnnamed(bob))
+            bobsEntry.reason.assert().contains(bob.id, "'$SENT'", "'$OTHER'").doesNotContain(STORED)
+            ledger.parked(parkedId, alice.target).assert().isNull()
 
-            answer.status.assert().isEqualTo(TriggerStatus.FAILED)
-            answer.reason.assert().contains("'$SENT'", "'$STORED'")
-            status("pay").run { Triple(status, slot, attempts) }.assert().isEqualTo(Triple(TimerStatus.PENDING, 1L, 0))
-            ledger.parked(parkedId, order("o-1")).assert().isNull()
+            runner.skip(alicesEntry.ref, alicesEntry.parkingId).assert().isEqualTo(1)
 
-            clock.advance(5.minutes)
-            awaitUntil { status("pay").status == TimerStatus.PARKED }
-            status("pay").attempts.assert().isEqualTo(1)
-            fired.size.assert().isEqualTo(2)
+            status(alice.key).status.assert().isEqualTo(TimerStatus.CANCELLED)
+            status(alice.key).outcome.assert().isEqualTo(TimerOutcomes.SKIPPED)
+            parkedUnnamed(alice).assert().isNull()
+            status(bob.key).status.assert().isEqualTo(TimerStatus.PARKED)
+            checkNotNull(parkedUnnamed(bob)).run { parkingId to reason }.assert()
+                .isEqualTo(bobsEntry.parkingId to bobsEntry.reason)
+
+            // The one left is still an operator's to retry: sent again, it parks again under the same entry's ref.
+            runner.retry(bobsEntry.ref, bobsEntry.parkingId).assert().isEqualTo(1)
+            awaitUntil { status(bob.key).status == TimerStatus.PARKED && parkedUnnamed(bob) != null }
+            status(bob.key).attempts.assert().isEqualTo(1)
+            status(alice.key).status.assert().isEqualTo(TimerStatus.CANCELLED)
+        }
+
+    @Test
+    fun `an entry of the plain target that names no aggregate still stands for every timer parked for it`() =
+        runTimerTest {
+            val timers = listOf("alice", "bob").map(::addingToWalletOf)
+            timers.forEach {
+                store.put(it).assert().isTrue()
+                val parked = TimerChange(it, it.copyWith(status = TimerStatus.PARKED, attempts = 1))
+                store.settle(listOf(parked)).assert().containsExactly(true)
+            }
+            val unnamed = wallet.type.unassigned(TENANT)
+            ParkedAggregates(ledger).park(ParkedAggregate.of(parkedId, unnamed, 0, 1, "parked before", clock.millis()))
+
+            sendingRunner().skip(unnamed).assert().isEqualTo(2)
+
+            timers.forEach { status(it.key).status.assert().describedAs(it.key).isEqualTo(TimerStatus.CANCELLED) }
+            ledger.parked(parkedId, unnamed).assert().isNull()
+        }
+
+    /** A timer that adds to the cart [id] each minute, its first slot still to come; a slot missed is coalesced. */
+    private fun addingEachMinute(id: String): Timer {
+        val rule = ScheduleRule.Cron("0 * * * * *", misfire = Misfire.COALESCE)
+        val due = ScheduleSlots.firstDue(rule, clock.millis())
+        return adding(id).copyWith(rule = rule, dueAt = due, slotDueAt = due)
+    }
+
+    private fun moveTo(time: Long) = clock.advance((time - clock.millis()).milliseconds)
+
+    /**
+     * The recurring timer of the cart [id] once an operator fired it by hand before its first slot, whose request alone
+     * the cart holds from another source: answered why, and put back as it was. The fire may have run on a node that does
+     * not own the partition, so parking the timer is left to the owner's own attempt.
+     */
+    private suspend fun firedByHand(id: String): Timer {
+        val first = addingEachMinute(id)
+        memory.voidRequest(first.target, first.requestId, STORED)
+        store.put(first).assert().isTrue()
+        val runner = sendingRunner()
+        runner.startPartition(0)
+
+        val answer = runner.fireNow(first.owner, first.key)
+
+        answer.status.assert().isEqualTo(TriggerStatus.FAILED)
+        answer.timerStatus.assert().isEqualTo(TimerStatus.PENDING)
+        answer.reason.assert().contains("'$SENT'", "'$STORED'")
+        status(first.key).run {
+            status.assert().isEqualTo(TimerStatus.PENDING)
+            listOf(slot, slotDueAt, dueAt).assert().isEqualTo(listOf(1L, first.slotDueAt, first.slotDueAt))
+            attempts.assert().isEqualTo(0)
+        }
+        parked(id).assert().isNull()
+        memory.read(first.target).toList().assert().isEmpty()
+        return first
+    }
+
+    @Test
+    fun `a recurring timer whose manual fire conflicted commits its next slot under that slot's own request`() =
+        runTimerTest {
+            val first = firedByHand("coalesced")
+            val second = checkNotNull(ScheduleSlots.afterFired(first, first.slotDueAt))
+            second.requestId.assert().isNotEqualTo(first.requestId)
+
+            // No node looked between the two: the first slot is coalesced into the second, and never sent again.
+            moveTo(second.slotDueAt + 1)
+            awaitUntil { status(first.key).slot == 3L }
+
+            status(first.key).run {
+                status.assert().isEqualTo(TimerStatus.PENDING)
+                outcome.assert().isEqualTo(TimerOutcomes.COMMITTED)
+                attempts.assert().isEqualTo(0)
+            }
+            memory.read(first.target).toList().single().run {
+                requestId.assert().isEqualTo(second.requestId)
+                sourceAppendId.assert().isEqualTo(SENT)
+            }
+            advanceRounds(3)
+            parked("coalesced").assert().isNull()
+        }
+
+    @Test
+    fun `a recurring timer whose manual fire conflicted parks at the first attempt of that slot once it is due`() =
+        runTimerTest {
+            val first = firedByHand("parked")
+
+            moveTo(first.slotDueAt)
+            awaitUntil { status(first.key).status == TimerStatus.PARKED }
+            awaitUntil { parked("parked") != null }
+
+            status(first.key).run { slot to attempts }.assert().isEqualTo(1L to 1)
+            checkNotNull(parked("parked")).reason.assert().contains("'$SENT'", "'$STORED'")
+            memory.read(first.target).toList().assert().isEmpty()
         }
 
     @Test
@@ -271,5 +407,6 @@ class TimerRunnerSourceConflictTest : TimerRunnerFixtures() {
     private companion object {
         const val SENT = "019a00d8-cc18-7c5e-9b3a-4f1d2e6a8c07"
         const val STORED = "019a00d8-ce80-7c5e-9b3a-4f1d2e6a8c07"
+        const val OTHER = "019a00d8-d0e8-7c5e-9b3a-4f1d2e6a8c07"
     }
 }

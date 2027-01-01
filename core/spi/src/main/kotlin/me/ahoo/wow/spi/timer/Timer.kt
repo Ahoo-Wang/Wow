@@ -42,7 +42,8 @@ import me.ahoo.wow.spi.log.Partitioner
  *   another history refuses it instead of answering it as a retry.
  * - [owner] and [key] name the schedule: the aggregate that set it, compared field by field, never
  *   by its joined name, so two aggregates whose tenant and id join alike keep their timers apart;
- *   [version] orders the owner's changes ([TimerStore]).
+ *   [version] orders the owner's changes ([TimerStore]). A [key] holding an unpaired UTF-16 surrogate is refused, made or
+ *   read: [requestId] is derived from its UTF-8, in which `?` stands for each, so two such keys would send one request.
  * - [slot] is the monotonic slot identity, from 1: firing a slot marks it fired and moves [dueAt] to the next
  *   one in one write; a rule due once has one slot, after which the timer is FIRED. A recurring rule's slot advances
  *   ahead of already-sent slots (including past coalesced outages and timer-store rebuilds), while [skipped] counts how
@@ -101,6 +102,9 @@ class Timer @InternalWowApi constructor(
     init {
         require(id.isNotBlank()) { "A timer needs an id." }
         require(key.isNotBlank()) { "A timer needs a key." }
+        require(!holdsUnpairedSurrogate(key)) {
+            "A timer's key holds an unpaired UTF-16 surrogate, which is not valid UTF-8."
+        }
         require(partition >= 0) { "A partition is never negative." }
         require(commandType.isNotBlank()) { "A timer names the type of its command." }
         require(sourceRequestId.isNotBlank()) { "A timer's sourceRequestId is not blank." }
@@ -240,6 +244,13 @@ class Timer @InternalWowApi constructor(
                 expireFrom,
             )
     }
+}
+
+/** Whether [text] holds a high surrogate without a low one after it, or a low one without a high one before it. */
+private fun holdsUnpairedSurrogate(text: String): Boolean = text.indices.any { index ->
+    val char = text[index]
+    char.isHighSurrogate() && text.getOrNull(index + 1)?.isLowSurrogate() != true ||
+        char.isLowSurrogate() && text.getOrNull(index - 1)?.isHighSurrogate() != true
 }
 
 /**

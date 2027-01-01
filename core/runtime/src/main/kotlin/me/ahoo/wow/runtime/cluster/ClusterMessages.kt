@@ -30,7 +30,9 @@ import me.ahoo.wow.api.result.ErrorInfo
 import me.ahoo.wow.api.result.FunctionInfo
 import me.ahoo.wow.api.result.FunctionKind
 import me.ahoo.wow.api.result.Hop
+import me.ahoo.wow.api.schedule.ScheduleContext
 import me.ahoo.wow.api.subscribe.ExecutionId
+import me.ahoo.wow.spi.id.DerivedIds
 import me.ahoo.wow.spi.log.Transport
 import me.ahoo.wow.spi.log.TransportCodec
 import tools.jackson.databind.JsonNode
@@ -78,8 +80,9 @@ import tools.jackson.databind.JsonNode
  * [assigned] or [relayed] makes the record undecodable.
  *
  * [sourceAppendId] is [Command.sourceAppendId], the commit that set the schedule a timer sends the command for, absent
- * on any other. It is dropped from a record that carries a [caller] or is [relayed] ([admittedSource]), and a blank one
- * makes the command malformed.
+ * on any other. It is dropped from a record that is not as a timer writes it ([admittedSource]): one that carries a
+ * [caller] or a [replyTo], is [relayed], has a [requestId] the framework does not give, or no schedule in its [headers].
+ * A blank one makes the command malformed, whoever sent it.
  */
 @InternalWowApi
 class CommandWire private constructor(
@@ -373,10 +376,16 @@ class CommandWire private constructor(
 
 /**
  * The source commit this record's command is admitted with ([Command.sourceAppendId]), the one rule of the command topic
- * and of a forward: only a timer sends one, so a record that carries a caller, or that a relaying node wrote for a
- * caller's request, loses it, and no caller chooses what its command is compared with.
+ * and of a forward: only a timer sends one, so a record that is not as a timer writes it
+ * ([me.ahoo.wow.runtime.timer.ContextTimerFirer]) loses it, and is admitted as any other of its kind. A timer's has no
+ * caller and none relayed it, awaits no receipt, is sent under a request id only the framework gives, and says in its
+ * headers which time of its schedule it is sent for. So no caller and no producer of plain commands chooses what its
+ * command is compared with.
  */
-internal fun CommandWire.admittedSource(): String? = sourceAppendId.takeIf { caller == null && !relayed }
+internal fun CommandWire.admittedSource(): String? = sourceAppendId?.takeIf {
+    caller == null && !relayed && replyTo == null &&
+        DerivedIds.isFrameworkRequestId(requestId) && ScheduleContext.of(headers) != null
+}
 
 /**
  * Where the receipt of a cross-context command goes when the target rejects it: the receipts

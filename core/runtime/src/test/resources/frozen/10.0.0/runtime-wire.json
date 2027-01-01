@@ -151,7 +151,12 @@
           "spaceId" : "sp-1"
         },
         "headers" : {
-          "app_id" : "teller-app"
+          "app_id" : "teller-app",
+          "wow.schedule.timer" : "bank.transfer/t1/tr-9#expire@1",
+          "wow.schedule.key" : "expire",
+          "wow.schedule.slot" : "3",
+          "wow.schedule.due" : "1760950800000",
+          "wow.schedule.skipped" : "1"
         },
         "causation" : {
           "correlationId" : "c-1",

@@ -104,9 +104,9 @@ class TimerRequestIdTest {
         timer.requestId.assert().isSameAs(timer.requestId)
     }
 
-    @Test
-    fun `a set's timer names the request and the append of the commit that set it`() {
-        val stream = EventStreamRecord(
+    /** The timer of the schedule a commit sets under [key]. */
+    private fun setUnder(key: String): Timer = Timers.of(
+        EventStreamRecord(
             ref = order,
             version = 2,
             commandId = "c-1",
@@ -117,15 +117,71 @@ class TimerRequestIdTest {
             scope = Scope.NONE,
             appendId = "append-9",
             sourceAppendId = "append-of-the-set-command",
-        )
-        val set = ScheduleSet(
-            "pay",
+        ),
+        ScheduleSet(
+            key,
             ScheduleRule.After(5),
             order,
             "shop.order.CancelOrder",
             JsonNodeFactory.instance.objectNode(),
+        ),
+        partitions = 4,
+    )
+
+    /** The timer of stored facts that name [key], as a store gives one back. */
+    private fun storedUnder(key: String): Timer = Timer.of(
+        id = "t-1",
+        owner = order,
+        key = key,
+        version = 1,
+        partition = 0,
+        rule = cron,
+        dueAt = DUE,
+        target = order,
+        commandType = "shop.order.CancelOrder",
+        body = "{}",
+        sourceRequestId = "r-1",
+        sourceAppendId = "append-1",
+    )
+
+    /** In UTF-8 `?` stands for each: it would send the request of the key `?`, and of every other such key. */
+    @Test
+    fun `a key holding an unpaired surrogate is refused however its timer is made, and is not told`() {
+        val unpaired = mapOf(
+            "a high one alone" to "\uD800",
+            "a low one alone" to "\uDC00",
+            "the two reversed" to "\uDE00\uD83D",
+            "a high one at the end" to "pay-\uD83D",
+            "a high one before a letter" to "\uD83Dpay",
+            "a high one before a pair" to "\uD83D\uD83D\uDE00",
+            "a low one after a pair" to "\uD83D\uDE00\uDE00",
         )
-        val timer = Timers.of(stream, set, partitions = 4)
+        unpaired.forEach { (case, key) ->
+            val made = listOf<() -> Timer>(
+                { timer().copyWith(key = key) },
+                { setUnder(key) },
+                { storedUnder(key) },
+            )
+            made.forEach { make ->
+                assertThrows<IllegalArgumentException> { make() }.message.assert().describedAs(case)
+                    .isEqualTo("A timer's key holds an unpaired UTF-16 surrogate, which is not valid UTF-8.")
+            }
+        }
+    }
+
+    @Test
+    fun `keys of supplementary characters and of question marks are kept, each with a request id of its own`() {
+        val keys = listOf("?", "??", "\uD83D\uDE00", "\uD83D\uDE01", "\uD800\uDC00", "pay-\uD83D\uDE00-\uD83D\uDE01")
+        listOf<(String) -> Timer>({ timer().copyWith(key = it) }, ::setUnder, ::storedUnder).forEach { make ->
+            val timers = keys.map(make)
+            timers.map { it.key }.assert().isEqualTo(keys)
+            timers.map { it.requestId }.toSet().assert().hasSize(keys.size)
+        }
+    }
+
+    @Test
+    fun `a set's timer names the request and the append of the commit that set it`() {
+        val timer = setUnder("pay")
         timer.sourceRequestId.assert().isEqualTo("r-1")
         timer.sourceAppendId.assert().isEqualTo("append-9")
         timer.requestId.assert().isEqualTo(Timers.requestIdOf(timer))

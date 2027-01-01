@@ -19,14 +19,18 @@ import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.aggregate.Creation
 import me.ahoo.wow.api.aggregate.Scope
 import me.ahoo.wow.api.caller.Caller
+import me.ahoo.wow.api.decide.Causation
 import me.ahoo.wow.api.decide.Command
 import me.ahoo.wow.api.decide.Decision
 import me.ahoo.wow.api.result.FrameworkCodes
+import me.ahoo.wow.api.schedule.ScheduleContext
 import me.ahoo.wow.api.schedule.ScheduleRule
+import me.ahoo.wow.kernel.RefusedCommand
 import me.ahoo.wow.kernel.SourceCommitConflictException
 import me.ahoo.wow.kernel.aggregate
 import me.ahoo.wow.kernel.memory.InMemoryFailureLedger
 import me.ahoo.wow.kernel.memory.InMemoryTimerStore
+import me.ahoo.wow.runtime.admission.AdmittedCommand
 import me.ahoo.wow.runtime.admission.admissionOf
 import me.ahoo.wow.runtime.subscription.RetryPolicy
 import me.ahoo.wow.runtime.subscription.RuntimeFailures
@@ -35,6 +39,7 @@ import me.ahoo.wow.runtime.timer.ContextTimerFirer
 import me.ahoo.wow.runtime.timer.TimerLoop
 import me.ahoo.wow.runtime.timer.TimerOptions
 import me.ahoo.wow.runtime.timer.TimerRunner
+import me.ahoo.wow.runtime.wait.Settlement
 import me.ahoo.wow.spi.subscription.SubscriptionId
 import me.ahoo.wow.spi.timer.Timer
 import me.ahoo.wow.spi.timer.TimerOutcomes
@@ -50,7 +55,7 @@ import kotlin.time.Duration.Companion.seconds
 /**
  * A command's source commit between the nodes of a service: it reaches the owner that compares it, and the owner's
  * conflict comes back as the same failure, neither an unknown outcome, which is retried, nor a refusal, after which the
- * sender would run the command itself. Only a record of no caller keeps the source its sender wrote.
+ * sender would run the command itself. Only a record as a timer writes it keeps the source its sender wrote.
  */
 class ClusterSourceConflictTest : ClusterTestCase() {
     init {
@@ -131,13 +136,72 @@ class ClusterSourceConflictTest : ClusterTestCase() {
         val (one, _) = cluster.start("node-1", "node-2")
         cluster.awaitStable()
         val target = TestNode.ref(idsOwnedBy("node-2").first())
-        cluster.log.voidRequest(target, "r-1", STORED)
-        val command = Command("c-1", "r-1", target, Deposit(), sourceAppendId = SENT)
+        cluster.log.voidRequest(target, REQUEST, STORED)
+        val command = Command(
+            "c-1",
+            REQUEST,
+            target,
+            Deposit(),
+            headers = SCHEDULE.headers(),
+            sourceAppendId = SENT,
+        )
 
         val conflict = assertThrows<SourceCommitConflictException> { one.coordinator.forward(one.model, command, null) }
 
-        conflict.run { listOf(ref, requestId, sent, stored) }.assert().isEqualTo(listOf(target, "r-1", SENT, STORED))
+        conflict.run { listOf(ref, requestId, sent, stored) }.assert().isEqualTo(listOf(target, REQUEST, SENT, STORED))
     }
+
+    /** Nothing but a timer's command is compared, on the node that owns its target as on the one that sent it. */
+    @Test
+    fun `a forward no timer sent stores none of the source it names, and its repeat from another is answered`(): Unit =
+        runBlocking {
+            val (one, two) = cluster.start("node-1", "node-2")
+            cluster.awaitStable()
+            val target = TestNode.ref(idsOwnedBy("node-2").first())
+            val ordinary = Command("c-1", "r-1", target, Deposit(), sourceAppendId = SENT)
+
+            val first = one.coordinator.forward(one.model, ordinary, null)
+            val again = one.coordinator.forward(one.model, ordinary.copyWith(sourceAppendId = STORED), null)
+
+            listOf(first, again).map { it.committed.duplicate }.assert().containsExactly(false, true)
+            two.decided.assert().containsExactly("c-1")
+            cluster.log.read(target).toList().single().sourceAppendId.assert().isNull()
+        }
+
+    /**
+     * A timer's record the intake of one node cannot read, its target another node's: that one proves the refusal, and
+     * compares the source it was sent from, so the refusal is forwarded with what tells it from an ordinary command's.
+     */
+    @Test
+    fun `the refusal of an unread timer's command keeps its source and its schedule to its target's owner`(): Unit =
+        runBlocking {
+            val (one, _) = cluster.start("node-1", "node-2")
+            cluster.awaitStable()
+            val (heldId, freeId) = idsOwnedBy("node-2")
+            suspend fun refuse(account: String): Settlement {
+                val unread = wire(SENT).copyWith(
+                    requestId = "wow:$account",
+                    ref = TestNode.ref(account),
+                    body = ClusterCodec.mapper.readTree("""{"since":"2.0"}"""),
+                    causation = Causation("root", "sales.order/t/o-1@1"),
+                )
+                val malformed = ClusterCodec.command(one.model, unread) as WireCommand.Malformed
+                val type = one.model.commandType(Deposit::class.java)
+                val proven = admissionOf().proveUnread(one.model, type, unread, malformed.error) as AdmittedCommand.Run
+                return one.coordinator.forward(one.model, proven.command, null)
+            }
+            cluster.log.voidRequest(TestNode.ref(heldId), "wow:$heldId", STORED)
+
+            assertThrows<SourceCommitConflictException> { refuse(heldId) }.stored.assert().isEqualTo(STORED)
+            refuse(freeId).rejection!!.code.assert().isEqualTo(FrameworkCodes.COMMAND_MALFORMED)
+
+            cluster.forwards.assert().hasSize(2)
+            cluster.forwards.map { it.command }.forEach {
+                it.type.assert().isEqualTo(RefusedCommand.WIRE_TYPE)
+                it.admittedSource().assert().isEqualTo(SENT)
+                ScheduleContext.of(it.headers).assert().isEqualTo(SCHEDULE)
+            }
+        }
 
     @Test
     fun `a reply's conflict is written as an object, an unnamed source left out, and read back`() {
@@ -192,12 +256,14 @@ class ClusterSourceConflictTest : ClusterTestCase() {
         }
     }
 
+    /** A deposit as a timer sends one, naming [source]. */
     private fun wire(source: String?): CommandWire = CommandWire(
         type = "$CONTEXT.account.Deposit",
         id = "c-1",
-        requestId = "r-1",
+        requestId = REQUEST,
         ref = TestNode.ref("acc-1"),
         body = ClusterCodec.mapper.readTree("""{"amount":1}"""),
+        headers = SCHEDULE.headers(),
         sourceAppendId = source,
     )
 
@@ -231,24 +297,33 @@ class ClusterSourceConflictTest : ClusterTestCase() {
         ClusterCodec.wireForForward(model, command).sourceAppendId.assert().isEqualTo(SENT)
     }
 
-    /** Only a timer sends one: a caller that could would choose what its command is compared with. */
+    /** Only a timer sends one: whoever else could would choose what its command is compared with. */
     @Test
-    fun `a record with a caller, or one a relaying node wrote, loses its source, and a blank one is malformed`() {
+    fun `a record that is not as a timer writes it loses its source, and a blank one is malformed on any`() {
         val caller = CallerWire.of(Caller.of(tenantId = "t", scope = Scope("clerk"), subject = "clerk"))
+        // Each differs from a timer's in what it names alone.
+        val others = mapOf<String, (CommandWire) -> CommandWire>(
+            "a caller" to { it.copyWith(caller = caller) },
+            "relayed" to { it.copyWith(relayed = true) },
+            "a caller's, relayed" to { it.copyWith(caller = caller, relayed = true) },
+            "a receipt awaited" to { it.copyWith(replyTo = ReplyTo("sales", "OrderSaga.onPlaced", it.ref, 1, 0)) },
+            "a request id any producer may give" to { it.copyWith(requestId = "r-1") },
+            "no headers" to { it.copyWith(headers = emptyMap()) },
+            "headers of no schedule" to { it.copyWith(headers = mapOf("app_id" to "web")) },
+            "a schedule that says no due time" to { it.copyWith(headers = it.headers - ScheduleContext.DUE) },
+        )
         read(wire(SENT)).sourceAppendId.assert().isEqualTo(SENT)
-        listOf(
-            wire(SENT).copyWith(caller = caller),
-            wire(SENT).copyWith(relayed = true),
-            wire(SENT).copyWith(caller = caller, relayed = true),
-        ).forEach {
-            it.admittedSource().assert().isNull()
-            read(it).sourceAppendId.assert().isNull()
+        others.forEach { (case, other) ->
+            other(wire(SENT)).admittedSource().assert().describedAs(case).isNull()
+            read(other(wire(SENT))).sourceAppendId.assert().describedAs(case).isNull()
         }
+        val timers: (CommandWire) -> CommandWire = { it }
+        val records = others + ("a timer's" to timers)
         listOf("", "  ").forEach { blank ->
-            listOf(wire(blank), wire(blank).copyWith(caller = caller)).forEach {
-                val malformed = ClusterCodec.command(model, it) as WireCommand.Malformed
-                malformed.error.code.assert().isEqualTo(FrameworkCodes.COMMAND_MALFORMED)
-                malformed.error.message.assert().contains("sourceAppendId")
+            records.forEach { (case, written) ->
+                val malformed = ClusterCodec.command(model, written(wire(blank))) as WireCommand.Malformed
+                malformed.error.code.assert().describedAs(case).isEqualTo(FrameworkCodes.COMMAND_MALFORMED)
+                malformed.error.message.assert().describedAs(case).contains("sourceAppendId")
             }
         }
     }
@@ -256,5 +331,9 @@ class ClusterSourceConflictTest : ClusterTestCase() {
     private companion object {
         const val SENT = "019a00d8-cc18-7c5e-9b3a-4f1d2e6a8c07"
         const val STORED = "019a00d8-ce80-7c5e-9b3a-4f1d2e6a8c07"
+
+        /** A request id as a timer's firing has one, and the schedule it is sent for. */
+        const val REQUEST = "wow:a399eccc-2057-35c7-8e94-062ee689cafc"
+        val SCHEDULE = ScheduleContext("sales.order/t/o-1#deposit@1", "deposit", 1, 0)
     }
 }

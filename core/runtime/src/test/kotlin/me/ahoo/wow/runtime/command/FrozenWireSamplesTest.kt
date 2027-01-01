@@ -32,6 +32,7 @@ import me.ahoo.wow.api.subscribe.ExecutionId
 import me.ahoo.wow.runtime.cluster.CallerWire
 import me.ahoo.wow.runtime.cluster.CommandWire
 import me.ahoo.wow.runtime.cluster.ReplyTo
+import me.ahoo.wow.runtime.cluster.admittedSource
 import me.ahoo.wow.runtime.command.FrozenWireShapesGuardTest.Companion.GOLDEN_DIR
 import me.ahoo.wow.runtime.command.FrozenWireShapesGuardTest.Companion.UPDATE
 import me.ahoo.wow.runtime.command.FrozenWireShapesGuardTest.Companion.UPDATE_PROP
@@ -324,8 +325,11 @@ class FrozenWireSamplesTest {
         envelope.id.assert().describedAs("$release scheduled command id").isEqualTo(expected.scheduledCommandWire.id)
         envelope.type.assert().describedAs("$release scheduled command type").isEqualTo("bank.account.Close")
         envelope.transport.assert().describedAs("$release scheduled command transport").isNull()
-        CommandMessages.commandOf(envelope).assert().describedAs("$release scheduled command wire")
-            .isEqualTo(expected.scheduledCommandWire)
+        val wire = CommandMessages.commandOf(envelope)
+        wire.assert().describedAs("$release scheduled command wire").isEqualTo(expected.scheduledCommandWire)
+        // Read as a timer's, whose source its target compares: what a release wrote is never taken for another's.
+        wire.admittedSource().assert().describedAs("$release scheduled command source").isNotNull()
+            .isEqualTo(expected.scheduledCommandWire.sourceAppendId)
     }
 
     private fun verifyCommittedReceiptMessage(node: JsonNode, expected: ExpectedWireSample, release: String) {

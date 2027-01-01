@@ -87,7 +87,7 @@ Manifest 说读得到、Jackson 却略过或重放覆写的名字均在构建时
 
 ### 定时发的命令记着设定它的那次提交，对不上就停放
 
-日志丢了设定的那次提交，同一个请求再提交一遍，算出的请求 ID 一样，目标却还留着上一段历史的：当成重复，命令就悄悄丢了。所以命令另带 `sourceAppendId`，即那次提交的 `appendId`；目标记的不是它，或没记，就什么也不执行，头一次就停放，写明两边。重试照样停放，跳过就取消整个定时，周期的要重新设。只在 `SourceCommits` 比。
+日志丢了设定的那次提交，同一个请求再提交一遍，算出的请求 ID 一样，目标却还留着上一段历史的：当成重复，命令就悄悄丢了。所以命令另带 `sourceAppendId`，即那次提交的 `appendId`；目标记的不是它，或没记，就什么也不执行，头一次就停放，写明两边。重试照样停放，跳过就取消整个定时，周期的要重新设。手动 `fire-timer` 在本上下文内答 `FAILED`；跨上下文发出即答 `EXECUTED`，对不上由目标入口停放。只在 `SourceCommits` 比。
 
 - 没取：把 `appendId` 算进请求 ID：丢过提交后，同一条命令会悄悄执行两遍；沿用第几次到期：重建定时器后次数会变
 - 守住：`SourceCommitsTest` `TimerRunnerSourceConflictTest` `ScheduledSourceCommitSpec` `SourceCommitRulesTest`

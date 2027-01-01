@@ -29,6 +29,7 @@ import me.ahoo.wow.api.result.FunctionKind
 import me.ahoo.wow.api.result.Hop
 import me.ahoo.wow.api.result.TransformedFrom
 import me.ahoo.wow.api.result.Violation
+import me.ahoo.wow.api.schedule.ScheduleContext
 import me.ahoo.wow.api.subscribe.CommandReceipt
 import me.ahoo.wow.api.subscribe.ExecutionId
 import me.ahoo.wow.runtime.cluster.ClusterCodec
@@ -152,7 +153,10 @@ class FrozenWireShapesGuardTest {
             trace = linkedMapOf("traceparent" to "00-cmd-01"),
         )
 
-        /** The command of a timer to another context's aggregate: it names the commit that set its schedule. */
+        /**
+         * The command of a timer to another context's aggregate: it names the commit that set its schedule, and in its
+         * headers which time of the schedule it is sent for, by which its reader tells it from any other.
+         */
         fun sampleScheduledCommandWire() = ClusterCodec.wire(
             type = "bank.account.Close",
             command = Command(
@@ -163,7 +167,8 @@ class FrozenWireShapesGuardTest {
                 causation = CAUSATION,
                 operator = OPERATOR,
                 scope = Scope("u-42", "sp-1"),
-                headers = linkedMapOf("app_id" to "teller-app"),
+                headers = linkedMapOf("app_id" to "teller-app") +
+                    ScheduleContext("bank.transfer/t1/tr-9#expire@1", "expire", 3, 1_760_950_800_000L, 1).headers(),
                 sourceAppendId = "019a00d8-cc18-7c5e-9b3a-4f1d2e6a8c07",
             ),
             actingTenant = "t1",

@@ -22,6 +22,8 @@ import me.ahoo.wow.api.caller.Caller
 import me.ahoo.wow.api.decide.Causation
 import me.ahoo.wow.api.decide.Command
 import me.ahoo.wow.api.ledger.Recoverable
+import me.ahoo.wow.api.schedule.ScheduleContext
+import me.ahoo.wow.api.schedule.ScheduleRule
 import me.ahoo.wow.kernel.Kernel
 import me.ahoo.wow.kernel.SourceCommitConflictException
 import me.ahoo.wow.kernel.memory.InMemoryEventLog
@@ -31,13 +33,19 @@ import me.ahoo.wow.runtime.admission.CreationIds
 import me.ahoo.wow.runtime.admission.admissionOf
 import me.ahoo.wow.runtime.cluster.ClusterCodec
 import me.ahoo.wow.runtime.cluster.CommandWire
+import me.ahoo.wow.runtime.cluster.ReplyTo
 import me.ahoo.wow.runtime.node.SourceTopics
 import me.ahoo.wow.runtime.subscription.eventually
+import me.ahoo.wow.runtime.timer.ContextTimerFirer
 import me.ahoo.wow.runtime.wait.SubscriptionDirectory
 import me.ahoo.wow.runtime.wait.WaitCoordinator
 import me.ahoo.wow.runtime.wait.WaitRegistry
 import me.ahoo.wow.spi.id.IdGenerators
 import me.ahoo.wow.spi.log.RequestLookup
+import me.ahoo.wow.spi.observation.ObservedOutcome
+import me.ahoo.wow.spi.timer.Timer
+import me.ahoo.wow.spi.timer.TimerOutcomes
+import me.ahoo.wow.spi.transport.EnvelopeCodec
 import me.ahoo.wow.spi.wait.Origin
 import org.junit.jupiter.api.Test
 
@@ -46,6 +54,7 @@ import org.junit.jupiter.api.Test
  * there, and a conflict parks the aggregate at its first attempt, marked as what no automatic retry settles.
  */
 class IntakeSourceConflictTest : CommandIntakeFixtures() {
+    /** A reservation as a timer sends one, or, with a [caller], what differs from it in that alone. */
     private fun wire(
         id: String,
         ref: AggregateRef,
@@ -55,9 +64,10 @@ class IntakeSourceConflictTest : CommandIntakeFixtures() {
         "stock.item.Reserve",
         Command(
             id,
-            "r-$id",
+            "wow:$id",
             ref,
             Reserve(quantity),
+            headers = ScheduleContext("sales.order/$TENANT/o-1#reserve@1", "reserve", 1, 0).headers(),
             causation = Causation("root", "sales.order/$TENANT/o-1@1").takeIf { caller == null },
             caller = caller,
         ),
@@ -91,23 +101,96 @@ class IntakeSourceConflictTest : CommandIntakeFixtures() {
         }
 
     private val log = InMemoryEventLog()
+    private val coordinator by lazy {
+        WaitCoordinator(
+            Executor(Kernel(log)),
+            WaitRegistry(),
+            SubscriptionDirectory.NONE,
+            { _, _, _ -> },
+            Origin(STOCK_SERVICE, "stock-1"),
+        )
+    }
 
     /** An intake alone, whose every answer a test sees. */
     private val intake by lazy {
         CommandIntake(
             STOCK,
             listOf(stock.model),
-            WaitCoordinator(
-                Executor(Kernel(log)),
-                WaitRegistry(),
-                SubscriptionDirectory.NONE,
-                { _, _, _ -> },
-                Origin(STOCK_SERVICE, "stock-1"),
-            ),
+            coordinator,
             SourceTopics(topics, PREFIX, topics, intake = true),
             admissionOf(CreationIds(IdGenerators.DEFAULT, CommittedRequests.of(log))),
         )
     }
+
+    /** The timer of a sales order that reserves the item `i-<name>` at [due], its schedule set by the commit [SENT]. */
+    private fun timer(name: String, due: Long) = Timer(
+        id = "sales.order/$TENANT/o-1#$name@1",
+        owner = ORDER.ref(TENANT, "o-1"),
+        key = name,
+        version = 1,
+        partition = 0,
+        rule = ScheduleRule.At(due),
+        dueAt = due,
+        target = ITEM.ref(TENANT, "i-$name"),
+        commandType = "stock.item.Reserve",
+        body = """{"quantity":1}""",
+        sourceRequestId = "req-$name",
+        sourceAppendId = SENT,
+    )
+
+    /** What the intake tells a timer's record by is what a timer writes: its loop on time, an operator before it. */
+    @Test
+    fun `a record a timer sent over the topic keeps its source, whether its loop or an operator fired it`(): Unit =
+        runBlocking {
+            val now = System.currentTimeMillis()
+            val onTime = timer("on-time", due = now)
+            val byHand = timer("by-hand", due = now + 3_600_000)
+            val firer = ContextTimerFirer(emptyList(), coordinator, admissionOf(), sender)
+            firer.fire(onTime).assert().isEqualTo(TimerOutcomes.SENT)
+            firer.fireDetailed(byHand, realNow = now).outcome.assert().isEqualTo(ObservedOutcome.SENT)
+
+            topics.messages(COMMANDS).map { CommandMessages.commandOf(EnvelopeCodec.decode(it.value)) }
+                .forEach { intake.execute(it, null) }
+
+            listOf(onTime, byHand).forEach { timer ->
+                log.read(timer.target).toList().single().run {
+                    requestId.assert().describedAs(timer.key).isEqualTo(timer.requestId)
+                    sourceAppendId.assert().describedAs(timer.key).isEqualTo(SENT)
+                }
+            }
+        }
+
+    /** The command topic is open to any producer of its service, and only a timer's command is of a source commit. */
+    @Test
+    fun `a record not as a timer writes it keeps none of the source it names, and its repeats are no conflict`(): Unit =
+        runBlocking {
+            val ordinary = mapOf<String, (CommandWire) -> CommandWire>(
+                "no schedule" to { it.copyWith(headers = emptyMap()) },
+                "a schedule that names no slot" to { it.copyWith(headers = it.headers - ScheduleContext.SLOT) },
+                "a request id any producer may give" to { it.copyWith(requestId = "r-${it.id}") },
+                "a receipt awaited" to {
+                    it.copyWith(replyTo = ReplyTo(SALES, "OrderSaga.onOrderPlaced", ORDER.ref(TENANT, "o-1"), 1, 0))
+                },
+            )
+            ordinary.entries.forEachIndexed { index, (case, written) ->
+                val sent = written(wire("c-plain-$index", ITEM.ref(TENANT, "i-plain-$index")))
+                sent.sourceAppendId.assert().describedAs(case).isEqualTo(SENT)
+
+                intake.execute(sent, null)
+                // Named again, from another source: answered as the repeat it is.
+                intake.execute(sent.copyWith(sourceAppendId = STORED), null)
+
+                log.read(sent.ref).toList().single().sourceAppendId.assert().describedAs(case).isNull()
+
+                // Nor does the void of one whose refusal is proven name it.
+                val unread = written(wire("c-unread-$index", ITEM.unassigned(TENANT)))
+                    .copyWith(body = ClusterCodec.mapper.readTree("""{"since":"2.0"}"""))
+                intake.execute(unread, null)
+                log.findByRequestId(ITEM, TENANT, unread.requestId).assert().describedAs(case)
+                    .isEqualTo(RequestLookup.Voided.of(null))
+            }
+            stock.decided.assert().containsExactlyElementsOf(ordinary.keys.indices.map { "c-plain-$it" })
+        }
 
     @Test
     fun `a record of the source the target holds is a repeat, and one that is unread keeps its source in the lane`():

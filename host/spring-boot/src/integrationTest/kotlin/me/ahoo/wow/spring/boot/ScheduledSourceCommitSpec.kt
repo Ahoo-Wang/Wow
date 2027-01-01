@@ -23,6 +23,7 @@ import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.decide.Command
 import me.ahoo.wow.api.result.CommandResult
 import me.ahoo.wow.api.result.WaitPlan
+import me.ahoo.wow.api.schedule.ScheduleContext
 import me.ahoo.wow.runtime.cluster.ClusterOptions
 import me.ahoo.wow.runtime.cluster.LoopbackClusterChannel
 import me.ahoo.wow.runtime.node.BackendFactory
@@ -168,6 +169,11 @@ abstract class ScheduledSourceCommitSpec {
                     requestId,
                     target,
                     BookSeat(target.id),
+                    headers = if (source != null) {
+                        ScheduleContext.of("booked-before", "book", 1, 0).headers()
+                    } else {
+                        emptyMap()
+                    },
                     wait = WaitPlan.COMMITTED,
                     sourceAppendId = source,
                 ),

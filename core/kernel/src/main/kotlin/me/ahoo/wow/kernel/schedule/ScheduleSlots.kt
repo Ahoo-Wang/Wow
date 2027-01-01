@@ -18,6 +18,7 @@ import me.ahoo.wow.api.schedule.Misfire
 import me.ahoo.wow.api.schedule.ScheduleContext
 import me.ahoo.wow.api.schedule.ScheduleRule
 import me.ahoo.wow.api.schedule.ScheduleSet
+import me.ahoo.wow.kernel.AggregateIds
 import me.ahoo.wow.spi.log.EventStreamRecord
 import me.ahoo.wow.spi.timer.Timer
 import me.ahoo.wow.spi.timer.TimerStatus
@@ -117,6 +118,9 @@ object ScheduleSlots {
      */
     @JvmStatic
     fun problemOf(key: String, rule: ScheduleRule): String? {
+        if (AggregateIds.hasLoneSurrogate(key)) {
+            return "A schedule's key holds an unpaired UTF-16 surrogate, which is not valid UTF-8."
+        }
         if (rule !is ScheduleRule.Cron) return null
         return try {
             requireFires(rule)

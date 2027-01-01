@@ -151,7 +151,10 @@ By default, a run with `aggregateIds` drops every returned, scheduled, and in-pr
 }
 ```
 
-If the target holds the request from another source commit, the call answers `FAILED` with both commits and leaves the timer at its slot. The slot's own firing then parks it.
+What the call can tell you when the target holds the request from another source commit depends on where the target is:
+
+- **In the same context**, the call answers `FAILED` with both commits and leaves the timer at its slot. The slot's own firing then parks it, unless a coalescing cron rule has moved on to a later slot by then.
+- **In another context**, the command goes to that context's command topic and nothing waits for the target. The call answers `EXECUTED`, with the command `SENT`, once the broker acknowledges it, and the slot is spent. The conflict shows up only in that context, where the command parks at its command intake (`wow.commands`): check there before you take the command as done.
 
 Both routes require `CommandAuthorizer.operational` (or CoSec actions `wow.schedule.RunJob` / `wow.schedule.FireTimer`) and take tenant scope strictly from the JSON body's `tenantId` (never `Wow-Scope`). An operator's role is not enough by itself:
 

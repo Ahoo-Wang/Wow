@@ -148,14 +148,10 @@ internal class RefusalProofs(private val creations: CreationIds) {
                 command.reachesWholeTenant,
             )
         }
+        // Before the id, which a generator may fail to draw: that leaves the refusal unknown, and a conflict is known.
         located.held?.let { SourceCommits.check(command, it) }
-        return when (located) {
-            is CreationIds.Located.Voided -> knownRefusal(command, ref, body, function)
-            is CreationIds.Located.At -> {
-                val target = ref.type.ref(ref.tenantId, located.id)
-                RefusalProof.Routed(command.asRefused(target, body, assigned = true))
-            }
-        }
+        val id = findOrUnknown { creations.idOf(located) } ?: return knownRefusal(command, ref, body, function)
+        return RefusalProof.Routed(command.asRefused(ref.type.ref(ref.tenantId, id), body, assigned = true))
     }
 
     /** Proves [refusal] for a service's own call and returns its [Admission.Admitted] for the gateway. */

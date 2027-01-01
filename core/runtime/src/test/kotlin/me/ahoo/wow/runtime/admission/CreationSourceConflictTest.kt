@@ -20,6 +20,7 @@ import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.aggregate.Creation
+import me.ahoo.wow.api.aggregate.Scope
 import me.ahoo.wow.api.decide.Causation
 import me.ahoo.wow.api.decide.Command
 import me.ahoo.wow.api.decide.Decision
@@ -29,6 +30,7 @@ import me.ahoo.wow.api.result.Violation
 import me.ahoo.wow.api.schedule.ScheduleRule
 import me.ahoo.wow.kernel.CommandOutcome
 import me.ahoo.wow.kernel.Kernel
+import me.ahoo.wow.kernel.RetryCheckUnknownException
 import me.ahoo.wow.kernel.SourceCommitConflictException
 import me.ahoo.wow.kernel.aggregate
 import me.ahoo.wow.kernel.memory.InMemoryEventLog
@@ -43,6 +45,7 @@ import me.ahoo.wow.spi.log.AggregateTail
 import me.ahoo.wow.spi.log.AppendOutcome
 import me.ahoo.wow.spi.log.EventLog
 import me.ahoo.wow.spi.log.EventStreamRecord
+import me.ahoo.wow.spi.log.Partitioner
 import me.ahoo.wow.spi.log.RequestLookup
 import me.ahoo.wow.spi.timer.Timer
 import me.ahoo.wow.spi.wait.Origin
@@ -50,6 +53,7 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import java.io.IOException
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * A creation that names its source commit and no aggregate: admission looks up what holds its request before it goes
@@ -95,24 +99,31 @@ class CreationSourceConflictTest {
         override suspend fun append(stream: EventStreamRecord, transport: ByteArray?): AppendOutcome = gone("append")
     }
 
-    private fun command(ref: AggregateRef, request: String, source: String?) = Command(
+    private fun command(ref: AggregateRef, request: String, source: String?, scope: Scope = Scope.NONE) = Command(
         id = "c-$request",
         requestId = request,
         ref = ref,
         body = Reserve(1),
+        scope = scope,
         causation = Causation("root-1", "sales.order/$TENANT/o-1@1"),
         sourceAppendId = source,
     )
 
-    private fun creation(request: String, source: String?) = command(item.unassigned(TENANT), request, source)
+    private fun creation(request: String, source: String?, scope: Scope = Scope.NONE) =
+        command(item.unassigned(TENANT), request, source, scope)
 
-    /** Makes the log hold [request] from [stored]: by a commit on [HELD], or [voided]. */
-    private suspend fun hold(request: String, stored: String?, voided: Boolean = false) {
+    /** Makes the log hold [request] from [stored]: by a commit on [HELD] in [scope], or [voided]. */
+    private suspend fun hold(
+        request: String,
+        stored: String?,
+        voided: Boolean = false,
+        scope: Scope = Scope.NONE,
+    ) {
         if (voided) {
             memory.voidRequest(item.ref(TENANT, HELD), request, stored)
         } else {
             val target = item.ref(TENANT, "$HELD-${request.hashCode()}")
-            Kernel(memory).execute(model, command(target, request, stored))
+            Kernel(memory).execute(model, command(target, request, stored, scope))
                 .assert().isInstanceOf(CommandOutcome.Committed::class.java)
         }
     }
@@ -200,6 +211,52 @@ class CreationSourceConflictTest {
                         }
                     }
                 }
+            }
+        }
+
+    /** An id of an aggregate that is not in the partition of [ref]. */
+    private fun idOutsideThePartitionOf(ref: AggregateRef): String {
+        fun partitionOf(other: AggregateRef) = Partitioner.partitionOf(other, memory.partitions)
+        return generateSequence(0) { it + 1 }.map { "i-elsewhere-$it" }
+            .first { partitionOf(item.ref(TENANT, it)) != partitionOf(ref) }
+    }
+
+    /**
+     * A request a stream of another scope holds is given an id of its own in that stream's partition, which a generator
+     * may never give. That failure is the generator's, and leaves a refusal unknown; a conflict is known before it.
+     */
+    @Test
+    fun `a request held in another scope conflicts before an id beside it is drawn, assigned or refused`(): Unit =
+        runBlocking {
+            val refusal = ErrorInfo(FrameworkCodes.COMMAND_INVALID, "It is invalid.")
+            for (stored in listOf(STORED, null)) {
+                val request = "r-beside-$stored"
+                hold(request, stored, scope = Scope("alice"))
+                val elsewhere = idOutsideThePartitionOf(committedOn(request))
+                val drawn = AtomicInteger()
+                val drawing = AggregateIdGenerator {
+                    drawn.incrementAndGet()
+                    elsewhere
+                }
+                val reads = AdmissionReads(memory)
+                val creations = CreationIds(IdGenerators(aggregates = drawing), CommittedRequests.of(reads))
+                val proofs = RefusalProofs(creations)
+                fun bobs(source: String?) = creation(request, source, Scope("bob"))
+                suspend fun prove(source: String?): RefusalProof =
+                    proofs.prove(model, "$item.Reserve", bobs(source), refusal, Creation.ALLOWED)
+
+                assertThrows<SourceCommitConflictException> { creations.assign(model, bobs(SENT)) }
+                    .assertNames(request, stored, "assigned $request")
+                assertThrows<SourceCommitConflictException> { prove(SENT) }
+                    .assertNames(request, stored, "refused $request")
+                drawn.get().assert().describedAs(request).isEqualTo(0)
+                reads.lookups.assert().describedAs(request).containsExactly(request, request)
+
+                // Of the same source, or of none, there is no conflict to tell: the id is drawn, and none is given.
+                assertThrows<IllegalStateException> { creations.assign(model, bobs(stored)) }
+                    .message.assert().describedAs(request).contains("gave no id in partition")
+                assertThrows<RetryCheckUnknownException> { prove(stored) }
+                drawn.get().assert().describedAs(request).isGreaterThan(0)
             }
         }
 

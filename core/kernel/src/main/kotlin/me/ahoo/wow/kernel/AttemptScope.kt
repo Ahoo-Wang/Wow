@@ -167,7 +167,7 @@ internal class AttemptScope(
 
     override fun schedule(key: String, rule: ScheduleRule, command: Any, target: AggregateRef) {
         synchronized(lock) { requireDeciding("schedule a command") }
-        if (key.isBlank()) throw Misuse.Argument("A schedule needs a key.")
+        keyProblemOf(key)?.let { throw Misuse.Argument(it) }
         ScheduleSlots.problemOf(key, rule)?.let { throw Misuse.Argument("$it ${ScheduleSlots.FROM_INPUT}") }
         val (type, body) = encode(target, command)
         synchronized(lock) {
@@ -177,6 +177,18 @@ internal class AttemptScope(
                 put(key, ScheduleSet(key, rule, target, type, body))
             }
         }
+    }
+
+    /**
+     * Why no schedule is set under [key]; null when one may be. An unpaired surrogate is refused here, not once the
+     * commit is made: no timer is made of it ([me.ahoo.wow.spi.timer.Timer.key]), so its schedule would never fire.
+     */
+    private fun keyProblemOf(key: String): String? = when {
+        key.isBlank() -> "A schedule needs a key."
+        AggregateIds.hasLoneSurrogate(key) ->
+            "A schedule's key holds an unpaired UTF-16 surrogate, which is not valid UTF-8."
+
+        else -> null
     }
 
     override fun cancelSchedule(key: String) {

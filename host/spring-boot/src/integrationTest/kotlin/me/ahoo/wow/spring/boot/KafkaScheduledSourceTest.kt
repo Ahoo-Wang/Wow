@@ -20,8 +20,10 @@ import kotlinx.coroutines.withTimeout
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.decide.Command
+import me.ahoo.wow.api.ledger.Recoverable
 import me.ahoo.wow.api.result.CommandResult
 import me.ahoo.wow.api.result.WaitPlan
+import me.ahoo.wow.api.schedule.ScheduleRule
 import me.ahoo.wow.kafka.KafkaOptions
 import me.ahoo.wow.kafka.KafkaPartitionedSource
 import me.ahoo.wow.kafka.KafkaTopicAdmin
@@ -42,9 +44,12 @@ import me.ahoo.wow.runtime.command.CommandIntake
 import me.ahoo.wow.runtime.command.CommandMessages
 import me.ahoo.wow.runtime.contract.ContractDirectory
 import me.ahoo.wow.runtime.node.BackendFactory
+import me.ahoo.wow.runtime.node.CommandOutcomeStatus
 import me.ahoo.wow.runtime.node.ContextBackends
+import me.ahoo.wow.runtime.node.FireTimerRequest
 import me.ahoo.wow.runtime.node.ServiceNode
 import me.ahoo.wow.runtime.node.SourceTopics
+import me.ahoo.wow.runtime.node.TriggerStatus
 import me.ahoo.wow.runtime.node.fastNodeOptions
 import me.ahoo.wow.runtime.timer.TimerOptions
 import me.ahoo.wow.spi.Ddl
@@ -64,6 +69,7 @@ import org.junit.jupiter.api.BeforeAll
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.TestInstance
 import java.util.concurrent.CopyOnWriteArrayList
+import kotlin.time.Duration.Companion.hours
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 
@@ -238,6 +244,42 @@ class KafkaScheduledSourceTest {
             }
         }
 
+    /** Nothing at the firing node waits for another service's answer: the operator is told it is sent, not that it ran. */
+    @Test
+    fun `a manual fire of a timer to another service is executed once sent, and its conflict parks at the intake`(): Unit =
+        runBlocking {
+            val plan = domain.plan.ref(SeatPlanDomain.TENANT, "plan-by-hand")
+            val held = seat("held-by-hand")
+            val later = System.currentTimeMillis() + 1.hours.inWholeMilliseconds
+            // Not due for an hour, so the operator's fire alone sends it.
+            val timer = domain.timer(plan, SeatPlanDomain.keyOf(held.id), held, SENT)
+                .copyWith(rule = ScheduleRule.At(later), dueAt = later, slotDueAt = later)
+            book(held, timer.requestId, STORED)
+            val planning = planner.context(PLANNING).backends
+            val timers = checkNotNull(planning.timers)
+            timers.put(timer).assert().isTrue()
+
+            val answer = planner.schedules.fireTimer(FireTimerRequest(plan, timer.key))
+
+            answer.status.assert().describedAs("$answer").isEqualTo(TriggerStatus.EXECUTED)
+            answer.timerStatus.assert().isEqualTo(TimerStatus.FIRED)
+            answer.commands.single().run { commandId to status }.assert()
+                .isEqualTo(timer.requestId to CommandOutcomeStatus.SENT)
+            checkNotNull(timers.find(plan, timer.key)).run { status to outcome }.assert()
+                .isEqualTo(TimerStatus.FIRED to TimerOutcomes.SENT)
+
+            eventually { parked(held) != null }
+            checkNotNull(parked(held)).run {
+                recoverable.assert().isEqualTo(Recoverable.UNRECOVERABLE)
+                retries.assert().isEqualTo(0)
+                reason.assert().contains("'$SENT'", "'$STORED'")
+            }
+            // It parks where it is found, and nothing ran: the seat is as its first booking left it.
+            planning.ledger.parked(SubscriptionId(PLANNING, TimerOptions.PARKED_SUBSCRIPTION), held).assert().isNull()
+            streams(held).single().sourceAppendId.assert().isEqualTo(STORED)
+            decided.count { it == held.id }.assert().isEqualTo(1)
+        }
+
     @Test
     fun `a record that says a caller sent it keeps none of the source it names, and never parks for it`(): Unit =
         runBlocking {
@@ -276,6 +318,7 @@ class KafkaScheduledSourceTest {
         const val PLANNING_SERVICE = "planning-service"
         const val SEATING_SERVICE = "seating-service"
         const val COMMANDS = PREFIX + "wow.$SEATING.commands"
+        const val SENT = "019a00d8-cc18-7c5e-9b3a-4f1d2e6a8c07"
         const val STORED = "019a00d8-ce80-7c5e-9b3a-4f1d2e6a8c07"
         const val FORGED = "019a00d8-d0e8-7c5e-9b3a-4f1d2e6a8c07"
     }
