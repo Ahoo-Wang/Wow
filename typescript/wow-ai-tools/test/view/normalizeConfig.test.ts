@@ -19,6 +19,7 @@ import {
 } from '@ahoo-wang/wow-client/dsl';
 import type { FieldDefinition } from '@ahoo-wang/wow-view-engine';
 import {
+  coerceDateBound,
   coerceDateTimeValue,
   validationIssueHint,
 } from '../../src/view/normalizeDateValue.js';
@@ -694,5 +695,92 @@ describe('normalizeConfig helpers (coerceDateTimeValue, normalizeFilterInput, va
       normalizeQueryCondition({ op: 'unsupported-op', field: 'x' }, FIELDS),
     ).toBeNull();
     expect(normalizeQueryCondition({ invalid: true }, FIELDS)).toBeNull();
+  });
+
+  it('refuses ambiguous short numeric date text while keeping numeric epochs, second-precision fields, and ISO timestamps working', () => {
+    const createdAtField = FIELDS.find(f => f.name === 'createdAt')!;
+    const epochSecField = FIELDS.find(f => f.name === 'epochSec')!;
+
+    for (const shortText of [
+      '2026',
+      '202609',
+      '20260918',
+      '0',
+      '-2026',
+      '12345',
+    ]) {
+      expect(coerceDateBound(shortText, createdAtField), shortText).toBeNull();
+      expect(coerceDateBound(shortText, epochSecField), shortText).toBeNull();
+      expect(
+        coerceDateTimeValue(shortText, FilterOperator.GTE, createdAtField),
+        shortText,
+      ).toBe(shortText);
+    }
+
+    // Also refuse ambiguous 10-digit second-like text on a millisecond field, while keeping 10-digit text on second-precision fields.
+    expect(coerceDateBound('1789603200', createdAtField)).toBeNull();
+    expect(coerceDateBound('1789603200', epochSecField)).toBe(
+      '2026-09-17T00:00:00.000Z',
+    );
+    expect(coerceDateBound('1789603200000', createdAtField)).toBe(
+      '2026-09-17T00:00:00.000Z',
+    );
+
+    // Valid numeric epochs and ISO timestamps continue working.
+    expect(coerceDateBound(0, createdAtField)).toBe('1970-01-01T00:00:00.000Z');
+    expect(coerceDateBound(1789603200000, createdAtField)).toBe(
+      '2026-09-17T00:00:00.000Z',
+    );
+    expect(coerceDateBound(1789603200, epochSecField)).toBe(
+      '2026-09-17T00:00:00.000Z',
+    );
+    expect(coerceDateBound('2026-09-17', createdAtField)).toBe('2026-09-17');
+    expect(coerceDateBound('2026-09-17T00:00:00Z', createdAtField)).toBe(
+      '2026-09-17T00:00:00Z',
+    );
+
+    // Strict order expression on ambiguous short numeric text is refused rather than silently coerced.
+    expect(
+      normalizeQueryCondition(
+        { op: FilterOperator.GT, field: 'createdAt', value: '2026' },
+        FIELDS,
+      ),
+    ).toBeNull();
+    expect(
+      normalizeQueryCondition(
+        { op: FilterOperator.GTE, field: 'createdAt', value: '2026' },
+        FIELDS,
+      ),
+    ).toEqual([
+      { field: 'createdAt', operator: FilterOperator.GTE, value: '2026' },
+    ]);
+    expect(
+      normalizeQueryCondition(
+        { op: FilterOperator.EQ, field: 'createdAt', value: '2026' },
+        FIELDS,
+      ),
+    ).toEqual([
+      { field: 'createdAt', operator: FilterOperator.EQ, value: '2026' },
+    ]);
+    expect(
+      normalizeFilterInput(
+        {
+          op: FilterOperator.BETWEEN,
+          field: 'createdAt',
+          lowerBound: '2026',
+          upperBound: '2027',
+        },
+        FIELDS,
+      ),
+    ).toEqual({
+      op: FilterOperator.AND,
+      children: [
+        {
+          field: 'createdAt',
+          operator: FilterOperator.BETWEEN,
+          value: ['2026', '2027'],
+        },
+      ],
+    });
   });
 });

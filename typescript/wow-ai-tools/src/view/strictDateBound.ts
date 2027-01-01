@@ -57,7 +57,7 @@ export function strictDateBound(
   const at =
     typeof value === 'number' && Number.isFinite(value)
       ? value
-      : typeof value === 'string'
+      : typeof value === 'string' && !/^-?\d+$/.test(value.trim())
         ? Date.parse(value)
         : Number.NaN;
   return Number.isNaN(at) ? undefined : value;

@@ -38,9 +38,10 @@ import {
   type DataViewConfig,
   type DataViewDefinition,
   type RecordData,
+  type RecordViewRuntime,
   type ViewSource,
 } from '@ahoo-wang/wow-view-engine';
-import { expect, describe, it } from 'vitest';
+import { expect, describe, it, vi } from 'vitest';
 import type { ToolJsonObject } from '../../src/core/contract.js';
 import { GROUPS_HIDDEN } from '../../src/core/groupsHidden.js';
 import {
@@ -314,6 +315,43 @@ describe('a record panel', () => {
       paged: () => Promise.resolve({ list: [{ id: 'o1' }], ...facts }) as never,
     });
     expect(summary).toMatchObject({ kind: 'record', total, exact });
+  });
+
+  it('treats unknown exactness (exact omitted with no counted pages) as exact: false in panel summary', async () => {
+    const { engine, runtime } = await boardOf(definition(recordConfig()), {}, [
+      { instanceId: 'system:orders:asked0', bindings: [] },
+    ]);
+    const child = runtime.panelRuntime('p0') as RecordViewRuntime;
+    const baseSnap = child.getSnapshot();
+    const recordData = baseSnap.result!.data;
+    if (recordData.kind !== 'record') throw new Error('expected record data');
+    vi.spyOn(child, 'getSnapshot').mockReturnValue({
+      ...baseSnap,
+      result: {
+        ...baseSnap.result!,
+        data: {
+          ...recordData,
+          view: {
+            ...recordData.view,
+            paging: {
+              mode: 'paged',
+              index: 1,
+              size: 30,
+              total: 42,
+              hasNext: true,
+            },
+          },
+        },
+      },
+    });
+
+    const out = await inspected(engine, runtime);
+    const panel = (out.panels as readonly ToolJsonObject[])[0]!;
+    expect(panel.dataSummary).toMatchObject({
+      kind: 'record',
+      total: 42,
+      exact: false,
+    });
   });
 
   it.each<[string, Partial<ViewSource>, number]>([

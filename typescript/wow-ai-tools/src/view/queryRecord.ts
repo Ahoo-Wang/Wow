@@ -546,11 +546,15 @@ export async function handleRecordQuery(
 
   const finalState = runtime.getSnapshot();
   // A kanban over a sensitive lane field counts none of its rows and reveals no paging.
-  const closed = isClosedKanban(runtime);
-  const rowCount =
-    finalState.result?.data.kind === 'record' && !closed
+  const closed = isClosedKanban(runtime, finalState);
+  const failed = finalState.query.status === 'error';
+  const rowCount = failed
+    ? null
+    : finalState.result?.data.kind === 'record' && !closed
       ? finalState.result.data.view.rows.length
-      : 0;
+      : closed
+        ? 0
+        : null;
   return toToolJsonObject({
     ok: true,
     targetId: binding.targetId,
@@ -563,7 +567,7 @@ export async function handleRecordQuery(
       ? { queryError: finalState.query.error.code }
       : {}),
     rowCount,
-    paging: recordPagingOf(runtime),
+    paging: failed ? null : recordPagingOf(runtime, finalState),
     selectionCount: finalState.selection.length,
     ...(detailResult ? { detail: detailResult } : {}),
     ...withheldChanges(snap.draft, finalState.draft, withholds, {

@@ -463,6 +463,7 @@ export function buildAnalysisInspect({
           asked,
           projected.withholdsAlias,
           answer,
+          resultView.columns,
         )
       : undefined;
 

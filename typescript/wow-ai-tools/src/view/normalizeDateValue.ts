@@ -422,6 +422,10 @@ const PLURAL_RELATIVE_UNIT: Readonly<Record<string, string>> = {
 };
 
 const EPOCH_DIGITS = /^-?\d+$/;
+const MIN_EPOCH_TEXT_DIGITS = {
+  seconds: 9,
+  milliseconds: 12,
+} as const;
 
 /** Returns true when `field` is a calendar date or instant datetime field. */
 export function isDateField(field: FieldDefinition): boolean {
@@ -441,12 +445,18 @@ export function coerceDateBound(
   if (typeof raw === 'string') {
     const trimmed = raw.trim();
     if (trimmed === '') return null;
-    const instant = readInstant(trimmed, unit);
-    if (instant === undefined) return null;
     if (EPOCH_DIGITS.test(trimmed)) {
-      return new Date(instant.ms).toISOString();
+      const digits = trimmed.startsWith('-') ? trimmed.slice(1) : trimmed;
+      const minDigits =
+        unit === 'seconds'
+          ? MIN_EPOCH_TEXT_DIGITS.seconds
+          : MIN_EPOCH_TEXT_DIGITS.milliseconds;
+      if (digits.length < minDigits) return null;
+      const instant = readInstant(trimmed, unit);
+      return instant !== undefined ? new Date(instant.ms).toISOString() : null;
     }
-    return trimmed;
+    const instant = readInstant(trimmed, unit);
+    return instant !== undefined ? trimmed : null;
   }
   return null;
 }

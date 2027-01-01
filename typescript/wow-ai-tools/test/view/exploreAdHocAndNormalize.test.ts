@@ -1318,7 +1318,7 @@ describe('#9659: partial config defaults, date normalization in open_ad_hoc & vi
     )) as ToolJsonObject;
     expect(leftFailed.ok).toBe(true);
     expect(leftFailed.queryStatus).toBe('error');
-    expect(leftFailed.rowCount).toBe(0);
+    expect(leftFailed.rowCount).toBeNull();
     expect(leftFailed.paging).toBeNull();
 
     engine.dispose();

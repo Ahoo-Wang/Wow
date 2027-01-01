@@ -40,7 +40,11 @@ import {
   analysisRowShown,
   namedAnalysisColumns,
 } from './inspectAnalysis.js';
-import { isClosedKanban, LANES_WITHHELD } from './inspectRecord.js';
+import {
+  isClosedKanban,
+  isExactPagedTotal,
+  LANES_WITHHELD,
+} from './inspectRecord.js';
 import {
   chartInsightsShown,
   chartShowsSensitive,
@@ -195,12 +199,17 @@ function summarizeLoadedPanel(
     }
 
     if (chart && TOLD_BY_CHART.has(chart.type)) {
+      const shown = chartInsightsShown(
+        chart,
+        config,
+        withholdsAlias,
+        answer,
+        view.columns,
+      );
       return toToolJsonObject({
         kind: 'analysis',
         chartType: chart.type,
-        ...insightsOfPanel(
-          chartInsightsShown(chart, config, withholdsAlias, answer),
-        ),
+        ...insightsOfPanel(shown),
         ...marks,
       });
     }
@@ -248,8 +257,7 @@ function summarizeLoadedPanel(
   return toToolJsonObject({
     kind: 'record',
     total,
-    // The engine leaves `exact` out of a total that is: it writes `false` alone.
-    exact: total !== null && paging?.exact !== false,
+    exact: total !== null && isExactPagedTotal(paging),
     pageRowCount: sensitiveLane ? 0 : view.rows.length,
     ...(summaries ? { summaries } : {}),
     ...(sensitiveLane

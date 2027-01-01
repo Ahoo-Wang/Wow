@@ -65,19 +65,35 @@ function closes(error: unknown, kind: SentWrite['kind']): boolean {
     : isAnswer(error) && SPENT_CODES.has(error.code);
 }
 
+/** Whether `error` is a local cancellation rather than an answer from the service. */
+function isLocalAbort(error: unknown, signal: AbortSignal): boolean {
+  if (!signal.aborted) return false;
+  if (error === signal.reason || !isAnswer(error)) return true;
+  return (
+    isWowProblemError(error) &&
+    error.code === FrameworkErrorCodes.COMMAND_UNKNOWN &&
+    error.result === undefined
+  );
+}
+
 /** What a write that left, and whose `error` decides nothing, tells the caller. */
 function unknownOutcome(
   error: unknown,
   requestId: string,
   signal: AbortSignal,
 ): WowToolErrorOutput {
+  if (isLocalAbort(error, signal)) {
+    return toolError(
+      'outcome_unknown',
+      'The call was stopped after it was sent and before it was answered: whether it was applied is unknown.',
+      { requestId, retry: 'same-request' },
+    );
+  }
   const read = formatClientError(error);
   const answered = isAnswer(error);
   const why = answered
     ? `The call was answered "${read.message}", which does not say what came of it`
-    : signal.aborted
-      ? 'The call was stopped after it was sent and before it was answered'
-      : `The call was sent and no answer to it could be read (${read.message})`;
+    : `The call was sent and no answer to it could be read (${read.message})`;
   return toolError(
     'outcome_unknown',
     isWowProblemError(error) && error.serviceCode !== undefined
@@ -218,8 +234,8 @@ export class SentWrites {
     sent.sending = true;
     try {
       const { output, decided } = await write.call(requestId);
-      const kept = maybeApplied && !decided;
-      this.settle(sent, kept);
+      if (!decided) sent.maybeApplied = true;
+      this.settle(sent, !decided);
       if (!maybeApplied) return output;
       const like = this.open.filter(each => each.identity === identity).length;
       return sentAgain(output, requestId, decided ? like : undefined);

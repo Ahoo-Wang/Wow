@@ -159,9 +159,11 @@ export function isSensitiveKanban(
  */
 function closingQuestion(
   runtime: RecordViewRuntime,
+  snapshot: ReturnType<
+    RecordViewRuntime['getSnapshot']
+  > = runtime.getSnapshot(),
 ): RecordViewConfig | undefined {
   const withholds = withheldOrUnnamed(runtime.definition);
-  const snapshot = runtime.getSnapshot();
   const candidates = snapshot.applied
     ? questionsOf(snapshot)
     : [snapshot.result?.config, snapshot.draft];
@@ -173,9 +175,13 @@ const LEFT_KANBAN_HINT =
   'A view that has left the kanban already shows its records until its next query answers: call view_query(refresh: true) and try again.';
 
 /** Whether a record view asks for, or still shows, a kanban over a withheld lane field. */
-export function isClosedKanban(runtime: RecordViewRuntime): boolean {
-  if (closingQuestion(runtime) !== undefined) return true;
-  const snapshot = runtime.getSnapshot();
+export function isClosedKanban(
+  runtime: RecordViewRuntime,
+  snapshot: ReturnType<
+    RecordViewRuntime['getSnapshot']
+  > = runtime.getSnapshot(),
+): boolean {
+  if (closingQuestion(runtime, snapshot) !== undefined) return true;
   if (snapshot.applied || snapshot.result?.config) return false;
   // Fail closed when a partial snapshot carries kanban lanes without the
   // config they answer: a draft is the next question, so it cannot vouch for
@@ -293,6 +299,16 @@ function summariesOf(
   return out;
 }
 
+/** Whether a paged result's reported total is exact (unknown exactness is never exact). */
+export function isExactPagedTotal(
+  paging: { readonly exact?: boolean; readonly pages?: number } | undefined,
+): boolean {
+  return (
+    paging?.exact === true ||
+    (paging?.exact === undefined && paging?.pages !== undefined)
+  );
+}
+
 /**
  * Paging summary of a record view's current result, matching `view_inspect`.
  * Returns `null` when no result is loaded or when the view is a closed kanban
@@ -300,9 +316,9 @@ function summariesOf(
  */
 export function recordPagingOf(
   runtime: RecordViewRuntime,
+  snap: ReturnType<RecordViewRuntime['getSnapshot']> = runtime.getSnapshot(),
 ): RecordInspectPaging | null {
-  if (isClosedKanban(runtime)) return null;
-  const snap = runtime.getSnapshot();
+  if (isClosedKanban(runtime, snap)) return null;
   const view =
     snap.result?.data.kind === 'record' ? snap.result.data.view : null;
   if (!view) return null;
@@ -313,8 +329,7 @@ export function recordPagingOf(
       index: view.paging.index,
       size: view.paging.size,
       total,
-      // The engine leaves `exact` out of a total that is: it writes `false` alone.
-      exact: total !== null && view.paging.exact !== false,
+      exact: total !== null && isExactPagedTotal(view.paging),
       pages: view.paging.pages ?? null,
       hasNext: view.paging.hasNext,
       reachable: view.paging.reachable ?? null,
@@ -365,11 +380,11 @@ export function buildRecordInspect(options: {
   const projected = projectRecordView(runtime, { withheldScope });
   const appliedFilterSummary = [...projected.appliedFilterSummary];
   const lockedScopeFilterSummary = [...projected.lockedScopeFilterSummary];
-  const paging = recordPagingOf(runtime);
+  const paging = recordPagingOf(runtime, snap);
 
   const summaries = summariesOf(resultRecord, projected.withholdsPath);
 
-  const closed = closingQuestion(runtime);
+  const closed = closingQuestion(runtime, snap);
   const kanban = !view?.lanes
     ? undefined
     : closed
