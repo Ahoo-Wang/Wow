@@ -96,7 +96,8 @@ class DatasetCatalogLkgTest {
             writer.sync().assert().isEqualTo(1)
 
             val savedFile = Files.list(tempDir).use { it.toList() }.single()
-            savedFile.fileName.toString().assert().matches("""catalog-lkg\.json\.[0-9a-f]{16}""")
+            savedFile.fileName.toString().assert().isEqualTo("catalog-lkg.json.b25000bb541a5ac3")
+            DatasetCatalogLkgStore(savedFile).load()!!.schemaVersion.assert().isEqualTo(LkgSnapshot.SCHEMA_VERSION)
 
             val mismatched = listOf(
                 "channel" to options.copy(channel = "stable"),

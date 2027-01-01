@@ -18,20 +18,26 @@ package me.ahoo.wow.analytics.catalog.server
 import kotlinx.coroutines.flow.toList
 import me.ahoo.wow.analytics.catalog.domain.dataset.DatasetState
 import me.ahoo.wow.api.annotation.WowSpi
+import me.ahoo.wow.api.query.dsl.QueryableDsl
+import me.ahoo.wow.api.query.dsl.cursorQuery
 import me.ahoo.wow.api.query.dsl.listQuery
+import me.ahoo.wow.api.query.dsl.singleQuery
 import me.ahoo.wow.api.read.NodeQueryApi
 import me.ahoo.wow.api.read.ReadFreshness
 import me.ahoo.wow.api.read.Snapshot
+import me.ahoo.wow.api.read.dynamic
 import me.ahoo.wow.api.read.snapshots
 import me.ahoo.wow.spi.StorageUnavailableException
+import tools.jackson.databind.node.ObjectNode
 
 /**
- * One read of the datasets' snapshots, their [rows] by the time of their last change: what the publication feed and the
- * node's own watcher both follow. A dataset [rows] leave out is gone only when they are [complete].
+ * One read of the datasets' snapshots: what the publication feed (paged by immutable key) and the node's own watcher
+ * (by the time of their last change) both follow. A dataset [rows] leave out is gone only when they are [complete].
  */
 internal class DatasetSnapshots private constructor(
     val rows: List<Snapshot<DatasetState>>,
     private val freshness: ReadFreshness,
+    val next: String? = null,
 ) {
     /**
      * Whether nothing is known to be missing. Snapshots that are rebuilding or behind may leave out a dataset that is
@@ -49,6 +55,8 @@ internal class DatasetSnapshots private constructor(
     }
 
     companion object {
+        private const val LAST_EVENT_TIME = "lastEventTime"
+
         /**
          * Reads the datasets changed since [since], or every one when it is null, as trusted code: a job that reads the
          * whole model, not a request, so without the in-process budget's list bound. It starts
@@ -59,13 +67,54 @@ internal class DatasetSnapshots private constructor(
             var freshness = ReadFreshness.UNKNOWN
             val rows = queries.trusted().unbounded().observing { freshness = it }.snapshots<DatasetState>().list(
                 listQuery {
-                    since?.let { newest ->
-                        filter { "lastEventTime" gte newest - DatasetPublicationWatcher.CLOCK_MARGIN.toMillis() }
-                    }
-                    sort { "lastEventTime".asc() }
+                    changedSince(since)
+                    sort { LAST_EVENT_TIME.asc() }
                 },
             ).toList()
             return DatasetSnapshots(rows, freshness)
+        }
+
+        /**
+         * Reads one keyset page of at most [pageSize] datasets changed since [since] (or all when [since] is null),
+         * ordered by the snapshots' immutable key (tenant, aggregate id) so concurrent writes never skip an existing
+         * dataset.
+         */
+        suspend fun page(
+            queries: NodeQueryApi,
+            since: Long?,
+            pageSize: Int,
+            after: String?,
+        ): DatasetSnapshots {
+            var freshness = ReadFreshness.UNKNOWN
+            val page = queries.trusted().unbounded().observing { freshness = it }.snapshots<DatasetState>().cursor(
+                cursorQuery {
+                    changedSince(since)
+                    size(pageSize)
+                    cursor(after)
+                },
+            )
+            return DatasetSnapshots(page.list, freshness, page.nextCursor)
+        }
+
+        /** The time of the newest dataset snapshot change, or `0` when there are no dataset snapshots. */
+        suspend fun newest(queries: NodeQueryApi): Long = queries.trusted().unbounded()
+            .snapshots<DatasetState>()
+            .dynamic<ObjectNode>()
+            .single(
+                singleQuery {
+                    projection { include(LAST_EVENT_TIME) }
+                    sort { LAST_EVENT_TIME.desc() }
+                },
+            )
+            ?.get(LAST_EVENT_TIME)
+            ?.takeUnless { it.isNull }
+            ?.asLong()
+            ?: 0L
+
+        private fun QueryableDsl<*>.changedSince(since: Long?) {
+            since?.let { newest ->
+                filter { LAST_EVENT_TIME gte newest - DatasetPublicationWatcher.CLOCK_MARGIN.toMillis() }
+            }
         }
     }
 }

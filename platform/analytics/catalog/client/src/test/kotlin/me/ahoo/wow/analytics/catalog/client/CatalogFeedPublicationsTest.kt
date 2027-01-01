@@ -98,7 +98,7 @@ class CatalogFeedPublicationsTest {
             subscriber.refused.keys.assert().containsExactly(orders)
 
             // A feed whose list of datasets is none fails the sync, and every dataset stays as it was.
-            responseBody.set("""{"channel":"stable","cursor":1002,"incremental":false,"datasets":{}}""")
+            responseBody.set("""{"channel":"stable","cursor":1002,"incremental":false,"datasets":{},"next":null}""")
             runCatching { subscriber.sync() }.isFailure.assert().isTrue()
             datasets[lines].assert().isNotNull()
 
@@ -118,7 +118,9 @@ class CatalogFeedPublicationsTest {
     fun `the feed is read publication by publication, its own fields as a whole`() {
         fun read(json: String) = CatalogFeedReading.read(json.toByteArray())
         assertThrows<IllegalStateException> { read("[]") }
-        read("""{"channel":"stable","cursor":7,"incremental":false,"datasets":[]}""").let { (feed, unread) ->
+        read(
+            """{"channel":"stable","cursor":7,"incremental":false,"datasets":[],"next":null}""",
+        ).let { (feed, unread) ->
             feed.cursor.assert().isEqualTo(7L)
             feed.datasets.assert().isEmpty()
             unread.assert().isEmpty()
@@ -329,5 +331,56 @@ class CatalogFeedPublicationsTest {
             "blank",
         )
         read.unread.all { it.reason == "unsupported publication status" }.assert().isTrue()
+    }
+
+    @Test
+    fun `combining multiple feed pages lets later pages supersede earlier publications, retirements, and unread entries`() {
+        val a = DatasetName.of("shop", "a")
+        val b = DatasetName.of("shop", "b")
+        val c = DatasetName.of("shop", "c")
+        val d = DatasetName.of("shop", "d")
+        val e = DatasetName.of("shop", "e")
+        val page1 = CatalogFeedReading.Read(
+            feed = PublicationFeed(
+                channel = "stable",
+                cursor = 200L,
+                incremental = true,
+                datasets = listOf(
+                    shopPublication("a", version = 1),
+                    shopPublication("b", version = 1, status = STATUS_RETIRED),
+                    shopPublication("d", version = 1),
+                    shopPublication("e", version = 1),
+                ),
+                next = "p2",
+            ),
+            unread = listOf(UnreadPublication(c, "bad v1")),
+            unnamed = 1,
+        )
+        val page2 = CatalogFeedReading.Read(
+            feed = PublicationFeed(
+                channel = "stable",
+                cursor = 150L,
+                incremental = true,
+                datasets = listOf(
+                    shopPublication("a", version = 2, status = STATUS_RETIRED),
+                    shopPublication("b", version = 2),
+                    shopPublication("c", version = 2),
+                ),
+                next = null,
+            ),
+            unread = listOf(UnreadPublication(d, "bad v2")),
+            unnamed = 2,
+        )
+        val combined = CatalogFeedReading.whole(listOf(page1, page2))
+        combined.feed.cursor.assert().isEqualTo(150L)
+        combined.feed.next.assert().isNull()
+        combined.unnamed.assert().isEqualTo(3)
+        combined.feed.datasets.map { Triple(it.datasetName, it.catalogVersion, it.status) }.assert().containsExactly(
+            Triple(e, 1, STATUS_PUBLISHED),
+            Triple(a, 2, STATUS_RETIRED),
+            Triple(b, 2, STATUS_PUBLISHED),
+            Triple(c, 2, STATUS_PUBLISHED),
+        )
+        combined.unread.assert().containsExactly(UnreadPublication(d, "bad v2"))
     }
 }

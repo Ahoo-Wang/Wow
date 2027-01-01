@@ -19,6 +19,7 @@ import ch.qos.logback.classic.Level
 import ch.qos.logback.classic.Logger
 import ch.qos.logback.classic.spi.ILoggingEvent
 import ch.qos.logback.core.read.ListAppender
+import io.mockk.coEvery
 import io.mockk.every
 import io.mockk.mockk
 import kotlinx.coroutines.flow.asFlow
@@ -52,11 +53,14 @@ import me.ahoo.wow.api.aggregate.Scope
 import me.ahoo.wow.api.annotation.ExperimentalWowApi
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.api.annotation.WowSpi
+import me.ahoo.wow.api.query.CursorPage
+import me.ahoo.wow.api.query.CursorQuery
 import me.ahoo.wow.api.query.FilterOperator
 import me.ahoo.wow.api.query.GreaterThanFilter
 import me.ahoo.wow.api.query.GreaterThanOrEqualFilter
 import me.ahoo.wow.api.query.ListQuery
 import me.ahoo.wow.api.query.QueryField
+import me.ahoo.wow.api.query.SingleQuery
 import me.ahoo.wow.api.query.annotation.SensitivityLevel
 import me.ahoo.wow.api.read.DatasetName
 import me.ahoo.wow.api.read.NodeQueryApi
@@ -68,9 +72,11 @@ import me.ahoo.wow.query.dataset.QueryDatasetLineage
 import me.ahoo.wow.query.dataset.QueryDatasetListener
 import me.ahoo.wow.query.dataset.QueryDatasets
 import me.ahoo.wow.query.schema.QuerySchemaCatalog
+import me.ahoo.wow.spi.json.WowJson
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import org.slf4j.LoggerFactory
+import tools.jackson.databind.node.ObjectNode
 import java.time.Clock
 import java.time.Duration
 import java.time.Instant
@@ -209,13 +215,34 @@ class DatasetPublicationWatcherTest {
     fun `the feed should answer a change of an earlier time that became readable after the cursor moved past it`(): Unit =
         runBlocking {
             // Answers what the read asks for, as the store does.
-            every { api.trusted().unbounded().observing(any()).snapshots(DatasetState::class.java).list(any()) } answers {
+            every {
+                api.trusted().unbounded().observing(any()).snapshots(DatasetState::class.java).list(any())
+            } answers {
                 val since = when (val filter = firstArg<ListQuery>().filter) {
                     is GreaterThanOrEqualFilter -> filter.value as Long
                     is GreaterThanFilter -> filter.value as Long + 1
                     else -> Long.MIN_VALUE
                 }
                 rows.filter { it.lastEventTime >= since }.asFlow()
+            }
+            coEvery {
+                api.trusted().unbounded().observing(any()).snapshots(DatasetState::class.java).cursor(any())
+            } answers {
+                val since = when (val filter = firstArg<CursorQuery>().filter) {
+                    is GreaterThanOrEqualFilter -> filter.value as Long
+                    is GreaterThanFilter -> filter.value as Long + 1
+                    else -> Long.MIN_VALUE
+                }
+                CursorPage.of(rows.filter { it.lastEventTime >= since }, null)
+            }
+            coEvery {
+                api.trusted().unbounded().snapshots(DatasetState::class.java)
+                    .dynamic(ObjectNode::class.java)
+                    .single(any<SingleQuery>())
+            } answers {
+                rows.maxOfOrNull { it.lastEventTime }?.let { newest ->
+                    WowJson.mapper.createObjectNode().put("lastEventTime", newest)
+                }
             }
             val route = DatasetPublicationsRoute { api }
             suspend fun poll(since: Long) = route.publications(
@@ -225,6 +252,8 @@ class DatasetPublicationWatcherTest {
                 tags = null,
                 channel = null,
                 since = since,
+                limit = null,
+                after = null,
             )
             rows = listOf(row("items", 1, at = 103_000L))
             poll(since = 90_000L).cursor.assert().isEqualTo(103_000L)

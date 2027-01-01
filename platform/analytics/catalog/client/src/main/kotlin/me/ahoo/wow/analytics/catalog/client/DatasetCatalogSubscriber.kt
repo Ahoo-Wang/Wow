@@ -39,10 +39,13 @@ import java.time.Clock
 /**
  * A node's subscription to the analytics catalog's publication feed (`wow.query.dataset.catalog.*`):
  *
- * - Polls `GET /analytics-catalog/publications` with incremental `since` cursors, running a full reconciliation every
- *   `reconcileInterval`.
- * - Where the catalog refuses the full feed (its snapshots are rebuilding, say), polls what changed instead, so that
- *   withdrawals still arrive: nothing is removed for being absent, `degraded` stays set and the full feed stays due.
+ * - Polls `GET /analytics-catalog/publications` in bounded cursor pages (`limit`, `after`, `next`) with incremental
+ *   `since` cursors, running a full reconciliation every `reconcileInterval`. Multi-page answers are collected whole
+ *   by [CatalogFeedClient] before anything is applied: a failure on any page leaves live datasets, cursor,
+ *   `lastFullSync`, and LKG untouched, and the next poll restarts from page 1.
+ * - Where the catalog refuses the full feed on any page (its snapshots are rebuilding or behind, say), polls what
+ *   changed instead in the same round, so that withdrawals still arrive: nothing is removed for being absent,
+ *   `degraded` stays set and the full feed stays due.
  * - Persists the active dataset set atomically to `lkgPath` when configured; on cold-start outage loads the LKG
  *   snapshot and surfaces `degraded = "catalog-unreachable"` so queries continue serving without interruption.
  * - Applies what it read through [PublicationApplier], as the catalog's own nodes do: a dataset whose newest publication

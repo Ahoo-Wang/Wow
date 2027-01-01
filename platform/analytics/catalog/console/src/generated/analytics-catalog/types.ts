@@ -617,6 +617,7 @@ export interface PublicationFeed {
   cursor?: string;
   datasets?: Publication[];
   incremental?: boolean;
+  next?: string | null;
 }
 
 

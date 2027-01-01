@@ -213,7 +213,8 @@ class CatalogFeedClientTest {
             if (query.contains("since=99")) {
                 exchange.sendResponseHeaders(500, -1)
             } else {
-                val bytes = """{"channel":"stable","cursor":1,"incremental":false,"datasets":[]}""".toByteArray()
+                val bytes = """{"channel":"stable","cursor":1,"incremental":false,"datasets":[],"next":null}"""
+                    .toByteArray()
                 exchange.responseHeaders.add("Content-Type", "application/json")
                 exchange.sendResponseHeaders(200, bytes.size.toLong())
                 exchange.responseBody.use { it.write(bytes) }
@@ -270,6 +271,86 @@ class CatalogFeedClientTest {
         } finally {
             release.countDown()
             server.stop(0)
+        }
+    }
+
+    @Test
+    fun `http catalog feed client builds paged URIs and refuses repeated or cyclic page tokens`() {
+        val optionsBase = DatasetCatalogOptions(endpoint = "http://127.0.0.1:1")
+        HttpCatalogFeedClient.buildUri(optionsBase, since = 10L, limit = 50, after = "1.10.abcd.tok").toString()
+            .assert()
+            .isEqualTo(
+                "http://127.0.0.1:1/analytics-catalog/publications?channel=stable&since=10&limit=50&after=1.10.abcd.tok",
+            )
+
+        withCatalogHandler(
+            respond = { 200 to feedJson(10L, datasetsJson = descriptorJson("orders", 1), next = "p1") },
+        ) { port ->
+            val datasets = QueryDatasets()
+            val sub = DatasetCatalogSubscriber(
+                datasets,
+                DatasetCatalogOptions(endpoint = "http://127.0.0.1:$port"),
+                launch = testCatalogLaunch,
+            )
+            assertThrows<IllegalStateException> { sub.sync() }.message.assert().contains("repeats a page")
+            datasets.all.assert().isEmpty()
+        }
+
+        withCatalogHandler(
+            respond = { req ->
+                val next = when (queryParam(req.query, "after")) {
+                    null -> "p1"
+                    "p1" -> "p2"
+                    else -> "p1"
+                }
+                200 to feedJson(10L, datasetsJson = descriptorJson("orders", 1), next = next)
+            },
+        ) { port ->
+            val datasets = QueryDatasets()
+            val sub = DatasetCatalogSubscriber(
+                datasets,
+                DatasetCatalogOptions(endpoint = "http://127.0.0.1:$port"),
+                launch = testCatalogLaunch,
+            )
+            assertThrows<IllegalStateException> { sub.sync() }.message.assert().contains("repeats a page")
+            datasets.all.assert().isEmpty()
+        }
+    }
+
+    @Test
+    fun `http catalog feed client refuses more than max pages and mid-pagination mode switches`() {
+        val pageCounter = java.util.concurrent.atomic.AtomicInteger(0)
+        withCatalogHandler(
+            respond = {
+                val n = pageCounter.incrementAndGet()
+                200 to feedJson(10L, datasetsJson = "", next = "p$n")
+            },
+        ) { port ->
+            val datasets = QueryDatasets()
+            val sub = DatasetCatalogSubscriber(
+                datasets,
+                DatasetCatalogOptions(endpoint = "http://127.0.0.1:$port"),
+                launch = testCatalogLaunch,
+            )
+            assertThrows<IllegalStateException> { sub.sync() }
+                .message.assert().contains("${HttpCatalogFeedClient.MAX_PAGES} pages")
+            pageCounter.get().assert().isEqualTo(HttpCatalogFeedClient.MAX_PAGES)
+            datasets.all.assert().isEmpty()
+        }
+
+        withCatalogHandler(
+            respond = { req ->
+                if (queryParam(req.query, "after") == null) {
+                    200 to feedJson(10L, incremental = true, datasetsJson = descriptorJson("orders", 1), next = "p2")
+                } else {
+                    200 to feedJson(10L, incremental = false, datasetsJson = descriptorJson("items", 1), next = null)
+                }
+            },
+        ) { port ->
+            HttpCatalogFeedClient(DatasetCatalogOptions(endpoint = "http://127.0.0.1:$port")).use { client ->
+                assertThrows<IllegalStateException> { client.fetch(since = 5L) }
+                    .message.assert().contains("switched between full and incremental")
+            }
         }
     }
 

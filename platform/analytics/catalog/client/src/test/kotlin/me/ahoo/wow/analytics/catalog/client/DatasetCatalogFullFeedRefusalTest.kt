@@ -381,4 +381,66 @@ class DatasetCatalogFullFeedRefusalTest {
                 it.details.toString().assert().doesNotContain("secret")
             }
         }
+
+    @Test
+    fun `503 on page 1 or page 2 of a due full sync falls back to paginated incremental in the same round`(
+        @TempDir tempDir: Path,
+    ) {
+        val lkg = tempDir.resolve("fallback-lkg.json")
+        var failPage = 0
+        val requests = mutableListOf<SeenFeedRequest>()
+        withCatalogHandler(
+            seenRequests = requests,
+            respond = { req ->
+                val since = queryParam(req.query, "since")
+                val after = queryParam(req.query, "after")
+                if (since == null) {
+                    when {
+                        failPage == 1 && after == null -> 503 to ""
+                        failPage == 2 && after == null ->
+                            200 to feedJson(2000L, datasetsJson = descriptorJson("partial_only", 1), next = "fp2")
+                        failPage == 2 && after == "fp2" -> 503 to ""
+                        else -> 200 to feedJson(
+                            1000L,
+                            datasetsJson = "${descriptorJson("orders", 1)},${descriptorJson("items", 1)}",
+                        )
+                    }
+                } else {
+                    when (after) {
+                        null -> 200 to feedJson(
+                            if (failPage == 1) 1500L else 2500L,
+                            incremental = true,
+                            datasetsJson = descriptorJson("orders", 1, status = STATUS_RETIRED),
+                            next = "inc2",
+                        )
+                        else -> 200 to feedJson(
+                            if (failPage == 1) 1500L else 2500L,
+                            incremental = true,
+                            datasetsJson = descriptorJson(if (failPage == 1) "lines" else "totals", 1),
+                            next = null,
+                        )
+                    }
+                }
+            },
+        ) { port ->
+            val opts = testOptions(port, lkg).copy(reconcileInterval = Duration.ZERO)
+            val datasets = QueryDatasets()
+            val subscriber = DatasetCatalogSubscriber(datasets, opts, launch = testCatalogLaunch)
+            subscriber.sync().assert().isEqualTo(2)
+            datasets.all.map { it.name.name }.assert().containsExactlyInAnyOrder("orders", "items")
+
+            // 503 on page 1 of due full sync -> falls back to 2-page incremental in same round.
+            failPage = 1
+            subscriber.sync().assert().isEqualTo(2)
+            datasets.all.map { it.name.name }.assert().containsExactlyInAnyOrder("items", "lines")
+            subscriber.degraded.assert().isEqualTo(DatasetCatalogSubscriber.DEGRADED_CATALOG_UNREACHABLE)
+
+            // 503 on page 2 of due full sync -> page 1's partial_only is discarded; 2-page incremental runs in same round.
+            failPage = 2
+            subscriber.sync().assert().isEqualTo(1)
+            datasets.all.map { it.name.name }.assert().containsExactlyInAnyOrder("items", "lines", "totals")
+            datasets[DatasetName.of("shop", "partial_only")].assert().isNull()
+            subscriber.degraded.assert().isEqualTo(DatasetCatalogSubscriber.DEGRADED_CATALOG_UNREACHABLE)
+        }
+    }
 }

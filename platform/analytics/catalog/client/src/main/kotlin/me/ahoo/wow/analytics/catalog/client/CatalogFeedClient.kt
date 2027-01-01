@@ -36,7 +36,10 @@ import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
 import kotlin.time.toKotlinDuration
 
-/** How the subscriber reads the analytics catalog's publication feed. */
+/**
+ * How the subscriber reads the analytics catalog's publication feed: returns the whole answer (all pages combined
+ * atomically) or throws.
+ */
 internal fun interface CatalogFeedClient {
     suspend fun fetch(since: Long?): CatalogFeedReading.Read
 }
@@ -83,7 +86,29 @@ internal class HttpCatalogFeedClient private constructor(
     ) : this(options = options, httpClient = httpClient, ownsClient = false, maxBytes = maxBytes)
 
     override suspend fun fetch(since: Long?): CatalogFeedReading.Read {
-        val uri = buildUri(options, since)
+        val pages = ArrayList<CatalogFeedReading.Read>()
+        val seen = HashSet<String>()
+        var after: String? = null
+        do {
+            val page = fetchPage(since, after)
+            page.requireAnswer(options.channel, full = since == null)
+            if (pages.isNotEmpty()) {
+                check(page.feed.incremental == pages.first().feed.incremental) {
+                    "The analytics catalog's feed switched between full and incremental mid-pagination."
+                }
+            }
+            pages += page
+            after = page.feed.next
+            if (after != null) {
+                check(seen.add(after)) { "The analytics catalog's feed repeats a page." }
+                check(pages.size < MAX_PAGES) { "The analytics catalog's feed has more than $MAX_PAGES pages." }
+            }
+        } while (after != null)
+        return CatalogFeedReading.whole(pages)
+    }
+
+    private suspend fun fetchPage(since: Long?, after: String?): CatalogFeedReading.Read {
+        val uri = buildUri(options, since, limit = PAGE_LIMIT, after = after)
         val builder = HttpRequest.newBuilder(uri)
             .GET()
             .timeout(options.requestTimeout)
@@ -183,8 +208,15 @@ internal class HttpCatalogFeedClient private constructor(
         private const val PUBLICATIONS_PATH = "/analytics-catalog/publications"
         private const val HTTP_OK = 200
         private const val MAX_FEED_BYTES = 16 * 1024 * 1024
+        internal const val PAGE_LIMIT: Int = 50
+        internal const val MAX_PAGES: Int = 1_000
 
-        internal fun buildUri(options: DatasetCatalogOptions, since: Long?): URI {
+        internal fun buildUri(
+            options: DatasetCatalogOptions,
+            since: Long?,
+            limit: Int? = null,
+            after: String? = null,
+        ): URI {
             val base = options.endpoint.trimEnd('/')
             val params = buildList {
                 options.app?.trim()?.takeIf(String::isNotEmpty)?.let { add("app=${encode(it)}") }
@@ -194,6 +226,8 @@ internal class HttpCatalogFeedClient private constructor(
                 if (tags.isNotEmpty()) add("tags=${encode(tags.joinToString(","))}")
                 add("channel=${encode(options.channel)}")
                 since?.let { add("since=$it") }
+                limit?.let { add("limit=$it") }
+                after?.let { add("after=${encode(it)}") }
             }
             return URI.create("$base$PUBLICATIONS_PATH?${params.joinToString("&")}")
         }

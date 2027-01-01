@@ -15,6 +15,7 @@
 
 package me.ahoo.wow.analytics.catalog.server
 
+import io.mockk.coEvery
 import io.mockk.every
 import io.mockk.mockk
 import kotlinx.coroutines.flow.asFlow
@@ -36,22 +37,30 @@ import me.ahoo.wow.api.aggregate.Scope
 import me.ahoo.wow.api.annotation.ExperimentalWowApi
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.api.annotation.WowSpi
+import me.ahoo.wow.api.query.CursorPage
+import me.ahoo.wow.api.query.CursorQuery
 import me.ahoo.wow.api.query.GreaterThanOrEqualFilter
 import me.ahoo.wow.api.query.ListQuery
+import me.ahoo.wow.api.query.SingleQuery
 import me.ahoo.wow.api.read.DatasetName
 import me.ahoo.wow.api.read.FreshnessListener
 import me.ahoo.wow.api.read.NodeQueryApi
 import me.ahoo.wow.api.read.ReadFreshness
+import me.ahoo.wow.api.read.RowQueries
 import me.ahoo.wow.api.read.Snapshot
+import me.ahoo.wow.api.read.SnapshotQueries
 import me.ahoo.wow.api.read.TrustedQueries
 import me.ahoo.wow.api.route.RouteCall
+import me.ahoo.wow.kernel.route.MalformedRouteRequestException
 import me.ahoo.wow.query.dataset.QueryDatasets
 import me.ahoo.wow.spi.StorageUnavailableException
+import me.ahoo.wow.spi.json.WowJson
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.EnumSource
 import org.springframework.boot.health.contributor.Status
+import tools.jackson.databind.node.ObjectNode
 import java.time.Clock
 import java.time.Duration
 import java.time.Instant
@@ -70,15 +79,41 @@ class DatasetSnapshotsFreshnessTest {
     private val asked = mutableListOf<Long?>()
     private val api: NodeQueryApi = run {
         val unbounded = mockk<TrustedQueries>()
+        val snapshots = mockk<SnapshotQueries<DatasetState>>()
+        val dynamic = mockk<RowQueries<ObjectNode>>()
         every { unbounded.observing(any()) } answers {
             firstArg<FreshnessListener>().read(freshness)
             unbounded
         }
+        every { unbounded.snapshots(DatasetState::class.java) } returns snapshots
+        every { snapshots.dynamic(ObjectNode::class.java) } returns dynamic
         // As a store answers it: every dataset, or those changed since.
-        every { unbounded.snapshots(DatasetState::class.java).list(any()) } answers {
+        every { snapshots.list(any()) } answers {
             val since = (firstArg<ListQuery>().filter as? GreaterThanOrEqualFilter)?.value as Long?
             asked += since
             rows.filter { since == null || it.lastEventTime >= since }.asFlow()
+        }
+        coEvery { snapshots.cursor(any()) } answers {
+            val query = firstArg<CursorQuery>()
+            val since = (query.filter as? GreaterThanOrEqualFilter)?.value as Long?
+            asked += since
+            val ordered = rows
+                .filter { since == null || it.lastEventTime >= since }
+                .sortedWith(compareBy({ it.ref.tenantId }, { it.ref.id }))
+            val startIndex = query.cursor?.toIntOrNull()?.let { it + 1 } ?: 0
+            val pageSize = query.size ?: 100
+            val slice = ordered.drop(startIndex).take(pageSize)
+            val next = if (startIndex + slice.size < ordered.size) {
+                (startIndex + slice.size - 1).toString()
+            } else {
+                null
+            }
+            CursorPage.of(slice, next)
+        }
+        coEvery { dynamic.single(any<SingleQuery>()) } answers {
+            rows.maxOfOrNull { it.lastEventTime }?.let { newest ->
+                WowJson.mapper.createObjectNode().put("lastEventTime", newest)
+            }
         }
         mockk { every { trusted().unbounded() } returns unbounded }
     }
@@ -99,9 +134,13 @@ class DatasetSnapshotsFreshnessTest {
         clock,
     )
 
-    private suspend fun poll(since: Long? = null): PublicationFeed = DatasetPublicationsRoute(
+    private suspend fun poll(
+        since: Long? = null,
+        limit: Int? = null,
+        after: String? = null,
+    ): PublicationFeed = DatasetPublicationsRoute(
         { api },
-        clock
+        clock,
     ).publications(
         call = mockk<RouteCall>(),
         app = null,
@@ -109,6 +148,8 @@ class DatasetSnapshotsFreshnessTest {
         tags = null,
         channel = null,
         since = since,
+        limit = limit,
+        after = after,
     )
 
     private fun served() = datasets.all.map { it.name.name }
@@ -167,6 +208,73 @@ class DatasetSnapshotsFreshnessTest {
         poll(since = now + Duration.ofHours(3).toMillis()).cursor.assert().isEqualTo(now)
         rows = emptyList()
         poll().cursor.assert().isEqualTo(0L)
+    }
+
+    @Test
+    fun `omitting limit and after answers up to 100 datasets whole and refuses 101 with 400 on limit`(): Unit =
+        runBlocking {
+            rows = (1..100).map { index -> row("ds_%03d".format(index), at = now - 100) }
+            val hundred = poll()
+            hundred.datasets.assert().hasSize(100)
+            hundred.next.assert().isNull()
+
+            rows = (1..101).map { index -> row("ds_%03d".format(index), at = now - 100) }
+            val refused = assertThrows<MalformedRouteRequestException> { poll() }
+            refused.parameter.assert().isEqualTo("limit")
+
+            val page1 = poll(limit = 100)
+            page1.datasets.assert().hasSize(100)
+            page1.next.assert().isNotNull()
+            val page2 = poll(limit = 100, after = page1.next)
+            page2.datasets.assert().hasSize(1)
+            page2.next.assert().isNull()
+        }
+
+    @ParameterizedTest
+    @EnumSource(ReadFreshness::class, names = ["REBUILDING", "BEHIND"])
+    fun `snapshots turning rebuilding or behind on page 2 refuse the full feed and allow incremental`(
+        given: ReadFreshness,
+    ): Unit = runBlocking {
+        rows = listOf(row("a_orders", at = now - 1_000), row("b_items", at = now - 500))
+        freshness = ReadFreshness.CURRENT
+        val fullPage1 = poll(limit = 1)
+        fullPage1.next.assert().isNotNull()
+        val incPage1 = poll(since = now - 2_000, limit = 1)
+        incPage1.next.assert().isNotNull()
+
+        freshness = given
+        assertThrows<StorageUnavailableException> { poll(limit = 1, after = fullPage1.next) }
+            .message.assert().contains(given.wire)
+        val incPage2 = poll(since = now - 2_000, limit = 1, after = incPage1.next)
+        incPage2.datasets.map { it.name }.assert().containsExactly("shop.b_items")
+    }
+
+    @Test
+    fun `changes during pagination and earlier timestamps on unread datasets are never missed, and slower page clocks cap cursor`():
+        Unit = runBlocking {
+        val start = now
+        rows = listOf(row("a_first", at = start - 5_000), row("b_second", at = start - 2_000))
+        val page1 = poll(limit = 1)
+        page1.datasets.map { it.name }.assert().containsExactly("shop.a_first")
+        page1.cursor.assert().isEqualTo(start - 2_000)
+
+        // 60 s into pagination (> CLOCK_MARGIN): a_first changes and b_second gets an earlier lastEventTime.
+        val afterUpdate = start + Duration.ofSeconds(60).toMillis()
+        now = afterUpdate
+        rows = listOf(row("a_first", at = afterUpdate), row("b_second", at = start - 10_000))
+        val page2 = poll(limit = 1, after = page1.next)
+        page2.datasets.map { it.name }.assert().containsExactly("shop.b_second")
+        page2.cursor.assert().isEqualTo(start - 2_000)
+        page2.next.assert().isNull()
+
+        // Polling incrementally from the final cursor returns the concurrent update to a_first.
+        val incremental = poll(since = page2.cursor, limit = 10)
+        incremental.datasets.map { it.name }.assert().contains("shop.a_first")
+
+        // A later page served by a catalog node with a slower clock never returns a cursor ahead of its clock.
+        now = start - 5_000
+        val slowerClockPage2 = poll(limit = 1, after = page1.next)
+        slowerClockPage2.cursor.assert().isEqualTo(start - 5_000)
     }
 
     @ParameterizedTest

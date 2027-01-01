@@ -129,7 +129,7 @@ class DatasetPublicationsServerTest {
         feed.route.method.assert().isEqualTo("GET")
         feed.route.path.assert().isEqualTo(FEED)
         feed.parameters.map { it.name }.toSet().assert()
-            .isEqualTo(setOf("app", "contexts", "tags", "channel", "since"))
+            .isEqualTo(setOf("app", "contexts", "tags", "channel", "since", "limit", "after"))
         feed.parameters.none { it.required }.assert().isTrue()
     }
 
@@ -194,6 +194,18 @@ class DatasetPublicationsServerTest {
             "contexts=a&contexts=b" to "contexts",
             "tags=a&tags=b" to "tags",
             "app=a&app=b" to "app",
+            "limit=0" to "limit",
+            "limit=-1" to "limit",
+            "limit=101" to "limit",
+            "limit=abc" to "limit",
+            "limit=1&limit=2" to "limit",
+            "after=" to "after",
+            "after=+" to "after",
+            "after=${"a".repeat(2_049)}" to "after",
+            "after=not-a-token" to "after",
+            "after=1.9999999999999999999.0123456789abcdef.abc" to "after",
+            "after=1.0.0123456789abcdef.bad" to "after",
+            "after=a&after=b" to "after",
             "unknown=1" to "unknown",
         ).forEach { (query, parameter) ->
             val refused = node.get("$FEED?$query", Who.VIEWER).assertProblem(BAD_REQUEST, "wow.route.malformed")
@@ -204,9 +216,97 @@ class DatasetPublicationsServerTest {
         val feed = node.get("$FEED?since=0", Who.VIEWER).assertOk().json
         feed["channel"].asString().assert().isEqualTo("stable")
         feed["incremental"].asBoolean().assert().isTrue()
+        feed["next"].isNull.assert().isTrue()
         val noEvents = node.get("$FEED/events", Who.VIEWER)
         noEvents.status.assert().isEqualTo(NOT_FOUND)
         noEvents.text.assert().contains("No route GET $FEED/events")
+    }
+
+    @Test
+    fun `publications feed paginates with limit and after, preserves cursor across pages, returns empty filtered pages, and rejects mismatched or tampered tokens`() {
+        val sourceId = prepareSource("paged_orders")
+        val def = """{"sources":[{"alias":"o","sourceId":"$sourceId"}],"subject":"o","identity":"order_id",""" +
+            """"columns":[{"name":"order_id","from":"o.order_id"},{"name":"total","from":"o.total"}]}"""
+        fun draftAndPublish(name: String, app: String?, publish: Boolean = true): String {
+            val id = AnalyticsCatalogContext.datasetIdOf("shop", name)
+            node.datasetCommand(
+                id,
+                "draft-dataset",
+                """{"context":"shop","name":"$name","definition":$def,"title":"$name"}""",
+                Who.EDITOR,
+            ).assertOk()
+            if (publish) {
+                node.datasetCommand(id, "publish-dataset", "{}", Who.EDITOR).assertOk()
+                if (app != null) {
+                    node.datasetCommand(
+                        id,
+                        "configure-dataset-distribution",
+                        """{"distribution":{"targets":{"apps":["$app"],"catalogHosted":true}}}""",
+                        Who.EDITOR,
+                    ).assertOk()
+                }
+            }
+            return id
+        }
+        val aId = draftAndPublish("pg_a", "paged-app")
+        // Draft-only and non-matching app datasets create filtered-out middle pages with limit=1.
+        draftAndPublish("pg_b_draft", null, publish = false)
+        draftAndPublish("pg_c_other", "other-app")
+        val dId = draftAndPublish("pg_d", "paged-app")
+
+        // Walk all pages with limit=1 for app=paged-app.
+        val seen = mutableListOf<String>()
+        val cursors = mutableListOf<Long>()
+        var emptyPageWithNext = 0
+        var firstToken: String? = null
+        var after: String? = null
+        do {
+            val query = buildString {
+                append("$FEED?app=paged-app&limit=1")
+                if (after != null) append("&after=${java.net.URLEncoder.encode(after, "UTF-8")}")
+            }
+            val page = node.get(query, Who.VIEWER).assertOk().json
+            cursors += page["cursor"].asLong()
+            val names = page["datasets"].values().map { it["name"].asString() }.toList()
+            seen += names
+            val next = page["next"].takeUnless { it.isNull }?.asString()
+            if (firstToken == null && next != null) firstToken = next
+            if (names.isEmpty() && next != null) emptyPageWithNext++
+            after = next
+        } while (after != null)
+
+        seen.assert().containsExactly(aId, dId)
+        cursors.distinct().assert().hasSize(1)
+        emptyPageWithNext.assert().isGreaterThan(0)
+
+        // Using a valid token with a different selection or mode is refused with 400 on `after`.
+        val tok = checkNotNull(firstToken)
+        val encodedTok = java.net.URLEncoder.encode(tok, "UTF-8")
+        listOf(
+            "app=other-app&limit=1&after=$encodedTok",
+            "app=paged-app&channel=canary&limit=1&after=$encodedTok",
+            "app=paged-app&contexts=shop&limit=1&after=$encodedTok",
+            "app=paged-app&tags=retail&limit=1&after=$encodedTok",
+            "app=paged-app&since=0&limit=1&after=$encodedTok",
+        ).forEach { query ->
+            val problem = node.get("$FEED?$query", Who.VIEWER).assertProblem(BAD_REQUEST, "wow.route.malformed")
+            problem.problem!!.violations.single().path.assert().describedAs(query).isEqualTo("after")
+            problem.text.assert().describedAs(query).doesNotContain(tok)
+        }
+
+        // Tampering the store-cursor suffix of a matching-selection token is refused with 400 on `after` without echo.
+        val tampered = tok.substringBeforeLast('.') + ".tamperedCursorSuffix"
+        val tamperedProblem = node.get(
+            "$FEED?app=paged-app&limit=1&after=${java.net.URLEncoder.encode(tampered, "UTF-8")}",
+            Who.VIEWER,
+        ).assertProblem(BAD_REQUEST, "wow.route.malformed")
+        tamperedProblem.problem!!.violations.single().path.assert().isEqualTo("after")
+        tamperedProblem.text.assert().doesNotContain("tamperedCursorSuffix")
+
+        // Passing `after` without `limit` succeeds and reads the remaining page (default 100).
+        val tail = node.get("$FEED?app=paged-app&after=$encodedTok", Who.VIEWER).assertOk().json
+        tail["next"].isNull.assert().isTrue()
+        tail["datasets"].values().map { it["name"].asString() }.toList().assert().contains(dId)
     }
 
     private fun publishDistributedOrders(): Pair<String, Int> {
