@@ -10,6 +10,7 @@ import { DatasetOverrides } from '@ahoo-wang/wow-view-engine';
 import { DatasetWordingStore } from '@ahoo-wang/wow-view-engine';
 import { Fetcher } from '@ahoo-wang/fetcher';
 import { ReadOptions } from '@ahoo-wang/wow-view-engine';
+import { SourceOptions } from '@ahoo-wang/wow-view-engine';
 import { StoredDatasetWording } from '@ahoo-wang/wow-view-engine';
 import { ViewAudience } from '@ahoo-wang/wow-view-engine';
 import { ViewConfig } from '@ahoo-wang/wow-view-engine';
@@ -100,7 +101,7 @@ export interface ViewStorePreferenceCapabilities {
 export class WowDatasetWordings implements DatasetWordingStore {
     constructor(options: WowDatasetWordingsOptions);
     clear(dataset: string, revision: string, options: WriteOptions): Promise<string>;
-    list(options?: ReadOptions): Promise<ReadonlyMap<string, StoredDatasetWording>>;
+    list(options?: SourceOptions): Promise<ReadonlyMap<string, StoredDatasetWording>>;
     set(dataset: string, wording: DatasetOverrides, revision: string, options: WriteOptions): Promise<string>;
 }
 
@@ -119,7 +120,7 @@ export class WowViewStore implements ViewStore {
     delete(id: string, revision: string, options: WriteOptions): Promise<void>;
     forgetCaller(): void;
     get(id: string, options?: ReadOptions): Promise<ViewInstance>;
-    getPreferences(definitionId: string, options?: ReadOptions): Promise<ViewPreferences>;
+    getPreferences(definitionId: string, options?: SourceOptions): Promise<ViewPreferences>;
     list(definitionId: string, options?: ViewListOptions): Promise<ViewListPage>;
     readonly permissions?: (definitionId: string) => ViewPermissions;
     permissionsFrom(capabilities: ViewStoreCapabilities): ViewPermissions;

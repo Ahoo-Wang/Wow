@@ -58,6 +58,19 @@ export function TopologyStatusBanners({
         </div>
       ) : null}
 
+      {freshness.snapshot !== undefined && freshness.snapshot !== "current" ? (
+        <div
+          className="shrink-0 px-4 pt-3"
+          data-testid="topology-snapshot-freshness"
+        >
+          <Alert>
+            <AlertDescription>
+              {words.snapshotFreshness[freshness.snapshot]}
+            </AlertDescription>
+          </Alert>
+        </div>
+      ) : null}
+
       {freshness.failingReads.length > 0 ? (
         <div className="shrink-0 px-4 pt-3" data-testid="topology-failing-reads">
           <Alert variant="destructive">

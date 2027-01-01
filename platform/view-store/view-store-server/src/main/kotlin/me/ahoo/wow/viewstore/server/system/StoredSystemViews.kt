@@ -17,22 +17,23 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.toList
 import me.ahoo.wow.api.query.dsl.listQuery
 import me.ahoo.wow.api.read.NodeQueryApi
-import me.ahoo.wow.api.read.RowQueries
-import me.ahoo.wow.api.read.dynamic
-import me.ahoo.wow.query.read.QueryNotServedException
 import me.ahoo.wow.spi.json.WowJson
 import me.ahoo.wow.viewstore.api.SystemView
 import me.ahoo.wow.viewstore.api.SystemViewSource
 import me.ahoo.wow.viewstore.api.ViewKind
 import me.ahoo.wow.viewstore.api.ViewStoreContext
-import me.ahoo.wow.viewstore.api.ViewStoreContract
+import me.ahoo.wow.viewstore.server.ViewSnapshots
 import tools.jackson.databind.node.ObjectNode
 
 /**
  * The system views a request reads: the configured ones of its tenant and application and the stored ones of its
  * application (views of the tenant `(platform)` under the owner `(system)`), which every tenant reads. A stored view
  * wins over a configured one with the same id. The stored ones are read as trusted code, the view store's own, from
- * the tenant `(platform)`. A node whose backend serves no snapshot query serves the configured ones alone.
+ * the tenant `(platform)`; where no snapshot query serves them, a read fails ([ViewSnapshots]) and leaves none out.
+ *
+ * While the snapshots are rebuilding or behind, reading a view by its id ([systemView]) fails when no stored one is
+ * found and no configured one exists: it may be there all the same. Listing them ([systemViews]) does not refuse an
+ * empty list: a client lists the system views before the saved ones, and would list none of these if that failed.
  *
  * Each stored view is served as it is stored, as a saved view is, and every one of them. One written before the checks
  * of a write were what they are, or of a kind this version does not know ([ViewKind.UNKNOWN]), is not left out: the
@@ -40,23 +41,32 @@ import tools.jackson.databind.node.ObjectNode
  */
 class StoredSystemViews(
     private val configured: ConfiguredSystemViews,
-    private val queries: () -> NodeQueryApi?,
+    queries: () -> NodeQueryApi?,
 ) {
+    private val snapshots = ViewSnapshots(queries)
+
     /** Every system view of [tenantId] and [appId], of [definitionId] when it is given: the configured first. */
     suspend fun systemViews(tenantId: String, appId: String, definitionId: String? = null): List<SystemView> {
-        val stored = stored(appId, definitionId, null)
-        val storedIds = stored.mapTo(HashSet()) { it.id }
-        return configured.systemViews(tenantId, appId)
+        val configuredViews = configured.systemViews(tenantId, appId)
             .filter { definitionId == null || it.definitionId == definitionId }
-            .filterNot { it.id in storedIds } + stored
+        val stored = stored(appId, definitionId, null, allowEmpty = { true })
+        val storedIds = stored.mapTo(HashSet()) { it.id }
+        return configuredViews.filterNot { it.id in storedIds } + stored
     }
 
     /** System view [id] of [tenantId] and [appId]: the stored one, else the configured one; null when neither is. */
-    suspend fun systemView(tenantId: String, appId: String, id: String): SystemView? =
-        stored(appId, null, id).firstOrNull() ?: configured.systemViews(tenantId, appId).firstOrNull { it.id == id }
+    suspend fun systemView(tenantId: String, appId: String, id: String): SystemView? {
+        val fallback = configured.systemViews(tenantId, appId).firstOrNull { it.id == id }
+        return stored(appId, null, id, allowEmpty = { fallback != null }).firstOrNull() ?: fallback
+    }
 
-    private suspend fun stored(appId: String, definitionId: String?, id: String?): List<SystemView> {
-        val views = views() ?: return emptyList()
+    /** The stored views read; none of them, where the snapshots may miss one, is refused unless [allowEmpty]. */
+    private suspend fun stored(
+        appId: String,
+        definitionId: String?,
+        id: String?,
+        allowEmpty: suspend () -> Boolean,
+    ): List<SystemView> {
         val query = listQuery {
             filter {
                 tenantId(ViewStoreContext.SYSTEM_TENANT_ID)
@@ -71,14 +81,7 @@ class StoredSystemViews(
             }
         }
         // Streamed, a page after another to the last one: a list stops at its limit without a word.
-        return views.stream(query).map { it.row.toSystemView() }.toList()
-    }
-
-    /** The views' snapshots as stored, or null when there are no queries or no backend serves them. */
-    private fun views(): RowQueries<ObjectNode>? = try {
-        queries()?.trusted()?.snapshots(VIEW)?.dynamic<ObjectNode>()
-    } catch (_: QueryNotServedException) {
-        null
+        return snapshots.found(allowEmpty) { stream(query).map { it.row.toSystemView() }.toList() }
     }
 
     @Suppress("UNCHECKED_CAST")
@@ -97,9 +100,5 @@ class StoredSystemViews(
             source = SystemViewSource.STORED,
             version = this["version"].asInt(),
         )
-    }
-
-    private companion object {
-        val VIEW = ViewStoreContract.View.TYPE
     }
 }

@@ -29,7 +29,8 @@ internal class DatasetViews(private val state: DatasetState, private val warehou
     /**
      * Drops the view of every version, those the state knows as dropped too: a publication or a rollback that failed
      * after it made one again left it there. Throws what failed while no view is [Outcome.gone] yet: there is nothing
-     * to record then, and the command is tried again as any failed one.
+     * to record then, and the command is tried again as any failed one. That there is no warehouse
+     * ([NoDatasetWarehouseException]) is no such failure but a wait for one, which the [Outcome.failure] says.
      */
     suspend fun drop(): Outcome {
         val dropped = ArrayList<String>(state.versions.size)
@@ -37,7 +38,7 @@ internal class DatasetViews(private val state: DatasetState, private val warehou
             warehouse.drop(artifact.database, listOf(artifact.view))
             if (artifact.version !in state.droppedVersions) dropped += nameOf(artifact)
         }
-        if (failure != null && dropped.isEmpty()) throw failure
+        if (failure != null && dropped.isEmpty() && failure !is NoDatasetWarehouseException) throw failure
         return Outcome(dropped, failure)
     }
 

@@ -15,13 +15,16 @@ package me.ahoo.wow.viewstore.server
 
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
+import me.ahoo.wow.api.annotation.WowSpi
 import me.ahoo.wow.api.read.NodeQueryApi
 import me.ahoo.wow.manifest.Manifest
 import me.ahoo.wow.runtime.node.ServiceNode
+import me.ahoo.wow.spi.config.WowConfigurationException
 import me.ahoo.wow.spi.json.WowJson
 import me.ahoo.wow.viewstore.api.ViewStoreContext
 import me.ahoo.wow.viewstore.api.ViewStoreContract
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.assertThrows
 import tools.jackson.databind.JsonNode
 import java.io.File
 
@@ -29,7 +32,7 @@ import java.io.File
 class ViewStoreServerTest {
     @Test
     fun `the server should run one node of the view store context on the memory backend`() {
-        startViewStore("wow.query.memory.enabled" to false).use { store ->
+        startViewStore().use { store ->
             val node = store.context.getBean(ServiceNode::class.java)
             node.service.assert().isEqualTo("view-store-service")
             node.isReady.assert().isTrue()
@@ -40,21 +43,27 @@ class ViewStoreServerTest {
                 ViewStoreContract.ViewPreferences.NAME,
                 ViewStoreContract.DatasetWording.NAME,
             )
-            // Without the in-memory query backend, no snapshot query is served: a claim then knows of no shared
-            // dashboard.
+            // The in-memory query backend serves its snapshot queries: a claim knows of every shared dashboard.
             store.post(
                 "/view-store/view/snapshot/query",
                 """{"kind":"list","filter":{"op":"match-all"}}""",
                 Who.user("a")
-            )
-                .status.assert().isEqualTo(NOT_FOUND)
+            ).assertOk().ids.assert().isEmpty()
             val references = QueriedBoardReferences { store.context.getBean(NodeQueryApi::class.java) }
             runBlocking { references.referencingBoards("(0)", "app", "view-1", null) }.isEmpty.assert().isTrue()
-            // Without snapshot queries, the configured system views alone, and no saved view by id.
             store.get("/view-store/system-views", Who.user("a")).assertOk().json["views"].values()
                 .map { it["id"].asString() }.assert().isEmpty()
             store.get("/view-store/views/v-1", Who.user("a")).status.assert().isEqualTo(NOT_FOUND)
         }
+    }
+
+    @Test
+    @OptIn(WowSpi::class)
+    fun `a view store without snapshot queries should not start`() {
+        val refused = assertThrows<WowConfigurationException> {
+            startViewStore("wow.query.memory.enabled" to false).close()
+        }
+        refused.key.assert().isEqualTo("wow.query.memory.enabled")
     }
 
     @Test
@@ -103,7 +112,7 @@ class ViewStoreServerTest {
     }.toSet()
 
     @Test
-    fun `the configured system views should be served without snapshot queries`() {
+    fun `the configured system views should be served beside no stored one`() {
         startViewStore(
             "wow.view-store.system-views[0].id" to "all",
             "wow.view-store.system-views[0].definition-id" to "orders",

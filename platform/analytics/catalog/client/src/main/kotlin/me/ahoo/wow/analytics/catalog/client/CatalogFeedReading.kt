@@ -57,7 +57,15 @@ internal object CatalogFeedReading {
         val feed: PublicationFeed,
         val unread: List<UnreadPublication> = emptyList(),
         val unnamed: Int = 0,
-    )
+    ) {
+        /** Refuses an answer for another channel than [channel], or in part when all was asked for ([full]). */
+        fun requireAnswer(channel: String, full: Boolean) {
+            check(feed.channel == channel) { "The analytics catalog's feed is of another channel than '$channel'." }
+            check(!full || !feed.incremental) {
+                "The analytics catalog's feed is incremental, where the node asked for every dataset."
+            }
+        }
+    }
 
     fun read(body: ByteArray): Read {
         val root = try {

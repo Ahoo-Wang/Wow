@@ -11,6 +11,8 @@
  * limitations under the License.
  */
 
+@file:OptIn(WowSpi::class)
+
 package me.ahoo.wow.viewstore.server.system
 
 import io.mockk.every
@@ -19,17 +21,24 @@ import kotlinx.coroutines.flow.asFlow
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
 import me.ahoo.test.asserts.assertThrownBy
+import me.ahoo.wow.api.annotation.WowSpi
 import me.ahoo.wow.api.query.AndFilter
 import me.ahoo.wow.api.query.IdFilter
 import me.ahoo.wow.api.query.ListQuery
 import me.ahoo.wow.api.read.NodeQueryApi
 import me.ahoo.wow.api.read.Positioned
+import me.ahoo.wow.api.read.ReadFreshness
 import me.ahoo.wow.api.read.RowQueries
+import me.ahoo.wow.spi.StorageUnavailableException
 import me.ahoo.wow.spi.json.WowJson
 import me.ahoo.wow.viewstore.api.SystemViewSource
 import me.ahoo.wow.viewstore.api.ViewKind
-import me.ahoo.wow.viewstore.api.ViewStoreContract
+import me.ahoo.wow.viewstore.server.unservedViewQueries
+import me.ahoo.wow.viewstore.server.viewQueries
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.assertThrows
+import org.junit.jupiter.params.ParameterizedTest
+import org.junit.jupiter.params.provider.EnumSource
 import tools.jackson.databind.node.ObjectNode
 
 /**
@@ -96,22 +105,72 @@ class SystemViewsTest {
             }
         }
 
-    /** The system views over the stored [rows], read as a store reads them: a list and a stream stop at their limit. */
-    private fun systemViews(rows: List<ObjectNode>, configured: List<SystemViewProperties> = emptyList()) =
-        StoredSystemViews(ConfiguredSystemViews(configured)) {
-            val queries = mockk<RowQueries<ObjectNode>> {
-                every { list(any()) } answers { rows.matching(firstArg()).take(firstArg<ListQuery>().limit!!).asFlow() }
-                every { stream(any(), any()) } answers {
-                    val limit = firstArg<ListQuery>().limit ?: rows.size
-                    rows.matching(firstArg()).take(limit).map { Positioned.of(it, null) }.asFlow()
-                }
-            }
-            mockk<NodeQueryApi> {
-                every {
-                    trusted().snapshots(ViewStoreContract.View.TYPE).dynamic(ObjectNode::class.java)
-                } returns queries
+    /**
+     * The system views over the stored [rows], read as a store reads them (a list and a stream stop at their limit), the
+     * snapshots being [freshness].
+     */
+    private fun systemViews(
+        rows: List<ObjectNode>,
+        configured: List<SystemViewProperties> = emptyList(),
+        freshness: ReadFreshness = ReadFreshness.CURRENT,
+    ) = StoredSystemViews(ConfiguredSystemViews(configured)) {
+        val queries = mockk<RowQueries<ObjectNode>> {
+            every { list(any()) } answers { rows.matching(firstArg()).take(firstArg<ListQuery>().limit!!).asFlow() }
+            every { stream(any(), any()) } answers {
+                val limit = firstArg<ListQuery>().limit ?: rows.size
+                rows.matching(firstArg()).take(limit).map { Positioned.of(it, null) }.asFlow()
             }
         }
+        viewQueries(queries, freshness)
+    }
+
+    @ParameterizedTest
+    @EnumSource(ReadFreshness::class, names = ["REBUILDING", "BEHIND"])
+    fun `a view not found by its id should fail while the snapshots may miss it, and a list should answer none`(
+        freshness: ReadFreshness,
+    ): Unit = runBlocking {
+        val none = systemViews(emptyList(), freshness = freshness)
+        assertThrows<StorageUnavailableException> { none.systemView("t1", "app", "all") }
+        none.systemViews("t1", "app").assert().isEmpty()
+        none.systemViews("t1", "app", "orders").assert().isEmpty()
+
+        val configured = systemViews(emptyList(), listOf(entry("all")), freshness)
+        configured.systemView("t1", "app", "all")!!.source.assert().isEqualTo(SystemViewSource.CONFIGURED)
+        configured.systemViews("t1", "app").map { it.id }.assert().containsExactly("all")
+        configured.systemViews("t1", "app", "orders").map { it.id }.assert().containsExactly("all")
+        // The configured one answers for itself alone.
+        assertThrows<StorageUnavailableException> { configured.systemView("t1", "app", "other") }
+        configured.systemViews("t1", "app", "customers").assert().isEmpty()
+
+        // One that is found is answered, and wins over the configured one of its id.
+        val stored = systemViews(listOf(row("all"), row("kept")), listOf(entry("all")), freshness)
+        stored.systemView("t1", "app", "all")!!.source.assert().isEqualTo(SystemViewSource.STORED)
+        stored.systemView("t1", "app", "kept")!!.source.assert().isEqualTo(SystemViewSource.STORED)
+        stored.systemViews("t1", "app").map { it.source }.toSet().assert().containsExactly(SystemViewSource.STORED)
+    }
+
+    @ParameterizedTest
+    @EnumSource(ReadFreshness::class, names = ["CURRENT", "UNKNOWN"])
+    fun `no stored view found should read as none where the snapshots are not known to miss one`(
+        freshness: ReadFreshness,
+    ): Unit = runBlocking {
+        val none = systemViews(emptyList(), freshness = freshness)
+        none.systemView("t1", "app", "all").assert().isNull()
+        none.systemViews("t1", "app").assert().isEmpty()
+        val configured = systemViews(emptyList(), listOf(entry("all")), freshness)
+        configured.systemView("t1", "app", "other").assert().isNull()
+        configured.systemViews("t1", "app").map { it.id }.assert().containsExactly("all")
+    }
+
+    @Test
+    fun `stored views that cannot be read should not read as none`(): Unit = runBlocking {
+        val configured = ConfiguredSystemViews(listOf(entry()))
+        listOf<NodeQueryApi?>(null, unservedViewQueries()).forEach { api ->
+            val views = StoredSystemViews(configured) { api }
+            assertThrownBy<StorageUnavailableException> { runBlocking { views.systemViews("t1", "app") } }
+            assertThrownBy<StorageUnavailableException> { runBlocking { views.systemView("t1", "app", "all") } }
+        }
+    }
 
     /** The rows of the id [query] names, or every one when it names none. */
     private fun List<ObjectNode>.matching(query: ListQuery): List<ObjectNode> {

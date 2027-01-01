@@ -13,7 +13,7 @@
 
 import { Fetcher } from "@ahoo-wang/fetcher";
 import { TokenStorage } from "@ahoo-wang/cosec-fetcher";
-import { DatasetClient, WowProblemError } from "@ahoo-wang/wow-client";
+import { DatasetClient } from "@ahoo-wang/wow-client";
 import {
   DatasetResources,
   type ViewEngine,
@@ -46,6 +46,7 @@ import {
   withCoSec,
   type ConsoleConfig,
 } from "@ahoo-wang/wow-console-kit";
+import { unrouted } from "./routes.ts";
 import { settingsStore, type SettingsStore } from "./settings.ts";
 
 /**
@@ -72,18 +73,11 @@ export class ServingStore {
   };
 }
 
-/** Whether `error` is the web server's or a gateway's 404 for a route nobody serves: no Wow service gave it a code. */
-export function unrouted(error: unknown): boolean {
-  for (let cause = error; cause instanceof Error; cause = cause.cause)
-    if (cause instanceof WowProblemError)
-      return cause.problem.status === 404 && !cause.serviceCode;
-  return false;
-}
-
 /**
  * Keeps the sources' views as the catalog's `settings` have them, once read:
  * where a source takes no approver, none awaits one. The pages wait for the
- * settings, so no view of the sources is open on the definition replaced.
+ * first answer. A view opened after a failed one, and open still when the
+ * settings are read at last, keeps its definition until it is opened again.
  */
 export function followSettings(
   settings: SettingsStore,

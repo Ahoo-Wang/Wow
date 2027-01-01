@@ -31,6 +31,7 @@ From the repository root:
 Listens on `http://localhost:8080` (Swagger UI: `http://localhost:8080/swagger-ui.html`).
 
 - **Profiles:** runs on the memory backend in `dev` by default; activate `postgres` or `mongo` for durable storage and snapshot queries, `kafka` for cross-context commands, and `cosec` behind the CoSec gateway.
+- **Snapshot queries are required:** the service does not start on a node that serves none for its aggregates, such as the memory backend with `wow.query.memory.enabled: false`. While the view snapshots are rebuilding or behind, a view or a claim it cannot decide on is answered `503` (`wow.storage.unavailable`), not as missing; system views still open.
 - **Connect from TypeScript:** use `@ahoo-wang/wow-view-store` or `createWowViewApp({ store: { kind: 'auto', ... } })` so apps automatically use `view-store-service` when mounted and fall back cleanly to `localStorage` otherwise.
 
 ## Learn more

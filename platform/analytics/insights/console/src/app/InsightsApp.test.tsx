@@ -31,7 +31,14 @@ import {
 } from "@ahoo-wang/wow-client/dsl";
 import { DevelopmentCallerHeaders } from "@ahoo-wang/wow-client";
 import { accessToken } from "@ahoo-wang/wow-console-kit/testing";
-import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
+import {
+  act,
+  cleanup,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { createMemoryRouter, RouterProvider } from "react-router";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -182,7 +189,7 @@ function createMockFetcher(
   options: {
     viewStoreAvailable?: boolean;
     /** How the dataset directory answers, while it is not itself. */
-    directory?: () => Response | null;
+    directory?: () => Response | null | Promise<Response | null>;
     /** How the view store's capabilities answer, while they are not themselves. */
     capabilities?: () => Response | null;
     /** How a dataset descriptor request answers, while it is not itself. */
@@ -225,7 +232,7 @@ function createMockFetcher(
         });
       }
       if (url.endsWith("/wow/dataset")) {
-        const instead = directory?.();
+        const instead = await directory?.();
         if (instead) return instead;
         return jsonResponse({
           datasets: [
@@ -285,7 +292,7 @@ function renderPortal(
     initialPath?: string;
     locale?: Locale;
     viewStoreAvailable?: boolean;
-    directory?: () => Response | null;
+    directory?: () => Response | null | Promise<Response | null>;
     capabilities?: () => Response | null;
     descriptor?: (url: string) => Response | null;
   } = {},
@@ -527,6 +534,85 @@ describe("Wow Insights Portal", () => {
       expect(said).toContain("could not be read: ");
       expect(said).not.toContain("{reason}");
       expect(screen.getByText("订单销售宽表")).toBeTruthy();
+    } finally {
+      services.dispose();
+    }
+  });
+
+  it("says in the Embed Center that the datasets are read, that the read failed and why, and reads again", async () => {
+    const user = userEvent.setup();
+    const noDatasets =
+      "Connect at least one dataset to generate embed snippets.";
+    let answer: (response: Response | null) => void = () => {};
+    const { services } = renderPortal({
+      initialPath: "/embed",
+      locale: "en",
+      directory: () =>
+        new Promise<Response | null>((resolve) => {
+          answer = resolve;
+        }),
+    });
+
+    try {
+      expect((await screen.findByRole("status")).textContent).toBe(
+        "Reading the datasets…",
+      );
+      expect(screen.queryByText(noDatasets)).toBeNull();
+
+      await act(async () => answer(jsonResponse({ title: "Bad Gateway" }, 502)));
+      const alert = await screen.findByRole("alert");
+      expect(alert.textContent).toContain("The datasets could not be read");
+      expect(alert.textContent).toMatch(/Bad Gateway|502/);
+      expect(screen.queryByText(noDatasets)).toBeNull();
+      expect(screen.queryByRole("status")).toBeNull();
+
+      await user.click(within(alert).getByRole("button", { name: "Try again" }));
+      expect(await screen.findByRole("status")).toBeTruthy();
+      await act(async () => answer(null));
+      expect(await screen.findByLabelText("Dataset")).toBeTruthy();
+      expect(
+        screen.queryByText(/The datasets could not be read/),
+      ).toBeNull();
+    } finally {
+      services.dispose();
+    }
+  });
+
+  it("keeps the Embed Center's datasets under what failed when a later read does", async () => {
+    const user = userEvent.setup();
+    let down = false;
+    const { services } = renderPortal({
+      initialPath: "/plaza",
+      locale: "en",
+      directory: () =>
+        down ? jsonResponse({ title: "Bad Gateway" }, 502) : null,
+    });
+
+    try {
+      expect(await screen.findByText("订单销售宽表")).toBeTruthy();
+      down = true;
+      await user.click(
+        screen.getByRole("button", { name: "Read the datasets again" }),
+      );
+      await screen.findByRole("alert");
+      await user.click(screen.getByRole("link", { name: "Embed Center" }));
+
+      const said = await screen.findByText(/The datasets could not be read/);
+      const picker = screen.getByLabelText("Dataset");
+      expect(within(picker).getByText("订单销售宽表")).toBeTruthy();
+      expect(
+        said.compareDocumentPosition(picker) & Node.DOCUMENT_POSITION_FOLLOWING,
+      ).toBeTruthy();
+
+      down = false;
+      const alert = said.closest<HTMLElement>('[role="alert"]')!;
+      await user.click(within(alert).getByRole("button", { name: "Try again" }));
+      await waitFor(() =>
+        expect(
+          screen.queryByText(/The datasets could not be read/),
+        ).toBeNull(),
+      );
+      expect(screen.getByLabelText("Dataset")).toBeTruthy();
     } finally {
       services.dispose();
     }

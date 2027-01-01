@@ -24,6 +24,7 @@ import {
   type ViewListOptions,
   type ViewListPage,
   type ReadOptions,
+  type SourceOptions,
   type ViewPermissions,
   type ViewPreferences,
   type ViewStore,
@@ -454,11 +455,12 @@ export class WowViewStore implements ViewStore {
    * The caller's preferences of the definition, in the request's
    * application: the service derives their id from the owner, the
    * application and the definition. None written yet reads as the port's
-   * empty preferences, at revision `'0'`.
+   * empty preferences, at revision `'0'`; none found while the service's
+   * snapshots are rebuilding or behind is refused as `UNAVAILABLE`.
    */
   getPreferences(
     definitionId: string,
-    options: ReadOptions = {},
+    options: SourceOptions = {},
   ): Promise<ViewPreferences> {
     return this.preferences.getPreferences(definitionId, options);
   }

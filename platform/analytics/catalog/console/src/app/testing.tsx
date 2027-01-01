@@ -426,6 +426,17 @@ export function renderConsole(
     served = [] as DatasetResource[],
     engine = catalogEngine(served),
     settings = SETTINGS as CatalogSettings | null,
+    // What the catalog's settings are read with, in place of answering `settings`.
+    readSettings = async (): Promise<CatalogSettings> => {
+      // `null`: a catalog that does not say (an older one, or a failure).
+      if (settings === null) throw new Error("No settings route.");
+      return settings;
+    },
+    // What the actions of a dataset's rows are read with.
+    readActions = async (dataset: string): Promise<ReferenceActions> => {
+      if (dataset !== ORDER_ACTIONS.dataset) throw new Error("No row actions.");
+      return ORDER_ACTIONS;
+    },
     serving = true as boolean | null,
   } = {},
 ) {
@@ -437,16 +448,9 @@ export function renderConsole(
     duplicates: [],
     missing: [],
   }));
-  const referenceActionsOf = vi.fn(async (dataset: string) => {
-    if (dataset !== ORDER_ACTIONS.dataset) throw new Error("No row actions.");
-    return ORDER_ACTIONS;
-  });
+  const referenceActionsOf = vi.fn(readActions);
   const send = vi.fn(async () => ({ status: "succeeded" }));
-  // `null`: a catalog that does not say (an older one, or a failure).
-  const settingsStore = new SettingsStore(async () => {
-    if (settings === null) throw new Error("No settings route.");
-    return settings;
-  });
+  const settingsStore = new SettingsStore(readSettings);
   followSettings(settingsStore, engine, memorySource(SOURCE_ROWS));
   const servingStore = new ServingStore();
   if (serving !== null) servingStore.set(serving);

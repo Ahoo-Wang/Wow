@@ -11,6 +11,8 @@
  * limitations under the License.
  */
 
+@file:OptIn(WowSpi::class)
+
 package me.ahoo.wow.viewstore.server
 
 import io.mockk.coEvery
@@ -18,15 +20,16 @@ import io.mockk.every
 import io.mockk.mockk
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
+import me.ahoo.wow.api.annotation.WowSpi
 import me.ahoo.wow.api.query.AndFilter
 import me.ahoo.wow.api.query.CursorPage
 import me.ahoo.wow.api.query.CursorQuery
 import me.ahoo.wow.api.query.OwnerIdFilter
 import me.ahoo.wow.api.query.TenantIdFilter
 import me.ahoo.wow.api.read.NodeQueryApi
+import me.ahoo.wow.api.read.ReadFreshness
 import me.ahoo.wow.api.read.RowQueries
-import me.ahoo.wow.query.read.QueryNotServedException
-import me.ahoo.wow.query.schema.QueryModelRef
+import me.ahoo.wow.spi.StorageUnavailableException
 import me.ahoo.wow.spi.json.WowJson
 import me.ahoo.wow.viewstore.api.ViewStoreContext
 import me.ahoo.wow.viewstore.api.ViewStoreContract
@@ -34,6 +37,8 @@ import me.ahoo.wow.viewstore.domain.view.BoardReference
 import me.ahoo.wow.viewstore.domain.view.BoardReferences
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
+import org.junit.jupiter.params.ParameterizedTest
+import org.junit.jupiter.params.provider.EnumSource
 import tools.jackson.databind.node.ObjectNode
 
 /**
@@ -57,7 +62,11 @@ class QueriedBoardReferencesTest {
      * [total] shared dashboards, the last one referencing `v-1`, served [QueriedBoardReferences.PAGE] at a time; and
      * the stored system dashboards [system], served in one page.
      */
-    private fun dashboards(total: Int, system: List<ObjectNode> = emptyList()): NodeQueryApi {
+    private fun dashboards(
+        total: Int,
+        system: List<ObjectNode> = emptyList(),
+        freshness: ReadFreshness = ReadFreshness.CURRENT,
+    ): NodeQueryApi {
         val rows = mockk<RowQueries<ObjectNode>> {
             coEvery { cursor(any()) } answers {
                 val query = firstArg<CursorQuery>()
@@ -71,18 +80,22 @@ class QueriedBoardReferencesTest {
                 CursorPage.of(list, until.takeIf { it < total }?.toString())
             }
         }
-        return mockk { every { trusted().snapshots(view).dynamic(ObjectNode::class.java) } returns rows }
+        return viewQueries(rows, freshness)
     }
 
     /** The [shared] dashboards of the tenant and the stored [system] ones, each served in one page. */
-    private fun served(shared: List<ObjectNode>, system: List<ObjectNode> = emptyList()): NodeQueryApi {
+    private fun served(
+        shared: List<ObjectNode>,
+        system: List<ObjectNode> = emptyList(),
+        freshness: ReadFreshness = ReadFreshness.CURRENT,
+    ): NodeQueryApi {
         val rows = mockk<RowQueries<ObjectNode>> {
             coEvery { cursor(any()) } answers {
                 val tenantId = firstArg<CursorQuery>().scope().first
                 CursorPage.of(if (tenantId == ViewStoreContext.SYSTEM_TENANT_ID) system else shared, null)
             }
         }
-        return mockk { every { trusted().snapshots(view).dynamic(ObjectNode::class.java) } returns rows }
+        return viewQueries(rows, freshness)
     }
 
     private fun board(index: Int, referencing: String): ObjectNode {
@@ -175,16 +188,48 @@ class QueriedBoardReferencesTest {
 
     @Test
     fun `a node without snapshot queries should know of no reference`(): Unit = runBlocking {
-        val unserved = mockk<NodeQueryApi> {
-            every { trusted().snapshots(view) } throws QueryNotServedException(QueryModelRef.Snapshot(view))
+        // Nor can it say that there is none: the claim is not decided.
+        assertThrows<StorageUnavailableException> {
+            QueriedBoardReferences { unservedViewQueries() }.referencingBoards("t", "app", "v-1", "space-a")
         }
-        QueriedBoardReferences { unserved }.referencingBoards("t", "app", "v-1", "space-a").assert()
-            .isEqualTo(BoardReferences())
+    }
+
+    @ParameterizedTest
+    @EnumSource(ReadFreshness::class, names = ["REBUILDING", "BEHIND"])
+    fun `no dashboard found while the snapshots may miss one should fail`(freshness: ReadFreshness): Unit =
+        runBlocking {
+            val unrelated = listOf(board(1, referencing = "v-other"))
+            val references = QueriedBoardReferences { served(unrelated, unrelated, freshness) }
+            assertThrows<StorageUnavailableException> { references.referencingBoards("t", "app", "v-1", null) }
+                .message.assert().contains(freshness.wire)
+        }
+
+    @ParameterizedTest
+    @EnumSource(ReadFreshness::class, names = ["REBUILDING", "BEHIND"])
+    fun `a dashboard found should be answered though the snapshots may miss another`(freshness: ReadFreshness): Unit =
+        runBlocking {
+            val board = board(1, referencing = "v-1").put("spaceId", "space-b")
+            QueriedBoardReferences { served(listOf(board), emptyList(), freshness) }
+                .referencingBoards("t", "app", "v-1", "space-a").assert().isEqualTo(BoardReferences(hasHidden = true))
+            QueriedBoardReferences { served(emptyList(), listOf(board), freshness) }
+                .referencingBoards("t", "app", "v-1", "space-a").visible.map { it.id }.assert().containsExactly("b-1")
+            val total = QueriedBoardReferences.PAGE + 1
+            QueriedBoardReferences { dashboards(total, freshness = freshness) }
+                .referencingBoards("t", "app", "v-1", null).visible.map { it.id }.assert()
+                .containsExactly("b-${total - 1}")
+        }
+
+    @Test
+    fun `no dashboard found where the freshness is not known should be none`(): Unit = runBlocking {
+        QueriedBoardReferences { served(emptyList(), freshness = ReadFreshness.UNKNOWN) }
+            .referencingBoards("t", "app", "v-1", null).assert().isEqualTo(BoardReferences())
     }
 
     @Test
     fun `a query the node got wrong should fail, not pass for a node without queries`(): Unit = runBlocking {
-        val wrong = mockk<NodeQueryApi> { every { trusted().snapshots(view) } throws IllegalArgumentException("wrong") }
+        val wrong = mockk<NodeQueryApi> {
+            every { trusted().observing(any()).snapshots(view) } throws IllegalArgumentException("wrong")
+        }
         assertThrows<IllegalArgumentException> {
             QueriedBoardReferences { wrong }.referencingBoards("t", "app", "v-1", null)
         }

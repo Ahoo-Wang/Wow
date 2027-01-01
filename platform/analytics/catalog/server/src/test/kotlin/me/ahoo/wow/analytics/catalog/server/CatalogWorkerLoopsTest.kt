@@ -148,7 +148,7 @@ class CatalogWorkerLoopsTest {
                 val health = catalogNode.context.getBean(NodeHealth::class.java)
                 val dispatcher = AtomicReference<ContinuationInterceptor?>()
                 val api = mockk<NodeQueryApi> {
-                    every { trusted().unbounded().snapshots(DatasetState::class.java).list(any()) } answers {
+                    every { trusted().unbounded().observing(any()).snapshots(DatasetState::class.java).list(any()) } answers {
                         flow {
                             dispatcher.set(currentCoroutineContext()[ContinuationInterceptor])
                             throw LinkageError("dataset publication linkage")
@@ -194,7 +194,7 @@ class CatalogWorkerLoopsTest {
         }
         assertIdempotentStart { launch ->
             val api = mockk<NodeQueryApi> {
-                every { trusted().unbounded().snapshots(DatasetState::class.java).list(any()) } returns flow {}
+                every { trusted().unbounded().observing(any()).snapshots(DatasetState::class.java).list(any()) } returns flow {}
             }
             DatasetPublicationWatcher({ api }, QueryDatasets(), Duration.ofSeconds(30), Duration.ofMinutes(5), launch)
         }
@@ -333,7 +333,7 @@ class CatalogWorkerLoopsTest {
                 val node = catalogNode.context.getBean(ServiceNode::class.java)
                 val health = catalogNode.context.getBean(NodeHealth::class.java)
                 val failingApi = mockk<NodeQueryApi> {
-                    every { trusted().unbounded().snapshots(DatasetState::class.java).list(any()) } throws
+                    every { trusted().unbounded().observing(any()).snapshots(DatasetState::class.java).list(any()) } throws
                         IOException("wrapped", OutOfMemoryError("pub-sync-oom"))
                 }
                 val watcher = DatasetPublicationWatcher(
@@ -555,7 +555,7 @@ class CatalogWorkerLoopsTest {
                     DatasetPublicationWatcher(
                         {
                             mockk<NodeQueryApi> {
-                                every { trusted().unbounded().snapshots(DatasetState::class.java).list(any()) } answers {
+                                every { trusted().unbounded().observing(any()).snapshots(DatasetState::class.java).list(any()) } answers {
                                     flow {
                                         if (attempts[2].incrementAndGet() == 1) throw CancellationException("foreign")
                                     }

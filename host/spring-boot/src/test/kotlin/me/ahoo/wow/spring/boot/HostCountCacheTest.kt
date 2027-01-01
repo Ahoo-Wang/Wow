@@ -20,9 +20,11 @@ import me.ahoo.wow.query.cache.QueryCountCache
 import me.ahoo.wow.query.filter.QueryType
 import me.ahoo.wow.query.observe.QueryObserver
 import me.ahoo.wow.query.schema.QueryModelRef
+import me.ahoo.wow.spi.config.WowConfigurationException
 import me.ahoo.wow.spi.observation.Observation
 import me.ahoo.wow.spi.observation.ObservedOutcome
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.assertThrows
 import org.springframework.context.annotation.Bean
 import org.springframework.context.annotation.Configuration
 import java.time.Duration
@@ -177,6 +179,46 @@ class HostCountCacheTest {
                     .filter { it.endsWith(":${ObservedOutcome.CACHED.value}") }
                 cached.assert().hasSize(if (eventsEnabled) 1 else 0)
             }
+        }
+    }
+
+    @Test
+    fun `the events' counts should be cached though the snapshots' are not`() {
+        startHost(
+            "wow.query.count-cache.enabled" to false,
+            "wow.query.count-cache.events.enabled" to true,
+            sources = listOf(
+                HostTestApp::class.java,
+                MemorySnapshotQueries::class.java,
+                ScannedEvents::class.java,
+                QueryOutcomes::class.java,
+            ),
+        ).use { host ->
+            host.context.getBeanNamesForType(QueryCountCache::class.java).assert().isEmpty()
+            repeat(2) {
+                host.post("/bank/account/snapshot/query", """{"kind":"count","filter":{"op":"match-all"}}""")
+                    .status.assert().isEqualTo(200)
+                host.post("/bank/account/events/query", """{"kind":"count","filter":{"op":"match-all"}}""")
+                    .status.assert().isEqualTo(200)
+            }
+            val cached = host.context.getBean(OutcomeObserver::class.java).outcomes
+                .filter { it.endsWith(":${ObservedOutcome.CACHED.value}") }
+            cached.assert().containsExactly("COUNT:cached")
+        }
+    }
+
+    @Test
+    fun `a setting of the events' cache alone should be refused at startup naming its group`() {
+        listOf("0s", "-1s").forEach { ttl ->
+            val failure = assertThrows<Exception> {
+                startHost(
+                    "wow.query.count-cache.enabled" to false,
+                    "wow.query.count-cache.events.enabled" to true,
+                    "wow.query.count-cache.ttl" to ttl,
+                ).close()
+            }
+            generateSequence<Throwable>(failure) { it.cause }.filterIsInstance<WowConfigurationException>().first()
+                .key.assert().describedAs(ttl).isEqualTo("wow.query.count-cache")
         }
     }
 }

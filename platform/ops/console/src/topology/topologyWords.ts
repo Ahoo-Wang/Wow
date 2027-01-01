@@ -91,9 +91,18 @@ const EN = {
   emptyHint:
     "List each service context under wow.peers.<context> with contract: manifest and its internal port url on the ops service (and allow ops pods in each service's internal NetworkPolicy), or import local manifest.json files to preview.",
   loadFailed: "Could not load static topology",
-  /** In place of the empty guidance after a read that failed. */
+  /** In place of the empty guidance after a read that failed, or found none in snapshots that may miss some. */
   unknownEstate:
-    "The last read failed, so which contexts there are is not known. Refresh to read again, or import local manifest.json files to preview.",
+    "The last read failed, or found no context while the topology snapshots are rebuilding or behind, so which contexts there are is not known. Refresh to read again, or import local manifest.json files to preview.",
+  /** Above a map read from snapshots that are not known to be current, by what the service says of them. */
+  snapshotFreshness: {
+    rebuilding:
+      "The topology snapshots are being rebuilt: contexts may be missing from this map until that is done.",
+    behind:
+      "The topology snapshots are behind: this map may miss a context, or the newest changes of one.",
+    unknown:
+      "The ops service cannot tell whether the topology snapshots are current: this map may be out of date.",
+  },
   /** The read stopped at its bound: `{count}` contexts, the first by name (a topology's aggregate id). */
   cutNotice:
     "The map shows the first {count} active contexts by name: the estate holds more than one read takes, and the rest are not shown.",
@@ -259,7 +268,12 @@ export const TOPOLOGY_WORDS = {
       "在运维服务的 wow.peers.<context> 中列出要展示的上下文（设置 contract: manifest 与该服务内部端口 url，并在目标服务的内部 NetworkPolicy 中放行 ops Pod），或点击「导入 Manifest」本地预览。",
     loadFailed: "无法加载静态拓扑",
     unknownEstate:
-      "最近一次读取失败，无法得知有哪些上下文。请刷新重新读取，或导入本地 manifest.json 预览。",
+      "最近一次读取失败，或在拓扑快照正在重建或落后时未读到任何上下文，因此无法得知有哪些上下文。请刷新重新读取，或导入本地 manifest.json 预览。",
+    snapshotFreshness: {
+      rebuilding: "拓扑快照正在重建：重建完成前，地图可能缺少部分上下文。",
+      behind: "拓扑快照落后：地图可能缺少某个上下文，或缺少其最新变更。",
+      unknown: "运维服务无法判断拓扑快照是否最新：地图可能已过时。",
+    },
     cutNotice:
       "地图只显示按名称排序的前 {count} 个活跃上下文：上下文多于一次读取所能读到的数量，其余的未显示。",
     ofFirst: "仅含按名称排序的前 {count} 个上下文",

@@ -36,9 +36,9 @@ import java.util.concurrent.atomic.AtomicLong
 
 /**
  * Contract tests for listener commit-phase failures ([QueryDatasets.failedCommits]) in [DatasetCatalogSubscriber]:
- * a failed commit must not be marked applied, must degrade [datasetCatalogHealth] with class names only, must retry
- * retryable puts on the next sync, must still remove or restore file datasets on retirement/vanishing, and must avoid
- * spinning full polls on unretryable removal failures (#11582).
+ * a failed commit must not be marked applied, must degrade [datasetCatalogHealth] with class names only, must be retried
+ * on the next sync, must still remove or restore file datasets on retirement/vanishing, and must avoid spinning full
+ * polls on removal failures, which any poll retries (#11582).
  */
 class DatasetCatalogCommitFailuresTest {
     private val now = AtomicLong(1_000_000L)
@@ -414,5 +414,125 @@ class DatasetCatalogCommitFailuresTest {
             datasets[DatasetName.of("shop", "orders")]!!.unavailable.assert().isEqualTo(
                 DatasetCatalogSubscriber.UNREADABLE_PUBLICATION,
             )
+        }
+
+    @Test
+    fun `a refused withdrawal in prepare should be retried and not stop the rest of the feed`(): Unit = runBlocking {
+        val refuseRemove = AtomicBoolean(false)
+        val datasets = QueryDatasets()
+        datasets.listen(
+            object : QueryDatasetListener {
+                override fun validate(change: QueryDatasetChange) {
+                    if (refuseRemove.get() && change is QueryDatasetChange.Removed) {
+                        error("listener refused removal in prepare")
+                    }
+                }
+
+                override fun apply(change: QueryDatasetChange) = Unit
+            },
+        )
+        var currentFeed = listOf(publication("orders"))
+        val client = CatalogFeedClient {
+            CatalogFeedReading.Read(
+                feed = PublicationFeed(cursor = now.get(), datasets = currentFeed),
+                unread = emptyList(),
+            )
+        }
+        val subscriber = DatasetCatalogSubscriber(
+            datasets = datasets,
+            options = testSubscriberOptions(),
+            launch = testCatalogLaunch,
+            client = client,
+            clock = clock,
+        )
+        subscriber.sync().assert().isEqualTo(1)
+
+        // First withdrawal refused in prepare: must not throw/abort feed, must keep dataset tracked, other dataset applied.
+        refuseRemove.set(true)
+        currentFeed = listOf(publication("orders", status = "RETIRED"), publication("items"))
+        now.addAndGet(5_000L)
+        subscriber.sync().assert().isEqualTo(1)
+        datasets[DatasetName.of("shop", "items")].assert().isNotNull()
+        datasets[DatasetName.of("shop", "orders")].assert().isNotNull()
+        subscriber.refused.keys.assert().containsExactly(DatasetName.of("shop", "orders"))
+
+        // Once listener accepts removal, next sync retries and removes the dataset cleanly.
+        refuseRemove.set(false)
+        currentFeed = emptyList()
+        now.addAndGet(5_000L)
+        subscriber.sync().assert().isEqualTo(1)
+        datasets[DatasetName.of("shop", "orders")].assert().isNull()
+        subscriber.refused.assert().isEmpty()
+    }
+
+    @Test
+    fun `a full reconciliation should recover from a future-skewed cursor`(): Unit = runBlocking {
+        val datasets = QueryDatasets()
+        val seenSince = mutableListOf<Long?>()
+        var feedCursor = now.get() + Duration.ofHours(2).toMillis()
+        val client = CatalogFeedClient { since ->
+            seenSince += since
+            CatalogFeedReading.Read(
+                feed = PublicationFeed(cursor = feedCursor, datasets = listOf(publication("orders"))),
+                unread = emptyList(),
+            )
+        }
+        val subscriber = DatasetCatalogSubscriber(
+            datasets = datasets,
+            options = testSubscriberOptions(),
+            launch = testCatalogLaunch,
+            client = client,
+            clock = clock,
+        )
+        subscriber.sync()
+        // Advance past reconcileInterval with future record gone (normal feed cursor).
+        now.addAndGet(Duration.ofMinutes(6).toMillis())
+        feedCursor = now.get()
+        subscriber.sync()
+        // Next incremental poll must use the recovered normal cursor, not the future one.
+        now.addAndGet(5_000L)
+        subscriber.sync()
+        seenSince.last().assert().isEqualTo(feedCursor)
+    }
+
+    @Test
+    fun `when full feeds are refused, an incremental poll still delivers withdrawals without removing other datasets`(): Unit =
+        runBlocking {
+            val datasets = QueryDatasets()
+            var fullRefused = false
+            var incrementalFeed = emptyList<Publication>()
+            val client = CatalogFeedClient { since ->
+                if (since == null && fullRefused) {
+                    throw java.io.IOException("HTTP 503 full feed unavailable")
+                }
+                val list = if (since == null) listOf(publication("orders"), publication("items")) else incrementalFeed
+                CatalogFeedReading.Read(
+                    feed = PublicationFeed(
+                        cursor = now.get(),
+                        incremental = since != null,
+                        datasets = list,
+                    ),
+                    unread = emptyList(),
+                )
+            }
+            val subscriber = DatasetCatalogSubscriber(
+                datasets = datasets,
+                options = testSubscriberOptions(),
+                launch = testCatalogLaunch,
+                client = client,
+                clock = clock,
+            )
+            subscriber.sync().assert().isEqualTo(2)
+
+            // Full reconcile is due and refused: subscriber falls back to incremental, delivers RETIRED for orders,
+            // keeps items, keeps degraded visible, and keeps full reconcile due.
+            fullRefused = true
+            incrementalFeed = listOf(publication("orders", status = "RETIRED"))
+            now.addAndGet(Duration.ofMinutes(6).toMillis())
+            subscriber.sync().assert().isEqualTo(1)
+            datasets[DatasetName.of("shop", "orders")].assert().isNull()
+            datasets[DatasetName.of("shop", "items")].assert().isNotNull()
+            subscriber.degraded.assert().isNotNull()
+            datasetCatalogHealth(subscriber).status.assert().isEqualTo(Status("DEGRADED"))
         }
 }

@@ -12,7 +12,7 @@
  */
 
 import type { Fetcher } from "@ahoo-wang/fetcher";
-import { WaitPlan } from "@ahoo-wang/wow-client";
+import { WaitPlan, type ReadFreshness } from "@ahoo-wang/wow-client";
 import { filter } from "@ahoo-wang/wow-client/dsl";
 import { OpsClient, OpsContract } from "@/generated/index.ts";
 import { readPages } from "@/services/readPages.ts";
@@ -40,9 +40,36 @@ export interface TopologyContextRead {
   failure: string | null;
 }
 
+/** The Manifest reads of the contexts, and how fresh the topology snapshots the map is drawn from were read. */
+export type TopologyReads = readonly TopologyContextRead[] & {
+  readonly snapshot?: ReadFreshness;
+};
+
+/** From the freshness that says the least is missing to the one that says the most is. */
+const FRESHNESS_PRECEDENCE: readonly ReadFreshness[] = [
+  "current",
+  "unknown",
+  "behind",
+  "rebuilding",
+];
+
+function worseFreshness(
+  a: ReadFreshness | undefined,
+  b: ReadFreshness,
+): ReadFreshness {
+  return a !== undefined &&
+    FRESHNESS_PRECEDENCE.indexOf(a) > FRESHNESS_PRECEDENCE.indexOf(b)
+    ? a
+    : b;
+}
+
 /** Reads active bounded-context topologies from `ops.topology` and lets operators remove decommissioned ones. */
 export interface TopologyService {
-  list(signal?: AbortSignal): Promise<TopologyRead>;
+  /** Tells `onFreshness` once, when the whole read succeeded, the worst freshness of its pages. */
+  list(
+    signal?: AbortSignal,
+    onFreshness?: (freshness: ReadFreshness) => void,
+  ): Promise<TopologyRead>;
   reads?(signal?: AbortSignal): Promise<TopologyContextRead[]>;
   remove(contextName: string, reason?: string): Promise<unknown>;
 }
@@ -58,7 +85,11 @@ export function topologyService(fetcher: Fetcher): TopologyService {
      * aggregate id (the context's name) ascending: the service orders and
      * compares the ids, and names no page size, so its default decides (#9105).
      */
-    async list(signal) {
+    async list(signal, onFreshness) {
+      let worst: ReadFreshness | undefined;
+      const observe = (reported: ReadFreshness) => {
+        worst = worseFreshness(worst, reported);
+      };
       const read = await readPages(
         async (cursor: string | undefined, signal?: AbortSignal) => {
           const page = await client.snapshots.cursor(
@@ -67,14 +98,16 @@ export function topologyService(fetcher: Fetcher): TopologyService {
               sort: [{ field: "aggregateId", direction: "asc" }],
               ...(cursor === undefined ? {} : { cursor }),
             },
-            signal ? { signal } : undefined,
+            { ...(signal ? { signal } : {}), onFreshness: observe },
           );
           return { rows: page.list, next: page.nextCursor ?? undefined };
         },
         TOPOLOGY_MAX_READS,
         signal,
       );
-      return { records: fromSnapshots(read.rows), cut: read.cut };
+      const records = fromSnapshots(read.rows);
+      onFreshness?.(worst ?? "unknown");
+      return { records, cut: read.cut };
     },
     async reads(signal) {
       const result = await ops.routes.topologyReads(
@@ -107,17 +140,20 @@ export interface TopologyFreshness {
   readonly readByContext: ReadonlyMap<string, TopologyContextRead> | null;
   readonly readsUnavailable: boolean;
   readonly failingReads: readonly TopologyContextRead[];
+  /** How fresh the snapshots the map is drawn from were read; none before the first read, or of an imported one. */
+  readonly snapshot?: ReadFreshness;
 }
 
 export const EMPTY_FRESHNESS: TopologyFreshness = {
   readByContext: null,
   readsUnavailable: false,
   failingReads: [],
+  snapshot: undefined,
 };
 
 export function topologyFreshnessOf(
   imported: boolean,
-  reads: readonly TopologyContextRead[],
+  reads: TopologyReads,
   readsUnavailable: boolean,
 ): TopologyFreshness {
   if (imported) return EMPTY_FRESHNESS;
@@ -128,5 +164,6 @@ export function topologyFreshnessOf(
         : new Map(reads.map((read) => [read.context, read])),
     readsUnavailable,
     failingReads: reads.filter((read) => read.failure !== null),
+    snapshot: reads.snapshot,
   };
 }

@@ -315,6 +315,46 @@ describe('the V10 WowViewStore', () => {
       ).toEqual(['owner="(shared)"', 'owner="(shared)"', null, null]);
     });
 
+    it.each(['behind', 'rebuilding'])(
+      'lists the shared and personal views of a definition without a system view while the snapshots are %s',
+      async freshness => {
+        const fake = installFake();
+        const store = storeOf();
+        const ours = await store.create(
+          { definitionId: 'orders', title: 'Ours', scope: 'shared', config },
+          write(),
+        );
+        const mine = await personal(store);
+        const systemViews: unknown[] = [];
+        vi.stubGlobal(
+          'fetch',
+          vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+            const response = await fake.fetch(input, init);
+            const { pathname } = new URL(String(input));
+            if (pathname === '/view-store/system-views')
+              systemViews.push([
+                response.status,
+                await response.clone().json(),
+              ]);
+            const headers = new Headers(response.headers);
+            headers.set(WowHeaders.FRESHNESS, freshness);
+            return new Response(await response.text(), {
+              status: response.status,
+              headers,
+            });
+          }),
+        );
+
+        const listed = await store.list('orders');
+        expect(systemViews).toEqual([[200, { views: [] }]]);
+        expect(listed.items.map(({ id, scope }) => [id, scope])).toEqual([
+          [ours.id, 'shared'],
+          [mine.id, 'personal'],
+        ]);
+        expect(listed.nextCursor).toBeNull();
+      },
+    );
+
     it('refuses a malformed cursor as INVALID, before asking the service', async () => {
       const fake = installFake();
       const store = storeOf();

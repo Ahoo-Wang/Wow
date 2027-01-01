@@ -30,6 +30,7 @@ import me.ahoo.wow.runtime.admission.CommandAuthorizer
 import me.ahoo.wow.runtime.admission.CommandTransformer
 import me.ahoo.wow.spring.boot.query.QueryProperties
 import me.ahoo.wow.spring.boot.security.DevelopmentCallerResolver
+import me.ahoo.wow.spring.boot.store.HostBackends
 import me.ahoo.wow.viewstore.domain.ViewApps
 import me.ahoo.wow.viewstore.domain.preferences.ViewPreferencesState
 import me.ahoo.wow.viewstore.domain.preferences.ViewPreferencesStateAccess
@@ -44,6 +45,7 @@ import me.ahoo.wow.viewstore.server.system.ConfiguredSystemViews
 import me.ahoo.wow.viewstore.server.system.StoredSystemViews
 import me.ahoo.wow.viewstore.server.system.ViewStoreProperties
 import org.springframework.beans.factory.ObjectProvider
+import org.springframework.beans.factory.SmartInitializingSingleton
 import org.springframework.beans.factory.config.BeanPostProcessor
 import org.springframework.boot.context.properties.EnableConfigurationProperties
 import org.springframework.context.annotation.Bean
@@ -155,6 +157,20 @@ class ViewStoreConfiguration {
     fun viewReads(systemViews: StoredSystemViews, queries: ObjectProvider<NodeQueryApi>): ViewReads =
         QueriedViewReads(systemViews) { queries.ifAvailable }
 
+    /**
+     * Refuses to start a node whose snapshot queries the view store cannot read its aggregates through: every read of
+     * a view and every claim would be refused. Checked once the beans are there, before the node takes a request.
+     */
+    @Bean
+    fun viewStoreQueriesServed(
+        queries: ObjectProvider<NodeQueryApi>,
+        backends: ObjectProvider<HostBackends>,
+    ): SmartInitializingSingleton = SmartInitializingSingleton {
+        ViewSnapshots { queries.ifAvailable }.requireServed(
+            memoryBackend = backends.ifAvailable?.type == MEMORY_BACKEND
+        )
+    }
+
     /** The handlers of the view store's service routes, which Wow's routes mount from the Manifest. */
     @Bean
     fun viewStoreRoutes(reads: ViewReads): ViewStoreRoutes = ViewStoreRoutes(reads)
@@ -172,6 +188,9 @@ class ViewStoreConfiguration {
     }
 
     companion object {
+        /** The type of the stores in memory, as `wow.backend` names it. */
+        private const val MEMORY_BACKEND = "memory"
+
         /**
          * Puts CoSec's callers, or the host's in development ([DevelopmentCallerResolver]), behind the view store's
          * reserved owners ([ReservedScopeCallers]).

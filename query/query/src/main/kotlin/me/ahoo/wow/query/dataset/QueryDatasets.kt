@@ -81,7 +81,10 @@ interface QueryDatasetListener {
     /** Refuses [change] by throwing; nothing has changed yet. */
     fun validate(change: QueryDatasetChange) = Unit
 
-    /** Follows [change], which every listener accepted and the datasets already show. */
+    /**
+     * Follows [change], which every listener accepted and the datasets already show. A [QueryDatasetChange.Removed] may
+     * come again: a removal a listener failed to commit is made again for every listener when the name is removed again.
+     */
     fun apply(change: QueryDatasetChange)
 
     /**
@@ -121,6 +124,9 @@ class QueryDatasets(datasets: Collection<QueryDataset> = emptyList()) {
     private val lineageResolved = AtomicBoolean(false)
     private val commitFailuresTotal = AtomicLong(0)
     private val failedCommitsByDataset = ConcurrentHashMap<DatasetName, String>()
+
+    /** The removed datasets whose removal a listener failed to commit, for [remove] to make again; under the lock. */
+    private val unfollowedRemovals = HashMap<DatasetName, QueryDataset>()
 
     init {
         require(byName.size == datasets.size) { "Datasets must have unique names: ${datasets.map { it.name }}." }
@@ -180,11 +186,14 @@ class QueryDatasets(datasets: Collection<QueryDataset> = emptyList()) {
         byName[dataset.name]?.let { QueryDatasetChange.Replaced(it, resolved) } ?: QueryDatasetChange.Added(resolved)
     }
 
-    /** Removes the dataset of [name]; `false` when there is none. */
+    /**
+     * Removes the dataset of [name]; `false` when there is none. A removal a listener failed to commit
+     * ([failedCommits]) is made again, `true` too, until every listener follows it or the name is served anew.
+     */
     fun remove(name: DatasetName): Boolean {
         check(this !== NONE) { "QueryDatasets.NONE never changes." }
         return synchronized(this) {
-            val dataset = byName[name] ?: return@synchronized false
+            val dataset = byName[name] ?: unfollowedRemovals[name] ?: return@synchronized false
             val change = QueryDatasetChange.Removed(dataset)
             commitPrepared(change, declared - name, byName - name)
             true
@@ -283,6 +292,11 @@ class QueryDatasets(datasets: Collection<QueryDataset> = emptyList()) {
             failedCommitsByDataset[name] = failed
         } else {
             failedCommitsByDataset.remove(name)
+        }
+        if (failed != null && change is QueryDatasetChange.Removed) {
+            unfollowedRemovals[name] = change.dataset
+        } else {
+            unfollowedRemovals.remove(name)
         }
     }
 

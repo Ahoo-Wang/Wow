@@ -21,10 +21,12 @@ import type {
 import type {
   DatasetOverrides,
   DatasetWordingStore,
+  ReadFreshness,
+  SourceOptions,
   StoredDatasetWording,
-  ReadOptions,
   WriteOptions,
 } from '@ahoo-wang/wow-view-engine';
+import { requireCompleteFreshness, worseFreshness } from './freshness.js';
 import { revisionOf } from './views.js';
 import { DatasetWordingCommandClient } from './generated/view-store/dataset_wording/commandClient.js';
 import { DatasetWordingSnapshotQueryClient } from './generated/view-store/dataset_wording/queryClient.js';
@@ -85,19 +87,27 @@ export class WowDatasetWordings implements DatasetWordingStore {
    * first, until the service has no next page. A wording left unread would
    * read as never written — revision `'0'` — and every save of it would be
    * refused as a conflict nobody could clear (#5546); the port promises
-   * every dataset's, so no count of them cuts it short. The caller's signal
-   * stops the reading between pages and within one.
+   * every dataset's, so no count of them cuts it short, and a page read
+   * while the snapshots are rebuilding or behind, which may miss some, has
+   * the list refused as `UNAVAILABLE`. The caller's signal stops the reading
+   * between pages and within one. The worst freshness of the pages goes to
+   * `options.onFreshness`, once.
    */
   list(
-    options: ReadOptions = {},
+    options: SourceOptions = {},
   ): Promise<ReadonlyMap<string, StoredDatasetWording>> {
     const { signal } = options;
     return guard(async () => {
       const wordings = new Map<string, StoredDatasetWording>();
       const seenCursors = new Set<string>();
       let cursor: string | null = null;
+      let worst: ReadFreshness | undefined;
+      const observe = (reported: ReadFreshness): void => {
+        worst = worseFreshness(worst, reported);
+      };
       do {
-        const page = await this.page(cursor, signal);
+        const page = await this.page(cursor, signal, observe);
+        requireCompleteFreshness(worst ?? 'unknown', 'Dataset wordings');
         for (const { version, state } of page.list)
           wordings.set(state.dataset, {
             wording: wordingOf(state),
@@ -113,6 +123,7 @@ export class WowDatasetWordings implements DatasetWordingStore {
         cursor = next;
         signal?.throwIfAborted();
       } while (cursor !== null);
+      options.onFreshness?.(worst ?? 'unknown');
       return wordings;
     });
   }
@@ -122,7 +133,11 @@ export class WowDatasetWordings implements DatasetWordingStore {
    * It names no size: the service gives one within its own page limit, and
    * would refuse a larger one, for a tenant without a wording too (#10451).
    */
-  private page(cursor: string | null, signal: AbortSignal | undefined) {
+  private page(
+    cursor: string | null,
+    signal: AbortSignal | undefined,
+    onFreshness: (freshness: ReadFreshness) => void,
+  ) {
     return request(() =>
       this.snapshots.cursor(
         cursorQuery({
@@ -130,7 +145,7 @@ export class WowDatasetWordings implements DatasetWordingStore {
           sort: [asc('firstEventTime')],
           cursor,
         }),
-        signal === undefined ? {} : { signal },
+        { ...(signal === undefined ? {} : { signal }), onFreshness },
       ),
     );
   }

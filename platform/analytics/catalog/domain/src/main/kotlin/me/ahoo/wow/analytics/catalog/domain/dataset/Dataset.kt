@@ -358,10 +358,10 @@ class Dataset(private val state: DatasetState) {
      * masking or its rendering differs. Anything else marks the dataset as needing revision; the published version
      * goes on serving while its view still gives the columns it was published with and its sources neither protect
      * more nor hold another type ([DatasetExposure.exposed]), and is refused otherwise. When the warehouse gives no
-     * verdict now, recompilation schedules a 5-minute retry (stopping serving first if exposed). The versions its
-     * channels and overrides give are held to their sources too, each on its own ([DatasetPins.held]): one that may
-     * be served goes on, whatever became of the published one. Any other failure of the warehouse ends what is exposed
-     * just the same; where nothing is, the command fails with it.
+     * verdict now, or there is none, recompilation schedules a 5-minute retry (stopping serving first if exposed). The
+     * versions its channels and overrides give are held to their sources too, each on its own ([DatasetPins.held]): one
+     * that may be served goes on, whatever became of the published one. Any other failure of the warehouse ends what is
+     * exposed just the same; where nothing is, the command fails with it.
      */
     // Decision: a publication, a revision needed or one cleared, and the pins that changes, four kinds of event.
     @Suppress("UnusedParameter") // No body.
@@ -386,7 +386,8 @@ class Dataset(private val state: DatasetState) {
         val pins = DatasetPins(state).held(result.serving, compilations, unreadable = warehouse::unreadable)
         if (result is Recompilation.Deferred) {
             val cause = result.cause
-            if (cause !is StorageUnavailableException && result.event == null && pins == null) throw cause
+            val noVerdict = cause is StorageUnavailableException || cause is NoDatasetWarehouseException
+            if (!noVerdict && result.event == null && pins == null) throw cause
             logger.warn {
                 "Deferring recompilation of ${state.context}.${state.name} for $RECOMPILE_RETRY " +
                     "(serving=${result.serving?.artifact?.version}): ${cause.message ?: cause.javaClass.simpleName}"

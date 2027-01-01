@@ -13,7 +13,7 @@
 
 import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { WowProblemError } from "@ahoo-wang/wow-client";
 import {
   defaultRecordConfig,
@@ -24,9 +24,11 @@ import {
   APPROVER,
   catalogEngine,
   EDITOR,
+  ORDER_ACTIONS,
   renderConsole,
   SETTINGS,
 } from "@/app/testing.tsx";
+import { pendingSettings } from "@/services/testing.ts";
 import { BOARDS } from "@/views/boards.ts";
 
 const TIMEOUT = new WowProblemError({
@@ -117,6 +119,54 @@ describe("the draft page", () => {
     const [first, second, third] = commands.draftSource.mock.calls;
     expect(second[3]).toBe(first[3]);
     expect(third[3]).not.toBe(first[3]);
+  });
+
+  it("keeps what was typed and sent while the settings are read again", async () => {
+    const { reads, read } = pendingSettings();
+    const { commands } = renderConsole(EDITOR, {
+      path: "/draft",
+      readSettings: read,
+    });
+    commands.draftSource
+      .mockRejectedValueOnce(TIMEOUT)
+      .mockResolvedValueOnce({ version: 1, duplicate: true });
+    await act(async () => reads[0].reject(TIMEOUT));
+    const alert = await screen.findByTestId("settings-error");
+    const form = screen.getByRole("form", { name: "Draft a source" });
+    const table = within(form).getByRole("textbox", { name: "Table" });
+    await userEvent.type(
+      within(form).getByRole("textbox", { name: "Connection" }),
+      "warehouse",
+    );
+    await userEvent.type(
+      within(form).getByRole("textbox", { name: "Database" }),
+      "shop",
+    );
+    await userEvent.type(table, "orders");
+    const draft = within(form).getByRole("button", { name: "Draft" });
+    await userEvent.click(draft);
+    await within(form).findByText(/Whether this was carried out is unknown/);
+
+    const again = within(alert).getByRole("button", { name: "Try again" });
+    await userEvent.click(again);
+    expect(reads).toHaveLength(2);
+    // The failure is said until the answer comes, and the page is the one it was.
+    expect(again).toBeDisabled();
+    expect(alert).toBeInTheDocument();
+    expect(table).toBeInTheDocument();
+    expect(table).toHaveValue("orders");
+
+    await act(async () => reads[1].resolve(SETTINGS));
+    expect(screen.queryByTestId("settings-error")).toBeNull();
+    expect(table).toBeInTheDocument();
+    expect(table).toHaveValue("orders");
+    // The same draft sent again is the same request, whose outcome was unknown.
+    await userEvent.click(draft);
+    expect(
+      await within(form).findByText(/The earlier request had already been taken/),
+    ).toBeVisible();
+    const [first, second] = commands.draftSource.mock.calls;
+    expect(second).toEqual(first);
   });
 
   it("starts anew for another caller, with nothing of the one before", async () => {
@@ -275,6 +325,59 @@ describe("the rows page", () => {
         { reason: "spam" },
       ),
     );
+  });
+
+  it("names the dataset whose row actions could not be read, and reads them again", async () => {
+    let down = true;
+    renderConsole(EDITOR, {
+      path: "/rows",
+      served: SERVED,
+      readActions: async () => {
+        if (down) throw TIMEOUT;
+        return ORDER_ACTIONS;
+      },
+    });
+    const alert = await screen.findByTestId("reference-actions-error");
+    expect(alert).toHaveTextContent(
+      "The row actions of shop.order_wide could not be read",
+    );
+    // The rows are read all the same.
+    expect(await screen.findByText("Hangzhou")).toBeVisible();
+
+    down = false;
+    await userEvent.click(
+      within(alert).getByRole("button", { name: "Try again" }),
+    );
+    await waitFor(() =>
+      expect(screen.queryByTestId("reference-actions-error")).toBeNull(),
+    );
+    await userEvent.click(
+      await screen.findByRole("button", { name: "Actions for o-1" }),
+    );
+    expect(
+      await screen.findByRole("menuitem", {
+        name: "SuspendCustomer · customer",
+      }),
+    ).toBeVisible();
+  });
+
+  it.each([
+    ["a catalog without the route", undefined],
+    ["a dataset it does not serve", "analytics-catalog.dataset.not-served"],
+  ])("takes %s for rows that offer nothing, and says nothing", async (_, code) => {
+    const readActions = vi.fn(async () => {
+      throw new WowProblemError({
+        type: "about:blank",
+        title: "Not Found",
+        status: 404,
+        ...(code ? { code } : {}),
+      });
+    });
+    renderConsole(EDITOR, { path: "/rows", served: SERVED, readActions });
+    expect(await screen.findByText("Hangzhou")).toBeVisible();
+    await waitFor(() => expect(readActions).toHaveBeenCalled());
+    await act(async () => {});
+    expect(screen.queryByTestId("reference-actions-error")).toBeNull();
   });
 
   it("says when no dataset is served", async () => {

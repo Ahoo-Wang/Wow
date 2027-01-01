@@ -21,6 +21,16 @@ import type { ReferenceActions } from "@/views/referenceActions.ts";
 export interface Served extends DatasetsState {
   /** The commands each one's rows offer, by definition id; none for one whose could not be read. */
   references: Readonly<Record<string, ReferenceActions>>;
+  /** The datasets whose rows' commands could not be read, by definition id, and why; not one that offers none. */
+  referenceFailures: readonly ReferenceFailure[];
+  /** Reads the rows' commands of every dataset again. */
+  retryReferences: () => void;
+}
+
+/** A dataset whose rows' commands could not be read. */
+export interface ReferenceFailure {
+  dataset: string;
+  error: unknown;
 }
 
 const ServedContext = createContext<Served>({
@@ -28,6 +38,8 @@ const ServedContext = createContext<Served>({
   duplicates: [],
   missing: [],
   references: {},
+  referenceFailures: [],
+  retryReferences: () => {},
   status: "idle",
   error: null,
   refresh: () => {},

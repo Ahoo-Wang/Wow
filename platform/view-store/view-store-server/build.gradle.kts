@@ -52,7 +52,6 @@ dependencies {
     implementation("me.ahoo.wow:wow-observability")
     // The pool the host makes of `spring.datasource.*` in the postgres profile (decision D310).
     runtimeOnly("com.zaxxer:HikariCP")
-    implementation("io.github.oshai:kotlin-logging-jvm")
     testImplementation("me.ahoo.wow:wow-test-spring-boot")
     // CoSec's statement, for a test of the `cosec` profile, that only the gateway reaches it (IdentityHeader).
     testImplementation(libs.cosec.testkit)
