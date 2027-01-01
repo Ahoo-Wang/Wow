@@ -1818,6 +1818,39 @@ describe('3. concurrent DescribedQueryClient.describe() ordering', () => {
     await staleRead;
   });
 
+  it.each([404, 405])(
+    'terminates without livelocking when concurrent lists keep getting uncoded %i after a 304',
+    async status => {
+      const gates = [
+        deferred<Response>(),
+        deferred<Response>(),
+        deferred<Response>(),
+      ];
+      const { orders, describes, lists } = dataset(
+        new Response(null, { status: 304, headers: { ETag: '"v2"' } }),
+        ...gates.map(gate => gate.promise),
+      );
+      await orders.describe('v2');
+      const calls = [
+        failureOf(orders.list(ALL)),
+        failureOf(orders.list(ALL)),
+        failureOf(orders.list(ALL)),
+      ];
+      for (const gate of gates) {
+        gate.resolve(new Response(null, { status }));
+        await new Promise(resolve => setImmediate(resolve));
+      }
+      const errors = await Promise.all(calls);
+      for (const error of errors) {
+        expect(error).toBeInstanceOf(WowProblemError);
+        expect((error as WowProblemError).status).toBe(status);
+      }
+      // Exactly 1 initial 304 + 3 list prefetches, never an extra retry loop.
+      expect(describes()).toBe(4);
+      expect(lists()).toBe(0);
+    },
+  );
+
   it('still allows concurrent lists on a genuinely unserved gateway once all in-flight describes return 404', async () => {
     const first = deferred<Response>();
     const second = deferred<Response>();

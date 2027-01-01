@@ -402,10 +402,13 @@ class DescribedQueryClient<R, FIELDS extends string> extends QueryModelClient<
       } catch (error) {
         // The caller's own reason, which may be another request's 404.
         if (options?.signal?.aborted) throw error;
-        // Wait for any in-flight describe to finish before giving up.
-        if (unserved(error) && this.described === null && this.inflight > 0) {
+        // Wait for in-flight describes to settle without starting new ones.
+        while (
+          unserved(error) &&
+          this.described === null &&
+          this.inflight > 0
+        ) {
           await waitWake(this.waiters, options?.signal);
-          continue;
         }
         // Marks a describe left unknown stay so: to read without would round.
         if (!unserved(error) || this.described === null) throw error;
