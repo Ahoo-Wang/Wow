@@ -335,7 +335,7 @@ internal object UnheldEventMembers {
     }
 
     /** The members of [ownerType]'s class carrying a value given at construction or assigned after it. */
-    private fun carriedOf(ownerType: JavaType): List<HeldMember> = HeldMember.of(
+    internal fun carriedOf(ownerType: JavaType): List<HeldMember> = HeldMember.of(
         ownerType,
         ofKotlin = { level, overridden -> kotlinCarried(ownerType, level, overridden) },
         ofJava = { level -> javaCarried(ownerType, level) },

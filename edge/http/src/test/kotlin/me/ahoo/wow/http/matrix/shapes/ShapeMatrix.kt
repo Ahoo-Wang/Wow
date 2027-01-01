@@ -111,7 +111,7 @@ object ShapePhrases {
     const val UNWRITTEN_READ = "unwritten-read"
     const val UNKNOWN_FIELD = "unknown-field"
     const val BELOW_UNION = "below-union"
-    const val ANY_GETTER_VALUES = "any-getter-values"
+    const val OPEN_OBJECT = "open-object"
     const val SCHEMA_PARITY = "schema-parity"
     const val UNHELD_MEMBER = "unheld-member"
     const val COMPATIBILITY_BREAKING = "compatibility-breaking"
@@ -136,7 +136,7 @@ object ShapePhrases {
         UNWRITTEN_READ to listOf("such a value is lost", "A stored @OccurredAt must be one the class reads"),
         UNKNOWN_FIELD to listOf("Unknown logical field"),
         BELOW_UNION to listOf("below a union of alternatives"),
-        ANY_GETTER_VALUES to listOf("Sensitive values among the entries of an any-getter"),
+        OPEN_OBJECT to listOf("is an object open to names its class does not declare"),
         SCHEMA_PARITY to listOf("Generated schemas disagree with what Wow's JSON writes"),
         UNHELD_MEMBER to listOf("that Wow's JSON does not write and read back"),
         COMPATIBILITY_BREAKING to listOf("BREAKING ", "UNREADABLE "),

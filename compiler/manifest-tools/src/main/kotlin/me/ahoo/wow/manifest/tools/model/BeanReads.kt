@@ -145,6 +145,13 @@ internal fun contentNullHandlingOf(settable: SettableBeanProperty?): Node.NullHa
         else -> Node.NullHandling.SET
     }
 
+/**
+ * Whether [settable]'s container reader refuses a JSON `null` element or map value. Jackson gives the property's one
+ * answer to the reader of each container nested in it, whatever that one's own type says.
+ */
+internal fun refusesNullContent(settable: SettableBeanProperty?): Boolean =
+    settable?.metadata?.contentNulls == Nulls.FAIL
+
 internal fun holderReadIgnoredOf(
     reading: tools.jackson.databind.DeserializationContext,
     readProperty: BeanProperty?,

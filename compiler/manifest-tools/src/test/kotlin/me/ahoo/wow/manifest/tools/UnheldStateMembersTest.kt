@@ -1631,8 +1631,11 @@ class UnheldStateMembersTest {
         UnheldStateMembers.problems("s", BridgedListContentNullsSkipState::class.java, WrittenModels())
             .associate { it.name to it.why }
             .assert().isEqualTo(mapOf("_items" to Why.NULLS_HANDLING))
+        // A filter's loss is CustomInclusionProbe's to tell: one with no class leaves each null entry out.
         UnheldStateMembers.problems("s", CustomContentFilterState::class.java, WrittenModels())
             .assert().isEmpty()
+        complete(CustomContentFilterState::class.java).exceptionOrNull()?.message.orEmpty()
+            .assert().contains("${CustomContentFilterState::class.java.name}#labels", "contentFilter")
         UnheldStateMembers.problems("s", GenericBox::class.java, WrittenModels())
             .assert().isEmpty()
         UnheldStateMembers.problems("s", JavaSnapshotProbeFixtures.JavaContentNullsState::class.java, WrittenModels())

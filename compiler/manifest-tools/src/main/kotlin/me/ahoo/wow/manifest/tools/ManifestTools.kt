@@ -34,7 +34,6 @@ import me.ahoo.wow.manifest.tools.compat.BaselineDifferences
 import me.ahoo.wow.manifest.tools.compat.BaselineGate
 import me.ahoo.wow.manifest.tools.compat.SchemaReferences
 import me.ahoo.wow.manifest.tools.model.WrittenModels
-import me.ahoo.wow.manifest.tools.probe.UnprobedClasses
 import me.ahoo.wow.manifest.tools.schema.RevealedDisplays
 import me.ahoo.wow.manifest.tools.schema.SchemaIntrospector
 import me.ahoo.wow.manifest.tools.schema.SchemaOverrideResources
@@ -62,12 +61,10 @@ object ManifestTools {
     }
 
     /**
-     * Completes the compiler's [fragment] into [output] ([SchemaIntrospector]). The classes it refers to are loaded
-     * from this object's class loader, the worker's, which holds the module's classes. A completed fragment holding a
-     * schema outside [SchemaDialect], a reference whose schema it lacks ([SchemaReferences]), or a state whose query
-     * constants name a path its schema does not hold ([StateQueryFields]) fails, naming it. A state's class the
-     * snapshot probes cannot round-trip ([UnprobedClasses]), Kotlin `internal` properties mangled by Jackson
-     * ([InternalSerializedProperties]), and unapplied [schemaOverrides] are told to [warn].
+     * Completes [fragment] into [output] ([SchemaIntrospector]) using this class loader. Fails on unsupported shapes
+     * ([SchemaIntrospector.requireSupportedShapes]), out-of-dialect schemas ([SchemaDialect]), missing references
+     * ([SchemaReferences]), or unqueryable state paths ([StateQueryFields]); warns on unprobed classes, mangled
+     * Kotlin `internal` properties, and unapplied [schemaOverrides].
      */
     @JvmStatic
     fun completeFragment(
@@ -75,8 +72,11 @@ object ManifestTools {
         output: File,
         schemaOverrides: Map<String, String>,
         warn: Consumer<String> = Consumer {},
-    ) = completeFragment(fragment, output, schemaOverrides, warn) { introspector, read -> introspector.complete(read) }
+    ) = completeFragment(fragment, output, schemaOverrides, warn) { introspector, read ->
+        introspector.requireSupportedShapes(read).let { introspector.complete(read) }
+    }
 
+    /** The completion itself, [complete] giving the schemas: what it is asked first is its caller's. */
     internal fun completeFragment(
         fragment: File,
         output: File,
@@ -84,10 +84,8 @@ object ManifestTools {
         warn: Consumer<String>,
         complete: (SchemaIntrospector, Manifest) -> Manifest,
     ) {
-        // One run: its checks share one walk of each payload's model, which the run drops at its end.
-        val models = WrittenModels()
-        val introspector =
-            SchemaIntrospector(ManifestTools::class.java.classLoader, schemaOverrides, models, warn::accept)
+        val loader = ManifestTools::class.java.classLoader
+        val introspector = SchemaIntrospector(loader, schemaOverrides, WrittenModels(), warn::accept)
         val completed = complete(introspector, ManifestJson.read(fragment))
         val dialectProblems = SchemaDialect.problems(completed)
         check(dialectProblems.isEmpty()) {
@@ -95,7 +93,7 @@ object ManifestTools {
                 dialectProblems.joinToString("\n") { "- $it" }
         }
         SchemaReferences.check(completed, "The completed fragment ${fragment.name}")
-        val unqueryable = StateQueryFields.problems(completed, ManifestTools::class.java.classLoader)
+        val unqueryable = StateQueryFields.problems(completed, loader)
         check(unqueryable.isEmpty()) { StateQueryFields.problem(unqueryable) }
         ManifestJson.write(completed, output)
     }

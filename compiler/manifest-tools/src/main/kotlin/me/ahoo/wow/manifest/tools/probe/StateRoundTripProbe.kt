@@ -155,6 +155,25 @@ internal object StateRoundTripProbe {
         return lostInRoundTrip(slot, container, baselineRoundTripsJson(slot.ownerType, baseline))
     }
 
+    /** The empty and the zero value of [type], as `@JsonInclude(NON_DEFAULT)` takes them, in a value class of it too. */
+    fun defaultsOf(type: JavaType): List<Any> =
+        suppressedValuesOf(type, nullable = false, Node.Suppressed.DEFAULT).filterNotNull()
+
+    /**
+     * A container of [slot]'s type for each value [itemsOf] gives of what it contains, asked with that one's type and
+     * whether it may be null: each value with what it is called, and the container that holds it alone. None where the
+     * slot holds no container, or its container takes no such value.
+     */
+    fun contentsOf(
+        slot: Slot,
+        itemsOf: (JavaType, Boolean) -> List<Pair<String, Any?>>,
+    ): List<Triple<String, Any?, Any>> {
+        val content = contentDescriptorOf(slot) ?: return emptyList()
+        return itemsOf(content.type, content.nullable).mapNotNull { (kind, item) ->
+            (wrapContent(slot.valueType, content, item) as? Wrapped.Ready)?.let { Triple(kind, item, it.value) }
+        }
+    }
+
     private fun suppressedValuesOf(
         type: JavaType,
         nullable: Boolean,

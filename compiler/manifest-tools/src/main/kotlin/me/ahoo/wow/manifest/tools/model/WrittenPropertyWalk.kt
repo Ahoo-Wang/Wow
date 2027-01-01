@@ -14,6 +14,7 @@
 package me.ahoo.wow.manifest.tools.model
 
 import com.fasterxml.jackson.annotation.JsonFormat
+import com.fasterxml.jackson.annotation.JsonInclude
 import com.fasterxml.jackson.annotation.JsonUnwrapped
 import me.ahoo.wow.manifest.ContractShapes.Shape
 import tools.jackson.databind.BeanProperty
@@ -23,6 +24,7 @@ import tools.jackson.databind.cfg.MapperConfig
 import tools.jackson.databind.deser.SettableBeanProperty
 import tools.jackson.databind.introspect.AnnotatedMember
 import tools.jackson.databind.introspect.AnnotatedParameter
+import tools.jackson.databind.introspect.BeanPropertyDefinition
 import tools.jackson.databind.jsontype.TypeSerializer
 import tools.jackson.databind.ser.BeanPropertyWriter
 import tools.jackson.databind.util.NameTransformer
@@ -75,16 +77,7 @@ internal class WrittenPropertyWalk(private val scope: WalkScope, private val wal
                 ?.javaClass?.name,
             sensitive = isSensitive(member, written.type),
             writeOnlyMark = writeOnlyMarked(internalName, owner),
-            shapes = WrittenModelWalkHelpers.writtenShapesOf(
-                config,
-                introspector,
-                written,
-                definition,
-                internalName,
-                suppressed,
-                contentSuppressed,
-                read
-            ),
+            shapes = shapesOf(written, definition, internalName, inclusion, read),
             unreadableValue = hasAbstractDeserializer(settable),
             nullHandling = nullHandlingOf(settable),
             contentSuppressed = contentSuppressed,
@@ -97,8 +90,28 @@ internal class WrittenPropertyWalk(private val scope: WalkScope, private val wal
             aliases = aliasesOf(settable, owner),
             format = formatOf(written, config),
             parameter = parameterOf(settable),
+            refusesNullContent = refusesNullContent(settable),
+            customFilters = customFiltersOf(inclusion),
         )
     }
+
+    /** The shapes the state of [written] shows, the writer of [definition], with the property's merged [inclusion]. */
+    private fun shapesOf(
+        written: BeanPropertyWriter,
+        definition: BeanPropertyDefinition?,
+        internalName: String,
+        inclusion: JsonInclude.Value?,
+        read: Node.Read?,
+    ): Set<Shape> = WrittenModelWalkHelpers.writtenShapesOf(
+        config,
+        introspector,
+        written,
+        definition,
+        internalName,
+        WrittenModelWalkHelpers.suppressedFrom(inclusion?.valueInclusion),
+        WrittenModelWalkHelpers.suppressedFrom(inclusion?.contentInclusion),
+        read,
+    )
 
     /**
      * An unwrapping by [mark] of a value whose class says that it [takesNull] and that its object holds as [kotlin]: a
@@ -209,6 +222,19 @@ internal class WrittenPropertyWalk(private val scope: WalkScope, private val wal
             aliases = aliasesOf(settable, owner),
             format = formatOf(settable, reading.config),
             parameter = parameterOf(settable),
+            refusesNullContent = refusesNullContent(settable),
+            customFilters = customFiltersOf(inclusion),
+        )
+    }
+
+    /** The filters [inclusion], a property's merged one, leaves values out by; none where it names no such one. */
+    private fun customFiltersOf(inclusion: JsonInclude.Value?): Node.CustomFilters {
+        if (inclusion == null) return Node.CustomFilters.NONE
+        fun filter(include: JsonInclude.Include?, type: Class<*>?): Node.CustomFilter? =
+            if (include == JsonInclude.Include.CUSTOM) Node.CustomFilter(type) else null
+        return Node.CustomFilters(
+            filter(inclusion.valueInclusion, inclusion.valueFilter),
+            filter(inclusion.contentInclusion, inclusion.contentFilter),
         )
     }
 

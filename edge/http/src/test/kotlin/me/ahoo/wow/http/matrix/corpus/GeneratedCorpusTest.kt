@@ -69,19 +69,19 @@ class GeneratedCorpusTest {
         @Test
         fun `the accepted cases, their marked properties and their instances are counted`() {
             val accepted = CorpusSelection.selected.map(CorpusManifest::accepted)
-            accepted.size.assert().isEqualTo(59)
-            accepted.sumOf { it.leaves.size }.assert().isEqualTo(118)
-            accepted.sumOf { it.instances.size }.assert().isEqualTo(97)
-            accepted.count { it.case.isFastPathShaped }.assert().isEqualTo(12)
-            accepted.count { it.case.isAnsweredNull }.assert().isEqualTo(8)
-            accepted.count { it.case.place == Place.VALUE_TYPE && !it.case.form.isJava }.assert().isEqualTo(9)
+            accepted.size.assert().isEqualTo(53)
+            accepted.sumOf { it.leaves.size }.assert().isEqualTo(106)
+            accepted.sumOf { it.instances.size }.assert().isEqualTo(92)
+            accepted.count { it.case.isFastPathShaped }.assert().isEqualTo(13)
+            accepted.count { it.case.isAnsweredNull }.assert().isEqualTo(10)
+            accepted.count { it.case.place == Place.VALUE_TYPE && !it.case.form.isJava }.assert().isEqualTo(6)
             accepted.count {
                 it.case.place == Place.VALUE_TYPE && !it.case.form.isJava && it.case.container == Container.SCALAR
             }.assert().isEqualTo(2)
             accepted.count {
                 it.case.place == Place.VALUE_TYPE && !it.case.form.isJava && it.case.container != Container.SCALAR
-            }.assert().isEqualTo(7)
-            matrix.cells().size.assert().isEqualTo(354)
+            }.assert().isEqualTo(4)
+            matrix.cells().size.assert().isEqualTo(318)
         }
     }
 
@@ -131,9 +131,9 @@ class GeneratedCorpusTest {
         @Test
         fun `the marks moved and erased are counted`() {
             val nulled = CorpusSelection.selected.filter { it.isAnsweredNull }
-            CorpusSelection.selected.sumOf { leavesOf(it).size }.assert().isEqualTo(118)
-            nulled.sumOf { case -> leavesOf(case).count { it.companion } }.assert().isEqualTo(13)
-            CorpusSelection.selected.count { it.isFastPathShaped }.assert().isEqualTo(12)
+            CorpusSelection.selected.sumOf { leavesOf(it).size }.assert().isEqualTo(106)
+            nulled.sumOf { case -> leavesOf(case).count { it.companion } }.assert().isEqualTo(16)
+            CorpusSelection.selected.count { it.isFastPathShaped }.assert().isEqualTo(13)
         }
 
         /**

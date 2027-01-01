@@ -22,12 +22,14 @@ import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.query.QueryField
 import me.ahoo.wow.api.query.SnapshotProperties
 import me.ahoo.wow.manifest.tools.codegen.StateFields
+import me.ahoo.wow.manifest.tools.schema.SchemaIntrospector
 import me.ahoo.wow.manifest.tools.schema.StateQueryFields
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import org.junit.jupiter.api.io.TempDir
 import java.io.File
 import java.util.Optional
+import java.util.function.Consumer
 
 // The shapes of the compiler's AnyGetterShapesTest, each with the constants the compiler generates of it (#7779).
 @Target(AnnotationTarget.PROPERTY_GETTER, AnnotationTarget.FIELD, AnnotationTarget.FUNCTION)
@@ -252,12 +254,15 @@ class AnyGetterShapesFieldsTest {
             (if (state) "leaves the state no constant of its own and " else "") +
             "changes nothing Wow's JSON writes or reads"
 
-    /** The paths of [state]'s schema, its fragment completed as the plugin's worker completes it, sorted. */
+    /**
+     * The paths of [state]'s schema, sorted, its fragment completed without the refusal a build asks first: a build lets
+     * no state hold an any-getter (`UnsupportedShapesTest`), and what its schema would say is still held here.
+     */
     private fun complete(dir: File, state: Class<*>): List<String> {
         val fragment = File(dir, "fragment.json")
         val output = File(dir, "completed.json")
         ManifestJson.write(SchemaIntrospectorFixtures.stateFragment(state), fragment)
-        ManifestTools.completeFragment(fragment, output, emptyMap())
+        ManifestTools.completeFragment(fragment, output, emptyMap(), Consumer {}, SchemaIntrospector::complete)
         val completed = ManifestJson.read(output)
         return StateFields.of(completed.contexts.single().aggregates.single().state.schema, completed.defs)
             .map { it.path }.sorted()

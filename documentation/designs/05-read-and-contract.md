@@ -17,6 +17,7 @@
 - **谁读得到**：它列出全部路由、schema 与内部命令，所以公开端口默认不给（`wow.http.manifest.enabled`），内部端口总是给，守 `PublicManifestTest`。
 - **给对端的契约**：别的服务要发这个上下文的命令，或读它发布的状态与事件，只依赖它的 api 模块。`META-INF/wow/contract.json` 是从片段里挑出来的那一部分，和由它生成的代码装在 api 模块自己的契约 jar 里，不在类型 jar 里。对端的节点从类路径上找到它，拿来校验要发的命令、跨上下文的等待计划，并解码收到的事件；不需要配置，也不必去问对方的服务。
 - **给命令加字段**：只能可空、默认 `null`，兼容检查照旧节点对未知非空字段的拒收规则拦下（[08](08-json.md#6-json)、#7534）。
+- **省略值的过滤器要试过才放行**：`@JsonInclude(CUSTOM)` 省略什么由领域的代码说了算，从标注看不出来。构建用造得出的值逐个问它，省略的写出再读回，按字段比，不信 `equals`；读回变了就拒绝，试不出来的告警，由提交时再查（[08](08-json.md#6-json)）。守 `CustomInclusionProbeTest`。
 
 **`$defs` 与服务路由内联 schema 的方言**是一套封闭关键字，由 `:manifest` 的 `SchemaDialect` 统一定义、校验并发布到 `manifest.schema.json`（公开文档剥离 `WOW_CLASS`），各读者同源读取（#10490，守 `SchemaKeywordRulesTest`）。`schemaOverrides`、补全片段、构建合并与节点启动均拒绝方言外关键字、非法取值与未知 `x-wow-*`；对端契约与拉取 Manifest 对未知 `x-wow-*` 告警放行。非标量类型一律写入 `$defs` 仅此一份（不论引用次数）；类对象总带 `properties`；`const` 仅作类型 ID；多态联合一律用 `anyOf` 引 `$ref` 并带 `x-wow-type-id`（仅把自己列为子类型的开放类，其自身对象写在联合内），子类型直接扁平写入自身定义、`@JsonUnwrapped` 成员直接展平进宿主且拒绝重名冲突，无 `allOf`（#10484，守 `CanonicalManifestDefsTest`）。对象标明类或属性且缺 `additionalProperties` 即封闭；映射键写在 `propertyNames`。各端读法一致，守 `SchemaDialectEnforcementTest` `SchemaDialectTest` `ShapeMatrixTest`。
 

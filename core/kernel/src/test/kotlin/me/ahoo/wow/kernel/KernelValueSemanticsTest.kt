@@ -20,4 +20,16 @@ class KernelValueSemanticsTest : ValueSemanticsSpec() {
     override val packages: List<String> = listOf("me.ahoo.wow")
 
     override val excluded: Map<String, String> = emptyMap()
+
+    override val excludedClasses: Map<String, String> = mapOf(
+        "me.ahoo.wow.kernel.CustomInclusionCommitTest\$UnknownRole" to FILTER_REASON,
+        "me.ahoo.wow.kernel.CustomInclusionsTest\$UnknownRole" to FILTER_REASON,
+        "me.ahoo.wow.kernel.CustomInclusionsTest\$Zero" to FILTER_REASON,
+        "me.ahoo.wow.kernel.CustomInclusionsTest\$Passing" to
+            "test fixture whose equals intentionally skips role to prove field-by-field comparison catches the loss",
+    )
+
+    private companion object {
+        const val FILTER_REASON = "test fixture for a Jackson @JsonInclude(CUSTOM) value filter"
+    }
 }

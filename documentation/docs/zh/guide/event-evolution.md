@@ -32,6 +32,8 @@ CI 校验的兼容、破坏与不可读变更完整清单，见[兼容性规则�
 1. **向发布事件流的聚合新增 `@Sensitive` 值：** 滚动升级时旧节点不认识新脱敏标记，会把它原样发布；`checkWowManifest` 会要求升级修订号，使旧节点停止发布而不是泄露明文。
 2. **向非普通 Jackson 类新增字段**（含 `@JsonUnwrapped`、`@JsonIncludeProperties`、`@JsonAnySetter`、自定义反序列化器/转换器，或原本带 `@JsonIgnore` / `READ_ONLY` 的属性）。
 
+仍持有 `@JsonUnwrapped` 成员、开放对象或 `Optional` 的事件不再能构建（[原因与改写方式](../reference/schema-and-serialization#shapes-only-a-service-route-may-hold)）：请提升它的 `@Revision`，并用 `@Upgrade` 把值移到普通写法所在的位置。
+
 ### 放弃或重命名字段 {#a-field-given-up-or-renamed}
 
 直接删除或原地重命名已存储字段会在重放时静默丢数据，`checkWowManifest` 在任何版本都会拒绝。若希望保持在同一修订号，必须显式声明：

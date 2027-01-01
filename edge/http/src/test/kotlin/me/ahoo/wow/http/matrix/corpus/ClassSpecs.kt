@@ -130,15 +130,14 @@ internal fun classesOf(case: CorpusCase): List<ClassSpec> {
     return listOf(part, holderOf(case, choice.firstOrNull() ?: Names.PART))
 }
 
-/** The root that holds the case's part as [held]. An unwrapped member is Kotlin's: a Java one may be null (R14). */
+/** The root that holds the case's part as [held]. */
 private fun holderOf(case: CorpusCase, held: String): ClassSpec {
     val container = when (case.nesting) {
         Nesting.LIST -> Container.LIST
         Nesting.MAP -> Container.MAP
         else -> Container.SCALAR
     }
-    val unwrapped = case.nesting == Nesting.UNWRAPPED
-    val form = if (unwrapped) Form.KOTLIN_DATA else case.form
+    val form = case.form
     val holder = PropertySpec(
         name = if (container == Container.SCALAR) "part" else "parts",
         element = held,
@@ -148,7 +147,6 @@ private fun holderOf(case: CorpusCase, held: String): ClassSpec {
             container == Container.SCALAR -> Initial.BUILT
             else -> Initial.EMPTY
         },
-        marks = if (unwrapped) listOf(Mark(Site.FIELD, "JsonUnwrapped")) else emptyList(),
     )
     return ClassSpec(Names.ROOT, form, listOf(plain("note", form), plain("decoy", form), holder))
 }

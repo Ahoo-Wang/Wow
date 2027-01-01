@@ -25,31 +25,31 @@ class CorpusSelectionTest {
 
     @Test
     fun `the product, the declarable cases and the goals are counted`() {
-        CorpusSelection.product.size.assert().isEqualTo(77_760)
-        CorpusSelection.declarable.size.assert().isEqualTo(22_275)
-        CorpusSelection.goals.size.assert().isEqualTo(706)
+        CorpusSelection.product.size.assert().isEqualTo(62_208)
+        CorpusSelection.declarable.size.assert().isEqualTo(20_250)
+        CorpusSelection.goals.size.assert().isEqualTo(658)
         CorpusSelection.goals.count { it.fastPath }.assert().isEqualTo(12)
-        CorpusSelection.goals.count { !it.fastPath && it.values.size == 2 }.assert().isEqualTo(465)
-        CorpusSelection.goals.count { it.values.size == 3 }.assert().isEqualTo(229)
+        CorpusSelection.goals.count { !it.fastPath && it.values.size == 2 }.assert().isEqualTo(439)
+        CorpusSelection.goals.count { it.values.size == 3 }.assert().isEqualTo(207)
     }
 
     @Test
     fun `the selected cases are counted, by their kind and by what a node does with them`() {
-        selected.size.assert().isEqualTo(59)
-        selected.count { it.kind == Kind.SENSITIVE }.assert().isEqualTo(33)
-        selected.count { it.kind == Kind.WRITE_ONLY }.assert().isEqualTo(26)
-        selected.count { it.isAnsweredNull }.assert().isEqualTo(8)
-        selected.count { it.isFastPathShaped }.assert().isEqualTo(12)
-        selected.count { it.place == Place.VALUE_TYPE && !it.form.isJava }.assert().isEqualTo(9)
+        selected.size.assert().isEqualTo(53)
+        selected.count { it.kind == Kind.SENSITIVE }.assert().isEqualTo(30)
+        selected.count { it.kind == Kind.WRITE_ONLY }.assert().isEqualTo(23)
+        selected.count { it.isAnsweredNull }.assert().isEqualTo(10)
+        selected.count { it.isFastPathShaped }.assert().isEqualTo(13)
+        selected.count { it.place == Place.VALUE_TYPE && !it.form.isJava }.assert().isEqualTo(6)
         selected.count {
             it.place == Place.VALUE_TYPE && !it.form.isJava && it.container == Container.SCALAR
         }.assert().isEqualTo(2)
         selected.count {
             it.place == Place.VALUE_TYPE && !it.form.isJava && it.container != Container.SCALAR
-        }.assert().isEqualTo(7)
-        selected.sumOf { leavesOf(it).size }.assert().isEqualTo(118)
-        selected.sumOf { if (it.isSparse) 2 else 1 }.assert().isEqualTo(97)
-        selected.map { it.number }.assert().isEqualTo((1..59).toList())
+        }.assert().isEqualTo(4)
+        selected.sumOf { leavesOf(it).size }.assert().isEqualTo(106)
+        selected.sumOf { if (it.isSparse) 2 else 1 }.assert().isEqualTo(92)
+        selected.map { it.number }.assert().isEqualTo((1..53).toList())
     }
 
     @Test
@@ -62,7 +62,7 @@ class CorpusSelectionTest {
     @Test
     fun `every pair of axis values is held by a selected case, but the pairs no fixture can hold`() {
         val possible = CorpusSelection.product.flatMapTo(sortedSetOf(), ::pairsOf)
-        possible.size.assert().isEqualTo(478)
+        possible.size.assert().isEqualTo(450)
         (possible - selected.flatMapTo(HashSet(), ::pairsOf)).toList().assert().isEqualTo(
             listOf(
                 "form=JAVA_BEAN omission=REQUIRED",
@@ -76,8 +76,6 @@ class CorpusSelectionTest {
                 "kind=WRITE_ONLY place=VALUE_TYPE",
                 "nesting=ROOT poly=PROPERTY",
                 "nesting=ROOT poly=WRAPPER_OBJECT",
-                "nesting=UNWRAPPED poly=PROPERTY",
-                "nesting=UNWRAPPED poly=WRAPPER_OBJECT",
             ),
         )
     }

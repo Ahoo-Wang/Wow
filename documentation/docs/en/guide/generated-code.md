@@ -44,7 +44,7 @@ With `wow-query-api` on the domain module's classpath, each state class gets `<S
 
 - **Plain beans & collections:** KSP descends into plain application bean classes and collection elements (`elementMatch { }`). Using `Sequence` for a class property is a compile error (use `List` or `Set`).
 - **Custom query leaves:** if a class or property is written by a custom Jackson serializer as a scalar/opaque value, stop traversal in `build.gradle.kts` with `wow { queryLeaves.add("com.example.Audience") }` or `"com.example.Order#extra"` (any `schemaOverrides` key is automatically a query leaf).
-- **Unwrapped & polymorphic shapes:** `@JsonUnwrapped` fields and multi-subtype `@JsonSubTypes` state classes have no generated constants — query those paths by string (`"state.city" eq "Paris"`) or `QueryField.of<String>("state.note")`.
+- **Polymorphic shapes:** multi-subtype `@JsonSubTypes` state classes have no generated constants — query those paths by string (`"state.city" eq "Paris"`) or `QueryField.of<String>("state.note")`. So do the fields of an `@JsonUnwrapped` member, which a state holds only under a [declared schema](../reference/schema-and-serialization#shapes-only-a-service-route-may-hold).
 - **Schema cross-check:** `generateWowManifestFragment` verifies every generated constant against the compiled state schema and fails if any constant names a path Jackson does not write.
 
 For the full list of KSP bean-traversal, `@JsonIgnore`/`@JsonNaming`/`@JsonAnyGetter` rules, see [Schema Introspection and Serialization Rules](../reference/schema-and-serialization#query-field-stateproperties-generation-and-queryleaves).

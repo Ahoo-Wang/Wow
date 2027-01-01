@@ -21,6 +21,9 @@ import me.ahoo.wow.manifest.tools.model.WrittenNode as Node
  * What a property that is written and read back still loses: the values its `@JsonInclude` leaves out, and the nulls
  * its `@JsonSetter` skips or replaces. The state's check ([UnheldStateMembers]) and the event's ([UnheldEventMembers])
  * ask the same.
+ *
+ * What a filter of the domain's leaves out (`CUSTOM`) is not theirs to ask: no rule says which values that is, and it
+ * is asked of every member, not the assignable ones alone ([CustomInclusionProbe]).
  */
 internal object PartialHolds {
     private val UNSUPPRESSED = setOf(Node.Suppressed.NEVER, Node.Suppressed.CUSTOM)

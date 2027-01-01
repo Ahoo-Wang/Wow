@@ -56,6 +56,7 @@ class EventCodec(val mapper: JsonMapper = DEFAULT_MAPPER) {
     private val treeReader: ObjectReader = mapper.reader()
     private val leftOutFields = LeftOutFields(mapper)
     private val negativeScales = NegativeScales(mapper)
+    private val customInclusions = CustomInclusions(mapper)
     private val settledCommands = SettledCommands(::readerFor)
 
     /** The sizes of the states this codec writes and reads, which a state cache weighs them by. */
@@ -77,22 +78,42 @@ class EventCodec(val mapper: JsonMapper = DEFAULT_MAPPER) {
     /**
      * [events], just decided, as their records give them back, for the state to evolve as every replay evolves it: an
      * event that holds a decimal of negative scale is read back from its JSON, which has the integer (#10418); every
-     * other is itself. One that does not read back fails here, before anything is appended.
+     * other is itself. One that does not read back fails here, before anything is appended, and so does one holding a
+     * value a filter of its class leaves out of the JSON and the read does not give back ([CustomInclusions]).
+     *
+     * @throws Misuse.State when a filter would lose a value.
      */
-    internal fun settledEvents(model: AggregateModel<*>, events: List<Any>): List<Any> =
-        if (events.none(negativeScales::isIn)) {
+    internal fun settledEvents(model: AggregateModel<*>, events: List<Any>): List<Any> {
+        events.forEach(customInclusions::requireHeld)
+        return if (events.none(negativeScales::isIn)) {
             events
         } else {
             events.map { if (negativeScales.isIn(it)) decode(model, encode(model, it)) else it }
         }
+    }
+
+    /**
+     * [state], evolved by the events a commit is about to append, as [replayedState] gives it: it fails, before anything
+     * is appended, on a state holding a value a filter of its class leaves out of the JSON and the read does not give
+     * back ([CustomInclusions]), which its snapshot would lose.
+     *
+     * @throws Misuse.State when a filter would lose a value.
+     */
+    internal fun <S : Any> settledState(model: AggregateModel<S>, state: S): S {
+        customInclusions.requireHeld(state)
+        return replayedState(model, state)
+    }
 
     /**
      * [state], evolved by the events of one stream, as its snapshot gives it back, so that a state cached, replayed and
      * loaded is decided on alike: one that holds a decimal of negative scale, which its sourcing computed
      * (`stripTrailingZeros()`), is read back from its JSON (#10418); every other is itself. So is one that does not
      * read back whole: no snapshot of it is gone on from either, and every node replays it to this.
+     *
+     * It refuses none: a history is read whatever filter its classes have had, and only what is committed on it is
+     * asked ([settledState]).
      */
-    internal fun <S : Any> settledState(model: AggregateModel<S>, state: S): S {
+    internal fun <S : Any> replayedState(model: AggregateModel<S>, state: S): S {
         if (!negativeScales.isIn(state)) {
             return state
         }
@@ -208,7 +229,8 @@ class EventCodec(val mapper: JsonMapper = DEFAULT_MAPPER) {
      * [classOf] gives the class an aggregate type decides for a command type, for a command that is itself a schedule).
      * A command written as anything but an object is refused, and so is one that holds a write-only value that is not
      * null, or a value its stored command would otherwise lose: both are the code's mistakes ([Misuse.Argument]), told
-     * when it schedules.
+     * when it schedules. One holding a value a filter of its class leaves out and the read does not give back is
+     * refused as an event is ([CustomInclusions], [Misuse.State]): the log stores the command.
      */
     fun commandBody(
         target: AggregateType,
@@ -216,7 +238,11 @@ class EventCodec(val mapper: JsonMapper = DEFAULT_MAPPER) {
         command: Any,
         classOf: (AggregateType, String) -> Class<*>?,
     ): ObjectNode = when (val stored = ScheduledCommands.store(mapper, target, type, command, classOf)) {
-        is ScheduledCommands.Stored -> stored.body
+        is ScheduledCommands.Stored -> {
+            customInclusions.requireHeld(command)
+            stored.body
+        }
+
         // The code's mistake, never the caller's refusal: a decide function that schedules it fails its command.
         is ScheduledCommands.Refused -> throw Misuse.Argument(stored.message)
     }

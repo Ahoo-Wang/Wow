@@ -26,13 +26,16 @@ import me.ahoo.wow.manifest.tools.generate.ModelSchemaGenerator
 import me.ahoo.wow.manifest.tools.generate.OverrideUsage
 import me.ahoo.wow.manifest.tools.model.WrittenModels
 import me.ahoo.wow.manifest.tools.probe.AnySetterValues
+import me.ahoo.wow.manifest.tools.probe.CustomInclusionProbe
 import me.ahoo.wow.manifest.tools.probe.DashNamedProperties
 import me.ahoo.wow.manifest.tools.probe.DeclaredTypeProbe
 import me.ahoo.wow.manifest.tools.probe.InternalSerializedProperties
+import me.ahoo.wow.manifest.tools.probe.NullContents
 import me.ahoo.wow.manifest.tools.probe.PassedOverNames
 import me.ahoo.wow.manifest.tools.probe.PolymorphicJsonValues
 import me.ahoo.wow.manifest.tools.probe.UnheldEventMembers
 import me.ahoo.wow.manifest.tools.probe.UnheldStateMembers
+import me.ahoo.wow.manifest.tools.probe.UnsupportedShapes
 import me.ahoo.wow.manifest.tools.probe.UnwrittenReads
 import me.ahoo.wow.manifest.tools.probe.WrittenModelRefusals
 import me.ahoo.wow.manifest.tools.probe.WrittenTypeIdParity
@@ -86,6 +89,25 @@ internal class SchemaIntrospector(
         val payloads: List<Class<*>> = states + events + commands + responses
     }
 
+    /**
+     * Fails on what the states, the events and the commands of [fragment] may not hold, which [complete] goes on
+     * describing for the service routes: a shape Wow does not support there ([UnsupportedShapes]), and, in a route's
+     * request too, a container whose nested `null` its reader refuses ([NullContents]). A build asks it first, so no
+     * author is told to mend a shape that is then refused.
+     */
+    fun requireSupportedShapes(fragment: Manifest) {
+        val declared = SchemaOverrideResources.resolveWithSources(classLoader, schemaOverrides, mapper).schemas.keys
+        val contract = contractTypesOf(fragment)
+        // A type that grows ends here, before a walk of it would not.
+        WrittenModelRefusals.requireEarly(all = contract.all, declared = declared, models = models)
+        UnsupportedShapes.refuse(contract.states + contract.events, contract.commands, declared, models)
+        NullContents.refuse(contract.states + contract.events, contract.commands + contract.requests, models)
+    }
+
+    /**
+     * [fragment] with its schemas and fingerprints, refused where a rule of this class's fails. It describes every
+     * shape, a state's that [requireSupportedShapes] refuses among them: a build asks that first.
+     */
     fun complete(fragment: Manifest): Manifest {
         val overrides = SchemaOverrideResources.resolveWithSources(classLoader, schemaOverrides, mapper)
         val declaredOverrides = overrides.schemas
@@ -166,6 +188,8 @@ internal class SchemaIntrospector(
         // An any-setter whose value type the Manifest does not describe, so a lost field or precision loss would go
         // unseen (#11115). Runs after structural round-trip checks so broken shapes keep their own error message.
         AnySetterValues.refuse(fragment, contract.types, models)
+        // A filter of a class's own that leaves out a value the read does not give back.
+        CustomInclusionProbe.refuse(contract.states + contract.events, contract.commands, models, warnOnce)
         DeclaredTypeProbe.requireRoundTrips(
             contract.states + contract.events,
             contract.commands,

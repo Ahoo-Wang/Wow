@@ -122,7 +122,6 @@ internal object CorpusJson {
         val root = node().put("note", NOTE).put("decoy", DECOY)
         when (case.nesting) {
             Nesting.ROOT -> root.fill(case, leaves, 0)
-            Nesting.UNWRAPPED -> root.tag(0).fill(case, leaves, 0)
             Nesting.OBJECT -> root.set("part", partOf(case, leaves, 0))
             Nesting.LIST -> root.putArray("parts").let { parts ->
                 repeat(case.parts) { parts.add(partOf(case, leaves, it)) }

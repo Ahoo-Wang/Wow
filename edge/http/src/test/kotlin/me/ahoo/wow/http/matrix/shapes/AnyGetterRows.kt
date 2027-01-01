@@ -39,7 +39,7 @@ class AIbanNoted(val note: String) {
 /**
  * The rows of an any-getter whose map holds a sensitive value (#7771): Wow's JSON writes the entries beside the class's
  * properties, under keys the schema does not declare, which a read takes as values of unknown kind and leaves as
- * stored. The build refuses such a class, naming its any-getter and the sensitive type. A fragment the build did not
+ * stored. The build refuses such a state or event as it does any open object there. A fragment the build did not
  * write may still describe the class as open (`additionalProperties: true`), with nothing of its entries: the node's
  * start and the reader accept it, and every read answers the entries as stored, as that schema describes them.
  */
@@ -73,7 +73,7 @@ object AnyGetterRows {
         ),
         stored = stored,
         expected = mapOf(
-            ShapeColumn.BUILD to Refused(ShapePhrases.ANY_GETTER_VALUES),
+            ShapeColumn.BUILD to Refused(ShapePhrases.OPEN_OBJECT),
             ShapeColumn.START to Accepted,
         ) + reads(stored, Leaf.RAW),
     )

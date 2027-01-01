@@ -32,6 +32,8 @@ Two exceptions require a new `@Revision`:
 1. **Adding a `@Sensitive` value on a publishing aggregate:** During a rolling upgrade, an older node lacks the new masking marker and would publish the value raw; `checkWowManifest` therefore requires a new revision so older nodes stop instead of publishing unmasked data.
 2. **Adding fields to non-plain Jackson classes** (`@JsonUnwrapped`, `@JsonIncludeProperties`, `@JsonAnySetter`, custom readers/converters, or properties previously `@JsonIgnore` / `READ_ONLY`).
 
+An event that still holds an `@JsonUnwrapped` member, an open object, or an `Optional` no longer builds ([why, and what to write instead](../reference/schema-and-serialization#shapes-only-a-service-route-may-hold)): raise its `@Revision` with an `@Upgrade` that moves the value where the plain form has it.
+
 ### A field given up or renamed {#a-field-given-up-or-renamed}
 
 Deleting or renaming a stored field in place would silently drop historical data on replay, so `checkWowManifest` refuses it unconditionally. To stay on the same revision, declare the transition explicitly:
