@@ -782,6 +782,16 @@ async function getGcpAccessToken() {
 
 /** How long one list read may take before it counts as unanswered. */
 const READ_TIMEOUT_MS = 15_000;
+/** How long a launch waits for its zone operation to end, and the pause between two asks. */
+const OPERATION_WAIT_MS = 60_000;
+const OPERATION_POLL_MS = 1_000;
+/** How long a launch that ended keeps its place in the caps while no list shows its VM. */
+const CREATION_HOLD_MS = 180_000;
+
+/** The Compute Engine URL of `path` in `zone`. */
+function zoneUrl(config, zone, path) {
+  return `https://compute.googleapis.com/compute/v1/projects/${config.projectId}/zones/${zone}/${path}`;
+}
 
 /**
  * A GET of the lists the caps and the drain are decided on, tried again (after each of `config.readRetryDelaysMs`,
@@ -808,8 +818,9 @@ export async function fetchRead(config, url, headers) {
 
 /**
  * List currently active ephemeral CI runner VMs (name + profile label) across configured zones, each zone to its
- * last page. The caps are checked against this count, so one that is not whole is none: null when a zone does not
- * answer, and the caller launches nothing until the next reconcile (fail-closed).
+ * last page, by `zone/name`: two zones may hold a VM of one name, and both count. The caps are checked against this
+ * count, so one that is not whole is none: null when a zone does not answer, and the caller launches nothing until the
+ * next reconcile (fail-closed).
  */
 async function listActiveRunners(config, gcpToken) {
   const runners = new Map();
@@ -817,14 +828,15 @@ async function listActiveRunners(config, gcpToken) {
     let pageToken = '';
     do {
       const url =
-        `https://compute.googleapis.com/compute/v1/projects/${config.projectId}/zones/${zone}/instances` +
+        zoneUrl(config, zone, 'instances') +
         `?filter=${encodeURIComponent('labels.wow-ci-runner="true" AND status!="TERMINATED"')}` +
         (pageToken ? `&pageToken=${encodeURIComponent(pageToken)}` : '');
       const res = await fetchRead(config, url, { Authorization: `Bearer ${gcpToken}` });
       if (!res.ok) throw new Error(`${zone}: HTTP ${res.status}`);
       const data = await res.json();
       for (const vm of data.items ?? []) {
-        runners.set(vm.name, {
+        runners.set(`${zone}/${vm.name}`, {
+          id: vm.id ? String(vm.id) : '',
           name: vm.name,
           label: vm.labels?.['wow-ci-profile'] || '',
           status: vm.status || '',
@@ -848,16 +860,37 @@ async function listActiveRunners(config, gcpToken) {
   return runners;
 }
 
-/** Count unique active + in-flight VMs carrying a specific profile label. */
+/** The label of a `pendingVms` entry: a reservation, or the plain label the exported counters also take. */
+const reservedLabel = entry =>
+  typeof entry === 'string' ? entry : entry.label;
+
+/**
+ * Whether the VM of a `pendingVms` entry is among the listed ones. A reservation whose zone is known is looked for in
+ * that zone alone, as another may hold a VM of its name; any other entry is by its name in `listedNames`. A list keyed
+ * by bare names, which the exported counters also take, knows no zones.
+ */
+const isListed = (activeRunners, listedNames, vmName, entry) =>
+  entry.zone
+    ? activeRunners.has(`${entry.zone}/${vmName}`) || activeRunners.has(vmName)
+    : listedNames.has(vmName);
+
+/** Count active VMs carrying a specific profile label, plus the in-flight ones no list shows yet. */
 export function countActiveForLabel(activeRunners, pendingVms, label) {
-  const names = new Set();
+  const listed = new Set();
+  let count = 0;
   for (const vm of activeRunners.values()) {
-    if (vm.label === label) names.add(vm.name);
+    listed.add(vm.name);
+    if (vm.label === label) count += 1;
   }
-  for (const [vmName, vmLabel] of pendingVms.entries()) {
-    if (vmLabel === label) names.add(vmName);
+  for (const [vmName, entry] of pendingVms.entries()) {
+    if (
+      reservedLabel(entry) === label &&
+      !isListed(activeRunners, listed, vmName, entry)
+    ) {
+      count += 1;
+    }
   }
-  return names.size;
+  return count;
 }
 
 const LIVE_VM_STATUSES = new Set(['PROVISIONING', 'STAGING', 'RUNNING']);
@@ -885,12 +918,246 @@ export function countBootingByLabel(
       bootingByLabel.set(vm.label, (bootingByLabel.get(vm.label) || 0) + 1);
     }
   }
-  for (const [vmName, label] of pendingVms.entries()) {
-    if (!inProgressRunnerNames.has(vmName) && !counted.has(vmName)) {
+  for (const [vmName, entry] of pendingVms.entries()) {
+    if (
+      !inProgressRunnerNames.has(vmName) &&
+      !isListed(activeRunners, counted, vmName, entry)
+    ) {
+      const label = reservedLabel(entry);
       bootingByLabel.set(label, (bootingByLabel.get(label) || 0) + 1);
     }
   }
   return bootingByLabel;
+}
+
+/** Give up a reservation, unless its name is already another launch's. */
+function release(pendingVms, reservation) {
+  if (pendingVms.get(reservation.name) === reservation) {
+    pendingVms.delete(reservation.name);
+  }
+}
+
+/** When a launch held from now on expires. */
+const holdUntil = config =>
+  Date.now() + (config.creationHoldMs ?? CREATION_HOLD_MS);
+
+/** The launch held under `name`, null when there is none, or it is in flight or being settled by [settleHolds]. */
+function heldLaunch(pendingVms, name) {
+  const reservation = pendingVms.get(name);
+  return reservation && reservation.heldUntilMs !== null ? reservation : null;
+}
+
+/** Give up a held launch, unless [settleHolds] is settling it: its name is free only once its secret is gone. */
+function releaseHeld(pendingVms, reservation) {
+  if (reservation && reservation.heldUntilMs !== null) {
+    release(pendingVms, reservation);
+  }
+}
+
+/**
+ * What the caps are checked against: the listed VMs, and the reservations no list shows yet. Null when the VMs cannot
+ * be counted. Drops the held launches that are listed by now, or that expired.
+ */
+async function readCapacity(config, gcpToken, pendingVms) {
+  for (const r of [...pendingVms.values()]) {
+    if (r.heldUntilMs !== null && Date.now() >= r.heldUntilMs) {
+      release(pendingVms, r);
+    }
+  }
+  // Copied before the list is read: a launch that settles meanwhile may be missing from it.
+  const reserved = new Map(pendingVms);
+  // Only a launch held before the list was read can be given up for it: what the list shows of one held since may be
+  // the VM of an earlier try, which its zone refused in the end.
+  const heldBefore = new Set(
+    [...reserved.values()].filter(r => r.heldUntilMs !== null),
+  );
+  const active = await listActiveRunners(config, gcpToken);
+  if (!active) return null;
+  const listed = new Set([...active.values()].map(vm => vm.name));
+  for (const r of heldBefore) {
+    if (r.heldUntilMs !== null && isListed(active, listed, r.name, r)) {
+      release(pendingVms, r);
+      reserved.delete(r.name);
+    }
+  }
+  const unlisted = [...reserved.values()].filter(
+    r => !isListed(active, listed, r.name, r),
+  );
+  return { active, reserved, size: active.size + unlisted.length };
+}
+
+/** Whether two listings of one `zone/name` show one machine: one made since under that name differs in either field. */
+const sameVmInstance = (a, b) =>
+  a?.id === b.id && a.createdAtMs === b.createdAtMs;
+
+/** The job a runner VM was launched for, null when its name is no runner VM's. */
+const runnerJobId = name =>
+  /^wow-ci-job-(\d+)(?:-[0-9a-f]{6})?$/.exec(name)?.[1] ?? null;
+
+/**
+ * Whether a VM launched for this job is on its way or up. With `busyVms`, the VMs by `zone/name` that run a job, one of
+ * these does not count, nor one that is going down. A VM made since under the name of a busy one is another VM, as its
+ * `id` or its creation time tells, and counts.
+ */
+function jobHasRunner(jobId, active, reserved, busyVms) {
+  const own = name => runnerJobId(name) === String(jobId);
+  if ([...reserved.keys()].some(own)) return true;
+  const isBusy = vm =>
+    sameVmInstance(busyVms.get(`${vm.zone}/${vm.name}`), vm);
+  return [...active.values()].some(
+    vm =>
+      own(vm.name) &&
+      (!busyVms || (LIVE_VM_STATUSES.has(vm.status) && !isBusy(vm))),
+  );
+}
+
+/**
+ * Reserve the VM `name` for a job: the one place a launch starts from, under the lock and after a whole count, so that
+ * a job gets one runner whichever of the webhook and the drain comes first. Answers the `reservation`, or the `reason`
+ * there is none. `spareByLabel` holds the idle VMs that no job has as its own; the job takes one of these first.
+ */
+async function reserveRunner(
+  config,
+  gcpToken,
+  { pendingVms, withCapacityLock },
+  { name, jobId, selected, busyVms, spareByLabel },
+) {
+  return withCapacityLock(async () => {
+    const capacity = await readCapacity(config, gcpToken, pendingVms);
+    if (!capacity) return { reason: 'unknown' };
+    const { active, reserved, size } = capacity;
+    const { label, profile } = selected;
+    if (jobHasRunner(jobId, active, reserved, busyVms)) {
+      return { reason: 'covered' };
+    }
+    const spare = spareByLabel?.get(label) ?? 0;
+    if (spare > 0) {
+      spareByLabel.set(label, spare - 1);
+      return { reason: 'covered' };
+    }
+    if (size >= config.maxConcurrentRunners) {
+      return { reason: 'cap', effectiveSize: size };
+    }
+    if (
+      profile.maxActive &&
+      countActiveForLabel(active, reserved, label) >= profile.maxActive
+    ) {
+      return { reason: 'profile_cap', effectiveSize: size };
+    }
+    // Held only once its launch ends with a VM that exists or may: from then on `zone` says where, and `opName`, when
+    // nothing confirmed it, what to ask.
+    const reservation = { name, label, heldUntilMs: null, zone: '', opName: '' };
+    pendingVms.set(name, reservation);
+    return { reservation };
+  });
+}
+
+/**
+ * Whether GitHub says the job no longer waits for a runner. Anything but a clear answer is no: a job GitHub has only
+ * just created may not be found yet.
+ */
+async function jobLeftQueue(config, ghToken, jobId) {
+  try {
+    const res = await fetch(
+      `https://api.github.com/repos/${config.allowedRepository}/actions/jobs/${jobId}`,
+      {
+        headers: {
+          Authorization: `Bearer ${ghToken}`,
+          Accept: 'application/vnd.github+json',
+          'User-Agent': 'wow-gcp-ci-dispatcher',
+        },
+        signal: AbortSignal.timeout(config.readTimeoutMs ?? READ_TIMEOUT_MS),
+      },
+    );
+    if (!res.ok) return false;
+    const { status } = await res.json();
+    return typeof status === 'string' && status !== 'queued';
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Launch the VM of a reservation and answer how it ended (see [createRunnerVm]), or `not_queued` when the job needs
+ * none any more. The reservation is given up when no VM came of it, and held otherwise: a VM that was `created`, that
+ * `exists` or that may (`ambiguous`) can be missing from the lists for a while, so it counts until it is listed or
+ * deleted, its operation failed, or the hold expires.
+ */
+async function launchReserved(
+  config,
+  { gcpToken, ghToken, pendingVms },
+  { reservation, job, run, selected },
+) {
+  let held = false;
+  try {
+    // Asked once the place is reserved: nothing else can launch the job from here on.
+    if (await jobLeftQueue(config, ghToken, job.id)) {
+      return { kind: 'not_queued' };
+    }
+    const { name, label } = reservation;
+    const jitConfig = await generateJitConfig(config, ghToken, name, label);
+    const result = await createRunnerVm(config, gcpToken, {
+      name,
+      label,
+      profile: selected.profile,
+      workflowRun: run,
+      jitConfig,
+    });
+    // A launch every zone refused throws: each outcome that comes here names the zone of its VM.
+    held = true;
+    Object.assign(reservation, {
+      heldUntilMs: holdUntil(config),
+      zone: result.zone,
+      opName: result.opName ?? '',
+    });
+    return result;
+  } finally {
+    if (!held) release(pendingVms, reservation);
+  }
+}
+
+/**
+ * Ask the operation of each held launch how it ended. One that failed frees its job and its secret; one still open is
+ * held on; one that is done, or cannot be read, stays held until its VM is listed or the hold expires.
+ */
+async function settleHolds(config, gcpToken, pendingVms) {
+  await Promise.all(
+    [...pendingVms.values()].map(async r => {
+      if (r.heldUntilMs === null || !r.zone || !r.opName) return;
+      // Not held while it is settled: no count can expire it before its operation, or the delete of its secret, answers.
+      const priorHold = r.heldUntilMs;
+      r.heldUntilMs = null;
+      let op;
+      try {
+        const res = await fetchRead(
+          config,
+          zoneUrl(config, r.zone, `operations/${r.opName}`),
+          { Authorization: `Bearer ${gcpToken}` },
+        );
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        op = await res.json();
+      } catch {
+        if (pendingVms.get(r.name) === r) r.heldUntilMs = priorHold;
+        return;
+      }
+      // Given up while the operation was read: the name may be another launch's by now, its secret too.
+      if (pendingVms.get(r.name) !== r) return;
+      if (operationOutcome(op)?.kind === 'done_error') {
+        // The secret first: a name given up may be launched, and registered, again.
+        try {
+          await deleteRegistration(config, gcpToken, r.name);
+        } catch {
+          // Secret Manager deletes it after [REGISTRATION_TTL].
+        } finally {
+          release(pendingVms, r);
+        }
+      } else if (op?.status === 'RUNNING' || op?.status === 'PENDING') {
+        r.heldUntilMs = holdUntil(config);
+      } else {
+        r.heldUntilMs = priorHold;
+      }
+    }),
+  );
 }
 
 /**
@@ -995,43 +1262,66 @@ async function listInProgressRunnerNames(config, ghToken) {
  * Reap idle orphan VMs (e.g. VMs booted for a job that was cancelled before the runner
  * registered, which would otherwise sit idle until `maxRunSeconds`). Fails closed via
  * both `listInProgressRunnerNames` and `isGitHubRunnerBusy` so an active runner is
- * never deleted.
+ * never deleted. Each is deleted in its own zone: `reaped` counts the deletes GCE confirmed,
+ * `failed` those it did not; a VM that was gone already is neither.
  */
-async function reapIdleOrphanVms(config, gcpToken, ghToken) {
+async function reapIdleOrphanVms(
+  config,
+  gcpToken,
+  ghToken,
+  { pendingVms, withCapacityLock },
+) {
+  const none = { reaped: 0, failed: 0 };
   const activeRunners = await listActiveRunners(config, gcpToken);
-  if (!activeRunners) return 0;
+  if (!activeRunners) return none;
   const minAgeMs = config.idleOrphanAgeMs || 480_000;
   const preliminary = selectIdleOrphanCandidates(activeRunners, { minAgeMs });
-  if (preliminary.length === 0) return 0;
+  if (preliminary.length === 0) return none;
 
   const inProgressRunnerNames = await listInProgressRunnerNames(
     config,
     ghToken,
   );
-  if (!inProgressRunnerNames) return 0;
+  if (!inProgressRunnerNames) return none;
 
   const candidates = selectIdleOrphanCandidates(activeRunners, {
     minAgeMs,
     inProgressRunnerNames,
-  });
-  if (candidates.length === 0) return 0;
+  }).filter(vm => vm.name.startsWith('wow-ci-job-'));
 
-  const toDelete = [];
+  const idle = [];
   await Promise.all(
     candidates.map(async vm => {
-      const busy = await isGitHubRunnerBusy(config, ghToken, vm.name);
-      if (!busy) {
-        toDelete.push(vm.name);
-      }
+      if (!(await isGitHubRunnerBusy(config, ghToken, vm.name))) idle.push(vm);
     }),
   );
-  if (toDelete.length === 0) return 0;
+  if (idle.length === 0) return none;
+  // Listed again, under the lock so that no launch starts meanwhile: a name may be another VM's by now.
+  const unchanged = await withCapacityLock(async () => {
+    const current = await listActiveRunners(config, gcpToken);
+    return idle.filter(vm => {
+      // A launch of this name may rest on the VM, unless its own is known to be in another zone.
+      const launch = pendingVms.get(vm.name);
+      if (launch && (!launch.zone || launch.zone === vm.zone)) return false;
+      return sameVmInstance(current?.get(`${vm.zone}/${vm.name}`), vm);
+    });
+  });
 
-  await deleteRunnerVmIfPresent(config, gcpToken, toDelete);
-  console.warn(
-    `Reaped ${toDelete.length} idle orphan runner VM(s): ${toDelete.join(', ')}`,
+  const reaped = [];
+  let failed = 0;
+  await Promise.all(
+    unchanged.map(async ({ name, zone }) => {
+      const outcome = await deleteListedVm(config, gcpToken, pendingVms, zone, name);
+      if (outcome === 'deleted') reaped.push(`${zone}/${name}`);
+      if (outcome === 'failed') failed += 1;
+    }),
   );
-  return toDelete.length;
+  if (reaped.length > 0) {
+    console.warn(
+      `Reaped ${reaped.length} idle orphan runner VM(s): ${reaped.join(', ')}`,
+    );
+  }
+  return { reaped: reaped.length, failed };
 }
 
 /** Extract the vCPU count of a profile's primary GCE machineType (e.g. `c3d-standard-16-lssd` -> 16). */
@@ -1121,9 +1411,9 @@ export function prioritizeQueuedJobs(queuedJobs) {
 
 /**
  * Drain queued GitHub Actions jobs targeting our GCP runner labels whenever capacity frees up.
- * Matches queued demand per label against currently booting/idle VMs (active VMs not yet
- * executing an in_progress job, plus in-flight reservations) so we neither starve queued jobs
- * nor over-provision duplicates.
+ * A job whose own VM is on its way or idle needs none. The others are matched per label against
+ * the booting/idle VMs left over (active VMs not yet executing an in_progress job, plus in-flight
+ * reservations) so we neither starve queued jobs nor over-provision duplicates.
  */
 async function drainQueuedJobs(
   config,
@@ -1131,13 +1421,11 @@ async function drainQueuedJobs(
   ghToken,
   { pendingVms = new Map(), withCapacityLock = fn => fn() } = {},
 ) {
-  const initialActive = await listActiveRunners(config, gcpToken);
-  if (!initialActive) return 0;
-  const initialEffective = new Set([
-    ...initialActive.keys(),
-    ...pendingVms.keys(),
-  ]).size;
-  const initialSlots = config.maxConcurrentRunners - initialEffective;
+  await settleHolds(config, gcpToken, pendingVms);
+  // Counted before the runs are read: a VM launched since covers its own job and no other.
+  const start = await readCapacity(config, gcpToken, pendingVms);
+  if (!start) return 0;
+  const initialSlots = config.maxConcurrentRunners - start.size;
   if (initialSlots <= 0) return 0;
 
   // Include `pending` runs (e.g. concurrency-queued runs like GCP Cache Warm whose
@@ -1148,7 +1436,16 @@ async function drainQueuedJobs(
     'pending',
   ]);
   if (!runs) return 0;
-  const inProgressRunnerNames = inProgressRunners(runs);
+  const busy = inProgressRunners(runs);
+  // A job names its runner only: told apart from a later VM of that name by what was listed before the runs were read.
+  const busyVms = new Map(
+    [...start.active.values()]
+      .filter(vm => busy.has(vm.name))
+      .map(({ zone, name, id, createdAtMs }) => [
+        `${zone}/${name}`,
+        { id, createdAtMs },
+      ]),
+  );
   const queuedJobs = [];
   for (const { run, jobs } of runs) {
     for (const job of jobs) {
@@ -1167,13 +1464,17 @@ async function drainQueuedJobs(
 
   if (queuedJobs.length === 0) return 0;
 
-  const prioritized = prioritizeQueuedJobs(queuedJobs);
-
-  // Count live booting/idle VMs per label (excluding STOPPING/TERMINATED VMs and busy runners).
-  const bootingByLabel = countBootingByLabel(
-    initialActive,
-    pendingVms,
-    inProgressRunnerNames,
+  // Count live booting/idle VMs per label (excluding STOPPING/TERMINATED VMs and busy runners),
+  // less the one of each job that has its own: no other job may use that up.
+  const spareByLabel = countBootingByLabel(start.active, start.reserved, busy);
+  const prioritized = prioritizeQueuedJobs(queuedJobs).filter(
+    ({ job, selected: { label } }) => {
+      if (!jobHasRunner(job.id, start.active, start.reserved, busyVms)) {
+        return true;
+      }
+      spareByLabel.set(label, Math.max(0, (spareByLabel.get(label) ?? 0) - 1));
+      return false;
+    },
   );
 
   let launched = 0;
@@ -1199,71 +1500,49 @@ async function drainQueuedJobs(
     while (
       cursor < prioritized.length &&
       batch.length < batchSize &&
-      launched + batch.length < maxDrainPerCall
+      launched + batch.length < maxDrainPerCall &&
+      Date.now() < deadlineMs
     ) {
       const candidate = prioritized[cursor++];
       const vcpus = profileVcpuCount(candidate.selected.profile);
       if (quotaExhaustedVcpus.has(vcpus)) continue;
-      const availableBooting = bootingByLabel.get(candidate.selected.label) || 0;
-      if (availableBooting > 0) {
-        bootingByLabel.set(candidate.selected.label, availableBooting - 1);
-        continue;
-      }
       const baseName = instanceNameForJob(candidate.job.id);
       const suffix = crypto.randomBytes(3).toString('hex');
-      const name = `${baseName}-${suffix}`.slice(0, 63);
-      const reserved = await withCapacityLock(async () => {
-        const currentActive = await listActiveRunners(config, gcpToken);
-        if (!currentActive) return 'cap';
-        const effectiveSize = new Set([
-          ...currentActive.keys(),
-          ...pendingVms.keys(),
-        ]).size;
-        if (effectiveSize >= config.maxConcurrentRunners) {
-          return 'cap';
-        }
-        const profileLimit = candidate.selected.profile.maxActive;
-        if (
-          profileLimit &&
-          countActiveForLabel(
-            currentActive,
-            pendingVms,
-            candidate.selected.label,
-          ) >= profileLimit
-        ) {
-          return 'profile_cap';
-        }
-        pendingVms.set(name, candidate.selected.label);
-        return 'ok';
-      });
-      if (reserved === 'cap') {
+      const { reservation, reason } = await reserveRunner(
+        config,
+        gcpToken,
+        { pendingVms, withCapacityLock },
+        {
+          name: `${baseName}-${suffix}`.slice(0, 63),
+          jobId: candidate.job.id,
+          selected: candidate.selected,
+          busyVms,
+          spareByLabel,
+        },
+      );
+      if (reservation) {
+        batch.push({ ...candidate, reservation, vcpus });
+      } else if (reason === 'cap' || reason === 'unknown') {
         instanceQuotaExhausted = true;
         break;
       }
-      if (reserved === 'profile_cap') {
-        continue;
-      }
-      batch.push({ ...candidate, name, vcpus });
     }
 
     if (batch.length === 0) break;
 
     await Promise.allSettled(
-      batch.map(async ({ job, run, selected, name, vcpus }) => {
+      batch.map(async ({ job, run, selected, reservation, vcpus }) => {
+        const { name } = reservation;
         try {
-          const jitConfig = await generateJitConfig(
+          const result = await launchReserved(
             config,
-            ghToken,
-            name,
-            selected.label,
+            { gcpToken, ghToken, pendingVms },
+            { reservation, job, run, selected },
           );
-          const result = await createRunnerVm(config, gcpToken, {
-            name,
-            label: selected.label,
-            profile: selected.profile,
-            workflowRun: run,
-            jitConfig,
-          });
+          if (result.kind !== 'created') {
+            logNotLaunched(name, result);
+            return;
+          }
           launched += 1;
           console.log(
             `Drained queued job ${name} (${selected.label} / ${result.machineType}) in ${result.zone}`,
@@ -1278,8 +1557,6 @@ async function drainQueuedJobs(
               quotaExhaustedVcpus.add(vcpus);
             }
           }
-        } finally {
-          pendingVms.delete(name);
         }
       }),
     );
@@ -1287,23 +1564,80 @@ async function drainQueuedJobs(
   return launched;
 }
 
-/** Wait briefly for a GCE zone operation so async quota/stockout failures trigger fallback. */
-async function waitZoneOperation(config, gcpToken, zone, opName) {
-  const url = `https://compute.googleapis.com/compute/v1/projects/${config.projectId}/zones/${zone}/operations/${opName}/wait`;
-  const res = await fetch(url, {
-    method: 'POST',
-    headers: { Authorization: `Bearer ${gcpToken}` },
-  });
-  if (!res.ok) return { ok: false, detail: `wait ${res.status}` };
-  const op = await res.json();
-  if (op.error?.errors?.length) {
-    const msg = op.error.errors.map(e => `${e.code}:${e.message}`).join('; ');
-    return { ok: false, detail: msg };
-  }
-  return { ok: true };
+/** Say why a launch that did not fail started no VM, or none that is confirmed. */
+function logNotLaunched(name, { kind, zone, detail }) {
+  console.warn(
+    `Not launched: ${name}: ${kind}` +
+      (zone ? ` in ${zone}` : '') +
+      (detail ? ` (${detail})` : ''),
+  );
 }
 
-/** Create one ephemeral GCE VM, trying fallback zones and machine families on Spot/quota limits. */
+/** Whether a GCE operation says it failed: with an `error`, or with nothing but an HTTP error status. */
+const operationFailed = op =>
+  Boolean(op?.error) || Number(op?.httpErrorStatusCode) >= 400;
+
+/** How a GCE operation ended: `done_ok`, `done_error` with its `detail`, or null while it has not. */
+function operationOutcome(op) {
+  if (op?.status !== 'DONE') return null;
+  if (!operationFailed(op)) return { kind: 'done_ok' };
+  const errors = Array.isArray(op.error?.errors) ? op.error.errors : [];
+  const detail = errors.map(e => `${e?.code}:${e?.message}`).join('; ');
+  return {
+    kind: 'done_error',
+    detail:
+      detail ||
+      `${op.httpErrorStatusCode ?? ''} ${op.httpErrorMessage ?? 'operation failed'}`.trim(),
+  };
+}
+
+/**
+ * Wait for a GCE zone operation to end, so async quota/stockout failures trigger fallback: `done_ok` or `done_error`.
+ * One answer of `wait` may come before the end, and a 5xx, a 429 or a lost answer says nothing of the operation, so it
+ * is asked again until `waitMs`, by default `config.operationWaitMs`. Past that, or when it may not be read, it is
+ * `ambiguous`.
+ */
+async function waitZoneOperation(config, gcpToken, zone, opName, { waitMs } = {}) {
+  const url = zoneUrl(config, zone, `operations/${opName}/wait`);
+  const deadline =
+    Date.now() + (waitMs ?? config.operationWaitMs ?? OPERATION_WAIT_MS);
+  for (;;) {
+    let detail;
+    try {
+      const res = await fetch(url, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${gcpToken}` },
+        signal: AbortSignal.timeout(Math.max(1, deadline - Date.now())),
+      });
+      if (res.ok) {
+        const op = await res.json();
+        const outcome = operationOutcome(op);
+        if (outcome) return outcome;
+        detail = `still ${op?.status}`;
+      } else {
+        detail = `wait ${res.status}`;
+        await res.body?.cancel();
+        if (res.status < 500 && res.status !== 429) {
+          return { kind: 'ambiguous', detail };
+        }
+      }
+    } catch (err) {
+      detail = `wait: ${err.message}`;
+    }
+    const left = deadline - Date.now();
+    if (left <= 0) return { kind: 'ambiguous', detail };
+    const pause = Math.min(left, config.operationPollMs ?? OPERATION_POLL_MS);
+    await new Promise(resolve => setTimeout(resolve, pause));
+    // Slept to the deadline: another ask would have no time left for its answer.
+    if (deadline - Date.now() <= 0) return { kind: 'ambiguous', detail };
+  }
+}
+
+/**
+ * Create one ephemeral GCE VM, trying fallback zones and machine families on Spot/quota limits. The outcome's `kind`:
+ * `created`; `exists`, when its zone holds a VM of this name; or `ambiguous`, when nothing confirms whether the VM was
+ * created. Throws only when every zone and family is confirmed to have refused it.
+ */
 async function createRunnerVm(
   config,
   gcpToken,
@@ -1344,14 +1678,95 @@ async function createRunnerVm(
   try {
     return await insertRunnerVm(config, gcpToken, { name, label, profile, tags, startupScript });
   } catch (err) {
-    // Best-effort cleanup so unused secrets do not linger (if an ambiguous zone wait still booted a VM, it powers off
-    // cleanly on 404 and the reconciler relaunches the job; Secret Manager's 1h TTL is the backstop).
+    // Best-effort cleanup so unused secrets do not linger: no VM was created, so none asks for this one. An `exists` or
+    // `ambiguous` outcome does not come here, as a VM may still ask (Secret Manager's 1h TTL is the backstop).
     await deleteRegistration(config, gcpToken, name).catch(() => false);
     throw err;
   }
 }
 
-/** Insert the runner VM [name], trying fallback zones and machine families on Spot/quota limits. */
+/** The reasons GCE names in a 503 that refuses an insert for want of quota or machines. */
+const GCE_CAPACITY_REASONS = new Set([
+  'ZONE_RESOURCE_POOL_EXHAUSTED',
+  'QUOTA_EXCEEDED',
+  'RESOURCE_NOT_READY',
+  'STOCKOUT',
+]);
+
+/** Whether GCE's `reason` is one of these, as it is or in the camel case of its API (`quotaExceeded`). */
+const isCapacityReason = reason =>
+  GCE_CAPACITY_REASONS.has(
+    String(reason || '')
+      .replace(/([a-z])([A-Z])/g, '$1_$2')
+      .toUpperCase(),
+  );
+
+/**
+ * Whether an insert's error answer says that it was not taken, so that another zone may be asked. A 503 in JSON says it
+ * by the reason of every error, or the status when it lists none, and never by a message: a backend error's may speak
+ * of exhausted retries.
+ */
+function isRefusal(status, text) {
+  if (status !== 503) return status < 500 && status !== 408;
+  let parsed;
+  try {
+    parsed = JSON.parse(text);
+  } catch {
+    return /\bquota\b|\bzone_resource_pool_exhausted\b|\bstockout\b/i.test(text);
+  }
+  const error = parsed?.error;
+  const reasons = Array.isArray(error?.errors)
+    ? error.errors.map(e => e?.reason || e?.code)
+    : [error?.status];
+  return reasons.length > 0 && reasons.every(isCapacityReason);
+}
+
+/**
+ * Ask one zone for a VM and wait for the answer: `created`, `exists`, `ambiguous` (a lost answer, or one that does not
+ * say whether the insert was taken or how it ended), `refused` by the request or `done_error` by its operation.
+ */
+async function insertInstance(config, gcpToken, zone, body) {
+  let op;
+  try {
+    const res = await fetch(zoneUrl(config, zone, 'instances'), {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${gcpToken}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify(body),
+      signal: AbortSignal.timeout(config.readTimeoutMs ?? READ_TIMEOUT_MS),
+    });
+    if (res.status === 409) return { kind: 'exists' };
+    if (!res.ok) {
+      const text = await res.text().catch(() => '');
+      const detail = `${res.status} ${text}`;
+      return isRefusal(res.status, text)
+        ? { kind: 'refused', detail }
+        : { kind: 'ambiguous', opName: '', detail };
+    }
+    op = await res.json();
+  } catch (err) {
+    return { kind: 'ambiguous', opName: '', detail: `insert: ${err.message}` };
+  }
+  let outcome = operationOutcome(op);
+  if (!outcome && op?.name) {
+    outcome = await waitZoneOperation(config, gcpToken, zone, op.name);
+  }
+  // An operation that has not ended, and has no name to ask it by, confirms nothing. Only one whose name is empty and
+  // that has no status at all, as a stub of GCE answers, counts as done.
+  outcome ??=
+    op?.name === '' && op.status === undefined
+      ? { kind: 'done_ok' }
+      : { kind: 'ambiguous', detail: `no operation to ask: ${JSON.stringify(op)}` };
+  if (outcome.kind === 'done_ok') return { kind: 'created' };
+  return { ...outcome, opName: op?.name || '' };
+}
+
+/**
+ * Insert the runner VM [name], trying fallback zones and machine families on Spot/quota limits. Only a confirmed
+ * refusal moves on to the next: after any other answer a second zone could start a second VM for the same job.
+ */
 async function insertRunnerVm(config, gcpToken, { name, label, profile, tags, startupScript }) {
   const machineTypes = [
     profile.machineType,
@@ -1406,33 +1821,12 @@ async function insertRunnerVm(config, gcpToken, { name, label, profile, tags, st
         },
       };
 
-      const res = await fetch(
-        `https://compute.googleapis.com/compute/v1/projects/${config.projectId}/zones/${zone}/instances`,
-        {
-          method: 'POST',
-          headers: {
-            Authorization: `Bearer ${gcpToken}`,
-            'Content-Type': 'application/json',
-          },
-          body: JSON.stringify(body),
-        },
-      );
-      if (res.status === 409) {
-        return { zone, machineType, created: false };
-      }
-      if (!res.ok) {
-        lastError = `${machineType}@${zone}: ${res.status} ${await res.text()}`;
-        continue;
-      }
-      const op = await res.json();
-      if (!op.name) {
-        return { zone, machineType, created: true };
-      }
-      const outcome = await waitZoneOperation(config, gcpToken, zone, op.name);
-      if (outcome.ok) {
-        return { zone, machineType, created: true };
+      const outcome = await insertInstance(config, gcpToken, zone, body);
+      if (outcome.kind !== 'refused' && outcome.kind !== 'done_error') {
+        return { ...outcome, zone, machineType };
       }
       lastError = `${machineType}@${zone}: ${outcome.detail}`;
+      if (outcome.kind === 'refused') continue;
       // Global/region-wide quota limits cannot succeed on any other family or zone in this region.
       if (isGlobalOrRegionQuotaError(outcome.detail)) {
         throw new Error(`All zones/families failed for ${name}: ${lastError}`);
@@ -1484,47 +1878,111 @@ async function isGitHubRunnerBusy(config, ghToken, runnerName) {
   }
 }
 
-/** Delete verified-idle runner VMs and sweep any TERMINATED ephemeral runner VMs. */
+/**
+ * Delete one VM in its zone: `deleted` once GCE confirms that the delete is done, `absent` when there is no VM, and
+ * `failed` on any other answer or none, or when the delete does not end within `config.deleteWaitMs`. Never throws, and
+ * logs a failure: the VM stays counted as long as it is listed, and the next reconcile tries again.
+ */
+async function deleteInstance(config, gcpToken, zone, name) {
+  let detail;
+  try {
+    const res = await fetch(zoneUrl(config, zone, `instances/${name}`), {
+      method: 'DELETE',
+      headers: { Authorization: `Bearer ${gcpToken}` },
+      signal: AbortSignal.timeout(config.readTimeoutMs ?? READ_TIMEOUT_MS),
+    });
+    if (res.status === 404) return 'absent';
+    if (res.ok) {
+      const op = await res.json();
+      detail = `${res.status} ${JSON.stringify(op)}`;
+      if (op && !operationFailed(op)) {
+        if (op.name && op.status !== 'DONE') {
+          const outcome = await waitZoneOperation(config, gcpToken, zone, op.name, {
+            waitMs: config.deleteWaitMs ?? config.operationWaitMs,
+          });
+          if (outcome.kind === 'done_ok') return 'deleted';
+          detail = `${outcome.kind}: ${outcome.detail}`;
+        } else if (op.status !== 'RUNNING' && op.status !== 'PENDING') {
+          return 'deleted';
+        }
+      }
+    } else {
+      detail = `${res.status} ${await res.text()}`;
+    }
+  } catch (err) {
+    detail = err.message;
+  }
+  console.error(`Deleting ${zone}/${name} failed: ${detail}`);
+  return 'failed';
+}
+
+/**
+ * Delete a VM the lists showed in `zone`, and once it is gone give up the launch held for it, which no list would end.
+ * That launch is looked up first: one that takes the name while the VM is deleted keeps its place.
+ */
+async function deleteListedVm(config, gcpToken, pendingVms, zone, name) {
+  const held = heldLaunch(pendingVms, name);
+  const outcome = await deleteInstance(config, gcpToken, zone, name);
+  if (outcome !== 'failed' && held?.zone === zone) releaseHeld(pendingVms, held);
+  return outcome;
+}
+
+/**
+ * Delete verified-idle runner VMs whose zone is not known, in every zone: `deletedZone` is the zone that held one, or
+ * null, and `failedZones` are those where a delete is not confirmed, so that a VM may be left.
+ */
 async function deleteRunnerVmIfPresent(config, gcpToken, names) {
-  const targets = new Set(names.filter(n => n && n.startsWith('wow-ci-job-')));
   let deletedZone = null;
+  const failedZones = new Set();
+  await Promise.all(
+    config.runnerZones.flatMap(zone =>
+      names.map(async name => {
+        const outcome = await deleteInstance(config, gcpToken, zone, name);
+        if (outcome === 'deleted') deletedZone = zone;
+        if (outcome === 'failed') failedZones.add(zone);
+      }),
+    ),
+  );
+  return { deletedZone, failedZones };
+}
+
+/**
+ * Sweep any TERMINATED ephemeral runner VMs so stopped disks never accumulate, but those in `handled`, by `zone/name`.
+ * A zone that does not answer is left to the next sweep.
+ */
+async function sweepTerminatedVms(
+  config,
+  gcpToken,
+  pendingVms,
+  handled = new Set(),
+) {
   await Promise.all(
     config.runnerZones.map(async zone => {
-      for (const name of targets) {
+      let items;
+      try {
         const res = await fetch(
-          `https://compute.googleapis.com/compute/v1/projects/${config.projectId}/zones/${zone}/instances/${name}`,
+          zoneUrl(config, zone, 'instances') +
+            `?filter=${encodeURIComponent('labels.wow-ci-runner="true" AND status="TERMINATED"')}`,
           {
-            method: 'DELETE',
             headers: { Authorization: `Bearer ${gcpToken}` },
+            signal: AbortSignal.timeout(config.readTimeoutMs ?? READ_TIMEOUT_MS),
           },
         );
-        if (res.ok) deletedZone = zone;
+        if (!res.ok) return;
+        items = (await res.json()).items ?? [];
+      } catch (err) {
+        console.error(`The stopped VMs of ${zone} could not be listed: ${err.message}`);
+        return;
       }
-      // Sweep any TERMINATED ephemeral runner VMs so stopped disks never accumulate.
-      const listUrl =
-        `https://compute.googleapis.com/compute/v1/projects/${config.projectId}/zones/${zone}/instances` +
-        `?filter=${encodeURIComponent('labels.wow-ci-runner="true" AND status="TERMINATED"')}`;
-      const listRes = await fetch(listUrl, {
-        headers: { Authorization: `Bearer ${gcpToken}` },
-      });
-      if (!listRes.ok) return;
-      const data = await listRes.json();
       await Promise.all(
-        (data.items ?? [])
-          .filter(vm => !targets.has(vm.name))
+        items
+          .filter(vm => !handled.has(`${zone}/${vm.name}`))
           .map(vm =>
-            fetch(
-              `https://compute.googleapis.com/compute/v1/projects/${config.projectId}/zones/${zone}/instances/${vm.name}`,
-              {
-                method: 'DELETE',
-                headers: { Authorization: `Bearer ${gcpToken}` },
-              },
-            ),
+            deleteListedVm(config, gcpToken, pendingVms, zone, vm.name),
           ),
       );
     }),
   );
-  return deletedZone;
 }
 
 /**
@@ -1621,10 +2079,24 @@ function loadConfig(env = process.env) {
   };
 }
 
+/** What a `queued` webhook answers when it launches no VM, or none that is confirmed. */
+const NOT_LAUNCHED = {
+  unknown: 'queued for drain',
+  cap: 'queued for drain',
+  profile_cap: 'profile already active',
+  covered: 'runner already launched for this job',
+  not_queued: 'job no longer queued',
+  exists: 'runner already exists',
+  ambiguous: 'launch unconfirmed',
+};
+
 export function createServer(config = loadConfig()) {
   // In-process capacity reservation & single-flight drain coordination.
   // Paired with Cloud Run `max_instance_count = 1`, this prevents concurrent
   // burst webhooks from overshooting `maxConcurrentRunners` or draining duplicates.
+  // The reservations ([reserveRunner]), by VM name. They live in this process's memory alone: one that Cloud Run stops,
+  // as it does when it scales to zero, forgets them, and its successor knows only the VMs the lists show. To outlive a
+  // restart they would have to be stored outside.
   const pendingVms = new Map();
   let capacityChain = Promise.resolve();
   const withCapacityLock = fn => {
@@ -1724,66 +2196,35 @@ export function createServer(config = loadConfig()) {
             res.writeHead(202).end(auth.reason);
             return;
           }
-          const reservation = await withCapacityLock(async () => {
-            const activeRunners = await listActiveRunners(config, gcpToken);
-            if (!activeRunners) return { reserved: false, reason: 'unknown' };
-            const effectiveSize = new Set([
-              ...activeRunners.keys(),
-              ...pendingVms.keys(),
-            ]).size;
-            if (effectiveSize >= config.maxConcurrentRunners) {
-              return { reserved: false, reason: 'cap', effectiveSize };
-            }
-            const profileLimit = selected.profile.maxActive;
-            if (
-              profileLimit &&
-              countActiveForLabel(activeRunners, pendingVms, selected.label) >=
-                profileLimit
-            ) {
-              return {
-                reserved: false,
-                reason: 'profile_cap',
-                effectiveSize,
-              };
-            }
-            pendingVms.set(name, selected.label);
-            return { reserved: true, effectiveSize: effectiveSize + 1 };
-          });
-          if (!reservation.reserved) {
-            if (reservation.reason === 'unknown') {
-              res.writeHead(202).end('queued for drain');
-              return;
-            }
-            if (reservation.reason === 'profile_cap') {
+          const { reservation, reason, effectiveSize } = await reserveRunner(
+            config,
+            gcpToken,
+            { pendingVms, withCapacityLock },
+            { name, jobId: job.id, selected },
+          );
+          if (!reservation) {
+            if (reason === 'profile_cap') {
               console.log(
                 `Profile cap (${selected.profile.maxActive}) already active for ${selected.label}; deferring ${name}`,
               );
-              res.writeHead(202).end('profile already active');
-              return;
             }
-            console.warn(
-              `Concurrency cap reached (${reservation.effectiveSize}/${config.maxConcurrentRunners}) for ${name}; will drain on next completion`,
-            );
-            res.writeHead(202).end('queued for drain');
+            if (reason === 'cap') {
+              console.warn(
+                `Concurrency cap reached (${effectiveSize}/${config.maxConcurrentRunners}) for ${name}; will drain on next completion`,
+              );
+            }
+            res.writeHead(202).end(NOT_LAUNCHED[reason]);
             return;
           }
-          let result;
-          try {
-            const jitConfig = await generateJitConfig(
-              config,
-              ghToken,
-              name,
-              selected.label,
-            );
-            result = await createRunnerVm(config, gcpToken, {
-              name,
-              label: selected.label,
-              profile: selected.profile,
-              workflowRun,
-              jitConfig,
-            });
-          } finally {
-            pendingVms.delete(name);
+          const result = await launchReserved(
+            config,
+            { gcpToken, ghToken, pendingVms },
+            { reservation, job, run: workflowRun, selected },
+          );
+          if (result.kind !== 'created') {
+            logNotLaunched(name, result);
+            res.writeHead(202).end(NOT_LAUNCHED[result.kind]);
+            return;
           }
           console.log(
             `Launched ${name} (${selected.label} / ${result.machineType}) in ${result.zone}`,
@@ -1814,10 +2255,27 @@ export function createServer(config = loadConfig()) {
               `Skipping immediate deletion of ${job.runner_name}: runner still reported busy`,
             );
           }
-          const deletedZone = await deleteRunnerVmIfPresent(
+          // Looked up before the delete: a launch that takes the name meanwhile keeps its place.
+          const held = cleanupTargets.map(target =>
+            heldLaunch(pendingVms, target),
+          );
+          const { deletedZone, failedZones } = await deleteRunnerVmIfPresent(
             config,
             gcpToken,
             cleanupTargets,
+          );
+          // A VM whose delete is not confirmed may still run, in no list: its launch stays held, and counts.
+          for (const launch of held) {
+            if (!failedZones.has(launch?.zone)) releaseHeld(pendingVms, launch);
+          }
+          const handled = config.runnerZones.flatMap(zone =>
+            cleanupTargets.map(target => `${zone}/${target}`),
+          );
+          await sweepTerminatedVms(
+            config,
+            gcpToken,
+            pendingVms,
+            new Set(handled),
           );
           const drained = await triggerCoalescedDrain(gcpToken, ghToken);
           res.writeHead(200, { 'Content-Type': 'application/json' });
@@ -1874,11 +2332,23 @@ export function createServer(config = loadConfig()) {
         }
         const gcpToken = await getGcpAccessToken();
         const ghToken = await getGitHubInstallationToken(config);
-        const reaped = await reapIdleOrphanVms(config, gcpToken, ghToken);
-        await deleteRunnerVmIfPresent(config, gcpToken, []);
+        const { reaped, failed } = await reapIdleOrphanVms(
+          config,
+          gcpToken,
+          ghToken,
+          { pendingVms, withCapacityLock },
+        );
+        await sweepTerminatedVms(config, gcpToken, pendingVms);
         const drained = await triggerCoalescedDrain(gcpToken, ghToken);
         res.writeHead(200, { 'Content-Type': 'application/json' });
-        res.end(JSON.stringify({ reconciled: true, reaped, drained }));
+        res.end(
+          JSON.stringify({
+            reconciled: true,
+            reaped,
+            drained,
+            ...(failed > 0 && { reapFailed: failed }),
+          }),
+        );
         return;
       }
 

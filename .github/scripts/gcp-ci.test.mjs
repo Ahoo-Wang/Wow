@@ -13,8 +13,10 @@ import {
   rmSync,
   writeFileSync,
 } from 'node:fs';
+import http from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { duplexPair } from 'node:stream';
 import { test } from 'node:test';
 import { ROOT } from './project-version.mjs';
 import {
@@ -3086,5 +3088,1524 @@ test("only the dispatcher reaches the registrations' secrets, and the runner VMs
     new RegExp(
       `name += "RUNNER_REGISTRATION_URL"\\n {8}value = "https://${service}-\\$\\{data\\.google_project\\.this\\.number\\}\\.\\$\\{var\\.region\\}\\.run\\.app/registration"`,
     ),
+  );
+});
+
+/** A point that one call stops at: `reached` resolves once it is there, `open` lets it go on. */
+function barrier() {
+  let arrive;
+  let open;
+  const reached = new Promise(resolve => {
+    arrive = resolve;
+  });
+  const opened = new Promise(resolve => {
+    open = resolve;
+  });
+  return {
+    reached,
+    open,
+    pass: () => {
+      arrive();
+      return opened;
+    },
+  };
+}
+
+const DISPATCHER_HOST = 'dispatcher.example.test';
+
+/** POST to `server` over a connection in memory: no port is opened. */
+function postInMemory(server, path, headers, body = '') {
+  const [client, connection] = duplexPair();
+  server.emit('connection', connection);
+  return new Promise((resolve, reject) => {
+    const request = http.request(
+      {
+        method: 'POST',
+        path,
+        headers: {
+          host: DISPATCHER_HOST,
+          'content-length': Buffer.byteLength(body),
+          ...headers,
+        },
+        createConnection: () => client,
+      },
+      response => {
+        const chunks = [];
+        response.on('data', chunk => chunks.push(chunk));
+        response.on('end', () =>
+          resolve({
+            status: response.statusCode,
+            text: Buffer.concat(chunks).toString('utf8'),
+          }),
+        );
+      },
+    );
+    request.on('error', reject);
+    request.end(body);
+  });
+}
+
+const ZONE_A = 'us-central1-a';
+const ZONE_B = 'us-central1-b';
+const RUNNING = { status: 'RUNNING' };
+const DONE = { status: 'DONE' };
+const STOCKOUT = {
+  status: 'DONE',
+  error: {
+    errors: [{ code: 'ZONE_RESOURCE_POOL_EXHAUSTED', message: 'no machines' }],
+  },
+};
+/** A VM old enough to be reaped when it is idle. */
+const AGED = {
+  creationTimestamp: new Date(Date.now() - 3_600_000).toISOString(),
+};
+const CLOUD_APP_KEY = crypto
+  .generateKeyPairSync('rsa', { modulusLength: 2048 })
+  .privateKey.export({ type: 'pkcs8', format: 'pem' });
+
+/**
+ * A dispatcher over a cloud that keeps its state, passed to `run`: the `vms` by `zone/name`, the secrets, and the `jobs`
+ * of one run. The handlers, which a test may replace on `cloud.on`, answer in place of an API with a body, an HTTP
+ * status, a Response, or an Error to throw:
+ *   - `insert(zone, name)`: `{ created, listed, answer }`, whether the VM came to be, whether the lists show it, and what
+ *     is answered;
+ *   - `wait(operation)` and `operation(operation)`: the operation, waited for and read, one with `removes` a delete;
+ *   - `remove(zone, name)`: the answer to a delete, undefined for the cloud's own. As GCE does, the cloud names an
+ *     operation that runs; a Response is answered as it is;
+ *   - `forget()`: the answer to the delete of a secret;
+ *   - `job(id)`: the job as GitHub reads it alone.
+ * `cloud.hold(step)` stops the next call of `list`, `jobs`, `runners` (whether one is busy), `wait`, `operation` or
+ * `forget` (the delete of a secret), a list with the answer it already has: one call alone, so that a launch too many
+ * fails its assertion and does not hang.
+ */
+async function withCloud(
+  { vms = {}, jobs = [], config = {}, listedOnceDone = false, ...handlers },
+  run,
+) {
+  const on = { wait: () => DONE, operation: () => RUNNING, ...handlers };
+  const live = new Map();
+  let started = 0;
+  const start = (key, overrides) =>
+    live.set(key, {
+      ...vm(key.split('/')[1]),
+      id: String(++started),
+      listed: true,
+      ...overrides,
+    });
+  for (const [key, overrides] of Object.entries(vms)) start(key, overrides);
+  const manager = secretManager();
+  const operations = new Map();
+  const barriers = [];
+  const holds = new Map();
+  const cloud = {
+    on,
+    live,
+    secrets: manager.secrets,
+    peak: live.size,
+    minted: [],
+    inserts: [],
+    waits: 0,
+    deletes: [],
+    start: (key, overrides) => {
+      start(key, overrides);
+      cloud.peak = Math.max(cloud.peak, live.size);
+    },
+    hold: step => {
+      const point = barrier();
+      barriers.push(point);
+      holds.set(step, point);
+      return point;
+    },
+  };
+  const pass = async step => {
+    const point = holds.get(step);
+    holds.delete(step);
+    await point?.pass();
+  };
+  const answer = value => {
+    if (value instanceof Error) throw value;
+    if (value instanceof Response) return value;
+    return typeof value === 'number'
+      ? new Response('{}', { status: value })
+      : new Response(JSON.stringify(value), { status: 200 });
+  };
+  const insert = (zone, body) => {
+    const key = `${zone}/${body.name}`;
+    cloud.inserts.push(key);
+    if (live.has(key)) return 409;
+    const taken = on.insert?.(zone, body.name);
+    if (taken?.created !== false) {
+      const listed = taken?.listed ?? !listedOnceDone;
+      cloud.start(key, { labels: body.labels, listed });
+    }
+    const name = `op-${operations.size + 1}`;
+    operations.set(name, { name, zone, key });
+    return taken?.answer ?? { name, ...RUNNING };
+  };
+  const remove = (zone, name) => {
+    const key = `${zone}/${name}`;
+    cloud.deletes.push(key);
+    const taken = on.remove?.(zone, name) ?? (live.has(key) ? RUNNING : 404);
+    if (taken.status !== 'RUNNING') return taken;
+    const running = { name: `op-${operations.size + 1}`, ...taken };
+    const target = { name: running.name, zone, key, removes: true };
+    // A VM that takes the name after it is no longer the delete's.
+    operations.set(running.name, { ...target, machine: live.get(key) });
+    return running;
+  };
+  const operation = async (name, waited) => {
+    const target = operations.get(name);
+    if (waited) cloud.waits += 1;
+    await pass(waited ? 'wait' : 'operation');
+    const state = on[waited ? 'wait' : 'operation'](target);
+    if (target.removes) {
+      const removed = state.status === 'DONE' && !state.error;
+      if (removed && live.get(target.key) === target.machine)
+        live.delete(target.key);
+    } else if (state.error) live.delete(target.key);
+    else if (waited && state.status === 'DONE' && live.has(target.key))
+      live.get(target.key).listed = true;
+    return state;
+  };
+  const compute = async (u, method, body) => {
+    const [, zone, resource, name] =
+      /\/zones\/([^/]+)\/(instances|operations)(?:\/([^/]+))?/.exec(u.pathname);
+    if (resource === 'operations') return operation(name, method === 'POST');
+    if (method === 'POST') return insert(zone, JSON.parse(body));
+    if (method === 'DELETE') return remove(zone, name);
+    const stopped = u.searchParams.get('filter').includes(' status="TERM');
+    const items = [...live]
+      .filter(([key, { listed }]) => listed && key.startsWith(`${zone}/`))
+      .map(([, machine]) => ({ ...machine }))
+      .filter(({ status }) => (status === 'TERMINATED') === stopped);
+    if (!stopped) await pass('list');
+    return { items };
+  };
+  const github = async (u, body) => {
+    if (u.pathname.endsWith('/access_tokens')) return { token: 'gh' };
+    if (u.pathname.endsWith('/generate-jitconfig')) {
+      cloud.minted.push(JSON.parse(body).name);
+      return { encoded_jit_config: 'JIT' };
+    }
+    const job = /\/actions\/jobs\/(\d+)$/.exec(u.pathname);
+    if (job) return on.job?.(Number(job[1])) ?? { status: 'queued' };
+    if (/\/actions\/runs\/\d+\/jobs$/.test(u.pathname)) {
+      await pass('jobs');
+      return { jobs };
+    }
+    if (u.pathname.endsWith('/actions/runs')) {
+      const queued = u.searchParams.get('status') === 'queued';
+      return { workflow_runs: queued ? [TRUSTED_RUN(1)] : [] };
+    }
+    if (u.pathname.endsWith('/actions/runners')) {
+      await pass('runners');
+      return { runners: [] };
+    }
+    return TRUSTED_RUN(1);
+  };
+  const server = createServer({
+    projectId: 'wow-ci',
+    runnerZones: [ZONE_A, ZONE_B],
+    subnetwork: 'subnetwork',
+    runnerSaEmail: IDENTITY_CONFIG.runnerSaEmail,
+    registrationUrl: REGISTRATION_URL,
+    runnerImageFamily: 'wow-ci-runner',
+    cacheReadUrl: '',
+    cacheWriteUrl: '',
+    allowedRepository: 'Ahoo-Wang/Wow',
+    githubAppId: '1',
+    githubAppInstallationId: '2',
+    githubAppPrivateKey: CLOUD_APP_KEY,
+    githubWebhookSecret: 'secret',
+    reconcileInvokerSaEmail: 'reconcile@wow-ci.iam.gserviceaccount.com',
+    maxConcurrentRunners: 12,
+    readRetryDelaysMs: [],
+    operationPollMs: 0,
+    ...config,
+  });
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = async (url, init = {}) => {
+    const u = new URL(String(url));
+    switch (u.host) {
+      case 'secretmanager.googleapis.com':
+        if (init.method === 'DELETE') {
+          await pass('forget');
+          if (on.forget) return answer(on.forget());
+        }
+        return manager.fetchImpl(url, init);
+      case 'compute.googleapis.com':
+        return answer(await compute(u, init.method ?? 'GET', init.body));
+      case 'metadata.google.internal':
+        return answer({ access_token: 'gcp' });
+      case 'oauth2.googleapis.com':
+        return answer({
+          aud: `https://${DISPATCHER_HOST}/reconcile`,
+          email: 'reconcile@wow-ci.iam.gserviceaccount.com',
+          email_verified: 'true',
+        });
+      default:
+        return answer(await github(u, init.body));
+    }
+  };
+  const sent = [];
+  const post = (path, headers, body) => {
+    const response = postInMemory(server, path, headers, body);
+    sent.push(response);
+    return response;
+  };
+  const webhook = (action, job) => {
+    const body = JSON.stringify({
+      action,
+      repository: { full_name: 'Ahoo-Wang/Wow' },
+      workflow_job: { run_id: 1, labels: ['gcp-c3d-16'], ...job },
+    });
+    const signature = crypto.createHmac('sha256', 'secret').update(body);
+    return post(
+      '/webhook',
+      {
+        'x-github-event': 'workflow_job',
+        'x-hub-signature-256': `sha256=${signature.digest('hex')}`,
+      },
+      body,
+    );
+  };
+  cloud.queued = (id, label = 'gcp-c3d-16') =>
+    webhook('queued', { id, labels: [label] });
+  cloud.completed = runner_name => webhook('completed', { id: 1, runner_name });
+  cloud.reconcile = async () => {
+    const { status, text } = await post('/reconcile', {
+      authorization: 'Bearer token',
+    });
+    assert.equal(status, 200, text);
+    return JSON.parse(text);
+  };
+  try {
+    await run(cloud);
+  } finally {
+    // What a failed assertion left waiting ends before the next test.
+    for (const { open } of barriers) open();
+    await Promise.allSettled(sent);
+    globalThis.fetch = realFetch;
+  }
+}
+
+/** The jobs that VMs were asked for, one entry a VM. */
+const jobsLaunched = cloud =>
+  cloud.inserts
+    .map(key => /\/wow-ci-job-(\d+)(?:-[0-9a-f]{6})?$/.exec(key)[1])
+    .sort();
+const COVERED = { status: 202, text: 'runner already launched for this job' };
+const DEFERRED = { status: 202, text: 'queued for drain' };
+const UNCONFIRMED = { status: 202, text: 'launch unconfirmed' };
+
+test('two webhooks of one job launch one VM and mint one registration', async () => {
+  await withCloud({}, async cloud => {
+    const waiting = cloud.hold('wait');
+    const first = cloud.queued(11);
+    await waiting.reached;
+    assert.deepEqual(await cloud.queued(11), COVERED);
+    waiting.open();
+    assert.equal((await first).status, 200);
+    // Once launched, and its reservation given up, the listed VM covers the job.
+    assert.deepEqual(await cloud.queued(11), COVERED);
+    assert.deepEqual(cloud.minted, ['wow-ci-job-11']);
+    assert.deepEqual(cloud.inserts, [`${ZONE_A}/wow-ci-job-11`]);
+    const secret = cloud.secrets.get(registrationSecretId('wow-ci-job-11'));
+    assert.equal(secret.versions.length, 1);
+  });
+});
+
+test('a second webhook of a job does not give up the place the first one reserved', async () => {
+  await withCloud(
+    { config: { maxConcurrentRunners: 2 }, listedOnceDone: true },
+    async cloud => {
+      const waiting = cloud.hold('wait');
+      const first = cloud.queued(11);
+      await waiting.reached;
+      assert.deepEqual(await cloud.queued(11), COVERED);
+      assert.equal((await cloud.queued(12)).status, 200);
+      // The VM of job 11 is in no list yet: its reservation alone fills the cap.
+      assert.deepEqual(await cloud.queued(13), DEFERRED);
+      waiting.open();
+      assert.equal((await first).status, 200);
+      assert.equal(cloud.peak, 2);
+    },
+  );
+});
+
+test('a webhook sent again finds the VM of its job in whichever zone and under whichever name it runs', async () => {
+  let room = false;
+  await withCloud(
+    { wait: ({ zone }) => (zone === ZONE_A && !room ? STOCKOUT : DONE) },
+    async cloud => {
+      const first = await cloud.queued(11);
+      assert.equal(JSON.parse(first.text).zone, ZONE_B);
+      room = true;
+      assert.deepEqual(await cloud.queued(11), COVERED);
+      assert.deepEqual([...cloud.live.keys()], [`${ZONE_B}/wow-ci-job-11`]);
+    },
+  );
+  // The drain adds a suffix to the name.
+  await withCloud(
+    { vms: { [`${ZONE_A}/wow-ci-job-11-abcdef`]: {} } },
+    async cloud => {
+      assert.deepEqual(await cloud.queued(11), COVERED);
+      assert.deepEqual(cloud.inserts, []);
+    },
+  );
+  // Another job's number that only starts alike covers nothing.
+  await withCloud(
+    {
+      vms: {
+        [`${ZONE_A}/wow-ci-job-1`]: {},
+        [`${ZONE_A}/wow-ci-job-111-abcdef`]: {},
+      },
+    },
+    async cloud => assert.equal((await cloud.queued(11)).status, 200),
+  );
+});
+
+test('a job that left the queue gets no VM, and one GitHub does not tell of does', async () => {
+  for (const status of ['in_progress', 'completed']) {
+    await withCloud(
+      {
+        config: { maxConcurrentRunners: 1 },
+        job: id => ({ status: id === 11 ? status : 'queued' }),
+      },
+      async cloud => {
+        assert.deepEqual(
+          await cloud.queued(11),
+          { status: 202, text: 'job no longer queued' },
+          status,
+        );
+        assert.deepEqual(cloud.minted, [], status);
+        // It gave its place up.
+        assert.equal((await cloud.queued(12)).status, 200, status);
+      },
+    );
+  }
+  for (const [why, job] of [
+    ['404', 404],
+    ['500', 500],
+    ['no status', {}],
+    ['no answer', new TypeError('fetch failed')],
+  ]) {
+    await withCloud({ job: () => job }, async cloud =>
+      assert.equal((await cloud.queued(11)).status, 200, why),
+    );
+  }
+});
+
+test('a launch is reported once its operation is done, and where the VM really is', async () => {
+  for (const [why, steps, zone] of [
+    ['asked until it is done', [RUNNING, RUNNING, DONE], ZONE_A],
+    ['a stockout after a while', [RUNNING, STOCKOUT, DONE], ZONE_B],
+    ['a wait that failed once', [503, DONE], ZONE_A],
+    ['a wait that was lost once', [new TypeError('reset'), DONE], ZONE_A],
+  ]) {
+    const left = [...steps];
+    await withCloud({ wait: () => left.shift() }, async cloud => {
+      const launched = await cloud.queued(11);
+      assert.equal(launched.status, 200, why);
+      assert.equal(JSON.parse(launched.text).zone, zone, why);
+      assert.deepEqual([...cloud.live.keys()], [`${zone}/wow-ci-job-11`], why);
+      assert.equal(cloud.waits, steps.length, why);
+    });
+  }
+  // The insert may answer with an operation that has ended.
+  await withCloud(
+    {
+      insert: zone =>
+        zone === ZONE_A
+          ? { created: false, answer: { name: 'op', ...STOCKOUT } }
+          : { created: true, answer: { name: 'op', ...DONE } },
+    },
+    async cloud => {
+      const launched = await cloud.queued(11);
+      assert.equal(JSON.parse(launched.text).zone, ZONE_B);
+      assert.equal(cloud.waits, 0);
+    },
+  );
+});
+
+test('a launch nothing confirms is tried in no other zone, and keeps its registration', async () => {
+  const lost = new TypeError('fetch failed');
+  const created = answer => ({ insert: () => ({ created: true, answer }) });
+  for (const [why, handlers, config] of [
+    ['running until the deadline', { wait: () => RUNNING }],
+    ['a wait that keeps failing', { wait: () => 500 }],
+    ['a wait that is lost', { wait: () => lost }],
+    // Not worth another ask, so answered long before the deadline.
+    ['a wait that is refused', { wait: () => 403 }, {}],
+    ['an insert answered 500', created(500)],
+    ['an insert answered 502', created(502)],
+    ['an insert answered 504', created(504)],
+    ['an insert whose answer is lost', created(lost)],
+    ['an insert answered in no JSON', created(new Response('<html>'))],
+  ]) {
+    await withCloud(
+      { config: config ?? { operationWaitMs: 0 }, ...handlers },
+      async cloud => {
+        assert.deepEqual(await cloud.queued(11), UNCONFIRMED, why);
+        assert.deepEqual(cloud.inserts, [`${ZONE_A}/wow-ci-job-11`], why);
+        assert.deepEqual(
+          [...cloud.secrets.keys()],
+          [registrationSecretId('wow-ci-job-11')],
+          why,
+        );
+      },
+    );
+  }
+});
+
+test('a launch that meets a VM of its name no list shows starts no second one, and leaves the registration', async () => {
+  await withCloud(
+    { vms: { [`${ZONE_A}/wow-ci-job-11`]: { status: 'TERMINATED' } } },
+    async cloud => {
+      assert.deepEqual(await cloud.queued(11), {
+        status: 202,
+        text: 'runner already exists',
+      });
+      assert.deepEqual(cloud.inserts, [`${ZONE_A}/wow-ci-job-11`]);
+      assert.equal(cloud.secrets.size, 1);
+    },
+  );
+});
+
+test('a launch every zone and family refused leaves no registration and no reservation', async () => {
+  let empty = true;
+  await withCloud(
+    {
+      config: { maxConcurrentRunners: 1 },
+      wait: () => (empty ? STOCKOUT : DONE),
+    },
+    async cloud => {
+      assert.equal((await cloud.queued(11)).status, 500);
+      // Three machine families in two zones.
+      assert.equal(cloud.inserts.length, 6);
+      assert.equal(cloud.secrets.size, 0);
+      empty = false;
+      assert.equal((await cloud.queued(12)).status, 200);
+    },
+  );
+});
+
+test('an unconfirmed launch counts against the cap, and covers its job, until its VM is listed', async () => {
+  await withCloud(
+    {
+      jobs: [queuedJob(11)],
+      config: { maxConcurrentRunners: 2, operationWaitMs: 0 },
+      listedOnceDone: true,
+      wait: () => RUNNING,
+    },
+    async cloud => {
+      const key = `${ZONE_A}/wow-ci-job-11`;
+      assert.deepEqual(await cloud.queued(11), UNCONFIRMED);
+      assert.deepEqual(await cloud.queued(11), COVERED);
+      // Its operation is done and no list shows the VM yet: the hold stays.
+      cloud.on.operation = () => DONE;
+      assert.equal((await cloud.reconcile()).drained, 0);
+      assert.deepEqual(await cloud.queued(11), COVERED);
+      cloud.on.wait = () => DONE;
+      assert.equal((await cloud.queued(12)).status, 200);
+      assert.deepEqual(await cloud.queued(13), DEFERRED);
+      // Listed, it counts once, and as long as it is there.
+      cloud.live.get(key).listed = true;
+      assert.deepEqual(await cloud.queued(13), DEFERRED);
+      assert.equal(cloud.peak, 2);
+      cloud.live.delete(key);
+      assert.equal((await cloud.queued(13)).status, 200);
+    },
+  );
+});
+
+test('a held launch whose operation failed frees its job and its registration in the same reconcile', async () => {
+  await withCloud(
+    {
+      jobs: [queuedJob(11)],
+      config: { maxConcurrentRunners: 1, operationWaitMs: 0 },
+      wait: () => RUNNING,
+      operation: () => STOCKOUT,
+    },
+    async cloud => {
+      assert.deepEqual(await cloud.queued(11), UNCONFIRMED);
+      cloud.on.wait = () => DONE;
+      assert.equal((await cloud.reconcile()).drained, 1);
+      assert.deepEqual(jobsLaunched(cloud), ['11', '11']);
+      const [, relaunched] = cloud.inserts.map(key => key.split('/')[1]);
+      assert.match(relaunched, /^wow-ci-job-11-[0-9a-f]{6}$/);
+      assert.deepEqual(
+        [...cloud.secrets.keys()],
+        [registrationSecretId(relaunched)],
+      );
+      assert.equal(cloud.live.size, 1);
+    },
+  );
+});
+
+test('a hold is renewed while its operation is open, and expires when nothing tells of it', async t => {
+  t.mock.timers.enable({ apis: ['Date'], now: Date.now() });
+  const holdMs = 180_000;
+  await withCloud(
+    {
+      jobs: [queuedJob(11)],
+      config: { maxConcurrentRunners: 1, operationWaitMs: 0 },
+      listedOnceDone: true,
+      wait: () => RUNNING,
+    },
+    async cloud => {
+      assert.deepEqual(await cloud.queued(11), UNCONFIRMED);
+      for (const status of ['RUNNING', 'PENDING']) {
+        cloud.on.operation = () => ({ status });
+        t.mock.timers.tick(holdMs - 1);
+        assert.equal((await cloud.reconcile()).drained, 0, status);
+      }
+      // Nearly two holds have gone by since the launch, and it still fills the cap.
+      assert.deepEqual(await cloud.queued(12), DEFERRED);
+      cloud.on.operation = () => 500;
+      cloud.on.wait = () => DONE;
+      t.mock.timers.tick(holdMs - 1);
+      assert.equal((await cloud.reconcile()).drained, 0);
+      t.mock.timers.tick(1);
+      assert.equal((await cloud.reconcile()).drained, 1);
+      assert.deepEqual(jobsLaunched(cloud), ['11', '11']);
+    },
+  );
+  // An insert that never was: no operation to ask, so the hold runs out, and the job is not stranded.
+  await withCloud(
+    {
+      jobs: [queuedJob(11)],
+      insert: () => ({ created: false, answer: new TypeError('reset') }),
+    },
+    async cloud => {
+      assert.deepEqual(await cloud.queued(11), UNCONFIRMED);
+      cloud.on.insert = undefined;
+      assert.equal((await cloud.reconcile()).drained, 0);
+      t.mock.timers.tick(holdMs);
+      assert.equal((await cloud.reconcile()).drained, 1);
+      assert.equal(cloud.live.size, 1);
+    },
+  );
+});
+
+test('a hold does not expire while its operation is being read', async t => {
+  t.mock.timers.enable({ apis: ['Date'], now: Date.now() });
+  const holdMs = 180_000;
+  const key = `${ZONE_A}/wow-ci-job-11`;
+  for (const [why, answer, renewed] of [
+    ['still running', RUNNING, true],
+    ['done', DONE, false],
+    ['a read that fails', 500, false],
+    ['a read that is lost', new TypeError('reset'), false],
+  ]) {
+    await withCloud(
+      {
+        config: { maxConcurrentRunners: 1, operationWaitMs: 0 },
+        listedOnceDone: true,
+        wait: () => RUNNING,
+        operation: () => answer,
+      },
+      async cloud => {
+        assert.deepEqual(await cloud.queued(11), UNCONFIRMED, why);
+        t.mock.timers.tick(holdMs - 1);
+        const reading = cloud.hold('operation');
+        const reconciling = cloud.reconcile();
+        await reading.reached;
+        t.mock.timers.tick(holdMs);
+        assert.deepEqual(await cloud.queued(11), COVERED, why);
+        assert.deepEqual(await cloud.queued(12), DEFERRED, why);
+        reading.open();
+        assert.equal((await reconciling).drained, 0, why);
+        assert.deepEqual(cloud.inserts, [key], why);
+        assert.equal(cloud.peak, 1, why);
+        // Renewed from the answer on, and no longer; any other answer leaves the hold as it was, over by now.
+        cloud.on.wait = () => DONE;
+        if (renewed) {
+          t.mock.timers.tick(holdMs - 1);
+          assert.deepEqual(await cloud.queued(12), DEFERRED, why);
+          assert.equal(cloud.peak, 1, why);
+          t.mock.timers.tick(1);
+        }
+        cloud.live.delete(key);
+        assert.equal((await cloud.queued(12)).status, 200, why);
+      },
+    );
+  }
+});
+
+test('VMs of one name in two zones count as two', async () => {
+  const keys = [`${ZONE_A}/wow-ci-job-7`, `${ZONE_B}/wow-ci-job-7`];
+  await withCloud(
+    {
+      vms: Object.fromEntries(keys.map(key => [key, {}])),
+      config: { maxConcurrentRunners: 2 },
+    },
+    async cloud => {
+      assert.deepEqual(await cloud.queued(11), DEFERRED);
+      assert.deepEqual(cloud.inserts, []);
+    },
+  );
+  const [name, label] = ['wow-ci-job-7', 'gcp-c3d-16'];
+  const active = new Map(
+    keys.map(key => [
+      key,
+      {
+        name,
+        label,
+        status: 'RUNNING',
+        createdAtMs: 1,
+        zone: key.slice(0, 13),
+      },
+    ]),
+  );
+  // Its reservation is the listed VM, not a third one.
+  const pending = new Map([[name, { name, label }]]);
+  assert.equal(countActiveForLabel(active, pending, label), 2);
+  assert.equal(countBootingByLabel(active, pending, new Set()).get(label), 2);
+  assert.deepEqual(
+    selectIdleOrphanCandidates(active).map(({ zone }) => zone),
+    [ZONE_A, ZONE_B],
+  );
+});
+
+test('a job whose webhook launches while the drain reads the jobs gets no second VM', async () => {
+  await withCloud({ jobs: [queuedJob(11)] }, async cloud => {
+    const reading = cloud.hold('jobs');
+    const reconciling = cloud.reconcile();
+    await reading.reached;
+    assert.equal((await cloud.queued(11)).status, 200);
+    reading.open();
+    assert.equal((await reconciling).drained, 0);
+    assert.deepEqual(cloud.inserts, [`${ZONE_A}/wow-ci-job-11`]);
+  });
+});
+
+test('the drain leaves the VM a webhook launches to its own job, and gives the other job one', async () => {
+  await withCloud({ jobs: [queuedJob(11), queuedJob(12)] }, async cloud => {
+    const waiting = cloud.hold('wait');
+    const webhook = cloud.queued(12);
+    await waiting.reached;
+    assert.equal((await cloud.reconcile()).drained, 1);
+    waiting.open();
+    assert.equal((await webhook).status, 200);
+    assert.deepEqual(jobsLaunched(cloud), ['11', '12']);
+  });
+});
+
+test('a webhook launches nothing for the job the drain is launching', async () => {
+  await withCloud({ jobs: [queuedJob(11)] }, async cloud => {
+    const waiting = cloud.hold('wait');
+    const reconciling = cloud.reconcile();
+    await waiting.reached;
+    assert.deepEqual(await cloud.queued(11), COVERED);
+    waiting.open();
+    assert.equal((await reconciling).drained, 1);
+    assert.deepEqual(jobsLaunched(cloud), ['11']);
+  });
+});
+
+test('a launch that ends while the VMs are listed still counts against the cap', async () => {
+  await withCloud(
+    {
+      config: { maxConcurrentRunners: 1, runnerZones: [ZONE_A] },
+      listedOnceDone: true,
+    },
+    async cloud => {
+      const waiting = cloud.hold('wait');
+      const first = cloud.queued(11);
+      await waiting.reached;
+      // The list of job 12 is read before the VM of job 11 is in it, and arrives after that launch is over.
+      const listing = cloud.hold('list');
+      const second = cloud.queued(12);
+      await listing.reached;
+      waiting.open();
+      assert.equal((await first).status, 200);
+      listing.open();
+      assert.deepEqual(await second, DEFERRED);
+      assert.equal(cloud.peak, 1);
+    },
+  );
+});
+
+test('the drain matches jobs to the VMs that are free: a job whose VM took another job gets a new one', async () => {
+  const taken = {
+    ...queuedJob(12),
+    status: 'in_progress',
+    runner_name: 'wow-ci-job-11',
+  };
+  await withCloud(
+    {
+      vms: { [`${ZONE_A}/wow-ci-job-11`]: {} },
+      jobs: [queuedJob(11), taken],
+    },
+    async cloud => {
+      assert.equal((await cloud.reconcile()).drained, 1);
+      assert.deepEqual(jobsLaunched(cloud), ['11']);
+    },
+  );
+  // The idle VM of a job that is gone serves one of the two that wait.
+  await withCloud(
+    {
+      vms: { [`${ZONE_A}/wow-ci-job-9`]: {} },
+      jobs: [queuedJob(11), queuedJob(12)],
+    },
+    async cloud => {
+      assert.equal((await cloud.reconcile()).drained, 1);
+      assert.deepEqual(jobsLaunched(cloud), ['12']);
+    },
+  );
+});
+
+test('a launch the drain cannot confirm is not counted as drained', async () => {
+  await withCloud(
+    {
+      jobs: [queuedJob(11), queuedJob(12)],
+      config: { operationWaitMs: 0 },
+      wait: ({ key }) => (key.includes('-job-11-') ? RUNNING : DONE),
+    },
+    async cloud => {
+      assert.equal((await cloud.reconcile()).drained, 1);
+      assert.deepEqual(jobsLaunched(cloud), ['11', '12']);
+      assert.equal(cloud.secrets.size, 2);
+      // The next one launches neither again.
+      assert.equal((await cloud.reconcile()).drained, 0);
+      assert.deepEqual(jobsLaunched(cloud), ['11', '12']);
+    },
+  );
+});
+
+test('the reaper counts only the VMs whose delete GCE took, each in its own zone', async () => {
+  const [a7, b7] = [`${ZONE_A}/wow-ci-job-7`, `${ZONE_B}/wow-ci-job-7`];
+  const none = { reconciled: true, reaped: 0, drained: 0 };
+  for (const [why, vms, remove, expected, deletes] of [
+    ['deleted in zone b', [b7], undefined, { reaped: 1 }],
+    ['one name in two zones', [a7, b7], undefined, { reaped: 2 }],
+    ['gone already', [a7], () => 404, {}],
+    ['503', [a7], () => 503, { reapFailed: 1 }],
+    ['403', [a7], () => 403, { reapFailed: 1 }],
+    ['a failed operation', [a7], () => STOCKOUT, { reapFailed: 1 }],
+    ['no JSON', [a7], () => new Response('<html>'), { reapFailed: 1 }],
+    [
+      'deleted, gone and refused',
+      [a7, `${ZONE_A}/wow-ci-job-8`, `${ZONE_A}/wow-ci-job-9`],
+      (_, name) => ({ 'wow-ci-job-8': 404, 'wow-ci-job-9': 503 })[name],
+      { reaped: 1, reapFailed: 1 },
+    ],
+    // Only a runner VM is the reaper's to delete.
+    ['another name', [`${ZONE_A}/wow-ci-cache`], undefined, {}, []],
+  ]) {
+    await withCloud(
+      { vms: Object.fromEntries(vms.map(key => [key, AGED])), remove },
+      async cloud => {
+        assert.deepEqual(
+          await cloud.reconcile(),
+          { ...none, ...expected },
+          why,
+        );
+        assert.deepEqual(cloud.deletes.sort(), deletes ?? vms, why);
+      },
+    );
+  }
+});
+
+test('a delete that gets no answer stops neither the reconcile nor the webhook from draining', async () => {
+  const remove = () => new TypeError('fetch failed');
+  const key = `${ZONE_A}/wow-ci-job-7`;
+  const jobs = [queuedJob(11), queuedJob(12)];
+  // The VM that stays serves one of the two jobs.
+  await withCloud({ vms: { [key]: AGED }, jobs, remove }, async cloud =>
+    assert.deepEqual(await cloud.reconcile(), {
+      reconciled: true,
+      reaped: 0,
+      drained: 1,
+      reapFailed: 1,
+    }),
+  );
+  await withCloud({ vms: { [key]: {} }, jobs, remove }, async cloud => {
+    const completed = await cloud.completed('wow-ci-job-7');
+    assert.equal(completed.status, 200);
+    assert.deepEqual(JSON.parse(completed.text), {
+      name: 'wow-ci-job-7',
+      cleanedUpZone: null,
+      drained: 1,
+    });
+  });
+  // A stopped VM that cannot be swept is no orphan.
+  const stopped = { status: 'TERMINATED' };
+  await withCloud({ vms: { [key]: stopped }, remove }, async cloud =>
+    assert.deepEqual(await cloud.reconcile(), {
+      reconciled: true,
+      reaped: 0,
+      drained: 0,
+    }),
+  );
+});
+
+test('a completed job has its VM deleted in the zone that holds it, and the other stopped VMs swept', async () => {
+  const stopped = { status: 'TERMINATED' };
+  await withCloud(
+    {
+      vms: {
+        [`${ZONE_B}/wow-ci-job-7`]: stopped,
+        [`${ZONE_B}/wow-ci-job-8`]: stopped,
+      },
+      // The delete is taken, and the VM is listed until it ends.
+      remove: (zone, name) =>
+        zone === ZONE_B && name === 'wow-ci-job-7' ? RUNNING : undefined,
+    },
+    async cloud => {
+      const completed = await cloud.completed('wow-ci-job-7');
+      assert.equal(JSON.parse(completed.text).cleanedUpZone, ZONE_B);
+      assert.deepEqual(cloud.deletes.sort(), [
+        `${ZONE_A}/wow-ci-job-7`,
+        `${ZONE_B}/wow-ci-job-7`,
+        `${ZONE_B}/wow-ci-job-8`,
+      ]);
+    },
+  );
+  await withCloud({}, async cloud => {
+    const completed = await cloud.completed('wow-ci-job-7');
+    assert.equal(JSON.parse(completed.text).cleanedUpZone, null);
+  });
+});
+
+/** Lets everything that can go on without a barrier being opened do so; no time is waited for. */
+async function settled() {
+  for (let turn = 0; turn < 100; turn++)
+    await new Promise(resolve => setImmediate(resolve));
+}
+
+/** An insert whose VM exists, confirmed at once, and is in no list yet. */
+const unlistedInsert = () => ({
+  listed: false,
+  answer: { name: 'op', ...DONE },
+});
+
+test('a list that saw the VM of a refused try does not end the hold of the next try', async () => {
+  const unlisted = { listed: false, answer: 502 };
+  for (const [why, runnerZones, insert, next] of [
+    [
+      'in another zone',
+      [ZONE_A, ZONE_B],
+      zone => (zone === ZONE_B ? unlisted : undefined),
+      ZONE_B,
+    ],
+    [
+      'in the same zone',
+      [ZONE_A],
+      (tries => () => (++tries === 2 ? unlisted : undefined))(0),
+      ZONE_A,
+    ],
+  ]) {
+    await withCloud(
+      {
+        config: { maxConcurrentRunners: 2, runnerZones },
+        insert,
+        wait: () => STOCKOUT,
+      },
+      async cloud => {
+        const waiting = cloud.hold('wait');
+        const first = cloud.queued(11);
+        await waiting.reached;
+        // This list shows the VM whose operation is about to fail, and arrives once the next try is held.
+        const listing = cloud.hold('list');
+        const overlapping = cloud.queued(12);
+        await listing.reached;
+        waiting.open();
+        assert.deepEqual(await first, UNCONFIRMED, why);
+        assert.deepEqual([...cloud.live.keys()], [`${next}/wow-ci-job-11`]);
+        cloud.on.wait = () => DONE;
+        listing.open();
+        await overlapping;
+        assert.deepEqual(await cloud.queued(11), COVERED, why);
+        await cloud.queued(12);
+        assert.deepEqual(await cloud.queued(13), DEFERRED, why);
+        assert.equal(cloud.peak, 2, why);
+        assert.deepEqual(
+          [...cloud.live.keys()].sort(),
+          [`${next}/wow-ci-job-11`, `${ZONE_A}/wow-ci-job-12`].sort(),
+          why,
+        );
+      },
+    );
+  }
+});
+
+test('a held launch and a VM of its name in another zone count as two', async () => {
+  const [name, label] = ['wow-ci-job-11', 'gcp-c3d-16'];
+  await withCloud(
+    {
+      config: { maxConcurrentRunners: 2, operationWaitMs: 0 },
+      listedOnceDone: true,
+      wait: () => RUNNING,
+    },
+    async cloud => {
+      assert.deepEqual(await cloud.queued(11), UNCONFIRMED);
+      cloud.start(`${ZONE_B}/${name}`);
+      cloud.on.wait = () => DONE;
+      assert.deepEqual(await cloud.queued(12), DEFERRED);
+      assert.deepEqual(cloud.inserts, [`${ZONE_A}/${name}`]);
+      assert.equal(cloud.peak, 2);
+    },
+  );
+  // Nor does the hold end with the VM of the other zone.
+  await withCloud({ insert: unlistedInsert }, async cloud => {
+    assert.equal((await cloud.queued(11)).status, 200);
+    cloud.start(`${ZONE_B}/${name}`, AGED);
+    assert.equal((await cloud.reconcile()).reaped, 1);
+    assert.deepEqual(await cloud.queued(11), COVERED);
+  });
+  const machine = { name, label, status: 'RUNNING', zone: ZONE_B };
+  const held = zone =>
+    new Map([[name, { name, label, heldUntilMs: 1, zone, opName: '' }]]);
+  for (const [why, key, zone, count] of [
+    ['held in the other zone', `${ZONE_B}/${name}`, ZONE_A, 2],
+    ['the listed VM itself', `${ZONE_B}/${name}`, ZONE_B, 1],
+    ['in flight, in no zone yet', `${ZONE_B}/${name}`, '', 1],
+    ['a list by bare names', name, ZONE_A, 1],
+  ]) {
+    const active = new Map([[key, machine]]);
+    assert.equal(countActiveForLabel(active, held(zone), label), count, why);
+    assert.equal(
+      countBootingByLabel(active, held(zone), new Set()).get(label),
+      count,
+      why,
+    );
+  }
+  // A VM that is listed in its zone but going down takes no job, and neither does its reservation.
+  const stopping = new Map([
+    [`${ZONE_B}/${name}`, { ...machine, status: 'STOPPING' }],
+  ]);
+  assert.equal(
+    countBootingByLabel(stopping, held(ZONE_B), new Set()).get(label),
+    undefined,
+  );
+});
+
+test('a webhook cannot take the name of a failed launch while its registration is being deleted', async t => {
+  t.mock.timers.enable({ apis: ['Date'], now: Date.now() });
+  const failing = {
+    config: { operationWaitMs: 0 },
+    wait: () => RUNNING,
+    operation: () => STOCKOUT,
+  };
+  const secretOf11 = cloud =>
+    cloud.secrets.get(registrationSecretId('wow-ci-job-11'));
+  // The name is free after the delete, and the registration of its next launch stays.
+  const launchesAgain = async cloud => {
+    assert.equal(secretOf11(cloud), undefined);
+    assert.equal((await cloud.queued(11)).status, 200);
+    assert.equal(secretOf11(cloud).versions.length, 1);
+  };
+  await withCloud({ ...failing, listedOnceDone: true }, async cloud => {
+    assert.deepEqual(await cloud.queued(11), UNCONFIRMED);
+    cloud.on.wait = () => DONE;
+    // The hold is over when the drain reads that the launch failed.
+    t.mock.timers.tick(180_000);
+    const forgetting = cloud.hold('forget');
+    const reconciling = cloud.reconcile();
+    await forgetting.reached;
+    assert.deepEqual(await cloud.queued(11), COVERED);
+    assert.deepEqual(cloud.minted, ['wow-ci-job-11']);
+    forgetting.open();
+    await reconciling;
+    await launchesAgain(cloud);
+  });
+  // Nor does a list end the hold that was read when it was one, and that showed the VM.
+  await withCloud(failing, async cloud => {
+    assert.deepEqual(await cloud.queued(11), UNCONFIRMED);
+    cloud.on.wait = () => DONE;
+    const listing = cloud.hold('list');
+    const other = cloud.queued(12);
+    await listing.reached;
+    const forgetting = cloud.hold('forget');
+    const reconciling = cloud.reconcile();
+    await forgetting.reached;
+    listing.open();
+    assert.equal((await other).status, 200);
+    assert.deepEqual(await cloud.queued(11), COVERED);
+    forgetting.open();
+    await reconciling;
+    await launchesAgain(cloud);
+  });
+  // A registration that cannot be deleted does not keep the job waiting.
+  for (const answer of [500, new TypeError('fetch failed')]) {
+    await withCloud(
+      { ...failing, jobs: [queuedJob(11)], forget: () => answer },
+      async cloud => {
+        assert.deepEqual(await cloud.queued(11), UNCONFIRMED);
+        cloud.on.wait = () => DONE;
+        assert.equal((await cloud.reconcile()).drained, 1);
+      },
+    );
+  }
+});
+
+test('a VM that is created, or met under its name, is launched once while no list shows it', async () => {
+  const key = `${ZONE_A}/wow-ci-job-11`;
+  for (const [why, vms, status] of [
+    ['created', {}, 200],
+    ['exists', { [key]: { listed: false } }, 202],
+  ]) {
+    await withCloud(
+      {
+        vms,
+        jobs: [queuedJob(11)],
+        config: { maxConcurrentRunners: 2 },
+        insert: unlistedInsert,
+      },
+      async cloud => {
+        assert.equal((await cloud.queued(11)).status, status, why);
+        assert.deepEqual(await cloud.queued(11), COVERED, why);
+        assert.equal((await cloud.reconcile()).drained, 0, why);
+        assert.deepEqual(cloud.minted, ['wow-ci-job-11'], why);
+        assert.deepEqual(cloud.inserts, [key], why);
+        assert.deepEqual([...cloud.live.keys()], [key], why);
+        const [secret, ...others] = cloud.secrets.values();
+        assert.equal(secret.versions.length, 1, why);
+        assert.deepEqual(others, [], why);
+        // Once listed, it is the VM that covers the job and counts, for as long as it is there.
+        cloud.live.get(key).listed = true;
+        assert.deepEqual(await cloud.queued(11), COVERED, why);
+        cloud.live.delete(key);
+        assert.equal((await cloud.queued(12)).status, 200, why);
+        assert.equal((await cloud.queued(13)).status, 200, why);
+      },
+    );
+  }
+});
+
+test('the hold of a launch ends with its VM, before any count saw it', async () => {
+  const key = `${ZONE_A}/wow-ci-job-11`;
+  const listed = { listed: true };
+  for (const [why, overrides, end, remove] of [
+    ['completed', {}, cloud => cloud.completed('wow-ci-job-11')],
+    [
+      'completed, its delete unanswered at first',
+      {},
+      async cloud => {
+        await cloud.completed('wow-ci-job-11');
+        assert.deepEqual(await cloud.queued(12), DEFERRED);
+        cloud.on.remove = undefined;
+        await cloud.completed('wow-ci-job-11');
+      },
+      () => 503,
+    ],
+    ['reaped', { ...listed, ...AGED }, cloud => cloud.reconcile()],
+    ['gone', { ...listed, ...AGED }, cloud => cloud.reconcile(), () => 404],
+    [
+      'stopped and swept',
+      { ...listed, status: 'TERMINATED' },
+      cloud => cloud.reconcile(),
+    ],
+  ]) {
+    await withCloud(
+      { config: { maxConcurrentRunners: 1 }, insert: unlistedInsert, remove },
+      async cloud => {
+        assert.equal((await cloud.queued(11)).status, 200, why);
+        assert.deepEqual(await cloud.queued(12), DEFERRED, why);
+        Object.assign(cloud.live.get(key), overrides);
+        await end(cloud);
+        cloud.live.delete(key);
+        assert.equal((await cloud.queued(12)).status, 200, why);
+      },
+    );
+  }
+});
+
+test('a completed job frees its place only once the delete in the zone of its VM is confirmed', async () => {
+  const key = `${ZONE_A}/wow-ci-job-11`;
+  for (const [why, failing, cleanedUpZone, drained] of [
+    ['its own zone fails', [ZONE_A], null, 0],
+    ['every zone fails', [ZONE_A, ZONE_B], null, 0],
+    ['another zone fails', [ZONE_B], ZONE_A, 1],
+  ]) {
+    await withCloud(
+      {
+        jobs: [queuedJob(12)],
+        config: { maxConcurrentRunners: 1 },
+        insert: unlistedInsert,
+        remove: zone => (failing.includes(zone) ? 503 : undefined),
+      },
+      async cloud => {
+        assert.equal((await cloud.queued(11)).status, 200, why);
+        const completed = await cloud.completed('wow-ci-job-11');
+        assert.deepEqual(
+          JSON.parse(completed.text),
+          { name: 'wow-ci-job-11', cleanedUpZone, drained },
+          why,
+        );
+        assert.equal(cloud.live.has(key), drained === 0, why);
+        assert.equal(cloud.live.size, 1, why);
+        assert.equal(cloud.peak, 1, why);
+      },
+    );
+  }
+});
+
+test('the reaper leaves a VM that took the name of the idle one it chose', async () => {
+  const key = `${ZONE_A}/wow-ci-job-11`;
+  const replace = async cloud => {
+    cloud.live.delete(key);
+    assert.equal((await cloud.queued(11)).status, 200);
+  };
+  for (const [why, meanwhile, id] of [
+    ['launched, and in the lists', replace, '2'],
+    [
+      // As old as the first one, and its launch held no more: the id alone tells them apart.
+      'launched, and counted since',
+      async cloud => {
+        await replace(cloud);
+        Object.assign(cloud.live.get(key), AGED);
+        assert.deepEqual(await cloud.queued(11), COVERED);
+      },
+      '2',
+    ],
+    [
+      'launched, and in no list yet',
+      async cloud => {
+        cloud.on.insert = unlistedInsert;
+        await replace(cloud);
+      },
+      '2',
+    ],
+    [
+      // The same machine, and a launch that met it under its name rests on it.
+      'met by a launch',
+      async cloud => {
+        cloud.live.get(key).listed = false;
+        assert.equal((await cloud.queued(11)).text, 'runner already exists');
+        cloud.live.get(key).listed = true;
+      },
+      '1',
+    ],
+  ]) {
+    await withCloud({ vms: { [key]: AGED } }, async cloud => {
+      const asking = cloud.hold('runners');
+      const reconciling = cloud.reconcile();
+      await asking.reached;
+      await meanwhile(cloud);
+      asking.open();
+      assert.deepEqual(
+        await reconciling,
+        { reconciled: true, reaped: 0, drained: 0 },
+        why,
+      );
+      assert.deepEqual(cloud.deletes, [], why);
+      assert.equal(cloud.live.get(key).id, id, why);
+    });
+  }
+});
+
+test('a launch that takes the name of a VM being deleted keeps its place', async () => {
+  const key = `${ZONE_A}/wow-ci-job-11`;
+  for (const [why, end] of [
+    ['completed', cloud => cloud.completed('wow-ci-job-11')],
+    ['reaped', cloud => cloud.reconcile()],
+  ]) {
+    await withCloud({ vms: { [key]: AGED } }, async cloud => {
+      // Out of the lists at once, its delete still runs.
+      cloud.on.remove = (zone, name) =>
+        cloud.live.delete(`${zone}/${name}`) ? RUNNING : 404;
+      cloud.on.insert = unlistedInsert;
+      const deleting = cloud.hold('wait');
+      const ending = end(cloud);
+      await deleting.reached;
+      assert.equal((await cloud.queued(11)).status, 200, why);
+      deleting.open();
+      await ending;
+      assert.deepEqual(await cloud.queued(11), COVERED, why);
+      assert.deepEqual(cloud.inserts, [key], why);
+    });
+  }
+});
+
+test('an insert that does not say how it ended is tried in no other zone, and holds its place', async () => {
+  const text = (body, status) => () => new Response(body, { status });
+  for (const [why, answer] of [
+    ['an empty 503', text('', 503)],
+    ['a 503 of an empty object', () => 503],
+    ["a gateway's 503", text('<html>Service Temporarily Unavailable', 503)],
+    [
+      "GCE's 503 that names no capacity",
+      text('{"error":{"errors":[{"reason":"backendError"}]}}', 503),
+    ],
+    [
+      "GCE's 503 whose message alone speaks of exhaustion",
+      text(
+        '{"error":{"errors":[{"reason":"backendError","message":"upstream retries exhausted"}]}}',
+        503,
+      ),
+    ],
+    [
+      "GCE's 503 that names capacity and another error",
+      text(
+        '{"error":{"errors":[{"reason":"stockout"},{"reason":"backendError"}]}}',
+        503,
+      ),
+    ],
+    ["GCE's 503 of no error", text('{"error":{"errors":[]}}', 503)],
+    ['a 408', () => 408],
+    ['running, without a name', () => RUNNING],
+    ['pending, without a name', () => ({ status: 'PENDING' })],
+    ['an empty name, and running', () => ({ name: '', ...RUNNING })],
+    ['an empty object', () => ({})],
+    ['null', text('null', 200)],
+  ]) {
+    await withCloud(
+      {
+        jobs: [queuedJob(11)],
+        insert: () => ({ listed: false, answer: answer() }),
+      },
+      async cloud => {
+        assert.deepEqual(await cloud.queued(11), UNCONFIRMED, why);
+        assert.deepEqual(await cloud.queued(11), COVERED, why);
+        assert.equal((await cloud.reconcile()).drained, 0, why);
+        assert.deepEqual(cloud.inserts, [`${ZONE_A}/wow-ci-job-11`], why);
+        assert.equal(cloud.secrets.size, 1, why);
+        assert.equal(cloud.waits, 0, why);
+      },
+    );
+  }
+});
+
+test('an insert that is refused, or that failed in whatever form, is tried in the next zone', async () => {
+  const unavailable = error => () =>
+    new Response(JSON.stringify({ error }), { status: 503 });
+  const failed = error => () => ({ name: 'op', ...DONE, error });
+  for (const [why, answer] of [
+    ['quota', unavailable({ errors: [{ reason: 'quotaExceeded' }] })],
+    ['stockout', unavailable({ errors: [{ reason: 'stockout' }] })],
+    ['no machines', unavailable({ status: 'ZONE_RESOURCE_POOL_EXHAUSTED' })],
+    [
+      'no machines, as a reason',
+      unavailable({ errors: [{ reason: 'ZONE_RESOURCE_POOL_EXHAUSTED' }] }),
+    ],
+    [
+      'quota, as a reason',
+      unavailable({ errors: [{ reason: 'QUOTA_EXCEEDED' }] }),
+    ],
+    ['quota, as a code', unavailable({ errors: [{ code: 'QUOTA_EXCEEDED' }] })],
+    ['an HTTP status alone', () => ({ ...DONE, httpErrorStatusCode: 503 })],
+    ['errors in no list', failed({ errors: 'stockout' })],
+    ['errors in an object', failed({ errors: { code: 'STOCKOUT' } })],
+    ['an error that is null', failed({ errors: [null] })],
+    ['an error without errors', failed({})],
+    ['a failure without a name', () => STOCKOUT],
+  ]) {
+    await withCloud(
+      {
+        insert: zone =>
+          zone === ZONE_A ? { created: false, answer: answer() } : undefined,
+      },
+      async cloud => {
+        const launched = await cloud.queued(11);
+        assert.equal(launched.status, 200, why);
+        assert.equal(JSON.parse(launched.text).zone, ZONE_B, why);
+        assert.equal(cloud.inserts.length, 2, why);
+      },
+    );
+  }
+  // The same of an operation that was waited for.
+  for (const failure of [
+    { ...DONE, httpErrorStatusCode: 503 },
+    { ...DONE, error: { errors: {} } },
+  ]) {
+    await withCloud(
+      { wait: ({ zone }) => (zone === ZONE_A ? failure : DONE) },
+      async cloud => {
+        const launched = await cloud.queued(11);
+        assert.equal(JSON.parse(launched.text).zone, ZONE_B);
+        assert.equal(cloud.waits, 2);
+      },
+    );
+  }
+  // Done without an error is created, with a name or without.
+  await withCloud({ insert: () => ({ answer: DONE }) }, async cloud => {
+    assert.equal((await cloud.queued(11)).status, 200);
+    assert.equal(cloud.waits, 0);
+  });
+});
+
+test('a wait that slept to its deadline does not ask once more', async t => {
+  // A pause moves the clock on, and no time passes.
+  t.mock.timers.enable({ apis: ['Date'], now: Date.now() });
+  t.mock.method(globalThis, 'setTimeout', (resume, ms) => {
+    t.mock.timers.tick(ms);
+    setImmediate(resume);
+  });
+  await withCloud(
+    {
+      config: { operationWaitMs: 1_000, operationPollMs: 400 },
+      wait: () => RUNNING,
+    },
+    async cloud => {
+      assert.deepEqual(await cloud.queued(11), UNCONFIRMED);
+      // At 0, 400 and 800 ms.
+      assert.equal(cloud.waits, 3);
+    },
+  );
+});
+
+test('a VM made under the name of a busy one, while the drain reads the jobs, covers its own job', async () => {
+  const name = 'wow-ci-job-11';
+  const taken = { ...queuedJob(12), status: 'in_progress', runner_name: name };
+  const now = Date.now();
+  const made = (id, ms) => ({
+    id,
+    creationTimestamp: new Date(now + ms).toISOString(),
+  });
+  for (const [why, zone, old, fresh] of [
+    ['another id', ZONE_A, made('old', 0), made('new', 0)],
+    ['another creation time', ZONE_A, made('one', 0), made('one', 1_000)],
+    ['another zone', ZONE_B, made('one', 0), made('one', 0)],
+  ]) {
+    await withCloud(
+      { vms: { [`${zone}/${name}`]: old }, jobs: [queuedJob(11), taken] },
+      async cloud => {
+        const reading = cloud.hold('jobs');
+        const reconciling = cloud.reconcile();
+        await reading.reached;
+        // Job 12 ends, its VM goes, and job 11 gets one of that name.
+        cloud.live.delete(`${zone}/${name}`);
+        assert.equal((await cloud.queued(11)).status, 200, why);
+        Object.assign(cloud.live.get(`${ZONE_A}/${name}`), fresh);
+        // Listed by now, it is held no more: the list alone tells of it.
+        assert.deepEqual(await cloud.queued(11), COVERED, why);
+        reading.open();
+        assert.equal((await reconciling).drained, 0, why);
+        assert.deepEqual(jobsLaunched(cloud), ['11'], why);
+      },
+    );
+  }
+});
+
+test('a delete counts only once its operation ended well', async () => {
+  const key = `${ZONE_A}/wow-ci-job-7`;
+  const reaped = { reaped: 1 };
+  const failed = { reaped: 0, reapFailed: 1 };
+  const named = state => () => ({ name: 'del-1', ...state });
+  const raw = body => () => new Response(JSON.stringify(body));
+  const steps =
+    (...states) =>
+    () =>
+      states.shift();
+  for (const [why, remove, wait, expected, waits, config] of [
+    ['done', named(RUNNING), steps(RUNNING, DONE), reaped, 2],
+    ['failed', named(RUNNING), steps(RUNNING, STOCKOUT), failed, 2],
+    [
+      'failed with an HTTP status alone',
+      named(RUNNING),
+      steps({ ...DONE, httpErrorStatusCode: 500 }),
+      failed,
+      1,
+    ],
+    [
+      'running until the deadline',
+      named(RUNNING),
+      () => RUNNING,
+      failed,
+      1,
+      { operationWaitMs: 0 },
+    ],
+    [
+      'running until the deadline of deletes',
+      named(RUNNING),
+      () => RUNNING,
+      failed,
+      1,
+      { operationWaitMs: 60_000, deleteWaitMs: 0 },
+    ],
+    ['a wait that is refused', named(RUNNING), () => 403, failed, 1],
+    ['done at once', named(DONE), undefined, reaped, 0],
+    ['done at once, without a name', raw(DONE), undefined, reaped, 0],
+    [
+      'failed at once',
+      raw({ name: 'del-1', ...DONE, httpErrorStatusCode: 503 }),
+      undefined,
+      failed,
+      0,
+    ],
+    ['running, without a name', raw(RUNNING), undefined, failed, 0],
+    ['pending, without a name', raw({ status: 'PENDING' }), undefined, failed],
+    ['no operation', raw(null), undefined, failed, 0],
+    ['an empty object', raw({}), undefined, reaped, 0],
+  ]) {
+    await withCloud(
+      { vms: { [key]: AGED }, config, remove, ...(wait && { wait }) },
+      async cloud => {
+        assert.deepEqual(
+          await cloud.reconcile(),
+          { reconciled: true, drained: 0, ...expected },
+          why,
+        );
+        assert.equal(cloud.waits, waits ?? 0, why);
+      },
+    );
+  }
+  // The webhook names a zone for a confirmed delete alone.
+  for (const [end, zone] of [
+    [DONE, ZONE_A],
+    [STOCKOUT, null],
+  ]) {
+    await withCloud({ vms: { [key]: {} }, wait: () => end }, async cloud => {
+      const completed = await cloud.completed('wow-ci-job-7');
+      assert.equal(JSON.parse(completed.text).cleanedUpZone, zone);
+    });
+  }
+});
+
+test('a profile that runs one VM at a time counts an unconfirmed launch', async () => {
+  const label = 'gcp-c3d-16-nocache';
+  const active = { status: 202, text: 'profile already active' };
+  await withCloud(
+    {
+      config: { maxConcurrentRunners: 4, operationWaitMs: 0 },
+      listedOnceDone: true,
+      wait: () => RUNNING,
+    },
+    async cloud => {
+      assert.deepEqual(await cloud.queued(11, label), UNCONFIRMED);
+      cloud.on.wait = () => DONE;
+      assert.deepEqual(await cloud.queued(12, label), active);
+      // A VM of its name and another profile, in another zone, is not the one that is held.
+      cloud.start(`${ZONE_B}/wow-ci-job-11`);
+      assert.deepEqual(await cloud.queued(12, label), active);
+      // The cap of all profiles has room.
+      assert.equal((await cloud.queued(13)).status, 200);
+      assert.deepEqual(jobsLaunched(cloud), ['11', '13']);
+    },
+  );
+});
+
+test('a webhook and a drain that count the VMs at once launch one between them at the cap', async () => {
+  await withCloud(
+    {
+      jobs: [queuedJob(11)],
+      config: { maxConcurrentRunners: 1, runnerZones: [ZONE_A] },
+    },
+    async cloud => {
+      const reading = cloud.hold('jobs');
+      const reconciling = cloud.reconcile();
+      await reading.reached;
+      const webhookLists = cloud.hold('list');
+      const webhook = cloud.queued(12);
+      await webhookLists.reached;
+      // The drain's count waits for the webhook's to end: were it taken now, both would find the place free.
+      const drainLists = cloud.hold('list');
+      let drainListed = false;
+      drainLists.reached.then(() => {
+        drainListed = true;
+      });
+      reading.open();
+      await settled();
+      assert.equal(drainListed, false);
+      webhookLists.open();
+      drainLists.open();
+      assert.equal((await webhook).status, 200);
+      assert.equal((await reconciling).drained, 0);
+      assert.deepEqual(jobsLaunched(cloud), ['12']);
+      assert.equal(cloud.peak, 1);
+    },
   );
 });
