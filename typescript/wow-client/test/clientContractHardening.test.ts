@@ -2983,4 +2983,26 @@ describe('9. bodies read or locked by another, and let go', () => {
       expect(resumed.body!.locked).toBe(false);
     });
   });
+
+  it.each<[string, string]>([
+    ['only end:complete', END],
+    [
+      'keep-alive and unknown events before end:complete',
+      `: keep-alive\n\nevent:progress\ndata:{"done":1}\n\n${END}`,
+    ],
+  ])(
+    'fails as an unknown outcome when a command stream completes with zero results (%s)',
+    async (_label, wire) => {
+      stubFetch(() => sseResponse(wire));
+      const { read, failure } = await drain(
+        await new CommandClient(client(), { manifest: TEST_MANIFEST }).stream({
+          command: 'c.a.X',
+          aggregateId: '1',
+          requestId: 'empty-stream-1',
+        }),
+      );
+      expect(read).toEqual([]);
+      expectUnknown(failure, 'empty-stream-1');
+    },
+  );
 });

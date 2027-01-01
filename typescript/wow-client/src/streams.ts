@@ -187,14 +187,15 @@ export function eventsOf(
  * of the command sent with `requestId`, until its `end` event, which says the
  * stream is whole, all within `bound`. Past the head, whatever keeps the
  * stream from its `end` leaves the command's outcome unknown: a stream that
- * ends without it, an `end` of a reason other than `complete` (a newer
- * server's), a connection lost, a result that is no JSON or not shaped like
- * one ({@link isResultShaped}), the bound passing, an abort of the caller's own
- * signal, whose reason is then the cause. Each fails the read with a
- * `wow.command.unknown` problem that carries `requestId` (`requestIdOf`), so a
- * retry with the same id is answered as the duplicate of a commit that did
- * happen. A 2xx answer that is no event stream ({@link isEventStream}) is read
- * whole instead, as one event's data ({@link wholeResult}).
+ * ends without it, an `end` with no result before it, an `end` of a reason
+ * other than `complete` (a newer server's), a connection lost, a result that
+ * is no JSON or not shaped like one ({@link isResultShaped}), the bound
+ * passing, an abort of the caller's own signal, whose reason is then the cause.
+ * Each fails the read with a `wow.command.unknown` problem that carries
+ * `requestId` (`requestIdOf`), so a retry with the same id is answered as the
+ * duplicate of a commit that did happen. A 2xx answer that is no event stream
+ * ({@link isEventStream}) is read whole instead, as one event's data
+ * ({@link wholeResult}).
  */
 export function commandResults<R>(
   answer: Answer,
@@ -238,6 +239,7 @@ export function commandResults<R>(
         return next;
     }
   }
+  let emitted = false;
   return new ReadableStream<CommandResult<R>>({
     async pull(controller) {
       const next = await read();
@@ -262,6 +264,11 @@ export function commandResults<R>(
             `The command's event stream ended for an unknown reason (${JSON.stringify(reason)}): whether it committed is unknown.`,
             requestId,
           );
+        if (!emitted)
+          throw unknownOutcome(
+            "The command's event stream ended without a result: whether it committed is unknown.",
+            requestId,
+          );
         controller.close();
         return;
       }
@@ -274,6 +281,7 @@ export function commandResults<R>(
           requestId,
         );
       }
+      emitted = true;
       controller.enqueue(data as CommandResult<R>);
     },
     cancel(reason) {
