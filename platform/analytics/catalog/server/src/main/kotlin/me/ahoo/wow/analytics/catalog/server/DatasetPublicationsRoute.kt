@@ -82,8 +82,8 @@ class DatasetPublicationsRoute(private val queries: () -> NodeQueryApi, private 
      * digits, `_` or `-`) that match [app], or one of the comma-separated non-blank [contexts] or [tags]; every dataset
      * when none of the three is given. With [since] (`0` or more, the `cursor` of an earlier answer), only what changed
      * since, a dataset to stop serving as a `RETIRED` withdrawal. Pass [limit] (`1..100`, counting datasets read) and
-     * [after] (the previous page's `next` token) to paginate; omitting both is answered whole when at most 100 datasets
-     * match and refused otherwise.
+     * [after] (the previous page's `next` token) to paginate; omitting both is answered whole when at most 100 dataset
+     * snapshots are read (before target filtering) and refused otherwise.
      */
     @Suppress("UnusedParameter") // The route's call: its caller is authorized before, nothing of it decides the answer.
     @ServiceRoute(method = RouteMethod.GET, path = "publications")
@@ -110,8 +110,7 @@ class DatasetPublicationsRoute(private val queries: () -> NodeQueryApi, private 
 
     private suspend fun loadFeed(query: FeedQuery): PublicationFeed {
         val incremental = query.since != null
-        val selection = query.selectionDigest()
-        val token = query.after?.let { PageToken.parse(it, selection) }
+        val token = query.after?.let { PageToken.parse(it, query) }
         val now = clock.millis()
         val api = queries()
         // Fixed at page 1 before reading the store, and never past this node's clock on any page.
@@ -125,11 +124,14 @@ class DatasetPublicationsRoute(private val queries: () -> NodeQueryApi, private 
         if (read.next != null && query.limit == null && query.after == null) {
             throw MalformedRouteRequestException(
                 "limit",
-                "The publication feed has more than $MAX_LIMIT datasets; specify limit (1..$MAX_LIMIT) to paginate.",
+                "The publication feed reads more than $MAX_LIMIT dataset snapshots; " +
+                    "specify limit (1..$MAX_LIMIT) to paginate.",
             )
         }
         val publications = publicationsOf(read.rows, query, incremental)
-        val next = read.next?.let { PageToken(cursor, selection, it).encode() }
+        val next = read.next?.let { storeCursor ->
+            PageToken(cursor, query.tokenChecksum(cursor, storeCursor), storeCursor).encode()
+        }
         return PublicationFeed(
             channel = query.channel,
             cursor = cursor,
@@ -198,8 +200,11 @@ class DatasetPublicationsRoute(private val queries: () -> NodeQueryApi, private 
         val limit: Int?,
         val after: String?,
     ) {
-        /** 16-hex-digit SHA-256 binding a pagination token to the request's selection and incremental mode. */
-        fun selectionDigest(): String {
+        /**
+         * 16-hex-digit SHA-256 binding a continuation token's [cursor] and [storeCursor] to the request's selection
+         * and incremental mode so altered cursors or store positions spliced from another walk are refused.
+         */
+        fun tokenChecksum(cursor: Long, storeCursor: String): String {
             val digest = MessageDigest.getInstance("SHA-256")
             fun putInt(value: Int) = digest.update(ByteBuffer.allocate(Int.SIZE_BYTES).putInt(value).array())
             fun putLong(value: Long) = digest.update(ByteBuffer.allocate(Long.SIZE_BYTES).putLong(value).array())
@@ -223,22 +228,24 @@ class DatasetPublicationsRoute(private val queries: () -> NodeQueryApi, private 
             putSortedSet(tags)
             digest.update(if (since == null) 0 else 1)
             if (since != null) putLong(since)
+            putLong(cursor)
+            putString(storeCursor)
             return digest.digest().take(DIGEST_BYTES).joinToString("") { "%02x".format(it) }
         }
     }
 
     private data class PageToken(
         val cursor: Long,
-        val selection: String,
+        val checksum: String,
         val storeCursor: String,
     ) {
-        fun encode(): String = "$TOKEN_VERSION.$cursor.$selection.$storeCursor"
+        fun encode(): String = "$TOKEN_VERSION.$cursor.$checksum.$storeCursor"
 
         companion object {
             private const val TOKEN_VERSION = "1"
             private val PATTERN = Regex("""1\.(\d{1,19})\.([0-9a-f]{16})\.([A-Za-z0-9_-]+)""")
 
-            fun parse(raw: String, expectedSelection: String): PageToken {
+            fun parse(raw: String, query: FeedQuery): PageToken {
                 val match = PATTERN.matchEntire(raw)
                 val cursor = match?.groupValues?.get(1)?.toLongOrNull()
                 if (match == null || cursor == null) {
@@ -247,14 +254,21 @@ class DatasetPublicationsRoute(private val queries: () -> NodeQueryApi, private 
                         "after is not a valid cursor for the publication feed.",
                     )
                 }
-                val selection = match.groupValues[2]
-                if (selection != expectedSelection) {
+                val checksum = match.groupValues[2]
+                val storeCursor = match.groupValues[3]
+                val expected = query.tokenChecksum(cursor, storeCursor)
+                if (
+                    !MessageDigest.isEqual(
+                        checksum.toByteArray(StandardCharsets.US_ASCII),
+                        expected.toByteArray(StandardCharsets.US_ASCII),
+                    )
+                ) {
                     throw MalformedRouteRequestException(
                         "after",
                         "after does not match this publication feed request.",
                     )
                 }
-                return PageToken(cursor, selection, match.groupValues[3])
+                return PageToken(cursor, checksum, storeCursor)
             }
         }
     }

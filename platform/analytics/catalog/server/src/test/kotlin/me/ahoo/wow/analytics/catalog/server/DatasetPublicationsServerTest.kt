@@ -257,8 +257,8 @@ class DatasetPublicationsServerTest {
         // Walk all pages with limit=1 for app=paged-app.
         val seen = mutableListOf<String>()
         val cursors = mutableListOf<Long>()
+        val tokens = mutableListOf<String>()
         var emptyPageWithNext = 0
-        var firstToken: String? = null
         var after: String? = null
         do {
             val query = buildString {
@@ -270,7 +270,7 @@ class DatasetPublicationsServerTest {
             val names = page["datasets"].values().map { it["name"].asString() }.toList()
             seen += names
             val next = page["next"].takeUnless { it.isNull }?.asString()
-            if (firstToken == null && next != null) firstToken = next
+            if (next != null) tokens += next
             if (names.isEmpty() && next != null) emptyPageWithNext++
             after = next
         } while (after != null)
@@ -278,9 +278,20 @@ class DatasetPublicationsServerTest {
         seen.assert().containsExactly(aId, dId)
         cursors.distinct().assert().hasSize(1)
         emptyPageWithNext.assert().isGreaterThan(0)
+        tokens.size.assert().isGreaterThanOrEqualTo(2)
 
-        // Using a valid token with a different selection or mode is refused with 400 on `after`.
-        val tok = checkNotNull(firstToken)
+        // Using a valid token with a different selection, mode, cursor, or store position is refused with 400.
+        assertBadTokensRefused(tokens, cursors.first())
+
+        // Passing `after` without `limit` succeeds and reads the remaining page (default 100).
+        val encodedTok = java.net.URLEncoder.encode(tokens.first(), "UTF-8")
+        val tail = node.get("$FEED?app=paged-app&after=$encodedTok", Who.VIEWER).assertOk().json
+        tail["next"].isNull.assert().isTrue()
+        tail["datasets"].values().map { it["name"].asString() }.toList().assert().contains(dId)
+    }
+
+    private fun assertBadTokensRefused(tokens: List<String>, cursor: Long) {
+        val tok = tokens.first()
         val encodedTok = java.net.URLEncoder.encode(tok, "UTF-8")
         listOf(
             "app=other-app&limit=1&after=$encodedTok",
@@ -293,20 +304,18 @@ class DatasetPublicationsServerTest {
             problem.problem!!.violations.single().path.assert().describedAs(query).isEqualTo("after")
             problem.text.assert().describedAs(query).doesNotContain(tok)
         }
-
-        // Tampering the store-cursor suffix of a matching-selection token is refused with 400 on `after` without echo.
+        val otherStoreCursor = tokens.last().substringAfterLast('.')
+        val spliced = tok.substringBeforeLast('.') + ".$otherStoreCursor"
+        val alteredCursor = "1.${cursor + 1L}.${tok.substringAfter('.').substringAfter('.')}"
         val tampered = tok.substringBeforeLast('.') + ".tamperedCursorSuffix"
-        val tamperedProblem = node.get(
-            "$FEED?app=paged-app&limit=1&after=${java.net.URLEncoder.encode(tampered, "UTF-8")}",
-            Who.VIEWER,
-        ).assertProblem(BAD_REQUEST, "wow.route.malformed")
-        tamperedProblem.problem!!.violations.single().path.assert().isEqualTo("after")
-        tamperedProblem.text.assert().doesNotContain("tamperedCursorSuffix")
-
-        // Passing `after` without `limit` succeeds and reads the remaining page (default 100).
-        val tail = node.get("$FEED?app=paged-app&after=$encodedTok", Who.VIEWER).assertOk().json
-        tail["next"].isNull.assert().isTrue()
-        tail["datasets"].values().map { it["name"].asString() }.toList().assert().contains(dId)
+        listOf(spliced, alteredCursor, tampered).forEach { badToken ->
+            val problem = node.get(
+                "$FEED?app=paged-app&limit=1&after=${java.net.URLEncoder.encode(badToken, "UTF-8")}",
+                Who.VIEWER,
+            ).assertProblem(BAD_REQUEST, "wow.route.malformed")
+            problem.problem!!.violations.single().path.assert().describedAs(badToken).isEqualTo("after")
+            problem.text.assert().describedAs(badToken).doesNotContain(badToken)
+        }
     }
 
     private fun publishDistributedOrders(): Pair<String, Int> {

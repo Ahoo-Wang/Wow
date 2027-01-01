@@ -208,6 +208,8 @@ internal class DatasetCatalogSubscriber(
         // One publication the node does not follow stops neither the rest of the feed nor the sync's bookkeeping (#9804).
         val updates = read.unread.map { PublicationUpdate.Unreadable(it.name, it.reason) } +
             read.feed.datasets.map(::updateOf)
+        // Refuse to commit live state if the caller was cancelled while decoding or combining pages.
+        currentCoroutineContext().ensureActive()
         val changes = applier.pass(updates, complete = reconciled)
         // Not before all of it is applied: a pass that ended early completes no set.
         partial = !reconciled && (partial || incomplete)

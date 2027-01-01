@@ -126,6 +126,8 @@ class CatalogFeedEnvelopeValidationTest {
                 """{"channel":"stable","cursor":2000,"incremental":false,"datasets":[]}""",
                 """{"channel":"stable","cursor":2000,"incremental":false,"datasets":[],"next":""}""",
                 """{"channel":"stable","cursor":2000,"incremental":false,"datasets":[],"next":1}""",
+                """{"channel":"stable","cursor":2000,"incremental":false,""" +
+                    """"datasets":[${descriptorJson("lines", 1)}],"next":"p2","next":null}""",
             ).forEach { answer ->
                 responseBody.set(answer)
                 // The node goes on with what it has, and says that the catalog gave it no feed.

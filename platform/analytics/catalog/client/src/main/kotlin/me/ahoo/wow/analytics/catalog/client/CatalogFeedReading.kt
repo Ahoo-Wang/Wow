@@ -19,8 +19,9 @@ import me.ahoo.wow.api.read.DatasetName
 import me.ahoo.wow.query.policy.AccessRuleJson
 import me.ahoo.wow.spi.json.WowJson
 import tools.jackson.core.JacksonException
+import tools.jackson.core.StreamReadFeature
 import tools.jackson.databind.JsonNode
-import tools.jackson.databind.json.JsonMapper
+import tools.jackson.databind.ObjectReader
 import tools.jackson.databind.node.ObjectNode
 
 /** A publication of the catalog's feed this node could not read: the dataset it names, and why (#10158). */
@@ -38,15 +39,20 @@ internal object CatalogFeedReading {
     private val logger = KotlinLogging.logger {}
 
     /**
-     * Tree-only reader backed by `SafeNumberJsonFactory` (via [WowJson.peerReaderBuilder]) so an overflowing float
-     * exponent on Jackson 3.2 throws a [JacksonException] instead of leaking a raw [NumberFormatException] (#11491).
-     * Never used for `treeToValue` or `readValue`: deserialization into [PublicationFeed] and [Publication] stays on
-     * the strict [WowJson.mapper] so unknown-enum tolerance never enters catalog decoding.
+     * Tree-only reader backed by `SafeNumberJsonFactory` (via [WowJson.peerReaderBuilder]) with strict duplicate-key
+     * detection so an overflowing float exponent on Jackson 3.2 throws a [JacksonException] instead of leaking a raw
+     * [NumberFormatException] (#11491) and duplicate JSON members (such as conflicting `next` fields) are refused
+     * instead of silently taking the last value. Never used for `treeToValue` or `readValue`: deserialization into
+     * [PublicationFeed] and [Publication] stays on the strict [WowJson.mapper] so unknown-enum tolerance never enters
+     * catalog decoding.
      */
-    private val treeMapper: JsonMapper = WowJson.peerReaderBuilder().build()
+    private val treeReader: ObjectReader = WowJson.peerReaderBuilder()
+        .build()
+        .reader()
+        .with(StreamReadFeature.STRICT_DUPLICATE_DETECTION)
 
-    /** Parses raw JSON bytes into a [JsonNode] tree with `SafeNumberJsonFactory` protection (#11491). */
-    internal fun readTree(body: ByteArray): JsonNode = treeMapper.readTree(body)
+    /** Parses raw JSON bytes into a [JsonNode] tree with safe-number and duplicate-key protection (#11491). */
+    internal fun readTree(body: ByteArray): JsonNode = treeReader.readTree(body)
 
     /**
      * A feed of the publications that read, those that did not, and the number of those that name no dataset ([unnamed]):

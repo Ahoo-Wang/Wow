@@ -13,6 +13,8 @@
 
 package me.ahoo.wow.analytics.catalog.client
 
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.future.await
 import kotlinx.coroutines.withTimeoutOrNull
 import me.ahoo.wow.api.annotation.WowSpi
@@ -91,6 +93,7 @@ internal class HttpCatalogFeedClient private constructor(
         var after: String? = null
         do {
             val page = fetchPage(since, after)
+            currentCoroutineContext().ensureActive()
             page.requireAnswer(options.channel, full = since == null)
             if (pages.isNotEmpty()) {
                 check(page.feed.incremental == pages.first().feed.incremental) {
@@ -104,7 +107,9 @@ internal class HttpCatalogFeedClient private constructor(
                 check(pages.size < MAX_PAGES) { "The analytics catalog's feed has more than $MAX_PAGES pages." }
             }
         } while (after != null)
-        return CatalogFeedReading.whole(pages)
+        val combined = CatalogFeedReading.whole(pages)
+        currentCoroutineContext().ensureActive()
+        return combined
     }
 
     private suspend fun fetchPage(since: Long?, after: String?): CatalogFeedReading.Read {

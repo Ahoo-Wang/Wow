@@ -102,9 +102,10 @@ class DatasetCatalogPaginationTest {
     ) {
         val lkgBase = tempDir.resolve("interrupt-lkg.json")
         val mode = AtomicReference("init")
-        val page2Entered = CountDownLatch(1)
-        val releasePage2 = CountDownLatch(1)
-        val server = startInterruptingServer(mode, page2Entered, releasePage2)
+        val stallRelease = CountDownLatch(1)
+        val cancelPage2Entered = CountDownLatch(1)
+        val cancelRelease = CountDownLatch(1)
+        val server = startInterruptingServer(mode, stallRelease, cancelPage2Entered, cancelRelease)
         try {
             runBlocking {
                 val options = testOptions(server.address.port, lkgBase).copy(
@@ -128,14 +129,23 @@ class DatasetCatalogPaginationTest {
                 mode.set("stall")
                 assertThrows<HttpTimeoutException> { subscriber.sync() }
                 assertUnchanged(datasets, lkgFile, lkgBefore)
+                stallRelease.countDown()
 
-                val cancelJob = CoroutineScope(Dispatchers.IO).launch { subscriber.sync() }
-                page2Entered.await(5, TimeUnit.SECONDS).assert().isTrue()
+                // Cancellation on page 2 with a long request timeout and its own dedicated latch.
+                val longTimeoutSub = DatasetCatalogSubscriber(
+                    datasets,
+                    options.copy(requestTimeout = Duration.ofSeconds(10), precedence = DatasetPrecedence.CATALOG_FIRST),
+                    launch = testCatalogLaunch,
+                )
+                mode.set("cancel")
+                val cancelJob = CoroutineScope(Dispatchers.IO).launch { longTimeoutSub.sync() }
+                cancelPage2Entered.await(5, TimeUnit.SECONDS).assert().isTrue()
                 cancelJob.cancel()
                 cancelJob.join()
+                cancelJob.isCancelled.assert().isTrue()
                 assertUnchanged(datasets, lkgFile, lkgBefore)
 
-                releasePage2.countDown()
+                cancelRelease.countDown()
                 mode.set("recover")
                 subscriber.sync().assert().isEqualTo(3)
                 datasets.all.map { it.name.name }.assert().containsExactlyInAnyOrder("lines", "totals")
@@ -143,9 +153,60 @@ class DatasetCatalogPaginationTest {
                     .assert().containsExactlyInAnyOrder("lines", "totals")
             }
         } finally {
-            releasePage2.countDown()
+            stallRelease.countDown()
+            cancelRelease.countDown()
             server.stop(0)
         }
+    }
+
+    @Test
+    fun `cancellation after final page fetch before apply commits neither live datasets nor LKG`(
+        @TempDir tempDir: Path,
+    ): Unit = runBlocking {
+        val lkgBase = tempDir.resolve("cancel-before-apply-lkg.json")
+        val options = DatasetCatalogOptions(
+            endpoint = "http://catalog",
+            lkgPath = lkgBase,
+            reconcileInterval = Duration.ZERO,
+        )
+        val lkgFile = DatasetCatalogLkgStore.pathFor(lkgBase, options)
+        val datasets = QueryDatasets()
+        var cancelHook: (() -> Unit)? = null
+        val round = AtomicInteger(0)
+        val subscriber = DatasetCatalogSubscriber(
+            datasets,
+            options,
+            launch = testCatalogLaunch,
+            client = CatalogFeedClient {
+                cancelHook?.invoke()
+                if (round.incrementAndGet() == 1) {
+                    CatalogFeedReading.Read(
+                        PublicationFeed(
+                            cursor = 2000L,
+                            datasets = listOf(shopPublication("lines", version = 1)),
+                        ),
+                    )
+                } else {
+                    CatalogFeedReading.Read(
+                        PublicationFeed(
+                            cursor = 3000L,
+                            datasets = listOf(shopPublication("totals", version = 2)),
+                        ),
+                    )
+                }
+            },
+        )
+        subscriber.sync().assert().isEqualTo(1)
+        val lkgBefore = Files.readAllBytes(lkgFile)
+
+        val job = kotlinx.coroutines.Job()
+        cancelHook = { job.cancel() }
+        val result = runCatching {
+            kotlinx.coroutines.withContext(job) { subscriber.sync() }
+        }
+        result.exceptionOrNull().assert().isInstanceOf(kotlinx.coroutines.CancellationException::class.java)
+        datasets.all.map { it.name.name }.assert().containsExactly("lines")
+        Files.readAllBytes(lkgFile).contentEquals(lkgBefore).assert().isTrue()
     }
 
     private fun assertUnchanged(datasets: QueryDatasets, lkgFile: Path, expectedBytes: ByteArray) {
@@ -185,13 +246,20 @@ class DatasetCatalogPaginationTest {
 
     private fun startInterruptingServer(
         mode: AtomicReference<String>,
-        page2Entered: CountDownLatch,
-        releasePage2: CountDownLatch,
+        stallRelease: CountDownLatch,
+        cancelPage2Entered: CountDownLatch,
+        cancelRelease: CountDownLatch,
     ): HttpServer = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0).apply {
         executor = Executors.newCachedThreadPool()
         createContext("/analytics-catalog/publications") { exchange ->
             val after = queryParam(exchange.requestURI.rawQuery.orEmpty(), "after")
-            val (status, body) = interruptingResponse(mode.get(), after, page2Entered, releasePage2)
+            val (status, body) = interruptingResponse(
+                mode.get(),
+                after,
+                stallRelease,
+                cancelPage2Entered,
+                cancelRelease,
+            )
             sendResponse(exchange, status, body)
         }
         start()
@@ -200,8 +268,9 @@ class DatasetCatalogPaginationTest {
     private fun interruptingResponse(
         mode: String,
         after: String?,
-        page2Entered: CountDownLatch,
-        releasePage2: CountDownLatch,
+        stallRelease: CountDownLatch,
+        cancelPage2Entered: CountDownLatch,
+        cancelRelease: CountDownLatch,
     ): Pair<Int, String> = when (mode) {
         "init" -> 200 to feedJson(1000L, datasetsJson = descriptorJson("orders", 1))
         "503" -> if (after == null) {
@@ -217,8 +286,14 @@ class DatasetCatalogPaginationTest {
         "stall" -> if (after == null) {
             200 to feedJson(2000L, datasetsJson = descriptorJson("lines", 1), next = "p2")
         } else {
-            page2Entered.countDown()
-            releasePage2.await(5, TimeUnit.SECONDS)
+            stallRelease.await(5, TimeUnit.SECONDS)
+            200 to feedJson(2000L, datasetsJson = descriptorJson("totals", 1), next = null)
+        }
+        "cancel" -> if (after == null) {
+            200 to feedJson(2000L, datasetsJson = descriptorJson("lines", 1), next = "p2")
+        } else {
+            cancelPage2Entered.countDown()
+            cancelRelease.await(5, TimeUnit.SECONDS)
             200 to feedJson(2000L, datasetsJson = descriptorJson("totals", 1), next = null)
         }
         else -> if (after == null) {

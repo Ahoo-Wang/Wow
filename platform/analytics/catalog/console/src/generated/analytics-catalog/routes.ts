@@ -16,7 +16,7 @@ export class AnalyticsCatalogRoutes {
   }
 
   /**
-   * One page of the datasets published to query nodes on channel (`stable` by default; a letter, then letters, digits, `_` or `-`) that match app, or one of the comma-separated non-blank contexts or tags; every dataset when none of the three is given. With since (`0` or more, the `cursor` of an earlier answer), only what changed since, a dataset to stop serving as a `RETIRED` withdrawal. Pass limit (`1..100`, counting datasets read) and after (the previous page's `next` token) to paginate; omitting both is answered whole when at most 100 datasets match and refused otherwise.
+   * One page of the datasets published to query nodes on channel (`stable` by default; a letter, then letters, digits, `_` or `-`) that match app, or one of the comma-separated non-blank contexts or tags; every dataset when none of the three is given. With since (`0` or more, the `cursor` of an earlier answer), only what changed since, a dataset to stop serving as a `RETIRED` withdrawal. Pass limit (`1..100`, counting datasets read) and after (the previous page's `next` token) to paginate; omitting both is answered whole when at most 100 dataset snapshots are read (before target filtering) and refused otherwise.
    * `GET /analytics-catalog/publications`
    */
   publications(query?: { readonly app?: string; readonly contexts?: string; readonly tags?: string; readonly channel?: string; readonly since?: string; readonly limit?: number; readonly after?: string; }, options?: ServiceRouteOptions): Promise<PublicationFeed> {

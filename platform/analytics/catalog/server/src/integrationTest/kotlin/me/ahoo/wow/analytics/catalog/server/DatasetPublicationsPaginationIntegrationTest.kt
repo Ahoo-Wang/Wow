@@ -59,8 +59,7 @@ class DatasetPublicationsPaginationIntegrationTest {
         }
     }
 
-    private fun verifyPagination(node: CatalogNode, prefix: String) {
-        val tableName = "${prefix}_orders"
+    private fun prepareSource(node: CatalogNode, tableName: String): String {
         node.context.getBean(MemoryWarehouse::class.java).put(
             WarehouseTable(
                 MemoryWarehouse.DATABASE,
@@ -82,6 +81,11 @@ class DatasetPublicationsPaginationIntegrationTest {
         ).assertOk()
         node.command(sourceId, "mark-source-reviewed", "{}", Who.APPROVER, ifMatch = node.sourceVersionTag(sourceId))
             .assertOk()
+        return sourceId
+    }
+
+    private fun verifyPagination(node: CatalogNode, prefix: String) {
+        val sourceId = prepareSource(node, "${prefix}_orders")
 
         val def = """{"sources":[{"alias":"o","sourceId":"$sourceId"}],"subject":"o","identity":"order_id",""" +
             """"columns":[{"name":"order_id","from":"o.order_id"}]}"""
@@ -105,49 +109,66 @@ class DatasetPublicationsPaginationIntegrationTest {
             id
         }
 
-        // Wait until all 3 dataset snapshots are visible, then walk with limit=1.
+        // Wait until all 3 dataset snapshots are visible, then walk with limit=1 across multiple pages.
         eventually("all three datasets visible in paged feed") {
-            walkFeed(node, app, since = null).first == ids
+            walkFeed(node, app, since = null).names == ids
         }
-        val (fullNames, fullCursors) = walkFeed(node, app, since = null)
-        fullNames.assert().containsExactlyElementsOf(ids)
-        fullCursors.distinct().assert().hasSize(1)
+        val fullWalk = walkFeed(node, app, since = null)
+        fullWalk.names.assert().containsExactlyElementsOf(ids)
+        fullWalk.cursors.distinct().assert().hasSize(1)
+        fullWalk.pages.assert().isGreaterThanOrEqualTo(ids.size)
+        fullWalk.tokens.size.assert().isGreaterThanOrEqualTo(ids.size - 1)
 
         // Retire the middle dataset and verify incremental pagination emits its RETIRED tombstone across pages.
-        val cursorBeforeRetire = fullCursors.first()
+        val cursorBeforeRetire = fullWalk.cursors.first()
         node.datasetCommand(ids[1], "retire-dataset", "{}", Who.EDITOR).assertOk()
         eventually("retired dataset reflected in incremental paged feed") {
-            val (incEntries, _) = walkFeedStatus(node, app, since = cursorBeforeRetire)
-            incEntries[ids[1]] == "RETIRED"
+            walkFeed(node, app, since = cursorBeforeRetire).statuses[ids[1]] == "RETIRED"
         }
-        val (afterRetire, _) = walkFeed(node, app, since = null)
-        afterRetire.assert().containsExactly(ids[0], ids[2])
+        val incWalk = walkFeed(node, app, since = cursorBeforeRetire)
+        incWalk.statuses[ids[1]].assert().isEqualTo("RETIRED")
+        incWalk.pages.assert().isGreaterThanOrEqualTo(ids.size)
+        incWalk.tokens.size.assert().isGreaterThanOrEqualTo(ids.size - 1)
+
+        val afterRetire = walkFeed(node, app, since = null)
+        afterRetire.names.assert().containsExactly(ids[0], ids[2])
+        afterRetire.pages.assert().isGreaterThanOrEqualTo(2)
     }
 
-    private fun walkFeed(node: CatalogNode, app: String, since: Long?): Pair<List<String>, List<Long>> {
+    private data class FeedWalk(
+        val names: List<String>,
+        val statuses: Map<String, String>,
+        val cursors: List<Long>,
+        val tokens: Set<String>,
+        val pages: Int,
+    )
+
+    private fun walkFeed(node: CatalogNode, app: String, since: Long?): FeedWalk {
         val names = mutableListOf<String>()
-        val cursors = mutableListOf<Long>()
-        var after: String? = null
-        do {
-            val page = node.get(pagedQuery(app, since, after), Who.VIEWER).assertOk().json
-            cursors += page["cursor"].asLong()
-            page["datasets"].values().forEach { names += it["name"].asString() }
-            after = page["next"].takeUnless { it.isNull }?.asString()
-        } while (after != null)
-        return names to cursors
-    }
-
-    private fun walkFeedStatus(node: CatalogNode, app: String, since: Long?): Pair<Map<String, String>, List<Long>> {
         val statuses = linkedMapOf<String, String>()
         val cursors = mutableListOf<Long>()
+        val seenTokens = linkedSetOf<String>()
+        var pages = 0
         var after: String? = null
         do {
+            pages++
+            check(pages <= MAX_WALK_PAGES) { "Feed walk exceeded $MAX_WALK_PAGES pages." }
             val page = node.get(pagedQuery(app, since, after), Who.VIEWER).assertOk().json
             cursors += page["cursor"].asLong()
-            page["datasets"].values().forEach { statuses[it["name"].asString()] = it["status"].asString() }
-            after = page["next"].takeUnless { it.isNull }?.asString()
+            val items = page["datasets"].values().toList()
+            items.size.assert().isLessThanOrEqualTo(1)
+            items.forEach { item ->
+                val name = item["name"].asString()
+                names += name
+                statuses[name] = item["status"].asString()
+            }
+            val next = page["next"].takeUnless { it.isNull }?.asString()
+            if (next != null) {
+                seenTokens.add(next).assert().describedAs("distinct next token").isTrue()
+            }
+            after = next
         } while (after != null)
-        return statuses to cursors
+        return FeedWalk(names, statuses, cursors, seenTokens, pages)
     }
 
     private fun pagedQuery(app: String, since: Long?, after: String?): String = buildString {
@@ -157,4 +178,8 @@ class DatasetPublicationsPaginationIntegrationTest {
     }
 
     private fun runSuffix(): String = UUID.randomUUID().toString().replace("-", "").take(8)
+
+    private companion object {
+        const val MAX_WALK_PAGES = 200
+    }
 }
