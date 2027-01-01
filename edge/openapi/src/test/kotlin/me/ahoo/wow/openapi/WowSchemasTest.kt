@@ -135,8 +135,21 @@ class WowSchemasTest {
             "\$ref" to "#/components/schemas/wow.Snapshot",
             "properties" to mapOf("state" to ref("schemas", "sample.Cart_State"), "access" to access),
         )
+        val projected = mapOf(
+            "anyOf" to listOf(
+                ref("schemas", "sample.Cart_State"),
+                mapOf(
+                    "type" to "object",
+                    "description" to "A partial projection of the aggregate's state when the query specifies `projection`.",
+                ),
+            ),
+        )
+        val querySnapshot = mapOf(
+            "\$ref" to "#/components/schemas/wow.Snapshot",
+            "properties" to mapOf("state" to projected, "access" to access),
+        )
         schema(responses(paths.getValue("/shop/cart/{id}/state").getValue("get"))["200"]).assert().isEqualTo(snapshot)
-        kinds(paths.getValue("/shop/cart/snapshot/query").getValue("post"))[3].assert().isEqualTo(snapshot)
+        kinds(paths.getValue("/shop/cart/snapshot/query").getValue("post"))[3].assert().isEqualTo(querySnapshot)
         val builtIn = mapOf(
             "owner" to mapOf("type" to listOf("string", "null")),
             "space" to mapOf("type" to listOf("string", "null")),
@@ -149,10 +162,7 @@ class WowSchemasTest {
                     "commits" to mapOf(
                         "type" to "array",
                         "items" to mapOf(
-                            "properties" to mapOf(
-                                "state" to ref("schemas", "sample.Cart_State"),
-                                "access" to streamAccess,
-                            ),
+                            "properties" to mapOf("state" to ref("schemas", "sample.Cart_State"), "access" to streamAccess),
                         ),
                     ),
                 ),
@@ -161,11 +171,7 @@ class WowSchemasTest {
         kinds(paths.getValue("/shop/cart/events/query").getValue("post"))[3].assert().isEqualTo(
             mapOf(
                 "\$ref" to "#/components/schemas/wow.EventStream",
-                "properties" to mapOf(
-                    "access" to mapOf(
-                        "anyOf" to listOf(streamAccess, mapOf("type" to "null")),
-                    ),
-                ),
+                "properties" to mapOf("access" to mapOf("anyOf" to listOf(streamAccess, mapOf("type" to "null")))),
             ),
         )
         // An aggregate that declares none keeps the framework's records.

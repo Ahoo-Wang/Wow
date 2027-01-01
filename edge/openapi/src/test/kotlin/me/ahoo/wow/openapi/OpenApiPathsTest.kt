@@ -430,12 +430,7 @@ class OpenApiPathsTest {
         @Suppress("UNCHECKED_CAST")
         val kinds = ((schema(responses(snapshot)["200"]) as Map<String, Any?>)["anyOf"] as List<Map<String, Any?>>)
         kinds.assert().hasSize(6)
-        kinds[3].assert().isEqualTo(
-            mapOf(
-                "\$ref" to "#/components/schemas/wow.Snapshot",
-                "properties" to mapOf("state" to ref("schemas", "sample.Cart_State")),
-            ),
-        )
+        kinds[3].assert().isEqualTo(projectedCartSnapshot)
         operation("get", "/shop/cart/snapshot/query")["operationId"].assert().isEqualTo("shop.cart.snapshot.describe")
         // A streamed list is resumable (decision D253): each row's id, the end event, Last-Event-ID.
         parameters(snapshot).assert().containsExactly("Wow-Scope", "Last-Event-ID", "Wow-Space")
@@ -481,15 +476,7 @@ class OpenApiPathsTest {
         kinds[0].assert().isEqualTo(
             mapOf(
                 "\$ref" to "#/components/schemas/wow.ListResult",
-                "properties" to mapOf(
-                    "list" to mapOf(
-                        "type" to "array",
-                        "items" to mapOf(
-                            "\$ref" to "#/components/schemas/wow.Snapshot",
-                            "properties" to mapOf("state" to ref("schemas", "sample.Cart_State")),
-                        ),
-                    ),
-                ),
+                "properties" to mapOf("list" to mapOf("type" to "array", "items" to projectedCartSnapshot)),
             ),
         )
         kinds[5].assert().isEqualTo(ref("schemas", "wow.AggregationResult"))
@@ -687,6 +674,21 @@ class OpenApiPathsTest {
         (operation["parameters"] as List<*>).map { (it as Map<*, *>)["\$ref"].toString().substringAfterLast('/') }
 
     private companion object {
+        val projectedCartSnapshot = mapOf(
+            "\$ref" to "#/components/schemas/wow.Snapshot",
+            "properties" to mapOf(
+                "state" to mapOf(
+                    "anyOf" to listOf(
+                        ref("schemas", "sample.Cart_State"),
+                        mapOf(
+                            "type" to "object",
+                            "description" to "A partial projection of the aggregate's state when the query specifies `projection`.",
+                        ),
+                    ),
+                ),
+            ),
+        )
+
         /** [MANIFEST] with its cart's id its owner's: every command, lifecycle ones too, also routed by no id. */
         val OWNED = MANIFEST.copyWith(
             contexts = MANIFEST.contexts.map { context ->

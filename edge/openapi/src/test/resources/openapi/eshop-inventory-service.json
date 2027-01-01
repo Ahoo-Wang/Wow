@@ -1165,7 +1165,8 @@
                                     "const" : "eshop-inventory.stock.ReservationCommitted"
                                   },
                                   "revision" : {
-                                    "type" : "integer"
+                                    "type" : "integer",
+                                    "maximum" : 1
                                   },
                                   "body" : {
                                     "$ref" : "#/components/schemas/eshop-inventory.stock.ReservationCommitted"
@@ -1181,7 +1182,8 @@
                                     "const" : "eshop-inventory.stock.ReservationReleased"
                                   },
                                   "revision" : {
-                                    "type" : "integer"
+                                    "type" : "integer",
+                                    "maximum" : 1
                                   },
                                   "body" : {
                                     "$ref" : "#/components/schemas/eshop-inventory.stock.ReservationReleased"
@@ -1197,7 +1199,8 @@
                                     "const" : "eshop-inventory.stock.StockReceived"
                                   },
                                   "revision" : {
-                                    "type" : "integer"
+                                    "type" : "integer",
+                                    "maximum" : 1
                                   },
                                   "body" : {
                                     "$ref" : "#/components/schemas/eshop-inventory.stock.StockReceived"
@@ -1213,7 +1216,8 @@
                                     "const" : "eshop-inventory.stock.StockReserved"
                                   },
                                   "revision" : {
-                                    "type" : "integer"
+                                    "type" : "integer",
+                                    "maximum" : 1
                                   },
                                   "body" : {
                                     "$ref" : "#/components/schemas/eshop-inventory.stock.StockReserved"
@@ -1222,6 +1226,8 @@
                                 "required" : [ "name", "revision", "body" ]
                               }, {
                                 "$ref" : "#/components/schemas/wow.SystemEvent"
+                              }, {
+                                "$ref" : "#/components/schemas/wow.UnknownEvent"
                               } ]
                             }
                           }
@@ -1312,7 +1318,12 @@
                           "$ref" : "#/components/schemas/wow.Snapshot",
                           "properties" : {
                             "state" : {
-                              "$ref" : "#/components/schemas/eshop-inventory.stock"
+                              "anyOf" : [ {
+                                "$ref" : "#/components/schemas/eshop-inventory.stock"
+                              }, {
+                                "type" : "object",
+                                "description" : "A partial projection of the aggregate's state when the query specifies `projection`."
+                              } ]
                             }
                           }
                         }
@@ -1327,7 +1338,12 @@
                           "$ref" : "#/components/schemas/wow.Snapshot",
                           "properties" : {
                             "state" : {
-                              "$ref" : "#/components/schemas/eshop-inventory.stock"
+                              "anyOf" : [ {
+                                "$ref" : "#/components/schemas/eshop-inventory.stock"
+                              }, {
+                                "type" : "object",
+                                "description" : "A partial projection of the aggregate's state when the query specifies `projection`."
+                              } ]
                             }
                           }
                         }
@@ -1342,7 +1358,12 @@
                           "$ref" : "#/components/schemas/wow.Snapshot",
                           "properties" : {
                             "state" : {
-                              "$ref" : "#/components/schemas/eshop-inventory.stock"
+                              "anyOf" : [ {
+                                "$ref" : "#/components/schemas/eshop-inventory.stock"
+                              }, {
+                                "type" : "object",
+                                "description" : "A partial projection of the aggregate's state when the query specifies `projection`."
+                              } ]
                             }
                           }
                         }
@@ -1352,7 +1373,12 @@
                     "$ref" : "#/components/schemas/wow.Snapshot",
                     "properties" : {
                       "state" : {
-                        "$ref" : "#/components/schemas/eshop-inventory.stock"
+                        "anyOf" : [ {
+                          "$ref" : "#/components/schemas/eshop-inventory.stock"
+                        }, {
+                          "type" : "object",
+                          "description" : "A partial projection of the aggregate's state when the query specifies `projection`."
+                        } ]
                       }
                     }
                   }, {
@@ -1373,7 +1399,12 @@
                     "$ref" : "#/components/schemas/wow.Snapshot",
                     "properties" : {
                       "state" : {
-                        "$ref" : "#/components/schemas/eshop-inventory.stock"
+                        "anyOf" : [ {
+                          "$ref" : "#/components/schemas/eshop-inventory.stock"
+                        }, {
+                          "type" : "object",
+                          "description" : "A partial projection of the aggregate's state when the query specifies `projection`."
+                        } ]
                       }
                     }
                   },
@@ -1571,7 +1602,8 @@
                                       "const" : "eshop-inventory.stock.ReservationCommitted"
                                     },
                                     "revision" : {
-                                      "type" : "integer"
+                                      "type" : "integer",
+                                      "maximum" : 1
                                     },
                                     "body" : {
                                       "$ref" : "#/components/schemas/eshop-inventory.stock.ReservationCommitted"
@@ -1587,7 +1619,8 @@
                                       "const" : "eshop-inventory.stock.ReservationReleased"
                                     },
                                     "revision" : {
-                                      "type" : "integer"
+                                      "type" : "integer",
+                                      "maximum" : 1
                                     },
                                     "body" : {
                                       "$ref" : "#/components/schemas/eshop-inventory.stock.ReservationReleased"
@@ -1603,7 +1636,8 @@
                                       "const" : "eshop-inventory.stock.StockReceived"
                                     },
                                     "revision" : {
-                                      "type" : "integer"
+                                      "type" : "integer",
+                                      "maximum" : 1
                                     },
                                     "body" : {
                                       "$ref" : "#/components/schemas/eshop-inventory.stock.StockReceived"
@@ -1619,7 +1653,8 @@
                                       "const" : "eshop-inventory.stock.StockReserved"
                                     },
                                     "revision" : {
-                                      "type" : "integer"
+                                      "type" : "integer",
+                                      "maximum" : 1
                                     },
                                     "body" : {
                                       "$ref" : "#/components/schemas/eshop-inventory.stock.StockReserved"
@@ -1628,6 +1663,8 @@
                                   "required" : [ "name", "revision", "body" ]
                                 }, {
                                   "$ref" : "#/components/schemas/wow.SystemEvent"
+                                }, {
+                                  "$ref" : "#/components/schemas/wow.UnknownEvent"
                                 } ]
                               }
                             }
@@ -1655,7 +1692,8 @@
                                       "const" : "eshop-inventory.stock.ReservationCommitted"
                                     },
                                     "revision" : {
-                                      "type" : "integer"
+                                      "type" : "integer",
+                                      "maximum" : 1
                                     },
                                     "body" : {
                                       "$ref" : "#/components/schemas/eshop-inventory.stock.ReservationCommitted"
@@ -1671,7 +1709,8 @@
                                       "const" : "eshop-inventory.stock.ReservationReleased"
                                     },
                                     "revision" : {
-                                      "type" : "integer"
+                                      "type" : "integer",
+                                      "maximum" : 1
                                     },
                                     "body" : {
                                       "$ref" : "#/components/schemas/eshop-inventory.stock.ReservationReleased"
@@ -1687,7 +1726,8 @@
                                       "const" : "eshop-inventory.stock.StockReceived"
                                     },
                                     "revision" : {
-                                      "type" : "integer"
+                                      "type" : "integer",
+                                      "maximum" : 1
                                     },
                                     "body" : {
                                       "$ref" : "#/components/schemas/eshop-inventory.stock.StockReceived"
@@ -1703,7 +1743,8 @@
                                       "const" : "eshop-inventory.stock.StockReserved"
                                     },
                                     "revision" : {
-                                      "type" : "integer"
+                                      "type" : "integer",
+                                      "maximum" : 1
                                     },
                                     "body" : {
                                       "$ref" : "#/components/schemas/eshop-inventory.stock.StockReserved"
@@ -1712,6 +1753,8 @@
                                   "required" : [ "name", "revision", "body" ]
                                 }, {
                                   "$ref" : "#/components/schemas/wow.SystemEvent"
+                                }, {
+                                  "$ref" : "#/components/schemas/wow.UnknownEvent"
                                 } ]
                               }
                             }
@@ -1739,7 +1782,8 @@
                                       "const" : "eshop-inventory.stock.ReservationCommitted"
                                     },
                                     "revision" : {
-                                      "type" : "integer"
+                                      "type" : "integer",
+                                      "maximum" : 1
                                     },
                                     "body" : {
                                       "$ref" : "#/components/schemas/eshop-inventory.stock.ReservationCommitted"
@@ -1755,7 +1799,8 @@
                                       "const" : "eshop-inventory.stock.ReservationReleased"
                                     },
                                     "revision" : {
-                                      "type" : "integer"
+                                      "type" : "integer",
+                                      "maximum" : 1
                                     },
                                     "body" : {
                                       "$ref" : "#/components/schemas/eshop-inventory.stock.ReservationReleased"
@@ -1771,7 +1816,8 @@
                                       "const" : "eshop-inventory.stock.StockReceived"
                                     },
                                     "revision" : {
-                                      "type" : "integer"
+                                      "type" : "integer",
+                                      "maximum" : 1
                                     },
                                     "body" : {
                                       "$ref" : "#/components/schemas/eshop-inventory.stock.StockReceived"
@@ -1787,7 +1833,8 @@
                                       "const" : "eshop-inventory.stock.StockReserved"
                                     },
                                     "revision" : {
-                                      "type" : "integer"
+                                      "type" : "integer",
+                                      "maximum" : 1
                                     },
                                     "body" : {
                                       "$ref" : "#/components/schemas/eshop-inventory.stock.StockReserved"
@@ -1796,6 +1843,8 @@
                                   "required" : [ "name", "revision", "body" ]
                                 }, {
                                   "$ref" : "#/components/schemas/wow.SystemEvent"
+                                }, {
+                                  "$ref" : "#/components/schemas/wow.UnknownEvent"
                                 } ]
                               }
                             }
@@ -1818,7 +1867,8 @@
                                 "const" : "eshop-inventory.stock.ReservationCommitted"
                               },
                               "revision" : {
-                                "type" : "integer"
+                                "type" : "integer",
+                                "maximum" : 1
                               },
                               "body" : {
                                 "$ref" : "#/components/schemas/eshop-inventory.stock.ReservationCommitted"
@@ -1834,7 +1884,8 @@
                                 "const" : "eshop-inventory.stock.ReservationReleased"
                               },
                               "revision" : {
-                                "type" : "integer"
+                                "type" : "integer",
+                                "maximum" : 1
                               },
                               "body" : {
                                 "$ref" : "#/components/schemas/eshop-inventory.stock.ReservationReleased"
@@ -1850,7 +1901,8 @@
                                 "const" : "eshop-inventory.stock.StockReceived"
                               },
                               "revision" : {
-                                "type" : "integer"
+                                "type" : "integer",
+                                "maximum" : 1
                               },
                               "body" : {
                                 "$ref" : "#/components/schemas/eshop-inventory.stock.StockReceived"
@@ -1866,7 +1918,8 @@
                                 "const" : "eshop-inventory.stock.StockReserved"
                               },
                               "revision" : {
-                                "type" : "integer"
+                                "type" : "integer",
+                                "maximum" : 1
                               },
                               "body" : {
                                 "$ref" : "#/components/schemas/eshop-inventory.stock.StockReserved"
@@ -1875,6 +1928,8 @@
                             "required" : [ "name", "revision", "body" ]
                           }, {
                             "$ref" : "#/components/schemas/wow.SystemEvent"
+                          }, {
+                            "$ref" : "#/components/schemas/wow.UnknownEvent"
                           } ]
                         }
                       }
@@ -1908,7 +1963,8 @@
                                 "const" : "eshop-inventory.stock.ReservationCommitted"
                               },
                               "revision" : {
-                                "type" : "integer"
+                                "type" : "integer",
+                                "maximum" : 1
                               },
                               "body" : {
                                 "$ref" : "#/components/schemas/eshop-inventory.stock.ReservationCommitted"
@@ -1924,7 +1980,8 @@
                                 "const" : "eshop-inventory.stock.ReservationReleased"
                               },
                               "revision" : {
-                                "type" : "integer"
+                                "type" : "integer",
+                                "maximum" : 1
                               },
                               "body" : {
                                 "$ref" : "#/components/schemas/eshop-inventory.stock.ReservationReleased"
@@ -1940,7 +1997,8 @@
                                 "const" : "eshop-inventory.stock.StockReceived"
                               },
                               "revision" : {
-                                "type" : "integer"
+                                "type" : "integer",
+                                "maximum" : 1
                               },
                               "body" : {
                                 "$ref" : "#/components/schemas/eshop-inventory.stock.StockReceived"
@@ -1956,7 +2014,8 @@
                                 "const" : "eshop-inventory.stock.StockReserved"
                               },
                               "revision" : {
-                                "type" : "integer"
+                                "type" : "integer",
+                                "maximum" : 1
                               },
                               "body" : {
                                 "$ref" : "#/components/schemas/eshop-inventory.stock.StockReserved"
@@ -1965,6 +2024,8 @@
                             "required" : [ "name", "revision", "body" ]
                           }, {
                             "$ref" : "#/components/schemas/wow.SystemEvent"
+                          }, {
+                            "$ref" : "#/components/schemas/wow.UnknownEvent"
                           } ]
                         }
                       }
@@ -2699,7 +2760,7 @@
             "type" : "integer"
           },
           "body" : {
-            "description" : "The event as the log stores it."
+            "description" : "The event as the log stores it, or `null` when masked whole (an unknown event or a newer revision written during a rolling upgrade)."
           }
         },
         "required" : [ "name", "revision", "body" ]
@@ -2833,6 +2894,22 @@
           },
           "required" : [ "name", "revision", "body" ]
         } ]
+      },
+      "wow.UnknownEvent" : {
+        "type" : "object",
+        "description" : "An event this node's Manifest does not know at its stored revision (an unknown event name or a newer revision written during a rolling upgrade): its body is masked to `null`.",
+        "properties" : {
+          "name" : {
+            "type" : "string"
+          },
+          "revision" : {
+            "type" : "integer"
+          },
+          "body" : {
+            "type" : "null"
+          }
+        },
+        "required" : [ "name", "revision", "body" ]
       },
       "wow.DatasetEntry" : {
         "type" : "object",

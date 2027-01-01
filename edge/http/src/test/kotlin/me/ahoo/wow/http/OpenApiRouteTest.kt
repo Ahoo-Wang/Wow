@@ -352,6 +352,27 @@ class OpenApiRouteTest {
         document.validate("wow.DatasetList", datasetList)
     }
 
+    @Test
+    fun `partial snapshot query responses should validate against the documented operation schema`() {
+        val node = QueryNode()
+        val document = node.http.get(WowPaths.OPENAPI).body!!
+        node.http.post("/shop/cart/c-1/open-cart", """{"note":"n"}""").status.assert().isEqualTo(200)
+        node.save("c-1")
+        val kinds = document["paths"]["/shop/cart/snapshot/query"]["post"]["responses"]["200"]["content"][
+            "application/json",
+        ]["schema"]["anyOf"]
+        listOf(
+            3 to """{"kind":"single","filter":{"op":"aggregate-id","value":"c-1"},"projection":{"include":["aggregateId","state.note"]}}""",
+            0 to """{"kind":"list","filter":{"op":"match-all"},"projection":{"include":["state.note"]}}""",
+            1 to """{"kind":"paged","filter":{"op":"match-all"},"projection":{"exclude":["state.items"]}}""",
+            2 to """{"kind":"cursor","filter":{"op":"match-all"},"projection":{"include":["aggregateId","state.note"]}}""",
+        ).forEach { (kindIndex, request) ->
+            val response = node.query(request)
+            response.status.assert().describedAs(request).isEqualTo(200)
+            document.validateInline(kinds[kindIndex], response.body!!, request)
+        }
+    }
+
     private fun JsonNode.validate(name: String, instance: JsonNode) {
         val root = json.createObjectNode()
             .put("\$schema", ManifestOpenApi.JSON_SCHEMA_DIALECT)
@@ -360,6 +381,16 @@ class OpenApiRouteTest {
         val errors = REGISTRY.getSchema(json.writeValueAsString(root), InputFormat.JSON)
             .validate(json.writeValueAsString(instance), InputFormat.JSON)
         errors.map { it.toString() }.assert().describedAs("$name: $instance").isEmpty()
+    }
+
+    private fun JsonNode.validateInline(schemaNode: JsonNode, instance: JsonNode, label: String) {
+        val root = json.createObjectNode()
+        root.put("\$schema", ManifestOpenApi.JSON_SCHEMA_DIALECT)
+        root.set("components", get("components"))
+        root.setAll(schemaNode as tools.jackson.databind.node.ObjectNode)
+        val errors = REGISTRY.getSchema(json.writeValueAsString(root), InputFormat.JSON)
+            .validate(json.writeValueAsString(instance), InputFormat.JSON)
+        errors.map { it.toString() }.assert().describedAs("$label: $instance").isEmpty()
     }
 
     private companion object {

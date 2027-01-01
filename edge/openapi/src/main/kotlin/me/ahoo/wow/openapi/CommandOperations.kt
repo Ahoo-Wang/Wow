@@ -17,8 +17,10 @@ import me.ahoo.wow.api.aggregate.Creation
 import me.ahoo.wow.api.wire.WireNames
 import me.ahoo.wow.manifest.CommandManifest
 import me.ahoo.wow.manifest.CommandRoutes
+import me.ahoo.wow.manifest.JsonType
 import me.ahoo.wow.manifest.Manifest
 import me.ahoo.wow.manifest.RouteManifest
+import me.ahoo.wow.manifest.Schemas
 import me.ahoo.wow.manifest.SystemCommands
 import me.ahoo.wow.openapi.Json.obj
 import me.ahoo.wow.openapi.Json.schemaRef
@@ -121,8 +123,10 @@ internal class CommandOperations(
     }
 
     /**
-     * The description of [command] by a route that names its aggregate's id ([byId]) or not: by none, of an aggregate
-     * whose id is its owner's ([owned]), it is the caller's own, which no transformer finds and no server chooses.
+     * The description of [command] by a route that names its aggregate's id ([byId]) or not: by none, one that
+     * declares [CommandManifest.idProperty] reads the id from that body property (generating one on creation only when
+     * the property is omitted or null); one of an aggregate whose id is its owner's ([owned]) acts on the caller's own
+     * aggregate; otherwise the server chooses the id or a transformer finds the aggregate.
      */
     private fun commandDescription(
         type: String,
@@ -142,16 +146,38 @@ internal class CommandOperations(
             },
         )
         if (!byId) {
-            add(
-                if (owned && !command.mounted) {
-                    OWN
-                } else {
-                    "The request names no aggregate id: the server chooses it, or the transformer finds the aggregate."
-                },
-            )
+            add(unaddressedDescription(command, owned))
         }
         command.produces?.takeIf { it.isNotEmpty() }?.let { add("Produces ${it.joinToString { name -> "`$name`" }}.") }
     }.joinToString(" ")
+
+    private fun unaddressedDescription(command: CommandManifest, owned: Boolean): String {
+        val idProperty = command.idProperty
+        return when {
+            idProperty != null && !command.mounted ->
+                if (command.creation != Creation.NONE && idPropertyOptionalOrNullable(command, idProperty)) {
+                    "The aggregate id is taken from the body's `$idProperty` property; when omitted or " +
+                        "null, an id is generated."
+                } else {
+                    "The aggregate id is taken from the body's `$idProperty` property."
+                }
+
+            owned && !command.mounted -> OWN
+            else -> "The request names no aggregate id: the server chooses it, or the transformer finds the aggregate."
+        }
+    }
+
+    /** Whether [idProperty] in [command]'s schema may be omitted or `null`. */
+    private fun idPropertyOptionalOrNullable(command: CommandManifest, idProperty: String): Boolean {
+        val root = Schemas(manifest.defs).at(command.schema) ?: return false
+        val layers = root.layers()
+        val property = layers.firstNotNullOfOrNull { it.properties[idProperty] } ?: return false
+        val required = layers.any { idProperty in it.required }
+        if (!required) return true
+        return property.layers().any { layer ->
+            JsonType.NULL in layer.types || layer.alternatives.any { it.isNullAlternative }
+        }
+    }
 
     /**
      * The `{id}` parameter when the route addresses an aggregate by id ([byId]), and the headers every command route

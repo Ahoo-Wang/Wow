@@ -15,28 +15,38 @@ package me.ahoo.wow.http
 
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.access.AccessPolicy
+import me.ahoo.wow.api.access.AccessPredicate
 import me.ahoo.wow.api.access.accessPolicy
+import me.ahoo.wow.api.aggregate.AggregateType
+import me.ahoo.wow.api.aggregate.Ownership
 import me.ahoo.wow.api.caller.Caller
 import me.ahoo.wow.api.read.DatasetName
+import me.ahoo.wow.api.result.FrameworkCodes
 import me.ahoo.wow.api.wire.WowHeaders
 import me.ahoo.wow.http.query.HttpQueries
 import me.ahoo.wow.query.QueryEntry
 import me.ahoo.wow.query.backend.QueryBackendStorages
+import me.ahoo.wow.query.dataset.DatasetAccessSourceRole
+import me.ahoo.wow.query.dataset.DatasetJoinAccessMode
 import me.ahoo.wow.query.dataset.DatasetQueryGateways
 import me.ahoo.wow.query.dataset.QueryDataset
+import me.ahoo.wow.query.dataset.QueryDatasetAccessSource
 import me.ahoo.wow.query.dataset.QueryDatasets
 import me.ahoo.wow.query.filter.QueryType
 import me.ahoo.wow.query.memory.InMemoryDatasetStorage
 import me.ahoo.wow.query.policy.AccessPolicies
 import me.ahoo.wow.query.policy.AccessQueryPolicy
+import me.ahoo.wow.query.policy.DatasetAccessSourceResolver
 import me.ahoo.wow.query.policy.QueryOwnership
 import me.ahoo.wow.query.policy.ReadAction
 import me.ahoo.wow.query.policy.ReadAuthorizer
 import me.ahoo.wow.query.policy.ScopeQueryPolicy
+import me.ahoo.wow.query.policy.SourceAccessDecision
 import me.ahoo.wow.query.schema.QueryModelCompiler
 import me.ahoo.wow.query.schema.QueryModelRef
 import me.ahoo.wow.query.schema.QuerySchemaCatalog
 import me.ahoo.wow.query.schema.QueryValueType
+import me.ahoo.wow.spi.StorageUnavailableException
 import me.ahoo.wow.spi.auth.Authorization
 import me.ahoo.wow.spi.json.WowJson
 import org.junit.jupiter.api.Test
@@ -88,6 +98,8 @@ class DatasetListingAuthorizationTest {
         authorizer: ReadAuthorizer,
         storage: InMemoryDatasetStorage = InMemoryDatasetStorage(),
         accessPolicies: List<AccessPolicy<*>> = emptyList(),
+        sourceResolver: DatasetAccessSourceResolver = DatasetAccessSourceResolver.FAIL_CLOSED,
+        options: WowHttpOptions = WowHttpOptions(),
     ): HttpNode {
         val manifest = queryManifest()
         val access = AccessPolicies.of(
@@ -102,13 +114,18 @@ class DatasetListingAuthorizationTest {
             compiler = QueryModelCompiler.of(datasets = datasets),
             datasets = datasets,
         )
+        val hasAccessSources = list.any { it.scope.accessSources.isNotEmpty() }
         val policies = listOf(
             ScopeQueryPolicy(
                 ownerships = QueryOwnership.of(manifest),
                 restrictions = access.ownerRestrictions(datasets::get),
                 access = access,
             ),
-        ) + if (access.governed.isEmpty()) emptyList() else listOf(AccessQueryPolicy(access))
+        ) + if (access.governed.isEmpty() && !hasAccessSources) {
+            emptyList()
+        } else {
+            listOf(AccessQueryPolicy(access, sourceResolver = sourceResolver))
+        }
         val gateways = DatasetQueryGateways.of(
             datasets,
             catalog,
@@ -116,7 +133,7 @@ class DatasetListingAuthorizationTest {
             policies = policies,
             authorizer = authorizer,
         )
-        return HttpNode(manifest = manifest) {
+        return HttpNode(manifest = manifest, options = options) {
             HttpQueries(datasets = gateways, access = access, displayShared = true)
         }
     }
@@ -223,5 +240,110 @@ class DatasetListingAuthorizationTest {
         listed.status.assert().isEqualTo(200)
         listed.body!!["datasets"].values().assert().isEmpty()
         node.get("/wow/dataset/$CONTEXT/cart_rows/query", "alice").status.assert().isEqualTo(404)
+    }
+
+    @Test
+    fun `GET wow dataset returns 503 and 429 on undecided authorization and storage outages matching OpenAPI`() {
+        var mode = FrameworkCodes.AUTH_UNAVAILABLE
+        val authorizer = ReadAuthorizer { _, _ ->
+            when (mode) {
+                FrameworkCodes.STORAGE_UNAVAILABLE -> throw StorageUnavailableException("storage down for sales")
+                else -> Authorization.Denied.of("pdp down for sales", mode)
+            }
+        }
+        val node = buildNode(listOf(ownerDataset(sales)), authorizer)
+        val openApi = node.get(WowPaths.OPENAPI, "alice").body!!
+        val listResponses = openApi["paths"][WowPaths.DATASETS]["get"]["responses"]
+
+        listOf(
+            Triple(FrameworkCodes.AUTH_UNAVAILABLE, 503, "wow.datasets.503"),
+            Triple(FrameworkCodes.PEER_UNAVAILABLE, 503, "wow.datasets.503"),
+            Triple(FrameworkCodes.STORAGE_UNAVAILABLE, 503, "wow.datasets.503"),
+            Triple(FrameworkCodes.REQUEST_RATE_LIMITED, 429, "wow.datasets.429"),
+        ).forEach { (code, expectedStatus, component) ->
+            mode = code
+            val answer = node.get(WowPaths.DATASETS, "alice")
+            answer.status.assert().describedAs(code).isEqualTo(expectedStatus)
+            answer.body!!["code"].asString().assert().describedAs(code).isEqualTo(code)
+            answer.body["detail"].asString().assert().describedAs(code).doesNotContain("sales")
+            answer.headers.getFirst("Retry-After").assert().describedAs(code).isNotNull()
+
+            listResponses[expectedStatus.toString()]["\$ref"].asString().assert()
+                .isEqualTo("#/components/responses/$component")
+            val documented = openApi["components"]["responses"][component]
+            documented["x-wow-error-codes"].values().map { it.asString() }.assert().contains(code)
+            documented["headers"].has("Retry-After").assert().isTrue()
+        }
+    }
+
+    private fun remoteGovernedDataset(): QueryDataset {
+        val remoteSource = QueryDatasetAccessSource.of(
+            alias = "r",
+            aggregate = AggregateType("crm", "customer"),
+            role = DatasetAccessSourceRole.PRIMARY,
+            mode = DatasetJoinAccessMode.RESTRICT,
+            accessColumnPrefix = "__access_r_",
+            rawAccessColumn = "__access_r__raw",
+            accessRule = null,
+            ownership = Ownership.OWNER,
+            service = "crm-service",
+        )
+        return QueryDataset.of(sales) {
+            tenant("tenant_id")
+            owner("owner_id")
+            identity("id")
+            accessSource(remoteSource)
+            storage(InMemoryDatasetStorage.binding("sales"))
+            listOf("id", "tenant_id", "owner_id").forEach { field(it) { types(QueryValueType.STRING) } }
+        }
+    }
+
+    @Test
+    fun `remote governed dataset POST 503s and GET descriptor attribution match OpenAPI with and without filterCodes`() {
+        var remoteCode = FrameworkCodes.PEER_UNAVAILABLE
+        val resolver = DatasetAccessSourceResolver { _, _, _ ->
+            SourceAccessDecision(false, AccessPredicate.Denied, denyCode = remoteCode, undecided = true)
+        }
+        val queryPath = "/wow/dataset/{context}/{dataset}/query"
+
+        listOf(
+            emptyList(),
+            listOf(FrameworkCodes.REQUEST_RATE_LIMITED, FrameworkCodes.AUTH_UNAVAILABLE),
+        ).forEach { filters ->
+            val node = buildNode(
+                listOf(remoteGovernedDataset()),
+                ReadAuthorizer.ALLOW_ALL,
+                sourceResolver = resolver,
+                options = WowHttpOptions(filterCodes = filters),
+            )
+            val openApi = node.get(WowPaths.OPENAPI, "alice").body!!
+            val post503Ref = openApi["paths"][queryPath]["post"]["responses"]["503"]["\$ref"].asString()
+                .substringAfterLast('/')
+            val post503Codes = openApi["components"]["responses"][post503Ref]["x-wow-error-codes"]
+                .values().map { it.asString() }
+            val get503Ref = openApi["paths"][queryPath]["get"]["responses"]["503"]["\$ref"].asString()
+                .substringAfterLast('/')
+            val get503Codes = openApi["components"]["responses"][get503Ref]["x-wow-error-codes"]
+                .values().map { it.asString() }
+
+            listOf(FrameworkCodes.PEER_UNAVAILABLE, FrameworkCodes.AUTH_UNAVAILABLE).forEach { code ->
+                remoteCode = code
+                val queried = node.post(
+                    "/wow/dataset/$CONTEXT/sales/query",
+                    """{"kind":"list","filter":{"op":"match-all"}}""",
+                    "alice",
+                )
+                queried.status.assert().describedAs("$code filters=$filters").isEqualTo(503)
+                queried.body!!["code"].asString().assert().isEqualTo(code)
+                queried.headers.getFirst("Retry-After").assert().isNotNull()
+                post503Codes.assert().describedAs("filters=$filters").contains(code)
+                post503Codes.count { it == code }.assert().describedAs("$code filters=$filters").isEqualTo(1)
+            }
+
+            node.get("/wow/dataset/$CONTEXT/sales/query", "alice").status.assert().isEqualTo(200)
+            get503Codes.assert().describedAs("filters=$filters").doesNotContain(FrameworkCodes.PEER_UNAVAILABLE)
+            (FrameworkCodes.AUTH_UNAVAILABLE in get503Codes).assert().describedAs("filters=$filters")
+                .isEqualTo(FrameworkCodes.AUTH_UNAVAILABLE in filters)
+        }
     }
 }

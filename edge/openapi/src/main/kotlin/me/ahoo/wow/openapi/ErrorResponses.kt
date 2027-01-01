@@ -79,9 +79,9 @@ internal class ErrorResponses(
         like: Pair<String, List<String>>? = null,
         notFound: Boolean = false,
     ): Map<String, Any?> {
-        val listed = statuses(codes, context, domain, ifMatch, body, unexpected, notFound)
+        val listed = statuses(kind, codes, context, domain, ifMatch, body, unexpected, notFound)
         val alike = like?.let { (name, theirs) ->
-            name to statuses(theirs, context, domain, ifMatch, body, unexpected, notFound)
+            name to statuses(name, theirs, context, domain, ifMatch, body, unexpected, notFound)
         }
         val scope = if (domain) checkNotNull(context) else WowSchemas.PREFIX.removeSuffix(".")
         return listed.entries.associateTo(LinkedHashMap()) { (status, entries) ->
@@ -109,6 +109,7 @@ internal class ErrorResponses(
 
     /** What [of] lists, by status: the entries of each. */
     private fun statuses(
+        kind: String,
         codes: List<String>,
         context: String?,
         domain: Boolean,
@@ -119,7 +120,7 @@ internal class ErrorResponses(
     ): Map<Int, List<Entry>> {
         val entries = mutableListOf<Pair<Int, Entry>>()
         (codes + PUBLIC + filterCodes).distinct().map(::frameworkError)
-            .forEach { entries += table.status(it) to Entry(it.code, it.description) }
+            .forEach { entries += table.status(it) to Entry(it.code, wordsFor(kind, it)) }
         if (notFound) {
             entries += NOT_FOUND_STATUS to Entry(null, NOT_FOUND)
         }
@@ -192,6 +193,10 @@ internal class ErrorResponses(
 
     /** What a framework code means for a service route, which sends no command. */
     private fun routeWords(error: ErrorManifest): String? = ROUTE_WORDS[error.code] ?: error.description
+
+    /** What a framework code means on routes of [kind], when the catalog's default wording is narrower than the route. */
+    private fun wordsFor(kind: String, error: ErrorManifest): String? =
+        KIND_WORDS[kind]?.get(error.code) ?: error.description
 
     /** A reference to the component response [name], registering [response] as it. */
     fun register(name: String, response: Map<String, Any?>): Map<String, Any?> {
@@ -330,9 +335,14 @@ internal class ErrorResponses(
         /**
          * The codes a dataset query answers: a query's, `wow.query.busy` among them (the host runs a dataset's queries
          * under the datasets' bulkhead, as a model's under its store's) and `wow.query.dataset-unavailable`, a dataset
-         * served but not queryable now; and `wow.query.dataset-not-found`, one not served to the caller.
+         * served but not queryable now; `wow.query.dataset-not-found`, one not served to the caller; and
+         * `wow.auth.unavailable` and `wow.peer.unavailable`, when a governed source's authorizer or owning service
+         * cannot decide access.
          */
-        val DATASET_QUERY: List<String> = QUERY + FrameworkCodes.QUERY_DATASET_NOT_FOUND
+        val DATASET_QUERY: List<String> = QUERY +
+            FrameworkCodes.QUERY_DATASET_NOT_FOUND +
+            FrameworkCodes.AUTH_UNAVAILABLE +
+            FrameworkCodes.PEER_UNAVAILABLE
 
         /**
          * The codes a query model's capability descriptor answers: `wow.auth.forbidden` among them, a caller the read
@@ -349,19 +359,27 @@ internal class ErrorResponses(
         /**
          * The codes a dataset's descriptor answers: a model's, and the dataset's own: not served to the caller, or
          * served but not queryable now. A `Wow-Scope` that does not parse is the public port's
-         * `wow.request.malformed`, as on every route ([PUBLIC]).
+         * `wow.request.malformed`, as on every route ([PUBLIC]). Unlike a dataset query, a descriptor does not evaluate
+         * governed-source access policies, so it does not attribute remote source resolution's `wow.peer.unavailable`
+         * (or `wow.auth.unavailable` unless the host configures [OpenApiOptions.filterCodes]).
          */
         val DATASET_DESCRIPTOR: List<String> = DESCRIPTOR + FrameworkCodes.QUERY_DATASET_UNAVAILABLE +
             FrameworkCodes.QUERY_DATASET_NOT_FOUND
 
         /**
-         * The codes the dataset list answers: a `Wow-Scope` that does not parse among the public port's ([PUBLIC]), and
-         * `wow.query.invalid`, a query parameter, which it reads none of (#7528).
+         * The codes the dataset list answers: a `Wow-Scope` that does not parse among the public port's ([PUBLIC]),
+         * `wow.query.invalid` for an unsupported or malformed query parameter (#7528), and undecided authorization or
+         * policy failures (`wow.request.rate-limited`, `wow.auth.unavailable`, `wow.peer.unavailable`) or unavailable
+         * storage (`wow.storage.unavailable`), which fail visibly rather than omitting datasets (#11752).
          */
         val DATASET_LIST: List<String> = listOf(
             FrameworkCodes.AUTH_UNAUTHENTICATED,
             FrameworkCodes.AUTH_FORBIDDEN,
             FrameworkCodes.QUERY_INVALID,
+            FrameworkCodes.REQUEST_RATE_LIMITED,
+            FrameworkCodes.AUTH_UNAVAILABLE,
+            FrameworkCodes.PEER_UNAVAILABLE,
+            FrameworkCodes.STORAGE_UNAVAILABLE,
         )
 
         /**
@@ -415,6 +433,24 @@ internal class ErrorResponses(
         private val ROUTE_WORDS: Map<String, String> = mapOf(
             FrameworkCodes.AUTH_FORBIDDEN to "The caller may not call this route: an authorizer refused it, or it " +
                 "names a scope it may not act in.",
+        )
+
+        /** Route-kind overrides where a framework code's default wording names CoSec alone. */
+        private val KIND_WORDS: Map<String, Map<String, String>> = mapOf(
+            "dataset-query" to mapOf(
+                FrameworkCodes.AUTH_UNAVAILABLE to "An authorizer could not decide whether the request or a governed " +
+                    "dataset source may proceed; nothing was done, so it may be sent again.",
+                FrameworkCodes.PEER_UNAVAILABLE to "A governed dataset source's owning service could not be reached " +
+                    "or did not answer in time; nothing was done, so the request may be sent again.",
+            ),
+            "datasets" to mapOf(
+                FrameworkCodes.AUTH_UNAVAILABLE to "An authorizer or dataset policy could not decide whether the " +
+                    "caller sees a dataset; nothing was done, so the request may be sent again.",
+                FrameworkCodes.PEER_UNAVAILABLE to "An upstream service could not be reached while deciding dataset " +
+                    "catalog visibility; nothing was done, so the request may be sent again.",
+                FrameworkCodes.REQUEST_RATE_LIMITED to "An authorizer, dataset policy, or rate limiter refused the " +
+                    "request for a rate limit; nothing was done, so it may be sent again after Retry-After.",
+            ),
         )
 
         private const val QUERY_PREFIX = "wow.query."

@@ -73,10 +73,18 @@ class ErrorResponsesTest {
                 .isEqualTo(ref("responses", "wow.query.409"))
         }
         codes(component("wow.query.409")).assert().containsExactly(FrameworkCodes.QUERY_DATASET_UNAVAILABLE)
-        // A dataset not served is a dataset's alone.
-        ErrorResponses.QUERY.assert().doesNotContain(FrameworkCodes.QUERY_DATASET_NOT_FOUND)
-        ErrorResponses.DATASET_QUERY.assert()
-            .isEqualTo(ErrorResponses.QUERY + FrameworkCodes.QUERY_DATASET_NOT_FOUND)
+        // A dataset not served and remote governed source 503s are a dataset query's alone.
+        ErrorResponses.QUERY.assert().doesNotContain(
+            FrameworkCodes.QUERY_DATASET_NOT_FOUND,
+            FrameworkCodes.AUTH_UNAVAILABLE,
+            FrameworkCodes.PEER_UNAVAILABLE,
+        )
+        ErrorResponses.DATASET_QUERY.assert().isEqualTo(
+            ErrorResponses.QUERY +
+                FrameworkCodes.QUERY_DATASET_NOT_FOUND +
+                FrameworkCodes.AUTH_UNAVAILABLE +
+                FrameworkCodes.PEER_UNAVAILABLE,
+        )
         // A broken history (`wow.aggregate.history-incomplete`) and an unexpected failure: a state read and trace list both.
         listOf("/shop/cart/{id}/state", "/shop/cart/{id}/state/trace").forEach { path ->
             responses(operation("get", path))["500"].assert().isEqualTo(ref("responses", "wow.state.500"))
@@ -185,6 +193,87 @@ class ErrorResponsesTest {
                 }
             }
         }
+    }
+
+    @Test
+    @Suppress("UNCHECKED_CAST")
+    fun `dataset query, descriptor, and catalog responses should align 503 and 429 codes without host filters`() {
+        val datasetPath = "/wow/dataset/{context}/{dataset}/query"
+        val doc = ManifestOpenApi.write(MANIFEST, OpenApiOptions.of(datasets = true))
+        OpenApiChecks.check(doc)
+
+        val query503 = responseOf(doc, "post", datasetPath, "503")!!
+        codes(query503).assert().containsExactly(
+            FrameworkCodes.STORAGE_UNAVAILABLE,
+            FrameworkCodes.NODE_CLOSING,
+            FrameworkCodes.AUTH_UNAVAILABLE,
+            FrameworkCodes.PEER_UNAVAILABLE,
+        )
+        query503["description"].toString().assert().doesNotContain("Only CoSec's refusals carry it")
+        (query503["headers"] as Map<String, Any?>).assert().containsKey(WowHttpContract.RETRY_AFTER_HEADER)
+
+        // GET dataset descriptor does not invoke AccessQueryPolicy / remote governed source resolution.
+        codes(responseOf(doc, "get", datasetPath, "503")!!).assert()
+            .containsExactly(FrameworkCodes.STORAGE_UNAVAILABLE)
+        responseOf(doc, "get", datasetPath, "429").assert().isNull()
+
+        // GET /wow/dataset documents undecided 503/429 catalog refusals (#11752).
+        val catalog503 = responseOf(doc, "get", "/wow/dataset", "503")!!
+        codes(catalog503).assert().containsExactly(
+            FrameworkCodes.AUTH_UNAVAILABLE,
+            FrameworkCodes.PEER_UNAVAILABLE,
+            FrameworkCodes.STORAGE_UNAVAILABLE,
+        )
+        catalog503["description"].toString().assert().doesNotContain("Only CoSec's refusals carry it")
+        (catalog503["headers"] as Map<String, Any?>).assert().containsKey(WowHttpContract.RETRY_AFTER_HEADER)
+        val catalog429 = responseOf(doc, "get", "/wow/dataset", "429")!!
+        codes(catalog429).assert().containsExactly(FrameworkCodes.REQUEST_RATE_LIMITED)
+        catalog429["description"].toString().assert().doesNotContain("CoSec refused the request")
+        (catalog429["headers"] as Map<String, Any?>).assert().containsKey(WowHttpContract.RETRY_AFTER_HEADER)
+    }
+
+    @Test
+    fun `dataset responses should deduplicate host filterCodes and keep narrow descriptor attribution`() {
+        val datasetPath = "/wow/dataset/{context}/{dataset}/query"
+        val doc = ManifestOpenApi.write(
+            MANIFEST,
+            OpenApiOptions.of(
+                datasets = true,
+                filterCodes = listOf(FrameworkCodes.REQUEST_RATE_LIMITED, FrameworkCodes.AUTH_UNAVAILABLE),
+            ),
+        )
+        OpenApiChecks.check(doc)
+        codes(responseOf(doc, "post", datasetPath, "503")!!).assert().containsExactly(
+            FrameworkCodes.STORAGE_UNAVAILABLE,
+            FrameworkCodes.NODE_CLOSING,
+            FrameworkCodes.AUTH_UNAVAILABLE,
+            FrameworkCodes.PEER_UNAVAILABLE,
+        )
+        codes(responseOf(doc, "post", datasetPath, "429")!!).assert().containsExactly(
+            FrameworkCodes.QUERY_BUSY,
+            FrameworkCodes.REQUEST_RATE_LIMITED,
+        )
+        codes(responseOf(doc, "get", datasetPath, "503")!!).assert().containsExactly(
+            FrameworkCodes.STORAGE_UNAVAILABLE,
+            FrameworkCodes.AUTH_UNAVAILABLE,
+        )
+        codes(responseOf(doc, "get", datasetPath, "429")!!).assert()
+            .containsExactly(FrameworkCodes.REQUEST_RATE_LIMITED)
+        codes(responseOf(doc, "get", "/wow/dataset", "503")!!).assert().containsExactly(
+            FrameworkCodes.AUTH_UNAVAILABLE,
+            FrameworkCodes.PEER_UNAVAILABLE,
+            FrameworkCodes.STORAGE_UNAVAILABLE,
+        )
+        codes(responseOf(doc, "get", "/wow/dataset", "429")!!).assert()
+            .containsExactly(FrameworkCodes.REQUEST_RATE_LIMITED)
+    }
+
+    @Suppress("UNCHECKED_CAST")
+    private fun responseOf(doc: Map<String, Any?>, method: String, path: String, status: String): Map<String, Any?>? {
+        val paths = doc["paths"] as Map<String, Map<String, Any?>>
+        val op = paths.getValue(path).getValue(method) as Map<String, Any?>
+        val ref = (responses(op)[status] as? Map<String, Any?>)?.get("\$ref") as? String ?: return null
+        return doc.components("responses").getValue(ref.substringAfterLast('/')) as Map<String, Any?>
     }
 
     @Test

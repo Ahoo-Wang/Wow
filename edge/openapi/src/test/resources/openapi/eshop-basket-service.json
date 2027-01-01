@@ -1980,7 +1980,8 @@
                                     "const" : "eshop-basket.basket.BasketCheckedOut"
                                   },
                                   "revision" : {
-                                    "type" : "integer"
+                                    "type" : "integer",
+                                    "maximum" : 1
                                   },
                                   "body" : {
                                     "$ref" : "#/components/schemas/eshop-basket.basket.BasketCheckedOut"
@@ -1996,7 +1997,8 @@
                                     "const" : "eshop-basket.basket.BasketCleared"
                                   },
                                   "revision" : {
-                                    "type" : "integer"
+                                    "type" : "integer",
+                                    "maximum" : 1
                                   },
                                   "body" : {
                                     "$ref" : "#/components/schemas/eshop-basket.basket.BasketCleared"
@@ -2012,7 +2014,8 @@
                                     "const" : "eshop-basket.basket.BasketItemAdded"
                                   },
                                   "revision" : {
-                                    "type" : "integer"
+                                    "type" : "integer",
+                                    "maximum" : 1
                                   },
                                   "body" : {
                                     "$ref" : "#/components/schemas/eshop-basket.basket.BasketItemAdded"
@@ -2028,7 +2031,8 @@
                                     "const" : "eshop-basket.basket.BasketItemQuantityChanged"
                                   },
                                   "revision" : {
-                                    "type" : "integer"
+                                    "type" : "integer",
+                                    "maximum" : 1
                                   },
                                   "body" : {
                                     "$ref" : "#/components/schemas/eshop-basket.basket.BasketItemQuantityChanged"
@@ -2044,7 +2048,8 @@
                                     "const" : "eshop-basket.basket.BasketItemRemoved"
                                   },
                                   "revision" : {
-                                    "type" : "integer"
+                                    "type" : "integer",
+                                    "maximum" : 1
                                   },
                                   "body" : {
                                     "$ref" : "#/components/schemas/eshop-basket.basket.BasketItemRemoved"
@@ -2053,6 +2058,8 @@
                                 "required" : [ "name", "revision", "body" ]
                               }, {
                                 "$ref" : "#/components/schemas/wow.SystemEvent"
+                              }, {
+                                "$ref" : "#/components/schemas/wow.UnknownEvent"
                               } ]
                             }
                           }
@@ -2237,7 +2244,8 @@
                                     "const" : "eshop-basket.basket.BasketCheckedOut"
                                   },
                                   "revision" : {
-                                    "type" : "integer"
+                                    "type" : "integer",
+                                    "maximum" : 1
                                   },
                                   "body" : {
                                     "$ref" : "#/components/schemas/eshop-basket.basket.BasketCheckedOut"
@@ -2253,7 +2261,8 @@
                                     "const" : "eshop-basket.basket.BasketCleared"
                                   },
                                   "revision" : {
-                                    "type" : "integer"
+                                    "type" : "integer",
+                                    "maximum" : 1
                                   },
                                   "body" : {
                                     "$ref" : "#/components/schemas/eshop-basket.basket.BasketCleared"
@@ -2269,7 +2278,8 @@
                                     "const" : "eshop-basket.basket.BasketItemAdded"
                                   },
                                   "revision" : {
-                                    "type" : "integer"
+                                    "type" : "integer",
+                                    "maximum" : 1
                                   },
                                   "body" : {
                                     "$ref" : "#/components/schemas/eshop-basket.basket.BasketItemAdded"
@@ -2285,7 +2295,8 @@
                                     "const" : "eshop-basket.basket.BasketItemQuantityChanged"
                                   },
                                   "revision" : {
-                                    "type" : "integer"
+                                    "type" : "integer",
+                                    "maximum" : 1
                                   },
                                   "body" : {
                                     "$ref" : "#/components/schemas/eshop-basket.basket.BasketItemQuantityChanged"
@@ -2301,7 +2312,8 @@
                                     "const" : "eshop-basket.basket.BasketItemRemoved"
                                   },
                                   "revision" : {
-                                    "type" : "integer"
+                                    "type" : "integer",
+                                    "maximum" : 1
                                   },
                                   "body" : {
                                     "$ref" : "#/components/schemas/eshop-basket.basket.BasketItemRemoved"
@@ -2310,6 +2322,8 @@
                                 "required" : [ "name", "revision", "body" ]
                               }, {
                                 "$ref" : "#/components/schemas/wow.SystemEvent"
+                              }, {
+                                "$ref" : "#/components/schemas/wow.UnknownEvent"
                               } ]
                             }
                           }
@@ -2400,7 +2414,12 @@
                           "$ref" : "#/components/schemas/wow.Snapshot",
                           "properties" : {
                             "state" : {
-                              "$ref" : "#/components/schemas/eshop-basket.basket"
+                              "anyOf" : [ {
+                                "$ref" : "#/components/schemas/eshop-basket.basket"
+                              }, {
+                                "type" : "object",
+                                "description" : "A partial projection of the aggregate's state when the query specifies `projection`."
+                              } ]
                             }
                           }
                         }
@@ -2415,7 +2434,12 @@
                           "$ref" : "#/components/schemas/wow.Snapshot",
                           "properties" : {
                             "state" : {
-                              "$ref" : "#/components/schemas/eshop-basket.basket"
+                              "anyOf" : [ {
+                                "$ref" : "#/components/schemas/eshop-basket.basket"
+                              }, {
+                                "type" : "object",
+                                "description" : "A partial projection of the aggregate's state when the query specifies `projection`."
+                              } ]
                             }
                           }
                         }
@@ -2430,7 +2454,12 @@
                           "$ref" : "#/components/schemas/wow.Snapshot",
                           "properties" : {
                             "state" : {
-                              "$ref" : "#/components/schemas/eshop-basket.basket"
+                              "anyOf" : [ {
+                                "$ref" : "#/components/schemas/eshop-basket.basket"
+                              }, {
+                                "type" : "object",
+                                "description" : "A partial projection of the aggregate's state when the query specifies `projection`."
+                              } ]
                             }
                           }
                         }
@@ -2440,7 +2469,12 @@
                     "$ref" : "#/components/schemas/wow.Snapshot",
                     "properties" : {
                       "state" : {
-                        "$ref" : "#/components/schemas/eshop-basket.basket"
+                        "anyOf" : [ {
+                          "$ref" : "#/components/schemas/eshop-basket.basket"
+                        }, {
+                          "type" : "object",
+                          "description" : "A partial projection of the aggregate's state when the query specifies `projection`."
+                        } ]
                       }
                     }
                   }, {
@@ -2461,7 +2495,12 @@
                     "$ref" : "#/components/schemas/wow.Snapshot",
                     "properties" : {
                       "state" : {
-                        "$ref" : "#/components/schemas/eshop-basket.basket"
+                        "anyOf" : [ {
+                          "$ref" : "#/components/schemas/eshop-basket.basket"
+                        }, {
+                          "type" : "object",
+                          "description" : "A partial projection of the aggregate's state when the query specifies `projection`."
+                        } ]
                       }
                     }
                   },
@@ -2659,7 +2698,8 @@
                                       "const" : "eshop-basket.basket.BasketCheckedOut"
                                     },
                                     "revision" : {
-                                      "type" : "integer"
+                                      "type" : "integer",
+                                      "maximum" : 1
                                     },
                                     "body" : {
                                       "$ref" : "#/components/schemas/eshop-basket.basket.BasketCheckedOut"
@@ -2675,7 +2715,8 @@
                                       "const" : "eshop-basket.basket.BasketCleared"
                                     },
                                     "revision" : {
-                                      "type" : "integer"
+                                      "type" : "integer",
+                                      "maximum" : 1
                                     },
                                     "body" : {
                                       "$ref" : "#/components/schemas/eshop-basket.basket.BasketCleared"
@@ -2691,7 +2732,8 @@
                                       "const" : "eshop-basket.basket.BasketItemAdded"
                                     },
                                     "revision" : {
-                                      "type" : "integer"
+                                      "type" : "integer",
+                                      "maximum" : 1
                                     },
                                     "body" : {
                                       "$ref" : "#/components/schemas/eshop-basket.basket.BasketItemAdded"
@@ -2707,7 +2749,8 @@
                                       "const" : "eshop-basket.basket.BasketItemQuantityChanged"
                                     },
                                     "revision" : {
-                                      "type" : "integer"
+                                      "type" : "integer",
+                                      "maximum" : 1
                                     },
                                     "body" : {
                                       "$ref" : "#/components/schemas/eshop-basket.basket.BasketItemQuantityChanged"
@@ -2723,7 +2766,8 @@
                                       "const" : "eshop-basket.basket.BasketItemRemoved"
                                     },
                                     "revision" : {
-                                      "type" : "integer"
+                                      "type" : "integer",
+                                      "maximum" : 1
                                     },
                                     "body" : {
                                       "$ref" : "#/components/schemas/eshop-basket.basket.BasketItemRemoved"
@@ -2732,6 +2776,8 @@
                                   "required" : [ "name", "revision", "body" ]
                                 }, {
                                   "$ref" : "#/components/schemas/wow.SystemEvent"
+                                }, {
+                                  "$ref" : "#/components/schemas/wow.UnknownEvent"
                                 } ]
                               }
                             }
@@ -2759,7 +2805,8 @@
                                       "const" : "eshop-basket.basket.BasketCheckedOut"
                                     },
                                     "revision" : {
-                                      "type" : "integer"
+                                      "type" : "integer",
+                                      "maximum" : 1
                                     },
                                     "body" : {
                                       "$ref" : "#/components/schemas/eshop-basket.basket.BasketCheckedOut"
@@ -2775,7 +2822,8 @@
                                       "const" : "eshop-basket.basket.BasketCleared"
                                     },
                                     "revision" : {
-                                      "type" : "integer"
+                                      "type" : "integer",
+                                      "maximum" : 1
                                     },
                                     "body" : {
                                       "$ref" : "#/components/schemas/eshop-basket.basket.BasketCleared"
@@ -2791,7 +2839,8 @@
                                       "const" : "eshop-basket.basket.BasketItemAdded"
                                     },
                                     "revision" : {
-                                      "type" : "integer"
+                                      "type" : "integer",
+                                      "maximum" : 1
                                     },
                                     "body" : {
                                       "$ref" : "#/components/schemas/eshop-basket.basket.BasketItemAdded"
@@ -2807,7 +2856,8 @@
                                       "const" : "eshop-basket.basket.BasketItemQuantityChanged"
                                     },
                                     "revision" : {
-                                      "type" : "integer"
+                                      "type" : "integer",
+                                      "maximum" : 1
                                     },
                                     "body" : {
                                       "$ref" : "#/components/schemas/eshop-basket.basket.BasketItemQuantityChanged"
@@ -2823,7 +2873,8 @@
                                       "const" : "eshop-basket.basket.BasketItemRemoved"
                                     },
                                     "revision" : {
-                                      "type" : "integer"
+                                      "type" : "integer",
+                                      "maximum" : 1
                                     },
                                     "body" : {
                                       "$ref" : "#/components/schemas/eshop-basket.basket.BasketItemRemoved"
@@ -2832,6 +2883,8 @@
                                   "required" : [ "name", "revision", "body" ]
                                 }, {
                                   "$ref" : "#/components/schemas/wow.SystemEvent"
+                                }, {
+                                  "$ref" : "#/components/schemas/wow.UnknownEvent"
                                 } ]
                               }
                             }
@@ -2859,7 +2912,8 @@
                                       "const" : "eshop-basket.basket.BasketCheckedOut"
                                     },
                                     "revision" : {
-                                      "type" : "integer"
+                                      "type" : "integer",
+                                      "maximum" : 1
                                     },
                                     "body" : {
                                       "$ref" : "#/components/schemas/eshop-basket.basket.BasketCheckedOut"
@@ -2875,7 +2929,8 @@
                                       "const" : "eshop-basket.basket.BasketCleared"
                                     },
                                     "revision" : {
-                                      "type" : "integer"
+                                      "type" : "integer",
+                                      "maximum" : 1
                                     },
                                     "body" : {
                                       "$ref" : "#/components/schemas/eshop-basket.basket.BasketCleared"
@@ -2891,7 +2946,8 @@
                                       "const" : "eshop-basket.basket.BasketItemAdded"
                                     },
                                     "revision" : {
-                                      "type" : "integer"
+                                      "type" : "integer",
+                                      "maximum" : 1
                                     },
                                     "body" : {
                                       "$ref" : "#/components/schemas/eshop-basket.basket.BasketItemAdded"
@@ -2907,7 +2963,8 @@
                                       "const" : "eshop-basket.basket.BasketItemQuantityChanged"
                                     },
                                     "revision" : {
-                                      "type" : "integer"
+                                      "type" : "integer",
+                                      "maximum" : 1
                                     },
                                     "body" : {
                                       "$ref" : "#/components/schemas/eshop-basket.basket.BasketItemQuantityChanged"
@@ -2923,7 +2980,8 @@
                                       "const" : "eshop-basket.basket.BasketItemRemoved"
                                     },
                                     "revision" : {
-                                      "type" : "integer"
+                                      "type" : "integer",
+                                      "maximum" : 1
                                     },
                                     "body" : {
                                       "$ref" : "#/components/schemas/eshop-basket.basket.BasketItemRemoved"
@@ -2932,6 +2990,8 @@
                                   "required" : [ "name", "revision", "body" ]
                                 }, {
                                   "$ref" : "#/components/schemas/wow.SystemEvent"
+                                }, {
+                                  "$ref" : "#/components/schemas/wow.UnknownEvent"
                                 } ]
                               }
                             }
@@ -2954,7 +3014,8 @@
                                 "const" : "eshop-basket.basket.BasketCheckedOut"
                               },
                               "revision" : {
-                                "type" : "integer"
+                                "type" : "integer",
+                                "maximum" : 1
                               },
                               "body" : {
                                 "$ref" : "#/components/schemas/eshop-basket.basket.BasketCheckedOut"
@@ -2970,7 +3031,8 @@
                                 "const" : "eshop-basket.basket.BasketCleared"
                               },
                               "revision" : {
-                                "type" : "integer"
+                                "type" : "integer",
+                                "maximum" : 1
                               },
                               "body" : {
                                 "$ref" : "#/components/schemas/eshop-basket.basket.BasketCleared"
@@ -2986,7 +3048,8 @@
                                 "const" : "eshop-basket.basket.BasketItemAdded"
                               },
                               "revision" : {
-                                "type" : "integer"
+                                "type" : "integer",
+                                "maximum" : 1
                               },
                               "body" : {
                                 "$ref" : "#/components/schemas/eshop-basket.basket.BasketItemAdded"
@@ -3002,7 +3065,8 @@
                                 "const" : "eshop-basket.basket.BasketItemQuantityChanged"
                               },
                               "revision" : {
-                                "type" : "integer"
+                                "type" : "integer",
+                                "maximum" : 1
                               },
                               "body" : {
                                 "$ref" : "#/components/schemas/eshop-basket.basket.BasketItemQuantityChanged"
@@ -3018,7 +3082,8 @@
                                 "const" : "eshop-basket.basket.BasketItemRemoved"
                               },
                               "revision" : {
-                                "type" : "integer"
+                                "type" : "integer",
+                                "maximum" : 1
                               },
                               "body" : {
                                 "$ref" : "#/components/schemas/eshop-basket.basket.BasketItemRemoved"
@@ -3027,6 +3092,8 @@
                             "required" : [ "name", "revision", "body" ]
                           }, {
                             "$ref" : "#/components/schemas/wow.SystemEvent"
+                          }, {
+                            "$ref" : "#/components/schemas/wow.UnknownEvent"
                           } ]
                         }
                       }
@@ -3060,7 +3127,8 @@
                                 "const" : "eshop-basket.basket.BasketCheckedOut"
                               },
                               "revision" : {
-                                "type" : "integer"
+                                "type" : "integer",
+                                "maximum" : 1
                               },
                               "body" : {
                                 "$ref" : "#/components/schemas/eshop-basket.basket.BasketCheckedOut"
@@ -3076,7 +3144,8 @@
                                 "const" : "eshop-basket.basket.BasketCleared"
                               },
                               "revision" : {
-                                "type" : "integer"
+                                "type" : "integer",
+                                "maximum" : 1
                               },
                               "body" : {
                                 "$ref" : "#/components/schemas/eshop-basket.basket.BasketCleared"
@@ -3092,7 +3161,8 @@
                                 "const" : "eshop-basket.basket.BasketItemAdded"
                               },
                               "revision" : {
-                                "type" : "integer"
+                                "type" : "integer",
+                                "maximum" : 1
                               },
                               "body" : {
                                 "$ref" : "#/components/schemas/eshop-basket.basket.BasketItemAdded"
@@ -3108,7 +3178,8 @@
                                 "const" : "eshop-basket.basket.BasketItemQuantityChanged"
                               },
                               "revision" : {
-                                "type" : "integer"
+                                "type" : "integer",
+                                "maximum" : 1
                               },
                               "body" : {
                                 "$ref" : "#/components/schemas/eshop-basket.basket.BasketItemQuantityChanged"
@@ -3124,7 +3195,8 @@
                                 "const" : "eshop-basket.basket.BasketItemRemoved"
                               },
                               "revision" : {
-                                "type" : "integer"
+                                "type" : "integer",
+                                "maximum" : 1
                               },
                               "body" : {
                                 "$ref" : "#/components/schemas/eshop-basket.basket.BasketItemRemoved"
@@ -3133,6 +3205,8 @@
                             "required" : [ "name", "revision", "body" ]
                           }, {
                             "$ref" : "#/components/schemas/wow.SystemEvent"
+                          }, {
+                            "$ref" : "#/components/schemas/wow.UnknownEvent"
                           } ]
                         }
                       }
@@ -3585,7 +3659,7 @@
             "type" : "integer"
           },
           "body" : {
-            "description" : "The event as the log stores it."
+            "description" : "The event as the log stores it, or `null` when masked whole (an unknown event or a newer revision written during a rolling upgrade)."
           }
         },
         "required" : [ "name", "revision", "body" ]
@@ -3719,6 +3793,22 @@
           },
           "required" : [ "name", "revision", "body" ]
         } ]
+      },
+      "wow.UnknownEvent" : {
+        "type" : "object",
+        "description" : "An event this node's Manifest does not know at its stored revision (an unknown event name or a newer revision written during a rolling upgrade): its body is masked to `null`.",
+        "properties" : {
+          "name" : {
+            "type" : "string"
+          },
+          "revision" : {
+            "type" : "integer"
+          },
+          "body" : {
+            "type" : "null"
+          }
+        },
+        "required" : [ "name", "revision", "body" ]
       },
       "wow.DatasetEntry" : {
         "type" : "object",
