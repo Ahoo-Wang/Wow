@@ -13,6 +13,7 @@
 
 package me.ahoo.wow.analytics.catalog.client
 
+import me.ahoo.wow.api.read.DatasetName
 import org.springframework.boot.health.contributor.Health
 import org.springframework.boot.health.contributor.Status
 
@@ -24,7 +25,8 @@ private val DEGRADED = Status("DEGRADED")
  * still serves what it had, or while the catalog refuses the full feed due and the node follows what changed alone,
  * `DEGRADED` with `degraded=catalog-feed-incomplete` while the last answer, full or
  * incremental, holds a publication that names no dataset, `DEGRADED` with `degraded=lkg-persist-failed` when the last
- * LKG snapshot write failed, `DOWN` when it has nothing to serve, `OUT_OF_SERVICE` before the first sync.
+ * LKG snapshot write failed, `DOWN` when it has nothing to serve, `OUT_OF_SERVICE` before the first sync. The refused
+ * datasets are named whatever the status.
  */
 internal fun datasetCatalogHealth(subscriber: DatasetCatalogSubscriber): Health {
     val degraded = subscriber.degraded
@@ -39,6 +41,7 @@ internal fun datasetCatalogHealth(subscriber: DatasetCatalogSubscriber): Health 
             .withDetail("datasets", subscriber.appliedCount)
         subscriber.lkgSavedAt?.let { builder.withDetail("savedAt", it) }
         lkgFailure?.let { builder.withDetail("lkgPersistFailure", it) }
+        appendRefused(builder, subscriber.refused)
         appendCommitFailures(builder, commitFailures, failedCommits)
         return builder.build()
     }
@@ -53,18 +56,22 @@ internal fun datasetCatalogHealth(subscriber: DatasetCatalogSubscriber): Health 
         else -> Health.up()
     }
     builder.withDetail("datasets", subscriber.appliedCount)
-    val refused = subscriber.refused
+    appendRefused(builder, subscriber.refused)
+    appendCommitFailures(builder, commitFailures, failedCommits)
+    return builder.build()
+}
+
+/** Names the [refused] datasets; why each is, which may repeat a listener's message, is the log's to say. */
+private fun appendRefused(builder: Health.Builder, refused: Map<DatasetName, String>) {
     if (refused.isNotEmpty()) {
         builder.withDetail("refused", refused.keys.map { it.toString() })
     }
-    appendCommitFailures(builder, commitFailures, failedCommits)
-    return builder.build()
 }
 
 private fun appendCommitFailures(
     builder: Health.Builder,
     commitFailures: Long,
-    failedCommits: Map<me.ahoo.wow.api.read.DatasetName, String>,
+    failedCommits: Map<DatasetName, String>,
 ) {
     if (commitFailures > 0 || failedCommits.isNotEmpty()) {
         builder.withDetail("commitFailures", commitFailures)

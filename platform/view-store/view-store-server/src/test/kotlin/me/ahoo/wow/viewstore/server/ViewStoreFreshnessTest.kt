@@ -101,6 +101,30 @@ class ViewStoreFreshnessTest {
     }
 
     @Test
+    fun `a caller acting as the system owner should be told that a system view may be missing, not that none is`() {
+        val stored = create(ADMIN.system)
+        listOf(FreshnessSignal.LAGGING, FreshnessSignal.REBUILDING).forEach { signal ->
+            freshness.signal = signal
+            store.get("/view-store/views/v-none", BOB.system).assertProblem(UNAVAILABLE, STORAGE_UNAVAILABLE)
+            listOf("all", stored).forEach { id ->
+                store.get("/view-store/views/$id", BOB.system).assertOk().json["id"].asString().assert()
+                    .describedAs("$id, $signal").isEqualTo(id)
+            }
+            // None of this definition is configured, and the stored ones may miss some.
+            store.get("/view-store/system-views?definitionId=customers", BOB)
+                .assertProblem(UNAVAILABLE, STORAGE_UNAVAILABLE)
+            store.get("/view-store/system-views?definitionId=orders", BOB).assertOk()
+        }
+        listOf(FreshnessSignal.CURRENT, FreshnessSignal.UNKNOWN).forEach { signal ->
+            freshness.signal = signal
+            store.get("/view-store/views/v-none", BOB.system).assertProblem(NOT_FOUND, "view-store.not-found")
+            store.get("/view-store/views/$stored", BOB.system).assertOk()
+            store.get("/view-store/system-views?definitionId=customers", BOB).assertOk().json["views"].size().assert()
+                .describedAs(signal.name).isEqualTo(0)
+        }
+    }
+
+    @Test
     fun `a claim refused while behind should commit nothing, and succeed under its request id once caught up`() {
         val view = create(CAROL.shared)
         fun version(): Int = store.get("/view-store/view/$view/state", CAROL.shared).assertOk().json["version"].asInt()

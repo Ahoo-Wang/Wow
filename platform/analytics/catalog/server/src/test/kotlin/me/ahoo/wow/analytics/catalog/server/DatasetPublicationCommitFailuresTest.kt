@@ -39,12 +39,18 @@ import me.ahoo.wow.api.annotation.ExperimentalWowApi
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.api.annotation.WowSpi
 import me.ahoo.wow.api.read.DatasetName
+import me.ahoo.wow.api.read.FreshnessListener
 import me.ahoo.wow.api.read.NodeQueryApi
+import me.ahoo.wow.api.read.ReadFreshness
 import me.ahoo.wow.api.read.Snapshot
+import me.ahoo.wow.api.read.TrustedQueries
 import me.ahoo.wow.query.dataset.QueryDatasetChange
 import me.ahoo.wow.query.dataset.QueryDatasetListener
 import me.ahoo.wow.query.dataset.QueryDatasets
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.params.ParameterizedTest
+import org.junit.jupiter.params.provider.EnumSource
+import org.junit.jupiter.params.provider.ValueSource
 import org.springframework.boot.health.contributor.Status
 import java.time.Clock
 import java.time.Duration
@@ -57,11 +63,19 @@ import java.time.ZoneOffset
  * until every listener followed (#11582).
  */
 class DatasetPublicationCommitFailuresTest {
+    /** When the listener stands in the way of a change: before it is made, or once it is. */
+    enum class Hindrance { PREPARE, COMMIT }
+
     private var rows: List<Snapshot<DatasetState>> = emptyList()
-    private val api = mockk<NodeQueryApi> {
-        every { trusted().unbounded().observing(any()).snapshots(DatasetState::class.java).list(any()) } answers {
-            flowOf(*rows.toTypedArray())
+    private var freshness = ReadFreshness.CURRENT
+    private val api: NodeQueryApi = run {
+        val unbounded = mockk<TrustedQueries>()
+        every { unbounded.observing(any()) } answers {
+            firstArg<FreshnessListener>().read(freshness)
+            unbounded
         }
+        every { unbounded.snapshots(DatasetState::class.java).list(any()) } answers { flowOf(*rows.toTypedArray()) }
+        mockk { every { trusted().unbounded() } returns unbounded }
     }
     private var now = 1_000_000L
     private val clock = object : Clock() {
@@ -72,12 +86,32 @@ class DatasetPublicationCommitFailuresTest {
 
     /** Whether the listener fails each commit. */
     private var failing = false
+
+    /** Whether the listener refuses each change. */
+    private var refusing = false
+
+    /** Whether the listener takes a dataset that is unavailable. */
+    private var takesUnavailable = true
     private val datasets = QueryDatasets().also {
         it.listen(
             object : QueryDatasetListener {
+                override fun validate(change: QueryDatasetChange) {
+                    check(!refusing) { "secret gateway refusal" }
+                    val unavailable = change !is QueryDatasetChange.Removed && change.dataset.unavailable != null
+                    check(takesUnavailable || !unavailable) {
+                        "secret gateway refusal of an unavailable dataset"
+                    }
+                }
+
                 override fun apply(change: QueryDatasetChange) = check(!failing) { "secret gateway failure" }
             },
         )
+    }
+
+    /** Has the listener stand in the way of every change at [hindrance], or of none. */
+    private fun hinder(hindrance: Hindrance?) {
+        refusing = hindrance == Hindrance.PREPARE
+        failing = hindrance == Hindrance.COMMIT
     }
     private val watcher = DatasetPublicationWatcher(
         { api },
@@ -220,8 +254,7 @@ class DatasetPublicationCommitFailuresTest {
             health().status.assert().isEqualTo(AnalyticsCatalogConfiguration.DEGRADED)
 
             // A withholding the listener does not follow is made again at the next read.
-            val unreadable = DatasetMetric("p_bad", DatasetMetricKind.PERCENTILE, field = "note", quantile = 1.5)
-            rows = listOf(orders(2, metrics = listOf(unreadable)))
+            rows = listOf(orders(2, metrics = listOf(UNREADABLE)))
             watcher.sync().assert().isEqualTo(0)
             datasets[ORDERS]!!.unavailable.assert().isEqualTo(DatasetPublicationWatcher.UNREADABLE_PUBLICATION)
             watcher.failedCommits.keys.assert().containsExactly(ORDERS)
@@ -237,8 +270,170 @@ class DatasetPublicationCommitFailuresTest {
             health().status.assert().isEqualTo(Status.UP)
         }
 
+    private fun assertGone() {
+        datasets[ORDERS].assert().isNull()
+        watcher.refused.assert().isEmpty()
+        watcher.failedCommits.assert().isEmpty()
+    }
+
+    @ParameterizedTest
+    @EnumSource(Hindrance::class)
+    fun `a dataset found gone, which a listener kept, should leave at the next read, though that lists none`(
+        hindrance: Hindrance,
+    ): Unit = runBlocking {
+        // The next read is of the changes alone: a full one is not due, or cannot be made.
+        listOf(ReadFreshness.CURRENT, ReadFreshness.REBUILDING, ReadFreshness.BEHIND).forEach { next ->
+            freshness = ReadFreshness.CURRENT
+            rows = listOf(orders(1))
+            now += RECONCILE
+            watcher.sync().assert().isEqualTo(1)
+
+            hinder(hindrance)
+            rows = emptyList()
+            now += RECONCILE
+            watcher.sync().assert().isEqualTo(0)
+            watcher.refused.keys.assert().containsExactly(ORDERS)
+
+            hinder(null)
+            freshness = next
+            now += if (next == ReadFreshness.CURRENT) 5_000L else RECONCILE
+            watcher.sync().assert().describedAs(next.wire).isEqualTo(1)
+            assertGone()
+            watcher.sync().assert().isEqualTo(0)
+        }
+    }
+
+    @ParameterizedTest
+    @EnumSource(Hindrance::class)
+    fun `a retired dataset a listener kept should be removed again at every read until it leaves`(
+        hindrance: Hindrance,
+    ): Unit = runBlocking {
+        rows = listOf(orders(1))
+        watcher.sync().assert().isEqualTo(1)
+
+        freshness = ReadFreshness.REBUILDING
+        hinder(hindrance)
+        rows = listOf(orders(1, retired = true))
+        now += RECONCILE
+        watcher.sync().assert().isEqualTo(0)
+        rows = emptyList()
+        now += RECONCILE
+        watcher.sync().assert().isEqualTo(0)
+        watcher.refused.keys.assert().containsExactly(ORDERS)
+
+        hinder(null)
+        now += 5_000
+        watcher.sync().assert().isEqualTo(1)
+        assertGone()
+    }
+
+    @ParameterizedTest
+    @EnumSource(Hindrance::class)
+    fun `a dataset served anew should not leave for a removal a listener kept from being made`(
+        hindrance: Hindrance,
+    ): Unit = runBlocking {
+        rows = listOf(orders(1))
+        watcher.sync().assert().isEqualTo(1)
+        hinder(hindrance)
+        rows = emptyList()
+        now += RECONCILE
+        watcher.sync().assert().isEqualTo(0)
+
+        hinder(null)
+        rows = listOf(orders(2))
+        now += 5_000
+        watcher.sync().assert().isEqualTo(1)
+        rows = emptyList()
+        now += 5_000
+        watcher.sync().assert().isEqualTo(0)
+        datasets[ORDERS]!!.storage["table"].asString().assert().isEqualTo("wow_datasets.ds_shop_orders_v2")
+        watcher.refused.assert().isEmpty()
+        health().status.assert().isEqualTo(Status.UP)
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = [false, true])
+    fun `a dataset whose commit failed should be put again by a read that lists none, though not all can be read`(
+        withheld: Boolean,
+    ): Unit = runBlocking {
+        rows = listOf(orders(1))
+        watcher.sync().assert().isEqualTo(1)
+
+        freshness = ReadFreshness.BEHIND
+        failing = true
+        rows = listOf(orders(2, metrics = if (withheld) listOf(UNREADABLE) else emptyList()))
+        now += RECONCILE
+        watcher.sync().assert().isEqualTo(0)
+        rows = emptyList()
+        now += RECONCILE
+        watcher.sync().assert().isEqualTo(0)
+        watcher.commitFailures.assert().isEqualTo(2L)
+        watcher.failedCommits.keys.assert().containsExactly(ORDERS)
+
+        failing = false
+        now += 5_000
+        watcher.sync().assert().isEqualTo(1)
+        watcher.failedCommits.assert().isEmpty()
+        if (withheld) {
+            datasets[ORDERS]!!.unavailable.assert().isEqualTo(DatasetPublicationWatcher.UNREADABLE_PUBLICATION)
+            watcher.refused.keys.assert().containsExactly(ORDERS)
+        } else {
+            datasets[ORDERS]!!.storage["table"].asString().assert().isEqualTo("wow_datasets.ds_shop_orders_v2")
+            watcher.refused.assert().isEmpty()
+        }
+        watcher.sync().assert().isEqualTo(0)
+    }
+
+    @Test
+    fun `a dataset whose commit failed and that is gone since should be removed, not put again`(): Unit = runBlocking {
+        failing = true
+        rows = listOf(orders(1))
+        watcher.sync().assert().isEqualTo(0)
+
+        failing = false
+        rows = emptyList()
+        now += RECONCILE
+        watcher.sync().assert().isEqualTo(1)
+        assertGone()
+        watcher.sync().assert().isEqualTo(0)
+    }
+
+    @ParameterizedTest
+    @EnumSource(Hindrance::class)
+    fun `a dataset withheld that a listener kept should leave at the next read, refused still for why it is withheld`(
+        hindrance: Hindrance,
+    ): Unit = runBlocking {
+        rows = listOf(orders(1))
+        watcher.sync().assert().isEqualTo(1)
+
+        // The listener takes no unavailable dataset, so the node removes the name instead, which it does not take yet.
+        takesUnavailable = false
+        hinder(hindrance)
+        rows = listOf(orders(2, metrics = listOf(UNREADABLE)))
+        now += 5_000
+        watcher.sync().assert().isEqualTo(0)
+        val why = watcher.refused
+        why.keys.assert().containsExactly(ORDERS)
+
+        rows = emptyList()
+        now += 60_000
+        watcher.sync().assert().isEqualTo(0)
+        hinder(null)
+        now += 5_000
+        watcher.sync().assert().isEqualTo(1)
+        datasets[ORDERS].assert().isNull()
+        watcher.failedCommits.assert().isEmpty()
+        watcher.refused.assert().isEqualTo(why)
+    }
+
     private companion object {
         val ORDERS: DatasetName = DatasetName.of("shop", "orders")
         val FAILURE: String = IllegalStateException::class.java.name
+
+        /** A KPI that makes this node withhold the dataset. */
+        val UNREADABLE = DatasetMetric("p_bad", DatasetMetricKind.PERCENTILE, field = "note", quantile = 1.5)
+
+        /** How long after a full read the next one is due. */
+        val RECONCILE: Long = Duration.ofMinutes(5).toMillis()
     }
 }

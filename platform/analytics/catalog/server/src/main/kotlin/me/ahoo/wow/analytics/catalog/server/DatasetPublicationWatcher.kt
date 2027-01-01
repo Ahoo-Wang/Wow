@@ -69,8 +69,9 @@ import java.time.Duration
  *   [lastSuccess] when the last one did, [lastError] why none has since, [lag] how long the newest applied publication
  *   took to be applied.
  * - A change that a listener of [datasets] failed to commit ([QueryDatasets.failedCommits]) is no change applied: the
- *   dataset is recorded in [refused], and put again at each read that lists it, at the latest the next reconcile, until
- *   every listener follows it. A removal is made again in the same way, unless the name is served anew first.
+ *   dataset is recorded in [refused], and put again at every read, whether the read lists it or not, until every
+ *   listener follows it. A removal that a listener refused or failed to commit is made again in the same way, unless
+ *   the name is served anew first.
  *
  * A node-local subscription of the datasets' state stream would do this without reading the snapshots: 10.x.
  */
@@ -93,6 +94,15 @@ class DatasetPublicationWatcher(
 
     private val applied = HashMap<DatasetName, AppliedPublication>()
     private val refusedVersions = HashMap<DatasetName, Pair<Int, String>>()
+
+    /** The datasets a listener has yet to commit the put of, each as last read: followed again at every read. */
+    private val pendingRows = LinkedHashMap<DatasetName, Snapshot<DatasetState>>()
+
+    /**
+     * The datasets to take off this node that a listener refused to, or failed to commit: removed again at every read,
+     * unless served anew. Each has what [refusedVersions] lists of it once it left: why it is withheld, or null.
+     */
+    private val withdrawing = LinkedHashMap<DatasetName, Pair<Int, String>?>()
     private val files: Set<DatasetName> = datasets.all.map { it.name }.toSet()
 
     /** The [files] whose publication gives way to them, each said once while it does, not at every read. */
@@ -155,8 +165,13 @@ class DatasetPublicationWatcher(
         val due = lastFull == 0L || now - lastFull >= reconcileInterval.toMillis()
         val all = if (due) readAll() else null
         val rows = all ?: DatasetSnapshots.read(queries(), since = watermark).rows
-        var changes = rows.count { apply(it, now, measured = all == null) }
-        if (all != null) changes += removeUnlisted(rows)
+        val attempted = HashSet<DatasetName>()
+        var changes = 0
+        rows.forEach { row ->
+            attempted += nameOf(row.state)
+            if (follow(row, now, measured = all == null)) changes++
+        }
+        changes += retryPending(all, attempted, now)
         // Never past this node's clock, and taken back by a full read: a change dated ahead hides no later one.
         val newest = minOf(rows.maxOfOrNull { it.lastEventTime } ?: 0L, now)
         watermark = if (all != null) newest else maxOf(watermark, newest)
@@ -174,16 +189,44 @@ class DatasetPublicationWatcher(
         return read.rows.takeIf { read.complete }
     }
 
-    /** Removes what this node put and [rows], every dataset there is, leave out; how many left. */
-    private fun removeUnlisted(rows: List<Snapshot<DatasetState>>): Int {
-        val listed = rows.map { nameOf(it.state) }.toSet()
-        val removed = applied.keys.filter { it !in listed }.count(::remove)
+    /**
+     * Makes the changes again that a listener kept this node from, of the datasets not [attempted] in this pass, and
+     * removes what this node put and [all], every dataset there is when it is given, leave out; how many changed.
+     */
+    private fun retryPending(all: List<Snapshot<DatasetState>>?, attempted: MutableSet<DatasetName>, now: Long): Int {
+        val listed = all?.mapTo(HashSet()) { nameOf(it.state) }
+        // One that is gone is not put again, but removed below.
+        if (listed != null) pendingRows.keys.retainAll(listed)
+        var changes = 0
+        pendingRows.toList().forEach { (name, row) ->
+            if (attempted.add(name) && follow(row, now, measured = false)) changes++
+        }
+        val gone = LinkedHashMap(withdrawing)
+        if (listed != null) applied.keys.filter { it !in listed }.forEach { gone[it] = null }
+        gone.forEach { (name, withheld) -> if (name !in attempted && remove(name, withheld)) changes++ }
         // Keep any refused removal of a still-applied dataset, and one a listener did not follow; clear refused
         // entries no longer listed or applied.
-        if (refusedVersions.keys.retainAll(listed + applied.keys + datasets.failedCommits.keys)) {
-            publishRefused()
+        if (listed != null) {
+            val kept = listed + applied.keys + withdrawing.keys + datasets.failedCommits.keys
+            if (refusedVersions.keys.retainAll(kept)) publishRefused()
         }
-        return removed
+        return changes
+    }
+
+    /**
+     * Follows [row] ([apply]) in place of what its dataset awaited before, and keeps it for the next read while a
+     * listener has yet to commit what it put; whether that changed what this node serves.
+     */
+    private fun follow(row: Snapshot<DatasetState>, now: Long, measured: Boolean): Boolean {
+        val name = nameOf(row.state)
+        withdrawing.remove(name)
+        val changed = apply(row, now, measured)
+        if (applied[name]?.committed == false && name !in withdrawing) {
+            pendingRows[name] = row
+        } else {
+            pendingRows.remove(name)
+        }
+        return changed
     }
 
     /**
@@ -319,7 +362,7 @@ class DatasetPublicationWatcher(
     /**
      * Replaces any active dataset under [name] with an unavailable placeholder so the node serves the newest
      * publication or withholds the dataset, falling back to removal if putting the unavailable dataset also fails.
-     * If removal itself fails, [applied] keeps the entry so a later retirement or full reconcile retries removal.
+     * If removal itself fails, [applied] keeps the entry and the next read removes it again ([withdrawing]).
      */
     private fun withhold(
         name: DatasetName,
@@ -349,11 +392,11 @@ class DatasetPublicationWatcher(
         ) {
             rethrowIfFatal(failure)
             val removed = try {
-                withdraw(name)
+                withdraw(name, withheld = refusedVersions[name])
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (
-                @Suppress("TooGenericExceptionCaught") // Keep applied[name] so later retire/reconcile retries removal.
+                @Suppress("TooGenericExceptionCaught") // The next read removes what withdrawing keeps.
                 removeFailure: Exception,
             ) {
                 rethrowIfFatal(removeFailure)
@@ -366,23 +409,30 @@ class DatasetPublicationWatcher(
     }
 
     /**
-     * Takes [name] off this node's datasets; whether it was there and every listener followed. While one has not,
-     * [applied] keeps the entry, not committed, so the next read that would remove it does so again.
+     * Takes [name] off this node's datasets; whether it was there and every listener followed. Until every one does,
+     * [applied] keeps the entry, and [withdrawing] has the next read remove it again, for the reason it is [withheld].
      */
-    private fun withdraw(name: DatasetName): Boolean {
+    private fun withdraw(name: DatasetName, withheld: Pair<Int, String>? = null): Boolean {
+        withdrawing[name] = withheld
         val removed = datasets.remove(name)
         if (name in datasets.failedCommits) {
             applied[name] = (applied[name] ?: AppliedPublication(0, emptySet())).copy(committed = false)
             return false
         }
+        withdrawing.remove(name)
         applied.remove(name)
         return removed
     }
 
-    private fun remove(name: DatasetName): Boolean = try {
-        val removed = withdraw(name)
+    /** Removes [name] ([withdraw]). Once it left, it is refused for the reason it is [withheld], or no more. */
+    private fun remove(name: DatasetName, withheld: Pair<Int, String>? = null): Boolean = try {
+        val removed = withdraw(name, withheld)
         val commitFailure = datasets.failedCommits[name]
-        if (commitFailure == null) clearRefused(name) else recordRefused(name, 0, commitFailure, null)
+        when {
+            commitFailure != null -> recordRefused(name, 0, commitFailure, null)
+            withheld != null -> recordRefused(name, withheld.first, withheld.second, null)
+            else -> clearRefused(name)
+        }
         removed
     } catch (cancelled: CancellationException) {
         throw cancelled

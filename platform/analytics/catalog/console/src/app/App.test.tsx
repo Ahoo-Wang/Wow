@@ -13,10 +13,11 @@
 
 import { TokenStorage } from "@ahoo-wang/cosec-fetcher";
 import { WowProblemError } from "@ahoo-wang/wow-client";
-import { cleanup, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it } from "vitest";
 import { accessToken } from "@ahoo-wang/wow-console-kit/testing";
+import { pendingSettings } from "@/services/testing.ts";
 import { DATASETS } from "@/views/datasets.ts";
 import { SOURCES } from "@/views/sources.ts";
 import {
@@ -197,6 +198,20 @@ describe("the console", () => {
     await userEvent.click(
       within(alert).getByRole("button", { name: "Try again" }),
     );
+    expect(await screen.findByRole("table", { name: "All" })).toBeVisible();
+    expect(screen.queryByTestId("settings-error")).toBeNull();
+  });
+
+  it("waits for no other caller's settings, and says no other caller's failure", async () => {
+    const { reads, read } = pendingSettings();
+    const { callers } = renderConsole(EDITOR, { readSettings: read });
+    expect(reads).toHaveLength(1);
+    // Straight from one caller to the other, whose settings are read anew.
+    act(() => callers.set(APPROVER));
+    expect(reads).toHaveLength(2);
+    await act(async () => reads[0].reject(new Error("not for alice")));
+    expect(screen.queryByTestId("settings-error")).toBeNull();
+    await act(async () => reads[1].resolve(SETTINGS));
     expect(await screen.findByRole("table", { name: "All" })).toBeVisible();
     expect(screen.queryByTestId("settings-error")).toBeNull();
   });

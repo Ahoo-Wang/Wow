@@ -29,7 +29,8 @@ import tools.jackson.databind.node.ObjectNode
  * The system views a request reads: the configured ones of its tenant and application and the stored ones of its
  * application (views of the tenant `(platform)` under the owner `(system)`), which every tenant reads. A stored view
  * wins over a configured one with the same id. The stored ones are read as trusted code, the view store's own, from
- * the tenant `(platform)`; where no snapshot query serves them, a read fails ([ViewSnapshots]) and leaves none out.
+ * the tenant `(platform)`; where no snapshot query serves them, a read fails ([ViewSnapshots]) and leaves none out. So
+ * does one that finds none while the snapshots are rebuilding or behind, unless a configured view answers it.
  *
  * Each stored view is served as it is stored, as a saved view is, and every one of them. One written before the checks
  * of a write were what they are, or of a kind this version does not know ([ViewKind.UNKNOWN]), is not left out: the
@@ -43,18 +44,26 @@ class StoredSystemViews(
 
     /** Every system view of [tenantId] and [appId], of [definitionId] when it is given: the configured first. */
     suspend fun systemViews(tenantId: String, appId: String, definitionId: String? = null): List<SystemView> {
-        val stored = stored(appId, definitionId, null)
-        val storedIds = stored.mapTo(HashSet()) { it.id }
-        return configured.systemViews(tenantId, appId)
+        val configuredViews = configured.systemViews(tenantId, appId)
             .filter { definitionId == null || it.definitionId == definitionId }
-            .filterNot { it.id in storedIds } + stored
+        val stored = stored(appId, definitionId, null, allowEmpty = { configuredViews.isNotEmpty() })
+        val storedIds = stored.mapTo(HashSet()) { it.id }
+        return configuredViews.filterNot { it.id in storedIds } + stored
     }
 
     /** System view [id] of [tenantId] and [appId]: the stored one, else the configured one; null when neither is. */
-    suspend fun systemView(tenantId: String, appId: String, id: String): SystemView? =
-        stored(appId, null, id).firstOrNull() ?: configured.systemViews(tenantId, appId).firstOrNull { it.id == id }
+    suspend fun systemView(tenantId: String, appId: String, id: String): SystemView? {
+        val fallback = configured.systemViews(tenantId, appId).firstOrNull { it.id == id }
+        return stored(appId, null, id, allowEmpty = { fallback != null }).firstOrNull() ?: fallback
+    }
 
-    private suspend fun stored(appId: String, definitionId: String?, id: String?): List<SystemView> {
+    /** The stored views read; none of them, where the snapshots may miss one, is refused unless [allowEmpty]. */
+    private suspend fun stored(
+        appId: String,
+        definitionId: String?,
+        id: String?,
+        allowEmpty: suspend () -> Boolean,
+    ): List<SystemView> {
         val query = listQuery {
             filter {
                 tenantId(ViewStoreContext.SYSTEM_TENANT_ID)
@@ -69,7 +78,7 @@ class StoredSystemViews(
             }
         }
         // Streamed, a page after another to the last one: a list stops at its limit without a word.
-        return snapshots.rows().stream(query).map { it.row.toSystemView() }.toList()
+        return snapshots.found(allowEmpty) { stream(query).map { it.row.toSystemView() }.toList() }
     }
 
     @Suppress("UNCHECKED_CAST")

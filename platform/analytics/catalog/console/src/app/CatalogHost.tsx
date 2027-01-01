@@ -129,9 +129,11 @@ export function CatalogHost({ children }: { children: ReactNode }) {
   const served = useServed();
   const caller = useCaller();
   const settings = useSettings();
-  // The catalog answers nobody: its settings are read once someone calls.
+  // The catalog answers nobody: its settings are read once someone calls, and
+  // one caller's read is not waited for, nor its failure said, for another.
   useEffect(() => {
-    if (caller) store.load();
+    if (caller) store.load(callerKey(caller));
+    else store.abandon();
   }, [caller, store]);
   const bindings = useMemo(
     () =>

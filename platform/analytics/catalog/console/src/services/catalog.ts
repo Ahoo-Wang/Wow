@@ -76,7 +76,8 @@ export class ServingStore {
 /**
  * Keeps the sources' views as the catalog's `settings` have them, once read:
  * where a source takes no approver, none awaits one. The pages wait for the
- * settings, so no view of the sources is open on the definition replaced.
+ * first answer. A view opened after a failed one, and open still when the
+ * settings are read at last, keeps its definition until it is opened again.
  */
 export function followSettings(
   settings: SettingsStore,

@@ -48,7 +48,8 @@ import java.time.Clock
  *   snapshot and surfaces `degraded = "catalog-unreachable"` so queries continue serving without interruption.
  * - Serves a dataset whose newest publication cannot be decoded as unavailable (withdrawn if a listener refuses that
  *   too) until a readable publication arrives; a listener refusal on a decoded dataset leaves what was served before.
- *   A withdrawal a listener refuses, or fails to commit, is made again at every sync and is not saved as served.
+ *   A publication a listener fails to commit, and a withdrawal it refuses or fails to commit, is made again at every
+ *   sync ([CatalogPendingRetries]) and is not saved as served; only the publication asks for a full feed.
  * - Takes only an answer of the feed it asked for: one that is no feed ([CatalogFeedReading]), one of another channel, or
  *   an incremental one where it asked for all fails the poll, and what is served and saved stays as it was. An answer,
  *   full or incremental, with a publication that names no dataset removes nothing for being absent, saves nothing (the
@@ -65,30 +66,14 @@ internal class DatasetCatalogSubscriber(
     private val lkg: DatasetCatalogLkgStore? =
         options.lkgPath?.let { DatasetCatalogLkgStore(DatasetCatalogLkgStore.pathFor(it, options)) }
 
-    // The datasets the files declare, kept: one the catalog's replaced comes back when the catalog's leaves (#9805).
-    private val fileDatasets: Map<DatasetName, QueryDataset> = datasets.all.associateBy { it.name }
-    private val applied = linkedMapOf<DatasetName, Publication>()
-    private val refusedByName = linkedMapOf<DatasetName, String>()
-    private val skipped = HashSet<DatasetName>()
+    private val files = FileDatasets(datasets.all, options.precedence)
+    private val outcomes = CatalogOutcomes()
 
-    // Why each of [applied] refused for its protection is: served unavailable, or not at all, as long as it is applied.
-    private val withheld = HashMap<DatasetName, String>()
+    // What a listener kept this subscriber from: still to retire or to give back to its file, never in LKG snapshots.
+    private val pending = CatalogPendingRetries()
 
-    // The names served unavailable for a publication this node could not read, none of them applied (#10158).
-    private val unreadable = HashSet<DatasetName>()
-
-    // Names this subscriber put into [datasets] whose listener commit failed: retried on the next sync and still
-    // eligible for retirement/file restoration, while omitted from [applied] and LKG snapshots (#11582).
-    private val uncommitted = HashSet<DatasetName>()
-
-    // Names to stop serving, or to give back to their file, that a listener refused or failed to commit: made again at
-    // every sync, which needs no full feed, unless published again; never in LKG snapshots.
-    private val withdrawing = LinkedHashSet<DatasetName>()
-
-    // Whether the LKG snapshot misses what was applied last: written again at the next sync.
-    private var unsaved = false
-
-    // Whether an answer left out what it did not name, and no full one named all since: such a set is not one to save.
+    // Whether an answer left out what it did not name, or this node does not serve all the copy it started from, and no
+    // full answer named all since: such a set is not one to save.
     private var partial = false
     private val syncMutex = Mutex()
     private var cursor: Long = 0L
@@ -120,11 +105,8 @@ internal class DatasetCatalogSubscriber(
     var lastSuccess: Long = 0L
         private set
 
-    @Volatile
-    var refused: Map<DatasetName, String> = emptyMap()
-        private set
-
-    val appliedCount: Int get() = applied.size
+    val refused: Map<DatasetName, String> get() = outcomes.refused
+    val appliedCount: Int get() = outcomes.applied.size
 
     /** Total non-fatal [me.ahoo.wow.query.dataset.QueryDatasetListener] commit failures on [datasets]. */
     val commitFailures: Long get() = datasets.commitFailures
@@ -165,7 +147,7 @@ internal class DatasetCatalogSubscriber(
             servingLkg = true
             lkgSavedAt = snapshot.savedAt
             logger.warn(failure) {
-                "Analytics catalog unreachable at startup; serving ${applied.size} dataset(s) from LKG " +
+                "Analytics catalog unreachable at startup; serving $appliedCount dataset(s) from LKG " +
                     "[${store.path}] savedAt=${snapshot.savedAt} (degraded=$DEGRADED_CATALOG_UNREACHABLE)."
             }
         } else {
@@ -186,13 +168,14 @@ internal class DatasetCatalogSubscriber(
         val due = fullSyncDue(now)
         val all = if (due) fetchAll() else null
         val read = all ?: client.fetch(since = cursor)
-        requireAnswer(read.feed, full = all != null)
+        read.requireAnswer(options.channel, full = all != null)
         // Only an answer that names each of its datasets says which are gone, and is one to save: what another leaves
         // out may be saved and, on a node that just started, not applied, so the copy saved stays.
         val incomplete = read.unnamed > 0
         val reconciled = all != null && !incomplete
-        partial = !reconciled && (partial || incomplete)
         val changes = applyFeed(read.feed, read.unread, full = reconciled)
+        // Not before all of it is applied: a pass that ended early completes no set.
+        partial = !reconciled && (partial || incomplete)
         // A full answer's cursor is the newest change there is: one ahead of it, left by a skewed clock, is taken back.
         cursor = if (reconciled) read.feed.cursor else maxOf(cursor, read.feed.cursor)
         // 0 makes the next poll a full one, also after a poll in between that failed.
@@ -203,44 +186,37 @@ internal class DatasetCatalogSubscriber(
         lkgSavedAt = null
         // The full feed is due still when the catalog refused it.
         degraded = if (incomplete) DEGRADED_FEED_INCOMPLETE else DEGRADED_CATALOG_UNREACHABLE.takeIf { lastFullSync == 0L }
-        if (changes > 0 || reconciled || unsaved) persistLkg(now)
+        if (changes > 0 || reconciled || outcomes.unsaved) persistLkg(now)
         changes
     }
 
     private fun fullSyncDue(now: Long): Boolean = lastFullSync == 0L ||
         now - lastFullSync >= options.reconcileInterval.toMillis() ||
-        uncommitted.isNotEmpty()
+        pending.publications.isNotEmpty()
 
     /** Every dataset of the feed, or null when the catalog refuses them and the node can go on from its [cursor]. */
     @Suppress("TooGenericExceptionCaught") // Thrown again unless the catalog refused the full feed alone.
     private suspend fun fetchAll(): CatalogFeedReading.Read? = try {
         client.fetch(since = null)
     } catch (failure: Exception) {
-        val resumable = synced || cursor > 0L
+        // The copy a node serves may be that of an empty catalog, whose cursor is 0.
+        val resumable = synced || servingLkg || cursor > 0L
         if (!resumable || !failure.refusesFeed()) throw failure
         degraded = DEGRADED_CATALOG_UNREACHABLE
         logger.warn { "The analytics catalog refuses its full feed ($failure); asking it for what changed alone." }
         null
     }
 
-    /** Refuses [feed] when it answers for another channel than the node's, or in part when all was asked for ([full]). */
-    private fun requireAnswer(feed: PublicationFeed, full: Boolean) {
-        check(feed.channel == options.channel) {
-            "The analytics catalog's feed is of another channel than '${options.channel}'."
-        }
-        check(!full || !feed.incremental) {
-            "The analytics catalog's feed is incremental, where the node asked for every dataset."
-        }
-    }
-
+    /** Applies the copy saved. One this node does not serve all of stays as it is until a full feed completes the set. */
     private fun applySnapshot(snapshot: LkgSnapshot) {
-        snapshot.datasets.forEach { publication ->
-            if (publication.status != STATUS_RETIRED) {
-                if (datasetNameOrNull(publication.context, publication.dataset) == null) {
-                    logger.warn { "An LKG snapshot publication names no valid dataset; it is left out." }
-                } else {
-                    applyPublication(publication)
-                }
+        snapshot.datasets.filter { it.status != STATUS_RETIRED }.forEach { publication ->
+            val name = datasetNameOrNull(publication.context, publication.dataset)
+            if (name == null) {
+                logger.warn { "An LKG snapshot publication names no valid dataset; it is left out." }
+                partial = true
+            } else {
+                applyPublication(publication)
+                if (!files.skips(name) && outcomes.applied[name] != publication) partial = true
             }
         }
         cursor = maxOf(cursor, snapshot.cursor)
@@ -252,63 +228,49 @@ internal class DatasetCatalogSubscriber(
         val seen = HashSet<DatasetName>()
         unread.mapTo(seen) { it.name }
         published.mapTo(seen) { it.datasetName }
-        withdrawing.filter { it in seen }.forEach(::publishedAgain)
         unread.forEach { publication -> if (refuseUnread(publication)) changes++ }
         published.forEach { publication -> if (applyPublication(publication)) changes++ }
-        val withdrawn = LinkedHashSet(withdrawing)
+        // Published again, a dataset is withdrawn no more.
+        if (pending.withdrawing.removeAll(seen)) outcomes.unsaved = true
+        val withdrawn = LinkedHashSet(pending.withdrawing)
         retired.mapTo(withdrawn) { it.datasetName }
-        if (full) withdrawn += applied.keys + unreadable + uncommitted
-        withdrawn.filter { it !in seen }.forEach { name -> if (removeCatalogDataset(name)) changes++ }
-        if (full && refusedByName.keys.retainAll(seen + applied.keys + withdrawing + datasets.failedCommits.keys)) {
-            publishRefused()
-        }
+        if (full) withdrawn += outcomes.applied.keys + outcomes.unreadable + pending.names
+        withdrawn.removeAll(seen)
+        // What a listener kept this node from is made again, unless the feed says something else of its dataset.
+        changes += pending.retry(except = seen + withdrawn, ::publishAgain, ::dropAgain)
+        withdrawn.forEach { name -> if (removeCatalogDataset(name)) changes++ }
+        if (full) outcomes.retainRefused(seen + outcomes.applied.keys + pending.withdrawing + failedCommits.keys)
         return changes
     }
 
-    /** Withdraws [name] no more; a removal a listener has yet to follow is its publication's to commit. */
-    private fun publishedAgain(name: DatasetName) {
-        withdrawing.remove(name)
-        unsaved = true
-        if (name in datasets.failedCommits) uncommitted.add(name)
+    private fun publishAgain(publication: PendingPublication): Boolean = when (publication) {
+        is PendingPublication.Readable -> serve(publication.publication)
+        is PendingPublication.Unread -> refuseUnread(publication.publication)
     }
 
     private fun applyPublication(publication: Publication): Boolean {
         val name = publication.datasetName
-        if (name in fileDatasets) {
-            when (options.precedence) {
-                DatasetPrecedence.FILE_FIRST -> {
-                    // Said once while it stands, not at every poll.
-                    if (skipped.add(name)) {
-                        logger.warn {
-                            "Dataset [$name] is declared in dataset files (precedence=file-first); skipping catalog " +
-                                "publication."
-                        }
-                    }
-                    return false
-                }
-                DatasetPrecedence.REJECT_CONFLICT -> {
-                    // A refusal is an outcome of the sync, listed among the refused: the rest of the feed and the
-                    // sync's bookkeeping go on (#9804).
-                    val message = "Dataset [$name] is declared both in dataset files and in the analytics catalog " +
-                        "(wow.query.dataset.precedence=reject-conflict)."
-                    if (refusedByName.put(name, message) != message) {
-                        publishRefused()
-                        logger.warn { "$message The catalog's publication is refused; the file's dataset is served." }
-                    }
-                    return false
-                }
-                DatasetPrecedence.CATALOG_FIRST -> Unit
-            }
+        if (files.skips(name)) {
+            files.saySkipped(name)
+            return false
         }
-        if (applied[name] == publication && name !in datasets.failedCommits) {
-            val reason = withheld[name]
+        files.conflict(name)?.let { conflict ->
+            // A refusal is an outcome of the sync, listed among the refused: the rest of the feed and the sync's
+            // bookkeeping go on (#9804).
+            if (outcomes.refuse(name, conflict)) {
+                logger.warn { "$conflict The catalog's publication is refused; the file's dataset is served." }
+            }
+            return false
+        }
+        if (outcomes.applied[name] == publication && name !in datasets.failedCommits) {
+            val reason = outcomes.withheldFor(name)
             if (reason != null) {
                 // Refused still, whatever was refused under its name since.
-                if (refusedByName.put(name, reason) != reason) publishRefused()
+                outcomes.refuse(name, reason)
                 return false
             }
             if (datasets[name] != null) {
-                if (refusedByName.remove(name) != null) publishRefused()
+                outcomes.accept(name)
                 return false
             }
         }
@@ -321,29 +283,28 @@ internal class DatasetCatalogSubscriber(
             is DecodedPublication.Servable -> put(publication, decoded.dataset)
             is DecodedPublication.Withheld -> {
                 Fatals.fatalIn(decoded.cause)?.let { throw it }
-                withhold(
-                    publication,
-                    decoded.cause as? RuntimeException ?: IllegalArgumentException(decoded.reason, decoded.cause),
-                    protection = decoded.protection,
-                )
+                val why = decoded.cause as? Exception ?: IllegalArgumentException(decoded.reason, decoded.cause)
+                withhold(publication, why, protection = decoded.protection)
             }
         }
 
     private fun put(publication: Publication, dataset: QueryDataset): Boolean {
         val name = publication.datasetName
-        changing({ datasets.put(dataset) }) { return refuse(name, it) }
+        changing({ datasets.put(dataset) }) { refusal ->
+            // While a listener has yet to follow the change before, this one is tried again in its place. A dataset to
+            // drop still is one: a refused publication does not bring back what an earlier one withheld.
+            if (name in datasets.failedCommits && name !in pending.drops) {
+                pending.publish(name, PendingPublication.Readable(publication))
+            }
+            return refuse(name, refusal)
+        }
         datasets.failedCommits[name]?.let { commitFailure ->
-            if (applied.remove(name) != null) unsaved = true
-            withheld.remove(name)
-            unreadable.remove(name)
-            uncommitted.add(name)
+            outcomes.forget(name)
+            pending.publish(name, PendingPublication.Readable(publication))
             return refuseCommitFailure(name, commitFailure)
         }
-        uncommitted.remove(name)
-        applied[name] = publication
-        withheld.remove(name)
-        unreadable.remove(name)
-        if (refusedByName.remove(name) != null) publishRefused()
+        pending.settle(name)
+        outcomes.serve(name, publication)
         return true
     }
 
@@ -356,18 +317,21 @@ internal class DatasetCatalogSubscriber(
     private fun refuseUnread(publication: UnreadPublication): Boolean {
         val name = publication.name
         // Under file-first the file's dataset is served and the catalog's publication skipped, read or not.
-        if (name in fileDatasets && options.precedence == DatasetPrecedence.FILE_FIRST) return false
+        if (files.skips(name)) return false
         val unread = IllegalArgumentException("its publication does not read: ${publication.reason}")
-        if (name in fileDatasets && options.precedence != DatasetPrecedence.CATALOG_FIRST) return refuse(name, unread)
-        if (applied.remove(name) != null) unsaved = true
-        withheld.remove(name)
-        val newlyUnreadable = unreadable.add(name)
+        if (files.conflict(name) != null) return refuse(name, unread)
+        var changed = false
         if (name !in datasets.failedCommits && datasets[name]?.unavailable == UNREADABLE_PUBLICATION) {
-            return refuse(name, unread)
+            pending.settle(name)
+            refuse(name, unread)
+        } else {
+            val dataset = datasets.unavailable(name, PublicationStorage(), UNREADABLE_PUBLICATION)
+            val retried = PendingPublication.Unread(publication)
+            val newlyUnread = name !in outcomes.unreadable
+            changed = holdBack(name, dataset, unread, retried, logIfAbsent = newlyUnread) ?: return false
         }
-        val dataset = datasets[name]?.withUnavailable(UNREADABLE_PUBLICATION)
-            ?: PublicationCodec.unavailable(name, PublicationStorage(), UNREADABLE_PUBLICATION)
-        return holdBack(name, dataset, unread, logIfAbsent = newlyUnreadable) ?: false
+        outcomes.withholdUnread(name)
+        return changed
     }
 
     /**
@@ -376,49 +340,65 @@ internal class DatasetCatalogSubscriber(
      * when [protection] failed and [UNREADABLE_PUBLICATION] otherwise. The publication is applied as such so the LKG
      * snapshot persists the withheld state across restarts.
      */
-    private fun withhold(publication: Publication, unreadable: RuntimeException, protection: Boolean): Boolean {
+    private fun withhold(publication: Publication, unreadable: Exception, protection: Boolean): Boolean {
         val name = publication.datasetName
-        val unavailableReason = if (protection) UNREADABLE_PROTECTION else UNREADABLE_PUBLICATION
-        val dataset = datasets[name]?.withUnavailable(unavailableReason)
-            ?: PublicationCodec.unavailable(name, publication.storage, unavailableReason)
-        val changed = holdBack(name, dataset, unreadable, logIfAbsent = true) ?: return false
+        val reason = if (protection) UNREADABLE_PROTECTION else UNREADABLE_PUBLICATION
+        val dataset = datasets.unavailable(name, publication.storage, reason)
+        val retried = PendingPublication.Readable(publication)
+        val changed = holdBack(name, dataset, unreadable, retried, logIfAbsent = true) ?: return false
         // Applied once it is withheld: a sync that failed before tries it again.
-        applied[name] = publication
-        withheld[name] = refusedByName.getValue(name)
-        unsaved = true
+        outcomes.withhold(name, publication)
         return changed
     }
 
     /**
      * Serves [dataset], an unavailable one, under [name], or nothing when a listener refuses that too, and lists [why]:
      * whether what the node serves changed. Null when what was served before could not be taken away, or a listener has
-     * yet to follow: nothing is applied under [name] then, and the next sync tries it again.
+     * yet to follow: nothing is applied under [name] then, and the next sync withholds [publication] again, or drops
+     * the dataset again where it came to that.
      */
     private fun holdBack(
         name: DatasetName,
         dataset: QueryDataset,
-        why: RuntimeException,
+        why: Exception,
+        publication: PendingPublication,
         logIfAbsent: Boolean,
     ): Boolean? {
+        var dropping = false
         val changed = changing<Boolean?>({
             datasets.put(dataset)
             true
-        }) { drop(name, it, logIfAbsent) }
+        }) { refusal ->
+            dropping = true
+            drop(name, refusal, logIfAbsent)
+        }
         val commitFailure = datasets.failedCommits[name]
         if (commitFailure == null) refuse(name, why) else refuseCommitFailure(name, commitFailure)
         if (changed != null && commitFailure == null) {
-            uncommitted.remove(name)
+            pending.settle(name)
             return changed
         }
-        if (applied.remove(name) != null) unsaved = true
-        withheld.remove(name)
-        unreadable.remove(name)
-        uncommitted.add(name)
+        outcomes.forget(name)
+        if (dropping) {
+            pending.drop(name, PendingDrop(why, (publication as? PendingPublication.Readable)?.publication))
+        } else {
+            pending.publish(name, publication)
+        }
         return null
     }
 
+    /** Drops [name] again, as [drop] has it: whether it left. Once it did, the refused list says why it is withheld. */
+    private fun dropAgain(name: DatasetName, drop: PendingDrop): Boolean {
+        val removed = changing({ datasets.remove(name) }) { return refuse(name, it) }
+        datasets.failedCommits[name]?.let { return refuseCommitFailure(name, it) }
+        pending.settle(name)
+        refuse(name, drop.why)
+        if (drop.publication == null) outcomes.withholdUnread(name) else outcomes.withhold(name, drop.publication)
+        return removed
+    }
+
     /** Serves nothing under [name], whose unavailable dataset is refused for [refusal]; null when that is refused too. */
-    private fun drop(name: DatasetName, refusal: RuntimeException, logIfAbsent: Boolean): Boolean? {
+    private fun drop(name: DatasetName, refusal: Exception, logIfAbsent: Boolean): Boolean? {
         val removed = changing({ datasets.remove(name) }) { refused ->
             logger.warn { "Dataset [$name] can be neither served unavailable nor removed ($refused); retrying next sync." }
             return null
@@ -429,33 +409,20 @@ internal class DatasetCatalogSubscriber(
         return removed
     }
 
-    /** What [change] of [datasets] answers, or what [refused] makes of a listener's refusal of it. */
-    private inline fun <T> changing(change: () -> T, refused: (RuntimeException) -> T): T = try {
-        change()
-    } catch (refusal: IllegalArgumentException) {
-        refused(refusal)
-    } catch (refusal: IllegalStateException) {
-        refused(refusal)
-    }
-
     /**
      * Lists [name]'s publication among the refused, by [refusal] (decode failure or a dataset listener's refusal, such
      * as a dataset of an aggregate this node does not host): one publication does not stop the rest of the feed or the
      * sync's bookkeeping (#9804). Listener refusals on a decoded dataset leave the previously served version; decode
      * failures withhold the dataset via [withhold].
      */
-    private fun refuse(name: DatasetName, refusal: RuntimeException): Boolean {
+    private fun refuse(name: DatasetName, refusal: Exception): Boolean {
         val message = "Dataset [$name] of the analytics catalog is refused: ${refusal.message}"
-        if (refusedByName.put(name, message) != message) {
-            publishRefused()
-            logger.warn(refusal) { message }
-        }
+        if (outcomes.refuse(name, message)) logger.warn(refusal) { message }
         return false
     }
 
     private fun refuseCommitFailure(name: DatasetName, failureClass: String): Boolean {
-        if (refusedByName.put(name, failureClass) != failureClass) {
-            publishRefused()
+        if (outcomes.refuse(name, failureClass)) {
             logger.warn { "Dataset [$name] failed during listener commit ($failureClass); retrying on next sync." }
         }
         return false
@@ -464,51 +431,40 @@ internal class DatasetCatalogSubscriber(
     /**
      * Withdraws the catalog's dataset of [name]; the file's one it replaced (catalog-first) is served again (#9805).
      * What a listener refuses leaves the dataset as it was. That, and what a listener fails to commit, is made again at
-     * the next sync ([withdrawing]), and neither stops the rest of the feed.
+     * the next sync, and neither stops the rest of the feed.
      */
     private fun removeCatalogDataset(name: DatasetName): Boolean {
-        if (listOf(applied.keys, unreadable, uncommitted, withdrawing).none { name in it }) {
-            if (name !in datasets.failedCommits && refusedByName.remove(name) != null) publishRefused()
+        if (listOf(outcomes.applied.keys, outcomes.unreadable, pending.names).none { name in it }) {
+            if (name !in datasets.failedCommits) outcomes.accept(name)
             return false
         }
-        val file = fileDatasets[name]
-        val changed = changing({
-            if (file == null) {
-                datasets.remove(name)
-            } else {
-                datasets.put(file)
-                true
-            }
-        }) { refused ->
-            if (withdrawing.add(name)) unsaved = true
+        val changed = changing({ files.restore(name, datasets) }) { refused ->
+            if (pending.withdraw(name)) outcomes.unsaved = true
             return refuse(name, refused)
         }
-        if (applied.remove(name) != null) unsaved = true
-        withheld.remove(name)
-        unreadable.remove(name)
-        uncommitted.remove(name)
+        outcomes.forget(name)
         datasets.failedCommits[name]?.let { commitFailure ->
-            withdrawing.add(name)
+            pending.withdraw(name)
             return refuseCommitFailure(name, commitFailure)
         }
-        withdrawing.remove(name)
-        if (refusedByName.remove(name) != null) publishRefused()
+        pending.settle(name)
+        outcomes.accept(name)
         return changed
     }
 
     @Suppress("TooGenericExceptionCaught") // LKG write failure must not break live serving.
     private suspend fun persistLkg(now: Long) {
         val store = lkg?.takeUnless { partial } ?: return
-        unsaved = true
+        outcomes.unsaved = true
         val snapshot = LkgSnapshot(
             channel = options.channel,
             cursor = cursor,
             savedAt = now,
-            datasets = applied.filterKeys { it !in withdrawing }.values.toList(),
+            datasets = outcomes.applied.filterKeys { !pending.leaves(it) }.values.toList(),
         )
         try {
             runInterruptible(VirtualThreads.dispatcher) { store.save(snapshot) }
-            unsaved = false
+            outcomes.unsaved = false
             lkgPersistFailure = null
         } catch (cancelled: CancellationException) {
             throw cancelled
@@ -518,10 +474,6 @@ internal class DatasetCatalogSubscriber(
             lkgPersistFailure = failure.javaClass.name
             logger.warn(failure) { "Failed to write dataset catalog LKG snapshot to [${store.path}]." }
         }
-    }
-
-    private fun publishRefused() {
-        refused = LinkedHashMap(refusedByName)
     }
 
     @Suppress("TooGenericExceptionCaught") // Poll retries on next interval without crashing host.
@@ -557,18 +509,12 @@ internal class DatasetCatalogSubscriber(
             Fatals.fatalIn(failure)?.let { throw it }
         }
         if (activeJob != null) {
-            runBlocking {
-                withTimeoutOrNull(STOP_JOIN_TIMEOUT_MS) {
-                    activeJob.join()
-                }
-            }
+            runBlocking { withTimeoutOrNull(STOP_JOIN_TIMEOUT_MS) { activeJob.join() } }
         }
         job = null
     }
 
-    override fun close() {
-        stop()
-    }
+    override fun close() = stop()
 
     override fun isRunning(): Boolean = job?.isActive == true
 

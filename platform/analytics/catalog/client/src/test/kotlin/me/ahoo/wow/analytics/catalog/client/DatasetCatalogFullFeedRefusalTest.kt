@@ -18,10 +18,15 @@ package me.ahoo.wow.analytics.catalog.client
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.annotation.WowSpi
+import me.ahoo.wow.api.read.DatasetName
+import me.ahoo.wow.query.dataset.QueryDatasetChange
+import me.ahoo.wow.query.dataset.QueryDatasetListener
 import me.ahoo.wow.query.dataset.QueryDatasets
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import org.junit.jupiter.api.io.TempDir
+import org.junit.jupiter.params.ParameterizedTest
+import org.junit.jupiter.params.provider.EnumSource
 import org.springframework.boot.health.contributor.Status
 import java.io.IOException
 import java.net.ConnectException
@@ -49,6 +54,7 @@ class DatasetCatalogFullFeedRefusalTest {
     private var refusal: Exception? = null
     private var all: List<Publication> = emptyList()
     private var changed: List<Publication> = emptyList()
+    private var unread: List<UnreadPublication> = emptyList()
     private var unnamed = 0
     private val seenSince = mutableListOf<Long?>()
     private val datasets = QueryDatasets()
@@ -66,6 +72,7 @@ class DatasetCatalogFullFeedRefusalTest {
                     incremental = since != null,
                     datasets = if (since == null) all else changed,
                 ),
+                unread = unread,
                 unnamed = unnamed,
             )
         },
@@ -223,4 +230,117 @@ class DatasetCatalogFullFeedRefusalTest {
         subscriber.sync()
         saved(lkg)!!.datasets.map { it.dataset }.assert().containsExactlyInAnyOrder("items", "lines")
     }
+
+    @Test
+    fun `a node that starts from the copy of an empty catalog should take the changes on top of it`(
+        @TempDir tempDir: Path,
+    ): Unit = runBlocking {
+        val lkg = tempDir.resolve("lkg.json")
+        DatasetCatalogLkgStore(DatasetCatalogLkgStore.pathFor(lkg, options(lkg)))
+            .save(LkgSnapshot(cursor = 0L, savedAt = now))
+        refusal = IOException("returned HTTP 503")
+        changed = listOf(shopPublication("orders"))
+        val subscriber = following(lkg = lkg)
+        subscriber.initialSync()
+        subscriber.servingLkg.assert().isTrue()
+        seenSince.assert().containsExactly(null)
+
+        later()
+        subscriber.sync().assert().isEqualTo(1)
+        seenSince.assert().containsExactly(null, null, 0L)
+        served().assert().containsExactly("orders")
+        datasetCatalogHealth(subscriber).let {
+            it.status.assert().isEqualTo(Status("DEGRADED"))
+            it.details["degraded"].assert().isEqualTo(DatasetCatalogSubscriber.DEGRADED_CATALOG_UNREACHABLE)
+        }
+    }
+
+    private val orders = DatasetName.of("shop", "orders")
+
+    /** What becomes of a publication a listener fails to commit: it is served, withheld, or one the node cannot read. */
+    enum class Uncommitted { SERVED, WITHHELD, UNREAD }
+
+    private fun publish(uncommitted: Uncommitted) {
+        when (uncommitted) {
+            Uncommitted.SERVED -> changed = listOf(shopPublication("orders"))
+            Uncommitted.WITHHELD ->
+                changed = listOf(shopPublication("orders").apply { captureUnknown("futureProtection", "strict") })
+            Uncommitted.UNREAD -> unread = listOf(UnreadPublication(orders, "unsupported schema"))
+        }
+    }
+
+    @ParameterizedTest
+    @EnumSource(Uncommitted::class)
+    fun `a publication a listener failed to commit should be made again by a poll that says nothing of it`(
+        uncommitted: Uncommitted,
+    ): Unit = runBlocking {
+        var failing = false
+        val listened = QueryDatasets().apply {
+            listen(
+                object : QueryDatasetListener {
+                    override fun apply(change: QueryDatasetChange) = check(!failing) { "failed" }
+                },
+            )
+        }
+        val subscriber = following(listened)
+        all = listOf(shopPublication("items"))
+        subscriber.sync().assert().isEqualTo(1)
+
+        refusal = IOException("returned HTTP 503")
+        failing = true
+        publish(uncommitted)
+        later(Duration.ofMinutes(6))
+        subscriber.sync().assert().isEqualTo(0)
+        subscriber.failedCommits.keys.assert().containsExactly(orders)
+
+        // The polls go on from a later change, which no margin takes back to this one.
+        changed = emptyList()
+        unread = emptyList()
+        later(Duration.ofMinutes(1))
+        subscriber.sync().assert().isEqualTo(0)
+        subscriber.commitFailures.assert().isEqualTo(2L)
+        failing = false
+        later(Duration.ofMinutes(1))
+        subscriber.sync().assert().isEqualTo(1)
+        seenSince.last().assert().isNotNull()
+        subscriber.failedCommits.assert().isEmpty()
+        served(listened).assert().containsExactlyInAnyOrder("orders", "items")
+        val withheld = uncommitted != Uncommitted.SERVED
+        (listened[orders]!!.unavailable != null).assert().isEqualTo(withheld)
+        (orders in subscriber.refused).assert().isEqualTo(withheld)
+        later()
+        subscriber.sync().assert().isEqualTo(0)
+    }
+
+    @Test
+    fun `a node without the full feed should name the datasets a listener kept it from withdrawing`(): Unit =
+        runBlocking {
+            var refusing = false
+            val listened = QueryDatasets().apply {
+                listen(
+                    object : QueryDatasetListener {
+                        override fun validate(change: QueryDatasetChange) {
+                            check(!refusing) { "secret gateway refusal" }
+                        }
+
+                        override fun apply(change: QueryDatasetChange) = Unit
+                    },
+                )
+            }
+            val subscriber = following(listened)
+            all = listOf(shopPublication("orders"))
+            subscriber.sync().assert().isEqualTo(1)
+
+            refusal = IOException("returned HTTP 503")
+            refusing = true
+            changed = listOf(shopPublication("orders", status = STATUS_RETIRED))
+            later(Duration.ofMinutes(6))
+            subscriber.sync().assert().isEqualTo(0)
+            datasetCatalogHealth(subscriber).let {
+                it.status.assert().isEqualTo(Status("DEGRADED"))
+                it.details["degraded"].assert().isEqualTo(DatasetCatalogSubscriber.DEGRADED_CATALOG_UNREACHABLE)
+                it.details["refused"].assert().isEqualTo(listOf("shop.orders"))
+                it.details.toString().assert().doesNotContain("secret")
+            }
+        }
 }

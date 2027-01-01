@@ -28,6 +28,7 @@ import {
   renderConsole,
   SETTINGS,
 } from "@/app/testing.tsx";
+import { pendingSettings } from "@/services/testing.ts";
 import { BOARDS } from "@/views/boards.ts";
 
 const TIMEOUT = new WowProblemError({
@@ -118,6 +119,54 @@ describe("the draft page", () => {
     const [first, second, third] = commands.draftSource.mock.calls;
     expect(second[3]).toBe(first[3]);
     expect(third[3]).not.toBe(first[3]);
+  });
+
+  it("keeps what was typed and sent while the settings are read again", async () => {
+    const { reads, read } = pendingSettings();
+    const { commands } = renderConsole(EDITOR, {
+      path: "/draft",
+      readSettings: read,
+    });
+    commands.draftSource
+      .mockRejectedValueOnce(TIMEOUT)
+      .mockResolvedValueOnce({ version: 1, duplicate: true });
+    await act(async () => reads[0].reject(TIMEOUT));
+    const alert = await screen.findByTestId("settings-error");
+    const form = screen.getByRole("form", { name: "Draft a source" });
+    const table = within(form).getByRole("textbox", { name: "Table" });
+    await userEvent.type(
+      within(form).getByRole("textbox", { name: "Connection" }),
+      "warehouse",
+    );
+    await userEvent.type(
+      within(form).getByRole("textbox", { name: "Database" }),
+      "shop",
+    );
+    await userEvent.type(table, "orders");
+    const draft = within(form).getByRole("button", { name: "Draft" });
+    await userEvent.click(draft);
+    await within(form).findByText(/Whether this was carried out is unknown/);
+
+    const again = within(alert).getByRole("button", { name: "Try again" });
+    await userEvent.click(again);
+    expect(reads).toHaveLength(2);
+    // The failure is said until the answer comes, and the page is the one it was.
+    expect(again).toBeDisabled();
+    expect(alert).toBeInTheDocument();
+    expect(table).toBeInTheDocument();
+    expect(table).toHaveValue("orders");
+
+    await act(async () => reads[1].resolve(SETTINGS));
+    expect(screen.queryByTestId("settings-error")).toBeNull();
+    expect(table).toBeInTheDocument();
+    expect(table).toHaveValue("orders");
+    // The same draft sent again is the same request, whose outcome was unknown.
+    await userEvent.click(draft);
+    expect(
+      await within(form).findByText(/The earlier request had already been taken/),
+    ).toBeVisible();
+    const [first, second] = commands.draftSource.mock.calls;
+    expect(second).toEqual(first);
   });
 
   it("starts anew for another caller, with nothing of the one before", async () => {

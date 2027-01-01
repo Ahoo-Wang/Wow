@@ -52,7 +52,7 @@ flowchart LR
 
 ### 查询不经过分析目录，目录停了照常查
 
-管定义的服务停了，看板不该跟着停。本地订阅节点存着已发布定义，拉不到更新继续用（经 `wow.peers.<context>.datasets` 远程查托管方的节点则在查询时依赖托管方）。配了 `lkg-path`，按筛选写 `<lkg-path>.<摘要>` 供冷启动续服。拉不到时 `wowDatasetCatalog` 报 `catalog-unreachable`：有定义或 LKG 为 `DEGRADED`，余 `DOWN`，不影响就绪。信封缺字段、通道不符或以增量答全量也算拉不到，不动 LKG；有无名条目则不删不存、下次取全量，报 `catalog-feed-incomplete`。代码策略查询时仍依赖属主服务。
+管定义的服务停了，看板不该跟着停。订阅节点存着已发布定义，拉不到就续用（经 `wow.peers.<context>.datasets` 远程查的节点则依赖托管方）。配了 `lkg-path`，按筛选写 `<lkg-path>.<摘要>` 供冷启动续服。拉不到或全量被拒、改取增量时 `wowDatasetCatalog` 报 `catalog-unreachable`：有定义或 LKG 为 `DEGRADED`，余 `DOWN`，不影响就绪。信封缺字段、通道不符或以增量答全量也算拉不到，不动 LKG；有无名条目则不删不存、下次取全量，报 `catalog-feed-incomplete`。代码策略查询时仍依赖属主服务。
 
 - 没取：查询时向目录要定义，目录停全查不了；Wow 自做跨引擎关联（跨引擎由联邦引擎接入）
 - 守住：`DatasetCatalogSubscriberTest` `CatalogFeedEnvelopeValidationTest` `DatasetCatalogIntegrationTest` `DatasetSubscriberIntegrationTest` `DatasetBinderTest`

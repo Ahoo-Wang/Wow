@@ -13,8 +13,10 @@
 
 import { TokenStorage } from "@ahoo-wang/cosec-fetcher";
 import { DatasetResources } from "@ahoo-wang/wow-view-engine";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { CallerStore, type CatalogCaller } from "./caller.ts";
+import { SettingsStore, type CatalogSettings } from "./settings.ts";
+import { pendingSettings } from "./testing.ts";
 import { noRefresh, REQUEST_TIMEOUT } from "@ahoo-wang/wow-console-kit";
 import { SOURCES } from "@/views/sources.ts";
 import { createCatalogServices } from "./catalog.ts";
@@ -54,6 +56,123 @@ function sent(fetch: ReturnType<typeof service>): Record<string, string> {
 }
 
 const VIEWER: CatalogCaller = { user: "victor", tenant: "(0)", roles: [] };
+
+const SETTINGS: CatalogSettings = {
+  connection: "warehouse",
+  requireSourceApproval: false,
+  requirePublicationApproval: true,
+  rolesDecide: true,
+};
+
+describe("the catalog's settings", () => {
+  function pendingReads() {
+    const { reads, read } = pendingSettings();
+    return { reads, store: new SettingsStore(read) };
+  }
+
+  /** Lets what was just answered reach the store. */
+  const answered = () => new Promise((resolve) => setTimeout(resolve));
+
+  const warn = vi.fn();
+  beforeEach(() => {
+    warn.mockClear();
+    vi.spyOn(console, "warn").mockImplementation(warn);
+  });
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  const ALICES = new Error("alice may not read them");
+  const BOBS = new Error("bob may not read them");
+
+  it("are read for the next caller though the one before still waits, whose failure is let go", async () => {
+    const { reads, store } = pendingReads();
+    store.load("alice");
+    store.load("alice");
+    expect(reads).toHaveLength(1);
+    store.load("bob");
+    expect(reads).toHaveLength(2);
+    expect(store.get()).toEqual({ status: "reading" });
+
+    reads[0].reject(ALICES);
+    await answered();
+    expect(store.get()).toEqual({ status: "reading" });
+    expect(warn).not.toHaveBeenCalled();
+
+    reads[1].resolve(SETTINGS);
+    await answered();
+    expect(store.settings()).toEqual(SETTINGS);
+  });
+
+  it("stay as the next caller's read left them, whatever the one before comes to", async () => {
+    for (const late of ["resolve", "reject"] as const) {
+      const { reads, store } = pendingReads();
+      store.load("alice");
+      store.load("bob");
+      reads[1].reject(BOBS);
+      await answered();
+      const failed = { status: "failed", error: BOBS };
+      expect(store.get()).toEqual(failed);
+
+      if (late === "resolve") reads[0].resolve(SETTINGS);
+      else reads[0].reject(ALICES);
+      await answered();
+      expect(store.get()).toEqual(failed);
+      expect(store.settings()).toBeNull();
+    }
+    expect(warn).toHaveBeenCalledTimes(2);
+    expect(warn).not.toHaveBeenCalledWith(expect.anything(), ALICES);
+  });
+
+  it("say one caller's failure to nobody else, and keep it while they are read again for that one", async () => {
+    const { reads, store } = pendingReads();
+    store.load("alice");
+    reads[0].reject(ALICES);
+    await answered();
+    store.load("alice");
+    expect(store.get()).toEqual({
+      status: "failed",
+      error: ALICES,
+      retrying: true,
+    });
+    // One read at a time.
+    store.load("alice");
+    expect(reads).toHaveLength(2);
+
+    store.load("bob");
+    expect(store.get()).toEqual({ status: "reading" });
+    expect(reads).toHaveLength(3);
+  });
+
+  it("let go of a read whose caller signed out, and are read anew for whoever signs in", async () => {
+    const { reads, store } = pendingReads();
+    store.load("alice");
+    store.abandon();
+    reads[0].reject(ALICES);
+    await answered();
+    expect(store.get()).toEqual({ status: "reading" });
+
+    store.load("alice");
+    expect(reads).toHaveLength(2);
+    reads[1].reject(ALICES);
+    await answered();
+    expect(store.get()).toMatchObject({ status: "failed" });
+    store.abandon();
+    expect(store.get()).toEqual({ status: "reading" });
+  });
+
+  it("are the node's once read: kept for every caller, and read no more", async () => {
+    const { reads, store } = pendingReads();
+    store.load("alice");
+    reads[0].resolve(SETTINGS);
+    await answered();
+    store.load("bob");
+    store.abandon();
+    store.load("carol");
+    expect(reads).toHaveLength(1);
+    expect(store.settings()).toEqual(SETTINGS);
+  });
+});
 
 describe("the catalog services", () => {
   it("has the engine and the datasets forget one caller's reads and writes when another signs in", () => {
@@ -312,7 +431,11 @@ describe("the catalog services", () => {
       services.engine.definitions.get(SOURCES)?.views?.map((view) => view.id),
     ).toContain("unapproved");
     services.settings.load();
-    expect(services.settings.get()).toEqual({ status: "reading" });
+    // The pages shown stay so while they are read again.
+    expect(services.settings.get()).toEqual({
+      status: "failed",
+      retrying: true,
+    });
   });
 
   it.each([

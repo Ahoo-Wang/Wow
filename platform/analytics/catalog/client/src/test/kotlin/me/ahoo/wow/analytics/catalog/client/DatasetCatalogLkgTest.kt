@@ -19,6 +19,7 @@ import ch.qos.logback.classic.Level
 import ch.qos.logback.classic.Logger
 import ch.qos.logback.classic.spi.ILoggingEvent
 import ch.qos.logback.core.read.ListAppender
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.annotation.ExperimentalWowApi
@@ -30,12 +31,15 @@ import me.ahoo.wow.query.dataset.QueryDatasets
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import org.junit.jupiter.api.io.TempDir
+import org.junit.jupiter.params.ParameterizedTest
+import org.junit.jupiter.params.provider.ValueSource
 import org.slf4j.LoggerFactory
 import org.springframework.boot.health.contributor.Status
 import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.Path
 import java.time.Clock
+import java.time.Duration
 import java.time.Instant
 import java.time.ZoneOffset
 
@@ -304,6 +308,156 @@ class DatasetCatalogLkgTest {
         } finally {
             logger.detachAppender(appender)
         }
+    }
+
+    /** A catalog that answers its full feed with [all], or refuses it while that is null, and what changed with [changed]. */
+    private class GivenCatalog : CatalogFeedClient {
+        var all: List<Publication>? = null
+
+        /** How many publications of the full feed name no dataset. */
+        var unnamed = 0
+        var changed: List<Publication> = emptyList()
+
+        override suspend fun fetch(since: Long?): CatalogFeedReading.Read {
+            val listed = if (since == null) all ?: throw IOException("returned HTTP 503") else changed
+            return CatalogFeedReading.Read(
+                feed = PublicationFeed(
+                    cursor = (since ?: 0L) + 1_000L,
+                    incremental = since != null,
+                    datasets = listed,
+                ),
+                unnamed = if (since == null) unnamed else 0,
+            )
+        }
+    }
+
+    /** A node whose every poll asks for the full feed first, over the copy of `orders` and `items` saved in a folder. */
+    private inner class CopiedNode(tempDir: Path) {
+        private val options = DatasetCatalogOptions(
+            endpoint = "http://catalog",
+            reconcileInterval = Duration.ZERO,
+            lkgPath = tempDir.resolve("lkg.json"),
+        )
+        private val store = DatasetCatalogLkgStore(DatasetCatalogLkgStore.pathFor(options.lkgPath!!, options))
+
+        /** What the listener throws of a change before it is made, and once it is. */
+        var refuses: (QueryDatasetChange) -> Exception? = { null }
+        var fails: (QueryDatasetChange) -> Exception? = { null }
+        val datasets = QueryDatasets().apply {
+            listen(
+                object : QueryDatasetListener {
+                    override fun validate(change: QueryDatasetChange) {
+                        refuses(change)?.let { throw it }
+                    }
+
+                    override fun apply(change: QueryDatasetChange) {
+                        fails(change)?.let { throw it }
+                    }
+                },
+            )
+        }
+        val catalog = GivenCatalog()
+        val subscriber = DatasetCatalogSubscriber(datasets, options, testCatalogLaunch, catalog, fixedClock)
+
+        init {
+            save(shopPublication("orders"), shopPublication("items"))
+        }
+
+        fun save(vararg publications: Publication) {
+            store.save(LkgSnapshot(cursor = 42L, savedAt = savedAt, datasets = publications.toList()))
+        }
+
+        /** The datasets of the copy, each with its version. */
+        fun saved(): Map<String, Int> = store.load()!!.datasets.associate { it.dataset to it.catalogVersion }
+
+        fun served(): List<String> = datasets.all.map { it.name.name }
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = [false, true])
+    fun `a copy a node does not serve all of should stay as it is until a full feed completes the set`(
+        committing: Boolean,
+        @TempDir tempDir: Path,
+    ): Unit = runBlocking {
+        val node = CopiedNode(tempDir)
+        val hinders = { change: QueryDatasetChange ->
+            IllegalStateException("not here").takeIf { change.dataset.name.name == "orders" }
+        }
+        if (committing) node.fails = hinders else node.refuses = hinders
+        node.subscriber.initialSync()
+        node.subscriber.servingLkg.assert().isTrue()
+
+        node.catalog.changed = listOf(shopPublication("lines"))
+        node.subscriber.sync().assert().isEqualTo(1)
+        node.subscriber.appliedCount.assert().isEqualTo(2)
+        node.saved().keys.assert().containsExactlyInAnyOrder("orders", "items")
+
+        node.fails = { null }
+        node.refuses = { null }
+        node.catalog.all = listOf(shopPublication("orders"), shopPublication("items"), shopPublication("lines"))
+        node.subscriber.sync()
+        node.served().assert().containsExactlyInAnyOrder("orders", "items", "lines")
+        node.saved().keys.assert().containsExactlyInAnyOrder("orders", "items", "lines")
+    }
+
+    @Test
+    fun `a copy with a publication that names no dataset should stay as it is until a full feed completes the set`(
+        @TempDir tempDir: Path,
+    ): Unit = runBlocking {
+        val node = CopiedNode(tempDir)
+        node.save(shopPublication("items"), shopPublication("1bad"))
+        node.subscriber.initialSync()
+        node.catalog.changed = listOf(shopPublication("lines"))
+        node.subscriber.sync().assert().isEqualTo(1)
+        node.saved().keys.assert().containsExactlyInAnyOrder("items", "1bad")
+    }
+
+    @Test
+    fun `a full feed whose pass ends early should complete no set`(@TempDir tempDir: Path): Unit = runBlocking {
+        val node = CopiedNode(tempDir)
+        // A node that just started does not serve what the answer does not name.
+        node.catalog.all = listOf(shopPublication("orders"))
+        node.catalog.unnamed = 1
+        node.subscriber.sync().assert().isEqualTo(1)
+        node.saved().keys.assert().containsExactlyInAnyOrder("orders", "items")
+
+        node.catalog.all = listOf(shopPublication("orders"), shopPublication("items"))
+        node.catalog.unnamed = 0
+        node.refuses = { CancellationException("cancelled") }
+        assertThrows<CancellationException> { node.subscriber.sync() }
+        node.refuses = { null }
+        node.catalog.all = null
+        node.catalog.changed = listOf(shopPublication("lines"))
+        node.subscriber.sync().assert().isEqualTo(1)
+        node.served().assert().containsExactlyInAnyOrder("orders", "lines")
+        node.saved().keys.assert().containsExactlyInAnyOrder("orders", "items")
+    }
+
+    @Test
+    fun `a dataset whose new version a listener refuses should stay in the copy as it is served`(
+        @TempDir tempDir: Path,
+    ): Unit = runBlocking {
+        val node = CopiedNode(tempDir)
+        node.subscriber.initialSync()
+        node.subscriber.appliedCount.assert().isEqualTo(2)
+        node.catalog.all = listOf(shopPublication("orders"))
+        node.catalog.unnamed = 1
+        node.subscriber.sync()
+        node.saved().assert().isEqualTo(mapOf("orders" to 1, "items" to 1))
+
+        node.refuses = { change ->
+            UnsupportedOperationException("not here").takeIf { change.dataset.name.name == "items" }
+        }
+        node.catalog.all = listOf(shopPublication("items", version = 2), shopPublication("orders", version = 2))
+        node.catalog.unnamed = 0
+        node.subscriber.sync().assert().isEqualTo(1)
+        node.saved().assert().isEqualTo(mapOf("orders" to 2, "items" to 1))
+
+        node.catalog.all = null
+        node.catalog.changed = listOf(shopPublication("lines"))
+        node.subscriber.sync().assert().isEqualTo(1)
+        node.saved().assert().isEqualTo(mapOf("orders" to 2, "items" to 1, "lines" to 1))
+        node.served().assert().containsExactlyInAnyOrder("orders", "items", "lines")
     }
 
     @Test

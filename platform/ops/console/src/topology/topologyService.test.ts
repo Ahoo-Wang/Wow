@@ -286,6 +286,19 @@ describe("topologyService", () => {
     expect(onFreshness).not.toHaveBeenCalled();
   });
 
+  it("reports no freshness of a read whose rows make no map", async () => {
+    // A row without the state every snapshot holds.
+    pagedFetch([{ list: [{ aggregateId: "ctx-0" }], nextCursor: null }]);
+    const onFreshness = vi.fn();
+    await expect(
+      topologyService(new Fetcher({ baseURL: "" })).list(
+        undefined,
+        onFreshness,
+      ),
+    ).rejects.toThrow();
+    expect(onFreshness).not.toHaveBeenCalled();
+  });
+
   it("holds the snapshots' freshness of a map read, and none of an imported one", () => {
     const reads: TopologyReads = Object.assign([], {
       snapshot: "behind" as const,

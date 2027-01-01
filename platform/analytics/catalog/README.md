@@ -46,7 +46,7 @@ From the repository root (build `console` first if you want the UI served at `ht
 
 Swagger UI: `http://localhost:8087/swagger-ui.html`
 
-Key settings (`wow.analytics.catalog.*`): `connection` (`default`), `databases`, `trusted-writers.<account>`, `refresh-interval` (`30s`), `watch.enabled`, `datasets.database` (`wow_datasets`), `datasets.retention` (`7d`), `datasets.serving.enabled`, `require-source-approval`, and `require-publication-approval`. Readiness waits for initial publication sync and exports `wow.analytics.catalog.datasets.{sync.age,publication.lag,refused}`.
+Key settings (`wow.analytics.catalog.*`): `connection` (`default`), `databases`, `trusted-writers.<account>`, `refresh-interval` (`30s`), `watch.enabled`, `datasets.database` (`wow_datasets`), `datasets.retention` (`7d`), `datasets.serving.enabled`, `require-source-approval`, and `require-publication-approval`. Readiness waits for the initial full publication sync, which requires `Dataset` snapshots that are neither rebuilding nor behind (resolving any parked entry lets the node become ready), and exports `wow.analytics.catalog.datasets.{sync.age,publication.lag,refused}`.
 
 ## Learn more
 

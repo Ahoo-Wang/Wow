@@ -105,8 +105,9 @@ export function topologyService(fetcher: Fetcher): TopologyService {
         TOPOLOGY_MAX_READS,
         signal,
       );
+      const records = fromSnapshots(read.rows);
       onFreshness?.(worst ?? "unknown");
-      return { records: fromSnapshots(read.rows), cut: read.cut };
+      return { records, cut: read.cut };
     },
     async reads(signal) {
       const result = await ops.routes.topologyReads(

@@ -21,6 +21,7 @@ import {
 } from "@ahoo-wang/wow-console-kit/ui";
 import { useI18n, type Message } from "@/i18n.tsx";
 import {
+  callerKey,
   isApprover,
   isEditor,
   isReader,
@@ -47,7 +48,8 @@ const SIGNED_OUT = {
  * — the service answers 401 — so it asks for one first, saying why it was
  * signed out if it was. Then it waits for the catalog's settings, which
  * decide the views and actions it offers; when reading them failed it says so
- * above the page, which shows every view, and reads them again when asked. A
+ * above the page, which shows every view, and reads them again when asked,
+ * the page staying as it is meanwhile, with what was typed and sent on it. A
  * caller with none of the catalog's roles is told it reads nothing; one with
  * neither `analytics.catalog.editor` (or admin) nor
  * `analytics.catalog.approver`, that it only reads.
@@ -106,7 +108,8 @@ export function CallerGate({
               variant="outline"
               size="sm"
               className="mt-2"
-              onClick={() => store.load()}
+              disabled={Boolean(settings.retrying)}
+              onClick={() => store.load(callerKey(caller))}
             >
               {t("errorRetry")}
             </Button>
