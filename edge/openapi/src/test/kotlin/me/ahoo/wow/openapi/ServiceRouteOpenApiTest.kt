@@ -203,6 +203,36 @@ class ServiceRouteOpenApiTest {
         }
     }
 
+    @Test
+    @Suppress("UNCHECKED_CAST")
+    fun `a route's 404 that lists a query's not-found should declare no Wow-Freshness, and a query's 404 still should`() {
+        val code = "wow.query.not-found"
+        val combined = ManifestOpenApi.write(
+            OpenApiFixtures.MANIFEST.copyWith(
+                contexts = OpenApiFixtures.MANIFEST.contexts.map { context ->
+                    context.copyWith(routes = listOf(route("lookup", null, errors = listOf(code))))
+                },
+            ),
+        )
+        OpenApiChecks.check(combined)
+        val paths = combined["paths"] as Map<String, Map<String, Map<String, Any?>>>
+        val components = (combined["components"] as Map<String, Map<String, Map<String, Any?>>>).getValue("responses")
+
+        fun notFound(method: String, path: String): Map<String, Any?> {
+            val answers = paths.getValue(path).getValue(method)["responses"] as Map<String, Map<String, Any?>>
+            return components.getValue(answers.getValue("404").getValue("\$ref").toString().substringAfterLast('/'))
+        }
+        val refusal = notFound("get", "/shop/lookup")
+        refusal["x-wow-error-codes"].assert().isEqualTo(listOf(code))
+        freshness(refusal).assert().isNull()
+        listOf("/shop/cart/snapshot/query", "/shop/order/events/query").forEach { path ->
+            val unmatched = notFound("post", path)
+            unmatched["x-wow-error-codes"].assert().describedAs(path).isEqualTo(listOf(code))
+            freshness(unmatched).assert().describedAs(path)
+                .isEqualTo(mapOf("\$ref" to "#/components/headers/Wow-Freshness"))
+        }
+    }
+
     /** #7063: a service route's operation carries its context's tag, which the document declares, as every tag. */
     @Test
     fun `every tag an operation carries should be one the document declares, a context's service routes among them`() {

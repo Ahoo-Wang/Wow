@@ -526,6 +526,151 @@ describe('ServiceRoutes', () => {
       expect(await pending).toMatchObject({ name: 'AbortError' });
       expect(onFreshness).not.toHaveBeenCalled();
     });
+
+    it('tells nothing of a call aborted in the body of its 200, though the rest of it comes after', async () => {
+      // A stream that does not end with the signal, as a fetcher may leave it.
+      const { body, release } = heldBody('{"total":3}');
+      stubFetch(
+        () =>
+          new Response(body, {
+            status: 200,
+            headers: headersOf('current', 'application/json'),
+          }),
+      );
+      const fetcher = testFetcher();
+      const headed = new Promise<void>(resolve =>
+        fetcher.interceptors.response.use({
+          name: 'head-watcher',
+          order: 0,
+          intercept: () => resolve(),
+        }),
+      );
+      const onFreshness = vi.fn();
+      const abort = new AbortController();
+      const pending = failureOf(
+        routesOf(fetcher).call('shop', 'summary', SUMMARY, {
+          requestId: 'left',
+          signal: abort.signal,
+          onFreshness,
+        }),
+      );
+      await headed;
+      // The head is there, and a turn of the event loop later the body is read.
+      await new Promise(resolve => setTimeout(resolve, 0));
+      const left = new Error('The caller left.');
+      abort.abort(left);
+      release();
+      const failure = await pending;
+      expect(failure).not.toBe(left);
+      expect(failure).toMatchObject({ name: 'AbortError' });
+      expect((failure as { cause?: unknown }).cause).toBe(left);
+      expect(requestIdOf(failure)).toBe('left');
+      expect(onFreshness).not.toHaveBeenCalled();
+    });
+
+    it('answers a 200 whose whole body came before the abort, and tells its freshness', async () => {
+      stubFetch(
+        () =>
+          new Response('{"total":3}', {
+            status: 200,
+            headers: headersOf('behind', 'application/json'),
+          }),
+      );
+      const abort = new AbortController();
+      const fetcher = testFetcher();
+      fetcher.interceptors.response.use({
+        name: 'leaving',
+        order: 0,
+        intercept: () => abort.abort(new Error('The caller left.')),
+      });
+      const onFreshness = vi.fn();
+      await expect(
+        routesOf(fetcher).call('shop', 'summary', SUMMARY, {
+          signal: abort.signal,
+          onFreshness,
+        }),
+      ).resolves.toEqual({ total: 3 });
+      expect(abort.signal.aborted).toBe(true);
+      expect(onFreshness.mock.calls).toEqual([['behind']]);
+    });
+
+    it('reads the exact numbers of a 200 whose call has a signal, and tells its freshness', async () => {
+      const WIDE = '9007199254740993';
+      stubFetch(
+        () =>
+          new Response(`{"total":${WIDE},"other":${WIDE},"count":3}`, {
+            status: 200,
+            headers: headersOf('behind', 'application/json'),
+          }),
+      );
+      const routes = new ServiceRoutes(client(), {
+        manifest: MANIFEST,
+        textNumbers: { 'shop.summary': { response: { total: true } } },
+      });
+      const { signal } = new AbortController();
+      const onFreshness = vi.fn();
+      await expect(
+        routes.call('shop', 'summary', SUMMARY, { signal, onFreshness }),
+      ).resolves.toEqual({ total: WIDE, other: 9007199254740992, count: 3 });
+      await expect(
+        routes.call('shop', 'summary', SUMMARY, {
+          signal,
+          onFreshness,
+          wideNumbersAsText: true,
+        }),
+      ).resolves.toEqual({ total: WIDE, other: WIDE, count: 3 });
+      expect(onFreshness.mock.calls).toEqual([['behind'], ['behind']]);
+    });
+
+    it.each([
+      [200, () => jsonResponse({ total: 3 })],
+      [204, () => new Response(null, { status: 204 })],
+    ] as Array<[number, () => Response]>)(
+      'takes a WowRequestError it throws of a %i for no refusal to send: the route was called',
+      async (_, respond) => {
+        const { requests } = stubFetch(respond);
+        const observedBy = (requestId: string, onFreshness: () => void) =>
+          failureOf(
+            routesOf().call('shop', 'addNote', NOTE, {
+              requestId,
+              onFreshness,
+            }),
+          );
+
+        // The observer previews a route and leaves out its path variable.
+        const { route } = MANIFEST.contexts[0].routes[0];
+        const unfilled = await observedBy('sent-1', () => {
+          previewRouteRequest(client(), 'shop', 'summary', route);
+        });
+        expect((unfilled as Error).message).toContain(
+          'needs its path variable day',
+        );
+        expect(requestIdOf(unfilled)).toBe('sent-1');
+
+        const headers = { Authorization: 'Bearer secret' };
+        const refusal = Object.assign(new WowRequestError('Signed out.'), {
+          headers,
+          exchange: { request: { headers } },
+        });
+        const carrying = await observedBy('sent-2', () => {
+          throw refusal;
+        });
+        expect((carrying as Error).message).toBe('Signed out.');
+        expect(requestIdOf(carrying)).toBe('sent-2');
+
+        for (const failure of [unfilled, carrying]) {
+          expect(failure).toBeInstanceOf(Error);
+          expect(failure).not.toBeInstanceOf(WowRequestError);
+          const { cause } = failure as { cause?: unknown };
+          expect(cause).toBeInstanceOf(WowRequestError);
+          for (const told of [failure, cause]) {
+            expect(told).not.toHaveProperty('headers');
+            expect(told).not.toHaveProperty('exchange');
+          }
+        }
+        expect(requests).toHaveLength(2);
+      },
+    );
   });
 
   it('refuses a route the Manifest does not list, or a missing path variable, before sending', async () => {

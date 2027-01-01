@@ -192,17 +192,25 @@ class QueriedViewReadsTest {
         val listener = FreshnessListener { told += it }
         reads.savedViews("t1", "console", "v1", setOf("alice"), spaceId = null, listener).assert().hasSize(1)
         told.assert().containsExactly(freshness)
-        // None of a system view's id is saved: the check that lets it pass tells nothing of its own.
-        listOf("all", "kept").forEachIndexed { index, id ->
+        // None of a system view's id is saved: where one may be missed, the check that lets it pass tells its own too.
+        listOf("all", "kept").forEach { id ->
+            told.clear()
             reads.savedViews("t1", "console", id, setOf("alice"), spaceId = null, listener).assert().isEmpty()
-            told.assert().describedAs(id).hasSize(index + 2)
+            told.assert().describedAs(id).hasSize(if (mayMiss(freshness)) 2 else 1).containsOnly(freshness)
         }
         listOf("all", "kept").forEach { id ->
+            told.clear()
             reads.systemView("t1", "console", id, listener)!!.id.assert().isEqualTo(id)
+            told.assert().describedAs(id).containsExactly(freshness)
         }
+        told.clear()
         reads.systemViews("t1", "console", null, listener).map { it.id }.assert().containsExactly("all", "kept")
-        told.assert().hasSize(6).containsOnly(freshness)
+        told.assert().containsExactly(freshness)
     }
+
+    /** Whether snapshots of [freshness] are known to miss some views, so that none found is checked or refused. */
+    private fun mayMiss(freshness: ReadFreshness): Boolean =
+        freshness == ReadFreshness.REBUILDING || freshness == ReadFreshness.BEHIND
 
     @ParameterizedTest
     @EnumSource(ReadFreshness::class)
@@ -210,8 +218,10 @@ class QueriedViewReadsTest {
         freshness: ReadFreshness,
     ): Unit = runBlocking {
         val reads = reads(freshness, snapshotRow("v1", "alice"), snapshotRow("kept", ViewStoreContext.SYSTEM_OWNER_ID))
-        // A saved view is answered by one read; a system view after the saved views are found to hold none.
-        mapOf("v1" to 1, "all" to 2, "kept" to 2).forEach { (id, queried) ->
+        // A saved view is answered by one read; a system view after the saved views are found to hold none, and where
+        // they may miss one, after the check that lets it pass.
+        val systemReads = if (mayMiss(freshness)) 3 else 2
+        mapOf("v1" to 1, "all" to systemReads, "kept" to systemReads).forEach { (id, queried) ->
             val told = mutableListOf<ReadFreshness>()
             ViewStoreRoutes(reads).view(call { told += it }, id).id.assert().isEqualTo(id)
             told.assert().describedAs(id).hasSize(queried).containsOnly(freshness)
@@ -232,6 +242,35 @@ class QueriedViewReadsTest {
         }
         assertThrows<StorageUnavailableException> { reads.systemView("t1", "console", "v-none", listener) }
         assertThrows<StorageUnavailableException> { ViewStoreRoutes(reads).view(call(listener), "v-none") }
+        told.assert().isEmpty()
+    }
+
+    /** The reads of a node that holds no stored view, whose snapshots are as [each] says at one read after another. */
+    private fun readsInTurn(vararg each: ReadFreshness): QueriedViewReads {
+        val turns = each.map { viewQueries(rowsOf(), it) }.iterator()
+        return QueriedViewReads(StoredSystemViews(configured) { turns.next() }) { turns.next() }
+    }
+
+    @Test
+    fun `a system view read by its route should tell the worst of its reads, the check's among them`(): Unit =
+        runBlocking {
+            // The saved views, the check that lets the system view pass, and the read of the system view.
+            val reads = readsInTurn(ReadFreshness.REBUILDING, ReadFreshness.BEHIND, ReadFreshness.CURRENT)
+            val told = mutableListOf<ReadFreshness>()
+            ViewStoreRoutes(reads).view(call { told += it }, "all").id.assert().isEqualTo("all")
+            told.assert().containsExactly(ReadFreshness.REBUILDING, ReadFreshness.BEHIND, ReadFreshness.CURRENT)
+            told.reduce { worst, next -> worst.worse(next) }.assert().isEqualTo(ReadFreshness.BEHIND)
+        }
+
+    @ParameterizedTest
+    @EnumSource(ReadFreshness::class)
+    fun `a view refused as unavailable should tell nothing of the check that found no system view`(
+        checked: ReadFreshness,
+    ): Unit = runBlocking {
+        val told = mutableListOf<ReadFreshness>()
+        assertThrows<StorageUnavailableException> {
+            ViewStoreRoutes(readsInTurn(ReadFreshness.REBUILDING, checked)).view(call { told += it }, "v-none")
+        }
         told.assert().isEmpty()
     }
 

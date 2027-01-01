@@ -166,12 +166,14 @@ internal class ErrorResponses(
         val routeStatuses = own.map { it.first }.toSet()
         return (answers + own).groupBy({ it.first }, { it.second }).toSortedMap()
             .entries.associateTo(LinkedHashMap()) { (status, listed) ->
+                // A service route's refusal carries no Wow-Freshness, whichever codes it lists.
+                val refusal = response(listed, freshnessOnNotFound = false)
                 if (status in routeStatuses) {
-                    status.toString() to register("$context.route.$name.$status", response(listed))
+                    status.toString() to register("$context.route.$name.$status", refusal)
                 } else {
                     // Routes with and without a body list different answers at 413 and 415, which meet a framework
                     // code once a host moves it there (#9829).
-                    status.toString() to registerOwn("${WowSchemas.PREFIX}route.$status", response(listed))
+                    status.toString() to registerOwn("${WowSchemas.PREFIX}route.$status", refusal)
                 }
             }
     }
@@ -198,14 +200,18 @@ internal class ErrorResponses(
         return Json.ref(RESPONSES, name)
     }
 
-    private fun response(entries: List<Entry>): Map<String, Any?> {
+    /**
+     * The response that lists [entries]. With [freshnessOnNotFound], one that lists `wow.query.not-found` declares the
+     * `Wow-Freshness` a query's or a dataset's `404` carries; a service route's refusal carries none.
+     */
+    private fun response(entries: List<Entry>, freshnessOnNotFound: Boolean = true): Map<String, Any?> {
         val codes = entries.mapNotNull { it.code }.distinct()
         val headers = linkedMapOf<String, Any?>()
         if (codes.any(::retried)) {
             headers[WowHttpContract.RETRY_AFTER_HEADER] =
                 Json.ref(Json.HEADERS, WowHttpContract.RETRY_AFTER_HEADER)
         }
-        if (FrameworkCodes.QUERY_NOT_FOUND in codes) {
+        if (freshnessOnNotFound && FrameworkCodes.QUERY_NOT_FOUND in codes) {
             headers[WowHttpContract.FRESHNESS_HEADER] =
                 if (FrameworkCodes.QUERY_DATASET_NOT_FOUND in codes) {
                     Json.obj(

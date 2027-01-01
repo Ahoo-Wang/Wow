@@ -23,6 +23,7 @@
 import type { TextNumbers } from './exactJson.js';
 import { type ReadFreshness, readFreshnessOf } from './freshness.js';
 import {
+  type Answer,
   type Call,
   newRequestId,
   type RequestOptions,
@@ -34,6 +35,7 @@ import {
 import { ManifestSource, type RoutingManifest } from './manifest.js';
 import { WowRequestError } from './requestError.js';
 import { withRequestId } from './requestId.js';
+import { readResponseText } from './responseText.js';
 import { sentFailure } from './sanitizeError.js';
 import type { RouteManifest } from './manifestTypes.js';
 import { routeRequest } from './routeRequest.js';
@@ -67,7 +69,8 @@ export interface ServiceRouteOptions extends RequestOptions {
    * `'unknown'` when the header is absent, as for a route that reports none,
    * or unrecognized. It is called after the whole answer is read and before
    * the call resolves, and never on a failure: a refusal, a lost or malformed
-   * body, or an abort.
+   * body, or an abort. The call rejects with what it throws, but never with a
+   * {@link WowRequestError}, which would say that nothing was sent.
    */
   readonly onFreshness?: (freshness: ReadFreshness) => void;
 }
@@ -165,18 +168,37 @@ export class ServiceRoutes {
         requireRefusalBody: route.method.toUpperCase() !== 'GET',
         options,
       });
-      const value =
-        answer.response.status === 204
-          ? undefined
-          : await answer.json<T>().catch((error: unknown) => {
-              // The route was called: no error of its body is a refusal to send,
-              // nor one an abort left, which `withRequestId` tells as an abort.
-              throw sentFailure(error);
-            });
-      options.onFreshness?.(readFreshnessOf(answer.response));
-      return value;
+      try {
+        const value =
+          answer.response.status === 204
+            ? undefined
+            : await readBody<T>(answer, options.signal);
+        options.onFreshness?.(readFreshnessOf(answer.response));
+        return value;
+      } catch (error: unknown) {
+        // The route was called: no error of its body or of the observer is a
+        // refusal to send, nor one an abort left, which `withRequestId` tells
+        // as an abort.
+        throw sentFailure(error);
+      }
     });
   }
+}
+
+/**
+ * The JSON body of `answer`, or a rejection once `signal` aborts before the
+ * whole body came: a fetcher may leave the body open then, and what comes of
+ * it later is no answer to a call its caller left.
+ */
+async function readBody<T>(
+  answer: Answer,
+  signal: AbortSignal | undefined,
+): Promise<T> {
+  if (signal === undefined) return answer.json<T>();
+  const text = await readResponseText(answer.response, signal);
+  // A copy was read: the body itself is let go, not kept unread.
+  answer.response.body?.cancel().catch(() => undefined);
+  return answer.read(text) as T;
 }
 
 /** Resolved target URL that a custom service route call would send. */
