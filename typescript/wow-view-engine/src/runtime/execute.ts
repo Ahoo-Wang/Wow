@@ -533,8 +533,8 @@ function cutShortIssues(
  * The last result's findings as the screen draws them now (`resultIssues`),
  * re-evaluating cut-short groups and currency refusals for the draft's layout
  * and chart so a redraw (table to chart, bars to pie) never keeps stale
- * findings from the run's original chart (second review R2-P1-1). Refusals
- * already reported by the draft's validation are not repeated.
+ * findings from the run's original chart. Refusals already reported by the
+ * draft's validation are not repeated.
  * @experimental
  */
 export function drawnResultIssues(
