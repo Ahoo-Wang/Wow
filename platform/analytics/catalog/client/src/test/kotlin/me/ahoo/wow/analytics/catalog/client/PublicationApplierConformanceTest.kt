@@ -362,4 +362,139 @@ class PublicationApplierConformanceTest : PublicationConformance() {
             applier.follow().assert().describedAs("$news").isEmpty()
         }
     }
+
+    @Test
+    fun `concurrent external removal failing commit must not be treated as settled during reconcile`() {
+        val datasets = QueryDatasets()
+        val enteredCommit = java.util.concurrent.CountDownLatch(1)
+        val releaseCommit = java.util.concurrent.CountDownLatch(1)
+        var failCommit = true
+        var blocking = false
+        val removedCount = java.util.concurrent.atomic.AtomicInteger(0)
+        datasets.listen(
+            object : QueryDatasetListener {
+                override fun apply(change: QueryDatasetChange) {
+                    if (change is QueryDatasetChange.Removed) {
+                        if (blocking) {
+                            enteredCommit.countDown()
+                            releaseCommit.await(5, java.util.concurrent.TimeUnit.SECONDS)
+                        }
+                        if (failCommit) error("commit failure")
+                        removedCount.incrementAndGet()
+                    }
+                }
+            },
+        )
+        val applier = PublicationApplier(datasets)
+        applier.follow(PublicationNews.V1).assert().containsExactly(PublicationOutcome.SERVED)
+
+        blocking = true
+        val externalRemover = Thread { datasets.remove(CONFORMANCE_DATASET) }.apply { start() }
+        enteredCommit.await(5, java.util.concurrent.TimeUnit.SECONDS).assert().isTrue()
+
+        val reconcileOutcomes = java.util.concurrent.atomic.AtomicReference<List<PublicationOutcome>>()
+        val reconciler = Thread {
+            val outcomes = mutableListOf<PublicationOutcome>()
+            applier.pass(emptyList(), complete = true) { _, outcome -> outcomes += outcome }
+            reconcileOutcomes.set(outcomes)
+        }.apply { start() }
+        val deadline = System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(5)
+        while (reconciler.state != Thread.State.BLOCKED && System.nanoTime() < deadline) {
+            Thread.onSpinWait()
+        }
+        reconciler.state.assert().isEqualTo(Thread.State.BLOCKED)
+        releaseCommit.countDown()
+        externalRemover.join(5_000)
+        reconciler.join(5_000)
+
+        // Because stateOf synchronizes on datasets, reconciler observes the commit failure and keeps retrying.
+        datasets.failedCommits.keys.assert().containsExactly(CONFORMANCE_DATASET)
+        applier.refused.keys.assert().containsExactly(CONFORMANCE_DATASET)
+
+        blocking = false
+        failCommit = false
+        applier.follow().assert().containsExactly(PublicationOutcome.LEFT)
+        removedCount.get().assert().isEqualTo(1)
+        datasets.failedCommits.assert().isEmpty()
+        applier.refused.assert().isEmpty()
+    }
+
+    @Test
+    fun `mutating storage on a derived dataset from the registry must not corrupt the applier baseline`() {
+        val datasets = listened()
+        val applier = PublicationApplier(datasets)
+        applier.follow(PublicationNews.V2).assert().containsExactly(PublicationOutcome.SERVED)
+        val expectedTable = datasets[CONFORMANCE_DATASET]!!.storage["table"].asString()
+
+        val tampered = datasets[CONFORMANCE_DATASET]!!.withUnavailable(null)
+        tampered.storage.put("table", "wow_datasets.ds_shop_orders_v1")
+        datasets.put(tampered)
+        datasets[CONFORMANCE_DATASET]!!.storage["table"].asString().assert()
+            .isEqualTo("wow_datasets.ds_shop_orders_v1")
+
+        // Empty incremental pass detects the mutated storage and restores v2's table.
+        applier.follow().assert().containsExactly(PublicationOutcome.SERVED)
+        datasets[CONFORMANCE_DATASET]!!.storage["table"].asString().assert().isEqualTo(expectedTable)
+
+        // Repeated full pass after another mutation also restores v2's table.
+        val tamperedAgain = datasets[CONFORMANCE_DATASET]!!.withUnavailable(null)
+        tamperedAgain.storage.put("table", "wow_datasets.ds_shop_orders_v1")
+        datasets.put(tamperedAgain)
+        val fullOutcomes = mutableListOf<PublicationOutcome>()
+        applier.pass(listOfNotNull(updateOf(PublicationNews.V2)), complete = true) { _, outcome ->
+            fullOutcomes += outcome
+        }
+        fullOutcomes.assert().containsExactly(PublicationOutcome.SERVED)
+        datasets[CONFORMANCE_DATASET]!!.storage["table"].asString().assert().isEqualTo(expectedTable)
+    }
+
+    @Test
+    fun `external removal followed by prepare refusal must not count or save an unfollowed publication`() {
+        val datasets = listened()
+        val applier = PublicationApplier(datasets)
+        fails = { IllegalStateException("commit failed") }
+        applier.follow(PublicationNews.V2).assert().containsExactly(PublicationOutcome.OWED)
+        applier.appliedCount.assert().isZero()
+        applier.publications.assert().isEmpty()
+
+        fails = { null }
+        datasets.remove(CONFORMANCE_DATASET).assert().isTrue()
+        datasets.failedCommits.assert().isEmpty()
+
+        refuses = { IllegalArgumentException("prepare refused") }
+        applier.follow().assert().containsExactly(PublicationOutcome.OWED)
+        applier.appliedCount.assert().isZero()
+        applier.publications.assert().isEmpty()
+        applier.refused.keys.assert().containsExactly(CONFORMANCE_DATASET)
+    }
+
+    @Test
+    fun `external clean put or remove settles stale refusals and completed retirements on an empty pass`() {
+        val datasets = listened()
+        val applier = PublicationApplier(datasets)
+        fails = { IllegalStateException("commit failed") }
+        applier.follow(PublicationNews.V2).assert().containsExactly(PublicationOutcome.OWED)
+        applier.refused.keys.assert().containsExactly(CONFORMANCE_DATASET)
+        val installed = datasets.declaredOf(CONFORMANCE_DATASET)!!
+
+        // External component re-puts the same declaration cleanly, clearing failedCommits.
+        fails = { null }
+        datasets.put(installed)
+        datasets.failedCommits.assert().isEmpty()
+
+        // Empty incremental pass must clear the stale refusal and count v2 as applied.
+        applier.follow().assert().containsExactly(PublicationOutcome.UNCHANGED)
+        applier.refused.assert().isEmpty()
+        applier.appliedCount.assert().isEqualTo(1)
+
+        // Same for a failed retirement settled externally: empty incremental pass clears refusal and drops Retired.
+        fails = removal
+        applier.follow(PublicationNews.RETIRED).assert().containsExactly(PublicationOutcome.OWED)
+        applier.refused.keys.assert().containsExactly(CONFORMANCE_DATASET)
+        fails = { null }
+        datasets.remove(CONFORMANCE_DATASET).assert().isTrue()
+        applier.follow().assert().containsExactly(PublicationOutcome.UNCHANGED)
+        applier.refused.assert().isEmpty()
+        applier.follow().assert().isEmpty()
+    }
 }

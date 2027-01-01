@@ -169,7 +169,15 @@ class QueryDatasets(datasets: Collection<QueryDataset> = emptyList()) {
 
     /** The dataset of [name] as it was put, before its lineage gave it its source's protection. */
     @InternalWowApi
-    fun declaredOf(name: DatasetName): QueryDataset? = declared[name]
+    fun declaredOf(name: DatasetName): QueryDataset? = synchronized(this) { declared[name] }
+
+    /**
+     * The dataset of [name] as it was put together with any unfollowed listener failure class, read under the monitor
+     * that commits changes so callers never observe a swapped registry before commit failures are recorded.
+     */
+    @InternalWowApi
+    fun stateOf(name: DatasetName): Pair<QueryDataset?, String?> =
+        synchronized(this) { declared[name] to failedCommitsByDataset[name] }
 
     /**
      * Follows every later change; the datasets already here are [all]. Returns an [AutoCloseable] handle whose
@@ -276,7 +284,7 @@ class QueryDatasets(datasets: Collection<QueryDataset> = emptyList()) {
                     val change = buildChange(resolved)
                     val name = dataset.name
                     // Every listener prepares before anything changes: one that refuses it leaves all as it was.
-                    val commits = listeners.toList().map { it.prepare(change) }
+                    val commits = prepareChange(change)
                     commitPrepared(change, commits, declared + (name to dataset), byName + (name to resolved))
                     true
                 }
@@ -284,6 +292,17 @@ class QueryDatasets(datasets: Collection<QueryDataset> = emptyList()) {
             if (committed) return
         }
     }
+
+    @Suppress("TooGenericExceptionCaught") // Unwrap fatal errors suppressed on a cancellation before rethrowing.
+    private fun prepareChange(change: QueryDatasetChange): List<() -> Unit> =
+        listeners.toList().map { listener ->
+            try {
+                listener.prepare(change)
+            } catch (failure: Throwable) {
+                Fatals.fatalIn(failure)?.let { throw it }
+                throw failure
+            }
+        }
 
     /**
      * What each listener does of [change], a removal, once it is made. None keeps the dataset: one that refuses it

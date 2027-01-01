@@ -702,4 +702,25 @@ class DatasetCatalogLkgTest {
         node.subscriber.degraded.assert().isEqualTo(DatasetCatalogSubscriber.DEGRADED_CATALOG_UNREACHABLE)
         datasetCatalogHealth(node.subscriber).status.assert().isEqualTo(Status("DEGRADED"))
     }
+
+    @Test
+    fun `a valid publication carrying the unreadable message text round-trips through LKG as published`(
+        @TempDir tempDir: Path,
+    ): Unit = runBlocking {
+        val node = CopiedNode(tempDir)
+        val validUnavailable = shopPublication("orders", version = 2)
+            .copy(unavailable = DatasetCatalogSubscriber.UNREADABLE_PUBLICATION)
+        node.catalog.all = listOf(validUnavailable)
+        node.subscriber.sync().assert().isEqualTo(1)
+        node.subscriber.appliedCount.assert().isEqualTo(1)
+        node.subscriber.refused.assert().isEmpty()
+
+        val restartedDatasets = QueryDatasets()
+        val restarted = node.restartedOver(restartedDatasets)
+        restarted.appliedCount.assert().isEqualTo(1)
+        restarted.refused.assert().isEmpty()
+        restartedDatasets[orders]!!.unavailable.assert().isEqualTo(DatasetCatalogSubscriber.UNREADABLE_PUBLICATION)
+        restartedDatasets[orders]!!.title.assert().isEqualTo("orders v2")
+        node.saved().assert().isEqualTo(mapOf("orders" to 2))
+    }
 }

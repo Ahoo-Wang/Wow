@@ -57,20 +57,22 @@ sealed interface PublicationUpdate {
  * no more. One that does not read is saved by its name alone, unavailable: a node that does not know it for that cannot
  * decode it, as its scope names no tenant, and serves the dataset unavailable too.
  */
+private fun unreadableMarker(name: DatasetName): Publication = Publication(
+    name = "$name",
+    context = name.context,
+    dataset = name.name,
+    unavailable = PublicationApplier.UNREADABLE_PUBLICATION,
+)
+
 internal fun PublicationUpdate.saved(): Publication? = when (this) {
     is PublicationUpdate.Published -> publication
-    is PublicationUpdate.Unreadable -> Publication(
-        name = "$name",
-        context = name.context,
-        dataset = name.name,
-        unavailable = PublicationApplier.UNREADABLE_PUBLICATION,
-    )
+    is PublicationUpdate.Unreadable -> unreadableMarker(name)
     is PublicationUpdate.Retired -> null
 }
 
-/** The update this publication of a copy was [saved] of. No catalog says of its own that a node cannot read it. */
+/** The update this publication of a copy was [saved] of. Only the synthetic marker reads back as unreadable. */
 internal fun Publication.savedUpdate(): PublicationUpdate =
-    if (unavailable == PublicationApplier.UNREADABLE_PUBLICATION) {
+    if (this == unreadableMarker(datasetName)) {
         PublicationUpdate.Unreadable(datasetName, "it did not read when this copy was saved")
     } else {
         PublicationUpdate.Published(this)

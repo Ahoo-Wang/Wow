@@ -585,6 +585,18 @@ class QueryDatasetsUpgradeTest {
         assertThrows<OutOfMemoryError> { preparing.remove(orders) }.assert().isSameAs(fatal)
         preparing[orders].assert().isNotNull()
 
+        // Direct add, replace, and put must also unwrap a fatal error suppressed on a prepare cancellation.
+        val directAdd = QueryDatasets()
+        directAdd.listen(Throwing { cancelled })
+        assertThrows<OutOfMemoryError> { directAdd.add(dataset("orders")) }.assert().isSameAs(fatal)
+        directAdd[orders].assert().isNull()
+
+        assertThrows<OutOfMemoryError> { preparing.replace(dataset("orders", table = "db.orders_v2")) }
+            .assert().isSameAs(fatal)
+        assertThrows<OutOfMemoryError> { preparing.put(dataset("orders", table = "db.orders_v2")) }
+            .assert().isSameAs(fatal)
+        preparing[orders]!!.storage["table"].asString().assert().isEqualTo("db.orders")
+
         val put = { datasets: QueryDatasets -> datasets.put(dataset("orders")) }
         val remove = { datasets: QueryDatasets ->
             datasets.remove(orders)

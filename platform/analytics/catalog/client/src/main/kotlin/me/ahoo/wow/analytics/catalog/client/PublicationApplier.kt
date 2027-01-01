@@ -86,18 +86,13 @@ class PublicationApplier internal constructor(private val datasets: QueryDataset
      * theirs in its place.
      */
     internal val publications: List<Publication>
-        get() {
-            val failed = datasets.failedCommits
-            return wanted.filterKeys { it !in failed || files[it] != null }.values.mapNotNull { it.update.saved() }
-        }
+        get() = wanted.filter { (name, next) -> followed(name, next) || files[name] != null }
+            .values.mapNotNull { it.update.saved() }
 
     /** Whether a publication is owed, whose newest one a full answer has; a removal or a drop asks for none. */
     internal val awaitsPublication: Boolean
-        get() {
-            val failed = datasets.failedCommits
-            return wanted.any { (name, next) ->
-                next.update !is PublicationUpdate.Retired && next.shown != null && name in failed
-            }
+        get() = wanted.any { (name, next) ->
+            next.update !is PublicationUpdate.Retired && next.shown != null && !followed(name, next)
         }
 
     /**
@@ -133,8 +128,9 @@ class PublicationApplier internal constructor(private val datasets: QueryDataset
             // Published too, a dataset is not withdrawn.
             retired.forEach { update -> if (listed.add(update.name)) follow(update) }
             if (complete) (wanted.keys - listed).forEach { name -> follow(PublicationUpdate.Retired(name)) }
-            wanted.filter { (name, next) -> name !in taken && !followed(name, next) }
-                .forEach { (name, next) -> tell(next.update, make(name, next)) }
+            wanted.filterKeys { it !in taken }.toList().forEach { (name, next) ->
+                if (needsSweep(name, next)) tell(next.update, make(name, next))
+            }
             if (complete) {
                 files.retainSkipped(listed)
                 refusals.keys.retainAll(listed + wanted.keys + datasets.failedCommits.keys)
@@ -145,9 +141,14 @@ class PublicationApplier internal constructor(private val datasets: QueryDataset
         return changes
     }
 
+    private fun needsSweep(name: DatasetName, next: Wanted): Boolean =
+        !followed(name, next) || next.update is PublicationUpdate.Retired ||
+            (name in refusals && next.why == null && next.since == null)
+
     private fun publishCounts() {
-        val failed = datasets.failedCommits
-        appliedCount = wanted.count { (name, next) -> next.update is PublicationUpdate.Published && name !in failed }
+        appliedCount = wanted.count { (name, next) ->
+            next.update is PublicationUpdate.Published && followed(name, next)
+        }
         refused = refusals.mapValues { (_, refusal) -> refusal.reason }
     }
 
@@ -183,7 +184,7 @@ class PublicationApplier internal constructor(private val datasets: QueryDataset
         val name = update.name
         files.unskip(name)
         if (name in wanted) return make(name, Wanted(update, shown = files[name], why = null))
-        if (name !in datasets.failedCommits) list(name, null)
+        if (datasets.stateOf(name).second == null) list(name, null)
         return PublicationOutcome.UNCHANGED
     }
 
@@ -210,14 +211,17 @@ class PublicationApplier internal constructor(private val datasets: QueryDataset
 
     /** The dataset put under [name], or one of [storage] alone where none is, answering every query with [reason]. */
     private fun unavailable(name: DatasetName, storage: PublicationStorage, reason: String): QueryDataset =
-        datasets.declaredOf(name)?.withUnavailable(reason) ?: PublicationCodec.unavailable(name, storage, reason)
+        datasets.declaredOf(name)?.let { it.withStorage(it.storage.deepCopy()).withUnavailable(reason) }
+            ?: PublicationCodec.unavailable(name, storage, reason)
 
     /**
-     * Whether the datasets have [name] as it is to be, and every listener followed. They are asked each time, as others
-     * may change them too, and for the dataset as it was put: its lineage may have another served.
+     * Whether the datasets have [name] as it is to be, and every listener followed. They are asked atomically under
+     * the registry monitor, as others may change them concurrently, and for the dataset as it was put.
      */
-    private fun followed(name: DatasetName, next: Wanted): Boolean =
-        datasets.declaredOf(name) == next.shown && name !in datasets.failedCommits
+    private fun followed(name: DatasetName, next: Wanted): Boolean {
+        val (declared, failed) = datasets.stateOf(name)
+        return declared == next.shown && failed == null
+    }
 
     /**
      * Has the datasets be what [next] says of [name], the one place that changes them. [cause] is that of why it is
@@ -226,7 +230,8 @@ class PublicationApplier internal constructor(private val datasets: QueryDataset
     private fun make(name: DatasetName, next: Wanted, cause: Throwable? = null): PublicationOutcome {
         if (followed(name, next)) return settle(name, next, changed = false, cause = cause)
         val shown = next.shown ?: return settle(name, next, changed = datasets.remove(name), cause = cause)
-        val refusal = refusalOf { datasets.put(shown) } ?: return settle(name, next, changed = true, cause = cause)
+        val isolated = shown.withStorage(shown.storage.deepCopy())
+        val refusal = refusalOf { datasets.put(isolated) } ?: return settle(name, next, changed = true, cause = cause)
         val leaving = next.update is PublicationUpdate.Retired
         return when {
             !leaving && shown.unavailable != null -> {
@@ -236,7 +241,7 @@ class PublicationApplier internal constructor(private val datasets: QueryDataset
                 make(name, next.copy(shown = null, why = why), cause ?: refusal)
             }
             // Shown already: a listener has yet to follow.
-            datasets.declaredOf(name) == shown -> settle(name, next, changed = false, refusal = refusal)
+            datasets.stateOf(name).first == shown -> settle(name, next, changed = false, refusal = refusal)
             leaving -> {
                 datasets.remove(name)
                 settle(name, next, changed = false, refusal = refusal)
@@ -258,7 +263,7 @@ class PublicationApplier internal constructor(private val datasets: QueryDataset
         refusal: Throwable? = null,
         cause: Throwable? = refusal,
     ): PublicationOutcome {
-        val failure = refusal?.let(::reasonOf) ?: datasets.failedCommits[name]
+        val failure = refusal?.let(::reasonOf) ?: datasets.stateOf(name).second
         val leaving = next.update is PublicationUpdate.Retired
         if (leaving && failure == null) wanted.remove(name) else wanted[name] = next
         list(name, next.since ?: next.why ?: failure?.let { Refusal(next.update.version, it) }, cause)
