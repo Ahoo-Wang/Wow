@@ -295,4 +295,63 @@ describe('view-store freshness propagation and UI notices (#11756)', () => {
     unmount();
     engine.dispose();
   });
+
+  it('aborts and disposes the runtime if onFreshness aborts the signal or calls forgetCaller', async () => {
+    const querySpy = vi.fn(() =>
+      Promise.resolve({ list: [], total: 0, exact: true }),
+    );
+    const engine = new ViewEngine({
+      resources: resourcesOf([ordersDefinition()], () => ({
+        ...testSource(),
+        paged: querySpy,
+      })),
+      store: storeWithFreshness([mine], { get: 'behind' }),
+    });
+
+    const controller = new AbortController();
+    await expect(
+      engine.open('orders-1', {
+        signal: controller.signal,
+        onFreshness: () => {
+          controller.abort();
+        },
+      }),
+    ).rejects.toThrow();
+    expect(querySpy).not.toHaveBeenCalled();
+
+    await expect(
+      engine.open('orders-1', {
+        onFreshness: () => {
+          engine.forgetCaller();
+        },
+      }),
+    ).rejects.toThrow();
+    expect(querySpy).not.toHaveBeenCalled();
+    engine.dispose();
+  });
+
+  it('surfaces empty rebuilding notice in NoViews even when the sidebar is folded', async () => {
+    const rebuildingEngine = new ViewEngine({
+      resources: resourcesOf([ordersDefinition({ views: [] })], () =>
+        testSource(),
+      ),
+      store: storeWithFreshness([], { list: 'rebuilding' }),
+    });
+    render(
+      <DataWorkbench
+        engine={rebuildingEngine}
+        definitionId="orders"
+        defaultSidebarOpen={false}
+      />,
+    );
+    await waitFor(() => {
+      const empty = document.querySelector<HTMLElement>(
+        '[data-slot="view-none"]',
+      );
+      expect(empty).not.toBeNull();
+      expect(empty?.dataset.freshness).toBe('rebuilding');
+      expect(empty?.textContent).toMatch(/rebuilding/i);
+    });
+    rebuildingEngine.dispose();
+  });
 });

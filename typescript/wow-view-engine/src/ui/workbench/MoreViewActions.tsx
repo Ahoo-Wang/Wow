@@ -124,7 +124,11 @@ export function MoreViewActions({
       say(messages.label('label.header.link-filters-omitted'));
       return;
     }
-    if (addressSync.pendingAddressSync) {
+    if (
+      addressSync.pendingAddressSync ||
+      (addressSync.expectedSearch !== null &&
+        copiedSearchOf(window.location.href) !== addressSync.expectedSearch)
+    ) {
       say(messages.label('label.header.link-failed'));
       return;
     }
@@ -224,4 +228,12 @@ export function MoreViewActions({
       )}
     </>
   );
+}
+
+/** Extracts the query string from a browser URL, supporting both path and hash routers. */
+function copiedSearchOf(href: string): string {
+  const url = new URL(href);
+  if (url.search) return url.search;
+  const hashQuery = url.hash.indexOf('?');
+  return hashQuery < 0 ? '' : url.hash.slice(hashQuery);
 }

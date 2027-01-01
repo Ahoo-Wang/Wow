@@ -71,6 +71,7 @@ export class Preferences {
           },
         ),
       );
+      signal?.throwIfAborted();
       const freshness = observed ?? 'unknown';
       if (list.length === 0)
         requireCompleteFreshness(freshness, 'View preferences');

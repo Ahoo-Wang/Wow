@@ -31,6 +31,7 @@ import { developmentCaller } from '@ahoo-wang/wow-client/testing';
 import {
   emptyDashboardConfig,
   isViewWriteError,
+  type ReadFreshness,
   type ViewConfig,
   ViewEngine,
   type ViewPermissions,
@@ -2294,5 +2295,47 @@ describe('the V10 WowViewStore, a write’s revision and retry, and its list', (
         .slice(before)
         .some(([, init]) => (init?.method ?? 'GET') === 'GET'),
     ).toBe(true);
+  });
+
+  it('suppresses onFreshness when signal aborts after response arrives on list, get, and getPreferences', async () => {
+    const fake = installFake();
+    const real = fake.fetch;
+    const store = new WowViewStore({ fetcher: actingAs(ALICE) });
+    const made = await store.create(
+      { definitionId: 'orders', title: 'Cancel race', scope: 'shared', config },
+      write(),
+    );
+
+    const runMidFlightAbort = async (
+      invoke: (
+        signal: AbortSignal,
+        onFreshness: (f: ReadFreshness) => void,
+      ) => Promise<unknown>,
+    ) => {
+      const controller = new AbortController();
+      const reported: ReadFreshness[] = [];
+      vi.stubGlobal(
+        'fetch',
+        vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+          const response = await real(input, init);
+          controller.abort();
+          return response;
+        }),
+      );
+      await expect(
+        invoke(controller.signal, level => reported.push(level)),
+      ).rejects.toMatchObject({ name: 'ViewStoreError', code: 'UNAVAILABLE' });
+      expect(reported).toEqual([]);
+    };
+
+    await runMidFlightAbort((signal, onFreshness) =>
+      store.list('orders', { signal, onFreshness }),
+    );
+    await runMidFlightAbort((signal, onFreshness) =>
+      store.get(made.id, { signal, onFreshness }),
+    );
+    await runMidFlightAbort((signal, onFreshness) =>
+      store.getPreferences('orders', { signal, onFreshness }),
+    );
   });
 });

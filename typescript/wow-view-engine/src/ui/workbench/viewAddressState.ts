@@ -97,6 +97,22 @@ export function readAddressViews(search: string): KeptViews {
 }
 
 /**
+ * Reads the held ephemeral state for `viewKey`: `?views=` wins (a shared or
+ * bookmarked link), falling back to `history.state.views` (which keeps states
+ * that exceeded the URL length ceiling for same-tab reloads).
+ */
+export function readHeldViewState(
+  location: ViewLocation,
+  viewKey: string,
+): ViewEphemeralState | null {
+  if (!isSafeKey(viewKey)) return null;
+  const fromSearch = readAddressViews(location.search)[viewKey];
+  if (fromSearch) return fromSearch;
+  const fromState = readViewsRecord(routeStateOf(location).views)[viewKey];
+  return fromState ?? null;
+}
+
+/**
  * Whether `location` holds ephemeral view state in `history.state.views` that
  * was omitted from `?views=` (e.g. because the serialized filters exceeded the
  * URL length ceiling), meaning a shared copy of the URL would drop those
@@ -120,12 +136,15 @@ export interface AddressSyncStatus {
   readonly droppedAddressInput: boolean;
   /** A filter/sort sync to the router address has not yet committed to `router.location`. */
   readonly pendingAddressSync: boolean;
+  /** Query string expected in the copied URL when address sync is active; `null` when off. */
+  readonly expectedSearch: string | null;
 }
 
 export const CLEAN_ADDRESS_SYNC: AddressSyncStatus = {
   omittedFromAddress: false,
   droppedAddressInput: false,
   pendingAddressSync: false,
+  expectedSearch: null,
 };
 
 export const AddressSyncContext =

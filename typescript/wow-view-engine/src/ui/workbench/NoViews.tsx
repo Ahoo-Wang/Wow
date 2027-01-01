@@ -12,7 +12,7 @@
  */
 
 import { LayersIcon, RefreshCwIcon } from 'lucide-react';
-import type { Issue } from '../../model/index.js';
+import type { Issue, ReadFreshness } from '../../model/index.js';
 import { Button } from '../components/button.js';
 import { NewViewControl, type NewViewCommand } from './NewView.js';
 import {
@@ -48,11 +48,14 @@ import { useViewListStatus } from '../kit/viewListStatus.js';
  */
 export function NoViews({
   error,
+  freshness,
   onRetry,
   create,
 }: {
   /** Why the list could not be loaded; null/undefined when the list was read and is empty. */
   error?: Issue | null;
+  /** View-store read freshness of the empty list, when reported. */
+  freshness?: ReadFreshness;
   /** Reads the list again after loading failed. */
   onRetry?(): void;
   /** Makes a view; absent when none may be made here (D4). */
@@ -60,20 +63,29 @@ export function NoViews({
 }) {
   const messages = useViewMessages();
   const word = useKindWord();
-  const status = useViewListStatus({ error: error ?? null });
+  const status = useViewListStatus({
+    error: error ?? null,
+    ...(freshness === undefined ? {} : { freshness }),
+  });
   const failed = status.error !== null;
+  const stale = !failed && status.freshness !== null;
   const retry = failed && onRetry ? onRetry : undefined;
   const description = failed
     ? status.error
-    : create
-      ? messages.label('label.view.none-hint')
-      : null;
+    : stale
+      ? status.freshness
+      : create
+        ? messages.label('label.view.none-hint')
+        : null;
   const FailedIcon = TONE_ICON.warning;
   return (
-    <Empty data-slot="view-none">
+    <Empty
+      data-slot="view-none"
+      {...(stale && freshness ? { 'data-freshness': freshness } : {})}
+    >
       <EmptyHeader>
         <EmptyMedia variant="icon">
-          {failed ? <FailedIcon /> : <LayersIcon />}
+          {failed || stale ? <FailedIcon /> : <LayersIcon />}
         </EmptyMedia>
         <EmptyTitle>
           {failed

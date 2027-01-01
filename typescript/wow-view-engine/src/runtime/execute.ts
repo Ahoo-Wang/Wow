@@ -140,7 +140,7 @@ export function executeDataConfig(
   controller: AbortController,
 ): Promise<ProjectedView> {
   const filterContext: FilterCompileContext = {
-    now: context.environment.now(),
+    now: new Date(context.environment.now().getTime()),
     timeZone: context.environment.timeZone,
   };
   return config.kind === 'record'

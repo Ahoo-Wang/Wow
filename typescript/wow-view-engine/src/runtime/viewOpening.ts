@@ -116,6 +116,8 @@ export class ViewOpening {
         requireWanted();
       }
       if (freshness !== null) options.onFreshness?.(freshness);
+      requireWanted();
+      runtime.apply();
     } catch (error) {
       // `attach` already registered it, and a dashboard may have children
       // querying by now. Nobody is handed a runtime that failed to open, or
@@ -124,7 +126,6 @@ export class ViewOpening {
       this.parts.runtimes.forget(runtime);
       throw error;
     }
-    runtime.apply();
     return runtime as AnyViewRuntime;
   }
 

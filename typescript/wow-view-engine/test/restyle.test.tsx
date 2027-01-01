@@ -526,4 +526,70 @@ describe('a summary over a field the page did not ask for', () => {
     );
     engine.dispose();
   });
+
+  it('snapshots relative time compilation moment even when the host clock mutates a shared Date instance', async () => {
+    const sharedClock = new Date('2026-04-01T23:59:59Z');
+    const env = testEnvironment(sharedClock);
+    const paged = vi.fn((_query, options) => {
+      options?.onFreshness?.('current');
+      return Promise.resolve({
+        total: 1,
+        exact: true,
+        list: [{ id: 'o-1', amount: 100 }],
+      });
+    });
+    const aggregate = vi.fn((_query, options) => {
+      options?.onFreshness?.('current');
+      return Promise.resolve({ rows: [{ amount__sum: 100 }] });
+    });
+    const definition = ordersDefinition({
+      fields: [
+        ...ordersDefinition().fields,
+        { name: 'createdAt', label: 'Created', kind: 'datetime' },
+      ],
+    });
+    const engine = new ViewEngine({
+      resources: resourcesOf([definition], () =>
+        testSource({ paged, aggregate }),
+      ),
+      store: new MemoryViewStore(),
+      environment: {
+        ...env.environment,
+        now: () => sharedClock,
+        timeZone: 'UTC',
+      },
+    });
+    const runtime = engine.create('orders', {
+      title: 'Today',
+      audience: 'personal',
+      config: recordConfig({
+        filter: {
+          op: 'and',
+          children: [
+            {
+              field: 'createdAt',
+              operator: FilterOperator.BETWEEN,
+              value: { type: 'preset', preset: 'today' },
+            },
+          ],
+        },
+        table: { columns: [{ field: 'id' }, { field: 'amount' }] },
+      }),
+    });
+    await nextTask();
+    const day1Filter = paged.mock.calls[0][0].filter;
+
+    // Mutate the SAME Date object across midnight (no new Date allocation).
+    sharedClock.setTime(new Date('2026-04-02T00:05:00Z').getTime());
+    runtime.edit({
+      summaries: [{ field: 'amount', function: AggregationFunction.SUM }],
+    });
+    runtime.apply();
+    await nextTask();
+
+    expect(paged).toHaveBeenCalledTimes(1);
+    expect(aggregate).toHaveBeenCalledTimes(1);
+    expect(aggregate.mock.calls[0][0].filter).toEqual(day1Filter);
+    engine.dispose();
+  });
 });

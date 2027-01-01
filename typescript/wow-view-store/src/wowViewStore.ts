@@ -288,6 +288,7 @@ export class WowViewStore implements ViewStore {
           );
         at = read.next;
       }
+      signal?.throwIfAborted();
       for (const summary of items) this.places.set(summary.id, summary.scope);
       options.onFreshness?.(freshness.resolved());
       return { items, nextCursor: at === null ? null : listCursor(at) };
@@ -500,6 +501,7 @@ export class WowViewStore implements ViewStore {
     const entry = await request(() =>
       this.routes.view(id, { signal, onFreshness: freshness.onFreshness }),
     );
+    signal?.throwIfAborted();
     const place: Place = toViewScope(entry.scope);
     this.places.set(id, place);
     if (place === 'system') this.rememberSystem(entry);

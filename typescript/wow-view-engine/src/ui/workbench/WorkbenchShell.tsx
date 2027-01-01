@@ -556,6 +556,7 @@ export function WorkbenchShell({
                 {none && (
                   <NoViews
                     error={list.error}
+                    freshness={list.freshness}
                     onRetry={list.error ? () => list.refresh() : undefined}
                     create={create}
                   />

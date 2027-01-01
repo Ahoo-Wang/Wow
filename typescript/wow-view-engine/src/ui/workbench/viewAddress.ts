@@ -57,6 +57,7 @@ import {
   isSafeKey,
   parseAddressViews,
   readAddressViews,
+  readHeldViewState,
   readViewsRecord,
   restoreInForce,
   routeStateOf,
@@ -70,6 +71,7 @@ export {
   AddressSyncContext,
   hasOmittedAddressState,
   readAddressViews,
+  readHeldViewState,
   useAddressSyncStatus,
   VIEWS_PARAM,
   type AddressSyncStatus,
@@ -89,22 +91,6 @@ export const MAX_VIEW_ADDRESS_SEARCH_LENGTH = 4096;
 
 function hasBlockingError(issues: readonly Issue[]): boolean {
   return issues.some(entry => entry.severity === 'error');
-}
-
-/**
- * Reads the held ephemeral state for `viewKey`: `?views=` wins (a shared or
- * bookmarked link), falling back to `history.state.views` (which keeps states
- * that exceeded the URL length ceiling for same-tab reloads).
- */
-export function readHeldViewState(
-  location: ViewLocation,
-  viewKey: string,
-): ViewEphemeralState | null {
-  if (!isSafeKey(viewKey)) return null;
-  const fromSearch = readAddressViews(location.search)[viewKey];
-  if (fromSearch) return fromSearch;
-  const fromState = readViewsRecord(routeStateOf(location).views)[viewKey];
-  return fromState ?? null;
 }
 
 /**
@@ -381,7 +367,8 @@ export function useAddressedViewState({
       setStatus(current =>
         current.omittedFromAddress ||
         current.droppedAddressInput ||
-        current.pendingAddressSync
+        current.pendingAddressSync ||
+        current.expectedSearch !== null
           ? CLEAN_ADDRESS_SYNC
           : current,
       );
@@ -392,7 +379,8 @@ export function useAddressedViewState({
       setStatus(current =>
         current.omittedFromAddress === next.omittedFromAddress &&
         current.droppedAddressInput === next.droppedAddressInput &&
-        current.pendingAddressSync === next.pendingAddressSync
+        current.pendingAddressSync === next.pendingAddressSync &&
+        current.expectedSearch === next.expectedSearch
           ? current
           : next,
       );
@@ -470,6 +458,7 @@ export function useAddressedViewState({
         omittedFromAddress,
         droppedAddressInput: keepDropped,
         pendingAddressSync,
+        expectedSearch: written.search,
       });
       if (
         written.search === activePending.targetSearch &&
@@ -498,6 +487,7 @@ export function useAddressedViewState({
         omittedFromAddress,
         droppedAddressInput: keepDropped,
         pendingAddressSync: false,
+        expectedSearch: written.search,
       });
       return;
     }
@@ -506,6 +496,7 @@ export function useAddressedViewState({
       omittedFromAddress,
       droppedAddressInput: keepDropped,
       pendingAddressSync,
+      expectedSearch: written.search,
     });
     pendingWrite.current = {
       targetSearch: written.search,
@@ -593,5 +584,6 @@ function hydrateFromAddress({
     omittedFromAddress: hasOmittedAddressState(location, viewKey),
     droppedAddressInput,
     pendingAddressSync: false,
+    expectedSearch: location.search,
   };
 }

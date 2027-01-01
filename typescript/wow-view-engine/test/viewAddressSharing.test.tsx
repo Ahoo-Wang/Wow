@@ -353,61 +353,119 @@ describe('shared URL filter warnings and copy-link safety', () => {
     engine.dispose();
   });
 
-  it('refuses Copy link while a deferred router loader has not yet committed the filtered URL', async () => {
+  it('refuses Copy link while a deferred router loader has not yet committed or browser address disagrees', async () => {
     const { engine, liveRecord } = createEngine();
-    const writeText = vi.fn(() => Promise.resolve());
+    const copied: string[] = [];
+    const originalHref = window.location.href;
+    const writeText = vi.fn((text: string) => {
+      copied.push(text);
+      return Promise.resolve();
+    });
     Object.defineProperty(navigator, 'clipboard', {
       configurable: true,
       value: { writeText },
     });
-    let gate: ReturnType<typeof deferred<null>> | null = null;
-    const loader = () => (gate ? gate.promise : null);
-    const { router } = renderRouted(engine, '/orders', {
-      viewsInAddress: true,
-      loader,
-    });
 
-    await waitFor(() => expect(screen.getAllByRole('row')).toHaveLength(4));
-    gate = deferred<null>();
+    try {
+      let gate: ReturnType<typeof deferred<null>> | null = null;
+      const loader = () => (gate ? gate.promise : null);
+      const { router } = renderRouted(engine, '/orders', {
+        viewsInAddress: true,
+        loader,
+      });
 
-    const paidFilter: FilterTree = {
-      op: 'and',
-      children: [
-        { field: 'status', operator: FilterOperators.IN, value: ['PAID'] },
-      ],
-    };
-    act(() => {
-      const rt = liveRecord();
-      rt.edit({ filter: paidFilter });
-      rt.apply();
-    });
-    expect(router.state.location.search).toBe('');
+      await waitFor(() => expect(screen.getAllByRole('row')).toHaveLength(4));
+      gate = deferred<null>();
 
-    fireEvent.click(screen.getByRole('button', { name: 'More view actions' }));
-    fireEvent.click(await screen.findByRole('menuitem', { name: 'Copy link' }));
-    await waitFor(() =>
-      expect(
-        document.querySelector('[data-slot="more-said"]')?.textContent,
-      ).toMatch(/could not be copied/i),
-    );
-    expect(writeText).not.toHaveBeenCalled();
+      const paidFilter: FilterTree = {
+        op: 'and',
+        children: [
+          { field: 'status', operator: FilterOperators.IN, value: ['PAID'] },
+        ],
+      };
+      act(() => {
+        const rt = liveRecord();
+        rt.edit({ filter: paidFilter });
+        rt.apply();
+      });
+      expect(router.state.location.search).toBe('');
 
-    const release = gate;
-    gate = null;
-    await act(async () => {
-      release.resolve(null);
-      await Promise.resolve();
-    });
-    await waitFor(() =>
-      expect(
-        readAddressViews(router.state.location.search)['orders-1']?.filter,
-      ).toEqual(paidFilter),
-    );
+      // Held back in deferred loader: Copy link refuses to copy `/orders`.
+      fireEvent.click(
+        screen.getByRole('button', { name: 'More view actions' }),
+      );
+      fireEvent.click(
+        await screen.findByRole('menuitem', { name: 'Copy link' }),
+      );
+      await waitFor(() =>
+        expect(
+          document.querySelector('[data-slot="more-said"]')?.textContent,
+        ).toMatch(/could not be copied/i),
+      );
+      expect(writeText).not.toHaveBeenCalled();
 
-    fireEvent.click(screen.getByRole('button', { name: 'More view actions' }));
-    fireEvent.click(await screen.findByRole('menuitem', { name: 'Copy link' }));
-    await waitFor(() => expect(screen.getByText('Link copied')).toBeTruthy());
-    expect(writeText).toHaveBeenCalledTimes(1);
-    engine.dispose();
+      // Release loader: MemoryRouter has `?views=...`, but window.location.href
+      // still has no search (just like an uncommitted browser navigation).
+      const release = gate;
+      gate = null;
+      await act(async () => {
+        release.resolve(null);
+        await Promise.resolve();
+      });
+      await waitFor(() =>
+        expect(
+          readAddressViews(router.state.location.search)['orders-1']?.filter,
+        ).toEqual(paidFilter),
+      );
+
+      // Because window.location.href disagrees with router.location.search, Copy link still refuses!
+      fireEvent.click(
+        screen.getByRole('button', { name: 'More view actions' }),
+      );
+      fireEvent.click(
+        await screen.findByRole('menuitem', { name: 'Copy link' }),
+      );
+      await waitFor(() =>
+        expect(
+          document.querySelector('[data-slot="more-said"]')?.textContent,
+        ).toMatch(/could not be copied/i),
+      );
+      expect(writeText).not.toHaveBeenCalled();
+
+      // Once browser URL matches router location, Copy link copies the exact filtered URL.
+      window.history.replaceState(
+        null,
+        '',
+        `/orders${router.state.location.search}`,
+      );
+      fireEvent.click(
+        screen.getByRole('button', { name: 'More view actions' }),
+      );
+      fireEvent.click(
+        await screen.findByRole('menuitem', { name: 'Copy link' }),
+      );
+      await waitFor(() => expect(screen.getByText('Link copied')).toBeTruthy());
+      expect(copied).toHaveLength(1);
+      const parsed = new URL(copied[0]!);
+      expect(readAddressViews(parsed.search)['orders-1']?.filter).toEqual(
+        paidFilter,
+      );
+
+      // Reopening the copied link in a fresh tab reproduces the filtered rows.
+      cleanup();
+      engine.dispose();
+      const fresh = createEngine();
+      renderRouted(
+        fresh.engine,
+        { pathname: parsed.pathname, search: parsed.search },
+        { viewsInAddress: true },
+      );
+      await waitFor(() => {
+        expect(screen.getAllByRole('row')).toHaveLength(3);
+      });
+      fresh.engine.dispose();
+    } finally {
+      window.history.replaceState(null, '', originalHref);
+    }
   });
 });

@@ -19,16 +19,17 @@ import type { RecordProjection } from '../record/index.js';
  * that same moment so crossing midnight keeps summaries aligned with the rows
  * already on screen.
  */
-const pageAskedAt = new WeakMap<RecordProjection, Date>();
+const pageAskedAt = new WeakMap<RecordProjection, number>();
 
-/** Remembers the clock moment `view`'s page query was compiled at. */
+/** Remembers the clock moment `view`'s page query was compiled at, by value. */
 export function rememberPageAskedAt(view: RecordProjection, now: Date): void {
-  pageAskedAt.set(view, now);
+  pageAskedAt.set(view, now.getTime());
 }
 
-/** Reads the pinned clock moment of `view`, or `undefined` when not pinned. */
+/** Reads an independent Date for `view`'s pinned moment, or `undefined`. */
 export function pageAskedAtOf(view: RecordProjection): Date | undefined {
-  return pageAskedAt.get(view);
+  const ms = pageAskedAt.get(view);
+  return ms === undefined ? undefined : new Date(ms);
 }
 
 /** Carries a record projection's pinned moment across a drawn-only redraw. */
@@ -36,7 +37,7 @@ export function carryPageAskedAt(
   from: RecordProjection,
   to: RecordProjection,
 ): RecordProjection {
-  const askedAt = pageAskedAt.get(from);
-  if (askedAt) pageAskedAt.set(to, askedAt);
+  const ms = pageAskedAt.get(from);
+  if (ms !== undefined) pageAskedAt.set(to, ms);
   return to;
 }
