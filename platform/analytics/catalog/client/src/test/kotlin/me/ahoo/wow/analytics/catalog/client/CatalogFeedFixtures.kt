@@ -35,7 +35,11 @@ internal fun feedJson(
     cursor: Long,
     incremental: Boolean = false,
     datasetsJson: String,
-): String = """{"channel":"stable","cursor":$cursor,"incremental":$incremental,"datasets":[$datasetsJson]}"""
+    next: String? = null,
+): String {
+    val nextJson = next?.let { "\"$it\"" } ?: "null"
+    return """{"channel":"stable","cursor":$cursor,"incremental":$incremental,"datasets":[$datasetsJson],"next":$nextJson}"""
+}
 
 internal fun descriptorJson(
     name: String = "orders",
@@ -75,18 +79,31 @@ internal fun withCatalogServer(
     responseBody: AtomicReference<String>,
     seenRequests: MutableList<SeenFeedRequest> = mutableListOf(),
     block: suspend (port: Int) -> Unit,
+) = withCatalogHandler(seenRequests, { 200 to responseBody.get() }, block)
+
+internal fun withCatalogHandler(
+    seenRequests: MutableList<SeenFeedRequest> = mutableListOf(),
+    respond: (SeenFeedRequest) -> Pair<Int, String>,
+    block: suspend (port: Int) -> Unit,
 ) = runBlocking {
     val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0).apply {
         createContext("/analytics-catalog/publications") { exchange ->
             val path = exchange.requestURI.rawPath.orEmpty()
             val query = exchange.requestURI.rawQuery.orEmpty()
             val ifNoneMatch = exchange.requestHeaders.getFirst("If-None-Match")
-            seenRequests += SeenFeedRequest(path, query, ifNoneMatch)
-            val bytes = responseBody.get().toByteArray()
+            val request = SeenFeedRequest(path, query, ifNoneMatch)
+            seenRequests += request
+            val (status, body) = respond(request)
+            val bytes = body.toByteArray()
             exchange.responseHeaders.add("Content-Type", "application/json")
             exchange.responseHeaders.add("Cache-Control", "private, no-cache")
-            exchange.sendResponseHeaders(200, bytes.size.toLong())
-            exchange.responseBody.use { it.write(bytes) }
+            if (status == 200) {
+                exchange.sendResponseHeaders(status, bytes.size.toLong())
+                exchange.responseBody.use { it.write(bytes) }
+            } else {
+                exchange.sendResponseHeaders(status, if (bytes.isEmpty()) -1 else bytes.size.toLong())
+                if (bytes.isNotEmpty()) exchange.responseBody.use { it.write(bytes) }
+            }
             exchange.close()
         }
         start()
@@ -97,6 +114,15 @@ internal fun withCatalogServer(
         server.stop(0)
     }
 }
+
+internal fun queryParam(query: String, name: String): String? = query.split('&')
+    .mapNotNull { part ->
+        val idx = part.indexOf('=')
+        if (idx <= 0) null else part.substring(0, idx) to part.substring(idx + 1)
+    }
+    .firstOrNull { it.first == name }
+    ?.second
+    ?.let { java.net.URLDecoder.decode(it, java.nio.charset.StandardCharsets.UTF_8) }
 
 internal fun testOptions(port: Int, lkgPath: Path): DatasetCatalogOptions =
     DatasetCatalogOptions(

@@ -355,7 +355,7 @@ class DatasetCatalogProtectionTest {
             ),
         ).joinToString(",")
         val parsed = CatalogFeedReading.read(
-            """{"channel":"stable","cursor":10,"incremental":false,"datasets":[$entries]}""".toByteArray(),
+            """{"channel":"stable","cursor":10,"incremental":false,"datasets":[$entries],"next":null}""".toByteArray(),
         )
         parsed.unread.assert().isEmpty()
 

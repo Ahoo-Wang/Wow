@@ -109,7 +109,7 @@ class DatasetCatalogIntegrationTest {
         }
         """.trimIndent()
         val cursor = version * 1000L
-        return """{"channel":"stable","cursor":$cursor,"incremental":$incremental,"datasets":[$publication]}"""
+        return """{"channel":"stable","cursor":$cursor,"incremental":$incremental,"datasets":[$publication],"next":null}"""
     }
 
     private fun properties(endpoint: String, lkgPath: Path): Array<Pair<String, Any>> = arrayOf(

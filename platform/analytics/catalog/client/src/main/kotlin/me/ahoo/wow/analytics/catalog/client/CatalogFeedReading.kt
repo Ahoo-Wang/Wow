@@ -19,8 +19,9 @@ import me.ahoo.wow.api.read.DatasetName
 import me.ahoo.wow.query.policy.AccessRuleJson
 import me.ahoo.wow.spi.json.WowJson
 import tools.jackson.core.JacksonException
+import tools.jackson.core.StreamReadFeature
 import tools.jackson.databind.JsonNode
-import tools.jackson.databind.json.JsonMapper
+import tools.jackson.databind.ObjectReader
 import tools.jackson.databind.node.ObjectNode
 
 /** A publication of the catalog's feed this node could not read: the dataset it names, and why (#10158). */
@@ -38,15 +39,20 @@ internal object CatalogFeedReading {
     private val logger = KotlinLogging.logger {}
 
     /**
-     * Tree-only reader backed by `SafeNumberJsonFactory` (via [WowJson.peerReaderBuilder]) so an overflowing float
-     * exponent on Jackson 3.2 throws a [JacksonException] instead of leaking a raw [NumberFormatException] (#11491).
-     * Never used for `treeToValue` or `readValue`: deserialization into [PublicationFeed] and [Publication] stays on
-     * the strict [WowJson.mapper] so unknown-enum tolerance never enters catalog decoding.
+     * Tree-only reader backed by `SafeNumberJsonFactory` (via [WowJson.peerReaderBuilder]) with strict duplicate-key
+     * detection so an overflowing float exponent on Jackson 3.2 throws a [JacksonException] instead of leaking a raw
+     * [NumberFormatException] (#11491) and duplicate JSON members (such as conflicting `next` fields) are refused
+     * instead of silently taking the last value. Never used for `treeToValue` or `readValue`: deserialization into
+     * [PublicationFeed] and [Publication] stays on the strict [WowJson.mapper] so unknown-enum tolerance never enters
+     * catalog decoding.
      */
-    private val treeMapper: JsonMapper = WowJson.peerReaderBuilder().build()
+    private val treeReader: ObjectReader = WowJson.peerReaderBuilder()
+        .build()
+        .reader()
+        .with(StreamReadFeature.STRICT_DUPLICATE_DETECTION)
 
-    /** Parses raw JSON bytes into a [JsonNode] tree with `SafeNumberJsonFactory` protection (#11491). */
-    internal fun readTree(body: ByteArray): JsonNode = treeMapper.readTree(body)
+    /** Parses raw JSON bytes into a [JsonNode] tree with safe-number and duplicate-key protection (#11491). */
+    internal fun readTree(body: ByteArray): JsonNode = treeReader.readTree(body)
 
     /**
      * A feed of the publications that read, those that did not, and the number of those that name no dataset ([unnamed]):
@@ -125,6 +131,52 @@ internal object CatalogFeedReading {
         check(root.get(INCREMENTAL)?.isBoolean == true) {
             "The analytics catalog's feed does not say whether it is incremental."
         }
+        val next = root.get(NEXT)
+        check(next != null && (next.isNull || !root.text(NEXT).isNullOrBlank())) {
+            "The analytics catalog's feed does not say whether a page follows."
+        }
+    }
+
+    /**
+     * Combines paginated [pages] of one feed sync into a single atomic [Read]. Where the same dataset appears on more
+     * than one page (as a publication, a retirement, or an unread entry), the later page supersedes the earlier one;
+     * entries within a single page stay as read. The combined `cursor` is the minimum across pages so no concurrent
+     * change is missed by the next incremental poll, `unnamed` is summed, and `next` is cleared.
+     */
+    fun whole(pages: List<Read>): Read {
+        require(pages.isNotEmpty()) { "At least one feed page is required." }
+        if (pages.size == 1) {
+            val only = pages.single()
+            return only.copy(feed = only.feed.copy(next = null))
+        }
+        val seenInLaterPages = HashSet<DatasetName>()
+        val datasetsByPage = ArrayList<List<Publication>>(pages.size)
+        val unreadByPage = ArrayList<List<UnreadPublication>>(pages.size)
+        for (index in pages.lastIndex downTo 0) {
+            val page = pages[index]
+            datasetsByPage += page.feed.datasets.filter { it.datasetName !in seenInLaterPages }
+            unreadByPage += page.unread.filter { it.name !in seenInLaterPages }
+            page.feed.datasets.forEach { seenInLaterPages += it.datasetName }
+            page.unread.forEach { seenInLaterPages += it.name }
+        }
+        val datasets = ArrayList<Publication>()
+        for (index in datasetsByPage.lastIndex downTo 0) {
+            datasets.addAll(datasetsByPage[index])
+        }
+        val unread = ArrayList<UnreadPublication>()
+        for (index in unreadByPage.lastIndex downTo 0) {
+            unread.addAll(unreadByPage[index])
+        }
+        val first = pages.first().feed
+        return Read(
+            feed = first.copy(
+                cursor = pages.minOf { it.feed.cursor },
+                datasets = datasets,
+                next = null,
+            ),
+            unread = unread,
+            unnamed = pages.sumOf { it.unnamed },
+        )
     }
 
     /** The dataset [node] names: its context and its dataset, each a valid [DatasetName] segment. */
@@ -159,6 +211,7 @@ internal object CatalogFeedReading {
     private const val CHANNEL = "channel"
     private const val CURSOR = "cursor"
     private const val INCREMENTAL = "incremental"
+    private const val NEXT = "next"
     private const val STATUS = "status"
     private val VALID_STATUSES = setOf(STATUS_PUBLISHED, STATUS_NEEDS_REVISION, STATUS_RETIRED)
 }

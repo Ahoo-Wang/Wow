@@ -37,6 +37,8 @@ class PublicationFeedWireTest {
         )
         json(PublicationFeed("canary", 42L, true, listOf(orders))).assert()
             .isEqualTo(json(SubscribedFeed("canary", 42L, true, listOf(orders))))
+        json(PublicationFeed("canary", 42L, true, listOf(orders), "1.42.0123456789abcdef.tok")).assert()
+            .isEqualTo(json(SubscribedFeed("canary", 42L, true, listOf(orders), "1.42.0123456789abcdef.tok")))
         json(PublicationFeed()).assert().isEqualTo(json(SubscribedFeed()))
     }
 }

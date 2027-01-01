@@ -69,6 +69,7 @@ class CatalogFeedEnvelopeValidationTest {
             "cursor" to "7",
             "incremental" to "false",
             "datasets" to "[]",
+            "next" to "null",
         )
 
         fun envelope(stated: Map<String, String>) =
@@ -81,6 +82,7 @@ class CatalogFeedEnvelopeValidationTest {
             "cursor" to listOf("null", """"7"""", "7.5", "true", "[]"),
             "incremental" to listOf("null", """"false"""", "0", "[]"),
             "datasets" to listOf("null", "{}", """"[]"""", "0", "false"),
+            "next" to listOf("\"\"", "\" \"", "1", "true", "{}", "[]"),
         )
         others.forEach { (field, values) ->
             assertThrows<IllegalStateException>(field) { CatalogFeedReading.read(envelope(fields - field)) }
@@ -115,12 +117,17 @@ class CatalogFeedEnvelopeValidationTest {
             listOf(
                 next.replaceFirst(""""channel":"stable"""", """"channel":"canary""""),
                 feedJson(2000L, incremental = true, datasetsJson = descriptorJson("lines", 1)),
-                """{"channel":"stable","cursor":2000,"incremental":false}""",
-                """{"channel":"stable","cursor":2000,"incremental":false,"datasets":null}""",
-                """{"channel":"stable","cursor":2000,"incremental":false,"datasets":{}}""",
-                """{"cursor":2000,"incremental":false,"datasets":[]}""",
-                """{"channel":"stable","incremental":false,"datasets":[]}""",
-                """{"channel":"stable","cursor":2000,"datasets":[]}""",
+                """{"channel":"stable","cursor":2000,"incremental":false,"next":null}""",
+                """{"channel":"stable","cursor":2000,"incremental":false,"datasets":null,"next":null}""",
+                """{"channel":"stable","cursor":2000,"incremental":false,"datasets":{},"next":null}""",
+                """{"cursor":2000,"incremental":false,"datasets":[],"next":null}""",
+                """{"channel":"stable","incremental":false,"datasets":[],"next":null}""",
+                """{"channel":"stable","cursor":2000,"datasets":[],"next":null}""",
+                """{"channel":"stable","cursor":2000,"incremental":false,"datasets":[]}""",
+                """{"channel":"stable","cursor":2000,"incremental":false,"datasets":[],"next":""}""",
+                """{"channel":"stable","cursor":2000,"incremental":false,"datasets":[],"next":1}""",
+                """{"channel":"stable","cursor":2000,"incremental":false,""" +
+                    """"datasets":[${descriptorJson("lines", 1)}],"next":"p2","next":null}""",
             ).forEach { answer ->
                 responseBody.set(answer)
                 // The node goes on with what it has, and says that the catalog gave it no feed.
@@ -278,6 +285,69 @@ class CatalogFeedEnvelopeValidationTest {
             datasets.all.map { it.name }.assert().containsExactly(lines)
             saved().assert().containsExactly("shop.lines")
             store.load()!!.cursor.assert().isEqualTo(1002L)
+        }
+    }
+
+    @Test
+    fun `an unnamed publication on a middle page removes nothing, preserves LKG, and keeps next poll full`(
+        @TempDir tempDir: Path,
+    ) {
+        val orders = DatasetName.of("shop", "orders")
+        val lines = DatasetName.of("shop", "lines")
+        val totals = DatasetName.of("shop", "totals")
+        val nameless = """{"name":"shop.orders","context":"shop","catalogVersion":2}"""
+        val lkgBase = tempDir.resolve("catalog-lkg.json")
+        var phase = 1
+        val requests = mutableListOf<SeenFeedRequest>()
+        withCatalogHandler(
+            seenRequests = requests,
+            respond = { req ->
+                val after = queryParam(req.query, "after")
+                val body = when (phase) {
+                    1 -> feedJson(1000L, datasetsJson = "${descriptorJson("orders", 1)},${descriptorJson("lines", 1)}")
+                    2 -> when (after) {
+                        null -> feedJson(1001L, datasetsJson = descriptorJson("lines", 2), next = "p2")
+                        "p2" -> feedJson(1001L, datasetsJson = nameless, next = "p3")
+                        else -> feedJson(1001L, datasetsJson = descriptorJson("totals", 1), next = null)
+                    }
+                    else -> feedJson(1002L, datasetsJson = descriptorJson("lines", 2))
+                }
+                200 to body
+            },
+        ) { port ->
+            var nowMs = 1_000_000L
+            val clock = object : java.time.Clock() {
+                override fun getZone() = java.time.ZoneOffset.UTC
+                override fun withZone(zone: java.time.ZoneId) = this
+                override fun instant() = java.time.Instant.ofEpochMilli(nowMs)
+            }
+            val options = testOptions(port, lkgBase).copy(reconcileInterval = Duration.ofMinutes(5))
+            val store = DatasetCatalogLkgStore(DatasetCatalogLkgStore.pathFor(lkgBase, options))
+            val datasets = QueryDatasets()
+            val subscriber = DatasetCatalogSubscriber(datasets, options, launch = testCatalogLaunch, clock = clock)
+            subscriber.sync()
+            val savedBefore = Files.readString(store.path)
+
+            // Reconcile on phase 2 with unnamed entry on page 2 of 3.
+            nowMs += Duration.ofMinutes(6).toMillis()
+            phase = 2
+            subscriber.sync()
+            subscriber.degraded.assert().isEqualTo(DatasetCatalogSubscriber.DEGRADED_FEED_INCOMPLETE)
+            datasets[orders].assert().isNotNull()
+            datasets[lines]!!.title.assert().isEqualTo("Orders v2")
+            datasets[totals].assert().isNotNull()
+            Files.readString(store.path).assert().isEqualTo(savedBefore)
+
+            // Even before reconcileInterval elapses, the next poll is full because phase 2 had an unnamed entry.
+            nowMs += Duration.ofSeconds(10).toMillis()
+            phase = 3
+            val requestsBefore = requests.size
+            subscriber.sync()
+            requests.drop(requestsBefore).single().query.assert().doesNotContain("since=")
+            subscriber.degraded.assert().isNull()
+            datasets[orders].assert().isNull()
+            datasets[totals].assert().isNull()
+            datasets[lines].assert().isNotNull()
         }
     }
 
